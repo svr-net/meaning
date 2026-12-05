@@ -41,8 +41,7 @@ updates:
     commit-message:
       prefix: build
 
-  # Playwright, used only by the e2e job. That job runs against the deployed site after a
-  # merge to main, not on PRs, so a Playwright bump is first exercised once it is merged.
+  # Playwright, used by the e2e job, which on a PR drives the PR's own build in Chromium.
   - package-ecosystem: npm
     directory: /
     schedule:

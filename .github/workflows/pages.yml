@@ -37,8 +37,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # (No configure-pages step: it reads Pages settings for static site generators, needs Pages access, and nothing here uses it.)
+      # Uploaded on PRs too: deploy never runs for a PR, but the e2e job tests the PR's own build from it.
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
-        if: github.event_name != 'pull_request'
         with:
           path: _site
   deploy:
@@ -57,7 +57,9 @@ jobs:
       - id: d
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
   e2e:
-    needs: deploy
+    # A PR tests its own build, served locally from the build job's artifact; a push tests the deployed site.
+    needs: [build, deploy]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name == 'pull_request' || needs.deploy.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -68,7 +70,20 @@ jobs:
           node-version: 22
       # npm ci installs exactly what package-lock.json records (version and integrity hash) and runs no install scripts.
       - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
+      - name: Fetch this PR's site build
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/site
+      - name: Run page e2e against this PR's build
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir "$RUNNER_TEMP/site/root"
+          tar -xf "$RUNNER_TEMP/site/artifact.tar" -C "$RUNNER_TEMP/site/root"
+          node tests/page-e2e.mjs "$RUNNER_TEMP/site/root"
       - name: Run page e2e against deployed site
+        if: github.event_name != 'pull_request'
         env:
           PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
         run: node tests/page-e2e.mjs "$PAGE_URL"
