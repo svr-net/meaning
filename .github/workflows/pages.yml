@@ -22,6 +22,8 @@ jobs:
         with:
           context: .
           target: site
+          secrets: |
+            HF_TOKEN=${{ secrets.HF_TOKEN }}
           outputs: type=local,dest=_site
           cache-from: type=gha
           cache-to: type=gha,mode=max

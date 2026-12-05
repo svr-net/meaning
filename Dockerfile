@@ -32,7 +32,14 @@ COPY tests/ tests/
 # /emsdk/node is a directory shadowing `node` on PATH, so pass the binary explicitly.
 RUN make test NODE="$(ls /emsdk/node/*/bin/node)"
 
+# FineWeb-Edu sample for the page's document picker. Uses the optional HF_TOKEN build secret; failure is non-fatal.
+FROM test AS fineweb
+RUN --mount=type=secret,id=HF_TOKEN \
+    HF_TOKEN="$(cat /run/secrets/HF_TOKEN 2>/dev/null || true)" "$(ls /emsdk/node/*/bin/node)" tests/fetch-fineweb.mjs 20 \
+    || mkdir -p tests/data/fineweb-edu
+
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
 FROM scratch AS site
 COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /
+COPY --from=fineweb /app/tests/data/fineweb-edu/ /fineweb/
 COPY index.html meaning.js /
