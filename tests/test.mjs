@@ -64,3 +64,18 @@ await (async () => {
   n++; console.log('ok store: compression round-trip', packed.length, '<', JSON.stringify(store).length);
 })();
 console.log(n, 'tests passed');
+
+if (existsSync('build/meaning-store')) {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(`${tmpdir()}/meaning-store-`);
+  const st = (cmd, ref, input = '') => spawnSync('build/meaning-store', [dir, cmd, ref], { input }).stdout.toString().trim();
+  t('git store: put/unchanged/get/log', () => {
+    assert.match(st('put', 'd1', 'A depends on B.'), /^[0-9a-f]{40}$/);
+    assert.equal(st('put', 'd1', 'A depends on B.'), 'unchanged');
+    assert.match(st('put', 'd1', 'A depends on C.'), /^[0-9a-f]{40}$/);
+    assert.equal(st('log', 'd1').split('\n').length, 2);
+    assert.ok(JSON.parse(st('get', 'd1')).relationships.some(x => x.object === 'C'));
+  });
+  rmSync(dir, { recursive: true });
+}

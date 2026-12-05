@@ -11,6 +11,10 @@ Native check: `g++ -std=c++17 -DMEANING_MAIN src/meaning.cpp -o meaning && echo 
 ## Interactive page (GitHub Pages)
 `.github/workflows/pages.yml` builds via Docker, runs the tests, and deploys `index.html`, `meaning.js` and `meaning.wasm` to GitHub Pages. Enable it under Settings > Pages > Source: GitHub Actions.
 
+## Git repo store (libgit2)
+`src/store.cpp` builds `build/meaning-store` (`make store`, needs libgit2-dev). It stores each source's analysis as a file in a git repository; every changed analysis is a commit, so git history is the version history:
+`meaning-store <repo> put <ref> < text` (prints commit id or `unchanged`), `get <ref>`, `log <ref>`. The Docker build installs libgit2, builds and tests it; `docker build --target store-cli -o out .` exports the binary (dynamically linked against libgit2 in the build image).
+
 ## Tests
 `make test` builds the core natively and runs `tests/test.mjs` (Node 18+). If `meaning.wasm` exists (after `./build.sh`) the same tests also run against the wasm build.
 
