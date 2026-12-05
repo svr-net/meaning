@@ -2,7 +2,10 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Meaning: raw data to reusable knowledge</title>
 <style>
-body{font:15px system-ui,sans-serif;max-width:960px;margin:2em auto;padding:0 1em;color:#222}
+body{font:15px system-ui,sans-serif;max-width:960px;margin:2em auto;padding:0 1em}
+:root{color-scheme:light dark}
+@media(prefers-color-scheme:dark){body{background:#121212;color:#e0e0e0}td,th{border-color:#444!important}small{color:#aaa!important}.warn{color:#e90!important}a{color:#8ab4f8}}
+select{width:100%;font:inherit;padding:.3em}
 textarea,input{width:100%;box-sizing:border-box;font:inherit;padding:.5em}textarea{height:12em}
 button{font:inherit;padding:.5em 1em;margin:.5em .5em .5em 0}
 table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #ccc;padding:.3em .5em;text-align:left;vertical-align:top}
@@ -15,6 +18,7 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <textarea id="src" placeholder="Paste source here"></textarea>
 <button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button>
 <button id="clear">Reset store</button>
+<h2>FineWeb-Edu samples</h2><div id="fw"><small>Loading list…</small></div>
 <h2>Result</h2><div id="out"><small>Nothing yet.</small></div>
 <h2>Store</h2><div id="store"></div>
 <script type="module">
@@ -39,6 +43,19 @@ function render(r) {
     `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(w => `<p class="warn">Missing unit/scope for ${w.values.map(esc).join(', ')} (line ${w.provenance.line})</p>`).join('') : '<small>none</small>');
 }
 
+async function showFineweb() {
+  try {
+    const r = await fetch('./fineweb/index.json'); if (!r.ok) throw 0;
+    const docs = await r.json(); if (!docs.length) throw 0;
+    $('fw').innerHTML = '<select id="fwsel" size="8">' + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${esc(d.title)}</option>`).join('') + '</select><small>Select a document to load it into the source box, then Extract and Store.</small>';
+    $('fwsel').onchange = async e => {
+      const d = docs[e.target.value], t = await (await fetch('./fineweb/' + d.file)).text();
+      $('ref').value = d.url || d.id; $('src').value = t; $('save').disabled = true;
+      if (analyze) $('run').onclick();
+    };
+  } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (build without HF_TOKEN or offline).</small>'; }
+}
+showFineweb();
 async function showStore() {
   const recs = [];
   for await (const rec of store.list()) recs.push(rec);
