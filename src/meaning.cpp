@@ -42,6 +42,18 @@ std::string trim(const std::string& s) {
 
 bool has(const std::string& hay, const char* needle) { return hay.find(needle) != std::string::npos; }
 
+// `w` at a word start, followed (number = true) or not followed (number = false) by a number: "about 200 ms" is a hedge but
+// "a guide about Kubernetes" is not; "may fail" is a hedge but "May 2025" is a date.
+bool has_word(const std::string& lo, const char* w, bool number) {
+  const size_t n = strlen(w);
+  for (size_t p = lo.find(w); p != std::string::npos; p = lo.find(w, p + 1)) {
+    if (p > 0 && isalnum((unsigned char)lo[p - 1])) continue;
+    const bool num = p + n < lo.size() && (isdigit((unsigned char)lo[p + n]) || lo[p + n] == '$' || lo[p + n] == '~');
+    if (num == number) return true;
+  }
+  return false;
+}
+
 std::string hash(const std::string& s) {  // FNV-1a 64
   uint64_t h = 1469598103934665603ULL;
   for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
@@ -122,12 +134,20 @@ std::vector<Sentence> sentences(const std::vector<Line>& lines) {
   return out;
 }
 
+// Capitalized only because they start a sentence or clause: never the start of an entity name ("The API" -> "API").
+bool function_word(const std::string& w) {
+  static const std::set<std::string> k = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "we", "our", "us",
+                                          "they", "their", "he", "she", "his", "her", "i", "you", "your", "however", "also",
+                                          "but", "and", "or", "if", "when", "while", "then", "so", "thus", "there", "here"};
+  return k.count(lower(w)) > 0;
+}
+
 std::vector<std::string> entities_in(const std::string& s) {
   std::vector<std::string> out;
   std::string cur;
   int words = 0;
   size_t i = 0;
-  bool first = true;
+  bool first = true;  // still on the sentence's first word: a lone capitalized word there followed by ,.; is not an entity
   auto flush = [&]() {
     if (!cur.empty() && !(words == 1 && first)) out.push_back(cur);
     cur.clear(); words = 0;
@@ -140,9 +160,10 @@ std::vector<std::string> entities_in(const std::string& s) {
     while (!w.empty() && ispunct((unsigned char)w.back()) && w.back() != ')') w.pop_back();
     bool cap = !w.empty() && (isupper((unsigned char)w[0]) || (isdigit((unsigned char)w[0]) && words > 0));
     bool stop = (j < s.size() && (s[j - 1] == ',' || s[j - 1] == '.' || s[j - 1] == ';'));
-    if (cap) { if (!cur.empty()) cur += ' '; cur += w; words++; if (stop) { flush(); first = false; } }
-    else { flush(); first = false; }
-    if (i == 0 || out.empty()) first = (i == 0) ? false : first;
+    if (cap && cur.empty() && function_word(w)) cap = false;
+    if (cap) { if (!cur.empty()) cur += ' '; cur += w; words++; if (stop) flush(); }
+    else flush();
+    first = false;
     i = j;
   }
   flush();
@@ -204,6 +225,20 @@ std::string str_arr(const std::vector<std::string>& v) {
   return o + "]";
 }
 
+// "By Ana Ray" -> "Ana Ray". Only a short line of capitalized words counts, so "By 2026, we will migrate..." or
+// "By default, ..." is not taken for an author.
+std::string byline(const std::string& line) {
+  if (line.size() > 60 || lower(line.substr(0, 3)) != "by ") return "";
+  const std::string name = trim(line.substr(3));
+  int words = 0;
+  for (size_t i = 0; i < name.size(); i++) {
+    const unsigned char c = (unsigned char)name[i];
+    if (isdigit(c) || c == ',' || c == ';' || c == ':') return "";
+    if ((i == 0 || name[i - 1] == ' ') && c != ' ') { words++; if (!isupper(c)) return ""; }
+  }
+  return words >= 1 && words <= 5 ? name : "";
+}
+
 }  // namespace
 
 std::string analyze_impl(const std::string& raw, const std::string& source_ref) {
@@ -230,22 +265,21 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   std::string text_for_ctx;
   for (auto& l : lines) text_for_ctx += l.text + " ";
   std::string author, applies;
+  int byline_no = 0;  // a "By Name" line is context, not a claim
   for (auto& l : lines) {
     std::string lo = lower(l.text);
-    if (author.empty() && (lo.rfind("author:", 0) == 0 || lo.rfind("by ", 0) == 0 || lo.rfind("from:", 0) == 0))
-      author = trim(l.text.substr(l.text.find_first_of(": ") + 1));
+    if (author.empty() && (lo.rfind("author:", 0) == 0 || lo.rfind("from:", 0) == 0))
+      author = trim(l.text.substr(l.text.find(':') + 1));
+    else if (author.empty() && !(author = byline(l.text)).empty()) byline_no = l.no;
     if (applies.empty() && (lo.rfind("date:", 0) == 0 || lo.rfind("valid from", 0) == 0 || lo.rfind("effective", 0) == 0))
       applies = trim(l.text.substr(l.text.find_first_of(": ") + 1));
   }
   if (applies.empty()) applies = extract_year(text_for_ctx);
 
-  std::vector<Line> body = lines;
-  if (std::string(fmt) == "json" || std::string(fmt) == "table" || std::string(fmt) == "log") {
-    // Structured sources: each row/line is an atomic record.
-  }
+  // Prose is split into sentences; in structured sources (json, table, log) each line is an atomic record.
   std::vector<Sentence> sents;
-  if (fmt == "text") sents = sentences(body);
-  else { size_t off = 0; for (auto& l : body) { sents.push_back({l.text, l.no, off}); off += l.text.size() + 1; } }
+  if (fmt == "text") sents = sentences(lines);
+  else { size_t off = 0; for (auto& l : lines) { sents.push_back({l.text, l.no, off}); off += l.text.size() + 1; } }
 
   std::string claims = "[", decisions = "[", caveats = "[", rels = "[", warnings = "[";
   std::set<std::string> ents;
@@ -255,7 +289,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
   for (auto& s : sents) {
     std::string lo = lower(s.text);
-    if (lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0) continue;  // context, not claims
+    if (lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no) continue;  // context, not claims
     if (seen.count(lo)) continue;  // dedupe within a source
     seen.insert(lo);
     std::string id = hash(src + "|" + s.text);
@@ -263,15 +297,15 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                        ",\"offset\":" + std::to_string(s.offset) + ",\"length\":" + std::to_string(s.text.size()) + "}";
 
     auto ee = entities_in(s.text);
-    for (auto& e : ee) if (e != "We" && e != "The" && e != "However" && e != "It" && e != "This") ents.insert(e);
+    ents.insert(ee.begin(), ee.end());
 
     bool is_decision = has(lo, "decided") || has(lo, "we chose") || has(lo, "rejected") || has(lo, "because") ||
                        has(lo, "instead of") || has(lo, "rationale") || has(lo, "we will ");
     bool is_caveat = has(lo, "however") || has(lo, "assum") || has(lo, "unless") || has(lo, "except") ||
                      has(lo, "may not") || has(lo, "approximately") || has(lo, "estimated") || has(lo, "caveat") ||
                      has(lo, "might") || has(lo, "if ");
-    bool hedge = has(lo, "may ") || has(lo, "might") || has(lo, "approximately") || has(lo, "estimated") ||
-                 has(lo, "reportedly") || has(lo, "possibly") || has(lo, "about ");
+    bool hedge = has_word(lo, "may ", false) || has(lo, "might") || has(lo, "approximately") || has(lo, "estimated") ||
+                 has(lo, "reportedly") || has(lo, "possibly") || has_word(lo, "about ", true);
     bool deprecated = has(lo, "deprecated") || has(lo, "superseded") || has(lo, "obsolete") || has(lo, "outdated");
 
     for (auto& r : RELS) {

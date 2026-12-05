@@ -43,6 +43,25 @@ for (const [bn, analyze] of Object.entries(backends)) {
   });
   t(`${bn}: quotes escaped / valid JSON`, () => assert.equal(analyze('He said "hi" \\ there.\n').claims[0].claim, 'He said "hi" \\ there.'));
   t(`${bn}: dedupe`, () => assert.equal(analyze('Same thing here. Same thing here.').claims.length, 1));
+  t(`${bn}: sentence-initial pronouns and articles are not entities`, () => {
+    const s = analyze('We decided to use Postgres. The API uses Redis. It calls Ledger. However, Billing may fail.');
+    assert.deepEqual(s.entities, ['API', 'Billing', 'Ledger', 'Postgres', 'Redis']);
+    assert.deepEqual(s.relationships.map(x => `${x.subject}|${x.predicate}|${x.object}`), ['API|uses|Redis']); // "It" has no referent
+    assert.deepEqual(s.decisions[0].tags, ['Postgres']);
+  });
+  t(`${bn}: byline author only for a short line of names`, () => {
+    const a = analyze('By Ana Ray\nBilling depends on Ledger.\n');
+    assert.equal(a.source.author, 'Ana Ray'); assert.equal(a.claims.length, 1); // the byline is context, not a claim
+    assert.equal(analyze('By 2026, we will migrate Billing.\n').source.author, '');
+    assert.equal(analyze('By default, Billing retries.\n').source.author, '');
+  });
+  t(`${bn}: "about" hedges only before a number, "May" before a number is a date`, () => {
+    const c = Object.fromEntries(analyze('This guide is about Kubernetes networking. Latency is about 200 ms. Released in May 2025. Rollout may fail.').claims.map(x => [x.claim, x]));
+    assert.equal(c['This guide is about Kubernetes networking.'].review_needed, false);
+    assert.equal(c['Latency is about 200 ms.'].review_needed, true);
+    assert.equal(c['Released in May 2025.'].review_needed, false);
+    assert.equal(c['Rollout may fail.'].review_needed, true);
+  });
 }
 
 console.log(n, 'tests passed');
