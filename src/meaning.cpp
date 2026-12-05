@@ -329,6 +329,8 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   return out;
 }
 
+#include "reason.cpp"
+
 extern "C" {
 static std::string g_out;
 
@@ -342,7 +344,20 @@ const char* meaning_analyze(const char* text, const char* source_ref) {
 #ifdef MEANING_MAIN
 #include <iostream>
 #include <sstream>
+// `meaning [ref] < text` analyzes. `meaning --reason < script` runs reasoning ops, one per line ("op<TAB>args"; \n, \t, \\ are unescaped), one JSON line out each.
 int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]) == "--reason") {
+    for (std::string line; std::getline(std::cin, line);) {
+      std::string u;
+      for (size_t i = 0; i < line.size(); i++) {
+        if (line[i] == '\\' && i + 1 < line.size()) { char c = line[++i]; u += c == 'n' ? '\n' : c == 't' ? '\t' : c; }
+        else u += line[i];
+      }
+      size_t t = u.find('\t');
+      std::cout << meaning_reason(u.substr(0, t).c_str(), t == std::string::npos ? "" : u.substr(t + 1).c_str()) << "\n";
+    }
+    return 0;
+  }
   std::stringstream ss;
   ss << std::cin.rdbuf();
   std::cout << meaning_analyze(ss.str().c_str(), argc > 1 ? argv[1] : "") << "\n";

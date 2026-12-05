@@ -1,6 +1,6 @@
 // Tiny async wrapper over meaning-core.wasm (analyzer + libgit2 git store). Shared by index.html and tests.
 
-// Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore }.
+// Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad }.
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), list(), log(ref), exportFiles(), close()
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
@@ -96,5 +96,15 @@ export async function loadMeaning(opts = {}) {
       async close() { const release = await lock(); try { await sync(); M._store_close(); } finally { release(); } },
     };
   }
-  return { analyze, openStore };
+  // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
+  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs on the fork)
+  const reason = (op, ...args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
+  // Replace the reasoner's knowledge with the latest record of every source in a git store.
+  async function reasonLoad(store) {
+    const recs = []; for await (const rec of store.list()) recs.push(rec);
+    reason('reset');
+    for (const rec of recs) { let head = {}; for await (const v of store.log(rec.source.ref)) { head = v; break; } reason('add', head.commit || '', head.time || 0, JSON.stringify(rec)); }
+    return reason('stats');
+  }
+  return { analyze, openStore, reason, reasonLoad };
 }

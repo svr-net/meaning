@@ -1,7 +1,8 @@
 NODE ?= node
 .PHONY: test native
 native:
-	mkdir -p build && g++ -std=c++17 -Wall -DMEANING_MAIN src/meaning.cpp -o build/meaning
+	mkdir -p build && g++ -std=c++17 -Wall -pthread -DMEANING_MAIN src/meaning.cpp -o build/meaning
 test: native
 	$(NODE) tests/test.mjs
+	$(NODE) tests/reason.mjs
 	$(NODE) tests/e2e.mjs
