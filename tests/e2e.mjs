@@ -97,5 +97,12 @@ try {
     assert.equal((await s.get('ab')).source.hash, m.analyze('Café Service uses Zürich DB.', 'ab').source.hash);
     await s.close();
   });
+  await t('store and reasoner share one module: reasonLoad after store calls (as the page does)', async () => {
+    const m = await loadMeaning({ module }), s = await m.openStore();
+    await s.put('a', 'Checkout Service depends on Payment Gateway.'); await s.put('b', 'Payment Gateway depends on Ledger DB.');
+    assert.equal((await m.reasonLoad(s)).sources, 2);
+    assert.deepEqual(m.reason('impact', 'Ledger DB', '5').map(r => r.entity), ['Payment Gateway', 'Checkout Service']);
+    await s.close();
+  });
   console.log(`${n} e2e tests passed`);
 } finally { rmSync(repo, { recursive: true, force: true }); }
