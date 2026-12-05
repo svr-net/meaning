@@ -9,7 +9,7 @@
 #include "meaning.cpp"
 
 namespace {
-const std::string kPrefix = "meaning: ";
+constexpr const char* kPrefix = "meaning: ";
 git_repository* g_repo = nullptr;
 std::string g_err, g_ret;
 
