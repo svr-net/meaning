@@ -109,6 +109,42 @@ try {
     assert.deepEqual(m.reason('impact', 'Ledger DB', '5').map(r => r.entity), ['Payment Gateway', 'Checkout Service']);
     await s.close();
   });
+  await t('reasonLoad replays version history: a reload reasons exactly like the session that stored the sources', async () => {
+    const m = await loadMeaning({ module }), s = await m.openStore();
+    // What the page does on Store: put, then add the stored record with the version's commit and time.
+    const commit = async (r, text) => {
+      const c = await s.put(r, text);
+      if (c !== 'unchanged') { let time = 0; for await (const v of s.log(r)) { time = v.time; break; } m.reason('add', c, time, JSON.stringify(await s.get(r))); }
+    };
+    const refs = ['arch', 'ops', 'plan'];
+    await commit('arch', 'Checkout Svc depends on Payment Gateway. Latency of Checkout Svc is 200 ms.');
+    await commit('ops', 'Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.');
+    await commit('arch', 'Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Latency of Checkout Service is 200 ms.');
+    await commit('plan', 'Payment Gateway supersedes Legacy Billing. We decided to use Ledger DB because it is reliable.');
+    await commit('ops', 'Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.');  // unchanged: no version
+    await commit('ops', 'Latency of Checkout Service is 300 ms.');
+    await commit('arch', 'Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB.');
+    const snapshot = mm => ({
+      stats: mm.reason('stats'), conflicts: mm.reason('conflicts'), supersessions: mm.reason('supersessions'),
+      history: refs.map(r => mm.reason('history', r)), everything: mm.reason('query', '', '', '', '', '', '', '1'),
+      changed: mm.reason('ask', 'What changed in Checkout Service?'), impact: mm.reason('impact', 'Ledger DB', '5'),
+    });
+    const session = snapshot(m);
+    assert.equal(session.history[0].length, 3); assert.match(session.changed.answer, /removed \[Latency of Checkout Service is 200 ms\.\]/);
+    assert.equal((await m.reasonLoad(s)).sources, 3);
+    assert.deepEqual(snapshot(m), session);                                        // reload in the same module
+    for (const [i, r] of refs.entries())                                           // versions are the store's versions
+      assert.deepEqual(session.history[i].map(v => v.commit), (await collect(s.log(r))).map(v => v.commit).reverse());
+    const files = await s.exportFiles(); await s.close();
+    const m2 = await loadMeaning({ module }), s2 = await m2.openStore({ files });
+    await m2.reasonLoad(s2);
+    assert.deepEqual(snapshot(m2), session);                                       // and in a fresh module, as after a page reload
+    await assert.rejects(m.reasonLoad(s2), /not opened by this module/);
+    await s2.close();
+    const m3 = await loadMeaning({ module }), empty = await m3.openStore();
+    assert.equal((await m3.reasonLoad(empty)).facts, 0);
+    await empty.close();
+  });
   await t('raw sources are kept: unchanged source is unchanged, reanalyze makes no versions', async () => {
     const s = await open([]);
     const v1 = 'Alpha Service depends on Beta Service.', v2 = 'Alpha Service depends on Gamma Service.', nul = 'A uses B.\0C uses D.';
@@ -125,10 +161,10 @@ try {
     try {
       // What an older analyzer stored: a record only (no .src), without source.analyzer and with different entities.
       const text = 'Ledger DB blocks Archive Job.', rec = m.analyze(text, 'old');
-      delete rec.source.analyzer; rec.entities.unshift('The Ledger');
+      delete rec.source.analyzer; rec.entities.unshift('The Ledger'); rec.claims[0].claim = 'Claim worded by the old analyzer.';
       gitIn(old, 'init', '-q'); writeFileSync(`${old}/${fnv('old')}.json`, JSON.stringify(rec));
       gitIn(old, 'add', '-A'); gitIn(old, 'commit', '-q', '-m', 'meaning: old');
-      const s = await open(fromDisk(old));
+      const s = await m.openStore({ files: fromDisk(old) });
       assert.equal((await collect(s.log('old'))).length, 1); assert.equal(await s.source('old'), null);
       assert.equal(await s.put('old', text), 'unchanged');                       // same source: no new version...
       assert.equal(await s.source('old'), text);                                  // ...but the source is now kept
@@ -138,6 +174,12 @@ try {
       assert.equal((await collect(s.log('old'))).length, 1);                      // re-analysis is not a version
       assert.match(await s.put('old', text + ' Archive Job uses Ledger DB.'), /^[0-9a-f]{40}$/);
       assert.equal((await collect(s.log('old'))).length, 2);
+      // Replayed history: two versions; the first as last analyzed (re-analysis included), the current one as stored now.
+      await m.reasonLoad(s);
+      const h = m.reason('history', 'old'), cur = m.reason('query', '', '', '', '', '', '', '');
+      assert.equal(h.length, 2);
+      assert.ok(!JSON.stringify(h).includes('old analyzer'));
+      assert.deepEqual(cur.facts.map(f => f.id).sort(), (await s.get('old')).claims.map(c => c.id).sort());
       const files = await s.exportFiles(); await s.close();
       rmSync(old, { recursive: true, force: true }); mkdirSync(old);
       for (const f of files) { mkdirSync(dirname(`${old}/${f.path}`), { recursive: true }); writeFileSync(`${old}/${f.path}`, f.data); }

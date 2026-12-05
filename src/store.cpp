@@ -25,7 +25,9 @@ bool g_putting = false;
 // iterator state (list walks the HEAD tree, log reads a copy of one source's versions from the version index)
 git_tree* g_it_tree = nullptr;
 size_t g_it_index = 0;
-struct Version { git_oid commit; long long time; };
+// A version of a source: its commit and time, its record there, the record it replaced (the first parent's, if any), and the
+// position of its commit in history (oldest first), which orders versions of different sources.
+struct Version { git_oid commit; long long time; git_oid record, before; bool has_before; long long seq; };
 std::vector<Version> g_it_versions;  // oldest first; store_next pops from the back
 
 int fail(const char* what) {
@@ -107,6 +109,7 @@ std::string tree_source_hash(const git_tree* tree, const std::string& base) {
 struct VersionIndex {
   bool built = false;
   git_oid head{};
+  long long next_seq = 0;  // seq of the next commit on top of head
   std::unordered_map<std::string, std::vector<Version>> by_base;  // hash(ref) -> versions, oldest first
   std::unordered_map<std::string, std::string> src_hash;          // record blob id -> its source.hash (blobs are immutable)
 };
@@ -142,8 +145,9 @@ struct TreeCache {
   }
 };
 
-// Calls emit(base) for every source `c` makes a version of: each <base>.json entry that its first parent lacks, or whose
-// record's source differs from the parent's (a re-analysis or a stored .src file alone is not a version).
+// Calls emit(base, record, before) for every source `c` makes a version of: each <base>.json entry that its first parent
+// lacks (before is then null), or whose record's source differs from the parent's (a re-analysis or a stored .src file alone
+// is not a version).
 template <class Emit> void commit_versions(git_commit* c, TreeCache& tc, Emit emit) {
   git_tree* tree = tc.get(git_commit_tree_id(c));
   if (!tree) return;
@@ -174,11 +178,13 @@ template <class Emit> void commit_versions(git_commit* c, TreeCache& tc, Emit em
       const std::string a = blob_source_hash(mine);
       v = a.empty() || a != blob_source_hash(git_tree_entry_id(pe));
     }
-    if (v) emit(std::string(name, strlen(name) - 5));
+    if (v) emit(std::string(name, strlen(name) - 5), mine, pe ? git_tree_entry_id(pe) : nullptr);
   }
 }
 
-void index_add(const std::string& base, git_commit* c) { g_vi.by_base[base].push_back({*git_commit_id(c), (long long)git_commit_time(c)}); }
+void index_add(git_commit* c, long long seq, const std::string& base, const git_oid* record, const git_oid* before) {
+  g_vi.by_base[base].push_back({*git_commit_id(c), (long long)git_commit_time(c), *record, before ? *before : git_oid{}, before != nullptr, seq});
+}
 
 // Brings the index up to HEAD `head`: reads only the commits on top of the indexed HEAD when they extend it linearly (then
 // a full walk would list them first and the rest in the same order as before), else rebuilds it with one walk.
@@ -198,7 +204,10 @@ bool index_update(const git_oid* head) {
       if (git_oid_equal(&id, &g_vi.head)) { linear = true; break; }
     }
     if (linear)
-      for (auto it = added.rbegin(); it != added.rend(); ++it) commit_versions(*it, tc, [&](const std::string& b) { index_add(b, *it); });
+      for (auto it = added.rbegin(); it != added.rend(); ++it) {
+        const long long seq = g_vi.next_seq++;
+        commit_versions(*it, tc, [&](const std::string& b, const git_oid* r, const git_oid* p) { index_add(*it, seq, b, r, p); });
+      }
     for (git_commit* c : added) git_commit_free(c);
     if (linear) { g_vi.head = *head; return true; }
   }
@@ -207,14 +216,20 @@ bool index_update(const git_oid* head) {
   git_revwalk* walk = nullptr;
   if (git_revwalk_new(&walk, g_repo) < 0 || git_revwalk_push(walk, head) < 0) { fail("revwalk"); git_revwalk_free(walk); return false; }
   git_oid id;
-  while (git_revwalk_next(&id, walk) == 0) {  // newest first
+  long long k = 0;  // commits read, newest first
+  while (git_revwalk_next(&id, walk) == 0) {
     git_commit* c = nullptr;
     if (git_commit_lookup(&c, g_repo, &id) < 0) continue;
-    commit_versions(c, tc, [&](const std::string& b) { index_add(b, c); });
+    commit_versions(c, tc, [&](const std::string& b, const git_oid* r, const git_oid* p) { index_add(c, k, b, r, p); });
     git_commit_free(c);
+    k++;
   }
   git_revwalk_free(walk);
-  for (auto& kv : g_vi.by_base) std::reverse(kv.second.begin(), kv.second.end());
+  for (auto& kv : g_vi.by_base) {
+    std::reverse(kv.second.begin(), kv.second.end());
+    for (Version& v : kv.second) v.seq = k - 1 - v.seq;  // oldest first
+  }
+  g_vi.next_seq = k;
   g_vi.built = true;
   g_vi.head = *head;
   return true;
@@ -364,6 +379,52 @@ const char* store_get(const char* ref) {
 const char* store_source(const char* ref) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   return head_file(base_for(ref) + ".src");
+}
+
+// Replaces the reasoner's knowledge with the store's history: every version of every source, oldest first (in commit order,
+// so a reload reasons exactly as the session that made the commits did), each with its commit and time. A version's record
+// is the last analysis the store held of it: for the latest version HEAD's, so current knowledge is what store_get gives
+// (re-analyses included), and for an older one the record the next version replaced. Records are parsed once, here, with
+// no JSON round trip through JS. Returns the reasoner's stats JSON.
+const char* store_reason_load() {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  reason_impl("reset", "");
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return nullptr;
+  if (rc > 0) return ret(reason_impl("stats", ""));
+  const bool ok = index_update(git_commit_id(head));
+  if (ok) {
+    struct Step { long long seq; const std::string* base; size_t i; };
+    std::vector<Step> steps;
+    for (auto& kv : g_vi.by_base) for (size_t i = 0; i < kv.second.size(); i++) steps.push_back({kv.second[i].seq, &kv.first, i});
+    std::sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) { return a.seq != b.seq ? a.seq < b.seq : *a.base < *b.base; });  // tree order within a commit
+    auto add = [](const git_oid* record, const std::string& commit, long long time) {
+      std::string json;
+      if (!read_blob(record, json)) return;
+      Parser p(json);
+      J j = p.val();
+      if (j.t == 'o') add_record(g_kb, j, commit, (long)time);
+    };
+    for (const Step& st : steps) {
+      const auto& vs = g_vi.by_base[*st.base];
+      const Version& v = vs[st.i];
+      git_oid record = v.record, at_head;
+      if (st.i + 1 < vs.size()) { if (vs[st.i + 1].has_before) record = vs[st.i + 1].before; }
+      else if (entry_id(head_tree, *st.base + ".json", &at_head)) record = at_head;
+      char hex[GIT_OID_MAX_HEXSIZE + 1];
+      git_oid_tostr(hex, sizeof hex, &v.commit);
+      add(&record, hex, v.time);
+    }
+    // A record no version accounts for (history that could not be read) is still known, without a commit, as before.
+    for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
+      const git_tree_entry* e = git_tree_entry_byindex(head_tree, i);
+      const std::string name = git_tree_entry_name(e);
+      if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) add(git_tree_entry_id(e), "", 0);
+    }
+  }
+  git_tree_free(head_tree); git_commit_free(head);
+  return ok ? ret(reason_impl("stats", "")) : nullptr;
 }
 
 // Iterator over the latest JSON of every source. Pull with store_next() until it returns NULL.

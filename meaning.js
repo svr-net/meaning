@@ -7,6 +7,7 @@
 //     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
 //     over stored sources in one commit that is not a version.
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
+//   reasonLoad(store) -> replays the store's version history into the reasoner (see below).
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
   const createMeaning = opts.factory || (await import(opts.module || './meaning-core.mjs')).default;
@@ -21,6 +22,7 @@ export async function loadMeaning(opts = {}) {
     try { return JSON.parse(text(M._meaning_analyze(a, b))); } finally { M._free(a); M._free(b); }
   }
 
+  const loaders = new WeakMap();  // store -> its reasonLoad (a store can only load the reasoner of its own module)
   async function openStore({ persist = null, files = null, path = '/repo' } = {}) {
     M.FS.mkdir(path);
     if (persist === 'idb') {
@@ -50,7 +52,7 @@ export async function loadMeaning(opts = {}) {
     }
     const encoder = new TextEncoder();
 
-    return {
+    const store = {
       async put(ref, source) {
         const release = await lock();
         try {
@@ -124,6 +126,11 @@ export async function loadMeaning(opts = {}) {
       },
       async close() { const release = await lock(); try { await sync(); M._store_close(); } finally { release(); } },
     };
+    loaders.set(store, async () => {
+      const release = await lock();
+      try { const o = text(M._store_reason_load()); if (o === null) throw new Error(text(M._store_error())); return JSON.parse(o); } finally { release(); }
+    });
+    return store;
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
   // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
@@ -148,12 +155,13 @@ export async function loadMeaning(opts = {}) {
     const r = call(op + '.compact', args);
     return r.hops ? expand(r) : r;  // an error object passes through as it is
   };
-  // Replace the reasoner's knowledge with the latest record of every source in a git store.
+  // Replace the reasoner's knowledge with a git store's history: every version of every source, oldest first, each with its
+  // commit and time (as the session that stored them would have added them), current knowledge being each source's latest
+  // record. So history, introduced and "what changed" survive a reload. Returns stats. The store must come from this module.
   async function reasonLoad(store) {
-    const recs = []; for await (const rec of store.list()) recs.push(rec);
-    reason('reset');
-    for (const rec of recs) { let head = {}; for await (const v of store.log(rec.source.ref)) { head = v; break; } reason('add', head.commit || '', head.time || 0, JSON.stringify(rec)); }
-    return reason('stats');
+    const load = loaders.get(store);
+    if (!load) throw new Error('reasonLoad: the store was not opened by this module');
+    return load();
   }
   return { analyze, openStore, reason, reasonLoad };
 }
