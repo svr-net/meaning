@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 #include "actor.cpp"
 
@@ -165,23 +166,43 @@ struct Fact {
   long time = 0;
   bool current = true;
   std::vector<std::string> ents;
+  Skel sk;  // wording skeleton for the conflict scan, computed on first use (the text never changes)
+  bool sk_ok = false;
 };
 struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
   long time = 0;
   bool current = true;
+  mutable std::string hop[2];  // traverse hop JSON, subject->object and object->subject: formatted once (add_alias clears)
 };
 struct Item { std::string id, kind, text; };
 struct Ver { std::string commit; long time; std::vector<Item> items; };
+// Adjacency of the current edges with some predicates, in one direction: node names and, per node, (edge index, neighbour)
+// in edge order. Built once and reused by every traverse with the same predicates and direction until the KB changes.
+struct Graph {
+  std::unordered_map<std::string, int> id;
+  std::vector<std::string> names;
+  std::vector<std::vector<std::pair<int, int>>> adj;
+};
 struct KB {
   std::vector<Fact> facts;
   std::vector<Edge> edges;
   std::map<std::string, std::vector<Ver>> vers;  // source_ref -> versions, oldest first
   std::map<std::string, std::string> canon;      // normalized alias -> canonical display name
+  std::map<std::string, Graph> graphs;           // derived: "<dir>|<pred>|..." -> adjacency; cleared by changed()
 };
+// Every change to facts, edges or names goes through here, so derived structures never outlive what they were built from.
+// (Copies, as fork and merge make, may keep them: they describe the same content.)
+void changed(KB& kb) { kb.graphs.clear(); }
 KB g_kb, g_fork;
 bool g_has_fork = false;
 
+// Canonical name for a known entity, or the name itself. Read-only: queries must not register the names they ask about.
+std::string lookup(const KB& kb, const std::string& name) {
+  auto it = kb.canon.find(norm(name));
+  return it == kb.canon.end() ? name : it->second;
+}
+// Like lookup, but registers an unknown name as a new canonical entity (used when ingesting records).
 std::string resolve(KB& kb, const std::string& name) {
   std::string k = norm(name);
   if (k.empty()) return name;
@@ -196,7 +217,8 @@ void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& 
   for (auto& a : alts) if (!a.empty()) kb.canon[norm(a)] = name;
   auto fix = [&](std::string& e) { auto it = kb.canon.find(norm(e)); if (it != kb.canon.end()) e = it->second; };
   for (auto& f : kb.facts) { for (auto& e : f.ents) fix(e); std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u; }
-  for (auto& e : kb.edges) { fix(e.subj); fix(e.obj); }
+  for (auto& e : kb.edges) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
+  changed(kb);
 }
 
 std::string q(const std::string& s) { return "\"" + esc(s) + "\""; }
@@ -205,7 +227,13 @@ std::string arr(const std::vector<std::string>& v) {
   for (size_t i = 0; i < v.size(); i++) o += (i ? "," : "") + v[i];
   return o + "]";
 }
-std::string num(double d) { char b[32]; snprintf(b, sizeof b, "%g", d); return b; }
+// Integers (unix times, offsets, line numbers) print exactly; %g alone would turn 1733400000 into 1.7334e+09.
+std::string num(double d) {
+  char b[32];
+  if (std::isfinite(d) && d == std::floor(d) && std::fabs(d) < 9007199254740992.0) snprintf(b, sizeof b, "%.0f", d);
+  else snprintf(b, sizeof b, "%g", d);
+  return b;
+}
 
 std::string prov_json(const J& p, const std::string& ref) {
   return "{\"source_ref\":" + q(p.at("source_ref").t == 's' ? p.at("source_ref").s : ref) + ",\"line\":" + num(p.at("line").d) +
@@ -240,6 +268,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
     kb.edges.push_back(e);
   }
   kb.vers[ref].push_back(v);
+  changed(kb);
 }
 
 // ---- JSON views ----
@@ -275,7 +304,7 @@ bool has_ent(const Fact& f, const std::string& e) { return std::find(f.ents.begi
 struct QueryArgs { std::string entity, kind, pred, commit, from, to; bool history = false; };
 Sel query(KB& kb, const QueryArgs& a) {
   Sel s;
-  std::string e = a.entity.empty() ? "" : resolve(kb, a.entity);
+  std::string e = a.entity.empty() ? "" : lookup(kb, a.entity);
   auto keep = [&](bool cur, const std::string& commit, long t) {
     return (a.history || cur) && (a.commit.empty() || commit == a.commit) && (a.from.empty() || t >= atol(a.from.c_str())) &&
            (a.to.empty() || t <= atol(a.to.c_str()));
@@ -314,37 +343,50 @@ struct Timer {
   }
 };
 
-// Conflict scan: one virtual actor per fact i compares it with every later fact and writes only to its own slot, so no sharing, no locks.
-struct ConfJob { const std::vector<const Fact*>* cur; const std::vector<Skel>* sk; std::vector<std::vector<Conf>>* out; };
-void conf_scan(void* ctx, uintptr_t i, uintptr_t) {
+// Conflict scan as a hash join: two facts can only conflict when their wording skeletons are equal, so facts are bucketed by
+// skeleton and only pairs inside a bucket are compared (the sum of squared bucket sizes instead of facts squared). One virtual
+// actor per bucket of two or more facts writes only to its own facts' slots, so no sharing, no locks; reading the slots in
+// fact order gives exactly the order of comparing every pair (i, j) in turn, so results are deterministic and unchanged.
+struct ConfJob { const std::vector<const Fact*>* cur; const std::vector<std::vector<int>>* buckets; std::vector<std::vector<Conf>>* out; };
+void conf_scan(void* ctx, uintptr_t bi, uintptr_t) {
   auto& J = *(ConfJob*)ctx;
   const auto& cur = *J.cur;
-  const Fact& a = *cur[i];
-  for (size_t j = i + 1; j < cur.size(); j++) {
-    const Fact& b = *cur[j];
-    if (a.source == b.source) continue;
-    Conf c;
-    for (auto& t : a.ents) if (has_ent(b, t)) c.ents.push_back(t);
-    if (c.ents.empty()) continue;
-    const Skel &x = (*J.sk)[i], &y = (*J.sk)[j];
-    if (x.key != y.key) continue;
-    if (a.valid_from.size() >= 4 && b.valid_from.size() >= 4 && a.valid_from.compare(0, 4, b.valid_from, 0, 4) != 0) continue;
-    c.reason = x.neg != y.neg ? "polarity" : (x.nums != y.nums ? "value" : "");
-    if (c.reason.empty()) continue;
-    c.a = &a; c.b = &b;
-    (*J.out)[i].push_back(c);
+  const auto& bucket = (*J.buckets)[bi];
+  for (size_t x = 0; x < bucket.size(); x++) {
+    const Fact& a = *cur[bucket[x]];
+    for (size_t y = x + 1; y < bucket.size(); y++) {
+      const Fact& b = *cur[bucket[y]];
+      if (a.source == b.source) continue;
+      Conf c;
+      for (auto& t : a.ents) if (has_ent(b, t)) c.ents.push_back(t);
+      if (c.ents.empty()) continue;
+      if (a.valid_from.size() >= 4 && b.valid_from.size() >= 4 && a.valid_from.compare(0, 4, b.valid_from, 0, 4) != 0) continue;
+      c.reason = a.sk.neg != b.sk.neg ? "polarity" : (a.sk.nums != b.sk.nums ? "value" : "");
+      if (c.reason.empty()) continue;
+      c.a = &a; c.b = &b;
+      (*J.out)[bucket[x]].push_back(c);
+    }
   }
 }
 std::vector<Conf> conflicts(KB& kb) {
   Timer timer("conflicts");
   std::vector<const Fact*> cur;
-  for (auto& f : kb.facts) if (f.current && f.kind != "caveat") cur.push_back(&f);
-  std::vector<Skel> sk;
-  for (auto f : cur) sk.push_back(skeleton(f->text));
+  for (auto& f : kb.facts)
+    if (f.current && f.kind != "caveat") {
+      if (!f.sk_ok) { f.sk = skeleton(f.text); f.sk_ok = true; }
+      cur.push_back(&f);
+    }
+  std::unordered_map<std::string, int> slot;
+  std::vector<std::vector<int>> buckets;  // fact indices, ascending
+  for (size_t i = 0; i < cur.size(); i++) {
+    auto it = slot.emplace(cur[i]->sk.key, (int)buckets.size());
+    if (it.second) buckets.emplace_back();
+    buckets[it.first->second].push_back((int)i);
+  }
   std::vector<std::vector<Conf>> per(cur.size());
-  ConfJob job{&cur, &sk, &per};
+  ConfJob job{&cur, &buckets, &per};
   std::atomic<long> done{0};
-  for (size_t i = 0; i < cur.size(); i++) actor::send(i, conf_scan, &job, i, 0, &done);
+  for (size_t b = 0; b < buckets.size(); b++) if (buckets[b].size() > 1) actor::send(b, conf_scan, &job, b, 0, &done);
   actor::wait(done);
   std::vector<Conf> out;  // slot order == the sequential order, so results are deterministic
   for (auto& v : per) out.insert(out.end(), v.begin(), v.end());
@@ -358,7 +400,7 @@ std::string js(const Conf& c) {
 std::string conf_key(const Conf& c) { return c.reason + "|" + (c.a ? c.a->id : c.edge->id) + "|" + (c.b ? c.b->id : ""); }
 
 struct Hop { const Edge* edge; std::string from, to; };
-struct Reach { std::string entity; int depth; std::vector<Hop> path; };
+struct Reach { std::string entity; int depth; std::vector<Hop> path; int parent = -1; };  // parent: index of the Reach this path extends
 // Level-synchronous BFS. Each frontier node is handled by a virtual actor; actors claim newly reached nodes by compare-exchange-min on
 // an atomic key (frontier position << 32 | adjacency slot) in unmanaged node cells, which reproduces the sequential discovery order
 // exactly. The first claimer pushes the node onto a lock-free "touched" stack; the caller spin-waits on the level barrier.
@@ -386,9 +428,28 @@ void expand(void* ctx, uintptr_t p, uintptr_t) {
     while (key < cur && !t.claim.compare_exchange_weak(cur, key, std::memory_order_acq_rel)) actor::stats().cas_retries++;
   }
 }
+// The adjacency for (want, dir), built on first use from the current edges in edge order (so neighbours, and with them the
+// discovery order, are what a fresh build would give). Node numbers do not affect results: claims order by frontier position.
+const Graph& graph(KB& kb, const std::set<std::string>& want, const std::string& dir) {
+  std::string key = dir;
+  for (auto& p : want) key += "|" + p;
+  auto it = kb.graphs.find(key);
+  if (it != kb.graphs.end()) return it->second;
+  if (kb.graphs.size() >= 16) kb.graphs.clear();  // traverse takes any predicates: keep the cache small
+  Graph& g = kb.graphs[key];
+  auto node = [&](const std::string& n) { auto r = g.id.emplace(n, (int)g.names.size()); if (r.second) { g.names.push_back(n); g.adj.emplace_back(); } return r.first->second; };
+  for (size_t i = 0; i < kb.edges.size(); i++) {
+    const Edge& e = kb.edges[i];
+    if (!e.current || (!want.empty() && !want.count(e.pred))) continue;
+    int s = node(e.subj), o = node(e.obj);
+    if (dir != "in") g.adj[s].push_back({(int)i, o});
+    if (dir != "out") g.adj[o].push_back({(int)i, s});
+  }
+  return g;
+}
 std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& preds, const std::string& dir, int maxd) {
   Timer timer("traverse");
-  std::string start = resolve(kb, name);
+  std::string start = lookup(kb, name);
   std::set<std::string> want;
   size_t p = 0;
   while (!preds.empty() && p <= preds.size()) {
@@ -397,25 +458,17 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
     if (e > p) want.insert(predicate_of(preds.substr(p, e - p)));
     p = e + 1;
   }
-  std::map<std::string, int> id;
-  std::vector<std::string> names;
-  auto node = [&](const std::string& n) { auto it = id.emplace(n, (int)names.size()); if (it.second) names.push_back(n); return it.first->second; };
-  node(start);
-  std::vector<std::vector<std::pair<int, int>>> adj;
-  for (size_t i = 0; i < kb.edges.size(); i++) {
-    const Edge& e = kb.edges[i];
-    if (!e.current || (!want.empty() && !want.count(e.pred))) continue;
-    int s = node(e.subj), o = node(e.obj);
-    adj.resize(names.size());
-    if (dir != "in") adj[s].push_back({(int)i, o});
-    if (dir != "out") adj[o].push_back({(int)i, s});
-  }
-  adj.resize(names.size());
+  const Graph& g = graph(kb, want, dir);
+  const auto& names = g.names;
+  const auto& adj = g.adj;
+  std::vector<Reach> out;
+  auto at = g.id.find(start);
+  if (at == g.id.end()) return out;  // no such edges touch the start: nothing is reachable
   WNode* nodes = new WNode[names.size()];  // unmanaged cells shared by the actors
   for (size_t i = 0; i < names.size(); i++) nodes[i].idx = (int)i;
-  nodes[0].depth = 0;
-  std::vector<Reach> out;
-  std::vector<int> frontier{0};
+  nodes[at->second].depth = 0;
+  std::vector<int> frontier{at->second};
+  std::vector<int> result_of(names.size(), -1);  // node -> index of its Reach in `out` (the start has none)
   for (int d = 1; d <= maxd && !frontier.empty(); d++) {
     Walk W{nodes, &adj, &frontier};
     std::atomic<long> done{0};
@@ -430,7 +483,8 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
       t->depth = d;
       t->parent = par;
       t->via = adj[par][key & 0xffffffffu].first;
-      Reach r{names[t->idx], d, {}};
+      Reach r{names[t->idx], d, {}, result_of[par]};
+      result_of[t->idx] = (int)out.size();
       for (WNode* c = t; c->parent >= 0; c = &nodes[c->parent]) r.path.push_back({&kb.edges[c->via], names[c->parent], names[c->idx]});
       std::reverse(r.path.begin(), r.path.end());
       out.push_back(std::move(r));
@@ -441,10 +495,58 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
   delete[] nodes;
   return out;
 }
-std::string js(const Reach& r) {
-  std::vector<std::string> hops;
-  for (auto& h : r.path) hops.push_back("{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"evidence\":" + ev(*h.edge) + "}");
-  return "{\"entity\":" + q(r.entity) + ",\"depth\":" + std::to_string(r.depth) + ",\"path\":" + arr(hops) + "}";
+// JSON of a traverse result, in one fused pass. A node's path is its parent's path plus one hop (parents come first, at a
+// smaller depth), so each path is copied from its parent's text already in the output; and a hop's JSON depends only on its
+// edge and direction, so it is formatted once per edge and kept on it (until add_alias renames its ends). Impact output is
+// mostly repeated hops (tens of MB for a few hundred calls on a mid-size store), so formatting was most of its cost.
+uintptr_t hop_key(const Hop& h) { return (uintptr_t)h.edge * 2 + (h.from == h.edge->subj ? 0 : 1); }  // (edge, direction)
+const std::string& hop_json(const Hop& h) {
+  std::string& j = h.edge->hop[h.from == h.edge->subj ? 0 : 1];
+  if (j.empty()) j = "{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"evidence\":" + ev(*h.edge) + "}";
+  return j;
+}
+std::string reach_json(const std::vector<Reach>& rs) {
+  std::vector<std::pair<size_t, size_t>> paths(rs.size());  // per result: its path's hops in `o` (offset, length)
+  std::string o = "[";
+  for (size_t i = 0; i < rs.size(); i++) {
+    const Reach& r = rs[i];
+    const std::string& hop = hop_json(r.path.back());
+    o += i ? ",{\"entity\":" : "{\"entity\":";
+    o += q(r.entity);
+    o += ",\"depth\":" + std::to_string(r.depth) + ",\"path\":[";
+    const size_t start = o.size();
+    if (r.parent >= 0) {
+      const auto parent = paths[r.parent];
+      o.reserve(o.size() + parent.second + 1 + hop.size());  // no reallocation: the copy reads from `o` itself
+      o.append(o.data() + parent.first, parent.second);
+      o += ',';
+    }
+    o += hop;
+    paths[i] = {start, o.size() - start};
+    o += "]}";
+  }
+  return o + "]";
+}
+// The same result for the JS wrapper without the repetition: every distinct hop once, and per reached node (in result order)
+// [entity, depth, parent, hop], where parent is the index of the node its path extends (-1: the start) and hop indexes
+// `hops`. meaning.js rebuilds exactly the objects of reach_json from it, so reason('impact') returns what it always did.
+std::string reach_compact(const std::vector<Reach>& rs) {
+  std::unordered_map<uintptr_t, int> hop_at;
+  std::string hops = "[", nodes = "[";
+  for (size_t i = 0; i < rs.size(); i++) {
+    const Reach& r = rs[i];
+    const Hop& h = r.path.back();
+    auto hop = hop_at.find(hop_key(h));
+    if (hop == hop_at.end()) {
+      hop = hop_at.emplace(hop_key(h), (int)hop_at.size()).first;
+      if (hops.size() > 1) hops += ',';
+      hops += hop_json(h);
+    }
+    nodes += i ? ",[" : "[";
+    nodes += q(r.entity);
+    nodes += "," + std::to_string(r.depth) + "," + std::to_string(r.parent) + "," + std::to_string(hop->second) + "]";
+  }
+  return "{\"hops\":" + hops + "],\"nodes\":" + nodes + "]}";
 }
 std::string path_text(const Reach& r) {
   std::string o;
@@ -454,24 +556,42 @@ std::string path_text(const Reach& r) {
 
 struct Reason { std::string type, entity, text; std::string evidence; };
 struct Qual { const Fact* f = nullptr; double conf = 0; std::vector<Reason> reasons; };
-std::vector<Reason> caveat_reasons(KB& kb, const Fact& f, const std::set<std::string>& stale) {
+// What qualifies a fact, gathered in one pass over the KB: current caveats and constraints per entity (in fact and edge order)
+// and stale entities. Qualifying many facts then costs only their own entities' lists, not a scan of the KB per fact and entity.
+struct Guards {
+  std::unordered_map<std::string, std::vector<const Fact*>> caveats;
+  std::unordered_map<std::string, std::vector<const Edge*>> constraints;
+  std::set<std::string> stale;
+};
+Guards guards(KB& kb) {
+  Guards g;
+  for (auto& c : kb.facts)
+    if (c.current && c.kind == "caveat")
+      for (auto& t : c.ents) { auto& v = g.caveats[t]; if (v.empty() || v.back() != &c) v.push_back(&c); }
+  for (auto& e : kb.edges)
+    if (e.current && e.pred == "constrained_by") { g.constraints[e.subj].push_back(&e); if (e.obj != e.subj) g.constraints[e.obj].push_back(&e); }
+  auto s = supersessions(kb);
+  g.stale.insert(s.stale.begin(), s.stale.end());
+  return g;
+}
+std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f) {
   std::vector<Reason> rs;
   std::set<std::string> seen;
   for (auto& t : f.ents) {
-    for (auto& c : kb.facts)
-      if (c.current && c.kind == "caveat" && has_ent(c, t) && c.id != f.id && seen.insert("c:" + c.id).second) rs.push_back({"caveat", t, c.text, ev(c)});
-    for (auto& e : kb.edges)
-      if (e.current && e.pred == "constrained_by" && (e.subj == t || e.obj == t) && seen.insert("e:" + e.id).second)
-        rs.push_back({"constraint", t, e.subj + " " + e.pred + " " + e.obj, ev(e)});
-    if (stale.count(t)) rs.push_back({"stale", t, "", ""});
+    auto c = g.caveats.find(t);
+    if (c != g.caveats.end())
+      for (const Fact* x : c->second) if (x->id != f.id && seen.insert("c:" + x->id).second) rs.push_back({"caveat", t, x->text, ev(*x)});
+    auto k = g.constraints.find(t);
+    if (k != g.constraints.end())
+      for (const Edge* e : k->second) if (seen.insert("e:" + e->id).second) rs.push_back({"constraint", t, e->subj + " " + e->pred + " " + e->obj, ev(*e)});
+    if (g.stale.count(t)) rs.push_back({"stale", t, "", ""});
   }
   return rs;
 }
-Qual qualify(KB& kb, const Fact& f) {
-  auto s = supersessions(kb);
+Qual qualify(const Guards& g, const Fact& f) {
   Qual r;
   r.f = &f;
-  r.reasons = caveat_reasons(kb, f, std::set<std::string>(s.stale.begin(), s.stale.end()));
+  r.reasons = caveat_reasons(g, f);
   double c = f.conf;
   for (size_t i = 0; i < r.reasons.size(); i++) c *= 0.8;
   r.conf = std::max(0.05, std::round(c * 1000) / 1000);
@@ -483,18 +603,25 @@ std::string js(const Qual& r) {
   return "{\"fact\":" + js(*r.f) + ",\"confidence\":" + num(r.conf) + ",\"qualified\":" + (rs.empty() ? "false" : "true") + ",\"reasons\":" + arr(rs) + ",\"evidence\":" + ev(*r.f) + "}";
 }
 
-// What-if: hard violations a fork introduces over the main store.
+// Current dependencies on stale entities, as (key, violation JSON).
+std::vector<std::pair<std::string, std::string>> stale_deps(KB& kb) {
+  auto st = supersessions(kb);
+  std::set<std::string> stale(st.stale.begin(), st.stale.end());
+  std::vector<std::pair<std::string, std::string>> out;
+  for (auto& e : kb.edges)
+    if (e.current && e.pred == "depends_on" && stale.count(e.obj))
+      out.push_back({"dep|" + e.id + "|" + e.source, "{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}"});
+  return out;
+}
+// What-if: hard violations a fork introduces over the main store. A violation counts whether the fork adds the dependency
+// or the supersession that makes an existing dependency stale; violations already present in the main store do not.
 std::string violations(KB& base, KB& fork) {
-  std::set<std::string> have, mine;
+  std::set<std::string> have;
   for (auto& c : conflicts(base)) have.insert(conf_key(c));
-  for (auto& e : base.edges) mine.insert(e.id + e.source);
+  for (auto& d : stale_deps(base)) have.insert(d.first);
   std::vector<std::string> out;
   for (auto& c : conflicts(fork)) if (!have.count(conf_key(c))) out.push_back("{\"type\":\"conflict\"," + js(c).substr(1));
-  auto st = supersessions(fork);
-  std::set<std::string> stale(st.stale.begin(), st.stale.end());
-  for (auto& e : fork.edges)
-    if (e.current && e.pred == "depends_on" && stale.count(e.obj) && !mine.count(e.id + e.source))
-      out.push_back("{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}");
+  for (auto& d : stale_deps(fork)) if (!have.count(d.first)) out.push_back(d.second);
   return arr(out);
 }
 
@@ -565,7 +692,11 @@ std::string ask(KB& kb, const std::string& question) {
     intent = "history";
     std::vector<std::string> refs;
     for (auto& kv : kb.vers) if (has(lq, lower(kv.first).c_str())) refs.push_back(kv.first);
-    if (refs.empty()) for (auto& kv : kb.vers) { bool rel = ent.empty(); for (auto& f : kb.facts) if (f.source == kv.first && !ent.empty() && has_ent(f, ent)) rel = true; if (rel) refs.push_back(kv.first); }
+    if (refs.empty()) {  // sources with any fact (of any version) about the entity, or every source; one pass over the facts
+      std::set<std::string> about;
+      if (!ent.empty()) for (auto& f : kb.facts) if (has_ent(f, ent)) about.insert(f.source);
+      for (auto& kv : kb.vers) if (ent.empty() || about.count(kv.first)) refs.push_back(kv.first);
+    }
     for (auto& ref : refs) {
       auto& vs = kb.vers[ref];
       if (vs.size() < 2) { answer += (answer.empty() ? "" : " ") + ref + " has a single version."; continue; }
@@ -598,9 +729,10 @@ std::string ask(KB& kb, const std::string& question) {
     }
   } else if (any({"trust", "caveat", "reliab", "confiden", "risk", "safe", "qualif", "assum", "constraint"})) {
     intent = "guardrails";
+    const Guards g = guards(kb);
     for (auto& f : kb.facts) {
       if (!f.current || f.kind != "claim" || !has_ent(f, ent)) continue;
-      auto r = qualify(kb, f);
+      auto r = qualify(g, f);
       answer += (answer.empty() ? "" : " ") + std::string("\"") + f.text + "\" [" + f.source + "] confidence " + num(f.conf) + (r.reasons.empty() ? "" : " -> " + num(r.conf) + " because");
       for (auto& x : r.reasons) { answer += " " + x.type + (x.text.empty() ? "" : " (" + x.text + ")") + ";"; if (!x.evidence.empty()) cite(x.type + x.text, x.evidence); }
       cite(f.id + f.source, ev(f));
@@ -697,6 +829,8 @@ std::string bench(int n) {
   auto sig = [&](std::string& s, double& ms, uint64_t& msgs, uint64_t& retries, uint64_t& spins, uint64_t& helped) {
     auto& st = actor::stats();
     uint64_t m0 = st.sent, r0 = st.cas_retries, s0 = st.spins, h0 = st.helped;
+    changed(kb);
+    for (auto& f : kb.facts) f.sk_ok = false;  // both modes start cold
     auto t0 = std::chrono::steady_clock::now();
     size_t nc = conflicts(kb).size();
     auto reach = traverse(kb, "N0", "depends_on", "out", 1000000);
@@ -724,6 +858,8 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op.rfind("fork.", 0) == 0) {
     if (!g_has_fork) return "{\"error\":\"no fork\"}";
     kb = &g_fork; op = op.substr(5);
+    // These always act on the main store and the fork as a pair; under "fork." they would silently change the main store.
+    if (op == "reset" || op == "fork" || op == "violations" || op == "merge") return "{\"error\":\"not a fork op\"}";
   }
   auto A = [&](size_t n, size_t limit = 99) { auto v = split(arg, limit); v.resize(std::max(v.size(), n)); return v; };
 
@@ -757,7 +893,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"facts\":" + js_all(s.facts) + ",\"edges\":" + js_all(s.edges) + "}";
   }
   if (op == "entity") {
-    std::string e = resolve(*kb, arg);
+    std::string e = lookup(*kb, arg);
     QueryArgs a; a.entity = e;
     auto s = query(*kb, a);
     std::vector<const Fact*> cl, de, ca;
@@ -784,7 +920,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"supersedes\":" + arr(o) + ",\"stale\":" + strs(s.stale) + "}";
   }
   if (op == "caveats") {
-    std::string e = resolve(*kb, arg);
+    std::string e = lookup(*kb, arg);
     std::vector<const Fact*> cv;
     std::vector<const Edge*> cs;
     for (auto& f : kb->facts) if (f.current && f.kind == "caveat" && has_ent(f, e)) cv.push_back(&f);
@@ -792,7 +928,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"caveats\":" + js_all(cv) + ",\"constraints\":" + js_all(cs) + "}";
   }
   if (op == "qualify") {
-    for (auto& f : kb->facts) if (f.current && f.id == arg) return js(qualify(*kb, f));
+    for (auto& f : kb->facts) if (f.current && f.id == arg) return js(qualify(guards(*kb), f));
     return "null";
   }
   if (op == "conflicts") {
@@ -800,13 +936,12 @@ std::string reason_impl(std::string op, const std::string& arg) {
     for (auto& c : conflicts(*kb)) o.push_back(js(c));
     return arr(o);
   }
-  if (op == "traverse" || op == "impact") {
+  if (op == "traverse" || op == "impact" || op == "traverse.compact" || op == "impact.compact") {  // .compact: see reach_compact
     auto v = A(4);
-    bool imp = op == "impact";
+    bool imp = op.rfind("impact", 0) == 0, compact = op.size() > 8 && op.compare(op.size() - 8, 8, ".compact") == 0;
     int d = atoi((imp ? v[1] : v[3]).c_str());
-    std::vector<std::string> o;
-    for (auto& r : imp ? traverse(*kb, v[0], "depends_on,constrained_by", "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3)) o.push_back(js(r));
-    return arr(o);
+    auto r = imp ? traverse(*kb, v[0], "depends_on,constrained_by", "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3);
+    return compact ? reach_compact(r) : reach_json(r);
   }
   if (op == "ask") return ask(*kb, arg);
   if (op == "fork") { g_fork = g_kb; g_has_fork = true; return "{\"ok\":true}"; }

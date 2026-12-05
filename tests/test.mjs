@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { loadMeaning } from '../meaning.js';
 
 const backends = {};
@@ -17,6 +18,30 @@ Policy X supersedes Policy Y.
 `;
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('ok', name); };
+
+// Analyzer output is pinned to source.analyzer: a record says which analyzer made it, so stores can re-analyze older records
+// from their stored sources. If this test fails because you changed the analyzer on purpose, bump kAnalyzerVersion in
+// src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
+// current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
+const PINNED = { analyzer: '2', fingerprint: '4aadf67f5bacbfea' };
+const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-01-01 INFO start\n2025-01-02 WARN x', 'l'],
+  ['By Ana Ray\nThe API uses Redis. It calls Ledger. Latency is about 200 ms in May 2025. Rollout may fail unless Billing App is ready.', 'b'],
+  ['Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.\nPayment Gateway supersedes Legacy Billing.', 'u8'],
+  ['Skip to content\nCookie settings\nDate: 2024-02-01\nCheckout Svc is cached. Checkout Service is not cached. 3 of 7 nodes are down.', 'c'],
+  ['From: Ops Desk\nValid from 2023-04-01\nEffective 2023-05-01 for EU Region.\nSubscribe | Privacy policy | Back to top\n' +
+   'We chose Kafka instead of Rabbit MQ; the rationale is throughput. We rejected Mongo. We will migrate in Q3. ' +
+   'Assuming no outage, Payments App is part of Core Platform. Search Index owns Query Cache unless overloaded, except Fridays. ' +
+   'Login Flow calls Auth API. It may not scale. Cost is approximately $5 per run. Uptime is estimated at 99.9%. Caveat: Cache Tier might lag. ' +
+   'Reportedly Batch Job uses 4 GB and 2 nodes. Possibly 12 retries. Report Tool is deprecated. Old API is superseded. ' +
+   'Fax Gateway is obsolete; Wiki Page is outdated. New Router replaces Old Router. Build Bot deprecated Legacy CI. ' +
+   'If Queue Worker blocks Ingest Svc, about 30 jobs stall. Latency was 120ms, 3.5 s and 1,200 requests. Version 2.1 shipped 7.\n' +
+   // every unit the missing-unit check knows, and every boilerplate key on its own line
+   'Limits: 5 %, 6 ms, 7 s then, 8 sec, 9 min, 10 hour, 11 day, 12 week, 13 month, 14 year, 15 kb, 16 mb, 17 gb, 18 tb, 19 usd, 20 eur, ' +
+   '21 users, 22 requests, 23 percent, 24 x faster, 25 items, 26 rows, 27 nodes, 28 ms. 29 s. 30 s, $31 and 32 apples.\n' +
+   ['Skip to content', 'Cookie notice', 'All rights reserved', 'Privacy policy', 'Terms of use', 'Subscribe now', 'Sign in', 'Log in',
+    'Menu', 'Share this', 'Back to top', 'Click here'].join('\n'), 'rules'],
+  ['Effective 2022-09-01 for all teams.\nThis note is about Search Index tuning. Released in May 2025. However Batch Job failed twice.', 'effective'],
+  ['By Ana Maria Del Rio Garcia Lopez\nRoute Map uses Geo DB.', 'long-byline']];
 
 for (const [bn, analyze] of Object.entries(backends)) {
   const r = analyze(DOC, 'doc1');
@@ -42,7 +67,32 @@ for (const [bn, analyze] of Object.entries(backends)) {
     assert.equal(analyze('   ').source.format, 'empty');
   });
   t(`${bn}: quotes escaped / valid JSON`, () => assert.equal(analyze('He said "hi" \\ there.\n').claims[0].claim, 'He said "hi" \\ there.'));
+  t(`${bn}: analyzer output is pinned to its version`, () => {
+    const outs = CORPUS.map(([text, ref]) => analyze(text, ref));
+    assert.ok(outs.every(o => o.source.analyzer === PINNED.analyzer), `records say analyzer ${outs[0].source.analyzer}, PINNED says ${PINNED.analyzer}`);
+    const fingerprint = createHash('sha256').update(outs.map(o => JSON.stringify(o)).join('\n')).digest('hex').slice(0, 16);
+    assert.equal(fingerprint, PINNED.fingerprint, `analyzer output changed (fingerprint ${fingerprint}): bump kAnalyzerVersion in src/meaning.cpp, then update PINNED`);
+  });
   t(`${bn}: dedupe`, () => assert.equal(analyze('Same thing here. Same thing here.').claims.length, 1));
+  t(`${bn}: sentence-initial pronouns and articles are not entities`, () => {
+    const s = analyze('We decided to use Postgres. The API uses Redis. It calls Ledger. However, Billing may fail.');
+    assert.deepEqual(s.entities, ['API', 'Billing', 'Ledger', 'Postgres', 'Redis']);
+    assert.deepEqual(s.relationships.map(x => `${x.subject}|${x.predicate}|${x.object}`), ['API|uses|Redis']); // "It" has no referent
+    assert.deepEqual(s.decisions[0].tags, ['Postgres']);
+  });
+  t(`${bn}: byline author only for a short line of names`, () => {
+    const a = analyze('By Ana Ray\nBilling depends on Ledger.\n');
+    assert.equal(a.source.author, 'Ana Ray'); assert.equal(a.claims.length, 1); // the byline is context, not a claim
+    assert.equal(analyze('By 2026, we will migrate Billing.\n').source.author, '');
+    assert.equal(analyze('By default, Billing retries.\n').source.author, '');
+  });
+  t(`${bn}: "about" hedges only before a number, "May" before a number is a date`, () => {
+    const c = Object.fromEntries(analyze('This guide is about Kubernetes networking. Latency is about 200 ms. Released in May 2025. Rollout may fail.').claims.map(x => [x.claim, x]));
+    assert.equal(c['This guide is about Kubernetes networking.'].review_needed, false);
+    assert.equal(c['Latency is about 200 ms.'].review_needed, true);
+    assert.equal(c['Released in May 2025.'].review_needed, false);
+    assert.equal(c['Rollout may fail.'].review_needed, true);
+  });
 }
 
 console.log(n, 'tests passed');

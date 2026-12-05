@@ -2,8 +2,12 @@
 
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad }.
 //   analyze(text, ref) -> record (sync)
-//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), list(), log(ref), exportFiles(), close()
+//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
+//     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
+//     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
+//     over stored sources in one commit that is not a version.
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
+//   reasonLoad(store) -> replays the store's version history into the reasoner (see below).
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
   const createMeaning = opts.factory || (await import(opts.module || './meaning-core.mjs')).default;
@@ -18,6 +22,7 @@ export async function loadMeaning(opts = {}) {
     try { return JSON.parse(text(M._meaning_analyze(a, b))); } finally { M._free(a); M._free(b); }
   }
 
+  const loaders = new WeakMap();  // store -> its reasonLoad (a store can only load the reasoner of its own module)
   async function openStore({ persist = null, files = null, path = '/repo' } = {}) {
     M.FS.mkdir(path);
     if (persist === 'idb') {
@@ -37,7 +42,8 @@ export async function loadMeaning(opts = {}) {
 
     async function* chunks(source) {
       if (typeof source === 'string') { for (let i = 0; i < source.length; i += 65536) yield source.slice(i, i + 65536); return; }
-      if (source instanceof Uint8Array) { yield source; return; }
+      if (source instanceof ArrayBuffer) { yield new Uint8Array(source); return; }
+      if (ArrayBuffer.isView(source)) { yield new Uint8Array(source.buffer, source.byteOffset, source.byteLength); return; }
       if (typeof source.getReader === 'function') {
         const r = source.getReader();
         try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
@@ -46,16 +52,23 @@ export async function loadMeaning(opts = {}) {
     }
     const encoder = new TextEncoder();
 
-    return {
+    const store = {
       async put(ref, source) {
         const release = await lock();
         try {
           withStr(ref, p => check(M._store_put_begin(p)));
-          // A streamed chunk may split a multi-byte character, so decode as a stream and re-encode per piece.
+          // A chunk may split a character: bytes mid-sequence (decoded as a stream) or a string between the two halves of a
+          // surrogate pair (the high half is carried to the next piece), so every piece is re-encoded whole.
           const decoder = new TextDecoder();
-          const push = str => { const b = encoder.encode(str), p = M._malloc(b.length + 1); M.HEAPU8.set(b, p); try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); } };
+          let carry = '';
+          const push = (str, final = false) => {
+            str = carry + str; carry = '';
+            if (!final && str && (str.charCodeAt(str.length - 1) & 0xfc00) === 0xd800) { carry = str.slice(-1); str = str.slice(0, -1); }
+            const b = encoder.encode(str), p = M._malloc(b.length + 1); M.HEAPU8.set(b, p);
+            try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
+          };
           for await (const c of chunks(source)) push(typeof c === 'string' ? c : decoder.decode(c, { stream: true }));
-          push(decoder.decode());
+          push(decoder.decode(), true);
           const out = text(M._store_put_end());
           if (out === null) throw new Error(text(M._store_error()));
           await sync();
@@ -65,6 +78,24 @@ export async function loadMeaning(opts = {}) {
       async get(ref) {
         const release = await lock();
         try { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); } finally { release(); }
+      },
+      // The raw source exactly as put, or null (also for records stored before sources were kept, until put again).
+      async source(ref) {
+        const release = await lock();
+        try {
+          const p = withStr(ref, r => M._store_source(r));
+          return p ? new TextDecoder().decode(M.HEAPU8.subarray(p, p + M._store_ret_len())) : null;
+        } finally { release(); }
+      },
+      // Re-analyzes stored sources (one ref, or all) with this analyzer; returns the commit id or 'unchanged'.
+      async reanalyze(ref = '') {
+        const release = await lock();
+        try {
+          const out = withStr(ref, p => text(M._store_reanalyze(p)));
+          if (out === null) throw new Error(text(M._store_error()));
+          await sync();
+          return out;
+        } finally { release(); }
       },
       async *list() {
         const release = await lock();
@@ -95,16 +126,42 @@ export async function loadMeaning(opts = {}) {
       },
       async close() { const release = await lock(); try { await sync(); M._store_close(); } finally { release(); } },
     };
+    loaders.set(store, async () => {
+      const release = await lock();
+      try { const o = text(M._store_reason_load()); if (o === null) throw new Error(text(M._store_error())); return JSON.parse(o); } finally { release(); }
+    });
+    return store;
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
-  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs on the fork)
-  const reason = (op, ...args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
-  // Replace the reasoner's knowledge with the latest record of every source in a git store.
+  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
+  const call = (op, args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
+  // traverse/impact results mostly repeat hops (a node's path is its parent's path plus one hop), so they come over as
+  // "<op>.compact": each hop once, and per node [entity, depth, parent node, hop]. This rebuilds exactly what the plain op's
+  // JSON would parse to, with every path holding its own copies of the hops.
+  const copy = v => {
+    if (v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map(copy);
+    const o = {}; for (const k in v) o[k] = copy(v[k]); return o;
+  };
+  const expand = ({ hops, nodes }) => {
+    const via = new Array(nodes.length);  // per node: its path's hops, shared templates
+    return nodes.map(([entity, depth, parent, hop], i) => {
+      via[i] = parent < 0 ? [hops[hop]] : [...via[parent], hops[hop]];
+      return { entity, depth, path: via[i].map(copy) };
+    });
+  };
+  const reason = (op, ...args) => {
+    if (!/^(fork\.)?(traverse|impact)$/.test(op)) return call(op, args);
+    const r = call(op + '.compact', args);
+    return r.hops ? expand(r) : r;  // an error object passes through as it is
+  };
+  // Replace the reasoner's knowledge with a git store's history: every version of every source, oldest first, each with its
+  // commit and time (as the session that stored them would have added them), current knowledge being each source's latest
+  // record. So history, introduced and "what changed" survive a reload. Returns stats. The store must come from this module.
   async function reasonLoad(store) {
-    const recs = []; for await (const rec of store.list()) recs.push(rec);
-    reason('reset');
-    for (const rec of recs) { let head = {}; for await (const v of store.log(rec.source.ref)) { head = v; break; } reason('add', head.commit || '', head.time || 0, JSON.stringify(rec)); }
-    return reason('stats');
+    const load = loaders.get(store);
+    if (!load) throw new Error('reasonLoad: the store was not opened by this module');
+    return load();
   }
   return { analyze, openStore, reason, reasonLoad };
 }

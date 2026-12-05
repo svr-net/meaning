@@ -12,7 +12,7 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 .chip{font:inherit;padding:.2em .6em;margin:.2em .3em .2em 0;border:1px solid #888;border-radius:1em;background:none;color:inherit;cursor:pointer}.ans{border-left:3px solid #48c;padding:.3em .8em;margin:.5em 0}.warn{color:#a40}.dep{color:#888;text-decoration:line-through}#status{font-weight:bold}small{color:#666}
 </style></head><body>
 <h1>Meaning</h1>
-<p>Paste raw text, JSON, CSV or logs. A C++ core (WebAssembly) inspects the format, normalizes it, extracts claims, decisions, caveats, entities and relationships, each with provenance. Records are committed to a git repository (libgit2 compiled to WebAssembly, persisted in this browser's IndexedDB); every changed source becomes a new commit.</p>
+<p>Paste raw text, JSON, CSV or logs. A C++ core (WebAssembly) inspects the format, normalizes it, extracts claims, decisions, caveats, entities and relationships, each with provenance. Each source and its analysis are committed to a git repository (libgit2 compiled to WebAssembly, persisted in this browser's IndexedDB); every changed source becomes a new version, and stored sources can be re-analyzed when the analyzer improves.</p>
 <div id="status">Loading WebAssembly…</div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)">
 <textarea id="src" placeholder="Paste source here"></textarea>
@@ -20,7 +20,7 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <button id="clear">Reset store</button>
 <h2>FineWeb-Edu samples</h2><div id="fw"><small>Loading list…</small></div>
 <h2>Result</h2><div id="out"><small>Nothing yet.</small></div>
-<h2>Store</h2><div id="store"></div>
+<h2>Store</h2><div id="store"></div><button id="reanalyze" disabled>Re-analyze stored sources</button> <small id="reanote"></small>
 <h2>Reasoning</h2>
 <p>Because records are typed, linked to provenance and versioned, they can be reasoned over deterministically (C++/WebAssembly, no LLM). <b>Supersession</b>: a newer assertion marks older entities stale. <b>Conflicts</b>: different sources disagreeing about the same entity. <b>Guardrails</b>: caveats and constraints discount confidence. <b>Impact</b>: multi-hop dependency traversal. <b>Evolution</b>: what changed between versions of a source (kept for this session). Every answer cites source, commit and provenance.</p>
 <button id="demo" disabled>Load demo sources</button><small>Stores three small sources (one in two versions) to try the questions below.</small>
@@ -36,7 +36,7 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 import { loadMeaning } from './meaning.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
-let analyze = null, store = null, last = null, reason = null;
+let analyze = null, store = null, last = null, reason = null, reasonLoad = null, ANALYZER = '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function rows(items) {
   if (!items.length) return '<small>none</small>';
@@ -102,17 +102,27 @@ async function showStore() {
   const recs = [];
   for await (const rec of store.list()) recs.push(rec);
   const html = [];
+  let outdated = 0, sourceless = 0; // older-analyzer records with and without a stored source
   for (const rec of recs) {
     const versions = []; for await (const v of store.log(rec.source.ref)) versions.push(v);
-    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td><small>${esc(versions[0].commit.slice(0, 8))} ${new Date(versions[0].time * 1000).toISOString()}</small></td><td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td></tr>`);
+    if (rec.source.analyzer !== ANALYZER) { if (await store.source(rec.source.ref) !== null) outdated++; else sourceless++; }
+    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td>${esc(rec.source.analyzer || 'old')}</td><td><small>${versions.length ? esc(versions[0].commit.slice(0, 8)) + ' ' + new Date(versions[0].time * 1000).toISOString() : '?'}</small></td><td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td></tr>`);
   }
-  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Versions</th><th>Latest commit</th><th>Records</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
+  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Versions</th><th>Analyzer</th><th>Latest commit</th><th>Records</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
     '<p><small>Backend: git repo store (libgit2 in WebAssembly, IndexedDB)</small></p>';
+  $('reanalyze').disabled = !outdated;
+  $('reanote').textContent = [outdated && `${outdated} record(s) from an older analyzer can be re-analyzed with analyzer ${ANALYZER}.`,
+    sourceless && `${sourceless} record(s) were stored before sources were kept: store the same source again, then re-analyze.`].filter(Boolean).join(' ');
   await showReason();
 }
-const commit = async (r, text, rec) => {
+// The reasoner gets the record and commit time the store holds, so this session reasons over what a reload would load.
+const commit = async (r, text) => {
   const c = await store.put(r, new Blob([text]).stream());
-  if (c !== 'unchanged') reason('add', c, Math.floor(Date.now() / 1000), JSON.stringify(rec || analyze(text, r)));
+  if (c !== 'unchanged') {
+    let time = Math.floor(Date.now() / 1000);
+    for await (const v of store.log(r)) { time = v.time; break; }
+    reason('add', c, time, JSON.stringify(await store.get(r)));
+  }
   return c;
 };
 $('demo').onclick = async () => { for (const [r, t] of DEMO) await commit(r, t); $('status').textContent = 'Demo sources stored.'; await showStore(); };
@@ -121,14 +131,21 @@ $('ask').onclick = () => {
   $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') + '</div>';
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
+$('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { last = analyze($('src').value, $('ref').value.trim()); render(last); $('save').disabled = false; };
 $('save').onclick = async () => {
-  const c = await commit(last.source.ref, $('src').value, last);
-  $('status').textContent = c === 'unchanged' ? 'Unchanged; no commit.' : 'Committed ' + c.slice(0, 8);
+  const c = await commit(last.source.ref, $('src').value);
+  $('status').textContent = c === 'unchanged' ? 'Source unchanged; no new version.' : 'Committed ' + c.slice(0, 8);
   await showStore();
 };
-$('clear').onclick = async () => { await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
+// Re-analysis replaces stored analyses without adding versions; records stored before sources were kept are skipped until put again.
+$('reanalyze').onclick = async () => {
+  const c = await store.reanalyze();
+  $('status').textContent = c === 'unchanged' ? 'Nothing to re-analyze.' : 'Re-analyzed in ' + c.slice(0, 8);
+  await reasonLoad(store); await showStore();
+};
+$('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } }).then(async m => { analyze = m.analyze; reason = m.reason; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; })
+loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>
