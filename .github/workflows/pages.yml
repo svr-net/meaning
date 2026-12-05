@@ -4,10 +4,9 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+# Least privilege: every job can only read the repository; only deploy can publish Pages (pages + OIDC token).
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   # A PR run only cancels older runs of the same PR. Deploys share one queue and are never cancelled midway, by each other or by PRs.
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
@@ -17,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
       - uses: docker/setup-buildx-action@v3
       - name: Build, test (wasm + native) and export site with cached layers
         uses: docker/build-push-action@v6
@@ -29,8 +30,7 @@ jobs:
           outputs: type=local,dest=_site
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - uses: actions/configure-pages@v5
-        if: github.event_name != 'pull_request'
+      # (No configure-pages step: it reads Pages settings for static site generators, needs Pages access, and nothing here uses it.)
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
@@ -39,6 +39,9 @@ jobs:
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     outputs:
       page_url: ${{ steps.d.outputs.page_url }}
     environment:
@@ -52,9 +55,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      # npm ci installs exactly what package-lock.json records (version and integrity hash) and runs no install scripts.
+      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
       - name: Run page e2e against deployed site
-        run: node tests/page-e2e.mjs "${{ needs.deploy.outputs.page_url }}"
+        env:
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
+        run: node tests/page-e2e.mjs "$PAGE_URL"
