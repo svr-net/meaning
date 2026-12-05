@@ -10,6 +10,7 @@ Turn raw data into reusable meaning: inspect and normalize a source, extract cla
 
 Native check: `g++ -std=c++17 -DMEANING_MAIN src/meaning.cpp -o meaning && echo "A depends on B." | ./meaning ref`
 - `src/reason.cpp` – deterministic reasoning in C++ (same wasm module; no LLM): entity/alias resolution, current-vs-history queries, per-source version diffs, supersession, caveat/constraint-aware confidence, conflict detection, multi-hop `traverse`/`impact`, what-if `fork`/`violations`/`merge`, and rule-based `ask`. Results cite source, commit and provenance. JS only forwards: `reason(op, ...args)` and `reasonLoad(store)`.
+- `src/actor.cpp` – lock-free virtual-actor runtime used by every reasoning walk/pipeline (conflict scan, level-synchronous `traverse`/`impact`, `ingest_batch`): Treiber-stack mailboxes of malloc'd messages (compare-exchange push, exchange-all drain), lazily CAS-activated actor cells, CAS-claimed scheduling, spin-wait barriers where waiters help-drain. Native builds add up to 3 worker threads (`-pthread`); wasm runs actors inline. Output is deterministic. `perf` and `bench` ops expose counters and an inline-vs-pool benchmark (shown on the page).
 
 ## Interactive page (GitHub Pages)
 `.github/workflows/pages.yml` builds via Docker, runs the tests, and deploys `index.html`, `meaning.js`, `meaning-core.mjs` and `meaning-core.wasm` to GitHub Pages. Enable it under Settings > Pages > Source: GitHub Actions.

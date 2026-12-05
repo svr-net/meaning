@@ -5,6 +5,9 @@
 #include <cmath>
 #include <initializer_list>
 #include <map>
+#include <set>
+
+#include "actor.cpp"
 
 namespace {
 
@@ -295,25 +298,56 @@ Supers supersessions(KB& kb) {
 }
 
 struct Conf { std::vector<std::string> ents; std::string reason; const Fact *a = nullptr, *b = nullptr; const Edge* edge = nullptr; };
+// Op timers for the page's performance diagnostics.
+struct OpStat { uint64_t calls = 0, ns = 0, msgs = 0; };
+std::map<std::string, OpStat>& opstats() { static std::map<std::string, OpStat> m; return m; }
+struct Timer {
+  const char* name;
+  std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+  uint64_t sent0 = actor::stats().sent.load();
+  explicit Timer(const char* n) : name(n) {}
+  ~Timer() {
+    auto& o = opstats()[name];
+    o.calls++;
+    o.ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    o.msgs += actor::stats().sent.load() - sent0;
+  }
+};
+
+// Conflict scan: one virtual actor per fact i compares it with every later fact and writes only to its own slot, so no sharing, no locks.
+struct ConfJob { const std::vector<const Fact*>* cur; const std::vector<Skel>* sk; std::vector<std::vector<Conf>>* out; };
+void conf_scan(void* ctx, uintptr_t i, uintptr_t) {
+  auto& J = *(ConfJob*)ctx;
+  const auto& cur = *J.cur;
+  const Fact& a = *cur[i];
+  for (size_t j = i + 1; j < cur.size(); j++) {
+    const Fact& b = *cur[j];
+    if (a.source == b.source) continue;
+    Conf c;
+    for (auto& t : a.ents) if (has_ent(b, t)) c.ents.push_back(t);
+    if (c.ents.empty()) continue;
+    const Skel &x = (*J.sk)[i], &y = (*J.sk)[j];
+    if (x.key != y.key) continue;
+    if (a.valid_from.size() >= 4 && b.valid_from.size() >= 4 && a.valid_from.compare(0, 4, b.valid_from, 0, 4) != 0) continue;
+    c.reason = x.neg != y.neg ? "polarity" : (x.nums != y.nums ? "value" : "");
+    if (c.reason.empty()) continue;
+    c.a = &a; c.b = &b;
+    (*J.out)[i].push_back(c);
+  }
+}
 std::vector<Conf> conflicts(KB& kb) {
-  std::vector<Conf> out;
+  Timer timer("conflicts");
   std::vector<const Fact*> cur;
   for (auto& f : kb.facts) if (f.current && f.kind != "caveat") cur.push_back(&f);
-  for (size_t i = 0; i < cur.size(); i++)
-    for (size_t j = i + 1; j < cur.size(); j++) {
-      const Fact &a = *cur[i], &b = *cur[j];
-      if (a.source == b.source) continue;
-      Conf c;
-      for (auto& t : a.ents) if (has_ent(b, t)) c.ents.push_back(t);
-      if (c.ents.empty()) continue;
-      Skel x = skeleton(a.text), y = skeleton(b.text);
-      if (x.key != y.key) continue;
-      if (a.valid_from.size() >= 4 && b.valid_from.size() >= 4 && a.valid_from.compare(0, 4, b.valid_from, 0, 4) != 0) continue;
-      c.reason = x.neg != y.neg ? "polarity" : (x.nums != y.nums ? "value" : "");
-      if (c.reason.empty()) continue;
-      c.a = &a; c.b = &b;
-      out.push_back(c);
-    }
+  std::vector<Skel> sk;
+  for (auto f : cur) sk.push_back(skeleton(f->text));
+  std::vector<std::vector<Conf>> per(cur.size());
+  ConfJob job{&cur, &sk, &per};
+  std::atomic<long> done{0};
+  for (size_t i = 0; i < cur.size(); i++) actor::send(i, conf_scan, &job, i, 0, &done);
+  actor::wait(done);
+  std::vector<Conf> out;  // slot order == the sequential order, so results are deterministic
+  for (auto& v : per) out.insert(out.end(), v.begin(), v.end());
   for (auto& e : kb.edges) if (e.current && e.pred == "contradicts") { Conf c; c.ents = {e.subj, e.obj}; c.reason = "asserted"; c.edge = &e; out.push_back(c); }
   return out;
 }
@@ -325,7 +359,35 @@ std::string conf_key(const Conf& c) { return c.reason + "|" + (c.a ? c.a->id : c
 
 struct Hop { const Edge* edge; std::string from, to; };
 struct Reach { std::string entity; int depth; std::vector<Hop> path; };
+// Level-synchronous BFS. Each frontier node is handled by a virtual actor; actors claim newly reached nodes by compare-exchange-min on
+// an atomic key (frontier position << 32 | adjacency slot) in unmanaged node cells, which reproduces the sequential discovery order
+// exactly. The first claimer pushes the node onto a lock-free "touched" stack; the caller spin-waits on the level barrier.
+struct WNode { std::atomic<uint64_t> claim{~0ULL}; std::atomic<WNode*> next_touched{nullptr}; int idx = 0, depth = -1, parent = -1, via = -1; };
+struct Walk {
+  WNode* nodes;
+  const std::vector<std::vector<std::pair<int, int>>>* adj;  // per node: (edge index, neighbour)
+  const std::vector<int>* frontier;
+  std::atomic<WNode*> touched{nullptr};
+};
+void expand(void* ctx, uintptr_t p, uintptr_t) {
+  Walk& W = *(Walk*)ctx;
+  const auto& list = (*W.adj)[(*W.frontier)[p]];
+  for (size_t k = 0; k < list.size(); k++) {
+    WNode& t = W.nodes[list[k].second];
+    if (t.depth >= 0) continue;
+    uint64_t key = ((uint64_t)p << 32) | k, cur = t.claim.load(std::memory_order_relaxed);
+    if (cur == ~0ULL) {
+      if (t.claim.compare_exchange_strong(cur, key, std::memory_order_acq_rel)) {
+        WNode* head = W.touched.load(std::memory_order_relaxed);
+        do { t.next_touched.store(head, std::memory_order_relaxed); } while (!W.touched.compare_exchange_weak(head, &t, std::memory_order_release, std::memory_order_relaxed) && ++actor::stats().cas_retries);
+        continue;
+      }
+    }
+    while (key < cur && !t.claim.compare_exchange_weak(cur, key, std::memory_order_acq_rel)) actor::stats().cas_retries++;
+  }
+}
 std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& preds, const std::string& dir, int maxd) {
+  Timer timer("traverse");
   std::string start = resolve(kb, name);
   std::set<std::string> want;
   size_t p = 0;
@@ -335,28 +397,48 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
     if (e > p) want.insert(predicate_of(preds.substr(p, e - p)));
     p = e + 1;
   }
-  std::map<std::string, std::vector<Hop>> seen{{start, {}}};
-  std::vector<Reach> out;
-  std::vector<std::string> frontier{start};
-  for (int d = 1; d <= maxd && !frontier.empty(); d++) {
-    std::vector<std::string> next;
-    for (auto& n : frontier)
-      for (auto& e : kb.edges) {
-        if (!e.current || (!want.empty() && !want.count(e.pred))) continue;
-        std::vector<std::string> hops;
-        if (dir != "in" && e.subj == n) hops.push_back(e.obj);
-        if (dir != "out" && e.obj == n) hops.push_back(e.subj);
-        for (auto& to : hops) {
-          if (seen.count(to)) continue;
-          auto path = seen[n];
-          path.push_back({&e, n, to});
-          seen[to] = path;
-          next.push_back(to);
-          out.push_back({to, d, path});
-        }
-      }
-    frontier = next;
+  std::map<std::string, int> id;
+  std::vector<std::string> names;
+  auto node = [&](const std::string& n) { auto it = id.emplace(n, (int)names.size()); if (it.second) names.push_back(n); return it.first->second; };
+  node(start);
+  std::vector<std::vector<std::pair<int, int>>> adj;
+  for (size_t i = 0; i < kb.edges.size(); i++) {
+    const Edge& e = kb.edges[i];
+    if (!e.current || (!want.empty() && !want.count(e.pred))) continue;
+    int s = node(e.subj), o = node(e.obj);
+    adj.resize(names.size());
+    if (dir != "in") adj[s].push_back({(int)i, o});
+    if (dir != "out") adj[o].push_back({(int)i, s});
   }
+  adj.resize(names.size());
+  WNode* nodes = new WNode[names.size()];  // unmanaged cells shared by the actors
+  for (size_t i = 0; i < names.size(); i++) nodes[i].idx = (int)i;
+  nodes[0].depth = 0;
+  std::vector<Reach> out;
+  std::vector<int> frontier{0};
+  for (int d = 1; d <= maxd && !frontier.empty(); d++) {
+    Walk W{nodes, &adj, &frontier};
+    std::atomic<long> done{0};
+    for (size_t i = 0; i < frontier.size(); i++) actor::send((uint64_t)frontier[i], expand, &W, i, 0, &done);
+    actor::wait(done);  // level barrier
+    std::vector<WNode*> found;
+    for (WNode* t = W.touched.load(std::memory_order_acquire); t; t = t->next_touched.load(std::memory_order_relaxed)) found.push_back(t);
+    std::sort(found.begin(), found.end(), [](WNode* a, WNode* b) { return a->claim.load() < b->claim.load(); });
+    for (WNode* t : found) {
+      uint64_t key = t->claim.load();
+      int par = frontier[key >> 32];
+      t->depth = d;
+      t->parent = par;
+      t->via = adj[par][key & 0xffffffffu].first;
+      Reach r{names[t->idx], d, {}};
+      for (WNode* c = t; c->parent >= 0; c = &nodes[c->parent]) r.path.push_back({&kb.edges[c->via], names[c->parent], names[c->idx]});
+      std::reverse(r.path.begin(), r.path.end());
+      out.push_back(std::move(r));
+    }
+    frontier.clear();
+    for (WNode* t : found) frontier.push_back(t->idx);
+  }
+  delete[] nodes;
   return out;
 }
 std::string js(const Reach& r) {
@@ -550,6 +632,93 @@ std::vector<std::string> split(const std::string& s, size_t limit) {
   return v;
 }
 
+
+// ---- parallel ingest pipeline and performance diagnostics ----
+struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; };
+void ingest_one(void* ctx, uintptr_t i, uintptr_t) {
+  IngestJob& j = *(IngestJob*)ctx;
+  const auto& d = (*j.docs)[i];
+  (*j.json)[i] = analyze_impl(d[3], d[0]);
+  Parser p((*j.json)[i]);
+  (*j.parsed)[i] = p.val();
+}
+// docs separated by \x1e, each "ref \t commit \t time \t text". Analysis + parsing run as one actor per document; the KB update stays ordered.
+std::string ingest_batch(KB& kb, const std::string& arg) {
+  Timer timer("ingest_batch");
+  std::vector<std::vector<std::string>> docs;
+  size_t p = 0;
+  while (p <= arg.size()) {
+    size_t e = arg.find('\x1e', p);
+    if (e == std::string::npos) e = arg.size();
+    if (e > p) { auto v = split(arg.substr(p, e - p), 4); v.resize(4); docs.push_back(v); }
+    p = e + 1;
+  }
+  std::vector<std::string> json(docs.size());
+  std::vector<J> parsed(docs.size());
+  IngestJob job{&docs, &json, &parsed};
+  std::atomic<long> done{0};
+  for (size_t i = 0; i < docs.size(); i++) actor::send(1000003 + i, ingest_one, &job, i, 0, &done);
+  actor::wait(done);
+  int bad = 0;
+  for (size_t i = 0; i < docs.size(); i++) {
+    if (parsed[i].t != 'o') { bad++; continue; }
+    add_record(kb, parsed[i], docs[i][1], atol(docs[i][2].c_str()));
+  }
+  return "{\"docs\":" + std::to_string(docs.size()) + ",\"bad\":" + std::to_string(bad) + ",\"facts\":" + std::to_string(kb.facts.size()) + "}";
+}
+
+std::string perf_json() {
+  auto& s = actor::stats();
+  std::vector<std::string> ops;
+  for (auto& kv : opstats())
+    ops.push_back("{\"op\":" + q(kv.first) + ",\"calls\":" + std::to_string(kv.second.calls) + ",\"ms\":" + num(kv.second.ns / 1e6) + ",\"messages\":" + std::to_string(kv.second.msgs) + "}");
+  return "{\"workers\":" + std::to_string(actor::workers()) + ",\"sent\":" + std::to_string(s.sent.load()) + ",\"handled\":" + std::to_string(s.handled.load()) +
+         ",\"activations\":" + std::to_string(s.activations.load()) + ",\"schedules\":" + std::to_string(s.schedules.load()) + ",\"cas_retries\":" + std::to_string(s.cas_retries.load()) +
+         ",\"spins\":" + std::to_string(s.spins.load()) + ",\"helped\":" + std::to_string(s.helped.load()) + ",\"ops\":" + arr(ops) + "}";
+}
+
+// Deterministic synthetic workload: n-node dependency graph plus facts across two sources; runs it with the caller alone and with
+// the actor pool, checks both give byte-identical results and reports timings and runtime counters.
+std::string bench(int n) {
+  if (n < 100) n = 100;
+  if (n > 200000) n = 200000;
+  KB kb;
+  int nf = std::min(n / 10, 2000);
+  for (int i = 0; i < n; i++) {
+    Edge e; e.id = "e" + std::to_string(i); e.subj = "N" + std::to_string(i); e.pred = "depends_on"; e.obj = "N" + std::to_string((i + 1) % n); e.source = "bench"; kb.edges.push_back(e);
+    Edge f = e; f.id = "x" + std::to_string(i); f.obj = "N" + std::to_string((i * 7 + 3) % n); kb.edges.push_back(f);
+  }
+  for (int i = 0; i < nf; i++) {
+    Fact f; f.id = "f" + std::to_string(i); f.kind = "claim"; f.status = "asserted"; f.conf = 0.9; f.source = i % 2 ? "B" : "A"; f.time = 1;
+    f.valid_from = "2024-01-01"; f.ents = {"E" + std::to_string(i % 39)};
+    f.text = std::string("E") + std::to_string(i % 39) + (i % 3 ? " listens on port " : " does not listen on port ") + std::to_string(8000 + i % 5);
+    kb.facts.push_back(f);
+  }
+  auto sig = [&](std::string& s, double& ms, uint64_t& msgs, uint64_t& retries, uint64_t& spins, uint64_t& helped) {
+    auto& st = actor::stats();
+    uint64_t m0 = st.sent, r0 = st.cas_retries, s0 = st.spins, h0 = st.helped;
+    auto t0 = std::chrono::steady_clock::now();
+    size_t nc = conflicts(kb).size();
+    auto reach = traverse(kb, "N0", "depends_on", "out", 1000000);
+    uint64_t h = 1469598103934665603ULL;
+    for (auto& r : reach) { for (char c : r.entity) h = (h ^ (unsigned char)c) * 1099511628211ULL; h = (h ^ (uint64_t)r.depth) * 1099511628211ULL; }
+    ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    msgs = st.sent - m0; retries = st.cas_retries - r0; spins = st.spins - s0; helped = st.helped - h0;
+    s = std::to_string(nc) + ":" + std::to_string(reach.size()) + ":" + std::to_string(h);
+  };
+  std::string s1, s2; double t1, t2; uint64_t m1, r1, p1, h1, m2, r2, p2, h2;
+  actor::workers();
+  actor::inline_only() = true;
+  sig(s1, t1, m1, r1, p1, h1);
+  actor::inline_only() = false;
+  sig(s2, t2, m2, r2, p2, h2);
+  auto run = [&](const char* name, double ms, uint64_t m, uint64_t r, uint64_t sp, uint64_t h) {
+    return std::string("{\"mode\":\"") + name + "\",\"ms\":" + num(ms) + ",\"messages\":" + std::to_string(m) + ",\"cas_retries\":" + std::to_string(r) + ",\"spins\":" + std::to_string(sp) + ",\"helped\":" + std::to_string(h) + "}";
+  };
+  return "{\"nodes\":" + std::to_string(n) + ",\"facts\":" + std::to_string(nf) + ",\"workers\":" + std::to_string(actor::workers()) + ",\"identical\":" + (s1 == s2 ? "true" : "false") +
+         ",\"signature\":" + q(s1) + ",\"runs\":" + arr({run("caller only", t1, m1, r1, p1, h1), run("actor pool", t2, m2, r2, p2, h2)}) + "}";
+}
+
 std::string reason_impl(std::string op, const std::string& arg) {
   KB* kb = &g_kb;
   if (op.rfind("fork.", 0) == 0) {
@@ -570,6 +739,9 @@ std::string reason_impl(std::string op, const std::string& arg) {
     add_record(*kb, j, v[op == "add" ? 0 : 1], atol(v[op == "add" ? 1 : 2].c_str()));
     return "{\"facts\":" + std::to_string(kb->facts.size()) + "}";
   }
+  if (op == "ingest_batch") return ingest_batch(*kb, arg);
+  if (op == "perf") return perf_json();
+  if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) names.insert(kv.second);

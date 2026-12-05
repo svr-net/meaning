@@ -28,6 +28,10 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <h3>Ask</h3>
 <input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button>
 <div id="qs"></div><div id="ans"></div>
+<h3>Performance diagnostics</h3>
+<p><small>Walks and pipelines (conflict scan, multi-hop traversal, batch ingest) run as virtual actors in C++: lock-free mailboxes, compare-exchange scheduling, spin-wait barriers on unmanaged memory. In this WebAssembly build there are no threads, so actors run inline in the caller's spin loop (workers = 0); native builds add worker threads. Results are identical either way.</small></p>
+<button id="bench" disabled>Run benchmark</button> <span id="benchnote"></span>
+<div id="perf"></div>
 <script type="module">
 import { loadMeaning } from './meaning.js';
 const $ = id => document.getElementById(id);
@@ -80,7 +84,19 @@ async function showReason() {
   $('concepts').innerHTML = `<h3>Supersession</h3>` + (sup.supersedes.length ? '<ul>' + sup.supersedes.map(x => `<li>${esc(x.newer)} supersedes <span class="dep">${esc(x.older)}</span> ${ref(x.evidence)}</li>`).join('') + '</ul>' : '<small>none</small>') +
     `<h3>Conflicts</h3>` + (conf.length ? '<ul>' + conf.map(c => `<li class="warn">${esc(c.reason)} on ${c.entities.map(esc).join(', ')}: “${esc(c.a.text || '')}” ${ref(c.a)} vs “${esc(c.b ? c.b.text : '')}” ${c.b ? ref(c.b) : ''}</li>`).join('') + '</ul>' : '<small>none</small>') +
     `<h3>Impact (multi-hop)</h3>` + (h.length ? '<ul>' + h.join('') + '</ul>' : '<small>no dependencies found</small>');
+  showPerf();
 }
+function showPerf(b) {
+  const p = reason('perf');
+  $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Messages</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
+    `<p><small>Workers: ${p.workers} · sent ${p.sent} · handled ${p.handled} · actors activated ${p.activations} · schedules ${p.schedules} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
+    (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Actor messages</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');
+}
+$('bench').onclick = () => {
+  const b = reason('bench', 20000);
+  $('benchnote').textContent = `${b.nodes} nodes, ${b.facts} facts · results identical: ${b.identical}${b.workers ? '' : ' · no worker threads in this build'}`;
+  showPerf(b);
+};
 async function showStore() {
   const recs = [];
   for await (const rec of store.list()) recs.push(rec);
@@ -111,6 +127,6 @@ $('save').onclick = async () => {
   await showStore();
 };
 $('clear').onclick = async () => { await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
-loadMeaning().then(async m => { analyze = m.analyze; reason = m.reason; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; })
+loadMeaning().then(async m => { analyze = m.analyze; reason = m.reason; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

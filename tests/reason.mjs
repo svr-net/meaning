@@ -122,6 +122,16 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(none.intent, 'unknown'); assert.match(none.answer, /Known entities/);
   });
 
+  T('actors: parallel ingest_batch equals serial ingest; bench is deterministic; perf counters add up', () => {
+    const docs = [['arch', 'c1', 100, ARCH1], ['ops', 'c2', 200, OPS], ['arch', 'c3', 300, ARCH2]];
+    const serial = B.run([...docs.map(d => ing(...d)), ['conflicts'], ['impact', 'Ledger DB', '5'], ['stats']]).slice(3);
+    const batch = B.run([['ingest_batch', docs.map(d => d.join('\t')).join('\x1e')], ['conflicts'], ['impact', 'Ledger DB', '5'], ['stats']]);
+    assert.equal(batch[0].docs, 3); assert.equal(batch[0].bad, 0); assert.deepEqual(batch.slice(1), serial);
+    const [b, p] = B.run([['bench', '2000'], ['perf']]);
+    assert.equal(b.identical, true); assert.equal(b.runs.length, 2); assert.ok(b.runs[0].messages > 0 && b.runs[0].messages === b.runs[1].messages);
+    assert.equal(p.sent, p.handled); assert.ok(p.activations >= 1 && p.activations <= 256); assert.ok(p.ops.some(o => o.op === 'traverse' && o.messages > 0));
+  });
+
   T('unknown op and empty store are safe', () => {
     const o = B.run([['bogus'], ['stats'], ['conflicts'], ['impact', 'Nobody Here', '3'], ['ask', 'what is stale?'], ['history', 'nope']]);
     assert.equal(o[0].error, 'unknown op'); assert.equal(o[1].facts, 0); assert.deepEqual(o[2], []); assert.deepEqual(o[3], []); assert.match(o[4].answer, /Nothing/); assert.deepEqual(o[5], []);
