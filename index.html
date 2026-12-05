@@ -9,6 +9,9 @@ select{width:100%;font:inherit;padding:.3em}
 textarea,input{width:100%;box-sizing:border-box;font:inherit;padding:.5em}textarea{height:12em}
 button{font:inherit;padding:.5em 1em;margin:.5em .5em .5em 0}
 table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #ccc;padding:.3em .5em;text-align:left;vertical-align:top}
+.tag{display:inline-block;font-size:.8em;padding:0 .5em;border-radius:.8em;border:1px solid currentColor;margin-right:.3em;white-space:nowrap}.t-direct,.t-scope_overlap,.t-asserted{color:#b30}.t-scope_conditional,.t-modality{color:#27a}.t-explicit,.t-update,.t-owner_change{color:#7a3}.t-aging{color:#a80}
+.add{color:#283}.del{color:#a33}.mod{color:#a70}ul.diff{list-style:none;padding-left:.5em}ul.proof{padding-left:1.2em}ul.proof li{margin:.15em 0}.ok{color:#283}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.4em .8em;margin:.5em 0}.form label{font-size:.9em}.form input,.form select{padding:.3em}details>summary{cursor:pointer}
 .chip{font:inherit;padding:.2em .6em;margin:.2em .3em .2em 0;border:1px solid #888;border-radius:1em;background:none;color:inherit;cursor:pointer}.ans{border-left:3px solid #48c;padding:.3em .8em;margin:.5em 0}.warn{color:#a40}.dep{color:#888;text-decoration:line-through}#status{font-weight:bold}small{color:#666}
 </style></head><body>
 <h1>Meaning</h1>
@@ -22,9 +25,37 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <h2>Result</h2><div id="out"><small>Nothing yet.</small></div>
 <h2>Store</h2><div id="store"></div><button id="reanalyze" disabled>Re-analyze stored sources</button> <small id="reanote"></small>
 <h2>Reasoning</h2>
-<p>Because records are typed, linked to provenance and versioned, they can be reasoned over deterministically (C++/WebAssembly, no LLM). <b>Supersession</b>: a newer assertion marks older entities stale. <b>Conflicts</b>: different sources disagreeing about the same entity. <b>Guardrails</b>: caveats and constraints discount confidence. <b>Impact</b>: multi-hop dependency traversal. <b>Evolution</b>: what changed between versions of a source (kept for this session). Every answer cites source, commit and provenance.</p>
-<button id="demo" disabled>Load demo sources</button><small>Stores three small sources (one in two versions) to try the questions below.</small>
+<p>Because records are typed, linked to provenance and versioned, they can be reasoned over deterministically (C++/WebAssembly, no LLM). Every answer cites source, commit and provenance.</p>
+<ul>
+<li><b>Supersession</b>: hard overrides (an explicit <i>supersedes</i>, a later figure for the same attribute, a new owner), each with the superseding commit and what changed; soft aging of old observations nothing has replaced.</li>
+<li><b>Conflicts</b>: sources disagreeing about an entity in the same period, typed: <i>direct</i> and <i>scope overlap</i> are contradictions; <i>scope conditional</i> (EU vs US) and <i>modality</i> (a proposal vs a fact) are context, not contradictions.</li>
+<li><b>Guardrails</b>: caveats, rules and constraints discount confidence, also when inherited along dependencies and measurements; each discount is listed.</li>
+<li><b>Impact</b>: weighted multi-hop walks (a hedged dependency weakens the path), with blast radius, critical path, weakest hop, constraints on the way and cycles.</li>
+<li><b>Evolution</b>: semantic diffs: what a commit added, removed or modified (values, scope, confidence), and which conflicts it opened or resolved; after storing or re-analyzing, whether a change came from editing the source or from the analyzer.</li>
+</ul>
+<button id="demo" disabled>Load demo sources</button><small>Stores small engineering notes in six commits (one source in two versions) to try everything below.</small>
+<h3>Changes</h3><div id="changes"><small>Store a new version of a source, or re-analyze, to see what changed in its meaning.</small></div>
 <div id="concepts"><small>Store some sources to see reasoning.</small></div>
+<h3>Evolution between commits</h3>
+<div id="evopick"></div><div id="evo"><small>Store some sources to compare commits.</small></div>
+<h3>Store audit</h3><div id="audit"><small>Store some sources to audit them.</small></div>
+<h3>Query</h3>
+<p><small>Composable filters over the knowledge (every one given must hold). The form writes the JSON below; edit it directly for more (<code>reachable_from</code>, <code>added_between</code>, <code>conflict_type</code>, <code>scope</code> with any dimension, <code>limit</code>).</small></p>
+<div class="form" id="selform">
+<label>Entity <input id="f-entity" placeholder="name, alias or id"></label>
+<label>Kind <select id="f-kind"><option value="">any</option><option>claim</option><option>decision</option><option>caveat</option><option>relationship</option></select></label>
+<label>Predicate <select id="f-predicate"><option value="">any</option><option>depends_on</option><option>blocks</option><option>mitigates</option><option>supersedes</option><option>constrains</option><option>contradicts</option><option>measures</option><option>part_of</option><option>uses</option><option>owns</option><option>calls</option></select></label>
+<label>Modality <select id="f-modality"><option value="">any</option><option>observed</option><option>decided</option><option>proposal</option><option>hypothetical</option><option>rule</option><option>caveat</option></select></label>
+<label>Min. effective confidence <input id="f-conf" type="number" min="0" max="1" step="0.05"></label>
+<label>Region <input id="f-region" placeholder="e.g. EU"></label>
+<label>In an open conflict <select id="f-conflict"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+<label>Superseded <select id="f-superseded"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+<label>Guardrails apply <select id="f-qualified"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+<label>As of commit <select id="f-asof"><option value="">now</option></select></label>
+<label>Text <input id="f-text" placeholder="contains"></label>
+</div>
+<textarea id="selq" style="height:3.5em">{}</textarea><button id="selrun" disabled>Run query</button>
+<div id="selout"></div><div id="explain"></div>
 <h3>Ask</h3>
 <input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button>
 <div id="qs"></div><div id="ans"></div>
@@ -36,22 +67,43 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 import { loadMeaning } from './meaning.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
-let analyze = null, store = null, last = null, reason = null, reasonLoad = null, ANALYZER = '';
+let analyze = null, store = null, last = null, lastText = '', reason = null, reasonLoad = null, ANALYZER = '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const tag = t => `<span class="tag t-${esc(t)}">${esc(String(t).replace(/_/g, ' '))}</span>`;
+const list = (items, cls = '') => items.length ? `<ul class="${cls}">` + items.map(x => `<li>${x}</li>`).join('') + '</ul>' : '<small>none</small>';
+// Records before schema 2 have entity names, without modality, scope or typed relation fields.
+const scopeText = sc => Object.entries(sc || {}).map(([k, v]) => `${esc(k.replace('_', ' '))}: ${esc(v)}`).join('; ');
+// The exact bytes of the analyzed source a provenance span points at (shown on hover).
+const spanOf = p => { try { const b = new TextEncoder().encode(lastText); return new TextDecoder().decode(b.subarray(p.offset, p.offset + p.length)); } catch { return ''; } };
+const prov = p => `<small title="${esc(spanOf(p))}">${esc(p.source_ref)} L${p.line} @${p.offset}+${p.length}</small>`;
 function rows(items) {
   if (!items.length) return '<small>none</small>';
-  return '<table><tr><th>Statement</th><th>Conf.</th><th>Status</th><th>Provenance</th></tr>' + items.map(c =>
+  return '<table><tr><th>Statement</th><th>Type</th><th>Scope</th><th>Entities</th><th>Conf.</th><th>Status</th><th>Provenance</th></tr>' + items.map(c =>
     `<tr class="${c.status === 'deprecated' ? 'dep' : ''}"><td>${esc(c.claim)}${c.review_needed ? ' <span class="warn">(review)</span>' : ''}</td>` +
-    `<td>${c.confidence}</td><td>${esc(c.status)}</td><td><small>${esc(c.provenance.source_ref)} L${c.provenance.line}@${c.provenance.offset}</small></td></tr>`).join('') + '</table>';
+    `<td>${esc(c.modality || '')}</td><td><small>${scopeText(c.scope)}</small></td>` +
+    `<td><small>${(c.tags || []).map((t, i) => `<span title="${esc((c.entity_ids || [])[i] || '')}">${esc(t)}</span>`).join(', ')}</small></td>` +
+    `<td>${c.confidence}</td><td>${esc(c.status)}</td><td>${prov(c.provenance)}</td></tr>`).join('') + '</table>';
+}
+function entities(es) {
+  if (!es.length) return '<small>none</small>';
+  if (typeof es[0] === 'string') return '<p>' + es.map(esc).join(', ') + '</p>';
+  return '<table><tr><th>Name</th><th>Canonical id</th><th>Type</th><th>Also written</th><th>Versions</th></tr>' + es.map(e =>
+    `<tr><td>${esc(e.name)}</td><td><code>${esc(e.id)}</code></td><td>${e.type === 'unknown' ? '<small>unknown</small>' : esc(e.type)}</td>` +
+    `<td><small>${e.aliases.filter(a => a !== e.name).map(esc).join(', ')}</small></td><td><small>${(e.versions || []).map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
+}
+function relations(rs) {
+  if (!rs.length) return '<small>none</small>';
+  return '<table><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Strength</th><th>Type</th><th>Provenance</th></tr>' + rs.map(x =>
+    `<tr><td>${esc(x.subject)}</td><td>${esc(x.predicate)}${x.direction === 'reverse' ? ' <small>(passive in text)</small>' : ''}</td><td>${esc(x.object)}</td>` +
+    `<td>${x.weight ?? 1}</td><td>${esc(x.modality || '')}</td><td>${prov(x.provenance)}</td></tr>`).join('') + '</table>';
 }
 function render(r) {
   const s = r.source;
   $('out').innerHTML =
-    `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash}</p>` +
+    `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash} · <b>Analyzer:</b> ${esc(s.analyzer || 'old')} · <b>Schema:</b> ${esc(s.schema_version || '1')}</p>` +
     `<h3>Summary</h3><p><b>${esc(r.summary.executive)}</b></p><p>${esc(r.summary.detail)}</p>` +
     `<h3>Claims</h3>${rows(r.claims)}<h3>Decisions and rationale</h3>${rows(r.decisions)}<h3>Caveats</h3>${rows(r.caveats)}` +
-    `<h3>Entities</h3><p>${r.entities.map(esc).join(', ') || '<small>none</small>'}</p>` +
-    `<h3>Relationships</h3>` + (r.relationships.length ? '<table>' + r.relationships.map(x => `<tr><td>${esc(x.subject)}</td><td>${esc(x.predicate)}</td><td>${esc(x.object)}</td></tr>`).join('') + '</table>' : '<small>none</small>') +
+    `<h3>Entities</h3>${entities(r.entities)}<h3>Relationships</h3>${relations(r.relationships)}` +
     `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(w => `<p class="warn">Missing unit/scope for ${w.values.map(esc).join(', ')} (line ${w.provenance.line})</p>`).join('') : '<small>none</small>');
 }
 
@@ -68,24 +120,164 @@ async function showFineweb() {
   } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (build without HF_TOKEN or offline).</small>'; }
 }
 showFineweb();
-const ref = e => `<small>${esc(e.source_ref)}@${esc((e.commit || '').slice(0, 8))}${e.provenance ? ' L' + e.provenance.line : ''}</small>`;
-const DEMO = [['demo/arch', 'Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Latency of Checkout Service is 200 ms.\n'],
-  ['demo/arch', 'Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Latency of Checkout Service is 200 ms. Payment Gateway supersedes Legacy Billing.\n'],
-  ['demo/ops', 'Date: 2025-01-20\nLatency of Checkout Svc is 450 ms. However, the Ledger DB baseline is skewed. Ledger DB blocks Archive Job. Checkout Service is cached.\n']];
+const cite_ = e => `<small>${esc(e.source_ref)}@${esc((e.commit || '').slice(0, 8))}${e.provenance ? ' L' + e.provenance.line : ''}</small>`;
+const ref = cite_, quote = f => `“${esc(f.text)}” ${ref(f)}`;
+const DEMO = [
+  ['demo/arch', 'Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Reporting Job depends on Ledger DB. ' +
+    'Latency of Checkout Service is 200 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.\n'],
+  ['demo/ops', 'Date: 2025-02-10\nLatency of Checkout Svc is 450 ms. However, the Metrics Pipeline baseline is skewed. Ledger DB blocks Archive Job. Error rate of Payment Gateway is 2% in EU. ' +
+    'Uptime of Ledger DB was 99% in Q3 2024.\n'],
+  ['demo/sre', 'Date: 2025-02-12\nError rate of Payment Gateway is 5% in US. Error rate of Payment Gateway is 3%. Report Tool depends on Legacy Billing. We decided to keep Legacy Billing for refunds.\n'],
+  ['demo/plan', 'Date: 2025-03-01\nPayment Gateway supersedes Legacy Billing. We will migrate Ledger DB in Q3. Checkout Service must not exceed 300 ms. Team Alpha owns Checkout Service.\n'],
+  ['demo/arch', 'Date: 2025-04-01\nCheckout Service depends on Payment Gateway. Payment Gateway reportedly depends on Ledger DB. Ledger DB depends on Checkout Service. ' +
+    'Latency of Checkout Service is now 250 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.\n'],
+  ['demo/org', 'Date: 2025-05-01\nTeam Beta owns Checkout Service.\n']];
+
+// A semantic diff (between commits, or two analyses of a source): what was added, removed and modified, conflicts opened and resolved.
+const val = v => v && typeof v === 'object' ? (scopeText(v) || 'unscoped') : esc(v);
+function diffHtml(d, cite = true) {
+  const ref = e => cite ? ' ' + cite_(e) : '', quote = f => `“${esc(f.text)}”${ref(f)}`;  // two analyses of one source have no commits to cite
+  const items = [
+    ...d.added_claims.map(c => `<span class="add">+ ${esc(c.kind)}</span> ${quote(c)}`),
+    ...d.removed_claims.map(c => `<span class="del">− ${esc(c.kind)}</span> <span class="dep">“${esc(c.text)}”</span>${ref(c)}`),
+    ...d.modified_claims.map(m => `<span class="mod">~ ${esc(m.after.kind)}</span> “${esc(m.after.text)}”${ref(m.after)}: ` +
+      m.changes.filter(c => c.field !== 'text').map(c => `${esc(c.field)} ${val(c.from)} → ${val(c.to)}`).join('; ') + (m.changes.length === 1 && m.changes[0].field === 'text' ? 'reworded' : '')),
+    ...d.added_relations.map(r => `<span class="add">+ relation</span> ${esc(r.subject)} ${esc(r.predicate)} ${esc(r.object)}${r.weight !== 1 ? ` <small>(strength ${r.weight})</small>` : ''}`),
+    ...d.removed_relations.map(r => `<span class="del">− relation</span> <span class="dep">${esc(r.subject)} ${esc(r.predicate)} ${esc(r.object)}</span>`),
+    ...d.modified_relations.map(m => `<span class="mod">~ relation</span> ${esc(m.after.subject)} ${esc(m.after.predicate)} ${esc(m.after.object)}: ` + m.changes.map(c => `${esc(c.field)} ${val(c.from)} → ${val(c.to)}`).join('; ')),
+    ...d.new_conflicts.map(c => `<span class="del">! new conflict</span> ${tag(c.type)} on ${c.entities.map(esc).join(', ')}`),
+    ...d.resolved_conflicts.map(c => `<span class="add">✓ resolved conflict</span> ${tag(c.type)} on ${c.entities.map(esc).join(', ')}`),
+    ...(d.added_entities || []).map(e => `<span class="add">+ entity</span> <code>${esc(e)}</code>`),
+    ...(d.removed_entities || []).map(e => `<span class="del">− entity</span> <code>${esc(e)}</code>`)];
+  return items.length ? list(items, 'diff') : '<small>no change in meaning</small>';
+}
+function showChanges(diffs) {
+  if (!diffs.length) return;
+  $('changes').innerHTML = diffs.map(([r, d]) => `<p><b>${esc(r)}</b> ${tag(d.cause)}` +
+    (d.cause === 'reanalysis' || d.cause === 'both' ? ` <small>analyzer ${esc(d.analyzer.from || 'old')} → ${esc(d.analyzer.to)}</small>` : '') + '</p>' + diffHtml(d, false)).join('');
+}
+
+function supersessionHtml(sup) {
+  const hard = sup.hard.map(h => tag(h.kind) + (
+    h.kind === 'explicit' ? `${esc(h.newer)} supersedes <span class="dep">${esc(h.older)}</span> ${ref(h.evidence)}` :
+    h.kind === 'update' ? `${h.entities.map(esc).join(', ')}: ${esc(h.delta.from)} → <b>${esc(h.delta.to)}</b> · <span class="dep">“${esc(h.older.text)}”</span> ${ref(h.older)} replaced by ${quote(h.newer)}` :
+    `${esc(h.entities[0])} owner ${esc(h.delta.from)} → <b>${esc(h.delta.to)}</b> ${ref(h.newer)}`) + ` <small>superseding commit ${esc(h.superseding_commit.slice(0, 8))}</small>`);
+  const soft = sup.soft.map(x => `${tag('aging')}${quote(x.fact)} <small>${x.age_days} days old</small>`);
+  return `<h4>Hard overrides</h4>${list(hard)}<h4>Aging</h4>` + (soft.length ? `<details><summary>${soft.length} observation${soft.length > 1 ? 's' : ''} older than ${sup.stale_after_days} days as of ${esc(sup.as_of || 'unknown')} that nothing replaced</summary>${list(soft)}</details>` : '<small>none</small>');
+}
+function conflictsHtml(conf) {
+  const one = c => `${tag(c.type)}${esc(c.reason)} on ${c.entities.map(esc).join(', ')}: ${c.b ? quote(c.a) + ' vs ' + quote(c.b) : 'asserted ' + ref(c.a)}` +
+    (c.scope_diff.length ? ` <small>(differs by ${c.scope_diff.map(d => `${esc(d.dimension)} ${esc(d.a ?? 'unscoped')} vs ${esc(d.b ?? 'unscoped')}`).join(', ')})</small>` : '');
+  const open = conf.filter(c => c.unresolved), context = conf.filter(c => !c.unresolved);
+  return `<h4>Unresolved</h4>${list(open.map(one))}<h4>Context differences (not contradictions)</h4>${list(context.map(one))}`;
+}
+function guardrailsHtml() {
+  const facts = reason('query', '', '', '', '', '', '', '').facts;
+  const qs = facts.map(f => reason('qualify', f.id)).filter(q => q && q.qualified).sort((a, b) => a.effective_confidence - b.effective_confidence).slice(0, 30);
+  if (!qs.length) return '<small>no caveats, rules or constraints apply</small>';
+  const why = r => `${tag(r.type)}${esc(r.entity)}${r.text ? ` <small>“${esc(r.text)}”</small>` : ''}` +
+    (r.inherited ? ` <small>inherited via ${r.via.map(v => esc(v.edge) + (v.weight !== 1 ? ` (${v.weight})` : '')).join(', ')}</small>` : '') + ` ×${r.factor}`;
+  return '<table><tr><th>Statement</th><th>Confidence</th><th>Why</th></tr>' + qs.map(q =>
+    `<tr><td>${quote(q.fact)}</td><td>${q.base_confidence} → <b>${q.effective_confidence}</b></td><td>${q.reasons.map(why).join('<br>')}${q.inherited_omitted ? `<br><small>+${q.inherited_omitted} weaker inherited, not counted</small>` : ''}</td></tr>`).join('') + '</table>';
+}
+function impactHtml(ents) {
+  const reps = ents.map(e => reason('impact.report', e, 5)).filter(r => r.reached).sort((a, b) => b.blast_radius - a.blast_radius);
+  if (!reps.length) return '<small>no dependencies found</small>';
+  const edge = (r, h) => r.direction === 'in' ? `${esc(h.to)} ${esc(h.predicate)} ${esc(h.from)}` : `${esc(h.from)} ${esc(h.predicate)} ${esc(h.to)}`;
+  return '<table><tr><th>Entity</th><th>Reached</th><th>Blast radius</th><th>Critical path</th><th>Weakest hop</th><th>Constraints on the way</th><th>Cycles</th></tr>' + reps.map(r => {
+    const cp = r.critical_path, weakest = r.nodes.reduce((w, n) => !w || n.weakest_hop.weight < w.weight ? n.weakest_hop : w, null);
+    const cons = [...new Set(r.nodes.flatMap(n => n.constraints.map(h => edge(r, h))))];
+    const nodes = r.nodes.map(n => `${esc(n.entity)} <small>(${n.depth} hop${n.depth > 1 ? 's' : ''}, strength ${n.strength})</small>`).join(', ');
+    return `<tr><td><details><summary><b>${esc(r.entity)}</b></summary><small>${nodes}</small></details></td><td>${r.reached}</td><td>${r.blast_radius}</td>` +
+      `<td>${[r.entity, ...cp.path.map(h => h.to)].map(esc).join(' → ')} <small>(strength ${cp.strength})</small></td>` +
+      `<td>${weakest.weight < 1 ? `${edge(r, weakest)} <small>(${weakest.weight})</small>` : '<small>all explicit</small>'}</td>` +
+      `<td><small>${cons.join('<br>') || 'none'}</small></td><td><small>${r.cycles.map(c => c.map(esc).join(' → ')).join('<br>') || 'none'}</small></td></tr>`;
+  }).join('') + '</table>';
+}
 async function showReason() {
-  const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts'), h = [];
-  $('ask').disabled = !st.facts;
+  const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts');
+  $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
+  if (st.facts) showAudit();
   $('qs').innerHTML = st.entities.slice(0, 6).map(e => `<button class="chip">What depends on ${esc(e)}?</button><button class="chip">Can I trust ${esc(e)}?</button>`).join('') +
     ['What is stale?', 'Any conflicts?'].map(x => `<button class="chip">${x}</button>`).join('');
   for (const b of $('qs').children) b.onclick = () => { $('q').value = b.textContent; $('ask').onclick(); };
-  for (const e of st.entities) {
-    const im = reason('impact', e, 5).map(r => `${esc(r.entity)} <small>(${r.depth} hop${r.depth > 1 ? 's' : ''}: ${r.path.map(x => ref(x.evidence)).join(' → ')})</small>`);
-    if (im.length) h.push(`<li><b>${esc(e)}</b> impacts ${im.join(', ')}</li>`);
-  }
-  $('concepts').innerHTML = `<h3>Supersession</h3>` + (sup.supersedes.length ? '<ul>' + sup.supersedes.map(x => `<li>${esc(x.newer)} supersedes <span class="dep">${esc(x.older)}</span> ${ref(x.evidence)}</li>`).join('') + '</ul>' : '<small>none</small>') +
-    `<h3>Conflicts</h3>` + (conf.length ? '<ul>' + conf.map(c => `<li class="warn">${esc(c.reason)} on ${c.entities.map(esc).join(', ')}: “${esc(c.a.text || '')}” ${ref(c.a)} vs “${esc(c.b ? c.b.text : '')}” ${c.b ? ref(c.b) : ''}</li>`).join('') + '</ul>' : '<small>none</small>') +
-    `<h3>Impact (multi-hop)</h3>` + (h.length ? '<ul>' + h.join('') + '</ul>' : '<small>no dependencies found</small>');
+  $('concepts').innerHTML = st.facts ? `<h3>Supersession</h3><div id="sup">${supersessionHtml(sup)}</div>` +
+    `<h3>Conflicts</h3><div id="conf">${conflictsHtml(conf)}</div>` +
+    `<h3>Guardrails</h3><div id="guard">${guardrailsHtml()}</div>` +
+    `<h3>Impact (weighted, multi-hop)</h3><div id="impact">${impactHtml(st.entities)}</div>` : '<small>Store some sources to see reasoning.</small>';
   showPerf();
+}
+// A proof tree: each step with its rule, confidence and supporting records, then penalties and open conflicts.
+function proofHtml(p) {
+  const step = s => `<li>${tag(s.rule)}${esc(s.claim)}${s.confidence !== null ? ` <small>(${s.confidence})</small>` : ''}${s.support.map(e => ' ' + ref(e)).join('')}` +
+    (s.steps.length ? '<ul class="proof">' + s.steps.map(step).join('') + '</ul>' : '') + '</li>';
+  const pen = x => `${tag(x.type)}${esc(x.text || x.edge || x.entity || '')}${x.factor !== undefined ? ' ×' + x.factor : ''}${x.inherited ? ` <small>inherited via ${x.via.map(v => esc(v.edge)).join(', ')}</small>` : ''}`;
+  return `<details class="proofbox" open><summary><b>Proof</b>${p.confidence !== null ? ` · confidence ${p.confidence}` : ''} · rules: ${p.rules.map(esc).join(', ') || 'none'}</summary>` +
+    `<ul class="proof">${p.steps.map(step).join('') || '<li><small>no steps</small></li>'}</ul>` +
+    (p.penalties.length ? `<p><b>Penalties</b></p>${list(p.penalties.map(pen))}` : '') +
+    (p.conflicts.length ? `<p><b>Open conflicts</b></p>${list(p.conflicts.map(c => `${tag(c.type)}${c.entities.map(esc).join(', ')}: ${c.b ? quote(c.a) + ' vs ' + quote(c.b) : 'asserted ' + ref(c.a)}`))}` : '') + '</details>';
+}
+function showAudit() {
+  const a = reason('audit'), sm = a.summary;
+  const labels = { open_conflicts: 'Open conflicts', stale_dependencies: 'Stale dependencies', superseded_decisions: 'Superseded decisions', expired: 'Expired time windows',
+    low_confidence: `Low confidence (below ${a.low_confidence_below})`, ungrounded: 'Ungrounded statements', orphaned_entities: 'Orphaned entities',
+    aging: `Aging (over ${a.stale_after_days} days)`, context_differences: 'Context differences' };
+  const item = (k, x) => k === 'orphaned_entities' ? esc(x) : k === 'open_conflicts' || k === 'context_differences' ? `${tag(x.type)}${x.entities.map(esc).join(', ')}: ${x.b ? quote(x.a) + ' vs ' + quote(x.b) : 'asserted ' + ref(x.a)}` :
+    k === 'stale_dependencies' ? `${esc(x.edge)} ${ref(x.evidence)}` : k === 'superseded_decisions' ? `${quote(x.fact)} <small>${esc(x.why)}</small>` :
+    k === 'expired' ? `${quote(x.fact)} <small>${esc(x.window)} ended ${esc(x.ended)}</small>` : k === 'low_confidence' ? `${quote(x.fact)} <small>${x.effective_confidence}</small>` :
+    k === 'aging' ? `${quote(x.fact)} <small>${x.age_days} days</small>` : quote(x);
+  $('audit').innerHTML = `<p class="${a.ok ? 'ok' : 'warn'}"><b>${a.ok ? 'Healthy' : 'Needs attention'}</b> · ${sm.statements} statements, ${sm.relations} relations, ${sm.entities} entities in ${sm.sources} sources · as of ${esc(a.as_of || 'unknown')}</p>` +
+    '<table><tr><th>Check</th><th>Count</th></tr>' + Object.entries(labels).map(([k, l]) => `<tr><td>${a[k].length ? `<details><summary>${esc(l)}</summary>${list(a[k].slice(0, 50).map(x => item(k, x)))}</details>` : esc(l)}</td><td>${sm[k]}</td></tr>`).join('') + '</table>';
+}
+// Query: the form composes a select filter; the JSON can be edited for the filters the form does not offer.
+function queryFromForm() {
+  const f = {}, v = id => $(id).value.trim();
+  if (v('f-entity')) f.entity = v('f-entity');
+  if (v('f-kind')) f.kind = v('f-kind');
+  if (v('f-predicate')) f.predicate = v('f-predicate');
+  if (v('f-modality')) f.modality = v('f-modality');
+  if (v('f-conf')) f.min_effective_confidence = +v('f-conf');
+  if (v('f-region')) f.scope = { region: v('f-region') };
+  if (v('f-conflict')) f.has_conflict = v('f-conflict') === 'true';
+  if (v('f-superseded')) f.superseded = v('f-superseded') === 'true';
+  if (v('f-qualified')) f.qualified = v('f-qualified') === 'true';
+  if (v('f-asof')) f.as_of = v('f-asof');
+  if (v('f-text')) f.text = v('f-text');
+  $('selq').value = JSON.stringify(f);
+}
+for (const el of $('selform').querySelectorAll('input,select')) el.oninput = el.onchange = queryFromForm;
+function runQuery() {
+  const r = reason('select', $('selq').value);
+  if (r.error) { $('selout').innerHTML = `<p class="warn">${esc(r.error)}${r.key ? ': ' + esc(r.key) : ''}${r.commit ? ': ' + esc(r.commit) : ''}${r.dimension ? ': ' + esc(r.dimension) : ''}${r.kind ? ': ' + esc(r.kind) : ''}</p>`; return; }
+  $('selout').innerHTML = `<p><small>${r.count.facts} statement(s), ${r.count.edges} relation(s)${r.truncated ? ' (first ones shown)' : ''}</small></p>` +
+    (r.facts.length ? '<table><tr><th>Statement</th><th>Kind</th><th>Type</th><th>Scope</th><th>Confidence</th><th></th></tr>' + r.facts.map(f =>
+      `<tr><td>${f.superseded_by ? `<span class="dep">${quote(f)}</span>` : quote(f)}${f.superseded_by ? `<br><small>superseded (${esc(f.superseded_by.kind.replace('_', ' '))}${f.superseded_by.delta.from ? `: ${esc(f.superseded_by.delta.from)} → ${esc(f.superseded_by.delta.to)}` : ''}) by ${f.superseded_by.by.text ? quote(f.superseded_by.by) : ref(f.superseded_by.by)}</small>` : ''}</td><td>${esc(f.kind)}</td><td>${esc(f.modality)}</td><td><small>${scopeText(f.scope)}</small></td><td>${f.confidence}${f.effective_confidence !== f.confidence ? ' → <b>' + f.effective_confidence + '</b>' : ''}</td>` +
+      `<td><button class="chip explain" data-id="${esc(f.id)}">Explain</button></td></tr>`).join('') + '</table>' : '') +
+    (r.edges.length ? '<table><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Strength</th><th>Source</th></tr>' + r.edges.map(e =>
+      `<tr><td>${esc(e.subject)}</td><td>${esc(e.predicate)}</td><td>${esc(e.object)}</td><td>${e.weight}</td><td>${ref(e)}</td></tr>`).join('') + '</table>' : '');
+  for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => {
+    const x = reason('explain', b.dataset.id);
+    $('explain').innerHTML = x ? `<div class="ans"><b>Why</b> ${quote(x.fact)}: confidence ${x.base_confidence} → <b>${x.effective_confidence}</b>${x.inherited_omitted ? ` <small>(+${x.inherited_omitted} weaker inherited guardrails not counted)</small>` : ''}${proofHtml(x.proof)}</div>` : '<small>That statement is no longer current.</small>';
+  };
+}
+$('selrun').onclick = runQuery;
+// Evolution: the knowledge as of one commit against another (default: the last commit against the one before it).
+function showEvolution() {
+  const commits = reason('commits').map(c => ({ ...c, ref: c.sources.join(', ') }));
+  const keep = $('f-asof').value;
+  $('f-asof').innerHTML = '<option value="">now</option>' + commits.map(c => `<option value="${esc(c.commit)}">${esc(c.commit.slice(0, 8))} · ${esc(c.ref)}</option>`).join('');
+  $('f-asof').value = commits.some(c => c.commit === keep) ? keep : '';
+  if (!commits.length) { $('evopick').innerHTML = ''; $('evo').innerHTML = '<small>Store some sources to compare commits.</small>'; return; }
+  const opt = (c, sel) => `<option value="${esc(c.commit)}"${sel ? ' selected' : ''}>${esc(c.commit.slice(0, 8))} · ${esc(c.ref)} · ${new Date(c.time * 1000).toISOString().slice(0, 19).replace('T', ' ')}</option>`;
+  const n = commits.length;
+  $('evopick').innerHTML = `<label>From <select id="evofrom" style="width:auto"><option value="">(nothing)</option>${commits.map((c, i) => opt(c, i === n - 2)).join('')}</select></label> ` +
+    `<label>to <select id="evoto" style="width:auto">${commits.map((c, i) => opt(c, i === n - 1)).join('')}</select></label>`;
+  const run = () => {
+    const d = reason('diff', $('evofrom').value, $('evoto').value);
+    $('evo').innerHTML = d.error ? `<p class="warn">${esc(d.error)}</p>` : `<p><small>Sources changed: ${d.sources_changed.map(esc).join(', ') || 'none'}</small></p>` + diffHtml(d);
+  };
+  $('evofrom').onchange = $('evoto').onchange = run;
+  run();
 }
 function showPerf(b) {
   const p = reason('perf');
@@ -106,42 +298,64 @@ async function showStore() {
   for (const rec of recs) {
     const versions = []; for await (const v of store.log(rec.source.ref)) versions.push(v);
     if (rec.source.analyzer !== ANALYZER) { if (await store.source(rec.source.ref) !== null) outdated++; else sourceless++; }
-    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td>${esc(rec.source.analyzer || 'old')}</td><td><small>${versions.length ? esc(versions[0].commit.slice(0, 8)) + ' ' + new Date(versions[0].time * 1000).toISOString() : '?'}</small></td><td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td></tr>`);
+    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td>${esc(rec.source.analyzer || 'old')} <small>schema ${esc(rec.source.schema_version || '1')}</small></td><td><small>${versions.length ? esc(versions[0].commit.slice(0, 8)) + ' ' + new Date(versions[0].time * 1000).toISOString() : '?'}</small></td>` +
+      `<td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td><td>${rec.entities.length}</td><td>${rec.relationships.length}</td></tr>`);
   }
-  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Versions</th><th>Analyzer</th><th>Latest commit</th><th>Records</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
+  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Versions</th><th>Analyzer</th><th>Latest commit</th><th>Statements</th><th>Entities</th><th>Relations</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
     '<p><small>Backend: git repo store (libgit2 in WebAssembly, IndexedDB)</small></p>';
   $('reanalyze').disabled = !outdated;
   $('reanote').textContent = [outdated && `${outdated} record(s) from an older analyzer can be re-analyzed with analyzer ${ANALYZER}.`,
     sourceless && `${sourceless} record(s) were stored before sources were kept: store the same source again, then re-analyze.`].filter(Boolean).join(' ');
   await showReason();
+  showEvolution();  // commits in the order the reasoner added them (git commit times have one-second resolution)
 }
 // The reasoner gets the record and commit time the store holds, so this session reasons over what a reload would load.
+// Returns the commit and, for a new version of a known source, the semantic diff against the version before it.
 const commit = async (r, text) => {
+  const before = await store.get(r);
   const c = await store.put(r, new Blob([text]).stream());
+  let diff = null;
   if (c !== 'unchanged') {
     let time = Math.floor(Date.now() / 1000);
     for await (const v of store.log(r)) { time = v.time; break; }
-    reason('add', c, time, JSON.stringify(await store.get(r)));
+    const rec = await store.get(r);
+    reason('add', c, time, JSON.stringify(rec));
+    if (before) diff = reason('semdiff', JSON.stringify(before), JSON.stringify(rec));
   }
-  return c;
+  return [c, diff];
 };
-$('demo').onclick = async () => { for (const [r, t] of DEMO) await commit(r, t); $('status').textContent = 'Demo sources stored.'; await showStore(); };
+$('demo').onclick = async () => {
+  const diffs = [];
+  for (const [r, t] of DEMO) { const [, d] = await commit(r, t); if (d) diffs.push([r, d]); }
+  showChanges(diffs);
+  $('status').textContent = 'Demo sources stored.'; await showStore();
+};
 $('ask').onclick = () => {
   const a = reason('ask', $('q').value);
-  $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') + '</div>';
+  $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') + proofHtml(a.proof) + '</div>';
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
-$('run').onclick = () => { last = analyze($('src').value, $('ref').value.trim()); render(last); $('save').disabled = false; };
+$('run').onclick = () => { lastText = $('src').value; last = analyze(lastText, $('ref').value.trim()); render(last); $('save').disabled = false; };
 $('save').onclick = async () => {
-  const c = await commit(last.source.ref, $('src').value);
+  const [c, d] = await commit(last.source.ref, $('src').value);
   $('status').textContent = c === 'unchanged' ? 'Source unchanged; no new version.' : 'Committed ' + c.slice(0, 8);
+  if (d) showChanges([[last.source.ref, d]]);
   await showStore();
 };
 // Re-analysis replaces stored analyses without adding versions; records stored before sources were kept are skipped until put again.
+// What it changed in each record is shown as a semantic diff (cause: reanalysis).
 $('reanalyze').onclick = async () => {
+  const before = new Map();
+  for await (const rec of store.list()) before.set(rec.source.ref, rec);
   const c = await store.reanalyze();
   $('status').textContent = c === 'unchanged' ? 'Nothing to re-analyze.' : 'Re-analyzed in ' + c.slice(0, 8);
+  const diffs = [];
+  for await (const rec of store.list()) {
+    const old = before.get(rec.source.ref);
+    if (old && JSON.stringify(old) !== JSON.stringify(rec)) diffs.push([rec.source.ref, reason('semdiff', JSON.stringify(old), JSON.stringify(rec))]);
+  }
+  showChanges(diffs);
   await reasonLoad(store); await showStore();
 };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };

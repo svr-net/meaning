@@ -133,10 +133,10 @@ export async function loadMeaning(opts = {}) {
     return store;
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
-  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
+  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact impact.report ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
   const call = (op, args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
   // traverse/impact results mostly repeat hops (a node's path is its parent's path plus one hop), so they come over as
-  // "<op>.compact": each hop once, and per node [entity, depth, parent node, hop]. This rebuilds exactly what the plain op's
+  // "<op>.compact": each hop once, and per node [entity, depth, parent node, hop, path strength]. This rebuilds exactly what the plain op's
   // JSON would parse to, with every path holding its own copies of the hops.
   const copy = v => {
     if (v === null || typeof v !== 'object') return v;
@@ -145,9 +145,9 @@ export async function loadMeaning(opts = {}) {
   };
   const expand = ({ hops, nodes }) => {
     const via = new Array(nodes.length);  // per node: its path's hops, shared templates
-    return nodes.map(([entity, depth, parent, hop], i) => {
+    return nodes.map(([entity, depth, parent, hop, strength], i) => {
       via[i] = parent < 0 ? [hops[hop]] : [...via[parent], hops[hop]];
-      return { entity, depth, path: via[i].map(copy) };
+      return { entity, depth, strength, path: via[i].map(copy) };
     });
   };
   const reason = (op, ...args) => {
