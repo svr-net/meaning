@@ -1,9 +1,15 @@
 #!/bin/sh
-# Compile the C++ core to a tiny standalone WebAssembly module (requires Emscripten).
+# Compile the C++ core plus the libgit2-backed git store to WebAssembly (requires Emscripten).
+# LIBGIT2 points at an Emscripten-built libgit2 install prefix (see Dockerfile); default /opt/libgit2-wasm.
+# Output: meaning-core.mjs (ES module glue, in-memory FS with IDBFS support) + meaning-core.wasm.
 set -e
 cd "$(dirname "$0")"
-emcc src/meaning.cpp -O3 -std=c++17 -fno-exceptions -fno-rtti \
-  -s STANDALONE_WASM=1 -s ERROR_ON_UNDEFINED_SYMBOLS=0 \
-  -s EXPORTED_FUNCTIONS='["_meaning_analyze","_malloc","_free"]' \
-  --no-entry -o meaning.wasm
-echo "built meaning.wasm"
+LIBGIT2=${LIBGIT2:-/opt/libgit2-wasm}
+emcc src/store.cpp -O3 -std=c++17 -fno-exceptions -fno-rtti -I"$LIBGIT2/include" "$LIBGIT2/lib/libgit2.a" \
+  -lidbfs.js \
+  -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXPORT_NAME=createMeaning -s ENVIRONMENT=web,node \
+  -s ALLOW_MEMORY_GROWTH=1 -s FORCE_FILESYSTEM=1 -s INITIAL_MEMORY=33554432 \
+  -s EXPORTED_FUNCTIONS='["_meaning_analyze","_store_error","_store_open","_store_close","_store_put_begin","_store_put_chunk","_store_put_end","_store_get","_store_list_begin","_store_log_begin","_store_next","_malloc","_free"]' \
+  -s EXPORTED_RUNTIME_METHODS='["FS","IDBFS","UTF8ToString","stringToUTF8","lengthBytesUTF8","HEAPU8"]' \
+  -o meaning-core.mjs
+echo "built meaning-core.mjs and meaning-core.wasm"

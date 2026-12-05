@@ -67,7 +67,7 @@ vcpkg_installed/
 Testing/
 .cache/
 build/
-meaning.wasm
+meaning-core.wasm
+meaning-core.mjs
 _site/
-store-repo/
 tests/data/

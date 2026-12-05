@@ -1,6 +1,6 @@
 .git
 build
 _site
-meaning.wasm
-store-repo
+meaning-core.wasm
+meaning-core.mjs
 tests/data
