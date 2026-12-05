@@ -1,13 +1,13 @@
-// Run: node tests/test.mjs   (uses meaning.wasm if present, and the native CLI build/meaning if present)
+// Run: node tests/test.mjs   (uses meaning-core.wasm if present, and the native CLI build/meaning if present)
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { loadMeaning, addVersion, pack, unpack } from '../meaning.js';
+import { loadMeaning } from '../meaning.js';
 
 const backends = {};
-if (existsSync('meaning.wasm')) backends.wasm = await loadMeaning(readFileSync('meaning.wasm'));
+if (existsSync('meaning-core.wasm')) backends.wasm = (await loadMeaning({ module: new URL('../meaning-core.mjs', import.meta.url).href })).analyze;
 if (existsSync('build/meaning')) backends.native = (t, ref = '') => JSON.parse(spawnSync('build/meaning', [ref], { input: t }).stdout.toString());
-assert.ok(Object.keys(backends).length, 'no backend: build meaning.wasm (./build.sh) or build/meaning (make test)');
+assert.ok(Object.keys(backends).length, 'no backend: build meaning-core.wasm (./build.sh) or build/meaning (make test)');
 
 const DOC = `Skip to content
 Author: Ana Ray
@@ -45,22 +45,4 @@ for (const [bn, analyze] of Object.entries(backends)) {
   t(`${bn}: dedupe`, () => assert.equal(analyze('Same thing here. Same thing here.').claims.length, 1));
 }
 
-const analyze = Object.values(backends)[0];
-const r1 = analyze(DOC, 'doc1'), r2 = analyze(DOC.replace('Policy X supersedes Policy Y.', 'Policy Z replaces Policy X.'), 'doc1');
-t('store: versioning', () => {
-  let { store } = addVersion({}, r1, 't1');
-  assert.equal(addVersion(store, r1, 't2').message, 'Unchanged; already stored.');
-  ({ store } = addVersion(store, r2, 't3'));
-  const v = store.doc1.versions; assert.equal(v.length, 2); assert.equal(v[1].superseded_claims.length, 1);
-});
-await (async () => {
-  let { store } = addVersion({}, r1, 't1'); ({ store } = addVersion(store, r2, 't3'));
-  const packed = await pack(store);
-  assert.ok(packed.startsWith('gz:'));
-  const back = await unpack(packed);
-  assert.deepEqual(back.doc1.versions[1], store.doc1.versions[1]);   // latest is lossless
-  assert.equal(back.doc1.versions[0].claims.length, store.doc1.versions[0].claims.length); // old keeps claims
-  assert.ok(packed.length < JSON.stringify(store).length, 'compressed smaller');
-  n++; console.log('ok store: compression round-trip', packed.length, '<', JSON.stringify(store).length);
-})();
 console.log(n, 'tests passed');

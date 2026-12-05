@@ -1,17 +1,30 @@
 # syntax=docker/dockerfile:1
 # Layers are ordered from least to most frequently changed so rebuilds reuse the cache.
 FROM emscripten/emsdk:3.1.64 AS toolchain
-RUN apt-get update && apt-get install -y --no-install-recommends make g++ \
+RUN apt-get update && apt-get install -y --no-install-recommends make g++ cmake \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# Wasm layer: only invalidated when the C++ core or build script change.
-FROM toolchain AS wasm
+# libgit2 compiled to WebAssembly (static lib + headers in /opt/libgit2-wasm). Only invalidated by a version bump.
+FROM toolchain AS libgit2
+ARG LIBGIT2_VERSION=1.9.0
+ADD https://github.com/libgit2/libgit2/archive/refs/tags/v${LIBGIT2_VERSION}.tar.gz /tmp/libgit2.tar.gz
+RUN mkdir /tmp/libgit2 && tar -xzf /tmp/libgit2.tar.gz -C /tmp/libgit2 --strip-components=1 \
+    && cd /tmp/libgit2 && mkdir build && cd build \
+    && emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DBUILD_EXAMPLES=OFF \
+       -DUSE_HTTPS=OFF -DUSE_SSH=OFF -DUSE_NTLMCLIENT=OFF -DUSE_GSSAPI=OFF -DUSE_NSEC=OFF -DTHREADSAFE=OFF -DUSE_ICONV=OFF \
+       -DREGEX_BACKEND=builtin -DUSE_BUNDLED_ZLIB=ON -DUSE_HTTP_PARSER=builtin -DUSE_SHA1=CollisionDetection -DUSE_SHA256=Builtin \
+       -DCMAKE_INSTALL_PREFIX=/opt/libgit2-wasm \
+    && emmake make -j"$(nproc)" install \
+    && rm -rf /tmp/libgit2 /tmp/libgit2.tar.gz
+
+# Wasm layer: only invalidated when the C++ core, store or build script change.
+FROM libgit2 AS wasm
 COPY build.sh ./
 COPY src/ src/
 RUN sh build.sh
 
-# Test layer: native + wasm tests; invalidated when tests or JS wrapper change.
+# Test layer: native + wasm (analyzer and git store) tests; invalidated when tests or JS wrapper change.
 FROM wasm AS test
 COPY Makefile ./
 COPY package.json meaning.js ./
@@ -21,5 +34,5 @@ RUN make test NODE="$(ls /emsdk/node/*/bin/node)"
 
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
 FROM scratch AS site
-COPY --from=test /app/meaning.wasm /meaning.wasm
+COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /
 COPY index.html meaning.js /

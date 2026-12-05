@@ -1,72 +1,100 @@
-// Tiny wrapper over meaning.wasm plus the versioned, compressed store. Shared by index.html and tests.
-const enc = new TextEncoder(), dec = new TextDecoder();
+// Tiny async wrapper over meaning-core.wasm (analyzer + libgit2 git store). Shared by index.html and tests.
 
-export async function loadMeaning(source) {
-  const bytes = source instanceof ArrayBuffer || ArrayBuffer.isView(source) ? source : await (await fetchOk(source)).arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(bytes, {
-    wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }),
-    env: new Proxy({}, { get: () => () => 0 }),
-  });
-  const w = instance.exports;
-  if (w._initialize) w._initialize();
-  const put = s => {
-    const b = enc.encode(s), p = w.malloc(b.length + 1);
-    const m = new Uint8Array(w.memory.buffer, p, b.length + 1);
-    m.set(b); m[b.length] = 0; return p;
-  };
-  return function analyze(text, ref = '') {
-    const a = put(text), b = put(ref), p = w.meaning_analyze(a, b);
-    const m = new Uint8Array(w.memory.buffer);
-    let e = p; while (m[e]) e++;
-    const out = dec.decode(m.subarray(p, e));
-    w.free(a); w.free(b);
-    return JSON.parse(out);
-  };
-}
-async function fetchOk(u) {
-  const r = await fetch(u);
-  if (!r.ok) throw new Error(u + ' not found; run ./build.sh (needs Emscripten) or docker build');
-  return r;
-}
+// Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore }.
+//   analyze(text, ref) -> record (sync)
+//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), list(), log(ref), exportFiles(), close()
+//   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
+// Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
+export async function loadMeaning(opts = {}) {
+  const createMeaning = opts.factory || (await import(opts.module || './meaning-core.mjs')).default;
+  const M = await createMeaning(opts.moduleOptions || {});
+  const cstr = s => { const n = M.lengthBytesUTF8(s) + 1, p = M._malloc(n); M.stringToUTF8(s, p, n); return p; };
+  const withStr = (s, fn) => { const p = cstr(s); try { return fn(p); } finally { M._free(p); } };
+  const text = p => p ? M.UTF8ToString(p) : null;
+  const check = rc => { if (rc < 0) throw new Error(text(M._store_error())); return rc; };
 
-// Store: { [source_ref]: { versions: [...] } }. A changed source hash appends a version and lists retired claims.
-export function addVersion(store, r, now = new Date().toISOString()) {
-  const k = r.source.ref, e = store[k] || { versions: [] };
-  const prev = e.versions[e.versions.length - 1];
-  if (prev && prev.source.hash === r.source.hash) return { store, message: 'Unchanged; already stored.' };
-  const v = { ...r, stored_at: now };
-  if (prev) {
-    const cur = new Set(r.claims.map(c => c.id));
-    v.superseded_claims = prev.claims.map(c => c.id).filter(i => !cur.has(i));
+  function analyze(src, ref = '') {
+    const a = cstr(src), b = cstr(ref);
+    try { return JSON.parse(text(M._meaning_analyze(a, b))); } finally { M._free(a); M._free(b); }
   }
-  e.versions.push(v);
-  return { store: { ...store, [k]: e }, message: 'Stored version ' + e.versions.length + '.' };
-}
 
-// Compression: gzip (CompressionStream) of the JSON, base64 with "gz:" prefix. Falls back to plain JSON.
-// Compact form: older versions keep only claim ids/text + provenance (full detail only for the latest version).
-export function compact(store) {
-  const out = {};
-  for (const [k, e] of Object.entries(store)) {
-    out[k] = { versions: e.versions.map((v, i) => i === e.versions.length - 1 ? v :
-      { source: v.source, claims: v.claims.map(({ id, claim, provenance }) => ({ id, claim, provenance })),
-        decisions: [], caveats: [], entities: v.entities, relationships: [], warnings: [], summary: v.summary,
-        stored_at: v.stored_at, superseded_claims: v.superseded_claims }) };
+  async function openStore({ persist = null, files = null, path = '/repo' } = {}) {
+    M.FS.mkdir(path);
+    if (persist === 'idb') {
+      M.FS.mount(M.IDBFS, {}, path);
+      await new Promise((res, rej) => M.FS.syncfs(true, e => e ? rej(e) : res()));
+    }
+    for (const f of files || []) {
+      const full = path + '/' + f.path, dir = full.slice(0, full.lastIndexOf('/'));
+      M.FS.mkdirTree(dir); M.FS.writeFile(full, f.data);
+    }
+    withStr(path, p => check(M._store_open(p)));
+    const sync = () => persist === 'idb' ? new Promise((res, rej) => M.FS.syncfs(false, e => e ? rej(e) : res())) : undefined;
+
+    // The wasm store has one global cursor, so operations are serialized.
+    let tail = Promise.resolve();
+    const lock = () => { let release; const prev = tail; tail = new Promise(r => (release = r)); return prev.then(() => release); };
+
+    async function* chunks(source) {
+      if (typeof source === 'string') { for (let i = 0; i < source.length; i += 65536) yield source.slice(i, i + 65536); return; }
+      if (source instanceof Uint8Array) { yield source; return; }
+      if (typeof source.getReader === 'function') {
+        const r = source.getReader();
+        try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
+      }
+      yield* source;
+    }
+    const encoder = new TextEncoder();
+
+    return {
+      async put(ref, source) {
+        const release = await lock();
+        try {
+          withStr(ref, p => check(M._store_put_begin(p)));
+          // A streamed chunk may split a multi-byte character, so decode as a stream and re-encode per piece.
+          const decoder = new TextDecoder();
+          const push = str => { const b = encoder.encode(str), p = M._malloc(b.length + 1); M.HEAPU8.set(b, p); try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); } };
+          for await (const c of chunks(source)) push(typeof c === 'string' ? c : decoder.decode(c, { stream: true }));
+          push(decoder.decode());
+          const out = text(M._store_put_end());
+          if (out === null) throw new Error(text(M._store_error()));
+          await sync();
+          return out;
+        } finally { release(); }
+      },
+      async get(ref) {
+        const release = await lock();
+        try { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); } finally { release(); }
+      },
+      async *list() {
+        const release = await lock();
+        try {
+          check(M._store_list_begin());
+          for (let o; (o = text(M._store_next())) !== null;) { yield JSON.parse(o); await Promise.resolve(); }
+        } finally { release(); }
+      },
+      async *log(ref) {
+        const release = await lock();
+        try {
+          withStr(ref, p => check(M._store_log_begin(p)));
+          for (let o; (o = text(M._store_next())) !== null;) { const [commit, time] = o.split(' '); yield { commit, time: +time }; await Promise.resolve(); }
+        } finally { release(); }
+      },
+      async exportFiles() {
+        const release = await lock();
+        try {
+          const out = [], walk = (dir, rel) => {
+            for (const name of M.FS.readdir(dir)) {
+              if (name === '.' || name === '..') continue;
+              const full = dir + '/' + name, r = rel ? rel + '/' + name : name;
+              if (M.FS.isDir(M.FS.stat(full).mode)) walk(full, r); else out.push({ path: r, data: M.FS.readFile(full) });
+            }
+          };
+          walk(path, ''); return out;
+        } finally { release(); }
+      },
+      async close() { const release = await lock(); try { await sync(); M._store_close(); } finally { release(); } },
+    };
   }
-  return out;
-}
-const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
-const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-async function pipe(data, stream) {
-  return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer());
-}
-export async function pack(store) {
-  const json = JSON.stringify(compact(store));
-  if (typeof CompressionStream === 'undefined') return json;
-  return 'gz:' + b64(await pipe(enc.encode(json), new CompressionStream('gzip')));
-}
-export async function unpack(s) {
-  if (!s) return {};
-  if (!s.startsWith('gz:')) return JSON.parse(s);
-  return JSON.parse(dec.decode(await pipe(unb64(s.slice(3)), new DecompressionStream('gzip'))));
+  return { analyze, openStore };
 }
