@@ -6,7 +6,9 @@
 // The C API is incremental so the JS wrapper can stream: put as begin/chunk/end, list and log as pull iterators.
 #include <git2.h>
 
+#include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "meaning.cpp"
@@ -20,11 +22,11 @@ std::string g_err, g_ret;  // g_ret backs every returned pointer until the next 
 std::string g_put_ref, g_put_buf;
 bool g_putting = false;
 
-// iterator state (list walks the HEAD tree, log walks history)
+// iterator state (list walks the HEAD tree, log reads a copy of one source's versions from the version index)
 git_tree* g_it_tree = nullptr;
 size_t g_it_index = 0;
-git_revwalk* g_it_walk = nullptr;
-std::string g_it_base;  // log: hash(ref)
+struct Version { git_oid commit; long long time; };
+std::vector<Version> g_it_versions;  // oldest first; store_next pops from the back
 
 int fail(const char* what) {
   const git_error* e = git_error_last();
@@ -40,8 +42,7 @@ const char* ret(const std::string& s) { g_ret = s; return g_ret.c_str(); }
 
 void iter_reset() {
   if (g_it_tree) git_tree_free(g_it_tree);
-  if (g_it_walk) git_revwalk_free(g_it_walk);
-  g_it_tree = nullptr; g_it_walk = nullptr; g_it_index = 0; g_it_base.clear();
+  g_it_tree = nullptr; g_it_index = 0; g_it_versions.clear();
 }
 
 // Loads HEAD commit and tree; returns 0 if present, 1 if the repo is empty, -1 on error.
@@ -96,24 +97,127 @@ std::string tree_source_hash(const git_tree* tree, const std::string& base) {
   return record_source_hash(json);
 }
 
-// True if `c` is a version of the source `base`: it has a record, and its source differs from the first parent's. A commit
-// that only re-analysed the same source, or stored the .src file of a source already recorded, is not a version.
-bool is_version(git_commit* c, const std::string& base) {
-  git_tree *tree = nullptr, *ptree = nullptr;
-  git_commit* parent = nullptr;
-  git_oid mine, theirs;
-  bool v = false;
-  if (git_commit_tree(&tree, c) == 0 && entry_id(tree, base + ".json", &mine)) {
-    if (git_commit_parentcount(c) == 0 || git_commit_parent(&parent, c, 0) < 0 || git_commit_tree(&ptree, parent) < 0 ||
-        !entry_id(ptree, base + ".json", &theirs))
-      v = true;
-    else if (!git_oid_equal(&mine, &theirs)) {
-      const std::string a = tree_source_hash(tree, base);
-      v = a.empty() || a != tree_source_hash(ptree, base);
+// ---- version index ----
+// A version of a source is a commit whose record for it has a different source than its first parent's (or that adds the
+// record). Asking that of every commit per log() call cost a walk over all of history, comparing two trees at each commit,
+// per source: the page's store table (log of every source) and reasonLoad grew as sources x commits, with every tree
+// re-read (libgit2 does not cache trees over 4 KB). The index is that work fused into one pass: one history walk compares
+// each commit's tree with its first parent's once and records the versions of every source it touches. It is kept for the
+// HEAD it was built at and, when commits are added on top (a linear extension, as puts make), only the new commits are read.
+struct VersionIndex {
+  bool built = false;
+  git_oid head{};
+  std::unordered_map<std::string, std::vector<Version>> by_base;  // hash(ref) -> versions, oldest first
+  std::unordered_map<std::string, std::string> src_hash;          // record blob id -> its source.hash (blobs are immutable)
+};
+VersionIndex g_vi;
+
+std::string oid_key(const git_oid* id) { return std::string((const char*)id->id, GIT_OID_MAX_SIZE); }
+// source.hash of the record blob `id`, "" if it has none (or is not a readable blob).
+const std::string& blob_source_hash(const git_oid* id) {
+  auto it = g_vi.src_hash.find(oid_key(id));
+  if (it != g_vi.src_hash.end()) return it->second;
+  std::string json;
+  return g_vi.src_hash[oid_key(id)] = read_blob(id, json) ? record_source_hash(json) : "";
+}
+
+// The three most recently used trees: walking history either way, each tree is read once (a commit's tree is the parent
+// tree of the next commit, newest first, or of the previous one, oldest first). A get never evicts the tree of the get
+// before it, so a commit's tree and its parent's are both valid together.
+struct TreeCache {
+  git_tree* t[3] = {};
+  unsigned long long used[3] = {}, clock = 0;
+  ~TreeCache() { for (git_tree* x : t) git_tree_free(x); }
+  git_tree* get(const git_oid* id) {
+    int k = 0;
+    for (int i = 0; i < 3; i++) {
+      if (t[i] && git_oid_equal(git_tree_id(t[i]), id)) { used[i] = ++clock; return t[i]; }
+      if (used[i] < used[k]) k = i;  // least recently used (an empty slot first)
     }
+    git_tree* n = nullptr;
+    if (git_tree_lookup(&n, g_repo, id) < 0) return nullptr;
+    git_tree_free(t[k]);
+    used[k] = ++clock;
+    return t[k] = n;
   }
-  git_tree_free(ptree); git_commit_free(parent); git_tree_free(tree);
-  return v;
+};
+
+// Calls emit(base) for every source `c` makes a version of: each <base>.json entry that its first parent lacks, or whose
+// record's source differs from the parent's (a re-analysis or a stored .src file alone is not a version).
+template <class Emit> void commit_versions(git_commit* c, TreeCache& tc, Emit emit) {
+  git_tree* tree = tc.get(git_commit_tree_id(c));
+  if (!tree) return;
+  git_tree* ptree = nullptr;
+  git_commit* parent = nullptr;
+  if (git_commit_parentcount(c) > 0 && git_commit_parent(&parent, c, 0) == 0) {
+    if (git_oid_equal(git_commit_tree_id(parent), git_tree_id(tree))) { git_commit_free(parent); return; }  // nothing changed
+    ptree = tc.get(git_commit_tree_id(parent));
+  }
+  git_commit_free(parent);
+  // Both trees are sorted, so the parent's entry is normally found by advancing a cursor; any other order falls back to
+  // libgit2's own lookup, so the result never depends on the order.
+  const size_t n = git_tree_entrycount(tree), pn = ptree ? git_tree_entrycount(ptree) : 0;
+  size_t pj = 0;
+  for (size_t i = 0; i < n; i++) {
+    const git_tree_entry* e = git_tree_entry_byindex(tree, i);
+    const char* name = git_tree_entry_name(e);
+    if (!ends_with(name, ".json")) continue;
+    const git_tree_entry* pe = nullptr;
+    if (ptree) {
+      while (pj < pn && strcmp(git_tree_entry_name(git_tree_entry_byindex(ptree, pj)), name) < 0) pj++;
+      pe = pj < pn && strcmp(git_tree_entry_name(git_tree_entry_byindex(ptree, pj)), name) == 0 ? git_tree_entry_byindex(ptree, pj)
+                                                                                                : git_tree_entry_byname(ptree, name);
+    }
+    const git_oid* mine = git_tree_entry_id(e);
+    bool v = !pe;
+    if (pe && !git_oid_equal(mine, git_tree_entry_id(pe))) {
+      const std::string a = blob_source_hash(mine);
+      v = a.empty() || a != blob_source_hash(git_tree_entry_id(pe));
+    }
+    if (v) emit(std::string(name, strlen(name) - 5));
+  }
+}
+
+void index_add(const std::string& base, git_commit* c) { g_vi.by_base[base].push_back({*git_commit_id(c), (long long)git_commit_time(c)}); }
+
+// Brings the index up to HEAD `head`: reads only the commits on top of the indexed HEAD when they extend it linearly (then
+// a full walk would list them first and the rest in the same order as before), else rebuilds it with one walk.
+bool index_update(const git_oid* head) {
+  if (g_vi.built && git_oid_equal(&g_vi.head, head)) return true;
+  TreeCache tc;
+  if (g_vi.built) {
+    std::vector<git_commit*> added;  // newest first
+    git_oid id = *head;
+    bool linear = false;
+    for (;;) {
+      git_commit* c = nullptr;
+      if (git_commit_lookup(&c, g_repo, &id) < 0) break;
+      if (git_commit_parentcount(c) != 1) { git_commit_free(c); break; }
+      added.push_back(c);
+      id = *git_commit_parent_id(c, 0);
+      if (git_oid_equal(&id, &g_vi.head)) { linear = true; break; }
+    }
+    if (linear)
+      for (auto it = added.rbegin(); it != added.rend(); ++it) commit_versions(*it, tc, [&](const std::string& b) { index_add(b, *it); });
+    for (git_commit* c : added) git_commit_free(c);
+    if (linear) { g_vi.head = *head; return true; }
+  }
+  g_vi.built = false;
+  g_vi.by_base.clear();
+  git_revwalk* walk = nullptr;
+  if (git_revwalk_new(&walk, g_repo) < 0 || git_revwalk_push(walk, head) < 0) { fail("revwalk"); git_revwalk_free(walk); return false; }
+  git_oid id;
+  while (git_revwalk_next(&id, walk) == 0) {  // newest first
+    git_commit* c = nullptr;
+    if (git_commit_lookup(&c, g_repo, &id) < 0) continue;
+    commit_versions(c, tc, [&](const std::string& b) { index_add(b, c); });
+    git_commit_free(c);
+  }
+  git_revwalk_free(walk);
+  for (auto& kv : g_vi.by_base) std::reverse(kv.second.begin(), kv.second.end());
+  g_vi.built = true;
+  g_vi.head = *head;
+  return true;
 }
 
 // Commits the treebuilder's tree on HEAD. Returns the commit id, "unchanged" if the tree equals HEAD's, or NULL on error.
@@ -167,6 +271,7 @@ int store_open(const char* path) {
 
 void store_close() {
   iter_reset();
+  g_vi = VersionIndex();
   if (g_repo) git_repository_free(g_repo);
   g_repo = nullptr;
   git_libgit2_shutdown();
@@ -275,10 +380,11 @@ int store_list_begin() {
 int store_log_begin(const char* ref) {
   iter_reset();
   if (!g_repo) { g_err = "store not open"; return -1; }
-  g_it_base = base_for(ref);
-  git_oid id;
-  if (git_reference_name_to_id(&id, g_repo, "HEAD") != 0) return 0;
-  if (git_revwalk_new(&g_it_walk, g_repo) < 0 || git_revwalk_push_head(g_it_walk) < 0) return fail("revwalk");
+  git_oid head;
+  if (git_reference_name_to_id(&head, g_repo, "HEAD") != 0) return 0;
+  if (!index_update(&head)) return -1;
+  auto it = g_vi.by_base.find(base_for(ref));
+  if (it != g_vi.by_base.end()) g_it_versions = it->second;
   return 0;
 }
 
@@ -290,19 +396,11 @@ const char* store_next() {
     }
     return nullptr;
   }
-  git_oid id;
-  while (g_it_walk && git_revwalk_next(&id, g_it_walk) == 0) {
-    git_commit* c = nullptr;
-    if (git_commit_lookup(&c, g_repo, &id) < 0) continue;
-    const bool match = is_version(c, g_it_base);
-    if (match) {
-      char hex[GIT_OID_MAX_HEXSIZE + 1];
-      git_oid_tostr(hex, sizeof hex, &id);
-      ret(std::string(hex) + " " + std::to_string((long long)git_commit_time(c)));
-    }
-    git_commit_free(c);
-    if (match) return g_ret.c_str();
-  }
-  return nullptr;
+  if (g_it_versions.empty()) return nullptr;
+  const Version v = g_it_versions.back();
+  g_it_versions.pop_back();
+  char hex[GIT_OID_MAX_HEXSIZE + 1];
+  git_oid_tostr(hex, sizeof hex, &v.commit);
+  return ret(std::string(hex) + " " + std::to_string(v.time));
 }
 }
