@@ -56,6 +56,33 @@ try {
   await page.click('#run');
   await page.click('#save');
   await page.waitForFunction(() => /^Committed/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  const text = async sel => (await page.textContent(sel)).replace(/\s+/g, ' ');
+  const expect = async (sel, ...want) => {
+    const t = await text(sel);
+    for (const w of want) if (!(w instanceof RegExp ? w.test(t) : t.includes(w))) throw new Error(`${sel} lacks ${w}: ${t.slice(0, 400)}`);
+  };
+  // The analysis: entities with canonical ids and types, typed relations with strength, statements with modality.
+  await expect('#out', 'Analyzer:', 'Schema: 2', 'billing-app', 'ledger-database', 'datastore', 'depends_on', 'decided', 'caveat');
+  const span = await page.getAttribute('#out td small[title]', 'title');
+  if (!/Postgres|unverified|Billing/.test(span)) throw new Error('provenance hover is not the source span: ' + span);
+
+  // The demo: six commits over five sources, then every reasoning panel.
+  await page.click('#demo');
+  await page.waitForFunction(() => document.getElementById('status').textContent === 'Demo sources stored.', null, { timeout: 60000 });
+  await expect('#changes', 'demo/arch', 'source edit', '200 → 250', '+ relation Ledger DB depends_on Checkout Service', 'weight 1 → 0.6');
+  if (/@(old|new)\b/.test(await text('#changes'))) throw new Error('#changes cites the synthetic commits of a record diff');
+  await expect('#sup', 'explicit', 'Payment Gateway supersedes Legacy Billing', 'update', '450 → 250', 'owner change', 'Team Alpha → Team Beta', 'superseding commit');
+  await expect('#conf', 'Unresolved', 'scope overlap', 'Context differences', 'scope conditional', 'region EU vs US');
+  await expect('#guard', 'Latency of Checkout Service is now 250 ms.', 'inherited via Metrics Pipeline measures Checkout Service', 'rule', /0\.\d+ → 0\.\d+/);
+  await expect('#impact', 'Ledger DB', 'Blast radius', 'Payment Gateway depends_on Ledger DB (0.6)', 'Retention Policy constrains Ledger DB', /Ledger DB → \S.* → Ledger DB/);
+  await expect('#evo', 'Sources changed: demo/org', '+ claim', 'Team Beta owns Checkout Service.');
+  await page.selectOption('#evofrom', '');  // everything since the empty store
+  await expect('#evo', 'Sources changed: demo/arch, demo/ops, demo/org, demo/plan, demo/sre, e2e-note');
+  await page.selectOption('#evofrom', { index: 3 });  // since demo/ops: the latency conflict it opened is resolved by the update
+  await expect('#evo', 'resolved conflict', 'Checkout Service', 'value 200 → 250');
+  await page.fill('#q', 'What depends on Ledger DB?');
+  await page.click('#ask');
+  await expect('#ans', 'impact', 'Payment Gateway', 'Checkout Service');
   if (errors.length) throw new Error('page errors: ' + errors.join('; '));
   console.log('page e2e passed');
 } finally {

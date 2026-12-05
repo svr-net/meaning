@@ -94,27 +94,39 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.deepEqual(s.stale, ['Legacy Billing']); assert.equal(s.supersedes[0].newer, 'Payment Gateway'); assert.equal(s.supersedes[0].evidence.commit, 'c2');
   });
 
-  T('guardrails: caveats and constraints discount confidence', () => {
-    const [, cv, , q] = B.run([ing('ops', 'c1', 1, OPS), ['caveats', 'Ledger DB'], ['query', 'Ledger DB', 'claim', '', '', '', '', ''], ['qualify', 'x']]);
-    assert.equal(cv.caveats.length, 1); assert.equal(cv.constraints[0].predicate, 'blocks'); assert.equal(q, null);
-    const claim = B.run([ing('ops', 'c1', 1, OPS), ['query', 'Ledger DB', 'claim', '', '', '', '', '']])[1].facts[0];
-    const r = B.run([ing('ops', 'c1', 1, OPS), ['qualify', claim.id]])[1];
-    assert.ok(r.qualified && r.confidence < claim.confidence); assert.deepEqual(r.reasons.map(x => x.type).sort(), ['caveat', 'constraint']);
-    assert.equal(r.reasons[0].evidence.source_ref, 'ops');
+  T('guardrails: caveats and constraints discount confidence; a constraint limits what it constrains or blocks, not the constrainer', () => {
+    const POL = ing('pol', 'c2', 2, 'Retention Policy constrains Ledger DB.');
+    const [, , cv, ca, cp, q] = B.run([ing('ops', 'c1', 1, OPS), POL, ['caveats', 'Ledger DB'], ['caveats', 'Archive Job'], ['caveats', 'Retention Policy'], ['qualify', 'x']]);
+    assert.equal(cv.caveats.length, 1); assert.deepEqual(cv.constraints.map(c => c.subject), ['Retention Policy']);
+    assert.deepEqual(ca.constraints.map(c => `${c.subject} ${c.predicate}`), ['Ledger DB blocks']); assert.equal(cp.constraints.length, 0); assert.equal(q, null);
+    const facts = B.run([ing('ops', 'c1', 1, OPS), POL, ['query', '', 'claim', '', '', '', '', '']])[2].facts, id = t => facts.find(f => f.text === t).id;
+    const [r, own] = B.run([ing('ops', 'c1', 1, OPS), POL, ['qualify', id('Ledger DB blocks Archive Job.')], ['qualify', id('Retention Policy constrains Ledger DB.')]]).slice(2);
+    assert.ok(r.qualified && r.confidence < r.base_confidence); assert.deepEqual(r.reasons.map(x => [x.type, x.entity]), [['caveat', 'Ledger DB'], ['constraint', 'Ledger DB']]);
+    assert.equal(r.reasons[0].evidence.source_ref, 'ops'); assert.equal(r.reasons[1].text, 'Retention Policy constrains Ledger DB');
+    assert.deepEqual(own.reasons.map(x => x.type), ['caveat']);  // the statement of a constraint is not discounted by itself
+  });
+
+  T('guardrails: a rule qualifies claims about what it limits, a measurement caveat only figures', () => {
+    const SRC = ing('s', 'c1', 1, 'Checkout Service must not exceed 300 ms. Latency of Checkout Service is 250 ms. Team Beta owns Checkout Service. ' +
+      'Metrics Pipeline measures Checkout Service. However, Metrics Pipeline data is skewed.');
+    const facts = B.run([SRC, ['query', '', '', '', '', '', '', '']])[1].facts, id = t => facts.find(f => f.text === t).id;
+    const [lat, own] = B.run([SRC, ['qualify', id('Latency of Checkout Service is 250 ms.')], ['qualify', id('Team Beta owns Checkout Service.')]]).slice(1);
+    assert.deepEqual(lat.reasons.map(x => [x.type, x.entity, x.hops || 0]), [['rule', 'Checkout Service', 0], ['caveat', 'Metrics Pipeline', 1]]);
+    assert.equal(own.qualified, false);
   });
 
   T('guardrails propagate along typed edges: measured-by, depends-on (two hops), hedged edges count less, cycles end', () => {
     const facts = B.run([ing('m', 'c1', 1, 'Metrics Pipeline measures Checkout Service. However, Metrics Pipeline data is skewed. Checkout Service latency is 200 ms.'),
-      ing('d', 'c2', 2, 'Checkout Service depends on Ledger DB. Ledger DB must not exceed 500 writes. Storefront App depends on Checkout Service. Storefront App is fast.'),
+      ing('d', 'c2', 2, 'Checkout Service depends on Ledger DB. Ledger DB latency must not exceed 50 ms. Storefront App depends on Checkout Service. Storefront App latency is 900 ms.'),
       ing('h', 'c3', 3, 'Report Tool reportedly uses Data Lake. However, Data Lake has gaps. Report Tool is accurate.'),
       ing('y', 'c4', 4, 'Alpha Service depends on Beta Service. Beta Service depends on Alpha Service. However, Alpha Service is flaky. Beta Service is stable.'),
       ['query', '', 'claim', '', '', '', '', '']])[4].facts;
     const id = t => facts.find(f => f.text === t).id;
     const q = B.run([ing('m', 'c1', 1, 'Metrics Pipeline measures Checkout Service. However, Metrics Pipeline data is skewed. Checkout Service latency is 200 ms.'),
-      ing('d', 'c2', 2, 'Checkout Service depends on Ledger DB. Ledger DB must not exceed 500 writes. Storefront App depends on Checkout Service. Storefront App is fast.'),
+      ing('d', 'c2', 2, 'Checkout Service depends on Ledger DB. Ledger DB latency must not exceed 50 ms. Storefront App depends on Checkout Service. Storefront App latency is 900 ms.'),
       ing('h', 'c3', 3, 'Report Tool reportedly uses Data Lake. However, Data Lake has gaps. Report Tool is accurate.'),
       ing('y', 'c4', 4, 'Alpha Service depends on Beta Service. Beta Service depends on Alpha Service. However, Alpha Service is flaky. Beta Service is stable.'),
-      ['qualify', id('Checkout Service latency is 200 ms.')], ['qualify', id('Storefront App is fast.')], ['qualify', id('Report Tool is accurate.')], ['qualify', id('Beta Service is stable.')]]).slice(4);
+      ['qualify', id('Checkout Service latency is 200 ms.')], ['qualify', id('Storefront App latency is 900 ms.')], ['qualify', id('Report Tool is accurate.')], ['qualify', id('Beta Service is stable.')]]).slice(4);
     const brief = r => r.reasons.map(x => [x.type, x.entity, x.hops || 0, x.factor]);
     assert.deepEqual(brief(q[0]), [['caveat', 'Metrics Pipeline', 1, 0.9], ['rule', 'Ledger DB', 1, 0.9]]);
     assert.equal(q[0].base_confidence, 0.8); assert.equal(q[0].effective_confidence, 0.648); assert.equal(q[0].confidence, 0.648);
@@ -232,6 +244,9 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(d01.added_claims.length, 3); assert.equal(d01.removed_claims.length, 0); assert.equal(d01.added_relations.length, 1);
     assert.deepEqual(bad, { error: 'unknown commit', commit: 'c9' });
     assert.equal(d1n.to, 'now'); assert.deepEqual(d1n.sources_changed, ['a', 'b']); assert.equal(d1n.new_conflicts.length, 0);
+    assert.deepEqual(B.run([ing('z', 'c1', 5, 'Alpha Service depends on Beta Service.'), ing('a', 'c2', 5, 'Beta Service depends on Gamma Service.'),
+      ['add', 'c3', 5, JSON.stringify(B.analyze('Gamma Service uses Delta DB.', 'y'))], ing('z', 'c3', 5, 'Alpha Service depends on Delta DB.'), ['commits']])[4],
+      [{ commit: 'c1', time: 5, sources: ['z'] }, { commit: 'c2', time: 5, sources: ['a'] }, { commit: 'c3', time: 5, sources: ['y', 'z'] }]);  // in the order added, not by name or time
   });
 
   T('semdiff: two records of one source, with the cause told apart (source edit, reanalysis, both, none)', () => {

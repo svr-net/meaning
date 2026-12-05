@@ -971,7 +971,7 @@ Guards guards(KB& kb) {
   }
   for (auto& e : kb.edges) {
     if (!e.current) continue;
-    if (constraint_pred(e.pred)) { g.constraints[e.subj].push_back(&e); if (e.obj != e.subj) g.constraints[e.obj].push_back(&e); }
+    if (constraint_pred(e.pred)) g.constraints[e.obj].push_back(&e);  // "X constrains Y", "X blocks Y": Y is the one limited
     if (flows_up(e.pred)) g.up[e.subj].push_back({e.obj, &e});
     else if (flows_down(e.pred)) g.up[e.obj].push_back({e.subj, &e});
   }
@@ -1002,17 +1002,42 @@ const std::vector<Guards::Up>& upstream(const Guards& g, const std::string& star
   }
   return out;
 }
-// The guardrails on entity t itself, as reasons (factor 0.8).
+// What a statement is about beyond its entities: its words without entity names, numbers and the words rules are phrased in.
+// A rule qualifies a claim only when they share such a word ("must not exceed 300 ms" and "latency is 250 ms" share "ms";
+// "Team Beta owns Checkout Service" shares nothing with it).
+std::set<std::string> about_words(const Fact& f) {
+  static const std::set<std::string> stop = {"must", "not", "never", "no", "do", "does", "don't", "should", "shall", "may", "can", "cannot",
+                                             "always", "only", "exceed", "exceeds", "below", "above", "under", "over", "within", "at", "most",
+                                             "least", "more", "less", "than", "be", "is", "are", "was", "were", "been", "the", "a", "an", "of",
+                                             "to", "in", "on", "for", "with", "by", "and", "or", "it", "its", "now", "keep", "stay", "remain"};
+  std::set<std::string> names;
+  for (auto& e : f.ents) for (auto& w : words(e)) names.insert(w);
+  std::set<std::string> out;
+  for (auto& w : words(f.text)) {
+    std::string a = abbr(w);
+    if (w.size() < 2 || isdigit((unsigned char)w[0]) || stop.count(w) || names.count(w) || names.count(a)) continue;
+    out.insert(a);
+  }
+  return out;
+}
+bool shares_words(const Fact& a, const Fact& b) {
+  auto x = about_words(a), y = about_words(b);
+  for (auto& w : x) if (y.count(w)) return true;
+  return false;
+}
+bool quantitative(const Fact& f) { return std::any_of(f.text.begin(), f.text.end(), [](char c) { return isdigit((unsigned char)c); }); }
+// The guardrails on entity t itself, as reasons (factor 0.8): its caveats, the rules about what the fact is about, and the
+// edges that constrain or block it (not the fact that states the edge).
 void direct(const Guards& g, const Fact& f, const std::string& t, std::set<std::string>& seen, std::vector<Reason>& rs) {
   auto c = g.caveats.find(t);
   if (c != g.caveats.end())
     for (const Fact* x : c->second) if (x->id != f.id && seen.insert("c:" + x->id).second) rs.push_back({"caveat", t, x->text, ev(*x)});
   auto r = g.rules.find(t);
   if (r != g.rules.end())
-    for (const Fact* x : r->second) if (x->id != f.id && seen.insert("r:" + x->id).second) rs.push_back({"rule", t, x->text, ev(*x)});
+    for (const Fact* x : r->second) if (x->id != f.id && shares_words(*x, f) && seen.insert("r:" + x->id).second) rs.push_back({"rule", t, x->text, ev(*x)});
   auto k = g.constraints.find(t);
   if (k != g.constraints.end())
-    for (const Edge* e : k->second) if (seen.insert("e:" + e->id).second) rs.push_back({"constraint", t, e->subj + " " + e->pred + " " + e->obj, ev(*e)});
+    for (const Edge* e : k->second) if (e->id != f.id && seen.insert("e:" + e->id).second) rs.push_back({"constraint", t, e->subj + " " + e->pred + " " + e->obj, ev(*e)});
   if (g.stale.count(t) && seen.insert("s:" + t).second) rs.push_back({"stale", t, "", ""});
 }
 std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f) {
@@ -1021,6 +1046,8 @@ std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f) {
   for (auto& t : f.ents) direct(g, f, t, seen, rs);
   for (auto& t : f.ents)
     for (auto& u : upstream(g, t)) {
+      // What qualifies a measurement qualifies the figures it produces, not every statement about the measured thing.
+      if (!quantitative(f) && std::any_of(u.via.begin(), u.via.end(), [](const Edge* e) { return e->pred == "measures"; })) continue;
       std::vector<Reason> inh;
       direct(g, f, u.entity, seen, inh);
       for (auto& r : inh) {
@@ -1555,6 +1582,19 @@ std::string reason_impl(std::string op, const std::string& arg) {
            ",\"decisions\":" + js_all(de) + ",\"caveats\":" + js_all(ca) + ",\"relationships\":" + js_all(s.edges) + "}";
   }
   if (op == "history") return history(*kb, arg);
+  if (op == "commits") {  // the commits that added versions, in the order they were added, each with the sources it changed
+    std::vector<std::tuple<long, std::string, long, std::string>> vs;
+    for (auto& kv : kb->vers) for (auto& v : kv.second) vs.emplace_back(v.seq, v.commit, v.time, kv.first);
+    std::sort(vs.begin(), vs.end());
+    std::vector<std::string> out, refs;
+    for (size_t i = 0; i < vs.size(); i++) {
+      refs.push_back(std::get<3>(vs[i]));
+      if (i + 1 < vs.size() && std::get<1>(vs[i + 1]) == std::get<1>(vs[i])) continue;
+      out.push_back("{\"commit\":" + q(std::get<1>(vs[i])) + ",\"time\":" + num((double)std::get<2>(vs[i])) + ",\"sources\":" + strs(refs) + "}");
+      refs.clear();
+    }
+    return arr(out);
+  }
   if (op == "diff") { auto v = A(2); return kb_diff(*kb, v[0], v[1]); }  // from commit ("" = empty), to commit ("" or "now" = current)
   if (op == "semdiff") { auto v = A(2, 2); return semdiff(v[0], v[1]); }  // old record JSON, new record JSON
   if (op == "introduced") {
@@ -1570,7 +1610,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     std::vector<const Fact*> cv;
     std::vector<const Edge*> cs;
     for (auto& f : kb->facts) if (f.current && f.kind == "caveat" && has_ent(f, e)) cv.push_back(&f);
-    for (auto& x : kb->edges) if (x.current && constraint_pred(x.pred) && (x.subj == e || x.obj == e)) cs.push_back(&x);
+    for (auto& x : kb->edges) if (x.current && constraint_pred(x.pred) && x.obj == e) cs.push_back(&x);  // what limits e
     return "{\"caveats\":" + js_all(cv) + ",\"constraints\":" + js_all(cs) + "}";
   }
   if (op == "qualify") {
