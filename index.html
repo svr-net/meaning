@@ -178,7 +178,7 @@ function guardrailsHtml() {
   const why = r => `${tag(r.type)}${esc(r.entity)}${r.text ? ` <small>“${esc(r.text)}”</small>` : ''}` +
     (r.inherited ? ` <small>inherited via ${r.via.map(v => esc(v.edge) + (v.weight !== 1 ? ` (${v.weight})` : '')).join(', ')}</small>` : '') + ` ×${r.factor}`;
   return '<table><tr><th>Statement</th><th>Confidence</th><th>Why</th></tr>' + qs.map(q =>
-    `<tr><td>${quote(q.fact)}</td><td>${q.base_confidence} → <b>${q.effective_confidence}</b></td><td>${q.reasons.map(why).join('<br>')}</td></tr>`).join('') + '</table>';
+    `<tr><td>${quote(q.fact)}</td><td>${q.base_confidence} → <b>${q.effective_confidence}</b></td><td>${q.reasons.map(why).join('<br>')}${q.inherited_omitted ? `<br><small>+${q.inherited_omitted} weaker inherited, not counted</small>` : ''}</td></tr>`).join('') + '</table>';
 }
 function impactHtml(ents) {
   const reps = ents.map(e => reason('impact.report', e, 5)).filter(r => r.reached).sort((a, b) => b.blast_radius - a.blast_radius);
@@ -257,7 +257,7 @@ function runQuery() {
       `<tr><td>${esc(e.subject)}</td><td>${esc(e.predicate)}</td><td>${esc(e.object)}</td><td>${e.weight}</td><td>${ref(e)}</td></tr>`).join('') + '</table>' : '');
   for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => {
     const x = reason('explain', b.dataset.id);
-    $('explain').innerHTML = x ? `<div class="ans"><b>Why</b> ${quote(x.fact)}: confidence ${x.base_confidence} → <b>${x.effective_confidence}</b>${proofHtml(x.proof)}</div>` : '<small>That statement is no longer current.</small>';
+    $('explain').innerHTML = x ? `<div class="ans"><b>Why</b> ${quote(x.fact)}: confidence ${x.base_confidence} → <b>${x.effective_confidence}</b>${x.inherited_omitted ? ` <small>(+${x.inherited_omitted} weaker inherited guardrails not counted)</small>` : ''}${proofHtml(x.proof)}</div>` : '<small>That statement is no longer current.</small>';
   };
 }
 $('selrun').onclick = runQuery;

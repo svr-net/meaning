@@ -69,6 +69,17 @@ await time('reason: ask (4 questions x 25 entities)', () => ents.slice(0, 25).fo
   const t = performance.now(); keep(m.reason('ask', `${q} ${e}?`)); qms[i] += performance.now() - t;
 })));
 QS.forEach((q, i) => rows.push([`  ask "${q} ...?" x 25`, qms[i]]));
+// The page's other reasoning panels: guardrails (qualify every statement), impact reports, audit, evolution, query and explain.
+const facts = m.reason('query', '', '', '', '', '', '', '').facts;
+await time(`reason: qualify every statement (${facts.length})`, () => facts.forEach(f => keep(m.reason('qualify', f.id))));
+await time(`reason: impact.report of every entity (${ents.length})`, () => ents.forEach(e => keep(m.reason('impact.report', e, 5))));
+await time('reason: audit', () => keep(m.reason('audit')));
+const commits = m.reason('commits');
+await time('reason: commits + diff (last two, all)', () => { keep(commits); keep(m.reason('diff', commits.at(-2).commit, commits.at(-1).commit)); keep(m.reason('diff', '', 'now')); });
+const SEL = [{}, { has_conflict: true }, { kind: 'claim', min_effective_confidence: 0.6 }, { qualified: true }, { superseded: true }, { text: 'latency', limit: 50 },
+  { as_of: commits[Math.floor(commits.length / 2)].commit }, { entity: ents[0] }, { reachable_from: { entity: ents[0], max_hops: 3 } }];
+await time(`reason: select (${SEL.length} filters)`, () => SEL.forEach(f => keep(m.reason('select', JSON.stringify(f)))));
+await time('reason: explain 100 statements', () => facts.slice(0, 100).forEach(f => keep(m.reason('explain', f.id))));
 if (store.reanalyze) await time('store: reanalyze (nothing to do)', async () => keep(created(await store.reanalyze())));
 m.reason('reset');
 await time('reason: ingest_batch every doc', () => keep(m.reason('ingest_batch', docs.map(([r, t], i) => [r, 'c' + i, i, t].join('\t')).join('\x1e'))));
@@ -77,16 +88,24 @@ await store.close();
 if (existsSync('build/meaning')) {
   // Native: the same reasoning in one process; per-op times come from the reasoner's own counters.
   const esc = s => String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+  const nfacts = JSON.parse(spawnSync('build/meaning', ['--reason'], { input: ['ingest_batch', docs.map(([r, t], i) => [r, 'c' + i, i, t].join('\t')).join('\x1e')].map(esc).join('\t') +
+    '\nquery\t\t\t\t\t\t\t\n', maxBuffer: 1 << 30 }).stdout.toString().trim().split('\n').at(-1)).facts;
   const script = [['ingest_batch', docs.map(([r, t], i) => [r, 'c' + i, i, t].join('\t')).join('\x1e')], ['conflicts'],
-    ...ents.map(e => ['impact', e, '5']), ['perf']].map(s => s.map(esc).join('\t')).join('\n') + '\n';
-  const t = performance.now(), out = spawnSync('build/meaning', ['--reason'], { input: script, maxBuffer: 1 << 30 }).stdout.toString().trim().split('\n');
-  const total = performance.now() - t, perf = JSON.parse(out.at(-1));
+    ...ents.map(e => ['impact', e, '5']), ...ents.map(e => ['impact.report', e, '5']), ...nfacts.map(f => ['qualify', f.id]), ['audit'], ['perf']].map(s => s.map(esc).join('\t')).join('\n') + '\n';
+  // The output can be larger than a string may be: hash it line by line from the buffer.
+  const t = performance.now(), res = spawnSync('build/meaning', ['--reason'], { input: script, maxBuffer: 2 ** 32 }), buf = res.stdout;
+  if (res.error || res.status) throw new Error(`native reasoner: ${res.error || res.status} ${res.stderr}`);
+  const total = performance.now() - t, out = [];
+  for (let i = 0, j; i < buf.length; i = j + 1) { j = buf.indexOf(10, i); if (j < 0) j = buf.length; if (j > i) out.push(buf.subarray(i, j)); }
+  const perf = JSON.parse(out.at(-1).toString());
+  if (!perf.ops) throw new Error(`native: ${out.length} lines, last: ${out.at(-1).toString().slice(0, 300)}`);
   for (const o of perf.ops) rows.push([`native: ${o.op} (${o.calls} calls)`, o.ms]);
   rows.push([`native: whole script (${perf.workers} worker threads)`, total]);
-  keep(out.slice(0, -1));
+  for (const line of out.slice(0, -1)) { digest.update(line); dump?.push(line.toString()); }
+  rows.push([`native: output`, out.reduce((n, l) => n + l.length, 0) / 1048576]);
 }
 const w = Math.max(...rows.map(r => r[0].length));
 console.log(`perf: ${N} docs, ${docs.reduce((s, d) => s + d[1].length, 0)} bytes`);
-for (const [name, ms] of rows) console.log(`  ${name.padEnd(w)}  ${ms.toFixed(1).padStart(9)} ms`);
+for (const [name, ms] of rows) console.log(`  ${name.padEnd(w)}  ${ms.toFixed(1).padStart(9)} ${name === 'native: output' ? 'MB' : 'ms'}`);
 console.log('  results digest:', digest.digest('hex').slice(0, 16));
 if (dump) writeFileSync(process.env.PERF_DUMP, dump.join('\n') + '\n');

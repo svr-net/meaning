@@ -317,6 +317,38 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(none.intent, 'unknown'); assert.match(none.answer, /Known entities/);
   });
 
+  T('guardrails: a statement counts at most the three strongest inherited guardrails and says how many more it reached', () => {
+    const hub = [ing('arch', 'c1', 1, doc('2025-01-10', 'Checkout Service reportedly depends on Alpha Store.', 'Checkout Service depends on Beta Store.',
+      'Checkout Service depends on Gamma Store.', 'Checkout Service depends on Delta Store.', 'Delta Store depends on Epsilon Store.', 'Latency of Checkout Service is 200 ms.')),
+      ing('ops', 'c2', 2, doc('2025-01-11', ...['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon'].map(x => `However, the ${x} Store figures are estimated.`)))];
+    const id = B.run([...hub, ['query', '', '', '', '', '', '', '']])[2].facts.find(f => f.text === 'Latency of Checkout Service is 200 ms.').id;
+    const [q, ex] = B.run([...hub, ['qualify', id], ['explain', id]]).slice(-2);
+    // Alpha is reached over a hedged edge (0.94) and Epsilon over two hops (0.95): the three direct dependencies (0.9) count.
+    assert.deepEqual(q.reasons.map(r => [r.entity, r.factor, r.hops]), [['Beta Store', 0.9, 1], ['Gamma Store', 0.9, 1], ['Delta Store', 0.9, 1]]);
+    assert.equal(q.inherited_omitted, 2); assert.equal(q.effective_confidence, 0.583);
+    assert.equal(ex.inherited_omitted, 2); assert.equal(ex.proof.penalties.length, 3); assert.equal(ex.effective_confidence, q.effective_confidence);
+  });
+
+  T('the conflict scan kept between calls (only changed buckets re-scanned) equals a full scan, through versions, aliases and forks', () => {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, pick = a => a[Math.floor(rnd() * a.length)];
+    const E = ['Checkout Service', 'Payment Gateway', 'Ledger DB', 'Search API', 'Billing App', 'Auth Proxy'];
+    const line = () => { const x = pick(E), n = 10 * (1 + Math.floor(rnd() * 5)), r = rnd();
+      return r < 0.35 ? `Latency of ${x} is ${n} ms.` : r < 0.55 ? (rnd() < 0.5 ? `${x} is cached.` : `${x} is not cached.`) : r < 0.7 ? `Latency of ${x} is now ${n} ms.` :
+        r < 0.85 ? `${x} depends on ${pick(E)}.` : `Error rate of ${x} is ${n / 10}% in ${pick(['EU', 'US'])}.`; };
+    const steps = [];
+    for (let i = 0; i < 40; i++) {
+      steps.push(ing(`s${i % 9}`, `c${i}`, i + 1, doc(`2025-0${1 + (i % 9)}-1${i % 10}`, ...Array.from({ length: 4 }, line))));
+      if (i === 17) steps.push(['alias', 'Checkout Service', 'Checkout Svc', 'Search API']);
+      if (i === 25) steps.push(['fork'], ing('s3', 'f1', 99, doc('2025-09-09', 'Latency of Ledger DB is 999 ms.')), ['merge']);
+    }
+    const end = [['conflicts'], ['supersessions'], ['audit']];
+    const fresh = B.run([...steps, ...end]).slice(-3);
+    const kept = B.run(steps.flatMap(s => [s, ['conflicts']]).concat(end)).slice(-3);
+    assert.ok(fresh[0].length > 5 && fresh[1].hard.length > 2);  // the corpus exercises it
+    assert.deepEqual(kept, fresh);
+  });
+
   T('actors: parallel ingest_batch equals serial ingest; bench is deterministic; perf counters add up', () => {
     const docs = [['arch', 'c1', 100, ARCH1], ['ops', 'c2', 200, OPS], ['arch', 'c3', 300, ARCH2]];
     const serial = B.run([...docs.map(d => ing(...d)), ['conflicts'], ['impact', 'Ledger DB', '5'], ['stats']]).slice(3);

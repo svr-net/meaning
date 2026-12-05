@@ -327,6 +327,10 @@ try {
       const product = q.reasons.reduce((p, r) => p * r.factor, q.base_confidence);
       assert.ok(Math.abs(product - q.effective_confidence) < 0.002, `${f.text}: ${product} vs ${q.effective_confidence}`);
       assert.equal(q.qualified, q.reasons.length > 0);
+      // At most three inherited guardrails count; any omitted ones are no stronger than the weakest that counts.
+      const inh = q.reasons.filter(r => r.inherited);
+      assert.ok(inh.length <= 3 && Number.isInteger(q.inherited_omitted) && q.inherited_omitted >= 0, f.text);
+      if (q.inherited_omitted) assert.equal(inh.length, 3, f.text);
       for (const r of q.reasons) {
         assert.ok(r.factor > 0 && r.factor <= 1);
         if (r.inherited) { inherited++; assert.ok(r.hops >= 1 && r.via.length >= 1 && r.applies_to); }
