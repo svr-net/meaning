@@ -1,6 +1,6 @@
 // Run: node tests/test.mjs   (uses meaning-core.wasm if present, and the native CLI build/meaning if present)
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { loadMeaning } from '../meaning.js';
@@ -23,7 +23,7 @@ const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 // from their stored sources. If this test fails because you changed the analyzer on purpose, bump kAnalyzerVersion in
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
-const PINNED = { analyzer: '3', fingerprint: '55004941d8be0e00' };
+const PINNED = { analyzer: '4', fingerprint: 'dcdf8a81deeff4a1' };
 const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-01-01 INFO start\n2025-01-02 WARN x', 'l'],
   ['By Ana Ray\nThe API uses Redis. It calls Ledger. Latency is about 200 ms in May 2025. Rollout may fail unless Billing App is ready.', 'b'],
   ['Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.\nPayment Gateway supersedes Legacy Billing.', 'u8'],
@@ -41,7 +41,10 @@ const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-0
    ['Skip to content', 'Cookie notice', 'All rights reserved', 'Privacy policy', 'Terms of use', 'Subscribe now', 'Sign in', 'Log in',
     'Menu', 'Share this', 'Back to top', 'Click here'].join('\n'), 'rules'],
   ['Effective 2022-09-01 for all teams.\nThis note is about Search Index tuning. Released in May 2025. However Batch Job failed twice.', 'effective'],
-  ['By Ana Maria Del Rio Garcia Lopez\nRoute Map uses Geo DB.', 'long-byline']];
+  ['By Ana Maria Del Rio Garcia Lopez\nRoute Map uses Geo DB.', 'long-byline'],
+  // offsets of later sentences on a line, possessives, typographic quotes, dashes, dotted initials, contractions, prepositions
+  ['Readers of Austen’s novels mention “Emma”. For more, see the U.S. report by Mr. Darcy — Ph.D. holders at Frösön Lab. I’ll ask Microsoft\'s System Centre team. ' +
+   'In 2020 Checkout Service, Auth API, Ledger DB and Search Index used Amazon.com via USB 2.0 Hub.', 'typography']];
 
 for (const [bn, analyze] of Object.entries(backends)) {
   const r = analyze(DOC, 'doc1');
@@ -137,7 +140,43 @@ for (const [bn, analyze] of Object.entries(backends)) {
       ['Search Index|contradicts|Query Cache', 'forward', 1], ['Report Tool|uses|Data Lake', 'forward', 0.6],
       ['Billing App|depends_on|New Ledger', 'forward', 0.5]]);
   });
+  t(`${bn}: provenance: source bytes [offset, offset + length) are the statement as written (boilerplate removed before it, whitespace runs)`, () => {
+    const spaced = 'Skip to content\r\n\tAlpha   Service depends on\tBeta Service.  Gamma  Job uses Alpha Service.\r\nCafé — Ledger DB is   slow.';
+    for (const [text, ref] of [...CORPUS, [spaced, 'spaced']]) {
+      const buf = Buffer.from(text), o = analyze(text, ref);
+      for (const c of [...o.claims, ...o.decisions, ...o.caveats, ...o.relationships]) {
+        const span = buf.subarray(c.provenance.offset, c.provenance.offset + c.provenance.length).toString();
+        assert.equal(span.trim(), span, `${ref}: span has no outer whitespace`);
+        if (c.claim) assert.equal(span.replace(/\s+/g, ' '), c.claim, `${ref}: ${c.claim}`);
+      }
+    }
+    const s = analyze(spaced, 'spaced');
+    assert.deepEqual(s.claims.map(c => [c.claim, c.provenance.line]), [['Alpha Service depends on Beta Service.', 2], ['Gamma Job uses Alpha Service.', 2], ['Café — Ledger DB is slow.', 3]]);
+  });
+  t(`${bn}: canonical ids drop possessives, quotes, dashes and the dots of initials; tags name every entity_id`, () => {
+    const r = analyze(CORPUS.at(-1)[0], 'typography');
+    const ids = r.entities.map(e => e.id);
+    for (const id of ['austen', 'emma', 'us', 'mr-darcy', 'ph.d', 'frösön-lab', 'microsoft', 'system-centre', 'amazon.com', 'checkout-service', 'auth-api', 'ledger-database', 'search-index'])
+      assert.ok(ids.includes(id), `${id} in ${ids}`);
+    for (const id of ids) assert.match(id, /^[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*)*$/u, id);
+    assert.ok(!ids.some(id => ['for', 'in', 'i’ll', 'ill', 'i', 'readers'].includes(id)), ids.join());
+    assert.deepEqual(r.claims.map(c => c.claim.split(' ').slice(0, 2).join(' ')).slice(0, 3), ['Readers of', 'For more,', 'I’ll ask']);  // no split after U.S., Mr. or Ph.D.
+    const many = r.claims.find(c => c.claim.startsWith('In 2020'));
+    assert.deepEqual(many.entity_ids.slice(0, 4), ['checkout-service', 'auth-api', 'ledger-database', 'search-index']);
+    for (const c of [...r.claims, ...r.decisions, ...r.caveats]) {
+      assert.equal(c.tags.length, c.entity_ids.length);
+      c.tags.forEach((name, i) => assert.equal(r.entities.find(e => e.id === c.entity_ids[i]).name, name));
+    }
+  });
   t(`${bn}: records say which schema they follow`, () => assert.equal(analyze('Billing App depends on Ledger DB.').source.schema_version, '2'));
 }
+
+// The page runs the wasm build and CI the native one too: both must extract exactly the same records, here over the pinned
+// corpus and, when fetched (node tests/fetch-fineweb.mjs), the FineWeb-Edu documents.
+if (backends.wasm && backends.native) t('native and wasm analyzers give identical records', () => {
+  const dir = new URL('./data/fineweb-edu/', import.meta.url);
+  const docs = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.txt')).sort().map(f => [readFileSync(new URL(f, dir), 'utf8'), f]) : [];
+  for (const [text, ref] of [...CORPUS, ...docs]) assert.deepEqual(backends.wasm(text, ref), backends.native(text, ref), ref);
+});
 
 console.log(n, 'tests passed');

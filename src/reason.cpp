@@ -146,12 +146,18 @@ bool is_neg(const std::string& w) {
 // condition, as the analyzer found them), time expressions, and "now"/"currently"; scope and time are compared on their own
 // (see classify and same_slice), so "200 ms in EU" and "900 ms in US" meet as a context difference, not as strangers.
 struct Skel { std::string key, nums; bool neg = false; };
+// Words of a date: a year (2025), a quarter or half (q3, h1), a month before a year or a day ("may 2025", "february 12"),
+// and a day or month number after a year or a month ("2025-03-01" -> 2025 03 01). Looks only at neighbours, never recurses.
 bool time_token(const std::vector<std::string>& w, size_t i) {
+  auto year = [](const std::string& x) {
+    return x.size() == 4 && (x.compare(0, 2, "19") == 0 || x.compare(0, 2, "20") == 0) && x.find_first_not_of("0123456789") == std::string::npos;
+  };
+  auto small = [](const std::string& x) { return !x.empty() && x.size() <= 2 && x.find_first_not_of("0123456789") == std::string::npos; };
   const std::string& x = w[i];
-  if (x.size() == 4 && isdigit((unsigned char)x[0]) && (x.compare(0, 2, "19") == 0 || x.compare(0, 2, "20") == 0) && x.find_first_not_of("0123456789") == std::string::npos) return true;
+  if (year(x)) return true;
   if (x.size() == 2 && ((x[0] == 'q' && x[1] >= '1' && x[1] <= '4') || (x[0] == 'h' && (x[1] == '1' || x[1] == '2')))) return true;
-  if (month_of(x) && i + 1 < w.size() && time_token(w, i + 1)) return true;
-  if (x.size() <= 2 && isdigit((unsigned char)x[0]) && i > 0 && time_token(w, i - 1) && w[i - 1].size() == 4) return true;  // 2025-03-01 -> 2025 03 01
+  if (month_of(x) && i + 1 < w.size() && (year(w[i + 1]) || small(w[i + 1]))) return true;
+  if (small(x) && i > 0 && (year(w[i - 1]) || month_of(w[i - 1]) || (i > 1 && small(w[i - 1]) && year(w[i - 2])))) return true;
   return false;
 }
 Skel skeleton(const std::string& text, const Scope& sc = Scope()) {
@@ -342,6 +348,8 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   for (auto& e : kb.edges) if (e.source == ref) e.current = false;
   Ver v{commit, time, {}, ++kb.seq};
   add_entities(kb, r);
+  std::map<std::string, std::string> id_names;  // schema 2: entity id -> its display name in this record
+  for (auto& e : r.at("entities").a) if (e.t == 'o') id_names[e.at("id").s] = e.at("name").s;
   static const char* sections[][2] = {{"claims", "claim"}, {"decisions", "decision"}, {"caveats", "caveat"}};
   for (auto& sec : sections) {
     for (auto& c : r.at(sec[0]).a) {
@@ -352,8 +360,11 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
       const J& sc = c.at("scope");
       f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s};
-      for (auto& t : c.at("tags").a) {
-        std::string e = resolve(kb, t.s);
+      // Schema 2: every entity of the statement, by id (named as the record names it); schema 1: the display names in tags.
+      const J& ids = c.at("entity_ids");
+      for (auto& t : ids.t == 'a' && !ids.a.empty() ? ids.a : c.at("tags").a) {
+        auto nm = id_names.find(t.s);
+        std::string e = resolve(kb, nm != id_names.end() ? nm->second : t.s);
         if (std::find(f.ents.begin(), f.ents.end(), e) == f.ents.end()) f.ents.push_back(e);
       }
       v.items.push_back({f.id, f.kind, f.text});
@@ -1192,14 +1203,12 @@ std::string semdiff(const std::string& old_json, const std::string& new_json) {
   Parser pa(old_json), pb(new_json);
   J ja = pa.val(), jb = pb.val();
   if (ja.t != 'o' || jb.t != 'o') return "{\"error\":\"bad record\"}";
-  KB ka, kb;
-  add_record(ka, ja, "old", 0);
-  add_record(kb, jb, "new", 0);
+  KB k;  // one alias space, so "Checkout Svc" in the old record and "Checkout Service" in the new one are one entity
+  add_record(k, ja, "old", 0);
+  add_record(k, jb, "new", 0);
   State A, B;
-  for (auto& f : ka.facts) A.facts.push_back(&f);
-  for (auto& e : ka.edges) A.edges.push_back(&e);
-  for (auto& f : kb.facts) B.facts.push_back(&f);
-  for (auto& e : kb.edges) B.edges.push_back(&e);
+  for (auto& f : k.facts) (f.seq == 1 ? A : B).facts.push_back(&f);
+  for (auto& e : k.edges) (e.seq == 1 ? A : B).edges.push_back(&e);
   const J &sa = ja.at("source"), &sb = jb.at("source");
   const bool edited = sa.at("hash").s != sb.at("hash").s;
   const bool reanalyzed = sa.at("analyzer").s != sb.at("analyzer").s || sa.at("schema_version").s != sb.at("schema_version").s;

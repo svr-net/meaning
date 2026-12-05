@@ -238,18 +238,19 @@ for (const [bn, B] of Object.entries(backends)) {
     const v1 = B.analyze(doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Latency of Checkout Service is 200 ms.', 'Ledger DB holds 4 TB.'), 'arch.md');
     const v2 = B.analyze(doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Latency of Checkout Service is 450 ms in EU.', 'Retention Policy constrains Ledger DB.'), 'arch.md');
     const old = JSON.parse(JSON.stringify(v1));  // as an older analyzer might have extracted it: lower confidence, a weaker relation
-    old.source.analyzer = '2'; old.claims[1].confidence = 0.6; old.relationships[0].weight = 0.6;
+    const cur = v1.source.analyzer;
+    old.source.analyzer = String(cur - 1); old.claims[1].confidence = 0.6; old.relationships[0].weight = 0.6;
     const o = B.run([['semdiff', JSON.stringify(v1), JSON.stringify(v2)], ['semdiff', JSON.stringify(old), JSON.stringify(v1)],
       ['semdiff', JSON.stringify(v1), JSON.stringify(v1)], ['semdiff', JSON.stringify(old), JSON.stringify(v2)], ['semdiff', 'nope', '{}']]);
     const [edit, re, none, both, bad] = o;
-    assert.equal(edit.cause, 'source_edit'); assert.deepEqual(edit.analyzer, { from: '3', to: '3' });
+    assert.equal(edit.cause, 'source_edit'); assert.deepEqual(edit.analyzer, { from: cur, to: cur });
     assert.equal(edit.modified_claims.length, 1);
     assert.deepEqual(edit.modified_claims[0].changes.map(c => c.field), ['text', 'value', 'scope']);
     assert.deepEqual(edit.modified_claims[0].changes[2].to, { region: 'EU' });
     assert.deepEqual(edit.removed_claims.map(c => c.text), ['Ledger DB holds 4 TB.']);
     assert.deepEqual(edit.added_relations.map(r => r.predicate), ['constrains']);
     assert.ok(edit.added_entities.includes('retention-policy'));
-    assert.equal(re.cause, 'reanalysis'); assert.deepEqual(re.analyzer, { from: '2', to: '3' });
+    assert.equal(re.cause, 'reanalysis'); assert.deepEqual(re.analyzer, { from: String(cur - 1), to: cur });
     assert.deepEqual(re.modified_claims.map(m => m.changes), [[{ field: 'confidence', from: 0.6, to: 0.8 }]]);
     assert.deepEqual(re.modified_relations.map(m => m.changes), [[{ field: 'weight', from: 0.6, to: 1 }]]);
     assert.equal(re.added_claims.length + re.removed_claims.length, 0);
@@ -336,6 +337,12 @@ for (const [bn, B] of Object.entries(backends)) {
     // a violation already present in the main store is not blamed on the fork
     const p = B.run([ing('a', 'c1', 1, 'Billing App depends on Legacy Billing. New Billing supersedes Legacy Billing.'), ['fork'], ['fork.ingest', 'h', 'x', 2, 'Region Map is eu.'], ['violations']]);
     assert.deepEqual(p[3], []);
+  });
+
+  T('dates in statements: a month and day, a year and month numbers, are time words, not the wording that is compared', () => {
+    const o = B.run([ing('a', 'c1', 1, 'Latency of Checkout Service was 200 ms on February 12.'), ing('b', 'c2', 2, 'Latency of Checkout Service was 300 ms on February 12.'),
+      ing('c', 'c3', 3, 'Uptime of Ledger DB was 99 percent on 2025-03-01.'), ing('d', 'c4', 4, 'Uptime of Ledger DB was 97 percent on 2025-03-01.'), ['conflicts']]);
+    assert.deepEqual(o[4].map(c => [c.entities[0], c.reason, c.type]), [['Checkout Service', 'value', 'direct'], ['Ledger DB', 'value', 'direct']]);
   });
 
   T('unknown op and empty store are safe', () => {

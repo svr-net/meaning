@@ -15,7 +15,7 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
-constexpr const char* kAnalyzerVersion = "3";
+constexpr const char* kAnalyzerVersion = "4";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations.
 constexpr const char* kSchemaVersion = "2";
@@ -115,32 +115,63 @@ bool is_boilerplate(const std::string& l) {
   return false;
 }
 
-struct Line { std::string text; int no; };
+// pos[i]: the byte offset in the source of text[i] (the text is the line with whitespace runs collapsed to one space).
+struct Line { std::string text; int no; std::vector<size_t> pos; };
 
-struct Sentence { std::string text; int line; size_t offset; };
+// offset, length: the bytes of the source the sentence was read from (whitespace as written; text has it collapsed).
+struct Sentence { std::string text; int line; size_t offset, length; };
+
+// A period that ends an abbreviation, not a sentence: a title ("Mr.", "Dr."), a common short form ("vs.", "Inc.", "Fig.") or
+// dotted initials ("U.S.", "Ph.D.", "e.g."). `dot` is the period's index in `t`.
+bool abbreviation(const std::string& t, size_t dot) {
+  size_t a = dot;
+  while (a > 0 && !isspace((unsigned char)t[a - 1]) && t[a - 1] != '(' && t[a - 1] != '"') a--;
+  const std::string w = t.substr(a, dot - a);
+  if (w.empty()) return false;
+  // (Not "ms", "no" or a lone capital: "200 ms.", "the answer is no." and "Plan B." end sentences more often than not.)
+  static const std::set<std::string> k = {"mr", "mrs", "dr", "prof", "st", "jr", "sr", "mt", "gen", "col", "sgt", "capt", "rev",
+                                          "hon", "vs", "approx", "fig", "inc", "ltd", "corp", "dept", "vol", "cf"};
+  std::string lw;
+  for (char c : w) lw += (char)tolower((unsigned char)c);
+  if (k.count(lw)) return true;
+  // Dotted initials: segments of one or two letters, at least one dot inside.
+  if (w.find('.') == std::string::npos) return false;
+  size_t seg = 0;
+  for (char c : w) {
+    if (c == '.') { if (seg == 0) return false; seg = 0; continue; }
+    if (!isalpha((unsigned char)c) || ++seg > 2) return false;
+  }
+  return seg > 0;
+}
+
+// Whitespace before the text: a sentence starts where its trimmed text does.
+size_t lead(const std::string& s) { size_t a = 0; while (a < s.size() && isspace((unsigned char)s[a])) a++; return a; }
+
+Sentence span(const Line& l, const std::string& t, size_t a) {  // t = l.text[a, a + t.size())
+  return {t, l.no, l.pos[a], l.pos[a + t.size() - 1] + 1 - l.pos[a]};
+}
 
 std::vector<Sentence> sentences(const std::vector<Line>& lines) {
   std::vector<Sentence> out;
-  size_t off = 0;
   for (auto& l : lines) {
     std::string cur;
-    size_t start = off;
+    size_t start = 0;
     for (size_t i = 0; i < l.text.size(); i++) {
       cur += l.text[i];
       bool end = l.text[i] == '.' || l.text[i] == '!' || l.text[i] == '?' || l.text[i] == ';';
       if (end && i + 1 < l.text.size() && !isspace((unsigned char)l.text[i + 1])) end = false;
       if (end && l.text[i] == '.' && i > 0 && isdigit((unsigned char)l.text[i - 1]) && i + 1 < l.text.size() &&
           isdigit((unsigned char)l.text[i + 1])) end = false;
+      if (end && l.text[i] == '.' && abbreviation(l.text, i)) end = false;
       if (end) {
         std::string t = trim(cur);
-        if (t.size() > 3) out.push_back({t, l.no, start});
+        if (t.size() > 3) out.push_back(span(l, t, start + lead(cur)));
         cur.clear();
-        start = off + i + 1;
+        start = i + 1;
       }
     }
     std::string t = trim(cur);
-    if (t.size() > 3) out.push_back({t, l.no, start});
-    off += l.text.size() + 1;
+    if (t.size() > 3) out.push_back(span(l, t, start + lead(cur)));
   }
   return out;
 }
@@ -149,8 +180,13 @@ std::vector<Sentence> sentences(const std::vector<Line>& lines) {
 bool function_word(const std::string& w) {
   static const std::set<std::string> k = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "we", "our", "us",
                                           "they", "their", "he", "she", "his", "her", "i", "you", "your", "however", "also",
-                                          "but", "and", "or", "if", "when", "while", "then", "so", "thus", "there", "here"};
-  return k.count(lower(w)) > 0;
+                                          "but", "and", "or", "if", "when", "while", "then", "so", "thus", "there", "here",
+                                          // prepositions, wh-words and quantifiers that open a sentence ("For more...", "In 2020...")
+                                          "for", "in", "on", "at", "of", "to", "from", "with", "by", "as", "after", "before", "since",
+                                          "during", "although", "because", "what", "why", "how", "which", "who", "where", "each",
+                                          "every", "all", "some", "many", "most", "no", "not", "yes", "my", "me", "him", "them"};
+  size_t ap = std::min(w.find('\''), w.find("\xE2\x80\x99"));  // a contraction of one: "I'll", "It’s", "We've"
+  return k.count(lower(w.substr(0, ap))) > 0;
 }
 
 // ---- entities: mentions, canonical ids and types ----
@@ -190,15 +226,40 @@ std::string expand_abbr(const std::string& w) {  // the same expansions the reas
   return w;
 }
 
-// Lower-case words of a name, split on spaces, hyphens, underscores and slashes, abbreviations expanded, versions dropped.
+// Lower-case words of a name, abbreviations expanded, versions dropped. Words are letters and digits (any non-ASCII letter
+// included); everything else separates them, except a dot between two of them ("amazon.com", "3.0") and an apostrophe, which
+// joins ("O'Brien" -> obrien) unless it makes a possessive, which is dropped ("Austen's" -> austen). Dotted initials lose
+// their dots ("U.S." -> us). So an id is words joined by "-", each word letters and digits, possibly dotted.
 std::vector<std::string> name_words(const std::string& name) {
   std::vector<std::string> out;
   std::string cur;
-  auto flush = [&]() { if (!cur.empty() && !is_version(cur)) out.push_back(expand_abbr(cur)); cur.clear(); };
+  auto word_char = [&](size_t i) {
+    if (i >= name.size()) return false;
+    const unsigned char c = (unsigned char)name[i];  // a letter or digit, or the lead byte of a non-ASCII character that is not punctuation
+    return isalnum(c) || (c >= 0xC3 && !(c == 0xE2 && i + 1 < name.size() && (unsigned char)name[i + 1] < 0x82));
+  };
+  auto flush = [&]() {
+    if (!cur.empty() && cur.back() == '.') cur.pop_back();
+    bool initials = cur.size() >= 3;  // "u.s", "m.d": single letters between dots
+    for (size_t i = 0; i < cur.size() && initials; i++) initials = (i % 2 == 0) ? isalpha((unsigned char)cur[i]) != 0 : cur[i] == '.';
+    if (initials) cur.erase(std::remove(cur.begin(), cur.end(), '.'), cur.end());
+    if (!cur.empty() && !is_version(cur)) out.push_back(expand_abbr(cur));
+    cur.clear();
+  };
   for (size_t i = 0; i < name.size(); i++) {
     const unsigned char c = (unsigned char)name[i];
-    if (c == ' ' || c == '-' || c == '_' || c == '/' || c == '`' || c == '(' || c == ')') flush();
-    else cur += (char)tolower(c);
+    const bool curly = c == 0xE2 && i + 2 < name.size() && (unsigned char)name[i + 1] == 0x80 && (unsigned char)name[i + 2] == 0x99;
+    if (c == '\'' || curly) {  // apostrophe: possessive 's dropped, otherwise joins
+      const size_t n = i + (curly ? 3 : 1);
+      if (n < name.size() && (name[n] == 's' || name[n] == 'S') && !word_char(n + 1)) { flush(); i = n; continue; }
+      i = n - 1;
+      continue;
+    }
+    if (c == '.' && !cur.empty() && word_char(i + 1)) { cur += '.'; continue; }
+    if (c == 0xE2 && i + 2 < name.size() && (unsigned char)name[i + 1] < 0x82) { flush(); i += 2; continue; }  // U+2000-U+207F punctuation
+    if (c == 0xC2 && i + 1 < name.size()) { flush(); i += 1; continue; }  // U+0080-U+00BF: no-break space, quotes, symbols
+    if (c < 0x80 && !isalnum(c)) { flush(); continue; }
+    cur += (char)tolower(c);
   }
   flush();
   return out;
@@ -256,15 +317,36 @@ std::vector<Mention> mentions_in(const std::string& s) {
   std::vector<Mention> out;
   std::vector<std::string> ws;  // words with trailing punctuation stripped, and whether each ended a clause
   std::vector<bool> stops;
+  // Typographic quotes (U+2018/2019/201C/201D) and dashes (U+2013/2014) are three bytes: E2 80 xx.
+  auto u3 = [&](const std::string& t, size_t at, std::initializer_list<unsigned char> last) {
+    if (at + 3 > t.size() || (unsigned char)t[at] != 0xE2 || (unsigned char)t[at + 1] != 0x80) return false;
+    for (unsigned char c : last) if ((unsigned char)t[at + 2] == c) return true;
+    return false;
+  };
+  auto dash = [&](size_t at) { return u3(s, at, {0x93, 0x94}); };
   for (size_t i = 0; i < s.size();) {
     if (isspace((unsigned char)s[i])) { i++; continue; }
+    if (dash(i)) { if (!stops.empty()) stops.back() = true; i += 3; continue; }  // "M.D.—identified": a dash ends a name
     size_t j = i;
-    while (j < s.size() && !isspace((unsigned char)s[j])) j++;
+    while (j < s.size() && !isspace((unsigned char)s[j]) && !dash(j)) j++;
     std::string w = s.substr(i, j - i);
-    stops.push_back(j < s.size() && (s[j - 1] == ',' || s[j - 1] == '.' || s[j - 1] == ';' || s[j - 1] == ':'));
-    while (!w.empty() && ispunct((unsigned char)w.back()) && w.back() != ')') w.pop_back();
-    while (!w.empty() && (w[0] == '`' || w[0] == '"' || w[0] == '(')) w.erase(0, 1);
-    while (!w.empty() && (w.back() == '`' || w.back() == '"')) w.pop_back();
+    bool stop = j < s.size() && (s[j - 1] == ',' || (s[j - 1] == '.' && !abbreviation(s, j - 1)) || s[j - 1] == ';' || s[j - 1] == ':');
+    for (bool more = true; more;) {
+      more = false;
+      while (!w.empty() && ispunct((unsigned char)w.back()) && w.back() != ')') { w.pop_back(); more = true; }
+      if (w.size() >= 3 && u3(w, w.size() - 3, {0x98, 0x99, 0x9C, 0x9D})) { w.resize(w.size() - 3); more = true; }
+    }
+    // A possessive ends the name it is on: "Microsoft's System Centre" -> Microsoft, then System Centre.
+    for (size_t ap : {(size_t)2, (size_t)4})
+      if (w.size() > ap + 1 && (w.back() == 's' || w.back() == 'S') && (ap == 2 ? w[w.size() - 2] == '\'' : u3(w, w.size() - 4, {0x99}))) {
+        w.resize(w.size() - ap); stop = true; break;
+      }
+    for (bool more = true; more;) {
+      more = false;
+      while (!w.empty() && (w[0] == '`' || w[0] == '"' || w[0] == '(')) { w.erase(0, 1); more = true; }
+      if (u3(w, 0, {0x98, 0x9C})) { w.erase(0, 3); more = true; }
+    }
+    stops.push_back(stop);
     ws.push_back(w);
     i = j;
   }
@@ -614,17 +696,23 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   std::vector<Line> lines;
   std::vector<std::string> removed;
   int no = 0;
-  for (auto& l : split_lines(raw)) {
+  for (size_t p = 0; p <= raw.size(); p++) {  // per line, keeping where each kept byte came from
+    const size_t e = std::min(raw.find('\n', p), raw.size());
     no++;
-    std::string t;
-    bool sp = false;
-    for (char c : l) {
-      if (isspace((unsigned char)c)) sp = true;
-      else { if (sp && !t.empty()) t += ' '; sp = false; t += c; }
+    Line l{"", no, {}};
+    size_t sp = std::string::npos;  // start of the pending whitespace run
+    for (size_t i = p; i < e; i++) {
+      const char c = raw[i];
+      if (c == '\r') continue;
+      if (isspace((unsigned char)c)) { if (sp == std::string::npos) sp = i; continue; }
+      if (sp != std::string::npos && !l.text.empty()) { l.text += ' '; l.pos.push_back(sp); }
+      sp = std::string::npos;
+      l.text += c; l.pos.push_back(i);
     }
-    if (t.empty()) continue;
-    if (is_boilerplate(t)) { removed.push_back(t); continue; }
-    lines.push_back({t, no});
+    p = e;
+    if (l.text.empty()) continue;
+    if (is_boilerplate(l.text)) { removed.push_back(l.text); continue; }
+    lines.push_back(std::move(l));
   }
 
   std::string text_for_ctx;
@@ -644,7 +732,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   // Prose is split into sentences; in structured sources (json, table, log) each line is an atomic record.
   std::vector<Sentence> sents;
   if (fmt == "text") sents = sentences(lines);
-  else { size_t off = 0; for (auto& l : lines) { sents.push_back({l.text, l.no, off}); off += l.text.size() + 1; } }
+  else for (auto& l : lines) sents.push_back(span(l, l.text, 0));
 
   std::string claims = "[", decisions = "[", caveats = "[", rels = "[", warnings = "[";
   std::set<std::string> seen;
@@ -706,7 +794,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     seen.insert(lo);
     std::string id = hash(src + "|" + s.text);
     std::string prov = "{\"source_ref\":\"" + esc(src) + "\",\"line\":" + std::to_string(s.line) +
-                       ",\"offset\":" + std::to_string(s.offset) + ",\"length\":" + std::to_string(s.text.size()) + "}";
+                       ",\"offset\":" + std::to_string(s.offset) + ",\"length\":" + std::to_string(s.length) + "}";
 
     std::vector<std::string> ee, eids;  // entities of the sentence: display names and ids, in order of first mention
     for (auto& m : mentions_in(s.text)) {
@@ -759,7 +847,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                       (deprecated ? "deprecated" : "active") + "\",\"review_needed\":" +
                       ((hedge || deprecated || !missing.empty()) ? "true" : "false") +
                       ",\"modality\":\"" + modality + "\",\"scope\":" + scope_json(scope) +
-                      ",\"tags\":" + str_arr(ee.size() > 3 ? std::vector<std::string>(ee.begin(), ee.begin() + 3) : ee) +
+                      ",\"tags\":" + str_arr(ee) +
                       ",\"entity_ids\":" + str_arr(eids) + ",\"provenance\":" + prov + "}";
     if (is_decision) { if (nd++) decisions += ","; decisions += rec; }
     else if (is_caveat) { if (nk++) caveats += ","; caveats += rec; }

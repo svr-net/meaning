@@ -54,6 +54,41 @@ try {
     assert.equal(items.length, docs.length);
     assert.deepEqual(items.map(i => i.source.ref).sort(), docs.map(d => d[0]).sort());
   });
+  await t('every stored record follows schema 2: canonical entities, modality, scope, typed relations, exact provenance', async () => {
+    const analyzer = (await loadMeaning({ module })).analyze('x').source.analyzer;
+    const ID = /^[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*)*$/u;
+    const TYPES = new Set(['service', 'api', 'datastore', 'cache', 'queue', 'job', 'application', 'team', 'policy', 'infrastructure', 'system', 'model', 'process', 'library', 'unknown']);
+    const MODALITY = new Set(['observed', 'decided', 'proposal', 'hypothetical', 'rule', 'caveat']);
+    const SCOPE = new Set(['time_window', 'region', 'environment', 'population', 'condition']);
+    const PREDS = new Set(['depends_on', 'blocks', 'mitigates', 'supersedes', 'constrains', 'contradicts', 'measures', 'part_of', 'uses', 'owns', 'calls']);
+    let statements = 0;
+    for (const r of await collect(store.list())) {  // (the iterator holds the store: read sources after it is done)
+      const ref = r.source.ref, src = Buffer.from(await store.source(ref));
+      assert.equal(r.source.analyzer, analyzer, ref); assert.equal(r.source.schema_version, '2', ref);
+      const ids = r.entities.map(e => e.id);
+      assert.deepEqual(ids, [...new Set(ids)].sort(), `${ref}: entity ids unique and sorted`);
+      for (const e of r.entities) {
+        assert.match(e.id, ID, ref); assert.ok(TYPES.has(e.type), `${ref}: type ${e.type}`);
+        assert.ok(e.name && e.aliases.length >= 1, ref);
+      }
+      const span = p => src.subarray(p.offset, p.offset + p.length).toString().replace(/\s+/g, ' ');
+      for (const c of [...r.claims, ...r.decisions, ...r.caveats]) {
+        statements++;
+        assert.ok(MODALITY.has(c.modality), `${ref}: modality ${c.modality}`);
+        assert.ok(Object.keys(c.scope).every(k => SCOPE.has(k) && c.scope[k]), `${ref}: scope ${JSON.stringify(c.scope)}`);
+        assert.ok(c.entity_ids.every(i => ids.includes(i)), `${ref}: ${c.entity_ids}`);
+        assert.equal(c.tags.length, c.entity_ids.length, ref);
+        assert.equal(span(c.provenance), c.claim, `${ref}: provenance of ${c.claim}`);
+      }
+      for (const x of r.relationships) {
+        assert.ok(PREDS.has(x.predicate), `${ref}: ${x.predicate}`); assert.ok([1, 0.6, 0.5].includes(x.weight), ref);
+        assert.ok(['forward', 'reverse'].includes(x.direction), ref); assert.ok(MODALITY.has(x.modality), ref);
+        assert.ok(ids.includes(x.subject_id) && ids.includes(x.object_id), `${ref}: ${x.subject_id} -> ${x.object_id}`);
+        assert.ok(span(x.provenance).length > 0, ref);
+      }
+    }
+    assert.ok(statements > docs.length, `${statements} statements`);
+  });
   await t('concurrent puts are serialized safely', async () => {
     const refs = ['c1', 'c2', 'c3', 'c4'];
     const out = await Promise.all(refs.map(r => store.put(r, `Service ${r} depends on Service Z.`)));
@@ -112,9 +147,14 @@ try {
   await t('reasonLoad replays version history: a reload reasons exactly like the session that stored the sources', async () => {
     const m = await loadMeaning({ module }), s = await m.openStore();
     // What the page does on Store: put, then add the stored record with the version's commit and time.
+    const stored = [];  // every version as the session added it: [ref, commit, record]
     const commit = async (r, text) => {
       const c = await s.put(r, text);
-      if (c !== 'unchanged') { let time = 0; for await (const v of s.log(r)) { time = v.time; break; } m.reason('add', c, time, JSON.stringify(await s.get(r))); }
+      if (c !== 'unchanged') {
+        let time = 0; for await (const v of s.log(r)) { time = v.time; break; }
+        const rec = await s.get(r);
+        m.reason('add', c, time, JSON.stringify(rec)); stored.push([r, c, rec]);
+      }
     };
     const refs = ['arch', 'ops', 'plan'];
     await commit('arch', 'Checkout Svc depends on Payment Gateway. Latency of Checkout Svc is 200 ms.');
@@ -128,6 +168,8 @@ try {
       stats: mm.reason('stats'), conflicts: mm.reason('conflicts'), supersessions: mm.reason('supersessions'),
       history: refs.map(r => mm.reason('history', r)), everything: mm.reason('query', '', '', '', '', '', '', '1'),
       changed: mm.reason('ask', 'What changed in Checkout Service?'), impact: mm.reason('impact', 'Ledger DB', '5'),
+      report: mm.reason('impact.report', 'Ledger DB', '5'), diffs: stored.map(([, c], i) => mm.reason('diff', i ? stored[i - 1][1] : '', c)),
+      qualified: mm.reason('query', '', '', '', '', '', '', '').facts.map(f => mm.reason('qualify', f.id)),
     });
     const session = snapshot(m);
     assert.equal(session.history[0].length, 3); assert.match(session.changed.answer, /removed \[Latency of Checkout Service is 200 ms\.\]/);
@@ -139,6 +181,19 @@ try {
     const m2 = await loadMeaning({ module }), s2 = await m2.openStore({ files });
     await m2.reasonLoad(s2);
     assert.deepEqual(snapshot(m2), session);                                       // and in a fresh module, as after a page reload
+    // Each commit changed one source, so the knowledge diff across it is that source's record diff (semdiff of its versions).
+    const brief = d => ({ added: d.added_claims.map(c => c.text), removed: d.removed_claims.map(c => c.text),
+      modified: d.modified_claims.map(x => [x.before.text, x.after.text, x.changes.map(c => c.field)]),
+      relations: [...d.added_relations.map(r => `+${r.subject} ${r.predicate} ${r.object}`), ...d.removed_relations.map(r => `-${r.subject} ${r.predicate} ${r.object}`)] });
+    stored.forEach(([r, c, rec], i) => {
+      const prev = stored.slice(0, i).findLast(x => x[0] === r);
+      const sem = m2.reason('semdiff', prev ? JSON.stringify(prev[2]) : JSON.stringify({ ...rec, source: { ...rec.source, hash: '' }, claims: [], decisions: [], caveats: [], relationships: [], entities: [] }), JSON.stringify(rec));
+      assert.equal(sem.cause, 'source_edit', `${r}@${c}`);
+      assert.deepEqual(session.diffs[i].sources_changed, [r]);
+      assert.deepEqual(brief(session.diffs[i]), brief(sem), `${r}@${c}`);
+    });
+    const latency = session.diffs.find(d => d.modified_claims.length)?.modified_claims[0];
+    assert.ok(latency, 'a figure changed between versions');
     await assert.rejects(m.reasonLoad(s2), /not opened by this module/);
     await s2.close();
     const m3 = await loadMeaning({ module }), empty = await m3.openStore();
@@ -171,9 +226,19 @@ try {
       assert.deepEqual(await s.get('old'), rec);                                  // and the old analysis is untouched
       assert.match(await s.reanalyze(), /^[0-9a-f]{40}$/);
       assert.deepEqual(await s.get('old'), m.analyze(text, 'old'));               // now from this analyzer
+      // What re-analysis changed is told apart from a source edit: same source hash, another analyzer.
+      const re = m.reason('semdiff', JSON.stringify(rec), JSON.stringify(await s.get('old')));
+      assert.equal(re.cause, 'reanalysis'); assert.deepEqual(re.analyzer, { from: '', to: rec.source.schema_version && m.analyze('x').source.analyzer });
+      assert.deepEqual(re.removed_claims.map(c => c.text), ['Claim worded by the old analyzer.']);
+      assert.deepEqual(re.added_claims.map(c => c.text), [text]);
+      assert.deepEqual(re.removed_entities, ['the-ledger']); assert.equal(re.added_relations.length + re.removed_relations.length, 0);
+      const before = await s.get('old');
       assert.equal((await collect(s.log('old'))).length, 1);                      // re-analysis is not a version
       assert.match(await s.put('old', text + ' Archive Job uses Ledger DB.'), /^[0-9a-f]{40}$/);
       assert.equal((await collect(s.log('old'))).length, 2);
+      const edit = m.reason('semdiff', JSON.stringify(before), JSON.stringify(await s.get('old')));
+      assert.equal(edit.cause, 'source_edit'); assert.deepEqual(edit.added_relations.map(r => `${r.subject} ${r.predicate} ${r.object}`), ['Archive Job uses Ledger DB']);
+      assert.equal(edit.removed_claims.length, 0);
       // Replayed history: two versions; the first as last analyzed (re-analysis included), the current one as stored now.
       await m.reasonLoad(s);
       const h = m.reason('history', 'old'), cur = m.reason('query', '', '', '', '', '', '', '');
@@ -186,6 +251,124 @@ try {
       gitIn(old, 'fsck', '--strict');
       assert.deepEqual(gitIn(old, 'log', '--format=%s').split('\n'), ['meaning: old', 'meaning: reanalyze all sources', 'meaning: old (stored source)', 'meaning: old']);
     } finally { rmSync(old, { recursive: true, force: true }); }
+  });
+  // Reasoning over a real corpus: a small versioned engineering knowledge base (dependencies, a measurement, a caveat, a rule,
+  // scoped and updated figures, an owner change, a cycle) plus every FineWeb-Edu document. One script of ops is run in the
+  // wasm module and, when built, in the native CLI: both must answer every op identically, and the answers must hold the
+  // invariants each op promises.
+  const ENG = [
+    ['arch', 'c1', 1736500000, 'Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Reporting Job depends on Ledger DB. ' +
+      'Latency of Checkout Service is 200 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.'],
+    ['ops', 'c2', 1739200000, 'Date: 2025-02-10\nLatency of Checkout Service is 450 ms. However, the Metrics Pipeline baseline is skewed. Ledger DB blocks Archive Job. ' +
+      'Error rate of Payment Gateway is 2% in EU. Error rate of Payment Gateway is 5% in US.'],
+    ['plan', 'c3', 1740800000, 'Date: 2025-03-01\nPayment Gateway supersedes Legacy Billing. We will migrate Ledger DB in Q3. Checkout Service must not exceed 300 ms. Team Alpha owns Checkout Service.'],
+    ['arch', 'c4', 1743500000, 'Date: 2025-04-01\nCheckout Service depends on Payment Gateway. Payment Gateway reportedly depends on Ledger DB. Ledger DB depends on Checkout Service. ' +
+      'Latency of Checkout Service is now 250 ms. Metrics Pipeline measures Checkout Service.'],
+    ['org', 'c5', 1746100000, 'Date: 2025-05-01\nTeam Beta owns Checkout Service.'],
+  ];
+  const ingests = [...ENG, ...docs.slice(0, A).map(([ref, text], i) => [ref, `f${i}`, 1750000000 + i, text])].map(d => ['ingest', ...d]);
+  const native = existsSync('build/meaning');
+  const runNative = steps => {
+    const esc = x => String(x).replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+    const r = spawnSync('build/meaning', ['--reason'], { input: [['reset'], ...steps].map(x => x.map(esc).join('\t')).join('\n') + '\n', maxBuffer: 1 << 28 });
+    return r.stdout.toString().trim().split('\n').slice(1).map(l => JSON.parse(l));
+  };
+  const mr = await loadMeaning({ module });
+  const runWasm = steps => (mr.reason('reset'), steps.map(([op, ...a]) => mr.reason(op, ...a)));
+  const base = runWasm([...ingests, ['stats'], ['query', '', '', '', '', '', '', '']]);
+  const { entities } = base.at(-2), current = base.at(-1).facts;
+  const queries = [['stats'], ['conflicts'], ['supersessions'], ['supersessions', '30', '2025-06-01'], ['history', 'arch'],
+    ['diff', '', 'c1'], ['diff', 'c1', 'c4'], ['diff', 'c3', 'now'], ['diff', '', 'now'], ['diff', 'c2', 'c2'],
+    ...entities.flatMap(e => [['impact', e, '5'], ['impact.report', e, '5'], ['entity', e]]),
+    ['impact.report', 'Ledger DB', '5', 'depends_on'], ['impact.report', 'Ledger DB', '5', '', '', '0.7'], ['traverse', 'Checkout Service', '', 'both', '4'],
+    ...current.map(f => ['qualify', f.id]),
+    ...['what depends on Ledger DB?', 'what conflicts?', 'what is stale?', 'what changed in arch?', 'how confident is the latency of Checkout Service?'].map(q => ['ask', q])];
+  const wasmOut = runWasm([...ingests, ...queries]).slice(ingests.length);
+  const at = (op, ...a) => wasmOut[queries.findIndex(q => q[0] === op && a.every((x, i) => q[i + 1] === x))];
+  if (native) await t('native and wasm reasoners answer every op identically over the corpus', async () => {
+    const nativeOut = runNative([...ingests, ...queries]).slice(ingests.length);
+    assert.equal(nativeOut.length, queries.length);
+    queries.forEach((q, i) => assert.deepEqual(wasmOut[i], nativeOut[i], q.join(' ')));
+  });
+  await t('corpus conflicts are typed: scope-conditional, overlap, direct, modality; only unresolved ones are contradictions', async () => {
+    const cs = at('conflicts');
+    for (const c of cs) {
+      assert.ok(['direct', 'scope_overlap', 'scope_conditional', 'modality', 'asserted'].includes(c.type), c.type);
+      assert.equal(c.unresolved, ['direct', 'scope_overlap', 'asserted'].includes(c.type), JSON.stringify(c));
+      if (c.type === 'scope_conditional') assert.ok(c.scope_diff.some(d => d.a && d.b && d.a !== d.b));
+      if (c.b) assert.notEqual(c.a.source_ref, c.b.source_ref);
+    }
+    const eu = cs.find(c => c.a.text?.startsWith('Error rate of Payment Gateway'));
+    assert.equal(eu, undefined, 'EU vs US figures of one source are not a conflict');
+    assert.ok(!cs.some(c => c.unresolved && c.entities.includes('Checkout Service') && /Latency/.test(c.a.text ?? '')), 'the latency update overrides, it does not conflict');
+  });
+  await t('corpus supersession: explicit, update (with delta and superseding commit) and owner change are hard; aging is soft', async () => {
+    const s = at('supersessions'), commits = new Set(ingests.map(d => d[2]));
+    for (const h of s.hard) { assert.ok(['explicit', 'update', 'owner_change'].includes(h.kind)); assert.ok(commits.has(h.superseding_commit), h.superseding_commit); }
+    const kinds = s.hard.map(h => h.kind);
+    for (const k of ['explicit', 'update', 'owner_change']) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
+    const upd = s.hard.find(h => h.kind === 'update' && h.entities.includes('Checkout Service'));
+    assert.deepEqual([upd.delta.from, upd.delta.to, upd.superseding_commit], ['450', '250', 'c4']);
+    assert.deepEqual(s.hard.find(h => h.kind === 'owner_change').delta, { reason: 'owner', from: 'Team Alpha', to: 'Team Beta' });
+    const s30 = at('supersessions', '30', '2025-06-01');
+    assert.equal(s30.as_of, '2025-06-01'); assert.equal(s30.stale_after_days, 30);
+    for (const x of s30.soft) { assert.equal(x.kind, 'aging'); assert.ok(x.age_days > 30); }
+    assert.ok(s30.soft.length >= s.soft.length);
+  });
+  await t('corpus guardrails: effective confidence is base times every factor, never above base; inherited reasons name their path', async () => {
+    let inherited = 0;
+    for (const f of current) {
+      const q = at('qualify', f.id);
+      assert.ok(q.effective_confidence <= q.base_confidence + 1e-9, f.text);
+      const product = q.reasons.reduce((p, r) => p * r.factor, q.base_confidence);
+      assert.ok(Math.abs(product - q.effective_confidence) < 0.002, `${f.text}: ${product} vs ${q.effective_confidence}`);
+      assert.equal(q.qualified, q.reasons.length > 0);
+      for (const r of q.reasons) {
+        assert.ok(r.factor > 0 && r.factor <= 1);
+        if (r.inherited) { inherited++; assert.ok(r.hops >= 1 && r.via.length >= 1 && r.applies_to); }
+      }
+    }
+    assert.ok(inherited > 0, 'some guardrail is inherited along an edge');
+    const latency = current.find(f => f.text === 'Latency of Checkout Service is now 250 ms.');
+    const types = at('qualify', latency.id).reasons.map(r => `${r.type}${r.inherited ? '<-' + r.entity : ''}`);
+    assert.ok(types.includes('caveat<-Metrics Pipeline'), types.join()); assert.ok(types.some(x => x.startsWith('rule')), types.join());
+  });
+  await t('corpus impact reports: blast radius, depth counts, critical path, weakest hops and cycles agree with the walk', async () => {
+    const close = (a, b) => Math.abs(a - b) < 1e-3;
+    let cycles = 0;
+    for (const e of entities) {
+      const walk = at('impact', e, '5'), rep = at('impact.report', e, '5');
+      assert.equal(rep.reached, walk.length, e); assert.equal(rep.nodes.length, walk.length, e);
+      assert.deepEqual(rep.nodes.map(x => x.entity), walk.map(x => x.entity), e);
+      assert.equal(rep.by_depth.reduce((n, d) => n + d.count, 0), rep.reached, e);
+      assert.ok(close(rep.blast_radius, walk.reduce((n, x) => n + x.strength, 0)), e);
+      walk.forEach((x, i) => {
+        const weights = x.path.map(h => h.weight);
+        assert.ok(x.strength > 0 && x.strength <= 1 && close(x.strength, weights.reduce((p, w) => p * w, 1)), `${e} -> ${x.entity}`);
+        assert.equal(rep.nodes[i].weakest_hop.weight, Math.min(...weights));
+        assert.deepEqual(rep.nodes[i].constraints.map(h => h.predicate), x.path.filter(h => ['constrains', 'blocks'].includes(h.predicate)).map(h => h.predicate));
+      });
+      if (walk.length) assert.equal(rep.critical_path.depth, Math.max(...walk.map(x => x.depth)), e); else assert.equal(rep.critical_path, null);
+      for (const c of rep.cycles) { cycles++; assert.equal(c[0], c.at(-1)); assert.ok(c.length >= 3); }
+    }
+    assert.ok(cycles > 0, 'the Ledger DB / Checkout Service cycle is found');
+    const led = at('impact.report', 'Ledger DB', '5');
+    assert.ok(led.nodes.find(x => x.entity === 'Payment Gateway').strength < 1, 'the hedged dependency weakens the path');
+    assert.ok(at('impact.report', 'Ledger DB', '5', '', '', '0.7').nodes.every(x => x.strength >= 0.7));
+    assert.ok(at('impact.report', 'Ledger DB', '5', 'depends_on').nodes.every(x => x.constraints.length === 0));
+  });
+  await t('corpus diffs: everything is added from nothing, a commit diffs to nothing with itself, changes name their sources', async () => {
+    const all = at('diff', '', 'now');
+    assert.equal(all.added_claims.length, current.length); assert.equal(all.removed_claims.length + all.modified_claims.length, 0);
+    const same = at('diff', 'c2', 'c2');
+    for (const k of ['added_claims', 'removed_claims', 'modified_claims', 'added_relations', 'removed_relations', 'new_conflicts', 'resolved_conflicts']) assert.equal(same[k].length, 0, k);
+    const d = at('diff', 'c1', 'c4');
+    assert.deepEqual(d.sources_changed, ['arch', 'ops', 'plan']);
+    assert.ok(d.modified_relations.some(m => m.changes.some(c => c.field === 'weight' && c.from === 1 && c.to === 0.6)), 'Payment Gateway -> Ledger DB became hedged');
+    assert.ok(d.modified_claims.some(m => m.changes.some(c => c.field === 'value' && c.from === '200' && c.to === '250')));
+    assert.ok(d.added_relations.some(r => r.subject === 'Ledger DB' && r.object === 'Checkout Service'));
+    assert.equal(at('diff', '', 'c1').sources_changed.join(), 'arch');
+    assert.equal(at('history', 'arch').length, 2);
   });
   console.log(`${n} e2e tests passed`);
 } finally { rmSync(repo, { recursive: true, force: true }); }
