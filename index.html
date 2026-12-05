@@ -40,18 +40,25 @@ let analyze = null, store = null, last = null, reason = null, reasonLoad = null,
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function rows(items) {
   if (!items.length) return '<small>none</small>';
-  return '<table><tr><th>Statement</th><th>Conf.</th><th>Status</th><th>Provenance</th></tr>' + items.map(c =>
+  return '<table><tr><th>Statement</th><th>Type</th><th>Scope</th><th>Conf.</th><th>Status</th><th>Provenance</th></tr>' + items.map(c =>
     `<tr class="${c.status === 'deprecated' ? 'dep' : ''}"><td>${esc(c.claim)}${c.review_needed ? ' <span class="warn">(review)</span>' : ''}</td>` +
+    `<td>${esc(c.modality || '')}</td><td><small>${scopeText(c.scope)}</small></td>` +
     `<td>${c.confidence}</td><td>${esc(c.status)}</td><td><small>${esc(c.provenance.source_ref)} L${c.provenance.line}@${c.provenance.offset}</small></td></tr>`).join('') + '</table>';
 }
+// Records before schema 2 have entity names, without modality, scope or typed relation fields.
+const scopeText = sc => Object.entries(sc || {}).map(([k, v]) => `${esc(k.replace('_', ' '))}: ${esc(v)}`).join('; ');
+const entityText = e => typeof e === 'string' ? esc(e) :
+  `<span title="${esc(e.id)}${e.aliases.length > 1 ? ' · also: ' + esc(e.aliases.filter(a => a !== e.name).join(', ')) : ''}">${esc(e.name)}</span>` +
+  (e.type !== 'unknown' ? ` <small>${esc(e.type)}</small>` : '') + (e.versions ? ` <small>${e.versions.map(esc).join(', ')}</small>` : '');
 function render(r) {
   const s = r.source;
   $('out').innerHTML =
     `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash}</p>` +
     `<h3>Summary</h3><p><b>${esc(r.summary.executive)}</b></p><p>${esc(r.summary.detail)}</p>` +
     `<h3>Claims</h3>${rows(r.claims)}<h3>Decisions and rationale</h3>${rows(r.decisions)}<h3>Caveats</h3>${rows(r.caveats)}` +
-    `<h3>Entities</h3><p>${r.entities.map(esc).join(', ') || '<small>none</small>'}</p>` +
-    `<h3>Relationships</h3>` + (r.relationships.length ? '<table>' + r.relationships.map(x => `<tr><td>${esc(x.subject)}</td><td>${esc(x.predicate)}</td><td>${esc(x.object)}</td></tr>`).join('') + '</table>' : '<small>none</small>') +
+    `<h3>Entities</h3><p>${r.entities.map(entityText).join(', ') || '<small>none</small>'}</p>` +
+    `<h3>Relationships</h3>` + (r.relationships.length ? '<table>' + r.relationships.map(x => `<tr><td>${esc(x.subject)}</td><td>${esc(x.predicate)}</td><td>${esc(x.object)}</td>` +
+      `<td><small>${x.weight !== undefined && x.weight !== 1 ? 'strength ' + x.weight : ''}${x.direction === 'reverse' ? ' (passive)' : ''}</small></td></tr>`).join('') + '</table>' : '<small>none</small>') +
     `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(w => `<p class="warn">Missing unit/scope for ${w.values.map(esc).join(', ')} (line ${w.provenance.line})</p>`).join('') : '<small>none</small>');
 }
 
