@@ -39,7 +39,12 @@ RUN --mount=type=secret,id=HF_TOKEN \
     || mkdir -p tests/data/fineweb-edu
 
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
+FROM alpine AS pages
+COPY index.html meaning.js /pages/
+ARG BUILD_ID=dev
+RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#" /pages/index.html
+
 FROM scratch AS site
 COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /
 COPY --from=fineweb /app/tests/data/fineweb-edu/ /fineweb/
-COPY index.html meaning.js /
+COPY --from=pages /pages/ /

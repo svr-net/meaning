@@ -22,6 +22,7 @@ jobs:
         with:
           context: .
           target: site
+          build-args: BUILD_ID=${{ github.sha }}
           secrets: |
             HF_TOKEN=${{ secrets.HF_TOKEN }}
           outputs: type=local,dest=_site
@@ -37,9 +38,22 @@ jobs:
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.d.outputs.page_url }}
     environment:
       name: github-pages
       url: ${{ steps.d.outputs.page_url }}
     steps:
       - id: d
         uses: actions/deploy-pages@v4
+  e2e:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Run page e2e against deployed site
+        run: node tests/page-e2e.mjs "${{ needs.deploy.outputs.page_url }}"
