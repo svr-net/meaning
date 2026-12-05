@@ -281,7 +281,11 @@ try {
     ['diff', '', 'c1'], ['diff', 'c1', 'c4'], ['diff', 'c3', 'now'], ['diff', '', 'now'], ['diff', 'c2', 'c2'],
     ...entities.flatMap(e => [['impact', e, '5'], ['impact.report', e, '5'], ['entity', e]]),
     ['impact.report', 'Ledger DB', '5', 'depends_on'], ['impact.report', 'Ledger DB', '5', '', '', '0.7'], ['traverse', 'Checkout Service', '', 'both', '4'],
-    ...current.map(f => ['qualify', f.id]),
+    ...current.map(f => ['qualify', f.id]), ...current.map(f => ['explain', f.id]),
+    ['select', '{}'], ['select', '{"has_conflict":true}'], ['select', '{"min_effective_confidence":0.6}'], ['select', '{"qualified":true,"kind":"claim"}'],
+    ['select', '{"added_between":["c1","c4"]}'], ['select', '{"as_of":"c3"}'], ['select', '{"superseded":true}'], ['select', '{"superseded":false}'], ['select', '{"reachable_from":{"entity":"Checkout Service","max_hops":3,"direction":"both"}}'],
+    ...entities.map(e => ['select', JSON.stringify({ entity: e })]), ...entities.map(e => ['query', e, '', '', '', '', '', '']),
+    ['audit'], ['audit', '2026-12-01', '0.6', '200'], ['conflicts'],
     ...['what depends on Ledger DB?', 'what conflicts?', 'what is stale?', 'what changed in arch?', 'how confident is the latency of Checkout Service?'].map(q => ['ask', q])];
   const wasmOut = runWasm([...ingests, ...queries]).slice(ingests.length);
   const at = (op, ...a) => wasmOut[queries.findIndex(q => q[0] === op && a.every((x, i) => q[i + 1] === x))];
@@ -356,6 +360,53 @@ try {
     assert.ok(led.nodes.find(x => x.entity === 'Payment Gateway').strength < 1, 'the hedged dependency weakens the path');
     assert.ok(at('impact.report', 'Ledger DB', '5', '', '', '0.7').nodes.every(x => x.strength >= 0.7));
     assert.ok(at('impact.report', 'Ledger DB', '5', 'depends_on').nodes.every(x => x.constraints.length === 0));
+  });
+  await t('corpus proofs: conclusion is the answer, confidence the weakest scored step, every support record exists', async () => {
+    const ids = new Set([...current.map(f => `${f.id}|${f.source_ref}|${f.commit}`), ...at('select', '{}').edges.map(e => `${e.id}|${e.source_ref}|${e.commit}`)]);
+    const check = (p, answer) => {
+      if (answer !== undefined) assert.equal(p.conclusion, answer);
+      const scored = p.steps.filter(s => s.confidence !== null).map(s => s.confidence);
+      if (p.confidence !== null) assert.equal(p.confidence, Math.min(...scored));
+      const walk = s => { for (const e of s.support) if (e.id) assert.ok(ids.has(`${e.id}|${e.source_ref}|${e.commit}`), JSON.stringify(e)); s.steps.forEach(walk); };
+      p.steps.forEach(walk);
+      for (const c of p.conflicts) assert.equal(c.unresolved, true);
+    };
+    for (const [i, q] of queries.entries()) if (q[0] === 'ask') check(wasmOut[i].proof, wasmOut[i].answer);
+    for (const f of current) {
+      const x = at('explain', f.id), qf = at('qualify', f.id);
+      assert.equal(x.effective_confidence, qf.effective_confidence); assert.equal(x.proof.confidence, qf.effective_confidence);
+      assert.equal(x.proof.penalties.length, qf.reasons.length); check(x.proof);
+    }
+  });
+  await t('corpus select agrees with query, qualify and conflicts; audit counts what the other ops report', async () => {
+    const all = at('select', '{}');
+    assert.equal(all.count.facts, current.length); assert.deepEqual(all.facts.map(f => f.id), current.map(f => f.id).slice(0, 200));
+    for (const e of entities) {
+      const sel = at('select', JSON.stringify({ entity: e })), qe = at('query', e, '', '', '', '', '', '');
+      assert.deepEqual(sel.facts.map(f => f.id), qe.facts.map(f => f.id).slice(0, 200), e); assert.deepEqual(sel.edges.map(x => x.id), qe.edges.map(x => x.id).slice(0, 200), e);
+    }
+    const eff = Object.fromEntries(current.map(f => [f.id, at('qualify', f.id)]));
+    assert.deepEqual(at('select', '{"min_effective_confidence":0.6}').facts.map(f => f.id), current.filter(f => eff[f.id].effective_confidence >= 0.6).map(f => f.id).slice(0, 200));
+    assert.deepEqual(at('select', '{"qualified":true,"kind":"claim"}').facts.map(f => f.id), current.filter(f => f.kind === 'claim' && eff[f.id].qualified).map(f => f.id).slice(0, 200));
+    const open = at('conflicts').filter(c => c.unresolved && c.b), sides = new Set(open.flatMap(c => [c.a.id, c.b.id]));
+    assert.deepEqual(at('select', '{"has_conflict":true}').facts.map(f => f.id), current.filter(f => sides.has(f.id)).map(f => f.id));
+    assert.ok(at('select', '{"added_between":["c1","c4"]}').facts.every(f => ['arch', 'ops', 'plan'].includes(f.source_ref)));
+    assert.ok(at('select', '{"as_of":"c3"}').facts.every(f => ['c1', 'c2', 'c3'].includes(f.commit)));
+    // Superseded: exactly the older side of each update and owner change that supersessions reports, and the rest are not.
+    const hard = at('supersessions').hard.filter(h => h.kind !== 'explicit'), older = new Set(hard.map(h => h.older.id));
+    const sup = at('select', '{"superseded":true}'), rest = at('select', '{"superseded":false}');
+    assert.ok(sup.count.facts > 0);
+    assert.deepEqual(sup.facts.map(f => f.id), current.filter(f => older.has(f.id)).map(f => f.id).slice(0, 200));
+    assert.equal(sup.count.facts + rest.count.facts, current.length); assert.ok(rest.facts.every(f => f.superseded_by === null));
+    for (const f of sup.facts) assert.ok(hard.some(h => h.kind === f.superseded_by.kind && h.older.id === f.id && h.newer.id === f.superseded_by.by.id), f.text);
+    const a = at('audit');
+    assert.equal(a.summary.statements, current.length); assert.equal(a.summary.open_conflicts, at('conflicts').filter(c => c.unresolved).length);
+    assert.equal(a.summary.low_confidence, current.filter(f => eff[f.id].effective_confidence < 0.5).length);
+    assert.equal(a.summary.ungrounded, current.filter(f => !f.entities.length && f.kind !== 'caveat').length);
+    for (const k of Object.keys(a.summary).filter(k => Array.isArray(a[k]))) assert.equal(a.summary[k], a[k].length, k);
+    assert.equal(a.ok, !a.open_conflicts.length && !a.stale_dependencies.length && !a.superseded_decisions.length && !a.expired.length);
+    const b = at('audit', '2026-12-01', '0.6', '200');
+    assert.equal(b.as_of, '2026-12-01'); assert.ok(b.summary.aging >= a.summary.aging && b.summary.low_confidence >= a.summary.low_confidence);
   });
   await t('corpus diffs: everything is added from nothing, a commit diffs to nothing with itself, changes name their sources', async () => {
     const all = at('diff', '', 'now');

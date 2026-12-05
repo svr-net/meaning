@@ -360,6 +360,119 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.deepEqual(o[4].map(c => [c.entities[0], c.reason, c.type]), [['Checkout Service', 'value', 'direct'], ['Ledger DB', 'value', 'direct']]);
   });
 
+  // A small knowledge base for proofs, select and audit.
+  const KB4 = [
+    ing('arch', 'c1', 1, doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Payment Gateway reportedly depends on Ledger DB.', 'Latency of Checkout Service is 200 ms.',
+      'Retention Policy constrains Ledger DB.', 'Metrics Pipeline measures Checkout Service.', 'We decided to use Legacy Billing for refunds.')),
+    ing('ops', 'c2', 2, doc('2025-02-10', 'Latency of Checkout Svc is 450 ms.', 'However, the Metrics Pipeline baseline is skewed.', 'Error rate of Payment Gateway is 2% in EU.',
+      'Uptime of Ledger DB was 99% in Q3 2024.')),
+    ing('sre', 'c3', 3, doc('2025-02-12', 'Error rate of Payment Gateway is 5% in US.', 'Error rate of Payment Gateway is 3%.', 'Report Tool depends on Legacy Billing.')),
+    ing('plan', 'c4', 4, doc('2025-03-01', 'Payment Gateway supersedes Legacy Billing.', 'Checkout Service must not exceed 300 ms.', 'Something happened today.'))];
+  const run4 = (...steps) => B.run([...KB4, ...steps]).slice(KB4.length);
+
+  T('proofs: every answer carries a tree of steps with rules, confidence, supporting records, penalties and open conflicts', () => {
+    const [imp, trust, conf, stale, prof] = run4(['ask', 'What depends on Ledger DB?'], ['ask', 'Can I trust Checkout Service?'], ['ask', 'Any conflicts?'],
+      ['ask', 'What is stale?'], ['ask', 'Tell me about Ledger DB']);
+    const p = imp.proof;
+    assert.equal(p.conclusion, imp.answer); assert.deepEqual(p.rules, ['edge', 'transitive_dependency']);
+    assert.deepEqual(p.steps.map(s => [s.claim, s.rule, s.confidence]), [['Changing Ledger DB affects Payment Gateway', 'edge', 0.6], ['Changing Ledger DB affects Retention Policy', 'edge', 1],
+      ['Changing Ledger DB affects Checkout Service', 'transitive_dependency', 0.6]]);
+    assert.deepEqual(p.steps[2].steps.map(s => s.claim), ['Payment Gateway depends_on Ledger DB', 'Checkout Service depends_on Payment Gateway']);
+    assert.equal(p.confidence, 0.6);  // the weakest thing it asserts
+    assert.deepEqual(p.penalties.map(x => [x.type, x.edge]), [['weak_edge', 'Payment Gateway depends_on Ledger DB'], ['constraint_on_path', 'Retention Policy constrains Ledger DB']]);
+    assert.ok(p.support.every(e => e.source_ref && e.commit && e.provenance.length > 0));
+    assert.equal(trust.proof.steps.length, 5);  // one per claim about Checkout Service
+    const lat = trust.proof.steps.find(s => s.claim === 'Latency of Checkout Service is 200 ms.');
+    assert.equal(lat.rule, 'guardrail.discount'); assert.deepEqual(lat.steps.map(s => s.rule), ['stated', 'guardrail.rule', 'guardrail.caveat.inherited', 'guardrail.constraint.inherited']);
+    assert.deepEqual(lat.steps[2].steps.map(s => s.claim), ['Metrics Pipeline measures Checkout Service']);
+    assert.equal(trust.proof.confidence, Math.min(...trust.proof.steps.map(s => s.confidence)));
+    assert.equal(trust.proof.conflicts.length, 1);  // the latency figures disagree
+    assert.ok(trust.proof.penalties.every(x => x.factor > 0 && x.factor < 1));
+    assert.deepEqual(conf.proof.steps.map(s => s.rule).sort(), ['conflict.value_mismatch', 'conflict.value_mismatch', 'context_difference.scope']);
+    assert.equal(conf.proof.conflicts.length, 2); assert.equal(conf.proof.steps.find(s => s.rule.startsWith('context')).confidence, null);
+    assert.equal(conf.proof.confidence, 0.8);  // context differences are not part of the conclusion's strength
+    assert.deepEqual(conf.proof.steps[0].steps.map(s => s.rule), ['stated', 'stated']);
+    assert.ok(stale.proof.rules.includes('supersession.explicit'));
+    assert.equal(prof.proof.confidence, null); assert.deepEqual([...new Set(prof.proof.steps.map(s => s.rule))].sort(), ['edge', 'stated']);
+  });
+
+  T('explain: a statement\'s effective confidence proved, with the conflicts and overrides it is part of', () => {
+    const facts = run4(['query', '', '', '', '', '', '', ''])[0].facts, id = t => facts.find(f => f.text === t).id;
+    const [lat, plain, none] = run4(['explain', id('Latency of Checkout Service is 200 ms.')], ['explain', id('Report Tool depends on Legacy Billing.')], ['explain', 'nope']);
+    assert.equal(lat.fact.text, 'Latency of Checkout Service is 200 ms.'); assert.equal(lat.base_confidence, 0.8);
+    assert.equal(lat.proof.confidence, lat.effective_confidence); assert.ok(lat.effective_confidence < 0.8);
+    assert.deepEqual(lat.proof.steps[0].steps.map(s => s.rule), ['stated', 'guardrail.rule', 'guardrail.caveat.inherited', 'guardrail.constraint.inherited', 'conflict.value_mismatch']);
+    assert.equal(lat.proof.conflicts.length, 1); assert.equal(lat.proof.penalties.length, 3);
+    assert.equal(plain.proof.steps[0].rule, 'guardrail.discount');  // Legacy Billing is superseded: stale
+    assert.deepEqual(plain.proof.penalties.map(x => x.type), ['stale']);
+    assert.equal(none, null);
+  });
+
+  T('select: filters compose; statements and relations; as of a commit, added between commits, reachable from an entity', () => {
+    const o = run4(
+      ['select', '{"entity":"checkout-service","kind":"claim"}'], ['select', '{"kind":"claim","min_effective_confidence":0.7}'], ['select', '{"has_conflict":true}'],
+      ['select', '{"conflict_type":"scope_conditional"}'], ['select', '{"scope":{"region":"eu"}}'], ['select', '{"scope":{"time_window":"2024"}}'],
+      ['select', '{"predicate":"depends_on","reachable_from":{"entity":"Checkout Service","max_hops":1}}'], ['select', '{"added_between":["c2","c4"],"kind":"relationship"}'],
+      ['select', '{"as_of":"c2","entity":"Payment Gateway"}'], ['select', '{"modality":"rule"}'], ['select', '{"text":"ERROR RATE","unscoped":true}'],
+      ['select', '{"kind":"claim","limit":2}'], ['select', '{"qualified":false,"kind":"claim"}'], ['select', ''],
+      ['select', '{"bogus":1}'], ['select', '{"as_of":"c9"}'], ['select', '{"scope":{"planet":"mars"}}'], ['select', '{"kind":"rumour"}'], ['select', '[1]'],
+      ['query', '', '', '', '', '', '', '']);
+    const texts = r => r.facts.map(f => f.text), rels = r => r.edges.map(e => `${e.subject} ${e.predicate} ${e.object}`);
+    assert.deepEqual(texts(o[0]), ['Checkout Service depends on Payment Gateway.', 'Latency of Checkout Service is 200 ms.', 'Metrics Pipeline measures Checkout Service.',
+      'Latency of Checkout Svc is 450 ms.', 'Checkout Service must not exceed 300 ms.']);
+    assert.equal(o[0].edges.length, 0);
+    assert.ok(o[1].facts.length > 0 && o[1].facts.every(f => f.effective_confidence >= 0.7));
+    assert.deepEqual(texts(o[2]), ['Latency of Checkout Service is 200 ms.', 'Latency of Checkout Svc is 450 ms.', 'Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']);
+    assert.deepEqual(texts(o[3]), ['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 5% in US.']);
+    assert.deepEqual(texts(o[4]), ['Error rate of Payment Gateway is 2% in EU.']); assert.deepEqual(texts(o[5]), ['Uptime of Ledger DB was 99% in Q3 2024.']);
+    assert.deepEqual(rels(o[6]), ['Checkout Service depends_on Payment Gateway', 'Payment Gateway depends_on Ledger DB']); assert.equal(o[6].facts.length, 0);
+    assert.deepEqual(rels(o[7]), ['Report Tool depends_on Legacy Billing', 'Payment Gateway supersedes Legacy Billing']); assert.equal(o[7].facts.length, 0);
+    assert.deepEqual(texts(o[8]), ['Checkout Service depends on Payment Gateway.', 'Payment Gateway reportedly depends on Ledger DB.', 'Error rate of Payment Gateway is 2% in EU.']);
+    assert.deepEqual(texts(o[9]), ['Checkout Service must not exceed 300 ms.']);
+    assert.deepEqual(texts(o[10]), ['Error rate of Payment Gateway is 3%.']);
+    assert.equal(o[11].facts.length, 2); assert.equal(o[11].truncated, true); assert.ok(o[11].count.facts > 2);
+    assert.ok(o[12].facts.every(f => texts(o[1]).length >= 0 && f.effective_confidence === f.confidence));
+    assert.equal(o[13].count.facts, o.at(-1).facts.length); assert.equal(o[13].count.edges, o.at(-1).edges.length);  // no filter: everything current
+    assert.deepEqual(o.slice(14, 19), [{ error: 'unknown filter', key: 'bogus' }, { error: 'unknown commit', commit: 'c9' }, { error: 'unknown scope dimension', dimension: 'planet' },
+      { error: 'unknown kind', kind: 'rumour' }, { error: 'bad filter' }]);
+  });
+
+  T('select: superseded statements say what supersedes them (an update or a new owner), as of the selected state', () => {
+    const [sup, cur, then] = run4(['ingest', 'arch2', 'c5', 5, doc('2025-03-05', 'Latency of Checkout Service is now 250 ms.', 'Team Alpha owns Checkout Service.')],
+      ['ingest', 'org', 'c6', 6, doc('2025-03-06', 'Team Beta owns Checkout Service.')],
+      ['select', '{"superseded":true}'], ['select', '{"superseded":false,"text":"checkout service"}'], ['select', '{"superseded":true,"as_of":"c5"}']).slice(2);
+    assert.deepEqual(sup.facts.map(f => [f.text, f.superseded_by.kind]), [['Latency of Checkout Service is 200 ms.', 'update'], ['Latency of Checkout Svc is 450 ms.', 'update'],
+      ['Team Alpha owns Checkout Service.', 'owner_change']]);
+    assert.deepEqual(sup.facts[0].superseded_by.delta, { reason: 'value', from: '200', to: '250' });
+    assert.equal(sup.facts[0].superseded_by.by.text, 'Latency of Checkout Service is now 250 ms.'); assert.equal(sup.facts[0].superseded_by.by.commit, 'c5');
+    assert.deepEqual(sup.facts[2].superseded_by.delta, { reason: 'owner', from: 'Team Alpha', to: 'Team Beta' }); assert.equal(sup.facts[2].superseded_by.by.commit, 'c6');
+    assert.equal(sup.edges.length, 0);  // a statement filter
+    assert.ok(cur.facts.some(f => f.text === 'Latency of Checkout Service is now 250 ms.') && cur.facts.every(f => f.superseded_by === null && !/200 ms|450 ms|Team Alpha/.test(f.text)));
+    assert.deepEqual(then.facts.map(f => f.text), ['Latency of Checkout Service is 200 ms.', 'Latency of Checkout Svc is 450 ms.']);  // before Team Beta
+  });
+
+  T('audit: open conflicts, low confidence, ungrounded statements, superseded decisions, expired windows, stale dependencies, orphans, aging', () => {
+    const [a, later, strict, empty] = [...run4(['audit'], ['audit', '2027-01-01', '', '365'], ['audit', '', '0.7']), B.run([['audit']])[0]];
+    assert.equal(a.as_of, '2025-03-01'); assert.equal(a.ok, false);
+    assert.deepEqual(a.summary, { statements: 16, relations: 6, sources: 4, entities: 7, open_conflicts: 2, context_differences: 1, low_confidence: 1, ungrounded: 1,
+      superseded_decisions: 1, expired: 1, stale_dependencies: 1, orphaned_entities: 0, aging: 0 });
+    assert.deepEqual(a.ungrounded.map(f => f.text), ['Something happened today.']);
+    assert.deepEqual(a.low_confidence.map(x => [x.fact.text, x.effective_confidence]), [['Payment Gateway reportedly depends on Ledger DB.', 0.44]]);
+    assert.deepEqual(a.superseded_decisions.map(x => [x.fact.text, x.why]), [['We decided to use Legacy Billing for refunds.', 'Legacy Billing is superseded']]);
+    assert.deepEqual(a.expired.map(x => [x.window, x.ended]), [['2024-Q3', '2024-10-01']]);
+    assert.deepEqual(a.stale_dependencies.map(x => x.edge), ['Report Tool depends_on Legacy Billing']);
+    assert.equal(a.summary.open_conflicts, a.open_conflicts.length); assert.ok(a.open_conflicts.every(c => c.unresolved));
+    assert.ok(later.summary.aging > 0 && later.aging.every(x => x.age_days > 365));
+    assert.ok(strict.summary.low_confidence > 0 && strict.low_confidence.every(x => x.effective_confidence < 0.7));
+    assert.equal(empty.ok, true); assert.equal(empty.as_of, null); assert.equal(empty.summary.statements, 0);
+    const [orph] = run4(['alias', 'Ghost Service', 'Phantom Svc'], ['ingest', 'sre', 'c5', 5, doc('2025-02-12', 'Error rate of Payment Gateway is 5% in US.')], ['audit']).slice(2);
+    assert.deepEqual(orph.orphaned_entities, ['Ghost Service', 'Report Tool']);  // only an alias; no longer mentioned after the new version
+    assert.equal(orph.summary.stale_dependencies, 0);
+    // A bare quarter has no year: the statement is dated by its source, not by when it was committed.
+    const [q3] = run4(['ingest', 'plan2', 'c5', 1767225600, doc('2025-03-02', 'We will migrate Ledger DB in Q3.')], ['audit']).slice(1);
+    assert.equal(q3.as_of, '2025-03-02');
+  });
+
   T('unknown op and empty store are safe', () => {
     const o = B.run([['bogus'], ['stats'], ['conflicts'], ['impact', 'Nobody Here', '3'], ['ask', 'what is stale?'], ['history', 'nope']]);
     assert.equal(o[0].error, 'unknown op'); assert.equal(o[1].facts, 0); assert.deepEqual(o[2], []); assert.deepEqual(o[3], []); assert.match(o[4].answer, /Nothing/); assert.deepEqual(o[5], []);

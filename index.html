@@ -10,7 +10,8 @@ textarea,input{width:100%;box-sizing:border-box;font:inherit;padding:.5em}textar
 button{font:inherit;padding:.5em 1em;margin:.5em .5em .5em 0}
 table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #ccc;padding:.3em .5em;text-align:left;vertical-align:top}
 .tag{display:inline-block;font-size:.8em;padding:0 .5em;border-radius:.8em;border:1px solid currentColor;margin-right:.3em;white-space:nowrap}.t-direct,.t-scope_overlap,.t-asserted{color:#b30}.t-scope_conditional,.t-modality{color:#27a}.t-explicit,.t-update,.t-owner_change{color:#7a3}.t-aging{color:#a80}
-.add{color:#283}.del{color:#a33}.mod{color:#a70}ul.diff{list-style:none;padding-left:.5em}details>summary{cursor:pointer}
+.add{color:#283}.del{color:#a33}.mod{color:#a70}ul.diff{list-style:none;padding-left:.5em}ul.proof{padding-left:1.2em}ul.proof li{margin:.15em 0}.ok{color:#283}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.4em .8em;margin:.5em 0}.form label{font-size:.9em}.form input,.form select{padding:.3em}details>summary{cursor:pointer}
 .chip{font:inherit;padding:.2em .6em;margin:.2em .3em .2em 0;border:1px solid #888;border-radius:1em;background:none;color:inherit;cursor:pointer}.ans{border-left:3px solid #48c;padding:.3em .8em;margin:.5em 0}.warn{color:#a40}.dep{color:#888;text-decoration:line-through}#status{font-weight:bold}small{color:#666}
 </style></head><body>
 <h1>Meaning</h1>
@@ -37,6 +38,24 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <div id="concepts"><small>Store some sources to see reasoning.</small></div>
 <h3>Evolution between commits</h3>
 <div id="evopick"></div><div id="evo"><small>Store some sources to compare commits.</small></div>
+<h3>Store audit</h3><div id="audit"><small>Store some sources to audit them.</small></div>
+<h3>Query</h3>
+<p><small>Composable filters over the knowledge (every one given must hold). The form writes the JSON below; edit it directly for more (<code>reachable_from</code>, <code>added_between</code>, <code>conflict_type</code>, <code>scope</code> with any dimension, <code>limit</code>).</small></p>
+<div class="form" id="selform">
+<label>Entity <input id="f-entity" placeholder="name, alias or id"></label>
+<label>Kind <select id="f-kind"><option value="">any</option><option>claim</option><option>decision</option><option>caveat</option><option>relationship</option></select></label>
+<label>Predicate <select id="f-predicate"><option value="">any</option><option>depends_on</option><option>blocks</option><option>mitigates</option><option>supersedes</option><option>constrains</option><option>contradicts</option><option>measures</option><option>part_of</option><option>uses</option><option>owns</option><option>calls</option></select></label>
+<label>Modality <select id="f-modality"><option value="">any</option><option>observed</option><option>decided</option><option>proposal</option><option>hypothetical</option><option>rule</option><option>caveat</option></select></label>
+<label>Min. effective confidence <input id="f-conf" type="number" min="0" max="1" step="0.05"></label>
+<label>Region <input id="f-region" placeholder="e.g. EU"></label>
+<label>In an open conflict <select id="f-conflict"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+<label>Superseded <select id="f-superseded"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+<label>Guardrails apply <select id="f-qualified"><option value="">any</option><option value="true">yes</option><option value="false">no</option></select></label>
+<label>As of commit <select id="f-asof"><option value="">now</option></select></label>
+<label>Text <input id="f-text" placeholder="contains"></label>
+</div>
+<textarea id="selq" style="height:3.5em">{}</textarea><button id="selrun" disabled>Run query</button>
+<div id="selout"></div><div id="explain"></div>
 <h3>Ask</h3>
 <input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button>
 <div id="qs"></div><div id="ans"></div>
@@ -106,8 +125,9 @@ const ref = cite_, quote = f => `“${esc(f.text)}” ${ref(f)}`;
 const DEMO = [
   ['demo/arch', 'Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Reporting Job depends on Ledger DB. ' +
     'Latency of Checkout Service is 200 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.\n'],
-  ['demo/ops', 'Date: 2025-02-10\nLatency of Checkout Svc is 450 ms. However, the Metrics Pipeline baseline is skewed. Ledger DB blocks Archive Job. Error rate of Payment Gateway is 2% in EU.\n'],
-  ['demo/sre', 'Date: 2025-02-12\nError rate of Payment Gateway is 5% in US. Error rate of Payment Gateway is 3%.\n'],
+  ['demo/ops', 'Date: 2025-02-10\nLatency of Checkout Svc is 450 ms. However, the Metrics Pipeline baseline is skewed. Ledger DB blocks Archive Job. Error rate of Payment Gateway is 2% in EU. ' +
+    'Uptime of Ledger DB was 99% in Q3 2024.\n'],
+  ['demo/sre', 'Date: 2025-02-12\nError rate of Payment Gateway is 5% in US. Error rate of Payment Gateway is 3%. Report Tool depends on Legacy Billing. We decided to keep Legacy Billing for refunds.\n'],
   ['demo/plan', 'Date: 2025-03-01\nPayment Gateway supersedes Legacy Billing. We will migrate Ledger DB in Q3. Checkout Service must not exceed 300 ms. Team Alpha owns Checkout Service.\n'],
   ['demo/arch', 'Date: 2025-04-01\nCheckout Service depends on Payment Gateway. Payment Gateway reportedly depends on Ledger DB. Ledger DB depends on Checkout Service. ' +
     'Latency of Checkout Service is now 250 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.\n'],
@@ -176,7 +196,8 @@ function impactHtml(ents) {
 }
 async function showReason() {
   const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts');
-  $('ask').disabled = !st.facts;
+  $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
+  if (st.facts) showAudit();
   $('qs').innerHTML = st.entities.slice(0, 6).map(e => `<button class="chip">What depends on ${esc(e)}?</button><button class="chip">Can I trust ${esc(e)}?</button>`).join('') +
     ['What is stale?', 'Any conflicts?'].map(x => `<button class="chip">${x}</button>`).join('');
   for (const b of $('qs').children) b.onclick = () => { $('q').value = b.textContent; $('ask').onclick(); };
@@ -186,9 +207,66 @@ async function showReason() {
     `<h3>Impact (weighted, multi-hop)</h3><div id="impact">${impactHtml(st.entities)}</div>` : '<small>Store some sources to see reasoning.</small>';
   showPerf();
 }
+// A proof tree: each step with its rule, confidence and supporting records, then penalties and open conflicts.
+function proofHtml(p) {
+  const step = s => `<li>${tag(s.rule)}${esc(s.claim)}${s.confidence !== null ? ` <small>(${s.confidence})</small>` : ''}${s.support.map(e => ' ' + ref(e)).join('')}` +
+    (s.steps.length ? '<ul class="proof">' + s.steps.map(step).join('') + '</ul>' : '') + '</li>';
+  const pen = x => `${tag(x.type)}${esc(x.text || x.edge || x.entity || '')}${x.factor !== undefined ? ' ×' + x.factor : ''}${x.inherited ? ` <small>inherited via ${x.via.map(v => esc(v.edge)).join(', ')}</small>` : ''}`;
+  return `<details class="proofbox" open><summary><b>Proof</b>${p.confidence !== null ? ` · confidence ${p.confidence}` : ''} · rules: ${p.rules.map(esc).join(', ') || 'none'}</summary>` +
+    `<ul class="proof">${p.steps.map(step).join('') || '<li><small>no steps</small></li>'}</ul>` +
+    (p.penalties.length ? `<p><b>Penalties</b></p>${list(p.penalties.map(pen))}` : '') +
+    (p.conflicts.length ? `<p><b>Open conflicts</b></p>${list(p.conflicts.map(c => `${tag(c.type)}${c.entities.map(esc).join(', ')}: ${c.b ? quote(c.a) + ' vs ' + quote(c.b) : 'asserted ' + ref(c.a)}`))}` : '') + '</details>';
+}
+function showAudit() {
+  const a = reason('audit'), sm = a.summary;
+  const labels = { open_conflicts: 'Open conflicts', stale_dependencies: 'Stale dependencies', superseded_decisions: 'Superseded decisions', expired: 'Expired time windows',
+    low_confidence: `Low confidence (below ${a.low_confidence_below})`, ungrounded: 'Ungrounded statements', orphaned_entities: 'Orphaned entities',
+    aging: `Aging (over ${a.stale_after_days} days)`, context_differences: 'Context differences' };
+  const item = (k, x) => k === 'orphaned_entities' ? esc(x) : k === 'open_conflicts' || k === 'context_differences' ? `${tag(x.type)}${x.entities.map(esc).join(', ')}: ${x.b ? quote(x.a) + ' vs ' + quote(x.b) : 'asserted ' + ref(x.a)}` :
+    k === 'stale_dependencies' ? `${esc(x.edge)} ${ref(x.evidence)}` : k === 'superseded_decisions' ? `${quote(x.fact)} <small>${esc(x.why)}</small>` :
+    k === 'expired' ? `${quote(x.fact)} <small>${esc(x.window)} ended ${esc(x.ended)}</small>` : k === 'low_confidence' ? `${quote(x.fact)} <small>${x.effective_confidence}</small>` :
+    k === 'aging' ? `${quote(x.fact)} <small>${x.age_days} days</small>` : quote(x);
+  $('audit').innerHTML = `<p class="${a.ok ? 'ok' : 'warn'}"><b>${a.ok ? 'Healthy' : 'Needs attention'}</b> · ${sm.statements} statements, ${sm.relations} relations, ${sm.entities} entities in ${sm.sources} sources · as of ${esc(a.as_of || 'unknown')}</p>` +
+    '<table><tr><th>Check</th><th>Count</th></tr>' + Object.entries(labels).map(([k, l]) => `<tr><td>${a[k].length ? `<details><summary>${esc(l)}</summary>${list(a[k].slice(0, 50).map(x => item(k, x)))}</details>` : esc(l)}</td><td>${sm[k]}</td></tr>`).join('') + '</table>';
+}
+// Query: the form composes a select filter; the JSON can be edited for the filters the form does not offer.
+function queryFromForm() {
+  const f = {}, v = id => $(id).value.trim();
+  if (v('f-entity')) f.entity = v('f-entity');
+  if (v('f-kind')) f.kind = v('f-kind');
+  if (v('f-predicate')) f.predicate = v('f-predicate');
+  if (v('f-modality')) f.modality = v('f-modality');
+  if (v('f-conf')) f.min_effective_confidence = +v('f-conf');
+  if (v('f-region')) f.scope = { region: v('f-region') };
+  if (v('f-conflict')) f.has_conflict = v('f-conflict') === 'true';
+  if (v('f-superseded')) f.superseded = v('f-superseded') === 'true';
+  if (v('f-qualified')) f.qualified = v('f-qualified') === 'true';
+  if (v('f-asof')) f.as_of = v('f-asof');
+  if (v('f-text')) f.text = v('f-text');
+  $('selq').value = JSON.stringify(f);
+}
+for (const el of $('selform').querySelectorAll('input,select')) el.oninput = el.onchange = queryFromForm;
+function runQuery() {
+  const r = reason('select', $('selq').value);
+  if (r.error) { $('selout').innerHTML = `<p class="warn">${esc(r.error)}${r.key ? ': ' + esc(r.key) : ''}${r.commit ? ': ' + esc(r.commit) : ''}${r.dimension ? ': ' + esc(r.dimension) : ''}${r.kind ? ': ' + esc(r.kind) : ''}</p>`; return; }
+  $('selout').innerHTML = `<p><small>${r.count.facts} statement(s), ${r.count.edges} relation(s)${r.truncated ? ' (first ones shown)' : ''}</small></p>` +
+    (r.facts.length ? '<table><tr><th>Statement</th><th>Kind</th><th>Type</th><th>Scope</th><th>Confidence</th><th></th></tr>' + r.facts.map(f =>
+      `<tr><td>${f.superseded_by ? `<span class="dep">${quote(f)}</span>` : quote(f)}${f.superseded_by ? `<br><small>superseded (${esc(f.superseded_by.kind.replace('_', ' '))}${f.superseded_by.delta.from ? `: ${esc(f.superseded_by.delta.from)} → ${esc(f.superseded_by.delta.to)}` : ''}) by ${f.superseded_by.by.text ? quote(f.superseded_by.by) : ref(f.superseded_by.by)}</small>` : ''}</td><td>${esc(f.kind)}</td><td>${esc(f.modality)}</td><td><small>${scopeText(f.scope)}</small></td><td>${f.confidence}${f.effective_confidence !== f.confidence ? ' → <b>' + f.effective_confidence + '</b>' : ''}</td>` +
+      `<td><button class="chip explain" data-id="${esc(f.id)}">Explain</button></td></tr>`).join('') + '</table>' : '') +
+    (r.edges.length ? '<table><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Strength</th><th>Source</th></tr>' + r.edges.map(e =>
+      `<tr><td>${esc(e.subject)}</td><td>${esc(e.predicate)}</td><td>${esc(e.object)}</td><td>${e.weight}</td><td>${ref(e)}</td></tr>`).join('') + '</table>' : '');
+  for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => {
+    const x = reason('explain', b.dataset.id);
+    $('explain').innerHTML = x ? `<div class="ans"><b>Why</b> ${quote(x.fact)}: confidence ${x.base_confidence} → <b>${x.effective_confidence}</b>${proofHtml(x.proof)}</div>` : '<small>That statement is no longer current.</small>';
+  };
+}
+$('selrun').onclick = runQuery;
 // Evolution: the knowledge as of one commit against another (default: the last commit against the one before it).
 function showEvolution() {
   const commits = reason('commits').map(c => ({ ...c, ref: c.sources.join(', ') }));
+  const keep = $('f-asof').value;
+  $('f-asof').innerHTML = '<option value="">now</option>' + commits.map(c => `<option value="${esc(c.commit)}">${esc(c.commit.slice(0, 8))} · ${esc(c.ref)}</option>`).join('');
+  $('f-asof').value = commits.some(c => c.commit === keep) ? keep : '';
   if (!commits.length) { $('evopick').innerHTML = ''; $('evo').innerHTML = '<small>Store some sources to compare commits.</small>'; return; }
   const opt = (c, sel) => `<option value="${esc(c.commit)}"${sel ? ' selected' : ''}>${esc(c.commit.slice(0, 8))} · ${esc(c.ref)} · ${new Date(c.time * 1000).toISOString().slice(0, 19).replace('T', ' ')}</option>`;
   const n = commits.length;
@@ -254,7 +332,7 @@ $('demo').onclick = async () => {
 };
 $('ask').onclick = () => {
   const a = reason('ask', $('q').value);
-  $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') + '</div>';
+  $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') + proofHtml(a.proof) + '</div>';
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };

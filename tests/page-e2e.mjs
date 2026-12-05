@@ -80,9 +80,35 @@ try {
   await expect('#evo', 'Sources changed: demo/arch, demo/ops, demo/org, demo/plan, demo/sre, e2e-note');
   await page.selectOption('#evofrom', { index: 3 });  // since demo/ops: the latency conflict it opened is resolved by the update
   await expect('#evo', 'resolved conflict', 'Checkout Service', 'value 200 → 250');
+  // Store audit: the demo leaves an open conflict, a stale dependency, a superseded decision and an expired window.
+  await expect('#audit', 'Needs attention', 'Open conflicts', 'Stale dependencies', 'Superseded decisions', 'Expired time windows', 'Orphaned entities');
+  for (const [check, n] of [['Open conflicts', 1], ['Stale dependencies', 1], ['Superseded decisions', 1], ['Expired time windows', 1]]) {
+    const count = await page.locator('#audit tr', { hasText: check }).first().locator('td').last().textContent();
+    if (+count !== n) throw new Error(`#audit ${check}: ${count}, expected ${n}`);
+  }
+  // Query: the form composes a select filter; Explain shows the proof of one statement.
+  await page.selectOption('#f-conflict', 'true');
+  if (JSON.parse(await page.inputValue('#selq')).has_conflict !== true) throw new Error('form did not compose the filter: ' + await page.inputValue('#selq'));
+  await page.click('#selrun');
+  await expect('#selout', '2 statement(s)', 'Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.');
+  await page.click('#selout button.explain');
+  await expect('#explain', 'Why', 'Proof', 'conflict', 'Error rate of Payment Gateway');
+  await page.selectOption('#f-conflict', '');
+  await page.fill('#f-entity', 'Checkout Service');
+  await page.fill('#f-text', 'latency');
+  await page.click('#selrun');
+  await expect('#selout', 'Latency of Checkout Service is now 250 ms.', /0\.\d+ → 0\.\d+/, 'Latency of Checkout Svc is 450 ms.', 'superseded (update: 450 → 250) by “Latency of Checkout Service is now 250 ms.”');
+  await page.selectOption('#f-superseded', 'false');
+  await page.click('#selrun');
+  await expect('#selout', '1 statement(s)', 'Latency of Checkout Service is now 250 ms.');
+  await page.click('#selout button.explain');
+  await expect('#explain', 'Proof', 'stated', 'guardrail', 'inherited');
+  await page.fill('#selq', '{"kind":"nonsense"}');
+  await page.click('#selrun');
+  await expect('#selout', 'unknown kind');
   await page.fill('#q', 'What depends on Ledger DB?');
   await page.click('#ask');
-  await expect('#ans', 'impact', 'Payment Gateway', 'Checkout Service');
+  await expect('#ans', 'impact', 'Payment Gateway', 'Checkout Service', 'Proof', 'transitive');
   if (errors.length) throw new Error('page errors: ' + errors.join('; '));
   console.log('page e2e passed');
 } finally {
