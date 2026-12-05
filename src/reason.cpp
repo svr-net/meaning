@@ -173,6 +173,7 @@ struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
   long time = 0;
   bool current = true;
+  mutable std::string hop[2];  // traverse hop JSON, subject->object and object->subject: formatted once (add_alias clears)
 };
 struct Item { std::string id, kind, text; };
 struct Ver { std::string commit; long time; std::vector<Item> items; };
@@ -216,7 +217,7 @@ void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& 
   for (auto& a : alts) if (!a.empty()) kb.canon[norm(a)] = name;
   auto fix = [&](std::string& e) { auto it = kb.canon.find(norm(e)); if (it != kb.canon.end()) e = it->second; };
   for (auto& f : kb.facts) { for (auto& e : f.ents) fix(e); std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u; }
-  for (auto& e : kb.edges) { fix(e.subj); fix(e.obj); }
+  for (auto& e : kb.edges) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
   changed(kb);
 }
 
@@ -399,7 +400,7 @@ std::string js(const Conf& c) {
 std::string conf_key(const Conf& c) { return c.reason + "|" + (c.a ? c.a->id : c.edge->id) + "|" + (c.b ? c.b->id : ""); }
 
 struct Hop { const Edge* edge; std::string from, to; };
-struct Reach { std::string entity; int depth; std::vector<Hop> path; };
+struct Reach { std::string entity; int depth; std::vector<Hop> path; int parent = -1; };  // parent: index of the Reach this path extends
 // Level-synchronous BFS. Each frontier node is handled by a virtual actor; actors claim newly reached nodes by compare-exchange-min on
 // an atomic key (frontier position << 32 | adjacency slot) in unmanaged node cells, which reproduces the sequential discovery order
 // exactly. The first claimer pushes the node onto a lock-free "touched" stack; the caller spin-waits on the level barrier.
@@ -467,6 +468,7 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
   for (size_t i = 0; i < names.size(); i++) nodes[i].idx = (int)i;
   nodes[at->second].depth = 0;
   std::vector<int> frontier{at->second};
+  std::vector<int> result_of(names.size(), -1);  // node -> index of its Reach in `out` (the start has none)
   for (int d = 1; d <= maxd && !frontier.empty(); d++) {
     Walk W{nodes, &adj, &frontier};
     std::atomic<long> done{0};
@@ -481,7 +483,8 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
       t->depth = d;
       t->parent = par;
       t->via = adj[par][key & 0xffffffffu].first;
-      Reach r{names[t->idx], d, {}};
+      Reach r{names[t->idx], d, {}, result_of[par]};
+      result_of[t->idx] = (int)out.size();
       for (WNode* c = t; c->parent >= 0; c = &nodes[c->parent]) r.path.push_back({&kb.edges[c->via], names[c->parent], names[c->idx]});
       std::reverse(r.path.begin(), r.path.end());
       out.push_back(std::move(r));
@@ -492,36 +495,58 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
   delete[] nodes;
   return out;
 }
-// JSON of a traverse result, in one fused pass: a node's path is its parent's path plus one hop (parents come first, at a
-// smaller depth), and the same hop recurs across many paths, so each hop is formatted once and each path is copied from its
-// parent's text already in the output instead of being formatted again. Impact output is mostly repeated hops (tens of MB
-// for a few hundred calls on a mid-size store), so this is most of its cost.
+// JSON of a traverse result, in one fused pass. A node's path is its parent's path plus one hop (parents come first, at a
+// smaller depth), so each path is copied from its parent's text already in the output; and a hop's JSON depends only on its
+// edge and direction, so it is formatted once per edge and kept on it (until add_alias renames its ends). Impact output is
+// mostly repeated hops (tens of MB for a few hundred calls on a mid-size store), so formatting was most of its cost.
+uintptr_t hop_key(const Hop& h) { return (uintptr_t)h.edge * 2 + (h.from == h.edge->subj ? 0 : 1); }  // (edge, direction)
+const std::string& hop_json(const Hop& h) {
+  std::string& j = h.edge->hop[h.from == h.edge->subj ? 0 : 1];
+  if (j.empty()) j = "{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"evidence\":" + ev(*h.edge) + "}";
+  return j;
+}
 std::string reach_json(const std::vector<Reach>& rs) {
-  std::unordered_map<uintptr_t, std::string> hops;                   // (edge, direction) -> hop JSON
-  std::unordered_map<std::string, std::pair<size_t, size_t>> paths;  // reached entity -> its path's hops in `o` (offset, length)
+  std::vector<std::pair<size_t, size_t>> paths(rs.size());  // per result: its path's hops in `o` (offset, length)
   std::string o = "[";
   for (size_t i = 0; i < rs.size(); i++) {
     const Reach& r = rs[i];
-    const Hop& h = r.path.back();
-    const uintptr_t k = (uintptr_t)h.edge * 2 + (h.from == h.edge->subj ? 0 : 1);
-    auto hop = hops.find(k);
-    if (hop == hops.end())
-      hop = hops.emplace(k, "{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"evidence\":" + ev(*h.edge) + "}").first;
+    const std::string& hop = hop_json(r.path.back());
     o += i ? ",{\"entity\":" : "{\"entity\":";
     o += q(r.entity);
     o += ",\"depth\":" + std::to_string(r.depth) + ",\"path\":[";
     const size_t start = o.size();
-    if (r.path.size() > 1) {
-      const auto parent = paths.at(h.from);
-      o.reserve(o.size() + parent.second + 1 + hop->second.size());  // no reallocation: the copy reads from `o` itself
+    if (r.parent >= 0) {
+      const auto parent = paths[r.parent];
+      o.reserve(o.size() + parent.second + 1 + hop.size());  // no reallocation: the copy reads from `o` itself
       o.append(o.data() + parent.first, parent.second);
       o += ',';
     }
-    o += hop->second;
-    paths[r.entity] = {start, o.size() - start};
+    o += hop;
+    paths[i] = {start, o.size() - start};
     o += "]}";
   }
   return o + "]";
+}
+// The same result for the JS wrapper without the repetition: every distinct hop once, and per reached node (in result order)
+// [entity, depth, parent, hop], where parent is the index of the node its path extends (-1: the start) and hop indexes
+// `hops`. meaning.js rebuilds exactly the objects of reach_json from it, so reason('impact') returns what it always did.
+std::string reach_compact(const std::vector<Reach>& rs) {
+  std::unordered_map<uintptr_t, int> hop_at;
+  std::string hops = "[", nodes = "[";
+  for (size_t i = 0; i < rs.size(); i++) {
+    const Reach& r = rs[i];
+    const Hop& h = r.path.back();
+    auto hop = hop_at.find(hop_key(h));
+    if (hop == hop_at.end()) {
+      hop = hop_at.emplace(hop_key(h), (int)hop_at.size()).first;
+      if (hops.size() > 1) hops += ',';
+      hops += hop_json(h);
+    }
+    nodes += i ? ",[" : "[";
+    nodes += q(r.entity);
+    nodes += "," + std::to_string(r.depth) + "," + std::to_string(r.parent) + "," + std::to_string(hop->second) + "]";
+  }
+  return "{\"hops\":" + hops + "],\"nodes\":" + nodes + "]}";
 }
 std::string path_text(const Reach& r) {
   std::string o;
@@ -911,11 +936,12 @@ std::string reason_impl(std::string op, const std::string& arg) {
     for (auto& c : conflicts(*kb)) o.push_back(js(c));
     return arr(o);
   }
-  if (op == "traverse" || op == "impact") {
+  if (op == "traverse" || op == "impact" || op == "traverse.compact" || op == "impact.compact") {  // .compact: see reach_compact
     auto v = A(4);
-    bool imp = op == "impact";
+    bool imp = op.rfind("impact", 0) == 0, compact = op.size() > 8 && op.compare(op.size() - 8, 8, ".compact") == 0;
     int d = atoi((imp ? v[1] : v[3]).c_str());
-    return reach_json(imp ? traverse(*kb, v[0], "depends_on,constrained_by", "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3));
+    auto r = imp ? traverse(*kb, v[0], "depends_on,constrained_by", "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3);
+    return compact ? reach_compact(r) : reach_json(r);
   }
   if (op == "ask") return ask(*kb, arg);
   if (op == "fork") { g_fork = g_kb; g_has_fork = true; return "{\"ok\":true}"; }

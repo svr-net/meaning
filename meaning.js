@@ -127,7 +127,27 @@ export async function loadMeaning(opts = {}) {
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
   // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
-  const reason = (op, ...args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
+  const call = (op, args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
+  // traverse/impact results mostly repeat hops (a node's path is its parent's path plus one hop), so they come over as
+  // "<op>.compact": each hop once, and per node [entity, depth, parent node, hop]. This rebuilds exactly what the plain op's
+  // JSON would parse to, with every path holding its own copies of the hops.
+  const copy = v => {
+    if (v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map(copy);
+    const o = {}; for (const k in v) o[k] = copy(v[k]); return o;
+  };
+  const expand = ({ hops, nodes }) => {
+    const via = new Array(nodes.length);  // per node: its path's hops, shared templates
+    return nodes.map(([entity, depth, parent, hop], i) => {
+      via[i] = parent < 0 ? [hops[hop]] : [...via[parent], hops[hop]];
+      return { entity, depth, path: via[i].map(copy) };
+    });
+  };
+  const reason = (op, ...args) => {
+    if (!/^(fork\.)?(traverse|impact)$/.test(op)) return call(op, args);
+    const r = call(op + '.compact', args);
+    return r.hops ? expand(r) : r;  // an error object passes through as it is
+  };
   // Replace the reasoner's knowledge with the latest record of every source in a git store.
   async function reasonLoad(store) {
     const recs = []; for await (const rec of store.list()) recs.push(rec);

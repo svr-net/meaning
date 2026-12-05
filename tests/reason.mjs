@@ -90,6 +90,17 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(o[5].length, 0);
   });
 
+  T('traversal results own their hops, and an alias renames the ends of cached hops', () => {
+    const o = B.run([ing('d1', 'c1', 1, 'Alpha Service depends on Beta Service. Beta Service depends on Gamma Service.'),
+      ['impact', 'Gamma Service', '5'], ['alias', 'Beta Platform', 'Beta Service'], ['impact', 'Gamma Service', '5'], ['traverse', 'Alpha Service', 'depends_on', 'out', '3']]);
+    const [beta, alpha] = o[1];
+    assert.deepEqual(alpha.path[0], beta.path[0]); assert.notEqual(alpha.path[0], beta.path[0]); // equal, not the same object
+    beta.path[0].evidence.provenance.line = -1; assert.ok(alpha.path[0].evidence.provenance.line >= 1);
+    assert.deepEqual(o[3].map(x => x.entity), ['Beta Platform', 'Alpha Service']);
+    assert.deepEqual(o[3][1].path.map(h => `${h.from}>${h.to}`), ['Gamma Service>Beta Platform', 'Beta Platform>Alpha Service']);
+    assert.deepEqual(o[4][1].path.map(h => `${h.from}>${h.to}`), ['Alpha Service>Beta Platform', 'Beta Platform>Gamma Service']);
+  });
+
   T('what-if: fork, violations, merge only when clean', () => {
     const base = [ing('arch', 'c1', 1, ARCH2)];
     const o = B.run([...base, ['fork'], ['fork.ingest', 'h', 'x', 2, doc('2025-01-10', 'Latency of Checkout Service is 900 ms.')], ['violations'], ['merge'], ['query', 'Checkout Service', 'claim', '', '', '', '', ''],
@@ -164,5 +175,19 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(o[0].error, 'unknown op'); assert.equal(o[1].facts, 0); assert.deepEqual(o[2], []); assert.deepEqual(o[3], []); assert.match(o[4].answer, /Nothing/); assert.deepEqual(o[5], []);
   });
 }
+
+// The wasm wrapper rebuilds traverse/impact results from a compact form (each hop once, each node's parent); native prints
+// the plain JSON. On a graph with branches, diamonds, cycles, both directions and a fork they must be identical.
+if (backends.wasm && backends.native) t('traverse/impact rebuilt from the compact form equal the plain JSON', () => {
+  const g = 'Edge Proxy depends on Auth API. Edge Proxy depends on Cart API. Auth API depends on User DB. Cart API depends on User DB. ' +
+    'User DB depends on Disk Pool. Disk Pool depends on Edge Proxy. Cart API uses Price Cache. Batch Job blocks User DB. Audit Log governs Cart API.';
+  const steps = [ing('g', 'c1', 1, g), ing('h', 'c2', 2, 'Price Cache depends on User DB. Report Job depends on Cart API.'),
+    ...['User DB', 'Disk Pool', 'Edge Proxy', 'Price Cache', 'Nobody'].map(e => ['impact', e, '5']), ['impact', 'User DB', '1'],
+    ['traverse', 'Edge Proxy', 'depends_on', 'out', '6'], ['traverse', 'User DB', '', 'both', '4'], ['traverse', 'Cart API', 'uses,depends_on', 'in', '3'],
+    ['fork'], ['fork.ingest', 'f', 'x', 3, 'Search API depends on Disk Pool.'], ['fork.impact', 'Disk Pool', '5'], ['impact', 'Disk Pool', '5']];
+  const w = backends.wasm.run(steps), nat = backends.native.run(steps);
+  assert.deepEqual(w, nat);
+  assert.ok(w[2].length > 3 && w[2].some(r => r.depth >= 3));
+});
 
 console.log(n, 'tests passed');
