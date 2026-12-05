@@ -34,6 +34,7 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <div id="perf"></div>
 <script type="module">
 import { loadMeaning } from './meaning.js';
+const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
 let analyze = null, store = null, last = null, reason = null;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -127,6 +128,7 @@ $('save').onclick = async () => {
   await showStore();
 };
 $('clear').onclick = async () => { await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
-loadMeaning().then(async m => { analyze = m.analyze; reason = m.reason; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; })
+const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
+loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } }).then(async m => { analyze = m.analyze; reason = m.reason; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>
