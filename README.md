@@ -15,7 +15,12 @@ Native check: `g++ -std=c++17 -DMEANING_MAIN src/meaning.cpp -o meaning && echo 
 `src/store.cpp` builds `build/meaning-store` (`make store`, needs libgit2-dev). It stores each source's analysis as a file in a git repository; every changed analysis is a commit, so git history is the version history:
 `meaning-store <repo> put <ref> < text` (prints commit id or `unchanged`), `get <ref>`, `log <ref>`. The Docker build installs libgit2, builds and tests it; `docker build --target store-cli -o out .` exports the binary (dynamically linked against libgit2 in the build image).
 
+### Page uses the git store
+`make store && node server.mjs [port] [repo-dir]` serves the site plus an API (`/api/put?ref=`, `/api/store`) backed by `meaning-store`; the page detects it via `/api/health` and commits/lists versions in the git repo. On static GitHub Pages there is no server, so the page falls back to `localStorage`.
+
 ## Tests
+`tests/e2e.mjs` (run by `make test`) drives the HTTP API against a temporary git repo. `node tests/fetch-fineweb.mjs [count]` downloads FineWeb-Edu documents into `tests/data/fineweb-edu/` (git-ignored); the e2e test uses them when present.
+
 `make test` builds the core natively and runs `tests/test.mjs` (Node 18+). If `meaning.wasm` exists (after `./build.sh`) the same tests also run against the wasm build.
 
 ## Docker (cached layers)

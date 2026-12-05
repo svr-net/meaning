@@ -15,6 +15,7 @@ RUN sh build.sh
 FROM wasm AS test
 COPY Makefile ./
 COPY package.json meaning.js ./
+COPY server.mjs ./
 COPY tests/ tests/
 # /emsdk/node is a directory shadowing `node` on PATH, so pass the binary explicitly.
 RUN make test NODE="$(ls /emsdk/node/*/bin/node)"

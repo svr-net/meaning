@@ -69,3 +69,5 @@ Testing/
 build/
 meaning.wasm
 _site/
+store-repo/
+tests/data/

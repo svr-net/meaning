@@ -2,3 +2,5 @@
 build
 _site
 meaning.wasm
+store-repo
+tests/data
