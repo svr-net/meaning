@@ -6,7 +6,8 @@ on:
   workflow_dispatch:
 # Least privilege: every job can only read the repository; only deploy can publish Pages (pages + OIDC token).
 # Actions are pinned to commit SHAs (a tag can be moved; a commit cannot), with the release in a comment.
-# To upgrade one, resolve the new release's commit (git ls-remote --tags <repo>) and change both together.
+# Dependabot (.github/dependabot.yml) proposes upgrades weekly; by hand, resolve the release's commit
+# (git ls-remote --tags <repo>) and change SHA and comment together.
 permissions:
   contents: read
 concurrency:

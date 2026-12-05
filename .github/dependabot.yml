@@ -1,0 +1,20 @@
+# Keeps the SHA-pinned actions in .github/workflows current. Dependabot rewrites both the
+# commit SHA and its "# vX.Y.Z" comment, so pins stay readable and still pick up fixes.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a week after a release before proposing it: a compromised or broken release is
+    # usually caught and pulled within days, before it reaches this repository.
+    cooldown:
+      default-days: 7
+    # Minor and patch bumps arrive together in one PR; each major version gets its own PR,
+    # since those can change inputs or behaviour and deserve a separate look.
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
