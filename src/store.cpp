@@ -21,7 +21,7 @@ bool g_putting = false;
 git_tree* g_it_tree = nullptr;
 size_t g_it_index = 0;
 git_revwalk* g_it_walk = nullptr;
-std::string g_it_ref;
+std::string g_it_ref;  // log: the ref's file name
 
 int fail(const char* what) {
   const git_error* e = git_error_last();
@@ -43,6 +43,27 @@ int load_head(git_commit** commit, git_tree** tree) {
   if (git_reference_name_to_id(&id, g_repo, "HEAD") != 0) return 1;
   if (git_commit_lookup(commit, g_repo, &id) < 0 || git_commit_tree(tree, *commit) < 0) return fail("head");
   return 0;
+}
+
+// True if `c` changed `file` relative to its first parent (what `git log -- <file>` lists). Unlike matching the commit
+// summary, this works for any ref: git trims and squashes summaries, so refs with trailing spaces or newlines never matched.
+bool changes_file(git_commit* c, const std::string& file) {
+  auto entry_id = [&](git_commit* commit, git_oid* out) {
+    git_tree* t = nullptr;
+    bool found = false;
+    if (git_commit_tree(&t, commit) == 0) {
+      if (const git_tree_entry* e = git_tree_entry_byname(t, file.c_str())) { git_oid_cpy(out, git_tree_entry_id(e)); found = true; }
+      git_tree_free(t);
+    }
+    return found;
+  };
+  git_oid mine, theirs;
+  if (!entry_id(c, &mine)) return false;
+  git_commit* parent = nullptr;
+  if (git_commit_parentcount(c) == 0 || git_commit_parent(&parent, c, 0) < 0) return true;
+  const bool same = entry_id(parent, &theirs) && git_oid_equal(&mine, &theirs);
+  git_commit_free(parent);
+  return !same;
 }
 
 const char* blob_json(const git_oid* id) {
@@ -89,7 +110,7 @@ int store_put_chunk(const char* data, int len) {
 const char* store_put_end() {
   if (!g_putting) { g_err = "put not started"; return nullptr; }
   g_putting = false;
-  const std::string json = meaning_analyze(g_put_buf.c_str(), g_put_ref.c_str());
+  const std::string json = analyze_impl(g_put_buf, g_put_ref);  // whole buffer: a C string would stop at the first NUL
   git_commit* head = nullptr; git_tree* head_tree = nullptr;
   if (load_head(&head, &head_tree) < 0) return nullptr;
   git_oid blob_oid, tree_oid, commit_oid;
@@ -124,9 +145,11 @@ done:
 
 // Latest JSON for a ref, or NULL if absent.
 const char* store_get(const char* ref) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
   git_commit* head; git_tree* head_tree; git_tree_entry* entry = nullptr;
   const char* r = nullptr;
-  if (load_head(&head, &head_tree) != 0) { if (g_err.empty()) g_err = "not found"; return nullptr; }
+  const int rc = load_head(&head, &head_tree);
+  if (rc != 0) { if (rc > 0) g_err = "not found"; return nullptr; }  // rc < 0: load_head already set the error
   if (git_tree_entry_bypath(&entry, head_tree, file_for(ref).c_str()) == 0) r = blob_json(git_tree_entry_id(entry)); else g_err = "not found";
   git_tree_entry_free(entry); git_tree_free(head_tree); git_commit_free(head);
   return r;
@@ -135,6 +158,7 @@ const char* store_get(const char* ref) {
 // Iterator over the latest JSON of every source. Pull with store_next() until it returns NULL.
 int store_list_begin() {
   iter_reset();
+  if (!g_repo) { g_err = "store not open"; return -1; }
   git_commit* head;
   int rc = load_head(&head, &g_it_tree);
   if (rc == 0) git_commit_free(head);
@@ -144,7 +168,8 @@ int store_list_begin() {
 // Iterator over versions of a ref, newest first, as "<commit> <unix time>".
 int store_log_begin(const char* ref) {
   iter_reset();
-  g_it_ref = ref;
+  if (!g_repo) { g_err = "store not open"; return -1; }
+  g_it_ref = file_for(ref);
   git_oid id;
   if (git_reference_name_to_id(&id, g_repo, "HEAD") != 0) return 0;
   if (git_revwalk_new(&g_it_walk, g_repo) < 0 || git_revwalk_push_head(g_it_walk) < 0) return fail("revwalk");
@@ -160,7 +185,7 @@ const char* store_next() {
   while (g_it_walk && git_revwalk_next(&id, g_it_walk) == 0) {
     git_commit* c = nullptr;
     if (git_commit_lookup(&c, g_repo, &id) < 0) continue;
-    const bool match = std::string(git_commit_summary(c)) == kPrefix + g_it_ref;
+    const bool match = changes_file(c, g_it_ref);
     if (match) {
       char hex[GIT_OID_MAX_HEXSIZE + 1];
       git_oid_tostr(hex, sizeof hex, &id);

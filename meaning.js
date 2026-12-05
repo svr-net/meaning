@@ -37,7 +37,8 @@ export async function loadMeaning(opts = {}) {
 
     async function* chunks(source) {
       if (typeof source === 'string') { for (let i = 0; i < source.length; i += 65536) yield source.slice(i, i + 65536); return; }
-      if (source instanceof Uint8Array) { yield source; return; }
+      if (source instanceof ArrayBuffer) { yield new Uint8Array(source); return; }
+      if (ArrayBuffer.isView(source)) { yield new Uint8Array(source.buffer, source.byteOffset, source.byteLength); return; }
       if (typeof source.getReader === 'function') {
         const r = source.getReader();
         try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
@@ -51,11 +52,18 @@ export async function loadMeaning(opts = {}) {
         const release = await lock();
         try {
           withStr(ref, p => check(M._store_put_begin(p)));
-          // A streamed chunk may split a multi-byte character, so decode as a stream and re-encode per piece.
+          // A chunk may split a character: bytes mid-sequence (decoded as a stream) or a string between the two halves of a
+          // surrogate pair (the high half is carried to the next piece), so every piece is re-encoded whole.
           const decoder = new TextDecoder();
-          const push = str => { const b = encoder.encode(str), p = M._malloc(b.length + 1); M.HEAPU8.set(b, p); try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); } };
+          let carry = '';
+          const push = (str, final = false) => {
+            str = carry + str; carry = '';
+            if (!final && str && (str.charCodeAt(str.length - 1) & 0xfc00) === 0xd800) { carry = str.slice(-1); str = str.slice(0, -1); }
+            const b = encoder.encode(str), p = M._malloc(b.length + 1); M.HEAPU8.set(b, p);
+            try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
+          };
           for await (const c of chunks(source)) push(typeof c === 'string' ? c : decoder.decode(c, { stream: true }));
-          push(decoder.decode());
+          push(decoder.decode(), true);
           const out = text(M._store_put_end());
           if (out === null) throw new Error(text(M._store_error()));
           await sync();
@@ -97,7 +105,7 @@ export async function loadMeaning(opts = {}) {
     };
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
-  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs on the fork)
+  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
   const reason = (op, ...args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
   // Replace the reasoner's knowledge with the latest record of every source in a git store.
   async function reasonLoad(store) {

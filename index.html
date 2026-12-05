@@ -104,15 +104,20 @@ async function showStore() {
   const html = [];
   for (const rec of recs) {
     const versions = []; for await (const v of store.log(rec.source.ref)) versions.push(v);
-    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td><small>${esc(versions[0].commit.slice(0, 8))} ${new Date(versions[0].time * 1000).toISOString()}</small></td><td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td></tr>`);
+    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td><small>${versions.length ? esc(versions[0].commit.slice(0, 8)) + ' ' + new Date(versions[0].time * 1000).toISOString() : '?'}</small></td><td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td></tr>`);
   }
   $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Versions</th><th>Latest commit</th><th>Records</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
     '<p><small>Backend: git repo store (libgit2 in WebAssembly, IndexedDB)</small></p>';
   await showReason();
 }
-const commit = async (r, text, rec) => {
+// The reasoner gets the record and commit time the store holds, so this session reasons over what a reload would load.
+const commit = async (r, text) => {
   const c = await store.put(r, new Blob([text]).stream());
-  if (c !== 'unchanged') reason('add', c, Math.floor(Date.now() / 1000), JSON.stringify(rec || analyze(text, r)));
+  if (c !== 'unchanged') {
+    let time = Math.floor(Date.now() / 1000);
+    for await (const v of store.log(r)) { time = v.time; break; }
+    reason('add', c, time, JSON.stringify(await store.get(r)));
+  }
   return c;
 };
 $('demo').onclick = async () => { for (const [r, t] of DEMO) await commit(r, t); $('status').textContent = 'Demo sources stored.'; await showStore(); };
@@ -121,13 +126,14 @@ $('ask').onclick = () => {
   $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') + '</div>';
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
+$('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { last = analyze($('src').value, $('ref').value.trim()); render(last); $('save').disabled = false; };
 $('save').onclick = async () => {
-  const c = await commit(last.source.ref, $('src').value, last);
+  const c = await commit(last.source.ref, $('src').value);
   $('status').textContent = c === 'unchanged' ? 'Unchanged; no commit.' : 'Committed ' + c.slice(0, 8);
   await showStore();
 };
-$('clear').onclick = async () => { await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
+$('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
 loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } }).then(async m => { analyze = m.analyze; reason = m.reason; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });

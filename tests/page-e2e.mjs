@@ -18,6 +18,10 @@ try {
   await page.fill('#src', 'We decided to use Postgres. However, this is unverified.');
   await page.click('#run');
   await page.waitForFunction(() => document.getElementById('out').textContent.trim().length > 0, null, { timeout: 30000 });
+  // Editing after Extract must not store text whose analysis was never shown (or reason over the old analysis).
+  await page.fill('#src', 'We decided to use Postgres. However, this is unverified. Billing App depends on Ledger DB.');
+  if (!(await page.isDisabled('#save'))) throw new Error('Store stayed enabled after the source was edited');
+  await page.click('#run');
   await page.click('#save');
   await page.waitForFunction(() => /^Committed/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
   if (errors.length) throw new Error('page errors: ' + errors.join('; '));

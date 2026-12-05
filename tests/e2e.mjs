@@ -77,5 +77,25 @@ try {
     assert.equal(await store.put('builtin-a', docs[A][1] + ' Policy X supersedes Policy Y.'), 'unchanged');
     await store.close();
   });
+  await t('log lists versions of refs with trailing whitespace or newlines', async () => {
+    const s = await open([]);
+    for (const ref of ['note ', 'two\nlines', 'tab\t']) {
+      await s.put(ref, 'Alpha Service depends on Beta Service.'); await s.put(ref, 'Alpha Service depends on Gamma Service.');
+      assert.equal((await collect(s.log(ref))).length, 2, JSON.stringify(ref));
+    }
+    assert.equal((await collect(s.log('note'))).length, 0); // a different ref
+    await s.close();
+  });
+  await t('large strings and binary sources keep every character', async () => {
+    const s = await open([]), m = await loadMeaning({ module });
+    const big = 'a'.repeat(65535) + '😀 Zed Service is ready.'; // surrogate pair straddles the 64K chunk boundary
+    await s.put('big', big);
+    assert.equal((await s.get('big')).source.hash, m.analyze(big, 'big').source.hash);
+    const bytes = new TextEncoder().encode('Café Service uses Zürich DB.');
+    await s.put('ab', bytes.buffer);
+    assert.equal(await s.put('ab', new DataView(bytes.buffer)), 'unchanged');
+    assert.equal((await s.get('ab')).source.hash, m.analyze('Café Service uses Zürich DB.', 'ab').source.hash);
+    await s.close();
+  });
   console.log(`${n} e2e tests passed`);
 } finally { rmSync(repo, { recursive: true, force: true }); }
