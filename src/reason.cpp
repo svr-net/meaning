@@ -128,9 +128,10 @@ std::string abbr(const std::string& w) {
   return it == m.end() ? w : it->second;
 }
 
+// Normalized name: lower-case words, abbreviations expanded, version tokens dropped ("Checkout Svc v2.4" -> "checkout service").
 std::string norm(const std::string& s) {
   std::string o;
-  for (auto& w : words(s)) o += (o.empty() ? "" : " ") + abbr(w);
+  for (auto& w : words(s)) if (!is_version(w)) o += (o.empty() ? "" : " ") + abbr(w);
   return o;
 }
 
@@ -153,15 +154,22 @@ Skel skeleton(const std::string& text) {
   return k;
 }
 
+// Standard predicates (see the analyzer): older spellings and query names map onto them.
 std::string predicate_of(const std::string& p) {
   if (p == "deprecates" || p == "replaces") return "supersedes";
-  if (p == "blocks" || p == "governs") return "constrained_by";
+  if (p == "governs" || p == "constrained_by" || p == "limits") return "constrains";
+  if (p == "relies_on" || p == "requires") return "depends_on";
   return p;
 }
+// Edges that put a limit on their ends: guardrails count them as constraints, impact walks them with dependencies.
+bool constraint_pred(const std::string& p) { return p == "constrains" || p == "blocks"; }
+const char* kImpactPreds = "depends_on,constrains,blocks";
 
 // ---- knowledge base ----
 struct Fact {
   std::string id, kind, text, status, valid_from, source, commit, prov;
+  std::string modality = "observed";  // schema 1 records: decided for decisions, caveat for caveats, observed otherwise
+  Scope scope;
   double conf = 0;
   long time = 0;
   bool current = true;
@@ -171,6 +179,8 @@ struct Fact {
 };
 struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
+  std::string direction = "forward", modality = "observed";
+  double weight = 1;  // strength of the statement: 1, 0.6 hedged, 0.5 proposal or possibility (schema 1 records: 1)
   long time = 0;
   bool current = true;
   mutable std::string hop[2];  // traverse hop JSON, subject->object and object->subject: formatted once (add_alias clears)
@@ -189,6 +199,9 @@ struct KB {
   std::vector<Edge> edges;
   std::map<std::string, std::vector<Ver>> vers;  // source_ref -> versions, oldest first
   std::map<std::string, std::string> canon;      // normalized alias -> canonical display name
+  std::map<std::string, std::string> types;      // canonical display name -> entity type (schema 2 records)
+  std::map<std::string, std::vector<std::string>> versions;  // canonical display name -> versions seen ("v2.4")
+  std::map<std::string, std::set<std::string>> typed_bases;  // normalized base ("checkout") -> typed names with it ("Checkout Service")
   std::map<std::string, Graph> graphs;           // derived: "<dir>|<pred>|..." -> adjacency; cleared by changed()
 };
 // Every change to facts, edges or names goes through here, so derived structures never outlive what they were built from.
@@ -202,14 +215,57 @@ std::string lookup(const KB& kb, const std::string& name) {
   auto it = kb.canon.find(norm(name));
   return it == kb.canon.end() ? name : it->second;
 }
-// Like lookup, but registers an unknown name as a new canonical entity (used when ingesting records).
+void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts);
+// The base of a typed name, normalized ("Checkout Service" -> "checkout"; "" for a name without a type word).
+std::string norm_base(const std::string& name) {
+  std::string b = canon_base(name);
+  std::replace(b.begin(), b.end(), '-', ' ');
+  return b;
+}
+// Like lookup, but registers an unknown name as a new canonical entity (used when ingesting records). A name without a type
+// word joins the one typed entity with the same base ("checkout" -> "Checkout Service"); a new typed name takes in an untyped
+// entity registered earlier under its base, if it is the only typed name with that base. Linking happens when it is unambiguous
+// at the time: a second typed name with the same base later does not undo it.
 std::string resolve(KB& kb, const std::string& name) {
   std::string k = norm(name);
   if (k.empty()) return name;
   auto it = kb.canon.find(k);
   if (it != kb.canon.end()) return it->second;
+  const std::string base = norm_base(name);
+  if (base.empty()) {
+    auto t = kb.typed_bases.find(k);
+    if (t != kb.typed_bases.end() && t->second.size() == 1) return kb.canon[k] = *t->second.begin();
+    kb.canon[k] = name;
+    return name;
+  }
   kb.canon[k] = name;
+  auto& typed = kb.typed_bases[base];
+  typed.insert(name);
+  auto u = kb.canon.find(base);
+  if (typed.size() == 1 && u != kb.canon.end() && norm_base(u->second).empty() && u->second != name) add_alias(kb, name, {u->second});
   return name;
+}
+
+// Registers a schema 2 record's entities: each alias names the entity's canonical display name (unless the alias already names
+// another entity), and the entity's type and versions are kept.
+void add_entities(KB& kb, const J& r) {
+  for (auto& e : r.at("entities").a) {
+    if (e.t != 'o') continue;  // schema 1: entity names only, registered through tags
+    const std::string name = resolve(kb, e.at("name").s);
+    for (auto& a : e.at("aliases").a) {
+      std::string k = norm(a.s);
+      if (k.empty()) continue;
+      auto it = kb.canon.find(k);
+      if (it == kb.canon.end()) kb.canon[k] = name;
+      else if (it->second != name && norm_base(it->second).empty() && !norm_base(name).empty() && norm(it->second) == k) add_alias(kb, name, {it->second});
+    }
+    const std::string type = e.at("type").s;
+    if (!type.empty() && type != "unknown" && !kb.types.count(name)) kb.types[name] = type;
+    for (auto& v : e.at("versions").a) {
+      auto& vs = kb.versions[name];
+      if (std::find(vs.begin(), vs.end(), v.s) == vs.end()) vs.push_back(v.s);
+    }
+  }
 }
 
 void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts) {
@@ -218,6 +274,13 @@ void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& 
   auto fix = [&](std::string& e) { auto it = kb.canon.find(norm(e)); if (it != kb.canon.end()) e = it->second; };
   for (auto& f : kb.facts) { for (auto& e : f.ents) fix(e); std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u; }
   for (auto& e : kb.edges) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
+  for (auto& a : alts) {  // a merged name's type and versions move to the canonical name
+    if (a == name) continue;
+    auto t = kb.types.find(a);
+    if (t != kb.types.end()) { if (!kb.types.count(name)) kb.types[name] = t->second; kb.types.erase(t); }
+    auto v = kb.versions.find(a);
+    if (v != kb.versions.end()) { for (auto& x : v->second) { auto& vs = kb.versions[name]; if (std::find(vs.begin(), vs.end(), x) == vs.end()) vs.push_back(x); } kb.versions.erase(v); }
+  }
   changed(kb);
 }
 
@@ -245,6 +308,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   for (auto& f : kb.facts) if (f.source == ref) f.current = false;
   for (auto& e : kb.edges) if (e.source == ref) e.current = false;
   Ver v{commit, time, {}};
+  add_entities(kb, r);
   static const char* sections[][2] = {{"claims", "claim"}, {"decisions", "decision"}, {"caveats", "caveat"}};
   for (auto& sec : sections) {
     for (auto& c : r.at(sec[0]).a) {
@@ -252,6 +316,9 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       f.id = c.at("id").s; f.kind = sec[1]; f.text = c.at("claim").s; f.conf = c.at("confidence").d; f.status = c.at("status").s;
       f.valid_from = c.at("valid_from").s.empty() ? applies : c.at("valid_from").s;
       f.source = ref; f.commit = commit; f.time = time; f.prov = prov_json(c.at("provenance"), ref);
+      f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
+      const J& sc = c.at("scope");
+      f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s};
       for (auto& t : c.at("tags").a) {
         std::string e = resolve(kb, t.s);
         if (std::find(f.ents.begin(), f.ents.end(), e) == f.ents.end()) f.ents.push_back(e);
@@ -264,6 +331,9 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
     Edge e;
     e.id = x.at("id").s; e.subj = resolve(kb, x.at("subject").s); e.pred = predicate_of(x.at("predicate").s); e.obj = resolve(kb, x.at("object").s);
     e.source = ref; e.commit = commit; e.time = time; e.prov = prov_json(x.at("provenance"), ref);
+    if (x.at("weight").t == 'd') e.weight = x.at("weight").d;
+    if (!x.at("direction").s.empty()) e.direction = x.at("direction").s;
+    if (!x.at("modality").s.empty()) e.modality = x.at("modality").s;
     v.items.push_back({e.id, "relationship", e.subj + " " + e.pred + " " + e.obj});
     kb.edges.push_back(e);
   }
@@ -284,11 +354,13 @@ std::string strs(const std::vector<std::string>& v) {
 }
 std::string js(const Fact& f) {
   return "{\"id\":" + q(f.id) + ",\"kind\":" + q(f.kind) + ",\"text\":" + q(f.text) + ",\"confidence\":" + num(f.conf) + ",\"status\":" + q(f.status) +
+         ",\"modality\":" + q(f.modality) + ",\"scope\":" + scope_json(f.scope) +
          ",\"entities\":" + strs(f.ents) + ",\"source_ref\":" + q(f.source) + ",\"commit\":" + q(f.commit) + ",\"time\":" + num((double)f.time) +
          ",\"provenance\":" + f.prov + "}";
 }
 std::string js(const Edge& e) {
-  return "{\"id\":" + q(e.id) + ",\"subject\":" + q(e.subj) + ",\"predicate\":" + q(e.pred) + ",\"object\":" + q(e.obj) + ",\"source_ref\":" + q(e.source) +
+  return "{\"id\":" + q(e.id) + ",\"subject\":" + q(e.subj) + ",\"predicate\":" + q(e.pred) + ",\"object\":" + q(e.obj) + ",\"weight\":" + num(e.weight) +
+         ",\"modality\":" + q(e.modality) + ",\"source_ref\":" + q(e.source) +
          ",\"commit\":" + q(e.commit) + ",\"time\":" + num((double)e.time) + ",\"provenance\":" + e.prov + "}";
 }
 template <class T> std::string js_all(const std::vector<const T*>& v) {
@@ -569,7 +641,7 @@ Guards guards(KB& kb) {
     if (c.current && c.kind == "caveat")
       for (auto& t : c.ents) { auto& v = g.caveats[t]; if (v.empty() || v.back() != &c) v.push_back(&c); }
   for (auto& e : kb.edges)
-    if (e.current && e.pred == "constrained_by") { g.constraints[e.subj].push_back(&e); if (e.obj != e.subj) g.constraints[e.obj].push_back(&e); }
+    if (e.current && constraint_pred(e.pred)) { g.constraints[e.subj].push_back(&e); if (e.obj != e.subj) g.constraints[e.obj].push_back(&e); }
   auto s = supersessions(kb);
   g.stale.insert(s.stale.begin(), s.stale.end());
   return g;
@@ -721,7 +793,7 @@ std::string ask(KB& kb, const std::string& question) {
   } else if (any({"depend", "impact", "affect", "break", "downstream", "blast", "fail", "outage", "remov", "need", "require", "use "})) {
     bool out_dir = any({"does ", "do "}) && any({"depend", "need", "require", "use "});
     intent = out_dir ? "dependencies" : "impact";
-    auto r = out_dir ? traverse(kb, ent, "depends_on", "out", 5) : traverse(kb, ent, "depends_on,constrained_by", "in", 5);
+    auto r = out_dir ? traverse(kb, ent, "depends_on", "out", 5) : traverse(kb, ent, kImpactPreds, "in", 5);
     if (r.empty()) answer = out_dir ? ent + " has no recorded dependencies." : "Nothing recorded depends on " + ent + ".";
     else {
       answer = out_dir ? ent + " depends on:" : "Changing " + ent + " affects:";
@@ -902,7 +974,10 @@ std::string reason_impl(std::string op, const std::string& arg) {
     for (auto f : s.facts) { (f->kind == "claim" ? cl : f->kind == "decision" ? de : ca).push_back(f); srcs.insert(f->source); }
     for (auto x : s.edges) srcs.insert(x->source);
     for (auto& kv : kb->canon) if (kv.second == e) aliases.push_back(kv.first);
-    return "{\"entity\":" + q(e) + ",\"aliases\":" + strs(aliases) + ",\"sources\":" + strs(std::vector<std::string>(srcs.begin(), srcs.end())) + ",\"claims\":" + js_all(cl) +
+    auto ty = kb->types.find(e);
+    auto vs = kb->versions.find(e);
+    return "{\"entity\":" + q(e) + ",\"id\":" + q(canon_id(e)) + ",\"type\":" + q(ty == kb->types.end() ? "unknown" : ty->second) +
+           ",\"versions\":" + strs(vs == kb->versions.end() ? std::vector<std::string>() : vs->second) + ",\"aliases\":" + strs(aliases) + ",\"sources\":" + strs(std::vector<std::string>(srcs.begin(), srcs.end())) + ",\"claims\":" + js_all(cl) +
            ",\"decisions\":" + js_all(de) + ",\"caveats\":" + js_all(ca) + ",\"relationships\":" + js_all(s.edges) + "}";
   }
   if (op == "history") return history(*kb, arg);
@@ -924,7 +999,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     std::vector<const Fact*> cv;
     std::vector<const Edge*> cs;
     for (auto& f : kb->facts) if (f.current && f.kind == "caveat" && has_ent(f, e)) cv.push_back(&f);
-    for (auto& x : kb->edges) if (x.current && x.pred == "constrained_by" && (x.subj == e || x.obj == e)) cs.push_back(&x);
+    for (auto& x : kb->edges) if (x.current && constraint_pred(x.pred) && (x.subj == e || x.obj == e)) cs.push_back(&x);
     return "{\"caveats\":" + js_all(cv) + ",\"constraints\":" + js_all(cs) + "}";
   }
   if (op == "qualify") {
@@ -940,7 +1015,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     auto v = A(4);
     bool imp = op.rfind("impact", 0) == 0, compact = op.size() > 8 && op.compare(op.size() - 8, 8, ".compact") == 0;
     int d = atoi((imp ? v[1] : v[3]).c_str());
-    auto r = imp ? traverse(*kb, v[0], "depends_on,constrained_by", "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3);
+    auto r = imp ? traverse(*kb, v[0], kImpactPreds, "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3);
     return compact ? reach_compact(r) : reach_json(r);
   }
   if (op == "ask") return ask(*kb, arg);

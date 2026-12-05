@@ -37,6 +37,36 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(e.claims.length, 2);
   });
 
+  T('schema 2 entities: canonical ids link variants across records; a bare base name joins its typed entity in either order', () => {
+    const o = B.run([ing('a', 'c1', 1, 'Checkout Service depends on Ledger DB.'), ing('b', 'c2', 2, 'v2.4 checkout is slow. checkout-service calls Auth API.'),
+      ing('c', 'c3', 3, 'The edge cache fronts Checkout.'), ['entity', 'checkout'], ['entity', 'Checkout Service v2.4'], ['stats']]);
+    const e = o[3];
+    assert.equal(e.entity, 'Checkout Service'); assert.equal(e.id, 'checkout-service'); assert.equal(e.type, 'service');
+    assert.deepEqual(e.versions, ['v2.4']); assert.deepEqual(e.sources, ['a', 'b', 'c']);
+    assert.deepEqual(o[4], e); // a version in the name does not make another entity
+    assert.ok(!o[5].entities.includes('Checkout'));
+    const r = B.run([ing('c', 'c3', 3, 'The edge cache fronts Checkout.'), ing('a', 'c1', 1, 'Checkout Service depends on Ledger DB.'), ['entity', 'Checkout'], ['stats']]);
+    assert.equal(r[2].entity, 'Checkout Service'); assert.deepEqual(r[2].sources, ['a', 'c']); assert.ok(!r[3].entities.includes('Checkout'));
+  });
+
+  T('schema 2 statements keep modality and scope; edges keep strength and modality', () => {
+    const o = B.run([ing('a', 'c1', 1, 'Checkout Service is slow in EU production. Checkout Service should recover in Q3 2025. Report Tool reportedly uses Data Lake.'),
+      ['query', 'Checkout Service', '', '', '', '', '', ''], ['query', '', '', 'uses', '', '', '', '']]);
+    assert.deepEqual(o[1].facts.map(f => [f.modality, f.scope]), [['observed', { region: 'EU', environment: 'production' }], ['hypothetical', { time_window: '2025-Q3' }]]);
+    assert.deepEqual(o[2].edges.map(x => [x.predicate, x.weight, x.modality]), [['uses', 0.6, 'observed']]);
+  });
+
+  T('schema 1 records still load: entity names, observed and unscoped statements, full-strength edges', () => {
+    const prov = { source_ref: 'old', line: 1, offset: 0, length: 10 };
+    const rec = { source: { ref: 'old', format: 'text', hash: 'h', applies: '2024' }, claims: [{ id: 'k1', kind: 'claim', claim: 'Ledger DB is slow.', confidence: 0.8, valid_from: '', status: 'active', tags: ['Ledger DB'], provenance: prov }],
+      decisions: [{ id: 'k2', kind: 'decision', claim: 'We decided to keep Ledger DB.', confidence: 0.8, valid_from: '', status: 'active', tags: ['Ledger DB'], provenance: prov }],
+      caveats: [], entities: ['Ledger DB'], relationships: [{ id: 'k3', subject: 'Fraud Check', predicate: 'blocks', object: 'Billing App', provenance: prov }], warnings: [] };
+    const o = B.run([['add', 'c1', 1, JSON.stringify(rec)], ['query', 'Ledger DB', '', '', '', '', '', ''], ['query', '', '', 'blocks', '', '', '', ''], ['entity', 'Ledger DB']]);
+    assert.deepEqual(o[1].facts.map(f => [f.modality, f.scope]), [['observed', {}], ['decided', {}]]);
+    assert.deepEqual(o[2].edges.map(x => [x.subject, x.predicate, x.object, x.weight]), [['Fraud Check', 'blocks', 'Billing App', 1]]);
+    assert.equal(o[3].type, 'unknown');
+  });
+
   T('state evolution: history, introduced_in, current vs history queries', () => {
     const o = B.run([ing('arch', 'c1', 100, ARCH1), ing('arch', 'c2', 200, ARCH2), ['history', 'arch'], ['introduced', 'arch', 'x'],
       ['query', 'Legacy Billing', '', '', '', '', '', ''], ['query', 'Legacy Billing', '', '', 'c1', '', '', '1'], ['query', 'Ledger DB', '', '', '', '', '', ''], ['query', 'Ledger DB', '', '', '', '', '', '1']]);
@@ -66,7 +96,7 @@ for (const [bn, B] of Object.entries(backends)) {
 
   T('guardrails: caveats and constraints discount confidence', () => {
     const [, cv, , q] = B.run([ing('ops', 'c1', 1, OPS), ['caveats', 'Ledger DB'], ['query', 'Ledger DB', 'claim', '', '', '', '', ''], ['qualify', 'x']]);
-    assert.equal(cv.caveats.length, 1); assert.equal(cv.constraints[0].predicate, 'constrained_by'); assert.equal(q, null);
+    assert.equal(cv.caveats.length, 1); assert.equal(cv.constraints[0].predicate, 'blocks'); assert.equal(q, null);
     const claim = B.run([ing('ops', 'c1', 1, OPS), ['query', 'Ledger DB', 'claim', '', '', '', '', '']])[1].facts[0];
     const r = B.run([ing('ops', 'c1', 1, OPS), ['qualify', claim.id]])[1];
     assert.ok(r.qualified && r.confidence < claim.confidence); assert.deepEqual(r.reasons.map(x => x.type).sort(), ['caveat', 'constraint']);
