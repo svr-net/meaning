@@ -1,81 +1,131 @@
-// Run: node tests/reason.mjs   (pure JS, no wasm needed)
+// Run: node tests/reason.mjs   (reasoning is C++: runs against meaning-core.wasm if present and the native CLI build/meaning if present)
 import assert from 'node:assert/strict';
-import { createReasoner } from '../reason.js';
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { loadMeaning } from '../meaning.js';
 
-const P = ref => ({ source_ref: ref, line: 1, offset: 0, length: 1 });
-const rec = (ref, applies, { claims = [], caveats = [], decisions = [], rels = [] }) => ({
-  source: { ref, applies },
-  claims: claims.map(([id, claim, tags, status = 'active']) => ({ id, claim, tags, status, confidence: 0.8, provenance: P(ref) })),
-  caveats: caveats.map(([id, claim, tags]) => ({ id, claim, tags, status: 'active', confidence: 0.6, provenance: P(ref) })),
-  decisions: decisions.map(([id, claim, tags]) => ({ id, claim, tags, status: 'active', confidence: 0.8, provenance: P(ref) })),
-  relationships: rels.map(([id, subject, predicate, object]) => ({ id, subject, predicate, object, provenance: P(ref) })),
-});
+// A backend turns a script of [op, ...args] steps into one parsed JSON result per step (state persists within a script).
+const backends = {};
+if (existsSync('meaning-core.wasm')) {
+  const m = await loadMeaning({ module: new URL('../meaning-core.mjs', import.meta.url).href });
+  backends.wasm = { analyze: m.analyze, run: steps => (m.reason('reset'), steps.map(([op, ...a]) => m.reason(op, ...a))) };
+}
+if (existsSync('build/meaning')) {
+  const esc = s => String(s).replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+  backends.native = {
+    analyze: (t, ref = '') => JSON.parse(spawnSync('build/meaning', [ref], { input: t }).stdout.toString()),
+    run: steps => spawnSync('build/meaning', ['--reason'], { input: [['reset'], ...steps].map(s => s.map(esc).join('\t')).join('\n') + '\n' })
+      .stdout.toString().trim().split('\n').slice(1).map(l => JSON.parse(l)),
+  };
+}
+assert.ok(Object.keys(backends).length, 'no backend: build meaning-core.wasm (./build.sh) or build/meaning (make test)');
+
+const doc = (date, ...lines) => `Date: ${date}\n${lines.join(' ')}\n`;
+const ing = (ref, commit, time, text) => ['ingest', ref, commit, time, text];
+const ARCH1 = doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Payment Gateway depends on Ledger DB.', 'Latency of Checkout Service is 200 ms.');
+const ARCH2 = doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Payment Gateway depends on Ledger DB.', 'Latency of Checkout Service is 200 ms.', 'Payment Gateway supersedes Legacy Billing.');
+const OPS = doc('2025-02-10', 'Latency of Checkout Svc is 450 ms.', 'However, the Ledger DB baseline is skewed.', 'Ledger DB blocks Archive Job.', 'Checkout Service is cached.');
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('ok', name); };
-const aliases = { 'Checkout Service': ['checkout-svc', 'payment-checkout'] };
 
-t('entity resolution merges aliases across sources', () => {
-  const r = createReasoner({ aliases });
-  r.add(rec('a', '2025-01-01', { claims: [['c1', 'Checkout Service handles 100 rps.', ['Checkout Service']]] }));
-  r.add(rec('b', '2025-01-01', { claims: [['c2', 'It is owned by Pay.', ['checkout-svc']]] }));
-  const e = r.entity('payment-checkout');
-  assert.equal(e.entity, 'Checkout Service'); assert.deepEqual(e.sources.sort(), ['a', 'b']); assert.equal(e.claims.length, 2);
-});
+for (const [bn, B] of Object.entries(backends)) {
+  const T = (name, fn) => t(`${bn}: ${name}`, fn);
 
-t('diff and history show state evolution', () => {
-  const v1 = rec('log', '2025-01-01', { claims: [['c1', 'Load is 10 rps.', ['Api']]] });
-  const v2 = rec('log', '2025-01-05', { claims: [['c1', 'Load is 10 rps.', ['Api']], ['c2', 'Load is assumed stable.', ['Api']]] });
-  const d = createReasoner().diff(v1, v2);
-  assert.deepEqual(d.added.map(x => x.id), ['c2']); assert.equal(d.removed.length, 0);
-  const r = createReasoner(); r.add(v1, { commit: 'aaa' }); r.add(v2, { commit: 'bbb' });
-  assert.equal(r.introducedIn('log', 'c2').commit, 'bbb'); assert.equal(r.history('log')[1].changes.added.length, 1);
-  assert.equal(r.query({ entity: 'Api' }).facts.length, 2); // only current version
-  assert.equal(r.query({ entity: 'Api', history: true }).facts.length, 3);
-});
+  T('entity resolution: aliases and abbreviations merge into one profile', () => {
+    const e = B.run([['alias', 'Checkout Service', 'Payment Checkout'], ing('a', 'c1', 1, 'Payment Checkout is owned by Pay Team.'), ing('b', 'c2', 2, 'Checkout Svc is cached.'), ['entity', 'checkout-svc']])[3];
+    assert.equal(e.entity, 'Checkout Service'); assert.deepEqual(e.sources.sort(), ['a', 'b']); assert.ok(e.aliases.includes('payment checkout'));
+    assert.equal(e.claims.length, 2);
+  });
 
-t('supersession marks stale entities', () => {
-  const r = createReasoner();
-  r.add(rec('x', null, { rels: [['r1', 'Policy X', 'supersedes', 'Policy Y']] }));
-  const s = r.supersessions();
-  assert.deepEqual(s.stale, ['Policy Y']); assert.equal(s.supersedes[0].evidence.id, 'r1');
-});
+  T('state evolution: history, introduced_in, current vs history queries', () => {
+    const o = B.run([ing('arch', 'c1', 100, ARCH1), ing('arch', 'c2', 200, ARCH2), ['history', 'arch'], ['introduced', 'arch', 'x'],
+      ['query', 'Legacy Billing', '', '', '', '', '', ''], ['query', 'Legacy Billing', '', '', 'c1', '', '', '1'], ['query', 'Ledger DB', '', '', '', '', '', ''], ['query', 'Ledger DB', '', '', '', '', '', '1']]);
+    const h = o[2];
+    assert.equal(h.length, 2); assert.equal(h[0].removed.length, 0);
+    assert.deepEqual(h[1].added.map(i => i.text).sort(), ['Payment Gateway supersedes Legacy Billing', 'Payment Gateway supersedes Legacy Billing.']);
+    assert.equal(h[1].removed.length, 0);
+    const added = h[1].added.find(i => i.kind === 'claim');
+    assert.equal(B.run([ing('arch', 'c1', 100, ARCH1), ing('arch', 'c2', 200, ARCH2), ['introduced', 'arch', added.id]])[2].commit, 'c2');
+    assert.equal(o[3], null);
+    assert.equal(o[4].facts.length, 1); assert.equal(o[5].facts.length, 0); // commit filter with history
+    assert.equal(o[6].facts.length, 1); assert.equal(o[7].facts.length, 2); // current only vs full history
+  });
 
-t('caveats discount confidence with evidence', () => {
-  const r = createReasoner();
-  r.add(rec('m', null, { claims: [['c1', 'Conversion is up.', ['Metric']]], caveats: [['k1', 'Baseline data is skewed.', ['Metric']]] }));
-  const q = r.qualify('c1');
-  assert.ok(q.qualified && q.confidence < 0.8); assert.equal(q.reasons[0].evidence.id, 'k1');
-});
+  T('query by predicate, kind and time window', () => {
+    const o = B.run([ing('arch', 'c1', 100, ARCH1), ing('ops', 'c2', 200, OPS), ['query', '', '', 'depends_on', '', '', '', ''], ['query', '', 'caveat', '', '', '', '', ''],
+      ['query', '', '', '', '', '150', '300', ''], ['query', '', '', '', '', '', '150', '']]);
+    assert.equal(o[2].edges.length, 2); assert.equal(o[2].facts.length, 0);
+    assert.ok(o[3].facts.length >= 1 && o[3].facts.every(f => f.kind === 'caveat') && o[3].edges.length === 0);
+    assert.ok(o[4].facts.every(f => f.source_ref === 'ops')); assert.ok(o[5].facts.every(f => f.source_ref === 'arch'));
+  });
 
-t('conflict detection on value and polarity', () => {
-  const r = createReasoner();
-  r.add(rec('a', '2025-02-01', { claims: [['c1', 'Latency is 200 ms.', ['Api']], ['c3', 'Cache is enabled.', ['Api']]] }));
-  r.add(rec('b', '2025-06-01', { claims: [['c2', 'Latency is 450 ms.', ['Api']], ['c4', 'Cache is not enabled.', ['Api']]] }));
-  assert.deepEqual(r.conflicts().map(c => c.reason).sort(), ['polarity', 'value']);
-  const r2 = createReasoner();
-  r2.add(rec('a', '2024-02-01', { claims: [['c1', 'Latency is 200 ms.', ['Api']]] }));
-  r2.add(rec('b', '2025-02-01', { claims: [['c2', 'Latency is 450 ms.', ['Api']]] }));
-  assert.equal(r2.conflicts().length, 0); // non-overlapping windows
-});
+  T('supersession: stale entities, with evidence', () => {
+    const [, s] = B.run([ing('arch', 'c2', 200, ARCH2), ['supersessions']]);
+    assert.deepEqual(s.stale, ['Legacy Billing']); assert.equal(s.supersedes[0].newer, 'Payment Gateway'); assert.equal(s.supersedes[0].evidence.commit, 'c2');
+  });
 
-t('multi-hop traversal and impact with evidence chain', () => {
-  const r = createReasoner();
-  r.add(rec('d1', null, { rels: [['r1', 'A', 'depends_on', 'B']] }));
-  r.add(rec('d2', null, { rels: [['r2', 'B', 'depends_on', 'C']] }));
-  const out = r.traverse('A', { predicates: ['depends_on'] });
-  assert.deepEqual(out.map(x => x.entity), ['B', 'C']); assert.deepEqual(out[1].path.map(h => h.evidence.source_ref), ['d1', 'd2']);
-  assert.deepEqual(r.impact('C').map(x => x.entity), ['B', 'A']);
-});
+  T('guardrails: caveats and constraints discount confidence', () => {
+    const [, cv, , q] = B.run([ing('ops', 'c1', 1, OPS), ['caveats', 'Ledger DB'], ['query', 'Ledger DB', 'claim', '', '', '', '', ''], ['qualify', 'x']]);
+    assert.equal(cv.caveats.length, 1); assert.equal(cv.constraints[0].predicate, 'constrained_by'); assert.equal(q, null);
+    const claim = B.run([ing('ops', 'c1', 1, OPS), ['query', 'Ledger DB', 'claim', '', '', '', '', '']])[1].facts[0];
+    const r = B.run([ing('ops', 'c1', 1, OPS), ['qualify', claim.id]])[1];
+    assert.ok(r.qualified && r.confidence < claim.confidence); assert.deepEqual(r.reasons.map(x => x.type).sort(), ['caveat', 'constraint']);
+    assert.equal(r.reasons[0].evidence.source_ref, 'ops');
+  });
 
-t('what-if fork merges only without violations', () => {
-  const r = createReasoner();
-  r.add(rec('a', '2025-01-01', { claims: [['c1', 'Latency is 200 ms.', ['Api']]], rels: [['r0', 'Old', 'supersedes', 'Legacy']] }));
-  const bad = r.fork(); bad.add(rec('h', '2025-01-01', { claims: [['c2', 'Latency is 900 ms.', ['Api']]] }));
-  assert.equal(r.merge(bad).merged, false); assert.equal(r.query({ entity: 'Api' }).facts.length, 1);
-  const dep = r.fork(); dep.add(rec('h2', null, { rels: [['r9', 'New', 'depends_on', 'Legacy']] }));
-  assert.equal(r.violations(dep)[0].type, 'depends_on_stale');
-  const ok = r.fork(); ok.add(rec('h3', null, { claims: [['c5', 'Region is eu.', ['Api']]] }));
-  assert.equal(r.merge(ok).merged, true); assert.equal(r.query({ entity: 'Api' }).facts.length, 2);
-});
+  T('conflicts: value and polarity within a window; none across windows or sources', () => {
+    const a = doc('2025-01-10', 'Latency of Checkout Service is 200 ms.', 'Checkout Service is cached.'), b = doc('2025-06-10', 'Latency of Checkout Service is 450 ms.', 'Checkout Service is not cached.');
+    const c = doc('2024-06-10', 'Latency of Checkout Service is 450 ms.');
+    const o = B.run([ing('a', 'c1', 1, a), ing('b', 'c2', 2, b), ['conflicts'], ['reset'], ing('a', 'c1', 1, a), ing('c', 'c3', 3, c), ['conflicts'], ['reset'], ing('a', 'c1', 1, a), ing('a', 'c2', 2, a), ['conflicts']]);
+    assert.deepEqual(o[2].map(x => x.reason).sort(), ['polarity', 'value']);
+    assert.equal(o[2][0].a.source_ref !== o[2][0].b.source_ref, true); assert.ok(o[2][0].a.provenance.line >= 1);
+    assert.equal(o[6].length, 0); assert.equal(o[10].length, 0);
+  });
+
+  T('multi-hop traversal and impact with evidence chain', () => {
+    const o = B.run([ing('d1', 'c1', 1, 'Alpha Service depends on Beta Service.'), ing('d2', 'c2', 2, 'Beta Service depends on Gamma Service.'),
+      ['traverse', 'Alpha Service', 'depends_on', 'out', '3'], ['traverse', 'Alpha Service', 'depends_on', 'out', '1'], ['impact', 'Gamma Service', '5'], ['traverse', 'Alpha Service', 'uses', 'out', '3']]);
+    assert.deepEqual(o[2].map(x => x.entity), ['Beta Service', 'Gamma Service']); assert.deepEqual(o[2][1].path.map(h => h.evidence.source_ref), ['d1', 'd2']);
+    assert.equal(o[3].length, 1); assert.deepEqual(o[4].map(x => x.entity), ['Beta Service', 'Alpha Service']); assert.equal(o[4][1].path[1].evidence.commit, 'c1');
+    assert.equal(o[5].length, 0);
+  });
+
+  T('what-if: fork, violations, merge only when clean', () => {
+    const base = [ing('arch', 'c1', 1, ARCH2)];
+    const o = B.run([...base, ['fork'], ['fork.ingest', 'h', 'x', 2, doc('2025-01-10', 'Latency of Checkout Service is 900 ms.')], ['violations'], ['merge'], ['query', 'Checkout Service', 'claim', '', '', '', '', ''],
+      ['fork'], ['fork.ingest', 'h2', 'x', 2, 'Billing App depends on Legacy Billing.'], ['violations'],
+      ['fork'], ['fork.ingest', 'h3', 'x', 2, 'Region Map is eu.'], ['violations'], ['merge'], ['stats']]);
+    assert.equal(o[3][0].type, 'conflict'); assert.equal(o[4].merged, false); assert.equal(o[5].facts.length, 2); // fork discarded from main
+    assert.equal(o[8][0].type, 'depends_on_stale'); assert.equal(o[8][0].edge, 'Billing App depends_on Legacy Billing');
+    assert.deepEqual(o[11], []); assert.equal(o[12].merged, true); assert.equal(o[13].sources, 2);
+    assert.equal(B.run([['merge']])[0].error, 'no fork');
+  });
+
+  T('add ingests analyzer JSON identically to ingest (git-store path)', () => {
+    const rec = B.analyze(OPS, 'ops');
+    const viaAdd = B.run([['add', 'c1', 5, JSON.stringify(rec)], ['entity', 'Ledger DB']])[1], viaIngest = B.run([ing('ops', 'c1', 5, OPS), ['entity', 'Ledger DB']])[1];
+    assert.deepEqual(viaAdd, viaIngest); assert.ok(viaAdd.claims.length >= 1);
+    assert.equal(B.run([['add', 'c', 1, 'not json']])[0].error, 'bad record');
+  });
+
+  T('ask: deterministic QA routes to reasoning with cited evidence', () => {
+    const ask = qs => B.run([ing('arch', 'c1', 100, ARCH1), ing('arch', 'c2', 200, ARCH2), ing('ops', 'c3', 300, OPS), ...qs.map(x => ['ask', x])]).slice(3);
+    const [dep, dependsOn, hist, conf, trust, stale, prof, none] = ask(['What depends on Ledger DB?', 'What does Checkout Service depend on?', 'What changed in arch?', 'Any conflicts?',
+      'Can I trust Ledger DB?', 'What is stale?', 'What do we know about checkout-svc?', 'Tell me about Unicorns']);
+    assert.equal(dep.intent, 'impact'); assert.match(dep.answer, /Payment Gateway/); assert.match(dep.answer, /Checkout Service/); assert.ok(dep.evidence.length >= 2);
+    assert.equal(dependsOn.intent, 'dependencies'); assert.match(dependsOn.answer, /Ledger DB/);
+    assert.equal(hist.intent, 'history'); assert.match(hist.answer, /Legacy Billing/);
+    assert.equal(conf.intent, 'conflicts'); assert.match(conf.answer, /Conflict \(value\)/); assert.equal(conf.evidence.length, 2);
+    assert.equal(trust.intent, 'guardrails'); assert.match(trust.answer, /skewed/); assert.match(trust.answer, /->/);
+    assert.equal(stale.intent, 'supersession'); assert.match(stale.answer, /Legacy Billing is stale/);
+    assert.equal(prof.intent, 'profile'); assert.equal(prof.entity, 'Checkout Service'); assert.ok(prof.evidence.every(e => e.commit && e.provenance.line >= 1));
+    assert.equal(none.intent, 'unknown'); assert.match(none.answer, /Known entities/);
+  });
+
+  T('unknown op and empty store are safe', () => {
+    const o = B.run([['bogus'], ['stats'], ['conflicts'], ['impact', 'Nobody Here', '3'], ['ask', 'what is stale?'], ['history', 'nope']]);
+    assert.equal(o[0].error, 'unknown op'); assert.equal(o[1].facts, 0); assert.deepEqual(o[2], []); assert.deepEqual(o[3], []); assert.match(o[4].answer, /Nothing/); assert.deepEqual(o[5], []);
+  });
+}
 
 console.log(n, 'tests passed');

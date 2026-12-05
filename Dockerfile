@@ -27,7 +27,7 @@ RUN sh build.sh
 # Test layer: native + wasm (analyzer and git store) tests; invalidated when tests or JS wrapper change.
 FROM wasm AS test
 COPY Makefile ./
-COPY package.json meaning.js reason.js ./
+COPY package.json meaning.js ./
 COPY tests/ tests/
 # /emsdk/node is a directory shadowing `node` on PATH, so pass the binary explicitly.
 RUN make test NODE="$(ls /emsdk/node/*/bin/node)"
@@ -42,4 +42,4 @@ RUN --mount=type=secret,id=HF_TOKEN \
 FROM scratch AS site
 COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /
 COPY --from=fineweb /app/tests/data/fineweb-edu/ /fineweb/
-COPY index.html meaning.js reason.js /
+COPY index.html meaning.js /
