@@ -4,10 +4,11 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
+# Least privilege: every job can only read the repository; only deploy can publish Pages (pages + OIDC token).
+# Actions are pinned to commit SHAs (a tag can be moved; a commit cannot), with the release in a comment.
+# To upgrade one, resolve the new release's commit (git ls-remote --tags <repo>) and change both together.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   # A PR run only cancels older runs of the same PR. Deploys share one queue and are never cancelled midway, by each other or by PRs.
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
@@ -16,10 +17,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3.12.0
+        with:
+          # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
       - name: Build, test (wasm + native) and export site with cached layers
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8  # v6.19.2
         with:
           context: .
           target: site
@@ -29,9 +35,8 @@ jobs:
           outputs: type=local,dest=_site
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - uses: actions/configure-pages@v5
-        if: github.event_name != 'pull_request'
-      - uses: actions/upload-pages-artifact@v3
+      # (No configure-pages step: it reads Pages settings for static site generators, needs Pages access, and nothing here uses it.)
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
         if: github.event_name != 'pull_request'
         with:
           path: _site
@@ -39,6 +44,9 @@ jobs:
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     outputs:
       page_url: ${{ steps.d.outputs.page_url }}
     environment:
@@ -46,15 +54,20 @@ jobs:
       url: ${{ steps.d.outputs.page_url }}
     steps:
       - id: d
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
   e2e:
     needs: deploy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: 22
-      - run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      # npm ci installs exactly what package-lock.json records (version and integrity hash) and runs no install scripts.
+      - run: npm ci --ignore-scripts && npx playwright install --with-deps chromium
       - name: Run page e2e against deployed site
-        run: node tests/page-e2e.mjs "${{ needs.deploy.outputs.page_url }}"
+        env:
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
+        run: node tests/page-e2e.mjs "$PAGE_URL"

@@ -71,3 +71,6 @@ meaning-core.wasm
 meaning-core.mjs
 _site/
 tests/data/
+
+# npm (playwright for the page e2e test)
+node_modules/

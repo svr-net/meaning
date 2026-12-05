@@ -1,22 +1,24 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Layers are ordered from least to most frequently changed so rebuilds reuse the cache.
-FROM emscripten/emsdk:3.1.64 AS toolchain
-RUN apt-get update && apt-get install -y --no-install-recommends make g++ cmake \
-    && rm -rf /var/lib/apt/lists/*
+# Inputs are pinned: the Dockerfile frontend (above) and the base image by digest, libgit2 by commit, and nothing is installed
+# from package mirrors, so a rebuild cannot pick up different upstream content. To upgrade one, change its tag and pin together.
+# (The optional FineWeb-Edu sample below is fetched live; it is data for the page's picker, not part of the build.)
+FROM emscripten/emsdk:3.1.64@sha256:8847dad4171ebc8a53d9ae5cda86a2546ef5b2e68834c14dc1ba2b2962e125cc AS toolchain
+# This image already has make, g++, cmake and git, so nothing is installed from package mirrors.
 WORKDIR /app
 
 # libgit2 compiled to WebAssembly (static lib + headers in /opt/libgit2-wasm). Only invalidated by a version bump.
+# v1.9.0, fetched by its commit: git verifies the content against the commit id, so it cannot change under the tag.
 FROM toolchain AS libgit2
-ARG LIBGIT2_VERSION=1.9.0
-ADD https://github.com/libgit2/libgit2/archive/refs/tags/v${LIBGIT2_VERSION}.tar.gz /tmp/libgit2.tar.gz
-RUN mkdir /tmp/libgit2 && tar -xzf /tmp/libgit2.tar.gz -C /tmp/libgit2 --strip-components=1 \
-    && cd /tmp/libgit2 && mkdir build && cd build \
+ARG LIBGIT2_COMMIT=338e6fb681369ff0537719095e22ce9dc602dbf0
+ADD https://github.com/libgit2/libgit2.git#${LIBGIT2_COMMIT} /tmp/libgit2
+RUN cd /tmp/libgit2 && mkdir build && cd build \
     && emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DBUILD_EXAMPLES=OFF \
        -DUSE_HTTPS=OFF -DUSE_SSH=OFF -DUSE_NTLMCLIENT=OFF -DUSE_GSSAPI=OFF -DUSE_NSEC=OFF -DTHREADSAFE=OFF -DUSE_ICONV=OFF \
        -DREGEX_BACKEND=builtin -DUSE_BUNDLED_ZLIB=ON -DUSE_HTTP_PARSER=builtin -DUSE_SHA1=CollisionDetection -DUSE_SHA256=Builtin \
        -DCMAKE_INSTALL_PREFIX=/opt/libgit2-wasm \
     && emmake make -j"$(nproc)" install \
-    && rm -rf /tmp/libgit2 /tmp/libgit2.tar.gz
+    && rm -rf /tmp/libgit2
 
 # Wasm layer: only invalidated when the C++ core, store or build script change.
 FROM libgit2 AS wasm
@@ -39,7 +41,8 @@ RUN --mount=type=secret,id=HF_TOKEN \
     || mkdir -p tests/data/fineweb-edu
 
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
-FROM alpine AS pages
+# Built on the toolchain image (already pulled and pinned) rather than another base image.
+FROM toolchain AS pages
 COPY index.html meaning.js /pages/
 ARG BUILD_ID=dev
 RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
