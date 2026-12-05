@@ -132,6 +132,33 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(p.sent, p.handled); assert.ok(p.activations >= 1 && p.activations <= 256); assert.ok(p.ops.some(o => o.op === 'traverse' && o.messages > 0));
   });
 
+  T('unix times and large offsets survive exactly (no %g rounding)', () => {
+    const now = 1733400123, pad = 'Filler line here. '.repeat(60001) + '\n'; // deduped to one claim; next line's offset 1080018 > 1e6
+    const [, h, q, i] = B.run([ing('big', 'c1', now, pad + 'Alpha Service depends on Beta Service.'), ['history', 'big'], ['query', '', '', 'depends_on', '', '', '', ''], ['introduced', 'big', 'nope']]);
+    assert.equal(h[0].time, now); assert.equal(q.edges[0].time, now);
+    assert.ok(q.edges[0].provenance.offset > 1e6); assert.equal(q.edges[0].provenance.offset, B.analyze(pad + 'Alpha Service depends on Beta Service.', 'big').relationships[0].provenance.offset);
+    assert.equal(i, null);
+  });
+
+  T('read-only ops do not register the names they look up', () => {
+    const o = B.run([ing('a', 'c1', 1, 'Alpha Service depends on Beta Service.'), ['entity', 'Nobody Here'], ['caveats', 'Ghost'], ['traverse', 'Phantom Thing', '', '', ''],
+      ['query', 'Unseen', '', '', '', '', '', ''], ['stats'], ['ask', 'Tell me about unicorns']]);
+    assert.deepEqual(o[5].entities, ['Alpha Service', 'Beta Service']);
+    assert.doesNotMatch(o[6].answer, /Nobody|Ghost|Phantom|Unseen/);
+  });
+
+  T('what-if: a fork that supersedes an existing dependency is a violation; fork.<main-only op> is refused', () => {
+    const o = B.run([ing('a', 'c1', 1, 'Billing App depends on Legacy Billing.'), ['fork'], ['fork.ingest', 'b', 'c2', 2, 'New Billing supersedes Legacy Billing.'], ['violations'], ['merge'], ['stats'],
+      ['fork'], ['fork.reset'], ['fork.merge'], ['fork.violations'], ['fork.fork'], ['stats']]);
+    assert.equal(o[3].length, 1); assert.equal(o[3][0].type, 'depends_on_stale'); assert.equal(o[3][0].edge, 'Billing App depends_on Legacy Billing');
+    assert.equal(o[4].merged, false); assert.equal(o[5].sources, 1);
+    for (const r of o.slice(7, 11)) assert.equal(r.error, 'not a fork op');
+    assert.equal(o[11].facts, 1); // main store untouched
+    // a violation already present in the main store is not blamed on the fork
+    const p = B.run([ing('a', 'c1', 1, 'Billing App depends on Legacy Billing. New Billing supersedes Legacy Billing.'), ['fork'], ['fork.ingest', 'h', 'x', 2, 'Region Map is eu.'], ['violations']]);
+    assert.deepEqual(p[3], []);
+  });
+
   T('unknown op and empty store are safe', () => {
     const o = B.run([['bogus'], ['stats'], ['conflicts'], ['impact', 'Nobody Here', '3'], ['ask', 'what is stale?'], ['history', 'nope']]);
     assert.equal(o[0].error, 'unknown op'); assert.equal(o[1].facts, 0); assert.deepEqual(o[2], []); assert.deepEqual(o[3], []); assert.match(o[4].answer, /Nothing/); assert.deepEqual(o[5], []);

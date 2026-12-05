@@ -182,6 +182,12 @@ struct KB {
 KB g_kb, g_fork;
 bool g_has_fork = false;
 
+// Canonical name for a known entity, or the name itself. Read-only: queries must not register the names they ask about.
+std::string lookup(const KB& kb, const std::string& name) {
+  auto it = kb.canon.find(norm(name));
+  return it == kb.canon.end() ? name : it->second;
+}
+// Like lookup, but registers an unknown name as a new canonical entity (used when ingesting records).
 std::string resolve(KB& kb, const std::string& name) {
   std::string k = norm(name);
   if (k.empty()) return name;
@@ -205,7 +211,13 @@ std::string arr(const std::vector<std::string>& v) {
   for (size_t i = 0; i < v.size(); i++) o += (i ? "," : "") + v[i];
   return o + "]";
 }
-std::string num(double d) { char b[32]; snprintf(b, sizeof b, "%g", d); return b; }
+// Integers (unix times, offsets, line numbers) print exactly; %g alone would turn 1733400000 into 1.7334e+09.
+std::string num(double d) {
+  char b[32];
+  if (std::isfinite(d) && d == std::floor(d) && std::fabs(d) < 9007199254740992.0) snprintf(b, sizeof b, "%.0f", d);
+  else snprintf(b, sizeof b, "%g", d);
+  return b;
+}
 
 std::string prov_json(const J& p, const std::string& ref) {
   return "{\"source_ref\":" + q(p.at("source_ref").t == 's' ? p.at("source_ref").s : ref) + ",\"line\":" + num(p.at("line").d) +
@@ -275,7 +287,7 @@ bool has_ent(const Fact& f, const std::string& e) { return std::find(f.ents.begi
 struct QueryArgs { std::string entity, kind, pred, commit, from, to; bool history = false; };
 Sel query(KB& kb, const QueryArgs& a) {
   Sel s;
-  std::string e = a.entity.empty() ? "" : resolve(kb, a.entity);
+  std::string e = a.entity.empty() ? "" : lookup(kb, a.entity);
   auto keep = [&](bool cur, const std::string& commit, long t) {
     return (a.history || cur) && (a.commit.empty() || commit == a.commit) && (a.from.empty() || t >= atol(a.from.c_str())) &&
            (a.to.empty() || t <= atol(a.to.c_str()));
@@ -388,7 +400,7 @@ void expand(void* ctx, uintptr_t p, uintptr_t) {
 }
 std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& preds, const std::string& dir, int maxd) {
   Timer timer("traverse");
-  std::string start = resolve(kb, name);
+  std::string start = lookup(kb, name);
   std::set<std::string> want;
   size_t p = 0;
   while (!preds.empty() && p <= preds.size()) {
@@ -483,18 +495,25 @@ std::string js(const Qual& r) {
   return "{\"fact\":" + js(*r.f) + ",\"confidence\":" + num(r.conf) + ",\"qualified\":" + (rs.empty() ? "false" : "true") + ",\"reasons\":" + arr(rs) + ",\"evidence\":" + ev(*r.f) + "}";
 }
 
-// What-if: hard violations a fork introduces over the main store.
+// Current dependencies on stale entities, as (key, violation JSON).
+std::vector<std::pair<std::string, std::string>> stale_deps(KB& kb) {
+  auto st = supersessions(kb);
+  std::set<std::string> stale(st.stale.begin(), st.stale.end());
+  std::vector<std::pair<std::string, std::string>> out;
+  for (auto& e : kb.edges)
+    if (e.current && e.pred == "depends_on" && stale.count(e.obj))
+      out.push_back({"dep|" + e.id + "|" + e.source, "{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}"});
+  return out;
+}
+// What-if: hard violations a fork introduces over the main store. A violation counts whether the fork adds the dependency
+// or the supersession that makes an existing dependency stale; violations already present in the main store do not.
 std::string violations(KB& base, KB& fork) {
-  std::set<std::string> have, mine;
+  std::set<std::string> have;
   for (auto& c : conflicts(base)) have.insert(conf_key(c));
-  for (auto& e : base.edges) mine.insert(e.id + e.source);
+  for (auto& d : stale_deps(base)) have.insert(d.first);
   std::vector<std::string> out;
   for (auto& c : conflicts(fork)) if (!have.count(conf_key(c))) out.push_back("{\"type\":\"conflict\"," + js(c).substr(1));
-  auto st = supersessions(fork);
-  std::set<std::string> stale(st.stale.begin(), st.stale.end());
-  for (auto& e : fork.edges)
-    if (e.current && e.pred == "depends_on" && stale.count(e.obj) && !mine.count(e.id + e.source))
-      out.push_back("{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}");
+  for (auto& d : stale_deps(fork)) if (!have.count(d.first)) out.push_back(d.second);
   return arr(out);
 }
 
@@ -724,6 +743,8 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op.rfind("fork.", 0) == 0) {
     if (!g_has_fork) return "{\"error\":\"no fork\"}";
     kb = &g_fork; op = op.substr(5);
+    // These always act on the main store and the fork as a pair; under "fork." they would silently change the main store.
+    if (op == "reset" || op == "fork" || op == "violations" || op == "merge") return "{\"error\":\"not a fork op\"}";
   }
   auto A = [&](size_t n, size_t limit = 99) { auto v = split(arg, limit); v.resize(std::max(v.size(), n)); return v; };
 
@@ -757,7 +778,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"facts\":" + js_all(s.facts) + ",\"edges\":" + js_all(s.edges) + "}";
   }
   if (op == "entity") {
-    std::string e = resolve(*kb, arg);
+    std::string e = lookup(*kb, arg);
     QueryArgs a; a.entity = e;
     auto s = query(*kb, a);
     std::vector<const Fact*> cl, de, ca;
@@ -784,7 +805,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"supersedes\":" + arr(o) + ",\"stale\":" + strs(s.stale) + "}";
   }
   if (op == "caveats") {
-    std::string e = resolve(*kb, arg);
+    std::string e = lookup(*kb, arg);
     std::vector<const Fact*> cv;
     std::vector<const Edge*> cs;
     for (auto& f : kb->facts) if (f.current && f.kind == "caveat" && has_ent(f, e)) cv.push_back(&f);
