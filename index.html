@@ -17,42 +17,11 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 <button id="clear">Clear store</button>
 <h2>Result</h2><div id="out"><small>Nothing yet.</small></div>
 <h2>Store</h2><div id="store"></div>
-<script>
-const KEY = 'meaning.store.v1';
+<script type="module">
+import { loadMeaning, addVersion, pack, unpack } from './meaning.js';
+const KEY = 'meaning.store.v2';
 const $ = id => document.getElementById(id);
-let wasm = null, last = null;
-const enc = new TextEncoder(), dec = new TextDecoder();
-
-// Tiny wrapper: copy strings into wasm memory, call meaning_analyze, parse JSON.
-async function load() {
-  try {
-    const r = await fetch('meaning.wasm');
-    if (!r.ok) throw new Error('meaning.wasm not found; run ./build.sh (needs Emscripten)');
-    const { instance } = await WebAssembly.instantiate(await r.arrayBuffer(), {
-      wasi_snapshot_preview1: new Proxy({}, { get: () => () => 0 }),
-      env: new Proxy({}, { get: () => () => 0 }),
-    });
-    wasm = instance.exports;
-    if (wasm._initialize) wasm._initialize();
-    $('status').textContent = 'WebAssembly ready.';
-    $('run').disabled = false;
-  } catch (e) { $('status').textContent = 'Error: ' + e.message; }
-}
-function put(s) {
-  const b = enc.encode(s), p = wasm.malloc(b.length + 1);
-  const m = new Uint8Array(wasm.memory.buffer, p, b.length + 1);
-  m.set(b); m[b.length] = 0; return p;
-}
-function analyze(text, ref) {
-  const a = put(text), b = put(ref);
-  const p = wasm.meaning_analyze(a, b);
-  const m = new Uint8Array(wasm.memory.buffer);
-  let e = p; while (m[e]) e++;
-  const json = dec.decode(m.subarray(p, e));
-  wasm.free(a); wasm.free(b);
-  return JSON.parse(json);
-}
-
+let analyze = null, last = null;
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function rows(items) {
   if (!items.length) return '<small>none</small>';
@@ -71,26 +40,18 @@ function render(r) {
     `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(w => `<p class="warn">Missing unit/scope for ${w.values.map(esc).join(', ')} (line ${w.provenance.line})</p>`).join('') : '<small>none</small>');
 }
 
-// Store: keyed by source ref; re-storing a changed source keeps prior versions and flags claim conflicts.
-const load_store = () => JSON.parse(localStorage.getItem(KEY) || '{}');
-function save(r) {
-  const st = load_store(), k = r.source.ref, e = st[k] || { versions: [] };
-  const prev = e.versions[e.versions.length - 1];
-  if (prev && prev.source.hash === r.source.hash) return 'Unchanged; already stored.';
-  if (prev) { const old = new Set(prev.claims.map(c => c.id)), cur = new Set(r.claims.map(c => c.id));
-    r.superseded_claims = [...old].filter(i => !cur.has(i)); }
-  e.versions.push({ ...r, stored_at: new Date().toISOString() }); st[k] = e;
-  localStorage.setItem(KEY, JSON.stringify(st)); return 'Stored version ' + e.versions.length + '.';
-}
-function showStore() {
-  const st = load_store(), ks = Object.keys(st);
-  $('store').innerHTML = ks.length ? '<table><tr><th>Source</th><th>Versions</th><th>Latest</th><th>Claims</th><th>Retired</th></tr>' + ks.map(k => {
+const readStore = async () => { try { return await unpack(localStorage.getItem(KEY)); } catch { return {}; } };
+async function showStore() {
+  const raw = localStorage.getItem(KEY) || '', st = await readStore(), ks = Object.keys(st);
+  $('store').innerHTML = (ks.length ? '<table><tr><th>Source</th><th>Versions</th><th>Latest</th><th>Records</th><th>Retired</th></tr>' + ks.map(k => {
     const v = st[k].versions, l = v[v.length - 1];
     return `<tr><td>${esc(k)}</td><td>${v.length}</td><td><small>${esc(l.stored_at)}</small></td><td>${l.claims.length + l.decisions.length + l.caveats.length}</td><td>${(l.superseded_claims || []).length}</td></tr>`;
-  }).join('') + '</table>' : '<small>Empty.</small>';
+  }).join('') + '</table>' : '<small>Empty.</small>') + `<p><small>Stored size: ${raw.length} chars (${raw.startsWith('gz:') ? 'gzip' : 'plain'})</small></p>`;
 }
 $('run').onclick = () => { last = analyze($('src').value, $('ref').value.trim()); render(last); $('save').disabled = false; };
-$('save').onclick = () => { $('status').textContent = save(last); showStore(); };
+$('save').onclick = async () => { const { store, message } = addVersion(await readStore(), last); localStorage.setItem(KEY, await pack(store)); $('status').textContent = message; showStore(); };
 $('clear').onclick = () => { localStorage.removeItem(KEY); showStore(); };
-showStore(); load();
+showStore();
+loadMeaning('meaning.wasm').then(a => { analyze = a; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; })
+  .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>
