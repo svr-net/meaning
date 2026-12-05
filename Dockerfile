@@ -42,7 +42,7 @@ RUN --mount=type=secret,id=HF_TOKEN \
 FROM alpine AS pages
 COPY index.html meaning.js /pages/
 ARG BUILD_ID=dev
-RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#" /pages/index.html
+RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
 
 FROM scratch AS site
 COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /
