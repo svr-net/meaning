@@ -11,6 +11,10 @@
 
 namespace {
 
+// Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
+// from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
+constexpr const char* kAnalyzerVersion = "2";
+
 std::string esc(const std::string& s) {
   std::string o;
   for (unsigned char c : s) {
@@ -54,7 +58,9 @@ bool has_word(const std::string& lo, const char* w, bool number) {
   return false;
 }
 
-std::string hash(const std::string& s) {  // FNV-1a 64
+// FNV-1a 64 with a non-standard offset basis (the standard 14695981039346656037 minus its last digit). Kept as is: record
+// ids and store file names are derived from it.
+std::string hash(const std::string& s) {
   uint64_t h = 1469598103934665603ULL;
   for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
   char b[20];
@@ -356,7 +362,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   std::string out = "{\"source\":{\"ref\":\"" + esc(src) + "\",\"format\":\"" + fmt + "\",\"hash\":\"" + hash(raw) +
                     "\",\"bytes\":" + std::to_string(raw.size()) + ",\"lines\":" + std::to_string(no) +
                     ",\"author\":\"" + esc(author) + "\",\"applies\":\"" + esc(applies) +
-                    "\",\"boilerplate_removed\":" + std::to_string(removed.size()) + "},";
+                    "\",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion + "\"},";
   out += "\"summary\":{\"executive\":\"" + esc(exec) + "\",\"detail\":\"" + esc(detail) + "\"},";
   out += "\"claims\":" + claims + ",\"decisions\":" + decisions + ",\"caveats\":" + caveats +
          ",\"entities\":" + str_arr(ev) + ",\"relationships\":" + rels + ",\"warnings\":" + warnings + "}";

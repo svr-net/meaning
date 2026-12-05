@@ -2,7 +2,10 @@
 
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad }.
 //   analyze(text, ref) -> record (sync)
-//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), list(), log(ref), exportFiles(), close()
+//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
+//     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
+//     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
+//     over stored sources in one commit that is not a version.
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
@@ -73,6 +76,24 @@ export async function loadMeaning(opts = {}) {
       async get(ref) {
         const release = await lock();
         try { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); } finally { release(); }
+      },
+      // The raw source exactly as put, or null (also for records stored before sources were kept, until put again).
+      async source(ref) {
+        const release = await lock();
+        try {
+          const p = withStr(ref, r => M._store_source(r));
+          return p ? new TextDecoder().decode(M.HEAPU8.subarray(p, p + M._store_ret_len())) : null;
+        } finally { release(); }
+      },
+      // Re-analyzes stored sources (one ref, or all) with this analyzer; returns the commit id or 'unchanged'.
+      async reanalyze(ref = '') {
+        const release = await lock();
+        try {
+          const out = withStr(ref, p => text(M._store_reanalyze(p)));
+          if (out === null) throw new Error(text(M._store_error()));
+          await sync();
+          return out;
+        } finally { release(); }
       },
       async *list() {
         const release = await lock();

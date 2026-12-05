@@ -24,7 +24,10 @@ const open = async files => (await loadMeaning({ module })).openStore({ files })
 const toDisk = files => { for (const f of files) { mkdirSync(dirname(`${repo}/${f.path}`), { recursive: true }); writeFileSync(`${repo}/${f.path}`, f.data); } };
 const fromDisk = (d = repo, rel = '') => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? fromDisk(`${d}/${e.name}`, `${rel}${e.name}/`) : [{ path: rel + e.name, data: readFileSync(`${d}/${e.name}`) }]);
 const collect = async it => { const o = []; for await (const x of it) o.push(x); return o; };
-const git = (...a) => { const r = spawnSync('git', ['-C', repo, ...a]); assert.equal(r.status, 0, r.stderr.toString()); return r.stdout.toString().trim(); };
+const gitIn = (dir, ...a) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=e2e', '-c', 'user.email=e2e@localhost', ...a]); assert.equal(r.status, 0, r.stderr.toString()); return r.stdout.toString().trim(); };
+const git = (...a) => gitIn(repo, ...a);
+// The store names a ref's files by hash(ref) from src/meaning.cpp: FNV-1a 64 with its offset basis 1469598103934665603.
+const fnv = s => { let h = 1469598103934665603n; for (const b of new TextEncoder().encode(s)) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn; return h.toString(16).padStart(16, '0'); };
 try {
   let store = await open(fromDisk());
   await t('put every document, then identical re-put is unchanged', async () => {
@@ -69,7 +72,8 @@ try {
     const commits = +git('rev-list', '--count', 'HEAD');
     assert.equal(commits, docs.length + 1 + 4);
     assert.match(git('log', '--format=%s', '-1', '--grep', '^meaning: builtin-a$'), /^meaning: builtin-a$/);
-    assert.equal(git('ls-tree', '--name-only', 'HEAD').split('\n').length, docs.length + 4);
+    assert.equal(git('ls-tree', '--name-only', 'HEAD').split('\n').length, 2 * (docs.length + 4)); // <h>.json + <h>.src per source
+    assert.equal(git('show', `HEAD:${fnv('builtin-a')}.src`), docs[A][1] + ' Policy X supersedes Policy Y.'); // the raw source, readable with git
   });
   await t('a fresh wasm instance reopens a repository restored from files', async () => {
     store = await open(fromDisk());
@@ -100,9 +104,46 @@ try {
   await t('store and reasoner share one module: reasonLoad after store calls (as the page does)', async () => {
     const m = await loadMeaning({ module }), s = await m.openStore();
     await s.put('a', 'Checkout Service depends on Payment Gateway.'); await s.put('b', 'Payment Gateway depends on Ledger DB.');
+    await s.reanalyze(); await s.source('a');
     assert.equal((await m.reasonLoad(s)).sources, 2);
     assert.deepEqual(m.reason('impact', 'Ledger DB', '5').map(r => r.entity), ['Payment Gateway', 'Checkout Service']);
     await s.close();
+  });
+  await t('raw sources are kept: unchanged source is unchanged, reanalyze makes no versions', async () => {
+    const s = await open([]);
+    const v1 = 'Alpha Service depends on Beta Service.', v2 = 'Alpha Service depends on Gamma Service.', nul = 'A uses B.\0C uses D.';
+    await s.put('doc', v1); await s.put('doc', v2); await s.put('nul', nul);
+    assert.equal(await s.source('doc'), v2); assert.equal(await s.source('nul'), nul); assert.equal(await s.source('missing'), null);
+    assert.equal(await s.reanalyze(), 'unchanged'); assert.equal(await s.reanalyze('doc'), 'unchanged');
+    await assert.rejects(s.reanalyze('missing'), /no stored source/);
+    assert.equal((await collect(s.log('doc'))).length, 2);
+    assert.equal((await collect(s.list())).length, 2); // .src files are not records
+    await s.close();
+  });
+  await t('a repository from before sources were kept: same source backfills, reanalyze upgrades, versions unchanged', async () => {
+    const old = mkdtempSync(`${tmpdir()}/meaning-old-`), m = await loadMeaning({ module });
+    try {
+      // What an older analyzer stored: a record only (no .src), without source.analyzer and with different entities.
+      const text = 'Ledger DB blocks Archive Job.', rec = m.analyze(text, 'old');
+      delete rec.source.analyzer; rec.entities.unshift('The Ledger');
+      gitIn(old, 'init', '-q'); writeFileSync(`${old}/${fnv('old')}.json`, JSON.stringify(rec));
+      gitIn(old, 'add', '-A'); gitIn(old, 'commit', '-q', '-m', 'meaning: old');
+      const s = await open(fromDisk(old));
+      assert.equal((await collect(s.log('old'))).length, 1); assert.equal(await s.source('old'), null);
+      assert.equal(await s.put('old', text), 'unchanged');                       // same source: no new version...
+      assert.equal(await s.source('old'), text);                                  // ...but the source is now kept
+      assert.deepEqual(await s.get('old'), rec);                                  // and the old analysis is untouched
+      assert.match(await s.reanalyze(), /^[0-9a-f]{40}$/);
+      assert.deepEqual(await s.get('old'), m.analyze(text, 'old'));               // now from this analyzer
+      assert.equal((await collect(s.log('old'))).length, 1);                      // re-analysis is not a version
+      assert.match(await s.put('old', text + ' Archive Job uses Ledger DB.'), /^[0-9a-f]{40}$/);
+      assert.equal((await collect(s.log('old'))).length, 2);
+      const files = await s.exportFiles(); await s.close();
+      rmSync(old, { recursive: true, force: true }); mkdirSync(old);
+      for (const f of files) { mkdirSync(dirname(`${old}/${f.path}`), { recursive: true }); writeFileSync(`${old}/${f.path}`, f.data); }
+      gitIn(old, 'fsck', '--strict');
+      assert.deepEqual(gitIn(old, 'log', '--format=%s').split('\n'), ['meaning: old', 'meaning: reanalyze all sources', 'meaning: old (stored source)', 'meaning: old']);
+    } finally { rmSync(old, { recursive: true, force: true }); }
   });
   console.log(`${n} e2e tests passed`);
 } finally { rmSync(repo, { recursive: true, force: true }); }
