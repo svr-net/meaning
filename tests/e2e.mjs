@@ -579,7 +579,7 @@ try {
       cats.forEach(([cat, q], i) => {
         assert.equal(sel[i].error, undefined, cat);
         const got = [...sel[i].facts.map(f => f.id), ...sel[i].edges.map(e => e.id)].sort();
-        const listed = a[cat].flatMap(x => cat.endsWith('conflicts') || cat === 'context_differences' ? [x.a && x.b ? x.a.id : null, x.b ? x.b.id : null]
+        const listed = a[cat].flatMap(x => cat.endsWith('conflicts') || cat === 'context_differences' ? [x.a ? x.a.id : null, x.b ? x.b.id : null]
           : cat === 'stale_dependencies' ? [x.evidence.id] : cat === 'rule_violations' ? [x.statement.id] : [(x.fact || x).id]).filter(Boolean);
         assert.deepEqual(got, [...new Set(listed)].sort(), `${cat}: ${JSON.stringify(q)}`);
       });

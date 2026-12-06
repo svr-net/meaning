@@ -16,7 +16,7 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
-constexpr const char* kAnalyzerVersion = "5";
+constexpr const char* kAnalyzerVersion = "6";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -277,7 +277,15 @@ std::string join(const std::vector<std::string>& v, const char* sep, size_t from
   return o;
 }
 std::string canon_id(const std::string& name) { return join(name_words(name), "-"); }
-std::string entity_type(const std::string& name) { auto w = name_words(name); return w.empty() ? "" : type_of_head(w.back()); }
+// The type word ends the name ("Ledger DB"), except a team word or an honorific that starts it ("Team Beta", "Dr. Lee").
+std::string entity_type(const std::string& name) {
+  auto w = name_words(name);
+  if (w.empty()) return "";
+  if (*type_of_head(w.back())) return type_of_head(w.back());
+  if (w.size() > 1 && (w[0] == "team" || w[0] == "squad")) return "team";
+  if (w.size() > 1 && (w[0] == "mr" || w[0] == "mrs" || w[0] == "ms" || w[0] == "dr" || w[0] == "prof")) return "person";
+  return "";
+}
 // The id without its type word, used to link "checkout" to checkout-service ("" when the name has no type word).
 std::string canon_base(const std::string& name) {
   auto w = name_words(name);
@@ -607,7 +615,9 @@ Scope scope_of(const std::string& text) {
                                                "Japan", "China", "India", "Singapore", "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia"};
   for (size_t k = 0; k < raw.size(); k++) {
     const std::string& x = raw[k];
-    if (codes.count(x)) add(sc.region, x == "USA" ? "US" : x);
+    std::string un = x;  // dotted codes: "U.S." is US, "E.U." is EU
+    if (x.size() >= 3 && x.size() <= 5 && x[1] == '.') { un.erase(std::remove(un.begin(), un.end(), '.'), un.end()); if (!codes.count(un)) un = x; }
+    if (codes.count(un)) add(sc.region, un == "USA" ? "US" : un);
     else if (places.count(x)) add(sc.region, x);
     else if ((x == "North" || x == "South" || x == "Latin") && k + 1 < raw.size() && raw[k + 1] == "America") { add(sc.region, x + " America"); k++; }
     else if (w[k] == "global" || w[k] == "globally" || w[k] == "worldwide") add(sc.region, "global");
@@ -690,9 +700,17 @@ Scope scope_of(const std::string& text) {
   return sc;
 }
 
+// A unit or a measured attribute written in capitals ("4 TB", "the cache TTL", "p99 latency", "MTTR"): what a figure is in or
+// about, not an entity.
+bool unit_word(const std::string& name) {
+  static const std::set<std::string> k = {"KB", "MB", "GB", "TB", "PB", "KiB", "MiB", "GiB", "TiB", "TTL", "RPS", "QPS", "TPS", "P50", "P90",
+                                          "P95", "P99", "MTTR", "MTTD", "MTBF", "RTO", "RPO", "CPU", "RAM"};
+  return k.count(name) > 0;
+}
+
 // A name that is only a region or a platform ("EU", "Germany", "Safari"): scope, not an entity.
 bool scope_word(const std::string& name) {
-  static const std::set<std::string> k = {"EU", "US", "USA", "UK", "APAC", "EMEA", "LATAM", "AMER", "ANZ", "DACH", "MENA", "Europe", "Asia", "Africa",
+  static const std::set<std::string> k = {"EU", "US", "USA", "UK", "U.S", "U.S.A", "U.K", "E.U", "APAC", "EMEA", "LATAM", "AMER", "ANZ", "DACH", "MENA", "Europe", "Asia", "Africa",
                                           "Oceania", "Germany", "France", "Spain", "Italy", "Netherlands", "Ireland", "Poland", "Sweden", "Norway",
                                           "Denmark", "Finland", "Switzerland", "Austria", "Belgium", "Portugal", "Japan", "China", "India", "Singapore",
                                           "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia", "North America", "South America",
@@ -711,11 +729,11 @@ std::string scope_json(const Scope& sc) {
 // Ends of a relation: the nearest entity before the verb and after it (scope words such as EU are not entities).
 std::string last_entity(const std::string& s) {
   auto e = mentions_in(s);
-  for (size_t i = e.size(); i-- > 0;) if (!scope_word(e[i].name)) return e[i].name;
+  for (size_t i = e.size(); i-- > 0;) if (!scope_word(e[i].name) && !unit_word(e[i].name)) return e[i].name;
   return "";
 }
 std::string first_entity(const std::string& s) {
-  for (auto& m : mentions_in(s)) if (!scope_word(m.name)) return m.name;
+  for (auto& m : mentions_in(s)) if (!scope_word(m.name) && !unit_word(m.name)) return m.name;
   return "";
 }
 
@@ -1013,7 +1031,7 @@ bool department(const std::string& name) {
 std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
   std::vector<Actor> out;
   auto add = [&](const std::string& name, const char* role, const std::string& team) {
-    if (name.empty() || scope_word(name) || time_words(name)) return;
+    if (name.empty() || scope_word(name) || unit_word(name) || time_words(name)) return;
     for (auto& a : out) if (a.name == name && a.role == role) return;
     out.push_back({name, role, team});
   };
@@ -1161,7 +1179,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       }
     }
     auto keep = [&](const Mention& m) {
-      if (scope_word(m.name)) return false;
+      if (scope_word(m.name) || unit_word(m.name)) return false;
       if (!m.initial || mid.count(canon_id(m.name))) return true;
       for (size_t i = 1; i < m.name.size(); i++) if (isupper((unsigned char)m.name[i]) || isdigit((unsigned char)m.name[i])) return true;
       return false;

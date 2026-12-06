@@ -34,7 +34,34 @@ struct J {
 struct Parser {
   const std::string& s;
   size_t i = 0;
+  bool ok = true;  // false once the text is not well-formed JSON (what was read so far is still returned)
   explicit Parser(const std::string& str) : s(str) {}
+  // One whole JSON value and nothing after it but white space.
+  J all() {
+    J j = val();
+    ws();
+    if (i < s.size()) ok = false;
+    return j;
+  }
+  static void utf8(std::string& o, unsigned u) {
+    if (u < 0x80) o += (char)u;
+    else if (u < 0x800) { o += (char)(0xC0 | (u >> 6)); o += (char)(0x80 | (u & 63)); }
+    else if (u < 0x10000) { o += (char)(0xE0 | (u >> 12)); o += (char)(0x80 | ((u >> 6) & 63)); o += (char)(0x80 | (u & 63)); }
+    else { o += (char)(0xF0 | (u >> 18)); o += (char)(0x80 | ((u >> 12) & 63)); o += (char)(0x80 | ((u >> 6) & 63)); o += (char)(0x80 | (u & 63)); }
+  }
+  // Four hex digits after \u, or -1.
+  long hex4() {
+    if (i + 4 > s.size()) return -1;
+    long u = 0;
+    for (size_t k = 0; k < 4; k++) {
+      char c = s[i + k];
+      int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+      if (d < 0) return -1;
+      u = u * 16 + d;
+    }
+    i += 4;
+    return u;
+  }
   void ws() { while (i < s.size() && isspace((unsigned char)s[i])) i++; }
   bool lit(const char* w) {
     size_t n = strlen(w);
@@ -47,7 +74,8 @@ struct Parser {
     i++;
     while (i < s.size() && s[i] != '"') {
       char c = s[i++];
-      if (c != '\\' || i >= s.size()) { o += c; continue; }
+      if (c != '\\') { o += c; continue; }
+      if (i >= s.size()) break;
       c = s[i++];
       switch (c) {
         case 'n': o += '\n'; break;
@@ -55,39 +83,54 @@ struct Parser {
         case 'r': o += '\r'; break;
         case 'b': o += '\b'; break;
         case 'f': o += '\f'; break;
+        case '"': case '\\': case '/': o += c; break;
         case 'u': {
-          unsigned u = (unsigned)strtoul(s.substr(i, 4).c_str(), nullptr, 16);
-          i += 4;
-          if (u < 0x80) o += (char)u;
-          else if (u < 0x800) { o += (char)(0xC0 | (u >> 6)); o += (char)(0x80 | (u & 63)); }
-          else { o += (char)(0xE0 | (u >> 12)); o += (char)(0x80 | ((u >> 6) & 63)); o += (char)(0x80 | (u & 63)); }
+          long u = hex4();
+          if (u < 0) { ok = false; break; }
+          if (u >= 0xD800 && u < 0xDC00 && i + 1 < s.size() && s[i] == '\\' && s[i + 1] == 'u') {  // a surrogate pair: one code point
+            size_t at = i;
+            i += 2;
+            long lo = hex4();
+            if (lo >= 0xDC00 && lo < 0xE000) { utf8(o, 0x10000 + (((unsigned)u - 0xD800) << 10) + ((unsigned)lo - 0xDC00)); break; }
+            i = at;
+          }
+          utf8(o, u >= 0xD800 && u < 0xE000 ? 0xFFFD : (unsigned)u);  // a lone surrogate is no character
           break;
         }
-        default: o += c;
+        default: ok = false; o += c;
       }
     }
+    if (i >= s.size()) ok = false;  // unterminated
     i++;
     return o;
   }
   J val() {
     J j;
     ws();
-    if (i >= s.size()) return j;
+    if (i >= s.size()) { ok = false; return j; }
     if (s[i] == '{' || s[i] == '[') {
       bool obj = s[i] == '{';
       char close = obj ? '}' : ']';
       j.t = obj ? 'o' : 'a';
       i++;
+      bool want = false;  // a member must come next (after a comma)
       for (;;) {
         ws();
-        if (i >= s.size()) break;
-        if (s[i] == close) { i++; break; }
-        if (s[i] == ',') { i++; continue; }
+        if (i >= s.size()) { ok = false; break; }
+        if (s[i] == close) { if (want) ok = false; i++; break; }
+        if ((obj ? j.o.size() : j.a.size()) && !want) {  // members are separated by commas
+          if (s[i] != ',') { ok = false; break; }
+          i++;
+          want = true;
+          continue;
+        }
+        want = false;
         if (obj) {
-          if (s[i] != '"') break;
+          if (s[i] != '"') { ok = false; break; }
           std::string k = str();
           ws();
           if (i < s.size() && s[i] == ':') i++;
+          else ok = false;
           j.o.push_back({k, val()});
         } else j.a.push_back(val());
       }
@@ -99,6 +142,7 @@ struct Parser {
       char* e = nullptr;
       j.d = strtod(s.c_str() + i, &e);
       size_t n = (size_t)(e - (s.c_str() + i));
+      if (!n) ok = false;
       i += n ? n : 1;
       j.t = 'd';
     }
@@ -929,15 +973,23 @@ std::vector<Owner> owner_changes(KB& kb) {
   return owner_changes(cur);
 }
 struct Soft { const Fact* f; long age; };
+long window_end(const std::string& w);
+// The day an observation dates from: the last day of the time it is about ("2024-Q3": 2024-09-30), but no later than the date
+// of its source (a note of June 5 about "H1 2025" observed it on June 5); with no time window (or an open "since" one, or a
+// bare "Q3" without a year), the date of its source, else its commit time (unix seconds).
 long fact_day(const Fact& f) {
-  long d = day_of(f.scope.time);                    // the time it is about ("2024-Q3"), else
-  if (d < 0) d = day_of(f.valid_from);               // the date of its source (a bare "Q3" has no year), else
-  if (d < 0 && f.time > 100000000) d = f.time / 86400;  // a commit time (unix seconds)
-  return d;
+  long src = day_of(f.valid_from);
+  if (src < 0 && f.time > 100000000) src = f.time / 86400;
+  const long end = f.scope.time.empty() ? -1 : window_end(f.scope.time);  // the first day after the window
+  if (end >= 0) return src >= 0 ? std::min(end - 1, src) : end - 1;
+  if (src < 0) src = day_of(f.scope.time);  // only a start is known
+  return src;
 }
-std::vector<Soft> aging(KB& kb, const std::vector<Override>& ovr, long as_of, long after) {
+// Observations nothing replaced (an update) or retracted ("no longer") that are older than `after` days at `as_of`.
+std::vector<Soft> aging(KB& kb, const Scan& sc, long as_of, long after) {
   std::set<const Fact*> replaced;
-  for (auto& o : ovr) replaced.insert(o.older);
+  for (auto& o : sc.overrides) replaced.insert(o.older);
+  for (auto& r : sc.retractions) if (r.older_fact) replaced.insert(r.older_fact);
   std::vector<Soft> out;
   for (auto& f : kb.facts) {
     if (!f.current || f.kind != "claim" || f.modality != "observed" || replaced.count(&f)) continue;
@@ -972,7 +1024,7 @@ std::string supersessions_json(KB& kb, const std::string& after_arg, const std::
   const long after = after_arg.empty() ? 365 : atol(after_arg.c_str());
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
   if (as_of >= 0)
-    for (auto& x : aging(kb, sc.overrides, as_of, after))
+    for (auto& x : aging(kb, sc, as_of, after))
       soft.push_back("{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
   return "{\"supersedes\":" + arr(o) + ",\"stale\":" + strs(s.stale) + ",\"hard\":" + arr(hard) + ",\"soft\":" + arr(soft) +
          ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") + ",\"stale_after_days\":" + std::to_string(after) + "}";
@@ -1025,6 +1077,10 @@ const Graph& graph(KB& kb, const std::set<std::string>& want, const std::string&
     const Edge& e = kb.edges[i];
     if (!e.current || (!want.empty() && !want.count(e.pred)) || !walkable(kb, e)) continue;
     int s = node(e.subj), o = node(e.obj);
+    if (dir == "affected") {  // toward what a change reaches: X depends on (uses, calls...) it, it constrains or blocks Y
+      if (constraint_pred(e.pred)) pairs.push_back({s, {(int)i, o}}); else pairs.push_back({o, {(int)i, s}});
+      continue;
+    }
     if (dir != "in") pairs.push_back({s, {(int)i, o}});
     if (dir != "out") pairs.push_back({o, {(int)i, s}});
   }
@@ -1091,7 +1147,8 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
 uintptr_t hop_key(const Hop& h) { return (uintptr_t)h.edge * 2 + (h.from == h.edge->subj ? 0 : 1); }  // (edge, direction)
 const std::string& hop_json(const Hop& h) {
   std::string& j = h.edge->hop[h.from == h.edge->subj ? 0 : 1];
-  if (j.empty()) j = "{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"weight\":" + num(h.edge->weight) + ",\"evidence\":" + ev(*h.edge) + "}";
+  if (j.empty()) j = "{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"edge\":" + q(h.edge->subj + " " + h.edge->pred + " " + h.edge->obj) +
+                     ",\"weight\":" + num(h.edge->weight) + ",\"evidence\":" + ev(*h.edge) + "}";
   return j;
 }
 std::string reach_json(const std::vector<Reach>& rs) {
@@ -1155,7 +1212,7 @@ std::string impact_report(KB& kb, const std::string& name, int maxd, const std::
     rs.push_back(all[i]);
     rs.back().parent = all[i].parent >= 0 ? keep_at[all[i].parent] : -1;
   }
-  auto hop_brief = [](const Hop& h) { return "{\"from\":" + q(h.from) + ",\"to\":" + q(h.to) + ",\"predicate\":" + q(h.edge->pred) + ",\"weight\":" + num(h.edge->weight) + ",\"evidence\":" + ev(*h.edge) + "}"; };
+  auto hop_brief = [](const Hop& h) { return hop_json(h); };
   std::vector<std::string> nodes;
   std::map<int, int> by_depth;
   double blast = 0;
@@ -1971,8 +2028,8 @@ std::string semantic_diff(const State& A, const State& B, bool by_source) {
 // source_edit (the text changed), reanalysis (the analyzer or schema changed), both, or none.
 std::string semdiff(const std::string& old_json, const std::string& new_json) {
   Parser pa(old_json), pb(new_json);
-  J ja = pa.val(), jb = pb.val();
-  if (ja.t != 'o' || jb.t != 'o') return "{\"error\":\"bad record\"}";
+  J ja = pa.all(), jb = pb.all();
+  if (ja.t != 'o' || jb.t != 'o' || !pa.ok || !pb.ok) return "{\"error\":\"bad record\"}";
   KB k;  // one alias space, so "Checkout Svc" in the old record and "Checkout Service" in the new one are one entity
   add_record(k, ja, "old", 0);
   add_record(k, jb, "new", 0);
@@ -2014,6 +2071,43 @@ State state_at(KB& kb, long seq) {
   for (auto& f : kb.facts) if (in(f.source, f.seq)) st.facts.push_back(&f);
   for (auto& e : kb.edges) if (in(e.source, e.seq)) st.edges.push_back(&e);
   return st;
+}
+// What one version of a source changed against the version before it, in words: statements and relations modified (matched
+// as semantic_diff matches them: "200 ms" -> "now 250 ms" is one modified claim, not a removal and an addition), added and removed.
+std::string version_change(KB& kb, const std::string& ref, const Ver& before, const Ver& after, int& na, int& nr, int& nm) {
+  State A, B;
+  for (auto& f : kb.facts) if (f.source == ref) { if (f.seq == before.seq) A.facts.push_back(&f); else if (f.seq == after.seq) B.facts.push_back(&f); }
+  for (auto& e : kb.edges) if (e.source == ref) { if (e.seq == before.seq) A.edges.push_back(&e); else if (e.seq == after.seq) B.edges.push_back(&e); }
+  const std::string js_diff = "{" + semantic_diff(A, B, true) + "}";
+  Parser p(js_diff);
+  const J d = p.val();
+  auto rel = [](const J& r) { return r.at("subject").s + (r.at("polarity").s == "negative" ? " not " : " ") + r.at("predicate").s + " " + r.at("object").s; };
+  auto val = [](const J& v) { return v.t == 's' ? v.s : v.t == 'd' ? num(v.d) : v.t == 'o' ? std::string(v.o.empty() ? "unscoped" : "scoped") : std::string(""); };
+  std::vector<std::string> mod, add, rem;
+  for (auto& m : d.at("modified_claims").a) {
+    std::string ch;
+    for (auto& c : m.at("changes").a) if (c.at("field").s != "text") ch += (ch.empty() ? "" : ", ") + c.at("field").s + " " + val(c.at("from")) + " -> " + val(c.at("to"));
+    const std::string& b = m.at("before").at("text").s, &a = m.at("after").at("text").s;
+    mod.push_back((b == a ? a : b + " -> " + a) + (ch.empty() ? "" : " (" + ch + ")"));
+  }
+  for (auto& m : d.at("modified_relations").a) {
+    std::string ch;
+    for (auto& c : m.at("changes").a) ch += (ch.empty() ? "" : ", ") + c.at("field").s + " " + val(c.at("from")) + " -> " + val(c.at("to"));
+    mod.push_back(rel(m.at("after")) + " (" + ch + ")");
+  }
+  for (auto& c : d.at("added_claims").a) add.push_back(c.at("text").s);
+  for (auto& r : d.at("added_relations").a) add.push_back(rel(r));
+  for (auto& c : d.at("removed_claims").a) rem.push_back(c.at("text").s);
+  for (auto& r : d.at("removed_relations").a) rem.push_back(rel(r));
+  na = (int)add.size(); nr = (int)rem.size(); nm = (int)mod.size();
+  auto part = [](const char* label, const std::vector<std::string>& v) {
+    std::string o;
+    for (auto& x : v) o += (o.empty() ? "" : "; ") + x;
+    return v.empty() ? std::string() : std::string(label) + " [" + o + "]";
+  };
+  std::string out;
+  for (auto x : {part("modified", mod), part("added", add), part("removed", rem)}) if (!x.empty()) out += (out.empty() ? "" : ", ") + x;
+  return out.empty() ? "no change in meaning" : out;
 }
 std::string kb_diff(KB& kb, const std::string& from, const std::string& to) {
   Timer timer("diff");
@@ -2096,8 +2190,8 @@ std::string select(KB& kb, const std::string& spec_arg) {
   Timer timer("select");
   const std::string spec = spec_arg.empty() ? "{}" : spec_arg;
   Parser parser(spec);
-  const J j = parser.val();
-  if (j.t != 'o') return "{\"error\":\"bad filter\"}";
+  const J j = parser.all();
+  if (j.t != 'o' || !parser.ok) return "{\"error\":\"bad filter\"}";
   static const std::set<std::string> fact_only = {"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
                                                   "conflict_type", "conflict_status", "superseded", "outdated", "grounded", "standard",
                                                   "violates_rule", "expired", "aging"};
@@ -2186,6 +2280,12 @@ std::string select(KB& kb, const std::string& spec_arg) {
   const EdgeJudgment& jd = now ? judged(kb) : jd_then;
   std::map<const Fact*, std::vector<const Conf*>> in_conf;
   for (auto& c : sc.conflicts) if (c.a && c.b) { in_conf[c.a].push_back(&c); in_conf[c.b].push_back(&c); }
+  {  // an asserted conflict (a "contradicts" relation) is in the statement that asserts it
+    std::map<std::string, Fact*> by_id;
+    for (Fact* f : st.facts) by_id.emplace(f->source + "|" + f->id, f);
+    for (auto& c : sc.conflicts)
+      if (!c.a && c.edge) if (auto it = by_id.find(c.edge->source + "|" + c.edge->id); it != by_id.end()) in_conf[it->second].push_back(&c);
+  }
   std::vector<const Edge*> live;
   for (const Edge* e : st.edges) if (!e->neg() && !jd.retracted.count(e)) live.push_back(e);
   const auto over = superseded_in(sc, st.facts, live);
@@ -2195,8 +2295,9 @@ std::string select(KB& kb, const std::string& spec_arg) {
     std::vector<const Fact*> cf(st.facts.begin(), st.facts.end());
     for (auto& v : rule_violations(cf, sc)) broke[v.stmt].push_back(v);
   }
-  std::set<const Fact*> replaced;  // aging skips what an update replaced, as audit does
+  std::set<const Fact*> replaced;  // aging skips what an update replaced or a "no longer" retracted, as audit does
   for (auto& o : sc.overrides) replaced.insert(o.older);
+  for (auto& r : sc.retractions) if (r.older_fact) replaced.insert(r.older_fact);
   const size_t limit = j.at("limit").t == 'd' && j.at("limit").d > 0 ? (size_t)j.at("limit").d : 200;
   auto flag = [&](const char* k) { const J& v = j.at(k); return v.t == 'b' ? (v.d != 0 ? 1 : 0) : -1; };  // -1: not asked
   std::vector<std::string> facts, edges;
@@ -2257,13 +2358,20 @@ std::string select(KB& kb, const std::string& spec_arg) {
       if (auto it = in_conf.find(f); it != in_conf.end())
         for (const Conf* c : it->second) {
           const Fact* o = c->a == f ? c->b : c->a;
-          cw.push_back("{\"id\":" + q(o->id) + ",\"source_ref\":" + q(o->source) + ",\"text\":" + q(o->text) + ",\"reason\":" + q(c->reason) + ",\"type\":" + q(c->type) +
-                       ",\"status\":" + q(conf_status(*c)) + "}");
+          if (!o)  // asserted: the other side is the entity it contradicts, not a statement
+            cw.push_back("{\"id\":null,\"source_ref\":" + q(c->edge->source) + ",\"text\":" + q(edge_text(*c->edge)) + ",\"reason\":" + q(c->reason) +
+                         ",\"type\":" + q(c->type) + ",\"status\":" + q(conf_status(*c)) + "}");
+          else
+            cw.push_back("{\"id\":" + q(o->id) + ",\"source_ref\":" + q(o->source) + ",\"text\":" + q(o->text) + ",\"reason\":" + q(c->reason) + ",\"type\":" + q(c->type) +
+                         ",\"status\":" + q(conf_status(*c)) + "}");
           if (c->unresolved && !open_c) open_c = c;
           if (ctypes.count(c->type) && !typed_c) typed_c = c;
           if (conf_status(*c) == cstatus && !status_c) status_c = c;
         }
-      auto with = [&](const Conf* c) { const Fact* o = c->a == f ? c->b : c->a; return " conflict (" + c->reason + ", " + c->type + ") with " + o->id + " [" + o->source + "]"; };
+      auto with = [&](const Conf* c) {
+        const Fact* o = c->a == f ? c->b : c->a;
+        return " conflict (" + c->reason + ", " + c->type + ")" + (o ? " with " + o->id + " [" + o->source + "]" : ": " + edge_text(*c->edge));
+      };
       if (int v = flag("has_conflict"); v >= 0) { if ((open_c != nullptr) != (v == 1)) continue; why.push_back(open_c ? "in open" + with(open_c) : "in no open conflict"); }
       if (!ctypes.empty()) { if (!typed_c) continue; why.push_back("in a " + typed_c->type + with(typed_c)); }
       if (!cstatus.empty()) { if (!status_c) continue; why.push_back("in a " + cstatus + with(status_c)); }
@@ -2404,7 +2512,7 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   for (auto& n : names) if (!mentioned.count(n)) orphans.push_back(q(n));
   std::vector<std::string> deps;
   for (auto& d : stale_deps(kb)) deps.push_back(d.second);
-  if (as_of >= 0) for (auto& x : aging(kb, sc.overrides, as_of, stale_after)) aged.push_back("{\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
+  if (as_of >= 0) for (auto& x : aging(kb, sc, as_of, stale_after)) aged.push_back("{\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
   int cur = 0, cedges = 0;
   for (auto& f : kb.facts) cur += f.current;
   for (auto& e : kb.edges) cedges += e.current;
@@ -2593,7 +2701,7 @@ std::string ask(KB& kb, const std::string& question) {
     }
     const long as_of = newest_day(kb);
     if (as_of >= 0)
-      for (auto& x : aging(kb, sc.overrides, as_of, 365)) {
+      for (auto& x : aging(kb, sc, as_of, 365)) {
         if (!ent.empty() && !has_ent(*x.f, ent)) continue;
         answer += (answer.empty() ? "" : " ") + std::string("Aging: \"") + x.f->text + "\" [" + x.f->source + "] is " + std::to_string(x.age) + " days old.";
         cite(x.f->id + x.f->source, ev(*x.f));
@@ -2671,17 +2779,13 @@ std::string ask(KB& kb, const std::string& question) {
       auto& vs = kb.vers[ref];
       if (vs.size() < 2) { answer += (answer.empty() ? "" : " ") + ref + " has a single version."; continue; }
       for (size_t n = 1; n < vs.size(); n++) {
-        std::set<std::string> a, b;
-        for (auto& i : vs[n - 1].items) a.insert(i.kind + "|" + i.id);
-        for (auto& i : vs[n].items) b.insert(i.kind + "|" + i.id);
-        std::string add, rem;
-        int na = 0, nr = 0;
-        for (auto& i : vs[n].items) if (!a.count(i.kind + "|" + i.id)) { add += (add.empty() ? "" : "; ") + i.text; na++; }
-        for (auto& i : vs[n - 1].items) if (!b.count(i.kind + "|" + i.id)) { rem += (rem.empty() ? "" : "; ") + i.text; nr++; }
-        answer += (answer.empty() ? "" : " ") + ref + " @" + vs[n].commit.substr(0, 8) + ": added [" + add + "], removed [" + rem + "].";
+        int na = 0, nr = 0, nm = 0;
+        const std::string what = ref + " @" + vs[n].commit.substr(0, 8) + ": " + version_change(kb, ref, vs[n - 1], vs[n], na, nr, nm);
+        answer += (answer.empty() ? "" : " ") + what + ".";
         cite(ref + vs[n].commit, ev("", ref, vs[n].commit, "null"));
-        items.push_back("{\"source_ref\":" + q(ref) + ",\"commit\":" + q(vs[n].commit) + ",\"added\":" + std::to_string(na) + ",\"removed\":" + std::to_string(nr) + "}");
-        P.steps.push_back({ref + " @" + vs[n].commit.substr(0, 8) + ": added [" + add + "], removed [" + rem + "]", "version_diff", -1, {ev("", ref, vs[n].commit, "null")}, {}});
+        items.push_back("{\"source_ref\":" + q(ref) + ",\"commit\":" + q(vs[n].commit) + ",\"modified\":" + std::to_string(nm) + ",\"added\":" + std::to_string(na) +
+                        ",\"removed\":" + std::to_string(nr) + "}");
+        P.steps.push_back({what, "version_diff", -1, {ev("", ref, vs[n].commit, "null")}, {}});
       }
     }
     if (answer.empty()) answer = "No stored source matches the question.";
@@ -2697,9 +2801,9 @@ std::string ask(KB& kb, const std::string& question) {
   } else if (any({"depend", "impact", "affect", "break", "downstream", "blast", "fail", "outage", "remov", "need", "require", "use "})) {
     bool out_dir = any({"does ", "do "}) && any({"depend", "need", "require", "use "});
     intent = out_dir ? "dependencies" : "impact";
-    auto r = out_dir ? traverse(kb, ent, "depends_on", "out", 5) : traverse(kb, ent, kImpactPreds, "in", 5);
+    auto r = out_dir ? traverse(kb, ent, "depends_on", "out", 5) : traverse(kb, ent, kImpactPreds, "affected", 5);
     query = out_dir ? "{\"op\":\"traverse\",\"args\":{\"entity\":" + q(ent) + ",\"predicates\":\"depends_on\",\"direction\":\"out\",\"max_hops\":5}}"
-                    : "{\"op\":\"impact.report\",\"args\":{\"entity\":" + q(ent) + ",\"predicates\":" + q(kImpactPreds) + ",\"direction\":\"in\",\"max_hops\":5}}";
+                    : "{\"op\":\"impact.report\",\"args\":{\"entity\":" + q(ent) + ",\"predicates\":" + q(kImpactPreds) + ",\"direction\":\"affected\",\"max_hops\":5}}";
     for (auto& x : r) {
       std::vector<std::string> path;
       for (auto& h : x.path) path.push_back(q(edge_text(*h.edge)));
@@ -2730,14 +2834,25 @@ std::string ask(KB& kb, const std::string& question) {
     intent = "guardrails";
     select_query("\"kind\":\"claim\"");
     const Guards& g = guards(kb);
-    for (auto& f : kb.facts) {
-      if (!f.current || f.kind != "claim" || !has_ent(f, ent)) continue;
+    // Current claims first; a claim an update, retraction or new owner replaced comes after them, marked as superseded.
+    std::vector<Fact*> cur_facts, about;
+    std::vector<const Edge*> live;
+    for (auto& f : kb.facts) if (f.current) cur_facts.push_back(&f);
+    for (auto& e : kb.edges) if (walkable(kb, e)) live.push_back(&e);
+    const auto over = superseded_in(scan(kb), cur_facts, live);
+    for (Fact* f : cur_facts) if (f->kind == "claim" && has_ent(*f, ent) && !over.count(f)) about.push_back(f);
+    for (Fact* f : cur_facts) if (f->kind == "claim" && has_ent(*f, ent) && over.count(f)) about.push_back(f);
+    for (Fact* fp : about) {
+      const Fact& f = *fp;
       const Qual& r = qualify(g, f);
+      auto ov = over.find(fp);
       items.push_back("{\"id\":" + q(f.id) + ",\"source_ref\":" + q(f.source) + ",\"text\":" + q(f.text) + ",\"base_confidence\":" + num(r.base) +
-                      ",\"effective_confidence\":" + num(r.conf) + ",\"guardrails\":" + std::to_string(r.reasons.size()) + "}");
+                      ",\"effective_confidence\":" + num(r.conf) + ",\"guardrails\":" + std::to_string(r.reasons.size()) +
+                      ",\"superseded_by\":" + (ov == over.end() ? std::string("null") : ov->second.json) + "}");
       P.steps.push_back(qualified_step(r));
       for (auto& x : r.reasons) P.penalties.push_back(reason_json(x));
-      answer += (answer.empty() ? "" : " ") + std::string("\"") + f.text + "\" [" + f.source + "] confidence " + num(f.conf) + (r.reasons.empty() ? "" : " -> " + num(r.conf) + " because");
+      answer += (answer.empty() ? "" : " ") + std::string("\"") + f.text + "\" [" + f.source + "] " + (ov == over.end() ? "" : "(" + ov->second.why + ") ") +
+                "confidence " + num(f.conf) + (r.reasons.empty() ? "" : " -> " + num(r.conf) + " because");
       for (auto& x : r.reasons) {
         answer += " " + x.type + (x.text.empty() ? "" : " (" + x.text + ")");
         if (x.hops) {
@@ -2888,8 +3003,8 @@ std::string reason_impl(std::string op, const std::string& arg) {
     auto v = A(op == "add" ? 3 : 4, op == "add" ? 3 : 4);
     std::string rec = op == "add" ? v[2] : analyze_impl(v[3], v[0]);
     Parser p(rec);
-    J j = p.val();
-    if (j.t != 'o') return "{\"error\":\"bad record\"}";
+    J j = p.all();
+    if (j.t != 'o' || !p.ok) return "{\"error\":\"bad record\"}";
     add_record(*kb, j, v[op == "add" ? 0 : 1], atol(v[op == "add" ? 1 : 2].c_str()));
     return "{\"facts\":" + std::to_string(kb->facts.size()) + "}";
   }
@@ -2975,13 +3090,13 @@ std::string reason_impl(std::string op, const std::string& arg) {
     auto v = A(4);
     bool imp = op.rfind("impact", 0) == 0, compact = op.size() > 8 && op.compare(op.size() - 8, 8, ".compact") == 0;
     int d = atoi((imp ? v[1] : v[3]).c_str());
-    auto r = imp ? traverse(*kb, v[0], v[2].empty() ? kImpactPreds : v[2], "in", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3);
+    auto r = imp ? traverse(*kb, v[0], v[2].empty() ? kImpactPreds : v[2], "affected", d > 0 ? d : 5) : traverse(*kb, v[0], v[1], v[2].empty() ? "out" : v[2], d > 0 ? d : 3);
     return compact ? reach_compact(r) : reach_json(r);
   }
-  if (op == "impact.report") {  // entity, max_hops (5), predicates (impact's), direction (in), min_strength (0)
+  if (op == "impact.report") {  // entity, max_hops (5), predicates (impact's), direction (affected), min_strength (0)
     auto v = A(5);
     int d = atoi(v[1].c_str());
-    return impact_report(*kb, v[0], d > 0 ? d : 5, v[2].empty() ? kImpactPreds : v[2], v[3].empty() ? "in" : v[3], v[4].empty() ? 0 : atof(v[4].c_str()));
+    return impact_report(*kb, v[0], d > 0 ? d : 5, v[2].empty() ? kImpactPreds : v[2], v[3].empty() ? "affected" : v[3], v[4].empty() ? 0 : atof(v[4].c_str()));
   }
   if (op == "ask") return ask(*kb, arg);
   if (op == "explain") return explain(*kb, arg);  // a current statement's id: its effective confidence, proved
