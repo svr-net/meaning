@@ -1,6 +1,6 @@
 // Writes a sample of FineWeb-Edu documents for the page's document picker and the cross-build analyzer check:
-//   curl -s 'https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20' \
-//     | fineweb tests/data/fineweb-edu
+//   curl -s 'https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20' |
+//     fineweb tests/data/fineweb-edu
 // reads the datasets-server answer on stdin and writes <dir>/doc000.txt... plus <dir>/index.json ({file, id, url, score, bytes,
 // title} per document). The Dockerfile's fineweb stage runs it (with the optional HF_TOKEN sent only to huggingface.co by curl).
 #include "../src/meaning.cpp"
