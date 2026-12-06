@@ -15,8 +15,8 @@ const std::string DOC = "Skip to content\nAuthor: Ana Ray\nDate: 2025-03-01\n"
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
 // The fingerprint is the first 16 hex digits of SHA-256 over the records, each as JSON.stringify writes it, joined by newlines.
-const char* PINNED_ANALYZER = "9";
-const char* PINNED_FINGERPRINT = "4440649cf592bd09";
+const char* PINNED_ANALYZER = "10";
+const char* PINNED_FINGERPRINT = "68f64dc491d56bc4";
 
 typedef std::vector<std::pair<std::string, std::string>> Docs;  // text, ref
 // One of each structured format the analyzer lowers (formats.cpp), plus questions and parentheses in prose.

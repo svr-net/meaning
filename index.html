@@ -10,7 +10,7 @@ select{width:100%;font:inherit;padding:.3em}
 textarea,input{width:100%;box-sizing:border-box;font:inherit;padding:.5em}textarea{height:12em}
 button{font:inherit;padding:.5em 1em;margin:.5em .5em .5em 0}
 table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #ccc;padding:.3em .5em;text-align:left;vertical-align:top}
-.tag{display:inline-block;font-size:.8em;padding:0 .5em;border-radius:.8em;border:1px solid currentColor;margin-right:.3em;white-space:nowrap}.t-direct,.t-scope_overlap,.t-asserted{color:#b30}.t-scope_conditional,.t-modality{color:#27a}.t-explicit,.t-update,.t-owner_change,.t-retraction,.t-resolved{color:#7a3}.t-aging,.t-possible,.t-closed{color:#a80}.t-negative,.t-definite,.t-open{color:#b30}.t-standard,.t-context_difference{color:#27a}
+.tag{display:inline-block;font-size:.8em;padding:0 .5em;border-radius:.8em;border:1px solid currentColor;margin-right:.3em;white-space:nowrap}.t-direct,.t-scope_overlap,.t-asserted{color:#b30}.t-scope_conditional,.t-modality{color:#27a}.t-explicit,.t-update,.t-owner_change,.t-retraction,.t-resolved{color:#7a3}.t-aging,.t-possible,.t-closed{color:#a80}.t-negative,.t-definite,.t-open{color:#b30}.t-standard,.t-context_difference{color:#27a}.t-at_risk,.t-low_headroom,.t-unverified,.t-competes_with,.t-unbounded{color:#a80}.t-tail_risk,.t-miss,.t-conflicting,.t-blocking{color:#b30}.t-budget,.t-optimization,.t-evidence,.t-reinforces{color:#27a}.t-hit,.t-verified,.t-healthy,.t-kept{color:#7a3}
 .add{color:#283}.del{color:#a33}.mod{color:#a70}ul.diff{list-style:none;padding-left:.5em}ul.proof{padding-left:1.2em}ul.proof li{margin:.15em 0}.ok{color:#283}
 .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.4em .8em;margin:.5em 0}.form label{font-size:.9em}.form input,.form select{padding:.3em}details>summary{cursor:pointer}
 ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gbad td{background:rgba(200,60,60,.08)}details.gcase{border-top:1px solid #8884;padding:.3em 0}
@@ -39,7 +39,7 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <li><b>What if it is wrong</b>: treat an entity as invalid and see every statement whose confidence drops, how far and along which edges.</li>
 <li><b>Evolution</b>: semantic diffs: what a commit added, removed or modified (values, scope, confidence), and which conflicts it opened or resolved; after storing or re-analyzing, whether a change came from editing the source or from the analyzer.</li>
 </ul>
-<button id="demo" disabled>Load demo sources</button><span id="presets"></span><small>Stores small engineering notes in nine commits (one source in two versions) to try everything below. The golden set at the end asks questions about them with answers worked out by hand.</small>
+<button id="demo" disabled>Load demo sources</button><span id="presets"></span><small>Stores small engineering notes in nine commits (one source in two versions) to try everything below, and an inference serving stack in seven more, in a workspace of its own (<code>inference</code>: budgets, benchmarks, optimizations, cached state and a retraining loop; pick it in the audit). The golden set at the end asks questions about them with answers worked out by hand.</small>
 <h3>Changes</h3><div id="changes"><small>Store a new version of a source, or re-analyze, to see what changed in its meaning.</small></div>
 <div id="concepts"><small>Store some sources to see reasoning.</small></div>
 <h3>Evolution between commits</h3>
@@ -102,9 +102,20 @@ const prov = p => `<small title="${esc(spanOf(p))}">${esc(p.source_ref)} L${p.li
 // Schema 3: polarity, quantities (comparator, unit, what they measure), actors with roles, standards.
 const CMP = { '<=': '≤ ', '<': '< ', '>=': '≥ ', '>': '> ', '=': '' };
 const neg = x => x.polarity === 'negative' ? `<span class="tag t-negative">${esc((x.negation || 'not').replace(/_/g, ' '))}</span>` : '';
-const qtyText = q => `${q.approx ? '~' : ''}${CMP[q.comparator] ?? esc(q.comparator) + ' '}${esc(q.text)}${q.about ? ` <small>(${esc(q.about.replace(/_/g, ' '))})</small>` : ''}${q.delta ? ' <small>change</small>' : ''}`;
+const qtyText = q => `${q.approx ? '~' : ''}${q.stat ? esc(q.stat) + ' ' : ''}${CMP[q.comparator] ?? esc(q.comparator) + ' '}${esc(q.text)}${q.about ? ` <small>(${esc(q.about.replace(/_/g, ' '))})</small>` : ''}${q.delta ? ' <small>change</small>' : ''}`;
 const details = c => [neg(c), ...(c.quantities || []).map(qtyText), ...(c.actors || []).map(a => `${esc(a.name)} <small>(${esc(a.role.replace(/_/g, ' '))}${a.team ? ', ' + esc(a.team) : ''})</small>`),
-  ...(c.standards || []).map(x => `<span class="tag t-standard">${esc(x)}</span>`)].filter(Boolean).join(' ');
+  ...(c.standards || []).map(x => `<span class="tag t-standard">${esc(x)}</span>`), budgetText(c.budget), tradeoffText(c.tradeoff),
+  c.evidence ? `<span class="tag t-evidence" title="${esc(c.evidence.claim)} claim">${esc(c.evidence.kind.replace(/_/g, ' '))}${c.evidence.name ? ': ' + esc(c.evidence.name) : ''}</span>` : ''].filter(Boolean).join(' ');
+// Analyzer 10: a budget (cap or floor on a metric's statistic, with the margin it asks to keep) and an optimization's trade-off.
+function budgetText(b) {
+  if (!b) return '';
+  return `<span class="tag t-budget">${esc(b.kind)}: ${b.stat ? esc(b.stat) + ' ' : ''}${esc(String(b.metric || '').replace(/_/g, ' '))}${b.margin_pct !== undefined ? `, ${b.margin_pct}% headroom` : ''}</span>`;
+}
+function tradeoffText(t) {
+  if (!t) return '';
+  return t.optimizations.map(o => `<span class="tag t-optimization">${esc(o.replace(/_/g, ' '))}</span>`).join(' ') +
+    ` <small>fidelity ${esc(t.fidelity_impact.replace(/_/g, ' '))}${t.fidelity_basis === 'default' ? ' (usual)' : ''}${t.affects && t.affects.length ? '; affects ' + t.affects.map(esc).join(', ') : ''}${t.interaction ? '; ' + esc(t.interaction.replace(/_/g, ' ')) : ''}</small>`;
+}
 function rows(items) {
   if (!items.length) return '<small>none</small>';
   return '<table><tr><th>Statement</th><th>Type</th><th>Details</th><th>Scope</th><th>Entities</th><th>Conf.</th><th>Status</th><th>Provenance</th></tr>' + items.map(c =>
@@ -290,12 +301,18 @@ function showAudit() {
   const a = reason('audit'), sm = a.summary, ws = reason('workspace');
   const labels = { open_conflicts: 'Open conflicts', stale_dependencies: 'Stale dependencies', superseded_decisions: 'Superseded decisions', expired: 'Expired time windows',
     low_confidence: `Low confidence (below ${a.low_confidence_below})`, ungrounded: 'Ungrounded statements', orphaned_entities: 'Orphaned entities',
-    aging: `Aging (over ${a.stale_after_days} days)`, context_differences: 'Context differences', resolved_conflicts: 'Resolved conflicts', rule_violations: 'Rule violations' };
+    aging: `Aging (over ${a.stale_after_days} days)`, context_differences: 'Context differences', resolved_conflicts: 'Resolved conflicts', rule_violations: 'Rule violations',
+    budget_risks: 'Budget risks (thin headroom, tail)', stale_caches: 'Stale cached state', tradeoff_risks: 'Trade-off risks', feedback_loops: 'Unhealthy loops' };
   const item = (k, x) => k === 'orphaned_entities' ? esc(x) : k.endsWith('conflicts') || k === 'context_differences' ? conflictText(x) :
     k === 'rule_violations' ? `${tag(x.certainty)}${quote(x.statement)} <small>${esc(x.explanation)}</small>` :
     k === 'stale_dependencies' ? `${esc(x.edge)} ${ref(x.evidence)}` : k === 'superseded_decisions' ? `${quote(x.fact)} <small>${esc(x.why)}</small>` :
     k === 'expired' ? `${quote(x.fact)} <small>${esc(x.window)} ended ${esc(x.ended)}</small>` : k === 'low_confidence' ? `${quote(x.fact)} <small>${x.effective_confidence}</small>` :
-    k === 'aging' ? `${quote(x.fact)} <small>${x.age_days} days</small>` : quote(x);
+    k === 'aging' ? `${quote(x.fact)} <small>${x.age_days} days</small>` :
+    k === 'budget_risks' ? `${tag(x.kind)}${quote(x.statement)} <small>${esc(x.explanation)}</small>` :
+    k === 'stale_caches' ? `${tag(x.status)}${esc(x.consumer)} reuses state from ${esc(x.source)}${x.match && x.match.length ? ` <small>(holds while ${x.match.map(m => esc(m.replace(/_/g, ' '))).join(', ')} match)</small>` : ''} <small>${esc(x.why)}</small>` :
+    k === 'tradeoff_risks' ? (x.type === 'fidelity' ? `${tag(x.verdict)}${quote(x.statement)} <small>against ${quote(x.quality_bar)}</small>` :
+      `${tag(x.interaction)}${esc(x.a.replace(/_/g, ' '))} / ${esc(x.b.replace(/_/g, ' '))} <small>${esc(x.why)}</small>`) :
+    k === 'feedback_loops' ? `${tag(x.status)}${esc(x.explanation)} <small>${esc(x.why)}</small>` : quote(x);
   // Workspaces: corpora kept apart. Audit, Query and Ask look at one (main unless chosen), or all.
   const wsPick = ws.workspaces.length > 1 ? `<p><label>Workspace <select id="wssel" style="width:auto">${ws.workspaces.map(w =>
     `<option value="${esc(w.name)}"${w.name === ws.active ? ' selected' : ''}>${esc(w.name)} · ${w.sources} sources, ${w.statements} statements</option>`).join('')}` +

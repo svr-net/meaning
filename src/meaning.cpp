@@ -18,7 +18,7 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
-constexpr const char* kAnalyzerVersion = "9";
+constexpr const char* kAnalyzerVersion = "10";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -447,7 +447,19 @@ const Rel RELS[] = {
     {" owns ", "owns", false},                   {" calls ", "calls", false},               {" blocks ", "blocks", false},
     {" mitigates ", "mitigates", false},         {" constrains ", "constrains", false},     {" limits ", "constrains", false},
     {" governs ", "constrains", false},          {" contradicts ", "contradicts", false},   {" conflicts with ", "contradicts", false},
-    {" measures ", "measures", false},           {" monitors ", "measures", false}};
+    {" measures ", "measures", false},           {" monitors ", "measures", false},
+    // Inference serving: cached or derived state, optimization interactions, adaptation loops.
+    {" reuses state from ", "reuses_state_from", false}, {" reuses cached state from ", "reuses_state_from", false},
+    {" reuses the kv cache of ", "reuses_state_from", false}, {" reuses the prefix cache of ", "reuses_state_from", false},
+    {" reuses kv cache from ", "reuses_state_from", false}, {" reuses prefix cache from ", "reuses_state_from", false},
+    {" reuses the cache of ", "reuses_state_from", false}, {" reuses cache entries from ", "reuses_state_from", false},
+    {" serves cached results from ", "reuses_state_from", false}, {" caches the outputs of ", "reuses_state_from", false},
+    {" invalidates the cache of ", "invalidates_cache_of", false}, {" invalidates the kv cache of ", "invalidates_cache_of", false},
+    {" invalidates the prefix cache of ", "invalidates_cache_of", false}, {" invalidates cached state of ", "invalidates_cache_of", false},
+    {" invalidates the cached state of ", "invalidates_cache_of", false}, {" flushes the cache of ", "invalidates_cache_of", false},
+    {" feeds ", "feeds", false},                 {" feed ", "feeds", false},               {" feeds into ", "feeds", false},
+    {" feed into ", "feeds", false},             {" retrains ", "feeds", false},           {" fine-tunes ", "feeds", false},
+    {" is retrained on ", "feeds", true},        {" is fine-tuned on ", "feeds", true},    {" is trained on ", "feeds", true}};
 
 // Verbs in the form that follows a negation ("does not use", "isn't owned by", "is not part of"): matched only when negated.
 const Rel NEG_RELS[] = {
@@ -544,7 +556,11 @@ const char* modality_of(const std::string& lo, bool is_decision, bool is_caveat)
 // time_window, region, environment, client, population (the cohort) and condition, each only when the sentence says so. Two
 // claims that seem to contradict often apply to different slices; the reasoner compares these to tell a contradiction from a
 // context difference.
-struct Scope { std::string time, region, env, pop, cond, client; };
+// phase, regime and bottleneck (inference serving): the execution phase a figure is about (prefill, decode, end_to_end,
+// cold_start), the workload or deployment regime (online, batch, dedicated, shared, bursty, steady, long_context) and what
+// bounds it (compute_bound, memory_bound, bandwidth_bound). A decode throughput and a prefill latency never meet unless both
+// slices agree.
+struct Scope { std::string time, region, env, pop, cond, client, phase, regime, bottleneck; };
 
 int month_of(const std::string& w) {
   static const char* m[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
@@ -691,6 +707,39 @@ Scope scope_of(const std::string& text) {
   std::sort(clients.begin(), clients.end());
   for (auto& c : clients) add(sc.client, c.second);
 
+  // phase, regime and bottleneck: inference serving's slices (see Scope).
+  {
+    const std::string sp2 = " " + lo + " ";
+    auto said = [&](const char* ph) {  // whole words or phrases
+      for (size_t p = sp2.find(ph); p != std::string::npos; p = sp2.find(ph, p + 1)) {
+        const size_t e = p + strlen(ph);
+        if ((p == 0 || !isalnum((unsigned char)sp2[p - 1])) && (e >= sp2.size() || !isalnum((unsigned char)sp2[e]))) return true;
+      }
+      return false;
+    };
+    auto any = [&](std::initializer_list<const char*> l) { for (const char* x : l) if (said(x)) return true; return false; };
+    if (any({"prefill", "pre-fill", "prompt processing", "ttft", "time to first token", "time-to-first-token"})) add(sc.phase, "prefill");
+    if (any({"decode", "decoding", "inter-token", "itl", "tpot", "time per output token"})) add(sc.phase, "decode");
+    else if (sc.phase.empty() && any({"tokens/s", "tokens per second", "tok/s", "tps"})) add(sc.phase, "decode");  // a token rate is decode's unless it says prefill
+    if (any({"end-to-end", "e2e"})) add(sc.phase, "end_to_end");
+    if (any({"cold start", "cold starts", "cold-start", "cold-starts"})) add(sc.phase, "cold_start");
+    static const char* load_nouns[] = {"inference", "serving", "traffic", "workload", "workloads", "requests", "mode", "jobs", "job", "processing", "endpoint", "endpoints", "tier", "deployment", "deployments", "capacity", "gpus", "gpu", "instances", "api", "apis", "clusters", "cluster"};
+    auto before_noun = [&](const char* adj) {
+      for (auto n : load_nouns) { std::string ph = std::string(adj) + " " + n; if (said(ph.c_str())) return true; }
+      return false;
+    };
+    if (before_noun("online") || said("real-time inference") || said("interactive traffic")) add(sc.regime, "online");
+    if (before_noun("batch") || before_noun("offline")) add(sc.regime, "batch");
+    if (before_noun("dedicated")) add(sc.regime, "dedicated");
+    if (before_noun("shared") || said("multi-tenant")) add(sc.regime, "shared");
+    if (any({"bursty", "under burst", "during bursts", "burst traffic", "traffic bursts"})) add(sc.regime, "bursty");
+    if (any({"steady traffic", "steady load", "steady-state", "steady state"})) add(sc.regime, "steady");
+    if (any({"long-context", "long context", "long prompts", "long contexts"})) add(sc.regime, "long_context");
+    if (any({"compute-bound", "compute bound"})) add(sc.bottleneck, "compute_bound");
+    if (any({"memory-bound", "memory bound", "memory-bandwidth-bound"})) add(sc.bottleneck, "memory_bound");
+    if (any({"bandwidth-bound", "bandwidth bound", "network-bound"})) add(sc.bottleneck, "bandwidth_bound");
+  }
+
   // condition: the clause after if / when / unless / under / while / as long as / provided that / assuming.
   const std::string sp = " " + lo + " ";
   for (const char* m : {" if ", " when ", " unless ", " under ", " while ", " as long as ", " provided that ", " assuming "}) {
@@ -711,8 +760,20 @@ Scope scope_of(const std::string& text) {
 // about, not an entity.
 bool unit_word(const std::string& name) {
   static const std::set<std::string> k = {"KB", "MB", "GB", "TB", "PB", "KiB", "MiB", "GiB", "TiB", "TTL", "RPS", "QPS", "TPS", "P50", "P90",
-                                          "P95", "P99", "MTTR", "MTTD", "MTBF", "RTO", "RPO", "CPU", "RAM"};
-  return k.count(name) > 0;
+                                          "P95", "P99", "MTTR", "MTTD", "MTBF", "RTO", "RPO", "CPU", "RAM",
+                                          "TTFT", "ITL", "TPOT", "VRAM", "HBM", "KV", "GPU", "GPUs", "FP8", "FP16", "BF16", "FP4", "INT8", "INT4"};
+  if (k.count(name)) return true;
+  // "Mean TTFT", "P99 TTFT", "Decode TPS": a statistic or phase word with a metric
+  static const std::set<std::string> lead = {"Mean", "Median", "Average", "Peak", "Max", "Min", "Decode", "Prefill", "Tail"};
+  const size_t sp = name.find(' ');
+  if (sp != std::string::npos && name.find(' ', sp + 1) == std::string::npos && (lead.count(name.substr(0, sp)) || k.count(name.substr(0, sp))) && k.count(name.substr(sp + 1)))
+    return true;
+  // a config key that states a limit ("max_latency_ms", "vram_headroom_pct")
+  if (name.find('_') != std::string::npos && std::none_of(name.begin(), name.end(), [](char c) { return isupper((unsigned char)c) || c == ' '; })) {
+    for (const char* pre : {"max_", "min_", "target_", "limit_"}) if (name.rfind(pre, 0) == 0) return true;
+    for (const char* suf : {"_ms", "_pct", "_gb", "_tps", "_score", "_s"}) if (name.size() > strlen(suf) && name.compare(name.size() - strlen(suf), strlen(suf), suf) == 0) return true;
+  }
+  return false;
 }
 
 // A name that is only a region or a platform ("EU", "Germany", "Safari"): scope, not an entity.
@@ -729,7 +790,7 @@ std::string scope_json(const Scope& sc) {
   std::string o = "{";
   auto f = [&](const char* k, const std::string& v) { if (!v.empty()) { if (o.size() > 1) o += ","; o += "\"" + std::string(k) + "\":\"" + esc(v) + "\""; } };
   f("time_window", sc.time); f("region", sc.region); f("environment", sc.env); f("client", sc.client); f("population", sc.pop);
-  f("condition", sc.cond);
+  f("condition", sc.cond); f("phase", sc.phase); f("regime", sc.regime); f("bottleneck", sc.bottleneck);
   return o + "}";
 }
 
@@ -776,7 +837,7 @@ std::vector<std::string> numbers_missing_unit(const std::string& s) {
   std::vector<std::string> out;
   static const char* units[] = {"%", "ms", "s ", "sec", "min", "hour", "day", "week", "month", "year", "kb", "mb",
                                 "gb", "tb", "usd", "eur", "$", "users", "requests", "percent", "x ", "items",
-                                "rows", "nodes", "ms.", "s.", "s,"};
+                                "rows", "nodes", "ms.", "s.", "s,", "tok", "tps", "gpu"};
   std::string l = lower(s);
   for (size_t i = 0; i < l.size();) {
     if (isdigit((unsigned char)l[i]) && (i == 0 || !isalnum((unsigned char)l[i - 1]))) {
@@ -856,7 +917,7 @@ const char* negation_of(const std::string& lo) {
 // "1.8s" -> 1.8 s; "a 10-minute cache" -> 10 min (600 s, about: ttl); "must not exceed 300 ms" -> <= 0.3 s; "by ~60%" -> a change
 // of about 60 % (delta), not a level. base_value/base_unit put a quantity in a unit shared by its dimension (seconds, bytes), so
 // the reasoner can compare "15 minutes" with "30 min" and "1.8s" with "300 ms". Numbers without a unit are left to warnings.
-struct Quantity { std::string text, unit, base_unit, comparator = "=", about; double value = 0, base = 0; bool approx = false, delta = false; };
+struct Quantity { std::string text, unit, base_unit, comparator = "=", about, stat; double value = 0, base = 0; bool approx = false, delta = false; };
 struct Unit { const char* w; const char* unit; const char* base; double f; bool attached_only; };
 const Unit UNITS[] = {
     {"ms", "ms", "s", 0.001, false},   {"msec", "ms", "s", 0.001, false},  {"millisecond", "ms", "s", 0.001, false}, {"milliseconds", "ms", "s", 0.001, false},
@@ -872,28 +933,76 @@ const Unit UNITS[] = {
     {"users", "users", "users", 1, false}, {"requests", "requests", "requests", 1, false}, {"nodes", "nodes", "nodes", 1, false},
     {"items", "items", "items", 1, false}, {"rows", "rows", "rows", 1, false}, {"jobs", "jobs", "jobs", 1, false},
     {"errors", "errors", "errors", 1, false}, {"retries", "retries", "retries", 1, false}, {"replicas", "replicas", "replicas", 1, false},
-    {"instances", "instances", "instances", 1, false}, {"connections", "connections", "connections", 1, false}};
+    {"instances", "instances", "instances", 1, false}, {"connections", "connections", "connections", 1, false},
+    {"tokens", "tokens", "tokens", 1, false}, {"token", "tokens", "tokens", 1, false}, {"tok", "tokens", "tokens", 1, false},
+    {"tps", "tok/s", "tok/s", 1, false}, {"gpus", "GPUs", "GPUs", 1, false}};
 
 // The measured attribute nearest a number: latency, ttl (cache lifetimes), timeout, error_rate, availability, throughput,
 // retention, cost, memory, size, downtime, conversion or retries. "" when the sentence names none.
 std::string attribute_near(const std::string& lo, size_t at) {
   static const std::pair<const char*, const char*> k[] = {
-      {"latency", "latency"}, {"latencies", "latency"}, {"response time", "latency"}, {"load time", "latency"}, {"p50", "latency"},
-      {"p90", "latency"}, {"p95", "latency"}, {"p99", "latency"}, {"ttl", "ttl"}, {"cache", "ttl"}, {"caching", "ttl"}, {"cached", "ttl"},
+      {"latency", "latency"}, {"latencies", "latency"}, {"response time", "latency"}, {"load time", "latency"}, {"ttl", "ttl"}, {"cache", "ttl"}, {"caching", "ttl"}, {"cached", "ttl"},
       {"expiry", "ttl"}, {"expiration", "ttl"}, {"timeout", "timeout"}, {"timeouts", "timeout"}, {"error rate", "error_rate"},
       {"failure rate", "error_rate"}, {"errors", "error_rate"}, {"uptime", "availability"}, {"availability", "availability"},
       {"throughput", "throughput"}, {"retention", "retention"}, {"retain", "retention"}, {"retained", "retention"}, {"kept", "retention"},
-      {"keep", "retention"}, {"cost", "cost"}, {"costs", "cost"}, {"budget", "cost"}, {"price", "cost"}, {"spend", "cost"},
+      {"keep", "retention"}, {"cost", "cost"}, {"costs", "cost"}, {"price", "cost"}, {"spend", "cost"},
       {"memory", "memory"}, {"ram", "memory"}, {"heap", "memory"}, {"storage", "size"}, {"disk", "size"}, {"size", "size"},
-      {"downtime", "downtime"}, {"conversion", "conversion"}, {"retries", "retries"}, {"retry", "retries"}};
+      {"downtime", "downtime"}, {"conversion", "conversion"}, {"retries", "retries"}, {"retry", "retries"},
+      {"ttft", "ttft"}, {"time to first token", "ttft"}, {"time-to-first-token", "ttft"}, {"inter-token latency", "itl"}, {"itl", "itl"},
+      {"tpot", "itl"}, {"tps", "throughput"}, {"tokens per second", "throughput"}, {"tokens/s", "throughput"}, {"headroom", "headroom"},
+      {"vram", "memory"}, {"gpu memory", "memory"}, {"eval score", "quality"}, {"score", "quality"}, {"accuracy", "quality"},
+      {"quality", "quality"}, {"pass rate", "quality"}, {"win rate", "quality"}, {"acceptance rate", "acceptance"},
+      {"hit rate", "hit_rate"}, {"cache hit rate", "hit_rate"}, {"context length", "context"}, {"context window", "context"},
+      {"batch size", "batch_size"}};
+  // A budget word or a percentile names what is measured only when nothing else in the sentence does ("the p99 TTFT budget").
+  static const std::pair<const char*, const char*> weak[] = {{"budget", "cost"}, {"p50", "latency"}, {"p90", "latency"}, {"p95", "latency"}, {"p99", "latency"}};
+  std::string best;
+  size_t dist = std::string::npos;
+  struct Hit { size_t p, e; const char* v; };
+  std::vector<Hit> hits;
+  for (auto& a : k)
+    for (size_t p = lo.find(a.first); p != std::string::npos; p = lo.find(a.first, p + 1)) {
+      const size_t e = p + strlen(a.first);
+      if ((p > 0 && isalnum((unsigned char)lo[p - 1])) || (e < lo.size() && isalnum((unsigned char)lo[e]))) continue;
+      hits.push_back({p, e, a.second});
+    }
+  for (auto& h : hits) {
+    // A word inside a longer name ("latency" in "inter-token latency") is that name's.
+    if (std::any_of(hits.begin(), hits.end(), [&](const Hit& o) { return o.p <= h.p && o.e >= h.e && o.e - o.p > h.e - h.p; })) continue;
+    const size_t d = h.p < at ? at - h.p : 2 * (h.p - at);  // a word before the number is the likelier subject
+    if (d < dist) { dist = d; best = h.v; }
+  }
+  if (best.empty())
+    for (auto& a : weak)
+      for (size_t p = lo.find(a.first); p != std::string::npos; p = lo.find(a.first, p + 1)) {
+        const size_t e = p + strlen(a.first);
+        if ((p > 0 && isalnum((unsigned char)lo[p - 1])) || (e < lo.size() && isalnum((unsigned char)lo[e]))) continue;
+        const size_t d = p < at ? at - p : 2 * (p - at);
+        if (d < dist) { dist = d; best = a.second; }
+      }
+  return best;
+}
+bool said_headroom(const std::string& lo) {
+  for (size_t p = lo.find("headroom"); p != std::string::npos; p = lo.find("headroom", p + 1))
+    if ((p == 0 || !isalnum((unsigned char)lo[p - 1])) && (p + 8 >= lo.size() || !isalnum((unsigned char)lo[p + 8]))) return true;
+  return false;
+}
+// The statistic a figure is (p50, p90, p95, p99, p999, mean, max, tail): the nearest such word, "" when none. "max" right
+// before the number is a comparator ("max 300 ms"), not a statistic.
+std::string stat_near(const std::string& lo, size_t at) {
+  static const std::pair<const char*, const char*> k[] = {
+      {"p50", "p50"}, {"median", "p50"}, {"p90", "p90"}, {"p95", "p95"}, {"p99", "p99"}, {"p99.9", "p999"}, {"p999", "p999"}, {"mean", "mean"},
+      {"average", "mean"}, {"avg", "mean"}, {"averages", "mean"}, {"averaged", "mean"}, {"max", "max"}, {"maximum", "max"}, {"peak", "max"},
+      {"worst-case", "max"}, {"tail", "tail"}};
   std::string best;
   size_t dist = std::string::npos;
   for (auto& a : k)
     for (size_t p = lo.find(a.first); p != std::string::npos; p = lo.find(a.first, p + 1)) {
       const size_t e = p + strlen(a.first);
-      if ((p > 0 && isalnum((unsigned char)lo[p - 1])) || (e < lo.size() && isalnum((unsigned char)lo[e]))) continue;
-      const size_t d = p < at ? at - p : 2 * (p - at);  // a word before the number is the likelier subject
-      if (d < dist) { dist = d; best = a.second; }
+      if ((p > 0 && isalnum((unsigned char)lo[p - 1])) || (e < lo.size() && (isalnum((unsigned char)lo[e]) || (lo[e] == '.' && e + 1 < lo.size() && isdigit((unsigned char)lo[e + 1]))))) continue;
+      if (e <= at && lo.find_first_not_of(" ", e) == at && (!strcmp(a.second, "max"))) continue;  // "max 300 ms": a comparator
+      const size_t d = p < at ? at - p : 2 * (p - at);
+      if (d < dist && d < 60) { dist = d; best = a.second; }
     }
   return best;
 }
@@ -955,10 +1064,29 @@ std::vector<Quantity> quantities_of(const std::string& text) {
               (unit_end < lo.size() && lo[unit_end] == '-' && k > j && lo[j] == '-'))) {  // 8-year-old: an age
       i = unit_end; continue;
     }
-    if (!u && !dollar) { i = num_end; continue; }
+    // A bare fraction after a score word ("eval score of 0.94", "accuracy must stay at least 0.92"): a score.
+    bool score = false;
+    if (!u && !dollar) {
+      const double v = strtod(num.c_str(), nullptr);
+      const std::string back = lo.substr(i >= 40 ? i - 40 : 0, i >= 40 ? 40 : i);
+      if (v > 0 && v <= 1 && num.find('.') != std::string::npos)
+        for (const char* w : {"score", "accuracy", "pass rate", "win rate", "acceptance rate", "hit rate", "quality bar"}) {
+          size_t p = back.rfind(w);
+          if (p != std::string::npos && (p + strlen(w) >= back.size() || !isalnum((unsigned char)back[p + strlen(w)]))) { score = true; break; }
+        }
+      if (!score) { i = num_end; continue; }
+    }
     Quantity q;
     q.value = strtod(num.c_str(), nullptr);
-    if (u) { q.unit = u->unit; q.base_unit = u->base; q.base = q.value * u->f; }
+    if (u) {
+      q.unit = u->unit; q.base_unit = u->base; q.base = q.value * u->f;
+      if (q.unit == "tokens")  // "1,200 tokens/s", "900 tokens per second": a rate
+        for (const char* r : {"/s", "/sec", "/second", " per second", " per sec", " a second"})
+          if (lo.compare(unit_end, strlen(r), r) == 0 && (unit_end + strlen(r) >= lo.size() || !isalnum((unsigned char)lo[unit_end + strlen(r)]))) {
+            q.unit = q.base_unit = "tok/s"; unit_end += strlen(r); break;
+          }
+    }
+    else if (score) { q.unit = q.base_unit = "score"; q.base = q.value; unit_end = num_end; }
     else { q.unit = q.base_unit = "USD"; q.base = q.value; unit_end = num_end; }
     const size_t start = dollar ? i - 1 : i;
     q.text = text.substr(start, unit_end - start);
@@ -973,6 +1101,10 @@ std::vector<Quantity> quantities_of(const std::string& text) {
     size_t best = 0;
     for (auto& c : cmp) if (strlen(c.first) > best && ends_word(pre, c.first)) { best = strlen(c.first); q.comparator = c.second; }
     q.about = attribute_near(lo, start);
+    q.stat = stat_near(lo, start);
+    if (q.unit == "score" && q.about.empty()) q.about = "quality";
+    if (q.unit == "%" && said_headroom(lo)) { q.about = "headroom"; q.stat.clear(); }
+    if (q.unit == "tok/s" && q.about.empty()) q.about = "throughput";
     out.push_back(q);
     i = unit_end;
   }
@@ -991,9 +1123,172 @@ std::string quantities_json(const std::vector<Quantity>& qs) {
     if (o.size() > 1) o += ",";
     o += "{\"text\":\"" + esc(q.text) + "\",\"value\":" + num_json(q.value) + ",\"unit\":\"" + esc(q.unit) + "\",\"comparator\":\"" + q.comparator +
          "\",\"base_value\":" + num_json(q.base) + ",\"base_unit\":\"" + esc(q.base_unit) + "\"" + (q.about.empty() ? "" : ",\"about\":\"" + q.about + "\"") +
-         (q.approx ? ",\"approx\":true" : "") + (q.delta ? ",\"delta\":true" : "") + "}";
+         (q.stat.empty() ? "" : ",\"stat\":\"" + q.stat + "\"") + (q.approx ? ",\"approx\":true" : "") + (q.delta ? ",\"delta\":true" : "") + "}";
   }
   return o + "]";
+}
+
+
+// ---- inference engineering: budgets, trade-offs, evidence, cache match conditions ----
+bool said_word(const std::string& lo, const char* w) {
+  for (size_t p = lo.find(w); p != std::string::npos; p = lo.find(w, p + 1)) {
+    const size_t e = p + strlen(w);
+    if ((p == 0 || !isalnum((unsigned char)lo[p - 1])) && (e >= lo.size() || !isalnum((unsigned char)lo[e]))) return true;
+  }
+  return false;
+}
+// A config line that states a limit by its key ("max_latency_ms: 250", "vram_headroom_pct: 50", "min_eval_score: 0.92"): the
+// quantity its key and value give (unit from the key's suffix, comparator from its max_/min_ prefix), or false.
+bool config_budget(const std::string& text, Quantity& q) {
+  const size_t c = text.find(':');
+  if (c == std::string::npos || c == 0) return false;
+  std::string key = lower(trim(text.substr(0, c))), val = trim(text.substr(c + 1));
+  if (key.find(' ') != std::string::npos || val.empty() || val.find(' ') != std::string::npos) return false;
+  char* end = nullptr;
+  const double v = strtod(val.c_str(), &end);
+  if (end == val.c_str() || *end) return false;
+  std::vector<std::string> parts;
+  for (size_t a = 0; a <= key.size();) { size_t e = key.find_first_of("_-.", a); if (e == std::string::npos) e = key.size(); if (e > a) parts.push_back(key.substr(a, e - a)); a = e + 1; }
+  if (parts.size() < 2) return false;
+  std::string cmp;
+  if (parts[0] == "max" || parts[0] == "maximum" || parts[0] == "limit") cmp = "<=";
+  else if (parts[0] == "min" || parts[0] == "minimum") cmp = ">=";
+  static const std::tuple<const char*, const char*, const char*, double> units[] = {
+      {"ms", "ms", "s", 0.001}, {"s", "s", "s", 1}, {"sec", "s", "s", 1}, {"pct", "%", "%", 1}, {"percent", "%", "%", 1}, {"gb", "GB", "B", 1e9},
+      {"mb", "MB", "B", 1e6}, {"tps", "tok/s", "tok/s", 1}, {"usd", "USD", "USD", 1}, {"score", "score", "score", 1}, {"tokens", "tokens", "tokens", 1}};
+  const std::string& last = parts.back();
+  const char *unit = nullptr, *base = nullptr;
+  double f = 1;
+  for (auto& u : units) if (last == std::get<0>(u)) { unit = std::get<1>(u); base = std::get<2>(u); f = std::get<3>(u); }
+  if (!unit) return false;
+  if (cmp.empty()) {  // "vram_headroom_pct: 50", "target_ttft_ms: 200": a floor for headroom and scores, else a cap
+    cmp = (key.find("headroom") != std::string::npos || !strcmp(unit, "score")) ? ">=" : "<=";
+  }
+  std::string metric;
+  for (size_t i = parts[0] == "max" || parts[0] == "min" || parts[0] == "maximum" || parts[0] == "minimum" || parts[0] == "limit" || parts[0] == "target" ? 1 : 0;
+       i + 1 < parts.size(); i++) metric += (metric.empty() ? "" : " ") + parts[i];
+  q.text = val; q.value = v; q.unit = unit; q.base_unit = base; q.base = v * f; q.comparator = cmp;
+  q.about = metric.find("headroom") != std::string::npos ? "headroom" : attribute_near(metric + " ", 0);
+  if (q.about.empty() && !strcmp(unit, "score")) q.about = "quality";
+  for (auto& p : parts) for (const char* st : {"p50", "p90", "p95", "p99", "p999", "mean", "avg"}) if (p == st) q.stat = p == "avg" ? "mean" : p;
+  return true;
+}
+// A budget, SLO, capacity or quality bar: a statement that sets a limit on a measured figure. Its kind (cap: at most; floor:
+// at least), the metric, the statistic and the margin it asks to keep ("with 20% headroom"). "" when the statement is not one.
+std::string budget_json(const std::string& lo, std::vector<Quantity>& qs, bool config) {
+  if (qs.empty()) return "";
+  const bool budget_word = said_word(lo, "budget") || said_word(lo, "budgets") || said_word(lo, "slo") || said_word(lo, "slos") ||
+                           said_word(lo, "capacity") ||
+                           (said_word(lo, "headroom") && (said_word(lo, "must") || said_word(lo, "should") || said_word(lo, "keep") || said_word(lo, "at least") ||
+                                                          said_word(lo, "minimum") || said_word(lo, "require") || said_word(lo, "requires") || said_word(lo, "need"))) || said_word(lo, "quality bar") || said_word(lo, "eval bar") ||
+                           said_word(lo, "ceiling") || said_word(lo, "cap") || said_word(lo, "target") ||
+                           ((said_word(lo, "minimum") || said_word(lo, "maximum")) && std::any_of(qs.begin(), qs.end(), [](const Quantity& x) {
+                              return x.unit == "score" || x.about == "ttft" || x.about == "itl" || x.about == "throughput" || x.about == "headroom"; }));
+  if (!config && !budget_word) return "";
+  Quantity* q = nullptr;
+  for (auto& x : qs) if (!x.delta && x.unit != "USD") { q = &x; break; }
+  if (!q) for (auto& x : qs) if (!x.delta) { q = &x; break; }
+  if (!q) return "";
+  const bool floor_words = said_word(lo, "at least") || said_word(lo, "minimum") || said_word(lo, "min") || said_word(lo, "floor") ||
+                           said_word(lo, "quality bar") || said_word(lo, "eval bar") || said_word(lo, "no less than");
+  if (q->comparator == "=") q->comparator = (floor_words || q->about == "headroom" || q->unit == "score" || q->about == "throughput") ? ">=" : "<=";
+  std::string margin;
+  if (q->about != "headroom" && said_word(lo, "headroom"))  // "with 20% headroom": the margin to keep below the cap
+    for (auto& x : qs) if (&x != q && x.unit == "%") margin = num_json(x.value);
+  std::string o = "{\"kind\":\"" + std::string(q->comparator[0] == '>' ? "floor" : "cap") + "\",\"metric\":\"" + esc(q->about) + "\"";
+  if (!q->stat.empty()) o += ",\"stat\":\"" + q->stat + "\"";
+  if (!margin.empty()) o += ",\"margin_pct\":" + margin;
+  return o + ",\"quantity\":\"" + esc(q->text) + "\"}";
+}
+// Optimizations a statement names (quantization, KV cache compression, prefix caching, speculative decoding, batching,
+// parallelism, routing, distillation, pruning), with their trade-offs: fidelity_impact (lossless, bounded_delta, degraded,
+// unknown; stated, or the optimization's usual one: speculative decoding, caching, batching, parallelism and routing do not
+// change outputs), the metrics they affect and how two named together interact (reinforces, competes_with, independent).
+std::string tradeoff_json(const std::string& lo) {
+  struct Opt { const char* id; std::initializer_list<const char*> words; const char* fidelity; std::initializer_list<const char*> affects; };
+  static const Opt opts[] = {
+      {"quantization", {"quantization", "quantized", "quantize", "quantizing", "fp8", "int8", "int4", "4-bit", "8-bit", "awq", "gptq"}, "unknown", {"vram", "tps", "quality"}},
+      {"kv_cache_compression", {"kv cache compression", "kv compaction", "kv cache compaction", "kv cache quantization", "kv cache eviction", "compressed kv cache"}, "unknown", {"vram", "quality"}},
+      {"prefix_caching", {"prefix caching", "prefix cache", "prompt caching", "kv cache reuse", "kv-cache reuse"}, "lossless", {"ttft", "cost"}},
+      {"speculative_decoding", {"speculative decoding", "speculation", "draft model", "medusa", "eagle heads"}, "lossless", {"tps"}},
+      {"batching", {"batching", "batch size", "batch sizes", "larger batches", "large batches", "continuous batching"}, "lossless", {"tps", "cost"}},
+      {"parallelism", {"tensor parallelism", "tensor parallel", "pipeline parallelism", "expert parallelism"}, "lossless", {"ttft", "tps"}},
+      {"routing", {"cache-aware routing", "kv-aware routing", "load-aware routing", "request routing", "model routing"}, "lossless", {"ttft"}},
+      {"distillation", {"distillation", "distilled"}, "unknown", {"cost", "quality"}},
+      {"pruning", {"pruning", "pruned"}, "unknown", {"vram", "quality"}}};
+  std::vector<const Opt*> found;
+  for (auto& o : opts) for (const char* w : o.words) if (said_word(lo, w)) { found.push_back(&o); break; }
+  if (found.empty()) return "";
+  std::string fidelity, basis = "stated";
+  if (said_word(lo, "lossless") || said_word(lo, "no quality loss") || said_word(lo, "without quality loss") || said_word(lo, "no accuracy loss") ||
+      said_word(lo, "identical outputs") || said_word(lo, "same outputs") || said_word(lo, "no quality regression"))
+    fidelity = "lossless";
+  else if (said_word(lo, "degrades") || said_word(lo, "degraded") || said_word(lo, "degrade") || said_word(lo, "quality drop") || said_word(lo, "accuracy drop") ||
+           said_word(lo, "hurts quality") || said_word(lo, "loses accuracy") || said_word(lo, "worse quality") || said_word(lo, "quality regression") ||
+           said_word(lo, "regresses"))
+    fidelity = "degraded";
+  else if ((said_word(lo, "within") || said_word(lo, "less than") || said_word(lo, "under") || said_word(lo, "at most") || said_word(lo, "bounded")) &&
+           (said_word(lo, "quality") || said_word(lo, "accuracy") || said_word(lo, "score") || said_word(lo, "eval")))
+    fidelity = "bounded_delta";
+  else {  // the least faithful of the named optimizations' usual impacts
+    basis = "default";
+    fidelity = "lossless";
+    for (auto* o : found) if (strcmp(o->fidelity, "lossless")) fidelity = o->fidelity;
+  }
+  std::vector<std::string> affects;
+  static const std::pair<const char*, const char*> metric_words[] = {
+      {"ttft", "ttft"}, {"time to first token", "ttft"}, {"tps", "tps"}, {"throughput", "tps"}, {"tokens per second", "tps"}, {"tokens/s", "tps"},
+      {"vram", "vram"}, {"gpu memory", "vram"}, {"memory", "vram"}, {"quality", "quality"}, {"accuracy", "quality"}, {"eval", "quality"},
+      {"cost", "cost"}, {"costs", "cost"}, {"latency", "latency"}};
+  for (auto& m : metric_words) if (said_word(lo, m.first) && std::find(affects.begin(), affects.end(), m.second) == affects.end()) affects.push_back(m.second);
+  if (affects.empty()) for (auto* o : found) for (const char* a : o->affects) if (std::find(affects.begin(), affects.end(), a) == affects.end()) affects.push_back(a);
+  std::string interaction;
+  if (said_word(lo, "competes with") || said_word(lo, "compete with") || said_word(lo, "trades off against") || said_word(lo, "squeezes") ||
+      said_word(lo, "crowds out") || said_word(lo, "at the expense of"))
+    interaction = "competes_with";
+  else if (said_word(lo, "reinforces") || said_word(lo, "complements") || said_word(lo, "compounds with") || said_word(lo, "stacks with") || said_word(lo, "frees"))
+    interaction = "reinforces";
+  else if (said_word(lo, "independent of") || said_word(lo, "orthogonal to") || said_word(lo, "independently of"))
+    interaction = "independent";
+  std::vector<std::string> ids;
+  for (auto* o : found) ids.push_back(o->id);
+  return "{\"optimizations\":" + str_arr(ids) + ",\"fidelity_impact\":\"" + fidelity + "\",\"fidelity_basis\":\"" + basis + "\",\"affects\":" + str_arr(affects) +
+         (interaction.empty() ? "" : ",\"interaction\":\"" + interaction + "\"") + "}";
+}
+// What a claim about model quality or an optimization's gain rests on: a targeted evaluation on the workload, a public
+// benchmark, a vendor's figure, a synthetic benchmark, or nothing stated (unverified). "" for other statements.
+std::string evidence_json(const std::string& lo, bool tradeoff, const std::vector<Quantity>& qs) {
+  bool gain = tradeoff && (std::any_of(qs.begin(), qs.end(), [](const Quantity& q) { return q.delta || q.unit == "x"; }) || said_word(lo, "faster") ||
+                           said_word(lo, "speedup") || said_word(lo, "higher throughput") || said_word(lo, "improves") || said_word(lo, "cuts") ||
+                           said_word(lo, "reduces") || said_word(lo, "doubles") || said_word(lo, "triples"));
+  const bool quality = std::any_of(qs.begin(), qs.end(), [](const Quantity& q) { return q.about == "quality"; }) ||
+                       said_word(lo, "eval score") || said_word(lo, "benchmark") || said_word(lo, "benchmarks");
+  if (!gain && !quality) return "";
+  static const std::pair<const char*, const char*> named[] = {{"mmlu", "MMLU"}, {"humaneval", "HumanEval"}, {"gsm8k", "GSM8K"}, {"mt-bench", "MT-Bench"},
+                                                              {"helm", "HELM"}, {"arena", "Arena"}, {"swe-bench", "SWE-bench"}, {"mlperf", "MLPerf"}};
+  std::string kind, name;
+  for (auto& n : named) if (said_word(lo, n.first)) { name = n.second; kind = "public_benchmark"; break; }
+  if (said_word(lo, "our workload") || said_word(lo, "our traffic") || said_word(lo, "production traffic") || said_word(lo, "targeted eval") ||
+      said_word(lo, "our eval") || said_word(lo, "internal eval") || said_word(lo, "shadow traffic") || said_word(lo, "replay of") ||
+      said_word(lo, "our prompts") || said_word(lo, "workload eval") || said_word(lo, "representative eval"))
+    kind = "targeted";
+  else if (kind.empty() && (said_word(lo, "public benchmark") || said_word(lo, "leaderboard"))) kind = "public_benchmark";
+  else if (kind.empty() && (said_word(lo, "vendor") || said_word(lo, "datasheet") || said_word(lo, "marketing") || said_word(lo, "announcement")))
+    kind = "vendor_claim";
+  else if (kind.empty() && (said_word(lo, "synthetic") || said_word(lo, "microbenchmark") || said_word(lo, "micro-benchmark")))
+    kind = "synthetic";
+  if (kind.empty()) kind = "unverified";
+  return "{\"kind\":\"" + kind + "\"" + (name.empty() ? "" : ",\"name\":\"" + name + "\"") + ",\"claim\":\"" + (gain ? "gain" : "quality") + "\"}";
+}
+// The conditions a reuse of cached state holds under ("when the model version matches", "for the same prefix", "on the same
+// engine"): model_version, prefix, hardware.
+std::vector<std::string> match_conditions(const std::string& lo) {
+  std::vector<std::string> m;
+  if (said_word(lo, "model version") || said_word(lo, "same model") || said_word(lo, "same weights") || said_word(lo, "model revision")) m.push_back("model_version");
+  if (said_word(lo, "prefix") || said_word(lo, "same prompt") || said_word(lo, "same context") || said_word(lo, "system prompt")) m.push_back("prefix");
+  if (said_word(lo, "same hardware") || said_word(lo, "same gpu") || said_word(lo, "same engine") || said_word(lo, "engine version") || said_word(lo, "gpu type"))
+    m.push_back("hardware");
+  return m;
 }
 
 // ---- standards: the regulations, frameworks and service agreements a statement invokes ----
@@ -1249,6 +1544,20 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     for (auto& p : pieces)  // a question asks; it states nothing ("Is Ledger DB the bottleneck?")
       if (p.section.empty() && !p.s.text.empty() && p.s.text.back() == '?') p.section = "question";
   }
+  // A plain config file ("model: Llama Server" then "max_latency_ms: 250"): its limits are about the thing it names first.
+  if (fmt == "text") {
+    std::string subject;
+    for (auto& p : pieces) {
+      const std::string& t = p.s.text;
+      const size_t c = t.find(':');
+      if (c == std::string::npos) continue;
+      const std::string k = lower(trim(t.substr(0, c))), v = trim(t.substr(c + 1));
+      if ((k == "model" || k == "service" || k == "deployment" || k == "engine" || k == "endpoint" || k == "system" || k == "server") &&
+          !v.empty() && isupper((unsigned char)v[0])) { subject = v; break; }
+    }
+    if (!subject.empty())
+      for (auto& p : pieces) { Quantity q; if (config_budget(p.s.text, q)) p.names.push_back({subject, ""}); }
+  }
   std::vector<Sentence> sents;
   for (auto& p : pieces) sents.push_back(p.s);
 
@@ -1416,7 +1725,14 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     Scope scope = scope_of(s.text);
     if (pc.has_scope) merge_scope(scope, pc.scope);
     const char* negation = negation_of(lo);
-    const auto quantities = quantities_of(s.text);
+    auto quantities = quantities_of(s.text);
+    Quantity cfg;
+    const bool config = quantities.size() <= 1 && config_budget(s.text, cfg);
+    if (config) quantities = {cfg};
+    const std::string budget = pc.section == "removed" && !config ? "" : budget_json(lo, quantities, config);
+    if (!budget.empty() && strcmp(modality, "caveat")) modality = "rule";  // a budget is a limit: the rule checker holds figures to it
+    const std::string tradeoff = tradeoff_json(lo);
+    const std::string evidence = evidence_json(lo, !tradeoff.empty(), quantities);
     const auto standards = standards_of(s.text);
     std::vector<Actor> actors = acts[si];
     if (!author.empty() && (!strcmp(modality, "decided") || !strcmp(modality, "proposal")) &&
@@ -1433,10 +1749,14 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
               "\",\"predicate\":\"" + f.rel->pred + "\",\"object\":\"" + esc(display(f.obj)) + "\",\"object_id\":\"" + esc(id_of(f.obj)) +
               "\",\"direction\":\"" + (f.rel->passive ? "reverse" : "forward") + "\",\"weight\":" + wb + ",\"modality\":\"" + modality +
               "\",\"polarity\":\"" + (f.negation ? "negative" : "positive") + "\"" +
-              (f.negation ? ",\"negation\":\"" + std::string(f.negation) + "\"" : "") + ",\"provenance\":" + prov + "}";
+              (f.negation ? ",\"negation\":\"" + std::string(f.negation) + "\"" : "") +
+              (!strcmp(f.rel->pred, "reuses_state_from") || !strcmp(f.rel->pred, "invalidates_cache_of") ? ",\"match\":" + str_arr(match_conditions(lo)) : "") +
+              ",\"provenance\":" + prov + "}";
     }
 
     auto missing = numbers_missing_unit(s.text);
+    missing.erase(std::remove_if(missing.begin(), missing.end(), [&](const std::string& n) {  // scores and config limits have their unit
+      return config || std::any_of(quantities.begin(), quantities.end(), [&](const Quantity& q) { return q.unit == "score" && q.text == n; }); }), missing.end());
     if (!missing.empty() && strcmp(pc.change, "retraction")) {  // (a retraction cites the removed line, which warns already)
       o.warn = "{\"type\":\"missing_unit_or_scope\",\"values\":" + str_arr(missing) + ",\"provenance\":" + prov + "}";
     }
@@ -1457,6 +1777,8 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                       (negation ? ",\"negation\":\"" + std::string(negation) + "\"" : "") + ",\"scope\":" + scope_json(scope) +
                       (quantities.empty() ? "" : ",\"quantities\":" + quantities_json(quantities)) + actors_json(actors) +
                       (standards.empty() ? "" : ",\"standards\":" + str_arr(standards)) +
+                      (budget.empty() ? "" : ",\"budget\":" + budget) + (tradeoff.empty() ? "" : ",\"tradeoff\":" + tradeoff) +
+                      (evidence.empty() ? "" : ",\"evidence\":" + evidence) +
                       ",\"tags\":" + str_arr(ee) +
                       ",\"entity_ids\":" + str_arr(eids) + origin +
                       (pc.supersedes >= 0 ? ",\"supersedes\":\"" + hash(src + "|-|" + pieces[pc.supersedes].s.text) + "\",\"change\":\"" + pc.change + "\"" : "") +
