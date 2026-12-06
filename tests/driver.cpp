@@ -475,6 +475,12 @@ void page_test(Browser& br, const std::string& url) {
   page.js(row("Budget risks") + ".querySelector('button.auditq').click()");
   if (page.value_json("#selq").at("budget_risk").t != 'b') fail("budget risks Query did not open its filter: " + page.value("#selq"));
   page.expect("#selout", {"3 statement(s)", "p99 ", "The p99 TTFT of Llama Server is 230 ms.", "phase: prefill"});
+  page.fill("#q", "Which cached state is still valid after the upgrade?");  // Ask, in the inference workspace
+  page.click("#ask");
+  page.expect("#ans", {"caches", "1 hit, 2 miss", "while the model version matches", "reproduced by caches"});
+  page.fill("#q", "Does Router Model meet its quality bar?");
+  page.click("#ask");
+  page.expect("#ans", {"budgets", "1 at risk", "At risk (fidelity)", "reproduced by budgets"});
   page.select("#wssel", "main");
   page.wait("!/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the main audit again");
   // A configuration diff: a changed key is an update naming the old value, a removed key a retraction.

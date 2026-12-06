@@ -699,6 +699,29 @@ std::vector<Case> cases() {
       "Llama Server feeds Trace Store, which feeds Eval Pipeline, which retrains Llama Server nightly: a versioned adaptation loop, not a circular dependency.",
       {C("loops", [](const J& r) { return map(at(r, "loops"), [](const J& l) { return str(S(l, "kind") + " " + S(l, "status") + ": " + S(l, "explanation")); }); }, "eq",
          "['adaptation_loop healthy: feedback loop: Eval Pipeline -> Llama Server -> Trace Store -> Eval Pipeline']")});
+  // Ask, routed to the same answers: budgets, trade-offs, cached state and loops, each with its reproducing op.
+  auto iask = [&](const std::string& id, const std::string& q, const std::string& why, std::vector<Check> checks) { inf(id, q, {"ask", q}, why, std::move(checks)); };
+  auto routed = [](const std::string& intent) { return C("intent and op", [](const J& r) { return list({at(r, "intent"), at(r, "query.op")}); }, "eq", "['" + intent + "', '" + intent + "']"); };
+  iask("i-ask-budgets", "Which budgets of Llama Server are at risk?", "As in budgets: the TTFT and inter-token budgets are at risk, the VRAM floor and the eval bar kept.",
+       {routed("budgets"), C("status", [](const J& r) { return map(at(r, "items"), [](const J& i) { return str(S(i, "metric") + " " + S(i, "status")); }); }, "same",
+                             "['ttft at_risk', 'itl at_risk', 'headroom kept', 'quality kept']"),
+        C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['0 broken, 2 at risk, 2 kept', 'with 8% headroom; the budget asks for 20%']")});
+  iask("i-ask-quality", "Does Router Model meet its quality bar?",
+       "Nothing measures Router Model's eval score, but its INT4 quantization degrades accuracy and no targeted eval shows the 0.85 bar holds: the bar is at risk.",
+       {routed("budgets"), C("risks", [](const J& r) { return map(at(r, "items.0.risks"), [](const J& x) { return str(S(x, "kind") + ": " + S(x, "statement.text")); }); }, "eq",
+                             "['fidelity: Router Model uses INT4 quantization, which degrades accuracy on long prompts.']")});
+  iask("i-ask-tradeoffs", "How do the optimizations interact?", "As in tradeoffs: one competing pair (stated), one reinforcing (built in), FP8 verified, INT4 at risk.",
+       {routed("tradeoffs"), C("items", [](const J& r) { return map(at(r, "items"), [](const J& i) {
+          return str(S(i, "type") == "interaction" ? S(i, "a") + " " + S(i, "interaction") + " " + S(i, "b") : S(i, "verdict") + ": " + S(i, "statement.text")); }); }, "same",
+          "['speculative_decoding competes_with batching', 'quantization reinforces batching', 'verified: Llama Server uses FP8 quantization, which cuts VRAM by 40% on our workload.',"
+          " 'at_risk: Router Model uses INT4 quantization, which degrades accuracy on long prompts.']")});
+  iask("i-ask-caches", "Which cached state is still valid after the upgrade?", "As in caches: only Search API's prefix cache survives the model upgrade.",
+       {routed("caches"), C("status", [](const J& r) { return map(at(r, "items"), [](const J& i) { return str(S(i, "consumer") + ": " + S(i, "status")); }); }, "same",
+                            "['Chat API: miss', 'Search API: hit', 'Summary Service: miss']"),
+        C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['1 hit, 2 miss', 'while the model version matches']")});
+  iask("i-ask-loops", "Is the feedback loop healthy?", "As in loops: the nightly retraining loop is versioned, so healthy.",
+       {routed("loops"), C("items", [](const J& r) { return map(at(r, "items"), [](const J& i) { return str(S(i, "status") + ": " + S(i, "loop")); }); }, "eq",
+                           "['healthy: Eval Pipeline -> Llama Server -> Trace Store -> Eval Pipeline']")});
   inf("i-audit", "What does an audit of the inference workspace find?", {"audit"},
       "Three budget risks, two stale caches, two trade-off risks (the competing optimizations and the INT4 quality bar), no unhealthy loop. None of these blocks a merge, so it is ok; "
       "the engineering notes in main are not part of it.",
