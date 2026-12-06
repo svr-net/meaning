@@ -1084,15 +1084,15 @@ TEST("reason: graph: statuses, the critical path and a layered layout (edges poi
   auto st = [](const J& g) { return map(at(g, "edges"), [](const J& e) { return str(S(e, "status") + ": " + S(e, "text")); }); };
   EQ(st(g), "['active: Web App depends_on Auth Service', 'hedged: Auth Service depends_on User DB', 'retracted: Cron Job blocks Web App',"
             " 'denied: Web App not depends_on Mail Service', 'active: User DB depends_on Web App']");
-  EQ(map(filter(at(g, "edges"), [](const J& e) { return S(e, "critical") == "true"; }), [](const J& e) { return at(e, "text"); }),
+  EQ(map(filter(at(g, "edges"), [](const J& e) { return js(at(e, "critical")) == "true"; }), [](const J& e) { return at(e, "text"); }),
      "['Web App depends_on Auth Service', 'Auth Service depends_on User DB']");  // User DB <- Auth Service (0.6) <- Web App
   std::map<std::string, std::pair<double, double>> at_;
   std::set<std::pair<double, double>> places;
   for (auto& n : at(g, "nodes").a) { at_[S(n, "name")] = {D(n, "x"), D(n, "y")}; places.insert({D(n, "x"), D(n, "y")}); }
   EQN(places.size(), at_.size());
   for (auto& e : at(g, "edges").a)
-    if ((S(e, "status") == "active" || S(e, "status") == "hedged") && S(e, "back") != "true") OK(at_[S(e, "from")].first < at_[S(e, "to")].first, js(e));
-  EQN(at(g, "edges").a.size() - filter(at(g, "edges"), [](const J& e) { return S(e, "cycle") == "true"; }).a.size(), 2);  // the three depends_on edges form a cycle
+    if ((S(e, "status") == "active" || S(e, "status") == "hedged") && js(at(e, "back")) != "true") OK(at_[S(e, "from")].first < at_[S(e, "to")].first, js(e));
+  EQN(at(g, "edges").a.size() - filter(at(g, "edges"), [](const J& e) { return js(at(e, "cycle")) == "true"; }).a.size(), 2);  // the three depends_on edges form a cycle
   EQS(S(o[4], "error"), "unknown entity");
   OK(!includes(at(o[5], "entities"), "Probe Tool") && includes(at(o[5], "entities"), "Web App"));
   EQ(at(o[7], "entities"), "['Lab DB', 'Probe Tool']");

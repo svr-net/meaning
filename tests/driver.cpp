@@ -378,7 +378,7 @@ void page_test(Browser& br, const std::string& url) {
   // Changing Ledger DB affects what depends on it; changing Retention Policy affects Ledger DB, so the constraint is on its paths.
   // The graph: the entity with the widest impact first; Ledger DB's critical path, a denial, a retraction; a click recentres it.
   page.wait("document.querySelectorAll('#graph g.gn').length > 3", 30000, "the graph");
-  page.js("__d.row('#impact tr', 'Ledger DB').querySelector('button.graphq').click()");
+  page.js("document.querySelector('#impact button.graphq[data-e=\"Ledger DB\"]').click()");
   page.wait("document.getElementById('graph-ent').value === 'Ledger DB'", 10000, "Ledger DB's graph");
   if (page.count("#graph path.crit") != 2) fail("#graph critical path: " + std::to_string(page.count("#graph path.crit")) + " edges, expected 2");
   if (page.count("#graph path.denied") < 1 || page.count("#graph path.retracted") < 1 || page.count("#graph path.superseded") < 1) fail("#graph lacks a denied, retracted or superseded edge");
