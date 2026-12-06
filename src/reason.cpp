@@ -1981,7 +1981,8 @@ bool scopes_meet(const Fact& a, const Fact& b) {
 }
 struct Violation { const Fact *rule, *stmt; const Qty *rq, *sq; std::string allowed, certainty; std::vector<std::string> ents; bool unstated = false; };
 // A statement or rule a later one replaced (the older side of an update: "Latency is now 250 ms") neither breaks nor sets a bound.
-std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, const Scan& sc) {
+// held (optional) gets the statements a rule binds that are within its bound (certainty "holds"), for the rule builder.
+std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, const Scan& sc, std::vector<Violation>* held = nullptr) {
   Timer timer("rules.check");
   std::vector<Violation> out;
   std::unordered_set<const Fact*> replaced;
@@ -1995,7 +1996,7 @@ std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, co
   // rule order (the order a sequential pass gives).
   std::vector<const Fact*> rules;
   for (const Fact* r : facts) if (r->modality == "rule" && !replaced.count(r)) rules.push_back(r);
-  std::vector<std::vector<Violation>> per(rules.size());
+  std::vector<std::vector<Violation>> per(rules.size()), per_held(held ? rules.size() : 0);
   actor::parallel_for(rules.size(), 4, [&](size_t rb, size_t re) {
   for (size_t ri = rb; ri < re; ri++) {
     const Fact* r = rules[ri];
@@ -2018,7 +2019,7 @@ std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, co
         const std::string sc = s->negation.empty() ? sq->cmp : flip_cmp(sq->cmp);
         if (sc.empty()) continue;
         const Interval got = interval_of(sc, sq->base);
-        if (inside(got, ok)) continue;
+        if (inside(got, ok)) { if (held) per_held[ri].push_back({r, s, &rq, sq, allowed, "holds", shared, rq.about.empty() != sq->about.empty()}); continue; }
         const bool unstated = rq.about.empty() != sq->about.empty();
         out.push_back({r, s, &rq, sq, allowed, disjoint(got, ok) && !unstated ? "definite" : "possible", shared, unstated});
       }
@@ -2026,6 +2027,7 @@ std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, co
   }
   });
   for (auto& v : per) out.insert(out.end(), std::make_move_iterator(v.begin()), std::make_move_iterator(v.end()));
+  for (auto& v : per_held) held->insert(held->end(), std::make_move_iterator(v.begin()), std::make_move_iterator(v.end()));
   return out;
 }
 std::vector<Violation> rule_violations(KB& kb) {
@@ -2036,9 +2038,10 @@ std::vector<Violation> rule_violations(KB& kb) {
 std::string violation_key(const Violation& v) { return v.rule->source + "|" + v.rule->id + "|" + v.stmt->source + "|" + v.stmt->id + "|" + v.sq->text; }
 std::string js(const Violation& v) {
   const std::string unit = v.rq->base_unit;
-  const std::string why = v.sq->text + " (" + num(v.sq->base) + " " + unit + ") " + (v.certainty == "definite" ? "breaks" : "may break") + " \"" + v.rule->text +
+  std::string why = v.sq->text + " (" + num(v.sq->base) + " " + unit + ") " + (v.certainty == "definite" ? "breaks" : "may break") + " \"" + v.rule->text +
                           "\" (allowed " + v.allowed + " " + num(v.rq->base) + " " + unit + ")" +
                           (!v.unstated ? "" : v.rq->about.empty() ? "; the rule does not say what it bounds" : "; the statement does not say what it measures");
+  if (v.certainty == "holds") why = v.sq->text + " (" + num(v.sq->base) + " " + unit + ") is within \"" + v.rule->text + "\" (allowed " + v.allowed + " " + num(v.rq->base) + " " + unit + ")";
   return "{\"certainty\":" + q(v.certainty) + ",\"about\":" + q(!v.rq->about.empty() ? v.rq->about : v.sq->about) +
          ",\"attribute\":" + q(v.unstated ? "unstated" : v.rq->about.empty() ? "none" : "same") + ",\"entities\":" + strs(v.ents) +
          ",\"allowed\":{\"comparator\":" + q(v.allowed) + ",\"base_value\":" + num(v.rq->base) + ",\"base_unit\":" + q(unit) + "},\"rule\":" + side(v.rule) +
@@ -2055,6 +2058,140 @@ std::string rule_violations_json(KB& kb, const std::string& ent_arg) {
     o.push_back(js(v));
   }
   return "{\"violations\":" + arr(o) + ",\"count\":" + std::to_string(o.size()) + ",\"definite\":" + std::to_string(definite) + "}";
+}
+
+// ---- rule / budget builder: a constraint from fields, worded so the analyzer reads it as a bound, previewed on the KB ----
+// rule.templates lists starting points (SLA latency, error rate, availability, cache TTL, retention cap, inference budgets).
+// rule.build takes the fields as a JSON object {entity, metric, bound, value, unit, region, env, phase, client, headroom} and
+// returns the sentence, how the analyzer reads it (attribute, comparator, base value and unit, scope, budget), whether that
+// is a bound the checker can hold figures to, and what the rule would do to the current statements of the active workspace:
+// which it breaks (definite or possible) and which it holds, plus the rules already bounding the same thing. Nothing is
+// stored: the preview runs on a copy of the KB. bound: max (must not exceed), min (must be at least), below (must stay
+// below), above (must stay above), budget (a cap worded as a budget, with optional headroom) or floor (a minimum, as
+// "The minimum eval score for ... is ...").
+struct RuleTemplate { const char *id, *label, *group, *ws, *entity, *metric, *bound, *value, *unit, *region, *phase, *headroom, *note; };
+const RuleTemplate kRuleTemplates[] = {
+    {"sla-latency", "Latency SLA", "SLA", "main", "Checkout Service", "latency", "max", "200", "ms", "", "", "", "A ceiling on a measured latency: figures above it break the rule."},
+    {"error-rate", "Error-rate SLO", "SLA", "main", "Payment Gateway", "error rate", "below", "4", "%", "", "", "", "Scoped figures (US, EU) are each held to it."},
+    {"availability", "Availability floor", "SLA", "main", "Ledger DB", "availability", "min", "99.9", "%", "", "", "", "A floor: figures below it break the rule."},
+    {"cache-ttl", "Cache TTL cap", "TTL", "main", "Checkout Service", "cache TTL", "max", "20", "minutes", "", "", "", "Units are normalized: a 30-minute TTL breaks 20 minutes."},
+    {"retention", "Retention cap (compliance)", "Compliance", "main", "Audit Logs", "retention", "max", "90", "days", "EU", "", "", "A regional cap binds statements in that region (or with none)."},
+    {"ttft-budget", "p99 TTFT budget", "Inference", "inference", "Llama Server", "p99 TTFT", "budget", "200", "ms", "", "", "10", "A budget is a cap with optional headroom; the budget report weighs it too."},
+    {"vram-floor", "VRAM headroom floor", "Inference", "inference", "Llama Server", "VRAM headroom", "min", "25", "%", "", "", "", "Memory headroom as a floor."},
+    {"throughput-floor", "Decode throughput floor", "Inference", "inference", "Llama Server", "decode throughput", "above", "1,000", "tokens/s", "", "decode", "", "Phase-scoped: binds decode figures only."},
+    {"eval-floor", "Minimum eval score", "Inference", "inference", "Llama Server", "eval score", "floor", "0.95", "", "", "", "", "A quality gate for the retraining loop."},
+};
+std::string rule_templates_json() {
+  std::vector<std::string> o;
+  for (auto& t : kRuleTemplates)
+    o.push_back("{\"id\":" + q(t.id) + ",\"label\":" + q(t.label) + ",\"group\":" + q(t.group) + ",\"workspace\":" + q(t.ws) + ",\"entity\":" + q(t.entity) +
+                ",\"metric\":" + q(t.metric) + ",\"bound\":" + q(t.bound) + ",\"value\":" + q(t.value) + ",\"unit\":" + q(t.unit) + ",\"region\":" + q(t.region) +
+                ",\"phase\":" + q(t.phase) + ",\"headroom\":" + q(t.headroom) + ",\"note\":" + q(t.note) + "}");
+  return arr(o);
+}
+std::string rule_sentence(const J& in, std::vector<std::string>& issues) {
+  auto f = [&](const char* k) { return trim(in.at(k).s); };
+  const std::string ent = f("entity"), metric = f("metric"), bound = f("bound").empty() ? "max" : f("bound"), value = f("value"), unit = f("unit");
+  if (ent.empty()) issues.push_back("Name the entity the rule bounds.");
+  if (metric.empty()) issues.push_back("Name the metric (latency, error rate, cache TTL, ...): without one the rule binds any figure in its unit, and only as a possible breach.");
+  if (value.empty() || value.find_first_of("0123456789") == std::string::npos) issues.push_back("Give the bound's value.");
+  const std::string qty = value + (unit.empty() ? "" : unit == "%" ? "%" : " " + unit);
+  std::string scope;
+  if (!f("region").empty()) scope += " in " + f("region");
+  if (!f("env").empty()) scope += " in " + f("env");
+  if (!f("phase").empty()) scope += " during " + f("phase");
+  if (!f("client").empty()) scope += " on " + f("client") + " clients";
+  std::string m = metric.empty() ? "value" : metric, M = m;
+  if (!M.empty()) M[0] = (char)toupper((unsigned char)M[0]);
+  // A metric that leads with a statistic or an acronym keeps its case ("p99 TTFT"); the sentence then starts with "The".
+  const bool lead = !metric.empty() && (islower((unsigned char)metric[0]) == 0 || (metric.size() > 1 && isdigit((unsigned char)metric[1])));
+  const std::string subj = lead ? "The " + m : M;
+  if (bound == "budget") {
+    const std::string h = f("headroom");
+    return "The " + m + " budget for " + ent + " is " + qty + (h.empty() ? "" : " with " + h + "% headroom") + scope + ".";
+  }
+  if (bound == "floor") return "The minimum " + m + " for " + ent + " is " + qty + scope + ".";
+  const char* verb = bound == "min" ? "must be at least" : bound == "below" ? "must stay below" : bound == "above" ? "must stay above" : "must not exceed";
+  if (bound != "max" && bound != "min" && bound != "below" && bound != "above") issues.push_back("Unknown bound \"" + bound + "\": using max (must not exceed).");
+  return (metric.empty() ? ent : subj + " of " + ent) + " " + verb + " " + qty + scope + ".";
+}
+std::string rule_build_json(KB& kb, const std::string& arg) {
+  Timer timer("rule.build");
+  Parser p(arg);
+  const J in = p.all();
+  if (!p.ok || in.t != 'o') return "{\"error\":\"rule.build takes a JSON object of fields\"}";
+  std::vector<std::string> issues;
+  const std::string text = rule_sentence(in, issues);
+  const std::string ws = kb.active_ws == "*" ? "main" : kb.active_ws;
+  std::string slug;
+  for (char c : lower(trim(in.at("entity").s) + "-" + trim(in.at("metric").s))) if (isalnum((unsigned char)c)) slug += c; else if (!slug.empty() && slug.back() != '-') slug += '-';
+  while (!slug.empty() && slug.back() == '-') slug.pop_back();
+  const std::string ref = "rules/" + (slug.empty() ? std::string("rule") : slug);
+  const std::string source = (ws == "main" ? "" : "Workspace: " + ws + "\n") + text + "\n";
+  const std::string rec_json = analyze_impl(source, ref);
+  Parser rp(rec_json);
+  const J rec = rp.val();
+  // How the analyzer read it: the rule statement and its bound.
+  const J* rule = nullptr;
+  for (const char* sec : {"claims", "decisions"})
+    for (auto& c : rec.at(sec).a) if (!rule && c.at("modality").s == "rule") rule = &c;
+  std::string bound = "null", attr;
+  bool ok = false;
+  if (!rule) issues.push_back("The analyzer does not read this as a rule: reword it with must not exceed, must be at least, or as a budget.");
+  else {
+    const J* qx = nullptr;
+    for (auto& x : rule->at("quantities").a) if (!qx && x.at("comparator").s != "" && x.at("comparator").s != "=" ) qx = &x;
+    if (!qx) for (auto& x : rule->at("quantities").a) if (!qx) qx = &x;
+    if (!qx) issues.push_back("The rule has no figure the checker can hold statements to.");
+    else {
+      const std::string about = attr = qx->at("about").s;
+      const bool neg = !rule->at("negation").s.empty();
+      const std::string allowed = neg ? flip_cmp(qx->at("comparator").s) : qx->at("comparator").s;
+      ok = !allowed.empty() && allowed != "=";
+      if (!ok) issues.push_back("The figure has no comparator: it states a value, not a bound.");
+      if (about.empty()) issues.push_back("The analyzer could not tell what the figure measures: breaches can only be possible, not definite.");
+      std::string sc = "{";
+      for (auto& kv : rule->at("scope").o) sc += std::string(sc.size() > 1 ? "," : "") + q(kv.first) + ":" + q(kv.second.s);
+      sc += "}";
+      bound = "{\"attribute\":" + q(about) + ",\"comparator\":" + q(allowed) + ",\"quantity\":" + q(qx->at("text").s) + ",\"base_value\":" + num(qx->at("base_value").d) +
+              ",\"base_unit\":" + q(qx->at("base_unit").s) + ",\"scope\":" + sc + ",\"budget\":" + (rule->at("budget").t == 'o' ? "true" : "false") + "}";
+    }
+  }
+  // What it would do: on a copy of the KB with the rule added as its own source, every statement it binds.
+  std::vector<std::string> breaks, holds, existing;
+  int definite = 0;
+  if (rec.t == 'o') {
+    KB tmp = kb;
+    tmp.active_ws = kb.active_ws;
+    add_record(tmp, rec, "", 0);
+    std::vector<const Fact*> cur;
+    for (auto& f : tmp.facts) if (f.current) cur.push_back(&f);
+    std::vector<Violation> held;
+    for (auto& v : rule_violations(cur, scan(tmp), &held)) {
+      if (v.rule->source != ref || !in_ws(tmp, v.stmt->ctx)) continue;
+      definite += v.certainty == "definite";
+      breaks.push_back(js(v));
+    }
+    std::set<std::string> seen;
+    for (auto& v : held) if (v.rule->source == ref && in_ws(tmp, v.stmt->ctx) && seen.insert(v.stmt->source + "|" + v.stmt->id + "|" + v.sq->text).second) holds.push_back(js(v));
+    // Rules already bounding the same attribute of the same entity (in the same workspace).
+    if (rule) {
+      const std::string ent = lookup(kb, trim(in.at("entity").s));
+      for (auto& f : kb.facts) {
+        if (!f.current || f.modality != "rule" || f.source == ref || !in_ws(kb, f.ctx)) continue;
+        bool same_attr = false;
+        for (auto& x : f.qty) same_attr |= !attr.empty() && x.about == attr && !x.delta && (!f.budget || x.text == f.budget->qty);
+        if (same_attr && (f.ents.empty() || has_ent(f, ent))) existing.push_back("{\"text\":" + q(f.text) + ",\"source\":" + q(f.source) + "}");
+      }
+    }
+  }
+  const int possible = (int)breaks.size() - definite;
+  std::string summary = !ok ? "Not a bound the checker can use yet." :
+      breaks.empty() && holds.empty() ? "Binds no current statement yet: state a figure for it and the checker will hold it to this bound." :
+      "Breaks " + std::to_string(definite) + " statement(s) definitely" + (possible ? ", may break " + std::to_string(possible) : "") + "; within the bound: " + std::to_string(holds.size()) + ".";
+  return "{\"text\":" + q(text) + ",\"ref\":" + q(ref) + ",\"workspace\":" + q(ws) + ",\"source\":" + q(source) + ",\"recognized\":" + (ok ? "true" : "false") +
+         ",\"bound\":" + bound + ",\"issues\":" + strs(issues) + ",\"breaks\":" + arr(breaks) + ",\"definite\":" + std::to_string(definite) + ",\"possible\":" + std::to_string(possible) +
+         ",\"holds\":" + arr(holds) + ",\"existing\":" + arr(existing) + ",\"summary\":" + q(summary) + "}";
 }
 
 // ---- conflict lifecycle: when each conflict opened and how it closed, across commits ----
@@ -4618,6 +4755,8 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   if (op == "conflicts.history") return conflict_history(*kb, arg);  // optional entity
   if (op == "rule_violations") return rule_violations_json(*kb, arg);  // optional entity
+  if (op == "rule.templates") return rule_templates_json();
+  if (op == "rule.build") return rule_build_json(*kb, arg);  // JSON fields, see rule_build_json
   if (op == "impact.invalidate") { auto v = A(2); return invalidate(*kb, v[0], v[1]); }  // entity name, or a relation's statement id with "relation"
   if (op == "traverse" || op == "impact" || op == "traverse.compact" || op == "impact.compact") {  // .compact: see reach_compact
     // traverse: entity, predicates, direction, max_hops     impact: entity, max_hops, predicates (default depends_on,constrains,blocks)

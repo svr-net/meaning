@@ -33,6 +33,7 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <h2>FineWeb-Edu samples</h2><div id="fw"><small>Loading list…</small></div>
 <h2>Result</h2><div id="out"><small>Nothing yet.</small></div>
 <h2>Store</h2><div id="store"></div><button id="reanalyze" disabled>Re-analyze stored sources</button> <small id="reanote"></small>
+<p><button id="snap-export" disabled>Export snapshot</button> <button id="snap-import-btn" disabled>Import snapshot…</button><input id="snap-import" type="file" accept=".jsonl,.json,application/x-ndjson,text/plain" hidden> <small id="snapnote">A snapshot is every version of every source with its time (JSON Lines), so it carries history, not just the latest text. Back up or move knowledge between browsers, or use it with the native CLI: <code>meaning-cli import snapshot.jsonl</code>, <code>meaning-cli ask …</code>, <code>meaning-cli export</code>. Importing replays versions onto main; versions already stored are skipped.</small></p>
 <h2>Reasoning</h2>
 <p>Because records are typed, linked to provenance and versioned, they can be reasoned over deterministically (C++/WebAssembly, no LLM). Every answer cites source, commit and provenance.</p>
 <ul>
@@ -79,6 +80,21 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <h3>Ask</h3>
 <input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button>
 <div id="qs"></div><div id="ans"></div>
+<h3>Rule / budget builder</h3>
+<p><small>Write a constraint from fields: the engine words it so the analyzer reads a bound (attribute, comparator, value in one base unit, scope), says how it was read and what it would do to the current statements of the workspace (which it breaks, definitely or possibly, which are within it) and which rules already bound the same thing. Nothing is stored until you add it to the store or try it on a branch.</small></p>
+<div class="form" id="ruleform">
+<label>Template <select id="r-tpl"><option value="">(start from a template)</option></select></label>
+<label>Entity <input id="r-entity" list="r-ents" placeholder="e.g. Checkout Service"><datalist id="r-ents"></datalist></label>
+<label>Metric <input id="r-metric" placeholder="latency, error rate, cache TTL…"></label>
+<label>Bound <select id="r-bound"><option value="max">must not exceed</option><option value="below">must stay below</option><option value="min">must be at least</option><option value="above">must stay above</option><option value="budget">budget (cap)</option><option value="floor">minimum (floor)</option></select></label>
+<label>Value <input id="r-value" placeholder="300"></label>
+<label>Unit <input id="r-unit" list="r-units" placeholder="ms"><datalist id="r-units"><option>ms</option><option>s</option><option>minutes</option><option>hours</option><option>days</option><option>%</option><option>MB</option><option>GB</option><option>tokens/s</option><option>requests/s</option></datalist></label>
+<label>Region <input id="r-region" placeholder="e.g. EU"></label>
+<label>Phase <input id="r-phase" placeholder="e.g. decode"></label>
+<label>Headroom % (budget) <input id="r-headroom" placeholder="e.g. 20"></label>
+</div>
+<div id="r-out"><small>Pick a template or fill in the fields.</small></div>
+<button id="r-add" disabled>Add to store</button> <button id="r-try" disabled>Try on a branch</button>
 <h3>Counterfactuals</h3>
 <p><small>Branch the store to try a hypothesis: new figures, a changed rule, a dependency removed. A branch is a git branch: sources stored on it leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in (open conflicts, stale dependencies, broken rule bounds), its impact on what it touches, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced, and records the gate in the merge commit.</small></p>
 <input id="cf-name" placeholder="new branch name, e.g. what-if-latency" style="width:16em"><button id="cf-new" disabled>Branch from main</button>
@@ -341,7 +357,7 @@ function showGraph(name) {
 }
 let topImpact = '';
 async function showReason() {
-  showWorkspaces();
+  showWorkspaces(); ruleEntities(); if ($('r-entity').value) previewRule();
   const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts');
   $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
   if (st.facts) showAudit();
@@ -747,8 +763,83 @@ $('reanalyze').onclick = async () => {
   showChanges(diffs);
   await reasonLoad(store); await showStore();
 };
+// ---- rule / budget builder: the engine words, reads and previews the rule (op rule.build); the page only shows it ----
+const ruleFields = ['entity', 'metric', 'bound', 'value', 'unit', 'region', 'phase', 'headroom'];
+let ruleTemplates = [], lastRule = null;
+function ruleInput() { const o = {}; for (const k of ruleFields) o[k] = $('r-' + k).value.trim(); return o; }
+function previewRule() {
+  const f = ruleInput();
+  if (!f.entity && !f.metric && !f.value) { lastRule = null; $('r-out').innerHTML = '<small>Pick a template or fill in the fields.</small>'; $('r-add').disabled = $('r-try').disabled = true; return; }
+  keepWs();
+  const r = lastRule = reason('rule.build', JSON.stringify(f));
+  if (r.error) { $('r-out').innerHTML = `<p class="warn">${esc(r.error)}</p>`; return; }
+  const b = r.bound, row = v => `<li>${tag(v.certainty)}${quote(v.statement)} <small>${esc(v.explanation)}</small></li>`;
+  $('r-out').innerHTML = `<p><b>${esc(r.text)}</b> <small>→ <code>${esc(r.ref)}</code> in workspace <code>${esc(r.workspace)}</code></small></p>` +
+    (b ? `<p><small>Read as: ${esc(b.attribute || 'no attribute')} ${esc(b.comparator)} ${esc(b.quantity)} (= ${b.base_value} ${esc(b.base_unit)})` +
+      `${Object.keys(b.scope).length ? ', scope ' + Object.entries(b.scope).map(([k, v]) => esc(k) + ' ' + esc(v)).join(', ') : ''}${b.budget ? ', a budget' : ''}.</small></p>` : '') +
+    (r.issues.length ? `<ul class="warn">${r.issues.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '') +
+    `<p>${esc(r.summary)}</p>` +
+    (r.breaks.length ? `<h4>Breaks</h4><ul>${r.breaks.map(row).join('')}</ul>` : '') +
+    (r.holds.length ? `<h4>Within the bound</h4><ul>${r.holds.map(row).join('')}</ul>` : '') +
+    (r.existing.length ? `<h4>Rules already on this</h4><ul>${r.existing.map(x => `<li>${esc(x.text)} <small>[${esc(x.source)}]</small></li>`).join('')}</ul>` : '');
+  $('r-add').disabled = $('r-try').disabled = !r.recognized;
+}
+function showRuleBuilder() {
+  ruleTemplates = reason('rule.templates');
+  $('r-tpl').innerHTML = '<option value="">(start from a template)</option>' + ruleTemplates.map(t => `<option value="${esc(t.id)}">${esc(t.group)}: ${esc(t.label)}</option>`).join('');
+  $('r-tpl').onchange = async e => {
+    const t = ruleTemplates.find(x => x.id === e.target.value);
+    if (!t) return;
+    for (const k of ruleFields) $('r-' + k).value = t[k] || '';
+    if (t.workspace !== reason('workspace').active && reason('workspace').workspaces.some(w => w.name === t.workspace)) await setWorkspace(t.workspace);
+    previewRule();
+    $('r-out').insertAdjacentHTML('afterbegin', `<p><small>${esc(t.note)}</small></p>`);
+  };
+  for (const k of ruleFields) $('r-' + k).oninput = previewRule;
+}
+function ruleEntities() { $('r-ents').innerHTML = (reason('stats').entities || []).map(e => `<option>${esc(e)}</option>`).join(''); }
+$('r-add').onclick = async () => {
+  if (!lastRule || !lastRule.recognized) return;
+  const [c, d] = await commit(lastRule.ref, lastRule.source);
+  $('status').textContent = c === 'unchanged' ? 'Rule unchanged.' : `Rule stored as ${lastRule.ref} in ${c.slice(0, 8)}`;
+  if (d) showChanges([[lastRule.ref, d]]);
+  await showStore(); previewRule();
+};
+$('r-try').onclick = async () => {
+  if (!lastRule || !lastRule.recognized) return;
+  const b = 'rule-' + lastRule.ref.slice(6).replace(/[^a-z0-9-]/g, '-').slice(0, 40);
+  try {
+    if ((await store.branches()).some(x => x.name === b)) await store.deleteBranch(b);
+    await store.branch(b);
+    await store.on(b).put(lastRule.ref, lastRule.source);
+    $('cf-out').innerHTML = `<p><b>${esc(lastRule.text)}</b> <small>on branch ${esc(b)}</small></p>` + whatIfHtml(await store.whatIf(b));
+    await showBranches();
+    $('cf-out').scrollIntoView({ block: 'start' });
+  } catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
+};
+// Snapshots (src/store.cpp): the engine writes and reads them; the page only downloads the text and hands a file back.
+$('snap-export').onclick = async () => {
+  const snap = await store.exportSnapshot(), head = JSON.parse(snap.slice(0, snap.indexOf('\n')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([snap], { type: 'application/x-ndjson' }));
+  a.download = `meaning-${head.branch || 'main'}-${(head.commit || 'empty').slice(0, 8)}.jsonl`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  window.__lastSnapshot = snap;  // for the page test
+  $('snapnote').textContent = `Exported ${head.versions} version(s) of ${head.sources} source(s) at ${(head.commit || 'empty').slice(0, 8)}` + (head.without_source ? `; ${head.without_source} version(s) stored before sources were kept have no source to export.` : '.');
+};
+async function importSnapshot(data, name) {
+  try {
+    const r = await store.importSnapshot(data);
+    $('snapnote').textContent = `Imported ${name}: ${r.imported} new version(s), ${r.unchanged} already stored (from ${r.from.branch || 'main'} at ${(r.from.commit || '').slice(0, 8)}, analyzer ${r.from.analyzer}).`;
+    await reasonLoad(store); await showStore(); await showBranches();
+    return r;
+  } catch (e) { $('snapnote').textContent = 'Import refused: ' + e.message; return null; }
+}
+window.__importSnapshot = importSnapshot;  // for the page test
+$('snap-import-btn').onclick = () => $('snap-import').click();
+$('snap-import').onchange = async e => { const f = e.target.files[0]; if (f) await importSnapshot(f.stream(), f.name); e.target.value = ''; };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

@@ -1,7 +1,8 @@
 // The git store suite: stream documents into the libgit2 store (src/store.cpp, called through its C API exactly as the wasm
 // wrapper calls it), read them back, and cross-check every repository with the real `git` CLI. Uses the FineWeb-Edu documents
 // in tests/data/fineweb-edu plus built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
-#include "../src/store.cpp"
+#define MEANING_CLI_NO_MAIN
+#include "../src/cli.cpp"
 #include "check.hpp"
 #include "docs.hpp"
 #include <regex>
@@ -519,6 +520,125 @@ TEST("store: merge: gated by the preview; a merge commit with two parents; histo
   OK(re(GIT(d, "log", "-1", "--format=%B", S(forced, "commit")), "merge slow[\\s\\S]*violations: 1\\nforced: yes"));
   EQ(jstrs(sorted(lines(GIT(d, "branch", "--format=%(refname:short)")))), "['edit', 'empty', 'master', 'slow']");
   rm(d);
+}
+
+// ---- snapshots and the CLI ----
+std::string exported() { const char* p = store_export(); return p ? std::string(p) : "error: " + err(); }
+J import_(const std::string& snap) {
+  if (store_import_begin() < 0) return J();
+  store_put_chunk(snap.data(), (int)snap.size());
+  const char* p = store_import_end();
+  return p ? parse(p) : str("error: " + err());
+}
+std::vector<std::string> snap_lines(const std::string& s) { std::vector<std::string> o; for (auto& l : lines(s)) if (!l.empty()) o.push_back(l); return o; }
+TEST("store: snapshots: export every version with its time, import replays them byte for byte, with the same commits and the same reasoning") {
+  const std::string d = tmp("meaning-snap-"), e = tmp("meaning-snap2-");
+  const std::string bin("A uses B.\0C uses \xff\xfe D.", 23);
+  OK(open(d), err());
+  EQN(snap_lines(exported()).size(), 1);  // empty store: the header alone
+  put("arch", "Checkout Service depends on Payment Gateway. Latency of Checkout Service is 200 ms.");
+  put("ops", "Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.");
+  put("arch", "Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB.");
+  put("blob", bin);
+  put("notes/été", "Café Service uses Redis Cache.\n\tIndented \"quoted\" line.\n");
+  branch("what");
+  put("cache", "Checkout Service uses Redis Cache.", "what");  // another branch: not in main's snapshot
+  const std::string snap = exported();
+  const auto ls = snap_lines(snap);
+  J h = parse(ls.at(0));
+  EQS(S(h, "format"), "meaning-snapshot"); EQN(D(h, "version"), 1); EQS(S(h, "branch"), "master");
+  EQN(D(h, "versions"), 5); EQN(D(h, "sources"), 4); EQN(D(h, "without_source"), 0);
+  EQ(jstrs({S(parse(ls[1]), "ref"), S(parse(ls[2]), "ref"), S(parse(ls[3]), "ref")}), "['arch', 'ops', 'arch']");  // history order
+  OK(at(parse(ls[4]), "source").t == 'n' && at(parse(ls[4]), "source_base64").t == 's', ls[4]);  // not UTF-8: base64
+  EQN(snap_lines(([&] { On on("what"); return exported(); })()).size(), 7);  // a branch exports its own history
+  J before = reason_load();
+  const J commits_before = R("commits"), changed_before = R("ask", {"What changed?"});
+  close();
+  OK(open(e), err());
+  J im = import_(snap);
+  EQN(D(im, "imported"), 5); EQN(D(im, "unchanged"), 0); EQS(S(im, "from.commit"), S(h, "commit"));
+  EQS(S(im, "commit"), S(h, "commit"));  // same sources, times and messages: the same commits
+  EQS(exported(), snap);
+  EQS(S(source("blob"), ""), bin);
+  EQJ(reason_load(), before);
+  EQJ(R("commits"), commits_before);
+  EQJ(R("ask", {"What changed?"}), changed_before);
+  // importing again (or into the store it came from) adds nothing
+  J again = import_(snap);
+  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 5); EQS(S(again, "commit"), "");
+  // a newer version in a snapshot goes on top
+  const std::string more = snap + "{\"ref\":\"ops\",\"time\":" + std::to_string(time(nullptr) + 5) + ",\"source\":\"Latency of Checkout Service is 300 ms.\"}\n";
+  EQN(D(import_(more), "imported"), 1);
+  OK(re(S(get("ops"), "claims.0.claim"), "300 ms"));
+  // a bad snapshot is refused whole: nothing is stored
+  const std::string head_before = S(branches(), "0.commit");
+  OK(re(S(import_("{\"ref\":\"x\",\"source\":\"y\"}\n"), ""), "not a meaning snapshot"));
+  OK(re(S(import_("{\"format\":\"meaning-snapshot\",\"version\":2}\n"), ""), "version 2 is not supported"));
+  OK(re(S(import_(ls[0] + "\n{\"ref\":\"a\",\"source\":\"A uses B.\"}\nnot json\n"), ""), "line 3: not a JSON object"));
+  OK(re(S(import_(ls[0] + "\n{\"ref\":\"a\"}\n"), ""), "line 2: no source"));
+  OK(re(S(import_(""), ""), "empty snapshot"));
+  EQS(S(branches(), "0.commit"), head_before);
+  close();
+  GIT(e, "fsck", "--strict");
+  rm(d); rm(e);
+}
+// Runs the CLI in this process, as a shell would (stdin given as a string).
+struct Cli { int rc; std::string out, err; };
+Cli cli_(std::vector<std::string> args, const std::string& in = "") {
+  close();
+  Cli c{0, "", ""};
+  c.rc = cli::run(args, [&] { return in; }, c.out, c.err);
+  return c;
+}
+TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if, merge and reasoner ops on a plain git directory") {
+  const std::string d = tmp("meaning-cli-"), e = tmp("meaning-cli2-"), file = d + "-snap.jsonl";
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", d}); return cli_(a, in); };
+  Cli put1 = C({"put", "arch"}, ARCH);
+  EQN(put1.rc, 0); EQN(put1.out.size(), 41);  // a commit id and a newline
+  EQS(C({"put", "arch"}, ARCH).out, "unchanged\n");
+  write_file(d + "-ops.txt", "Latency of Checkout Service is 250 ms.");
+  EQN(C({"put", "ops", d + "-ops.txt"}).rc, 0);
+  EQS(S(parse(C({"get", "arch"}).out), "source.ref"), "arch");
+  EQS(C({"source", "arch"}).out, ARCH);
+  EQN(snap_lines(C({"list"}).out).size(), 2);
+  EQN(snap_lines(C({"log", "arch"}).out).size(), 1);
+  EQN(D(parse(C({"reason", "stats"}).out), "sources"), 2);
+  OK(re(S(parse(C({"ask", "What", "depends", "on", "Ledger", "DB?"}).out), "answer"), "Checkout Service"));
+  // a counterfactual branch: put on it, preview, merge (gated)
+  EQN(C({"branch", "slow"}).rc, 0);
+  EQN(C({"--branch", "slow", "put", "metrics"}, "service,latency_ms\nCheckout Service,450\n").rc, 0);
+  EQN(at(parse(C({"whatif", "slow"}).out), "violations").a.size(), 1);
+  EQS(S(parse(C({"merge", "slow"}).out), "reason"), "violations");
+  EQ(at(parse(C({"merge", "slow", "--force"}).out), "merged"), "true");
+  EQN(at(parse(C({"reason", "rule_violations"}).out), "violations").a.size(), 1);
+  // workspaces scope reasoner ops as the page's switcher does
+  C({"put", "serve"}, "Workspace: inference\nLlama Server uses KV Cache.");
+  OK(re(C({"--workspace", "nope", "reason", "stats"}).err, "no workspace nope \\(the store has: inference, main"));
+  EQS(S(parse(C({"--workspace", "inference", "reason", "workspace"}).out), "active"), "inference");
+  EQS(S(parse(C({"reason", "workspace"}).out), "active"), "main");
+  // export to a file, import it elsewhere: same snapshot, same answers
+  Cli ex = C({"export", file});
+  EQN(ex.rc, 0); EQS(S(parse(ex.out), "format"), "meaning-snapshot");
+  Cli im = cli_({"--repo", e, "import", file});
+  EQN(im.rc, 0);
+  std::string snap;
+  cli::read_file(file, snap);
+  // the same versions (the merge's version is a put of its own there, so the head commit differs)
+  const auto again = snap_lines(cli_({"--repo", e, "export"}).out), want = snap_lines(snap);
+  EQJ(jstrs(std::vector<std::string>(again.begin() + 1, again.end())), jstrs(std::vector<std::string>(want.begin() + 1, want.end())));
+  auto texts = [](const J& v) { return map(at(v, "violations"), [](const J& x) { return arr({at(x, "rule.text"), at(x, "statement.text"), at(x, "certainty")}); }); };
+  EQJ(texts(parse(cli_({"--repo", e, "reason", "rule_violations"}).out)), texts(parse(C({"reason", "rule_violations"}).out)));
+  EQN(D(parse(cli_({"--repo", e, "import"}, snap).out), "unchanged"), D(parse(ex.out), "versions"));  // stdin
+  // errors: exit status and message
+  Cli bad = C({"frobnicate"});
+  EQN(bad.rc, 2); OK(re(bad.err, "bad command"));
+  EQN(C({"get", "nope"}).rc, 1);
+  EQN(C({"--color", "x", "list"}).rc, 2);
+  EQN(C({"reason", "no-such-op"}).rc, 1);
+  EQN(C({"help"}).rc, 0);
+  GIT(d, "fsck", "--strict");
+  OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
+  rm(d); rm(e); rm(file); rm(d + "-ops.txt");
 }
 }  // namespace store_test
 

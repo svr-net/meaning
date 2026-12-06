@@ -60,7 +60,7 @@ COPY --from=fineweb /rows.json /tmp/rows.json
 COPY Makefile index.html ./
 COPY tests/ tests/
 RUN make build/fineweb && (build/fineweb tests/data/fineweb-edu < /tmp/rows.json || mkdir -p tests/data/fineweb-edu)
-RUN make test store-test LIBGIT2=/opt/libgit2
+RUN make test store-test cli LIBGIT2=/opt/libgit2
 RUN sh build.sh tests && make build/bench && build/run > build/wasm/native-run.txt && build/bench 200 > build/wasm/native-bench.txt
 
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.

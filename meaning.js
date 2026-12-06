@@ -7,7 +7,7 @@
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad }.
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
-//     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
+//     exportSnapshot(), importSnapshot(source), exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
 //     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
 //     over stored sources in one commit that is not a version.
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
@@ -108,6 +108,20 @@ export async function loadMeaning(opts = {}) {
         if (out === null) throw new Error(text(M._store_error()));
         await sync();
         return out;
+      }),
+      // The branch as a snapshot: JSON Lines (a header, then every version of every source with its time), the format the
+      // native CLI (meaning-cli export / import) reads and writes. importSnapshot replays one onto the branch (string, bytes,
+      // stream or iterable, as put): {imported, unchanged, versions, commit, from}; a snapshot that does not parse is refused whole.
+      exportSnapshot: () => on(branch, () => { const o = text(M._store_export()); if (o === null) throw new Error(text(M._store_error())); return o; }),
+      importSnapshot: source => on(branch, async () => {
+        check(M._store_import_begin());
+        for await (const c of typeof source === 'string' ? [encoder.encode(source)] : chunks(source)) {  // a string whole: a chunk may not split a character
+          const b = typeof c === 'string' ? encoder.encode(c) : c, p = M._malloc(b.length + 1); heap().set(b, p);
+          try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
+        }
+        const r = json(text(M._store_import_end()));
+        await sync();
+        return r;
       }),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {

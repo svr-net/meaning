@@ -39,7 +39,8 @@ std::string g_err, g_ret;  // g_ret backs every returned pointer until the next 
 
 // put state
 std::string g_put_ref, g_put_buf;
-bool g_putting = false;
+bool g_putting = false, g_importing = false;  // store_put_chunk feeds a put, or a snapshot being imported
+long long g_time = 0;  // commit time for the next commits (a snapshot's import replays each version's time); 0 = now
 
 // iterator state (list walks the HEAD tree, log reads a copy of one source's versions from the version index)
 git_tree* g_it_tree = nullptr;
@@ -272,7 +273,7 @@ const char* commit_tree(git_treebuilder* tb, git_commit* head, git_tree* head_tr
   const char* result = nullptr;
   const git_commit* parents[1] = {head};
   if (git_tree_lookup(&tree, g_repo, &tree_oid) < 0) fail("tree lookup");
-  else if (git_signature_now(&sig, "meaning", "meaning@localhost") < 0) fail("signature");
+  else if ((g_time > 0 ? git_signature_new(&sig, "meaning", "meaning@localhost", (git_time_t)g_time, 0) : git_signature_now(&sig, "meaning", "meaning@localhost")) < 0) fail("signature");
   else if (git_commit_create(&commit_oid, g_repo, cur_ref().c_str(), sig, sig, nullptr, msg.c_str(), tree, head ? 1 : 0, parents) < 0) fail("commit");
   else {
     char hex[GIT_OID_MAX_HEXSIZE + 1];
@@ -295,6 +296,30 @@ const char* head_file(const std::string& name) {
   git_tree_free(head_tree); git_commit_free(head);
   return r;
 }
+// Stores `raw` as the source of `ref` on the current branch (see store_put_end).
+const char* put_source(const std::string& ref, const std::string& raw) {
+  const std::string base = base_for(ref), src_hash = hash(raw);
+  git_commit* head = nullptr; git_tree* head_tree = nullptr;
+  if (load_head(&head, &head_tree) < 0) return nullptr;
+  git_treebuilder* tb = nullptr;
+  git_oid src_id, have;
+  const char* result = nullptr;
+  if (git_blob_create_from_buffer(&src_id, g_repo, raw.data(), raw.size()) < 0) fail("blob");
+  else if (git_treebuilder_new(&tb, g_repo, head_tree) < 0) fail("treebuilder");
+  else {
+    const bool has_src = entry_id(head_tree, base + ".src", &have);
+    const bool same = has_src ? git_oid_equal(&have, &src_id) : tree_source_hash(head_tree, base) == src_hash;
+    if (same && has_src) result = ret("unchanged");
+    else if (same) {  // recorded before .src files existed: store the source, keep its analysis
+      if (insert(tb, base + ".src", &src_id) && commit_tree(tb, head, head_tree, kPrefix + ref + " (stored source)\n\nhash: " + src_hash + "\n"))
+        result = ret("unchanged");
+    } else if (insert(tb, base + ".src", &src_id) && insert(tb, base + ".json", analyze_impl(raw, ref)))
+      result = commit_tree(tb, head, head_tree, kPrefix + ref + "\n\nhash: " + src_hash + "\nanalyzer: " + kAnalyzerVersion + "\n");
+  }
+  git_treebuilder_free(tb); git_tree_free(head_tree); git_commit_free(head);
+  return result;
+}
+
 }  // namespace
 
 extern "C" {
@@ -322,12 +347,12 @@ void store_close() {
 
 int store_put_begin(const char* ref) {
   if (!g_repo) { g_err = "store not open"; return -1; }
-  g_put_ref = ref; g_put_buf.clear(); g_putting = true;
+  g_put_ref = ref; g_put_buf.clear(); g_putting = true; g_importing = false;
   return 0;
 }
 
 int store_put_chunk(const char* data, int len) {
-  if (!g_putting) { g_err = "put not started"; return -1; }
+  if (!g_putting && !g_importing) { g_err = "put not started"; return -1; }
   g_put_buf.append(data, (size_t)len);
   return 0;
 }
@@ -337,29 +362,10 @@ int store_put_chunk(const char* data, int len) {
 const char* store_put_end() {
   if (!g_putting) { g_err = "put not started"; return nullptr; }
   g_putting = false;
-  const std::string raw = std::move(g_put_buf), base = base_for(g_put_ref), src_hash = hash(raw);
+  const std::string raw = std::move(g_put_buf);
   g_put_buf.clear();
-  git_commit* head = nullptr; git_tree* head_tree = nullptr;
-  if (load_head(&head, &head_tree) < 0) return nullptr;
-  git_treebuilder* tb = nullptr;
-  git_oid src_id, have;
-  const char* result = nullptr;
-  if (git_blob_create_from_buffer(&src_id, g_repo, raw.data(), raw.size()) < 0) fail("blob");
-  else if (git_treebuilder_new(&tb, g_repo, head_tree) < 0) fail("treebuilder");
-  else {
-    const bool has_src = entry_id(head_tree, base + ".src", &have);
-    const bool same = has_src ? git_oid_equal(&have, &src_id) : tree_source_hash(head_tree, base) == src_hash;
-    if (same && has_src) result = ret("unchanged");
-    else if (same) {  // recorded before .src files existed: store the source, keep its analysis
-      if (insert(tb, base + ".src", &src_id) && commit_tree(tb, head, head_tree, kPrefix + g_put_ref + " (stored source)\n\nhash: " + src_hash + "\n"))
-        result = ret("unchanged");
-    } else if (insert(tb, base + ".src", &src_id) && insert(tb, base + ".json", analyze_impl(raw, g_put_ref)))
-      result = commit_tree(tb, head, head_tree, kPrefix + g_put_ref + "\n\nhash: " + src_hash + "\nanalyzer: " + kAnalyzerVersion + "\n");
-  }
-  git_treebuilder_free(tb); git_tree_free(head_tree); git_commit_free(head);
-  return result;
+  return put_source(g_put_ref, raw);
 }
-
 // Re-runs the current analyzer over stored sources (one ref, or every source when ref is empty) and commits the new analyses
 // as one commit, which is not a version of any source. Returns its id, "unchanged", or NULL on error (e.g. no stored source).
 const char* store_reanalyze(const char* ref) {
@@ -804,3 +810,171 @@ const char* store_merge(const char* branch, int force) {
   return out;
 }
 }
+
+// ---- portable snapshots: export / import ----
+// A snapshot is JSON Lines: a header ({"format":"meaning-snapshot","version":1,...}), then every version of every source of
+// the current branch in history order (the order store_reason_load replays), each {"ref","time","source"}: the source exactly
+// as put, with its commit time. Text that is not valid UTF-8 goes as "source_base64" instead, so every byte survives.
+// Analyses are not exported: they are derived, and importing re-analyses each version with this analyzer. Importing replays
+// the versions as puts with their original times (a source already stored as is is unchanged), so history, supersessions
+// and "what changed" survive, and the snapshot of an import is the snapshot that was imported. A snapshot is the same
+// whichever build wrote it (wasm in the page, or the native CLI), so it moves knowledge between browsers, machines and git.
+namespace {
+constexpr const char* kSnapshotFormat = "meaning-snapshot";
+constexpr int kSnapshotVersion = 1;
+const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+std::string b64(const std::string& in) {
+  std::string o;
+  for (size_t i = 0; i < in.size(); i += 3) {
+    const unsigned n = ((unsigned char)in[i] << 16) | (i + 1 < in.size() ? (unsigned char)in[i + 1] << 8 : 0) | (i + 2 < in.size() ? (unsigned char)in[i + 2] : 0);
+    o += kB64[(n >> 18) & 63]; o += kB64[(n >> 12) & 63];
+    o += i + 1 < in.size() ? kB64[(n >> 6) & 63] : '=';
+    o += i + 2 < in.size() ? kB64[n & 63] : '=';
+  }
+  return o;
+}
+bool unb64(const std::string& in, std::string& out) {
+  out.clear();
+  unsigned acc = 0; int bits = 0;
+  for (char c : in) {
+    if (c == '=') break;
+    const char* p = c ? strchr(kB64, c) : nullptr;
+    if (!p) return false;
+    acc = (acc << 6) | (unsigned)(p - kB64); bits += 6;
+    if (bits >= 8) { bits -= 8; out += (char)((acc >> bits) & 0xFF); }
+  }
+  return true;
+}
+bool valid_utf8(const std::string& s) {
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = (unsigned char)s[i];
+    const int n = c < 0x80 ? 0 : (c >> 5) == 6 ? 1 : (c >> 4) == 14 ? 2 : (c >> 3) == 30 ? 3 : -1;
+    if (n < 0 || i + n >= s.size() + (n == 0)) return false;
+    for (int k = 1; k <= n; k++) if (((unsigned char)s[i + k] >> 6) != 2) return false;
+    i += n + 1;
+  }
+  return true;
+}
+std::string snapshot_header(const std::string& branch, const std::string& commit, size_t versions, size_t sources, int skipped) {
+  return "{\"format\":" + q(kSnapshotFormat) + ",\"version\":" + std::to_string(kSnapshotVersion) + ",\"analyzer\":" + q(kAnalyzerVersion) + ",\"schema\":" + q(kSchemaVersion) +
+         ",\"branch\":" + q(branch) + ",\"commit\":" + q(commit) + ",\"versions\":" + std::to_string(versions) + ",\"sources\":" + std::to_string(sources) +
+         ",\"without_source\":" + std::to_string(skipped) + "}";
+}
+}  // namespace
+
+extern "C" {
+// The current branch as a snapshot (JSON Lines, see above), or NULL on error. An empty store gives the header alone.
+// Versions recorded before sources were kept have no source to export: the header counts them (without_source).
+const char* store_export() {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return nullptr;
+  const std::string branch = g_branch.empty() ? head_branch() : g_branch;
+  if (rc > 0) return ret(snapshot_header(branch, "", 0, 0, 0) + "\n");
+  const git_oid head_id = *git_commit_id(head);
+  git_tree_free(head_tree); git_commit_free(head);
+  if (!index_update(&head_id)) return nullptr;
+  struct Step { long long seq; const std::string* base; size_t i; };
+  std::vector<Step> steps;
+  for (auto& kv : g_vi.by_base) for (size_t i = 0; i < kv.second.size(); i++) steps.push_back({kv.second[i].seq, &kv.first, i});
+  std::sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) { return a.seq != b.seq ? a.seq < b.seq : *a.base < *b.base; });
+  std::unordered_map<std::string, std::string> refs;  // hash(ref) -> ref, read once from a record
+  std::string body;
+  size_t versions = 0;
+  int skipped = 0;
+  TreeCache tc;
+  for (const Step& st : steps) {
+    const Version& v = g_vi.by_base[*st.base][st.i];
+    auto r = refs.find(*st.base);
+    if (r == refs.end()) {
+      std::string json;
+      std::string ref = *st.base;
+      if (read_blob(&v.record, json)) { Parser p(json); J j = p.val(); if (j.t == 'o' && !j.at("source").at("ref").s.empty()) ref = j.at("source").at("ref").s; }
+      r = refs.emplace(*st.base, ref).first;
+    }
+    git_commit* c = nullptr;
+    git_tree* t = nullptr;
+    git_oid src;
+    std::string raw;
+    const bool has = git_commit_lookup(&c, g_repo, &v.commit) == 0 && (t = tc.get(git_commit_tree_id(c))) && entry_id(t, *st.base + ".src", &src) && read_blob(&src, raw);
+    git_commit_free(c);
+    if (!has) { skipped++; continue; }
+    body += "{\"ref\":" + q(r->second) + ",\"time\":" + std::to_string(v.time) + (valid_utf8(raw) ? ",\"source\":" + q(raw) : ",\"source_base64\":" + q(b64(raw))) + "}\n";
+    versions++;
+  }
+  std::set<std::string> sources;
+  for (auto& kv : refs) sources.insert(kv.second);
+  return ret(snapshot_header(branch, hexof(&head_id), versions, sources.size(), skipped) + "\n" + body);
+}
+
+// Import: store_import_begin, the snapshot's bytes through store_put_chunk, then store_import_end. The whole snapshot is read
+// and checked before anything is stored, then each version is put on the current branch with its time. Returns
+// {"imported","unchanged","versions","commit","from":<header>} (commit: the last new one, "" if none), or NULL on error.
+int store_import_begin() {
+  if (!g_repo) { g_err = "store not open"; return -1; }
+  g_put_buf.clear(); g_importing = true; g_putting = false;
+  return 0;
+}
+const char* store_import_end() {
+  if (!g_importing) { g_err = "import not started"; return nullptr; }
+  g_importing = false;
+  const std::string data = std::move(g_put_buf);
+  g_put_buf.clear();
+  struct Entry { std::string ref, raw; long long time; };
+  std::vector<Entry> entries;
+  std::string header;
+  size_t line_no = 0;
+  for (size_t p = 0; p < data.size();) {
+    size_t e = data.find('\n', p);
+    if (e == std::string::npos) e = data.size();
+    const std::string line = trim(data.substr(p, e - p));
+    p = e + 1;
+    line_no++;
+    if (line.empty()) continue;
+    Parser ps(line);
+    J j = ps.all();
+    if (!ps.ok || j.t != 'o') { g_err = "line " + std::to_string(line_no) + ": not a JSON object"; return nullptr; }
+    if (header.empty()) {
+      if (j.at("format").s != kSnapshotFormat) { g_err = "not a meaning snapshot (line " + std::to_string(line_no) + " has no \"format\":\"" + kSnapshotFormat + "\")"; return nullptr; }
+      if (j.at("version").d != kSnapshotVersion) { g_err = "snapshot version " + num(j.at("version").d) + " is not supported (this build reads " + std::to_string(kSnapshotVersion) + ")"; return nullptr; }
+      header = line;
+      continue;
+    }
+    Entry en{j.at("ref").s, "", (long long)j.at("time").d};
+    if (en.ref.empty()) { g_err = "line " + std::to_string(line_no) + ": no ref"; return nullptr; }
+    if (j.at("source").t == 's') en.raw = j.at("source").s;
+    else if (j.at("source_base64").t != 's' || !unb64(j.at("source_base64").s, en.raw)) { g_err = "line " + std::to_string(line_no) + ": no source"; return nullptr; }
+    entries.push_back(std::move(en));
+  }
+  if (header.empty()) { g_err = "empty snapshot"; return nullptr; }
+  // Versions the branch already has (the same source at the same time) are not put again, so importing a snapshot twice, or
+  // into the store it came from, adds nothing.
+  std::set<std::string> have;
+  {
+    git_commit* head; git_tree* head_tree;
+    const int rc = load_head(&head, &head_tree);
+    if (rc < 0) return nullptr;
+    if (rc == 0) {
+      const git_oid id = *git_commit_id(head);
+      git_tree_free(head_tree); git_commit_free(head);
+      if (!index_update(&id)) return nullptr;
+      for (auto& kv : g_vi.by_base)
+        for (const Version& v : kv.second) have.insert(kv.first + " " + blob_source_hash(&v.record) + " " + std::to_string(v.time));
+    }
+  }
+  int imported = 0, unchanged = 0;
+  std::string last;
+  for (const Entry& en : entries) {
+    if (have.count(base_for(en.ref) + " " + hash(en.raw) + " " + std::to_string(en.time))) { unchanged++; continue; }
+    g_time = en.time > 0 ? en.time : 0;
+    const char* r = put_source(en.ref, en.raw);
+    g_time = 0;
+    if (!r) { g_err = en.ref + ": " + g_err; return nullptr; }
+    if (std::string(r) == "unchanged") unchanged++;
+    else { imported++; last = r; }
+  }
+  return ret("{\"imported\":" + std::to_string(imported) + ",\"unchanged\":" + std::to_string(unchanged) + ",\"versions\":" + std::to_string(entries.size()) +
+             ",\"commit\":" + q(last) + ",\"from\":" + header + "}");
+}
+}  // extern "C"
