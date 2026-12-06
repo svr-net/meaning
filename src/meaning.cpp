@@ -17,7 +17,7 @@
 namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
-// from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
+// from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
 constexpr const char* kAnalyzerVersion = "8";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3

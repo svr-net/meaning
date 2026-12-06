@@ -1,6 +1,6 @@
 // Thin async wrapper over meaning-core (analyzer, reasoner and libgit2 git store, all C++ in one WebAssembly module): it only
-// moves strings and bytes across and keeps store calls in order. Shared by index.html and tests.
-// The threaded build (meaning-core.mjs) runs the engine's actor kernels on Web Workers / worker_threads over shared memory; where
+// moves strings and bytes across and keeps store calls in order. Used by index.html.
+// The threaded build (meaning-core.mjs) runs the engine's actor kernels on Web Workers over shared memory; where
 // SharedArrayBuffer is unavailable (a page that is not cross-origin isolated) the single-threaded build (meaning-core-st.mjs)
 // runs the same kernels on the calling thread. Results are identical either way.
 
@@ -21,8 +21,11 @@
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
   const threads = typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
-  const createMeaning = opts.factory || (await import(opts.module || (threads ? './meaning-core.mjs' : './meaning-core-st.mjs'))).default;
-  const M = await createMeaning(opts.moduleOptions || {});
+  // opts.suffix (e.g. '?v=<build>') is added to the module and wasm URLs; opts.module / opts.moduleSt replace the two builds.
+  const sfx = opts.suffix || '', moduleOptions = { ...(sfx ? { locateFile: f => f + sfx } : {}), ...(opts.moduleOptions || {}) };
+  const url = threads ? (opts.module || './meaning-core.mjs' + sfx) : (opts.moduleSt || './meaning-core-st.mjs' + sfx);
+  const createMeaning = opts.factory || (await import(url)).default;
+  const M = await createMeaning(moduleOptions);
   const heap = () => new Uint8Array(M.wasmMemory.buffer);  // a fresh view: another thread may have grown the memory
   const cstr = s => { const n = M.lengthBytesUTF8(s) + 1, p = M._malloc(n); M.stringToUTF8(s, p, n); return p; };
   const withStr = (s, fn) => { const p = cstr(s); try { return fn(p); } finally { M._free(p); } };

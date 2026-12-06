@@ -2,7 +2,7 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
 ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/actor.cpp
-.PHONY: native test bench store-test
+.PHONY: native test bench store-test browser-test page-test
 # The store suite links libgit2 built natively (the Dockerfile's options, without emscripten): LIBGIT2 is its install prefix.
 LIBGIT2 ?= /opt/libgit2
 native: build/meaning
@@ -22,3 +22,17 @@ build/store: $(ENGINE) src/store.cpp tests/store_test.cpp tests/check.hpp tests/
 	mkdir -p build && $(CXX) $(CXXFLAGS) -I$(LIBGIT2)/include tests/store_test.cpp $(LIBGIT2)/lib/libgit2.a -Wl,--wrap=rename -o $@
 store-test: build/store
 	build/store
+# Chromium from C++ (tests/driver.cpp; no Node). browser-test runs the wasm suites (./build.sh tests) threaded and single-threaded
+# and checks that they print the native digests; page-test runs the page test against SITE (a site directory or a URL).
+build/driver: $(ENGINE) tests/driver.cpp
+	mkdir -p build && $(CXX) $(CXXFLAGS) tests/driver.cpp -o $@
+browser-test: build/driver build/run build/bench
+	build/run > build/native-run.txt
+	build/bench 200 > build/native-bench.txt
+	build/driver run build/wasm m=run --digests build/native-run.txt
+	build/driver run build/wasm m=run-st --digests build/native-run.txt
+	build/driver run build/wasm 'm=bench&a=200' --digests build/native-bench.txt
+	build/driver run build/wasm 'm=bench-st&a=200' --digests build/native-bench.txt
+SITE ?= _site
+page-test: build/driver
+	build/driver page $(SITE)

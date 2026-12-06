@@ -1,5 +1,5 @@
 # Keeps pinned dependencies current: the SHA-pinned actions in .github/workflows, the
-# digest-pinned base image in the Dockerfile, and Playwright in package-lock.json.
+# digest-pinned base image in the Dockerfile.
 # Dependabot rewrites a pin together with its label (an action's "# vX.Y.Z" comment,
 # an image's tag), so pins stay readable and still pick up fixes.
 #
@@ -40,17 +40,3 @@ updates:
         update-types: [minor, patch]
     commit-message:
       prefix: build
-
-  # Playwright, used by the e2e job, which on a PR drives the PR's own build in Chromium.
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      npm-minor-patch:
-        patterns: ["*"]
-        update-types: [minor, patch]
-    commit-message:
-      prefix: test

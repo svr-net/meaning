@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>meaning: C++ suites in WebAssembly</title>
+<pre id="out"></pre>
+<script type="module">
+// Runs a wasm build of a C++ suite (build.sh tests): ?m=<module>&a=<arg>&a=... ; m is run, run-st, bench or bench-st. Every line
+// goes to the console (tests/driver reads it there) and to the page; the last is "# exit N".
+const p = new URLSearchParams(location.search), out = document.getElementById('out');
+const line = s => { console.log(s); out.textContent += s + '\n'; };
+const m = p.get('m') || 'run';
+if (!/^(run|bench)(-st)?$/.test(m)) line('# exit 2');
+else if (!m.endsWith('-st') && !crossOriginIsolated) { line('not cross-origin isolated: the threaded build needs COOP/COEP headers'); line('# exit 2'); }
+else {
+  try {
+    const create = (await import(`./${m}.mjs`)).default;
+    await create({ arguments: p.getAll('a'), print: line, printErr: line, onExit: code => line(`# exit ${code}`) });
+  } catch (e) { line(String(e && e.stack || e)); line('# exit 1'); }
+}
+</script>

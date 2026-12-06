@@ -21,9 +21,32 @@ core() {  # $1 output, then extra flags
     -s EXPORTED_RUNTIME_METHODS='["FS","IDBFS","UTF8ToString","stringToUTF8","lengthBytesUTF8","HEAPU8","wasmMemory"]' \
     "$@" -o "$out"
 }
+if [ "$1" != tests ]; then
 # Workers: one per core beside the caller's, at most 15 (MEANING_MAX_WORKERS), prestarted as the pthread pool.
 POOL='Math.min(15,Math.max(1,((typeof navigator!="undefined"&&navigator.hardwareConcurrency)||4)-1))'
 core meaning-core.mjs -pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PTHREAD_POOL_SIZE="$POOL" -s MALLOC=mimalloc &
 core meaning-core-st.mjs -s ENVIRONMENT=web &
 wait %1 && wait %2
 echo "built meaning-core.mjs/.wasm (threaded) and meaning-core-st.mjs/.wasm (single-threaded)"
+exit 0
+fi
+
+# `build.sh tests` instead builds the C++ suites (tests/run.cpp) and the workload (tests/bench.cpp) as wasm programs, threaded and
+# single-threaded, in build/wasm with tests/run.html; tests/driver runs them in Chromium (make browser-test). main runs on a
+# worker (PROXY_TO_PTHREAD) so the page stays free; the FineWeb sample and index.html are embedded where the suites read them.
+mkdir -p build/wasm
+cp tests/run.html build/wasm/
+DATA="--embed-file index.html@/index.html"
+[ -d tests/data/fineweb-edu ] && DATA="$DATA --embed-file tests/data/fineweb-edu@/tests/data/fineweb-edu"
+prog() {  # $1 source, $2 output, then extra flags
+  src=$1; out=$2; shift 2
+  emcc "$src" -O3 -std=c++17 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
+    -s INITIAL_MEMORY=67108864 -s STACK_SIZE=1048576 "$@" -o "build/wasm/$out"
+}
+THREADS="-pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PROXY_TO_PTHREAD=1 -s PTHREAD_POOL_SIZE=Math.min(16,Math.max(2,(navigator.hardwareConcurrency||4)))"
+prog tests/run.cpp run.mjs $THREADS & P1=$!
+prog tests/run.cpp run-st.mjs -s ENVIRONMENT=web & P2=$!
+prog tests/bench.cpp bench.mjs $THREADS & P3=$!
+prog tests/bench.cpp bench-st.mjs -s ENVIRONMENT=web & P4=$!
+wait $P1 && wait $P2 && wait $P3 && wait $P4
+echo "built build/wasm: run, run-st, bench, bench-st (.mjs/.wasm) and run.html"

@@ -133,7 +133,8 @@ void page(int n) {
   size_t w = 0;
   for (auto& r : rows) w = std::max(w, r.first.size());
   for (auto& r : rows) printf("  %-*s  %9.1f ms\n", (int)w, r.first.c_str(), r.second);
-  printf("  output %.1f MB, results digest: %s\n", all.size() / 1048576.0, hash(all).c_str());
+  printf("  output %.1f MB\n", all.size() / 1048576.0);
+  printf("# bench digest: %d docs %s\n", n, hash(all).c_str());  // the same in every build and with any number of workers
 }
 }  // namespace
 

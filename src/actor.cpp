@@ -7,7 +7,7 @@
 //   A cell runs on whichever thread wins state CAS 0 -> 1, so one actor never runs on two threads and needs no locking for its state.
 // - Waiters spin on an atomic counter and help-drain ready cells while they wait, so progress never depends on another thread.
 //   Worker threads do the same: native builds, and wasm built with pthreads (SharedArrayBuffer; Emscripten's pthread pool runs
-//   them as Web Workers / worker_threads). A wasm build without threads runs everything inline in the caller's spin loop.
+//   them as Web Workers). A wasm build without threads runs everything inline in the caller's spin loop.
 // - Kernels: parallel_for splits an index range into chunks, one message per chunk to its own virtual actor, and the caller
 //   waits (helping). A kernel writes only the slots of its own chunk, so results come out in index order whatever ran where:
 //   every parallel pass is deterministic. Kernels nest: a chunk may launch its own parallel_for, and its waiting helps too.
@@ -143,8 +143,8 @@ inline unsigned pool_size() {
   return n > kMaxWorkers ? kMaxWorkers : n;
 }
 inline bool& pool_thread() { thread_local bool w = false; return w; }
-// Worker threads start when work is waited on and retire after ~200 ms without any, so an idle engine holds no threads (a
-// Node process can exit; the browser's Web Workers go back to Emscripten's pool) and the next kernel starts them again.
+// Worker threads start when work is waited on and retire after ~200 ms without any, so an idle engine holds no threads (the
+// browser's Web Workers go back to Emscripten's pool) and the next kernel starts them again.
 struct Pool {
   const unsigned target = pool_size();
   std::atomic<int> live{0};
