@@ -80,6 +80,11 @@ const SEL = [{}, { has_conflict: true }, { kind: 'claim', min_effective_confiden
   { as_of: commits[Math.floor(commits.length / 2)].commit }, { entity: ents[0] }, { reachable_from: { entity: ents[0], max_hops: 3 } }];
 await time(`reason: select (${SEL.length} filters)`, () => SEL.forEach(f => keep(m.reason('select', JSON.stringify(f)))));
 await time('reason: explain 100 statements', () => facts.slice(0, 100).forEach(f => keep(m.reason('explain', f.id))));
+// The page's rule-violation, conflict-lifecycle and what-if panels, and each audit category's query.
+await time('reason: rule_violations + conflicts.history', () => { keep(m.reason('rule_violations')); keep(m.reason('conflicts.history')); });
+await time('reason: impact.invalidate of 25 entities', () => ents.slice(0, 25).forEach(e => keep(m.reason('impact.invalidate', e))));
+const AQ = Object.values(m.reason('audit').queries).filter(Boolean);
+await time(`reason: audit queries (${AQ.length} selects)`, () => AQ.forEach(f => keep(m.reason('select', JSON.stringify(f)))));
 if (store.reanalyze) await time('store: reanalyze (nothing to do)', async () => keep(created(await store.reanalyze())));
 m.reason('reset');
 await time('reason: ingest_batch every doc', () => keep(m.reason('ingest_batch', docs.map(([r, t], i) => [r, 'c' + i, i, t].join('\t')).join('\x1e'))));
