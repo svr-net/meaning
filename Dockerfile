@@ -26,10 +26,10 @@ COPY build.sh ./
 COPY src/ src/
 RUN sh build.sh
 
-# Test layer: native + wasm (analyzer and git store) tests; invalidated when tests or JS wrapper change.
+# Test layer: native + wasm (analyzer, reasoner, golden set and git store) tests; invalidated when tests, the JS wrapper or the golden set change.
 FROM wasm AS test
 COPY Makefile ./
-COPY package.json meaning.js ./
+COPY package.json meaning.js golden.js ./
 COPY tests/ tests/
 # /emsdk/node is a directory shadowing `node` on PATH, so pass the binary explicitly.
 RUN make test NODE="$(ls /emsdk/node/*/bin/node)"
@@ -43,9 +43,9 @@ RUN --mount=type=secret,id=HF_TOKEN \
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
 # Built on the toolchain image (already pulled and pinned) rather than another base image.
 FROM toolchain AS pages
-COPY index.html meaning.js /pages/
+COPY index.html meaning.js golden.js /pages/
 ARG BUILD_ID=dev
-RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
+RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#'./golden.js'#'./golden.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
 
 FROM scratch AS site
 COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /

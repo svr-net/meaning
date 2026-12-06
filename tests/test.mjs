@@ -23,7 +23,7 @@ const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 // from their stored sources. If this test fails because you changed the analyzer on purpose, bump kAnalyzerVersion in
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
-const PINNED = { analyzer: '5', fingerprint: '5f5a812da14441c2' };
+const PINNED = { analyzer: '6', fingerprint: 'cf60ca15ae7be727' };
 const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-01-01 INFO start\n2025-01-02 WARN x', 'l'],
   ['By Ana Ray\nThe API uses Redis. It calls Ledger. Latency is about 200 ms in May 2025. Rollout may fail unless Billing App is ready.', 'b'],
   ['Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.\nPayment Gateway supersedes Legacy Billing.', 'u8'],
@@ -51,7 +51,10 @@ const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-0
    '$40 and 1,200 requests. In the 1970s, 8-year-olds kept data under 20 KB for GDPR, HIPAA, SOC 2, ISO 27001 and the SLA. ' +
    'Colleagues at Johns Hopkins University reported it. Retention is no more than 30 days. Errors stay below 2 percent. Please do not use the "Refresh" button.', 'a5'],
   ['Readers of Austen’s novels mention “Emma”. For more, see the U.S. report by Mr. Darcy — Ph.D. holders at Frösön Lab. I’ll ask Microsoft\'s System Centre team. ' +
-   'In 2020 Checkout Service, Auth API, Ledger DB and Search Index used Amazon.com via USB 2.0 Hub.', 'typography']];
+   'In 2020 Checkout Service, Auth API, Ledger DB and Search Index used Amazon.com via USB 2.0 Hub.', 'typography'],
+  // units and measured attributes in capitals, team words and honorifics that start a name, dotted region codes (analyzer 6)
+  ['Team Beta owns Checkout Service. Squad Nine runs Fraud Check. Dr. Lee approved it. We will set the cache TTL to 30 minutes for Checkout Service. ' +
+   'Ledger DB holds 4 TB and 512 GB of indexes; p99 latency is 80 ms and MTTR is 2 hours. CPU of Batch Job is 80%. Errors rose in the U.K. and E.U. markets.', 'a6']];
 
 for (const [bn, analyze] of Object.entries(backends)) {
   const r = analyze(DOC, 'doc1');
@@ -164,12 +167,13 @@ for (const [bn, analyze] of Object.entries(backends)) {
     assert.deepEqual(s.claims.map(c => [c.claim, c.provenance.line]), [['Alpha Service depends on Beta Service.', 2], ['Gamma Job uses Alpha Service.', 2], ['Café — Ledger DB is slow.', 3]]);
   });
   t(`${bn}: canonical ids drop possessives, quotes, dashes and the dots of initials; tags name every entity_id`, () => {
-    const r = analyze(CORPUS.at(-1)[0], 'typography');
+    const r = analyze(CORPUS.find(([, ref]) => ref === 'typography')[0], 'typography');
     const ids = r.entities.map(e => e.id);
-    for (const id of ['austen', 'emma', 'us', 'mr-darcy', 'ph.d', 'frösön-lab', 'microsoft', 'system-centre', 'amazon.com', 'checkout-service', 'auth-api', 'ledger-database', 'search-index'])
+    for (const id of ['austen', 'emma', 'mr-darcy', 'ph.d', 'frösön-lab', 'microsoft', 'system-centre', 'amazon.com', 'checkout-service', 'auth-api', 'ledger-database', 'search-index'])
       assert.ok(ids.includes(id), `${id} in ${ids}`);
     for (const id of ids) assert.match(id, /^[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*)*$/u, id);
-    assert.ok(!ids.some(id => ['for', 'in', 'i’ll', 'ill', 'i', 'readers'].includes(id)), ids.join());
+    assert.ok(!ids.some(id => ['for', 'in', 'i’ll', 'ill', 'i', 'readers', 'us', 'u.s'].includes(id)), ids.join());  // "U.S." is a region
+    assert.deepEqual(r.claims.find(c => c.claim.startsWith('For more')).scope, { region: 'US' });
     assert.deepEqual(r.claims.map(c => c.claim.split(' ').slice(0, 2).join(' ')).slice(0, 3), ['Readers of', 'For more,', 'I’ll ask']);  // no split after U.S., Mr. or Ph.D.
     const many = r.claims.find(c => c.claim.startsWith('In 2020'));
     assert.deepEqual(many.entity_ids.slice(0, 4), ['checkout-service', 'auth-api', 'ledger-database', 'search-index']);
@@ -227,6 +231,27 @@ for (const [bn, analyze] of Object.entries(backends)) {
       assert.equal(type[id], t, id);
     assert.ok(!('researchers' in type) && !('please' in type) && !('do' in type) && !('release' in type), Object.keys(type).join());
     assert.equal(analyze('We will roll out the v2 release in Q3.').entities.length, 0);
+  });
+  t(`${bn}: units and measured attributes in capitals are not entities; team words and honorifics type a name; dotted region codes are regions`, () => {
+    const a6 = analyze(CORPUS.find(([, ref]) => ref === 'a6')[0], 'a6');
+    assert.deepEqual(a6.entities.map(e => [e.id, e.type]), [['batch-job', 'job'], ['checkout-service', 'service'], ['dr-lee', 'person'], ['fraud-check', 'unknown'],
+      ['ledger-database', 'datastore'], ['squad-nine', 'team'], ['team-beta', 'team']]);  // no TTL, TB, GB, MTTR or CPU
+    const s6 = Object.fromEntries([...a6.claims, ...a6.decisions].map(x => [x.claim, x]));
+    assert.deepEqual(s6['We will set the cache TTL to 30 minutes for Checkout Service.'].entity_ids, ['checkout-service']);
+    assert.deepEqual(s6['We will set the cache TTL to 30 minutes for Checkout Service.'].quantities.map(q => [q.base_value, q.about]), [[1800, 'ttl']]);
+    assert.deepEqual(s6['Errors rose in the U.K. and E.U. markets.'].scope, { region: 'UK, EU' });
+    assert.deepEqual(s6['Team Beta owns Checkout Service.'].entity_ids, ['team-beta', 'checkout-service']);
+    assert.equal(analyze('The e.g. case stays as written.').claims[0].scope.region, undefined);  // dotted lower-case words are not codes
+  });
+
+  t(`${bn}: a ref with tabs, newlines, quotes and control characters comes back as given; apostrophes join a name; a region named twice is one`, () => {
+    const ref = 'notes\tv2\n\r"draft" \\ é \u0001';
+    assert.equal(analyze('Latency of Checkout Service is 20 ms.', ref).source.ref, ref);
+    const ob = analyze("Sean O'Brien approved the Billing API budget.");
+    assert.deepEqual(ob.entities.map(e => [e.id, e.name, e.type]), [['billing-api', 'Billing API', 'api'], ['sean-obrien', "Sean O'Brien", 'person']]);
+    assert.deepEqual(ob.claims[0].actors, [{ name: "Sean O'Brien", id: 'sean-obrien', role: 'approver' }]);
+    assert.deepEqual(analyze('Errors rose in EU and EU markets in EU.').claims[0].scope, { region: 'EU' });
+    assert.deepEqual(analyze('Errors rose in the EU and the U.S. and in the US.').claims[0].scope, { region: 'EU, US' });  // U.S. is US
   });
 }
 

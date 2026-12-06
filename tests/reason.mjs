@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { loadMeaning } from '../meaning.js';
+import { INGEST as GOLDEN_SOURCES } from '../golden.js';
 
 // A backend turns a script of [op, ...args] steps into one parsed JSON result per step (state persists within a script).
 const backends = {};
@@ -201,28 +202,36 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(o[5].length, 0);
   });
 
-  T('impact: path strength from edge weights, predicate filter, max_hops, and a report with blast radius, critical path and cycles', () => {
+  T('impact: what a change reaches (dependents, and what it constrains or blocks), path strength, predicate filter, max_hops, and a report with blast radius, critical path and cycles', () => {
     const o = B.run([ing('d1', 'c1', 1, doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Payment Gateway reportedly depends on Ledger DB.',
       'Reporting Job depends on Ledger DB.', 'Retention Policy constrains Ledger DB.', 'Ledger DB depends on Checkout Service.')),
       ['impact', 'Ledger DB', '5'], ['impact', 'Ledger DB', '5', 'constrains'], ['impact', 'Ledger DB', '1'],
-      ['impact.report', 'Ledger DB', '5'], ['impact.report', 'Ledger DB', '5', '', '', '0.7'], ['impact.report', 'Nobody Here', '3']]);
+      ['impact.report', 'Ledger DB', '5'], ['impact.report', 'Ledger DB', '5', '', '', '0.7'], ['impact.report', 'Nobody Here', '3'],
+      ['impact', 'Retention Policy', '5'], ['impact.report', 'Retention Policy', '5'], ['impact.report', 'Ledger DB', '5', '', 'in']]);
     const by = Object.fromEntries(o[1].map(r => [r.entity, r]));
-    assert.deepEqual(Object.keys(by).sort(), ['Checkout Service', 'Payment Gateway', 'Reporting Job', 'Retention Policy']);
+    // Retention Policy constrains Ledger DB: a change to Ledger DB does not reach the policy; a change to the policy reaches Ledger DB.
+    assert.deepEqual(Object.keys(by).sort(), ['Checkout Service', 'Payment Gateway', 'Reporting Job']);
     assert.equal(by['Payment Gateway'].strength, 0.6); assert.equal(by['Payment Gateway'].path[0].weight, 0.6);  // hedged: "reportedly"
+    assert.equal(by['Payment Gateway'].path[0].edge, 'Payment Gateway depends_on Ledger DB');  // each hop names its edge as written
     assert.equal(by['Checkout Service'].strength, 0.6); assert.equal(by['Reporting Job'].strength, 1);
-    assert.deepEqual(o[2].map(r => r.entity), ['Retention Policy']);
-    assert.equal(o[3].length, 3); assert.ok(o[3].every(r => r.depth === 1));
+    assert.deepEqual(o[2], []);  // Ledger DB constrains nothing
+    assert.equal(o[3].length, 2); assert.ok(o[3].every(r => r.depth === 1));
     const rep = o[4];
-    assert.equal(rep.entity, 'Ledger DB'); assert.equal(rep.reached, 4); assert.equal(rep.blast_radius, 3.2);
-    assert.deepEqual(rep.by_depth, [{ depth: 1, count: 3 }, { depth: 2, count: 1 }]);
+    assert.equal(rep.entity, 'Ledger DB'); assert.equal(rep.direction, 'affected'); assert.equal(rep.reached, 3); assert.equal(rep.blast_radius, 2.2);
+    assert.deepEqual(rep.by_depth, [{ depth: 1, count: 2 }, { depth: 2, count: 1 }]);
     assert.equal(rep.critical_path.entity, 'Checkout Service'); assert.equal(rep.critical_path.strength, 0.6);
     assert.deepEqual(rep.critical_path.path.map(h => h.predicate), ['depends_on', 'depends_on']);
     const cs = rep.nodes.find(x => x.entity === 'Checkout Service');
     assert.equal(cs.weakest_hop.from, 'Ledger DB'); assert.equal(cs.weakest_hop.to, 'Payment Gateway'); assert.equal(cs.weakest_hop.weight, 0.6);
-    assert.deepEqual(rep.nodes.find(x => x.entity === 'Retention Policy').constraints.map(h => h.predicate), ['constrains']);
     assert.deepEqual(rep.cycles, [['Ledger DB', 'Payment Gateway', 'Checkout Service', 'Ledger DB']]);
-    assert.deepEqual(o[5].nodes.map(x => x.entity).sort(), ['Reporting Job', 'Retention Policy']);  // min_strength 0.7 drops the hedged branch
+    assert.deepEqual(o[5].nodes.map(x => x.entity).sort(), ['Reporting Job']);  // min_strength 0.7 drops the hedged branch
     assert.equal(o[6].reached, 0); assert.equal(o[6].critical_path, null);
+    assert.deepEqual(o[7].map(r => [r.entity, r.depth]), [['Ledger DB', 1], ['Payment Gateway', 2], ['Reporting Job', 2], ['Checkout Service', 3]]);
+    const pol = o[8];  // every path from the policy passes its constraint
+    assert.ok(pol.nodes.every(n => n.constraints.length === 1 && n.constraints[0].edge === 'Retention Policy constrains Ledger DB'));
+    assert.deepEqual(pol.nodes.find(n => n.entity === 'Ledger DB').constraints.map(h => h.predicate), ['constrains']);
+    // An explicit direction walks every predicate that way: "in" reaches whatever points at Ledger DB, the policy included.
+    assert.deepEqual(o[9].nodes.map(n => n.entity).sort(), ['Checkout Service', 'Payment Gateway', 'Reporting Job', 'Retention Policy']);
   });
 
   T('diff: knowledge between commits as added, removed and modified claims and relations, new and resolved conflicts', () => {
@@ -403,15 +412,20 @@ for (const [bn, B] of Object.entries(backends)) {
   const run4 = (...steps) => B.run([...KB4, ...steps]).slice(KB4.length);
 
   T('proofs: every answer carries a tree of steps with rules, confidence, supporting records, penalties and open conflicts', () => {
-    const [imp, trust, conf, stale, prof] = run4(['ask', 'What depends on Ledger DB?'], ['ask', 'Can I trust Checkout Service?'], ['ask', 'Any conflicts?'],
-      ['ask', 'What is stale?'], ['ask', 'Tell me about Ledger DB']);
+    const [imp, trust, conf, stale, prof, pol] = run4(['ask', 'What depends on Ledger DB?'], ['ask', 'Can I trust Checkout Service?'], ['ask', 'Any conflicts?'],
+      ['ask', 'What is stale?'], ['ask', 'Tell me about Ledger DB'], ['ask', 'What is affected by Retention Policy?']);
     const p = imp.proof;
     assert.equal(p.conclusion, imp.answer); assert.deepEqual(p.rules, ['edge', 'transitive_dependency']);
-    assert.deepEqual(p.steps.map(s => [s.claim, s.rule, s.confidence]), [['Changing Ledger DB affects Payment Gateway', 'edge', 0.6], ['Changing Ledger DB affects Retention Policy', 'edge', 1],
+    // Changing Ledger DB affects what depends on it; the policy that constrains it is not affected by it.
+    assert.deepEqual(p.steps.map(s => [s.claim, s.rule, s.confidence]), [['Changing Ledger DB affects Payment Gateway', 'edge', 0.6],
       ['Changing Ledger DB affects Checkout Service', 'transitive_dependency', 0.6]]);
-    assert.deepEqual(p.steps[2].steps.map(s => s.claim), ['Payment Gateway depends_on Ledger DB', 'Checkout Service depends_on Payment Gateway']);
+    assert.deepEqual(p.steps[1].steps.map(s => s.claim), ['Payment Gateway depends_on Ledger DB', 'Checkout Service depends_on Payment Gateway']);
     assert.equal(p.confidence, 0.6);  // the weakest thing it asserts
-    assert.deepEqual(p.penalties.map(x => [x.type, x.edge]), [['weak_edge', 'Payment Gateway depends_on Ledger DB'], ['constraint_on_path', 'Retention Policy constrains Ledger DB']]);
+    assert.deepEqual(p.penalties.map(x => [x.type, x.edge]), [['weak_edge', 'Payment Gateway depends_on Ledger DB']]);
+    // Changing the policy reaches Ledger DB and everything that depends on it, each path through the constraint.
+    assert.deepEqual(pol.proof.steps.map(s => [s.claim, s.confidence]), [['Changing Retention Policy affects Ledger DB', 1],
+      ['Changing Retention Policy affects Payment Gateway', 0.6], ['Changing Retention Policy affects Checkout Service', 0.6]]);
+    assert.deepEqual(pol.proof.penalties.map(x => [x.type, x.edge]), [['constraint_on_path', 'Retention Policy constrains Ledger DB'], ['weak_edge', 'Payment Gateway depends_on Ledger DB']]);
     assert.ok(p.support.every(e => e.source_ref && e.commit && e.provenance.length > 0));
     assert.equal(trust.proof.steps.length, 5);  // one per claim about Checkout Service
     const lat = trust.proof.steps.find(s => s.claim === 'Latency of Checkout Service is 200 ms.');
@@ -613,7 +627,7 @@ for (const [bn, B] of Object.entries(backends)) {
 
   T('select: polarity, actor, standard, grounded, confidence below, expiry, aging, outdated, stale dependencies, client; every result says why; audit queries list exactly its records', () => {
     const X = ing('a5', 'c5', 5, doc('2025-03-02', 'Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.', 'Security (Priya) flagged a PCI-DSS rule.',
-      'The proposal was approved by Priya.', 'Checkout Service does not use Redis on iOS clients.'));
+      'The proposal was approved by Priya.', 'Checkout Service does not use Redis on iOS clients.', 'Load Test Report contradicts Metrics Pipeline.'));
     const o = run4(X, ['select', '{"polarity":"negative"}'], ['select', '{"actor":"priya"}'], ['select', '{"actor_role":"owner"}'], ['select', '{"standard":"pci"}'],
       ['select', '{"grounded":false}'], ['select', '{"scope":{"client":"ios"}}'], ['select', '{"stale_dependency":true}'], ['select', '{"kind":["decision","caveat"],"outdated":true}'],
       ['select', '{"polarity":"sideways"}'], ['select', '{"date":"someday","expired":true}'], ['audit'], ['audit', '2027-01-01']).slice(1);
@@ -633,13 +647,15 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.deepEqual([o[8].error, o[9].error], ['polarity is positive or negative', 'bad date']);
     // Every statement carries its effective confidence, what supersedes it and what it conflicts with.
     for (const r of o.slice(0, 8)) for (const f of r.facts) assert.ok('effective_confidence' in f && 'superseded_by' in f && Array.isArray(f.conflicts_with) && Array.isArray(f.why), f.text);
+    // A contradiction stated outright is an open conflict, and its query selects the statement that says it.
+    assert.deepEqual(o[10].open_conflicts.filter(c => c.type === 'asserted').map(c => [c.entities, c.b]), [[['Load Test Report', 'Metrics Pipeline'], null]]);
     // Each audit category's query selects exactly the records the category lists.
     for (const a of o.slice(10)) {
       const cats = Object.entries(a.queries).filter(([, q]) => q);
       const sel = run4(X, ...cats.map(([, q]) => ['select', JSON.stringify({ ...q, limit: 1000 })])).slice(1);
       cats.forEach(([cat, q], i) => {
         const got = [...sel[i].facts.map(f => f.id), ...sel[i].edges.map(e => e.id)].sort();
-        const listed = a[cat].flatMap(x => cat.endsWith('conflicts') || cat === 'context_differences' ? [x.a && x.b ? x.a.id : null, x.b ? x.b.id : null]
+        const listed = a[cat].flatMap(x => cat.endsWith('conflicts') || cat === 'context_differences' ? [x.a ? x.a.id : null, x.b ? x.b.id : null]
           : cat === 'stale_dependencies' ? [x.evidence.id] : cat === 'rule_violations' ? [x.statement.id] : [(x.fact || x).id]).filter(Boolean);
         assert.deepEqual(got, [...new Set(listed)].sort(), `${cat}: ${JSON.stringify(q)}`);
       });
@@ -655,8 +671,8 @@ for (const [bn, B] of Object.entries(backends)) {
       ['profile', 'select'], ['actors', 'select'], ['actors', 'select'], ['actors', 'select'], ['supersession', 'select']]);
     assert.deepEqual(o[0].query.args, { entity: 'Checkout Service', conflict_status: 'open' });
     assert.equal(o[0].items.length, 1); assert.deepEqual(o[0].items[0].status, 'open');
-    assert.deepEqual(o[1].items.map(i => [i.entity, i.depth]), [['Payment Gateway', 1], ['Retention Policy', 1], ['Checkout Service', 2]]);
-    assert.deepEqual(o[1].query.args, { entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks', direction: 'in', max_hops: 5 });
+    assert.deepEqual(o[1].items.map(i => [i.entity, i.depth]), [['Payment Gateway', 1], ['Checkout Service', 2]]);
+    assert.deepEqual(o[1].query.args, { entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks', direction: 'affected', max_hops: 5 });
     assert.ok(o[3].items.every(i => i.effective_confidence <= i.base_confidence));
     assert.deepEqual(o[5].items.map(i => [i.name, i.role]), [['Priya', 'approver']]); assert.deepEqual(o[5].query.args, { actor_role: 'approver' });
     assert.deepEqual(o[6].items.map(i => [i.name, i.role]), [['Marcus', 'owner'], ['Team Beta', 'owner']]);
@@ -674,6 +690,79 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.deepEqual([ow[2].facts.length, ow[2].edges.length], [0, 0]);
     assert.deepEqual(ow[3].edges.map(e => [`${e.subject} ${e.predicate} ${e.object}`, e.why]), [['Team Beta owns Billing API', ['actor Team Beta (owner)']]]);
     assert.deepEqual([ow[4].facts.map(f => f.why[0]), ow[4].edges.length], [['actor Marcus (approver)'], 0]);
+  });
+
+  T('records and filters must be well-formed JSON: a malformed one is refused whole; escapes decode, a surrogate pair to one character', () => {
+    // \u escapes (two- and three-byte UTF-8), a surrogate pair (four bytes), lone surrogates (U+FFFD; a high one before a plain \u
+    // stands alone), quotes, backslash, slash and the control escapes.
+    const rec = JSON.stringify({ source: { ref: 'esc' }, claims: [{ claim: 'X', tags: ['Payment Gateway'], scope: {} }] })
+      .replace('"X"', '"Caf\\u00e9 \\u65e5 \\ud83d\\ude00 \\ud83d \\ud83d\\u0041 \\"q\\" \\\\ \\/ \\t\\n\\r\\b\\f end"');
+    const bad = ['{"claims":[{"claim":"A "q" end"}]}', '{"claims":[{"claim":"ok"', '{"claims":[{"claim":"x\\u00"}]}', '{"claims":[]} trailing', '{"claims":[1,]}',
+      '{"claims" []}', '{"claims":[{"claim":"a\\qb"}]}', '[]', 'nope', ''];
+    const filters = ['{"entity":', '{"entity" "x"}', '{"entity":"A"} x', '{"entity":"A",}', '{"kind":["claim" "decision"]}', '{"min_confidence":.}'];
+    const o = B.run([...bad.map(r => ['add', 'c0', 1, r]), ['stats'], ['add', 'c1', 1, rec], ['select', ' {"entity":"Payment Gateway"} '], ...filters.map(f => ['select', f]),
+      ['semdiff', rec, '{"claims":['], ['semdiff', rec, rec + ',']]);
+    assert.deepEqual(o.slice(0, bad.length), bad.map(() => ({ error: 'bad record' })));
+    assert.equal(o[bad.length].facts, 0);  // nothing of a refused record is kept
+    const sel = o[bad.length + 2];
+    assert.deepEqual(sel.facts.map(f => f.text), ['Café 日 😀 � �A "q" \\ / \t\n\r\b\f end']);
+    assert.deepEqual(o.slice(bad.length + 3, bad.length + 3 + filters.length), filters.map(() => ({ error: 'bad filter' })));
+    assert.deepEqual(o.slice(-2), [{ error: 'bad record' }, { error: 'bad record' }]);
+  });
+
+  T('time windows end the day after their last day; an observation is dated by the end of its window, no later than its source', () => {
+    const at = String(Date.parse('2025-02-01T00:00:00Z') / 1000);
+    const S = ['Uptime of Svc One was 99% in H1 2024.', 'Uptime of Svc Two was 98% in H2 2024.', 'Uptime of Svc Three was 97% in December 2024.',
+      'Uptime of Svc Four was 96% in November 2024.', 'Uptime of Svc Five was 95% on 2024-12-31.', 'Uptime of Svc Six was 94% in 2023.',
+      'Uptime of Svc Seven was 93% in Q4 2024.', 'Uptime of Svc Eight was 92% from January 2024 to March 2024.', 'Uptime of Svc Nine was 91% since March 2024.',
+      'Uptime of Svc Ten was 90% in Q1 2025.'];
+    const o = B.run([...S.map((x, i) => ing('w' + i, 'c' + i, at, 'Date: 2025-02-01\n' + x)),
+      ...['2024-07-01', '2024-12-31', '2025-01-01'].map(d => ['select', JSON.stringify({ expired: true, date: d })]), ['supersessions', '0', '2025-03-03']]).slice(S.length);
+    const expired = r => r.facts.map(f => `${f.text.match(/\d+%/)[0]} ${f.why[0]}`);
+    assert.deepEqual(expired(o[0]), ['99% window 2024-H1 ended 2024-07-01', '94% window 2023 ended 2024-01-01', '92% window 2024-01..2024-03 ended 2024-04-01']);
+    assert.deepEqual(expired(o[1]), ['99% window 2024-H1 ended 2024-07-01', '96% window 2024-11 ended 2024-12-01', '94% window 2023 ended 2024-01-01',
+      '92% window 2024-01..2024-03 ended 2024-04-01']);
+    assert.deepEqual(expired(o[2]).map(x => x.split(' ')[0]), ['99%', '98%', '97%', '96%', '95%', '94%', '93%', '92%']);  // "since" has no end; Q1 2025 is not over
+    assert.ok(expired(o[2]).includes('98% window 2024-H2 ended 2025-01-01') && expired(o[2]).includes('95% window 2024-12-31 ended 2025-01-01'));
+    // Ages on 2025-03-03: H2 2024, December 2024 and the day 2024-12-31 all date from 2024-12-31 (62 days), H1 2024 from 2024-06-30 (246);
+    // an open window and one not over yet date from their source (2025-02-01: 30).
+    const age = Object.fromEntries(o[3].soft.filter(x => x.kind === 'aging').map(x => [x.entities[0], x.age_days]));
+    assert.deepEqual([age['Svc Two'], age['Svc Three'], age['Svc Five'], age['Svc One'], age['Svc Nine'], age['Svc Ten']], [62, 62, 62, 246, 30, 30]);
+  });
+
+  T('semdiff: a relation that becomes denied or retracted is modified (its polarity), not removed and added', () => {
+    const v1 = B.analyze('Archive Job depends on Payment Gateway. Ledger DB blocks Archive Job.', 'a');
+    const v2 = B.analyze('Archive Job does not depend on Payment Gateway. Ledger DB no longer blocks Archive Job.', 'a');
+    const [d] = B.run([['semdiff', JSON.stringify(v1), JSON.stringify(v2)]]);
+    assert.deepEqual([d.added_relations.length, d.removed_relations.length], [0, 0]);
+    assert.deepEqual(d.modified_relations.map(m => [`${m.after.subject} ${m.after.predicate} ${m.after.object}`, m.after.negation, m.changes]),
+      [['Archive Job depends_on Payment Gateway', 'not', [{ field: 'polarity', from: 'positive', to: 'negative' }]],
+        ['Ledger DB blocks Archive Job', 'no_longer', [{ field: 'polarity', from: 'positive', to: 'negative' }]]]);
+  });
+
+  T('over the golden sources: reachable_from selects statements about what a change reaches; explain names the update that overrides; old observations age in ask; history of an entity', () => {
+    const G = GOLDEN_SOURCES;
+    const id450 = B.run([...G, ['select', '{"text":"450 ms"}']]).at(-1).facts[0].id;
+    const o = B.run([...G, ['select', JSON.stringify({ reachable_from: { entity: 'Retention Policy', direction: 'affected' }, kind: 'claim', text: 'latency' })],
+      ['explain', id450], ['ask', 'What changed about Checkout Service?'],
+      ing('old', 'c10', String(Date.parse('2025-06-06T00:00:00Z') / 1000), 'Date: 2025-06-06\nUptime of Batch Job was 90% in 2023.'), ['ask', 'What is stale?']]).slice(G.length);
+    // A change to the policy reaches Ledger DB, Payment Gateway and Checkout Service: Checkout Service's latency statements.
+    assert.deepEqual(o[0].facts.map(f => [f.text, f.why.at(-1)]), [['Latency of Checkout Svc is 450 ms.', 'about Checkout Service, reachable from Retention Policy'],
+      ['Latency of Checkout Service is now 250 ms.', 'about Checkout Service, reachable from Retention Policy']]);
+    assert.equal(o[1].proof.steps[0].steps.at(-1).rule, 'supersession.update');
+    assert.match(o[1].proof.steps[0].steps.at(-1).claim, /^Overridden by "Latency of Checkout Service is now 250 ms\." @c5/);
+    // Every source that says something about Checkout Service; only demo/arch has two versions.
+    assert.deepEqual(o[2].query, { op: 'history', args: { sources: ['demo/arch', 'demo/cache', 'demo/ops', 'demo/org', 'demo/plan', 'demo/review'] } });
+    assert.deepEqual(o[2].items.map(i => [i.source_ref, i.commit, i.modified]), [['demo/arch', 'c5', 2]]);
+    assert.match(o[2].answer, /demo\/ops has a single version\./);
+    // "in 2023" dates from 2023-12-31; the newest dated statement is demo/slo's (2025-06-05): 522 days, past the 365-day threshold.
+    assert.deepEqual(o[4].proof.steps.filter(s => s.rule === 'aging').map(s => s.claim), ['"Uptime of Batch Job was 90% in 2023." is 522 days old']);
+    assert.match(o[4].answer, /Aging: "Uptime of Batch Job was 90% in 2023\." \[old\] is 522 days old\./);
+  });
+
+  T('rule bounds: "over" is a strict lower bound, so the bound itself breaks it', () => {
+    const [r] = B.run([ing('r', 'c1', 1, 'Uptime of Ledger DB must be over 99%. Uptime of Ledger DB was 99% in May. Uptime of Ledger DB was 99.5% in June.'), ['rule_violations']]).slice(1);
+    assert.deepEqual(r.violations.map(v => [v.certainty, v.statement.text, v.allowed.comparator, v.allowed.base_value]), [['definite', 'Uptime of Ledger DB was 99% in May.', '>', 99]]);
   });
 
   T('unknown op and empty store are safe', () => {
@@ -694,6 +783,17 @@ if (backends.wasm && backends.native) t('traverse/impact rebuilt from the compac
   const w = backends.wasm.run(steps), nat = backends.native.run(steps);
   assert.deepEqual(w, nat);
   assert.ok(w[2].length > 3 && w[2].some(r => r.depth >= 3));
+});
+
+// The native CLI prints the compact form too: rebuilt the way the wasm wrapper does it, it is the plain JSON.
+if (backends.native) t('native: traverse.compact and impact.compact rebuild to the plain traverse and impact', () => {
+  const g = 'Edge Proxy depends on Auth API. Edge Proxy depends on Cart API. Auth API depends on User DB. Cart API depends on User DB. User DB depends on Edge Proxy.';
+  const q = [['impact', 'User DB', '5'], ['traverse', 'Edge Proxy', 'depends_on', 'out', '4'], ['impact', 'Nobody', '3']];
+  const o = backends.native.run([ing('g', 'c1', 1, g), ...q, ...q.map(([op, ...a]) => [op + '.compact', ...a])]).slice(1);
+  const expand = ({ hops, nodes }) => { const via = []; return nodes.map(([entity, depth, parent, hop, strength], i) => {
+    via[i] = parent < 0 ? [hops[hop]] : [...via[parent], hops[hop]]; return { entity, depth, strength, path: via[i] }; }); };
+  q.forEach((_, i) => assert.deepEqual(expand(o[q.length + i]), o[i]));
+  assert.ok(o[0].length >= 3 && o[q.length].hops.length < o[0].reduce((n, r) => n + r.path.length, 0));  // each hop once
 });
 
 console.log(n, 'tests passed');
