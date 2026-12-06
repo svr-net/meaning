@@ -1,4 +1,6 @@
-// Lock-free virtual-actor runtime for the reasoning layer. Included by reason.cpp (same translation unit / wasm module).
+// Lock-free virtual-actor runtime for the whole engine (analyzer, reasoner, store). Included once by meaning.cpp (one
+// translation unit / wasm module).
+#pragma once
 // - Mailboxes are intrusive Treiber stacks of malloc'd messages (unmanaged memory) pushed with compare-exchange; the owner drains
 //   with one exchange(nullptr) and reverses to get FIFO, so there is no ABA hazard and no lock anywhere.
 // - A virtual actor is addressed by an id, hashed to a shard cell that is activated lazily (CAS nullptr -> cell, loser frees).
@@ -128,7 +130,10 @@ inline bool help() {
 #ifdef ACTOR_THREADS
 // Workers: one per hardware thread beside the caller's, at most kMaxWorkers (the wasm build's pthread pool holds that many),
 // or MEANING_WORKERS when set (natively; 0 runs everything on the caller).
-constexpr unsigned kMaxWorkers = 15;
+#ifndef MEANING_MAX_WORKERS
+#define MEANING_MAX_WORKERS 15
+#endif
+constexpr unsigned kMaxWorkers = MEANING_MAX_WORKERS;
 inline unsigned pool_size() {
   unsigned hw = std::thread::hardware_concurrency();
   unsigned n = hw > 1 ? hw - 1 : 0;
@@ -137,31 +142,41 @@ inline unsigned pool_size() {
 #endif
   return n > kMaxWorkers ? kMaxWorkers : n;
 }
+inline bool& pool_thread() { thread_local bool w = false; return w; }
+// Worker threads start when work is waited on and retire after ~200 ms without any, so an idle engine holds no threads (a
+// Node process can exit; the browser's Web Workers go back to Emscripten's pool) and the next kernel starts them again.
 struct Pool {
-  std::vector<std::thread> threads;
-  std::atomic<bool> stop{false};
-  Pool() {
-    const unsigned n = pool_size();
-    for (unsigned i = 0; i < n; i++)
-      threads.emplace_back([this] {
-        int idle = 0;
-        while (!stop.load(std::memory_order_relaxed)) {
-          if (!inline_only().load(std::memory_order_relaxed) && help()) { idle = 0; continue; }
-          if (++idle < 2000) relax();
-          else std::this_thread::sleep_for(std::chrono::microseconds(idle < 20000 ? 50 : 1000));
-        }
-      });
+  const unsigned target = pool_size();
+  std::atomic<int> live{0};
+  void loop() {
+    pool_thread() = true;
+    auto idle_since = std::chrono::steady_clock::now();
+    int idle = 0;
+    for (;;) {
+      if (!inline_only().load(std::memory_order_relaxed) && help()) { idle = 0; idle_since = std::chrono::steady_clock::now(); continue; }
+      if (++idle < 2000) { relax(); continue; }
+      if (std::chrono::steady_clock::now() - idle_since > std::chrono::milliseconds(200)) break;
+      std::this_thread::sleep_for(std::chrono::microseconds(idle < 20000 ? 50 : 1000));
+    }
+    live.fetch_sub(1, std::memory_order_acq_rel);
   }
-  ~Pool() { stop = true; for (auto& t : threads) t.join(); }
+  void ensure() {
+    int n = live.load(std::memory_order_acquire);
+    while (n < (int)target)
+      if (live.compare_exchange_weak(n, n + 1, std::memory_order_acq_rel)) { std::thread([this] { loop(); }).detach(); n++; }
+  }
 };
-inline int workers() { static Pool p; return (int)p.threads.size(); }
+inline Pool& pool() { static Pool* p = new Pool(); return *p; }  // never destroyed: detached threads may still be retiring
+inline int workers() { return (int)pool().target; }
+inline void wake() { if (!pool_thread()) pool().ensure(); }  // only callers start workers (a worker never spawns threads)
 #else
 inline int workers() { return 0; }
+inline void wake() {}
 #endif
 
 // Spin until every message counted in `done` has been handled; the waiter itself drains ready actors while it spins.
 inline void wait(std::atomic<long>& done) {
-  workers();
+  wake();
   while (done.load(std::memory_order_acquire) != 0) {
     if (!help()) { stats().spins++; relax(); }
   }

@@ -17,6 +17,19 @@
 
 #include "meaning.cpp"
 
+#include <sys/stat.h>
+#include <unistd.h>
+// Emscripten's in-memory FS (3.1.64) leaves a file replaced by rename() in its name lookup table: once the new file is
+// unlinked, lookups find the old one again. libgit2 updates a ref by renaming its lock file over it, so deleting a branch
+// that had commits failed ("still present") and its name stayed taken. The link step wraps rename (-Wl,--wrap=rename):
+// unlinking a file target first makes rename replace it.
+extern "C" int __real_rename(const char* from, const char* to);
+extern "C" int __wrap_rename(const char* from, const char* to) {
+  struct stat st;
+  if (lstat(to, &st) == 0 && !S_ISDIR(st.st_mode)) unlink(to);
+  return __real_rename(from, to);
+}
+
 namespace {
 constexpr const char* kPrefix = "meaning: ";
 git_repository* g_repo = nullptr;
@@ -361,6 +374,10 @@ const char* store_reanalyze(const char* ref) {
   int n = 0;
   bool ok = git_treebuilder_new(&tb, g_repo, head_tree) == 0;
   if (!ok) fail("treebuilder");
+  // Read every stored source (libgit2: this thread), analyze them all in one parallel kernel (one source per task; each
+  // analysis runs its own kernels), then write the new records in tree order.
+  struct Job { std::string base, raw, json, out; };
+  std::vector<Job> jobs;
   for (size_t i = 0; ok && i < git_tree_entrycount(head_tree); i++) {
     const git_tree_entry* e = git_tree_entry_byindex(head_tree, i);
     const std::string name = git_tree_entry_name(e);
@@ -368,13 +385,18 @@ const char* store_reanalyze(const char* ref) {
     const std::string base = name.substr(0, name.size() - 4);
     git_oid json_id;
     if ((!only.empty() && base != only) || !entry_id(head_tree, base + ".json", &json_id)) continue;
-    std::string raw, json;
-    ok = read_blob(git_tree_entry_id(e), raw) && read_blob(&json_id, json);
-    if (!ok) break;
-    Parser p(json);  // the ref as recorded ("source:<hash>" when it was put without one: analyze_impl gives the same result)
-    ok = insert(tb, base + ".json", analyze_impl(raw, p.val().at("source").at("ref").s));
-    n++;
+    Job j{base, "", "", ""};
+    ok = read_blob(git_tree_entry_id(e), j.raw) && read_blob(&json_id, j.json);
+    if (ok) jobs.push_back(std::move(j));
   }
+  if (ok)
+    actor::parallel_for(jobs.size(), 1, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        Parser p(jobs[i].json);  // the ref as recorded ("source:<hash>" when it was put without one: analyze_impl gives the same result)
+        jobs[i].out = analyze_impl(jobs[i].raw, p.val().at("source").at("ref").s);
+      }
+    });
+  for (size_t i = 0; ok && i < jobs.size(); i++) { ok = insert(tb, jobs[i].base + ".json", jobs[i].out); n++; }
   if (ok && !only.empty() && n == 0) { g_err = "no stored source"; ok = false; }
   if (ok)
     result = commit_tree(tb, head, head_tree, std::string(kPrefix) + "reanalyze " + (only.empty() ? std::string("all sources") : std::string(ref)) +
@@ -415,12 +437,13 @@ const char* store_reason_load() {
     std::vector<Step> steps;
     for (auto& kv : g_vi.by_base) for (size_t i = 0; i < kv.second.size(); i++) steps.push_back({kv.second[i].seq, &kv.first, i});
     std::sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) { return a.seq != b.seq ? a.seq < b.seq : *a.base < *b.base; });  // tree order within a commit
-    auto add = [](const git_oid* record, const std::string& commit, long long time) {
-      std::string json;
-      if (!read_blob(record, json)) return;
-      Parser p(json);
-      J j = p.val();
-      if (j.t == 'o') add_record(g_kb, j, commit, (long)time);
+    // Three stages: read every version's record from git (libgit2: this thread), parse them all in one parallel kernel, then
+    // add them to the reasoner in history order.
+    struct Load { std::string json, commit; long long time; J rec; };
+    std::vector<Load> loads;
+    auto add = [&](const git_oid* record, const std::string& commit, long long time) {
+      Load l{"", commit, time, J()};
+      if (read_blob(record, l.json)) loads.push_back(std::move(l));
     };
     for (const Step& st : steps) {
       const auto& vs = g_vi.by_base[*st.base];
@@ -439,6 +462,8 @@ const char* store_reason_load() {
       const std::string name = git_tree_entry_name(e);
       if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) add(git_tree_entry_id(e), "", 0);
     }
+    actor::parallel_for(loads.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Parser p(loads[i].json); loads[i].rec = p.val(); } });
+    for (auto& l : loads) if (l.rec.t == 'o') add_record(g_kb, l.rec, l.commit, (long)l.time);
   }
   git_tree_free(head_tree); git_commit_free(head);
   return ok ? ret(reason_impl("stats", "")) : nullptr;

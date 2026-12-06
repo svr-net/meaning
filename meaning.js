@@ -1,4 +1,8 @@
-// Tiny async wrapper over meaning-core.wasm (analyzer + libgit2 git store). Shared by index.html and tests.
+// Thin async wrapper over meaning-core (analyzer, reasoner and libgit2 git store, all C++ in one WebAssembly module): it only
+// moves strings and bytes across and keeps store calls in order. Shared by index.html and tests.
+// The threaded build (meaning-core.mjs) runs the engine's actor kernels on Web Workers / worker_threads over shared memory; where
+// SharedArrayBuffer is unavailable (a page that is not cross-origin isolated) the single-threaded build (meaning-core-st.mjs)
+// runs the same kernels on the calling thread. Results are identical either way.
 
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad }.
 //   analyze(text, ref) -> record (sync)
@@ -16,16 +20,10 @@
 //   merges only when that preview is clean (or forced). store.branches() lists them, store.deleteBranch(name) removes one.
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
-  const createMeaning = opts.factory || (await import(opts.module || './meaning-core.mjs')).default;
+  const threads = typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
+  const createMeaning = opts.factory || (await import(opts.module || (threads ? './meaning-core.mjs' : './meaning-core-st.mjs'))).default;
   const M = await createMeaning(opts.moduleOptions || {});
-  // Emscripten's in-memory FS (3.1.64) leaves a file replaced by rename() in its name lookup table: once the new file is
-  // unlinked, lookups find the old one again. libgit2 updates a ref by renaming its lock file over it, so deleting a branch
-  // that had commits failed ("still present") and its name stayed taken. Unlinking the target first makes rename replace it.
-  const rename = M.FS.rename;
-  M.FS.rename = (from, to) => {
-    try { if (!M.FS.isDir(M.FS.lstat(to).mode)) M.FS.unlink(to); } catch { /* no target: nothing to replace */ }
-    return rename(from, to);
-  };
+  const heap = () => new Uint8Array(M.wasmMemory.buffer);  // a fresh view: another thread may have grown the memory
   const cstr = s => { const n = M.lengthBytesUTF8(s) + 1, p = M._malloc(n); M.stringToUTF8(s, p, n); return p; };
   const withStr = (s, fn) => { const p = cstr(s); try { return fn(p); } finally { M._free(p); } };
   const text = p => p ? M.UTF8ToString(p) : null;
@@ -84,7 +82,7 @@ export async function loadMeaning(opts = {}) {
           const push = (str, final = false) => {
             str = carry + str; carry = '';
             if (!final && str && (str.charCodeAt(str.length - 1) & 0xfc00) === 0xd800) { carry = str.slice(-1); str = str.slice(0, -1); }
-            const b = encoder.encode(str), p = M._malloc(b.length + 1); M.HEAPU8.set(b, p);
+            const b = encoder.encode(str), p = M._malloc(b.length + 1); heap().set(b, p);
             try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
           };
           for await (const c of chunks(source)) push(typeof c === 'string' ? c : decoder.decode(c, { stream: true }));
@@ -99,7 +97,7 @@ export async function loadMeaning(opts = {}) {
       // The raw source exactly as put, or null (also for records stored before sources were kept, until put again).
       source: ref => on(branch, () => {
         const p = withStr(ref, r => M._store_source(r));
-        return p ? new TextDecoder().decode(M.HEAPU8.subarray(p, p + M._store_ret_len())) : null;
+        return p ? new TextDecoder().decode(heap().slice(p, p + M._store_ret_len())) : null;
       }),
       // Re-analyzes stored sources (one ref, or all) with this analyzer; returns the commit id or 'unchanged'.
       reanalyze: (ref = '') => on(branch, async () => {

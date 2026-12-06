@@ -74,3 +74,6 @@ tests/data/
 
 # npm (playwright for the page e2e test)
 node_modules/
+meaning-core-st.wasm
+meaning-core-st.mjs
+meaning-core.worker.mjs

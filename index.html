@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Meaning: raw data to reusable knowledge</title>
+<script src="coi.js"></script>
 <style>
 body{font:15px system-ui,sans-serif;max-width:960px;margin:2em auto;padding:0 1em}
 :root{color-scheme:light dark}
@@ -80,7 +81,7 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <button id="goldrun" disabled>Check answers against the golden set</button> <label style="display:inline"><input type="checkbox" id="goldfail" style="width:auto"> failures only</label> <small id="goldnote"></small>
 <div id="golden"></div>
 <h3>Performance diagnostics</h3>
-<p><small>Walks and pipelines (conflict scan, multi-hop traversal, batch ingest) run as virtual actors in C++: lock-free mailboxes, compare-exchange scheduling, spin-wait barriers on unmanaged memory. In this WebAssembly build there are no threads, so actors run inline in the caller's spin loop (workers = 0); native builds add worker threads. Results are identical either way.</small></p>
+<p><small>The whole engine runs on virtual actors in C++: lock-free mailboxes, compare-exchange scheduling, spin-wait barriers on unmanaged memory. Every heavy pass is a parallel kernel over them (analysis per sentence and per source, guardrail walks and qualification, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing). This page loads the threaded WebAssembly build when it is cross-origin isolated (coi.js), so kernels run on Web Workers over shared memory with SIMD; otherwise the single-threaded build runs the same kernels on the page's thread. Results are identical either way. <span id="threads"></span></small></p>
 <button id="bench" disabled>Run benchmark</button> <span id="benchnote"></span>
 <div id="perf"></div>
 <script type="module">
@@ -376,6 +377,7 @@ function showEvolution() {
 }
 function showPerf(b) {
   const p = reason('perf');
+  $('threads').textContent = p.workers ? `This build: threaded, ${p.workers} workers + the page's thread.` : 'This build: single-threaded (the page is not cross-origin isolated).';
   $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Messages</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
     `<p><small>Workers: ${p.workers} · sent ${p.sent} · handled ${p.handled} · actors activated ${p.activations} · schedules ${p.schedules} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
     (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Actor messages</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');

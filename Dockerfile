@@ -8,6 +8,8 @@ FROM emscripten/emsdk:3.1.64@sha256:8847dad4171ebc8a53d9ae5cda86a2546ef5b2e68834
 WORKDIR /app
 
 # libgit2 compiled to WebAssembly (static lib + headers in /opt/libgit2-wasm). Only invalidated by a version bump.
+# Built with atomics (-pthread) and SIMD so it links into the threaded core (shared memory); it is still only called from one
+# thread (THREADSAFE=OFF: the store serializes its calls).
 # v1.9.0, fetched by its commit: git verifies the content against the commit id, so it cannot change under the tag.
 FROM toolchain AS libgit2
 ARG LIBGIT2_COMMIT=338e6fb681369ff0537719095e22ce9dc602dbf0
@@ -16,7 +18,7 @@ RUN cd /tmp/libgit2 && mkdir build && cd build \
     && emcmake cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DBUILD_CLI=OFF -DBUILD_EXAMPLES=OFF \
        -DUSE_HTTPS=OFF -DUSE_SSH=OFF -DUSE_NTLMCLIENT=OFF -DUSE_GSSAPI=OFF -DUSE_NSEC=OFF -DTHREADSAFE=OFF -DUSE_ICONV=OFF \
        -DREGEX_BACKEND=builtin -DUSE_BUNDLED_ZLIB=ON -DUSE_HTTP_PARSER=builtin -DUSE_SHA1=CollisionDetection -DUSE_SHA256=Builtin \
-       -DCMAKE_INSTALL_PREFIX=/opt/libgit2-wasm \
+       -DCMAKE_C_FLAGS="-pthread -msimd128" -DCMAKE_INSTALL_PREFIX=/opt/libgit2-wasm \
     && emmake make -j"$(nproc)" install \
     && rm -rf /tmp/libgit2
 

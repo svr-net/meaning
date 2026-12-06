@@ -3249,7 +3249,7 @@ std::string bench(int n) {
     s = std::to_string(nc) + ":" + std::to_string(reach.size()) + ":" + std::to_string(h);
   };
   std::string s1, s2; double t1, t2; uint64_t m1, r1, p1, h1, m2, r2, p2, h2;
-  actor::workers();
+  actor::wake();
   actor::inline_only() = true;
   sig(s1, t1, m1, r1, p1, h1);
   actor::inline_only() = false;
