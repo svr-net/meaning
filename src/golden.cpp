@@ -63,7 +63,9 @@ const Preset kPresets[] = {
    "270 ms is past the 250 ms p99 TTFT budget: a definite breach, so the merge gate blocks it (230 ms only ran short of headroom)."},
   {"router-loop", "Test: Router Model trains on its own logs", "infer/loop", "Eval Pipeline retrains Llama Server nightly.",
    "Eval Pipeline retrains Llama Server nightly. Router Model feeds Router Logs. Router Logs feed Router Model.",
-   "Router Model's outputs feed back into it with no retraining cadence or version: an unbounded loop, which blocks the merge. The nightly Llama Server loop stays healthy."}};
+   "Router Model's outputs feed back into it with no retraining cadence or version: an unbounded loop, which blocks the merge. The nightly Llama Server loop stays healthy."},
+  {"scope-error-rate", "Test: scope sre's error rate to APAC", "demo/sre", "Error rate of Payment Gateway is 3%.", "Error rate of Payment Gateway is 3% in APAC.",
+   "sre's unscoped 3% may describe ops's EU traffic, an open conflict. Scoped to APAC it is a different region: a context difference, so the conflict resolves and the merge is clean."}};
 
 bool preset_source(const std::string& id, std::string& ref, std::string& text) {
   for (auto& p : kPresets) {
@@ -629,6 +631,10 @@ std::vector<Case> cases() {
      "A caveat is no violation: dropping it introduces and resolves nothing (the figures it discounted only gain confidence).",
      {gate("true"), C("introduced", kinds("introduced"), "eq", "[]"), C("resolved", kinds("resolved"), "eq", "[]"),
       C("change", [](const J& r) { return at(r, "change"); }, "has", "['removed', 'baseline is skewed']")});
+  cf("cf-resolve", "scope-error-rate", "What if sre's 3% error rate is for APAC?",
+     "ops says 2% in EU, sre an unscoped 3% that may cover EU too: an open scope-overlap conflict. 3% in APAC differs from EU by region, so the conflict resolves and nothing new is introduced.",
+     {gate("true"), C("introduced", kinds("introduced"), "eq", "[]"), C("resolved", kinds("resolved"), "eq", "['conflict']"),
+      C("resolved conflict", [](const J& r) { return at(r, "resolved.0.conflict_type"); }, "eq", "'scope_overlap'")});
   cf("cf-ttft", "ttft-breach", "What if the p99 TTFT of Llama Server is 270 ms?",
      "The budget caps the p99 TTFT at 250 ms (0.25 s); 270 ms is past it, a definite breach the merge gate blocks. At 230 ms it only ran short of the 20% headroom.",
      {gate("false"), C("introduced", kinds("introduced"), "eq", "['rule_violation']"),
@@ -722,6 +728,15 @@ std::vector<Case> cases() {
   iask("i-ask-loops", "Is the feedback loop healthy?", "As in loops: the nightly retraining loop is versioned, so healthy.",
        {routed("loops"), C("items", [](const J& r) { return map(at(r, "items"), [](const J& i) { return str(S(i, "status") + ": " + S(i, "loop")); }); }, "eq",
                            "['healthy: Eval Pipeline -> Llama Server -> Trace Store -> Eval Pipeline']")});
+  v.push_back({"g-graph", "Impact", "What does Ledger DB's neighbourhood look like?", {"graph", "Ledger DB", "2"},
+    "Two hops around Ledger DB. Its impact walk's critical path runs back through the hedged \"reportedly\" dependency (0.6) to Checkout Service; "
+    "review retracted the blocks relation, Team Beta's ownership replaced Team Alpha's, and the Redis and Archive Job denials are drawn as denials, not walked.",
+    {C("critical path", [](const J& r) { return map(filter(at(r, "edges"), [](const J& e) { return S(e, "critical") == "true"; }), [](const J& e) { return at(e, "text"); }); }, "same",
+       "['Checkout Service depends_on Payment Gateway', 'Payment Gateway depends_on Ledger DB']"),
+     C("not current", [](const J& r) { return map(filter(at(r, "edges"), [](const J& e) { return S(e, "status") != "active" && S(e, "status") != "hedged"; }), [](const J& e) { return str(S(e, "status") + ": " + S(e, "text")); }); }, "same",
+       "['retracted: Ledger DB blocks Archive Job', 'superseded: Team Alpha owns Checkout Service', 'denied: Checkout Service not uses Redis', 'denied: Archive Job not depends_on Payment Gateway']"),
+     C("affected", [](const J& r) { return map(filter(at(r, "nodes"), [](const J& n) { return S(n, "role") == "affected"; }), [](const J& n) { return str(S(n, "name") + " " + S(n, "strength")); }); }, "same",
+       "['Archive Job 0.6', 'Payment Gateway 0.6', 'Checkout Service 0.6']")}, ""});
   inf("i-audit", "What does an audit of the inference workspace find?", {"audit"},
       "Three budget risks, two stale caches, two trade-off risks (the competing optimizations and the INT4 quality bar), no unhealthy loop. None of these blocks a merge, so it is ok; "
       "the engineering notes in main are not part of it.",

@@ -938,7 +938,7 @@ TEST("reason: counterfactual: a hypothesis on a throwaway fork reports what it i
   EQS(S(o[5], "error"), "unknown preset");
   EQJ(at(o[6], "summary"), at(o[0], "summary"));  // the store is as it was
   EQN(at(o[7], "facts").a.size() + at(o[7], "relationships").a.size(), 1, js(o[7]));  // and so is the caller's fork
-  EQ(map(o[8], [](const J& p) { return at(p, "id"); }), "['cache-ttl-30m', 'cache-ttl-10m', 'retract-skew', 'billing-cycle', 'ttft-breach', 'router-loop']");
+  EQ(map(o[8], [](const J& p) { return at(p, "id"); }), "['cache-ttl-30m', 'cache-ttl-10m', 'retract-skew', 'billing-cycle', 'ttft-breach', 'router-loop', 'scope-error-rate']");
   OK(every(o[8], [](const J& p) { return !S(p, "text").empty() && (starts(S(p, "ref"), "demo/") || starts(S(p, "ref"), "infer/")); }));
 }
 TEST("reason: merge gate: a fork that closes a dependency cycle is blocked; one that breaks the cycle resolves it") {
@@ -1072,6 +1072,31 @@ TEST("reason: loops: a dependency cycle is static and blocking; feedback with no
   EQ(st(o[1]), "['static blocking: [\"Alpha Job\",\"Beta Job\"]', 'adaptation_loop unbounded: [\"Tag Logs\",\"Tagger Model\"]']");
   EQ(st(o[4]), "['static blocking: [\"Alpha Job\",\"Beta Job\"]', 'adaptation_loop conflicting: [\"Tag Logs\",\"Tagger Model\"]']");
   EQN(D(o[4], "unhealthy"), 2);
+}
+
+TEST("reason: graph: statuses, the critical path and a layered layout (edges point to later layers, no two nodes share a place); stats keep to the workspace") {
+  auto o = run({ing("a", "c1", 1, doc("2026-01-01", {"Web App depends on Auth Service.", "Auth Service reportedly depends on User DB.", "Cron Job blocks Web App.",
+                                                      "Web App does not depend on Mail Service."})),
+                ing("b", "c2", 2, doc("2026-01-02", {"Cron Job no longer blocks Web App.", "User DB depends on Web App."})),
+                ing("n", "c3", 3, "Workspace: lab\nDate: 2026-01-03\nProbe Tool depends on Lab DB.\n"),
+                {"graph", "User DB", "3"}, {"graph", "Nobody"}, {"stats"}, {"workspace", "lab"}, {"stats"}, {"graph", "Web App"}});
+  const J& g = o[3];
+  auto st = [](const J& g) { return map(at(g, "edges"), [](const J& e) { return str(S(e, "status") + ": " + S(e, "text")); }); };
+  EQ(st(g), "['active: Web App depends_on Auth Service', 'hedged: Auth Service depends_on User DB', 'retracted: Cron Job blocks Web App',"
+            " 'denied: Web App not depends_on Mail Service', 'active: User DB depends_on Web App']");
+  EQ(map(filter(at(g, "edges"), [](const J& e) { return js(at(e, "critical")) == "true"; }), [](const J& e) { return at(e, "text"); }),
+     "['Web App depends_on Auth Service', 'Auth Service depends_on User DB']");  // User DB <- Auth Service (0.6) <- Web App
+  std::map<std::string, std::pair<double, double>> at_;
+  std::set<std::pair<double, double>> places;
+  for (auto& n : at(g, "nodes").a) { at_[S(n, "name")] = {D(n, "x"), D(n, "y")}; places.insert({D(n, "x"), D(n, "y")}); }
+  EQN(places.size(), at_.size());
+  for (auto& e : at(g, "edges").a)
+    if ((S(e, "status") == "active" || S(e, "status") == "hedged") && js(at(e, "back")) != "true") OK(at_[S(e, "from")].first < at_[S(e, "to")].first, js(e));
+  EQN(at(g, "edges").a.size() - filter(at(g, "edges"), [](const J& e) { return js(at(e, "cycle")) == "true"; }).a.size(), 2);  // the three depends_on edges form a cycle
+  EQS(S(o[4], "error"), "unknown entity");
+  OK(!includes(at(o[5], "entities"), "Probe Tool") && includes(at(o[5], "entities"), "Web App"));
+  EQ(at(o[7], "entities"), "['Lab DB', 'Probe Tool']");
+  EQS(S(o[8], "error"), "unknown entity");  // main's entity, from the lab workspace
 }
 
 }  // namespace reason_test
