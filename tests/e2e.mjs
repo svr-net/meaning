@@ -622,5 +622,108 @@ try {
     assert.deepEqual(at('select', '{"standard":"PCI DSS"}').facts.map(f => f.text), ['Security (Priya) flagged a PCI-DSS rule.']);
     assert.deepEqual(at('select', '{"actor":"Priya"}').facts.map(f => f.why[0]), ['actor Priya (flagged_by)', 'actor Priya (approver)']);
   });
+  // Counterfactual branches: a fresh module and repository, so the store above is untouched.
+  await t('branches: a counterfactual is a git branch; puts on it leave main truth alone', async () => {
+    const m = await loadMeaning({ module }), s = await m.openStore({ path: '/cf' });
+    await assert.rejects(s.branch('what-if'), /empty store/);
+    const c1 = await s.put('arch', 'Date: 2025-01-01\nCheckout Service depends on Ledger DB. Latency of Checkout Service must not exceed 300 ms.');
+    assert.equal(await s.branch('what-if'), c1);
+    await assert.rejects(s.branch('what-if'), /branch exists/);
+    await assert.rejects(s.branch('bad..name'), /bad branch name/);
+    const b = s.on('what-if');
+    assert.equal(b.name, 'what-if');
+    const c2 = await b.put('metrics', 'service,latency_ms\nCheckout Service,450\n');
+    assert.match(c2, /^[0-9a-f]{40}$/);
+    assert.equal(await s.get('metrics'), null);  // main does not see the branch's source
+    assert.equal((await b.get('metrics')).source.format, 'table');
+    assert.equal(await b.source('metrics'), 'service,latency_ms\nCheckout Service,450\n');
+    assert.deepEqual((await collect(b.list())).map(r => r.source.ref).sort(), ['arch', 'metrics']);
+    assert.deepEqual((await collect(s.list())).map(r => r.source.ref), ['arch']);
+    assert.deepEqual((await collect(b.log('metrics'))).map(v => v.commit), [c2]);
+    assert.deepEqual((await collect(s.log('metrics'))), []);
+    const names = (await s.branches()).map(x => [x.name, x.head, x.ahead, x.behind]);
+    assert.deepEqual(names, [['master', true, 0, 0], ['what-if', false, 1, 0]]);
+    await assert.rejects(s.on('missing').put('x', 'X uses Y.'), /no such branch: missing/);
+    // reasonLoad of a view loads the branch's history; of the store, main's
+    await m.reasonLoad(b);
+    const onBranch = m.reason('rule_violations');
+    assert.equal(onBranch.violations.length, 1);
+    await m.reasonLoad(s);
+    assert.equal(m.reason('rule_violations').violations.length, 0);
+  });
+  await t('what-if: the preview diffs meaning, finds the violations a merge would add, measures impact, and keeps the fork to explore', async () => {
+    const m = await loadMeaning({ module }), s = await m.openStore({ path: '/cf' });
+    await s.put('arch', 'Date: 2025-01-01\nCheckout Service depends on Ledger DB. Latency of Checkout Service must not exceed 300 ms.');
+    await s.branch('slow');
+    const tip = await s.on('slow').put('metrics', 'service,latency_ms\nCheckout Service,450\n');
+    const w = await s.whatIf('slow');
+    assert.equal(w.branch, 'slow'); assert.equal(w.into, 'master'); assert.equal(w.tip, tip); assert.equal(w.ahead, 1); assert.equal(w.behind, 0);
+    assert.deepEqual(w.sources, ['metrics']); assert.deepEqual(w.conflicts, []);
+    assert.deepEqual(w.diff.added_claims.map(c => c.text), ['Checkout Service latency is 450 ms.']);
+    assert.equal(w.diff.added_claims[0].commit, tip);
+    assert.equal(w.violations.length, 1); assert.equal(w.violations[0].type, 'rule_violation'); assert.equal(w.violations[0].certainty, 'definite');
+    assert.ok(w.touched.includes('Checkout Service'), w.touched.join());
+    assert.ok(w.impact.some(i => i.entity === 'Checkout Service' && typeof i.blast_radius === 'number' && typeof i.main_blast_radius === 'number'));
+    assert.equal(w.mergeable, false);
+    // The reasoner holds main truth and the counterfactual as its fork.
+    assert.equal(m.reason('rule_violations').violations.length, 0);
+    assert.equal(m.reason('fork.rule_violations').violations.length, 1);
+    assert.match(m.reason('fork.ask', 'What violates a rule?').answer, /450 ms/);
+    // A clean branch: a new dependency, nothing broken.
+    await s.branch('cache');
+    await s.on('cache').put('cache', 'Checkout Service uses Redis Cache.');
+    const ok = await s.whatIf('cache');
+    assert.deepEqual(ok.violations, []); assert.equal(ok.mergeable, true);
+    assert.deepEqual(ok.diff.added_relations.map(r => `${r.subject} ${r.predicate} ${r.object}`), ['Checkout Service uses Redis Cache']);
+  });
+  await t('merge: gated by the preview; a merge commit with two parents; history reads it as one version per source', async () => {
+    const m = await loadMeaning({ module }), s = await m.openStore({ path: '/cf' });
+    const c1 = await s.put('arch', 'Date: 2025-01-01\nCheckout Service depends on Ledger DB. Latency of Checkout Service must not exceed 300 ms.');
+    await s.branch('slow'); await s.branch('cache'); await s.branch('edit');
+    const t1 = await s.on('slow').put('metrics', 'service,latency_ms\nCheckout Service,450\n');
+    await s.on('slow').put('metrics', 'service,latency_ms\nCheckout Service,460\n');  // two commits on the branch
+    await s.on('cache').put('cache', 'Checkout Service uses Redis Cache.');
+    // refused: violations (unless forced), nothing to merge, a source both sides changed
+    const no = await s.merge('slow');
+    assert.equal(no.merged, false); assert.equal(no.reason, 'violations'); assert.equal(no.preview.violations.length, 1);
+    assert.equal(await s.get('metrics'), null);
+    await s.branch('empty');
+    assert.equal((await s.merge('empty')).reason, 'nothing to merge');
+    const clean = await s.merge('cache');
+    assert.equal(clean.merged, true); assert.equal(clean.forced, false); assert.deepEqual(clean.sources, ['cache']);
+    assert.equal((await s.get('cache')).source.ref, 'cache');
+    const forced = await s.merge('slow', { force: true });
+    assert.equal(forced.merged, true); assert.equal(forced.forced, true); assert.equal(forced.violations.length, 1);
+    assert.match((await s.get('metrics')).claims[0].claim, /460 ms/);
+    // the merge is one version of each source, at the merge commit, on main's first-parent history
+    assert.deepEqual((await collect(s.log('metrics'))).map(v => v.commit), [forced.commit]);
+    assert.deepEqual((await collect(s.log('arch'))).map(v => v.commit), [c1]);
+    assert.deepEqual((await collect(s.on('slow').log('metrics'))).length, 2);
+    assert.notEqual(forced.commit, t1);
+    // the reasoner was reloaded from main: the merged violation is now main truth
+    assert.equal(m.reason('rule_violations').violations.length, 1);
+    assert.deepEqual(m.reason('commits').map(c => c.commit), [c1, clean.commit, forced.commit]);
+    // a source edited differently on both sides is a conflict
+    await s.on('edit').put('arch', 'Checkout Service depends on Billing DB.');
+    await s.put('arch', 'Checkout Service depends on Audit DB.');
+    const cf = await s.merge('edit', { force: true });
+    assert.equal(cf.merged, false); assert.equal(cf.reason, 'conflict'); assert.deepEqual(cf.preview.conflicts, ['arch']);
+    // branches can be deleted, except the one HEAD is on; plain git reads the result
+    await s.deleteBranch('cache');
+    await assert.rejects(s.deleteBranch('master'), /HEAD/);
+    await assert.rejects(s.deleteBranch('cache'), /no such branch/);
+    // a deleted name is free again (the ref file a commit replaced by rename must not linger in the wasm FS)
+    assert.equal(await s.branch('cache'), (await s.branches()).find(b => b.head).commit);
+    await s.deleteBranch('cache');
+    assert.deepEqual((await s.branches()).map(x => x.name), ['edit', 'empty', 'master', 'slow']);
+    const dir = mkdtempSync(`${tmpdir()}/meaning-cf-`);
+    try {
+      for (const f of await s.exportFiles()) { mkdirSync(dirname(`${dir}/${f.path}`), { recursive: true }); writeFileSync(`${dir}/${f.path}`, f.data); }
+      gitIn(dir, 'fsck', '--strict');
+      assert.equal(gitIn(dir, 'rev-list', '--parents', '-n', '1', forced.commit).split(' ').length, 3);  // commit + two parents
+      assert.match(gitIn(dir, 'log', '-1', '--format=%B', forced.commit), /merge slow[\s\S]*violations: 1\nforced: yes/);
+      assert.equal(gitIn(dir, 'branch', '--format=%(refname:short)').split('\n').sort().join(), 'edit,empty,master,slow');
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   console.log(`${n} e2e tests passed`);
 } finally { rmSync(repo, { recursive: true, force: true }); }

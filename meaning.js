@@ -8,10 +8,24 @@
 //     over stored sources in one commit that is not a version.
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
 //   reasonLoad(store) -> replays the store's version history into the reasoner (see below).
+// Counterfactuals are git branches: store.branch(name, from?) creates one (from HEAD, another branch or a commit) and
+//   store.on(name) is the same store API acting on that branch (put, get, source, reanalyze, list, log; reasonLoad(view)
+//   loads its history). store.whatIf(name) previews merging it into HEAD: the semantic diff, the violations it would add,
+//   the impact on what it touches and the sources both sides changed; the reasoner is left holding HEAD's knowledge with the
+//   counterfactual as its fork, so reason('fork.ask', ...) and the other fork ops explore it. store.merge(name, { force })
+//   merges only when that preview is clean (or forced). store.branches() lists them, store.deleteBranch(name) removes one.
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
   const createMeaning = opts.factory || (await import(opts.module || './meaning-core.mjs')).default;
   const M = await createMeaning(opts.moduleOptions || {});
+  // Emscripten's in-memory FS (3.1.64) leaves a file replaced by rename() in its name lookup table: once the new file is
+  // unlinked, lookups find the old one again. libgit2 updates a ref by renaming its lock file over it, so deleting a branch
+  // that had commits failed ("still present") and its name stayed taken. Unlinking the target first makes rename replace it.
+  const rename = M.FS.rename;
+  M.FS.rename = (from, to) => {
+    try { if (!M.FS.isDir(M.FS.lstat(to).mode)) M.FS.unlink(to); } catch { /* no target: nothing to replace */ }
+    return rename(from, to);
+  };
   const cstr = s => { const n = M.lengthBytesUTF8(s) + 1, p = M._malloc(n); M.stringToUTF8(s, p, n); return p; };
   const withStr = (s, fn) => { const p = cstr(s); try { return fn(p); } finally { M._free(p); } };
   const text = p => p ? M.UTF8ToString(p) : null;
@@ -52,10 +66,16 @@ export async function loadMeaning(opts = {}) {
     }
     const encoder = new TextEncoder();
 
-    const store = {
-      async put(ref, source) {
-        const release = await lock();
-        try {
+    // Runs fn with the store acting on `branch` ("" = HEAD), under the lock.
+    const on = async (branch, fn) => {
+      const release = await lock();
+      try { withStr(branch, p => check(M._store_use(p))); return await fn(); } finally { M._store_use(0); release(); }
+    };
+    const json = out => { if (out === null) throw new Error(text(M._store_error())); return JSON.parse(out); };
+    const view = branch => ({
+      name: branch || null,  // the branch a view acts on (null: HEAD)
+      put: (ref, source) => on(branch, async () => {
+        {
           withStr(ref, p => check(M._store_put_begin(p)));
           // A chunk may split a character: bytes mid-sequence (decoded as a stream) or a string between the two halves of a
           // surrogate pair (the high half is carried to the next piece), so every piece is re-encoded whole.
@@ -73,44 +93,55 @@ export async function loadMeaning(opts = {}) {
           if (out === null) throw new Error(text(M._store_error()));
           await sync();
           return out;
-        } finally { release(); }
-      },
-      async get(ref) {
-        const release = await lock();
-        try { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); } finally { release(); }
-      },
+        }
+      }),
+      get: ref => on(branch, () => { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); }),
       // The raw source exactly as put, or null (also for records stored before sources were kept, until put again).
-      async source(ref) {
-        const release = await lock();
-        try {
-          const p = withStr(ref, r => M._store_source(r));
-          return p ? new TextDecoder().decode(M.HEAPU8.subarray(p, p + M._store_ret_len())) : null;
-        } finally { release(); }
-      },
+      source: ref => on(branch, () => {
+        const p = withStr(ref, r => M._store_source(r));
+        return p ? new TextDecoder().decode(M.HEAPU8.subarray(p, p + M._store_ret_len())) : null;
+      }),
       // Re-analyzes stored sources (one ref, or all) with this analyzer; returns the commit id or 'unchanged'.
-      async reanalyze(ref = '') {
-        const release = await lock();
-        try {
-          const out = withStr(ref, p => text(M._store_reanalyze(p)));
-          if (out === null) throw new Error(text(M._store_error()));
-          await sync();
-          return out;
-        } finally { release(); }
-      },
+      reanalyze: (ref = '') => on(branch, async () => {
+        const out = withStr(ref, p => text(M._store_reanalyze(p)));
+        if (out === null) throw new Error(text(M._store_error()));
+        await sync();
+        return out;
+      }),
+      // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {
         const release = await lock();
         try {
+          withStr(branch, p => check(M._store_use(p)));
           check(M._store_list_begin());
           for (let o; (o = text(M._store_next())) !== null;) { yield JSON.parse(o); await Promise.resolve(); }
-        } finally { release(); }
+        } finally { M._store_use(0); release(); }
       },
       async *log(ref) {
         const release = await lock();
         try {
+          withStr(branch, p => check(M._store_use(p)));
           withStr(ref, p => check(M._store_log_begin(p)));
           for (let o; (o = text(M._store_next())) !== null;) { const [commit, time] = o.split(' '); yield { commit, time: +time }; await Promise.resolve(); }
-        } finally { release(); }
+        } finally { M._store_use(0); release(); }
       },
+    });
+    const store = {
+      ...view(''),
+      on: name => { const v = view(name); loaders.set(v, () => on(name, () => json(text(M._store_reason_load())))); return v; },
+      branches: () => on('', () => json(text(M._store_branches()))),
+      branch: (name, from = '') => on('', async () => {
+        const a = cstr(name), b = cstr(from);
+        try { const o = text(M._store_branch_create(a, b)); if (o === null) throw new Error(text(M._store_error())); await sync(); return o; }
+        finally { M._free(a); M._free(b); }
+      }),
+      deleteBranch: name => on('', async () => { withStr(name, p => check(M._store_branch_delete(p))); await sync(); }),
+      whatIf: name => on('', () => withStr(name, p => json(text(M._store_whatif(p))))),
+      merge: (name, { force = false } = {}) => on('', async () => {
+        const r = withStr(name, p => json(text(M._store_merge(p, force ? 1 : 0))));
+        if (r.merged) await sync();
+        return r;
+      }),
       async exportFiles() {
         const release = await lock();
         try {
@@ -126,10 +157,7 @@ export async function loadMeaning(opts = {}) {
       },
       async close() { const release = await lock(); try { await sync(); M._store_close(); } finally { release(); } },
     };
-    loaders.set(store, async () => {
-      const release = await lock();
-      try { const o = text(M._store_reason_load()); if (o === null) throw new Error(text(M._store_error())); return JSON.parse(o); } finally { release(); }
-    });
+    loaders.set(store, () => on('', () => json(text(M._store_reason_load()))));
     return store;
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.

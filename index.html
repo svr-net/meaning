@@ -70,6 +70,11 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <h3>Ask</h3>
 <input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button>
 <div id="qs"></div><div id="ans"></div>
+<h3>Counterfactuals</h3>
+<p><small>Branch the store to try a hypothesis: new figures, a changed rule, a dependency removed. A branch is a git branch: sources stored on it leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in (open conflicts, stale dependencies, broken rule bounds), its impact on what it touches, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced, and records the gate in the merge commit.</small></p>
+<input id="cf-name" placeholder="new branch name, e.g. what-if-latency" style="width:16em"><button id="cf-new" disabled>Branch from main</button>
+<button id="cf-put" disabled>Store the source above on</button> <select id="cf-target"></select>
+<div id="cf-list"></div><div id="cf-out"></div>
 <h3>Golden set</h3>
 <p><small>Questions about the demo sources with answers worked out by hand (<code>golden.js</code>; each says what its answer rests on). Running it loads the demo sources into a fresh copy of the reasoner, so your store is not touched, asks every question and compares each answer with its golden answer: what it should be, what came back, and what is missing or extra.</small></p>
 <button id="goldrun" disabled>Check answers against the golden set</button> <label style="display:inline"><input type="checkbox" id="goldfail" style="width:auto"> failures only</label> <small id="goldnote"></small>
@@ -470,6 +475,59 @@ $('goldrun').onclick = async () => {
   } catch (e) { $('golden').innerHTML = `<p class="warn">Golden set failed to run: ${esc(e.message)}</p>`; $('goldnote').textContent = ''; }
   $('goldrun').disabled = false;
 };
+// ---- counterfactual branches ----
+async function showBranches() {
+  const bs = (await store.branches()).filter(b => !b.head);
+  $('cf-target').innerHTML = bs.map(b => `<option>${esc(b.name)}</option>`).join('');
+  $('cf-put').disabled = !bs.length;
+  $('cf-list').innerHTML = bs.length ? '<table><tr><th>Branch</th><th>Ahead of main</th><th>Behind main</th><th></th></tr>' + bs.map(b =>
+    `<tr><td><code>${esc(b.name)}</code></td><td>${b.ahead}</td><td>${b.behind}</td><td><button data-cf="whatif" data-b="${esc(b.name)}">What if</button>` +
+    `<button data-cf="merge" data-b="${esc(b.name)}">Merge</button><button data-cf="force" data-b="${esc(b.name)}">Force merge</button>` +
+    `<button data-cf="delete" data-b="${esc(b.name)}">Delete</button></td></tr>`).join('') + '</table>' : '<small>No branches yet.</small>';
+}
+function whatIfHtml(w) {
+  const d = w.diff, claims = (xs, sign) => xs.map(c => `<li>${sign} ${quote(c)}</li>`).join('');
+  const rels = (xs, sign) => xs.map(x => `<li>${sign} ${esc(x.subject)} ${x.polarity === 'negative' ? 'not ' : ''}${esc(x.predicate)} ${esc(x.object)} ${ref(x)}</li>`).join('');
+  const viol = w.violations.map(v => `<li class="warn">${esc(v.type.replace(/_/g, ' '))}${v.certainty ? ' (' + esc(v.certainty) + ')' : ''}: ${esc(v.explanation || v.reason || (v.a && v.b ? v.a.text + ' / ' + v.b.text : v.edge || JSON.stringify(v)))}</li>`).join('');
+  const imp = w.impact.map(i => `<tr><td>${esc(i.entity)}</td><td>${i.main_reached} → ${i.reached}</td><td>${i.main_blast_radius} → ${i.blast_radius}</td></tr>`).join('');
+  return `<p><b>${esc(w.branch)}</b> into <b>${esc(w.into)}</b>: ${w.ahead} commit(s) ahead, ${w.behind} behind; sources: ${w.sources.map(esc).join(', ') || 'none'}. ` +
+    (w.mergeable ? '<b>Clean: can merge.</b>' : '<b class="warn">Not clean.</b>') + '</p>' +
+    (w.conflicts.length ? `<p class="warn">Edited differently on both sides: ${w.conflicts.map(esc).join(', ')}</p>` : '') +
+    `<h4>Violations a merge would bring in</h4>${viol ? '<ul>' + viol + '</ul>' : '<small>none</small>'}` +
+    `<h4>What changes in meaning</h4><ul>${claims(d.added_claims, '+')}${claims(d.removed_claims, '−')}${d.modified_claims.map(m => `<li>~ ${esc(m.before.text)} → ${esc(m.after.text)}</li>`).join('')}` +
+    `${rels(d.added_relations, '+')}${rels(d.removed_relations, '−')}</ul>` +
+    `<h4>Impact on what it touches</h4>${imp ? '<table><tr><th>Entity</th><th>Reached (main → branch)</th><th>Blast radius (main → branch)</th></tr>' + imp + '</table>' : '<small>none</small>'}` +
+    `<p><input id="cf-q" placeholder="Ask the counterfactual, e.g. What violates a rule?" style="width:24em"><button id="cf-ask">Ask on branch</button></p><div id="cf-ans"></div>`;
+}
+$('cf-new').onclick = async () => {
+  try { const c = await store.branch($('cf-name').value.trim()); $('status').textContent = `Branched ${$('cf-name').value.trim()} at ${c.slice(0, 8)}`; $('cf-name').value = ''; await showBranches(); }
+  catch (e) { $('status').textContent = 'Branch: ' + e.message; }
+};
+$('cf-put').onclick = async () => {
+  const b = $('cf-target').value, r = analyze($('src').value, $('ref').value.trim()).source.ref;
+  try { const c = await store.on(b).put(r, $('src').value); $('status').textContent = c === 'unchanged' ? `Unchanged on ${b}.` : `Committed ${c.slice(0, 8)} on ${b}`; await showBranches(); }
+  catch (e) { $('status').textContent = 'Store on branch: ' + e.message; }
+};
+$('cf-list').onclick = async e => {
+  const k = e.target.dataset.cf, b = e.target.dataset.b;
+  if (!k) return;
+  try {
+    if (k === 'whatif') { $('cf-out').innerHTML = whatIfHtml(await store.whatIf(b)); }
+    else if (k === 'delete') { await store.deleteBranch(b); $('cf-out').innerHTML = ''; }
+    else {
+      const r = await store.merge(b, { force: k === 'force' });
+      $('cf-out').innerHTML = r.merged ? `<p>Merged <b>${esc(b)}</b> as ${r.commit.slice(0, 8)}${r.forced ? ` <span class="warn">(forced past ${r.violations.length} violation(s))</span>` : ''}.</p>`
+        : `<p class="warn">Not merged: ${esc(r.reason)}.</p>` + whatIfHtml(r.preview);
+      if (r.merged) await showStore(); else await reasonLoad(store);
+    }
+    await showBranches();
+  } catch (err) { $('status').textContent = 'Branch: ' + err.message; }
+};
+$('cf-out').onclick = e => {
+  if (e.target.id !== 'cf-ask') return;
+  const a = reason('fork.ask', $('cf-q').value);
+  $('cf-ans').innerHTML = a.error ? `<p class="warn">${esc(a.error)}</p>` : `<p>${esc(a.answer)}</p>`;
+};
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { lastText = $('src').value; last = analyze(lastText, $('ref').value.trim()); render(last); $('save').disabled = false; };
 $('save').onclick = async () => {
@@ -495,6 +553,6 @@ $('reanalyze').onclick = async () => {
 };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

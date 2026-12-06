@@ -4,6 +4,10 @@
 // analyses without creating versions, so an analyzer upgrade never looks like an edit. Repositories written before .src files
 // existed keep working: a record's source.hash identifies its source, and putting the same source again stores the .src file.
 // The C API is incremental so the JS wrapper can stream: put as begin/chunk/end, list and log as pull iterators.
+// Counterfactuals are git branches (refs/heads/<name>): store_use selects the branch every other call acts on ("" is HEAD,
+// main truth), store_whatif previews what merging a branch into HEAD would change in meaning (semantic diff, the violations
+// it would introduce, the impact on what it touches, sources edited on both sides), and store_merge makes the merge commit
+// only when that preview is clean (or forced). History is read along first parents, so a merge is one version per source.
 #include <git2.h>
 
 #include <algorithm>
@@ -16,6 +20,8 @@
 namespace {
 constexpr const char* kPrefix = "meaning: ";
 git_repository* g_repo = nullptr;
+std::string g_branch;       // the branch calls act on ("" = HEAD)
+std::string g_last_commit;  // the newest commit store_reason_load added a version from ("" none)
 std::string g_err, g_ret;  // g_ret backs every returned pointer until the next call
 
 // put state
@@ -47,11 +53,18 @@ void iter_reset() {
   g_it_tree = nullptr; g_it_index = 0; g_it_versions.clear();
 }
 
-// Loads HEAD commit and tree; returns 0 if present, 1 if the repo is empty, -1 on error.
+// The reference calls act on: HEAD, or the selected branch.
+std::string cur_ref() { return g_branch.empty() ? "HEAD" : "refs/heads/" + g_branch; }
+
+// Loads the current branch's commit and tree; returns 0 if present, 1 if the repo is empty, -1 on error (also: no such branch).
 int load_head(git_commit** commit, git_tree** tree) {
   git_oid id;
   *commit = nullptr; *tree = nullptr;
-  if (git_reference_name_to_id(&id, g_repo, "HEAD") != 0) return 1;
+  if (git_reference_name_to_id(&id, g_repo, cur_ref().c_str()) != 0) {
+    if (g_branch.empty()) return 1;
+    g_err = "no such branch: " + g_branch;
+    return -1;
+  }
   if (git_commit_lookup(commit, g_repo, &id) < 0 || git_commit_tree(tree, *commit) < 0) return fail("head");
   return 0;
 }
@@ -215,6 +228,7 @@ bool index_update(const git_oid* head) {
   g_vi.by_base.clear();
   git_revwalk* walk = nullptr;
   if (git_revwalk_new(&walk, g_repo) < 0 || git_revwalk_push(walk, head) < 0) { fail("revwalk"); git_revwalk_free(walk); return false; }
+  git_revwalk_simplify_first_parent(walk);  // a merged branch is one version per source, at its merge commit
   git_oid id;
   long long k = 0;  // commits read, newest first
   while (git_revwalk_next(&id, walk) == 0) {
@@ -235,7 +249,7 @@ bool index_update(const git_oid* head) {
   return true;
 }
 
-// Commits the treebuilder's tree on HEAD. Returns the commit id, "unchanged" if the tree equals HEAD's, or NULL on error.
+// Commits the treebuilder's tree on the current branch. Returns the commit id, "unchanged" if the tree equals HEAD's, or NULL on error.
 const char* commit_tree(git_treebuilder* tb, git_commit* head, git_tree* head_tree, const std::string& msg) {
   git_oid tree_oid, commit_oid;
   if (git_treebuilder_write(&tree_oid, tb) < 0) { fail("tree"); return nullptr; }
@@ -246,7 +260,7 @@ const char* commit_tree(git_treebuilder* tb, git_commit* head, git_tree* head_tr
   const git_commit* parents[1] = {head};
   if (git_tree_lookup(&tree, g_repo, &tree_oid) < 0) fail("tree lookup");
   else if (git_signature_now(&sig, "meaning", "meaning@localhost") < 0) fail("signature");
-  else if (git_commit_create(&commit_oid, g_repo, "HEAD", sig, sig, nullptr, msg.c_str(), tree, head ? 1 : 0, parents) < 0) fail("commit");
+  else if (git_commit_create(&commit_oid, g_repo, cur_ref().c_str(), sig, sig, nullptr, msg.c_str(), tree, head ? 1 : 0, parents) < 0) fail("commit");
   else {
     char hex[GIT_OID_MAX_HEXSIZE + 1];
     git_oid_tostr(hex, sizeof hex, &commit_oid);
@@ -287,6 +301,7 @@ int store_open(const char* path) {
 void store_close() {
   iter_reset();
   g_vi = VersionIndex();
+  g_branch.clear();
   if (g_repo) git_repository_free(g_repo);
   g_repo = nullptr;
   git_libgit2_shutdown();
@@ -389,6 +404,7 @@ const char* store_source(const char* ref) {
 const char* store_reason_load() {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   reason_impl("reset", "");
+  g_last_commit.clear();
   git_commit* head; git_tree* head_tree;
   const int rc = load_head(&head, &head_tree);
   if (rc < 0) return nullptr;
@@ -415,6 +431,7 @@ const char* store_reason_load() {
       char hex[GIT_OID_MAX_HEXSIZE + 1];
       git_oid_tostr(hex, sizeof hex, &v.commit);
       add(&record, hex, v.time);
+      g_last_commit = hex;
     }
     // A record no version accounts for (history that could not be read) is still known, without a commit, as before.
     for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
@@ -442,7 +459,11 @@ int store_log_begin(const char* ref) {
   iter_reset();
   if (!g_repo) { g_err = "store not open"; return -1; }
   git_oid head;
-  if (git_reference_name_to_id(&head, g_repo, "HEAD") != 0) return 0;
+  if (git_reference_name_to_id(&head, g_repo, cur_ref().c_str()) != 0) {
+    if (g_branch.empty()) return 0;
+    g_err = "no such branch: " + g_branch;
+    return -1;
+  }
   if (!index_update(&head)) return -1;
   auto it = g_vi.by_base.find(base_for(ref));
   if (it != g_vi.by_base.end()) g_it_versions = it->second;
@@ -463,5 +484,298 @@ const char* store_next() {
   char hex[GIT_OID_MAX_HEXSIZE + 1];
   git_oid_tostr(hex, sizeof hex, &v.commit);
   return ret(std::string(hex) + " " + std::to_string(v.time));
+}
+}  // extern "C"
+
+// ---- counterfactual branches ----
+namespace {
+std::string hexof(const git_oid* id) { char h[GIT_OID_MAX_HEXSIZE + 1]; git_oid_tostr(h, sizeof h, id); return h; }
+std::string jarr(const std::vector<std::string>& v) { std::string o = "["; for (size_t i = 0; i < v.size(); i++) o += (i ? "," : "") + q(v[i]); return o + "]"; }
+bool valid_branch(const std::string& name) {
+  int ok = 0;
+  return !name.empty() && git_branch_name_is_valid(&ok, name.c_str()) == 0 && ok;
+}
+// The name of the branch HEAD points at ("master" in a new repository).
+std::string head_branch() {
+  git_reference* r = nullptr;
+  std::string n;
+  if (git_reference_lookup(&r, g_repo, "HEAD") == 0) {
+    const char* t = git_reference_symbolic_target(r);
+    if (t && strncmp(t, "refs/heads/", 11) == 0) n = t + 11;
+  }
+  git_reference_free(r);
+  return n;
+}
+// Restores the selected branch when a call that switches to HEAD returns.
+struct UseHead {
+  std::string saved;
+  UseHead() : saved(g_branch) { g_branch.clear(); }
+  ~UseHead() { g_branch = saved; }
+};
+
+// One source in a tree: its .src and .json blobs (zero oid when absent).
+struct Group { git_oid src{}, json{}; bool has_src = false, has_json = false; };
+bool same_group(const Group& a, const Group& b) {
+  return a.has_src == b.has_src && a.has_json == b.has_json && (!a.has_src || git_oid_equal(&a.src, &b.src)) && (!a.has_json || git_oid_equal(&a.json, &b.json));
+}
+std::map<std::string, Group> groups(const git_tree* t) {
+  std::map<std::string, Group> g;
+  for (size_t i = 0; t && i < git_tree_entrycount(t); i++) {
+    const git_tree_entry* e = git_tree_entry_byindex(t, i);
+    const std::string n = git_tree_entry_name(e);
+    if (ends_with(n, ".src")) { Group& x = g[n.substr(0, n.size() - 4)]; x.src = *git_tree_entry_id(e); x.has_src = true; }
+    else if (ends_with(n, ".json")) { Group& x = g[n.substr(0, n.size() - 5)]; x.json = *git_tree_entry_id(e); x.has_json = true; }
+  }
+  return g;
+}
+// The sources whose files differ between two trees.
+std::set<std::string> changed(const std::map<std::string, Group>& a, const std::map<std::string, Group>& b) {
+  std::set<std::string> out;
+  for (auto& [k, g] : a) { auto it = b.find(k); if (it == b.end() || !same_group(g, it->second)) out.insert(k); }
+  for (auto& [k, g] : b) if (!a.count(k)) out.insert(k);
+  return out;
+}
+std::string group_ref(const Group& g, const std::string& base) {  // the ref its record names (else its file name)
+  std::string json;
+  if (!g.has_json || !read_blob(&g.json, json)) return base;
+  Parser p(json);
+  J j = p.val();
+  return j.t == 'o' && !j.at("source").at("ref").s.empty() ? j.at("source").at("ref").s : base;
+}
+
+// What merging `name` into HEAD would do. Fills the reasoner: main store = HEAD's history, fork = that plus the branch's
+// versions since the merge base, so fork.* ops explore the counterfactual afterwards.
+struct WhatIf {
+  git_oid main{}, tip{}, base{};
+  size_t ahead = 0, behind = 0;
+  std::vector<std::string> take;              // file groups (hash(ref)) the merge takes from the branch
+  std::vector<std::string> sources, conflicts;  // refs the branch changes; refs changed differently on both sides
+  std::string violations = "[]", json;
+};
+bool whatif(const std::string& name, WhatIf& w) {
+  if (!valid_branch(name)) { g_err = "bad branch name"; return false; }
+  UseHead use_head;
+  if (git_reference_name_to_id(&w.main, g_repo, "HEAD") != 0) { g_err = "empty store"; return false; }
+  if (git_reference_name_to_id(&w.tip, g_repo, ("refs/heads/" + name).c_str()) != 0) { g_err = "no such branch: " + name; return false; }
+  if (git_merge_base(&w.base, g_repo, &w.main, &w.tip) < 0) { fail("merge base"); return false; }
+  if (git_graph_ahead_behind(&w.ahead, &w.behind, g_repo, &w.tip, &w.main) < 0) { fail("ahead/behind"); return false; }
+  git_commit *cm = nullptr, *ct = nullptr, *cb = nullptr;
+  git_tree *tm = nullptr, *tt = nullptr, *tb = nullptr;
+  bool ok = git_commit_lookup(&cm, g_repo, &w.main) == 0 && git_commit_lookup(&ct, g_repo, &w.tip) == 0 && git_commit_lookup(&cb, g_repo, &w.base) == 0 &&
+            git_commit_tree(&tm, cm) == 0 && git_commit_tree(&tt, ct) == 0 && git_commit_tree(&tb, cb) == 0;
+  std::set<std::string> on_branch;
+  if (!ok) fail("trees");
+  else {
+    const auto gm = groups(tm), gt = groups(tt), gb = groups(tb);
+    on_branch = changed(gb, gt);
+    const auto on_main = changed(gb, gm);
+    for (const std::string& k : on_branch) {
+      const Group none;
+      const Group& t = gt.count(k) ? gt.at(k) : none;
+      const Group& m = gm.count(k) ? gm.at(k) : none;
+      w.sources.push_back(group_ref(t.has_json ? t : gb.count(k) ? gb.at(k) : none, k));
+      if (!on_main.count(k)) { w.take.push_back(k); continue; }
+      if (same_group(t, m)) continue;  // both made the same change
+      // Both changed it: the same source (re-analysed on either side) keeps main's record; a different source is a conflict.
+      const bool same_src = t.has_src == m.has_src && (!t.has_src || git_oid_equal(&t.src, &m.src));
+      if (!same_src) w.conflicts.push_back(w.sources.back());
+    }
+    std::sort(w.sources.begin(), w.sources.end());
+    std::sort(w.conflicts.begin(), w.conflicts.end());
+  }
+  git_tree_free(tm); git_tree_free(tt); git_tree_free(tb); git_commit_free(cm); git_commit_free(ct); git_commit_free(cb);
+  if (!ok) return false;
+
+  // Reasoner: main truth, then a fork with the branch's versions (first parents, oldest first) on top.
+  if (!store_reason_load()) return false;
+  const std::string main_last = g_last_commit;
+  const long main_seq = g_kb.seq;
+  reason_impl("fork", "");
+  git_revwalk* walk = nullptr;
+  if (git_revwalk_new(&walk, g_repo) < 0 || git_revwalk_push(walk, &w.tip) < 0 || git_revwalk_hide(walk, &w.base) < 0) {
+    git_revwalk_free(walk);
+    fail("revwalk");
+    return false;
+  }
+  git_revwalk_sorting(walk, GIT_SORT_TOPOLOGICAL | GIT_SORT_REVERSE);
+  git_revwalk_simplify_first_parent(walk);
+  {
+    TreeCache tc;
+    git_oid id;
+    while (git_revwalk_next(&id, walk) == 0) {
+      git_commit* c = nullptr;
+      if (git_commit_lookup(&c, g_repo, &id) < 0) continue;
+      const std::string hex = hexof(&id);
+      const long time = (long)git_commit_time(c);
+      commit_versions(c, tc, [&](const std::string& b, const git_oid* record, const git_oid*) {
+        if (!on_branch.count(b)) return;  // changed and changed back: not part of the merge
+        std::string json;
+        if (!read_blob(record, json)) return;
+        Parser p(json);
+        J j = p.val();
+        if (j.t == 'o') add_record(g_fork, j, hex, time);
+      });
+      git_commit_free(c);
+    }
+  }
+  git_revwalk_free(walk);
+
+  // What the branch touches: entities of statements and relations it adds or retires.
+  std::set<std::string> touched;
+  for (auto& f : g_fork.facts) if (f.seq > main_seq || (f.until != kForever && f.until > main_seq)) touched.insert(f.ents.begin(), f.ents.end());
+  for (auto& e : g_fork.edges) if (e.seq > main_seq || (e.until != kForever && e.until > main_seq)) { touched.insert(e.subj); touched.insert(e.obj); }
+  std::string impact = "[";
+  int n = 0;
+  for (const std::string& ent : touched) {
+    if (n == 25) break;
+    const std::string rm = reason_impl("impact.report", ent), rf = reason_impl("fork.impact.report", ent);  // Parser keeps a reference
+    Parser pm(rm), pf(rf);
+    J a = pm.val(), b = pf.val();
+    if (a.t != 'o' || b.t != 'o' || b.at("error").t == 's') continue;
+    impact += std::string(n++ ? "," : "") + "{\"entity\":" + q(ent) + ",\"reached\":" + num(b.at("reached").d) + ",\"blast_radius\":" + num(b.at("blast_radius").d) +
+              ",\"main_reached\":" + num(a.at("error").t == 's' ? 0 : a.at("reached").d) + ",\"main_blast_radius\":" + num(a.at("error").t == 's' ? 0 : a.at("blast_radius").d) + "}";
+  }
+  impact += "]";
+  w.violations = reason_impl("violations", "");
+  const bool mergeable = w.ahead > 0 && w.conflicts.empty() && w.violations == "[]";
+  w.json = "{\"branch\":" + q(name) + ",\"into\":" + q(head_branch()) + ",\"base\":" + q(hexof(&w.base)) + ",\"main\":" + q(hexof(&w.main)) +
+           ",\"tip\":" + q(hexof(&w.tip)) + ",\"ahead\":" + std::to_string(w.ahead) + ",\"behind\":" + std::to_string(w.behind) +
+           ",\"sources\":" + jarr(w.sources) + ",\"conflicts\":" + jarr(w.conflicts) + ",\"diff\":" + reason_impl("fork.diff", main_last + "\tnow") +
+           ",\"violations\":" + w.violations + ",\"touched\":" + jarr(std::vector<std::string>(touched.begin(), touched.end())) +
+           ",\"impact\":" + impact + ",\"mergeable\":" + (mergeable ? "true" : "false") + "}";
+  return true;
+}
+}  // namespace
+
+extern "C" {
+// Selects the branch later calls act on ("" = HEAD). Returns 0, or -1 for a name git would not accept.
+int store_use(const char* branch) {
+  const std::string b = branch ? branch : "";
+  if (!b.empty() && !valid_branch(b)) { g_err = "bad branch name"; return -1; }
+  g_branch = b;
+  return 0;
+}
+
+// Every branch as JSON: [{name, commit, head, ahead, behind}], ahead/behind counted against HEAD.
+const char* store_branches() {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  git_oid head{};
+  const bool has_head = git_reference_name_to_id(&head, g_repo, "HEAD") == 0;
+  git_branch_iterator* it = nullptr;
+  if (git_branch_iterator_new(&it, g_repo, GIT_BRANCH_LOCAL) < 0) { fail("branches"); return nullptr; }
+  std::vector<std::pair<std::string, std::string>> rows;
+  git_reference* r = nullptr;
+  git_branch_t type;
+  while (git_branch_next(&r, &type, it) == 0) {
+    const char* nm = nullptr;
+    git_branch_name(&nm, r);
+    const git_oid* tip = git_reference_target(r);
+    size_t ahead = 0, behind = 0;
+    if (tip && has_head) git_graph_ahead_behind(&ahead, &behind, g_repo, tip, &head);
+    rows.push_back({nm ? nm : "", "{\"name\":" + q(nm ? nm : "") + ",\"commit\":" + q(tip ? hexof(tip) : "") + ",\"head\":" + (git_branch_is_head(r) ? "true" : "false") +
+                                      ",\"ahead\":" + std::to_string(ahead) + ",\"behind\":" + std::to_string(behind) + "}"});
+    git_reference_free(r);
+  }
+  git_branch_iterator_free(it);
+  std::sort(rows.begin(), rows.end());
+  std::string o = "[";
+  for (size_t i = 0; i < rows.size(); i++) o += (i ? "," : "") + rows[i].second;
+  return ret(o + "]");
+}
+
+// Creates branch `name` at `from` (a branch, a commit id, or "" for HEAD). Returns its commit id, or NULL (an existing name,
+// a bad name, an empty store).
+const char* store_branch_create(const char* name, const char* from) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  const std::string n = name ? name : "", f = from ? from : "";
+  if (!valid_branch(n)) { g_err = "bad branch name"; return nullptr; }
+  git_oid at;
+  if (f.empty()) { if (git_reference_name_to_id(&at, g_repo, "HEAD") != 0) { g_err = "empty store: put a source first"; return nullptr; } }
+  else if (git_reference_name_to_id(&at, g_repo, ("refs/heads/" + f).c_str()) != 0) {
+    git_object* o = nullptr;
+    if (git_revparse_single(&o, g_repo, f.c_str()) < 0 || git_object_type(o) != GIT_OBJECT_COMMIT) { git_object_free(o); g_err = "unknown start: " + f; return nullptr; }
+    at = *git_object_id(o);
+    git_object_free(o);
+  }
+  git_commit* c = nullptr;
+  git_reference* r = nullptr;
+  const char* out = nullptr;
+  if (git_commit_lookup(&c, g_repo, &at) < 0) fail("commit");
+  else if (git_branch_create(&r, g_repo, n.c_str(), c, 0) < 0) { const int exists = git_error_last() && strstr(git_error_last()->message, "exists"); exists ? (void)(g_err = "branch exists: " + n) : (void)fail("branch"); }
+  else out = ret(hexof(&at));
+  git_reference_free(r); git_commit_free(c);
+  return out;
+}
+
+// Deletes branch `name` (not the one HEAD is on). Returns 0 or -1.
+int store_branch_delete(const char* name) {
+  if (!g_repo) { g_err = "store not open"; return -1; }
+  const std::string n = name ? name : "";
+  git_reference* r = nullptr;
+  if (!valid_branch(n) || git_branch_lookup(&r, g_repo, n.c_str(), GIT_BRANCH_LOCAL) < 0) { g_err = "no such branch: " + n; return -1; }
+  int rc = 0;
+  if (git_branch_is_head(r)) { g_err = "cannot delete the branch HEAD is on"; rc = -1; }
+  else if (git_branch_delete(r) < 0) rc = fail("delete");
+  git_reference_free(r);
+  if (rc == 0 && g_branch == n) g_branch.clear();
+  return rc;
+}
+
+// Previews merging `branch` into HEAD (see whatif). The reasoner is left holding HEAD's knowledge and the counterfactual
+// as its fork. Returns JSON, or NULL on error.
+const char* store_whatif(const char* branch) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  WhatIf w;
+  return whatif(branch ? branch : "", w) ? ret(w.json) : nullptr;
+}
+
+// Merges `branch` into HEAD: refused (merged: false, with the reason and the preview) when there is nothing to merge, when a
+// source was edited differently on both sides, or, unless `force`, when the merge would introduce violations. Otherwise one
+// commit with two parents (HEAD's tip, then the branch's) takes the branch's version of every source only it changed; its
+// message records the gate. The reasoner is then reloaded from HEAD. Returns JSON, or NULL on error.
+const char* store_merge(const char* branch, int force) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  const std::string name = branch ? branch : "";
+  WhatIf w;
+  if (!whatif(name, w)) return nullptr;
+  auto refused = [&](const char* why) { return ret("{\"merged\":false,\"reason\":\"" + std::string(why) + "\",\"preview\":" + w.json + "}"); };
+  if (w.ahead == 0) return refused("nothing to merge");
+  if (!w.conflicts.empty()) return refused("conflict");
+  if (w.violations != "[]" && !force) return refused("violations");
+  UseHead use_head;
+  git_commit *cm = nullptr, *ct = nullptr;
+  git_tree *tm = nullptr, *tt = nullptr, *tree = nullptr;
+  git_treebuilder* tb = nullptr;
+  git_signature* sig = nullptr;
+  git_oid tree_id, commit_id;
+  const char* out = nullptr;
+  bool ok = git_commit_lookup(&cm, g_repo, &w.main) == 0 && git_commit_lookup(&ct, g_repo, &w.tip) == 0 && git_commit_tree(&tm, cm) == 0 &&
+            git_commit_tree(&tt, ct) == 0 && git_treebuilder_new(&tb, g_repo, tm) == 0;
+  if (!ok) fail("merge");
+  for (size_t i = 0; ok && i < w.take.size(); i++)
+    for (const char* ext : {".src", ".json"}) {
+      const std::string file = w.take[i] + ext;
+      git_oid id;
+      if (entry_id(tt, file, &id)) ok = insert(tb, file, &id);
+      else if (git_treebuilder_get(tb, file.c_str())) ok = git_treebuilder_remove(tb, file.c_str()) == 0;
+      if (!ok) break;
+    }
+  int nv = 0;
+  { Parser p(w.violations); J v = p.val(); nv = v.t == 'a' ? (int)v.a.size() : 0; }
+  std::string refs;
+  for (auto& s : w.sources) refs += "\n  " + s;
+  const std::string msg = std::string(kPrefix) + "merge " + name + "\n\nbranch: " + name + "\nbase: " + hexof(&w.base) + "\nsources:" + refs +
+                          "\nviolations: " + std::to_string(nv) + "\nforced: " + (force && nv ? "yes" : "no") + "\nanalyzer: " + kAnalyzerVersion + "\n";
+  const git_commit* parents[2] = {cm, ct};
+  if (ok && git_treebuilder_write(&tree_id, tb) < 0) { fail("tree"); ok = false; }
+  if (ok && git_tree_lookup(&tree, g_repo, &tree_id) < 0) { fail("tree lookup"); ok = false; }
+  if (ok && git_signature_now(&sig, "meaning", "meaning@localhost") < 0) { fail("signature"); ok = false; }
+  if (ok && git_commit_create(&commit_id, g_repo, "HEAD", sig, sig, nullptr, msg.c_str(), tree, 2, parents) < 0) { fail("commit"); ok = false; }
+  git_signature_free(sig); git_tree_free(tree); git_treebuilder_free(tb); git_tree_free(tm); git_tree_free(tt); git_commit_free(cm); git_commit_free(ct);
+  if (!ok) return nullptr;
+  if (!store_reason_load()) return nullptr;
+  out = ret("{\"merged\":true,\"commit\":" + q(hexof(&commit_id)) + ",\"branch\":" + q(name) + ",\"sources\":" + jarr(w.sources) +
+            ",\"forced\":" + (force && nv ? "true" : "false") + ",\"violations\":" + w.violations + "}");
+  return out;
 }
 }
