@@ -1,0 +1,618 @@
+// The demo knowledge base: small engineering notes, committed in this order (demo/arch twice). The page's "Load demo sources"
+// stores exactly these, the golden set (golden_cases.cpp) asks questions about them, and the test suites reason over them.
+// Included by meaning.cpp after reason.cpp; not compiled alone.
+namespace {
+
+struct DemoSource { const char* ref; const char* text; };
+const DemoSource kDemoSources[] = {
+  {"demo/arch", "Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Reporting Job depends on Ledger DB. "
+                "Latency of Checkout Service is 200 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.\n"},
+  {"demo/ops", "Date: 2025-02-10\nLatency of Checkout Svc is 450 ms. However, the Metrics Pipeline baseline is skewed. Ledger DB blocks Archive Job. Error rate of Payment Gateway is 2% in EU. "
+               "Uptime of Ledger DB was 99% in Q3 2024.\n"},
+  {"demo/sre", "Date: 2025-02-12\nError rate of Payment Gateway is 5% in US. Error rate of Payment Gateway is 3%. Report Tool depends on Legacy Billing. We decided to keep Legacy Billing for refunds.\n"},
+  {"demo/plan", "Date: 2025-03-01\nPayment Gateway supersedes Legacy Billing. We will migrate Ledger DB in Q3. Checkout Service must not exceed 300 ms. Team Alpha owns Checkout Service.\n"},
+  {"demo/arch", "Date: 2025-04-01\nCheckout Service depends on Payment Gateway. Payment Gateway reportedly depends on Ledger DB. Ledger DB depends on Checkout Service. "
+                "Latency of Checkout Service is now 250 ms. Retention Policy constrains Ledger DB. Metrics Pipeline measures Checkout Service.\n"},
+  {"demo/org", "Date: 2025-05-01\nTeam Beta owns Checkout Service.\n"},
+  {"demo/cache", "Date: 2025-05-20\nDo not cache past 15 minutes. Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service. Security (Priya) flagged a PCI-DSS rule. "
+                 "Archive Job depends on Payment Gateway. Ledger DB no longer blocks Archive Job.\n"},
+  {"demo/review", "Date: 2025-06-02\nWe will set the cache TTL to 30 minutes for Checkout Service. The proposal was approved by Priya. Checkout Service does not use Redis on iOS clients. "
+                  "Archive Job does not depend on Payment Gateway.\n"},
+  {"demo/slo", "Date: 2025-06-05\nAvailability of Ledger DB must be at least 99.9%. Availability of Ledger DB was 99.5% in H1 2025. Report Tool is deprecated. "
+               "Load Test Report contradicts Metrics Pipeline.\n"}};
+const size_t kDemoCount = sizeof kDemoSources / sizeof kDemoSources[0];
+
+// Each version is committed as c1..c9 at midnight (UTC) of its Date line: the ingest steps as [op, ref, commit, time, text].
+std::vector<std::vector<std::string>> demo_ingest() {
+  std::vector<std::vector<std::string>> v;
+  for (size_t i = 0; i < kDemoCount; i++) {
+    std::string t = kDemoSources[i].text;
+    long day = day_of(t.substr(6, 10));
+    v.push_back({"ingest", kDemoSources[i].ref, "c" + std::to_string(i + 1), std::to_string(day * 86400L), t});
+  }
+  return v;
+}
+
+// The sources as JSON, for the page: [{ref, commit, time, text}].
+std::string demo_json() {
+  std::string o = "[";
+  auto steps = demo_ingest();
+  for (size_t i = 0; i < steps.size(); i++)
+    o += std::string(i ? "," : "") + "{\"ref\":" + q(steps[i][1]) + ",\"commit\":" + q(steps[i][2]) + ",\"time\":" + steps[i][3] + ",\"text\":" + q(steps[i][4]) + "}";
+  return o + "]";
+}
+
+
+// ---- JSON values as JavaScript's JSON.stringify writes them (the page and the tests compare these texts) ----
+std::string jnum(double x) {
+  if (std::isnan(x) || std::isinf(x)) return "null";
+  if (x == 0) return "0";
+  char b[40];
+  if (x == std::floor(x) && std::fabs(x) < 1e21) { snprintf(b, sizeof b, "%.0f", x); return b; }
+  int p = 1;
+  for (; p <= 17; p++) { snprintf(b, sizeof b, "%.*e", p - 1, x); if (strtod(b, nullptr) == x) break; }
+  std::string m = b, sign;
+  if (m[0] == '-') { sign = "-"; m = m.substr(1); }
+  size_t e = m.find('e');
+  int ex = atoi(m.c_str() + e + 1);
+  std::string d;
+  for (size_t i = 0; i < e; i++) if (m[i] != '.') d += m[i];
+  while (d.size() > 1 && d.back() == '0') d.pop_back();
+  int k = (int)d.size(), n = ex + 1;
+  std::string o;
+  if (k <= n && n <= 21) o = d + std::string(n - k, '0');
+  else if (0 < n && n <= 21) o = d.substr(0, n) + "." + d.substr(n);
+  else if (-6 < n && n <= 0) o = "0." + std::string(-n, '0') + d;
+  else o = d.substr(0, 1) + (k > 1 ? "." + d.substr(1) : "") + "e" + (n - 1 >= 0 ? "+" : "-") + std::to_string(std::abs(n - 1));
+  return sign + o;
+}
+std::string jquote(const std::string& s) {
+  std::string o = "\"";
+  for (unsigned char c : s) {
+    if (c == '"') o += "\\\""; else if (c == '\\') o += "\\\\"; else if (c == '\n') o += "\\n"; else if (c == '\r') o += "\\r";
+    else if (c == '\t') o += "\\t"; else if (c == '\b') o += "\\b"; else if (c == '\f') o += "\\f";
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o + "\"";
+}
+std::string jstr(const J& j) {
+  switch (j.t) {
+    case 's': return jquote(j.s);
+    case 'd': return jnum(j.d);
+    case 'b': return j.d ? "true" : "false";
+    case 'a': { std::string o = "["; for (size_t i = 0; i < j.a.size(); i++) o += (i ? "," : "") + jstr(j.a[i]); return o + "]"; }
+    case 'o': { std::string o = "{"; for (size_t i = 0; i < j.o.size(); i++) o += (i ? "," : "") + jquote(j.o[i].first) + ":" + jstr(j.o[i].second); return o + "}"; }
+  }
+  return "null";
+}
+// The same, with every object's members in name order: two values are equal exactly when these texts are.
+std::string jcanon(const J& j) {
+  if (j.t == 'a') { std::string o = "["; for (size_t i = 0; i < j.a.size(); i++) o += (i ? "," : "") + jcanon(j.a[i]); return o + "]"; }
+  if (j.t != 'o') return jstr(j);
+  std::vector<const std::pair<std::string, J>*> m;
+  for (auto& x : j.o) m.push_back(&x);
+  std::stable_sort(m.begin(), m.end(), [](auto* a, auto* b) { return a->first < b->first; });
+  std::string o = "{";
+  for (size_t i = 0; i < m.size(); i++) o += (i ? "," : "") + jquote(m[i]->first) + ":" + jcanon(m[i]->second);
+  return o + "}";
+}
+
+// A JavaScript-style literal: JSON plus unquoted keys, single-quoted strings, trailing commas, undefined (read as null).
+// Golden answers are written this way, as are the test suites' expected values.
+struct JLit {
+  const std::string& s;
+  size_t i = 0;
+  explicit JLit(const std::string& str) : s(str) {}
+  void ws() { while (i < s.size() && isspace((unsigned char)s[i])) i++; }
+  std::string str() {
+    char qc = s[i++];
+    std::string o;
+    while (i < s.size() && s[i] != qc) {
+      char c = s[i++];
+      if (c != '\\' || i >= s.size()) { o += c; continue; }
+      c = s[i++];
+      if (c == 'n') o += '\n'; else if (c == 't') o += '\t'; else if (c == 'r') o += '\r';
+      else if (c == 'u') { unsigned u = (unsigned)strtoul(s.substr(i, 4).c_str(), nullptr, 16); i += 4; Parser::utf8(o, u); }
+      else o += c;
+    }
+    i++;
+    return o;
+  }
+  std::string ident() { size_t a = i; while (i < s.size() && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '$')) i++; return s.substr(a, i - a); }
+  J val() {
+    J j;
+    ws();
+    if (i >= s.size()) return j;
+    char c = s[i];
+    if (c == '[' || c == '{') {
+      bool obj = c == '{';
+      j.t = obj ? 'o' : 'a';
+      i++;
+      for (;;) {
+        ws();
+        if (i >= s.size()) break;
+        if (s[i] == ']' || s[i] == '}') { i++; break; }
+        if (s[i] == ',') { i++; continue; }
+        if (obj) {
+          std::string k = s[i] == '"' || s[i] == '\'' ? str() : ident();
+          ws();
+          if (i < s.size() && s[i] == ':') i++;
+          j.o.push_back({k, val()});
+        } else j.a.push_back(val());
+      }
+    } else if (c == '"' || c == '\'') { j.t = 's'; j.s = str(); }
+    else if (c == '-' || c == '.' || isdigit((unsigned char)c)) { char* e; j.t = 'd'; j.d = strtod(s.c_str() + i, &e); i = (size_t)(e - s.c_str()); }
+    else { std::string w = ident(); if (w == "true" || w == "false") { j.t = 'b'; j.d = w == "true"; } else if (w.empty()) i++; }  // null, undefined
+    return j;
+  }
+};
+J jlit(const std::string& s) { JLit l(s); return l.val(); }
+
+}  // namespace
+
+// ---- the golden set: questions over the demo sources with hand-checked answers ----
+// Every expected value below was worked out by hand from the sources, not copied from the reasoner's output: when an answer
+// and its golden answer disagree, one of them is wrong, and the case's `why` says what the golden answer rests on.
+//
+// A case runs one op (`run`: an analyzer call or a reasoning op with its arguments) and checks parts of its answer. Each check
+// picks a value from the answer (`get`) and compares it with the golden value (a JavaScript-style literal) in one of these ways:
+//   same: the same members, in any order       has: contains each of these (members of a list, or words of a text)
+//   none: contains none of these               eq: exactly this value       near: this number, to within 0.001
+//   lt: a number below this one
+namespace {
+namespace golden {
+
+typedef std::function<J(const J&)> Get;
+struct Check { std::string what; Get get; std::string kind; J want; };
+struct Case { std::string id, group, q; std::vector<std::string> run; std::string why; std::vector<Check> checks; };
+
+const J& at(const J& j, const std::string& path) {
+  static const J none;
+  const J* p = &j;
+  size_t a = 0;
+  while (!path.empty() && a <= path.size()) {
+    size_t b = path.find('.', a);
+    if (b == std::string::npos) b = path.size();
+    std::string k = path.substr(a, b - a);
+    if (p->t == 'a') { if (k.empty() || !isdigit((unsigned char)k[0]) || (size_t)atol(k.c_str()) >= p->a.size()) return none; p = &p->a[(size_t)atol(k.c_str())]; }
+    else if (p->t == 'o') { const J* f = nullptr; for (auto& m : p->o) if (m.first == k) { f = &m.second; break; } if (!f) return none; p = f; }
+    else return none;
+    a = b + 1;
+  }
+  return *p;
+}
+std::string S(const J& j, const std::string& path = "") { const J& v = at(j, path); return v.t == 's' ? v.s : v.t == 'n' ? "undefined" : jstr(v); }
+J str(const std::string& s) { J j; j.t = 's'; j.s = s; return j; }
+J list(std::vector<J> v = {}) { J j; j.t = 'a'; j.a = std::move(v); return j; }
+J W(const std::string& lit) { return jlit(lit); }
+template <class F> J map(const J& a, F f) { J j; j.t = 'a'; for (auto& x : a.a) j.a.push_back(f(x)); return j; }
+template <class F> J filter(const J& a, F f) { J j; j.t = 'a'; for (auto& x : a.a) if (f(x)) j.a.push_back(x); return j; }
+template <class F> J find(const J& a, F f) { for (auto& x : a.a) if (f(x)) return x; return J(); }
+J uniq(const J& a) { J j; j.t = 'a'; std::set<std::string> seen; for (auto& x : a.a) if (seen.insert(jcanon(x)).second) j.a.push_back(x); return j; }
+J flat(const J& a) { J j; j.t = 'a'; for (auto& x : a.a) for (auto& y : x.a) j.a.push_back(y); return j; }
+std::string joined(const J& a, const char* sep) { std::string o; for (size_t i = 0; i < a.a.size(); i++) o += (i ? sep : "") + S(a.a[i]); return o; }
+
+J stmts(const J& r) { J j = list(); for (auto k : {"claims", "decisions", "caveats"}) for (auto& x : at(r, k).a) j.a.push_back(x); return j; }
+J first(const J& r) { J s = stmts(r); return s.a.empty() ? J() : s.a[0]; }
+J ents(const J& r) { return map(at(r, "entities"), [](const J& e) { return str(S(e, "id") + " (" + S(e, "type") + ")"); }); }
+J rels(const J& r) {
+  return map(at(r, "relationships"), [](const J& x) {
+    return str(S(x, "subject_id") + " " + S(x, "predicate") + " " + S(x, "object_id") + (S(x, "polarity") == "negative" ? " (" + S(x, "negation") + ")" : ""));
+  });
+}
+J qty(const J& q) { J a = at(q, "about"); return list({at(q, "value"), at(q, "unit"), at(q, "comparator"), at(q, "base_value"), at(q, "base_unit"), a}); }
+J texts(const J& xs) { return map(xs, [](const J& x) { return at(x, "text"); }); }
+std::string edge(const J& e) { return S(e, "subject") + " " + S(e, "predicate") + " " + S(e, "object") + (S(e, "polarity") == "negative" ? " (" + S(e, "negation") + ")" : ""); }
+J edges(const J& a) { return map(a, [](const J& e) { return str(edge(e)); }); }
+std::string pair(const J& c) {
+  return at(c, "b").t == 'o' ? S(c, "reason") + ", " + S(c, "type") + ": " + S(c, "a.text") + " | " + S(c, "b.text") : S(c, "reason") + ": " + joined(at(c, "entities"), " contradicts ");
+}
+std::string overrides(const J& h) {
+  std::string k = S(h, "kind");
+  return k + ": " + (k == "explicit" ? S(h, "newer") + " supersedes " + S(h, "older") : k == "update" ? S(h, "older.text") + " -> " + S(h, "newer.text") :
+                     k == "retraction" ? S(h, "relation") : S(h, "delta.from") + " -> " + S(h, "delta.to"));
+}
+std::string change(const J& c) { return S(c, "field") + " " + S(c, "from") + " -> " + S(c, "to"); }
+// A statement's id: the analyzer's hash of "<source ref>|<statement>", so a case can name a statement.
+std::string statement_id(const std::string& ref, const std::string& text) { return hash(ref + "|" + text); }
+const std::string ARCH2 = "Latency of Checkout Service is now 250 ms.";
+const std::string ARCH2Q = "'Latency of Checkout Service is now 250 ms.'";
+
+Check C(const std::string& what, Get get, const std::string& kind, const std::string& want) { return {what, std::move(get), kind, W(want)}; }
+J facts_texts(const J& r) { return texts(at(r, "facts")); }
+
+std::vector<Case> cases() {
+  std::vector<Case> v;
+  auto qtyfirst = [](const J& r) { return qty(at(first(r), "quantities.0")); };
+  const std::string QTY = "quantity [value, unit, comparator, base value, base unit, about]";
+  // ---- Extraction: what the analyzer reads from one sentence ----
+  auto ex = [&](const std::string& id, const std::string& text, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Extraction", text, {"analyze", text}, why, std::move(checks)});
+  };
+  ex("x-bound", "Latency of Checkout Service must not exceed 300 ms.",
+     "A bound is a rule with a comparator (\"must not exceed\" is at most), in the base unit (0.3 s); its \"not\" is part of the bound, not a denial.",
+     {C("modality", [](const J& r) { return at(first(r), "modality"); }, "eq", "'rule'"), C("polarity", [](const J& r) { return at(first(r), "polarity"); }, "eq", "'positive'"),
+      C(QTY, qtyfirst, "eq", "[300, 'ms', '<=', 0.3, 's', 'latency']"), C("entities", ents, "same", "['checkout-service (service)']")});
+  ex("x-denial", "Archive Job does not depend on Payment Gateway.", "A denial keeps the relation as a triple with negative polarity, from the verb's base form after \"does not\".",
+     {C("relations", rels, "eq", "['archive-job depends_on payment-gateway (not)']"), C("polarity", [](const J& r) { return at(first(r), "polarity"); }, "eq", "'negative'")});
+  ex("x-no-longer", "Ledger DB no longer blocks Archive Job.", "\"No longer\" is its own negation: it retracts what was true before rather than denying it outright.",
+     {C("relations", rels, "eq", "['ledger-database blocks archive-job (no_longer)']")});
+  ex("x-passive", "Checkout Service is blocked by Fraud Check.", "A passive verb gives the same triple as the active one (Fraud Check blocks Checkout Service), marked as reversed in the text.",
+     {C("relations", rels, "eq", "['fraud-check blocks checkout-service']"), C("direction", [](const J& r) { return at(r, "relationships.0.direction"); }, "eq", "'reverse'")});
+  ex("x-hedge", "Payment Gateway reportedly depends on Ledger DB.", "\"Reportedly\" hedges: the dependency is kept at strength 0.6 and the statement is less certain than a plain one (0.8).",
+     {C("relation strength", [](const J& r) { return at(r, "relationships.0.weight"); }, "eq", "0.6"), C("statement confidence", [](const J& r) { return at(first(r), "confidence"); }, "lt", "0.8")});
+  ex("x-decision", "Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.",
+     "A \"Decision:\" line is decided; whoever \"is shipping\" it owns it; \"10-minute\" before \"cache\" is a 600 s TTL.",
+     {C("modality", [](const J& r) { return at(first(r), "modality"); }, "eq", "'decided'"),
+      C("actors", [](const J& r) { return map(at(first(r), "actors"), [](const J& a) { return str(S(a, "name") + " (" + S(a, "role") + ")"); }); }, "eq", "['Marcus (owner)']"),
+      C(QTY, qtyfirst, "eq", "[10, 'min', '=', 600, 's', 'ttl']")});
+  ex("x-team-standard", "Security (Priya) flagged a PCI-DSS rule.",
+     "The name in parentheses is the person who flagged it, the name before them their team; PCI-DSS is the standard PCI DSS.",
+     {C("actors", [](const J& r) { return map(at(first(r), "actors"), [](const J& a) { return str(S(a, "name") + " (" + S(a, "role") + ", team " + S(a, "team") + ")"); }); }, "eq", "['Priya (flagged_by, team Security)']"),
+      C("standards", [](const J& r) { return at(first(r), "standards"); }, "eq", "['PCI DSS']"), C("entities", ents, "same", "['pci-dss (standard)', 'priya (person)', 'security (team)']")});
+  ex("x-client", "Checkout Service does not use Redis on iOS clients.", "iOS is a client platform: scope, not an entity; the relation is denied.",
+     {C("scope", [](const J& r) { return at(first(r), "scope"); }, "eq", "{ client: 'iOS' }"), C("relations", rels, "eq", "['checkout-service uses redis (not)']")});
+  ex("x-region", "Error rate of Payment Gateway is 2% in EU.", "EU is a region (scope, not an entity) and the figure measures the error rate.",
+     {C("scope", [](const J& r) { return at(first(r), "scope"); }, "eq", "{ region: 'EU' }"), C(QTY, qtyfirst, "eq", "[2, '%', '=', 2, '%', 'error_rate']"),
+      C("entities", ents, "same", "['payment-gateway (service)']")});
+  ex("x-variants", "Checkout Svc calls Auth API. checkout-service is slow. Checkout Service v2.4 shipped.", "An abbreviation, an identifier and a versioned name are one entity; the version is kept apart.",
+     {C("entities", ents, "same", "['auth-api (api)', 'checkout-service (service)']"),
+      C("versions of checkout-service", [](const J& r) { return at(find(at(r, "entities"), [](const J& e) { return S(e, "id") == "checkout-service"; }), "versions"); }, "eq", "['v2.4']"),
+      C("first entity of each statement", [](const J& r) { return map(stmts(r), [](const J& s) { return at(s, "entity_ids.0"); }); }, "eq", "['checkout-service', 'checkout-service', 'checkout-service']")});
+  ex("x-lower-bound", "Uptime must be at least 99.9% on iOS and Android clients.", "\"At least\" is a lower bound; uptime is measured as availability; both platforms are the client scope.",
+     {C(QTY, qtyfirst, "eq", "[99.9, '%', '>=', 99.9, '%', 'availability']"), C("scope", [](const J& r) { return at(first(r), "scope"); }, "eq", "{ client: 'iOS, Android' }"),
+      C("modality", [](const J& r) { return at(first(r), "modality"); }, "eq", "'rule'")});
+  ex("x-units", "We will set the cache TTL to 30 minutes for Checkout Service. Ledger DB holds 4 TB.", "TTL is what the figure measures and TB its unit: neither is an entity. \"We will\" proposes.",
+     {C("entities", ents, "same", "['checkout-service (service)', 'ledger-database (datastore)']"),
+      C("modality of the TTL statement", [](const J& r) { return at(find(stmts(r), [](const J& s) { return S(s, "claim").rfind("We will", 0) == 0; }), "modality"); }, "eq", "'proposal'"),
+      C("figures in base units", [](const J& r) {
+         J o = list();
+         for (auto& s : stmts(r).a) for (auto& q : at(s, "quantities").a) o.a.push_back(str(S(q, "base_value") + " " + S(q, "base_unit") + (at(q, "about").t == 's' && !S(q, "about").empty() ? " " + S(q, "about") : "")));
+         return o; }, "same", "['1800 s ttl', '4000000000000 B']")});
+  ex("x-names", "Team Beta owns Checkout Service. Dr. Lee approved the U.S. rollout.", "\"Team\" before a name makes a team and \"Dr.\" a person; \"U.S.\" is the region US, as \"EU\" is a region.",
+     {C("entities", ents, "same", "['checkout-service (service)', 'dr-lee (person)', 'team-beta (team)']"),
+      C("scope of the rollout", [](const J& r) { return at(stmts(r), "1.scope"); }, "eq", "{ region: 'US' }"), C("relations", rels, "eq", "['team-beta owns checkout-service']")});
+  ex("x-environment", "Checkout Service fails in the dev environment.", "\"The dev environment\" is the development environment.",
+     {C("scope", [](const J& r) { return at(first(r), "scope"); }, "eq", "{ environment: 'development' }")});
+
+  // ---- Supersession ----
+  v.push_back({"s-hard", "Supersession", "What replaced what?", {"supersessions"},
+    "plan says Payment Gateway supersedes Legacy Billing; arch's second version says latency is \"now\" 250 ms (ops said 450 ms); org names a new owner; "
+    "cache says Ledger DB no longer blocks Archive Job. Each is superseded by the commit that said it.",
+    {C("overrides", [](const J& r) { return map(at(r, "hard"), [](const J& h) { return str(overrides(h)); }); }, "same", "['explicit: Payment Gateway supersedes Legacy Billing',"
+       " 'update: Latency of Checkout Svc is 450 ms. -> Latency of Checkout Service is now 250 ms.', 'retraction: Ledger DB blocks Archive Job', 'owner_change: Team Alpha -> Team Beta']"),
+     C("superseding commits", [](const J& r) { return map(at(r, "hard"), [](const J& h) { return str(S(h, "kind") + " @" + S(h, "superseding_commit")); }); }, "same",
+       "['explicit @c4', 'update @c5', 'owner_change @c6', 'retraction @c7']"),
+     C("the update", [](const J& r) { return at(find(at(r, "hard"), [](const J& h) { return S(h, "kind") == "update"; }), "delta"); }, "eq", "{ reason: 'value', from: '450', to: '250' }"),
+     C("aging over 365 days", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return at(x, "fact.text"); }); }, "eq", "[]")}});
+  v.push_back({"s-aging", "Supersession", "Which observations are older than 100 days on 2025-06-05?", {"supersessions", "100", "2025-06-05"},
+    "ops (2025-02-10) and sre (2025-02-12) are 115 and 113 days old; the Q3 2024 uptime dates from the end of its quarter (248 days). "
+    "The replaced 450 ms and the retracted block are not aging: they are superseded. The H1 2025 figure was observed on 2025-06-05.",
+    {C("aging [statement, days]", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return str(S(x, "fact.text") + " " + S(x, "age_days")); }); }, "same",
+       "['Error rate of Payment Gateway is 2% in EU. 115', 'Uptime of Ledger DB was 99% in Q3 2024. 248', 'Error rate of Payment Gateway is 5% in US. 113',"
+       " 'Error rate of Payment Gateway is 3%. 113', 'Report Tool depends on Legacy Billing. 113']"),
+     C("not aging", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return at(x, "fact.text"); }); }, "none",
+       "['Latency of Checkout Svc is 450 ms.', 'Ledger DB blocks Archive Job.', 'Availability of Ledger DB was 99.5% in H1 2025.']")}});
+
+  // ---- Conflicts ----
+  v.push_back({"c-now", "Conflicts", "Which statements contradict each other?", {"conflicts"},
+    "The EU error rate (ops) and the unscoped one (sre) may describe the same traffic: open. The EU and US rates differ by region: a context difference. "
+    "cache says Archive Job depends on Payment Gateway, review denies it: open. slo asserts a contradiction. The latency 450 -> \"now\" 250 is an update, "
+    "not a conflict, and sre's own 5% US and 3% are not compared with each other.",
+    {C("open", [](const J& r) { return map(filter(r, [](const J& c) { return S(c, "status") == "open"; }), [](const J& c) { return str(pair(c)); }); }, "same",
+       "['value, scope_overlap: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 3%.',"
+       " 'polarity, direct: Archive Job depends on Payment Gateway. | Archive Job does not depend on Payment Gateway.', 'asserted: Load Test Report contradicts Metrics Pipeline']"),
+     C("context differences", [](const J& r) { return map(filter(r, [](const J& c) { return S(c, "status") == "context_difference"; }), [](const J& c) { return str(pair(c)); }); }, "same",
+       "['value, scope_conditional: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 5% in US.']"),
+     C("how they differ", [](const J& r) { return at(find(r, [](const J& c) { return S(c, "status") == "context_difference"; }), "scope_diff"); }, "eq", "[{ dimension: 'region', a: 'EU', b: 'US' }]"),
+     C("statements in a conflict", [](const J& r) {
+        J o = list();
+        for (auto& c : r.a) for (auto k : {"a.text", "b.text"}) if (at(c, k).t == 's') o.a.push_back(at(c, k));
+        return o; }, "none", "['Latency of Checkout Svc is 450 ms.', " + ARCH2Q + ", 'Latency of Checkout Service is 200 ms.']")}});
+  v.push_back({"c-history", "Conflicts", "How did each conflict open and close?", {"conflicts.history"},
+    "arch said 200 ms and ops 450 ms from c2 until arch's next version (c5) stopped saying 200 ms; the error rates conflict from c3 (sre); "
+    "the Archive Job relation from c8 (review). The lifecycle covers statements and relations; the asserted contradiction is listed by conflicts.",
+    {C("lifecycle", [](const J& r) { return map(at(r, "conflicts"), [](const J& c) {
+        return str(S(c, "status") + " " + S(c, "opened.commit") + (at(c, "closed").t == 'o' ? ".." + S(c, "closed.commit") : "") + ": " + S(c, "a.text") + " | " + S(c, "b.text")); }); }, "same",
+       "['closed c2..c5: Latency of Checkout Service is 200 ms. | Latency of Checkout Svc is 450 ms.',"
+       " 'context_difference c3: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 5% in US.',"
+       " 'open c3: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 3%.',"
+       " 'open c8: Archive Job depends on Payment Gateway. | Archive Job does not depend on Payment Gateway.']"),
+     C("closed by", [](const J& r) { return texts(at(find(at(r, "conflicts"), [](const J& c) { return S(c, "status") == "closed"; }), "closed_by.statements")); }, "eq",
+       "['Latency of Checkout Service is 200 ms.']")}});
+
+  // ---- Rule bounds ----
+  v.push_back({"r-violations", "Rule bounds", "Which figures break a rule?", {"rule_violations"},
+    "A 30-minute TTL (1800 s) is past \"do not cache past 15 minutes\" (<= 900 s), and 99.5% is under \"at least 99.9%\": definite. "
+    "The bare 300 ms bound on Checkout Service does not say it bounds the cache TTL, so the 10- and 30-minute caches only may break it. "
+    "The replaced 450 ms breaks nothing, 250 ms is within 300 ms, and the Q3 2024 uptime is from before the rule's period.",
+    {C("violations", [](const J& r) { return map(at(r, "violations"), [](const J& x) { return str(S(x, "certainty") + ": " + S(x, "statement.text") + " / " + S(x, "rule.text")); }); }, "same",
+       "['definite: We will set the cache TTL to 30 minutes for Checkout Service. / Do not cache past 15 minutes.',"
+       " 'definite: Availability of Ledger DB was 99.5% in H1 2025. / Availability of Ledger DB must be at least 99.9%.',"
+       " 'possible: We will set the cache TTL to 30 minutes for Checkout Service. / Checkout Service must not exceed 300 ms.',"
+       " 'possible: Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service. / Checkout Service must not exceed 300 ms.']"),
+     C("bounds", [](const J& r) { return uniq(map(at(r, "violations"), [](const J& x) {
+        return str(S(x, "rule.text") + " allows " + S(x, "allowed.comparator") + " " + S(x, "allowed.base_value") + " " + S(x, "allowed.base_unit")); })); }, "same",
+       "['Do not cache past 15 minutes. allows <= 900 s', 'Availability of Ledger DB must be at least 99.9%. allows >= 99.9 %', 'Checkout Service must not exceed 300 ms. allows <= 0.3 s']"),
+     C("attribute of the possible ones", [](const J& r) { return map(filter(at(r, "violations"), [](const J& x) { return S(x, "certainty") == "possible"; }), [](const J& x) { return at(x, "attribute"); }); },
+       "eq", "['unstated', 'unstated']"),
+     C("statements breaking a rule", [](const J& r) { return map(at(r, "violations"), [](const J& x) { return at(x, "statement.text"); }); }, "none",
+       "['Latency of Checkout Svc is 450 ms.', " + ARCH2Q + ", 'Uptime of Ledger DB was 99% in Q3 2024.']")}});
+
+  // ---- Impact ----
+  auto nodes = [](const J& r) { return map(at(r, "nodes"), [](const J& n) { return at(n, "entity"); }); };
+  v.push_back({"i-ledger", "Impact", "What does a change to Ledger DB affect?", {"impact.report", "Ledger DB", "5"},
+    "Payment Gateway depends on Ledger DB (\"reportedly\": strength 0.6), and Checkout Service and Archive Job depend on Payment Gateway. "
+    "Reporting Job's dependency was dropped in arch's second version, Ledger DB no longer blocks Archive Job, and Retention Policy constrains Ledger DB "
+    "(a change to Ledger DB does not change the policy). Ledger DB depends on Checkout Service, which closes a cycle.",
+    {C("reached", nodes, "same", "['Payment Gateway', 'Checkout Service', 'Archive Job']"), C("not reached", nodes, "none", "['Reporting Job', 'Retention Policy']"),
+     C("path strengths", [](const J& r) { return map(at(r, "nodes"), [](const J& n) { return str(S(n, "entity") + " " + S(n, "strength")); }); }, "same",
+       "['Payment Gateway 0.6', 'Checkout Service 0.6', 'Archive Job 0.6']"),
+     C("blast radius", [](const J& r) { return at(r, "blast_radius"); }, "near", "1.8"),
+     C("cycles", [](const J& r) { return at(r, "cycles"); }, "eq", "[['Ledger DB', 'Payment Gateway', 'Checkout Service', 'Ledger DB']]")}});
+  v.push_back({"i-policy", "Impact", "What does a change to Retention Policy affect?", {"impact.report", "Retention Policy", "5"},
+    "Retention Policy constrains Ledger DB, so changing it reaches Ledger DB and everything that depends on Ledger DB, each through that constraint.",
+    {C("reached", nodes, "same", "['Ledger DB', 'Payment Gateway', 'Checkout Service', 'Archive Job']"),
+     C("constraints on the paths", [](const J& r) { return uniq(flat(map(at(r, "nodes"), [](const J& n) { return map(at(n, "constraints"), [](const J& c) { return at(c, "edge"); }); }))); },
+       "eq", "['Retention Policy constrains Ledger DB']"),
+     C("blast radius", [](const J& r) { return at(r, "blast_radius"); }, "near", "2.8")}});
+  v.push_back({"i-invalid", "Impact", "What loses confidence if Ledger DB is wrong?", {"impact.invalidate", "Ledger DB"},
+    "Statements about Ledger DB lose most (0.8 -> 0.64 for the constraint on it); Payment Gateway's depend on it and lose less; nothing gains.",
+    {C("largest drop", [](const J& r) { return str(S(r, "affected.0.fact.text") + " " + S(r, "affected.0.before") + " -> " + S(r, "affected.0.after")); }, "eq",
+       "'Retention Policy constrains Ledger DB. 0.8 -> 0.64'"),
+     C("affected", [](const J& r) { return map(at(r, "affected"), [](const J& a) { return at(a, "fact.text"); }); }, "has",
+       "['Payment Gateway reportedly depends on Ledger DB.', 'Error rate of Payment Gateway is 2% in EU.', 'Uptime of Ledger DB was 99% in Q3 2024.']"),
+     C("statements that do not lose confidence", [](const J& r) {
+        return map(filter(at(r, "affected"), [](const J& a) { return !(at(a, "after").d < at(a, "before").d); }), [](const J& a) { return at(a, "fact.text"); }); }, "eq", "[]")}});
+  v.push_back({"i-relation", "Impact", "What if \"Metrics Pipeline measures Checkout Service\" is wrong?",
+    {"impact.invalidate", statement_id("demo/arch", "Metrics Pipeline measures Checkout Service."), "relation"},
+    "The skewed Metrics Pipeline baseline reaches the latency figure only over that measurement: without it the figure is trusted more.",
+    {C("affected", [](const J& r) { return map(at(r, "affected"), [](const J& a) { return at(a, "fact.text"); }); }, "has", "[" + ARCH2Q + "]"),
+     C("statements that do not gain confidence", [](const J& r) {
+        return map(filter(at(r, "affected"), [](const J& a) { return !(at(a, "after").d > at(a, "before").d); }), [](const J& a) { return at(a, "fact.text"); }); }, "eq", "[]")}});
+
+  // ---- Guardrails ----
+  auto reasons = [](const char* key) { return [key](const J& r) { return map(at(r, "reasons"), [key](const J& x) { return at(x, key); }); }; };
+  v.push_back({"g-latency", "Guardrails", "Why is \"" + ARCH2 + "\" trusted less than stated?", {"qualify", statement_id("demo/arch", ARCH2)},
+    "The 300 ms rule on Checkout Service applies directly (x0.8); the skewed Metrics Pipeline baseline is one hop away over the measurement (x0.9); "
+    "the constraint on Ledger DB two hops over a 0.6 dependency (1 - 0.2 x 0.25 x 0.6 = x0.97). 0.8 x 0.8 x 0.9 x 0.97 = 0.559.",
+    {C("effective confidence", [](const J& r) { return at(r, "effective_confidence"); }, "near", "0.559"),
+     C("guardrails [type, factor]", [](const J& r) { return map(at(r, "reasons"), [](const J& x) { return str(S(x, "type") + " " + S(x, "factor")); }); }, "same", "['rule 0.8', 'caveat 0.9', 'constraint 0.97']"),
+     C("what they say", reasons("text"), "same", "['Checkout Service must not exceed 300 ms.', 'However, the Metrics Pipeline baseline is skewed.', 'Retention Policy constrains Ledger DB']"),
+     C("the caveat comes via", [](const J& r) { return map(at(find(at(r, "reasons"), [](const J& x) { return S(x, "type") == "caveat"; }), "via"), [](const J& x) { return at(x, "edge"); }); },
+       "eq", "['Metrics Pipeline measures Checkout Service']")}});
+  v.push_back({"g-own", "Guardrails", "Does a constraint discount its own statement?", {"qualify", statement_id("demo/arch", "Retention Policy constrains Ledger DB.")},
+    "A constraint limits what it constrains; the statement of the constraint is not limited by itself.",
+    {C("guardrails", reasons("text"), "none", "['Retention Policy constrains Ledger DB']")}});
+  v.push_back({"g-stale", "Guardrails", "Is \"Report Tool depends on Legacy Billing.\" discounted?", {"qualify", statement_id("demo/sre", "Report Tool depends on Legacy Billing.")},
+    "Report Tool is deprecated (slo) and Legacy Billing superseded (plan): the dependency rests on stale things.",
+    {C("guardrail types", reasons("type"), "has", "['stale']"), C("effective confidence", [](const J& r) { return at(r, "effective_confidence"); }, "lt", "0.8")}});
+
+  // ---- Query ----
+  auto sel = [&](const std::string& id, const std::string& q, const std::string& filter_, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Query", q, {"select", filter_}, why, std::move(checks)});
+  };
+  auto rel_edges = [](const J& r) { return edges(at(r, "edges")); };
+  sel("q-negative", "What do the sources deny?", "{\"polarity\":\"negative\"}", "Three denials and a prohibition (\"do not cache\"), and the three denied relations.",
+      {C("statements", facts_texts, "same", "['Do not cache past 15 minutes.', 'Ledger DB no longer blocks Archive Job.', 'Checkout Service does not use Redis on iOS clients.', 'Archive Job does not depend on Payment Gateway.']"),
+       C("relations", rel_edges, "same", "['Ledger DB blocks Archive Job (no_longer)', 'Checkout Service uses Redis (not)', 'Archive Job depends_on Payment Gateway (not)']")});
+  sel("q-client", "What holds on iOS?", "{\"scope\":{\"client\":\"iOS\"}}", "Only review scopes a statement to iOS clients.",
+      {C("statements", facts_texts, "eq", "['Checkout Service does not use Redis on iOS clients.']")});
+  sel("q-region", "What holds in the EU?", "{\"scope\":{\"region\":\"EU\"}}", "Only ops scopes a figure to the EU.",
+      {C("statements", facts_texts, "eq", "['Error rate of Payment Gateway is 2% in EU.']")});
+  sel("q-owner", "What do owners own?", "{\"actor_role\":\"owner\"}", "Marcus owns the cache he is shipping; Team Beta owns Checkout Service, having replaced Team Alpha.",
+      {C("statements", facts_texts, "eq", "['Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.']"), C("relations", rel_edges, "eq", "['Team Beta owns Checkout Service']")});
+  sel("q-standard", "What invokes PCI?", "{\"standard\":\"PCI\"}", "PCI matches PCI DSS, which only the flagged rule invokes.",
+      {C("statements", facts_texts, "eq", "['Security (Priya) flagged a PCI-DSS rule.']")});
+  sel("q-superseded", "Which statements were superseded?", "{\"superseded\":true}", "The 450 ms figure by the update, Team Alpha's ownership by Team Beta's, and the block by its retraction.",
+      {C("statements and how", [](const J& r) { return map(at(r, "facts"), [](const J& f) { return str(S(f, "text") + " (" + S(f, "superseded_by.kind") + ")"); }); }, "same",
+         "['Latency of Checkout Svc is 450 ms. (update)', 'Team Alpha owns Checkout Service. (owner_change)', 'Ledger DB blocks Archive Job. (retraction)']")});
+  sel("q-expired-june", "Which time windows have ended by 2025-06-30?", "{\"expired\":true,\"date\":\"2025-06-30\"}",
+      "Q3 2024 ended on 2024-09-30; H1 2025 runs to 2025-06-30 inclusive; \"Q3\" without a year names no window that can end.",
+      {C("statements", facts_texts, "eq", "['Uptime of Ledger DB was 99% in Q3 2024.']")});
+  sel("q-expired-july", "Which time windows have ended by 2025-07-01?", "{\"expired\":true,\"date\":\"2025-07-01\"}", "By 2025-07-01 H1 2025 has ended too.",
+      {C("statements", facts_texts, "same", "['Uptime of Ledger DB was 99% in Q3 2024.', 'Availability of Ledger DB was 99.5% in H1 2025.']")});
+  sel("q-stale-dep", "What depends on something superseded?", "{\"stale_dependency\":true}", "Report Tool depends on Legacy Billing, which Payment Gateway supersedes.",
+      {C("relations", rel_edges, "eq", "['Report Tool depends_on Legacy Billing']"), C("statements", facts_texts, "eq", "[]")});
+  sel("q-as-of", "What was known as of c4 (after plan)?", "{\"as_of\":\"c4\"}",
+      "Before arch's second version (c5) and org (c6): the 200 ms figure, Reporting Job's dependency and Team Alpha's ownership stood.",
+      {C("statements", facts_texts, "has", "['Latency of Checkout Service is 200 ms.', 'Reporting Job depends on Ledger DB.', 'Team Alpha owns Checkout Service.']"),
+       C("not yet stated", facts_texts, "none", "[" + ARCH2Q + ", 'Team Beta owns Checkout Service.', 'Do not cache past 15 minutes.']")});
+  sel("q-added", "What did c7 and c8 add?", "{\"added_between\":[\"c6\",\"c8\"]}", "Everything cache (c7) and review (c8) say: neither source existed before.",
+      {C("statements", facts_texts, "same", "['Do not cache past 15 minutes.', 'Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.',"
+         " 'Security (Priya) flagged a PCI-DSS rule.', 'Archive Job depends on Payment Gateway.', 'Ledger DB no longer blocks Archive Job.',"
+         " 'We will set the cache TTL to 30 minutes for Checkout Service.', 'The proposal was approved by Priya.', 'Checkout Service does not use Redis on iOS clients.',"
+         " 'Archive Job does not depend on Payment Gateway.']")});
+  sel("q-added-as-of", "What did c2 to c9 add that was already known at c4?", "{\"added_between\":[\"c1\",\"c9\"],\"as_of\":\"c4\"}",
+      "ops, sre and plan (c2-c4) were added after c1 and still stand; arch's first statements were there at c1, and org came after c4.",
+      {C("statements", facts_texts, "has", "['Error rate of Payment Gateway is 3%.', 'Team Alpha owns Checkout Service.']"),
+       C("excluded", facts_texts, "none", "['Latency of Checkout Service is 200 ms.', 'Team Beta owns Checkout Service.', " + ARCH2Q + "]")});
+  sel("q-conflict", "Which statements are in an open conflict?", "{\"has_conflict\":true}",
+      "Both error rates of the open pair, both sides of the Archive Job clash, and the statement that asserts a contradiction.",
+      {C("statements", facts_texts, "same", "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.',"
+         " 'Archive Job depends on Payment Gateway.', 'Archive Job does not depend on Payment Gateway.', 'Load Test Report contradicts Metrics Pipeline.']")});
+  sel("q-no-rule", "Which decisions break no rule?", "{\"violates_rule\":false,\"kind\":\"decision\"}",
+      "Keeping Legacy Billing and migrating Ledger DB have no figures; the cache decisions have TTLs that break, or may break, a bound.",
+      {C("statements", facts_texts, "same", "['We decided to keep Legacy Billing for refunds.', 'We will migrate Ledger DB in Q3.']"),
+       C("why", [](const J& r) { return uniq(flat(map(at(r, "facts"), [](const J& f) { return at(f, "why"); }))); }, "has", "['breaks no rule']")});
+  sel("q-bad", "A filter with an unknown conflict status", "{\"conflict_status\":\"maybe\"}", "A bad filter is an error, not an empty answer.",
+      {C("error", [](const J& r) { return at(r, "error"); }, "eq", "'conflict_status is open, resolved or context_difference'")});
+
+  // ---- Audit ----
+  v.push_back({"a-audit", "Audit", "How healthy is the knowledge?", {"audit"},
+    "Three open conflicts and one context difference (above); the decision to keep Legacy Billing is about something superseded; the Q3 2024 window has ended; "
+    "Report Tool depends on Legacy Billing; four rule violations; Reporting Job is only named by arch's first version; \"do not cache\" names nothing.",
+    {C("counts", [](const J& r) {
+        J o; o.t = 'o';
+        for (auto k : {"open_conflicts", "resolved_conflicts", "context_differences", "superseded_decisions", "expired", "stale_dependencies", "rule_violations", "orphaned_entities", "ungrounded"})
+          o.o.push_back({k, at(r, std::string("summary.") + k)});
+        return o; }, "eq", "{ open_conflicts: 3, resolved_conflicts: 0, context_differences: 1, superseded_decisions: 1, expired: 1, stale_dependencies: 1, rule_violations: 4, orphaned_entities: 1, ungrounded: 1 }"),
+     C("healthy", [](const J& r) { return at(r, "ok"); }, "eq", "false"),
+     C("orphaned entities", [](const J& r) { return at(r, "orphaned_entities"); }, "eq", "['Reporting Job']"),
+     C("superseded decisions", [](const J& r) { return map(at(r, "superseded_decisions"), [](const J& x) { return at(x, "fact.text"); }); }, "eq", "['We decided to keep Legacy Billing for refunds.']"),
+     C("expired", [](const J& r) { return map(at(r, "expired"), [](const J& x) { return at(x, "fact.text"); }); }, "eq", "['Uptime of Ledger DB was 99% in Q3 2024.']"),
+     C("ungrounded", [](const J& r) { return texts(at(r, "ungrounded")); }, "eq", "['Do not cache past 15 minutes.']"),
+     C("queries", [](const J& r) { return list({at(r, "queries.open_conflicts"), at(r, "queries.rule_violations")}); }, "eq", "[{ conflict_status: 'open' }, { violates_rule: true }]")}});
+
+  // ---- Evolution ----
+  v.push_back({"d-arch", "Evolution", "What did arch's second version (c5) change?", {"diff", "c4", "c5"},
+    "The latency went from 200 to \"now\" 250 ms, Payment Gateway's dependency became hedged (1 -> 0.6), Ledger DB now depends on Checkout Service and "
+    "Reporting Job's dependency is gone; the 200 vs 450 ms conflict went with the 200 ms figure.",
+    {C("sources changed", [](const J& r) { return at(r, "sources_changed"); }, "eq", "['demo/arch']"),
+     C("modified statements", [](const J& r) { return map(at(r, "modified_claims"), [](const J& m) {
+        J ch = map(filter(at(m, "changes"), [](const J& c) { return S(c, "field") != "text"; }), [](const J& c) { return str(change(c)); });
+        return str(S(m, "before.text") + " -> " + S(m, "after.text") + " (" + joined(ch, ", ") + ")"); }); }, "eq",
+       "['Latency of Checkout Service is 200 ms. -> Latency of Checkout Service is now 250 ms. (value 200 -> 250)']"),
+     C("added relations", [](const J& r) { return edges(at(r, "added_relations")); }, "eq", "['Ledger DB depends_on Checkout Service']"),
+     C("removed relations", [](const J& r) { return edges(at(r, "removed_relations")); }, "eq", "['Reporting Job depends_on Ledger DB']"),
+     C("modified relations", [](const J& r) { return map(at(r, "modified_relations"), [](const J& m) {
+        return str(edge(at(m, "after")) + ": " + joined(map(at(m, "changes"), [](const J& c) { return str(change(c)); }), ", ")); }); }, "eq",
+       "['Payment Gateway depends_on Ledger DB: weight 1 -> 0.6']"),
+     C("resolved conflicts", [](const J& r) { return map(at(r, "resolved_conflicts"), [](const J& c) { return str(pair(c)); }); }, "eq",
+       "['value, direct: Latency of Checkout Service is 200 ms. | Latency of Checkout Svc is 450 ms.']")}});
+  v.push_back({"d-ops", "Evolution", "What conflict did ops (c2) open?", {"diff", "c1", "c2"}, "ops said 450 ms where arch said 200 ms.",
+    {C("new conflicts", [](const J& r) { return map(at(r, "new_conflicts"), [](const J& c) { return str(pair(c)); }); }, "eq",
+       "['value, direct: Latency of Checkout Service is 200 ms. | Latency of Checkout Svc is 450 ms.']")}});
+  J commits = list();
+  for (size_t i = 0; i < kDemoCount; i++) commits.a.push_back(str("c" + std::to_string(i + 1) + " " + kDemoSources[i].ref));
+  v.push_back({"d-commits", "Evolution", "Which commit changed which source?", {"commits"}, "One source version per commit, in the order stored.",
+    {{"commits", [](const J& r) { return map(r, [](const J& c) { return str(S(c, "commit") + " " + joined(at(c, "sources"), ", ")); }); }, "eq", commits}}});
+
+  // ---- Ask ----
+  auto ask = [&](const std::string& id, const std::string& q, const std::string& why, std::vector<Check> checks) { v.push_back({id, "Ask", q, {"ask", q}, why, std::move(checks)}); };
+  auto items = [](std::function<std::string(const J&)> f) { return [f](const J& r) { return map(at(r, "items"), [f](const J& i) { return str(f(i)); }); }; };
+  ask("k-impact", "What depends on Ledger DB?", "Directly Payment Gateway; through it Checkout Service and Archive Job (see Impact).",
+      {C("intent", [](const J& r) { return at(r, "intent"); }, "eq", "'impact'"), C("items", items([](const J& i) { return S(i, "entity"); }), "same", "['Payment Gateway', 'Checkout Service', 'Archive Job']"),
+       C("reproduced by", [](const J& r) { return str(S(r, "query.op") + " " + S(r, "query.args.direction")); }, "eq", "'impact.report affected'")});
+  ask("k-deps", "What does Checkout Service depend on?", "Payment Gateway, and through it Ledger DB.",
+      {C("items", items([](const J& i) { return S(i, "entity") + " (" + S(i, "depth") + ")"; }), "eq", "['Payment Gateway (1)', 'Ledger DB (2)']")});
+  ask("k-owner", "Who owns Checkout Service?", "Team Beta (org) replaced Team Alpha (plan) as its owner.",
+      {C("owners", items([](const J& i) { return S(i, "name"); }), "has", "['Team Beta']"), C("not owners", items([](const J& i) { return S(i, "name"); }), "none", "['Team Alpha']")});
+  ask("k-approver", "Who approved the proposal?", "review: \"The proposal was approved by Priya.\"",
+      {C("items", items([](const J& i) { return S(i, "name") + " (" + S(i, "role") + ")"; }), "eq", "['Priya (approver)']")});
+  ask("k-flagged", "Who flagged the PCI rule?", "cache: \"Security (Priya) flagged a PCI-DSS rule.\"",
+      {C("items", items([](const J& i) { return S(i, "name") + " (" + S(i, "role") + ")"; }), "eq", "['Priya (flagged_by)']")});
+  ask("k-conflicts", "Any conflicts?", "The three open conflicts; the EU and US rates are named as a difference of context, not a contradiction.",
+      {C("items", items([](const J& i) { return S(i, "type") + " " + S(i, "status"); }), "same", "['scope_overlap open', 'direct open', 'asserted open']"),
+       C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['differ by context (region EU vs US)', 'Load Test Report is asserted to contradict Metrics Pipeline']")});
+  ask("k-stale", "What is stale?", "The four overrides (see Supersession), and Report Tool, which slo deprecates.",
+      {C("kinds", items([](const J& i) { return S(i, "kind"); }), "same", "['explicit', 'update', 'retraction', 'owner_change']"),
+       C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['Deprecated: \"Report Tool is deprecated.\"', '(450 -> 250)']")});
+  ask("k-rules", "Which statements violate a rule?", "Two definite and two possible (see Rule bounds).",
+      {C("certainty", [](const J& r) { J c = map(at(r, "items"), [](const J& i) { return at(i, "certainty"); }); std::sort(c.a.begin(), c.a.end(), [](const J& a, const J& b) { return a.s < b.s; }); return c; },
+         "eq", "['definite', 'definite', 'possible', 'possible']")});
+  ask("k-trust", "Can I trust Checkout Service?",
+      "The current latency figure is discounted to 0.559 (see Guardrails); the 450 ms figure and Team Alpha's ownership were replaced, so they come last, marked superseded.",
+      {C("superseded, listed last", [](const J& r) {
+         J o = list(); const auto& it = at(r, "items").a;
+         for (size_t i = it.size() >= 2 ? it.size() - 2 : 0; i < it.size(); i++) o.a.push_back(str(S(it[i], "text") + " (" + S(it[i], "superseded_by.kind") + ")"));
+         return o; }, "same", "['Latency of Checkout Svc is 450 ms. (update)', 'Team Alpha owns Checkout Service. (owner_change)']"),
+       C("current latency", [](const J& r) { return at(find(at(r, "items"), [](const J& i) { return S(i, "text") == ARCH2; }), "effective_confidence"); }, "near", "0.559"),
+       C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['superseded (update 450 -> 250)']")});
+  ask("k-history", "What changed in demo/arch?", "As in Evolution: the latency was modified (200 -> 250), the Payment Gateway dependency hedged, Reporting Job's dropped.",
+      {C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['modified [Latency of Checkout Service is 200 ms. -> Latency of Checkout Service is now 250 ms. (value 200 -> 250)',"
+         " 'Payment Gateway depends_on Ledger DB (weight 1 -> 0.6)', 'Ledger DB depends_on Checkout Service', 'Reporting Job depends_on Ledger DB']"),
+       C("changes", items([](const J& i) { return S(i, "commit") + ": " + S(i, "modified") + " modified"; }), "eq", "['c5: 2 modified']")});
+  ask("k-pg-conflicts", "What conflicts exist about Payment Gateway?", "The error rates, and the clash over whether Archive Job depends on it.",
+      {C("items", items([](const J& i) { return S(i, "type") + " " + S(i, "status"); }), "same", "['scope_overlap open', 'direct open']")});
+  return v;
+}
+
+// ---- checking ----
+const char* match_word(const std::string& kind) {
+  return kind == "same" ? "exactly" : kind == "has" ? "includes" : kind == "none" ? "excludes" : kind == "eq" ? "equals" : kind == "near" ? "about" : "below";
+}
+struct Verdict { bool ok = false; J missing, extra; };
+Verdict compare(const std::string& kind, const J& want, const J& got) {
+  Verdict v;
+  v.missing = list(); v.extra = list();
+  bool isList = got.t == 'a';
+  auto inGot = [&](const J& w) {
+    if (isList) { std::string c = jcanon(w); for (auto& g : got.a) if (jcanon(g) == c) return true; return false; }
+    return got.t == 's' && w.t == 's' && got.s.find(w.s) != std::string::npos;
+  };
+  if (kind == "eq") v.ok = jcanon(got) == jcanon(want);
+  else if (kind == "near") v.ok = got.t == 'd' && std::fabs(got.d - want.d) <= 0.001 + 1e-12;
+  else if (kind == "lt") v.ok = got.t == 'd' && got.d < want.d;
+  else if (kind == "has") { for (auto& w : want.a) if (!inGot(w)) v.missing.a.push_back(w); v.ok = v.missing.a.empty(); }
+  else if (kind == "none") { for (auto& w : want.a) if (inGot(w)) v.extra.a.push_back(w); v.ok = v.extra.a.empty(); }
+  else if (kind == "same") {
+    if (!isList) return v;
+    std::vector<std::string> left;
+    std::vector<const J*> leftJ;
+    for (auto& g : got.a) { left.push_back(jcanon(g)); leftJ.push_back(&g); }
+    for (auto& w : want.a) {
+      auto it = std::find(left.begin(), left.end(), jcanon(w));
+      if (it == left.end()) v.missing.a.push_back(w);
+      else { leftJ.erase(leftJ.begin() + (it - left.begin())); left.erase(it); }
+    }
+    for (auto* x : leftJ) v.extra.a.push_back(*x);
+    v.ok = v.missing.a.empty() && v.extra.a.empty();
+  }
+  return v;
+}
+
+}  // namespace golden
+
+// Runs the golden set in a reasoner of its own (the store's knowledge and any fork are set aside and put back): it is loaded
+// with the demo sources and asked every case (all, or those whose id `only` names, comma-separated). The answer: a summary
+// (cases and checks passed, per group) and one judged result per case, with every check's golden value, what the answer gave,
+// and what is missing or extra.
+std::string golden_json(const std::string& only) {
+  using namespace golden;
+  KB saved = std::move(g_kb), savedFork = std::move(g_fork);
+  bool savedHas = g_has_fork;
+  reason_impl("reset", "");
+  for (auto& s : demo_ingest()) reason_impl(s[0], s[1] + "\t" + s[2] + "\t" + s[3] + "\t" + s[4]);
+  std::set<std::string> pick;
+  for (size_t a = 0; a < only.size();) { size_t b = only.find(',', a); if (b == std::string::npos) b = only.size(); if (b > a) pick.insert(only.substr(a, b - a)); a = b + 1; }
+  std::string res = "[";
+  int ncases = 0, npassed = 0, nchecks = 0, nchecks_ok = 0;
+  std::vector<std::string> groups;
+  std::map<std::string, std::pair<int, int>> per;
+  for (auto& c : cases()) {
+    if (!pick.empty() && !pick.count(c.id)) continue;
+    std::string answer;
+    if (c.run[0] == "analyze") answer = analyze_impl(c.run[1], "golden");
+    else {
+      std::string args;
+      for (size_t i = 1; i < c.run.size(); i++) args += (i > 1 ? "\t" : "") + c.run[i];
+      answer = reason_impl(c.run[0], args);
+    }
+    Parser p(answer);
+    J a = p.all();
+    std::string checks = "[";
+    bool ok = true;
+    for (size_t i = 0; i < c.checks.size(); i++) {
+      const Check& ch = c.checks[i];
+      J got = ch.get(a);
+      Verdict v = compare(ch.kind, ch.want, got);
+      ok = ok && v.ok;
+      nchecks++;
+      nchecks_ok += v.ok;
+      checks += std::string(i ? "," : "") + "{\"what\":" + jquote(ch.what) + ",\"kind\":" + jquote(ch.kind) + ",\"match\":" + jquote(match_word(ch.kind)) +
+                ",\"want\":" + jstr(ch.want) + ",\"got\":" + jstr(got) + ",\"ok\":" + (v.ok ? "true" : "false") +
+                (v.missing.a.empty() ? "" : ",\"missing\":" + jstr(v.missing)) + (v.extra.a.empty() ? "" : ",\"extra\":" + jstr(v.extra)) + "}";
+    }
+    J run = list();
+    for (auto& r : c.run) run.a.push_back(str(r));
+    res += std::string(ncases ? "," : "") + "{\"id\":" + jquote(c.id) + ",\"group\":" + jquote(c.group) + ",\"q\":" + jquote(c.q) + ",\"run\":" + jstr(run) +
+           ",\"why\":" + jquote(c.why) + ",\"ok\":" + (ok ? "true" : "false") + ",\"checks\":" + checks + "],\"answer\":" + (p.ok ? answer : "null") + "}";
+    ncases++;
+    npassed += ok;
+    if (!per.count(c.group)) groups.push_back(c.group);
+    per[c.group].first++;
+    per[c.group].second += ok;
+  }
+  g_kb = std::move(saved);
+  g_fork = std::move(savedFork);
+  g_has_fork = savedHas;
+  std::string gs = "[";
+  for (size_t i = 0; i < groups.size(); i++)
+    gs += std::string(i ? "," : "") + "{\"group\":" + jquote(groups[i]) + ",\"cases\":" + std::to_string(per[groups[i]].first) + ",\"passed\":" + std::to_string(per[groups[i]].second) + "}";
+  return "{\"summary\":{\"cases\":" + std::to_string(ncases) + ",\"passed\":" + std::to_string(npassed) + ",\"checks\":" + std::to_string(nchecks) +
+         ",\"checks_passed\":" + std::to_string(nchecks_ok) + ",\"groups\":" + gs + "]},\"results\":" + res + "]}";
+}
+
+}  // namespace

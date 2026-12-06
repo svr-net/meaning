@@ -77,7 +77,7 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <button id="cf-put" disabled>Store the source above on</button> <select id="cf-target"></select>
 <div id="cf-list"></div><div id="cf-out"></div>
 <h3>Golden set</h3>
-<p><small>Questions about the demo sources with answers worked out by hand (<code>golden.js</code>; each says what its answer rests on). Running it loads the demo sources into a fresh copy of the reasoner, so your store is not touched, asks every question and compares each answer with its golden answer: what it should be, what came back, and what is missing or extra.</small></p>
+<p><small>Questions about the demo sources with answers worked out by hand (<code>src/golden.cpp</code>; each says what its answer rests on). Running it loads the demo sources into a reasoner of its own, so your store is not touched, asks every question and compares each answer with its golden answer: what it should be, what came back, and what is missing or extra.</small></p>
 <button id="goldrun" disabled>Check answers against the golden set</button> <label style="display:inline"><input type="checkbox" id="goldfail" style="width:auto"> failures only</label> <small id="goldnote"></small>
 <div id="golden"></div>
 <h3>Performance diagnostics</h3>
@@ -86,7 +86,6 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <div id="perf"></div>
 <script type="module">
 import { loadMeaning } from './meaning.js';
-import { SOURCES, CASES, MATCHES, runGolden, summarize } from './golden.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
 let analyze = null, store = null, last = null, lastText = '', reason = null, reasonLoad = null, ANALYZER = '';
@@ -165,8 +164,6 @@ async function showFineweb() {
 showFineweb();
 const cite_ = e => `<small>${esc(e.source_ref)}@${esc((e.commit || '').slice(0, 8))}${e.provenance ? ' L' + e.provenance.line : ''}</small>`;
 const ref = cite_, quote = f => `“${esc(f.text)}” ${ref(f)}`;
-// The demo sources are the golden set's: the page's demo and the golden answers rest on the same notes.
-const DEMO = SOURCES;
 
 // A semantic diff (between commits, or two analyses of a source): what was added, removed and modified, conflicts opened and resolved.
 const val = v => v && typeof v === 'object' ? (scopeText(v) || 'unscoped') : esc(v);
@@ -423,7 +420,8 @@ const commit = async (r, text) => {
 };
 $('demo').onclick = async () => {
   const diffs = [];
-  for (const [r, t] of DEMO) { const [, d] = await commit(r, t); if (d) diffs.push([r, d]); }
+  // The demo sources are the golden set's (src/golden.cpp): the page's demo and the golden answers rest on the same notes.
+  for (const { ref: r, text: t } of reason('demo')) { const [, d] = await commit(r, t); if (d) diffs.push([r, d]); }
   showChanges(diffs);
   $('status').textContent = 'Demo sources stored.'; await showStore();
 };
@@ -436,10 +434,9 @@ $('ask').onclick = () => {
   if (sel) $('askopen').onclick = () => openQuery(q.args);
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
-// Golden set: hand-checked answers over the demo sources, checked in a reasoner of its own (a second module instance).
-const goldGroups = [...new Set(CASES.map(c => c.group))];
-$('golden').innerHTML = `<small>${CASES.length} questions in ${goldGroups.length} groups: ${goldGroups.map(esc).join(', ')}.</small>`;
-let goldModule = null, goldResults = null;
+// Golden set (src/golden.cpp): hand-checked answers over the demo sources. The engine sets the store's knowledge aside, loads the
+// demo sources, asks every question, judges each answer and puts the store's knowledge back; the page only shows the verdicts.
+let goldResults = null, goldSummary = null;
 const goldVal = v => typeof v === 'string' ? esc(v) : `<code>${esc(JSON.stringify(v))}</code>`;
 const goldList = (v, mark = []) => {
   if (!Array.isArray(v)) return goldVal(v);
@@ -450,7 +447,7 @@ const goldList = (v, mark = []) => {
 const goldRun = r => r.run[0] === 'analyze' ? `analyze <code>${esc(JSON.stringify(r.run[1]))}</code>` : `<code>${esc(r.run[0])}</code> ${r.run.slice(1).map(a => `<code>${esc(a)}</code>`).join(' ')}`;
 function goldCase(r, i) {
   const checks = '<table><tr><th>Check</th><th>Golden answer</th><th>Answer given</th><th></th></tr>' + r.checks.map(c =>
-    `<tr class="${c.ok ? '' : 'gbad'}"><td>${esc(c.what)}</td><td><small>${esc(MATCHES[c.kind])}</small> ${goldList(c.want, c.missing || [])}</td>` +
+    `<tr class="${c.ok ? '' : 'gbad'}"><td>${esc(c.what)}</td><td><small>${esc(c.match)}</small> ${goldList(c.want, c.missing || [])}</td>` +
     `<td>${goldList(c.got, c.extra || [])}${!c.ok && c.missing && c.missing.length ? `<br><small class="del">missing: ${c.missing.map(goldVal).join(', ')}</small>` : ''}` +
     `${!c.ok && c.extra && c.extra.length ? `<br><small class="del">${c.kind === 'none' ? 'should not be there' : 'extra'}: ${c.extra.map(goldVal).join(', ')}</small>` : ''}</td>` +
     `<td>${c.ok ? '<span class="ok">✓</span>' : '<span class="del">✗</span>'}</td></tr>`).join('') + '</table>';
@@ -465,7 +462,7 @@ function goldCase(r, i) {
 }
 function showGolden() {
   if (!goldResults) return;
-  const s = summarize(goldResults), only = $('goldfail').checked;
+  const s = goldSummary, only = $('goldfail').checked;
   const shown = goldResults.map((r, i) => [r, i]).filter(([r]) => !only || !r.ok);
   $('golden').innerHTML = `<p class="${s.passed === s.cases ? 'ok' : 'warn'}"><b>${s.passed}/${s.cases} answers agree with the golden set</b> · ${s.checks_passed}/${s.checks} checks</p>` +
     '<table><tr><th>Group</th><th>Agree</th></tr>' + s.groups.map(g => `<tr><td>${esc(g.group)}</td><td class="${g.passed === g.cases ? 'ok' : 'warn'}">${g.passed}/${g.cases}</td></tr>`).join('') + '</table>' +
@@ -478,9 +475,8 @@ $('goldfail').onchange = showGolden;
 $('goldrun').onclick = async () => {
   $('goldrun').disabled = true; $('goldnote').textContent = 'Running…';
   try {
-    goldModule ||= await loadMeaning({ module: './meaning-core.mjs' + V, moduleOptions: { locateFile: f => f + V } });
     const t0 = performance.now();
-    goldResults = runGolden(goldModule);
+    ({ results: goldResults, summary: goldSummary } = reason('golden'));
     $('goldnote').textContent = `${goldResults.length} questions in ${Math.round(performance.now() - t0)} ms`;
     showGolden();
   } catch (e) { $('golden').innerHTML = `<p class="warn">Golden set failed to run: ${esc(e.message)}</p>`; $('goldnote').textContent = ''; }

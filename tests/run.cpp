@@ -1,0 +1,9 @@
+// The engine's test suites in one program: the engine source, the harness, then each suite. Built natively by `make test`
+// and to WebAssembly by build.sh (tests/run.html, driven in Chromium by tests/driver). Arguments pick tests by name.
+#include "../src/meaning.cpp"
+#include "check.hpp"
+#include "analyzer_test.cpp"
+#include "reason_test.cpp"
+#include "golden_test.cpp"
+
+int main(int argc, char** argv) { return check::main(argc, argv, "engine"); }

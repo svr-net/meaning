@@ -3261,6 +3261,10 @@ std::string bench(int n) {
          ",\"signature\":" + q(s1) + ",\"runs\":" + arr({run("caller only", t1, m1, r1, p1, h1), run("actor pool", t2, m2, r2, p2, h2)}) + "}";
 }
 
+// The demo sources and the golden set (golden.cpp, included after this file).
+std::string demo_json();
+std::string golden_json(const std::string& only);
+
 std::string reason_impl(std::string op, const std::string& arg) {
   KB* kb = &g_kb;
   if (op.rfind("fork.", 0) == 0) {
@@ -3272,6 +3276,8 @@ std::string reason_impl(std::string op, const std::string& arg) {
   auto A = [&](size_t n, size_t limit = 99) { auto v = split(arg, limit); v.resize(std::max(v.size(), n)); return v; };
 
   if (op == "reset") { g_kb = KB(); g_has_fork = false; return "{\"ok\":true}"; }
+  if (op == "demo") return demo_json();
+  if (op == "golden") return golden_json(arg);
   if (op == "contexts") return contexts_json(*kb);
   if (op == "alias") { auto v = split(arg, 99); add_alias(*kb, v[0], std::vector<std::string>(v.begin() + 1, v.end())); return "{\"ok\":true}"; }
   if (op == "add" || op == "ingest") {
