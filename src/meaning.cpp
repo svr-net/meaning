@@ -18,7 +18,7 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
-constexpr const char* kAnalyzerVersion = "8";
+constexpr const char* kAnalyzerVersion = "9";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -1215,6 +1215,19 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     declared_context(v, ctx_name, ctx_kind);
     break;
   }
+  // The workspace (namespace) a source belongs to: a "Workspace:", "Namespace:" or "Corpus:" line; "" the default (main).
+  std::string workspace;
+  int ws_no = 0;
+  for (auto& l : lines) {
+    const std::string lo = lower(l.text);
+    if (lo.rfind("workspace:", 0) != 0 && lo.rfind("namespace:", 0) != 0 && lo.rfind("corpus:", 0) != 0) continue;
+    std::string v = lower(trim(l.text.substr(l.text.find(':') + 1)));
+    for (auto& c : v) if (isspace((unsigned char)c) || c == ':') c = '-';
+    if (v.empty()) continue;
+    ws_no = l.no;
+    if (v != "main") workspace = v;
+    break;
+  }
 
   // Prose is split into sentences; structured sources are lowered to one statement per fact they state (formats.cpp).
   std::vector<Piece> pieces;
@@ -1246,7 +1259,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
   auto context_line = [&](const Sentence& s) {  // author, date and byline lines are context, not claims
     const std::string lo = lower(s.text);
-    return lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no || (ctx_no && s.line == ctx_no);
+    return lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no || (ctx_no && s.line == ctx_no) || (ws_no && s.line == ws_no);
   };
   // Entities of the whole record first, so a name without a type word links to the typed entity named elsewhere in the source.
   struct Ent { std::string name, type; std::vector<std::string> aliases, versions; };
@@ -1424,7 +1437,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     }
 
     auto missing = numbers_missing_unit(s.text);
-    if (!missing.empty()) {
+    if (!missing.empty() && strcmp(pc.change, "retraction")) {  // (a retraction cites the removed line, which warns already)
       o.warn = "{\"type\":\"missing_unit_or_scope\",\"values\":" + str_arr(missing) + ",\"provenance\":" + prov + "}";
     }
 
@@ -1445,7 +1458,9 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                       (quantities.empty() ? "" : ",\"quantities\":" + quantities_json(quantities)) + actors_json(actors) +
                       (standards.empty() ? "" : ",\"standards\":" + str_arr(standards)) +
                       ",\"tags\":" + str_arr(ee) +
-                      ",\"entity_ids\":" + str_arr(eids) + origin + ",\"provenance\":" + prov + "}";
+                      ",\"entity_ids\":" + str_arr(eids) + origin +
+                      (pc.supersedes >= 0 ? ",\"supersedes\":\"" + hash(src + "|-|" + pieces[pc.supersedes].s.text) + "\",\"change\":\"" + pc.change + "\"" : "") +
+                      ",\"provenance\":" + prov + "}";
     o.bucket = pc.section == "removed" ? 'x' : is_decision ? 'd' : is_caveat ? 'k' : 'c';
     o.rec = std::move(rec);
     return o;
@@ -1487,6 +1502,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                     "\",\"bytes\":" + std::to_string(raw.size()) + ",\"lines\":" + std::to_string(no) +
                     ",\"author\":\"" + esc(author) + "\",\"applies\":\"" + esc(applies) +
                     "\",\"context\":{\"name\":\"" + esc(ctx_name) + "\",\"kind\":\"" + ctx_kind + "\",\"basis\":\"" + ctx_basis + "\"}" +
+                    (workspace.empty() ? "" : ",\"workspace\":\"" + esc(workspace) + "\"") +
                     ",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion +
                     "\",\"schema_version\":\"" + kSchemaVersion + "\"},";
   out += "\"summary\":{\"executive\":\"" + esc(exec) + "\",\"detail\":\"" + esc(detail) + "\"},";
