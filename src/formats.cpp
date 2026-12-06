@@ -19,6 +19,8 @@ struct Piece {
   bool has_scope = false;
   size_t prefix = 0;    // the reading starts with this many bytes the structure added ("Checkout Service: "): not read for names
   std::string section;  // "" a statement, "removed" a line a diff removes, "question" a question
+  int supersedes = -1;  // a diff's update or retraction: the piece (a removed line) whose value it replaces
+  const char* change = "";  // "override" or "retraction" when it supersedes one
 };
 
 // Byte offset -> 1-based line number.
@@ -749,10 +751,128 @@ bool is_diff(const std::string& raw) {
   }
   return (minus && plus) || (hunk && plus);
 }
+// A configuration line "key: value" / "key = value" ("  cache_ttl: 30m", "\"timeout_ms\": 500,"): the key and the value's raw
+// bytes. Outside a configuration file (by its extension) only a lower-case key with a short value counts, so prose such as
+// "Decision: Marcus is shipping a cache." stays prose.
+struct KV { std::string key, val; size_t a = 0, b = 0; };
+bool config_file(const std::string& file) {
+  const size_t dot = file.rfind('.');
+  if (dot == std::string::npos) return file.rfind(".env", 0) == 0;
+  static const std::set<std::string> ext = {"yaml", "yml", "json", "toml", "ini", "env", "conf", "cfg", "properties", "tfvars", "hcl"};
+  return ext.count(lower(file.substr(dot + 1))) > 0;
+}
+bool parse_kv(const std::string& raw, size_t p, size_t e, bool config, KV& kv) {
+  size_t i = p;
+  while (i < e && (raw[i] == ' ' || raw[i] == '\t')) i++;
+  if (i + 1 < e && raw[i] == '-' && raw[i + 1] == ' ') { i += 2; while (i < e && raw[i] == ' ') i++; }
+  if (i < e && raw[i] == '#') return false;
+  const char qc = i < e && (raw[i] == '"' || raw[i] == '\'') ? raw[i] : 0;
+  if (qc) i++;
+  const size_t ks = i;
+  while (i < e && (isalnum((unsigned char)raw[i]) || raw[i] == '_' || raw[i] == '-' || raw[i] == '.')) i++;
+  const size_t ke = i;
+  if (ke == ks) return false;
+  if (qc) { if (i >= e || raw[i] != qc) return false; i++; }
+  while (i < e && (raw[i] == ' ' || raw[i] == '\t')) i++;
+  if (i >= e || (raw[i] != ':' && raw[i] != '=')) return false;
+  i++;
+  if (i < e && raw[i] == '/') return false;  // a URL ("https://...")
+  while (i < e && isspace((unsigned char)raw[i])) i++;
+  size_t vs = i, ve = e;
+  for (size_t h = vs; h + 1 < ve; h++) if (raw[h] == ' ' && raw[h + 1] == '#') { ve = h; break; }  // a trailing comment
+  while (ve > vs && (isspace((unsigned char)raw[ve - 1]) || raw[ve - 1] == ',' || raw[ve - 1] == ';' || raw[ve - 1] == '\r')) ve--;
+  if (ve - vs >= 2 && (raw[vs] == '"' || raw[vs] == '\'') && raw[ve - 1] == raw[vs]) { vs++; ve--; }
+  if (ve <= vs || raw[vs] == '{' || raw[vs] == '[' || raw[vs] == '|' || raw[vs] == '>') return false;
+  kv.key = raw.substr(ks, ke - ks);
+  kv.val = raw.substr(vs, ve - vs);
+  kv.a = vs; kv.b = ve;
+  if (!config) {
+    for (char c : kv.key) if (isupper((unsigned char)c)) return false;
+    if (std::count(kv.val.begin(), kv.val.end(), ' ') > 3 || strchr(".!?", kv.val.back())) return false;
+  }
+  return true;
+}
 // Added and unchanged lines are what the new version says; removed lines are kept apart (section "removed"). Headers state nothing.
+// Configuration lines are read as attributes of the file's subject (the value of its key line, "service: Checkout Service"):
+// "cache_ttl: 10m" -> "Checkout Service cache ttl is 10m.". A key the diff removes and adds again is an update: the added line
+// says so ("is now 10m") and names the removed one it supersedes; a key it only removes is retracted ("is no longer 30m").
+struct DiffLine { char m; size_t p, e; std::string origin; bool kv; KV k; };
+void lower_diff_file(const std::string& raw, const LineIndex& li, const std::string& file, const std::vector<DiffLine>& ls, std::vector<Piece>& out) {
+  std::string subject, subj_type;
+  int subj_line = -1;
+  for (int pass = 0; pass < 2 && subject.empty(); pass++)  // a key line the new version keeps, else one it removes
+    for (size_t i = 0; i < ls.size(); i++)
+      if (ls[i].kv && (pass == 1 || ls[i].m != '-') && classify(ls[i].k.key).kind == Col::key && !is_null_value(ls[i].k.val)) {
+        subject = trim(ls[i].k.val); subj_type = classify(ls[i].k.key).type; subj_line = (int)i; break;
+      }
+  // Pair each added key with the removed line of the same key (in order), and each removed key left over is a retraction.
+  std::map<std::string, std::vector<size_t>> removed_by_key;
+  for (size_t i = 0; i < ls.size(); i++) if (ls[i].kv && ls[i].m == '-') removed_by_key[ls[i].k.key].push_back(i);
+  std::map<size_t, size_t> pair_of;  // added line -> removed line
+  std::set<size_t> paired;
+  for (size_t i = 0; i < ls.size(); i++)
+    if (ls[i].kv && ls[i].m == '+') {
+      auto it = removed_by_key.find(ls[i].k.key);
+      if (it == removed_by_key.end() || it->second.empty()) continue;
+      pair_of[i] = it->second.front(); paired.insert(it->second.front()); it->second.erase(it->second.begin());
+    }
+  Lowering L{raw, li, out};
+  std::map<size_t, size_t> piece_of;  // removed line -> its piece
+  auto kv_piece = [&](size_t i, const std::string& origin) -> int {
+    const DiffLine& d = ls[i];
+    Col c = classify(d.k.key);
+    if (c.kind == Col::key) c.kind = Col::attribute;
+    const size_t before = out.size();
+    L.value(subject, subj_type, c, d.k.val, d.k.a, d.k.b - d.k.a, true, origin, Scope{});
+    return out.size() > before ? (int)before : -1;
+  };
+  for (size_t i = 0; i < ls.size(); i++) {
+    const DiffLine& d = ls[i];
+    if (!d.kv) {
+      for (auto& s : sentences({line_from(raw, d.p + 1, d.e, li.at(d.p))})) {
+        Piece pc;
+        pc.s = s;
+        pc.origin = d.origin;
+        if (d.m == '-') pc.section = "removed";
+        out.push_back(pc);
+      }
+      continue;
+    }
+    if ((int)i == subj_line) continue;  // the line that names the subject states nothing about it
+    std::string origin = d.origin.substr(0, d.origin.size() - 1) + ",\"key\":" + jstr(d.k.key) + (subject.empty() ? "" : ",\"subject\":" + jstr(subject));
+    const auto pr = pair_of.find(i);
+    if (d.m == '+' && pr != pair_of.end()) origin += ",\"replaces\":" + jstr(ls[pr->second].k.val);
+    if (d.m == '-') origin += std::string(",\"retracted\":") + (paired.count(i) ? "false" : "true");
+    const int k = kv_piece(i, origin + "}");
+    if (k < 0) continue;
+    Piece& pc = out[k];
+    if (d.m == '-') {
+      pc.section = "removed";
+      piece_of[i] = (size_t)k;
+      if (!paired.count(i)) {  // removed and not set again: the new version no longer says it
+        const size_t is = pc.s.text.find(" is ");
+        if (is != std::string::npos) {
+          Piece r = pc;
+          r.section.clear();
+          r.s.text = pc.s.text.substr(0, is) + " is no longer " + pc.s.text.substr(is + 4);
+          r.supersedes = k;
+          r.change = "retraction";
+          out.push_back(r);
+        }
+      }
+    } else if (d.m == '+' && pr != pair_of.end()) {
+      const size_t is = pc.s.text.find(" is ");
+      if (is != std::string::npos) pc.s.text = pc.s.text.substr(0, is) + " is now " + pc.s.text.substr(is + 4);
+      const auto rp = piece_of.find(pr->second);
+      if (rp != piece_of.end()) { pc.supersedes = (int)rp->second; pc.change = "override"; }
+    }
+  }
+}
 void lower_diff(const std::string& raw, const LineIndex& li, std::vector<Piece>& out) {
   std::string file;
   bool in_hunk = false;
+  std::vector<DiffLine> ls;
+  auto flush = [&]() { if (!ls.empty()) lower_diff_file(raw, li, file, ls, out); ls.clear(); };
   for (size_t p = 0; p <= raw.size();) {
     const size_t e = std::min(raw.find('\n', p), raw.size());
     const std::string l = raw.substr(p, e - p);
@@ -761,7 +881,7 @@ void lower_diff(const std::string& raw, const LineIndex& li, std::vector<Piece>&
         l.rfind("deleted file mode", 0) == 0 || l.rfind("similarity index", 0) == 0 || l.rfind("rename ", 0) == 0 || l.rfind("Binary files", 0) == 0) {
       in_hunk = false; p = next; continue;
     }
-    if (!in_hunk && l.rfind("--- ", 0) == 0) { p = next; continue; }
+    if (!in_hunk && l.rfind("--- ", 0) == 0) { flush(); p = next; continue; }
     if (!in_hunk && l.rfind("+++ ", 0) == 0) {
       file = trim(l.substr(4));
       const size_t tab = file.find('\t');
@@ -774,15 +894,11 @@ void lower_diff(const std::string& raw, const LineIndex& li, std::vector<Piece>&
     const char m = l[0];
     if (in_hunk && (m == '+' || m == '-' || m == ' ')) {
       const char* change = m == '+' ? "added" : m == '-' ? "removed" : "context";
-      const std::string origin = "{\"change\":\"" + std::string(change) + "\"" + (file.empty() ? "" : ",\"file\":" + jstr(file)) + "}";
-      for (auto& s : sentences({line_from(raw, p + 1, e, li.at(p))})) {
-        Piece pc;
-        pc.s = s;
-        pc.origin = origin;
-        if (m == '-') pc.section = "removed";
-        out.push_back(pc);
-      }
+      DiffLine d{m, p, e, "{\"change\":\"" + std::string(change) + "\"" + (file.empty() ? "" : ",\"file\":" + jstr(file)) + "}", false, {}};
+      d.kv = parse_kv(raw, p + 1, e, config_file(file), d.k);
+      ls.push_back(std::move(d));
     }
     p = next;
   }
+  flush();
 }

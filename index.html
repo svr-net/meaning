@@ -39,7 +39,7 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <li><b>What if it is wrong</b>: treat an entity as invalid and see every statement whose confidence drops, how far and along which edges.</li>
 <li><b>Evolution</b>: semantic diffs: what a commit added, removed or modified (values, scope, confidence), and which conflicts it opened or resolved; after storing or re-analyzing, whether a change came from editing the source or from the analyzer.</li>
 </ul>
-<button id="demo" disabled>Load demo sources</button><small>Stores small engineering notes in nine commits (one source in two versions) to try everything below. The golden set at the end asks questions about them with answers worked out by hand.</small>
+<button id="demo" disabled>Load demo sources</button><span id="presets"></span><small>Stores small engineering notes in nine commits (one source in two versions) to try everything below. The golden set at the end asks questions about them with answers worked out by hand.</small>
 <h3>Changes</h3><div id="changes"><small>Store a new version of a source, or re-analyze, to see what changed in its meaning.</small></div>
 <div id="concepts"><small>Store some sources to see reasoning.</small></div>
 <h3>Evolution between commits</h3>
@@ -82,7 +82,9 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <div id="golden"></div>
 <h3>Performance diagnostics</h3>
 <p><small>The whole engine runs on virtual actors in C++: lock-free mailboxes, compare-exchange scheduling, spin-wait barriers on unmanaged memory. Every heavy pass is a parallel kernel over them (analysis per sentence and per source, guardrail walks and qualification, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing). This page loads the threaded WebAssembly build when it is cross-origin isolated (coi.js), so kernels run on Web Workers over shared memory with SIMD; otherwise the single-threaded build runs the same kernels on the page's thread. Results are identical either way. <span id="threads"></span></small></p>
-<button id="bench" disabled>Run benchmark</button> <span id="benchnote"></span>
+<div id="diag"></div>
+<button id="bench" disabled>Run benchmark</button> <button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button> <span id="benchnote"></span>
+<div id="stressout"></div>
 <div id="perf"></div>
 <script type="module">
 import { loadMeaning } from './meaning.js';
@@ -109,13 +111,13 @@ function rows(items) {
     `<tr class="${c.status === 'deprecated' ? 'dep' : ''}"><td>${esc(c.claim)}${c.review_needed ? ' <span class="warn">(review)</span>' : ''}</td>` +
     `<td>${esc(c.modality || '')}</td><td><small>${details(c)}</small></td><td><small>${scopeText(c.scope)}</small></td>` +
     `<td><small>${(c.tags || []).map((t, i) => `<span title="${esc((c.entity_ids || [])[i] || '')}">${esc(t)}</span>`).join(', ')}</small></td>` +
-    `<td>${c.confidence}</td><td>${esc(c.status)}</td><td>${prov(c.provenance)}${origin(c.origin)}</td></tr>`).join('') + '</table>';
+    `<td>${c.confidence}</td><td>${esc(c.status)}${c.change ? ' ' + tag(c.change === 'override' ? 'update' : 'retraction') : ''}</td><td>${prov(c.provenance)}${origin(c.origin)}</td></tr>`).join('') + '</table>';
 }
 // Where a structured source put a statement: a table's row and column, a JSON path, a log line's time, level and component, a diff's change.
 function origin(o) {
   if (!o) return '';
   const parts = o.path !== undefined ? [`<code>${esc(o.path || '/')}</code>`] : o.row !== undefined ? [`row ${o.row}${o.column ? ', ' + esc(o.column) : ''}`] :
-    o.change ? [`${esc(o.change)}${o.file ? ' in ' + esc(o.file) : ''}`] : [o.time, o.level, o.component].filter(Boolean).map(esc);
+    o.change ? [`${esc(o.change)}${o.file ? ' in ' + esc(o.file) : ''}`, ...(o.key ? [`<code>${esc(o.key)}</code>${o.replaces !== undefined ? ' was ' + esc(o.replaces) : ''}`] : [])] : [o.time, o.level, o.component].filter(Boolean).map(esc);
   return ` <small>(${parts.join(' · ')})</small>`;
 }
 function questions(qs) {
@@ -140,7 +142,7 @@ function relations(rs) {
 function render(r) {
   const s = r.source;
   $('out').innerHTML =
-    `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Context:</b> ${s.context ? `${esc(s.context.name)} <small>(${esc(s.context.kind)}, ${esc(s.context.basis)})</small>` : 'default'} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash} · <b>Analyzer:</b> ${esc(s.analyzer || 'old')} · <b>Schema:</b> ${esc(s.schema_version || '1')}</p>` +
+    `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Context:</b> ${s.context ? `${esc(s.context.name)} <small>(${esc(s.context.kind)}, ${esc(s.context.basis)})</small>` : 'default'} · <b>Workspace:</b> ${esc(s.workspace || 'main')} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash} · <b>Analyzer:</b> ${esc(s.analyzer || 'old')} · <b>Schema:</b> ${esc(s.schema_version || '1')}</p>` +
     `<h3>Summary</h3><p><b>${esc(r.summary.executive)}</b></p><p>${esc(r.summary.detail)}</p>` +
     `<h3>Claims</h3>${rows(r.claims)}<h3>Decisions and rationale</h3>${rows(r.decisions)}<h3>Caveats</h3>${rows(r.caveats)}` +
     (r.removed ? `<h3>Removed by the diff</h3>${rows(r.removed)}` : '') +
@@ -153,10 +155,10 @@ async function showFineweb() {
   try {
     const r = await fetch('./fineweb/index.json'); if (!r.ok) throw 0;
     const docs = await r.json(); if (!docs.length) throw 0;
-    $('fw').innerHTML = '<select id="fwsel" size="8">' + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${esc(d.title)}</option>`).join('') + '</select><small>Select a document to load it into the source box, then Extract and Store.</small>';
+    $('fw').innerHTML = '<select id="fwsel" size="8">' + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${esc(d.title)}</option>`).join('') + '</select><small>Select a document to load it into the source box, then Extract and Store. Samples go to their own workspace (<code>Workspace: fineweb</code>), so a web page never ages, conflicts with or breaks the rules of your engineering notes; the audit below picks the workspace it looks at.</small>';
     $('fwsel').onchange = async e => {
       const d = docs[e.target.value], t = await (await fetch('./fineweb/' + d.file)).text();
-      $('ref').value = d.url || d.id; $('src').value = t; $('save').disabled = true;
+      $('ref').value = d.url || d.id; $('src').value = 'Workspace: fineweb\n' + t; $('save').disabled = true;
       if (analyze) $('run').onclick();
     };
   } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (build without HF_TOKEN or offline).</small>'; }
@@ -259,7 +261,8 @@ async function showReason() {
   $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
   if (st.facts) showAudit();
   $('qs').innerHTML = st.entities.slice(0, 6).map(e => `<button class="chip">What depends on ${esc(e)}?</button><button class="chip">Can I trust ${esc(e)}?</button>`).join('') +
-    ['What is stale?', 'Any conflicts?', 'Which statements violate a rule?', 'Who approved the proposal?'].map(x => `<button class="chip">${x}</button>`).join('');
+    ['What is stale?', 'Any conflicts?', 'Which statements violate a rule?', 'Who approved the proposal?', 'Can we cache guest risk scores for 30m?',
+     ...(st.entities.includes('Checkout Service') ? ['Which active decisions on Checkout Service rely on a source with an open conflict or skewed baseline?'] : [])].map(x => `<button class="chip">${x}</button>`).join('');
   for (const b of $('qs').children) b.onclick = () => { $('q').value = b.textContent; $('ask').onclick(); };
   $('concepts').innerHTML = st.facts ? `<h3>Supersession</h3><div id="sup">${supersessionHtml(sup)}</div>` +
     `<h3>Conflicts</h3><div id="conf">${conflictsHtml(conf)}</div>` +
@@ -269,6 +272,7 @@ async function showReason() {
     `<h3>Conflict lifecycle</h3><div id="life">${lifecycleHtml(reason('conflicts.history'))}</div>` +
     `<h3>What if it is wrong?</h3><label>Treat as invalid <select id="whatif-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label><div id="whatif"></div>`
     : '<small>Store some sources to see reasoning.</small>';
+  enablePresets();
   if (st.facts) $('whatif-ent').onchange = e => { $('whatif').innerHTML = e.target.value ? invalidateHtml(reason('impact.invalidate', e.target.value)) : ''; };
   showPerf();
 }
@@ -283,7 +287,7 @@ function proofHtml(p) {
     (p.conflicts.length ? `<p><b>Open conflicts</b></p>${list(p.conflicts.map(c => `${tag(c.type)}${c.entities.map(esc).join(', ')}: ${c.b ? quote(c.a) + ' vs ' + quote(c.b) : 'asserted ' + ref(c.a)}`))}` : '') + '</details>';
 }
 function showAudit() {
-  const a = reason('audit'), sm = a.summary;
+  const a = reason('audit'), sm = a.summary, ws = reason('workspace');
   const labels = { open_conflicts: 'Open conflicts', stale_dependencies: 'Stale dependencies', superseded_decisions: 'Superseded decisions', expired: 'Expired time windows',
     low_confidence: `Low confidence (below ${a.low_confidence_below})`, ungrounded: 'Ungrounded statements', orphaned_entities: 'Orphaned entities',
     aging: `Aging (over ${a.stale_after_days} days)`, context_differences: 'Context differences', resolved_conflicts: 'Resolved conflicts', rule_violations: 'Rule violations' };
@@ -292,20 +296,25 @@ function showAudit() {
     k === 'stale_dependencies' ? `${esc(x.edge)} ${ref(x.evidence)}` : k === 'superseded_decisions' ? `${quote(x.fact)} <small>${esc(x.why)}</small>` :
     k === 'expired' ? `${quote(x.fact)} <small>${esc(x.window)} ended ${esc(x.ended)}</small>` : k === 'low_confidence' ? `${quote(x.fact)} <small>${x.effective_confidence}</small>` :
     k === 'aging' ? `${quote(x.fact)} <small>${x.age_days} days</small>` : quote(x);
-  $('audit').innerHTML = `<p class="${a.ok ? 'ok' : 'warn'}"><b>${a.ok ? 'Healthy' : 'Needs attention'}</b> · ${sm.statements} statements, ${sm.relations} relations, ${sm.entities} entities in ${sm.sources} sources · as of ${esc(a.as_of || 'unknown')}</p>` +
+  // Workspaces: corpora kept apart. Audit, Query and Ask look at one (main unless chosen), or all.
+  const wsPick = ws.workspaces.length > 1 ? `<p><label>Workspace <select id="wssel" style="width:auto">${ws.workspaces.map(w =>
+    `<option value="${esc(w.name)}"${w.name === ws.active ? ' selected' : ''}>${esc(w.name)} · ${w.sources} sources, ${w.statements} statements</option>`).join('')}` +
+    `<option value="*"${ws.active === '*' ? ' selected' : ''}>all workspaces</option></select></label> <small>Each workspace has its own entities, conflicts, rules and aging; audit, query and ask look at the one chosen.</small></p>` : '';
+  $('audit').innerHTML = wsPick + `<p class="${a.ok ? 'ok' : 'warn'}"><b>${a.ok ? 'Healthy' : 'Needs attention'}</b> · ${sm.statements} statements, ${sm.relations} relations, ${sm.entities} entities in ${sm.sources} sources · as of ${esc(a.as_of || 'unknown')}</p>` +
     '<table><tr><th>Check</th><th>Count</th><th></th></tr>' + Object.entries(labels).map(([k, l]) => `<tr><td>${a[k].length ? `<details><summary>${esc(l)}</summary>${list(a[k].slice(0, 50).map(x => item(k, x)))}</details>` : esc(l)}</td><td>${sm[k]}</td>` +
       `<td>${a.queries[k] && sm[k] ? `<button class="chip auditq" data-cat="${esc(k)}">Query</button>` : ''}</td></tr>`).join('') + '</table>';
   // Contexts: bodies of knowledge kept apart (entities, conflicts, rules, guardrails and aging stay within each).
   const cx = reason('contexts');
   if (cx.contexts.length > 1 || cx.contexts.some(c => c.name !== 'default'))
     $('audit').innerHTML += '<p><b>Contexts</b> <small>Each context has its own entities, conflicts, rules and guardrails; reference contexts (history, archives) never age.</small></p>' +
-      '<table><tr><th>Context</th><th>Kind</th><th>Sources</th><th>Statements</th><th>As of</th><th></th></tr>' + cx.contexts.map(c =>
-        `<tr><td>${esc(c.name)}</td><td>${esc(c.kind)}</td><td>${c.sources.length}</td><td>${c.facts}</td><td>${esc(c.as_of || '—')}</td>` +
+      '<table><tr><th>Context</th><th>Workspace</th><th>Kind</th><th>Sources</th><th>Statements</th><th>As of</th><th></th></tr>' + cx.contexts.map(c =>
+        `<tr><td>${esc(c.name)}</td><td>${esc(c.workspace || 'main')}</td><td>${esc(c.kind)}</td><td>${c.sources.length}</td><td>${c.facts}</td><td>${esc(c.as_of || '—')}</td>` +
         `<td><button class="chip ctxq" data-ctx="${esc(c.name)}">Query</button></td></tr>`).join('') + '</table>' +
       (cx.homonyms.length ? `<p><small>Same name, separate entities: ${cx.homonyms.map(h => h.entities.map(e => esc(e.entity)).join(' / ')).join('; ')}</small></p>` : '');
   // Each check opens the select filter that lists exactly its records.
   for (const b of $('audit').querySelectorAll('button.auditq')) b.onclick = () => openQuery(a.queries[b.dataset.cat]);
-  for (const b of $('audit').querySelectorAll('button.ctxq')) b.onclick = () => openQuery({ context: b.dataset.ctx });
+  for (const b of $('audit').querySelectorAll('button.ctxq')) b.onclick = () => openQuery({ context: b.dataset.ctx, workspace: '*' });
+  if ($('wssel')) $('wssel').onchange = e => { reason('workspace', e.target.value); showReason(); };
 }
 function openQuery(filter) {
   for (const el of $('selform').querySelectorAll('input,select')) el.value = '';
@@ -374,11 +383,26 @@ function showEvolution() {
 }
 function showPerf(b) {
   const p = reason('perf');
+  // Runtime: isolation decides the build (threads need SharedArrayBuffer); the engine reports how it was compiled.
+  $('diag').innerHTML = '<table><tr><th>Cross-origin isolated</th><th>Build</th><th>Workers</th><th>SIMD</th><th>Hardware threads</th></tr>' +
+    `<tr><td>${globalThis.crossOriginIsolated ? 'yes' : 'no'}</td><td>${esc(p.build)}</td><td>${p.workers} + the page's thread</td><td>${esc(p.simd)}</td><td>${navigator.hardwareConcurrency || '?'}</td></tr></table>` +
+    '<table><tr><th>Kernel</th><th>Calls</th><th>Total ms</th><th>Actor messages</th><th>Timers</th></tr>' + p.kernels.map(k =>
+      `<tr><td>${esc(k.kernel)}</td><td>${k.calls}</td><td>${k.ms.toFixed(2)}</td><td>${k.messages}</td><td><small>${k.timers.map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
   $('threads').textContent = p.workers ? `This build: threaded, ${p.workers} workers + the page's thread.` : 'This build: single-threaded (the page is not cross-origin isolated).';
   $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Messages</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
     `<p><small>Workers: ${p.workers} · sent ${p.sent} · handled ${p.handled} · actors activated ${p.activations} · schedules ${p.schedules} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
     (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Actor messages</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');
 }
+$('stress').onclick = () => {
+  $('benchnote').textContent = 'Running the stress test…';
+  setTimeout(() => {
+    const r = reason('stress', 1000);
+    $('benchnote').textContent = `${r.entities} entities, ${r.statements} statements, ${r.relations} relations in ${r.sources} sources · ${r.total_ms.toFixed(1)} ms`;
+    $('stressout').innerHTML = `<p><small>${r.conflicts} conflicts · ${r.rule_violations} rule violations · ${r.guarded_statements} statements under guardrails · ${r.walks} walks of up to 10 hops reached ${r.reached} · ${r.cycles} dependency cycles · ${esc(r.build)}, ${r.workers} workers, SIMD ${esc(r.simd)}</small></p>` +
+      '<table><tr><th>Kernel</th><th>ms</th><th>Actor messages</th></tr>' + r.kernels.map(k => `<tr><td>${esc(k.kernel)}</td><td>${k.ms.toFixed(2)}</td><td>${k.messages}</td></tr>`).join('') + '</table>';
+    showPerf();
+  }, 0);
+};
 $('bench').onclick = () => {
   const b = reason('bench', 20000);
   $('benchnote').textContent = `${b.nodes} nodes, ${b.facts} facts · results identical: ${b.identical}${b.workers ? '' : ' · no worker threads in this build'}`;
@@ -425,12 +449,21 @@ $('demo').onclick = async () => {
   showChanges(diffs);
   $('status').textContent = 'Demo sources stored.'; await showStore();
 };
+// How the question was compiled: the words that routed it, the entity it resolved to, the ops it ran (the reproducing query
+// first) and, for a walk, the traversal paths it took.
+function planHtml(a) {
+  const p = a.plan; if (!p) return '';
+  const paths = a.items.filter(i => i.path).map(i => ({ entity: i.entity, depth: i.depth, strength: i.strength, path: i.path }));
+  const view = paths.length ? { ...p, traversal: paths } : p;
+  return `<details class="plan" open><summary><b>Compiled query plan</b> · ${esc(p.intent)}${p.routed_by.length ? ' · routed by ' + p.routed_by.map(w => `<code>${esc(w.trim())}</code>`).join(' ') : ''}` +
+    `${p.entity ? ' · ' + esc(p.entity.mention) + ' → ' + esc(p.entity.resolved) : ''} · ${p.ops.length} op(s)</summary><pre style="white-space:pre-wrap;font-size:.85em">${esc(JSON.stringify(view, null, 2))}</pre></details>`;
+}
 $('ask').onclick = () => {
   const a = reason('ask', $('q').value);
   const q = a.query, sel = q && q.op === 'select';
   $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') +
     (q ? `<p class="askq"><small>${a.items.length} item(s) · reproduced by <code>${esc(q.op)} ${esc(JSON.stringify(q.args))}</code></small>${sel ? ' <button class="chip" id="askopen">Open in Query</button>' : ''}</p>` : '') +
-    proofHtml(a.proof) + '</div>';
+    planHtml(a) + proofHtml(a.proof) + '</div>';
   if (sel) $('askopen').onclick = () => openQuery(q.args);
 };
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
@@ -495,16 +528,43 @@ async function showBranches() {
 function whatIfHtml(w) {
   const d = w.diff, claims = (xs, sign) => xs.map(c => `<li>${sign} ${quote(c)}</li>`).join('');
   const rels = (xs, sign) => xs.map(x => `<li>${sign} ${esc(x.subject)} ${x.polarity === 'negative' ? 'not ' : ''}${esc(x.predicate)} ${esc(x.object)} ${ref(x)}</li>`).join('');
-  const viol = w.violations.map(v => `<li class="warn">${esc(v.type.replace(/_/g, ' '))}${v.certainty ? ' (' + esc(v.certainty) + ')' : ''}: ${esc(v.explanation || v.reason || (v.a && v.b ? v.a.text + ' / ' + v.b.text : v.edge || JSON.stringify(v)))}</li>`).join('');
+  // Violations grouped by what a merge does to them: introduced (new conflicts, broken bounds, stale dependencies, cycles, and
+  // sources edited differently on both sides) and resolved (present on main, gone on the branch).
+  const vtext = v => `${tag(v.type === 'depends_on_stale' ? 'stale_dependency' : v.type)}${v.certainty ? tag(v.certainty) : ''}${esc(v.explanation || (v.a && v.b ? v.a.text + ' / ' + v.b.text : v.edge || v.reason || JSON.stringify(v)))}`;
+  const viol = [...w.violations.map(v => `<li class="warn">${vtext(v)}</li>`), ...w.conflicts.map(r => `<li class="warn">${tag('source_collision')}${esc(r)} was edited differently on both sides</li>`)].join('');
+  const fixed = (w.resolved || []).map(v => `<li class="ok">${vtext(v)}</li>`).join('');
   const imp = w.impact.map(i => `<tr><td>${esc(i.entity)}</td><td>${i.main_reached} → ${i.reached}</td><td>${i.main_blast_radius} → ${i.blast_radius}</td></tr>`).join('');
   return `<p><b>${esc(w.branch)}</b> into <b>${esc(w.into)}</b>: ${w.ahead} commit(s) ahead, ${w.behind} behind; sources: ${w.sources.map(esc).join(', ') || 'none'}. ` +
     (w.mergeable ? '<b>Clean: can merge.</b>' : '<b class="warn">Not clean.</b>') + '</p>' +
-    (w.conflicts.length ? `<p class="warn">Edited differently on both sides: ${w.conflicts.map(esc).join(', ')}</p>` : '') +
-    `<h4>Violations a merge would bring in</h4>${viol ? '<ul>' + viol + '</ul>' : '<small>none</small>'}` +
+    `<h4>Introduced violations</h4>${viol ? '<ul>' + viol + '</ul>' : '<small>none</small>'}` +
+    `<h4>Resolved violations</h4>${fixed ? '<ul>' + fixed + '</ul>' : '<small>none</small>'}` +
     `<h4>What changes in meaning</h4><ul>${claims(d.added_claims, '+')}${claims(d.removed_claims, '−')}${d.modified_claims.map(m => `<li>~ ${esc(m.before.text)} → ${esc(m.after.text)}</li>`).join('')}` +
     `${rels(d.added_relations, '+')}${rels(d.removed_relations, '−')}</ul>` +
     `<h4>Impact on what it touches</h4>${imp ? '<table><tr><th>Entity</th><th>Reached (main → branch)</th><th>Blast radius (main → branch)</th></tr>' + imp + '</table>' : '<small>none</small>'}` +
     `<p><input id="cf-q" placeholder="Ask the counterfactual, e.g. What violates a rule?" style="width:24em"><button id="cf-ask">Ask on branch</button></p><div id="cf-ans"></div>`;
+}
+// One-click hypotheses over the demo sources (src/golden.cpp): each goes on a branch of its own from main, then What if.
+async function runPreset(p) {
+  const b = 'test-' + p.id;
+  try {
+    if ((await store.branches()).some(x => x.name === b)) await store.deleteBranch(b);
+    await store.branch(b);
+    await store.on(b).put(p.ref, p.text);
+    $('cf-out').innerHTML = `<p><b>${esc(p.label)}</b> <small>${esc(p.expect)}</small></p>` + whatIfHtml(await store.whatIf(b));
+    $('status').textContent = `Tried ${p.label} on ${b}`;
+    await showBranches();
+    $('cf-out').scrollIntoView({ block: 'start' });
+  } catch (e) { $('status').textContent = 'Preset: ' + e.message; }
+}
+function showPresets() {
+  const ps = reason('presets');
+  $('presets').innerHTML = ps.map((p, i) => `<button class="chip preset" data-i="${i}" title="${esc(p.expect)}" disabled>${esc(p.label)}</button>`).join('');
+  for (const b of $('presets').querySelectorAll('button')) b.onclick = () => runPreset(ps[+b.dataset.i]);
+}
+function enablePresets() {
+  // A preset edits a demo source: offered once the demo sources are in the store.
+  const on = reason('stats').facts > 0 && ['demo/cache', 'demo/review', 'demo/ops', 'demo/sre'].every(r => reason('history', r).length > 0);
+  for (const b of $('presets').querySelectorAll('button')) b.disabled = !on;
 }
 $('cf-new').onclick = async () => {
   try { const c = await store.branch($('cf-name').value.trim()); $('status').textContent = `Branched ${$('cf-name').value.trim()} at ${c.slice(0, 8)}`; $('cf-name').value = ''; await showBranches(); }
@@ -560,6 +620,6 @@ $('reanalyze').onclick = async () => {
 };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

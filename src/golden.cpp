@@ -33,6 +33,46 @@ std::vector<std::vector<std::string>> demo_ingest() {
   return v;
 }
 
+// One-click hypotheses over the demo sources: each edits the latest version of one demo source (one replacement) and is tried
+// as a counterfactual (reason op "counterfactual" with "preset:<id>"; the page stores it on a branch and previews the merge).
+struct Preset { const char *id, *label, *ref, *from, *to, *expect; };
+const Preset kPresets[] = {
+  {"cache-ttl-30m", "Test: raise cache TTL to 30m", "demo/cache", "a 10-minute Redis cache", "a 30-minute Redis cache",
+   "Marcus's cache would break \"Do not cache past 15 minutes\" too: a second definite breach, so the merge gate blocks it."},
+  {"cache-ttl-10m", "Test: lower the reviewed TTL to 10m", "demo/review", "the cache TTL to 30 minutes", "the cache TTL to 10 minutes",
+   "The review's 30-minute TTL is the definite breach of the 15-minute rule; at 10 minutes it holds, so the gate clears."},
+  {"retract-skew", "Test: retract the skewed baseline caveat", "demo/ops", " However, the Metrics Pipeline baseline is skewed.", "",
+   "Only a caveat goes: Checkout Service's figures lose a discount, nothing is violated or resolved."},
+  {"billing-cycle", "Test: Legacy Billing depends on Report Tool", "demo/sre", "We decided to keep Legacy Billing", "Legacy Billing depends on Report Tool. We decided to keep Legacy Billing",
+   "Report Tool already depends on Legacy Billing, so this closes a cycle, and Report Tool is deprecated: a cycle and a stale dependency block the merge."}};
+
+bool preset_source(const std::string& id, std::string& ref, std::string& text) {
+  for (auto& p : kPresets) {
+    if (id != p.id) continue;
+    const char* latest = nullptr;
+    for (size_t i = 0; i < kDemoCount; i++) if (!strcmp(kDemoSources[i].ref, p.ref)) latest = kDemoSources[i].text;
+    if (!latest) return false;
+    text = latest;
+    const size_t at = text.find(p.from);
+    if (at == std::string::npos) return false;
+    text.replace(at, strlen(p.from), p.to);
+    ref = p.ref;
+    return true;
+  }
+  return false;
+}
+// The presets as JSON, for the page: [{id, label, ref, text, expect}].
+std::string presets_json() {
+  std::string o = "[";
+  for (size_t i = 0; i < sizeof kPresets / sizeof kPresets[0]; i++) {
+    std::string ref, text;
+    preset_source(kPresets[i].id, ref, text);
+    o += std::string(i ? "," : "") + "{\"id\":" + q(kPresets[i].id) + ",\"label\":" + q(kPresets[i].label) + ",\"ref\":" + q(ref) + ",\"text\":" + q(text) +
+         ",\"expect\":" + q(kPresets[i].expect) + "}";
+  }
+  return o + "]";
+}
+
 // The sources as JSON, for the page: [{ref, commit, time, text}].
 std::string demo_json() {
   std::string o = "[";
@@ -516,6 +556,59 @@ std::vector<Case> cases() {
        C("changes", items([](const J& i) { return S(i, "commit") + ": " + S(i, "modified") + " modified"; }), "eq", "['c5: 2 modified']")});
   ask("k-pg-conflicts", "What conflicts exist about Payment Gateway?", "The error rates, and the clash over whether Archive Job depends on it.",
       {C("items", items([](const J& i) { return S(i, "type") + " " + S(i, "status"); }), "same", "['scope_overlap open', 'direct open']")});
+  // Paraphrases: other words for the same question get the same answer.
+  auto impacted = C("items", items([](const J& i) { return S(i, "entity"); }), "same", "['Payment Gateway', 'Checkout Service', 'Archive Job']");
+  auto by_impact = C("reproduced by", [](const J& r) { return str(S(r, "query.op") + " " + S(r, "query.args.entity")); }, "eq", "'impact.report Ledger DB'");
+  ask("k-impact-down", "What breaks if Ledger DB goes down?", "The same question as \"What depends on Ledger DB?\": Ledger DB going down affects what depends on it.", {impacted, by_impact});
+  ask("k-impact-failing", "Impact of Ledger DB failing", "The same question again, without a verb to ask it.", {impacted, by_impact});
+  // A hypothesis checked against the rules: the figure the question names, in the rule's base unit.
+  auto verdicts = [](const J& r) { return map(at(r, "items"), [](const J& i) { return str(S(i, "verdict") + (S(i, "certainty") == "undefined" ? "" : " (" + S(i, "certainty") + ")") + ": " + S(i, "rule.text")); }); };
+  ask("k-ttl-can", "Can we cache guest risk scores for 30m?", "30 minutes is 1800 s; cache says \"Do not cache past 15 minutes\" (at most 900 s): it breaks the rule, definitely.",
+      {C("intent", [](const J& r) { return at(r, "intent"); }, "eq", "'rule_check'"), C("verdicts", verdicts, "eq", "['breaks (definite): Do not cache past 15 minutes.']"),
+       C("checked as", [](const J& r) { return at(r, "query.args.statement"); }, "eq", "'We cache guest risk scores for 30m.'")});
+  ask("k-ttl-violate", "Does a 30-minute cache TTL violate any rule?", "The same figure asked another way: the same rule, broken the same way.",
+      {C("verdicts", verdicts, "eq", "['breaks (definite): Do not cache past 15 minutes.']"), C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['No:', '(allowed <= 900 s)']")});
+  ask("k-ttl-ok", "Can we cache guest risk scores for 10 minutes?", "600 s is within the 900 s the rule allows.",
+      {C("verdicts", verdicts, "eq", "['holds: Do not cache past 15 minutes.']"), C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['Yes:']")});
+  // Compound questions: impact (what it relies on), conflicts and guardrails together.
+  auto decisions = C("decisions", items([](const J& i) { return S(i, "text"); }), "same",
+                     "['Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.', 'We will set the cache TTL to 30 minutes for Checkout Service.']");
+  auto because = [](const J& r) { return uniq(flat(map(at(r, "items"), [](const J& i) { return map(at(i, "because"), [](const J& b) { return str(S(b, "entity") + ": " + S(b, "condition")); }); }))); };
+  ask("k-compound", "Which active decisions on Checkout Service rely on a source with an open conflict or skewed baseline?",
+      "Both cache decisions are about Checkout Service, which depends on Payment Gateway (its error rates conflict) and is measured by Metrics Pipeline "
+      "(its baseline is skewed, and Load Test Report contradicts it).",
+      {C("intent", [](const J& r) { return at(r, "intent"); }, "eq", "'compound'"), decisions,
+       C("because", because, "same", "['Payment Gateway: open conflict', 'Metrics Pipeline: caveat', 'Metrics Pipeline: open conflict']"),
+       C("ops", [](const J& r) { return map(at(r, "plan.ops"), [](const J& o) { return at(o, "op"); }); }, "eq", "['select', 'traverse', 'select', 'select', 'select']")});
+  ask("k-compound-and", "Which decisions on Checkout Service rely on a source with an open conflict and a skewed baseline?",
+      "Both conditions at once: only Metrics Pipeline has an open conflict and the skewed-baseline caveat.",
+      {decisions, C("because", because, "same", "['Metrics Pipeline: caveat', 'Metrics Pipeline: open conflict']")});
+  ask("k-compound-not", "Which decisions on Checkout Service do not rely on anything with an open conflict?",
+      "Negated: none, since Payment Gateway and Metrics Pipeline both have open conflicts.",
+      {C("items", [](const J& r) { return at(r, "items"); }, "eq", "[]"), C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['None:', 'Payment Gateway', 'Metrics Pipeline']")});
+
+  // ---- Counterfactual: a hypothesis on a fork of the store, and the merge gate it meets ----
+  auto cf = [&](const std::string& id, const std::string& preset, const std::string& q, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Counterfactual", q, {"counterfactual", "preset:" + preset}, why, std::move(checks)});
+  };
+  auto gate = [](const std::string& want) { return C("merge gate", [](const J& r) { return at(r, "mergeable"); }, "eq", want); };
+  auto kinds = [](const char* k) { return [k](const J& r) { return map(at(r, k), [](const J& x) { return at(x, "type"); }); }; };
+  cf("cf-fix", "cache-ttl-10m", "What if review sets the TTL to 10 minutes?",
+     "The review's 30-minute TTL is the definite breach of \"Do not cache past 15 minutes\"; at 10 minutes (600 s) it holds, and nothing new breaks.",
+     {gate("true"), C("introduced", kinds("introduced"), "eq", "[]"), C("resolved", kinds("resolved"), "eq", "['rule_violation']"),
+      C("resolved statement", [](const J& r) { return at(r, "resolved.0.statement.text"); }, "eq", "'We will set the cache TTL to 30 minutes for Checkout Service.'")});
+  cf("cf-breach", "cache-ttl-30m", "What if Marcus ships a 30-minute cache?",
+     "1800 s is past the 900 s the rule allows: a new definite breach, so the gate blocks the merge; the review's breach stays.",
+     {gate("false"), C("introduced", kinds("introduced"), "eq", "['rule_violation']"), C("resolved", kinds("resolved"), "eq", "[]"),
+      C("breaking statement", [](const J& r) { return at(r, "introduced.0.statement.text"); }, "eq", "'Decision: Marcus is shipping a 30-minute Redis cache for Checkout Service.'")});
+  cf("cf-cycle", "billing-cycle", "What if Legacy Billing depends on Report Tool?",
+     "Report Tool depends on Legacy Billing (sre), so this closes a cycle; and slo deprecates Report Tool, so it is a dependency on something stale.",
+     {gate("false"), C("introduced", kinds("introduced"), "same", "['cycle', 'depends_on_stale']"),
+      C("cycle", [](const J& r) { return at(find(at(r, "introduced"), [](const J& x) { return S(x, "type") == "cycle"; }), "entities"); }, "eq", "['Legacy Billing', 'Report Tool']")});
+  cf("cf-caveat", "retract-skew", "What if ops drops the skewed-baseline caveat?",
+     "A caveat is no violation: dropping it introduces and resolves nothing (the figures it discounted only gain confidence).",
+     {gate("true"), C("introduced", kinds("introduced"), "eq", "[]"), C("resolved", kinds("resolved"), "eq", "[]"),
+      C("change", [](const J& r) { return at(r, "change"); }, "has", "['removed', 'baseline is skewed']")});
   return v;
 }
 

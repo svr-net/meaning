@@ -15,8 +15,8 @@ const std::string DOC = "Skip to content\nAuthor: Ana Ray\nDate: 2025-03-01\n"
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
 // The fingerprint is the first 16 hex digits of SHA-256 over the records, each as JSON.stringify writes it, joined by newlines.
-const char* PINNED_ANALYZER = "8";
-const char* PINNED_FINGERPRINT = "01750e41225d236d";
+const char* PINNED_ANALYZER = "9";
+const char* PINNED_FINGERPRINT = "4440649cf592bd09";
 
 typedef std::vector<std::pair<std::string, std::string>> Docs;  // text, ref
 // One of each structured format the analyzer lowers (formats.cpp), plus questions and parentheses in prose.
@@ -34,6 +34,9 @@ const Docs STRUCTURED = {
    "    at Foo.bar(Foo.java:10)\n2025-03-01 10:00:05 INFO Payment Gateway recovered\n", "log"},
   {"diff --git a/notes.md b/notes.md\nindex 1a2b..3c4d 100644\n--- a/notes.md\n+++ b/notes.md\n@@ -1,3 +1,3 @@\n-Checkout Service depends on Ledger DB.\n"
    "+Checkout Service no longer depends on Ledger DB.\n Payment Gateway uses Redis Cache.\n+Is Redis Cache the bottleneck?\n\\ No newline at end of file\n", "diff"},
+  {"--- a/deploy/checkout.yaml\n+++ b/deploy/checkout.yaml\n@@ -1,5 +1,4 @@\n service: Checkout Service\n-cache_ttl: 30m\n+cache_ttl: 10m\n-retries: 3\n"
+   "   timeout_ms: 500 # p99\n+owner: Team Beta\n", "cfgdiff"},
+  {"Workspace: News Archive\nDate: 2008-03-01\nLedger DB was founded in 1990.\n", "workspace"},
   {"Checkout Service (which depends on Ledger DB, e.g. for balances) is slow. Why would anyone use Redis Cache? Is the Ledger DB really the bottleneck? "
    "Ledger DB is slow (see the March report. It was bad.) today. Report Tool is not deprecated.", "questions"},
   {"{\"broken\": [1, 2", "badjson"}};
@@ -218,6 +221,33 @@ TEST("analyzer: diffs: added and context lines are current, removed lines are ke
      "['checkout-service|negative|depends_on|ledger-database', 'payment-gateway|positive|uses|redis-cache']");  // a removed line's relation is not stated
   EQ(map(at(r, "questions"), [](const J& q) { return arr({at(q, "question"), at(q, "entity_ids")}); }), "[['Is Redis Cache the bottleneck?', ['redis-cache']]]");
 }
+TEST("analyzer: config diffs: key lines are attributes of the file's subject; a changed key is an update naming what it supersedes, a removed one a retraction") {
+  J r = an(text_of(STRUCTURED, "cfgdiff"), "cfg");
+  EQS(S(r, "source.format"), "diff");
+  EQ(map(at(r, "claims"), [](const J& c) { return arr({at(c, "claim"), at(c, "origin.change"), at(c, "origin.key"), at(c, "change")}); }),
+     "[['Checkout Service cache ttl is now 10m.', 'added', 'cache_ttl', 'override'], ['Checkout Service retries is no longer 3.', 'removed', 'retries', 'retraction'], "
+     "['Checkout Service timeout is 500 ms.', 'context', 'timeout_ms', undefined], ['Checkout Service is owned by Team Beta.', 'added', 'owner', undefined]]");
+  EQ(map(at(r, "removed"), [](const J& c) { return arr({at(c, "claim"), at(c, "origin.retracted")}); }),
+     "[['Checkout Service cache ttl is 30m.', false], ['Checkout Service retries is 3.', true]]");
+  EQS(S(r, "claims.0.supersedes"), S(r, "removed.0.id"));  // the update names the value it replaces
+  EQS(S(r, "claims.0.origin.replaces"), "30m");
+  EQS(S(r, "claims.1.supersedes"), S(r, "removed.1.id"));
+  EQS(S(r, "claims.1.negation"), "no_longer");
+  EQ(at(r, "claims.0.quantities"), "[{ text: '10m', value: 10, unit: 'min', comparator: '=', base_value: 600, base_unit: 's', about: 'ttl' }]");
+  EQ(map(at(r, "relationships"), [](const J& x) { return str(edge_id(x)); }), "['team-beta|owns|checkout-service']");
+  EQN(at(r, "warnings").a.size(), 1);  // "retries: 3" has no unit: warned once, on the removed line, not again on its retraction
+  // Prose with a colon is still prose; outside a configuration file only a lower-case key with a short value is a setting.
+  J p = an("--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-Decision: we keep Redis for sessions.\n+Decision: we drop Redis for sessions.\n", "n");
+  EQ(texts(at(p, "decisions")), "['Decision: we drop Redis for sessions.']");
+  EQ(at(p, "decisions.0.supersedes"), "undefined");
+}
+TEST("analyzer: a Workspace line names the source's workspace (a namespace) and states nothing; main is the default") {
+  J r = an(text_of(STRUCTURED, "workspace"), "w");
+  EQS(S(r, "source.workspace"), "news-archive");
+  EQ(texts(at(r, "claims")), "['Ledger DB was founded in 1990.']");
+  EQ(at(an("Workspace: main\nLedger DB is slow."), "source.workspace"), "undefined");
+  EQ(at(an("Ledger DB is slow."), "source.workspace"), "undefined");
+}
 TEST("analyzer: questions are asked, not stated; a sentence does not end inside parentheses; \"not deprecated\" is not deprecated") {
   J r = an(text_of(STRUCTURED, "questions"), "q");
   EQ(texts(at(r, "questions"), "question"), "['Why would anyone use Redis Cache?', 'Is the Ledger DB really the bottleneck?']");
@@ -329,9 +359,10 @@ TEST("analyzer: provenance: source bytes [offset, offset + length) are the state
     J o = an(text, ref);
     // Prose (and a diff's lines): the span is the statement. Structured sources: the span is the value the statement reads
     // (a cell, a JSON value, a log message), quoted in the reading unless it is a flag, or a JSON string with escapes.
-    bool structured = S(o, "source.format") != "text" && S(o, "source.format") != "diff";
     J items = cat({&at(o, "claims"), &at(o, "decisions"), &at(o, "caveats"), &at(o, "relationships"), &at(o, "questions"), &at(o, "removed")});
     for (auto& c : items.a) {
+      // (A diff's configuration line is structured: its span is the value. Its prose lines are prose.)
+      const bool structured = S(o, "source.format") != "text" && (S(o, "source.format") != "diff" || has(c, "origin.key"));
       size_t off = (size_t)D(c, "provenance.offset"), len = (size_t)D(c, "provenance.length");
       std::string span = off <= text.size() ? text.substr(off, len) : "";
       std::string t = has(c, "claim") ? S(c, "claim") : S(c, "question");
