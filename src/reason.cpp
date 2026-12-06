@@ -2374,24 +2374,6 @@ std::string js(const BudgetRisk& x) {
          ",\"explanation\":" + q(x.why) + "}";
 }
 // Every budget of the active workspace (optionally about one entity) with what keeps it, breaks it and puts it at risk.
-std::string budgets_json(KB& kb, const std::string& ent_arg) {
-  const std::string ent = ent_arg.empty() ? "" : lookup(kb, ent_arg);
-  const auto vs = rule_violations(kb);
-  const auto rs = budget_risks(kb);
-  std::vector<std::string> out;
-  int nrisk = 0, nbreak = 0;
-  for (auto& r : kb.facts) {
-    if (!r.current || !r.budget || r.modality != "rule" || !in_ws(kb, r.ctx) || (!ent.empty() && !has_ent(r, ent))) continue;
-    std::vector<std::string> br, ri;
-    for (auto& v : vs) if (v.rule == &r) br.push_back(js(v));
-    for (auto& x : rs) if (x.rule == &r) ri.push_back(js(x));
-    nrisk += (int)ri.size(); nbreak += (int)br.size();
-    out.push_back("{\"budget\":" + side(&r) + ",\"kind\":" + q(r.budget->kind) + ",\"metric\":" + q(r.budget->metric) + (r.budget->stat.empty() ? "" : ",\"stat\":" + q(r.budget->stat)) +
-                  (r.budget->margin >= 0 ? ",\"margin_pct\":" + num(r.budget->margin) : "") + ",\"status\":" + q(!br.empty() ? "broken" : !ri.empty() ? "at_risk" : "kept") +
-                  ",\"breaches\":" + arr(br) + ",\"risks\":" + arr(ri) + "}");
-  }
-  return "{\"budgets\":" + arr(out) + ",\"count\":" + std::to_string(out.size()) + ",\"breaches\":" + std::to_string(nbreak) + ",\"risks\":" + std::to_string(nrisk) + "}";
-}
 
 // ---- cached and derived state: hits, misses and what invalidated them ----
 // "Chat API reuses the KV cache of Llama Server when the model version matches": Chat API's cached state is valid while Llama
@@ -2449,15 +2431,24 @@ std::vector<CacheCheck> cache_checks(KB& kb) {
   }
   return out;
 }
+std::string conditions_text(const std::vector<std::string>& m) {
+  std::vector<std::string> o;
+  for (auto t : m) { std::replace(t.begin(), t.end(), '_', ' '); o.push_back(t); }
+  return join(o, ", ");
+}
+std::string cache_why(const CacheCheck& c) {
+  return c.miss ? (!c.derived_from.empty() ? "derived from invalidated state (" + c.derived_from + ")"
+                   : !c.invalidators.empty() && c.changes.empty() ? "invalidated by " + c.invalidators[0]->subj
+                   : "the source of the state changed on a condition the reuse depends on")
+                : c.changes.empty() ? "nothing it depends on changed since" : "what changed does not touch the conditions it holds under";
+}
 std::string js(const CacheCheck& c) {
   std::vector<std::string> ch, inv;
   for (auto& [x, rel] : c.changes)
     ch.push_back("{\"change\":" + q(x.what) + ",\"touches\":" + strs(x.touches) + ",\"invalidates\":" + (rel ? "true" : "false") +
                  ",\"evidence\":" + (x.stmt ? ev(*x.stmt) : ev(*x.edge)) + "}");
   for (auto* x : c.invalidators) inv.push_back("{\"edge\":" + q(x->subj + " invalidates_cache_of " + x->obj) + ",\"evidence\":" + ev(*x) + "}");
-  std::string why = c.miss ? (!c.derived_from.empty() ? "derived from invalidated state (" + c.derived_from + ")" : !inv.empty() && ch.empty() ? "invalidated by " + c.invalidators[0]->subj
-                                                                                                                                            : "the source of the state changed on a condition the reuse depends on")
-                           : ch.empty() ? "nothing it depends on changed since" : "what changed does not touch the conditions it holds under";
+  const std::string why = cache_why(c);
   return "{\"consumer\":" + q(c.e->subj) + ",\"source\":" + q(c.e->obj) + ",\"match\":" + strs(c.e->match) + ",\"status\":" + q(c.miss ? "miss" : "hit") +
          ",\"why\":" + q(why) + ",\"changes\":" + arr(ch) + ",\"invalidated_by\":" + arr(inv) + ",\"edge\":" + js(*c.e) + "}";
 }
@@ -2477,7 +2468,9 @@ std::string cache_invalidations_json(KB& kb) {
   for (auto& c : cache_checks(kb)) if (c.miss) o.push_back(js(c));
   return arr(o);
 }
-struct TradeReport { std::string ent; std::set<std::string> on; Tradeoffs t; std::vector<std::pair<std::string, std::string>> risks; };  // risks: verdict, JSON
+// A fidelity risk: a non-lossless optimization (opt) against a quality bar, verified when a targeted eval meets the bar.
+struct FidRisk { std::string verdict, json; const Fact *opt, *bar, *eval; };
+struct TradeReport { std::string ent; std::set<std::string> on; Tradeoffs t; std::vector<FidRisk> risks; };
 TradeReport trade_report(KB& kb, const std::string& ent_arg) {
   TradeReport rep;
   std::set<std::string>& on = rep.on;
@@ -2507,10 +2500,39 @@ TradeReport trade_report(KB& kb, const std::string& ent_arg) {
       const std::string& fi = f->tradeoff->fidelity;
       const std::string verdict = fi == "degraded" ? "at_risk" : eval ? "verified" : fi == "bounded_delta" ? "bounded" : "unverified";
       rep.risks.push_back({verdict, "{\"optimizations\":" + strs(f->tradeoff->opts) + ",\"fidelity_impact\":" + q(fi) + ",\"verdict\":" + q(verdict) + ",\"statement\":" + side(f) +
-                      ",\"quality_bar\":" + side(&r) + (eval ? ",\"evaluated_by\":" + side(eval) : "") + "}"});
+                      ",\"quality_bar\":" + side(&r) + (eval ? ",\"evaluated_by\":" + side(eval) : "") + "}", f, &r, eval});
     }
   }
   return rep;
+}
+// A quality bar is at risk from an optimization that degrades fidelity, or may change it, with no targeted eval to show it holds.
+bool fidelity_threat(const FidRisk& f) { return f.verdict == "at_risk" || f.verdict == "unverified"; }
+std::string fidelity_explanation(const FidRisk& f) {
+  return join(f.opt->tradeoff->opts, ", ") + " (fidelity " + f.opt->tradeoff->fidelity + ") in \"" + f.opt->text + "\" may lower what \"" + f.bar->text +
+         "\" bounds, and no targeted eval shows it holds";
+}
+std::string fidelity_risk_json(const FidRisk& f) {
+  return "{\"kind\":\"fidelity\",\"budget\":" + side(f.bar) + ",\"statement\":" + side(f.opt) + ",\"verdict\":" + q(f.verdict) + ",\"explanation\":" + q(fidelity_explanation(f)) + "}";
+}
+std::string budgets_json(KB& kb, const std::string& ent_arg) {
+  const std::string ent = ent_arg.empty() ? "" : lookup(kb, ent_arg);
+  const auto vs = rule_violations(kb);
+  const auto rs = budget_risks(kb);
+  const TradeReport tr = trade_report(kb, "");
+  std::vector<std::string> out;
+  int nrisk = 0, nbreak = 0;
+  for (auto& r : kb.facts) {
+    if (!r.current || !r.budget || r.modality != "rule" || !in_ws(kb, r.ctx) || (!ent.empty() && !has_ent(r, ent))) continue;
+    std::vector<std::string> br, ri;
+    for (auto& v : vs) if (v.rule == &r) br.push_back(js(v));
+    for (auto& x : rs) if (x.rule == &r) ri.push_back(js(x));
+    for (auto& f : tr.risks) if (f.bar == &r && fidelity_threat(f)) ri.push_back(fidelity_risk_json(f));
+    nrisk += (int)ri.size(); nbreak += (int)br.size();
+    out.push_back("{\"budget\":" + side(&r) + ",\"kind\":" + q(r.budget->kind) + ",\"metric\":" + q(r.budget->metric) + (r.budget->stat.empty() ? "" : ",\"stat\":" + q(r.budget->stat)) +
+                  (r.budget->margin >= 0 ? ",\"margin_pct\":" + num(r.budget->margin) : "") + ",\"status\":" + q(!br.empty() ? "broken" : !ri.empty() ? "at_risk" : "kept") +
+                  ",\"breaches\":" + arr(br) + ",\"risks\":" + arr(ri) + "}");
+  }
+  return "{\"budgets\":" + arr(out) + ",\"count\":" + std::to_string(out.size()) + ",\"breaches\":" + std::to_string(nbreak) + ",\"risks\":" + std::to_string(nrisk) + "}";
 }
 std::string tradeoffs_json(KB& kb, const std::string& ent_arg) {
   const TradeReport rep = trade_report(kb, ent_arg);
@@ -2522,7 +2544,7 @@ std::string tradeoffs_json(KB& kb, const std::string& ent_arg) {
                    ",\"affects\":" + strs(f->tradeoff->affects) + ",\"statement\":" + side(f) + "}");
   int competing = 0;
   for (auto& x : rep.t.inter) { competing += x.mode == "competes_with"; inter.push_back(interaction_json(x)); }
-  for (auto& r : rep.risks) risks.push_back(r.second);
+  for (auto& r : rep.risks) risks.push_back(r.json);
   return "{\"entity\":" + (ent.empty() ? std::string("null") : q(ent)) + ",\"scope\":" + strs(std::vector<std::string>(on.begin(), on.end())) + ",\"optimizations\":" + arr(opts) +
          ",\"interactions\":" + arr(inter) + ",\"competing\":" + std::to_string(competing) + ",\"fidelity_risks\":" + arr(risks) + "}";
 }
@@ -3384,7 +3406,7 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   {
     const TradeReport tr = trade_report(kb, "");
     for (auto& x : tr.t.inter) if (x.mode == "competes_with") trisks.push_back("{\"type\":\"competing_optimizations\"," + interaction_json(x).substr(1));
-    for (auto& [v, j] : tr.risks) if (v == "at_risk" || v == "unverified") trisks.push_back("{\"type\":\"fidelity\"," + j.substr(1));
+    for (auto& r : tr.risks) if (r.verdict == "at_risk" || r.verdict == "unverified") trisks.push_back("{\"type\":\"fidelity\"," + r.json.substr(1));
   }
   for (auto& l : feedback_loops(kb))
     if (l.status != "healthy" && std::any_of(l.ents.begin(), l.ents.end(), [&](const std::string& e) { return in_ws(kb, ctx_of(kb, e)); })) loops.push_back(js(l));
@@ -3724,6 +3746,131 @@ std::string ask(KB& kb, const std::string& question) {
     else answer = std::to_string(base.size()) + " " + what + (negated ? ": nothing " + ent + " relies on has it." : " rely on what has it:");
     if (!reasons.empty()) for (auto& r : reasons) answer += " " + r + ".";
     if (holds) for (Fact* f : base) answer += " [" + f->kind + "] " + f->text + " (" + f->source + ")";
+  } else if (any({"cached", "cache hit", "cache miss", "kv cache", "prefix cache", "still valid", "invalidat", "reuse", "reuses", "reused"})) {
+    // Cached and derived state (see cache_checks): each reuse a hit or a miss, and why.
+    intent = "caches";
+    P.scored = false;
+    query = "{\"op\":\"caches\",\"args\":" + with_ent("") + "}";
+    int nhit = 0, nmiss = 0;
+    std::string detail;
+    for (auto& c : cache_checks(kb)) {
+      if (!ent.empty() && c.e->subj != ent && c.e->obj != ent) continue;
+      (c.miss ? nmiss : nhit)++;
+      const std::string status = c.miss ? "miss" : "hit", why = cache_why(c);
+      items.push_back("{\"consumer\":" + q(c.e->subj) + ",\"source\":" + q(c.e->obj) + ",\"status\":" + q(status) + ",\"match\":" + strs(c.e->match) + ",\"why\":" + q(why) +
+                      ",\"evidence\":" + ev(*c.e) + "}");
+      detail += " " + c.e->subj + " reuses state from " + c.e->obj + (c.e->match.empty() ? "" : " (while the " + conditions_text(c.e->match) + (c.e->match.size() > 1 ? " match)" : " matches)")) + ": " + status + ", " + why;
+      Step st{c.e->subj + " reuses state from " + c.e->obj + ": " + status, "cache." + status, -1, {}, {edge_step(*c.e)}};
+      cite(c.e->id + c.e->source, ev(*c.e));
+      for (auto& [ch, rel] : c.changes) {
+        if (!rel) continue;
+        detail += "; " + ch.what;
+        if (ch.stmt) { st.steps.push_back(stated(*ch.stmt)); cite(ch.stmt->id + ch.stmt->source, ev(*ch.stmt)); }
+        else if (ch.edge) { st.steps.push_back(edge_step(*ch.edge)); cite(ch.edge->id + ch.edge->source, ev(*ch.edge)); }
+      }
+      for (auto* x : c.invalidators) { st.steps.push_back(edge_step(*x)); cite(x->id + x->source, ev(*x)); }
+      detail += ".";
+      P.steps.push_back(std::move(st));
+    }
+    answer = nhit + nmiss == 0 ? (ent.empty() ? "No cached or reused state is stated." : "No cached or reused state is stated for " + ent + ".")
+                               : std::to_string(nhit + nmiss) + " reused state(s): " + std::to_string(nhit) + " hit, " + std::to_string(nmiss) + " miss." + detail;
+  } else if (any({"feedback", "loop", "retrain", "adaptation"})) {
+    // Feedback loops (see feedback_loops): static cycles, and adaptation loops healthy, unbounded or conflicting.
+    intent = "loops";
+    P.scored = false;
+    query = "{\"op\":\"loops\",\"args\":{}}";
+    int n = 0, bad = 0;
+    std::string detail;
+    for (auto& l : feedback_loops(kb)) {
+      if (!std::any_of(l.ents.begin(), l.ents.end(), [&](const std::string& e) { return in_ws(kb, ctx_of(kb, e)); })) continue;
+      if (!ent.empty() && std::find(l.ents.begin(), l.ents.end(), ent) == l.ents.end()) continue;
+      n++; bad += l.status != "healthy";
+      const std::string chain = join(l.order, " -> ") + " -> " + l.order[0];
+      items.push_back("{\"kind\":" + q(l.kind) + ",\"status\":" + q(l.status) + ",\"entities\":" + strs(l.ents) + ",\"loop\":" + q(chain) + ",\"why\":" + q(l.why) + "}");
+      detail += " " + std::string(l.kind == "static" ? "Dependency cycle " : "Feedback loop ") + chain + ": " + l.status + ", " + l.why + ".";
+      Step st{(l.kind == "static" ? "dependency cycle " : "feedback loop ") + chain + ": " + l.status, "loop." + l.status, -1, {}, {}};
+      for (const Edge* e : l.feeds) { st.steps.push_back(edge_step(*e)); cite(e->id + e->source, ev(*e)); }
+      P.steps.push_back(std::move(st));
+    }
+    answer = !n ? (ent.empty() ? "No feedback loop or dependency cycle." : "No feedback loop or dependency cycle through " + ent + ".")
+                : std::to_string(n) + " loop(s), " + (bad ? std::to_string(bad) + " unhealthy." : std::string("all healthy.")) + detail;
+  } else if (any({"trade-off", "tradeoff", "trade off", "optimization", "optimisation", "interact", "compete", "fidelity", "quantiz", "speculative", "batching"})) {
+    // Optimization trade-offs (see trade_report): how the optimizations in use interact, and their fidelity against quality bars.
+    intent = "tradeoffs";
+    P.scored = false;
+    query = "{\"op\":\"tradeoffs\",\"args\":" + with_ent("") + "}";
+    const TradeReport rep = trade_report(kb, ent);
+    std::set<std::string> used;
+    for (auto& [o, f] : rep.t.opts) used.insert(o);
+    std::string detail;
+    for (auto& x : rep.t.inter) {
+      items.push_back("{\"type\":\"interaction\",\"a\":" + q(x.a) + ",\"b\":" + q(x.b) + ",\"interaction\":" + q(x.mode) + ",\"basis\":" + q(x.basis) + "}");
+      auto pretty = [](std::string t) { std::replace(t.begin(), t.end(), '_', ' '); return t; };
+      detail += " " + pretty(x.a) + " " + pretty(x.mode) + " " + pretty(x.b) + " (" + (x.stmt ? "\"" + x.stmt->text + "\" [" + x.stmt->source + "]" : "built in: " + x.why) + ").";
+      if (x.stmt) { P.steps.push_back({pretty(x.a) + " " + pretty(x.mode) + " " + pretty(x.b), "interaction.stated", -1, {}, {stated(*x.stmt)}}); cite(x.stmt->id + x.stmt->source, ev(*x.stmt)); }
+      else P.steps.push_back({pretty(x.a) + " " + pretty(x.mode) + " " + pretty(x.b) + ": " + x.why, "interaction.builtin", -1, {}, {}});
+    }
+    for (auto& r : rep.risks) {
+      items.push_back("{\"type\":\"fidelity\",\"verdict\":" + q(r.verdict) + ",\"statement\":{\"id\":" + q(r.opt->id) + ",\"source_ref\":" + q(r.opt->source) +
+                      ",\"text\":" + q(r.opt->text) + "},\"quality_bar\":{\"id\":" + q(r.bar->id) + ",\"source_ref\":" + q(r.bar->source) + ",\"text\":" + q(r.bar->text) + "}}");
+      const std::string fi = r.opt->tradeoff->fidelity;
+      detail += " \"" + r.opt->text + "\" [" + r.opt->source + "] (fidelity " + fi + ") against \"" + r.bar->text + "\": " +
+                (r.verdict == "verified" ? "verified by \"" + r.eval->text + "\" [" + r.eval->source + "]" : r.verdict == "at_risk" ? "at risk, nothing verifies it" :
+                 r.verdict == "bounded" ? "bounded" : "unverified, no targeted eval") + ".";
+      Step st{"\"" + r.opt->text + "\" against \"" + r.bar->text + "\": " + r.verdict, "fidelity." + r.verdict, -1, {}, {stated(*r.opt), stated(*r.bar)}};
+      cite(r.opt->id + r.opt->source, ev(*r.opt)); cite(r.bar->id + r.bar->source, ev(*r.bar));
+      if (r.eval) { st.steps.push_back(stated(*r.eval)); cite(r.eval->id + r.eval->source, ev(*r.eval)); }
+      P.steps.push_back(std::move(st));
+    }
+    int competing = 0, atrisk = 0;
+    for (auto& x : rep.t.inter) competing += x.mode == "competes_with";
+    for (auto& r : rep.risks) atrisk += r.verdict == "at_risk";
+    std::vector<std::string> names;
+    for (auto& o : used) { std::string t = o; std::replace(t.begin(), t.end(), '_', ' '); names.push_back(t); }
+    answer = used.empty() ? (ent.empty() ? "No optimizations are stated." : "No optimizations are stated for " + ent + " or what it relies on.")
+                          : "Optimizations in use: " + join(names, ", ") + ". " + std::to_string(competing) + " competing, " + std::to_string(atrisk) + " at risk against a quality bar." + detail;
+  } else if (any({"budget", "slo", "headroom", "tail risk", "quality bar", "eval bar", "capacity"})) {
+    // Budgets (see budget_risks): each budget broken, at risk (thin headroom, tail risk) or kept.
+    intent = "budgets";
+    P.scored = false;
+    query = "{\"op\":\"budgets\",\"args\":" + with_ent("") + "}";
+    const auto vs = rule_violations(kb);
+    const auto rs = budget_risks(kb);
+    const TradeReport tr = trade_report(kb, "");
+    int nb = 0, nr = 0, nk = 0;
+    std::string detail;
+    for (auto& r : kb.facts) {
+      if (!r.current || !r.budget || r.modality != "rule" || !in_ws(kb, r.ctx) || (!ent.empty() && !has_ent(r, ent))) continue;
+      std::vector<std::string> br, ri;
+      Step st{"", "", -1, {}, {stated(r)}};
+      cite(r.id + r.source, ev(r));
+      for (auto& v : vs) if (v.rule == &r) {
+        br.push_back("{\"certainty\":" + q(v.certainty) + ",\"statement\":{\"id\":" + q(v.stmt->id) + ",\"source_ref\":" + q(v.stmt->source) + ",\"text\":" + q(v.stmt->text) + "}}");
+        detail += " Broken: \"" + v.stmt->text + "\" [" + v.stmt->source + "] " + (v.certainty == "definite" ? "breaks" : "may break") + " \"" + r.text + "\".";
+        st.steps.push_back(stated(*v.stmt)); cite(v.stmt->id + v.stmt->source, ev(*v.stmt));
+      }
+      for (auto& x : rs) if (x.rule == &r) {
+        ri.push_back("{\"kind\":" + q(x.kind) + ",\"statement\":{\"id\":" + q(x.stmt->id) + ",\"source_ref\":" + q(x.stmt->source) + ",\"text\":" + q(x.stmt->text) + "}}");
+        detail += " At risk (" + std::string(x.kind == "tail_risk" ? "tail" : "headroom") + "): " + x.why + " [" + x.stmt->source + "].";
+        st.steps.push_back(stated(*x.stmt)); cite(x.stmt->id + x.stmt->source, ev(*x.stmt));
+      }
+      for (auto& f : tr.risks) if (f.bar == &r && fidelity_threat(f)) {
+        ri.push_back("{\"kind\":\"fidelity\",\"statement\":{\"id\":" + q(f.opt->id) + ",\"source_ref\":" + q(f.opt->source) + ",\"text\":" + q(f.opt->text) + "}}");
+        detail += " At risk (fidelity): " + fidelity_explanation(f) + " [" + f.opt->source + "].";
+        st.steps.push_back(stated(*f.opt)); cite(f.opt->id + f.opt->source, ev(*f.opt));
+      }
+      const std::string status = !br.empty() ? "broken" : !ri.empty() ? "at_risk" : "kept";
+      (status == "broken" ? nb : status == "at_risk" ? nr : nk)++;
+      if (status == "kept") detail += " Kept: \"" + r.text + "\" [" + r.source + "].";
+      st.claim = "\"" + r.text + "\" is " + (status == "at_risk" ? "at risk" : status);
+      st.rule = "budget." + status;
+      P.steps.push_back(std::move(st));
+      items.push_back("{\"budget\":{\"id\":" + q(r.id) + ",\"source_ref\":" + q(r.source) + ",\"text\":" + q(r.text) + "},\"kind\":" + q(r.budget->kind) +
+                      ",\"metric\":" + q(r.budget->metric) + ",\"status\":" + q(status) + ",\"breaches\":" + arr(br) + ",\"risks\":" + arr(ri) + "}");
+    }
+    answer = nb + nr + nk == 0 ? (ent.empty() ? "No budget is stated." : "No budget is stated for " + ent + ".")
+                               : std::to_string(nb + nr + nk) + " budget(s)" + (ent.empty() ? "" : " for " + ent) + ": " + std::to_string(nb) + " broken, " + std::to_string(nr) +
+                                     " at risk, " + std::to_string(nk) + " kept." + detail;
   } else if (any({"conflict", "contradict", "disagree", "inconsisten"})) {
     intent = "conflicts";
     select_query("\"conflict_status\":\"open\"");

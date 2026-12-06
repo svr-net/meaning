@@ -443,7 +443,7 @@ TEST("corpus: audit actions: every category's query selects exactly its records;
   for (size_t i = 0; i < C().queries.size(); i++) {
     if (C().queries[i][0] != "ask") continue;
     const J& r = C().out[i];
-    OK(at(r, "query").t == 'n' || in({"select", "impact.report", "traverse", "history", "diff"}, S(r, "query.op")), S(r, "query.op"));
+    OK(at(r, "query").t == 'n' || in({"select", "impact.report", "traverse", "history", "diff", "rule_check", "budgets", "tradeoffs", "caches", "loops"}, S(r, "query.op")), S(r, "query.op"));
     OK(at(r, "items").t == 'a', C().queries[i][1]);
     if (S(r, "query.op") == "select") selects.push_back({C().queries[i][1], &r});
   }
