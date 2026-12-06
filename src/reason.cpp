@@ -1268,6 +1268,7 @@ struct Guards {
   mutable std::unordered_map<std::string, int> gids;
   mutable std::vector<unsigned> gstamp;
   mutable unsigned ggen = 0;
+  mutable std::unordered_map<const Fact*, Qual> quals;  // each statement's qualification, on first use (qualify)
   int of(const std::string& n) const { auto it = id.find(n); return it == id.end() ? -1 : it->second; }
 };
 bool flows_up(const std::string& p) { return p == "depends_on" || p == "uses" || p == "calls"; }       // problem flows object -> subject
@@ -1456,7 +1457,7 @@ std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f, int* omitted 
   }
   return rs;
 }
-Qual qualify(const Guards& g, const Fact& f) {
+Qual qualify_now(const Guards& g, const Fact& f) {
   Qual r;
   r.f = &f;
   r.base = f.conf;
@@ -1465,6 +1466,11 @@ Qual qualify(const Guards& g, const Fact& f) {
   for (auto& x : r.reasons) c *= x.factor;
   r.conf = std::max(0.05, std::round(c * 1000) / 1000);
   return r;
+}
+// A statement's qualification depends only on the guardrail tables, which live until the knowledge changes: computed once.
+const Qual& qualify(const Guards& g, const Fact& f) {
+  auto it = g.quals.find(&f);
+  return it != g.quals.end() ? it->second : g.quals.emplace(&f, qualify_now(g, f)).first->second;
 }
 std::string reason_json(const Reason& x) {
   std::string o = "{\"type\":" + q(x.type) + ",\"entity\":" + q(x.entity) + (x.text.empty() ? "" : ",\"text\":" + q(x.text)) + (x.evidence.empty() ? "" : ",\"evidence\":" + x.evidence) +
@@ -1490,7 +1496,8 @@ std::string js(const Qual& r) {
 // two are about the same thing: the same measured attribute (latency, ttl, ...) when both name one, and a shared entity when
 // the rule names entities or either names no attribute; and their scopes do not exclude each other. The statement's own
 // interval ("30 minutes", "up to 30 minutes", "over 300 ms") decides how: outside the allowed one entirely (definite) or only
-// in part (possible).
+// in part (possible). When only one side names its attribute ("Checkout Service must not exceed 300 ms" and "a 10-minute
+// cache TTL"), they may measure different things: possible at most.
 struct Interval { double lo = -INFINITY, hi = INFINITY; bool lo_open = false, hi_open = false; };
 Interval interval_of(const std::string& cmp, double v) {
   Interval i;
@@ -1515,7 +1522,7 @@ bool scopes_meet(const Fact& a, const Fact& b) {
     if (!(a.scope.*d).empty() && !(b.scope.*d).empty() && lower(a.scope.*d) != lower(b.scope.*d)) return false;
   return same_slice(slice(a), slice(b));
 }
-struct Violation { const Fact *rule, *stmt; const Qty *rq, *sq; std::string allowed, certainty; std::vector<std::string> ents; };
+struct Violation { const Fact *rule, *stmt; const Qty *rq, *sq; std::string allowed, certainty; std::vector<std::string> ents; bool unstated = false; };
 // A statement or rule a later one replaced (the older side of an update: "Latency is now 250 ms") neither breaks nor sets a bound.
 std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, const Scan& sc) {
   std::vector<Violation> out;
@@ -1547,7 +1554,8 @@ std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, co
         if (sc.empty()) continue;
         const Interval got = interval_of(sc, sq->base);
         if (inside(got, ok)) continue;
-        out.push_back({r, s, &rq, sq, allowed, disjoint(got, ok) ? "definite" : "possible", shared});
+        const bool unstated = rq.about.empty() != sq->about.empty();
+        out.push_back({r, s, &rq, sq, allowed, disjoint(got, ok) && !unstated ? "definite" : "possible", shared, unstated});
       }
     }
   }
@@ -1562,8 +1570,10 @@ std::string violation_key(const Violation& v) { return v.rule->source + "|" + v.
 std::string js(const Violation& v) {
   const std::string unit = v.rq->base_unit;
   const std::string why = v.sq->text + " (" + num(v.sq->base) + " " + unit + ") " + (v.certainty == "definite" ? "breaks" : "may break") + " \"" + v.rule->text +
-                          "\" (allowed " + v.allowed + " " + num(v.rq->base) + " " + unit + ")";
-  return "{\"certainty\":" + q(v.certainty) + ",\"about\":" + q(!v.rq->about.empty() ? v.rq->about : v.sq->about) + ",\"entities\":" + strs(v.ents) +
+                          "\" (allowed " + v.allowed + " " + num(v.rq->base) + " " + unit + ")" +
+                          (!v.unstated ? "" : v.rq->about.empty() ? "; the rule does not say what it bounds" : "; the statement does not say what it measures");
+  return "{\"certainty\":" + q(v.certainty) + ",\"about\":" + q(!v.rq->about.empty() ? v.rq->about : v.sq->about) +
+         ",\"attribute\":" + q(v.unstated ? "unstated" : v.rq->about.empty() ? "none" : "same") + ",\"entities\":" + strs(v.ents) +
          ",\"allowed\":{\"comparator\":" + q(v.allowed) + ",\"base_value\":" + num(v.rq->base) + ",\"base_unit\":" + q(unit) + "},\"rule\":" + side(v.rule) +
          ",\"rule_quantity\":" + qty_json(*v.rq) + ",\"statement\":" + side(v.stmt) + ",\"quantity\":" + qty_json(*v.sq) + ",\"explanation\":" + q(why) + "}";
 }
@@ -1760,13 +1770,33 @@ std::string invalidate(KB& kb, const std::string& target, const std::string& kin
   }
   struct Hit { const Fact* f; std::string entity; int hops; double before, after; std::vector<const Edge*> via; };
   std::vector<Hit> hits;
+  const bool already = !rel && g0.of(ent) >= 0 && g0.stale[g0.of(ent)];  // stale already: treating it so changes nothing
+  // An invalid entity adds one guardrail, "X is stale", and changes nothing else (same edges, same walks). A statement that
+  // does not mention X feels it only as inherited, and an inherited guardrail counts only among the kInherited strongest: if
+  // the statement already counts that many, each stronger than the strongest factor X's could have along any of its walks,
+  // nothing changes. (A dropped relation changes walks: every statement it may reach is qualified again.)
+  const int x0 = rel ? -1 : g0.of(ent);
+  auto may_change = [&](const Fact& f) {
+    if (rel || std::find(f.ents.begin(), f.ents.end(), ent) != f.ents.end()) return true;
+    if (x0 < 0) return false;  // a name no edge mentions: nothing inherits from it
+    const bool quant = quantitative(f);
+    double strongest = 2;
+    for (auto& e : f.ents) {
+      const int t = g0.of(e);
+      if (t >= 0) for (auto& u : upstream(g0, t)) if (u.entity == x0 && (quant || !u.measures)) strongest = std::min(strongest, 1 - 0.2 * std::pow(0.5, u.hops) * u.strength);
+    }
+    if (strongest > 1) return false;  // not upstream of anything it is about
+    size_t better = 0;
+    for (auto& r : qualify(g0, f).reasons) better += r.hops > 0 && r.factor < strongest;
+    return better < kInherited;
+  };
   for (auto& f : kb.facts) {
-    if (!f.current) continue;
+    if (!f.current || already || !may_change(f)) continue;
     std::string near;
     int h = 99;
     for (auto& e : f.ents) { auto it = hops.find(e); if (it != hops.end() && it->second < h) { h = it->second; near = e; } }
     if (near.empty()) continue;
-    const double b = qualify(g0, f).conf, a = qualify(g1, f).conf;
+    const double b = qualify(g0, f).conf, a = qualify_now(g1, f).conf;
     if (std::fabs(a - b) < 1e-9) continue;
     Hit hit{&f, near, h, b, a, {}};
     if (!rel && h > 0) {
@@ -1789,7 +1819,7 @@ std::string invalidate(KB& kb, const std::string& target, const std::string& kin
   }
   for (auto& [e, v] : per) by_ent.push_back("{\"entity\":" + q(e) + ",\"hops\":" + std::to_string(v.first) + ",\"statements\":" + std::to_string(v.second) + "}");
   return "{\"target\":" + q(rel ? edge_text(*drop) : ent) + ",\"kind\":" + q(rel ? "relation" : "entity") + (rel ? ",\"relation\":" + ev(*drop) : std::string()) +
-         ",\"already_stale\":" + (!rel && g0.of(ent) >= 0 && g0.stale[g0.of(ent)] ? "true" : "false") + ",\"affected\":" + arr(out) + ",\"count\":" + std::to_string(hits.size()) +
+         ",\"already_stale\":" + (already ? "true" : "false") + ",\"affected\":" + arr(out) + ",\"count\":" + std::to_string(hits.size()) +
          ",\"by_entity\":" + arr(by_ent) + (rel ? ",\"disconnected\":" + strs(lost) : std::string()) + "}";
 }
 
@@ -2248,9 +2278,11 @@ std::string select(KB& kb, const std::string& spec_arg) {
       if (int v = flag("violates_rule"); v >= 0) {
         auto it = broke.find(f);
         if ((it != broke.end()) != (v == 1)) continue;
-        if (it != broke.end()) why.push_back("breaks \"" + it->second[0].rule->text + "\" (" + it->second[0].certainty + ": " + it->second[0].sq->text + ", allowed " +
-                                             it->second[0].allowed + " " + num(it->second[0].rq->base) + " " + it->second[0].rq->base_unit + ")");
-        else why.push_back("breaks no rule");
+        if (it != broke.end()) {  // every rule it breaks, definite ones first
+          for (const char* c : {"definite", "possible"})
+            for (auto& x : it->second)
+              if (x.certainty == c) why.push_back("breaks \"" + x.rule->text + "\" (" + x.certainty + ": " + x.sq->text + ", allowed " + x.allowed + " " + num(x.rq->base) + " " + x.rq->base_unit + ")");
+        } else why.push_back("breaks no rule");
       }
       if (int v = flag("expired"); v >= 0) {
         const long end = day >= 0 && !f->scope.time.empty() ? window_end(f->scope.time) : -1;
@@ -2264,7 +2296,7 @@ std::string select(KB& kb, const std::string& spec_arg) {
         if (old != (v == 1)) continue;
         why.push_back(old ? "observed " + std::to_string(day - d) + " days before " + civil_from_days(day) : "not aging");
       }
-      const Qual qu = qualify(g, *f);
+      const Qual& qu = qualify(g, *f);
       std::string guard_list;
       for (auto& x : qu.reasons) guard_list += (guard_list.empty() ? "" : ", ") + std::string(x.hops ? "inherited " : "") + x.type;
       const std::string eff = "effective confidence " + num(qu.conf) + " (base " + num(qu.base) + (guard_list.empty() ? "" : "; " + guard_list) + ")";
@@ -2350,7 +2382,7 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   for (Fact* fp : cur_facts) {
     const Fact& f = *fp;
     for (auto& e : f.ents) mentioned.insert(e);
-    const Qual r = qualify(g, f);
+    const Qual& r = qualify(g, f);
     if (r.conf < low) lowc.push_back("{\"fact\":" + js(f) + ",\"effective_confidence\":" + num(r.conf) + ",\"reasons\":" + std::to_string(r.reasons.size()) + "}");
     if (f.ents.empty() && f.kind != "caveat") ungrounded.push_back(js(f));
     if (f.kind == "decision") {
@@ -2448,7 +2480,7 @@ std::string explain(KB& kb, const std::string& id) {
   const Fact* f = current_fact(kb, id);
   if (!f) return "null";
   const Guards& g = guards(kb);
-  const Qual r = qualify(g, *f);
+  const Qual& r = qualify(g, *f);
   Proof p;
   p.steps.push_back(qualified_step(r));
   for (auto& x : r.reasons) p.penalties.push_back(reason_json(x));
@@ -2700,7 +2732,7 @@ std::string ask(KB& kb, const std::string& question) {
     const Guards& g = guards(kb);
     for (auto& f : kb.facts) {
       if (!f.current || f.kind != "claim" || !has_ent(f, ent)) continue;
-      auto r = qualify(g, f);
+      const Qual& r = qualify(g, f);
       items.push_back("{\"id\":" + q(f.id) + ",\"source_ref\":" + q(f.source) + ",\"text\":" + q(f.text) + ",\"base_confidence\":" + num(r.base) +
                       ",\"effective_confidence\":" + num(r.conf) + ",\"guardrails\":" + std::to_string(r.reasons.size()) + "}");
       P.steps.push_back(qualified_step(r));

@@ -488,7 +488,9 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(a.as_of, '2025-03-01'); assert.equal(a.ok, false);
     assert.deepEqual(a.summary, { statements: 16, relations: 6, sources: 4, entities: 7, open_conflicts: 2, resolved_conflicts: 0, context_differences: 1, low_confidence: 1,
       ungrounded: 1, superseded_decisions: 1, expired: 1, stale_dependencies: 1, rule_violations: 1, orphaned_entities: 0, aging: 0 });
-    assert.deepEqual(a.rule_violations.map(v => [v.certainty, v.statement.text, v.rule.text]), [['definite', 'Latency of Checkout Svc is 450 ms.', 'Checkout Service must not exceed 300 ms.']]);
+    // The rule does not say what must stay under 300 ms, so a latency of 450 ms only may break it.
+    assert.deepEqual(a.rule_violations.map(v => [v.certainty, v.attribute, v.statement.text, v.rule.text]), [['possible', 'unstated', 'Latency of Checkout Svc is 450 ms.', 'Checkout Service must not exceed 300 ms.']]);
+    assert.match(a.rule_violations[0].explanation, /may break .*; the rule does not say what it bounds$/);
     assert.deepEqual(a.ungrounded.map(f => f.text), ['Something happened today.']);
     assert.deepEqual(a.low_confidence.map(x => [x.fact.text, x.effective_confidence]), [['Payment Gateway reportedly depends on Ledger DB.', 0.44]]);
     assert.deepEqual(a.superseded_decisions.map(x => [x.fact.text, x.why]), [['We decided to use Legacy Billing for refunds.', 'Legacy Billing is superseded']]);
@@ -576,6 +578,11 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.equal(o[4].count, 0);  // the latency rule names Checkout Service, not Payment Gateway
     assert.equal(o[7].merged, false);
     assert.deepEqual(o[7].violations.map(v => [v.type, v.certainty, v.statement.text]), [['rule_violation', 'definite', 'We will set the cache TTL to 45 minutes for Search Service.']]);
+    assert.deepEqual(o[0].violations.map(v => v.attribute), ['same', 'same', 'same']);
+    // A bare bound on a service and a cache TTL may measure different things: at most possible, and said so.
+    const bare = B.run([ing('p', 'c1', 1, doc('2025-01-10', 'Checkout Service must not exceed 300 ms.', 'Marcus is shipping a 10-minute Redis cache for Checkout Service.')), ['rule_violations']])[1];
+    assert.deepEqual(bare.violations.map(v => [v.certainty, v.attribute, v.quantity.text]), [['possible', 'unstated', '10-minute']]);
+    assert.equal(bare.definite, 0);
     // A figure an update replaced no longer breaks the rule; the new figure is held to every rule in force.
     const up = B.run([ing('ops', 'c1', 100, doc('2025-01-10', 'Latency of Checkout Service must not exceed 300 ms.', 'Latency of Checkout Service is 450 ms.')), ['rule_violations'],
       ing('ops2', 'c2', 200, doc('2025-02-10', 'Latency of Checkout Service is now 280 ms.')), ['rule_violations'], ['select', '{"violates_rule":true}'],

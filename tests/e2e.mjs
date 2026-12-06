@@ -528,7 +528,8 @@ try {
       assert.ok(!sup.has(v.statement.id), `${v.statement.text}: a replaced figure breaks nothing`);
       if (v.certainty === 'definite' && v.quantity.comparator === '=' && v.statement.polarity !== 'negative')
         assert.ok(!holds(v.allowed.comparator, v.quantity.base_value, v.allowed.base_value), v.explanation);
-      if (v.certainty === 'possible') assert.notEqual(v.quantity.comparator, '=', v.explanation);
+      if (v.certainty === 'possible') assert.ok(v.quantity.comparator !== '=' || v.attribute === 'unstated' || v.statement.polarity === 'negative', v.explanation);
+      assert.ok(['same', 'none', 'unstated'].includes(v.attribute)); if (v.attribute === 'unstated') assert.equal(v.certainty, 'possible', v.explanation);
       if (v.entities.length) assert.ok(v.entities.every(e => entities.includes(e)));
     }
     assert.ok(rv.violations.some(v => v.certainty === 'definite' && v.quantity.text === '30 minutes' && v.rule.text === 'Do not cache past 15 minutes.'));
