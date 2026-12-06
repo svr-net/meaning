@@ -12,11 +12,13 @@
 #include <string>
 #include <vector>
 
+#include "actor.cpp"
+
 namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
-// from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
-constexpr const char* kAnalyzerVersion = "6";
+// from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
+constexpr const char* kAnalyzerVersion = "8";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -158,9 +160,12 @@ std::vector<Sentence> sentences(const std::vector<Line>& lines) {
   for (auto& l : lines) {
     std::string cur;
     size_t start = 0;
+    int depth = 0;  // open parentheses that close later on the line: a sentence does not end inside one ("(see Fig. 2. It ...)")
     for (size_t i = 0; i < l.text.size(); i++) {
       cur += l.text[i];
-      bool end = l.text[i] == '.' || l.text[i] == '!' || l.text[i] == '?' || l.text[i] == ';';
+      if (l.text[i] == '(' && l.text.find(')', i) != std::string::npos) depth++;
+      else if (l.text[i] == ')' && depth > 0) depth--;
+      bool end = depth == 0 && (l.text[i] == '.' || l.text[i] == '!' || l.text[i] == '?' || l.text[i] == ';');
       if (end && i + 1 < l.text.size() && !isspace((unsigned char)l.text[i + 1])) end = false;
       if (end && l.text[i] == '.' && i > 0 && isdigit((unsigned char)l.text[i - 1]) && i + 1 < l.text.size() &&
           isdigit((unsigned char)l.text[i + 1])) end = false;
@@ -187,7 +192,9 @@ bool function_word(const std::string& w) {
                                           "for", "in", "on", "at", "of", "to", "from", "with", "by", "as", "after", "before", "since",
                                           "during", "although", "because", "what", "why", "how", "which", "who", "where", "each",
                                           "every", "all", "some", "many", "most", "no", "not", "yes", "my", "me", "him", "them",
-                                          "please", "do", "does", "did"};
+                                          "please", "do", "does", "did",
+                                          // auxiliaries that open a question ("Is Redis Cache the bottleneck?")
+                                          "is", "are", "was", "were", "can", "could", "should", "would", "has", "have", "had", "must", "shall"};
   size_t ap = std::min(w.find('\''), w.find("\xE2\x80\x99"));  // a contraction of one: "I'll", "It’s", "We've"
   return k.count(lower(w.substr(0, ap))) > 0;
 }
@@ -197,7 +204,7 @@ bool function_word(const std::string& w) {
 // "checkout-service" and "checkout_service" are all checkout-service) and version tokens ("Checkout Service v2.4"); the version
 // is kept separately. A name without a type word ("v2.4 checkout") is linked to the one typed entity with the same base
 // ("checkout" -> checkout-service) when there is exactly one, in the record here and across records in the reasoner.
-struct Mention { std::string name, text, version; bool initial = false; };  // initial: one word, first in its sentence
+struct Mention { std::string name, text, version; bool initial = false; std::string id, base; };  // initial: one word, first in its sentence; id, base: canon_id/canon_base of name, when the analyzer fills them in
 
 bool is_version(const std::string& w) {  // v2, v2.4, v10.1.3 (a bare 2.4 is a number, not a version)
   if (w.size() < 2 || (w[0] != 'v' && w[0] != 'V') || !isdigit((unsigned char)w[1])) return false;
@@ -773,6 +780,12 @@ std::vector<std::string> numbers_missing_unit(const std::string& s) {
   std::string l = lower(s);
   for (size_t i = 0; i < l.size();) {
     if (isdigit((unsigned char)l[i]) && (i == 0 || !isalnum((unsigned char)l[i - 1]))) {
+      if (i + 10 <= l.size() && is_iso_date(l.substr(i, 10))) {  // a date (2025-03-01, 2025-03-01T10:00:00Z) is not a figure
+        size_t j = i + 10;
+        while (j < l.size() && !isspace((unsigned char)l[j]) && l[j] != ')' && l[j] != ',') j++;
+        i = j;
+        continue;
+      }
       size_t j = i;
       while (j < l.size() && (isdigit((unsigned char)l[j]) || l[j] == '.' || l[j] == ',')) j++;
       std::string num = l.substr(i, j - i);
@@ -1094,10 +1107,63 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
   return out;
 }
 
+// ---- source context: which body of knowledge a source belongs to ----
+// "Context: Roman history (reference)" -> ("roman history", reference). Without a kind in parentheses, a name about history,
+// archives or reference material is a reference context; anything else is operational.
+void declared_context(std::string v, std::string& name, std::string& kind) {
+  kind = "";
+  const size_t open = v.rfind('(');
+  if (open != std::string::npos && v.back() == ')') {
+    const std::string k = lower(trim(v.substr(open + 1, v.size() - open - 2)));
+    if (k == "reference" || k == "historical" || k == "history" || k == "archive" || k == "archival") kind = "reference";
+    else if (k == "operational" || k == "engineering" || k == "live") kind = "operational";
+    if (!kind.empty()) v = trim(v.substr(0, open));
+  }
+  name = lower(v);
+  if (kind.empty()) {
+    const std::string n = " " + name + " ";
+    kind = "operational";
+    for (const char* w : {" history ", " historical ", " archive ", " archives ", " archival ", " reference "})
+      if (n.find(w) != std::string::npos) kind = "reference";
+  }
+}
+// A statement written in the past tense: an auxiliary (was, were, had, did) or a regular past form ("founded", "signed").
+bool past_tense(const std::string& text) {
+  static const std::set<std::string> aux = {"was", "were", "had", "did", "became", "began", "fought", "built", "won", "lost", "led",
+                                            "fell", "took", "made", "wrote", "ruled", "died", "rose", "grew", "gave", "sent", "held"};
+  static const std::set<std::string> not_past = {"need", "needed", "speed", "indeed", "embed", "proceed", "exceed", "succeed", "breed", "seed", "feed"};
+  std::string w;
+  for (size_t i = 0; i <= text.size(); i++) {
+    const char c = i < text.size() ? (char)tolower((unsigned char)text[i]) : ' ';
+    if (isalpha((unsigned char)c)) { w += c; continue; }
+    if (aux.count(w) || (w.size() >= 5 && w.compare(w.size() - 2, 2, "ed") == 0 && !not_past.count(w))) return true;
+    w.clear();
+  }
+  return false;
+}
+// An undeclared prose source reads as a historical account, a reference context of its own, when: it names no engineering
+// entity (a service, store, queue, job...), it dates what it says by bare years ("in 1871") and not by ISO dates or clock
+// times (as incident notes and logs do), and most of its statements are in the past tense. Anything else is operational.
+bool historical(const std::vector<std::string>& claims, const std::vector<std::string>& types, const std::string& text) {
+  static const std::set<std::string> eng = {"service", "api", "datastore", "cache", "queue", "job", "application", "infrastructure", "library", "model", "system", "policy"};
+  for (auto& t : types) if (eng.count(t)) return false;
+  if (claims.size() < 2 || extract_year(text).empty()) return false;
+  for (size_t i = 0; i + 1 < text.size(); i++) {
+    if (text[i] == ':' && i && isdigit((unsigned char)text[i - 1]) && isdigit((unsigned char)text[i + 1])) return false;  // 03:00
+    if (i + 10 <= text.size() && isdigit((unsigned char)text[i]) && isdigit((unsigned char)text[i + 3]) && text[i + 4] == '-' &&
+        isdigit((unsigned char)text[i + 5]) && isdigit((unsigned char)text[i + 6]) && text[i + 7] == '-') return false;  // 2024-05-01
+  }
+  size_t past = 0;
+  for (auto& c : claims) past += past_tense(c);
+  return past * 2 > claims.size();
+}
+
+#include "formats.cpp"
+
 }  // namespace
 
 std::string analyze_impl(const std::string& raw, const std::string& source_ref) {
-  const std::string fmt = detect_format(raw);
+  std::string fmt = detect_format(raw);
   const std::string src = source_ref.empty() ? "source:" + hash(raw) : source_ref;
 
   // Normalize: drop boilerplate/blank lines, collapse whitespace, remember original line numbers.
@@ -1136,20 +1202,51 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       applies = trim(l.text.substr(l.text.find_first_of(": ") + 1));
   }
   if (applies.empty()) applies = extract_year(text_for_ctx);
+  // The context a source belongs to: declared by a "Context:" or "Domain:" line (itself context, not a claim), else inferred
+  // once the statements are read (see source_context).
+  std::string ctx_name, ctx_kind;
+  int ctx_no = 0;
+  for (auto& l : lines) {
+    const std::string lo = lower(l.text);
+    if (lo.rfind("context:", 0) != 0 && lo.rfind("domain:", 0) != 0) continue;
+    std::string v = trim(l.text.substr(l.text.find(':') + 1));
+    if (v.empty()) continue;
+    ctx_no = l.no;
+    declared_context(v, ctx_name, ctx_kind);
+    break;
+  }
 
-  // Prose is split into sentences; in structured sources (json, table, log) each line is an atomic record.
+  // Prose is split into sentences; structured sources are lowered to one statement per fact they state (formats.cpp).
+  std::vector<Piece> pieces;
+  std::string warn_pre;  // warnings found while reading the format
+  {
+    const LineIndex li(raw);
+    bool jsonl = false;
+    if (fmt == "empty") {}
+    else if (is_diff(raw)) { fmt = "diff"; lower_diff(raw, li, pieces); }
+    else if ((fmt == "json" || trim(raw)[0] == '{') && lower_json(raw, li, pieces, jsonl)) fmt = jsonl ? "jsonl" : "json";
+    else if (fmt == "json" || trim(raw)[0] == '{') {
+      fmt = "text";
+      warn_pre = "{\"type\":\"malformed_json\",\"values\":[],\"provenance\":{\"source_ref\":\"" + esc(src) + "\",\"line\":1,\"offset\":0,\"length\":" + std::to_string(raw.size()) + "}}";
+    }
+    else if (table_delimiter(raw) && !log_line_start(trim(raw))) { fmt = "table"; lower_table(raw, li, pieces); }  // a header row first
+    else if (fmt == "log" || is_log(raw)) { fmt = "log"; lower_log(raw, li, pieces); }
+    else fmt = "text";
+    if (fmt == "text") for (auto& s : sentences(lines)) { Piece p; p.s = s; pieces.push_back(p); }
+    for (auto& p : pieces)  // a question asks; it states nothing ("Is Ledger DB the bottleneck?")
+      if (p.section.empty() && !p.s.text.empty() && p.s.text.back() == '?') p.section = "question";
+  }
   std::vector<Sentence> sents;
-  if (fmt == "text") sents = sentences(lines);
-  else for (auto& l : lines) sents.push_back(span(l, l.text, 0));
+  for (auto& p : pieces) sents.push_back(p.s);
 
-  std::string claims = "[", decisions = "[", caveats = "[", rels = "[", warnings = "[";
+  std::string claims = "[", decisions = "[", caveats = "[", rels = "[", warnings = "[" + warn_pre, questions = "[", removed_st = "[";
   std::set<std::string> seen;
-  int nc = 0, nd = 0, nk = 0, nr = 0, nw = 0;
+  int nc = 0, nd = 0, nk = 0, nr = 0, nw = warn_pre.empty() ? 0 : 1, nq = 0, nx = 0;
   std::vector<std::string> claim_texts;
 
   auto context_line = [&](const Sentence& s) {  // author, date and byline lines are context, not claims
     const std::string lo = lower(s.text);
-    return lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no;
+    return lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no || (ctx_no && s.line == ctx_no);
   };
   // Entities of the whole record first, so a name without a type word links to the typed entity named elsewhere in the source.
   struct Ent { std::string name, type; std::vector<std::string> aliases, versions; };
@@ -1157,21 +1254,51 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   std::map<std::string, std::string> link;  // id of a name without a type word -> id of the one typed entity with that base
   std::set<std::string> kept;  // mentions (as written) that name entities
   std::vector<std::vector<Actor>> acts(sents.size());  // per sentence
+  std::vector<std::vector<Mention>> ments(sents.size());  // per sentence: its mentions (kernel 1)
+  std::vector<Found> found(sents.size());  // per sentence: the relation it states, if any (kernel 2)
   std::set<std::string> persons, teams;  // ids of actors without a type word: people, and departments or teams named in parentheses
   {
     std::vector<Mention> all;
-    for (auto& s : sents) if (!context_line(s)) for (auto& m : mentions_in(s.text)) all.push_back(m);
+    std::set<std::string> structural;  // ids the structure names: entities whatever their spelling
+    // Kernel 1: every sentence's mentions, in parallel (kept for the statement kernel below).
+    actor::parallel_for(sents.size(), 16, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++)
+        if (!(context_line(sents[i]) && pieces[i].origin.empty()) && !pieces[i].structural) {
+          ments[i] = mentions_in(sents[i].text.substr(pieces[i].prefix));
+          for (auto& m : ments[i]) { m.id = canon_id(m.name); m.base = canon_base(m.name); }  // once per mention, in the kernel
+        }
+    });
+    for (size_t i = 0; i < sents.size(); i++) {
+      const Sentence& s = sents[i];
+      if (context_line(s) && pieces[i].origin.empty()) continue;
+      if (!pieces[i].structural) all.insert(all.end(), ments[i].begin(), ments[i].end());
+      for (auto& [n, ty] : pieces[i].names) {
+        auto ms = mentions_in(n);
+        Mention m = ms.size() == 1 && ms[0].text == n ? ms[0] : Mention{n, n, "", false};
+        m.initial = false;
+        m.id = canon_id(m.name); m.base = canon_base(m.name);
+        all.push_back(m);
+        structural.insert(m.id);
+      }
+    }
     // A capitalized word that only ever starts a sentence ("Latency was...", "Do not...") is an ordinary word, not a name,
     // unless it is written like one (API, PostgreSQL, S3). Region and platform words are scope, not entities.
     std::set<std::string> mid;  // ids named mid-sentence, as a relation end, or as the base of a typed name ("Ledger" of "Ledger DB")
-    for (auto& m : all) { if (!m.initial) mid.insert(canon_id(m.name)); std::string b = canon_base(m.name); if (!b.empty()) mid.insert(b); }
+    for (auto& m : all) { if (!m.initial) mid.insert(m.id); if (!m.base.empty()) mid.insert(m.base); }
+    // Kernel 2: every sentence's relation and actors, in parallel; merged in sentence order.
+    auto prose = [&](size_t i) { return !((context_line(sents[i]) && pieces[i].origin.empty()) || pieces[i].structural || pieces[i].section == "question"); };
+    actor::parallel_for(sents.size(), 16, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        if (!prose(i)) continue;
+        const std::string lo = lower(sents[i].text);
+        found[i] = find_rel(sents[i].text, lo);
+        acts[i] = actors_of(sents[i].text, lo);
+      }
+    });
     for (size_t i = 0; i < sents.size(); i++) {
-      const Sentence& s = sents[i];
-      if (context_line(s)) continue;
-      const std::string lo = lower(s.text);
-      Found f = find_rel(s.text, lo);
+      if (!prose(i)) continue;
+      const Found& f = found[i];
       if (f.rel) { mid.insert(canon_id(f.subj)); mid.insert(canon_id(f.obj)); }
-      acts[i] = actors_of(s.text, lo);
       for (auto& a : acts[i]) {  // actors and their teams are names wherever they stand
         mid.insert(canon_id(a.name));
         (department(a.name) ? teams : persons).insert(canon_id(a.name));
@@ -1179,28 +1306,35 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       }
     }
     auto keep = [&](const Mention& m) {
-      if (scope_word(m.name) || unit_word(m.name)) return false;
-      if (!m.initial || mid.count(canon_id(m.name))) return true;
+      if (structural.count(m.id)) return true;
+      if (scope_word(m.name) || unit_word(m.name) || log_level(m.name)) return false;
+      if (!m.initial || mid.count(m.id)) return true;
       for (size_t i = 1; i < m.name.size(); i++) if (isupper((unsigned char)m.name[i]) || isdigit((unsigned char)m.name[i])) return true;
       return false;
     };
     all.erase(std::remove_if(all.begin(), all.end(), [&](const Mention& m) { return !keep(m); }), all.end());
     for (auto& m : all) kept.insert(m.text);
     std::map<std::string, std::set<std::string>> typed_by_base;
-    for (auto& m : all) { std::string b = canon_base(m.name); if (!b.empty()) typed_by_base[b].insert(canon_id(m.name)); }
+    for (auto& m : all) if (!m.base.empty()) typed_by_base[m.base].insert(m.id);
     for (auto& m : all) {
-      std::string id = canon_id(m.name);
+      std::string id = m.id;
       if (id.empty()) continue;
       auto t = typed_by_base.find(id);
       if (t != typed_by_base.end() && t->second.size() == 1 && entity_type(m.name).empty()) { link[id] = *t->second.begin(); id = link[id]; }
       Ent& e = ents[id];
       // Display name: the first form with its type word and capitals, else the first form seen.
-      const bool better = e.name.empty() || (canon_id(e.name) != id && canon_id(m.name) == id) || (islower((unsigned char)e.name[0]) && isupper((unsigned char)m.name[0]) && canon_id(m.name) == id);
+      const bool better = e.name.empty() || (canon_id(e.name) != id && m.id == id) || (islower((unsigned char)e.name[0]) && isupper((unsigned char)m.name[0]) && m.id == id);
       if (better) e.name = m.name;
       if (e.type.empty()) e.type = entity_type(m.name);
       if (std::find(e.aliases.begin(), e.aliases.end(), m.text) == e.aliases.end()) e.aliases.push_back(m.text);
       if (!m.version.empty() && std::find(e.versions.begin(), e.versions.end(), m.version) == e.versions.end()) e.versions.push_back(m.version);
     }
+    for (auto& p : pieces)
+      for (auto& [n, ty] : p.names) {
+        if (ty.empty()) continue;
+        auto e = ents.find(canon_id(n));
+        if (e != ents.end() && e->second.type.empty()) e->second.type = ty;
+      }
     for (auto& kv : ents) {
       if (!kv.second.type.empty()) continue;
       if (!standard_of(kv.first).empty()) kv.second.type = "standard";
@@ -1219,22 +1353,41 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     return o + "]";
   };
 
+  // Dedupe within a source (and section), in order: the first of equal statements is the one kept.
+  std::vector<char> live(sents.size(), 0);
   for (size_t si = 0; si < sents.size(); si++) {
+    if (context_line(sents[si]) && pieces[si].origin.empty()) continue;
+    live[si] = seen.insert(pieces[si].section + "|" + lower(sents[si].text)).second;
+  }
+  // Kernel 3: every statement's record (claim, decision, caveat, question or removed line), relation and warnings, in
+  // parallel; gathered into the record's lists in sentence order.
+  struct Out { char bucket = 0; std::string rec, rel, warn; };
+  const auto outs = actor::parallel_map<Out>(sents.size(), 8, [&](size_t si) {
+    Out o;
     const Sentence& s = sents[si];
+    const Piece& pc = pieces[si];
     std::string lo = lower(s.text);
-    if (context_line(s)) continue;
-    if (seen.count(lo)) continue;  // dedupe within a source
-    seen.insert(lo);
-    std::string id = hash(src + "|" + s.text);
+    if (!live[si]) return o;
+    std::string id = hash(src + "|" + (pc.section == "removed" ? "-|" : "") + s.text);
     std::string prov = "{\"source_ref\":\"" + esc(src) + "\",\"line\":" + std::to_string(s.line) +
                        ",\"offset\":" + std::to_string(s.offset) + ",\"length\":" + std::to_string(s.length) + "}";
 
     std::vector<std::string> ee, eids;  // entities of the sentence: display names and ids, in order of first mention
-    for (auto& m : mentions_in(s.text)) {
-      if (!kept.count(m.text)) continue;
-      std::string id = id_of(m.name);
-      if (id.empty() || std::find(eids.begin(), eids.end(), id) != eids.end()) continue;
-      eids.push_back(id); ee.push_back(display(m.name));
+    auto add_ent = [&](const std::string& name) {
+      std::string id = id_of(name);
+      if (id.empty() || !ents.count(id) || std::find(eids.begin(), eids.end(), id) != eids.end()) return;
+      eids.push_back(id); ee.push_back(display(name));
+    };
+    for (auto& [n, ty] : pc.names) add_ent(n);  // the structure's names first (a row's key leads)
+    if (!pc.structural)
+      for (auto& m : ments[si]) if (kept.count(m.text)) add_ent(m.name);
+    std::string origin = pc.origin.empty() ? "" : ",\"origin\":" + pc.origin;
+
+    if (pc.section == "question") {  // asked, not stated: no confidence, modality or relation
+      o.bucket = 'q';
+      o.rec = "{\"id\":\"" + id + "\",\"question\":\"" + esc(s.text) + "\",\"tags\":" + str_arr(ee) + ",\"entity_ids\":" + str_arr(eids) +
+                   origin + ",\"provenance\":" + prov + "}";
+      return o;
     }
 
     bool is_decision = has(lo, "decided") || has(lo, "we chose") || has(lo, "rejected") || has(lo, "because") ||
@@ -1244,10 +1397,11 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                      has(lo, "might") || has(lo, "if ");
     bool hedge = has_word(lo, "may ", false) || has(lo, "might") || has(lo, "approximately") || has(lo, "estimated") ||
                  has(lo, "reportedly") || has(lo, "possibly") || has_word(lo, "about ", true);
-    bool deprecated = has(lo, "deprecated") || has(lo, "superseded") || has(lo, "obsolete") || has(lo, "outdated");
+    bool deprecated = (has(lo, "deprecated") || has(lo, "superseded") || has(lo, "obsolete") || has(lo, "outdated")) && !negation_of(lo);
 
     const char* modality = modality_of(lo, is_decision && !is_caveat, is_caveat && !is_decision);
-    const Scope scope = scope_of(s.text);
+    Scope scope = scope_of(s.text);
+    if (pc.has_scope) merge_scope(scope, pc.scope);
     const char* negation = negation_of(lo);
     const auto quantities = quantities_of(s.text);
     const auto standards = standards_of(s.text);
@@ -1256,14 +1410,13 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
         std::none_of(actors.begin(), actors.end(), [&](const Actor& a) { return a.role == "author"; }))
       actors.push_back({author, "author", ""});
 
-    if (Found f = find_rel(s.text, lo); f.rel) {
+    if (Found f = pc.rel.rel ? pc.rel : pc.structural ? Found{} : found[si]; f.rel && pc.section.empty()) {
       if (f.negation && !negation) negation = f.negation;
       // Strength: an explicit statement is 1; a hedged one 0.6; a proposal or a possibility 0.5.
       double weight = hedge ? 0.6 : 1.0;
       if (!strcmp(modality, "proposal") || !strcmp(modality, "hypothetical")) weight = std::min(weight, 0.5);
       char wb[16]; snprintf(wb, sizeof wb, "%.2f", weight);
-      if (nr++) rels += ",";
-      rels += "{\"id\":\"" + id + "\",\"subject\":\"" + esc(display(f.subj)) + "\",\"subject_id\":\"" + esc(id_of(f.subj)) +
+      o.rel = "{\"id\":\"" + id + "\",\"subject\":\"" + esc(display(f.subj)) + "\",\"subject_id\":\"" + esc(id_of(f.subj)) +
               "\",\"predicate\":\"" + f.rel->pred + "\",\"object\":\"" + esc(display(f.obj)) + "\",\"object_id\":\"" + esc(id_of(f.obj)) +
               "\",\"direction\":\"" + (f.rel->passive ? "reverse" : "forward") + "\",\"weight\":" + wb + ",\"modality\":\"" + modality +
               "\",\"polarity\":\"" + (f.negation ? "negative" : "positive") + "\"" +
@@ -1272,13 +1425,12 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
     auto missing = numbers_missing_unit(s.text);
     if (!missing.empty()) {
-      if (nw++) warnings += ",";
-      warnings += "{\"type\":\"missing_unit_or_scope\",\"values\":" + str_arr(missing) + ",\"provenance\":" + prov + "}";
+      o.warn = "{\"type\":\"missing_unit_or_scope\",\"values\":" + str_arr(missing) + ",\"provenance\":" + prov + "}";
     }
 
     std::string kind = is_decision ? "decision" : (is_caveat ? "caveat" : "claim");
     double conf = 0.8;
-    if (fmt == "table" || fmt == "json") conf = 0.9;
+    if (fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log") conf = 0.9;
     if (hedge) conf -= 0.25;
     if (!missing.empty()) conf -= 0.1;
     if (s.text.size() < 15) conf -= 0.1;
@@ -1293,13 +1445,24 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                       (quantities.empty() ? "" : ",\"quantities\":" + quantities_json(quantities)) + actors_json(actors) +
                       (standards.empty() ? "" : ",\"standards\":" + str_arr(standards)) +
                       ",\"tags\":" + str_arr(ee) +
-                      ",\"entity_ids\":" + str_arr(eids) + ",\"provenance\":" + prov + "}";
-    if (is_decision) { if (nd++) decisions += ","; decisions += rec; }
-    else if (is_caveat) { if (nk++) caveats += ","; caveats += rec; }
-    else { if (nc++) claims += ","; claims += rec; }
-    claim_texts.push_back(s.text);
+                      ",\"entity_ids\":" + str_arr(eids) + origin + ",\"provenance\":" + prov + "}";
+    o.bucket = pc.section == "removed" ? 'x' : is_decision ? 'd' : is_caveat ? 'k' : 'c';
+    o.rec = std::move(rec);
+    return o;
+    });
+  for (size_t si = 0; si < sents.size(); si++) {
+    const Out& o = outs[si];
+    if (!o.rel.empty()) { if (nr++) rels += ","; rels += o.rel; }
+    if (!o.warn.empty()) { if (nw++) warnings += ","; warnings += o.warn; }
+    switch (o.bucket) {
+      case 'q': if (nq++) questions += ","; questions += o.rec; break;
+      case 'x': if (nx++) removed_st += ","; removed_st += o.rec; break;
+      case 'd': if (nd++) decisions += ","; decisions += o.rec; claim_texts.push_back(sents[si].text); break;
+      case 'k': if (nk++) caveats += ","; caveats += o.rec; claim_texts.push_back(sents[si].text); break;
+      case 'c': if (nc++) claims += ","; claims += o.rec; claim_texts.push_back(sents[si].text); break;
+    }
   }
-  claims += "]"; decisions += "]"; caveats += "]"; rels += "]"; warnings += "]";
+  claims += "]"; decisions += "]"; caveats += "]"; rels += "]"; warnings += "]"; questions += "]"; removed_st += "]";
 
   std::string exec = claim_texts.empty() ? "" : claim_texts[0];
   std::string detail;
@@ -1312,18 +1475,29 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                 "\",\"aliases\":" + str_arr(kv.second.aliases) + (kv.second.versions.empty() ? "" : ",\"versions\":" + str_arr(kv.second.versions)) + "}";
   }
   entities += "]";
+  std::string ctx_basis = "declared";
+  if (ctx_name.empty()) {
+    ctx_basis = "inferred";
+    std::vector<std::string> types;
+    for (auto& kv : ents) types.push_back(kv.second.type);
+    if (fmt == "text" && historical(claim_texts, types, text_for_ctx)) { ctx_name = "history"; ctx_kind = "reference"; }
+    else { ctx_name = "default"; ctx_kind = "operational"; }
+  }
   std::string out = "{\"source\":{\"ref\":\"" + esc(src) + "\",\"format\":\"" + fmt + "\",\"hash\":\"" + hash(raw) +
                     "\",\"bytes\":" + std::to_string(raw.size()) + ",\"lines\":" + std::to_string(no) +
                     ",\"author\":\"" + esc(author) + "\",\"applies\":\"" + esc(applies) +
-                    "\",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion +
+                    "\",\"context\":{\"name\":\"" + esc(ctx_name) + "\",\"kind\":\"" + ctx_kind + "\",\"basis\":\"" + ctx_basis + "\"}" +
+                    ",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion +
                     "\",\"schema_version\":\"" + kSchemaVersion + "\"},";
   out += "\"summary\":{\"executive\":\"" + esc(exec) + "\",\"detail\":\"" + esc(detail) + "\"},";
   out += "\"claims\":" + claims + ",\"decisions\":" + decisions + ",\"caveats\":" + caveats +
-         ",\"entities\":" + entities + ",\"relationships\":" + rels + ",\"warnings\":" + warnings + "}";
+         ",\"entities\":" + entities + ",\"relationships\":" + rels + ",\"questions\":" + questions +
+         (fmt == "diff" ? ",\"removed\":" + removed_st : "") + ",\"warnings\":" + warnings + "}";
   return out;
 }
 
 #include "reason.cpp"
+#include "golden.cpp"
 
 extern "C" {
 static std::string g_out;

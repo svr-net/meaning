@@ -1,0 +1,147 @@
+// Performance benchmark of the engine on deterministic synthetic corpora (not part of `make test`). Built natively by
+// `make bench` and to WebAssembly by build.sh (tests/bench.html, run in Chromium by tests/driver).
+//   bench [docs=400]
+// Two workloads:
+//   notes: engineering notes (dependency chains, caveats, rules, figures, conflicting values) through ingest_batch, then the
+//          heavy ops once each; per-op times come from the reasoner's own perf counters.
+//   page:  the page's reasoning panels over a random corpus: analyze every document, ingest it, then ask every panel's question
+//          of every entity or statement. Prints a digest of every result, so an optimization can be checked to change nothing.
+#include "../src/meaning.cpp"
+#include <chrono>
+
+namespace {
+double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+std::string two(int n) { char b[8]; snprintf(b, sizeof b, "%02d", n); return b; }
+std::string R(const std::string& op, const std::string& arg = "") { return reason_impl(op, arg); }
+
+void notes(int n) {
+  auto S = [](int i) { return "Svc" + std::to_string(i) + " Service"; };
+  std::string batch;
+  for (int i = 0; i < n; i++) {
+    std::string L = "Date: 2024-" + two(1 + i % 12) + "-" + two(1 + i % 28) + "\n" +
+      S(i) + " depends on " + S((i * 7 + 1) % n) + ".\n" + S(i) + " depends on " + S((i * 13 + 5) % n) + ".\n" + S(i) + " uses Store" + std::to_string(i % 50) + " DB.\n" +
+      "Latency of " + S(i) + " is " + std::to_string(100 + (i * 37) % 400) + " ms.\nError rate of " + S(i % 60) + " is " + std::to_string(i % 9 + 1) + "%.\n" +
+      "Latency of " + S(i) + " must not exceed 300 ms.\n";
+    if (i % 3 == 0) L += "However, the Store" + std::to_string(i % 50) + " DB figures are estimated.\n";
+    L += i % 5 == 0 ? S(i) + " should not be cached.\n" : S(i) + " is cached.\n";
+    if (i % 11 == 0) L += "Queue" + std::to_string(i % 7) + " Queue blocks " + S(i) + ".\n";
+    batch += (i ? "\x1e" : "") + ("doc" + std::to_string(i)) + "\tc" + std::to_string(i) + "\t" + std::to_string(1700000000L + i * 3600L) + "\t" + L;
+  }
+  double t0 = now_ms();
+  R("reset");
+  R("ingest_batch", batch);
+  std::string audit = R("audit");
+  R("conflicts"); R("rule_violations"); R("select", "{\"qualified\":true}");
+  R("impact", S(0) + "\t5"); R("impact.report", S(0) + "\t5"); R("supersessions"); R("ask", "What does a change to " + S(1) + " affect?");
+  J perf = Parser(R("perf")).all();
+  printf("notes: %d docs, %s workers, wall %.0f ms\n", n, jnum(perf.at("workers").d).c_str(), now_ms() - t0);
+  for (auto& o : perf.at("ops").a) printf("  %-22s %4s %9.1f ms  msgs %s\n", o.at("op").s.c_str(), jnum(o.at("calls").d).c_str(), o.at("ms").d, jnum(o.at("messages").d).c_str());
+  Parser ap(audit);
+  printf("  audit summary %s\n", jstr(ap.all().at("summary")).c_str());
+}
+
+// The page's workload. The generator is JavaScript's mulberry32 (32-bit integer arithmetic), so corpora match earlier runs.
+uint32_t g_seed = 42;
+double rnd() {
+  g_seed += 0x6d2b79f5u;
+  uint32_t t = (g_seed ^ (g_seed >> 15)) * (1u | g_seed);
+  t ^= t + (t ^ (t >> 7)) * (61u | t);
+  return (double)(t ^ (t >> 14)) / 4294967296.0;
+}
+template <size_t N> std::string pick(const char* const (&a)[N]) { return a[(size_t)(rnd() * N)]; }
+std::vector<std::string> g_ent;
+std::string sentence() {
+  std::string x = g_ent[(size_t)(rnd() * g_ent.size())], y = g_ent[(size_t)(rnd() * g_ent.size())];
+  std::string n = std::to_string(10 * (1 + (int)(rnd() * 50)));
+  double r = rnd();
+  if (r < 0.22) return x + " depends on " + y + ".";
+  if (r < 0.32) return x + " uses " + y + ".";
+  if (r < 0.35) return x + " supersedes " + y + ".";
+  if (r < 0.40) return x + " blocks " + y + ".";
+  if (r < 0.55) return "Latency of " + x + " is " + n + " ms.";
+  if (r < 0.65) return rnd() < 0.5 ? x + " is cached." : x + " is not cached.";
+  if (r < 0.72) return "However, " + x + " is estimated to handle " + n + " requests.";
+  if (r < 0.80) return "We decided to use " + x + " because it is reliable.";
+  if (r < 0.83) return x + " is deprecated.";
+  if (r < 0.90) return x + " may fail under load unless " + y + " is ready.";
+  static const char* const M[] = {"May", "June", "March"};
+  std::string m = pick(M);
+  return "The " + x + " team reviewed " + y + " in " + m + " with " + n + " engineers.";
+}
+
+void page(int n) {
+  static const char* const A[] = {"Payment", "Ledger", "Checkout", "Search", "Billing", "Auth", "Report", "Archive", "Inventory", "Pricing", "Shipping", "Notify", "Audit",
+                                  "Catalog", "Session", "Media", "Routing", "Fraud", "Loyalty", "Tax"};
+  static const char* const B[] = {"Service", "Gateway", "DB", "Cache", "Queue", "Worker", "API", "Index", "Job", "Store", "Cluster", "Proxy", "Engine", "Bus", "Hub"};
+  for (auto a : A) for (auto b : B) g_ent.push_back(std::string(a) + " " + b);  // 300 entities
+  std::vector<std::pair<std::string, std::string>> docs;
+  size_t bytes = 0;
+  for (int i = 0; i < n; i++) {
+    std::string t = "Date: 2025-" + two(1 + i % 12) + "-" + two(1 + i % 28) + "\n";
+    int k = 12 + (int)(rnd() * 10);
+    for (int s = 0; s < k; s++) t += (s ? " " : "") + sentence();
+    docs.push_back({"doc/" + std::to_string(i), t + "\n"});
+    bytes += docs.back().second.size();
+  }
+  std::vector<std::pair<std::string, double>> rows;
+  std::string all;  // every result, one per line, for the digest
+  auto keep = [&](const std::string& s) { all += s; all += '\n'; };
+  auto time = [&](const std::string& name, std::function<void()> f) { double t = now_ms(); f(); rows.push_back({name, now_ms() - t}); };
+  time("analyze every doc", [&] { for (auto& d : docs) keep(analyze_impl(d.second, d.first)); });
+  std::string batch;
+  for (size_t i = 0; i < docs.size(); i++) batch += (i ? "\x1e" : "") + docs[i].first + "\tc" + std::to_string(i) + "\t" + std::to_string(i) + "\t" + docs[i].second;
+  R("reset");
+  time("ingest_batch every doc", [&] { keep(R("ingest_batch", batch)); });
+  std::vector<std::string> ents;
+  J stats = Parser(R("stats")).all();
+  for (auto& e : stats.at("entities").a) ents.push_back(e.s);
+  time("supersessions + conflicts", [&] { keep(R("supersessions")); keep(R("conflicts")); });
+  time("impact of every entity (" + std::to_string(ents.size()) + ")", [&] { for (auto& e : ents) keep(R("impact", e + "\t5")); });
+  const char* QS[] = {"What depends on", "Can I trust", "What changed in", "Any conflicts about"};
+  double qms[4] = {0, 0, 0, 0};
+  time("ask (4 questions x 25 entities)", [&] {
+    for (size_t e = 0; e < ents.size() && e < 25; e++)
+      for (int q = 0; q < 4; q++) { double t = now_ms(); keep(R("ask", std::string(QS[q]) + " " + ents[e] + "?")); qms[q] += now_ms() - t; }
+  });
+  for (int q = 0; q < 4; q++) rows.push_back({std::string("  ask \"") + QS[q] + " ...?\" x 25", qms[q]});
+  J facts = Parser(R("query", "\t\t\t\t\t\t")).all().at("facts");
+  time("qualify every statement (" + std::to_string(facts.a.size()) + ")", [&] { for (auto& f : facts.a) keep(R("qualify", f.at("id").s)); });
+  time("impact.report of every entity (" + std::to_string(ents.size()) + ")", [&] { for (auto& e : ents) keep(R("impact.report", e + "\t5")); });
+  time("audit", [&] { keep(R("audit")); });
+  std::string cs = R("commits");
+  J commits = Parser(cs).all();
+  time("commits + diff (last two, all)", [&] {
+    keep(cs);
+    size_t m = commits.a.size();
+    if (m >= 2) keep(R("diff", commits.a[m - 2].at("commit").s + "\t" + commits.a[m - 1].at("commit").s));
+    keep(R("diff", "\tnow"));
+  });
+  std::vector<std::string> SEL = {"{}", "{\"has_conflict\":true}", "{\"kind\":\"claim\",\"min_effective_confidence\":0.6}", "{\"qualified\":true}", "{\"superseded\":true}",
+    "{\"text\":\"latency\",\"limit\":50}", "{\"as_of\":" + jquote(commits.a[commits.a.size() / 2].at("commit").s) + "}", "{\"entity\":" + jquote(ents[0]) + "}",
+    "{\"reachable_from\":{\"entity\":" + jquote(ents[0]) + ",\"max_hops\":3}}"};
+  time("select (" + std::to_string(SEL.size()) + " filters)", [&] { for (auto& f : SEL) keep(R("select", f)); });
+  time("explain 100 statements", [&] { for (size_t i = 0; i < facts.a.size() && i < 100; i++) keep(R("explain", facts.a[i].at("id").s)); });
+  time("rule_violations + conflicts.history", [&] { keep(R("rule_violations")); keep(R("conflicts.history")); });
+  time("impact.invalidate of 25 entities", [&] { for (size_t e = 0; e < ents.size() && e < 25; e++) keep(R("impact.invalidate", ents[e])); });
+  std::vector<std::string> AQ;
+  J audit = Parser(R("audit")).all();
+  for (auto& m : audit.at("queries").o) if (m.second.t != 'n') AQ.push_back(jstr(m.second));
+  time("audit queries (" + std::to_string(AQ.size()) + " selects)", [&] { for (auto& f : AQ) keep(R("select", f)); });
+  time("golden set", [&] { keep(R("golden")); });
+  J perf = Parser(R("perf")).all();
+  printf("page: %d docs, %zu bytes, %s workers\n", n, bytes, jnum(perf.at("workers").d).c_str());
+  size_t w = 0;
+  for (auto& r : rows) w = std::max(w, r.first.size());
+  for (auto& r : rows) printf("  %-*s  %9.1f ms\n", (int)w, r.first.c_str(), r.second);
+  printf("  output %.1f MB\n", all.size() / 1048576.0);
+  printf("# bench digest: %d docs %s\n", n, hash(all).c_str());  // the same in every build and with any number of workers
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  int n = argc > 1 ? atoi(argv[1]) : 400;
+  if (n < 2) n = 2;
+  notes(n);
+  page(n);
+  return 0;
+}

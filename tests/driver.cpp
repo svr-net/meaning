@@ -1,0 +1,598 @@
+// Drives Chromium from C++, with no Node and no Playwright: the DevTools protocol over --remote-debugging-pipe (fds 3 and 4,
+// NUL-separated JSON), read with the engine's own JSON reader. Two modes:
+//   driver page <url | site directory>     the page test: the analysis, the demo, every reasoning panel, Query, Ask, the
+//                                           golden set, and a wrong golden answer shown as a disagreement
+//   driver run <directory> <query> [--digests file]
+//                                           opens <directory>/run.html?<query> (a wasm build of a C++ suite, see build.sh),
+//                                           prints its console until it reports "# exit N", exits N; with --digests, every
+//                                           "# ... digest: ..." line of the native run in that file must be printed the same
+// A directory is served on a loopback port with Cross-Origin-Opener-Policy and -Embedder-Policy, so the threaded build runs
+// (MEANING_DRIVER_PLAIN=1: without them, as GitHub Pages serves the site).
+// Chromium: $CHROME, else Playwright's under /opt/pw-browsers, else google-chrome / chromium on PATH.
+#include "../src/meaning.cpp"
+#include <arpa/inet.h>
+#include <atomic>
+#include <chrono>
+#include <fcntl.h>
+#include <glob.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <regex>
+#include <signal.h>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
+
+namespace {
+typedef std::chrono::steady_clock Clock;
+struct Failure : std::runtime_error { using std::runtime_error::runtime_error; };
+[[noreturn]] void fail(const std::string& what) { throw Failure(what); }
+bool has_prefix(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0; }
+std::string brief(const std::string& s, size_t n = 400) { return s.size() > n ? s.substr(0, n) + "..." : s; }
+
+// ---- base64 (CDP carries bodies so) ----
+const char* B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+std::string b64enc(const std::string& in) {
+  std::string o;
+  size_t i = 0;
+  for (; i + 2 < in.size(); i += 3) {
+    unsigned v = (unsigned char)in[i] << 16 | (unsigned char)in[i + 1] << 8 | (unsigned char)in[i + 2];
+    o += B64[v >> 18]; o += B64[v >> 12 & 63]; o += B64[v >> 6 & 63]; o += B64[v & 63];
+  }
+  if (i < in.size()) {
+    unsigned v = (unsigned char)in[i] << 16 | (i + 1 < in.size() ? (unsigned char)in[i + 1] << 8 : 0);
+    o += B64[v >> 18]; o += B64[v >> 12 & 63]; o += i + 1 < in.size() ? B64[v >> 6 & 63] : '='; o += '=';
+  }
+  return o;
+}
+std::string b64dec(const std::string& in) {
+  std::string o; unsigned v = 0; int n = 0;
+  for (char c : in) {
+    const char* p = strchr(B64, c);
+    if (!p || !c) continue;
+    v = v << 6 | (unsigned)(p - B64);
+    if ((n += 6) >= 8) { n -= 8; o += (char)(v >> n & 255); }
+  }
+  return o;
+}
+
+// ---- a static server for a site directory ----
+struct Server {
+  std::string root;
+  int fd = -1, port = 0;
+  std::thread th;
+  std::atomic<bool> stop{false};
+  static const char* type(const std::string& f) {
+    static const std::pair<const char*, const char*> T[] = {{".html", "text/html; charset=utf-8"}, {".js", "text/javascript"}, {".mjs", "text/javascript"},
+      {".wasm", "application/wasm"}, {".json", "application/json"}, {".css", "text/css"}, {".txt", "text/plain; charset=utf-8"}};
+    for (auto& t : T) { size_t n = strlen(t.first); if (f.size() >= n && f.compare(f.size() - n, n, t.first) == 0) return t.second; }
+    return "application/octet-stream";
+  }
+  static void reply(int c, const std::string& root) {
+    std::string req; char b[8192];
+    while (req.find("\r\n\r\n") == std::string::npos) { ssize_t k = recv(c, b, sizeof b, 0); if (k <= 0) break; req.append(b, (size_t)k); }
+    std::string path = req.substr(0, req.find("\r\n"));
+    size_t a = path.find(' '), z = path.rfind(' ');
+    path = a != std::string::npos && z > a ? path.substr(a + 1, z - a - 1) : "/";
+    path = path.substr(0, path.find_first_of("?#"));
+    std::string dec;  // percent-decoding
+    for (size_t i = 0; i < path.size(); i++)
+      if (path[i] == '%' && i + 2 < path.size()) { dec += (char)strtol(path.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; } else dec += path[i];
+    std::string file = root + dec, body, head;
+    struct stat st;
+    if (dec.find("..") == std::string::npos && stat(file.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) file += (file.back() == '/' ? "" : "/") + std::string("index.html");
+    FILE* f = dec.find("..") == std::string::npos ? fopen(file.c_str(), "rb") : nullptr;
+    if (f) { size_t k; while ((k = fread(b, 1, sizeof b, f)) > 0) body.append(b, k); fclose(f); }
+    if (f) head = "HTTP/1.1 200 OK\r\nContent-Type: " + std::string(type(file)) + "\r\n";
+    else head = "HTTP/1.1 404 Not Found\r\n";
+    head += "Content-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nConnection: close\r\n";
+    // MEANING_DRIVER_PLAIN=1 serves like GitHub Pages, without these headers (coi.js then isolates the page with its worker).
+    if (!getenv("MEANING_DRIVER_PLAIN")) head += "Cross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\n";
+    head += "\r\n";
+    std::string all = head + body;
+    for (size_t sent = 0; sent < all.size();) { ssize_t k = send(c, all.data() + sent, all.size() - sent, MSG_NOSIGNAL); if (k <= 0) break; sent += (size_t)k; }
+    close(c);
+  }
+  void start(const std::string& dir) {
+    root = dir;
+    while (root.size() > 1 && root.back() == '/') root.pop_back();
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET; addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK); addr.sin_port = 0;
+    socklen_t len = sizeof addr;
+    if (bind(fd, (sockaddr*)&addr, sizeof addr) < 0 || listen(fd, 64) < 0 || getsockname(fd, (sockaddr*)&addr, &len) < 0) fail("cannot serve " + dir);
+    port = ntohs(addr.sin_port);
+    th = std::thread([this] {
+      while (!stop) {
+        pollfd p{fd, POLLIN, 0};
+        if (poll(&p, 1, 200) <= 0) continue;
+        int c = accept(fd, nullptr, nullptr);
+        if (c >= 0) std::thread(reply, c, root).detach();
+      }
+    });
+  }
+  std::string url() const { return "http://127.0.0.1:" + std::to_string(port) + "/"; }
+  ~Server() { stop = true; if (th.joinable()) th.join(); if (fd >= 0) close(fd); }
+};
+
+// ---- Chromium over the DevTools pipe ----
+std::string find_chrome() {
+  if (const char* c = getenv("CHROME")) return c;
+  glob_t g;
+  std::string found;
+  for (const char* pat : {"/opt/pw-browsers/chromium-*/chrome-linux*/chrome", "/opt/pw-browsers/chromium"})
+    if (found.empty() && glob(pat, 0, nullptr, &g) == 0) { if (g.gl_pathc) found = g.gl_pathv[g.gl_pathc - 1]; globfree(&g); }
+  struct stat st;
+  if (!found.empty() && stat(found.c_str(), &st) == 0 && S_ISREG(st.st_mode)) return found;
+  for (const char* n : {"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"}) {
+    const char* path = getenv("PATH");
+    std::string p = path ? path : "/usr/bin";
+    for (size_t a = 0; a <= p.size();) {
+      size_t b = p.find(':', a); if (b == std::string::npos) b = p.size();
+      std::string f = p.substr(a, b - a) + "/" + n;
+      if (access(f.c_str(), X_OK) == 0) return f;
+      a = b + 1;
+    }
+  }
+  fail("no Chromium found: set CHROME");
+}
+
+struct Browser {
+  pid_t pid = -1;
+  int wfd = -1, rfd = -1, next = 1;
+  std::string buf, profile;
+  std::vector<std::string> errors, console;
+  std::function<void(const J&)> on_event;  // also called for every event (after the built-in handling)
+  bool echo = false;                       // print console lines as they come
+
+  void launch() {
+    const std::string chrome = find_chrome();
+    char tmpl[] = "/tmp/meaning-driver-XXXXXX";
+    profile = mkdtemp(tmpl) ? tmpl : "/tmp/meaning-driver";
+    int in[2], out[2];  // in: we write, Chromium reads fd 3; out: Chromium writes fd 4
+    if (pipe(in) < 0 || pipe(out) < 0) fail("pipe");
+    pid = fork();
+    if (pid == 0) {
+      int r = fcntl(in[0], F_DUPFD, 10), w = fcntl(out[1], F_DUPFD, 10);
+      dup2(r, 3); dup2(w, 4);
+      for (int fd = 5; fd < 1024; fd++) close(fd);
+      if (!getenv("MEANING_DRIVER_LOG")) { int nul = open("/dev/null", O_WRONLY); dup2(nul, 1); dup2(nul, 2); }
+      const std::string user = "--user-data-dir=" + profile;
+      execl(chrome.c_str(), chrome.c_str(), "--headless=new", "--no-sandbox", "--remote-debugging-pipe", user.c_str(), "--no-first-run",
+            "--no-default-browser-check", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--mute-audio", "about:blank", (char*)nullptr);
+      _exit(127);
+    }
+    close(in[0]); close(out[1]);
+    wfd = in[1]; rfd = out[0];
+    signal(SIGPIPE, SIG_IGN);
+  }
+  ~Browser() {
+    if (pid > 0) {
+      if (wfd >= 0) { send("Browser.close", "{}"); close(wfd); }
+      for (int i = 0; i < 50 && waitpid(pid, nullptr, WNOHANG) == 0; i++) usleep(100000);
+      if (waitpid(pid, nullptr, WNOHANG) == 0) { kill(pid, SIGKILL); waitpid(pid, nullptr, 0); }
+    }
+    if (rfd >= 0) close(rfd);
+    if (!profile.empty()) { std::string cmd = "rm -rf '" + profile + "'"; if (system(cmd.c_str()) != 0) {} }
+  }
+  int send(const std::string& method, const std::string& params, const std::string& session = "") {
+    const int id = next++;
+    std::string m = "{\"id\":" + std::to_string(id) + ",\"method\":" + jquote(method) + ",\"params\":" + params + (session.empty() ? "" : ",\"sessionId\":" + jquote(session)) + "}";
+    m += '\0';
+    for (size_t sent = 0; sent < m.size();) { ssize_t k = write(wfd, m.data() + sent, m.size() - sent); if (k <= 0) fail("Chromium closed its pipe"); sent += (size_t)k; }
+    return id;
+  }
+  void event(const J& m) {
+    const std::string& method = m.at("method").s;
+    const J& p = m.at("params");
+    if (method == "Runtime.exceptionThrown") {
+      const J& d = p.at("exceptionDetails");
+      const std::string desc = d.at("exception").at("description").s;
+      errors.push_back(desc.empty() ? d.at("text").s : desc);
+    } else if (method == "Runtime.consoleAPICalled") {
+      std::string line;
+      for (auto& a : p.at("args").a) {
+        const J& v = a.at("value");
+        line += (line.empty() ? "" : " ") + (v.t == 's' ? v.s : v.t == 'n' ? a.at("description").s : jstr(v));
+      }
+      if (p.at("type").s == "error" || p.at("type").s == "warning") line = "[" + p.at("type").s + "] " + line;
+      console.push_back(line);
+      if (echo) { printf("%s\n", line.c_str()); fflush(stdout); }
+    }
+    if (on_event) on_event(m);
+  }
+  // Reads messages for up to `ms` (or until one arrives with id `want`, which is returned).
+  J pump(int ms, int want = 0) {
+    const auto end = Clock::now() + std::chrono::milliseconds(ms);
+    for (;;) {
+      size_t z;
+      while ((z = buf.find('\0')) != std::string::npos) {
+        std::string one = buf.substr(0, z);
+        buf.erase(0, z + 1);
+        Parser p(one);
+        J m = p.all();
+        if (m.at("id").t == 'd') { if (want && (int)m.at("id").d == want) return m; continue; }
+        if (m.at("method").t == 's') event(m);
+      }
+      const int left = (int)std::chrono::duration_cast<std::chrono::milliseconds>(end - Clock::now()).count();
+      if (left <= 0) return J();
+      pollfd pf{rfd, POLLIN, 0};
+      if (poll(&pf, 1, left) <= 0) continue;
+      char b[1 << 16];
+      ssize_t k = read(rfd, b, sizeof b);
+      if (k <= 0) fail("Chromium exited");
+      buf.append(b, (size_t)k);
+    }
+  }
+  J call(const std::string& method, const std::string& params = "{}", const std::string& session = "", int ms = 60000) {
+    const int id = send(method, params, session);
+    J r = pump(ms, id);
+    if (r.t == 'n') fail(method + ": no answer in " + std::to_string(ms / 1000) + " s");
+    if (r.at("error").t == 'o') fail(method + ": " + r.at("error").at("message").s);
+    return r.at("result");
+  }
+};
+
+// Helpers the page test calls in the page (installed in every document before its own scripts).
+const char* HELPERS = R"JS(
+window.__d = {
+  q(sel) { const e = document.querySelector(sel); if (!e) throw new Error('no element ' + sel); return e; },
+  ready(sel) { const e = document.querySelector(sel); return !!e && !e.disabled; },
+  text(sel) { return this.q(sel).textContent.replace(/\s+/g, ' '); },
+  fire(e) { e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); },
+  fill(sel, v) { const e = this.q(sel); e.focus(); e.value = v; this.fire(e); return true; },
+  select(sel, v) { const e = this.q(sel); if (typeof v === 'number') e.selectedIndex = v; else e.value = v; this.fire(e); return true; },
+  check(sel, on) { const e = this.q(sel); if (e.checked !== on) e.click(); return true; },
+  // The first element matching sel whose text contains has (and, with inner, that contains a match of inner).
+  row(sel, has, inner) { for (const e of document.querySelectorAll(sel)) if ((!has || e.textContent.includes(has)) && (!inner || e.querySelector(inner))) return e; throw new Error('no ' + sel + ' with ' + (has || inner)); },
+};
+)JS";
+
+struct Page {
+  Browser& b;
+  std::string session, target;
+  Page(Browser& br) : b(br) {
+    target = b.call("Target.createTarget", "{\"url\":\"about:blank\"}").at("targetId").s;
+    session = b.call("Target.attachToTarget", "{\"targetId\":" + jquote(target) + ",\"flatten\":true}").at("sessionId").s;
+    b.call("Page.enable", "{}", session);
+    b.call("Runtime.enable", "{}", session);
+    b.call("Page.addScriptToEvaluateOnNewDocument", "{\"source\":" + jquote(HELPERS) + "}", session);
+  }
+  void close() { b.call("Target.closeTarget", "{\"targetId\":" + jquote(target) + "}"); }
+  void go(const std::string& url) {
+    bool loaded = false;
+    auto prev = b.on_event;
+    b.on_event = [&](const J& m) { if (m.at("method").s == "Page.loadEventFired" && m.at("sessionId").s == session) loaded = true; if (prev) prev(m); };
+    J r = b.call("Page.navigate", "{\"url\":" + jquote(url) + "}", session);
+    if (r.at("errorText").t == 's' && !r.at("errorText").s.empty()) { b.on_event = prev; fail("navigate " + url + ": " + r.at("errorText").s); }
+    const auto end = Clock::now() + std::chrono::seconds(60);
+    while (!loaded && Clock::now() < end) b.pump(100);
+    b.on_event = prev;
+    if (!loaded) fail("page did not load: " + url);
+  }
+  // Evaluates an expression (awaiting a promise) and returns its value; a thrown error is a failure.
+  J js(const std::string& expr) {
+    J r = b.call("Runtime.evaluate", "{\"expression\":" + jquote(expr) + ",\"awaitPromise\":true,\"returnByValue\":true}", session);
+    if (r.at("exceptionDetails").t == 'o') {
+      const J& d = r.at("exceptionDetails");
+      fail("in page: " + (d.at("exception").at("description").s.empty() ? d.at("text").s : d.at("exception").at("description").s) + "\n  evaluating: " + brief(expr, 200));
+    }
+    return r.at("result").at("value");
+  }
+  // Polls a condition until it holds (errors while the page changes count as not yet).
+  void wait(const std::string& cond, int ms, const std::string& what) {
+    const auto end = Clock::now() + std::chrono::milliseconds(ms);
+    std::string last;
+    for (;;) {
+      try { J v = js("!!(" + cond + ")"); if (v.t == 'b' && v.d) return; } catch (const Failure& f) { last = f.what(); }
+      if (Clock::now() > end) fail("timed out waiting for " + what + (last.empty() ? "" : " (" + last + ")"));
+      b.pump(100);
+    }
+  }
+  std::string text(const std::string& sel) { return js("__d.text(" + jquote(sel) + ")").s; }
+  void fill(const std::string& sel, const std::string& v) { wait("document.querySelector(" + jquote(sel) + ")", 30000, sel); js("__d.fill(" + jquote(sel) + "," + jquote(v) + ")"); }
+  void click(const std::string& sel) { wait("__d.ready(" + jquote(sel) + ")", 30000, sel + " to be enabled"); js("__d.q(" + jquote(sel) + ").click()"); }
+  void select(const std::string& sel, const std::string& v) { js("__d.select(" + jquote(sel) + "," + jquote(v) + ")"); }
+  void select_index(const std::string& sel, int i) { js("__d.select(" + jquote(sel) + "," + std::to_string(i) + ")"); }
+  void check(const std::string& sel, bool on) { js("__d.check(" + jquote(sel) + "," + (on ? "true" : "false") + ")"); }
+  std::string value(const std::string& sel) { return js("__d.q(" + jquote(sel) + ").value").s; }
+  J value_json(const std::string& sel) { std::string v = value(sel); Parser p(v); return p.all(); }
+  bool disabled(const std::string& sel) { return js("__d.q(" + jquote(sel) + ").disabled").d != 0; }
+  int count(const std::string& sel) { return (int)js("document.querySelectorAll(" + jquote(sel) + ").length").d; }
+  // Expects the element's text (whitespace squashed) to contain each string, or match each /regex/; retried for a while, as a
+  // panel may still be rendering.
+  void expect(const std::string& sel, std::initializer_list<std::string> want) {
+    const auto end = Clock::now() + std::chrono::seconds(10);
+    for (;;) {
+      std::string t, missing;
+      try { t = text(sel); } catch (const Failure& f) { t.clear(); missing = f.what(); }
+      if (missing.empty())
+        for (auto& w : want) {
+          const bool re = w.size() > 2 && w.front() == '/' && w.back() == '/';
+          const bool hit = re ? std::regex_search(t, std::regex(w.substr(1, w.size() - 2), std::regex::ECMAScript)) : t.find(w) != std::string::npos;
+          if (!hit) { missing = w; break; }
+        }
+      if (missing.empty()) return;
+      if (Clock::now() > end) fail(sel + " lacks " + missing + ": " + brief(t));
+      b.pump(200);
+    }
+  }
+};
+
+// The wrong golden answer the second page sees: the impact case wants Retention Policy where the engine (rightly) says Archive
+// Job. The verdict is recomputed as the engine's checker would (missing and extra), so the page must show a disagreement.
+const char* FAULT = R"JS(<script>
+window.__goldenFault = g => {
+  const r = g.results.find(x => x.q === 'What does a change to Ledger DB affect?');
+  const c = r && r.checks.find(x => Array.isArray(x.want) && x.want.includes('Archive Job'));
+  if (!c) throw new Error('the golden set no longer has the impact case this test edits');
+  c.want = c.want.map(x => x === 'Archive Job' ? 'Retention Policy' : x);
+  c.missing = ['Retention Policy']; c.extra = ['Archive Job']; c.ok = false;
+  if (r.ok) { r.ok = false; g.summary.passed--; const gr = g.summary.groups.find(x => x.group === r.group); if (gr) gr.passed--; }
+  g.summary.checks_passed--;
+  return g;
+};
+</script>)JS";
+
+void page_test(Browser& br, const std::string& url) {
+  Page page(br);
+  page.go(url);
+  page.wait("/^(WebAssembly ready|Error)/.test(document.getElementById('status').textContent)", 60000, "the engine to load");
+  const std::string status = page.text("#status");
+  if (status != "WebAssembly ready.") fail("page status: " + status);
+  printf("# page: %s, %s\n", url.c_str(), page.js("crossOriginIsolated ? 'cross-origin isolated (threaded build)' : 'not isolated (single-threaded build)'").s.c_str());
+
+  page.fill("#ref", "e2e-note");
+  page.fill("#src", "We decided to use Postgres. However, this is unverified.");
+  page.click("#run");
+  page.wait("document.getElementById('out').textContent.trim().length > 0", 30000, "#out");
+  // Editing after Extract must not store text whose analysis was never shown (or reason over the old analysis).
+  page.fill("#src", "We decided to use Postgres. However, this is unverified. Billing App depends on Ledger DB. Billing App must not exceed 200 ms. "
+                    "Priya approved the PCI DSS scope for Billing App. Billing App does not use Redis on iOS clients.");
+  if (!page.disabled("#save")) fail("Store stayed enabled after the source was edited");
+  page.click("#run");
+  page.click("#save");
+  page.wait("/^Committed/.test(document.getElementById('status').textContent)", 30000, "the commit");
+  // The analysis: entities with canonical ids and types, typed relations with strength and polarity, statements with modality,
+  // quantities, actors, standards and client scope.
+  page.expect("#out", {"Analyzer:", "Schema: 3", "billing-app", "ledger-database", "datastore", "depends_on", "decided", "caveat", "Details", "\xE2\x89\xA4 200 ms",
+                       "Priya (approver)", "PCI DSS", "client: iOS", "person", "standard", "/not\\s*uses/"});
+  const std::string span = page.js("__d.q('#out td small[title]').getAttribute('title')").s;
+  if (!std::regex_search(span, std::regex("Postgres|unverified|Billing"))) fail("provenance hover is not the source span: " + span);
+
+  // The demo (the golden set's sources): nine commits over eight sources, then every reasoning panel.
+  page.click("#demo");
+  page.wait("document.getElementById('status').textContent === 'Demo sources stored.'", 60000, "the demo sources");
+  page.expect("#changes", {"demo/arch", "source edit", "200 \xE2\x86\x92 250", "+ relation Ledger DB depends_on Checkout Service", "weight 1 \xE2\x86\x92 0.6"});
+  if (std::regex_search(page.text("#changes"), std::regex("@(old|new)\\b"))) fail("#changes cites the synthetic commits of a record diff");
+  page.expect("#sup", {"explicit", "Payment Gateway supersedes Legacy Billing", "update", "450 \xE2\x86\x92 250", "owner change", "Team Alpha \xE2\x86\x92 Team Beta", "superseding commit",
+                       "retraction", "Ledger DB blocks Archive Job", "no longer holds: \xE2\x80\x9CLedger DB no longer blocks Archive Job.\xE2\x80\x9D"});
+  page.expect("#conf", {"Unresolved", "scope overlap", "Context differences", "scope conditional", "region EU vs US",
+                        "relation Archive Job depends_on Payment Gateway stated and denied", "Resolved by a later statement", "asserted on Load Test Report, Metrics Pipeline"});
+  page.expect("#guard", {"Latency of Checkout Service is now 250 ms.", "inherited via Metrics Pipeline measures Checkout Service", "rule", "/0\\.\\d+ \xE2\x86\x92 0\\.\\d+/"});
+  // Changing Ledger DB affects what depends on it; changing Retention Policy affects Ledger DB, so the constraint is on its paths.
+  page.expect("#impact", {"Ledger DB", "Blast radius", "Payment Gateway depends_on Ledger DB (0.6)", "Retention Policy constrains Ledger DB", "/Ledger DB \xE2\x86\x92 \\S.* \xE2\x86\x92 Ledger DB/"});
+  const std::string policy = page.js("__d.row('#impact tr', 'Retention Policy').textContent").s;
+  if (policy.find("Ledger DB (1 hop, strength 1)") == std::string::npos || policy.find("Checkout Service (3 hops, strength 0.6)") == std::string::npos ||
+      policy.find("Retention Policy constrains Ledger DB") == std::string::npos)
+    fail("#impact Retention Policy row: " + policy);
+  // Rule bounds: the 30-minute TTL breaks the 15-minute rule; the bare 300 ms bound only may apply to cache TTLs.
+  page.expect("#rules", {"definite", "\xE2\x80\x9CWe will set the cache TTL to 30 minutes for Checkout Service.\xE2\x80\x9D", "breaks \xE2\x80\x9C" "Do not cache past 15 minutes.\xE2\x80\x9D", "possible",
+                         "not said to measure the same thing", "\xE2\x80\x9C" "Availability of Ledger DB was 99.5% in H1 2025.\xE2\x80\x9D", "breaks \xE2\x80\x9C" "Availability of Ledger DB must be at least 99.9%.\xE2\x80\x9D"});
+  // Conflict lifecycle: the latency conflict closed when arch stopped saying 200 ms; the relation clash is open.
+  page.expect("#life", {"closed", "no longer stated \xE2\x80\x9CLatency of Checkout Service is 200 ms.\xE2\x80\x9D", "open", "relation Archive Job depends_on Payment Gateway", "context difference"});
+  page.select("#whatif-ent", "Ledger DB");
+  page.expect("#whatif", {"lose confidence if Ledger DB is wrong", "Retention Policy constrains Ledger DB.", "/0\\.8 \xE2\x86\x92 0\\.64/", "Payment Gateway"});
+  page.expect("#evo", {"Sources changed: demo/slo", "+ claim", "Availability of Ledger DB must be at least 99.9%.", "new conflict", "asserted on Load Test Report, Metrics Pipeline"});
+  page.select("#evofrom", "");  // everything since the empty store
+  page.expect("#evo", {"Sources changed: demo/arch, demo/cache, demo/ops, demo/org, demo/plan, demo/review, demo/slo, demo/sre, e2e-note"});
+  page.select_index("#evofrom", 3);  // since demo/ops: the latency conflict it opened is resolved by the update
+  page.expect("#evo", {"resolved conflict", "Checkout Service", "value 200 \xE2\x86\x92 250"});
+  // Store audit: the demo leaves three open conflicts (one asserted), a stale dependency, a superseded decision and four rule
+  // violations. The undated e2e note was committed today, so the audit is as of today: Q3 2024 and H1 2025 have both ended.
+  page.expect("#audit", {"Needs attention", "Open conflicts", "Stale dependencies", "Superseded decisions", "Expired time windows", "Orphaned entities", "Rule violations", "Resolved conflicts"});
+  auto row = [&](const std::string& check) { return "__d.row('#audit tr', " + jquote(check) + ")"; };
+  for (auto& [check, n] : std::vector<std::pair<std::string, int>>{{"Open conflicts", 3}, {"Stale dependencies", 1}, {"Superseded decisions", 1}, {"Expired time windows", 2}, {"Rule violations", 4}}) {
+    const std::string count = page.js(row(check) + ".querySelectorAll('td')[1].textContent").s;
+    if (atoi(count.c_str()) != n || count.empty()) fail("#audit " + check + ": " + count + ", expected " + std::to_string(n));
+  }
+  // Each check opens its query: exactly its records, each saying why it matched.
+  page.js(row("Rule violations") + ".querySelector('button.auditq').click()");
+  if (page.value_json("#selq").at("violates_rule").t != 'b') fail("audit Query did not open its filter: " + page.value("#selq"));
+  page.expect("#selout", {"3 statement(s)", "We will set the cache TTL to 30 minutes for Checkout Service.", "Marcus is shipping a 10-minute Redis cache",
+                          "matched: breaks \"Checkout Service must not exceed 300 ms.\" (possible: 10-minute", "breaks \"Do not cache past 15 minutes.\" (definite: 30 minutes",
+                          "breaks \"Availability of Ledger DB must be at least 99.9%.\" (definite: 99.5%"});
+  page.js(row("Stale dependencies") + ".querySelector('button.auditq').click()");
+  page.expect("#selout", {"0 statement(s), 1 relation(s)", "Report Tool", "matched: depends on Legacy Billing, which is superseded"});
+  page.fill("#f-client", "iOS");
+  if (page.value_json("#selq").at("scope").at("client").s != "iOS") fail("form did not compose the client scope: " + page.value("#selq"));
+  page.click("#selrun");
+  page.expect("#selout", {"2 statement(s)", "Checkout Service does not use Redis on iOS clients.", "Billing App does not use Redis on iOS clients.", "matched: client iOS"});
+  page.fill("#f-client", "");
+  page.select("#f-polarity", "negative");
+  page.click("#selrun");
+  page.expect("#selout", {"Ledger DB no longer blocks Archive Job.", "no longer", "Archive Job does not depend on Payment Gateway."});
+  page.select("#f-polarity", "");
+  // Query: the form composes a select filter; Explain shows the proof of one statement.
+  page.select("#f-conflict", "true");
+  { J q = page.value_json("#selq"); if (q.at("has_conflict").t != 'b' || !q.at("has_conflict").d) fail("form did not compose the filter: " + page.value("#selq")); }
+  page.click("#selrun");
+  page.expect("#selout", {"5 statement(s)", "Error rate of Payment Gateway is 2% in EU.", "Error rate of Payment Gateway is 3%.", "Archive Job does not depend on Payment Gateway.",
+                          "conflicts with \xE2\x80\x9C" "Error rate of Payment Gateway is 5% in US.\xE2\x80\x9D demo/sre (scope conditional, context difference); \xE2\x80\x9C" "Error rate of Payment Gateway is 3%.\xE2\x80\x9D demo/sre (scope overlap, open)",
+                          "Load Test Report contradicts Metrics Pipeline.", "conflicts with \xE2\x80\x9CLoad Test Report contradicts Metrics Pipeline\xE2\x80\x9D demo/slo (asserted, open)", "matched: in open conflict"});
+  page.click("#selout button.explain");
+  page.expect("#explain", {"Why", "Proof", "conflict", "Error rate of Payment Gateway"});
+  page.select("#f-conflict", "");
+  page.fill("#f-entity", "Checkout Service");
+  page.fill("#f-text", "latency");
+  page.click("#selrun");
+  page.expect("#selout", {"Latency of Checkout Service is now 250 ms.", "/0\\.\\d+ \xE2\x86\x92 0\\.\\d+/", "Latency of Checkout Svc is 450 ms.",
+                          "superseded (update: 450 \xE2\x86\x92 250) by \xE2\x80\x9CLatency of Checkout Service is now 250 ms.\xE2\x80\x9D"});
+  page.select("#f-superseded", "false");
+  page.click("#selrun");
+  page.expect("#selout", {"1 statement(s)", "Latency of Checkout Service is now 250 ms."});
+  page.click("#selout button.explain");
+  page.expect("#explain", {"Proof", "stated", "guardrail", "inherited"});
+  // A source in its own context: shown in the analysis, and listed apart in the audit with its own query.
+  page.fill("#ref", "roman");
+  page.fill("#src", "Context: Roman history\nLedger DB capacity is 40 TB. Ledger DB depends on Mint.");
+  page.click("#run");
+  page.expect("#out", {"Context: roman history (reference, declared)"});
+  page.click("#save");
+  page.wait("/^Committed/.test(document.getElementById('status').textContent)", 30000, "the commit");
+  page.expect("#audit", {"Contexts", "roman history", "reference", "Ledger DB / Ledger DB (roman history)"});
+  page.click("#audit button.ctxq[data-ctx=\"roman history\"]");
+  page.click("#selrun");
+  page.expect("#selout", {"Ledger DB capacity is 40 TB.", "matched: context roman history"});
+  page.fill("#selq", "{\"kind\":\"nonsense\"}");
+  page.click("#selrun");
+  page.expect("#selout", {"unknown kind"});
+  page.fill("#q", "What depends on Ledger DB?");
+  page.click("#ask");
+  page.expect("#ans", {"impact", "Payment Gateway", "Checkout Service", "Proof", "transitive", "reproduced by impact.report"});
+  // A structured answer: its items, the query that reproduces it, opened in Query.
+  page.fill("#q", "Who approved the proposal?");
+  page.click("#ask");
+  page.expect("#ans", {"actors", "Priya (approver)", "2 item(s)", "reproduced by select {\"actor_role\":\"approver\"}"});
+  page.click("#askopen");
+  if (page.value_json("#selq").at("actor_role").s != "approver") fail("Open in Query did not open the answer's filter: " + page.value("#selq"));
+  page.expect("#selout", {"2 statement(s)", "The proposal was approved by Priya.", "Priya approved the PCI DSS scope for Billing App.", "matched: actor Priya (approver)"});
+  // The golden set: run in a reasoner of its own, every answer agrees with its hand-checked golden answer.
+  page.click("#goldrun");
+  page.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
+  const int cases = page.count("#golden details.gcase");
+  const std::string all = std::to_string(cases) + "/" + std::to_string(cases) + " answers agree with the golden set";
+  page.expect("#golden", {all, "Extraction", "Impact", "Ask", "What does a change to Ledger DB affect?", "Why this answer:", "exactly", "Payment Gateway 0.6"});
+  if (cases < 50 || page.count("#golden details.gcase[data-ok=\"false\"]")) fail("golden set: " + brief(page.text("#golden"), 300));
+  page.check("#goldfail", true);
+  page.expect("#golden", {"No failures."});
+  page.check("#goldfail", false);
+  // A case's question asked of the store above, and a select case opened in Query.
+  const std::string ask_case = "__d.row('#golden details.gcase', 'Who approved the proposal?')";
+  page.js(ask_case + ".querySelector('summary').click()");
+  page.js(ask_case + ".querySelector('button.goldask').click()");
+  if (page.value("#q") != "Who approved the proposal?") fail("Ask your store did not ask the case: " + page.value("#q"));
+  page.expect("#ans", {"actors", "Priya (approver)"});
+  const std::string sel_case = "__d.row('#golden details.gcase', '', 'button.goldsel')";
+  page.js(sel_case + ".querySelector('summary').click()");
+  page.js(sel_case + ".querySelector('button.goldsel').click()");
+  page.wait("document.getElementById('selq').value !== '{}'", 10000, "Open in Query");
+  if (std::regex_search(page.text("#selout"), std::regex("error|unknown"))) fail("Open in Query: " + page.text("#selout"));
+  if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
+  page.close();
+
+  // A wrong golden answer is shown as a disagreement: what the golden answer wanted that is missing, and what is extra. The page
+  // is intercepted on its way in (the network, not the service worker) and its golden results pass through the fault above.
+  Page bad(br);
+  bool faulted = false;
+  br.call("Network.enable", "{}", bad.session);
+  br.call("Network.setBypassServiceWorker", "{\"bypass\":true}", bad.session);
+  br.call("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\",\"resourceType\":\"Document\",\"requestStage\":\"Response\"}]}", bad.session);
+  auto prev = br.on_event;
+  br.on_event = [&](const J& m) {
+    if (m.at("method").s == "Fetch.requestPaused" && m.at("sessionId").s == bad.session) {
+      const J& p = m.at("params");
+      const std::string id = jquote(p.at("requestId").s);
+      J body = br.call("Fetch.getResponseBody", "{\"requestId\":" + id + "}", bad.session);
+      std::string html = body.at("base64Encoded").d ? b64dec(body.at("body").s) : body.at("body").s;
+      const std::string call = "reason('golden')";
+      size_t at = html.find(call), head = html.find("<head>");
+      if (at != std::string::npos && html.find(call, at + 1) == std::string::npos && head != std::string::npos) {
+        html.replace(at, call.size(), "__goldenFault(" + call + ")");
+        html.insert(head + 6, FAULT);
+        faulted = true;
+      }
+      std::string headers = "[";
+      for (auto& h : p.at("responseHeaders").a) {
+        std::string n = h.at("name").s, l = n;
+        std::transform(l.begin(), l.end(), l.begin(), ::tolower);
+        if (l == "content-length" || l == "content-encoding") continue;
+        headers += (headers.size() > 1 ? "," : "") + std::string("{\"name\":") + jquote(n) + ",\"value\":" + jquote(h.at("value").s) + "}";
+      }
+      const int code = p.at("responseStatusCode").t == 'd' ? (int)p.at("responseStatusCode").d : 200;
+      br.send("Fetch.fulfillRequest", "{\"requestId\":" + id + ",\"responseCode\":" + std::to_string(code) + ",\"responseHeaders\":" + headers + "],\"body\":" + jquote(b64enc(html)) + "}", bad.session);
+    }
+    if (prev) prev(m);
+  };
+  bad.go(url);
+  try { bad.wait("document.getElementById('status').textContent === 'WebAssembly ready.'", 60000, "the engine to load"); }
+  catch (const Failure& f) { fail(std::string(f.what()) + "; status: " + bad.text("#status") + (br.errors.empty() ? "" : "; error: " + br.errors[0])); }
+  if (!faulted) fail("the page no longer calls reason('golden') once in a <head>ed document: the fault was not injected");
+  bad.click("#goldrun");
+  bad.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
+  bad.check("#goldfail", true);
+  const std::string failed = bad.text("#golden");
+  for (const std::string& w : std::vector<std::string>{std::to_string(cases - 1) + "/" + std::to_string(cases) + " answers agree with the golden set", std::string("What does a change to Ledger DB affect?"),
+                              std::string("missing: Retention Policy"), std::string("extra: Archive Job"), std::string("\xE2\x9C\x97")})
+    if (failed.find(w) == std::string::npos) fail("golden mismatch lacks " + w + ": " + brief(failed, 600));
+  if (bad.count("#golden details.gcase") != 1) fail("failures only shows more than the failing case");
+  br.on_event = prev;
+  bad.close();
+  if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
+  printf("page e2e passed\n");
+}
+
+int run_suite(Browser& br, const std::string& url, const std::string& digests) {
+  br.echo = true;
+  Page page(br);
+  page.go(url);
+  int status = -1;
+  const long limit = getenv("MEANING_DRIVER_TIMEOUT") ? atol(getenv("MEANING_DRIVER_TIMEOUT")) : 1800;
+  const auto end = Clock::now() + std::chrono::seconds(limit);
+  size_t seen = 0;
+  while (status < 0) {
+    br.pump(200);
+    for (; seen < br.console.size(); seen++) if (has_prefix(br.console[seen], "# exit ")) status = atoi(br.console[seen].c_str() + 7);
+    if (!br.errors.empty()) { printf("page error: %s\n", br.errors[0].c_str()); return 1; }
+    if (Clock::now() > end) { printf("timed out after %ld s\n", limit); return 1; }
+  }
+  if (!digests.empty()) {  // every digest the native run printed must be printed the same here
+    FILE* f = fopen(digests.c_str(), "rb");
+    if (!f) { printf("cannot read %s\n", digests.c_str()); return 1; }
+    std::string all; char b[65536]; size_t k;
+    while ((k = fread(b, 1, sizeof b, f)) > 0) all.append(b, k);
+    fclose(f);
+    int n = 0, bad = 0;
+    for (size_t a = 0; a < all.size();) {
+      size_t z = all.find('\n', a); if (z == std::string::npos) z = all.size();
+      const std::string line = all.substr(a, z - a);
+      a = z + 1;
+      if (!has_prefix(line, "# ") || line.find("digest") == std::string::npos) continue;
+      n++;
+      if (std::find(br.console.begin(), br.console.end(), line) == br.console.end()) { bad++; printf("not the native digest: %s\n", line.c_str()); }
+    }
+    printf("# %d native digests, %d the same in the browser\n", n, n - bad);
+    if (bad || !n) return 1;
+  }
+  return status;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  const std::string mode = argc > 1 ? argv[1] : "";
+  if (argc < 3 || (mode != "page" && mode != "run") || (mode == "run" && argc < 4)) {
+    fprintf(stderr, "usage: driver page <url | site directory>\n       driver run <directory> <query> [--digests file]\n");
+    return 2;
+  }
+  try {
+    const std::string target = argv[2];
+    const bool url = has_prefix(target, "http://") || has_prefix(target, "https://");
+    Server server;
+    if (!url) server.start(target);
+    Browser br;
+    br.launch();
+    if (mode == "page") { page_test(br, url ? target : server.url()); return 0; }
+    std::string digests;
+    for (int i = 4; i + 1 < argc; i++) if (std::string(argv[i]) == "--digests") digests = argv[i + 1];
+    return run_suite(br, (url ? target : server.url()) + "run.html?" + argv[3], digests);
+  } catch (const std::exception& e) {
+    printf("FAILED: %s\n", e.what());
+    fflush(stdout);
+    return 1;
+  }
+}

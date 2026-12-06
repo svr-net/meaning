@@ -1,6 +1,8 @@
 .git
 build
 _site
-meaning-core.wasm
-meaning-core.mjs
+_suites
+meaning-core*.wasm
+meaning-core*.mjs
 tests/data
+node_modules
