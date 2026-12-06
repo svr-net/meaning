@@ -2050,7 +2050,7 @@ std::string rule_violations_json(KB& kb, const std::string& ent_arg) {
   std::vector<std::string> o;
   int definite = 0;
   for (auto& v : rule_violations(kb)) {
-    if (!ent.empty() && !has_ent(*v.rule, ent) && !has_ent(*v.stmt, ent)) continue;
+    if ((!ent.empty() && !has_ent(*v.rule, ent) && !has_ent(*v.stmt, ent)) || !in_ws(kb, v.stmt->ctx)) continue;
     definite += v.certainty == "definite";
     o.push_back(js(v));
   }
@@ -2664,6 +2664,165 @@ std::string loops_json(KB& kb) {
     o.push_back(js(l));
   }
   return "{\"loops\":" + arr(o) + ",\"count\":" + std::to_string(o.size()) + ",\"unhealthy\":" + std::to_string(bad) + "}";
+}
+
+// ---- graph: an entity's neighbourhood, laid out for drawing ----
+// The relations within `hops` of the entity (either direction) in the active workspace: current ones (hedged when weaker than
+// 1), denials, retracted ones and a former owner's, with what an impact walk from the entity reaches (strength, depth), its critical path and the
+// dependency cycles. Nodes say whether they are stale, in an open conflict, ruled or caveated. The layout is layered: an edge
+// points from a layer to a later one (back edges of cycles excepted), nodes within a layer ordered by their neighbours'
+// positions to cut crossings; x and y are pixel positions, so a page only draws it.
+std::string graph_json(KB& kb, const std::string& ent_arg, const std::string& hops_arg) {
+  const std::string ent = ent_arg.empty() ? "" : lookup(kb, ent_arg);
+  if (ent.empty() || !kb.ent_ctx.count(ent) || !in_ws(kb, ctx_of(kb, ent))) return "{\"error\":\"unknown entity\",\"entity\":" + q(ent_arg) + "}";
+  const int hops = std::max(1, std::min(4, hops_arg.empty() ? 2 : atoi(hops_arg.c_str())));
+  const size_t kMaxNodes = 40;
+  const Scan& sc = scan(kb);
+  // Candidate edges and their status.
+  std::unordered_map<const Edge*, std::string> status;
+  std::unordered_map<const Edge*, const Edge*> retracted_by;
+  std::unordered_set<const Edge*> retraction_edges;
+  for (auto& r : sc.retractions) { retracted_by[r.older] = r.newer; retraction_edges.insert(r.newer); }
+  std::unordered_map<const Edge*, const Edge*> replaced_by;  // a former owner's edge, replaced by the new owner's
+  for (auto& x : owner_changes(kb)) replaced_by[x.older] = x.newer;
+  std::vector<const Edge*> cand;
+  for (auto& e : kb.edges) {
+    if (!in_ws(kb, e.ctx) || retraction_edges.count(&e)) continue;
+    if (retracted_by.count(&e)) status[&e] = "retracted";
+    else if (replaced_by.count(&e)) status[&e] = "superseded";
+    else if (e.current && e.neg()) status[&e] = "denied";
+    else if (walkable(kb, e)) status[&e] = e.weight < 1 ? "hedged" : "active";
+    else continue;
+    cand.push_back(&e);
+  }
+  // Neighbourhood: breadth first, either direction.
+  std::vector<std::string> order{ent};
+  std::map<std::string, int> dist{{ent, 0}};
+  for (size_t i = 0; i < order.size() && order.size() < kMaxNodes; i++) {
+    const std::string at = order[i];
+    if (dist[at] >= hops) continue;
+    for (const Edge* e : cand) {
+      for (const std::string* nb : {&e->obj, &e->subj}) {
+        const std::string& other = nb == &e->obj ? e->subj : e->obj;
+        if (other != at || dist.count(*nb) || order.size() >= kMaxNodes) continue;
+        dist[*nb] = dist[at] + 1;
+        order.push_back(*nb);
+      }
+    }
+  }
+  std::map<std::string, int> idx;
+  for (size_t i = 0; i < order.size(); i++) idx[order[i]] = (int)i;
+  std::vector<const Edge*> drawn;
+  std::set<std::string> seen_edge;
+  for (const Edge* e : cand)
+    if (idx.count(e->subj) && idx.count(e->obj) && e->subj != e->obj && seen_edge.insert(triple(*e) + "\x1f" + status[e]).second) drawn.push_back(e);
+  // Impact from the entity: reach, strength and the critical path (deepest, then weakest).
+  std::map<std::string, std::pair<int, double>> reach;
+  std::unordered_set<const Edge*> critical;
+  {
+    auto rs = traverse(kb, ent, kImpactPreds, "affected", 5);
+    const Reach* deep = nullptr;
+    for (auto& r : rs) {
+      reach[r.entity] = {r.depth, r.strength};
+      if (!deep || r.depth > deep->depth || (r.depth == deep->depth && r.strength < deep->strength)) deep = &r;
+    }
+    if (deep) for (auto& h : deep->path) critical.insert(h.edge);
+  }
+  std::set<std::string> cyc_nodes;
+  std::set<std::pair<std::string, std::string>> cyc_pairs;
+  for (auto& c : dep_cycles(kb)) { std::set<std::string> in(c.begin(), c.end()); for (auto& n : c) cyc_nodes.insert(n);
+    for (const Edge* e : drawn) if (e->pred == "depends_on" && in.count(e->subj) && in.count(e->obj)) cyc_pairs.insert({e->subj, e->obj}); }
+  // Node flags.
+  std::set<std::string> stale, conflicted, ruled, caveated;
+  for (auto& x : supersessions(kb).stale) stale.insert(x);
+  for (auto& c : sc.conflicts) if (c.unresolved && in_ws(kb, c.a ? c.a->ctx : c.edge->ctx)) for (auto& e : c.ents) conflicted.insert(e);
+  for (auto& f : kb.facts) {
+    if (!f.current || !in_ws(kb, f.ctx)) continue;
+    for (auto& e : f.ents) { if (f.modality == "rule") ruled.insert(e); if (f.kind == "caveat") caveated.insert(e); if (f.status == "deprecated") stale.insert(e); }
+  }
+  // Layers: longest path over the edges as stated (subject -> object), back edges found by depth-first search left out.
+  const int n = (int)order.size();
+  std::vector<std::vector<int>> out(n);
+  for (const Edge* e : drawn) if (status[e] == "active" || status[e] == "hedged") out[idx[e->subj]].push_back(idx[e->obj]);
+  for (auto& o : out) { std::sort(o.begin(), o.end()); o.erase(std::unique(o.begin(), o.end()), o.end()); }
+  std::vector<int> color(n, 0), topo;
+  std::set<std::pair<int, int>> back;
+  for (int s0 = 0; s0 < n; s0++) {
+    if (color[s0]) continue;
+    std::vector<std::pair<int, size_t>> st{{s0, 0}};
+    color[s0] = 1;
+    while (!st.empty()) {
+      auto& [v, k] = st.back();
+      if (k < out[v].size()) {
+        const int w = out[v][k++];
+        if (color[w] == 1) back.insert({v, w});
+        else if (!color[w]) { color[w] = 1; st.push_back({w, 0}); }
+      } else { color[v] = 2; topo.push_back(v); st.pop_back(); }
+    }
+  }
+  std::reverse(topo.begin(), topo.end());
+  std::vector<int> layer(n, 0);
+  for (int v : topo) for (int w : out[v]) if (!back.count({v, w})) layer[w] = std::max(layer[w], layer[v] + 1);
+  // Denied, retracted and superseded edges do not order layers; a node reached only by them sits next to its neighbour.
+  int nl = 0;
+  for (int v = 0; v < n; v++) nl = std::max(nl, layer[v] + 1);
+  std::vector<std::vector<int>> rows(nl);
+  for (int v = 0; v < n; v++) rows[layer[v]].push_back(v);
+  std::vector<std::vector<int>> nbr(n);
+  for (const Edge* e : drawn) { int a = idx[e->subj], b = idx[e->obj]; nbr[a].push_back(b); nbr[b].push_back(a); }
+  std::vector<double> pos(n, 0);
+  auto place = [&]() { for (auto& r : rows) for (size_t i = 0; i < r.size(); i++) pos[r[i]] = (double)i; };
+  place();
+  for (int sweep = 0; sweep < 4; sweep++) {
+    for (int li = 0; li < nl; li++) {
+      const int l = sweep % 2 ? nl - 1 - li : li;
+      std::vector<std::pair<double, int>> key;
+      for (int v : rows[l]) {
+        double sum = 0; int cnt = 0;
+        for (int w : nbr[v]) if (layer[w] != l) { sum += pos[w]; cnt++; }
+        key.push_back({cnt ? sum / cnt : pos[v], v});
+      }
+      std::stable_sort(key.begin(), key.end(), [](const std::pair<double, int>& a, const std::pair<double, int>& b) { return a.first < b.first; });
+      for (size_t i = 0; i < key.size(); i++) { rows[l][i] = key[i].second; pos[key[i].second] = (double)i; }
+    }
+  }
+  size_t tallest = 1;
+  for (auto& r : rows) tallest = std::max(tallest, r.size());
+  const int dx = 190, dy = 64, mx = 90, my = 34;
+  std::vector<int> X(n), Y(n);
+  for (int l = 0; l < nl; l++)
+    for (size_t i = 0; i < rows[l].size(); i++) {
+      X[rows[l][i]] = mx + l * dx;
+      Y[rows[l][i]] = my + (int)std::lround(((double)i + ((double)tallest - (double)rows[l].size()) / 2.0) * dy);
+    }
+  std::vector<std::string> nodes, edges;
+  for (int v = 0; v < n; v++) {
+    const std::string& name = order[v];
+    std::vector<std::string> flags;
+    if (stale.count(name)) flags.push_back("stale");
+    if (conflicted.count(name)) flags.push_back("conflict");
+    if (ruled.count(name)) flags.push_back("rule");
+    if (caveated.count(name)) flags.push_back("caveat");
+    if (cyc_nodes.count(name)) flags.push_back("cycle");
+    auto r = reach.find(name);
+    nodes.push_back("{\"name\":" + q(name) + ",\"role\":" + q(name == ent ? "focus" : r != reach.end() ? "affected" : "related") + ",\"hops\":" + std::to_string(dist[name]) +
+                    ",\"layer\":" + std::to_string(layer[v]) + ",\"x\":" + std::to_string(X[v]) + ",\"y\":" + std::to_string(Y[v]) +
+                    (r != reach.end() ? ",\"depth\":" + std::to_string(r->second.first) + ",\"strength\":" + num(r->second.second) : "") + ",\"flags\":" + strs(flags) + "}");
+  }
+  int ncrit = 0;
+  for (const Edge* e : drawn) {
+    const int a = idx[e->subj], b = idx[e->obj];
+    const bool crit = critical.count(e) > 0;
+    ncrit += crit;
+    const auto rb = retracted_by.find(e);
+    edges.push_back("{\"from\":" + q(e->subj) + ",\"to\":" + q(e->obj) + ",\"predicate\":" + q(e->pred) + ",\"status\":" + q(status[e]) + ",\"weight\":" + num(e->weight) +
+                    ",\"text\":" + q(edge_text(*e)) + ",\"critical\":" + (crit ? "true" : "false") + ",\"constraint\":" + (constraint_pred(e->pred) ? "true" : "false") +
+                    ",\"cycle\":" + (cyc_pairs.count({e->subj, e->obj}) ? "true" : "false") + ",\"back\":" + (back.count({a, b}) || layer[b] <= layer[a] ? "true" : "false") +
+                    (rb != retracted_by.end() ? ",\"retracted_by\":" + ev(*rb->second) : "") + ",\"evidence\":" + ev(*e) + "}");
+  }
+  return "{\"entity\":" + q(ent) + ",\"workspace\":" + q(kb.active_ws) + ",\"hops\":" + std::to_string(hops) + ",\"truncated\":" + (order.size() >= kMaxNodes ? "true" : "false") +
+         ",\"width\":" + std::to_string(2 * mx + (nl - 1) * dx) + ",\"height\":" + std::to_string(2 * my + (int)(tallest - 1) * dy) +
+         ",\"nodes\":" + arr(nodes) + ",\"edges\":" + arr(edges) + ",\"critical_hops\":" + std::to_string(ncrit) + "}";
 }
 std::string cycle_json(const std::vector<std::string>& c) {
   return "{\"type\":\"cycle\",\"entities\":" + strs(c) + ",\"explanation\":" + q("dependency cycle: " + join(c, " -> ") + " -> " + c[0]) + "}";
@@ -4388,7 +4547,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "stats") {
     std::set<std::string> names;
-    for (auto& kv : kb->canon) names.insert(kv.second);
+    for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities
     int cur = 0;
     for (auto& f : kb->facts) cur += f.current;
     return "{\"facts\":" + std::to_string(kb->facts.size()) + ",\"current\":" + std::to_string(cur) + ",\"edges\":" + std::to_string(kb->edges.size()) +
@@ -4476,6 +4635,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "budgets") return budgets_json(*kb, arg);      // optional entity: each budget, kept, broken or at risk (headroom, tail)
   if (op == "tradeoffs") return tradeoffs_json(*kb, arg);  // optional entity (and what it depends on): optimizations and how they interact
   if (op == "caches") return caches_json(*kb, arg);        // optional entity: reused state, hit or miss, and what invalidated it
+  if (op == "graph") { auto v = A(2); return graph_json(*kb, v[0], v[1]); }  // entity, hops (2; 1-4)
   if (op == "loops") return loops_json(*kb);               // dependency cycles and adaptation loops, classified
   if (op == "ask") return ask(*kb, arg);
   if (op == "rule_check") return rule_check(*kb, arg);  // a statement: which rules it would break or keep (the store is not touched)

@@ -376,6 +376,15 @@ void page_test(Browser& br, const std::string& url) {
                         "relation Archive Job depends_on Payment Gateway stated and denied", "Resolved by a later statement", "asserted on Load Test Report, Metrics Pipeline"});
   page.expect("#guard", {"Latency of Checkout Service is now 250 ms.", "inherited via Metrics Pipeline measures Checkout Service", "rule", "/0\\.\\d+ \xE2\x86\x92 0\\.\\d+/"});
   // Changing Ledger DB affects what depends on it; changing Retention Policy affects Ledger DB, so the constraint is on its paths.
+  // The graph: the entity with the widest impact first; Ledger DB's critical path, a denial, a retraction; a click recentres it.
+  page.wait("document.querySelectorAll('#graph g.gn').length > 3", 30000, "the graph");
+  page.js("__d.row('#impact tr', 'Ledger DB').querySelector('button.graphq').click()");
+  page.wait("document.getElementById('graph-ent').value === 'Ledger DB'", 10000, "Ledger DB's graph");
+  if (page.count("#graph path.crit") != 2) fail("#graph critical path: " + std::to_string(page.count("#graph path.crit")) + " edges, expected 2");
+  if (page.count("#graph path.denied") < 1 || page.count("#graph path.retracted") < 1 || page.count("#graph path.superseded") < 1) fail("#graph lacks a denied, retracted or superseded edge");
+  page.expect("#graph", {"Payment Gateway", "Retention Policy", "critical path of its impact", "not depends on"});
+  page.js("document.querySelector('#graph g.gn[data-name=\"Payment Gateway\"]').dispatchEvent(new MouseEvent('click', {bubbles: true}))");
+  page.wait("document.getElementById('graph-ent').value === 'Payment Gateway'", 10000, "the graph recentred");
   page.expect("#impact", {"Ledger DB", "Blast radius", "Payment Gateway depends_on Ledger DB (0.6)", "Retention Policy constrains Ledger DB", "/Ledger DB \xE2\x86\x92 \\S.* \xE2\x86\x92 Ledger DB/"});
   const std::string policy = page.js("__d.row('#impact tr', 'Retention Policy').textContent").s;
   if (policy.find("Ledger DB (1 hop, strength 1)") == std::string::npos || policy.find("Checkout Service (3 hops, strength 0.6)") == std::string::npos ||
@@ -458,7 +467,7 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#out", {"Workspace: news"});
   page.click("#save");
   page.wait("document.getElementById('wssel')", 30000, "the workspace picker");
-  page.expect("#audit", {"news · 1 sources, 1 statements", "all workspaces"});
+  page.expect("#wsbar", {"news · 1 sources, 1 statements", "inference · 7 sources", "all workspaces"});
   page.select("#wssel", "news");
   page.wait("/1 statements, 0 relations, 1 entities in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the news workspace's audit");
   page.select("#wssel", "main");
@@ -466,6 +475,13 @@ void page_test(Browser& br, const std::string& url) {
   // The demo's inference stack, in its own workspace: budgets at risk, stale cached state, trade-off risks; healthy as a whole.
   page.select("#wssel", "inference");
   page.wait("/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the inference workspace's audit");
+  // One switcher for every view: the store lists the workspace's sources, the panels and the graph its entities.
+  page.expect("#store", {"infer/budgets", "inference", "source(s) in other workspaces not shown"});
+  if (page.text("#store").find("demo/arch") != std::string::npos) fail("#store lists main's sources in the inference workspace");
+  if (page.text("#graph-ent").find("Ledger DB") != std::string::npos) fail("#graph-ent offers main's entities in the inference workspace");
+  page.select("#graph-ent", "Llama Server");
+  page.wait("document.querySelectorAll('#graph g.gn').length >= 5", 30000, "Llama Server's graph");
+  page.expect("#graph", {"Chat API", "Trace Store", "Eval Pipeline"});
   page.expect("#audit", {"Healthy", "Budget risks (thin headroom, tail)", "Stale cached state", "Trade-off risks", "Unhealthy loops"});
   for (auto& [check, n] : std::vector<std::pair<std::string, int>>{{"Budget risks", 3}, {"Stale cached state", 2}, {"Trade-off risks", 2}, {"Unhealthy loops", 0}}) {
     const std::string count = page.js(row(check) + ".cells[1].textContent").s;
@@ -536,6 +552,22 @@ void page_test(Browser& br, const std::string& url) {
   page.js(sel_case + ".querySelector('button.goldsel').click()");
   page.wait("document.getElementById('selq').value !== '{}'", 10000, "Open in Query");
   if (std::regex_search(page.text("#selout"), std::regex("error|unknown"))) fail("Open in Query: " + page.text("#selout"));
+  // A case about an entity shows it in the graph; an Inference case switches to its workspace; a counterfactual case runs its preset.
+  const std::string graph_case = "__d.row('#golden details.gcase', 'neighbourhood')";
+  page.js(graph_case + ".querySelector('summary').click()");
+  page.js(graph_case + ".querySelector('button.goldgraph').click()");
+  page.wait("document.getElementById('graph-ent').value === 'Ledger DB'", 10000, "the golden case's graph");
+  const std::string inf_case = "__d.row('#golden details.gcase', 'Which cached state is still valid after the upgrade?')";
+  page.js(inf_case + ".querySelector('summary').click()");
+  page.js(inf_case + ".querySelector('button.goldask').click()");
+  page.expect("#ans", {"caches", "1 hit, 2 miss"});
+  if (page.value("#wssel") != "inference") fail("an Inference case did not switch to its workspace: " + page.value("#wssel"));
+  const std::string cf_case = "__d.row('#golden details.gcase', 'APAC')";
+  page.js(cf_case + ".querySelector('summary').click()");
+  page.js(cf_case + ".querySelector('button.goldcf').click()");
+  page.wait("/scope sre's error rate to APAC/.test(document.getElementById('cf-out').textContent)", 60000, "the golden case's preset");
+  page.expect("#cf-out", {"Clean: can merge.", "Resolved violations"});
+  if (page.value("#wssel") != "main") fail("a main case did not switch back to main: " + page.value("#wssel"));
   // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
   page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
   page.click("#stress");

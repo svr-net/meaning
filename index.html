@@ -15,6 +15,13 @@ table{border-collapse:collapse;width:100%;margin:.5em 0}td,th{border:1px solid #
 .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.4em .8em;margin:.5em 0}.form label{font-size:.9em}.form input,.form select{padding:.3em}details>summary{cursor:pointer}
 ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gbad td{background:rgba(200,60,60,.08)}details.gcase{border-top:1px solid #8884;padding:.3em 0}
 .chip{font:inherit;padding:.2em .6em;margin:.2em .3em .2em 0;border:1px solid #888;border-radius:1em;background:none;color:inherit;cursor:pointer}.ans{border-left:3px solid #48c;padding:.3em .8em;margin:.5em 0}.warn{color:#a40}.dep{color:#888;text-decoration:line-through}#status{font-weight:bold}small{color:#666}
+#wsbar{position:sticky;top:0;z-index:2;background:Canvas;padding:.3em 0;border-bottom:1px solid #8884}#wsbar select{width:auto}
+#graph svg{max-width:100%;height:auto;border:1px solid #8884;border-radius:.4em}#graph .gn rect{fill:Canvas;stroke:#888;stroke-width:1.2}#graph .gn{cursor:pointer}
+#graph .gn text{font-size:12px;fill:currentColor}#graph .gn.focus rect{stroke:#48c;stroke-width:3}#graph .gn.affected rect{fill:rgba(220,140,40,var(--s))}
+#graph .gn.stale text{text-decoration:line-through;opacity:.6}#graph .gn.conflict rect{stroke:#c33;stroke-width:2}#graph .gn .fl{font-size:10px;fill:#888}
+#graph path{fill:none;stroke:#888;stroke-width:1.4}#graph path.hedged{stroke-dasharray:6 3}#graph path.crit{stroke:#d80;stroke-width:3}
+#graph path.denied{stroke:#c33;stroke-dasharray:2 3}#graph path.retracted,#graph path.superseded{stroke:#999;stroke-dasharray:8 4;opacity:.6}#graph path.cons{stroke:#85c}
+#graph .el{font-size:10px;fill:#888}#graph .legend span{margin-right:1em}
 </style></head><body>
 <h1>Meaning</h1>
 <p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. A C++ core (WebAssembly) inspects the format, normalizes it, extracts claims, decisions, caveats, entities and relationships, each with provenance. Each source and its analysis are committed to a git repository (libgit2 compiled to WebAssembly, persisted in this browser's IndexedDB); every changed source becomes a new version, and stored sources can be re-analyzed when the analyzer improves.</p>
@@ -39,7 +46,8 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 <li><b>What if it is wrong</b>: treat an entity as invalid and see every statement whose confidence drops, how far and along which edges.</li>
 <li><b>Evolution</b>: semantic diffs: what a commit added, removed or modified (values, scope, confidence), and which conflicts it opened or resolved; after storing or re-analyzing, whether a change came from editing the source or from the analyzer.</li>
 </ul>
-<button id="demo" disabled>Load demo sources</button><span id="presets"></span><small>Stores small engineering notes in nine commits (one source in two versions) to try everything below, and an inference serving stack in seven more, in a workspace of its own (<code>inference</code>: budgets, benchmarks, optimizations, cached state and a retraining loop; pick it in the audit). The golden set at the end asks questions about them with answers worked out by hand.</small>
+<div id="wsbar"></div>
+<button id="demo" disabled>Load demo sources</button><span id="presets"></span><small>Stores small engineering notes in nine commits (one source in two versions) to try everything below, and an inference serving stack in seven more, in a workspace of its own (<code>inference</code>: budgets, benchmarks, optimizations, cached state and a retraining loop; pick it with the workspace switcher above). The golden set at the end asks questions about them with answers worked out by hand.</small>
 <h3>Changes</h3><div id="changes"><small>Store a new version of a source, or re-analyze, to see what changed in its meaning.</small></div>
 <div id="concepts"><small>Store some sources to see reasoning.</small></div>
 <h3>Evolution between commits</h3>
@@ -255,19 +263,85 @@ function guardrailsHtml() {
 }
 function impactHtml(ents) {
   const reps = ents.map(e => reason('impact.report', e, 5)).filter(r => r.reached).sort((a, b) => b.blast_radius - a.blast_radius);
+  topImpact = reps.length ? reps[0].entity : '';
   if (!reps.length) return '<small>no dependencies found</small>';
   const edge = (r, h) => esc(h.edge);  // the relation as stated (a walk goes against depends_on, along constrains)
   return '<table><tr><th>Entity</th><th>Reached</th><th>Blast radius</th><th>Critical path</th><th>Weakest hop</th><th>Constraints on the way</th><th>Cycles</th></tr>' + reps.map(r => {
     const cp = r.critical_path, weakest = r.nodes.reduce((w, n) => !w || n.weakest_hop.weight < w.weight ? n.weakest_hop : w, null);
     const cons = [...new Set(r.nodes.flatMap(n => n.constraints.map(h => edge(r, h))))];
     const nodes = r.nodes.map(n => `${esc(n.entity)} <small>(${n.depth} hop${n.depth > 1 ? 's' : ''}, strength ${n.strength})</small>`).join(', ');
-    return `<tr><td><details><summary><b>${esc(r.entity)}</b></summary><small>${nodes}</small></details></td><td>${r.reached}</td><td>${r.blast_radius}</td>` +
+    return `<tr><td><details><summary><b>${esc(r.entity)}</b></summary><small>${nodes}</small></details><button class="chip graphq" data-e="${esc(r.entity)}">Graph</button></td><td>${r.reached}</td><td>${r.blast_radius}</td>` +
       `<td>${[r.entity, ...cp.path.map(h => h.to)].map(esc).join(' → ')} <small>(strength ${cp.strength})</small></td>` +
       `<td>${weakest.weight < 1 ? `${edge(r, weakest)} <small>(${weakest.weight})</small>` : '<small>all explicit</small>'}</td>` +
       `<td><small>${cons.join('<br>') || 'none'}</small></td><td><small>${r.cycles.map(c => c.map(esc).join(' → ')).join('<br>') || 'none'}</small></td></tr>`;
   }).join('') + '</table>';
 }
+// Workspaces: corpora kept apart. One switcher for the store list, every reasoning panel, Query, Ask and the graph.
+function showWorkspaces() {
+  const ws = reason('workspace');
+  $('wsbar').innerHTML = ws.workspaces.length > 1 ? `<label>Workspace <select id="wssel">${ws.workspaces.map(w =>
+    `<option value="${esc(w.name)}"${w.name === ws.active ? ' selected' : ''}>${esc(w.name)} · ${w.sources} sources, ${w.statements} statements</option>`).join('')}` +
+    `<option value="*"${ws.active === '*' ? ' selected' : ''}>all workspaces</option></select></label> <small>Each workspace has its own entities, conflicts, rules and aging; ` +
+    `the store list, reasoning panels, graph, query and ask look at the one chosen.</small>` : '';
+  if ($('wssel')) $('wssel').onchange = e => setWorkspace(e.target.value);
+}
+// The workspace chosen here. Reloading the reasoner from the store (a merge, a what-if, a reset) starts it in main, so every view
+// re-applies the choice first, while that workspace still has sources.
+let wantWs = 'main';
+function keepWs() {
+  const ws = reason('workspace');
+  if (ws.active === wantWs) return;
+  if (wantWs === '*' || ws.workspaces.some(w => w.name === wantWs)) reason('workspace', wantWs); else wantWs = ws.active;
+}
+async function setWorkspace(name) {
+  wantWs = name;
+  if (reason('workspace').active === name) return;
+  reason('workspace', name);
+  await showStore();  // and with it every reasoning panel
+}
+// The graph of an entity's neighbourhood: laid out by the engine (op graph), drawn here.
+let graphEnt = '';
+function graphSvg(g) {
+  if (g.error) return `<p class="warn">${esc(g.error)}: ${esc(g.entity)}</p>`;
+  const P = Object.fromEntries(g.nodes.map(n => [n.name, n])), hw = 72, hh = 16;
+  const mk = (id, c) => `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:${c};stroke:none"/></marker>`;
+  const edges = g.edges.map((e, i) => {
+    const a = P[e.from], b = P[e.to];
+    let x1 = a.x, y1 = a.y, x2 = b.x, y2 = b.y, d;
+    if (b.x > a.x) { x1 += hw; x2 -= hw; } else if (b.x < a.x) { x1 -= hw; x2 += hw; } else { y1 += b.y > a.y ? hh : -hh; y2 += b.y > a.y ? -hh : hh; }
+    const bend = e.back || b.x === a.x ? 28 + (i % 3) * 10 : 0, mx = (x1 + x2) / 2, my = (y1 + y2) / 2 - bend;
+    d = bend ? `M${x1} ${y1}Q${b.x === a.x ? mx + bend * 2 : mx} ${my} ${x2} ${y2}` : `M${x1} ${y1}L${x2} ${y2}`;
+    const cls = [e.status, e.critical ? 'crit' : '', e.constraint && e.status === 'active' ? 'cons' : ''].filter(Boolean).join(' ');
+    const m = e.critical ? 'ar-c' : e.status === 'denied' ? 'ar-d' : 'ar';
+    const tip = `${e.text}${e.weight !== 1 ? ` (weight ${e.weight})` : ''} · ${e.status}${e.critical ? ' · on the critical path' : ''}${e.cycle ? ' · in a dependency cycle' : ''} · ${e.evidence.source_ref}`;
+    return `<g><title>${esc(tip)}</title><path class="${esc(cls)}" d="${d}" marker-end="url(#${m})"${e.status === 'hedged' ? ` style="opacity:${0.4 + 0.6 * e.weight}"` : ''}/>` +
+      `<text class="el" x="${mx}" y="${my - 3}" text-anchor="middle">${esc((e.status === 'denied' ? 'not ' : '') + e.predicate.replace(/_/g, ' '))}</text></g>`;
+  }).join('');
+  const nodes = g.nodes.map(n => {
+    const cls = ['gn', n.role, ...n.flags].join(' '), label = n.name.length > 22 ? n.name.slice(0, 21) + '…' : n.name;
+    const tip = `${n.name} · ${n.role === 'focus' ? 'selected' : n.role === 'affected' ? `affected at ${n.depth} hop(s), strength ${n.strength}` : n.hops + ' hop(s) away'}${n.flags.length ? ' · ' + n.flags.join(', ') : ''}`;
+    return `<g class="${esc(cls)}" data-name="${esc(n.name)}" style="--s:${n.strength !== undefined ? (0.15 + 0.45 * n.strength).toFixed(2) : 0}"><title>${esc(tip)}</title>` +
+      `<rect x="${n.x - hw}" y="${n.y - hh}" width="${2 * hw}" height="${2 * hh}" rx="8"/><text x="${n.x}" y="${n.y + 4}" text-anchor="middle">${esc(label)}</text>` +
+      (n.flags.length ? `<text class="fl" x="${n.x}" y="${n.y + hh + 11}" text-anchor="middle">${esc(n.flags.join(' · '))}</text>` : '') + '</g>';
+  }).join('');
+  return `<svg viewBox="0 0 ${g.width} ${g.height + 14}" width="${g.width}" role="img" aria-label="Relations around ${esc(g.entity)}"><defs>${mk('ar', '#888')}${mk('ar-c', '#d80')}${mk('ar-d', '#c33')}</defs>${edges}${nodes}</svg>` +
+    `<p class="legend"><small><span style="color:#d80">━ critical path of its impact</span><span>╌ hedged (weaker than 1)</span><span style="color:#c33">┄ denied, never walked</span>` +
+    `<span style="color:#999">╌ retracted or superseded</span><span style="color:#85c">━ constrains/blocks</span><span>orange fill: affected by a change (darker = stronger)</span>` +
+    `<span>red border: open conflict</span><span>struck through: stale</span>${g.truncated ? '<span class="warn">showing the nearest 40 entities</span>' : ''} · click an entity to centre on it</small></p>`;
+}
+function showGraph(name) {
+  if (name !== undefined) graphEnt = name;
+  if (!$('graph-ent')) return;
+  if (graphEnt && ![...$('graph-ent').options].some(o => o.value === graphEnt)) graphEnt = '';
+  $('graph-ent').value = graphEnt;
+  if (!graphEnt) { $('graph').innerHTML = '<small>Choose an entity, or click Graph in the Impact table.</small>'; return; }
+  const g = reason('graph', graphEnt, $('graph-hops').value);
+  $('graph').innerHTML = graphSvg(g);
+  for (const n of $('graph').querySelectorAll('g.gn')) n.onclick = () => showGraph(n.dataset.name);
+}
+let topImpact = '';
 async function showReason() {
+  showWorkspaces();
   const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts');
   $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
   if (st.facts) showAudit();
@@ -279,12 +353,21 @@ async function showReason() {
     `<h3>Conflicts</h3><div id="conf">${conflictsHtml(conf)}</div>` +
     `<h3>Guardrails</h3><div id="guard">${guardrailsHtml()}</div>` +
     `<h3>Impact (weighted, multi-hop)</h3><div id="impact">${impactHtml(st.entities)}</div>` +
+    `<h3>Graph</h3><p><small>An entity's relations within a few hops, laid out by the engine: what a change to it reaches (and how strongly), the critical path, cycles, and the relations that are denied, retracted or superseded, so they are never walked. Hover for the statement and its source.</small></p>` +
+    `<label>Entity <select id="graph-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label> ` +
+    `<label>Hops <select id="graph-hops" style="width:auto"><option>1</option><option selected>2</option><option>3</option></select></label><div id="graph"></div>` +
     `<h3>Rule violations</h3><div id="rules">${violationsHtml(reason('rule_violations'))}</div>` +
     `<h3>Conflict lifecycle</h3><div id="life">${lifecycleHtml(reason('conflicts.history'))}</div>` +
     `<h3>What if it is wrong?</h3><label>Treat as invalid <select id="whatif-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label><div id="whatif"></div>`
     : '<small>Store some sources to see reasoning.</small>';
   enablePresets();
   if (st.facts) $('whatif-ent').onchange = e => { $('whatif').innerHTML = e.target.value ? invalidateHtml(reason('impact.invalidate', e.target.value)) : ''; };
+  if (st.facts) {
+    $('graph-ent').onchange = e => showGraph(e.target.value);
+    $('graph-hops').onchange = () => showGraph();
+    for (const b of $('impact').querySelectorAll('button.graphq')) b.onclick = () => { showGraph(b.dataset.e); $('graph').scrollIntoView({ block: 'center' }); };
+    showGraph(graphEnt || topImpact);
+  }
   showPerf();
 }
 // A proof tree: each step with its rule, confidence and supporting records, then penalties and open conflicts.
@@ -314,9 +397,7 @@ function showAudit() {
       `${tag(x.interaction)}${esc(x.a.replace(/_/g, ' '))} / ${esc(x.b.replace(/_/g, ' '))} <small>${esc(x.why)}</small>`) :
     k === 'feedback_loops' ? `${tag(x.status)}${esc(x.explanation)} <small>${esc(x.why)}</small>` : quote(x);
   // Workspaces: corpora kept apart. Audit, Query and Ask look at one (main unless chosen), or all.
-  const wsPick = ws.workspaces.length > 1 ? `<p><label>Workspace <select id="wssel" style="width:auto">${ws.workspaces.map(w =>
-    `<option value="${esc(w.name)}"${w.name === ws.active ? ' selected' : ''}>${esc(w.name)} · ${w.sources} sources, ${w.statements} statements</option>`).join('')}` +
-    `<option value="*"${ws.active === '*' ? ' selected' : ''}>all workspaces</option></select></label> <small>Each workspace has its own entities, conflicts, rules and aging; audit, query and ask look at the one chosen.</small></p>` : '';
+  const wsPick = ws.workspaces.length > 1 ? `<p><small>Workspace <b>${esc(ws.active === '*' ? 'all' : ws.active)}</b> (switch above).</small></p>` : '';
   $('audit').innerHTML = wsPick + `<p class="${a.ok ? 'ok' : 'warn'}"><b>${a.ok ? 'Healthy' : 'Needs attention'}</b> · ${sm.statements} statements, ${sm.relations} relations, ${sm.entities} entities in ${sm.sources} sources · as of ${esc(a.as_of || 'unknown')}</p>` +
     '<table><tr><th>Check</th><th>Count</th><th></th></tr>' + Object.entries(labels).map(([k, l]) => `<tr><td>${a[k].length ? `<details><summary>${esc(l)}</summary>${list(a[k].slice(0, 50).map(x => item(k, x)))}</details>` : esc(l)}</td><td>${sm[k]}</td>` +
       `<td>${a.queries[k] && sm[k] ? `<button class="chip auditq" data-cat="${esc(k)}">Query</button>` : ''}</td></tr>`).join('') + '</table>';
@@ -331,7 +412,6 @@ function showAudit() {
   // Each check opens the select filter that lists exactly its records.
   for (const b of $('audit').querySelectorAll('button.auditq')) b.onclick = () => openQuery(a.queries[b.dataset.cat]);
   for (const b of $('audit').querySelectorAll('button.ctxq')) b.onclick = () => openQuery({ context: b.dataset.ctx, workspace: '*' });
-  if ($('wssel')) $('wssel').onchange = e => { reason('workspace', e.target.value); showReason(); };
 }
 function openQuery(filter) {
   for (const el of $('selform').querySelectorAll('input,select')) el.value = '';
@@ -362,6 +442,7 @@ function queryFromForm() {
 }
 for (const el of $('selform').querySelectorAll('input,select')) el.oninput = el.onchange = queryFromForm;
 function runQuery() {
+  keepWs();
   const r = reason('select', $('selq').value);
   if (r.error) { $('selout').innerHTML = `<p class="warn">${esc(r.error)}${r.key ? ': ' + esc(r.key) : ''}${r.commit ? ': ' + esc(r.commit) : ''}${r.dimension ? ': ' + esc(r.dimension) : ''}${r.kind ? ': ' + esc(r.kind) : ''}</p>`; return; }
   $('selout').innerHTML = `<p><small>${r.count.facts} statement(s), ${r.count.edges} relation(s)${r.truncated ? ' (first ones shown)' : ''}</small></p>` +
@@ -426,18 +507,23 @@ $('bench').onclick = () => {
   showPerf(b);
 };
 async function showStore() {
+  keepWs();
   const recs = [];
   for await (const rec of store.list()) recs.push(rec);
   const html = [];
   let outdated = 0, sourceless = 0; // older-analyzer records with and without a stored source
+  const active = reason('workspace').active;
+  let hidden = 0;
   for (const rec of recs) {
+    const ws = rec.source.workspace || 'main';
+    if (active !== '*' && ws !== active) { hidden++; continue; }
     const versions = []; for await (const v of store.log(rec.source.ref)) versions.push(v);
     if (rec.source.analyzer !== ANALYZER) { if (await store.source(rec.source.ref) !== null) outdated++; else sourceless++; }
-    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${versions.length}</td><td>${esc(rec.source.analyzer || 'old')} <small>schema ${esc(rec.source.schema_version || '1')}</small></td><td><small>${versions.length ? esc(versions[0].commit.slice(0, 8)) + ' ' + new Date(versions[0].time * 1000).toISOString() : '?'}</small></td>` +
+    html.push(`<tr><td>${esc(rec.source.ref)}</td><td>${esc(ws)}</td><td>${versions.length}</td><td>${esc(rec.source.analyzer || 'old')} <small>schema ${esc(rec.source.schema_version || '1')}</small></td><td><small>${versions.length ? esc(versions[0].commit.slice(0, 8)) + ' ' + new Date(versions[0].time * 1000).toISOString() : '?'}</small></td>` +
       `<td>${rec.claims.length + rec.decisions.length + rec.caveats.length}</td><td>${rec.entities.length}</td><td>${rec.relationships.length}</td></tr>`);
   }
-  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Versions</th><th>Analyzer</th><th>Latest commit</th><th>Statements</th><th>Entities</th><th>Relations</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
-    '<p><small>Backend: git repo store (libgit2 in WebAssembly, IndexedDB)</small></p>';
+  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Workspace</th><th>Versions</th><th>Analyzer</th><th>Latest commit</th><th>Statements</th><th>Entities</th><th>Relations</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
+    `<p><small>${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, IndexedDB)</small></p>`;
   $('reanalyze').disabled = !outdated;
   $('reanote').textContent = [outdated && `${outdated} record(s) from an older analyzer can be re-analyzed with analyzer ${ANALYZER}.`,
     sourceless && `${sourceless} record(s) were stored before sources were kept: store the same source again, then re-analyze.`].filter(Boolean).join(' ');
@@ -476,6 +562,7 @@ function planHtml(a) {
     `${p.entity ? ' · ' + esc(p.entity.mention) + ' → ' + esc(p.entity.resolved) : ''} · ${p.ops.length} op(s)</summary><pre style="white-space:pre-wrap;font-size:.85em">${esc(JSON.stringify(view, null, 2))}</pre></details>`;
 }
 $('ask').onclick = () => {
+  keepWs();
   const a = reason('ask', $('q').value);
   const q = a.query, sel = q && q.op === 'select';
   $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') +
@@ -495,6 +582,13 @@ const goldList = (v, mark = []) => {
   return '<ul class="gl">' + v.map(x => `<li${marked.has(JSON.stringify(x)) ? ' class="gx"' : ''}>${goldVal(x)}</li>`).join('') + '</ul>';
 };
 const goldRun = r => r.run[0] === 'analyze' ? `analyze <code>${esc(JSON.stringify(r.run[1]))}</code>` : `<code>${esc(r.run[0])}</code> ${r.run.slice(1).map(a => `<code>${esc(a)}</code>`).join(' ')}`;
+// The entity a golden case is about, when it names one the graph can show (impact walks, budgets, caches, trade-offs).
+function goldEntity(r) {
+  const op = r.run[0], arg = r.run[1];
+  if (!['graph', 'impact', 'impact.report', 'traverse', 'impact.invalidate', 'budgets', 'tradeoffs', 'caches'].includes(op) || !arg) return '';
+  if (op === 'impact.invalidate' && r.run[2] === 'relation') return '';
+  return arg;
+}
 function goldCase(r, i) {
   const checks = '<table><tr><th>Check</th><th>Golden answer</th><th>Answer given</th><th></th></tr>' + r.checks.map(c =>
     `<tr class="${c.ok ? '' : 'gbad'}"><td>${esc(c.what)}</td><td><small>${esc(c.match)}</small> ${goldList(c.want, c.missing || [])}</td>` +
@@ -502,12 +596,16 @@ function goldCase(r, i) {
     `${!c.ok && c.extra && c.extra.length ? `<br><small class="del">${c.kind === 'none' ? 'should not be there' : 'extra'}: ${c.extra.map(goldVal).join(', ')}</small>` : ''}</td>` +
     `<td>${c.ok ? '<span class="ok">✓</span>' : '<span class="del">✗</span>'}</td></tr>`).join('') + '</table>';
   const a = r.answer, isAsk = r.run[0] === 'ask', isSel = r.run[0] === 'select';
+  const preset = r.run[0] === 'counterfactual' && String(r.run[1]).startsWith('preset:') ? r.run[1].slice(7) : '';
+  const graphOf = goldEntity(r);
   const full = isAsk && a && a.proof ? `<p>${esc(a.answer)}</p>${proofHtml(a.proof)}` : `<pre style="white-space:pre-wrap;max-height:24em;overflow:auto"><small>${esc(JSON.stringify(a, null, 1))}</small></pre>`;
   const passed = r.checks.filter(c => c.ok).length;
   return `<details class="gcase" data-ok="${r.ok}"${r.ok ? '' : ' open'}><summary>${r.ok ? '<span class="ok">✓</span>' : '<span class="del">✗</span>'} <b>${esc(r.q)}</b> ` +
     `<small>${esc(r.group)} · ${esc(r.id)} · ${passed}/${r.checks.length} checks</small></summary>` +
     `<p><small><b>Why this answer:</b> ${esc(r.why)}</small></p><p><small>Runs ${goldRun(r)}</small>` +
-    (isAsk ? ` <button class="chip goldask" data-i="${i}">Ask your store</button>` : '') + (isSel ? ` <button class="chip goldsel" data-i="${i}">Open in Query</button>` : '') + '</p>' +
+    (isAsk ? ` <button class="chip goldask" data-i="${i}">Ask your store</button>` : '') + (isSel ? ` <button class="chip goldsel" data-i="${i}">Open in Query</button>` : '') +
+    (preset ? ` <button class="chip goldcf" data-i="${i}" title="Stores the edited source on a test branch of your store and previews the merge">Try on a branch</button>` : '') +
+    (graphOf ? ` <button class="chip goldgraph" data-i="${i}">Show ${esc(graphOf)} in the graph</button>` : '') + (r.workspace ? ` <small>workspace ${esc(r.workspace)}</small>` : '') + '</p>' +
     checks + `<details><summary><small>Full answer</small></summary>${full}</details></details>`;
 }
 function showGolden() {
@@ -518,8 +616,21 @@ function showGolden() {
     '<table><tr><th>Group</th><th>Agree</th></tr>' + s.groups.map(g => `<tr><td>${esc(g.group)}</td><td class="${g.passed === g.cases ? 'ok' : 'warn'}">${g.passed}/${g.cases}</td></tr>`).join('') + '</table>' +
     (shown.length ? shown.map(([r, i]) => goldCase(r, i)).join('') : '<small>No failures.</small>');
   // Ask your store / Open in Query run the case on the store above (the same answer once the demo sources are its only sources).
-  for (const b of $('golden').querySelectorAll('button.goldask')) b.onclick = () => { $('q').value = goldResults[b.dataset.i].run[1]; $('ask').onclick(); $('q').scrollIntoView({ block: 'center' }); };
-  for (const b of $('golden').querySelectorAll('button.goldsel')) b.onclick = () => openQuery(JSON.parse(goldResults[b.dataset.i].run[1]));
+  // Each first switches to the case's workspace (the inference cases run in their own).
+  const inWs = async r => setWorkspace(r.workspace || 'main');
+  for (const b of $('golden').querySelectorAll('button.goldask')) b.onclick = async () => { const r = goldResults[b.dataset.i]; await inWs(r); $('q').value = r.run[1]; $('ask').onclick(); $('q').scrollIntoView({ block: 'center' }); };
+  for (const b of $('golden').querySelectorAll('button.goldsel')) b.onclick = async () => { const r = goldResults[b.dataset.i]; await inWs(r); openQuery(JSON.parse(r.run[1])); };
+  for (const b of $('golden').querySelectorAll('button.goldcf')) b.onclick = async () => {
+    const r = goldResults[b.dataset.i], p = reason('presets').find(x => x.id === r.run[1].slice(7));
+    if (!enablePresets()) { $('status').textContent = 'Load the demo sources first: the preset edits one of them.'; return; }
+    await inWs(r); await runPreset(p);
+  };
+  for (const b of $('golden').querySelectorAll('button.goldgraph')) b.onclick = async () => {
+    const r = goldResults[b.dataset.i];
+    await inWs(r);
+    if (!$('graph-ent') || ![...$('graph-ent').options].some(o => o.value === goldEntity(r))) { $('status').textContent = `${goldEntity(r)} is not in your store: load the demo sources first.`; return; }
+    showGraph(goldEntity(r)); $('graph').scrollIntoView({ block: 'center' });
+  };
 }
 $('goldfail').onchange = showGolden;
 $('goldrun').onclick = async () => {
@@ -582,6 +693,7 @@ function enablePresets() {
   // A preset edits a demo source: offered once the demo sources are in the store.
   const on = reason('stats').facts > 0 && ['demo/cache', 'demo/review', 'demo/ops', 'demo/sre'].every(r => reason('history', r).length > 0);
   for (const b of $('presets').querySelectorAll('button')) b.disabled = !on;
+  return on;
 }
 $('cf-new').onclick = async () => {
   try { const c = await store.branch($('cf-name').value.trim()); $('status').textContent = `Branched ${$('cf-name').value.trim()} at ${c.slice(0, 8)}`; $('cf-name').value = ''; await showBranches(); }
