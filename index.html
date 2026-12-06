@@ -140,7 +140,7 @@ function relations(rs) {
 function render(r) {
   const s = r.source;
   $('out').innerHTML =
-    `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash} · <b>Analyzer:</b> ${esc(s.analyzer || 'old')} · <b>Schema:</b> ${esc(s.schema_version || '1')}</p>` +
+    `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Context:</b> ${s.context ? `${esc(s.context.name)} <small>(${esc(s.context.kind)}, ${esc(s.context.basis)})</small>` : 'default'} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash} · <b>Analyzer:</b> ${esc(s.analyzer || 'old')} · <b>Schema:</b> ${esc(s.schema_version || '1')}</p>` +
     `<h3>Summary</h3><p><b>${esc(r.summary.executive)}</b></p><p>${esc(r.summary.detail)}</p>` +
     `<h3>Claims</h3>${rows(r.claims)}<h3>Decisions and rationale</h3>${rows(r.decisions)}<h3>Caveats</h3>${rows(r.caveats)}` +
     (r.removed ? `<h3>Removed by the diff</h3>${rows(r.removed)}` : '') +
@@ -297,8 +297,17 @@ function showAudit() {
   $('audit').innerHTML = `<p class="${a.ok ? 'ok' : 'warn'}"><b>${a.ok ? 'Healthy' : 'Needs attention'}</b> · ${sm.statements} statements, ${sm.relations} relations, ${sm.entities} entities in ${sm.sources} sources · as of ${esc(a.as_of || 'unknown')}</p>` +
     '<table><tr><th>Check</th><th>Count</th><th></th></tr>' + Object.entries(labels).map(([k, l]) => `<tr><td>${a[k].length ? `<details><summary>${esc(l)}</summary>${list(a[k].slice(0, 50).map(x => item(k, x)))}</details>` : esc(l)}</td><td>${sm[k]}</td>` +
       `<td>${a.queries[k] && sm[k] ? `<button class="chip auditq" data-cat="${esc(k)}">Query</button>` : ''}</td></tr>`).join('') + '</table>';
+  // Contexts: bodies of knowledge kept apart (entities, conflicts, rules, guardrails and aging stay within each).
+  const cx = reason('contexts');
+  if (cx.contexts.length > 1 || cx.contexts.some(c => c.name !== 'default'))
+    $('audit').innerHTML += '<p><b>Contexts</b> <small>Each context has its own entities, conflicts, rules and guardrails; reference contexts (history, archives) never age.</small></p>' +
+      '<table><tr><th>Context</th><th>Kind</th><th>Sources</th><th>Statements</th><th>As of</th><th></th></tr>' + cx.contexts.map(c =>
+        `<tr><td>${esc(c.name)}</td><td>${esc(c.kind)}</td><td>${c.sources.length}</td><td>${c.facts}</td><td>${esc(c.as_of || '—')}</td>` +
+        `<td><button class="chip ctxq" data-ctx="${esc(c.name)}">Query</button></td></tr>`).join('') + '</table>' +
+      (cx.homonyms.length ? `<p><small>Same name, separate entities: ${cx.homonyms.map(h => h.entities.map(e => esc(e.entity)).join(' / ')).join('; ')}</small></p>` : '');
   // Each check opens the select filter that lists exactly its records.
   for (const b of $('audit').querySelectorAll('button.auditq')) b.onclick = () => openQuery(a.queries[b.dataset.cat]);
+  for (const b of $('audit').querySelectorAll('button.ctxq')) b.onclick = () => openQuery({ context: b.dataset.ctx });
 }
 function openQuery(filter) {
   for (const el of $('selform').querySelectorAll('input,select')) el.value = '';

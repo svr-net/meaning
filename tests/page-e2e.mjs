@@ -140,6 +140,17 @@ try {
   await expect('#selout', '1 statement(s)', 'Latency of Checkout Service is now 250 ms.');
   await page.click('#selout button.explain');
   await expect('#explain', 'Proof', 'stated', 'guardrail', 'inherited');
+  // A source in its own context: shown in the analysis, and listed apart in the audit with its own query.
+  await page.fill('#ref', 'roman');
+  await page.fill('#src', 'Context: Roman history\nLedger DB capacity is 40 TB. Ledger DB depends on Mint.');
+  await page.click('#run');
+  await expect('#out', 'Context: roman history (reference, declared)');
+  await page.click('#save');
+  await page.waitForFunction(() => /^Committed/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  await expect('#audit', 'Contexts', 'roman history', 'reference', 'Ledger DB / Ledger DB (roman history)');
+  await page.click('#audit button.ctxq[data-ctx="roman history"]');
+  await page.click('#selrun');
+  await expect('#selout', 'Ledger DB capacity is 40 TB.', 'matched: context roman history');
   await page.fill('#selq', '{"kind":"nonsense"}');
   await page.click('#selrun');
   await expect('#selout', 'unknown kind');

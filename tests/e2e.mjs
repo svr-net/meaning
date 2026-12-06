@@ -179,6 +179,18 @@ try {
     assert.deepEqual(m.reason('impact', 'Ledger DB', '5').map(r => r.entity), ['Payment Gateway', 'Checkout Service']);
     await s.close();
   });
+  await t('contexts survive the store: a historical article and engineering notes stay apart after a reload', async () => {
+    const m = await loadMeaning({ module }), s = await m.openStore();
+    await s.put('eng', 'Checkout Service depends on Ledger.\nLedger capacity is 2 TB.\n');
+    await s.put('hist', 'Context: Roman history\nLedger capacity is 40 TB. Ledger depends on Mint.\n');
+    await m.reasonLoad(s);
+    const cx = m.reason('contexts');
+    assert.deepEqual(cx.contexts.map(c => [c.name, c.kind, c.sources]), [['default', 'operational', ['eng']], ['roman history', 'reference', ['hist']]]);
+    assert.equal(m.reason('conflicts').length, 0);
+    assert.deepEqual(m.reason('impact', 'Mint', '5').map(r => r.entity), ['Ledger (roman history)']);
+    assert.equal((await s.get('hist')).source.context.basis, 'declared');
+    await s.close();
+  });
   await t('reasonLoad replays version history: a reload reasons exactly like the session that stored the sources', async () => {
     const m = await loadMeaning({ module }), s = await m.openStore();
     // What the page does on Store: put, then add the stored record with the version's commit and time.

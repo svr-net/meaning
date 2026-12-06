@@ -44,6 +44,47 @@ for (const [bn, B] of Object.entries(backends)) {
     assert.match(v.violations[0].statement.text, /450 ms/); assert.match(v.violations[0].rule.text, /must not exceed 300 ms/);
     assert.ok(!JSON.stringify(imp).includes('Checkout Service'), JSON.stringify(imp));  // retracted: no longer walked
   });
+  T('context isolation: a historical article and engineering notes share names, not entities, conflicts, rules, guardrails or aging', () => {
+    const eng = doc('2025-03-01', 'Checkout Service depends on Ledger.', 'Ledger capacity is 2 TB.', 'Latency must not exceed 300 ms.', 'Checkout Service is cached.');
+    const hist = 'Context: Roman history\nLedger capacity is 40 TB. Latency of Mint is 900 ms. However, the Ledger figures are unreliable. Ledger depends on Mint.\n';
+    const inferred = 'The Mint was founded in 1820 by the Senate. The Mint was closed in 1902. The Senate funded the Ledger.\n';
+    const lat = id => ['qualify', id];
+    const r = B.run([ing('eng', 'c1', 1, eng), ing('hist', 'c2', 2, hist), ing('mint', 'c3', 3, inferred),
+      ['contexts'], ['conflicts'], ['rule_violations'], ['audit'], ['entity', 'Ledger'], ['entity', 'Ledger (roman history)'],
+      ['select', JSON.stringify({ context: 'roman history' })], ['impact', 'Ledger'], ['query', '', '', '', '', '', '', ''], ['supersessions']]);
+    const [cx, conf, viol, audit, led, hled, sel, imp, all, sup] = r.slice(3);
+    assert.equal(sup.hard.length, 0, JSON.stringify(sup.hard));
+    assert.deepEqual(cx.contexts.map(c => [c.name, c.kind, c.sources]),
+      [['default', 'operational', ['eng']], ['history', 'reference', ['mint']], ['roman history', 'reference', ['hist']]], JSON.stringify(cx));
+    assert.equal(cx.contexts[0].as_of, '2025-03-01'); assert.equal(cx.contexts[2].as_of, null);
+    const ledger = cx.homonyms.find(h => h.name === 'ledger');
+    assert.deepEqual(ledger.entities.map(e => e.entity), ['Ledger', 'Ledger (history)', 'Ledger (roman history)']);
+    // Two capacities of two Ledgers, and a 900 ms that no engineering rule bounds.
+    assert.equal(conf.length, 0, JSON.stringify(conf)); assert.equal(viol.count, 0, JSON.stringify(viol));
+    assert.deepEqual(led.sources, ['eng']); assert.deepEqual(hled.sources, ['hist']);
+    // The history's caveat qualifies its own Ledger, not the engineering one or what depends on it.
+    const f = all.facts.find(x => x.text === 'Checkout Service is cached.');
+    assert.equal(f.context, 'default');
+    const q = B.run([ing('eng', 'c1', 1, eng), ing('hist', 'c2', 2, hist), lat(f.id)])[2];
+    assert.equal(q.reasons.length, 0, JSON.stringify(q.reasons));
+    assert.ok(!JSON.stringify(imp).includes('Mint'), JSON.stringify(imp));
+    // History is not "now": its 1871 statements and the inferred account's do not age against the 2025 notes.
+    assert.equal(audit.summary.aging, 0, JSON.stringify(audit.aging));
+    assert.ok(sel.facts.length >= 3 && sel.facts.every(x => x.context === 'roman history'));
+    assert.ok(sel.edges.every(x => x.context === 'roman history') && sel.edges.some(x => x.subject === 'Ledger (roman history)' && x.object === 'Mint'), JSON.stringify(sel.edges));
+    // Without the declaration the same text collides: one Ledger with two capacities, and a 900 ms the engineering latency rule bounds.
+    const [c2, v2] = B.run([ing('eng', 'c1', 1, eng), ing('hist', 'c2', 2, hist.replace('Context: Roman history\n', '')), ['conflicts'], ['rule_violations']]).slice(2);
+    assert.ok(c2.some(c => c.entities.includes('Ledger')), JSON.stringify(c2));
+    assert.equal(v2.count, 1, JSON.stringify(v2));
+  });
+  T('context isolation: an operational context ages against its own newest day, and records without a context share the default', () => {
+    const a = doc('2023-01-01', 'Latency of Batch Job is 900 ms.');
+    const b = 'Context: Payments\nDate: 2025-06-01\nLatency of Checkout Service is 200 ms.\n';
+    const [audit, sel] = B.run([ing('a', 'c1', 1, a), ing('b', 'c2', 2, b), ['audit'], ['select', JSON.stringify({ aging: true })]]).slice(2);
+    assert.equal(audit.summary.aging, 0, JSON.stringify(audit.aging)); assert.equal(sel.facts.length, 0);
+    const given = B.run([ing('a', 'c1', 1, a), ing('b', 'c2', 2, b), ['audit', '2025-06-01']])[2];
+    assert.equal(given.summary.aging, 1);  // a date asked for is "now" for every operational context
+  });
   T('entity resolution: aliases and abbreviations merge into one profile', () => {
     const e = B.run([['alias', 'Checkout Service', 'Payment Checkout'], ing('a', 'c1', 1, 'Payment Checkout is owned by Pay Team.'), ing('b', 'c2', 2, 'Checkout Svc is cached.'), ['entity', 'checkout-svc']])[3];
     assert.equal(e.entity, 'Checkout Service'); assert.deepEqual(e.sources.sort(), ['a', 'b']); assert.ok(e.aliases.includes('payment checkout'));

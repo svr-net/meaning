@@ -16,7 +16,7 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
-constexpr const char* kAnalyzerVersion = "7";
+constexpr const char* kAnalyzerVersion = "8";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -1105,6 +1105,57 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
   return out;
 }
 
+// ---- source context: which body of knowledge a source belongs to ----
+// "Context: Roman history (reference)" -> ("roman history", reference). Without a kind in parentheses, a name about history,
+// archives or reference material is a reference context; anything else is operational.
+void declared_context(std::string v, std::string& name, std::string& kind) {
+  kind = "";
+  const size_t open = v.rfind('(');
+  if (open != std::string::npos && v.back() == ')') {
+    const std::string k = lower(trim(v.substr(open + 1, v.size() - open - 2)));
+    if (k == "reference" || k == "historical" || k == "history" || k == "archive" || k == "archival") kind = "reference";
+    else if (k == "operational" || k == "engineering" || k == "live") kind = "operational";
+    if (!kind.empty()) v = trim(v.substr(0, open));
+  }
+  name = lower(v);
+  if (kind.empty()) {
+    const std::string n = " " + name + " ";
+    kind = "operational";
+    for (const char* w : {" history ", " historical ", " archive ", " archives ", " archival ", " reference "})
+      if (n.find(w) != std::string::npos) kind = "reference";
+  }
+}
+// A statement written in the past tense: an auxiliary (was, were, had, did) or a regular past form ("founded", "signed").
+bool past_tense(const std::string& text) {
+  static const std::set<std::string> aux = {"was", "were", "had", "did", "became", "began", "fought", "built", "won", "lost", "led",
+                                            "fell", "took", "made", "wrote", "ruled", "died", "rose", "grew", "gave", "sent", "held"};
+  static const std::set<std::string> not_past = {"need", "needed", "speed", "indeed", "embed", "proceed", "exceed", "succeed", "breed", "seed", "feed"};
+  std::string w;
+  for (size_t i = 0; i <= text.size(); i++) {
+    const char c = i < text.size() ? (char)tolower((unsigned char)text[i]) : ' ';
+    if (isalpha((unsigned char)c)) { w += c; continue; }
+    if (aux.count(w) || (w.size() >= 5 && w.compare(w.size() - 2, 2, "ed") == 0 && !not_past.count(w))) return true;
+    w.clear();
+  }
+  return false;
+}
+// An undeclared prose source reads as a historical account, a reference context of its own, when: it names no engineering
+// entity (a service, store, queue, job...), it dates what it says by bare years ("in 1871") and not by ISO dates or clock
+// times (as incident notes and logs do), and most of its statements are in the past tense. Anything else is operational.
+bool historical(const std::vector<std::string>& claims, const std::vector<std::string>& types, const std::string& text) {
+  static const std::set<std::string> eng = {"service", "api", "datastore", "cache", "queue", "job", "application", "infrastructure", "library", "model", "system", "policy"};
+  for (auto& t : types) if (eng.count(t)) return false;
+  if (claims.size() < 2 || extract_year(text).empty()) return false;
+  for (size_t i = 0; i + 1 < text.size(); i++) {
+    if (text[i] == ':' && i && isdigit((unsigned char)text[i - 1]) && isdigit((unsigned char)text[i + 1])) return false;  // 03:00
+    if (i + 10 <= text.size() && isdigit((unsigned char)text[i]) && isdigit((unsigned char)text[i + 3]) && text[i + 4] == '-' &&
+        isdigit((unsigned char)text[i + 5]) && isdigit((unsigned char)text[i + 6]) && text[i + 7] == '-') return false;  // 2024-05-01
+  }
+  size_t past = 0;
+  for (auto& c : claims) past += past_tense(c);
+  return past * 2 > claims.size();
+}
+
 #include "formats.cpp"
 
 }  // namespace
@@ -1149,6 +1200,19 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       applies = trim(l.text.substr(l.text.find_first_of(": ") + 1));
   }
   if (applies.empty()) applies = extract_year(text_for_ctx);
+  // The context a source belongs to: declared by a "Context:" or "Domain:" line (itself context, not a claim), else inferred
+  // once the statements are read (see source_context).
+  std::string ctx_name, ctx_kind;
+  int ctx_no = 0;
+  for (auto& l : lines) {
+    const std::string lo = lower(l.text);
+    if (lo.rfind("context:", 0) != 0 && lo.rfind("domain:", 0) != 0) continue;
+    std::string v = trim(l.text.substr(l.text.find(':') + 1));
+    if (v.empty()) continue;
+    ctx_no = l.no;
+    declared_context(v, ctx_name, ctx_kind);
+    break;
+  }
 
   // Prose is split into sentences; structured sources are lowered to one statement per fact they state (formats.cpp).
   std::vector<Piece> pieces;
@@ -1180,7 +1244,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
   auto context_line = [&](const Sentence& s) {  // author, date and byline lines are context, not claims
     const std::string lo = lower(s.text);
-    return lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no;
+    return lo.rfind("author:", 0) == 0 || lo.rfind("date:", 0) == 0 || lo.rfind("from:", 0) == 0 || s.line == byline_no || (ctx_no && s.line == ctx_no);
   };
   // Entities of the whole record first, so a name without a type word links to the typed entity named elsewhere in the source.
   struct Ent { std::string name, type; std::vector<std::string> aliases, versions; };
@@ -1375,10 +1439,19 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                 "\",\"aliases\":" + str_arr(kv.second.aliases) + (kv.second.versions.empty() ? "" : ",\"versions\":" + str_arr(kv.second.versions)) + "}";
   }
   entities += "]";
+  std::string ctx_basis = "declared";
+  if (ctx_name.empty()) {
+    ctx_basis = "inferred";
+    std::vector<std::string> types;
+    for (auto& kv : ents) types.push_back(kv.second.type);
+    if (fmt == "text" && historical(claim_texts, types, text_for_ctx)) { ctx_name = "history"; ctx_kind = "reference"; }
+    else { ctx_name = "default"; ctx_kind = "operational"; }
+  }
   std::string out = "{\"source\":{\"ref\":\"" + esc(src) + "\",\"format\":\"" + fmt + "\",\"hash\":\"" + hash(raw) +
                     "\",\"bytes\":" + std::to_string(raw.size()) + ",\"lines\":" + std::to_string(no) +
                     ",\"author\":\"" + esc(author) + "\",\"applies\":\"" + esc(applies) +
-                    "\",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion +
+                    "\",\"context\":{\"name\":\"" + esc(ctx_name) + "\",\"kind\":\"" + ctx_kind + "\",\"basis\":\"" + ctx_basis + "\"}" +
+                    ",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion +
                     "\",\"schema_version\":\"" + kSchemaVersion + "\"},";
   out += "\"summary\":{\"executive\":\"" + esc(exec) + "\",\"detail\":\"" + esc(detail) + "\"},";
   out += "\"claims\":" + claims + ",\"decisions\":" + decisions + ",\"caveats\":" + caveats +

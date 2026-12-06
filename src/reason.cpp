@@ -258,6 +258,7 @@ struct ActorRef { std::string name, role; };  // name: the canonical entity name
 const long kForever = LONG_MAX;  // until: never retired (long is 32 bits in wasm32)
 struct Fact {
   std::string id, kind, text, status, valid_from, source, commit, prov;
+  std::string ctx = "default";        // the context of its source (analyzer 8; older records: default)
   std::string modality = "observed";  // schema 1 records: decided for decisions, caveat for caveats, observed otherwise
   std::string negation;               // schema 3: not, never or no_longer when the statement denies; "" asserts (older schemas: "")
   Scope scope;
@@ -274,6 +275,7 @@ struct Fact {
 };
 struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
+  std::string ctx = "default";
   std::string direction = "forward", modality = "observed";
   std::string negation;  // schema 3: the relation is denied ("does not use"), never or no longer holds ("no_longer")
   double weight = 1;  // strength of the statement: 1, 0.6 hedged, 0.5 proposal or possibility (schema 1 records: 1)
@@ -317,7 +319,15 @@ struct KB {
   std::vector<Fact> facts;
   std::vector<Edge> edges;
   std::map<std::string, std::vector<Ver>> vers;  // source_ref -> versions, oldest first
-  std::map<std::string, std::string> canon;      // normalized alias -> canonical display name
+  // Entities are named per context: canon is keyed by "<context>\x1f<normalized alias>", so a "Ledger" in a historical article
+  // and a "Ledger" in engineering notes are two entities, with their own edges, guardrails and supersessions. An entity whose
+  // name another context already uses is displayed with its context ("Ledger (history)").
+  std::map<std::string, std::string> canon;      // context-qualified normalized alias -> canonical display name
+  std::map<std::string, std::string> any;        // normalized alias -> the entity a query means (operational contexts first)
+  std::map<std::string, std::string> ent_ctx;    // canonical display name -> its context
+  std::map<std::string, std::string> ctx_kind;   // context -> operational | reference
+  std::map<std::string, std::string> src_ctx;    // source_ref -> its context (latest version)
+  std::string cur = "default";                   // the context of the record being ingested
   std::map<std::string, std::string> types;      // canonical display name -> entity type (schema 2 records)
   std::map<std::string, std::vector<std::string>> versions;  // canonical display name -> versions seen ("v2.4")
   std::map<std::string, std::set<std::string>> typed_bases;  // normalized base ("checkout") -> typed names with it ("Checkout Service")
@@ -404,10 +414,28 @@ std::string edge_text(const Edge& e) {
 KB g_kb, g_fork;
 bool g_has_fork = false;
 
-// Canonical name for a known entity, or the name itself. Read-only: queries must not register the names they ask about.
+std::string ck(const std::string& ctx, const std::string& k) { return ctx + "\x1f" + k; }
+bool is_reference(const KB& kb, const std::string& ctx) { auto it = kb.ctx_kind.find(ctx); return it != kb.ctx_kind.end() && it->second == "reference"; }
+std::string ctx_of(const KB& kb, const std::string& ent) { auto it = kb.ent_ctx.find(ent); return it == kb.ent_ctx.end() ? "default" : it->second; }
+// Canonical name for a known entity, or the name itself. Read-only: queries must not register the names they ask about. A name
+// several contexts use means the operational context's entity (the first registered among equals); "Ledger (history)" names
+// the other.
 std::string lookup(const KB& kb, const std::string& name) {
-  auto it = kb.canon.find(norm(name));
+  auto it = kb.any.find(norm(name));
+  return it == kb.any.end() ? name : it->second;
+}
+// The entity a name means within one context, or the name itself.
+std::string lookup_in(const KB& kb, const std::string& ctx, const std::string& name) {
+  auto it = kb.canon.find(ck(ctx, norm(name)));
   return it == kb.canon.end() ? name : it->second;
+}
+// Makes a context-qualified alias known to queries: an alias no entity has yet, or one a reference context holds and an
+// operational context now uses too.
+void note_any(KB& kb, const std::string& k, const std::string& name) {
+  if (k.empty()) return;
+  auto it = kb.any.find(k);
+  if (it == kb.any.end()) kb.any[k] = name;
+  else if (it->second != name && is_reference(kb, ctx_of(kb, it->second)) && !is_reference(kb, ctx_of(kb, name))) it->second = name;
 }
 void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts);
 // The base of a typed name, normalized ("Checkout Service" -> "checkout"; "" for a name without a type word).
@@ -416,32 +444,46 @@ std::string norm_base(const std::string& name) {
   std::replace(b.begin(), b.end(), '-', ' ');
   return b;
 }
-// Like lookup, but registers an unknown name as a new canonical entity (used when ingesting records). A name without a type
-// word joins the one typed entity with the same base ("checkout" -> "Checkout Service"); a new typed name takes in an untyped
-// entity registered earlier under its base, if it is the only typed name with that base. Linking happens when it is unambiguous
-// at the time: a second typed name with the same base later does not undo it.
+// The display name of a new entity of the current context: the name, or "name (context)" when another context's entity is
+// already displayed (or known) by it.
+std::string display_name(KB& kb, const std::string& name) {
+  auto it = kb.any.find(norm(name));
+  if (it == kb.any.end() || ctx_of(kb, it->second) == kb.cur) return name;
+  return name + " (" + kb.cur + ")";
+}
+std::string new_entity(KB& kb, const std::string& k, const std::string& name) {
+  const std::string d = display_name(kb, name);
+  kb.canon[ck(kb.cur, k)] = d;
+  if (!kb.ent_ctx.count(d)) kb.ent_ctx[d] = kb.cur;
+  note_any(kb, k, d);
+  note_any(kb, norm(d), d);
+  return d;
+}
+// Like lookup, but registers an unknown name as a new canonical entity of the current context (used when ingesting records).
+// A name without a type word joins the one typed entity with the same base ("checkout" -> "Checkout Service"); a new typed
+// name takes in an untyped entity registered earlier under its base, if it is the only typed name with that base. Linking
+// happens within the context, when it is unambiguous at the time: a second typed name with the same base later does not undo it.
 std::string resolve(KB& kb, const std::string& name) {
   std::string k = norm(name);
   if (k.empty()) return name;
-  auto it = kb.canon.find(k);
+  auto it = kb.canon.find(ck(kb.cur, k));
   if (it != kb.canon.end()) return it->second;
   const std::string base = norm_base(name);
   if (base.empty()) {
-    auto t = kb.typed_bases.find(k);
-    if (t != kb.typed_bases.end() && t->second.size() == 1) return kb.canon[k] = *t->second.begin();
-    kb.canon[k] = name;
-    return name;
+    auto t = kb.typed_bases.find(ck(kb.cur, k));
+    if (t != kb.typed_bases.end() && t->second.size() == 1) { note_any(kb, k, *t->second.begin()); return kb.canon[ck(kb.cur, k)] = *t->second.begin(); }
+    return new_entity(kb, k, name);
   }
-  kb.canon[k] = name;
-  auto& typed = kb.typed_bases[base];
-  typed.insert(name);
-  auto u = kb.canon.find(base);
-  if (typed.size() == 1 && u != kb.canon.end() && norm_base(u->second).empty() && u->second != name) add_alias(kb, name, {u->second});
-  return name;
+  const std::string d = new_entity(kb, k, name);
+  auto& typed = kb.typed_bases[ck(kb.cur, base)];
+  typed.insert(d);
+  auto u = kb.canon.find(ck(kb.cur, base));
+  if (typed.size() == 1 && u != kb.canon.end() && norm_base(u->second).empty() && u->second != d) add_alias(kb, d, {u->second});
+  return d;
 }
 
 // Registers a schema 2 record's entities: each alias names the entity's canonical display name (unless the alias already names
-// another entity), and the entity's type and versions are kept.
+// another entity of the context), and the entity's type and versions are kept.
 void add_entities(KB& kb, const J& r) {
   for (auto& e : r.at("entities").a) {
     if (e.t != 'o') continue;  // schema 1: entity names only, registered through tags
@@ -449,8 +491,8 @@ void add_entities(KB& kb, const J& r) {
     for (auto& a : e.at("aliases").a) {
       std::string k = norm(a.s);
       if (k.empty()) continue;
-      auto it = kb.canon.find(k);
-      if (it == kb.canon.end()) kb.canon[k] = name;
+      auto it = kb.canon.find(ck(kb.cur, k));
+      if (it == kb.canon.end()) { kb.canon[ck(kb.cur, k)] = name; note_any(kb, k, name); }
       else if (it->second != name && norm_base(it->second).empty() && !norm_base(name).empty() && norm(it->second) == k) add_alias(kb, name, {it->second});
     }
     const std::string type = e.at("type").s;
@@ -462,18 +504,41 @@ void add_entities(KB& kb, const J& r) {
   }
 }
 
-void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts) {
-  kb.canon[norm(name)] = name;
-  for (auto& a : alts) if (!a.empty()) kb.canon[norm(a)] = name;
-  auto fix = [&](std::string& e) { auto it = kb.canon.find(norm(e)); if (it != kb.canon.end()) e = it->second; };
-  for (auto& f : kb.facts) { for (auto& e : f.ents) fix(e); std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u; }
-  for (auto& e : kb.edges) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
-  for (auto& a : alts) {  // a merged name's type and versions move to the canonical name
+// Makes alts names of `name`, within name's context: statements and relations of that context that named them now name it.
+void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::string>& alts) {
+  const std::string name = kb.ent_ctx.count(name_arg) ? name_arg : lookup(kb, name_arg);
+  const std::string ctx = kb.ent_ctx.count(name) ? kb.ent_ctx[name] : kb.cur;
+  if (!kb.ent_ctx.count(name)) kb.ent_ctx[name] = ctx;
+  std::vector<std::string> merged;  // display names of the context's entities that become this one
+  for (auto& a : alts) {
+    if (a.empty()) continue;
+    auto d = kb.ent_ctx.find(a);
+    if (d != kb.ent_ctx.end() && d->second == ctx) { if (a != name) merged.push_back(a); continue; }
+    auto it = kb.canon.find(ck(ctx, norm(a)));
+    if (it != kb.canon.end() && it->second != name) merged.push_back(it->second);
+  }
+  kb.canon[ck(ctx, norm(name))] = name;
+  note_any(kb, norm(name), name);
+  for (auto& a : alts) if (!a.empty()) { kb.canon[ck(ctx, norm(a))] = name; note_any(kb, norm(a), name); }
+  for (auto& m : merged) {  // every alias of a merged entity now names this one
+    for (auto& kv : kb.canon) if (kv.second == m && kv.first.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) kv.second = name;
+    for (auto& kv : kb.any) if (kv.second == m) kv.second = name;
+  }
+  auto fix = [&](std::string& e) { auto it = kb.canon.find(ck(ctx, norm(e))); if (it != kb.canon.end()) e = it->second; };
+  for (auto& f : kb.facts) {
+    if (f.ctx != ctx) continue;
+    for (auto& e : f.ents) fix(e);
+    std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u;
+    for (auto& a : f.actors) if (kb.ent_ctx.count(a.name)) fix(a.name);
+  }
+  for (auto& e : kb.edges) if (e.ctx == ctx) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
+  for (auto& a : merged) {  // a merged name's type and versions move to the canonical name
     if (a == name) continue;
     auto t = kb.types.find(a);
     if (t != kb.types.end()) { if (!kb.types.count(name)) kb.types[name] = t->second; kb.types.erase(t); }
     auto v = kb.versions.find(a);
     if (v != kb.versions.end()) { for (auto& x : v->second) { auto& vs = kb.versions[name]; if (std::find(vs.begin(), vs.end(), x) == vs.end()) vs.push_back(x); } kb.versions.erase(v); }
+    kb.ent_ctx.erase(a);
   }
   changed(kb);
 }
@@ -499,6 +564,11 @@ std::string prov_json(const J& p, const std::string& ref) {
 
 void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   const std::string ref = r.at("source").at("ref").s, applies = r.at("source").at("applies").s;
+  const J& cx = r.at("source").at("context");  // analyzer 8; older records belong to the default context
+  kb.cur = cx.at("name").t == 's' && !cx.at("name").s.empty() ? cx.at("name").s : "default";
+  const std::string kind = cx.at("kind").t == 's' && !cx.at("kind").s.empty() ? cx.at("kind").s : "operational";
+  if (!kb.ctx_kind.count(kb.cur) || kind == "operational") kb.ctx_kind[kb.cur] = kind;  // any operational source makes it operational
+  kb.src_ctx[ref] = kb.cur;
   for (size_t i = 0; i < kb.facts.size(); i++) if (kb.facts[i].source == ref && kb.facts[i].current) retire(kb, i);
   for (auto& e : kb.edges) if (e.source == ref && e.current) { e.current = false; e.until = kb.seq + 1; }
   Ver v{commit, time, {}, ++kb.seq};
@@ -511,7 +581,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       Fact f;
       f.id = c.at("id").s; f.kind = sec[1]; f.text = c.at("claim").s; f.conf = c.at("confidence").d; f.status = c.at("status").s;
       f.valid_from = c.at("valid_from").s.empty() ? applies : c.at("valid_from").s;
-      f.source = ref; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_json(c.at("provenance"), ref);
+      f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_json(c.at("provenance"), ref);
       f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
       const J& sc = c.at("scope");
       f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s};
@@ -526,7 +596,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       }
       for (auto& x : c.at("actors").a) {
         auto nm = id_names.find(x.at("id").s);
-        f.actors.push_back({nm != id_names.end() ? resolve(kb, nm->second) : lookup(kb, x.at("name").s), x.at("role").s});
+        f.actors.push_back({nm != id_names.end() ? resolve(kb, nm->second) : lookup_in(kb, kb.cur, x.at("name").s), x.at("role").s});
       }
       for (auto& x : c.at("standards").a) f.standards.push_back(x.s);
       // Schema 2: every entity of the statement, by id (named as the record names it); schema 1: the display names in tags.
@@ -543,7 +613,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   for (auto& x : r.at("relationships").a) {
     Edge e;
     e.id = x.at("id").s; e.subj = resolve(kb, x.at("subject").s); e.pred = predicate_of(x.at("predicate").s); e.obj = resolve(kb, x.at("object").s);
-    e.source = ref; e.commit = commit; e.time = time; e.seq = kb.seq; e.prov = prov_json(x.at("provenance"), ref);
+    e.source = ref; e.ctx = kb.cur; e.commit = commit; e.time = time; e.seq = kb.seq; e.prov = prov_json(x.at("provenance"), ref);
     if (x.at("weight").t == 'd') e.weight = x.at("weight").d;
     if (!x.at("direction").s.empty()) e.direction = x.at("direction").s;
     if (!x.at("modality").s.empty()) e.modality = x.at("modality").s;
@@ -552,6 +622,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
     kb.edges.push_back(e);
   }
   kb.vers[ref].push_back(v);
+  kb.cur = "default";
   changed(kb, false);
 }
 
@@ -581,13 +652,13 @@ std::string extras_json(const Fact& f) {
 std::string js(const Fact& f) {
   return "{\"id\":" + q(f.id) + ",\"kind\":" + q(f.kind) + ",\"text\":" + q(f.text) + ",\"confidence\":" + num(f.conf) + ",\"status\":" + q(f.status) +
          ",\"modality\":" + q(f.modality) + extras_json(f) + ",\"scope\":" + scope_json(f.scope) +
-         ",\"entities\":" + strs(f.ents) + ",\"source_ref\":" + q(f.source) + ",\"commit\":" + q(f.commit) + ",\"time\":" + num((double)f.time) +
+         ",\"entities\":" + strs(f.ents) + ",\"context\":" + q(f.ctx) + ",\"source_ref\":" + q(f.source) + ",\"commit\":" + q(f.commit) + ",\"time\":" + num((double)f.time) +
          ",\"provenance\":" + f.prov + "}";
 }
 std::string polarity_json(const Edge& e) { return ",\"polarity\":" + std::string(e.neg() ? "\"negative\",\"negation\":" + q(e.negation) : "\"positive\""); }
 std::string js(const Edge& e) {
   return "{\"id\":" + q(e.id) + ",\"subject\":" + q(e.subj) + ",\"predicate\":" + q(e.pred) + ",\"object\":" + q(e.obj) + ",\"weight\":" + num(e.weight) +
-         ",\"modality\":" + q(e.modality) + polarity_json(e) + ",\"source_ref\":" + q(e.source) +
+         ",\"modality\":" + q(e.modality) + polarity_json(e) + ",\"context\":" + q(e.ctx) + ",\"source_ref\":" + q(e.source) +
          ",\"commit\":" + q(e.commit) + ",\"time\":" + num((double)e.time) + ",\"provenance\":" + e.prov + "}";
 }
 template <class T> std::string js_all(const std::vector<const T*>& v) {
@@ -799,6 +870,9 @@ void finish_scan(Scan& out, const std::vector<const Edge*>& edges, const EdgeJud
     c.unresolved = false; c.resolved_by = it->second.first; c.resolved_kind = it->second.second;
   }
 }
+// A fact's conflict bucket: its wording skeleton within its context. Statements of different contexts never conflict or update
+// one another: a historical "the Ledger held 40 tonnes" does not contradict an engineering "the Ledger holds 2 TB".
+std::string bucket_key(const Fact& f) { return f.ctx + "\x1e" + f.sk.key; }
 // Scan of the given facts (and contradicts edges); scan(kb) scans the current ones. Caveats are context, never compared.
 Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   Timer timer("conflicts");
@@ -809,7 +883,7 @@ Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   std::unordered_map<std::string, int> slot;
   std::vector<std::vector<int>> buckets;  // fact indices, ascending
   for (size_t i = 0; i < cur.size(); i++) {
-    auto it = slot.emplace(cur[i]->sk.key, (int)buckets.size());
+    auto it = slot.emplace(bucket_key(*cur[i]), (int)buckets.size());
     if (it.second) buckets.emplace_back();
     buckets[it.first->second].push_back((int)i);
   }
@@ -851,13 +925,13 @@ const Scan& scan(KB& kb) {
   if (kb.d.scan) return *kb.d.scan;
   Timer timer("conflicts");
   auto& st = kb.d.scan_state;
-  auto skel = [](Fact& f) -> const std::string& { if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; } return f.sk.key; };
+  auto skel = [](Fact& f) { if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; } return bucket_key(f); };
   std::set<std::string> dirty;
   if (!st) st = std::make_shared<ScanState>();
   for (int i : st->retired) {
     Fact& f = kb.facts[i];
     if (!f.sk_ok) continue;  // never scanned
-    auto it = st->buckets.find(f.sk.key);
+    auto it = st->buckets.find(bucket_key(f));
     if (it == st->buckets.end()) continue;
     auto& m = it->second.members;
     auto pos = std::lower_bound(m.begin(), m.end(), i);
@@ -866,7 +940,7 @@ const Scan& scan(KB& kb) {
   for (size_t i = st->nfacts; i < kb.facts.size(); i++) {
     Fact& f = kb.facts[i];
     if (!f.current || f.kind == "caveat") continue;  // caveats are context, never compared
-    const std::string& k = skel(f);
+    const std::string k = skel(f);
     st->buckets[k].members.push_back((int)i);
     dirty.insert(k);
   }
@@ -985,23 +1059,46 @@ long fact_day(const Fact& f) {
   if (src < 0) src = day_of(f.scope.time);  // only a start is known
   return src;
 }
-// Observations nothing replaced (an update) or retracted ("no longer") that are older than `after` days at `as_of`.
-std::vector<Soft> aging(KB& kb, const Scan& sc, long as_of, long after) {
+// The newest day each operational context's statements reach: what "now" is for that context when no date is given, so a
+// context whose notes stopped in 2023 is not aged against another that runs to 2025. Reference contexts (historical articles,
+// archives) record the past on purpose: they have no "now", and nothing in them ages or expires.
+std::map<std::string, long> newest_days(KB& kb) {
+  std::map<std::string, long> n;
+  for (auto& f : kb.facts)
+    if (f.current && !is_reference(kb, f.ctx)) { auto it = n.emplace(f.ctx, -1).first; it->second = std::max(it->second, fact_day(f)); }
+  return n;
+}
+// The newest day over the operational contexts (-1 if none has a date).
+long newest_day(KB& kb) {
+  long n = -1;
+  for (auto& kv : newest_days(kb)) n = std::max(n, kv.second);
+  return n;
+}
+// The day a statement is judged at: the date asked for, else the newest day of its own context; -1 for a reference context.
+struct AsOf {
+  long given = -1;
+  std::map<std::string, long> per;
+  AsOf(KB& kb, long given_day, bool given_set) { if (given_set) given = given_day; else per = newest_days(kb); set = given_set; }
+  bool set = false;
+  long day(const KB& kb, const Fact& f) const {
+    if (is_reference(kb, f.ctx)) return -1;
+    if (set) return given;
+    auto it = per.find(f.ctx);
+    return it == per.end() ? -1 : it->second;
+  }
+};
+// Observations nothing replaced (an update) or retracted ("no longer") that are older than `after` days at their context's day.
+std::vector<Soft> aging(KB& kb, const Scan& sc, const AsOf& as_of, long after) {
   std::set<const Fact*> replaced;
   for (auto& o : sc.overrides) replaced.insert(o.older);
   for (auto& r : sc.retractions) if (r.older_fact) replaced.insert(r.older_fact);
   std::vector<Soft> out;
   for (auto& f : kb.facts) {
     if (!f.current || f.kind != "claim" || f.modality != "observed" || replaced.count(&f)) continue;
-    long d = fact_day(f);
-    if (d >= 0 && as_of - d > after) out.push_back({&f, as_of - d});
+    const long now = as_of.day(kb, f), d = fact_day(f);
+    if (now >= 0 && d >= 0 && now - d > after) out.push_back({&f, now - d});
   }
   return out;
-}
-long newest_day(KB& kb) {
-  long n = -1;
-  for (auto& f : kb.facts) if (f.current) n = std::max(n, fact_day(f));
-  return n;
 }
 std::string supersessions_json(KB& kb, const std::string& after_arg, const std::string& as_of_arg) {
   auto s = supersessions(kb);
@@ -1024,7 +1121,7 @@ std::string supersessions_json(KB& kb, const std::string& after_arg, const std::
   const long after = after_arg.empty() ? 365 : atol(after_arg.c_str());
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
   if (as_of >= 0)
-    for (auto& x : aging(kb, sc, as_of, after))
+    for (auto& x : aging(kb, sc, AsOf(kb, as_of, !as_of_arg.empty()), after))
       soft.push_back("{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
   return "{\"supersedes\":" + arr(o) + ",\"stale\":" + strs(s.stale) + ",\"hard\":" + arr(hard) + ",\"soft\":" + arr(soft) +
          ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") + ",\"stale_after_days\":" + std::to_string(after) + "}";
@@ -1575,6 +1672,7 @@ bool inside(const Interval& x, const Interval& y) {  // x within y
   return lo_ok && hi_ok;
 }
 bool scopes_meet(const Fact& a, const Fact& b) {
+  if (a.ctx != b.ctx) return false;  // a rule binds the statements of its own context only
   for (auto d : {&Scope::region, &Scope::env, &Scope::client, &Scope::pop, &Scope::cond})
     if (!(a.scope.*d).empty() && !(b.scope.*d).empty() && lower(a.scope.*d) != lower(b.scope.*d)) return false;
   return same_slice(slice(a), slice(b));
@@ -1669,8 +1767,8 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
   for (auto& f : kb.facts) {
     if (f.kind == "caveat") continue;
     if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; }
-    auto& b = buckets[f.sk.key];
-    if (b.empty()) order.push_back(f.sk.key);
+    auto& b = buckets[bucket_key(f)];
+    if (b.empty()) order.push_back(bucket_key(f));
     b.push_back(&f);
   }
   struct Life { Conf c; long opened, closed; const Fact* by = nullptr; const char* how = ""; long settled = kForever; };
@@ -1957,7 +2055,7 @@ std::string diff_conf_key(const Conf& c) {
 std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (auto* st : {&A, &B}) for (Fact* f : st->facts) if (!f->sk_ok) { f->sk = skeleton(f->text, f->scope); f->sk_ok = true; }
   auto id_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + f->text; };
-  auto sk_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + f->sk.key; };
+  auto sk_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + bucket_key(*f); };
   std::map<std::string, std::vector<const Fact*>> in_b;
   for (Fact* f : B.facts) in_b[id_key(f)].push_back(f);
   std::vector<const Fact*> gone, fresh;
@@ -2199,7 +2297,7 @@ std::string select(KB& kb, const std::string& spec_arg) {
   static const std::set<std::string> keys = {"entity", "ids", "kind", "predicate", "modality", "polarity", "source", "text", "min_confidence", "min_effective_confidence",
                                              "effective_confidence_below", "qualified", "grounded", "actor", "actor_role", "standard", "has_conflict", "conflict_type",
                                              "conflict_status", "superseded", "outdated", "violates_rule", "expired", "aging", "stale_after_days", "date",
-                                             "stale_dependency", "scope", "unscoped", "as_of", "added_between", "reachable_from", "limit"};
+                                             "stale_dependency", "scope", "unscoped", "as_of", "added_between", "reachable_from", "limit", "context"};
   bool want_facts = true, want_edges = true;
   for (auto& kv : j.o) {
     if (!keys.count(kv.first)) return "{\"error\":\"unknown filter\",\"key\":" + q(kv.first) + "}";
@@ -2222,6 +2320,8 @@ std::string select(KB& kb, const std::string& spec_arg) {
   const long day = j.at("date").t == 's' ? day_of(j.at("date").s) : newest_day(kb);
   if (j.at("date").t == 's' && day < 0) return "{\"error\":\"bad date\",\"date\":" + q(j.at("date").s) + "}";
   const long stale_after = j.at("stale_after_days").t == 'd' ? (long)j.at("stale_after_days").d : 365;
+  const AsOf at(kb, day, j.at("date").t == 's');
+  const std::set<std::string> ctxs = list(j.at("context"));
   // The state: now, as of a commit, or what was added between two.
   State st;
   if (j.at("as_of").t == 's') {
@@ -2312,6 +2412,7 @@ std::string select(KB& kb, const std::string& spec_arg) {
       if (j.at("modality").t == 's') { if (f->modality != j.at("modality").s) continue; why.push_back("modality " + f->modality); }
       if (!pol.empty()) { if ((pol == "negative") != !f->negation.empty()) continue; why.push_back("polarity " + pol + (f->negation.empty() ? "" : " (" + f->negation + ")")); }
       if (j.at("source").t == 's') { if (f->source != j.at("source").s) continue; why.push_back("source " + f->source); }
+      if (!ctxs.empty()) { if (!ctxs.count(f->ctx)) continue; why.push_back("context " + f->ctx); }
       if (j.at("text").t == 's') { if (!fold_has(f->text, j.at("text").s)) continue; why.push_back("text contains \"" + j.at("text").s + "\""); }
       if (j.at("min_confidence").t == 'd') { if (f->conf + 1e-9 < j.at("min_confidence").d) continue; why.push_back("confidence " + num(f->conf) + " >= " + num(j.at("min_confidence").d)); }
       if (j.at("unscoped").t == 'b') { if ((scope_json(f->scope) == "{}") != (j.at("unscoped").d != 0)) continue; why.push_back(j.at("unscoped").d != 0 ? "no scope" : "scope " + scope_json(f->scope)); }
@@ -2393,16 +2494,17 @@ std::string select(KB& kb, const std::string& spec_arg) {
         } else why.push_back("breaks no rule");
       }
       if (int v = flag("expired"); v >= 0) {
-        const long end = day >= 0 && !f->scope.time.empty() ? window_end(f->scope.time) : -1;
-        const bool gone = end >= 0 && end <= day;
+        const long fday = at.day(kb, *f);
+        const long end = fday >= 0 && !f->scope.time.empty() ? window_end(f->scope.time) : -1;
+        const bool gone = end >= 0 && end <= fday;
         if (gone != (v == 1)) continue;
         why.push_back(gone ? "window " + f->scope.time + " ended " + civil_from_days(end) : "not expired");
       }
       if (int v = flag("aging"); v >= 0) {
-        const long d = fact_day(*f);
-        const bool old = day >= 0 && f->kind == "claim" && f->modality == "observed" && !replaced.count(f) && d >= 0 && day - d > stale_after;
+        const long d = fact_day(*f), fday = at.day(kb, *f);
+        const bool old = fday >= 0 && f->kind == "claim" && f->modality == "observed" && !replaced.count(f) && d >= 0 && fday - d > stale_after;
         if (old != (v == 1)) continue;
-        why.push_back(old ? "observed " + std::to_string(day - d) + " days before " + civil_from_days(day) : "not aging");
+        why.push_back(old ? "observed " + std::to_string(fday - d) + " days before " + civil_from_days(fday) : "not aging");
       }
       const Qual& qu = qualify(g, *f);
       std::string guard_list;
@@ -2438,6 +2540,7 @@ std::string select(KB& kb, const std::string& spec_arg) {
       if (j.at("modality").t == 's') { if (e->modality != j.at("modality").s) continue; why.push_back("modality " + e->modality); }
       if (!pol.empty()) { if ((pol == "negative") != e->neg()) continue; why.push_back("polarity " + pol + (e->neg() ? " (" + e->negation + ")" : "")); }
       if (j.at("source").t == 's') { if (e->source != j.at("source").s) continue; why.push_back("source " + e->source); }
+      if (!ctxs.empty()) { if (!ctxs.count(e->ctx)) continue; why.push_back("context " + e->ctx); }
       if (j.at("text").t == 's') { if (!fold_has(edge_text(*e), j.at("text").s)) continue; why.push_back("text contains \"" + j.at("text").s + "\""); }
       if (j.at("min_confidence").t == 'd') { if (e->weight + 1e-9 < j.at("min_confidence").d) continue; why.push_back("strength " + num(e->weight) + " >= " + num(j.at("min_confidence").d)); }
       if (!reach.empty()) { if (!reach.count(e->subj) && !reach.count(e->obj)) continue; why.push_back("touches " + (reach.count(e->subj) ? e->subj : e->obj) + ", reachable from " + reach_start); }
@@ -2475,6 +2578,7 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
   const double low = low_arg.empty() ? 0.5 : atof(low_arg.c_str());
   const long stale_after = stale_arg.empty() ? 365 : atol(stale_arg.c_str());
+  const AsOf at(kb, as_of, !as_of_arg.empty());
   const Scan& sc = scan(kb);
   auto sup = supersessions(kb);
   const std::set<std::string> stale(sup.stale.begin(), sup.stale.end());
@@ -2499,9 +2603,9 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
       if (why.empty()) for (auto& e : f.ents) if (stale.count(e)) { why = e + " is superseded"; break; }
       if (!why.empty()) superseded.push_back("{\"fact\":" + js(f) + ",\"why\":" + q(why) + "}");
     }
-    if (as_of >= 0 && !f.scope.time.empty()) {
+    if (at.day(kb, f) >= 0 && !f.scope.time.empty()) {
       long end = window_end(f.scope.time);
-      if (end >= 0 && end <= as_of) expired.push_back("{\"fact\":" + js(f) + ",\"window\":" + q(f.scope.time) + ",\"ended\":" + q(civil_from_days(end)) + "}");
+      if (end >= 0 && end <= at.day(kb, f)) expired.push_back("{\"fact\":" + js(f) + ",\"window\":" + q(f.scope.time) + ",\"ended\":" + q(civil_from_days(end)) + "}");
     }
   }
   int definite = 0;
@@ -2512,7 +2616,7 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   for (auto& n : names) if (!mentioned.count(n)) orphans.push_back(q(n));
   std::vector<std::string> deps;
   for (auto& d : stale_deps(kb)) deps.push_back(d.second);
-  if (as_of >= 0) for (auto& x : aging(kb, sc, as_of, stale_after)) aged.push_back("{\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
+  if (as_of >= 0) for (auto& x : aging(kb, sc, at, stale_after)) aged.push_back("{\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
   int cur = 0, cedges = 0;
   for (auto& f : kb.facts) cur += f.current;
   for (auto& e : kb.edges) cedges += e.current;
@@ -2608,12 +2712,47 @@ std::string explain(KB& kb, const std::string& id) {
          ",\"proof\":" + proof_json(p, f->text) + "}";
 }
 
+// ---- contexts: the bodies of knowledge the store holds side by side ----
+// Per context: its kind, sources, current statements, relations and entities, and the day it reaches (operational contexts;
+// reference ones have no "now"). homonyms: names that several contexts use, each context's entity kept apart.
+std::string contexts_json(KB& kb) {
+  struct C { std::set<std::string> sources, ents; int facts = 0, edges = 0; };
+  std::map<std::string, C> cs;
+  for (auto& kv : kb.src_ctx) cs[kv.second].sources.insert(kv.first);
+  for (auto& f : kb.facts) if (f.current) cs[f.ctx].facts++;
+  for (auto& e : kb.edges) if (e.current) cs[e.ctx].edges++;
+  for (auto& kv : kb.ent_ctx) cs[kv.second].ents.insert(kv.first);
+  const auto days = newest_days(kb);
+  std::vector<std::string> o;
+  for (auto& [name, c] : cs) {
+    auto d = days.find(name);
+    o.push_back("{\"name\":" + q(name) + ",\"kind\":" + q(is_reference(kb, name) ? "reference" : "operational") +
+                ",\"sources\":" + strs(std::vector<std::string>(c.sources.begin(), c.sources.end())) + ",\"facts\":" + std::to_string(c.facts) +
+                ",\"relationships\":" + std::to_string(c.edges) + ",\"entities\":" + std::to_string(c.ents.size()) +
+                ",\"as_of\":" + (d != days.end() && d->second >= 0 ? q(civil_from_days(d->second)) : "null") + "}");
+  }
+  std::map<std::string, std::map<std::string, std::string>> by;  // normalized name -> context -> entity
+  for (auto& kv : kb.canon) {
+    const size_t cut = kv.first.find('\x1f');
+    const std::string ctx = kv.first.substr(0, cut), k = kv.first.substr(cut + 1);
+    if (norm(kv.second) == k || norm(kv.second) == k + " " + norm(ctx)) by[k].emplace(ctx, kv.second);  // display names, not every alias
+  }
+  std::vector<std::string> h;
+  for (auto& [k, m] : by) {
+    if (m.size() < 2) continue;
+    std::vector<std::string> es;
+    for (auto& [ctx, ent] : m) es.push_back("{\"context\":" + q(ctx) + ",\"entity\":" + q(ent) + "}");
+    h.push_back("{\"name\":" + q(k) + ",\"entities\":" + arr(es) + "}");
+  }
+  return "{\"contexts\":" + arr(o) + ",\"homonyms\":" + arr(h) + "}";
+}
+
 // ---- question answering: deterministic intent routing over the primitives above ----
 std::string ask(KB& kb, const std::string& question) {
   const std::string lq = lower(question), nq = " " + norm(question) + " ";
   std::string ent;
   size_t best = 0;
-  for (auto& kv : kb.canon)
+  for (auto& kv : kb.any)
     if (kv.first.size() > best && nq.find(" " + kv.first + " ") != std::string::npos) { ent = kv.second; best = kv.first.size(); }
   std::vector<std::string> evs;
   std::set<std::string> evseen;
@@ -2701,7 +2840,7 @@ std::string ask(KB& kb, const std::string& question) {
     }
     const long as_of = newest_day(kb);
     if (as_of >= 0)
-      for (auto& x : aging(kb, sc, as_of, 365)) {
+      for (auto& x : aging(kb, sc, AsOf(kb, as_of, false), 365)) {
         if (!ent.empty() && !has_ent(*x.f, ent)) continue;
         answer += (answer.empty() ? "" : " ") + std::string("Aging: \"") + x.f->text + "\" [" + x.f->source + "] is " + std::to_string(x.age) + " days old.";
         cite(x.f->id + x.f->source, ev(*x.f));
@@ -2997,6 +3136,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   auto A = [&](size_t n, size_t limit = 99) { auto v = split(arg, limit); v.resize(std::max(v.size(), n)); return v; };
 
   if (op == "reset") { g_kb = KB(); g_has_fork = false; return "{\"ok\":true}"; }
+  if (op == "contexts") return contexts_json(*kb);
   if (op == "alias") { auto v = split(arg, 99); add_alias(*kb, v[0], std::vector<std::string>(v.begin() + 1, v.end())); return "{\"ok\":true}"; }
   if (op == "add" || op == "ingest") {
     // add: commit \t time \t record-json     ingest: ref \t commit \t time \t raw-text (analyzed here, then added)
@@ -3034,7 +3174,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     std::vector<std::string> aliases;
     for (auto f : s.facts) { (f->kind == "claim" ? cl : f->kind == "decision" ? de : ca).push_back(f); srcs.insert(f->source); }
     for (auto x : s.edges) srcs.insert(x->source);
-    for (auto& kv : kb->canon) if (kv.second == e) aliases.push_back(kv.first);
+    for (auto& kv : kb->canon) if (kv.second == e) aliases.push_back(kv.first.substr(kv.first.find('\x1f') + 1));
     auto ty = kb->types.find(e);
     auto vs = kb->versions.find(e);
     return "{\"entity\":" + q(e) + ",\"id\":" + q(canon_id(e)) + ",\"type\":" + q(ty == kb->types.end() ? "unknown" : ty->second) +

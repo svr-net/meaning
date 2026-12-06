@@ -23,7 +23,7 @@ const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 // from their stored sources. If this test fails because you changed the analyzer on purpose, bump kAnalyzerVersion in
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
-const PINNED = { analyzer: '7', fingerprint: '80e2b0733d06c4af' };
+const PINNED = { analyzer: '8', fingerprint: '01750e41225d236d' };
 // One of each structured format the analyzer lowers (formats.cpp), plus questions and parentheses in prose.
 const STRUCTURED = [
   ['service,owner,latency_ms,region,depends_on,status,deprecated\nCheckout Service,Team Alpha,250,EU,"Ledger DB; Redis Cache",Degraded,false\n' +
@@ -98,6 +98,19 @@ for (const [bn, analyze] of Object.entries(backends)) {
     assert.equal(analyze('a,b\n1,2\n3,4').source.format, 'table');
     assert.equal(analyze('2025-01-01 INFO start\n2025-01-02 WARN x').source.format, 'log');
     assert.equal(analyze('   ').source.format, 'empty');
+  });
+  t(`${bn}: source context: declared by a Context line (not a claim), inferred for historical accounts, else the default`, () => {
+    const d = analyze('Context: Roman history\nThe Ledger holds 40 tonnes.\n');
+    assert.deepEqual(d.source.context, { name: 'roman history', kind: 'reference', basis: 'declared' });
+    assert.deepEqual(d.claims.map(c => c.claim), ['The Ledger holds 40 tonnes.']);
+    assert.deepEqual(analyze('Domain: Payments (operational)\nCheckout Service uses Ledger DB.\n').source.context, { name: 'payments', kind: 'operational', basis: 'declared' });
+    assert.equal(analyze('Context: Field notes (archive)\nThe dam is full.\n').source.context.kind, 'reference');
+    const h = analyze('The Mint was founded in 1820 by the Senate. The Mint was closed in 1902.\n');
+    assert.deepEqual(h.source.context, { name: 'history', kind: 'reference', basis: 'inferred' });
+    // Past tense alone is not history: incident notes date by ISO dates and clock times, and name engineering entities.
+    assert.equal(analyze('On 2024-05-01 the cache failed at 03:00. We rolled back in 2024.\n').source.context.name, 'default');
+    assert.equal(analyze('Checkout Service was down in 2019. It was restored in 2019.\n').source.context.name, 'default');
+    assert.deepEqual(analyze('Checkout Service uses Redis.\n').source.context, { name: 'default', kind: 'operational', basis: 'inferred' });
   });
   t(`${bn}: quotes escaped / valid JSON`, () => assert.equal(analyze('He said "hi" \\ there.\n').claims[0].claim, 'He said "hi" \\ there.'));
   t(`${bn}: analyzer output is pinned to its version`, () => {
