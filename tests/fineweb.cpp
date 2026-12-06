@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
   Parser p(body);
   J j = p.all();
   if (!p.ok || j.at("rows").t != 'a') { fprintf(stderr, "fineweb: not a datasets-server rows answer: %.200s\n", body.c_str()); return 1; }
-  mkdir(dir.c_str(), 0755);
+  for (size_t i = 1; i <= dir.size(); i++) if (i == dir.size() || dir[i] == '/') mkdir(dir.substr(0, i).c_str(), 0755);  // mkdir -p
   std::string index = "[";
   int n = 0;
   for (auto& r : j.at("rows").a) {

@@ -422,6 +422,7 @@ std::string ctx_of(const KB& kb, const std::string& ent) { auto it = kb.ent_ctx.
 // several contexts use means the operational context's entity (the first registered among equals); "Ledger (history)" names
 // the other.
 std::string lookup(const KB& kb, const std::string& name) {
+  if (kb.ent_ctx.count(name)) return name;  // a name exactly as an entity is listed means that entity
   auto it = kb.any.find(norm(name));
   return it == kb.any.end() ? name : it->second;
 }

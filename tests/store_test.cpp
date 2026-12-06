@@ -1,0 +1,525 @@
+// The git store suite: stream documents into the libgit2 store (src/store.cpp, called through its C API exactly as the wasm
+// wrapper calls it), read them back, and cross-check every repository with the real `git` CLI. Uses the FineWeb-Edu documents
+// in tests/data/fineweb-edu plus built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
+#include "../src/store.cpp"
+#include "check.hpp"
+#include "docs.hpp"
+#include <regex>
+#include <cstdlib>
+
+namespace store_test {
+using namespace check;
+
+// ---- the store API, as meaning.js wraps it ----
+std::string err() { return store_error(); }
+std::string out(const char* p) { return p ? std::string(p, (size_t)store_ret_len()) : "error: " + err(); }
+bool opened = false;
+void close() { if (opened) store_close(); opened = false; }
+bool open(const std::string& path) { close(); opened = store_open(path.c_str()) == 0; return opened; }
+// Selects a branch for one call ("" = HEAD), as store.on(name) does.
+struct On { int rc; explicit On(const std::string& b) : rc(store_use(b.c_str())) {} ~On() { store_use(""); } };
+
+// Puts a source in chunks of `chunk` bytes (0: one chunk); returns the commit, "unchanged" or "error: <message>".
+std::string put(const std::string& ref, const std::string& text, const std::string& branch = "", size_t chunk = 0) {
+  On on(branch);
+  if (on.rc < 0 || store_put_begin(ref.c_str()) < 0) return "error: " + err();
+  const size_t step = chunk ? chunk : std::max<size_t>(text.size(), 1);
+  for (size_t i = 0; i < text.size(); i += step)
+    if (store_put_chunk(text.data() + i, (int)std::min(step, text.size() - i)) < 0) return "error: " + err();
+  return out(store_put_end());
+}
+J get(const std::string& ref, const std::string& branch = "") { On on(branch); const char* p = store_get(ref.c_str()); return p ? parse(p) : J(); }
+J source(const std::string& ref, const std::string& branch = "") { On on(branch); const char* p = store_source(ref.c_str()); return p ? str(std::string(p, (size_t)store_ret_len())) : J(); }
+std::string reanalyze(const std::string& ref = "") { return out(store_reanalyze(ref.c_str())); }
+std::vector<J> list(const std::string& branch = "") {
+  On on(branch);
+  std::vector<J> v;
+  if (store_list_begin() < 0) return v;
+  for (const char* o; (o = store_next());) v.push_back(parse(o));
+  return v;
+}
+struct Version { std::string commit; long time; };
+std::vector<Version> log(const std::string& ref, const std::string& branch = "") {
+  On on(branch);
+  std::vector<Version> v;
+  if (on.rc < 0 || store_log_begin(ref.c_str()) < 0) return v;
+  for (const char* o; (o = store_next());) { std::string s = o; size_t sp = s.find(' '); v.push_back({s.substr(0, sp), atol(s.c_str() + sp + 1)}); }
+  return v;
+}
+std::vector<std::string> commits(const std::vector<Version>& v) { std::vector<std::string> o; for (auto& x : v) o.push_back(x.commit); return o; }
+J reason_load(const std::string& branch = "") { On on(branch); const char* p = store_reason_load(); return p ? parse(p) : J(); }
+std::string branch(const std::string& name, const std::string& from = "") { return out(store_branch_create(name.c_str(), from.c_str())); }
+std::string delete_branch(const std::string& name) { return store_branch_delete(name.c_str()) < 0 ? "error: " + err() : "ok"; }
+J branches() { return parse(out(store_branches())); }
+J whatif(const std::string& name) { const char* p = store_whatif(name.c_str()); return p ? parse(p) : J(); }
+J merge(const std::string& name, bool force = false) { const char* p = store_merge(name.c_str(), force ? 1 : 0); return p ? parse(p) : J(); }
+
+// ---- the reasoner, as meaning.reason(op, ...args) calls it ----
+J R(const std::string& op, std::initializer_list<std::string> args = {}) { return parse(reason_impl(op, join(std::vector<std::string>(args), "\t"))); }
+
+// ---- the filesystem and the git CLI ----
+std::string tmp(const char* name) {
+  const char* base = getenv("TMPDIR");
+  std::string t = std::string(base && *base ? base : "/tmp") + "/" + name + "XXXXXX";
+  std::vector<char> b(t.begin(), t.end()); b.push_back(0);
+  return mkdtemp(b.data()) ? std::string(b.data()) : t;
+}
+std::string shq(const std::string& s) { std::string o = "'"; for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c); return o + "'"; }
+void rm(const std::string& dir) { if (system(("rm -rf " + shq(dir)).c_str()) != 0) printf("  (could not remove %s)\n", dir.c_str()); }
+void write_file(const std::string& path, const std::string& data) { FILE* f = fopen(path.c_str(), "wb"); if (f) { fwrite(data.data(), 1, data.size(), f); fclose(f); } }
+// git -C dir ...: its trimmed stdout; a failing command is a failed check.
+std::string git_at(int line, const std::string& dir, std::initializer_list<std::string> args) {
+  std::string cmd = "git -C " + shq(dir) + " -c user.name=e2e -c user.email=e2e@localhost";
+  for (auto& a : args) cmd += " " + shq(a);
+  FILE* p = popen((cmd + " 2>&1").c_str(), "r");
+  std::string o;
+  if (p) { char b[65536]; size_t k; while ((k = fread(b, 1, sizeof b, p)) > 0) o.append(b, k); }
+  const int status = p ? pclose(p) : -1;
+  if (status != 0) fail(line, cmd + " exited " + std::to_string(status) + ": " + brief(o));
+  size_t a = o.find_first_not_of(" \t\r\n"), z = o.find_last_not_of(" \t\r\n");
+  return a == std::string::npos ? "" : o.substr(a, z - a + 1);
+}
+#define GIT(dir, ...) git_at(__LINE__, dir, {__VA_ARGS__})
+std::vector<std::string> lines(const std::string& s) { std::vector<std::string> v; size_t a = 0; for (size_t b; (b = s.find('\n', a)) != std::string::npos; a = b + 1) v.push_back(s.substr(a, b - a)); v.push_back(s.substr(a)); return v; }
+bool is_commit(const std::string& s) { if (s.size() != 40) return false; for (char c : s) if (!isxdigit((unsigned char)c) || isupper((unsigned char)c)) return false; return true; }
+bool re(const std::string& s, const char* pat) { return std::regex_search(s, std::regex(pat, std::regex::ECMAScript)); }
+std::vector<std::string> refs_of(const std::vector<J>& v) { std::vector<std::string> o; for (auto& r : v) o.push_back(S(r, "source.ref")); return o; }
+std::vector<std::string> sorted(std::vector<std::string> v) { std::sort(v.begin(), v.end()); return v; }
+std::string analyzer() { return S(parse(analyze_impl("x", "")), "source.analyzer"); }
+J& mut(J& j, const std::string& k) { for (auto& m : j.o) if (m.first == k) return m.second; j.t = 'o'; j.o.push_back({k, J()}); return j.o.back().second; }
+void drop(J& j, const std::string& k) { j.o.erase(std::remove_if(j.o.begin(), j.o.end(), [&](const std::pair<std::string, J>& m) { return m.first == k; }), j.o.end()); }
+std::string edge3(const J& e) { return S(e, "subject") + " " + S(e, "predicate") + " " + S(e, "object"); }
+
+// One repository the first tests share, as e2e.mjs did.
+const std::string& repo() { static const std::string r = tmp("meaning-e2e-"); return r; }
+const docs::Docs& DOCS() { return docs::all(); }
+std::string revised() { return DOCS()[docs::A()].second + " Policy X supersedes Policy Y."; }
+
+TEST("store: put every document, then identical re-put is unchanged") {
+  printf("# store: %zu documents (%zu fineweb-edu)\n", DOCS().size(), DOCS().size() - 7);
+  OK(open(repo()), err());
+  for (auto& d : DOCS()) OK(is_commit(put(d.first, d.second)), d.first);
+  for (auto& d : DOCS()) EQS(put(d.first, d.second), "unchanged", d.first);
+}
+TEST("store: chunked put (split multi-byte chars) equals one put") {
+  const std::string& text = DOCS()[docs::A() + 1].second;
+  EQS(put("builtin-utf8", text, "", 7), "unchanged");
+  EQS(put("builtin-utf8", text, "", 5), "unchanged");
+  EQS(put("builtin-utf8", text, "", 1), "unchanged");
+}
+TEST("store: second version of a source is a new commit and shows in log") {
+  OK(is_commit(put("builtin-a", revised())));
+  EQN(log("builtin-a").size(), 2);
+  OK(some(at(get("builtin-a"), "relationships"), [](const J& x) { return S(x, "predicate") == "supersedes"; }));
+  OK(get("missing").t == 'n');
+}
+TEST("store: list streams the latest record per source") {
+  auto items = list();
+  EQN(items.size(), DOCS().size());
+  std::vector<std::string> want; for (auto& d : DOCS()) want.push_back(d.first);
+  EQJ(jstrs(sorted(refs_of(items))), jstrs(sorted(want)));
+}
+
+// Entity ids: letters and digits in parts joined by "." and "-" (non-ASCII bytes are letters of UTF-8 text).
+bool id_ok(const std::string& id) {
+  if (id.empty()) return false;
+  char prev = '-';
+  for (unsigned char c : id) {
+    const bool word = isalnum(c) || c >= 0x80;
+    if (!word && c != '.' && c != '-') return false;
+    if (!word && prev != 0) return false;  // a separator follows a word character
+    prev = word ? 0 : (char)c;
+  }
+  return prev == 0;
+}
+std::string squash(const std::string& s) {
+  std::string o; bool sp = false;
+  for (unsigned char c : s) { if (isspace(c)) { if (!sp) o += ' '; sp = true; } else { o += (char)c; sp = false; } }
+  return o;
+}
+TEST("store: every stored record follows schema 3: canonical entities, modality, polarity, scope, quantities, actors, standards, typed relations, exact provenance") {
+  const std::string an = analyzer();
+  const std::vector<std::string> TYPES = {"service", "api", "datastore", "cache", "queue", "job", "application", "team", "policy", "infrastructure", "system", "model", "process", "library", "person", "standard", "organization", "unknown"};
+  const std::vector<std::string> MODALITY = {"observed", "decided", "proposal", "hypothetical", "rule", "caveat"}, SCOPE = {"time_window", "region", "environment", "client", "population", "condition"};
+  const std::vector<std::string> ROLES = {"owner", "approver", "author", "flagged_by", "decided_by", "proposed_by"}, CMP = {"=", "<", "<=", ">", ">="};
+  const std::vector<std::string> STANDARDS = {"PCI DSS", "GDPR", "HIPAA", "SOC 2", "ISO 27001", "CCPA", "SOX", "FedRAMP", "NIST", "WCAG", "PSD2", "SLA", "SLO"};
+  const std::vector<std::string> PREDS = {"depends_on", "blocks", "mitigates", "supersedes", "constrains", "contradicts", "measures", "part_of", "uses", "owns", "calls"};
+  auto in = [](const std::vector<std::string>& v, const std::string& s) { return std::find(v.begin(), v.end(), s) != v.end(); };
+  int negative = 0, quantities = 0, actors = 0, statements = 0;
+  auto polar = [&](const J& x, const std::string& ref) {  // a negative statement or relation names its negation word; a positive one has none
+    OK(S(x, "polarity") == "positive" || S(x, "polarity") == "negative", ref + ": polarity " + S(x, "polarity"));
+    EQN(S(x, "polarity") == "negative", at(x, "negation").t == 's' && !S(x, "negation").empty(), ref + ": negation of " + js(x));
+  };
+  for (const J& r : list()) {
+    const std::string ref = S(r, "source.ref"), src = source(ref).s;
+    EQS(S(r, "source.analyzer"), an, ref); EQS(S(r, "source.schema_version"), "3", ref);
+    std::vector<std::string> ids; for (auto& e : at(r, "entities").a) ids.push_back(S(e, "id"));
+    std::vector<std::string> uniq = sorted(ids); uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+    EQJ(jstrs(ids), jstrs(uniq), ref + ": entity ids unique and sorted");
+    for (auto& e : at(r, "entities").a) {
+      OK(id_ok(S(e, "id")), ref + ": " + S(e, "id")); OK(in(TYPES, S(e, "type")), ref + ": type " + S(e, "type"));
+      OK(!S(e, "name").empty() && at(e, "aliases").a.size() >= 1, ref);
+    }
+    auto span = [&](const J& p) { size_t o = (size_t)D(p, "offset"), n = (size_t)D(p, "length"); return o <= src.size() ? squash(src.substr(o, n)) : std::string(); };
+    const bool prose = S(r, "source.format") == "text" || S(r, "source.format") == "diff";
+    for (const char* kind : {"claims", "decisions", "caveats"})
+      for (const J& c : at(r, kind).a) {
+        statements++;
+        OK(in(MODALITY, S(c, "modality")), ref + ": modality " + S(c, "modality"));
+        for (auto& m : at(c, "scope").o) OK(in(SCOPE, m.first) && m.second.t == 's' && !m.second.s.empty(), ref + ": scope " + js(at(c, "scope")));
+        for (auto& i : at(c, "entity_ids").a) OK(in(ids, i.s), ref + ": " + i.s);
+        EQN(at(c, "tags").a.size(), at(c, "entity_ids").a.size(), ref);
+        if (prose) EQS(span(at(c, "provenance")), S(c, "claim"), ref + ": provenance of " + S(c, "claim"));
+        else OK(span(at(c, "provenance")).size() > 0 && has(c, "origin"), ref + ": structured provenance of " + S(c, "claim"));
+        polar(c, ref); if (S(c, "polarity") == "negative") negative++;
+        for (auto& q : at(c, "quantities").a) {  // each figure is quoted from the statement, in a known unit, with its value in the base unit
+          quantities++;
+          OK(contains(S(c, "claim"), S(q, "text")), ref + ": " + S(q, "text") + " in " + S(c, "claim")); OK(in(CMP, S(q, "comparator")), ref);
+          OK(at(q, "value").t == 'd' && at(q, "base_value").t == 'd' && std::isfinite(D(q, "value")) && !S(q, "unit").empty() && !S(q, "base_unit").empty(), ref + ": " + js(q));
+          if (S(q, "unit") == S(q, "base_unit")) EQN(D(q, "base_value"), D(q, "value"), ref);
+        }
+        OK(!has(c, "quantities") || at(c, "quantities").a.size(), ref);
+        for (auto& a : at(c, "actors").a) {
+          actors++;
+          OK(in(ROLES, S(a, "role")), ref + ": role " + S(a, "role"));
+          OK(!S(a, "name").empty() && (in(ids, S(a, "id")) || (S(a, "role") == "author" && S(a, "name") == S(r, "source.author"))), ref + ": actor " + S(a, "id"));
+        }
+        OK(!has(c, "actors") || at(c, "actors").a.size(), ref);
+        for (auto& s : at(c, "standards").a) OK(in(STANDARDS, s.s), ref + ": standard " + s.s);
+        OK(!has(c, "standards") || at(c, "standards").a.size(), ref);
+      }
+    for (const J& x : at(r, "relationships").a) {
+      OK(in(PREDS, S(x, "predicate")), ref + ": " + S(x, "predicate"));
+      const double w = D(x, "weight"); OK(w == 1 || w == 0.6 || w == 0.5, ref);
+      OK(S(x, "direction") == "forward" || S(x, "direction") == "reverse", ref); OK(in(MODALITY, S(x, "modality")), ref);
+      OK(in(ids, S(x, "subject_id")) && in(ids, S(x, "object_id")), ref + ": " + S(x, "subject_id") + " -> " + S(x, "object_id"));
+      OK(span(at(x, "provenance")).size() > 0, ref);
+      polar(x, ref);
+    }
+    for (const J& x : at(r, "questions").a) {  // questions: asked, cited exactly, about known entities
+      const std::string qs = S(x, "question"), sp = span(at(x, "provenance"));
+      if (prose) EQS(sp, qs, ref);
+      else OK(qs.size() >= sp.size() && qs.compare(qs.size() - sp.size(), sp.size(), sp) == 0, ref + ": " + qs);  // led by its subject in a structured source
+      OK(!qs.empty() && qs.back() == '?', ref);
+      for (auto& i : at(x, "entity_ids").a) OK(in(ids, i.s), ref);
+    }
+  }
+  OK(statements > (int)DOCS().size(), std::to_string(statements) + " statements");
+  OK(negative > 0 && quantities > 0 && actors > 0, "negative " + std::to_string(negative) + ", quantities " + std::to_string(quantities) + ", actors " + std::to_string(actors));
+}
+TEST("store: puts one after another each make a commit") {
+  for (const char* r : {"c1", "c2", "c3", "c4"}) OK(is_commit(put(r, std::string("Service ") + r + " depends on Service Z.")), r);
+  EQN(list().size(), DOCS().size() + 4);
+}
+TEST("store: an iterator left early does not hold the store") {
+  OK(store_list_begin() == 0 && store_next() != nullptr);
+  OK(get("builtin-a").t == 'o');
+  close();
+}
+TEST("store: the real git CLI reads the repository libgit2 wrote") {
+  const std::string& r = repo();
+  GIT(r, "fsck", "--strict");
+  EQN(atol(GIT(r, "rev-list", "--count", "HEAD").c_str()), DOCS().size() + 1 + 4);
+  EQS(GIT(r, "log", "--format=%s", "-1", "--grep", "^meaning: builtin-a$"), "meaning: builtin-a");
+  EQN(lines(GIT(r, "ls-tree", "--name-only", "HEAD")).size(), 2 * (DOCS().size() + 4));  // <h>.json + <h>.src per source
+  EQS(GIT(r, "show", "HEAD:" + hash("builtin-a") + ".src"), revised());             // the raw source, readable with git
+}
+TEST("store: a reopened store reads the repository it wrote") {
+  OK(open(repo()), err());
+  EQN(log("builtin-a").size(), 2);
+  EQS(put("builtin-a", revised()), "unchanged");
+  close();
+  rm(repo());
+}
+TEST("store: log lists versions of refs with trailing whitespace or newlines") {
+  const std::string d = tmp("meaning-ws-");
+  OK(open(d), err());
+  for (const char* ref : {"note ", "two\nlines", "tab\t"}) {
+    put(ref, "Alpha Service depends on Beta Service."); put(ref, "Alpha Service depends on Gamma Service.");
+    EQN(log(ref).size(), 2, quote(ref));
+  }
+  EQN(log("note").size(), 0);  // a different ref
+  close(); rm(d);
+}
+TEST("store: large and binary sources keep every byte") {
+  const std::string d = tmp("meaning-big-");
+  OK(open(d), err());
+  const std::string big = std::string(65535, 'a') + "\xF0\x9F\x98\x80 Zed Service is ready.";  // a 4-byte character straddles the 64K boundary
+  put("big", big, "", 65536);
+  EQS(S(get("big"), "source.hash"), S(parse(analyze_impl(big, "big")), "source.hash"));
+  EQS(source("big").s, big);
+  const std::string cafe = "Caf\xC3\xA9 Service uses Z\xC3\xBCrich DB.";
+  put("ab", cafe, "", 3);
+  EQS(put("ab", cafe), "unchanged");
+  EQS(S(get("ab"), "source.hash"), S(parse(analyze_impl(cafe, "ab")), "source.hash"));
+  close(); rm(d);
+}
+TEST("store: store and reasoner share one engine: reasonLoad after store calls (as the page does)") {
+  const std::string d = tmp("meaning-share-");
+  OK(open(d), err());
+  put("a", "Checkout Service depends on Payment Gateway."); put("b", "Payment Gateway depends on Ledger DB.");
+  reanalyze(); source("a");
+  EQN(D(reason_load(), "sources"), 2);
+  EQ(map(R("impact", {"Ledger DB", "5"}), [](const J& x) { return at(x, "entity"); }), "['Payment Gateway', 'Checkout Service']");
+  close(); rm(d);
+}
+TEST("store: contexts survive the store: a historical article and engineering notes stay apart after a reload") {
+  const std::string d = tmp("meaning-cx-");
+  OK(open(d), err());
+  put("eng", "Checkout Service depends on Ledger.\nLedger capacity is 2 TB.\n");
+  put("hist", "Context: Roman history\nLedger capacity is 40 TB. Ledger depends on Mint.\n");
+  reason_load();
+  J cx = R("contexts");
+  EQ(map(at(cx, "contexts"), [](const J& c) { return arr({at(c, "name"), at(c, "kind"), at(c, "sources")}); }),
+     "[['default', 'operational', ['eng']], ['roman history', 'reference', ['hist']]]");
+  EQN(R("conflicts").a.size(), 0);
+  EQ(map(R("impact", {"Mint", "5"}), [](const J& x) { return at(x, "entity"); }), "['Ledger (roman history)']");
+  EQS(S(get("hist"), "source.context.basis"), "declared");
+  close(); rm(d);
+}
+
+struct Stored { std::string ref, commit; J rec; };
+J snapshot(const std::vector<Stored>& stored, const std::vector<std::string>& refs) {
+  J history = arr(); for (auto& r : refs) history.a.push_back(R("history", {r}));
+  J diffs = arr(); for (size_t i = 0; i < stored.size(); i++) diffs.a.push_back(R("diff", {i ? stored[i - 1].commit : "", stored[i].commit}));
+  J qualified = arr(), cur = R("query", {"", "", "", "", "", "", ""});
+  for (auto& f : at(cur, "facts").a) qualified.a.push_back(R("qualify", {S(f, "id")}));
+  return obj({{"stats", R("stats")}, {"conflicts", R("conflicts")}, {"supersessions", R("supersessions")}, {"history", history},
+              {"everything", R("query", {"", "", "", "", "", "", "1"})}, {"changed", R("ask", {"What changed in Checkout Service?"})},
+              {"impact", R("impact", {"Ledger DB", "5"})}, {"report", R("impact.report", {"Ledger DB", "5"})}, {"diffs", diffs}, {"qualified", qualified}});
+}
+J brief_diff(const J& d) {
+  J rel = arr();
+  for (auto& r : at(d, "added_relations").a) rel.a.push_back(str("+" + edge3(r)));
+  for (auto& r : at(d, "removed_relations").a) rel.a.push_back(str("-" + edge3(r)));
+  return obj({{"added", map(at(d, "added_claims"), [](const J& c) { return at(c, "text"); })},
+              {"removed", map(at(d, "removed_claims"), [](const J& c) { return at(c, "text"); })},
+              {"modified", map(at(d, "modified_claims"), [](const J& x) { return arr({at(x, "before.text"), at(x, "after.text"), map(at(x, "changes"), [](const J& c) { return at(c, "field"); })}); })},
+              {"relations", rel}});
+}
+TEST("store: reasonLoad replays version history: a reload reasons exactly like the session that stored the sources") {
+  const std::string d = tmp("meaning-replay-");
+  OK(open(d), err());
+  R("reset");
+  std::vector<Stored> stored;  // every version as the session added it
+  auto commit = [&](const std::string& r, const std::string& text) {  // what the page does on Store
+    const std::string c = put(r, text);
+    if (c == "unchanged") return;
+    const long time = log(r).at(0).time;
+    J rec = get(r);
+    R("add", {c, std::to_string(time), js(rec)});
+    stored.push_back({r, c, rec});
+  };
+  const std::vector<std::string> refs = {"arch", "ops", "plan"};
+  commit("arch", "Checkout Svc depends on Payment Gateway. Latency of Checkout Svc is 200 ms.");
+  commit("ops", "Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.");
+  commit("arch", "Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB. Latency of Checkout Service is 200 ms.");
+  commit("plan", "Payment Gateway supersedes Legacy Billing. We decided to use Ledger DB because it is reliable.");
+  commit("ops", "Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.");  // unchanged: no version
+  commit("ops", "Latency of Checkout Service is 300 ms.");
+  commit("arch", "Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB.");
+  const J session = snapshot(stored, refs);
+  EQN(at(session, "history.0").a.size(), 3);
+  OK(re(S(session, "changed.answer"), "removed \\[Latency of Checkout Service is 200 ms\\.\\]"), S(session, "changed.answer"));
+  EQN(D(reason_load(), "sources"), 3);
+  EQJ(snapshot(stored, refs), session);  // reload in the same process
+  for (size_t i = 0; i < refs.size(); i++) {  // versions are the store's versions
+    auto v = commits(log(refs[i])); std::reverse(v.begin(), v.end());
+    EQJ(map(at(session, "history." + std::to_string(i)), [](const J& x) { return at(x, "commit"); }), jstrs(v), refs[i]);
+  }
+  close();
+  OK(open(d), err());  // and after reopening, as after a page reload
+  reason_load();
+  EQJ(snapshot(stored, refs), session);
+  // Each commit changed one source, so the knowledge diff across it is that source's record diff (semdiff of its versions).
+  bool modified = false;
+  for (size_t i = 0; i < stored.size(); i++) {
+    const Stored* prev = nullptr;
+    for (size_t k = 0; k < i; k++) if (stored[k].ref == stored[i].ref) prev = &stored[k];
+    J before = stored[i].rec;
+    if (!prev) { mut(mut(before, "source"), "hash") = str(""); for (const char* k : {"claims", "decisions", "caveats", "relationships", "entities"}) mut(before, k) = arr(); }
+    else before = prev->rec;
+    J sem = R("semdiff", {js(before), js(stored[i].rec)});
+    const std::string what = stored[i].ref + "@" + stored[i].commit;
+    const J& diff = at(session, "diffs." + std::to_string(i));
+    EQS(S(sem, "cause"), "source_edit", what);
+    EQJ(at(diff, "sources_changed"), jstrs({stored[i].ref}));
+    EQJ(brief_diff(diff), brief_diff(sem), what);
+    if (at(diff, "modified_claims").a.size()) modified = true;
+  }
+  OK(modified, "a figure changed between versions");
+  close(); rm(d);
+  const std::string e = tmp("meaning-empty-");
+  OK(open(e), err());
+  EQN(D(reason_load(), "facts"), 0);
+  close(); rm(e);
+}
+TEST("store: raw sources are kept: unchanged source is unchanged, reanalyze makes no versions") {
+  const std::string d = tmp("meaning-raw-");
+  OK(open(d), err());
+  const std::string v1 = "Alpha Service depends on Beta Service.", v2 = "Alpha Service depends on Gamma Service.", nul("A uses B.\0C uses D.", 20);
+  put("doc", v1); put("doc", v2); put("nul", nul);
+  EQJ(source("doc"), str(v2)); EQJ(source("nul"), str(nul)); OK(source("missing").t == 'n');
+  EQS(reanalyze(), "unchanged"); EQS(reanalyze("doc"), "unchanged");
+  EQS(reanalyze("missing"), "error: no stored source");
+  EQN(log("doc").size(), 2);
+  EQN(list().size(), 2);  // .src files are not records
+  close(); rm(d);
+}
+TEST("store: a repository from before sources were kept: same source backfills, reanalyze upgrades, versions unchanged") {
+  const std::string old = tmp("meaning-old-");
+  // What an older analyzer stored: a record only (no .src), without source.analyzer and with different entities.
+  const std::string text = "Ledger DB blocks Archive Job.";
+  J rec = parse(analyze_impl(text, "old"));
+  drop(mut(rec, "source"), "analyzer");
+  J& ents = mut(rec, "entities"); ents.a.insert(ents.a.begin(), str("The Ledger"));
+  mut(mut(rec, "claims").a[0], "claim") = str("Claim worded by the old analyzer.");
+  GIT(old, "init", "-q");
+  write_file(old + "/" + hash("old") + ".json", js(rec));
+  GIT(old, "add", "-A"); GIT(old, "commit", "-q", "-m", "meaning: old");
+  OK(open(old), err());
+  EQN(log("old").size(), 1); OK(source("old").t == 'n');
+  EQS(put("old", text), "unchanged");  // same source: no new version...
+  EQJ(source("old"), str(text));         // ...but the source is now kept
+  EQJ(get("old"), rec);                  // and the old analysis is untouched
+  OK(is_commit(reanalyze()));
+  EQJ(get("old"), parse(analyze_impl(text, "old")));  // now from this analyzer
+  // What re-analysis changed is told apart from a source edit: same source hash, another analyzer.
+  J r = R("semdiff", {js(rec), js(get("old"))});
+  EQS(S(r, "cause"), "reanalysis");
+  EQJ(at(r, "analyzer"), obj({{"from", str("")}, {"to", str(analyzer())}}));
+  EQ(map(at(r, "removed_claims"), [](const J& c) { return at(c, "text"); }), "['Claim worded by the old analyzer.']");
+  EQJ(map(at(r, "added_claims"), [](const J& c) { return at(c, "text"); }), jstrs({text}));
+  EQ(at(r, "removed_entities"), "['the-ledger']");
+  EQN(at(r, "added_relations").a.size() + at(r, "removed_relations").a.size(), 0);
+  const J before = get("old");
+  EQN(log("old").size(), 1);  // re-analysis is not a version
+  OK(is_commit(put("old", text + " Archive Job uses Ledger DB.")));
+  EQN(log("old").size(), 2);
+  J edit = R("semdiff", {js(before), js(get("old"))});
+  EQS(S(edit, "cause"), "source_edit");
+  EQ(map(at(edit, "added_relations"), [](const J& x) { return str(edge3(x)); }), "['Archive Job uses Ledger DB']");
+  EQN(at(edit, "removed_claims").a.size(), 0);
+  // Replayed history: two versions; the first as last analyzed (re-analysis included), the current one as stored now.
+  reason_load();
+  J h = R("history", {"old"}), cur = R("query", {"", "", "", "", "", "", ""});
+  EQN(h.a.size(), 2);
+  OK(!contains(js(h), "old analyzer"));
+  std::vector<std::string> a, b;
+  for (auto& f : at(cur, "facts").a) a.push_back(S(f, "id"));
+  const J now = get("old");
+  for (auto& c : at(now, "claims").a) b.push_back(S(c, "id"));
+  EQJ(jstrs(sorted(a)), jstrs(sorted(b)));
+  close();
+  GIT(old, "fsck", "--strict");
+  EQS(GIT(old, "log", "--format=%s"), "meaning: old\nmeaning: reanalyze all sources\nmeaning: old (stored source)\nmeaning: old");
+  rm(old);
+}
+
+// ---- counterfactual branches: each test on a fresh repository ----
+const std::string ARCH = "Date: 2025-01-01\nCheckout Service depends on Ledger DB. Latency of Checkout Service must not exceed 300 ms.";
+J names(const J& bs) { return map(bs, [](const J& x) { return arr({at(x, "name"), at(x, "head"), at(x, "ahead"), at(x, "behind")}); }); }
+TEST("store: branches: a counterfactual is a git branch; puts on it leave main truth alone") {
+  const std::string d = tmp("meaning-cf-");
+  OK(open(d), err());
+  OK(re(branch("what-if"), "empty store"));
+  const std::string c1 = put("arch", ARCH);
+  EQS(branch("what-if"), c1);
+  OK(re(branch("what-if"), "branch exists"));
+  OK(re(branch("bad..name"), "bad branch name"));
+  const std::string c2 = put("metrics", "service,latency_ms\nCheckout Service,450\n", "what-if");
+  OK(is_commit(c2), c2);
+  OK(get("metrics").t == 'n');  // main does not see the branch's source
+  EQS(S(get("metrics", "what-if"), "source.format"), "table");
+  EQJ(source("metrics", "what-if"), str("service,latency_ms\nCheckout Service,450\n"));
+  EQ(jstrs(sorted(refs_of(list("what-if")))), "['arch', 'metrics']");
+  EQ(jstrs(refs_of(list())), "['arch']");
+  EQJ(jstrs(commits(log("metrics", "what-if"))), jstrs({c2}));
+  EQN(log("metrics").size(), 0);
+  EQ(names(branches()), "[['master', true, 0, 0], ['what-if', false, 1, 0]]");
+  OK(re(put("x", "X uses Y.", "missing"), "no such branch: missing"));
+  // reasonLoad of a branch loads its history; of the store, main's
+  reason_load("what-if");
+  EQN(at(R("rule_violations"), "violations").a.size(), 1);
+  reason_load();
+  EQN(at(R("rule_violations"), "violations").a.size(), 0);
+  close(); rm(d);
+}
+TEST("store: what-if: the preview diffs meaning, finds the violations a merge would add, measures impact, and keeps the fork to explore") {
+  const std::string d = tmp("meaning-cf-");
+  OK(open(d), err());
+  put("arch", ARCH);
+  branch("slow");
+  const std::string tip = put("metrics", "service,latency_ms\nCheckout Service,450\n", "slow");
+  J w = whatif("slow");
+  EQS(S(w, "branch"), "slow"); EQS(S(w, "into"), "master"); EQS(S(w, "tip"), tip); EQN(D(w, "ahead"), 1); EQN(D(w, "behind"), 0);
+  EQ(at(w, "sources"), "['metrics']"); EQ(at(w, "conflicts"), "[]");
+  EQ(map(at(w, "diff.added_claims"), [](const J& c) { return at(c, "text"); }), "['Checkout Service latency is 450 ms.']");
+  EQS(S(w, "diff.added_claims.0.commit"), tip);
+  EQN(at(w, "violations").a.size(), 1); EQS(S(w, "violations.0.type"), "rule_violation"); EQS(S(w, "violations.0.certainty"), "definite");
+  OK(includes(at(w, "touched"), "Checkout Service"), js(at(w, "touched")));
+  OK(some(at(w, "impact"), [](const J& i) { return S(i, "entity") == "Checkout Service" && at(i, "blast_radius").t == 'd' && at(i, "main_blast_radius").t == 'd'; }));
+  OK(at(w, "mergeable").t == 'b' && !D(w, "mergeable"));
+  // The reasoner holds main truth and the counterfactual as its fork.
+  EQN(at(R("rule_violations"), "violations").a.size(), 0);
+  EQN(at(R("fork.rule_violations"), "violations").a.size(), 1);
+  OK(re(S(R("fork.ask", {"What violates a rule?"}), "answer"), "450 ms"));
+  // A clean branch: a new dependency, nothing broken.
+  branch("cache");
+  put("cache", "Checkout Service uses Redis Cache.", "cache");
+  J ok = whatif("cache");
+  EQ(at(ok, "violations"), "[]"); EQ(at(ok, "mergeable"), "true");
+  EQ(map(at(ok, "diff.added_relations"), [](const J& r) { return str(edge3(r)); }), "['Checkout Service uses Redis Cache']");
+  close(); rm(d);
+}
+TEST("store: merge: gated by the preview; a merge commit with two parents; history reads it as one version per source") {
+  const std::string d = tmp("meaning-cf-");
+  OK(open(d), err());
+  const std::string c1 = put("arch", ARCH);
+  branch("slow"); branch("cache"); branch("edit");
+  const std::string t1 = put("metrics", "service,latency_ms\nCheckout Service,450\n", "slow");
+  put("metrics", "service,latency_ms\nCheckout Service,460\n", "slow");  // two commits on the branch
+  put("cache", "Checkout Service uses Redis Cache.", "cache");
+  // refused: violations (unless forced), nothing to merge, a source both sides changed
+  J no = merge("slow");
+  EQ(at(no, "merged"), "false"); EQS(S(no, "reason"), "violations"); EQN(at(no, "preview.violations").a.size(), 1);
+  OK(get("metrics").t == 'n');
+  branch("empty");
+  EQS(S(merge("empty"), "reason"), "nothing to merge");
+  J clean = merge("cache");
+  EQ(at(clean, "merged"), "true"); EQ(at(clean, "forced"), "false"); EQ(at(clean, "sources"), "['cache']");
+  EQS(S(get("cache"), "source.ref"), "cache");
+  J forced = merge("slow", true);
+  EQ(at(forced, "merged"), "true"); EQ(at(forced, "forced"), "true"); EQN(at(forced, "violations").a.size(), 1);
+  OK(re(S(get("metrics"), "claims.0.claim"), "460 ms"));
+  // the merge is one version of each source, at the merge commit, on main's first-parent history
+  EQJ(jstrs(commits(log("metrics"))), jstrs({S(forced, "commit")}));
+  EQJ(jstrs(commits(log("arch"))), jstrs({c1}));
+  EQN(log("metrics", "slow").size(), 2);
+  OK(S(forced, "commit") != t1);
+  // the reasoner was reloaded from main: the merged violation is now main truth
+  EQN(at(R("rule_violations"), "violations").a.size(), 1);
+  EQJ(map(R("commits"), [](const J& c) { return at(c, "commit"); }), jstrs({c1, S(clean, "commit"), S(forced, "commit")}));
+  // a source edited differently on both sides is a conflict
+  put("arch", "Checkout Service depends on Billing DB.", "edit");
+  put("arch", "Checkout Service depends on Audit DB.");
+  J cf = merge("edit", true);
+  EQ(at(cf, "merged"), "false"); EQS(S(cf, "reason"), "conflict"); EQ(at(cf, "preview.conflicts"), "['arch']");
+  // branches can be deleted, except the one HEAD is on; plain git reads the result
+  EQS(delete_branch("cache"), "ok");
+  OK(re(delete_branch("master"), "HEAD"));
+  OK(re(delete_branch("cache"), "no such branch"));
+  // a deleted name is free again
+  EQS(branch("cache"), S(find(branches(), [](const J& b) { return at(b, "head").d != 0; }), "commit"));
+  EQS(delete_branch("cache"), "ok");
+  EQ(map(branches(), [](const J& b) { return at(b, "name"); }), "['edit', 'empty', 'master', 'slow']");
+  close();
+  GIT(d, "fsck", "--strict");
+  EQN(lines(GIT(d, "rev-list", "--parents", "-n", "1", S(forced, "commit"))).at(0).size(), 3 * 40 + 2);  // commit + two parents
+  OK(re(GIT(d, "log", "-1", "--format=%B", S(forced, "commit")), "merge slow[\\s\\S]*violations: 1\\nforced: yes"));
+  EQ(jstrs(sorted(lines(GIT(d, "branch", "--format=%(refname:short)")))), "['edit', 'empty', 'master', 'slow']");
+  rm(d);
+}
+}  // namespace store_test
+
+int main(int argc, char** argv) { return check::main(argc, argv, "store"); }
