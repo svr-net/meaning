@@ -13,6 +13,11 @@ const module = new URL('../meaning-core.mjs', import.meta.url).href;
 const dir = new URL('./data/fineweb-edu/', import.meta.url);
 const docs = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.txt')).sort().map(f => [f, readFileSync(new URL(f, dir), 'utf8')]) : [];
 console.log(`e2e: ${docs.length} fineweb-edu documents`);
+// structured sources (analyzer 7): each is lowered to statements cited by the value they read
+docs.push(['builtin-csv', 'service,owner,latency_ms,region,depends_on\nCheckout Service,Team Alpha,250,EU,"Ledger DB; Redis Cache"\n']);
+docs.push(['builtin-json', '{"services":[{"name":"Ledger DB","limits":{"latency_ms":50},"note":"Ledger DB is not deprecated. Is it the bottleneck?"}]}']);
+docs.push(['builtin-log', '2025-03-01T10:00:00Z ERROR checkout-service: timeout calling ledger-db after 5000 ms\n']);
+docs.push(['builtin-diff', '--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-Archive Job depends on Ledger DB.\n+Archive Job no longer depends on Ledger DB.\n']);
 docs.push(['builtin-a', 'Author: Ana Ray\nDate: 2025-03-01\nService Alpha depends on Service Beta. We decided to use Postgres because it is reliable.']);
 docs.push(['builtin-utf8', 'Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.']);
 docs.push(['builtin-b', 'Date: 2025-04-01\nCheckout Service does not use Redis on iOS clients. Latency of Checkout Service must not exceed 300 ms. ' +
@@ -87,7 +92,8 @@ try {
         assert.ok(Object.keys(c.scope).every(k => SCOPE.has(k) && c.scope[k]), `${ref}: scope ${JSON.stringify(c.scope)}`);
         assert.ok(c.entity_ids.every(i => ids.includes(i)), `${ref}: ${c.entity_ids}`);
         assert.equal(c.tags.length, c.entity_ids.length, ref);
-        assert.equal(span(c.provenance), c.claim, `${ref}: provenance of ${c.claim}`);
+        if (['text', 'diff'].includes(r.source.format)) assert.equal(span(c.provenance), c.claim, `${ref}: provenance of ${c.claim}`);
+        else assert.ok(span(c.provenance).length > 0 && c.origin, `${ref}: structured provenance of ${c.claim}`);
         polar(c, ref); if (c.polarity === 'negative') negative++;
         for (const q of c.quantities ?? []) {  // each figure is quoted from the statement, in a known unit, with its value in the base unit
           quantities++;
@@ -107,6 +113,10 @@ try {
         assert.ok(ids.includes(x.subject_id) && ids.includes(x.object_id), `${ref}: ${x.subject_id} -> ${x.object_id}`);
         assert.ok(span(x.provenance).length > 0, ref);
         polar(x, ref);
+      }
+      for (const x of r.questions ?? []) {  // questions: asked, cited exactly, about known entities
+        assert.equal(span(x.provenance), x.question, ref); assert.ok(x.question.endsWith('?'), ref);
+        assert.ok(x.entity_ids.every(i => ids.includes(i)), ref);
       }
     }
     assert.ok(statements > docs.length, `${statements} statements`);

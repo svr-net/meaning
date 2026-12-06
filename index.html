@@ -16,7 +16,7 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:#a33;font-weight:bold}tr.gba
 .chip{font:inherit;padding:.2em .6em;margin:.2em .3em .2em 0;border:1px solid #888;border-radius:1em;background:none;color:inherit;cursor:pointer}.ans{border-left:3px solid #48c;padding:.3em .8em;margin:.5em 0}.warn{color:#a40}.dep{color:#888;text-decoration:line-through}#status{font-weight:bold}small{color:#666}
 </style></head><body>
 <h1>Meaning</h1>
-<p>Paste raw text, JSON, CSV or logs. A C++ core (WebAssembly) inspects the format, normalizes it, extracts claims, decisions, caveats, entities and relationships, each with provenance. Each source and its analysis are committed to a git repository (libgit2 compiled to WebAssembly, persisted in this browser's IndexedDB); every changed source becomes a new version, and stored sources can be re-analyzed when the analyzer improves.</p>
+<p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. A C++ core (WebAssembly) inspects the format, normalizes it, extracts claims, decisions, caveats, entities and relationships, each with provenance. Each source and its analysis are committed to a git repository (libgit2 compiled to WebAssembly, persisted in this browser's IndexedDB); every changed source becomes a new version, and stored sources can be re-analyzed when the analyzer improves.</p>
 <div id="status">Loading WebAssembly…</div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)">
 <textarea id="src" placeholder="Paste source here"></textarea>
@@ -104,8 +104,21 @@ function rows(items) {
     `<tr class="${c.status === 'deprecated' ? 'dep' : ''}"><td>${esc(c.claim)}${c.review_needed ? ' <span class="warn">(review)</span>' : ''}</td>` +
     `<td>${esc(c.modality || '')}</td><td><small>${details(c)}</small></td><td><small>${scopeText(c.scope)}</small></td>` +
     `<td><small>${(c.tags || []).map((t, i) => `<span title="${esc((c.entity_ids || [])[i] || '')}">${esc(t)}</span>`).join(', ')}</small></td>` +
-    `<td>${c.confidence}</td><td>${esc(c.status)}</td><td>${prov(c.provenance)}</td></tr>`).join('') + '</table>';
+    `<td>${c.confidence}</td><td>${esc(c.status)}</td><td>${prov(c.provenance)}${origin(c.origin)}</td></tr>`).join('') + '</table>';
 }
+// Where a structured source put a statement: a table's row and column, a JSON path, a log line's time, level and component, a diff's change.
+function origin(o) {
+  if (!o) return '';
+  const parts = o.path !== undefined ? [`<code>${esc(o.path || '/')}</code>`] : o.row !== undefined ? [`row ${o.row}${o.column ? ', ' + esc(o.column) : ''}`] :
+    o.change ? [`${esc(o.change)}${o.file ? ' in ' + esc(o.file) : ''}`] : [o.time, o.level, o.component].filter(Boolean).map(esc);
+  return ` <small>(${parts.join(' · ')})</small>`;
+}
+function questions(qs) {
+  if (!qs || !qs.length) return '<small>none</small>';
+  return '<ul>' + qs.map(q => `<li>${esc(q.question)} <small>${(q.tags || []).map(esc).join(', ')}</small> ${prov(q.provenance)}</li>`).join('') + '</ul>';
+}
+const warning = w => w.type === 'malformed_json' ? '<p class="warn">Not valid JSON: read as text</p>' :
+  `<p class="warn">Missing unit/scope for ${w.values.map(esc).join(', ')} (line ${w.provenance.line})</p>`;
 function entities(es) {
   if (!es.length) return '<small>none</small>';
   if (typeof es[0] === 'string') return '<p>' + es.map(esc).join(', ') + '</p>';
@@ -125,8 +138,10 @@ function render(r) {
     `<p><b>Format:</b> ${esc(s.format)} · <b>Author:</b> ${esc(s.author || 'unknown')} · <b>Applies:</b> ${esc(s.applies || 'unknown')} · <b>Boilerplate removed:</b> ${s.boilerplate_removed} · <b>Hash:</b> ${s.hash} · <b>Analyzer:</b> ${esc(s.analyzer || 'old')} · <b>Schema:</b> ${esc(s.schema_version || '1')}</p>` +
     `<h3>Summary</h3><p><b>${esc(r.summary.executive)}</b></p><p>${esc(r.summary.detail)}</p>` +
     `<h3>Claims</h3>${rows(r.claims)}<h3>Decisions and rationale</h3>${rows(r.decisions)}<h3>Caveats</h3>${rows(r.caveats)}` +
+    (r.removed ? `<h3>Removed by the diff</h3>${rows(r.removed)}` : '') +
     `<h3>Entities</h3>${entities(r.entities)}<h3>Relationships</h3>${relations(r.relationships)}` +
-    `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(w => `<p class="warn">Missing unit/scope for ${w.values.map(esc).join(', ')} (line ${w.provenance.line})</p>`).join('') : '<small>none</small>');
+    `<h3>Open questions</h3>${questions(r.questions)}` +
+    `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(warning).join('') : '<small>none</small>');
 }
 
 async function showFineweb() {

@@ -23,7 +23,25 @@ const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 // from their stored sources. If this test fails because you changed the analyzer on purpose, bump kAnalyzerVersion in
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
-const PINNED = { analyzer: '6', fingerprint: 'cf60ca15ae7be727' };
+const PINNED = { analyzer: '7', fingerprint: '80e2b0733d06c4af' };
+// One of each structured format the analyzer lowers (formats.cpp), plus questions and parentheses in prose.
+const STRUCTURED = [
+  ['service,owner,latency_ms,region,depends_on,status,deprecated\nCheckout Service,Team Alpha,250,EU,"Ledger DB; Redis Cache",Degraded,false\n' +
+   'Ledger DB,Team Beta,40,US,,Healthy,true\nPayments,,,,n/a,,\n', 'csv'],
+  ['| Service | max_latency_ms | blocked_by | notes |\n|---|---|---|---|\n| Checkout Service | 300 | Fraud Check | Must not exceed 300 ms during peak. |\n', 'md'],
+  ['date\tp99_latency_ms\terror_rate_pct\n2025-03-01\t250\t0.4\n2025-03-02\t410\t1.2\n', 'tsv'],
+  ['{"services":[{"name":"Checkout Service","depends_on":["Ledger DB"],"latency_ms":250,"env":"prod","limits":{"latency_ms":300},' +
+   '"is_public":true,"has_cache":false,"database":"Postgres","note":"Checkout Service must not exceed 300 ms."},' +
+   '{"name":"Ledger DB","owner":"Team Beta","desc":"Ledger DB is the \\u201csystem of record\\u201d."}],"owner":"Team Alpha","region":"EU"}', 'json'],
+  ['{"ts":"2025-03-01T10:00:00Z","service":"checkout-service","level":"error","msg":"timeout calling ledger-db after 5000 ms"}\n' +
+   '{"ts":"2025-03-02T10:00:00Z","service":"checkout-service","level":"info","msg":"recovered"}\n', 'jsonl'],
+  ['2025-03-01T10:00:00Z ERROR checkout-service: timeout calling ledger-db after 5000 ms\n[2025-03-01 10:00:02] [WARN] [ledger] slow query took 2 s\n' +
+   '    at Foo.bar(Foo.java:10)\n2025-03-01 10:00:05 INFO Payment Gateway recovered\n', 'log'],
+  ['diff --git a/notes.md b/notes.md\nindex 1a2b..3c4d 100644\n--- a/notes.md\n+++ b/notes.md\n@@ -1,3 +1,3 @@\n-Checkout Service depends on Ledger DB.\n' +
+   '+Checkout Service no longer depends on Ledger DB.\n Payment Gateway uses Redis Cache.\n+Is Redis Cache the bottleneck?\n\\ No newline at end of file\n', 'diff'],
+  ['Checkout Service (which depends on Ledger DB, e.g. for balances) is slow. Why would anyone use Redis Cache? Is the Ledger DB really the bottleneck? ' +
+   'Ledger DB is slow (see the March report. It was bad.) today. Report Tool is not deprecated.', 'questions'],
+  ['{"broken": [1, 2', 'badjson']];
 const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-01-01 INFO start\n2025-01-02 WARN x', 'l'],
   ['By Ana Ray\nThe API uses Redis. It calls Ledger. Latency is about 200 ms in May 2025. Rollout may fail unless Billing App is ready.', 'b'],
   ['Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.\nPayment Gateway supersedes Legacy Billing.', 'u8'],
@@ -54,7 +72,9 @@ const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-0
    'In 2020 Checkout Service, Auth API, Ledger DB and Search Index used Amazon.com via USB 2.0 Hub.', 'typography'],
   // units and measured attributes in capitals, team words and honorifics that start a name, dotted region codes (analyzer 6)
   ['Team Beta owns Checkout Service. Squad Nine runs Fraud Check. Dr. Lee approved it. We will set the cache TTL to 30 minutes for Checkout Service. ' +
-   'Ledger DB holds 4 TB and 512 GB of indexes; p99 latency is 80 ms and MTTR is 2 hours. CPU of Batch Job is 80%. Errors rose in the U.K. and E.U. markets.', 'a6']];
+   'Ledger DB holds 4 TB and 512 GB of indexes; p99 latency is 80 ms and MTTR is 2 hours. CPU of Batch Job is 80%. Errors rose in the U.K. and E.U. markets.', 'a6'],
+  // structured sources lowered to statements, questions, parentheses (analyzer 7)
+  ...STRUCTURED];
 
 for (const [bn, analyze] of Object.entries(backends)) {
   const r = analyze(DOC, 'doc1');
@@ -85,6 +105,90 @@ for (const [bn, analyze] of Object.entries(backends)) {
     assert.ok(outs.every(o => o.source.analyzer === PINNED.analyzer), `records say analyzer ${outs[0].source.analyzer}, PINNED says ${PINNED.analyzer}`);
     const fingerprint = createHash('sha256').update(outs.map(o => JSON.stringify(o)).join('\n')).digest('hex').slice(0, 16);
     assert.equal(fingerprint, PINNED.fingerprint, `analyzer output changed (fingerprint ${fingerprint}): bump kAnalyzerVersion in src/meaning.cpp, then update PINNED`);
+  });
+  t(`${bn}: tables: one statement per cell, keyed by the row; relation columns are edges, scope columns scope, flags polarity`, () => {
+    const r = analyze(STRUCTURED.find(([, ref]) => ref === 'csv')[0], 'csv');
+    assert.equal(r.source.format, 'table');
+    assert.deepEqual(r.entities.map(e => `${e.id}:${e.type}`), ['checkout-service:service', 'ledger-database:datastore', 'redis-cache:cache', 'team-alpha:team', 'team-beta:team']);
+    assert.deepEqual(r.relationships.map(x => `${x.subject_id}|${x.predicate}|${x.object_id}|${x.direction}`),
+      ['team-alpha|owns|checkout-service|reverse', 'checkout-service|depends_on|ledger-database|forward', 'checkout-service|depends_on|redis-cache|forward', 'team-beta|owns|ledger-database|reverse']);
+    const lat = r.claims.find(c => c.origin.column === 'latency_ms' && c.origin.key === 'Checkout Service');
+    assert.equal(lat.claim, 'Checkout Service latency is 250 ms (in EU).'); assert.deepEqual(lat.scope, { region: 'EU' });
+    assert.deepEqual(lat.quantities.map(q => [q.base_value, q.base_unit, q.about]), [[0.25, 's', 'latency']]); assert.deepEqual(lat.entity_ids, ['checkout-service']);
+    assert.equal(lat.origin.row, 1);
+    // "Degraded" is a value, not a name; "false" denies the flag (not deprecated); "true" sets it
+    assert.ok(!r.entities.some(e => ['degraded', 'healthy', 'false', 'true'].includes(e.id)));
+    const dep = r.claims.filter(c => c.origin.column === 'deprecated');
+    assert.deepEqual(dep.map(c => [c.origin.key, c.polarity, c.status]), [['Checkout Service', 'negative', 'active'], ['Ledger DB', 'positive', 'deprecated']]);
+    // a row whose cells are empty or n/a states nothing
+    assert.ok(!r.claims.some(c => c.origin.key === 'Payments'));
+    const md = analyze(STRUCTURED.find(([, ref]) => ref === 'md')[0], 'md');
+    assert.equal(md.source.format, 'table');
+    assert.deepEqual(md.claims.map(c => [c.claim, c.modality]), [['Checkout Service latency must not exceed 300 ms.', 'rule'],
+      ['Checkout Service is blocked by Fraud Check.', 'observed'], ['Checkout Service: Must not exceed 300 ms during peak.', 'rule']]);
+    assert.deepEqual(md.claims[0].quantities.map(q => q.comparator), ['<=']);
+    assert.deepEqual(md.relationships.map(x => `${x.subject_id}|${x.predicate}|${x.object_id}`), ['fraud-check|blocks|checkout-service']);
+    assert.deepEqual(md.entities.map(e => e.id), ['checkout-service', 'fraud-check']);  // "Must" after the subject prefix is not a name
+    const tsv = analyze(STRUCTURED.find(([, ref]) => ref === 'tsv')[0], 'tsv');  // no key column: the row is the statement, dated by its date column
+    assert.equal(tsv.source.format, 'table');
+    assert.deepEqual(tsv.claims.map(c => [c.claim, c.scope.time_window]), [['p99 latency is 250 ms, error rate is 0.4% (as of 2025-03-01).', '2025-03-01'],
+      ['p99 latency is 410 ms, error rate is 1.2% (as of 2025-03-02).', '2025-03-02']]);
+    assert.deepEqual(tsv.entities, []); assert.deepEqual(tsv.warnings, []);
+    assert.equal(analyze('name,notes\n"Ledger, DB","He said ""no"" twice."\n').claims[0].claim, 'Ledger, DB: He said "no" twice.');  // quoted cells
+  });
+  t(`${bn}: JSON: values by path; names from name members and containers; limits are bounds; prose members are read as prose`, () => {
+    const r = analyze(STRUCTURED.find(([, ref]) => ref === 'json')[0], 'json');
+    assert.equal(r.source.format, 'json');
+    const by = Object.fromEntries(r.claims.map(c => [c.origin.path, c]));
+    assert.equal(by['/services/0/latency_ms'].claim, 'Checkout Service latency is 250 ms (in EU, in production).');
+    assert.deepEqual(by['/services/0/latency_ms'].scope, { region: 'EU', environment: 'production' });
+    assert.equal(by['/services/0/limits/latency_ms'].modality, 'rule'); assert.equal(by['/services/0/limits/latency_ms'].quantities[0].comparator, '<=');
+    assert.equal(by['/services/0/is_public'].claim, 'Checkout Service is public (in EU, in production).');
+    assert.equal(by['/services/0/has_cache'].polarity, 'negative');
+    assert.deepEqual(by['/services/0/database'].entity_ids, ['checkout-service', 'postgres']);
+    assert.equal(by['/services/0/note'].claim, 'Checkout Service must not exceed 300 ms.'); assert.equal(by['/services/0/note'].modality, 'rule');
+    assert.equal(by['/services/1/desc'].claim, 'Ledger DB is the “system of record”.');  // escapes decoded; cited as the string token
+    assert.deepEqual(r.entities.map(e => `${e.id}:${e.type}`), ['checkout-service:service', 'ledger-database:datastore', 'postgres:datastore', 'team-beta:team']);
+    assert.deepEqual(r.relationships.map(x => `${x.subject_id}|${x.predicate}|${x.object_id}`), ['checkout-service|depends_on|ledger-database', 'team-beta|owns|ledger-database']);
+    const l = analyze(STRUCTURED.find(([, ref]) => ref === 'jsonl')[0], 'jsonl');
+    assert.equal(l.source.format, 'jsonl');
+    assert.deepEqual(l.claims.map(c => [c.origin.path, c.scope.time_window]), [['/0/level', '2025-03-01'], ['/0/msg', '2025-03-01'], ['/1/level', '2025-03-02'], ['/1/msg', '2025-03-02']]);
+    assert.deepEqual(l.claims[1].entity_ids, ['checkout-service', 'ledger-database']);
+    const bad = analyze('{"broken": [1, 2', 'bad');
+    assert.equal(bad.source.format, 'text'); assert.equal(bad.warnings[0].type, 'malformed_json');
+    assert.equal(analyze('{"a":1}').source.format, 'json');
+  });
+  t(`${bn}: logs: time, level and component read off; the level is never an entity; stack frames state nothing`, () => {
+    const r = analyze(STRUCTURED.find(([, ref]) => ref === 'log')[0], 'log');
+    assert.equal(r.source.format, 'log');
+    assert.deepEqual(r.claims.map(c => [c.claim, c.origin.level, c.origin.component ?? null, c.scope.time_window]), [
+      ['checkout-service: timeout calling ledger-db after 5000 ms (2025-03-01)', 'ERROR', 'checkout-service', '2025-03-01'],
+      ['ledger: slow query took 2 s (2025-03-01)', 'WARN', 'ledger', '2025-03-01'],
+      ['Payment Gateway recovered (2025-03-01)', 'INFO', null, '2025-03-01']]);
+    assert.equal(r.claims[0].origin.time, '2025-03-01T10:00:00Z');
+    assert.ok(!r.entities.some(e => ['error', 'warn', 'info', 'foo.bar-foo.java-10'].includes(e.id)), r.entities.map(e => e.id).join());
+    assert.deepEqual(r.warnings, []);
+  });
+  t(`${bn}: diffs: added and context lines are current, removed lines are kept apart; markers and headers are not text`, () => {
+    const r = analyze(STRUCTURED.find(([, ref]) => ref === 'diff')[0], 'diff');
+    assert.equal(r.source.format, 'diff');
+    assert.deepEqual(r.claims.map(c => [c.claim, c.origin.change, c.origin.file]), [['Checkout Service no longer depends on Ledger DB.', 'added', 'notes.md'],
+      ['Payment Gateway uses Redis Cache.', 'context', 'notes.md']]);
+    assert.deepEqual(r.removed.map(c => [c.claim, c.origin.change]), [['Checkout Service depends on Ledger DB.', 'removed']]);
+    assert.notEqual(r.removed[0].id, r.claims[0].id);
+    assert.deepEqual(r.relationships.map(x => `${x.subject_id}|${x.polarity}|${x.predicate}|${x.object_id}`),
+      ['checkout-service|negative|depends_on|ledger-database', 'payment-gateway|positive|uses|redis-cache']);  // a removed line's relation is not stated
+    assert.deepEqual(r.questions.map(q => [q.question, q.entity_ids]), [['Is Redis Cache the bottleneck?', ['redis-cache']]]);
+  });
+  t(`${bn}: questions are asked, not stated; a sentence does not end inside parentheses; "not deprecated" is not deprecated`, () => {
+    const r = analyze(STRUCTURED.find(([, ref]) => ref === 'questions')[0], 'q');
+    assert.deepEqual(r.questions.map(q => q.question), ['Why would anyone use Redis Cache?', 'Is the Ledger DB really the bottleneck?']);
+    assert.deepEqual(r.claims.map(c => c.claim), ['Checkout Service (which depends on Ledger DB, e.g. for balances) is slow.',
+      'Ledger DB is slow (see the March report. It was bad.) today.', 'Report Tool is not deprecated.']);
+    assert.equal(r.claims[2].status, 'active');
+    assert.deepEqual(analyze('Does Checkout Service depend on Ledger DB?').relationships, []);
+    assert.deepEqual(analyze('A (b. C) d. E f.').claims.map(c => c.claim), ['A (b. C) d.', 'E f.']);
+    assert.deepEqual(analyze('Unclosed (paren. Next one.').claims.map(c => c.claim), ['Unclosed (paren.', 'Next one.']);
   });
   t(`${bn}: dedupe`, () => assert.equal(analyze('Same thing here. Same thing here.').claims.length, 1));
   t(`${bn}: sentence-initial pronouns and articles are not entities`, () => {
@@ -157,10 +261,17 @@ for (const [bn, analyze] of Object.entries(backends)) {
     const spaced = 'Skip to content\r\n\tAlpha   Service depends on\tBeta Service.  Gamma  Job uses Alpha Service.\r\nCafé — Ledger DB is   slow.';
     for (const [text, ref] of [...CORPUS, [spaced, 'spaced']]) {
       const buf = Buffer.from(text), o = analyze(text, ref);
-      for (const c of [...o.claims, ...o.decisions, ...o.caveats, ...o.relationships]) {
-        const span = buf.subarray(c.provenance.offset, c.provenance.offset + c.provenance.length).toString();
+      // Prose (and a diff's lines): the span is the statement. Structured sources: the span is the value the statement reads
+      // (a cell, a JSON value, a log message), quoted in the reading unless it is a flag, or a JSON string with escapes.
+      const structured = !['text', 'diff'].includes(o.source.format);
+      for (const c of [...o.claims, ...o.decisions, ...o.caveats, ...o.relationships, ...o.questions, ...(o.removed ?? [])]) {
+        const span = buf.subarray(c.provenance.offset, c.provenance.offset + c.provenance.length).toString(), text = c.claim ?? c.question;
+        assert.ok(span.length > 0, `${ref}: span not empty`);
         assert.equal(span.trim(), span, `${ref}: span has no outer whitespace`);
-        if (c.claim) assert.equal(span.replace(/\s+/g, ' '), c.claim, `${ref}: ${c.claim}`);
+        if (!text) continue;
+        if (!structured) assert.equal(span.replace(/\s+/g, ' '), text, `${ref}: ${text}`);
+        else if (!span.includes('\\')) for (const v of span.split(/[,;|\t]/).map(x => x.trim().replace(/^"|"$/g, '')).filter(Boolean))
+          assert.ok(text.includes(v.replace(/\s+/g, ' ')) || /^(true|false|yes|no)$/i.test(v), `${ref}: ${JSON.stringify(v)} in ${text}`);
       }
     }
     const s = analyze(spaced, 'spaced');

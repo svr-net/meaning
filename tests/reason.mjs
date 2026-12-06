@@ -32,6 +32,18 @@ const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 for (const [bn, B] of Object.entries(backends)) {
   const T = (name, fn) => t(`${bn}: ${name}`, fn);
 
+  T('structured sources reason with prose: a CSV figure breaks a JSON rule; a diff retracts a prose relation', () => {
+    const csv = 'service,latency_ms\nCheckout Service,450\n';
+    const json = '{"name":"Checkout Service","limits":{"latency_ms":300}}';
+    const prose = 'Date: 2025-01-01\nCheckout Service depends on Ledger DB.\n';
+    const diff = '--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-Checkout Service depends on Ledger DB.\n+Checkout Service no longer depends on Ledger DB.\n';
+    const [, , , v, , , imp] = B.run([ing('metrics.csv', 'c1', 1, csv), ing('limits.json', 'c2', 2, json), ing('arch', 'c3', 3, prose),
+      ['rule_violations'], ing('arch.diff', 'c4', 4, diff), ['supersessions'], ['impact', 'Ledger DB']]);
+    assert.equal(v.violations.length, 1, JSON.stringify(v));
+    assert.equal(v.violations[0].certainty, 'definite');
+    assert.match(v.violations[0].statement.text, /450 ms/); assert.match(v.violations[0].rule.text, /must not exceed 300 ms/);
+    assert.ok(!JSON.stringify(imp).includes('Checkout Service'), JSON.stringify(imp));  // retracted: no longer walked
+  });
   T('entity resolution: aliases and abbreviations merge into one profile', () => {
     const e = B.run([['alias', 'Checkout Service', 'Payment Checkout'], ing('a', 'c1', 1, 'Payment Checkout is owned by Pay Team.'), ing('b', 'c2', 2, 'Checkout Svc is cached.'), ['entity', 'checkout-svc']])[3];
     assert.equal(e.entity, 'Checkout Service'); assert.deepEqual(e.sources.sort(), ['a', 'b']); assert.ok(e.aliases.includes('payment checkout'));
