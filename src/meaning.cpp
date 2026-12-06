@@ -1,6 +1,7 @@
 // Meaning pipeline core: inspect -> normalize -> extract -> JSON records with provenance.
 // Build to WebAssembly with build.sh (emcc); build natively with `g++ -DMEANING_MAIN` for tests.
 #include <algorithm>
+#include <unordered_map>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -448,6 +449,48 @@ const Rel NEG_RELS[] = {
 
 // "no longer depends on" (no_longer: a retraction), "never calls" (never), "does not use" / "isn't owned by" (not): the kind of
 // negation right before a verb, or null. A negated relation is kept as an edge with negative polarity.
+// Phrases (" word ... ", space first and last) found by their first word: one pass over the words of a text instead of a
+// search per phrase. find() gives every (phrase index, position) in phrase order, then position order, as a loop of
+// lo.find(phrase) per phrase would.
+struct PhraseIndex {
+  std::vector<const char*> ph;
+  std::unordered_map<std::string, std::vector<size_t>> by_first;
+  template <class T, class Get> PhraseIndex(const T* b, const T* e, Get get) {
+    for (; b != e; ++b) {
+      const char* x = get(*b);
+      const std::string w = x + 1;
+      by_first[w.substr(0, w.find(' '))].push_back(ph.size());
+      ph.push_back(x);
+    }
+  }
+  std::vector<std::pair<size_t, size_t>> find(const std::string& lo) const {
+    std::vector<std::pair<size_t, size_t>> out;
+    for (size_t p = lo.find(' '); p != std::string::npos; p = lo.find(' ', p + 1)) {
+      const size_t e = lo.find(' ', p + 1);
+      auto it = by_first.find(lo.substr(p + 1, (e == std::string::npos ? lo.size() : e) - p - 1));
+      if (it != by_first.end())
+        for (size_t i : it->second) if (lo.compare(p, strlen(ph[i]), ph[i]) == 0) out.push_back({i, p});
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+};
+// Whether the text has a negation word at all ("no", "not", "never", a "n't"): a cheap pass that lets sentences without one
+// skip the denial verbs and the negation phrases (most sentences have none).
+bool has_negation_word(const std::string& lo) {
+  if (lo.find("n't") != std::string::npos || lo.find("n\xE2\x80\x99t") != std::string::npos) return true;
+  for (size_t i = 0; i < lo.size();) {
+    if (!isalpha((unsigned char)lo[i])) { i++; continue; }
+    size_t j = i;
+    while (j < lo.size() && isalpha((unsigned char)lo[j])) j++;
+    const size_t n = j - i;
+    if ((n == 2 && lo.compare(i, 2, "no") == 0) || (n == 3 && lo.compare(i, 3, "not") == 0) || (n == 5 && lo.compare(i, 5, "never") == 0) ||
+        (n == 6 && lo.compare(i, 6, "cannot") == 0))
+      return true;
+    i = j;
+  }
+  return false;
+}
 const char* negated_before(const std::string& lo, size_t p) {
   const std::string pre = " " + lo.substr(p >= 14 ? p - 14 : 0, p >= 14 ? 14 : p) + " ";
   static const std::pair<const char*, const char*> k[] = {{" no longer", "no_longer"}, {" never", "never"}, {" not", "not"}, {"n't", "not"},
@@ -681,10 +724,15 @@ std::string first_entity(const std::string& s) {
 struct Found { const Rel* rel = nullptr; std::string subj, obj; const char* negation = nullptr; };
 Found find_rel(const std::string& text, const std::string& lo) {
   Found f;
-  for (int table = 0; table < 2; table++)
-    for (const Rel* r = table ? std::begin(NEG_RELS) : std::begin(RELS), *end = table ? std::end(NEG_RELS) : std::end(RELS); r != end; r++) {
-      size_t p = lo.find(r->verb);
-      if (p == std::string::npos) continue;
+  auto verb = [](const Rel& r) { return r.verb; };
+  static const PhraseIndex ix[2] = {{std::begin(RELS), std::end(RELS), verb}, {std::begin(NEG_RELS), std::end(NEG_RELS), verb}};
+  const int tables = has_negation_word(lo) ? 2 : 1;  // the denial verbs match only after a negation
+  for (int table = 0; table < tables; table++) {
+    size_t last = SIZE_MAX;
+    for (auto& [i, p] : ix[table].find(lo)) {  // each verb at its first occurrence, in table order
+      if (i == last) continue;
+      last = i;
+      const Rel* r = (table ? NEG_RELS : RELS) + i;
       const char* neg = negated_before(lo, p);
       if (table == 1 && !neg) continue;
       // The subject of a verb after a negation is in its own clause: "...this page.(Do not use your browser's" has none.
@@ -695,6 +743,7 @@ Found find_rel(const std::string& text, const std::string& lo) {
       f.rel = r; f.subj = r->passive ? right : left; f.obj = r->passive ? left : right; f.negation = neg;
       return f;
     }
+  }
   return f;
 }
 
@@ -758,6 +807,7 @@ std::string byline(const std::string& line) {
 // never calls Fraud Check" (never). A comparator's negation belongs to its bound, not to the statement: "must not exceed 300 ms"
 // and "no more than 3 retries" are positive, with the bound in their quantity. Returns the negation kind, or null.
 const char* negation_of(const std::string& lo) {
+  if (!has_negation_word(lo)) return nullptr;
   std::string sp = " ";
   for (unsigned char c : lo) sp += (c < 0x80 && ispunct(c) && c != '\'' && c != '-') ? ' ' : (char)c;  // "not-for-profit" stays a word
   sp += ' ';
@@ -935,13 +985,14 @@ std::vector<std::string> standards_of(const std::string& text) {
     else { if (!cur.empty()) w.push_back(cur); cur.clear(); }
   }
   for (size_t i = 0; i < w.size(); i++) {
-    std::string id = lower(w[i]);
     const bool upper = w[i].size() > 1 && std::all_of(w[i].begin(), w[i].end(), [](char c) { return isupper((unsigned char)c) || isdigit((unsigned char)c) || c == 's'; });
+    if (!upper && !(w[i].size() == 7 && lower(w[i]) == "fedramp")) continue;  // "sla" or "sox" in lower case is a word, not a standard
+    std::string id = lower(w[i]);
     if ((id == "pci" && i + 1 < w.size() && lower(w[i + 1]) == "dss") || ((id == "soc" || id == "iso") && i + 1 < w.size() && all_digits(w[i + 1])))
       id += "-" + lower(w[++i]);
     else if (id == "iso" && i + 2 < w.size() && lower(w[i + 1]) == "iec" && all_digits(w[i + 2])) { id += "-" + lower(w[i + 2]); i += 2; }
     std::string s = standard_of(id);
-    if (s.empty() || (!upper && id != "fedramp")) continue;  // "sla" or "sox" in lower case is a word, not a standard
+    if (s.empty()) continue;
     if (std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s);
   }
   return out;
@@ -979,32 +1030,33 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
       {" objected ", "flagged_by"}, {" decided ", "decided_by"}, {" chose ", "decided_by"}, {" proposed ", "proposed_by"},
       {" proposes ", "proposed_by"}, {" suggested ", "proposed_by"}, {" recommended ", "proposed_by"}, {" recommends ", "proposed_by"},
       {" wrote ", "author"}};
-  for (auto& v : after)
-    for (size_t p = lo.find(v.first); p != std::string::npos; p = lo.find(v.first, p + 1)) {
-      if (lo.compare(p + strlen(v.first), 3, "by ") == 0) continue;  // "approved by X": the name follows
-      const std::string before = strip(text.substr(0, p));
-      auto ms = mentions_in(before);
-      if (ms.empty()) continue;
-      const Mention& m = ms.back();
-      if (before.size() < m.text.size() || before.compare(before.size() - m.text.size(), m.text.size(), m.text) != 0) continue;
-      // A plural opening the sentence is a common noun, not a name: "Researchers noted", "Customers reported" (but "Marcus").
-      const std::string lw = lower(m.name);
-      if (m.initial && lw.size() > 3 && lw.back() == 's' && !strchr("uiaos", lw[lw.size() - 2])) continue;
-      // The name is the subject only when nothing ties it to an earlier word: "colleagues at Vanderbilt reported" is not
-      // Vanderbilt reporting.
-      const std::string head = lower(trim(before.substr(0, before.size() - m.text.size())));
-      const size_t sp = head.find_last_of(' ');
-      const std::string prev = sp == std::string::npos ? head : head.substr(sp + 1);
-      static const std::set<std::string> prep = {"at", "of", "in", "from", "with", "for", "by", "to", "on", "and", "or", "about", "than"};
-      if (prep.count(prev)) continue;
-      std::string team;
-      const size_t open = before.size() - m.text.size();
-      if (open > 0 && before[open - 1] == '(') {
-        auto ts = mentions_in(strip(before.substr(0, open - 1)));
-        if (!ts.empty()) team = ts.back().name;
-      }
-      add(m.name, v.second, team);
+  static const PhraseIndex after_ix(std::begin(after), std::end(after), [](auto& v) { return v.first; });
+  for (auto& [vi, p] : after_ix.find(lo)) {
+    const auto& v = after[vi];
+    if (lo.compare(p + strlen(v.first), 3, "by ") == 0) continue;  // "approved by X": the name follows
+    const std::string before = strip(text.substr(0, p));
+    auto ms = mentions_in(before);
+    if (ms.empty()) continue;
+    const Mention& m = ms.back();
+    if (before.size() < m.text.size() || before.compare(before.size() - m.text.size(), m.text.size(), m.text) != 0) continue;
+    // A plural opening the sentence is a common noun, not a name: "Researchers noted", "Customers reported" (but "Marcus").
+    const std::string lw = lower(m.name);
+    if (m.initial && lw.size() > 3 && lw.back() == 's' && !strchr("uiaos", lw[lw.size() - 2])) continue;
+    // The name is the subject only when nothing ties it to an earlier word: "colleagues at Vanderbilt reported" is not
+    // Vanderbilt reporting.
+    const std::string head = lower(trim(before.substr(0, before.size() - m.text.size())));
+    const size_t sp = head.find_last_of(' ');
+    const std::string prev = sp == std::string::npos ? head : head.substr(sp + 1);
+    static const std::set<std::string> prep = {"at", "of", "in", "from", "with", "for", "by", "to", "on", "and", "or", "about", "than"};
+    if (prep.count(prev)) continue;
+    std::string team;
+    const size_t open = before.size() - m.text.size();
+    if (open > 0 && before[open - 1] == '(') {
+      auto ts = mentions_in(strip(before.substr(0, open - 1)));
+      if (!ts.empty()) team = ts.back().name;
     }
+    add(m.name, v.second, team);
+  }
   // "verb by <Name>" and "Key: <Name>": the mention that starts right after.
   static const std::pair<const char*, const char*> by[] = {
       {" approved by ", "approver"}, {" signed off by ", "approver"}, {" decided by ", "decided_by"}, {" proposed by ", "proposed_by"},
@@ -1018,7 +1070,8 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
     auto ms = mentions_in("x " + rest);  // a leading word so that a lone name is not taken for a sentence start
     if (!ms.empty() && rest.compare(0, ms[0].text.size(), ms[0].text) == 0) add(ms[0].name, role, "");
   };
-  for (auto& v : by) for (size_t p = lo.find(v.first); p != std::string::npos; p = lo.find(v.first, p + 1)) name_at(p + strlen(v.first), v.second);
+  static const PhraseIndex by_ix(std::begin(by), std::end(by), [](auto& v) { return v.first; });
+  for (auto& [vi, p] : by_ix.find(lo)) name_at(p + strlen(by[vi].first), by[vi].second);
   for (auto& v : key) if (lo.rfind(v.first, 0) == 0) name_at(strlen(v.first), v.second);
   return out;
 }
