@@ -23,7 +23,7 @@ const t = (name, fn) => { fn(); n++; console.log('ok', name); };
 // from their stored sources. If this test fails because you changed the analyzer on purpose, bump kAnalyzerVersion in
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
-const PINNED = { analyzer: '4', fingerprint: 'dcdf8a81deeff4a1' };
+const PINNED = { analyzer: '5', fingerprint: '5f5a812da14441c2' };
 const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-01-01 INFO start\n2025-01-02 WARN x', 'l'],
   ['By Ana Ray\nThe API uses Redis. It calls Ledger. Latency is about 200 ms in May 2025. Rollout may fail unless Billing App is ready.', 'b'],
   ['Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.\nPayment Gateway supersedes Legacy Billing.', 'u8'],
@@ -43,6 +43,13 @@ const CORPUS = [[DOC, 'doc1'], ['{"a":1}', ''], ['a,b\n1,2\n3,4', 't'], ['2025-0
   ['Effective 2022-09-01 for all teams.\nThis note is about Search Index tuning. Released in May 2025. However Batch Job failed twice.', 'effective'],
   ['By Ana Maria Del Rio Garcia Lopez\nRoute Map uses Geo DB.', 'long-byline'],
   // offsets of later sentences on a line, possessives, typographic quotes, dashes, dotted initials, contractions, prepositions
+  // polarity, quantities, actors, standards and client scope (analyzer 5)
+  ['Author: Ana Ray\nDecision: Marcus is shipping a 10-minute Redis cache for Checkout Service. Caching should cut latency by ~60%. ' +
+   'Security (Priya) flagged a PCI-DSS rule. Do not cache past 15 minutes. Checkout Service does not use Redis. Legacy API no longer depends on Ledger DB. ' +
+   'Billing App never calls Fraud Check. Ledger DB isn\'t owned by Payments Team. Latency of Checkout Service must not exceed 300 ms. ' +
+   'Uptime must be at least 99.9% on iOS and Android clients. The proposal was approved by Priya. Owner: Dana Lee. Researchers noted 3 GB, 2 hours, ' +
+   '$40 and 1,200 requests. In the 1970s, 8-year-olds kept data under 20 KB for GDPR, HIPAA, SOC 2, ISO 27001 and the SLA. ' +
+   'Colleagues at Johns Hopkins University reported it. Retention is no more than 30 days. Errors stay below 2 percent. Please do not use the "Refresh" button.', 'a5'],
   ['Readers of Austen’s novels mention “Emma”. For more, see the U.S. report by Mr. Darcy — Ph.D. holders at Frösön Lab. I’ll ask Microsoft\'s System Centre team. ' +
    'In 2020 Checkout Service, Auth API, Ledger DB and Search Index used Amazon.com via USB 2.0 Hub.', 'typography']];
 
@@ -120,25 +127,28 @@ for (const [bn, analyze] of Object.entries(backends)) {
       'Caching should cut latency by about 60%.': 'hypothetical', 'Do not cache past 15 minutes.': 'rule',
       'Checkout Service must not exceed 500 ms.': 'rule', 'However, the baseline is skewed.': 'caveat' });
   });
-  t(`${bn}: scope envelope: time window, region, environment, population, condition`, () => {
+  t(`${bn}: scope envelope: time window, region, environment, client, population, condition`, () => {
     const s = Object.fromEntries(analyze('Checkout Service is slow in EU production for mobile Safari users under load. Latency was 200 ms in Q3 2025. ' +
       'Error rate rose since March 2024. Uptime was 99% between 2023-01 and 2023-06 in eu-west-1 staging. Guest checkout fails on iOS when the cache is cold. ' +
       'Billing App depends on Ledger DB.').claims.map(x => [x.claim, x.scope]));
     assert.deepEqual(Object.values(s), [
-      { region: 'EU', environment: 'production', population: 'mobile Safari users', condition: 'under load' },
+      { region: 'EU', environment: 'production', client: 'mobile Safari', condition: 'under load' },
       { time_window: '2025-Q3' }, { time_window: '2024-03..' },
       { time_window: '2023-01..2023-06', region: 'eu-west-1', environment: 'staging' },
-      { population: 'guest, iOS', condition: 'when the cache is cold' }, {}]);
+      { population: 'guest', client: 'iOS', condition: 'when the cache is cold' }, {}]);
+    const c = analyze('Checkout fails for returning users on iOS and Android clients. Enterprise customers use Chrome. New users churn.').claims.map(x => x.scope);
+    assert.deepEqual(c, [{ client: 'iOS, Android', population: 'returning users' }, { client: 'Chrome', population: 'enterprise customers' }, { population: 'new users' }]);
   });
-  t(`${bn}: relations: standard predicates, passive voice reversed, negation dropped, strength from hedging`, () => {
+  t(`${bn}: relations: standard predicates, passive voice reversed, negation kept as polarity, strength from hedging`, () => {
     const r = analyze('Billing App is blocked by Fraud Check. Rate Limiter limits Checkout API. Circuit Breaker mitigates Ledger Outage. ' +
       'Latency Probe monitors Checkout API. Search Index conflicts with Query Cache. Legacy API no longer depends on Ledger DB. ' +
       'Report Tool reportedly uses Data Lake. We will make Billing App rely on New Ledger.');
-    assert.deepEqual(r.relationships.map(x => [`${x.subject}|${x.predicate}|${x.object}`, x.direction, x.weight]), [
-      ['Fraud Check|blocks|Billing App', 'reverse', 1], ['Rate Limiter|constrains|Checkout API', 'forward', 1],
-      ['Circuit Breaker|mitigates|Ledger Outage', 'forward', 1], ['Latency Probe|measures|Checkout API', 'forward', 1],
-      ['Search Index|contradicts|Query Cache', 'forward', 1], ['Report Tool|uses|Data Lake', 'forward', 0.6],
-      ['Billing App|depends_on|New Ledger', 'forward', 0.5]]);
+    assert.deepEqual(r.relationships.map(x => [`${x.subject}|${x.predicate}|${x.object}`, x.direction, x.weight, x.polarity]), [
+      ['Fraud Check|blocks|Billing App', 'reverse', 1, 'positive'], ['Rate Limiter|constrains|Checkout API', 'forward', 1, 'positive'],
+      ['Circuit Breaker|mitigates|Ledger Outage', 'forward', 1, 'positive'], ['Latency Probe|measures|Checkout API', 'forward', 1, 'positive'],
+      ['Search Index|contradicts|Query Cache', 'forward', 1, 'positive'], ['Legacy API|depends_on|Ledger DB', 'forward', 1, 'negative'],
+      ['Report Tool|uses|Data Lake', 'forward', 0.6, 'positive'], ['Billing App|depends_on|New Ledger', 'forward', 0.5, 'positive']]);
+    assert.equal(r.relationships[5].negation, 'no_longer');
   });
   t(`${bn}: provenance: source bytes [offset, offset + length) are the statement as written (boilerplate removed before it, whitespace runs)`, () => {
     const spaced = 'Skip to content\r\n\tAlpha   Service depends on\tBeta Service.  Gamma  Job uses Alpha Service.\r\nCafé — Ledger DB is   slow.';
@@ -168,7 +178,56 @@ for (const [bn, analyze] of Object.entries(backends)) {
       c.tags.forEach((name, i) => assert.equal(r.entities.find(e => e.id === c.entity_ids[i]).name, name));
     }
   });
-  t(`${bn}: records say which schema they follow`, () => assert.equal(analyze('Billing App depends on Ledger DB.').source.schema_version, '2'));
+  t(`${bn}: records say which schema they follow`, () => assert.equal(analyze('Billing App depends on Ledger DB.').source.schema_version, '3'));
+  const a5 = analyze(CORPUS.find(([, ref]) => ref === 'a5')[0], 'a5');
+  const st = Object.fromEntries([...a5.claims, ...a5.decisions, ...a5.caveats].map(x => [x.claim, x]));
+  t(`${bn}: polarity: not, never and no_longer deny; a comparator's negation is its bound`, () => {
+    const pol = c => [st[c].polarity, st[c].negation];
+    assert.deepEqual(pol('Checkout Service does not use Redis.'), ['negative', 'not']);
+    assert.deepEqual(pol('Legacy API no longer depends on Ledger DB.'), ['negative', 'no_longer']);
+    assert.deepEqual(pol('Billing App never calls Fraud Check.'), ['negative', 'never']);
+    assert.deepEqual(pol('Do not cache past 15 minutes.'), ['negative', 'not']);
+    assert.deepEqual(pol('Latency of Checkout Service must not exceed 300 ms.'), ['positive', undefined]);
+    assert.deepEqual(pol('Retention is no more than 30 days.'), ['positive', undefined]);
+    const rel = Object.fromEntries(a5.relationships.map(x => [`${x.subject_id}|${x.predicate}|${x.object_id}`, x.negation || x.polarity]));
+    assert.deepEqual(rel, { 'checkout-service|uses|redis': 'not', 'legacy-api|depends_on|ledger-database': 'no_longer',
+      'billing-app|calls|fraud-check': 'never', 'payments-team|owns|ledger-database': 'not' });  // "isn't owned by": passive, reversed
+  });
+  t(`${bn}: quantities: value, unit, base unit, comparator, approximation, change and the attribute measured`, () => {
+    const q = c => (st[c].quantities || []).map(x => [x.text, x.value, x.unit, x.comparator, x.base_value, x.base_unit, x.about || '', !!x.approx, !!x.delta]);
+    assert.deepEqual(q('Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.'), [['10-minute', 10, 'min', '=', 600, 's', 'ttl', false, false]]);
+    assert.deepEqual(q('Caching should cut latency by ~60%.'), [['60%', 60, '%', '=', 60, '%', 'latency', true, true]]);
+    assert.deepEqual(q('Do not cache past 15 minutes.'), [['15 minutes', 15, 'min', '>', 900, 's', 'ttl', false, false]]);
+    assert.deepEqual(q('Latency of Checkout Service must not exceed 300 ms.'), [['300 ms', 300, 'ms', '<=', 0.3, 's', 'latency', false, false]]);
+    assert.deepEqual(q('Uptime must be at least 99.9% on iOS and Android clients.'), [['99.9%', 99.9, '%', '>=', 99.9, '%', 'availability', false, false]]);
+    assert.deepEqual(q('Researchers noted 3 GB, 2 hours, $40 and 1,200 requests.'), [['3 GB', 3, 'GB', '=', 3e9, 'B', '', false, false],
+      ['2 hours', 2, 'h', '=', 7200, 's', '', false, false], ['$40', 40, 'USD', '=', 40, 'USD', '', false, false], ['1,200 requests', 1200, 'requests', '=', 1200, 'requests', '', false, false]]);
+    assert.deepEqual(q('Retention is no more than 30 days.'), [['30 days', 30, 'd', '<=', 2592000, 's', 'retention', false, false]]);
+    assert.deepEqual(q('Errors stay below 2 percent.'), [['2 percent', 2, '%', '<', 2, '%', 'error_rate', false, false]]);
+    const decade = Object.keys(st).find(c => c.startsWith('In the 1970s'));
+    assert.deepEqual(q(decade).map(x => x[0]), ['20 KB']);  // not the decade, not the age
+  });
+  t(`${bn}: actors: owner, flagged_by with team, approver, key lines, the record's author on decisions and proposals`, () => {
+    const a = c => (st[c].actors || []).map(x => [x.name, x.id, x.role, x.team || '']);
+    assert.deepEqual(a('Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.'), [['Marcus', 'marcus', 'owner', ''], ['Ana Ray', 'ana-ray', 'author', '']]);
+    assert.deepEqual(a('Security (Priya) flagged a PCI-DSS rule.'), [['Priya', 'priya', 'flagged_by', 'Security']]);
+    assert.deepEqual(a('The proposal was approved by Priya.'), [['Priya', 'priya', 'approver', ''], ['Ana Ray', 'ana-ray', 'author', '']]);
+    assert.deepEqual(a('Owner: Dana Lee.'), [['Dana Lee', 'dana-lee', 'owner', '']]);
+    assert.deepEqual(a('Researchers noted 3 GB, 2 hours, $40 and 1,200 requests.'), []);  // a plural opening the sentence names no one
+    assert.deepEqual(a('Colleagues at Johns Hopkins University reported it.'), []);  // nor does a name after a preposition
+    assert.deepEqual(st['Security (Priya) flagged a PCI-DSS rule.'].entity_ids, ['security', 'priya', 'pci-dss']);
+  });
+  t(`${bn}: standards, and person, team, standard and organization entities`, () => {
+    const decade = Object.keys(st).find(c => c.startsWith('In the 1970s'));
+    assert.deepEqual(st[decade].standards, ['GDPR', 'HIPAA', 'SOC 2', 'ISO 27001', 'SLA']);
+    assert.deepEqual(st['Security (Priya) flagged a PCI-DSS rule.'].standards, ['PCI DSS']);
+    const type = Object.fromEntries(a5.entities.map(e => [e.id, e.type]));
+    for (const [id, t] of [['marcus', 'person'], ['priya', 'person'], ['dana-lee', 'person'], ['security', 'team'], ['pci-dss', 'standard'],
+      ['gdpr', 'standard'], ['hipaa', 'standard'], ['sla', 'standard'], ['johns-hopkins-university', 'organization'], ['payments-team', 'team']])
+      assert.equal(type[id], t, id);
+    assert.ok(!('researchers' in type) && !('please' in type) && !('do' in type) && !('release' in type), Object.keys(type).join());
+    assert.equal(analyze('We will roll out the v2 release in Q3.').entities.length, 0);
+  });
 }
 
 // The page runs the wasm build and CI the native one too: both must extract exactly the same records, here over the pinned

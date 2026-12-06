@@ -54,17 +54,24 @@ try {
     assert.equal(items.length, docs.length);
     assert.deepEqual(items.map(i => i.source.ref).sort(), docs.map(d => d[0]).sort());
   });
-  await t('every stored record follows schema 2: canonical entities, modality, scope, typed relations, exact provenance', async () => {
+  await t('every stored record follows schema 3: canonical entities, modality, polarity, scope, quantities, actors, standards, typed relations, exact provenance', async () => {
     const analyzer = (await loadMeaning({ module })).analyze('x').source.analyzer;
     const ID = /^[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*(?:-[\p{L}\p{N}]+(?:\.[\p{L}\p{N}]+)*)*$/u;
-    const TYPES = new Set(['service', 'api', 'datastore', 'cache', 'queue', 'job', 'application', 'team', 'policy', 'infrastructure', 'system', 'model', 'process', 'library', 'unknown']);
+    const TYPES = new Set(['service', 'api', 'datastore', 'cache', 'queue', 'job', 'application', 'team', 'policy', 'infrastructure', 'system', 'model', 'process', 'library', 'person', 'standard', 'organization', 'unknown']);
     const MODALITY = new Set(['observed', 'decided', 'proposal', 'hypothetical', 'rule', 'caveat']);
-    const SCOPE = new Set(['time_window', 'region', 'environment', 'population', 'condition']);
+    const SCOPE = new Set(['time_window', 'region', 'environment', 'client', 'population', 'condition']);
+    const ROLES = new Set(['owner', 'approver', 'author', 'flagged_by', 'decided_by', 'proposed_by']), CMP = new Set(['=', '<', '<=', '>', '>=']);
+    const STANDARDS = new Set(['PCI DSS', 'GDPR', 'HIPAA', 'SOC 2', 'ISO 27001', 'CCPA', 'SOX', 'FedRAMP', 'NIST', 'WCAG', 'PSD2', 'SLA', 'SLO']);
+    const polar = (x, ref) => {  // a negative statement or relation names its negation word; a positive one has none
+      assert.ok(['positive', 'negative'].includes(x.polarity), `${ref}: polarity ${x.polarity}`);
+      assert.equal(x.polarity === 'negative', typeof x.negation === 'string' && x.negation.length > 0, `${ref}: negation of ${JSON.stringify(x)}`);
+    };
+    let negative = 0, quantities = 0, actors = 0;
     const PREDS = new Set(['depends_on', 'blocks', 'mitigates', 'supersedes', 'constrains', 'contradicts', 'measures', 'part_of', 'uses', 'owns', 'calls']);
     let statements = 0;
     for (const r of await collect(store.list())) {  // (the iterator holds the store: read sources after it is done)
       const ref = r.source.ref, src = Buffer.from(await store.source(ref));
-      assert.equal(r.source.analyzer, analyzer, ref); assert.equal(r.source.schema_version, '2', ref);
+      assert.equal(r.source.analyzer, analyzer, ref); assert.equal(r.source.schema_version, '3', ref);
       const ids = r.entities.map(e => e.id);
       assert.deepEqual(ids, [...new Set(ids)].sort(), `${ref}: entity ids unique and sorted`);
       for (const e of r.entities) {
@@ -79,15 +86,29 @@ try {
         assert.ok(c.entity_ids.every(i => ids.includes(i)), `${ref}: ${c.entity_ids}`);
         assert.equal(c.tags.length, c.entity_ids.length, ref);
         assert.equal(span(c.provenance), c.claim, `${ref}: provenance of ${c.claim}`);
+        polar(c, ref); if (c.polarity === 'negative') negative++;
+        for (const q of c.quantities ?? []) {  // each figure is quoted from the statement, in a known unit, with its value in the base unit
+          quantities++;
+          assert.ok(c.claim.includes(q.text), `${ref}: ${q.text} in ${c.claim}`); assert.ok(CMP.has(q.comparator), ref);
+          assert.ok(Number.isFinite(q.value) && Number.isFinite(q.base_value) && q.unit && q.base_unit, `${ref}: ${JSON.stringify(q)}`);
+          if (q.unit === q.base_unit) assert.equal(q.base_value, q.value, ref);
+        }
+        assert.ok(!c.quantities || c.quantities.length, ref);
+        for (const a of c.actors ?? []) { actors++; assert.ok(ROLES.has(a.role), `${ref}: role ${a.role}`); assert.ok(a.name && (ids.includes(a.id) || (a.role === 'author' && a.name === r.source.author)), `${ref}: actor ${a.id}`); }
+        assert.ok(!c.actors || c.actors.length, ref);
+        for (const st of c.standards ?? []) assert.ok(STANDARDS.has(st), `${ref}: standard ${st}`);
+        assert.ok(!c.standards || c.standards.length, ref);
       }
       for (const x of r.relationships) {
         assert.ok(PREDS.has(x.predicate), `${ref}: ${x.predicate}`); assert.ok([1, 0.6, 0.5].includes(x.weight), ref);
         assert.ok(['forward', 'reverse'].includes(x.direction), ref); assert.ok(MODALITY.has(x.modality), ref);
         assert.ok(ids.includes(x.subject_id) && ids.includes(x.object_id), `${ref}: ${x.subject_id} -> ${x.object_id}`);
         assert.ok(span(x.provenance).length > 0, ref);
+        polar(x, ref);
       }
     }
     assert.ok(statements > docs.length, `${statements} statements`);
+    assert.ok(negative > 0 && quantities > 0 && actors > 0, `negative ${negative}, quantities ${quantities}, actors ${actors}`);
   });
   await t('concurrent puts are serialized safely', async () => {
     const refs = ['c1', 'c2', 'c3', 'c4'];
@@ -265,6 +286,11 @@ try {
     ['arch', 'c4', 1743500000, 'Date: 2025-04-01\nCheckout Service depends on Payment Gateway. Payment Gateway reportedly depends on Ledger DB. Ledger DB depends on Checkout Service. ' +
       'Latency of Checkout Service is now 250 ms. Metrics Pipeline measures Checkout Service.'],
     ['org', 'c5', 1746100000, 'Date: 2025-05-01\nTeam Beta owns Checkout Service.'],
+    ['deps', 'c6', 1748800000, 'Date: 2025-06-01\nLedger DB no longer blocks Archive Job. Archive Job depends on Payment Gateway. Do not cache past 15 minutes. ' +
+      'Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service. Security (Priya) flagged a PCI-DSS rule. Availability of Ledger DB is 99.9%.'],
+    ['review', 'c7', 1749600000, 'Date: 2025-06-10\nArchive Job does not depend on Payment Gateway. We will set the cache TTL to 30 minutes for Checkout Service. ' +
+      'Checkout Service does not use Redis on iOS clients. The proposal was approved by Priya. Availability of Ledger DB is 99.5%.'],
+    ['sre', 'c8', 1749900000, 'Date: 2025-06-15\nAvailability of Ledger DB is now 99.95%.'],
   ];
   const ingests = [...ENG, ...docs.slice(0, A).map(([ref, text], i) => [ref, `f${i}`, 1750000000 + i, text])].map(d => ['ingest', ...d]);
   const native = existsSync('build/meaning');
@@ -286,7 +312,13 @@ try {
     ['select', '{"added_between":["c1","c4"]}'], ['select', '{"as_of":"c3"}'], ['select', '{"superseded":true}'], ['select', '{"superseded":false}'], ['select', '{"reachable_from":{"entity":"Checkout Service","max_hops":3,"direction":"both"}}'],
     ...entities.map(e => ['select', JSON.stringify({ entity: e })]), ...entities.map(e => ['query', e, '', '', '', '', '', '']),
     ['audit'], ['audit', '2026-12-01', '0.6', '200'], ['conflicts'],
-    ...['what depends on Ledger DB?', 'what conflicts?', 'what is stale?', 'what changed in arch?', 'how confident is the latency of Checkout Service?'].map(q => ['ask', q])];
+    ['conflicts.history'], ...entities.map(e => ['conflicts.history', e]), ['rule_violations'], ...entities.map(e => ['rule_violations', e]),
+    ...entities.map(e => ['impact.invalidate', e]), ...current.filter(f => f.kind !== 'caveat').slice(0, 60).map(f => ['impact.invalidate', f.id, 'relation']),
+    ...['{"polarity":"negative"}', '{"violates_rule":true}', '{"conflict_status":"open"}', '{"conflict_status":"resolved"}', '{"conflict_status":"context_difference"}',
+      '{"actor_role":"owner"}', '{"actor":"Priya"}', '{"standard":"PCI DSS"}', '{"grounded":false}', '{"scope":{"client":"ios"}}', '{"outdated":true}', '{"stale_dependency":true}',
+      '{"effective_confidence_below":0.5}', '{"expired":true,"date":"2026-12-01"}', '{"aging":true,"date":"2026-12-01","stale_after_days":200}'].map(j => ['select', j]),
+    ...['what depends on Ledger DB?', 'what conflicts?', 'what is stale?', 'what changed in arch?', 'how confident is the latency of Checkout Service?',
+      'Which statements violate a rule?', 'Who owns Checkout Service?', 'Who approved the proposal?', 'What conflicts exist about Payment Gateway?'].map(q => ['ask', q])];
   const wasmOut = runWasm([...ingests, ...queries]).slice(ingests.length);
   const at = (op, ...a) => wasmOut[queries.findIndex(q => q[0] === op && a.every((x, i) => q[i + 1] === x))];
   if (native) await t('native and wasm reasoners answer every op identically over the corpus', async () => {
@@ -294,11 +326,15 @@ try {
     assert.equal(nativeOut.length, queries.length);
     queries.forEach((q, i) => assert.deepEqual(wasmOut[i], nativeOut[i], q.join(' ')));
   });
-  await t('corpus conflicts are typed: scope-conditional, overlap, direct, modality; only unresolved ones are contradictions', async () => {
+  await t('corpus conflicts are typed: scope-conditional, overlap, direct, modality; only open ones are contradictions, a later update resolves one', async () => {
     const cs = at('conflicts');
     for (const c of cs) {
       assert.ok(['direct', 'scope_overlap', 'scope_conditional', 'modality', 'asserted'].includes(c.type), c.type);
-      assert.equal(c.unresolved, ['direct', 'scope_overlap', 'asserted'].includes(c.type), JSON.stringify(c));
+      assert.ok(['open', 'resolved', 'context_difference'].includes(c.status), c.status);
+      assert.equal(c.status === 'resolved', !!c.resolved_by, JSON.stringify(c));
+      assert.equal(c.status === 'context_difference', ['scope_conditional', 'modality'].includes(c.type), JSON.stringify(c));
+      assert.equal(c.unresolved, c.status === 'open', JSON.stringify(c));
+      if (c.resolved_by) assert.ok(['update', 'retraction'].includes(c.resolved_by.kind));
       if (c.type === 'scope_conditional') assert.ok(c.scope_diff.some(d => d.a && d.b && d.a !== d.b));
       if (c.b) assert.notEqual(c.a.source_ref, c.b.source_ref);
     }
@@ -306,11 +342,12 @@ try {
     assert.equal(eu, undefined, 'EU vs US figures of one source are not a conflict');
     assert.ok(!cs.some(c => c.unresolved && c.entities.includes('Checkout Service') && /Latency/.test(c.a.text ?? '')), 'the latency update overrides, it does not conflict');
   });
-  await t('corpus supersession: explicit, update (with delta and superseding commit) and owner change are hard; aging is soft', async () => {
+  await t('corpus supersession: explicit, update (with delta and superseding commit), retraction and owner change are hard; aging is soft', async () => {
     const s = at('supersessions'), commits = new Set(ingests.map(d => d[2]));
-    for (const h of s.hard) { assert.ok(['explicit', 'update', 'owner_change'].includes(h.kind)); assert.ok(commits.has(h.superseding_commit), h.superseding_commit); }
+    for (const h of s.hard) { assert.ok(['explicit', 'update', 'retraction', 'owner_change'].includes(h.kind)); assert.ok(commits.has(h.superseding_commit), h.superseding_commit); }
     const kinds = s.hard.map(h => h.kind);
-    for (const k of ['explicit', 'update', 'owner_change']) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
+    for (const k of ['explicit', 'update', 'retraction', 'owner_change']) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
+    assert.deepEqual(s.hard.find(h => h.kind === 'retraction').delta, { reason: 'polarity', from: 'positive', to: 'negative' });
     const upd = s.hard.find(h => h.kind === 'update' && h.entities.includes('Checkout Service'));
     assert.deepEqual([upd.delta.from, upd.delta.to, upd.superseding_commit], ['450', '250', 'c4']);
     assert.deepEqual(s.hard.find(h => h.kind === 'owner_change').delta, { reason: 'owner', from: 'Team Alpha', to: 'Team Beta' });
@@ -408,7 +445,7 @@ try {
     assert.equal(a.summary.low_confidence, current.filter(f => eff[f.id].effective_confidence < 0.5).length);
     assert.equal(a.summary.ungrounded, current.filter(f => !f.entities.length && f.kind !== 'caveat').length);
     for (const k of Object.keys(a.summary).filter(k => Array.isArray(a[k]))) assert.equal(a.summary[k], a[k].length, k);
-    assert.equal(a.ok, !a.open_conflicts.length && !a.stale_dependencies.length && !a.superseded_decisions.length && !a.expired.length);
+    assert.equal(a.ok, !a.open_conflicts.length && !a.stale_dependencies.length && !a.superseded_decisions.length && !a.expired.length && !a.rule_violations.some(v => v.certainty === 'definite'));
     const b = at('audit', '2026-12-01', '0.6', '200');
     assert.equal(b.as_of, '2026-12-01'); assert.ok(b.summary.aging >= a.summary.aging && b.summary.low_confidence >= a.summary.low_confidence);
   });
@@ -424,6 +461,151 @@ try {
     assert.ok(d.added_relations.some(r => r.subject === 'Ledger DB' && r.object === 'Checkout Service'));
     assert.equal(at('diff', '', 'c1').sources_changed.join(), 'arch');
     assert.equal(at('history', 'arch').length, 2);
+  });
+  await t('corpus polarity: denied relations are never walked; a later "no longer" retracts; any other denial clashes and is tracked across commits', async () => {
+    const all = at('select', '{}'), neg = at('select', '{"polarity":"negative"}');
+    const denied = all.edges.filter(e => e.polarity === 'negative'), retracted = all.edges.filter(e => e.retracted_by);
+    assert.ok(denied.length >= 2 && retracted.length >= 1, `${denied.length} denied, ${retracted.length} retracted`);
+    assert.deepEqual(neg.edges.map(e => e.id).sort(), denied.map(e => e.id).sort());
+    assert.ok(neg.facts.length >= 2 && neg.facts.every(f => f.polarity === 'negative' && f.why[0].startsWith('polarity negative')));
+    for (const r of retracted) assert.ok(denied.some(d => d.id === r.retracted_by.by.id && d.source_ref === r.retracted_by.by.source_ref && d.negation === 'no_longer' && `${d.subject} ${d.predicate} ${d.object}` === `${r.subject} ${r.predicate} ${r.object}`), JSON.stringify(r));
+    // No walk crosses a denied or retracted relation: impact, impact reports and traversal hops are all positive, live edges.
+    const dead = new Set([...denied, ...retracted].map(e => `${e.subject}|${e.predicate}|${e.object}|${e.source_ref}`));
+    const live = new Set(all.edges.filter(e => e.polarity === 'positive' && !e.retracted_by).map(e => `${e.subject}|${e.predicate}|${e.object}`));
+    const hop = h => `${h.from}|${h.predicate}|${h.to}`;
+    let hops = 0;
+    for (const e of entities) for (const x of at('impact', e, '5')) for (const h of x.path) {
+      hops++;
+      const [s, p, o] = h.direction === 'reverse' ? [h.to, h.predicate, h.from] : [h.from, h.predicate, h.to];
+      assert.ok(live.has(`${s}|${p}|${o}`) || live.has(`${o}|${p}|${s}`), `${e}: hop ${hop(h)} is not a live relation`);
+      assert.ok(!dead.has(`${s}|${p}|${o}|${h.evidence?.source_ref}`), `${e}: walked a dead relation ${hop(h)}`);
+    }
+    assert.ok(hops > 0);
+    assert.ok(!at('impact', 'Ledger DB', '5').some(x => x.path.some(h => h.predicate === 'blocks')), 'Ledger DB no longer blocks Archive Job');
+    assert.ok(retracted.some(r => `${r.subject} ${r.predicate} ${r.object}` === 'Ledger DB blocks Archive Job' && r.retracted_by.by.commit === 'c6'));
+    // The clash is a conflict on the relation; the retraction is a supersession, not a conflict.
+    const cs = at('conflicts'), clash = cs.find(c => c.basis === 'relation');
+    assert.ok(clash && clash.relation === 'Archive Job depends_on Payment Gateway' && clash.status === 'open', JSON.stringify(clash));
+    assert.ok(!cs.some(c => c.relation === 'Ledger DB blocks Archive Job'));
+    assert.ok(at('supersessions').hard.some(h => h.kind === 'retraction'), 'retraction among hard supersessions');
+  });
+  await t('corpus conflict lifecycle agrees with the current scan: open and resolved now are open and resolved in history; past ones say how they closed', async () => {
+    const h = at('conflicts.history'), cs = at('conflicts');
+    const key = (a, b) => [a.source_ref + a.id, b.source_ref + b.id].sort().join('~');
+    const pairs = st => new Set(cs.filter(c => c.a && c.b && c.status === st).map(c => key(c.a, c.b)));
+    const hist = st => new Set(h.conflicts.filter(c => c.current && c.status === st).map(c => key(c.a, c.b)));
+    for (const st of ['open', 'resolved']) assert.deepEqual([...hist(st)].sort(), [...pairs(st)].sort(), st);
+    assert.ok(pairs('open').size > 0 && pairs('resolved').size > 0, 'the corpus has open and resolved conflicts');
+    const { summary } = h;
+    assert.equal(summary.total, h.conflicts.length);
+    assert.equal(summary.open + summary.resolved + summary.closed + summary.context_differences, summary.total);
+    const commits = ingests.map(d => d[2]), order = c => commits.indexOf(c);
+    for (const c of h.conflicts) {
+      assert.ok(['open', 'resolved', 'closed', 'context_difference'].includes(c.status), c.status);
+      assert.equal(c.opened.commit, [c.introduced_by.a.commit, c.introduced_by.b.commit].sort((x, y) => order(x) - order(y)).at(-1), 'opened by the later side');
+      if (c.status === 'open') assert.ok(c.current && c.closed === null && c.closed_by === null);
+      if (c.status === 'closed') assert.ok(!c.current && c.closed_by.kind === 'retired' && c.closed_by.statements.length >= 1 && order(c.closed.commit) > order(c.opened.commit));
+      if (c.status === 'resolved') assert.ok(['update', 'retraction'].includes(c.closed_by.kind) && order(c.closed.commit) >= order(c.opened.commit), JSON.stringify(c));
+    }
+    // The latency figures of arch and ops conflicted until arch's next version stopped saying 200 ms; the availability figures of
+    // deps and review conflict from c7 until sre's update settles them at c8.
+    const lat = h.conflicts.find(c => c.entities.includes('Checkout Service') && /Latency/.test(c.a.text));
+    assert.deepEqual([lat.status, lat.opened.commit, lat.closed.commit, lat.closed_by.statements.map(x => x.text)], ['closed', 'c2', 'c4', ['Latency of Checkout Service is 200 ms.']]);
+    const av = h.conflicts.find(c => /Availability/.test(c.a.text));
+    assert.deepEqual([av.status, av.opened.commit, av.closed.commit, av.closed_by.kind, av.closed_by.statement.text], ['resolved', 'c7', 'c8', 'update', 'Availability of Ledger DB is now 99.95%.']);
+    for (const e of entities) {
+      const he = at('conflicts.history', e);
+      assert.deepEqual(he.conflicts, h.conflicts.filter(c => c.entities.includes(e)), e);
+    }
+  });
+  await t('corpus rule violations: each names its bound in one base unit; definite lies outside it, possible straddles it; in audit, select, ask and per entity', async () => {
+    const rv = at('rule_violations'), sup = new Set(at('select', '{"superseded":true}').facts.map(f => f.id));
+    assert.equal(rv.count, rv.violations.length); assert.equal(rv.definite, rv.violations.filter(v => v.certainty === 'definite').length);
+    assert.ok(rv.definite >= 1, 'the 30-minute TTL breaks the 15-minute rule');
+    const holds = (cmp, a, b) => ({ '<=': a <= b, '<': a < b, '>=': a >= b, '>': a > b, '=': a === b })[cmp];
+    for (const v of rv.violations) {
+      assert.equal(v.quantity.base_unit, v.allowed.base_unit); assert.equal(v.rule.modality, 'rule'); assert.notEqual(v.statement.modality, 'rule');
+      assert.ok(!sup.has(v.statement.id), `${v.statement.text}: a replaced figure breaks nothing`);
+      if (v.certainty === 'definite' && v.quantity.comparator === '=' && v.statement.polarity !== 'negative')
+        assert.ok(!holds(v.allowed.comparator, v.quantity.base_value, v.allowed.base_value), v.explanation);
+      if (v.certainty === 'possible') assert.notEqual(v.quantity.comparator, '=', v.explanation);
+      if (v.entities.length) assert.ok(v.entities.every(e => entities.includes(e)));
+    }
+    assert.ok(rv.violations.some(v => v.certainty === 'definite' && v.quantity.text === '30 minutes' && v.rule.text === 'Do not cache past 15 minutes.'));
+    const sel = at('select', '{"violates_rule":true}'), a = at('audit'), ask = at('ask', 'Which statements violate a rule?');
+    assert.deepEqual(sel.facts.map(f => f.id).sort(), [...new Set(rv.violations.map(v => v.statement.id))].sort());
+    assert.deepEqual(a.rule_violations, rv.violations); assert.equal(a.summary.rule_violations, rv.count);
+    assert.deepEqual(ask.items.map(i => i.statement.id), rv.violations.map(v => v.statement.id)); assert.deepEqual(ask.query, { op: 'select', args: { violates_rule: true } });
+    for (const e of entities) {
+      const re = at('rule_violations', e);
+      assert.deepEqual(re.violations, rv.violations.filter(v => v.rule.entities?.includes(e) || v.statement.entities?.includes(e) || at('select', JSON.stringify({ entity: e })).facts.some(f => f.id === v.rule.id || f.id === v.statement.id)), e);
+    }
+  });
+  await t('corpus invalidation: an invalid entity only lowers confidence, nearest first along real edges; a dropped relation only raises it', async () => {
+    let ents = 0, rels = 0;
+    const byId = new Map(current.map(f => [f.id, f]));
+    for (const e of entities) {
+      const x = at('impact.invalidate', e);
+      assert.equal(x.kind, 'entity'); assert.equal(x.target, e);
+      assert.equal(x.count, x.by_entity.reduce((n, b) => n + b.statements, 0), e);
+      assert.equal(x.affected.length, Math.min(x.count, 200));
+      for (const a of x.affected) {
+        ents++;
+        assert.ok(a.after < a.before, `${e}: ${a.fact.text} ${a.before} -> ${a.after}`);
+        assert.ok(byId.has(a.fact.id) && a.before === at('qualify', a.fact.id).effective_confidence, a.fact.text);
+        assert.ok(a.hops === 0 ? a.entity === e : a.via.length >= 1 && a.via.length <= a.hops, `${e}: ${a.fact.text}`);
+        assert.ok(a.fact.entities.includes(a.entity));
+      }
+      for (let i = 1; i < x.affected.length; i++) assert.ok(x.affected[i - 1].delta <= x.affected[i].delta, `${e}: largest drop first`);
+    }
+    for (const q of queries.filter(q => q[0] === 'impact.invalidate' && q[2] === 'relation')) {
+      const x = at(...q);
+      if (x.error) { assert.equal(x.error, 'no current relation with that id'); continue; }
+      rels++;
+      assert.equal(x.kind, 'relation'); assert.equal(x.relation.id, q[1]);
+      for (const a of x.affected) assert.ok(a.after > a.before, `${x.target}: ${a.fact.text}`);
+      assert.ok(x.disconnected.every(n => entities.includes(n)));
+    }
+    assert.ok(ents > 0 && rels > 0, `${ents} statement drops, ${rels} relations`);
+  });
+  await t('corpus audit actions: every category\'s query selects exactly its records; ask answers carry a query that reproduces them; select says why', async () => {
+    for (const a of [at('audit'), at('audit', '2026-12-01', '0.6', '200')]) {
+      const cats = Object.entries(a.queries).filter(([, q]) => q);
+      assert.ok(cats.length >= 9, Object.keys(a.queries).join());
+      const sel = runWasm([...ingests, ...cats.map(([, q]) => ['select', JSON.stringify({ ...q, limit: 100000 })])]).slice(ingests.length);
+      cats.forEach(([cat, q], i) => {
+        assert.equal(sel[i].error, undefined, cat);
+        const got = [...sel[i].facts.map(f => f.id), ...sel[i].edges.map(e => e.id)].sort();
+        const listed = a[cat].flatMap(x => cat.endsWith('conflicts') || cat === 'context_differences' ? [x.a && x.b ? x.a.id : null, x.b ? x.b.id : null]
+          : cat === 'stale_dependencies' ? [x.evidence.id] : cat === 'rule_violations' ? [x.statement.id] : [(x.fact || x).id]).filter(Boolean);
+        assert.deepEqual(got, [...new Set(listed)].sort(), `${cat}: ${JSON.stringify(q)}`);
+      });
+      assert.equal(a.queries.orphaned_entities, null);
+    }
+    // Every answer names the op that reproduces it; a select one returns the answer's records.
+    const asks = queries.map((q, i) => [q, wasmOut[i]]).filter(([q]) => q[0] === 'ask');
+    const selects = asks.filter(([, r]) => r.query?.op === 'select');
+    assert.ok(asks.every(([, r]) => r.query === null || ['select', 'impact.report', 'traverse', 'history', 'diff'].includes(r.query.op)), asks.map(([, r]) => r.query?.op).join());
+    assert.ok(asks.every(([, r]) => Array.isArray(r.items)));
+    const re = runWasm([...ingests, ...selects.map(([, r]) => ['select', JSON.stringify({ ...r.query.args, limit: 100000 })])]).slice(ingests.length);
+    selects.forEach(([q, r], i) => {
+      const ids = new Set([...re[i].facts.map(f => f.id), ...re[i].edges.map(e => e.id)]);
+      const cited = r.items.flatMap(it => [it.a?.id, it.b?.id, it.statement?.id, it.relation?.id, it.older?.id].filter(Boolean));
+      for (const id of cited) assert.ok(ids.has(id), `${q[1]}: ${id} not in ${JSON.stringify(r.query)}`);
+      assert.equal(re[i].error, undefined, q[1]);
+    });
+    const owners = at('ask', 'Who owns Checkout Service?');
+    assert.equal(owners.intent, 'actors'); assert.ok(owners.items.some(i => i.name === 'Marcus' && i.role === 'owner') && owners.items.some(i => i.name === 'Team Beta'));
+    assert.deepEqual(at('ask', 'Who approved the proposal?').items.map(i => [i.name, i.role]), [['Priya', 'approver']]);
+    // Each filtered select says why each record matched, and carries provenance-first fields.
+    for (const q of queries.filter(q => q[0] === 'select' && q[1] !== '{}')) {
+      const r = at(...q);
+      for (const f of r.facts) assert.ok(f.why.length >= 1 && 'effective_confidence' in f && 'superseded_by' in f && Array.isArray(f.conflicts_with), `${q[1]}: ${f.text}`);
+      for (const e of r.edges) assert.ok(Array.isArray(e.why) && e.why.length >= 1, `${q[1]}: ${e.subject} ${e.predicate} ${e.object}`);
+    }
+    assert.deepEqual(at('select', '{"scope":{"client":"ios"}}').facts.map(f => f.text), ['Checkout Service does not use Redis on iOS clients.']);
+    assert.deepEqual(at('select', '{"standard":"PCI DSS"}').facts.map(f => f.text), ['Security (Priya) flagged a PCI-DSS rule.']);
+    assert.deepEqual(at('select', '{"actor":"Priya"}').facts.map(f => f.why[0]), ['actor Priya (flagged_by)', 'actor Priya (approver)']);
   });
   console.log(`${n} e2e tests passed`);
 } finally { rmSync(repo, { recursive: true, force: true }); }
