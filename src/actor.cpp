@@ -83,6 +83,8 @@ inline void send(uint64_t id, void (*fn)(void*, uintptr_t, uintptr_t), void* ctx
   stats().sent++;
   Msg* head = c->mailbox.load(std::memory_order_relaxed);
   do { m->next = head; } while (!c->mailbox.compare_exchange_weak(head, m, std::memory_order_release, std::memory_order_relaxed) && ++stats().cas_retries);
+  // Pairs with the fence in run(): either the runner sees this message or this sender sees the cell idle (see there).
+  std::atomic_thread_fence(std::memory_order_seq_cst);
   int idle = 0;
   if (c->state.compare_exchange_strong(idle, 1, std::memory_order_acq_rel)) schedule(c);
 }
@@ -93,6 +95,10 @@ inline void run(Cell* c) {
     Msg* m = c->mailbox.exchange(nullptr, std::memory_order_acquire);
     if (!m) {
       c->state.store(0, std::memory_order_release);
+      // Store (state) then load (mailbox) on this side, store (mailbox) then load (state) on the sender's: without a full
+      // fence on both, each may miss the other's store (store-load reordering, allowed even on x86), the runner leaves a
+      // message in the mailbox, the sender sees the cell busy, nobody schedules it, and its waiter spins forever.
+      std::atomic_thread_fence(std::memory_order_seq_cst);
       int idle = 0;
       if (c->mailbox.load(std::memory_order_acquire) && c->state.compare_exchange_strong(idle, 1, std::memory_order_acq_rel)) continue;
       return;
