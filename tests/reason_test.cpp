@@ -1099,4 +1099,46 @@ TEST("reason: graph: statuses, the critical path and a layered layout (edges poi
   EQS(S(o[8], "error"), "unknown entity");  // main's entity, from the lab workspace
 }
 
+TEST("reason: rule builder: templates, worded so the analyzer reads a bound, previewed on a copy of the KB (breaks, holds, existing rules), nothing stored") {
+  const std::string f1 = R"({"entity":"Payment Gateway","metric":"error rate","bound":"below","value":"4","unit":"%"})";
+  const std::string f2 = R"({"entity":"Payment Gateway","metric":"error rate","bound":"max","value":"1","unit":"%","region":"EU"})";
+  const std::string f3 = R"({"entity":"Probe Tool","metric":"p99 latency","bound":"budget","value":"200","unit":"ms","headroom":"10"})";
+  const std::string f4 = R"({"entity":"Payment Gateway","metric":"","bound":"max","value":"3","unit":"%"})";
+  auto o = run({ing("a", "c1", 1, doc("2026-01-01", {"Error rate of Payment Gateway is 5% in US.", "Error rate of Payment Gateway is 2% in EU.", "Error rate of Payment Gateway is 3%.",
+                                                      "Error rate of Payment Gateway must not exceed 6%."})),
+                ing("n", "c2", 2, "Workspace: lab\nDate: 2026-01-03\nThe p99 latency of Probe Tool is 230 ms.\n"),
+                {"rule.templates"}, {"rule.build", f1}, {"rule.build", f2}, {"rule.build", f4}, {"rule.build", "nope"},
+                {"rule.build", R"({"entity":"","metric":"latency","value":""})"}, {"rule.build", f3}, {"workspace", "lab"}, {"rule.build", f3}, {"rule_violations"}});
+  const J& t = o[2];
+  OK(t.a.size() >= 8);
+  for (auto& x : t.a) for (const char* k : {"id", "label", "entity", "metric", "bound", "value"}) OK(!S(x, k).empty(), js(x));
+  const J& a = o[3];
+  EQS(S(a, "text"), "Error rate of Payment Gateway must stay below 4%.");
+  EQS(S(a, "ref"), "rules/payment-gateway-error-rate");
+  EQ(at(a, "recognized"), "true");
+  EQS(S(a, "bound.attribute"), "error_rate"); EQS(S(a, "bound.comparator"), "<"); EQN(D(a, "bound.base_value"), 4);
+  EQ(map(at(a, "breaks"), [](const J& v) { return str(S(v, "certainty") + ": " + S(v, "statement.text")); }), "['definite: Error rate of Payment Gateway is 5% in US.']");
+  EQ(map(at(a, "holds"), [](const J& v) { return at(v, "statement.text"); }), "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']");
+  EQ(map(at(a, "existing"), [](const J& v) { return at(v, "text"); }), "['Error rate of Payment Gateway must not exceed 6%.']");
+  EQS(S(a, "summary"), "Breaks 1 statement(s) definitely; within the bound: 2.");
+  // a regional bound binds that region's figures (and those with none), not other regions'
+  EQS(S(o[4], "text"), "Error rate of Payment Gateway must not exceed 1% in EU.");
+  EQ(map(at(o[4], "breaks"), [](const J& v) { return at(v, "statement.text"); }), "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']");
+  // no metric: any figure in the unit, possible at most, and said so
+  EQS(S(o[5], "text"), "Payment Gateway must not exceed 3%.");
+  OK(D(o[5], "definite") == 0 && D(o[5], "possible") > 0, js(o[5]));
+  OK(re(js(at(o[5], "issues")), "Name the metric"));
+  EQS(S(o[6], "error"), "rule.build takes a JSON object of fields");
+  EQ(at(o[7], "recognized"), "false");
+  OK(re(js(at(o[7], "issues")), "Name the entity[\\s\\S]*Give the bound's value"));
+  // workspaces: from main the lab figure is out of reach; in lab the budget breaks it, and the source says its workspace
+  EQS(S(o[8], "text"), "The p99 latency budget for Probe Tool is 200 ms with 10% headroom.");
+  EQN(at(o[8], "breaks").a.size(), 0);
+  EQ(at(o[10], "bound.budget"), "true");
+  EQS(S(o[10], "workspace"), "lab"); OK(re(S(o[10], "source"), "^Workspace: lab\\n"));
+  EQ(map(at(o[10], "breaks"), [](const J& v) { return at(v, "statement.text"); }), "['The p99 latency of Probe Tool is 230 ms.']");
+  // the preview stored nothing
+  EQN(D(o[11], "count"), 0);
+}
+
 }  // namespace reason_test

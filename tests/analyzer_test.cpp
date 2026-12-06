@@ -15,8 +15,8 @@ const std::string DOC = "Skip to content\nAuthor: Ana Ray\nDate: 2025-03-01\n"
 // src/meaning.cpp and update both values below (the new fingerprint is in the failure message). The corpus exercises every
 // current rule, but a rule for text it does not contain (a new keyword) changes nothing here: add such text when you add one.
 // The fingerprint is the first 16 hex digits of SHA-256 over the records, each as JSON.stringify writes it, joined by newlines.
-const char* PINNED_ANALYZER = "10";
-const char* PINNED_FINGERPRINT = "68f64dc491d56bc4";
+const char* PINNED_ANALYZER = "11";
+const char* PINNED_FINGERPRINT = "c0f8b4c20dafed8d";
 
 typedef std::vector<std::pair<std::string, std::string>> Docs;  // text, ref
 // One of each structured format the analyzer lowers (formats.cpp), plus questions and parentheses in prose.
@@ -64,6 +64,8 @@ Docs corpus() {
     {"Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.\nPayment Gateway supersedes Legacy Billing.", "u8"},
     {"Skip to content\nCookie settings\nDate: 2024-02-01\nCheckout Svc is cached. Checkout Service is not cached. 3 of 7 nodes are down.", "c"},
     {rules_doc(), "rules"},
+    // a budget's margin is the headroom, not what the budget caps (analyzer 11)
+    {"The p99 latency budget for Probe Tool is 200 ms with 10% headroom. Keep 20% headroom on Probe Tool.", "budget-margin"},
     {"Effective 2022-09-01 for all teams.\nThis note is about Search Index tuning. Released in May 2025. However Batch Job failed twice.", "effective"},
     {"By Ana Maria Del Rio Garcia Lopez\nRoute Map uses Geo DB.", "long-byline"},
     // offsets of later sentences on a line, possessives, typographic quotes, dashes, dotted initials, contractions, prepositions

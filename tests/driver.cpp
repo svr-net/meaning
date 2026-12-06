@@ -568,6 +568,41 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/scope sre's error rate to APAC/.test(document.getElementById('cf-out').textContent)", 60000, "the golden case's preset");
   page.expect("#cf-out", {"Clean: can merge.", "Resolved violations"});
   if (page.value("#wssel") != "main") fail("a main case did not switch back to main: " + page.value("#wssel"));
+  // The rule / budget builder: a template worded and read as a bound, previewed on the workspace, tried on a branch, stored.
+  page.select("#r-tpl", "error-rate");
+  page.wait("/must stay below 4%/.test(document.getElementById('r-out').textContent)", 30000, "the rule builder's preview");
+  page.expect("#r-out", {"Error rate of Payment Gateway must stay below 4%.", "rules/payment-gateway-error-rate", "Read as: error_rate < 4%",
+                         "Breaks 1 statement(s) definitely; within the bound: 2.", "Error rate of Payment Gateway is 5% in US.", "Within the bound"});
+  page.fill("#r-metric", "");
+  page.wait("/Name the metric/.test(document.getElementById('r-out').textContent)", 10000, "the builder's issue for a missing metric");
+  page.fill("#r-metric", "error rate");
+  page.click("#r-try");
+  page.wait("/rule-payment-gateway-error-rate/.test(document.getElementById('cf-out').textContent)", 60000, "the rule tried on a branch");
+  page.expect("#cf-out", {"Error rate of Payment Gateway must stay below 4%.", "Not clean.", "Introduced violations"});
+  page.select("#r-tpl", "ttft-budget");  // an inference template switches to its workspace
+  page.wait("/200 ms with 10% headroom/.test(document.getElementById('r-out').textContent)", 30000, "the budget template");
+  if (page.value("#wssel") != "inference") fail("the inference template did not switch workspace: " + page.value("#wssel"));
+  page.expect("#r-out", {"Read as: ttft <= 200 ms", "a budget", "The p99 TTFT of Llama Server is 230 ms.", "Rules already on this", "250 ms with 20% headroom"});
+  page.click("#r-add");
+  page.wait("/Rule stored as rules\\/llama-server-p99-ttft/.test(document.getElementById('status').textContent)", 30000, "the rule stored");
+  page.expect("#store", {"rules/llama-server-p99-ttft"});
+  page.expect("#rules", {"The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
+  page.select("#wssel", "main");
+  page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
+  // Snapshots: export every version (with history), import it back (nothing new), a newer version on top, a bad one refused.
+  page.click("#snap-export");
+  page.wait("window.__lastSnapshot && /Exported/.test(document.getElementById('snapnote').textContent)", 30000, "the snapshot export");
+  const std::string head_line = page.js("window.__lastSnapshot.slice(0, window.__lastSnapshot.indexOf('\\n'))").s;
+  Parser hp(head_line);  // Parser keeps a reference
+  const J head = hp.val();
+  if (head.at("format").s != "meaning-snapshot" || head.at("versions").d < 18 || head.at("without_source").d != 0) fail("snapshot header: " + page.js("window.__lastSnapshot.slice(0, 300)").s);
+  page.js("void __importSnapshot(window.__lastSnapshot, 'back')");
+  page.wait("/Imported back: 0 new version/.test(document.getElementById('snapnote').textContent)", 30000, "the snapshot re-import");
+  page.js("void __importSnapshot(window.__lastSnapshot + JSON.stringify({ref: 'notes/snap', time: Math.floor(Date.now() / 1000), source: 'Snap Service depends on Ledger DB.'}) + '\\n', 'more')");
+  page.wait("/Imported more: 1 new version/.test(document.getElementById('snapnote').textContent)", 30000, "the snapshot with a new version");
+  page.expect("#store", {"notes/snap"});
+  page.js("void __importSnapshot('{\"x\":1}\\n', 'bad')");
+  page.wait("/Import refused: not a meaning snapshot/.test(document.getElementById('snapnote').textContent)", 30000, "a bad snapshot refused");
   // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
   page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
   page.click("#stress");

@@ -18,7 +18,7 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
-constexpr const char* kAnalyzerVersion = "10";
+constexpr const char* kAnalyzerVersion = "11";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -969,6 +969,16 @@ std::string attribute_near(const std::string& lo, size_t at) {
   for (auto& h : hits) {
     // A word inside a longer name ("latency" in "inter-token latency") is that name's.
     if (std::any_of(hits.begin(), hits.end(), [&](const Hit& o) { return o.p <= h.p && o.e >= h.e && o.e - o.p > h.e - h.p; })) continue;
+    // "with 20% headroom": headroom is what that percentage measures, not another figure's ("a 200 ms budget with 10% headroom").
+    if (!strcmp(h.v, "headroom")) {
+      size_t b = h.p;
+      while (b > 0 && lo[b - 1] == ' ') b--;
+      if (b > 0 && lo[b - 1] == '%') {
+        size_t n = b - 1;
+        while (n > 0 && (isdigit((unsigned char)lo[n - 1]) || lo[n - 1] == '.' || lo[n - 1] == ',')) n--;
+        if (at < n || at >= b) continue;
+      }
+    }
     const size_t d = h.p < at ? at - h.p : 2 * (h.p - at);  // a word before the number is the likelier subject
     if (d < dist) { dist = d; best = h.v; }
   }
