@@ -923,6 +923,77 @@ TEST("reason: rule bounds: \"over\" is a strict lower bound, so the bound itself
   EQ(map(at(r, "violations"), [](const J& v) { return arr({at(v, "certainty"), at(v, "statement.text"), at(v, "allowed.comparator"), at(v, "allowed.base_value")}); }),
      "[['definite', 'Uptime of Ledger DB was 99% in May.', '>', 99]]");
 }
+TEST("reason: counterfactual: a hypothesis on a throwaway fork reports what it introduces and resolves; the store and the caller's fork are untouched") {
+  Steps G = demo_ingest();
+  auto o = tail(run(G + Steps{{"audit"}, {"fork"}, {"fork.ingest", "mine", "c99", "1", "Date: 2025-07-01\nZeta Job depends on Omega Job.\n"},
+    {"counterfactual", "preset:billing-cycle"}, {"counterfactual", "demo/review\tDate: 2025-06-02\nWe will set the cache TTL to 10 minutes for Checkout Service.\n"},
+    {"counterfactual", "preset:nope"}, {"audit"}, {"fork.query", "Zeta Job"}, {"presets"}}), G.size());
+  EQ(at(o[3], "mergeable"), "false");
+  EQ(map(at(o[3], "introduced"), [](const J& x) { return at(x, "type"); }), "['depends_on_stale', 'cycle']");
+  EQS(S(o[3], "introduced.1.explanation"), "dependency cycle: Legacy Billing -> Report Tool -> Legacy Billing");
+  EQ(at(o[4], "mergeable"), "true");
+  // The 30-minute TTL's breach goes, and so does the clash over Archive Job (the edit drops the review's denial).
+  EQ(map(at(o[4], "resolved"), [](const J& x) { return at(x, "type"); }), "['conflict', 'rule_violation']");
+  OK(contains(S(o[4], "change"), "removed"), S(o[4], "change"));
+  EQS(S(o[5], "error"), "unknown preset");
+  EQJ(at(o[6], "summary"), at(o[0], "summary"));  // the store is as it was
+  EQN(at(o[7], "facts").a.size() + at(o[7], "relationships").a.size(), 1, js(o[7]));  // and so is the caller's fork
+  EQ(map(o[8], [](const J& p) { return at(p, "id"); }), "['cache-ttl-30m', 'cache-ttl-10m', 'retract-skew', 'billing-cycle']");
+  OK(every(o[8], [](const J& p) { return !S(p, "text").empty() && starts(S(p, "ref"), "demo/"); }));
+}
+TEST("reason: merge gate: a fork that closes a dependency cycle is blocked; one that breaks the cycle resolves it") {
+  std::string a = doc("2025-01-01", {"Alpha Service depends on Beta Service.", "Beta Service depends on Gamma Service."});
+  auto o = run({ing("a", "c1", 1, a), {"fork"}, ing("x", "c2", 2, doc("2025-01-02", {"Gamma Service depends on Alpha Service."})), {"fork.ingest", "b", "c2", "2", doc("2025-01-02", {"Gamma Service depends on Alpha Service."})},
+                {"violations"}, {"violations.resolved"}, {"merge"}, {"fork"}, {"fork.ingest", "x", "c3", "3", doc("2025-01-03", {"Gamma Service no longer depends on Alpha Service."})},
+                {"violations"}, {"violations.resolved"}});
+  EQ(o[4], "[]");  // main closed the same cycle itself: nothing new
+  EQ(o[5], "[]");
+  EQ(at(o[6], "merged"), "true");
+  EQ(o[9], "[]");
+  EQ(map(o[10], [](const J& x) { return at(x, "entities"); }), "[['Alpha Service', 'Beta Service', 'Gamma Service']]");
+  auto p = run({ing("a", "c1", 1, a), {"fork"}, {"fork.ingest", "b", "c2", "2", doc("2025-01-02", {"Gamma Service depends on Alpha Service."})}, {"violations"}, {"merge"}});
+  EQ(map(p[3], [](const J& x) { return arr({at(x, "type"), at(x, "entities")}); }), "[['cycle', ['Alpha Service', 'Beta Service', 'Gamma Service']]]");
+  EQ(at(p[4], "merged"), "false");
+}
+TEST("reason: rule_check: a hypothesis is checked against the rules without touching the store; ask routes \"can we\" questions with a figure to it") {
+  Steps G = demo_ingest();
+  auto o = tail(run(G + Steps{{"stats"}, {"rule_check", "We cache guest risk scores for 30m."}, {"rule_check", "We cache sessions for 5 minutes."},
+    {"rule_check", "Our office has 30 desks."}, {"ask", "Can we cache guest risk scores for 30m?"}, {"stats"}}), G.size());
+  EQS(S(o[1], "verdict"), "breaks");
+  EQ(map(at(o[1], "breaks"), [](const J& v) { return arr({at(v, "certainty"), at(v, "rule.text"), at(v, "quantity.base_value")}); }), "[['definite', 'Do not cache past 15 minutes.', 1800]]");
+  EQS(S(o[2], "verdict"), "holds");
+  EQ(field(at(o[2], "holds"), "text"), "['Do not cache past 15 minutes.']");
+  EQS(S(o[3], "verdict"), "unbounded");
+  EQS(S(o[4], "intent"), "rule_check");
+  EQ(at(o[4], "plan.ops"), "[{ op: 'rule_check', args: { statement: 'We cache guest risk scores for 30m.' } }]");
+  EQ(at(o[4], "plan.routed_by"), "['can we']");
+  EQJ(o[5], o[0]);  // nothing was added
+}
+TEST("reason: every ask answer carries its plan: the routing words, the entity as mentioned and resolved, the workspace and the compiled ops") {
+  Steps G = demo_ingest();
+  auto o = tail(run(G + Steps{{"ask", "What breaks if Ledger DB goes down?"}, {"ask", "Which active decisions on Checkout Service rely on a source with an open conflict or skewed baseline?"},
+    {"ask", "Hello there"}}), G.size());
+  EQ(at(o[0], "plan"), "{ intent: 'impact', routed_by: ['break'], entity: { mention: 'ledger database', resolved: 'Ledger DB', context: 'default', workspace: 'main' }, workspace: 'main', "
+     "ops: [{ op: 'impact.report', args: { entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks', direction: 'affected', max_hops: 5 } }] }");
+  EQ(map(at(o[1], "plan.ops"), [](const J& x) { return str(S(x, "op") + " " + js(at(x, "args"))); }),
+     "['select {\"entity\":\"Checkout Service\",\"kind\":\"decision\"}', 'traverse {\"entity\":\"Checkout Service\",\"predicates\":\"depends_on\",\"direction\":\"out\",\"max_hops\":5}', "
+     "'select {\"predicate\":\"measures\",\"entity\":\"Checkout Service\"}', 'select {\"conflict_status\":\"open\"}', 'select {\"kind\":\"caveat\",\"text\":\"skewed\"}']");
+  EQ(at(o[2], "plan"), "{ intent: 'unknown', routed_by: [], entity: null, workspace: 'main', ops: [] }");
+}
+TEST("reason: performance diagnostics name the build, SIMD and per-kernel timings; the stress preset builds 10-hop chains with cycles in a store of its own") {
+  auto o = run({{"stats"}, {"stress", "1000"}, {"stats"}, {"perf"}});
+  const J& r = o[1];
+  EQN((long)D(r, "sources"), 100); EQN((long)D(r, "walks"), 90); EQN((long)D(r, "reached"), 900); EQN((long)D(r, "cycles"), 30);
+  OK(D(r, "entities") >= 1000 && D(r, "statements") >= 5000, js(r));
+  EQ(map(at(r, "kernels"), [](const J& k) { return at(k, "kernel"); }), "['ingest / parse', 'conflict scan', 'guardrail walk', 'rule check', 'audit', 'multi-hop walk']");
+  EQJ(o[2], o[0]);  // the store is untouched
+  EQ(map(at(o[3], "kernels"), [](const J& k) { return at(k, "kernel"); }), "['ingest / parse', 'guardrail walk', 'conflict scan', 'rule check', 'audit', 'multi-hop walk']");
+#ifdef __EMSCRIPTEN__
+  OK(S(o[3], "build").rfind("wasm-", 0) == 0 && S(o[3], "simd") == "wasm-simd128", js(o[3]));
+#else
+  OK(S(o[3], "build") == "native" && !S(o[3], "simd").empty(), js(o[3]));
+#endif
+}
 TEST("reason: unknown op and empty store are safe") {
   auto o = run({{"bogus"}, {"stats"}, {"conflicts"}, {"impact", "Nobody Here", "3"}, {"ask", "what is stale?"}, {"history", "nope"}});
   EQS(S(o[0], "error"), "unknown op"); EQN(D(o[1], "facts"), 0); EQ(o[2], "[]"); EQ(o[3], "[]"); OK(re(S(o[4], "answer"), "Nothing")); EQ(o[5], "[]");

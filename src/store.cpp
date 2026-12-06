@@ -666,7 +666,7 @@ bool whatif(const std::string& name, WhatIf& w) {
   w.json = "{\"branch\":" + q(name) + ",\"into\":" + q(head_branch()) + ",\"base\":" + q(hexof(&w.base)) + ",\"main\":" + q(hexof(&w.main)) +
            ",\"tip\":" + q(hexof(&w.tip)) + ",\"ahead\":" + std::to_string(w.ahead) + ",\"behind\":" + std::to_string(w.behind) +
            ",\"sources\":" + jarr(w.sources) + ",\"conflicts\":" + jarr(w.conflicts) + ",\"diff\":" + reason_impl("fork.diff", main_last + "\tnow") +
-           ",\"violations\":" + w.violations + ",\"touched\":" + jarr(std::vector<std::string>(touched.begin(), touched.end())) +
+           ",\"violations\":" + w.violations + ",\"resolved\":" + reason_impl("violations.resolved", "") + ",\"touched\":" + jarr(std::vector<std::string>(touched.begin(), touched.end())) +
            ",\"impact\":" + impact + ",\"mergeable\":" + (mergeable ? "true" : "false") + "}";
   return true;
 }

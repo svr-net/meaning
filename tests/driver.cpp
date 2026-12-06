@@ -449,6 +449,23 @@ void page_test(Browser& br, const std::string& url) {
   page.click("#audit button.ctxq[data-ctx=\"roman history\"]");
   page.click("#selrun");
   page.expect("#selout", {"Ledger DB capacity is 40 TB.", "matched: context roman history"});
+  // Another corpus in its own workspace: left out of the main audit; the audit's workspace picker looks at it, then back.
+  page.fill("#ref", "news/1");
+  page.fill("#src", "Workspace: news\nDate: 2008-01-05\nLatency of Checkout Service is 900 ms.");
+  page.click("#run");
+  page.expect("#out", {"Workspace: news"});
+  page.click("#save");
+  page.wait("document.getElementById('wssel')", 30000, "the workspace picker");
+  page.expect("#audit", {"news · 1 sources, 1 statements", "all workspaces"});
+  page.select("#wssel", "news");
+  page.wait("/1 statements, 0 relations, 1 entities in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the news workspace's audit");
+  page.select("#wssel", "main");
+  page.wait("!/in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the main audit");
+  // A configuration diff: a changed key is an update naming the old value, a removed key a retraction.
+  page.fill("#ref", "deploy/checkout.yaml");
+  page.fill("#src", "--- a/checkout.yaml\n+++ b/checkout.yaml\n@@ -1,3 +1,2 @@\n service: Checkout Service\n-cache_ttl: 30m\n+cache_ttl: 10m\n-retries: 3\n");
+  page.click("#run");
+  page.expect("#out", {"Checkout Service cache ttl is now 10m.", "cache_ttl was 30m", "update", "Checkout Service retries is no longer 3.", "retraction", "Removed by the diff"});
   page.fill("#selq", "{\"kind\":\"nonsense\"}");
   page.click("#selrun");
   page.expect("#selout", {"unknown kind"});
@@ -462,6 +479,17 @@ void page_test(Browser& br, const std::string& url) {
   page.click("#askopen");
   if (page.value_json("#selq").at("actor_role").s != "approver") fail("Open in Query did not open the answer's filter: " + page.value("#selq"));
   page.expect("#selout", {"2 statement(s)", "The proposal was approved by Priya.", "Priya approved the PCI DSS scope for Billing App.", "matched: actor Priya (approver)"});
+  // Every answer shows its compiled plan; a hypothesis is checked against the rules.
+  page.fill("#q", "Can we cache guest risk scores for 30m?");
+  page.click("#ask");
+  page.expect("#ans", {"rule_check", "Compiled query plan", "routed by", "\"op\": \"rule_check\"", "Do not cache past 15 minutes."});
+  // A one-click hypothesis: its own branch, then the preview groups what it resolves and introduces.
+  page.click("#presets button.preset[data-i=\"1\"]");
+  page.wait("/Resolved violations/.test(document.getElementById('cf-out').textContent)", 60000, "the preset's preview");
+  page.expect("#cf-out", {"Test: lower the reviewed TTL to 10m", "test-cache-ttl-10m", "Clean: can merge.", "Introduced violations", "Resolved violations", "30 minutes (1800 s) breaks"});
+  page.click("#presets button.preset[data-i=\"0\"]");
+  page.wait("/raise cache TTL to 30m/.test(document.getElementById('cf-out').textContent)", 60000, "the second preset's preview");
+  page.expect("#cf-out", {"Not clean.", "30-minute (1800 s) breaks"});
   // The golden set: run in a reasoner of its own, every answer agrees with its hand-checked golden answer.
   page.click("#goldrun");
   page.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
@@ -483,6 +511,12 @@ void page_test(Browser& br, const std::string& url) {
   page.js(sel_case + ".querySelector('button.goldsel').click()");
   page.wait("document.getElementById('selq').value !== '{}'", 10000, "Open in Query");
   if (std::regex_search(page.text("#selout"), std::regex("error|unknown"))) fail("Open in Query: " + page.text("#selout"));
+  // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
+  page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
+  page.click("#stress");
+  page.wait("/dependency cycles/.test(document.getElementById('stressout').textContent)", 120000, "the stress test");
+  page.expect("#stressout", {"90 walks of up to 10 hops reached 900", "30 dependency cycles", "conflict scan", "multi-hop walk"});
+  page.expect("#benchnote", {"1020 entities", "5873 statements"});
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
 
