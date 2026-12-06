@@ -15,7 +15,9 @@ const docs = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.txt')).
 console.log(`e2e: ${docs.length} fineweb-edu documents`);
 docs.push(['builtin-a', 'Author: Ana Ray\nDate: 2025-03-01\nService Alpha depends on Service Beta. We decided to use Postgres because it is reliable.']);
 docs.push(['builtin-utf8', 'Café Münster decided to use Zürich-Server — naïve “quotes” and 日本語 テキスト. 😀 Emoji here too.']);
-const A = docs.length - 2;   // index of builtin-a
+docs.push(['builtin-b', 'Date: 2025-04-01\nCheckout Service does not use Redis on iOS clients. Latency of Checkout Service must not exceed 300 ms. ' +
+  'The SOC 2 audit was approved by Priya.']);  // schema 3 fields without the FineWeb documents: a denial, a bound, an actor, a standard
+const A = docs.length - 3;   // index of builtin-a
 let n = 0;
 const t = async (name, fn) => { await fn(); n++; console.log('ok', name); };
 
@@ -35,7 +37,7 @@ try {
     for (const [ref, text] of docs) assert.equal(await store.put(ref, text), 'unchanged', ref);
   });
   await t('streaming put (ReadableStream, split multi-byte chars) equals string put', async () => {
-    const text = docs[docs.length - 1][1], bytes = new TextEncoder().encode(text);
+    const text = docs[A + 1][1], bytes = new TextEncoder().encode(text);
     const stream = new ReadableStream({ start(c) { for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.subarray(i, i + 7)); c.close(); } });
     assert.equal(await store.put('builtin-utf8', stream), 'unchanged');
     async function* gen() { for (let i = 0; i < text.length; i += 5) yield text.slice(i, i + 5); }
