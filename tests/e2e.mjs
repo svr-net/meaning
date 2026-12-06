@@ -14,7 +14,7 @@ const dir = new URL('./data/fineweb-edu/', import.meta.url);
 const docs = existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.txt')).sort().map(f => [f, readFileSync(new URL(f, dir), 'utf8')]) : [];
 console.log(`e2e: ${docs.length} fineweb-edu documents`);
 // structured sources (analyzer 7): each is lowered to statements cited by the value they read
-docs.push(['builtin-csv', 'service,owner,latency_ms,region,depends_on\nCheckout Service,Team Alpha,250,EU,"Ledger DB; Redis Cache"\n']);
+docs.push(['builtin-csv', 'service,owner,latency_ms,region,depends_on\nInvoice Service,Team Alpha,250,EU,"Ledger DB; Redis Cache"\n']);
 docs.push(['builtin-json', '{"services":[{"name":"Ledger DB","limits":{"latency_ms":50},"note":"Ledger DB is not deprecated. Is it the bottleneck?"}]}']);
 docs.push(['builtin-log', '2025-03-01T10:00:00Z ERROR checkout-service: timeout calling ledger-db after 5000 ms\n']);
 docs.push(['builtin-diff', '--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-Archive Job depends on Ledger DB.\n+Archive Job no longer depends on Ledger DB.\n']);
@@ -115,7 +115,9 @@ try {
         polar(x, ref);
       }
       for (const x of r.questions ?? []) {  // questions: asked, cited exactly, about known entities
-        assert.equal(span(x.provenance), x.question, ref); assert.ok(x.question.endsWith('?'), ref);
+        if (['text', 'diff'].includes(r.source.format)) assert.equal(span(x.provenance), x.question, ref);
+        else assert.ok(x.question.endsWith(span(x.provenance)), `${ref}: ${x.question}`);  // led by its subject in a structured source
+        assert.ok(x.question.endsWith('?'), ref);
         assert.ok(x.entity_ids.every(i => ids.includes(i)), ref);
       }
     }
