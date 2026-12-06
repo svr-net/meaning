@@ -70,7 +70,7 @@ jobs:
       url: ${{ steps.d.outputs.page_url }}
     steps:
       - id: d
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
   e2e:
     # All C++, no Node: tests/driver drives the runner's Chrome over the DevTools pipe. It runs this build's C++ suites in wasm
     # (threaded and single-threaded; their digests must equal the native run's), then the page test: a PR tests its own build,
