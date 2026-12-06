@@ -4,14 +4,20 @@
 // - A virtual actor is addressed by an id, hashed to a shard cell that is activated lazily (CAS nullptr -> cell, loser frees).
 //   A cell runs on whichever thread wins state CAS 0 -> 1, so one actor never runs on two threads and needs no locking for its state.
 // - Waiters spin on an atomic counter and help-drain ready cells while they wait, so progress never depends on another thread.
-//   Native builds add worker threads that do the same; wasm (no threads) simply runs everything inline in the caller's spin loop.
+//   Worker threads do the same: native builds, and wasm built with pthreads (SharedArrayBuffer; Emscripten's pthread pool runs
+//   them as Web Workers / worker_threads). A wasm build without threads runs everything inline in the caller's spin loop.
+// - Kernels: parallel_for splits an index range into chunks, one message per chunk to its own virtual actor, and the caller
+//   waits (helping). A kernel writes only the slots of its own chunk, so results come out in index order whatever ran where:
+//   every parallel pass is deterministic. Kernels nest: a chunk may launch its own parallel_for, and its waiting helps too.
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#ifndef __EMSCRIPTEN__
-#include <thread>
+#include <type_traits>
 #include <vector>
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
+#define ACTOR_THREADS 1
+#include <thread>
 #endif
 
 namespace actor {
@@ -28,10 +34,11 @@ struct Cell {
   std::atomic<Msg*> mailbox{nullptr};
   std::atomic<int> state{0};  // 0 idle, 1 scheduled or running
   Cell* next_ready = nullptr;
+  bool ephemeral = false;     // a kernel chunk's own actor: one message, freed once it has run
 };
 
 struct Stats {
-  std::atomic<uint64_t> sent{0}, handled{0}, activations{0}, schedules{0}, cas_retries{0}, spins{0}, helped{0};
+  std::atomic<uint64_t> sent{0}, handled{0}, activations{0}, spawned{0}, schedules{0}, cas_retries{0}, spins{0}, helped{0};
 };
 
 constexpr int kShards = 256;
@@ -114,23 +121,34 @@ inline bool help() {
   }
   stats().helped++;
   run(h);
+  if (h->ephemeral) delete h;  // nothing else holds it: its one message is handled
   return true;
 }
 
+#ifdef ACTOR_THREADS
+// Workers: one per hardware thread beside the caller's, at most kMaxWorkers (the wasm build's pthread pool holds that many),
+// or MEANING_WORKERS when set (natively; 0 runs everything on the caller).
+constexpr unsigned kMaxWorkers = 15;
+inline unsigned pool_size() {
+  unsigned hw = std::thread::hardware_concurrency();
+  unsigned n = hw > 1 ? hw - 1 : 0;
 #ifndef __EMSCRIPTEN__
+  if (const char* e = getenv("MEANING_WORKERS")) n = (unsigned)atoi(e);
+#endif
+  return n > kMaxWorkers ? kMaxWorkers : n;
+}
 struct Pool {
   std::vector<std::thread> threads;
   std::atomic<bool> stop{false};
   Pool() {
-    unsigned hw = std::thread::hardware_concurrency();
-    unsigned n = hw > 1 ? (hw - 1 > 3 ? 3 : hw - 1) : 0;
+    const unsigned n = pool_size();
     for (unsigned i = 0; i < n; i++)
       threads.emplace_back([this] {
         int idle = 0;
         while (!stop.load(std::memory_order_relaxed)) {
           if (!inline_only().load(std::memory_order_relaxed) && help()) { idle = 0; continue; }
           if (++idle < 2000) relax();
-          else std::this_thread::sleep_for(std::chrono::microseconds(100));
+          else std::this_thread::sleep_for(std::chrono::microseconds(idle < 20000 ? 50 : 1000));
         }
       });
   }
@@ -147,6 +165,49 @@ inline void wait(std::atomic<long>& done) {
   while (done.load(std::memory_order_acquire) != 0) {
     if (!help()) { stats().spins++; relax(); }
   }
+}
+
+// A message to a new single-use actor (a kernel chunk). Kernels never share a mailbox, so a chunk that launches and waits on a
+// nested kernel cannot end up queued behind itself.
+inline void spawn(void (*fn)(void*, uintptr_t, uintptr_t), void* ctx, uintptr_t a, uintptr_t b, std::atomic<long>* done) {
+  Cell* c = new Cell();
+  c->ephemeral = true;
+  c->state.store(1, std::memory_order_relaxed);
+  Msg* m = (Msg*)malloc(sizeof(Msg));
+  m->next = nullptr; m->fn = fn; m->ctx = ctx; m->a = a; m->b = b; m->done = done;
+  done->fetch_add(1, std::memory_order_relaxed);
+  stats().sent++; stats().spawned++;
+  c->mailbox.store(m, std::memory_order_relaxed);
+  schedule(c);
+}
+// ---- kernels ----
+template <class F> struct Kernel { F* f; size_t n, chunk; };
+inline int& in_kernel() { thread_local int depth = 0; return depth; }  // > 0 while this thread runs a kernel chunk
+template <class F> void kernel_chunk(void* ctx, uintptr_t c, uintptr_t) {
+  auto& k = *(Kernel<F>*)ctx;
+  struct Depth { Depth() { in_kernel()++; } ~Depth() { in_kernel()--; } } depth;
+  const size_t b = (size_t)c * k.chunk, e = b + k.chunk < k.n ? b + k.chunk : k.n;
+  (*k.f)(b, e);
+}
+// Runs f(begin, end) over [0, n) in chunks of at least `grain` indices, each chunk a message to its own actor (spawn), and
+// returns when every chunk is done. Small ranges, and a build without workers, run inline as one chunk.
+template <class F> void parallel_for(size_t n, size_t grain, F&& f) {
+  if (n == 0) return;
+  const size_t lanes = (size_t)workers() + 1;
+  if (lanes == 1 || n <= grain) { f((size_t)0, n); return; }  // (caller-only mode still sends: it differs only in who runs)
+  size_t chunks = (n + grain - 1) / grain;
+  if (chunks > lanes * 4) chunks = lanes * 4;  // a few chunks per lane: balance without flooding mailboxes
+  Kernel<typename std::remove_reference<F>::type> k{&f, n, (n + chunks - 1) / chunks};
+  chunks = (n + k.chunk - 1) / k.chunk;
+  std::atomic<long> done{0};
+  for (size_t c = 0; c < chunks; c++) spawn(kernel_chunk<typename std::remove_reference<F>::type>, &k, c, 0, &done);
+  wait(done);
+}
+// Maps every index to a result (out[i] = f(i)), in parallel; out keeps index order.
+template <class T, class F> std::vector<T> parallel_map(size_t n, size_t grain, F&& f) {
+  std::vector<T> out(n);
+  parallel_for(n, grain, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) out[i] = f(i); });
+  return out;
 }
 
 }  // namespace actor
