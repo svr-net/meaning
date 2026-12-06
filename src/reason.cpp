@@ -4,12 +4,14 @@
 #include <functional>
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
 #include <initializer_list>
 #include <map>
 #include <set>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "actor.cpp"
 
@@ -144,8 +146,8 @@ bool is_neg(const std::string& w) {
 }
 
 // Same-wording key: negations dropped, numbers masked. nums = the masked numbers, neg = negation parity.
-// The words that say which slice a statement is about are left out of the key: its scope (region, environment, population,
-// condition, as the analyzer found them), time expressions, and "now"/"currently"; scope and time are compared on their own
+// The words that say which slice a statement is about are left out of the key: its scope (region, environment, client,
+// population, condition, as the analyzer found them), time expressions, and "now"/"currently"; scope and time are compared on their own
 // (see classify and same_slice), so "200 ms in EU" and "900 ms in US" meet as a context difference, not as strangers.
 struct Skel { std::string key, nums; bool neg = false; };
 // Words of a date: a year (2025), a quarter or half (q3, h1), a month before a year or a day ("may 2025", "february 12"),
@@ -174,7 +176,7 @@ Skel skeleton(const std::string& text, const Scope& sc = Scope()) {
     for (size_t i = 0; i + p.size() <= w.size(); i++)
       if (std::equal(p.begin(), p.end(), w.begin() + i)) for (size_t j = 0; j < p.size(); j++) drop[i + j] = true;
   };
-  for (const std::string* f : {&sc.region, &sc.pop, &sc.cond})
+  for (const std::string* f : {&sc.region, &sc.client, &sc.pop, &sc.cond})
     for (size_t a = 0; a < f->size();) { size_t e = f->find(", ", a); if (e == std::string::npos) e = f->size(); mark(f->substr(a, e - a)); a = e + 2; }
   for (size_t i = 0; i < w.size(); i++) {
     if (time_token(w, i) || filler.count(w[i])) drop[i] = true;
@@ -206,23 +208,34 @@ bool constraint_pred(const std::string& p) { return p == "constrains" || p == "b
 const char* kImpactPreds = "depends_on,constrains,blocks";
 
 // ---- knowledge base ----
+// A number with a unit as the analyzer read it (schema 3): base is the value in base_unit, shared by the unit's dimension.
+struct Qty { std::string text, unit, base_unit, cmp = "=", about; double value = 0, base = 0; bool approx = false, delta = false; };
+struct ActorRef { std::string name, role; };  // name: the canonical entity name when the actor is an entity, else as written
+const long kForever = LONG_MAX;  // until: never retired (long is 32 bits in wasm32)
 struct Fact {
   std::string id, kind, text, status, valid_from, source, commit, prov;
   std::string modality = "observed";  // schema 1 records: decided for decisions, caveat for caveats, observed otherwise
+  std::string negation;               // schema 3: not, never or no_longer when the statement denies; "" asserts (older schemas: "")
   Scope scope;
   double conf = 0;
   long time = 0, seq = 0;  // seq: the record version it came from (KB::seq when it was added)
+  long until = kForever;   // the record version that retired it (a later version of its source)
   bool current = true;
   std::vector<std::string> ents;
+  std::vector<Qty> qty;
+  std::vector<ActorRef> actors;
+  std::vector<std::string> standards;
   Skel sk;  // wording skeleton for the conflict scan, computed on first use (the text never changes)
   bool sk_ok = false;
 };
 struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
   std::string direction = "forward", modality = "observed";
+  std::string negation;  // schema 3: the relation is denied ("does not use"), never or no longer holds ("no_longer")
   double weight = 1;  // strength of the statement: 1, 0.6 hedged, 0.5 proposal or possibility (schema 1 records: 1)
-  long time = 0, seq = 0;
+  long time = 0, seq = 0, until = kForever;
   bool current = true;
+  bool neg() const { return !negation.empty(); }
   mutable std::string hop[2];  // traverse hop JSON, subject->object and object->subject: formatted once (add_alias clears)
 };
 struct Item { std::string id, kind, text; };
@@ -241,6 +254,7 @@ struct Graph {
 struct Guards;
 struct Scan;
 struct ScanState;
+struct EdgeJudgment;
 // Derived structures that hold pointers into a KB's own facts and edges. A copy of the KB (fork, merge) starts without them,
 // since its pointers would be the original's.
 struct Derived {
@@ -248,9 +262,11 @@ struct Derived {
   std::shared_ptr<const Scan> scan;       // the conflict scan of the current facts
   std::shared_ptr<ScanState> scan_state;  // its buckets, brought up to date after an ingest instead of rebuilt
   std::shared_ptr<const std::unordered_map<std::string, size_t>> current_ids;  // statement id -> its current fact
+  std::shared_ptr<const EdgeJudgment> edges;  // retractions and polarity clashes among the current edges
+  std::shared_ptr<const std::unordered_map<std::string, int>> mentions;  // entity -> current statements about it
   Derived() = default;
   Derived(const Derived&) {}
-  Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); return *this; }
+  Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); return *this; }
 };
 struct KB {
   long seq = 0;  // record versions added so far: orders versions across sources, so the knowledge as of any commit can be rebuilt
@@ -269,7 +285,7 @@ struct KB {
 // names: entity names may have changed (an alias), which every conflict depends on; otherwise only facts and edges were added
 // or retired, and the conflict scan re-evaluates just the buckets they touch.
 void changed(KB& kb, bool names = true) {
-  kb.graphs.clear(); kb.d.guards.reset(); kb.d.scan.reset(); kb.d.current_ids.reset();
+  kb.graphs.clear(); kb.d.guards.reset(); kb.d.scan.reset(); kb.d.current_ids.reset(); kb.d.edges.reset(); kb.d.mentions.reset();
   if (names) kb.d.scan_state.reset();
 }
 void retire(KB& kb, size_t i);
@@ -283,6 +299,64 @@ const Fact* current_fact(KB& kb, const std::string& id) {
   auto it = kb.d.current_ids->find(id);
   return it == kb.d.current_ids->end() ? nullptr : &kb.facts[it->second];
 }
+// ---- denied relations: retractions and polarity clashes ----
+// A relation the analyzer read as denied ("Checkout Service does not use Redis") is never walked: no dependency, guardrail,
+// ownership or supersession flows over it. Against a positive edge with the same subject, predicate and object from another
+// source it is one of:
+// - a retraction: the denial says the relation no longer holds ("no longer depends on") and is the newer of the two (a later
+//   commit time, else a later record version): the positive edge is retracted, and is not walked either;
+// - nothing: a "no longer" that is older than the positive edge (the relation was taken up again);
+// - a polarity clash: otherwise ("does not use" against "uses"): a conflict of reason polarity (see scan).
+struct Retraction { const Edge *older, *newer; };
+struct EdgeJudgment {
+  std::vector<Retraction> retractions;
+  std::vector<std::pair<const Edge*, const Edge*>> clashes;  // (positive, negative), in the negative edges' order
+  std::unordered_set<const Edge*> retracted;
+};
+std::string triple(const Edge& e) { return e.subj + "\x1f" + e.pred + "\x1f" + e.obj; }
+EdgeJudgment judge_edges(const std::vector<const Edge*>& edges) {
+  EdgeJudgment out;
+  std::unordered_map<std::string, std::vector<const Edge*>> pos;
+  for (const Edge* e : edges) if (!e->neg()) pos[triple(*e)].push_back(e);
+  if (pos.size() == edges.size()) return out;  // nothing denied
+  for (const Edge* n : edges) {
+    if (!n->neg()) continue;
+    auto it = pos.find(triple(*n));
+    if (it == pos.end()) continue;
+    for (const Edge* p : it->second) {
+      if (p->source == n->source) continue;  // one record states what it states
+      const bool later = n->time != p->time ? n->time > p->time : n->seq > p->seq;
+      if (n->negation == "no_longer") { if (later) { out.retractions.push_back({p, n}); out.retracted.insert(p); } }
+      else out.clashes.push_back({p, n});
+    }
+  }
+  return out;
+}
+const EdgeJudgment& judged(KB& kb) {
+  if (!kb.d.edges) {
+    std::vector<const Edge*> cur;
+    for (auto& e : kb.edges) if (e.current) cur.push_back(&e);
+    kb.d.edges = std::make_shared<EdgeJudgment>(judge_edges(cur));
+  }
+  return *kb.d.edges;
+}
+// How many current statements mention an entity.
+int mentions(KB& kb, const std::string& ent) {
+  if (!kb.d.mentions) {
+    auto m = std::make_shared<std::unordered_map<std::string, int>>();
+    for (auto& f : kb.facts) if (f.current) for (auto& e : f.ents) (*m)[e]++;
+    kb.d.mentions = m;
+  }
+  auto it = kb.d.mentions->find(ent);
+  return it == kb.d.mentions->end() ? 0 : it->second;
+}
+// Whether reasoning walks an edge: current, asserted, and not retracted by a later denial.
+bool walkable(KB& kb, const Edge& e) { return e.current && !e.neg() && !judged(kb).retracted.count(&e); }
+// The relation as words: "Checkout Service uses Redis", "Legacy API no longer depends_on Ledger DB".
+std::string edge_text(const Edge& e) {
+  return e.subj + (e.negation.empty() ? " " : e.negation == "no_longer" ? " no longer " : e.negation == "never" ? " never " : " not ") + e.pred + " " + e.obj;
+}
+
 KB g_kb, g_fork;
 bool g_has_fork = false;
 
@@ -382,7 +456,7 @@ std::string prov_json(const J& p, const std::string& ref) {
 void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   const std::string ref = r.at("source").at("ref").s, applies = r.at("source").at("applies").s;
   for (size_t i = 0; i < kb.facts.size(); i++) if (kb.facts[i].source == ref && kb.facts[i].current) retire(kb, i);
-  for (auto& e : kb.edges) if (e.source == ref) e.current = false;
+  for (auto& e : kb.edges) if (e.source == ref && e.current) { e.current = false; e.until = kb.seq + 1; }
   Ver v{commit, time, {}, ++kb.seq};
   add_entities(kb, r);
   std::map<std::string, std::string> id_names;  // schema 2: entity id -> its display name in this record
@@ -396,7 +470,21 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       f.source = ref; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_json(c.at("provenance"), ref);
       f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
       const J& sc = c.at("scope");
-      f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s};
+      f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s};
+      // Schema 3: polarity, quantities, actors and standards (absent in older records: asserted, none).
+      if (c.at("polarity").s == "negative") f.negation = c.at("negation").s.empty() ? "not" : c.at("negation").s;
+      for (auto& x : c.at("quantities").a) {
+        Qty qy;
+        qy.text = x.at("text").s; qy.unit = x.at("unit").s; qy.base_unit = x.at("base_unit").s; qy.about = x.at("about").s;
+        if (!x.at("comparator").s.empty()) qy.cmp = x.at("comparator").s;
+        qy.value = x.at("value").d; qy.base = x.at("base_value").d; qy.approx = x.at("approx").t == 'b' && x.at("approx").d; qy.delta = x.at("delta").t == 'b' && x.at("delta").d;
+        f.qty.push_back(qy);
+      }
+      for (auto& x : c.at("actors").a) {
+        auto nm = id_names.find(x.at("id").s);
+        f.actors.push_back({nm != id_names.end() ? resolve(kb, nm->second) : lookup(kb, x.at("name").s), x.at("role").s});
+      }
+      for (auto& x : c.at("standards").a) f.standards.push_back(x.s);
       // Schema 2: every entity of the statement, by id (named as the record names it); schema 1: the display names in tags.
       const J& ids = c.at("entity_ids");
       for (auto& t : ids.t == 'a' && !ids.a.empty() ? ids.a : c.at("tags").a) {
@@ -415,7 +503,8 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
     if (x.at("weight").t == 'd') e.weight = x.at("weight").d;
     if (!x.at("direction").s.empty()) e.direction = x.at("direction").s;
     if (!x.at("modality").s.empty()) e.modality = x.at("modality").s;
-    v.items.push_back({e.id, "relationship", e.subj + " " + e.pred + " " + e.obj});
+    if (x.at("polarity").s == "negative") e.negation = x.at("negation").s.empty() ? "not" : x.at("negation").s;
+    v.items.push_back({e.id, "relationship", e.subj + (e.neg() ? " not " : " ") + e.pred + " " + e.obj});
     kb.edges.push_back(e);
   }
   kb.vers[ref].push_back(v);
@@ -433,15 +522,28 @@ std::string strs(const std::vector<std::string>& v) {
   for (auto& s : v) o.push_back(q(s));
   return arr(o);
 }
+std::string qty_json(const Qty& x) {
+  return "{\"text\":" + q(x.text) + ",\"value\":" + num(x.value) + ",\"unit\":" + q(x.unit) + ",\"comparator\":" + q(x.cmp) + ",\"base_value\":" + num(x.base) +
+         ",\"base_unit\":" + q(x.base_unit) + (x.about.empty() ? "" : ",\"about\":" + q(x.about)) + (x.approx ? ",\"approx\":true" : "") + (x.delta ? ",\"delta\":true" : "") + "}";
+}
+// Polarity always; quantities, actors and standards when the statement has them (schema 3).
+std::string extras_json(const Fact& f) {
+  std::string o = ",\"polarity\":" + std::string(f.negation.empty() ? "\"positive\"" : "\"negative\",\"negation\":" + q(f.negation));
+  if (!f.qty.empty()) { std::vector<std::string> v; for (auto& x : f.qty) v.push_back(qty_json(x)); o += ",\"quantities\":" + arr(v); }
+  if (!f.actors.empty()) { std::vector<std::string> v; for (auto& a : f.actors) v.push_back("{\"name\":" + q(a.name) + ",\"role\":" + q(a.role) + "}"); o += ",\"actors\":" + arr(v); }
+  if (!f.standards.empty()) o += ",\"standards\":" + strs(f.standards);
+  return o;
+}
 std::string js(const Fact& f) {
   return "{\"id\":" + q(f.id) + ",\"kind\":" + q(f.kind) + ",\"text\":" + q(f.text) + ",\"confidence\":" + num(f.conf) + ",\"status\":" + q(f.status) +
-         ",\"modality\":" + q(f.modality) + ",\"scope\":" + scope_json(f.scope) +
+         ",\"modality\":" + q(f.modality) + extras_json(f) + ",\"scope\":" + scope_json(f.scope) +
          ",\"entities\":" + strs(f.ents) + ",\"source_ref\":" + q(f.source) + ",\"commit\":" + q(f.commit) + ",\"time\":" + num((double)f.time) +
          ",\"provenance\":" + f.prov + "}";
 }
+std::string polarity_json(const Edge& e) { return ",\"polarity\":" + std::string(e.neg() ? "\"negative\",\"negation\":" + q(e.negation) : "\"positive\""); }
 std::string js(const Edge& e) {
   return "{\"id\":" + q(e.id) + ",\"subject\":" + q(e.subj) + ",\"predicate\":" + q(e.pred) + ",\"object\":" + q(e.obj) + ",\"weight\":" + num(e.weight) +
-         ",\"modality\":" + q(e.modality) + ",\"source_ref\":" + q(e.source) +
+         ",\"modality\":" + q(e.modality) + polarity_json(e) + ",\"source_ref\":" + q(e.source) +
          ",\"commit\":" + q(e.commit) + ",\"time\":" + num((double)e.time) + ",\"provenance\":" + e.prov + "}";
 }
 template <class T> std::string js_all(const std::vector<const T*>& v) {
@@ -555,24 +657,31 @@ bool newer(const Fact& a, const Fact& b) {
 //     scope_overlap     one is scoped and the other is not (narrower vs broader): unresolved;
 //     scope_conditional both are scoped differently on some dimension: a context difference, not a contradiction;
 //     modality          one of them proposes, supposes or prescribes: not a contradiction.
-//   Edges asserting `contradicts` are conflicts of type asserted.
+//   Edges asserting `contradicts` are conflicts of type asserted. A relation and its denial from another source ("uses" /
+//   "does not use", see judge_edges) are a conflict of reason polarity between their statements, classified the same way.
+// A conflict is resolved when a later statement overrides one of its sides (an update) or a later denial retracts the
+// relation one side states: it stays listed, with what resolved it, but no longer counts as open.
 struct Conf {
   std::vector<std::string> ents;
   std::string reason, type;  // reason: polarity, value or asserted
   bool unresolved = true;
   std::vector<std::array<std::string, 3>> diff;  // scope dimension, a's value, b's value
   const Fact *a = nullptr, *b = nullptr;
-  const Edge* edge = nullptr;
+  const Edge* edge = nullptr;   // asserted: the contradicts edge; a relation clash: the positive edge
+  const Edge* edge2 = nullptr;  // a relation clash: the denying edge
+  const Fact* resolved_by = nullptr;
+  const char* resolved_kind = "";  // update or retraction
 };
 struct Override { std::vector<std::string> ents; std::string reason; const Fact *older = nullptr, *newer = nullptr; };
-struct Scan { std::vector<Conf> conflicts; std::vector<Override> overrides; };
+struct Retracted { const Edge *older, *newer; const Fact *older_fact, *newer_fact; };  // facts: the edges' statements (may be null)
+struct Scan { std::vector<Conf> conflicts; std::vector<Override> overrides; std::vector<Retracted> retractions; };
 
 void classify(Conf& c) {
   if (!assertive(*c.a) || !assertive(*c.b)) { c.type = "modality"; c.unresolved = false; return; }
-  const std::string Scope::*dims[] = {&Scope::region, &Scope::env, &Scope::pop, &Scope::cond};
-  const char* names[] = {"region", "environment", "population", "condition"};
+  const std::string Scope::*dims[] = {&Scope::region, &Scope::env, &Scope::client, &Scope::pop, &Scope::cond};
+  const char* names[] = {"region", "environment", "client", "population", "condition"};
   bool disjoint = false, partial = false;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 5; i++) {
     const std::string &x = c.a->scope.*dims[i], &y = c.b->scope.*dims[i];
     if (x == y) continue;
     c.diff.push_back({names[i], x, y});
@@ -614,9 +723,43 @@ void conf_scan(void* ctx, uintptr_t bi, uintptr_t) {
     }
   }
 }
+// What the edges add to a statement scan: asserted contradictions, relation clashes (unless the statements already meet as a
+// conflict or an update), retractions; then which conflicts a later statement resolved. `stmt` finds an edge's statement.
+void finish_scan(Scan& out, const std::vector<const Edge*>& edges, const EdgeJudgment& jd, const std::function<const Fact*(const Edge&)>& stmt) {
+  for (const Edge* e : edges)
+    if (e->pred == "contradicts" && !e->neg() && !jd.retracted.count(e)) {
+      Conf c; c.ents = {e->subj, e->obj}; c.reason = "asserted"; c.type = "asserted"; c.edge = e; out.conflicts.push_back(c);
+    }
+  std::unordered_set<std::string> met;
+  auto pair_key = [](const Fact* x, const Fact* y) { return x < y ? x->id + "|" + y->id : y->id + "|" + x->id; };
+  for (auto& c : out.conflicts) if (c.a && c.b) met.insert(pair_key(c.a, c.b));
+  for (auto& o : out.overrides) met.insert(pair_key(o.older, o.newer));
+  for (auto& [p, n] : jd.clashes) {
+    const Fact *a = stmt(*p), *b = stmt(*n);
+    if (!a || !b || a == b || !met.insert(pair_key(a, b)).second) continue;
+    Conf c;
+    c.ents = {p->subj, p->obj}; c.reason = "polarity"; c.a = a; c.b = b; c.edge = p; c.edge2 = n;
+    classify(c);
+    out.conflicts.push_back(c);
+  }
+  for (auto& r : jd.retractions) out.retractions.push_back({r.older, r.newer, stmt(*r.older), stmt(*r.newer)});
+  std::unordered_map<const Fact*, std::pair<const Fact*, const char*>> by;  // a superseded statement -> what supersedes it, how
+  for (auto& o : out.overrides) by.emplace(o.older, std::make_pair(o.newer, "update"));
+  for (auto& r : out.retractions) if (r.older_fact && r.newer_fact) by.emplace(r.older_fact, std::make_pair(r.newer_fact, "retraction"));
+  if (by.empty()) return;
+  for (auto& c : out.conflicts) {
+    if (!c.a || !c.b || !c.unresolved) continue;
+    auto it = by.find(c.a);
+    if (it == by.end()) it = by.find(c.b);
+    if (it == by.end()) continue;
+    c.unresolved = false; c.resolved_by = it->second.first; c.resolved_kind = it->second.second;
+  }
+}
 // Scan of the given facts (and contradicts edges); scan(kb) scans the current ones. Caveats are context, never compared.
 Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   Timer timer("conflicts");
+  std::unordered_map<std::string, const Fact*> by_id;  // an edge's statement: same id and source
+  for (Fact* f : cur) by_id.emplace(f->source + "\x1f" + f->id, f);
   cur.erase(std::remove_if(cur.begin(), cur.end(), [](Fact* f) { return f->kind == "caveat"; }), cur.end());
   for (Fact* f : cur) if (!f->sk_ok) { f->sk = skeleton(f->text, f->scope); f->sk_ok = true; }
   std::unordered_map<std::string, int> slot;
@@ -635,8 +778,8 @@ Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   Scan out;  // slot order == the sequential order, so results are deterministic
   for (auto& v : per) out.conflicts.insert(out.conflicts.end(), v.begin(), v.end());
   for (auto& v : ovr) out.overrides.insert(out.overrides.end(), v.begin(), v.end());
-  for (const Edge* e : edges)
-    if (e->pred == "contradicts") { Conf c; c.ents = {e->subj, e->obj}; c.reason = "asserted"; c.type = "asserted"; c.edge = e; out.conflicts.push_back(c); }
+  const EdgeJudgment jd = judge_edges(edges);
+  finish_scan(out, edges, jd, [&](const Edge& e) { auto it = by_id.find(e.source + "\x1f" + e.id); return it == by_id.end() ? nullptr : it->second; });
   return out;
 }
 // The scan of the current facts, kept until the KB changes. A fact meets only the facts of its bucket (same wording skeleton),
@@ -655,8 +798,9 @@ struct ScanState {
   size_t nfacts = 0;         // facts the buckets account for
   std::vector<int> retired;  // facts made non-current since
 };
-void retire(KB& kb, size_t i) {
+void retire(KB& kb, size_t i) {  // called by add_record before it numbers the new version (kb.seq + 1)
   kb.facts[i].current = false;
+  kb.facts[i].until = kb.seq + 1;
   if (kb.d.scan_state) kb.d.scan_state->retired.push_back((int)i);
 }
 const Scan& scan(KB& kb) {
@@ -725,8 +869,9 @@ const Scan& scan(KB& kb) {
   std::stable_sort(os.begin(), os.end(), [](auto& x, auto& y) { return x.first < y.first; });
   for (auto& c : cs) out->conflicts.push_back(*c.second);
   for (auto& o : os) out->overrides.push_back(*o.second);
-  for (auto& e : kb.edges)
-    if (e.current && e.pred == "contradicts") { Conf c; c.ents = {e.subj, e.obj}; c.reason = "asserted"; c.type = "asserted"; c.edge = &e; out->conflicts.push_back(c); }
+  std::vector<const Edge*> cur_edges;
+  for (auto& e : kb.edges) if (e.current) cur_edges.push_back(&e);
+  finish_scan(*out, cur_edges, judged(kb), [&](const Edge& e) { const Fact* f = current_fact(kb, e.id); return f && f->source == e.source ? f : nullptr; });
   kb.d.scan = out;
   return *out;
 }
@@ -735,10 +880,15 @@ std::vector<Conf> conflicts(KB& kb) { return scan(kb).conflicts; }
 std::string side(const Fact* f) {
   return "{\"text\":" + q(f->text) + ",\"modality\":" + q(f->modality) + ",\"scope\":" + scope_json(f->scope) + "," + ev(*f).substr(1);
 }
+// open: a contradiction nothing has settled; resolved: a later statement settled it; context_difference: scope or modality
+// explain it, it never was a contradiction.
+const char* conf_status(const Conf& c) { return c.unresolved ? "open" : c.resolved_by ? "resolved" : "context_difference"; }
 std::string js(const Conf& c) {
   std::vector<std::string> d;
   for (auto& x : c.diff) d.push_back("{\"dimension\":" + q(x[0]) + ",\"a\":" + (x[1].empty() ? "null" : q(x[1])) + ",\"b\":" + (x[2].empty() ? "null" : q(x[2])) + "}");
   return "{\"entities\":" + strs(c.ents) + ",\"reason\":" + q(c.reason) + ",\"type\":" + q(c.type) + ",\"unresolved\":" + (c.unresolved ? "true" : "false") +
+         ",\"status\":" + q(conf_status(c)) + (c.edge2 ? ",\"basis\":\"relation\",\"relation\":" + q(edge_text(*c.edge)) : std::string()) +
+         (c.resolved_by ? ",\"resolved_by\":{\"kind\":" + q(c.resolved_kind) + ",\"statement\":" + side(c.resolved_by) + "}" : std::string()) +
          ",\"scope_diff\":" + arr(d) + ",\"a\":" + (c.a ? side(c.a) : ev(*c.edge)) + ",\"b\":" + (c.b ? side(c.b) : "null") + "}";
 }
 std::string conf_key(const Conf& c) { return c.reason + "|" + (c.a ? c.a->id : c.edge->id) + "|" + (c.b ? c.b->id : ""); }
@@ -752,7 +902,7 @@ struct Supers { std::vector<const Edge*> edges; std::vector<std::string> stale; 
 Supers supersessions(KB& kb) {
   Supers s;
   auto stale = [&](const std::string& e) { if (std::find(s.stale.begin(), s.stale.end(), e) == s.stale.end()) s.stale.push_back(e); };
-  for (auto& e : kb.edges) if (e.current && e.pred == "supersedes") { s.edges.push_back(&e); stale(e.obj); }
+  for (auto& e : kb.edges) if (e.pred == "supersedes" && walkable(kb, e)) { s.edges.push_back(&e); stale(e.obj); }
   for (auto& f : kb.facts) if (f.current && f.status == "deprecated") for (auto& t : f.ents) stale(t);
   return s;
 }
@@ -764,7 +914,7 @@ struct Owner { const Edge *older, *newer; };
 std::vector<Owner> owner_changes(const std::vector<const Edge*>& edges) {
   std::vector<Owner> out;
   std::map<std::string, std::vector<const Edge*>> by_obj;
-  for (const Edge* e : edges) if (e->pred == "owns") by_obj[e->obj].push_back(e);
+  for (const Edge* e : edges) if (e->pred == "owns" && !e->neg()) by_obj[e->obj].push_back(e);
   for (auto& kv : by_obj) {
     auto& v = kv.second;
     for (size_t i = 0; i < v.size(); i++)
@@ -775,7 +925,7 @@ std::vector<Owner> owner_changes(const std::vector<const Edge*>& edges) {
 }
 std::vector<Owner> owner_changes(KB& kb) {
   std::vector<const Edge*> cur;
-  for (auto& e : kb.edges) if (e.current) cur.push_back(&e);
+  for (auto& e : kb.edges) if (walkable(kb, e)) cur.push_back(&e);
   return owner_changes(cur);
 }
 struct Soft { const Fact* f; long age; };
@@ -812,6 +962,10 @@ std::string supersessions_json(KB& kb, const std::string& after_arg, const std::
   for (auto& x : sc.overrides)
     hard.push_back("{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
                    ",\"newer\":" + side(x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
+  for (auto& r : sc.retractions)
+    hard.push_back("{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
+                   ",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"older\":" + (r.older_fact ? side(r.older_fact) : ev(*r.older)) +
+                   ",\"newer\":" + (r.newer_fact ? side(r.newer_fact) : ev(*r.newer)) + ",\"superseding_commit\":" + q(r.newer->commit) + "}");
   for (auto& x : owner_changes(kb))
     hard.push_back("{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
                    "},\"older\":" + ev(*x.older) + ",\"newer\":" + ev(*x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
@@ -869,7 +1023,7 @@ const Graph& graph(KB& kb, const std::set<std::string>& want, const std::string&
   std::vector<std::pair<int, std::pair<int, int>>> pairs;  // (node, (edge index, neighbour)) in edge order
   for (size_t i = 0; i < kb.edges.size(); i++) {
     const Edge& e = kb.edges[i];
-    if (!e.current || (!want.empty() && !want.count(e.pred))) continue;
+    if (!e.current || (!want.empty() && !want.count(e.pred)) || !walkable(kb, e)) continue;
     int s = node(e.subj), o = node(e.obj);
     if (dir != "in") pairs.push_back({s, {(int)i, o}});
     if (dir != "out") pairs.push_back({o, {(int)i, s}});
@@ -1018,7 +1172,7 @@ std::string impact_report(KB& kb, const std::string& name, int maxd, const std::
       if (constraint_pred(r.path[k].edge->pred)) cons.push_back(hop_brief(r.path[k]));
     }
     nodes.push_back("{\"entity\":" + q(r.entity) + ",\"depth\":" + std::to_string(r.depth) + ",\"strength\":" + num(std::round(r.strength * 10000) / 10000) +
-                    ",\"weakest_hop\":" + hop_brief(r.path[weakest]) + ",\"constraints\":" + arr(cons) + "}");
+                    ",\"statements\":" + std::to_string(mentions(kb, r.entity)) + ",\"weakest_hop\":" + hop_brief(r.path[weakest]) + ",\"constraints\":" + arr(cons) + "}");
   }
   // Cycles: an edge of the walked graph from a reached node (or the start) back to the start or to one of its ancestors.
   std::vector<std::string> cycles;
@@ -1114,18 +1268,21 @@ struct Guards {
   mutable std::unordered_map<std::string, int> gids;
   mutable std::vector<unsigned> gstamp;
   mutable unsigned ggen = 0;
+  mutable std::unordered_map<const Fact*, Qual> quals;  // each statement's qualification, on first use (qualify)
   int of(const std::string& n) const { auto it = id.find(n); return it == id.end() ? -1 : it->second; }
 };
 bool flows_up(const std::string& p) { return p == "depends_on" || p == "uses" || p == "calls"; }       // problem flows object -> subject
 bool flows_down(const std::string& p) { return p == "measures" || p == "part_of"; }                 // problem flows subject -> object
-const Guards& guards(KB& kb) {
-  if (kb.d.guards) return *kb.d.guards;
+// The guardrails of the KB as it is (guards), or as it would be if entity `invalid` were stale or edge `drop` did not hold
+// (impact.invalidate asks both).
+std::shared_ptr<Guards> build_guards(KB& kb, const std::string& invalid, const Edge* drop) {
   auto gp = std::make_shared<Guards>();
   Guards& g = *gp;
   auto node = [&](const std::string& n) { auto r = g.id.emplace(n, (int)g.names.size()); if (r.second) g.names.push_back(n); return r.first->second; };
   auto s = supersessions(kb);
+  if (!invalid.empty()) s.stale.push_back(invalid);
   for (auto& c : kb.facts) if (c.current && (c.kind == "caveat" || c.modality == "rule")) for (auto& t : c.ents) node(t);
-  for (auto& e : kb.edges) if (e.current && (constraint_pred(e.pred) || flows_up(e.pred) || flows_down(e.pred))) { node(e.subj); node(e.obj); }
+  for (auto& e : kb.edges) if (&e != drop && (constraint_pred(e.pred) || flows_up(e.pred) || flows_down(e.pred)) && walkable(kb, e)) { node(e.subj); node(e.obj); }
   for (auto& t : s.stale) node(t);
   const size_t n = g.names.size();
   g.caveats.resize(n); g.rules.resize(n); g.constraints.resize(n); g.stale.assign(n, 0);
@@ -1137,7 +1294,7 @@ const Guards& guards(KB& kb) {
   }
   std::vector<std::pair<int, std::pair<int, const Edge*>>> up;  // (entity, (upstream entity, edge)), in edge order
   for (auto& e : kb.edges) {
-    if (!e.current) continue;
+    if (&e == drop || !walkable(kb, e)) continue;
     if (constraint_pred(e.pred)) g.constraints[g.id[e.obj]].push_back(&e);  // "X constrains Y", "X blocks Y": Y is the one limited
     if (flows_up(e.pred)) up.push_back({g.id[e.subj], {g.id[e.obj], &e}});
     else if (flows_down(e.pred)) up.push_back({g.id[e.obj], {g.id[e.subj], &e}});
@@ -1149,8 +1306,11 @@ const Guards& guards(KB& kb) {
   std::vector<int> fill(g.up_off.begin(), g.up_off.end() - 1);
   for (auto& x : up) { int k = fill[x.first]++; g.up_to[k] = x.second.first; g.up_edge[k] = x.second.second; }
   for (auto& t : s.stale) g.stale[g.id[t]] = 1;
-  kb.d.guards = gp;
-  return g;
+  return gp;
+}
+const Guards& guards(KB& kb) {
+  if (!kb.d.guards) kb.d.guards = build_guards(kb, "", nullptr);
+  return *kb.d.guards;
 }
 // Upstream entities within 3 hops, nearest first (breadth first, each entity once; the start is not its own upstream).
 const std::vector<Guards::Up>& upstream(const Guards& g, int start) {
@@ -1297,7 +1457,7 @@ std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f, int* omitted 
   }
   return rs;
 }
-Qual qualify(const Guards& g, const Fact& f) {
+Qual qualify_now(const Guards& g, const Fact& f) {
   Qual r;
   r.f = &f;
   r.base = f.conf;
@@ -1306,6 +1466,11 @@ Qual qualify(const Guards& g, const Fact& f) {
   for (auto& x : r.reasons) c *= x.factor;
   r.conf = std::max(0.05, std::round(c * 1000) / 1000);
   return r;
+}
+// A statement's qualification depends only on the guardrail tables, which live until the knowledge changes: computed once.
+const Qual& qualify(const Guards& g, const Fact& f) {
+  auto it = g.quals.find(&f);
+  return it != g.quals.end() ? it->second : g.quals.emplace(&f, qualify_now(g, f)).first->second;
 }
 std::string reason_json(const Reason& x) {
   std::string o = "{\"type\":" + q(x.type) + ",\"entity\":" + q(x.entity) + (x.text.empty() ? "" : ",\"text\":" + q(x.text)) + (x.evidence.empty() ? "" : ",\"evidence\":" + x.evidence) +
@@ -1324,13 +1489,347 @@ std::string js(const Qual& r) {
          ",\"qualified\":" + (rs.empty() ? "false" : "true") + ",\"reasons\":" + arr(rs) + ",\"inherited_omitted\":" + std::to_string(r.omitted) + ",\"evidence\":" + ev(*r.f) + "}";
 }
 
+// ---- rule violations: statements whose quantities break a rule's bound ----
+// A rule with a quantity ("Latency of Checkout Service must not exceed 300 ms", "Do not cache past 15 minutes") allows an
+// interval of values: its comparator, turned around when the rule forbids ("do not ... past 15 minutes" allows <= 15 min). A
+// statement (observed, decided or proposed; not a change "by 60%") with a quantity in the same base unit breaks it when the
+// two are about the same thing: the same measured attribute (latency, ttl, ...) when both name one, and a shared entity when
+// the rule names entities or either names no attribute; and their scopes do not exclude each other. The statement's own
+// interval ("30 minutes", "up to 30 minutes", "over 300 ms") decides how: outside the allowed one entirely (definite) or only
+// in part (possible). When only one side names its attribute ("Checkout Service must not exceed 300 ms" and "a 10-minute
+// cache TTL"), they may measure different things: possible at most.
+struct Interval { double lo = -INFINITY, hi = INFINITY; bool lo_open = false, hi_open = false; };
+Interval interval_of(const std::string& cmp, double v) {
+  Interval i;
+  if (cmp == "=") i.lo = i.hi = v;
+  else if (cmp == "<=") i.hi = v;
+  else if (cmp == "<") { i.hi = v; i.hi_open = true; }
+  else if (cmp == ">=") i.lo = v;
+  else if (cmp == ">") { i.lo = v; i.lo_open = true; }
+  return i;
+}
+// The comparator a denial means: "not over 300 ms" is <= 300 ms. "" for "not exactly", which bounds nothing.
+std::string flip_cmp(const std::string& c) { return c == ">" ? "<=" : c == ">=" ? "<" : c == "<" ? ">=" : c == "<=" ? ">" : ""; }
+bool below(double a, bool a_open, double b, bool b_open) { return a < b || (a == b && (a_open || b_open)); }  // a's end before b's start
+bool disjoint(const Interval& x, const Interval& y) { return below(x.hi, x.hi_open, y.lo, y.lo_open) || below(y.hi, y.hi_open, x.lo, x.lo_open); }
+bool inside(const Interval& x, const Interval& y) {  // x within y
+  const bool lo_ok = x.lo > y.lo || (x.lo == y.lo && (!y.lo_open || x.lo_open));
+  const bool hi_ok = x.hi < y.hi || (x.hi == y.hi && (!y.hi_open || x.hi_open));
+  return lo_ok && hi_ok;
+}
+bool scopes_meet(const Fact& a, const Fact& b) {
+  for (auto d : {&Scope::region, &Scope::env, &Scope::client, &Scope::pop, &Scope::cond})
+    if (!(a.scope.*d).empty() && !(b.scope.*d).empty() && lower(a.scope.*d) != lower(b.scope.*d)) return false;
+  return same_slice(slice(a), slice(b));
+}
+struct Violation { const Fact *rule, *stmt; const Qty *rq, *sq; std::string allowed, certainty; std::vector<std::string> ents; bool unstated = false; };
+// A statement or rule a later one replaced (the older side of an update: "Latency is now 250 ms") neither breaks nor sets a bound.
+std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, const Scan& sc) {
+  std::vector<Violation> out;
+  std::unordered_set<const Fact*> replaced;
+  for (auto& o : sc.overrides) replaced.insert(o.older);
+  std::unordered_map<std::string, std::vector<std::pair<const Fact*, const Qty*>>> by_unit;  // statements' quantities by base unit
+  for (const Fact* f : facts) {
+    if (f->kind == "caveat" || replaced.count(f) || !(f->modality == "observed" || f->modality == "decided" || f->modality == "proposal")) continue;
+    for (auto& x : f->qty) if (!x.delta) by_unit[x.base_unit].push_back({f, &x});
+  }
+  for (const Fact* r : facts) {
+    if (r->modality != "rule" || replaced.count(r)) continue;
+    for (auto& rq : r->qty) {
+      if (rq.delta) continue;
+      const std::string allowed = r->negation.empty() ? rq.cmp : flip_cmp(rq.cmp);
+      if (allowed.empty()) continue;
+      const Interval ok = interval_of(allowed, rq.base);
+      auto it = by_unit.find(rq.base_unit);
+      if (it == by_unit.end()) continue;
+      for (auto& [s, sq] : it->second) {
+        if (s == r) continue;
+        std::vector<std::string> shared;
+        for (auto& e : r->ents) if (has_ent(*s, e)) shared.push_back(e);
+        const bool named = !rq.about.empty() && !sq->about.empty();
+        if (named && rq.about != sq->about) continue;
+        if ((!r->ents.empty() || !named) && shared.empty()) continue;
+        if (!scopes_meet(*r, *s)) continue;
+        const std::string sc = s->negation.empty() ? sq->cmp : flip_cmp(sq->cmp);
+        if (sc.empty()) continue;
+        const Interval got = interval_of(sc, sq->base);
+        if (inside(got, ok)) continue;
+        const bool unstated = rq.about.empty() != sq->about.empty();
+        out.push_back({r, s, &rq, sq, allowed, disjoint(got, ok) && !unstated ? "definite" : "possible", shared, unstated});
+      }
+    }
+  }
+  return out;
+}
+std::vector<Violation> rule_violations(KB& kb) {
+  std::vector<const Fact*> cur;
+  for (auto& f : kb.facts) if (f.current) cur.push_back(&f);
+  return rule_violations(cur, scan(kb));
+}
+std::string violation_key(const Violation& v) { return v.rule->source + "|" + v.rule->id + "|" + v.stmt->source + "|" + v.stmt->id + "|" + v.sq->text; }
+std::string js(const Violation& v) {
+  const std::string unit = v.rq->base_unit;
+  const std::string why = v.sq->text + " (" + num(v.sq->base) + " " + unit + ") " + (v.certainty == "definite" ? "breaks" : "may break") + " \"" + v.rule->text +
+                          "\" (allowed " + v.allowed + " " + num(v.rq->base) + " " + unit + ")" +
+                          (!v.unstated ? "" : v.rq->about.empty() ? "; the rule does not say what it bounds" : "; the statement does not say what it measures");
+  return "{\"certainty\":" + q(v.certainty) + ",\"about\":" + q(!v.rq->about.empty() ? v.rq->about : v.sq->about) +
+         ",\"attribute\":" + q(v.unstated ? "unstated" : v.rq->about.empty() ? "none" : "same") + ",\"entities\":" + strs(v.ents) +
+         ",\"allowed\":{\"comparator\":" + q(v.allowed) + ",\"base_value\":" + num(v.rq->base) + ",\"base_unit\":" + q(unit) + "},\"rule\":" + side(v.rule) +
+         ",\"rule_quantity\":" + qty_json(*v.rq) + ",\"statement\":" + side(v.stmt) + ",\"quantity\":" + qty_json(*v.sq) + ",\"explanation\":" + q(why) + "}";
+}
+std::string rule_violations_json(KB& kb, const std::string& ent_arg) {
+  Timer timer("rule_violations");
+  const std::string ent = ent_arg.empty() ? "" : lookup(kb, ent_arg);
+  std::vector<std::string> o;
+  int definite = 0;
+  for (auto& v : rule_violations(kb)) {
+    if (!ent.empty() && !has_ent(*v.rule, ent) && !has_ent(*v.stmt, ent)) continue;
+    definite += v.certainty == "definite";
+    o.push_back(js(v));
+  }
+  return "{\"violations\":" + arr(o) + ",\"count\":" + std::to_string(o.size()) + ",\"definite\":" + std::to_string(definite) + "}";
+}
+
+// ---- conflict lifecycle: when each conflict opened and how it closed, across commits ----
+// A statement lives from the record version that added it until the version that retired it. Two statements can only have
+// conflicted while both lived, so the pair rules of the current scan run once over every statement ever ingested (bucketed by
+// wording skeleton, as there) and over every edge (relation clashes). For each conflict: the commit that opened it (the later
+// of the versions that introduced its sides), the commit that introduced each side, and its status: open (both sides current,
+// nothing settles it), resolved (a later statement overrides a side or retracts its relation: settled at that commit, and
+// still settled now when both sides are current), closed (a side was retired: a later version of its source no longer says
+// it), or context_difference (scope or modality explain it).
+std::string conflict_history(KB& kb, const std::string& ent_arg) {
+  Timer timer("conflicts.history");
+  const std::string ent = ent_arg.empty() ? "" : lookup(kb, ent_arg);
+  std::unordered_map<long, std::pair<std::string, long>> ver;  // record version -> (commit, time)
+  for (auto& kv : kb.vers) for (auto& v : kv.second) ver[v.seq] = {v.commit, v.time};
+  auto at = [&](long seq) {
+    auto it = ver.find(seq);
+    return it == ver.end() ? std::string("null") : "{\"commit\":" + q(it->second.first) + ",\"time\":" + num((double)it->second.second) + "}";
+  };
+  std::unordered_map<std::string, std::vector<Fact*>> buckets;
+  std::vector<std::string> order;  // bucket keys in first-fact order, for a deterministic result
+  for (auto& f : kb.facts) {
+    if (f.kind == "caveat") continue;
+    if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; }
+    auto& b = buckets[f.sk.key];
+    if (b.empty()) order.push_back(f.sk.key);
+    b.push_back(&f);
+  }
+  struct Life { Conf c; long opened, closed; const Fact* by = nullptr; const char* how = ""; long settled = kForever; };
+  struct Ovr { const Fact *older, *newer; long from, to; const char* kind; };
+  std::vector<Life> lives;
+  std::vector<Ovr> ovrs;
+  std::unordered_set<std::string> met;
+  auto pair_key = [](const Fact* x, const Fact* y) { return x < y ? x->source + x->id + "|" + y->source + y->id : y->source + y->id + "|" + x->source + x->id; };
+  for (auto& key : order) {
+    auto& b = buckets[key];
+    for (size_t x = 0; x < b.size(); x++)
+      for (size_t y = x + 1; y < b.size(); y++) {
+        const Fact &a = *b[x], &c = *b[y];
+        const long lo = std::max(a.seq, c.seq), hi = std::min(a.until, c.until);
+        if (lo >= hi) continue;  // never both current
+        bool share = false;
+        for (auto& t : a.ents) share = share || has_ent(c, t);
+        if (!share) continue;
+        const std::string reason = a.sk.neg != c.sk.neg ? "polarity" : (a.sk.nums != c.sk.nums ? "value" : "");
+        if (reason.empty()) continue;
+        const bool both = assertive(a) && assertive(c), later = newer(a, c);
+        const Fact& o = later ? a : c; const Fact& n = later ? c : a;
+        if (!same_slice(slice(a), slice(c)) || (both && update_words(n.text))) {
+          if (both) { ovrs.push_back({&o, &n, lo, hi, "update"}); met.insert(pair_key(&a, &c)); }
+          continue;
+        }
+        if (a.source == c.source) continue;
+        Life l;
+        l.c.ents.clear();
+        for (auto& t : a.ents) if (has_ent(c, t)) l.c.ents.push_back(t);
+        l.c.reason = reason; l.c.a = &a; l.c.b = &c;
+        classify(l.c);
+        l.opened = lo; l.closed = hi;
+        met.insert(pair_key(&a, &c));
+        lives.push_back(std::move(l));
+      }
+  }
+  // Relation clashes and retractions over every edge, with their statements (same id, source and version).
+  std::unordered_map<std::string, const Fact*> stmt;
+  for (auto& f : kb.facts) stmt.emplace(f.source + "\x1f" + f.id + "\x1f" + std::to_string(f.seq), &f);
+  auto stmt_of = [&](const Edge& e) { auto it = stmt.find(e.source + "\x1f" + e.id + "\x1f" + std::to_string(e.seq)); return it == stmt.end() ? nullptr : it->second; };
+  std::unordered_map<std::string, std::vector<const Edge*>> pos;
+  for (auto& e : kb.edges) if (!e.neg()) pos[triple(e)].push_back(&e);
+  for (auto& n : kb.edges) {
+    if (!n.neg()) continue;
+    auto it = pos.find(triple(n));
+    if (it == pos.end()) continue;
+    for (const Edge* p : it->second) {
+      const long lo = std::max(p->seq, n.seq), hi = std::min(p->until, n.until);
+      if (p->source == n.source || lo >= hi) continue;
+      const Fact *a = stmt_of(*p), *c = stmt_of(n);
+      if (!a || !c) continue;
+      const bool later = n.time != p->time ? n.time > p->time : n.seq > p->seq;
+      if (n.negation == "no_longer") { if (later) ovrs.push_back({a, c, lo, hi, "retraction"}); continue; }
+      if (!met.insert(pair_key(a, c)).second) continue;
+      Life l;
+      l.c.ents = {p->subj, p->obj}; l.c.reason = "polarity"; l.c.a = a; l.c.b = c; l.c.edge = p; l.c.edge2 = &n;
+      classify(l.c);
+      l.opened = lo; l.closed = hi;
+      lives.push_back(std::move(l));
+    }
+  }
+  // Settled by an override of a side: the first one that lived while the conflict did.
+  std::unordered_map<const Fact*, std::vector<const Ovr*>> ov_of;
+  for (auto& o : ovrs) ov_of[o.older].push_back(&o);
+  for (auto& l : lives) {
+    if (!l.c.unresolved) continue;
+    for (const Fact* side_f : {l.c.a, l.c.b}) {
+      auto it = ov_of.find(side_f);
+      if (it == ov_of.end()) continue;
+      for (const Ovr* o : it->second) {
+        const long s0 = std::max(o->from, l.opened);
+        if (s0 >= l.closed || s0 >= o->to) continue;
+        if (l.closed == kForever && o->to != kForever) continue;  // an open conflict is settled only by an override that still holds
+        if (s0 < l.settled) { l.settled = s0; l.by = o->newer; l.how = o->kind; }
+      }
+    }
+  }
+  std::stable_sort(lives.begin(), lives.end(), [](const Life& x, const Life& y) { return x.opened < y.opened; });
+  std::vector<std::string> out;
+  int n_open = 0, n_res = 0, n_closed = 0, n_ctx = 0;
+  for (auto& l : lives) {
+    if (!ent.empty() && std::find(l.c.ents.begin(), l.c.ents.end(), ent) == l.c.ents.end()) continue;
+    std::string status;
+    if (l.by) { status = "resolved"; n_res++; }
+    else if (!l.c.unresolved) { status = "context_difference"; n_ctx++; }
+    else if (l.closed != kForever) { status = "closed"; n_closed++; }
+    else { status = "open"; n_open++; }
+    std::string closed = "null", closed_by = "null";
+    if (l.by) { closed = at(l.settled); closed_by = "{\"kind\":" + q(l.how) + ",\"statement\":" + side(l.by) + "}"; }
+    else if (l.closed != kForever) {
+      std::vector<std::string> gone;
+      for (const Fact* f : {l.c.a, l.c.b}) if (f->until == l.closed) gone.push_back(side(f));
+      closed = at(l.closed); closed_by = "{\"kind\":\"retired\",\"statements\":" + arr(gone) + "}";
+    }
+    out.push_back("{\"entities\":" + strs(l.c.ents) + ",\"reason\":" + q(l.c.reason) + ",\"type\":" + q(l.c.type) + ",\"status\":" + q(status) +
+                  (l.c.edge2 ? ",\"basis\":\"relation\",\"relation\":" + q(edge_text(*l.c.edge)) : std::string()) + ",\"opened\":" + at(l.opened) +
+                  ",\"introduced_by\":{\"a\":" + at(l.c.a->seq) + ",\"b\":" + at(l.c.b->seq) + "},\"closed\":" + closed + ",\"closed_by\":" + closed_by +
+                  ",\"current\":" + (l.closed == kForever ? "true" : "false") + ",\"a\":" + side(l.c.a) + ",\"b\":" + side(l.c.b) + "}");
+  }
+  return "{\"conflicts\":" + arr(out) + ",\"summary\":{\"total\":" + std::to_string(out.size()) + ",\"open\":" + std::to_string(n_open) + ",\"resolved\":" +
+         std::to_string(n_res) + ",\"closed\":" + std::to_string(n_closed) + ",\"context_differences\":" + std::to_string(n_ctx) + "}}";
+}
+
+// ---- invalidation impact: what loses confidence if a node or a relation turns out to be wrong ----
+// Entity X invalid: X is treated as stale, a guardrail that flows to everything that relies on X (the way guardrails travel:
+// dependents of X, what X measures, the wholes X is part of, up to 3 hops); every current statement whose effective confidence
+// drops is listed with its before and after values and the edges the discount travels along. Relation invalid (a statement id
+// of an edge): the edge is dropped; listed are the statements whose effective confidence changes (a guardrail that reached them
+// over it no longer does) and the entities that relied on its object only through it.
+std::vector<std::pair<int, int>> downstream_of(const Guards& g, int start) {  // (entity, hops) that have `start` upstream, nearest first
+  std::vector<std::vector<int>> rev(g.names.size());
+  for (size_t n = 0; n < g.names.size(); n++)
+    for (int k = g.up_off[n]; k < g.up_off[n + 1]; k++) rev[g.up_to[k]].push_back((int)n);
+  std::vector<std::pair<int, int>> out;
+  std::vector<char> seen(g.names.size(), 0);
+  seen[start] = 1;
+  std::vector<int> frontier{start};
+  for (int h = 1; h <= 3 && !frontier.empty(); h++) {
+    std::vector<int> next;
+    for (int x : frontier) for (int y : rev[x]) if (!seen[y]) { seen[y] = 1; next.push_back(y); out.push_back({y, h}); }
+    frontier = std::move(next);
+  }
+  return out;
+}
+std::string invalidate(KB& kb, const std::string& target, const std::string& kind_arg) {
+  Timer timer("impact.invalidate");
+  const bool rel = kind_arg == "relation";
+  const Edge* drop = nullptr;
+  std::string ent;
+  if (rel) {
+    for (auto& e : kb.edges) if (e.id == target && walkable(kb, e)) { drop = &e; break; }
+    if (!drop) return "{\"error\":\"no current relation with that id\",\"id\":" + q(target) + "}";
+  } else ent = lookup(kb, target);
+  const Guards& g0 = guards(kb);
+  auto g1p = build_guards(kb, ent, drop);
+  const Guards& g1 = *g1p;
+  // The entities whose statements can change: X and what relies on it (entity), or what relied on the edge's subject (relation).
+  std::unordered_map<std::string, int> hops;  // entity -> hops from the target
+  std::vector<std::string> lost;
+  if (!rel) {
+    hops[ent] = 0;
+    int x = g1.of(ent);
+    if (x >= 0) for (auto& [y, h] : downstream_of(g1, x)) hops.emplace(g1.names[y], h);
+  } else {
+    // An edge carries problems from one end to the other: depends_on/uses/calls from object to subject, measures/part_of the other way.
+    const std::string from = flows_down(drop->pred) ? drop->subj : drop->obj, to = flows_down(drop->pred) ? drop->obj : drop->subj;
+    hops[to] = 1;
+    std::set<std::string> before, after;
+    int x0 = g0.of(from), x1 = g1.of(from);
+    if (x0 >= 0) for (auto& [y, h] : downstream_of(g0, x0)) { before.insert(g0.names[y]); hops.emplace(g0.names[y], h); }
+    if (x1 >= 0) for (auto& [y, h] : downstream_of(g1, x1)) after.insert(g1.names[y]);
+    for (auto& n : before) if (!after.count(n)) lost.push_back(n);
+  }
+  struct Hit { const Fact* f; std::string entity; int hops; double before, after; std::vector<const Edge*> via; };
+  std::vector<Hit> hits;
+  const bool already = !rel && g0.of(ent) >= 0 && g0.stale[g0.of(ent)];  // stale already: treating it so changes nothing
+  // An invalid entity adds one guardrail, "X is stale", and changes nothing else (same edges, same walks). A statement that
+  // does not mention X feels it only as inherited, and an inherited guardrail counts only among the kInherited strongest: if
+  // the statement already counts that many, each stronger than the strongest factor X's could have along any of its walks,
+  // nothing changes. (A dropped relation changes walks: every statement it may reach is qualified again.)
+  const int x0 = rel ? -1 : g0.of(ent);
+  auto may_change = [&](const Fact& f) {
+    if (rel || std::find(f.ents.begin(), f.ents.end(), ent) != f.ents.end()) return true;
+    if (x0 < 0) return false;  // a name no edge mentions: nothing inherits from it
+    const bool quant = quantitative(f);
+    double strongest = 2;
+    for (auto& e : f.ents) {
+      const int t = g0.of(e);
+      if (t >= 0) for (auto& u : upstream(g0, t)) if (u.entity == x0 && (quant || !u.measures)) strongest = std::min(strongest, 1 - 0.2 * std::pow(0.5, u.hops) * u.strength);
+    }
+    if (strongest > 1) return false;  // not upstream of anything it is about
+    size_t better = 0;
+    for (auto& r : qualify(g0, f).reasons) better += r.hops > 0 && r.factor < strongest;
+    return better < kInherited;
+  };
+  for (auto& f : kb.facts) {
+    if (!f.current || already || !may_change(f)) continue;
+    std::string near;
+    int h = 99;
+    for (auto& e : f.ents) { auto it = hops.find(e); if (it != hops.end() && it->second < h) { h = it->second; near = e; } }
+    if (near.empty()) continue;
+    const double b = qualify(g0, f).conf, a = qualify_now(g1, f).conf;
+    if (std::fabs(a - b) < 1e-9) continue;
+    Hit hit{&f, near, h, b, a, {}};
+    if (!rel && h > 0) {
+      int t = g1.of(near), x = g1.of(ent);
+      if (t >= 0 && x >= 0) for (auto& u : upstream(g1, t)) if (u.entity == x) { hit.via = u.via; break; }
+    }
+    hits.push_back(std::move(hit));
+  }
+  std::stable_sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) { return (x.after - x.before) < (y.after - y.before); });
+  std::vector<std::string> out, by_ent;
+  std::map<std::string, std::pair<int, int>> per;  // entity -> (hops, statements changed)
+  for (size_t i = 0; i < hits.size(); i++) {
+    auto& x = hits[i];
+    auto& pe = per[x.entity]; pe.first = x.hops; pe.second++;
+    if (i >= 200) continue;
+    std::vector<std::string> via;
+    for (const Edge* e : x.via) via.push_back("{\"edge\":" + q(edge_text(*e)) + ",\"weight\":" + num(e->weight) + ",\"evidence\":" + ev(*e) + "}");
+    out.push_back("{\"fact\":" + js(*x.f) + ",\"entity\":" + q(x.entity) + ",\"hops\":" + std::to_string(x.hops) + ",\"before\":" + num(x.before) +
+                  ",\"after\":" + num(x.after) + ",\"delta\":" + num(std::round((x.after - x.before) * 1000) / 1000) + ",\"via\":" + arr(via) + "}");
+  }
+  for (auto& [e, v] : per) by_ent.push_back("{\"entity\":" + q(e) + ",\"hops\":" + std::to_string(v.first) + ",\"statements\":" + std::to_string(v.second) + "}");
+  return "{\"target\":" + q(rel ? edge_text(*drop) : ent) + ",\"kind\":" + q(rel ? "relation" : "entity") + (rel ? ",\"relation\":" + ev(*drop) : std::string()) +
+         ",\"already_stale\":" + (already ? "true" : "false") + ",\"affected\":" + arr(out) + ",\"count\":" + std::to_string(hits.size()) +
+         ",\"by_entity\":" + arr(by_ent) + (rel ? ",\"disconnected\":" + strs(lost) : std::string()) + "}";
+}
+
 // Current dependencies on stale entities, as (key, violation JSON).
 std::vector<std::pair<std::string, std::string>> stale_deps(KB& kb) {
   auto st = supersessions(kb);
   std::set<std::string> stale(st.stale.begin(), st.stale.end());
   std::vector<std::pair<std::string, std::string>> out;
   for (auto& e : kb.edges)
-    if (e.current && e.pred == "depends_on" && stale.count(e.obj))
+    if (e.pred == "depends_on" && stale.count(e.obj) && walkable(kb, e))
       out.push_back({"dep|" + e.id + "|" + e.source, "{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}"});
   return out;
 }
@@ -1344,6 +1843,9 @@ std::string violations(KB& base, KB& fork) {
   // Only unresolved conflicts block a merge: a context difference (scope_conditional) or a proposal is not a contradiction.
   for (auto& c : conflicts(fork)) if (c.unresolved && !have.count(conf_key(c))) { std::string j = js(c); j.replace(j.find(",\"type\":"), 8, ",\"conflict_type\":"); out.push_back("{\"type\":\"conflict\"," + j.substr(1)); }
   for (auto& d : stale_deps(fork)) if (!have.count(d.first)) out.push_back(d.second);
+  // A statement the fork adds (or a rule it adds) that definitely breaks a rule's bound.
+  for (auto& v : rule_violations(base)) have.insert(violation_key(v));
+  for (auto& v : rule_violations(fork)) if (v.certainty == "definite" && !have.count(violation_key(v))) out.push_back("{\"type\":\"rule_violation\"," + js(v).substr(1));
   return arr(out);
 }
 
@@ -1387,7 +1889,7 @@ std::string fact_brief(const Fact& f) {
 }
 std::string edge_brief(const Edge& e) {
   return "{\"subject\":" + q(e.subj) + ",\"predicate\":" + q(e.pred) + ",\"object\":" + q(e.obj) + ",\"weight\":" + num(e.weight) +
-         ",\"modality\":" + q(e.modality) + "," + ev(e).substr(1);
+         ",\"modality\":" + q(e.modality) + polarity_json(e) + "," + ev(e).substr(1);
 }
 std::string diff_conf_key(const Conf& c) {
   if (c.edge) return "edge|" + c.edge->subj + "|" + c.edge->obj;
@@ -1449,6 +1951,8 @@ std::string semantic_diff(const State& A, const State& B, bool by_source) {
     std::vector<std::string> ch;
     if (e->weight != it->second->weight) ch.push_back(change("weight", num(e->weight), num(it->second->weight)));
     if (e->modality != it->second->modality) ch.push_back(change("modality", q(e->modality), q(it->second->modality)));
+    if (e->negation != it->second->negation)
+      ch.push_back(change("polarity", e->neg() ? "\"negative\"" : "\"positive\"", it->second->neg() ? "\"negative\"" : "\"positive\""));
     if (!ch.empty()) rmod.push_back("{\"before\":" + edge_brief(*e) + ",\"after\":" + edge_brief(*it->second) + ",\"changes\":" + arr(ch) + "}");
   }
   // Conflicts.
@@ -1523,33 +2027,107 @@ std::string kb_diff(KB& kb, const std::string& from, const std::string& to) {
 }
 
 // ---- select: composable filters over statements and relations ----
-// One JSON object; every key given must hold (they compose with AND). Statements: entity (a name, alias or canonical id),
-// kind (claim, decision, caveat), modality, source, text (substring, any case), scope ({dimension: value}; a time window
-// matches by containment), unscoped, min_confidence (as extracted), min_effective_confidence (after guardrails),
-// qualified (some guardrail applies), has_conflict (in an unresolved conflict), conflict_type. Relations: entity (either
-// end), predicate, modality, source, text, min_confidence (strength); kind "relationship" or a predicate selects relations
-// only, a statement kind or a statement-only key selects statements only. For both: as_of (a commit: the knowledge then,
+// One JSON object; every key given must hold (they compose with AND). Statements: entity (a name, alias or canonical id), ids,
+// kind (claim, decision, caveat, or a list of them), modality, polarity (positive, negative), source, text (substring, any
+// case), scope ({dimension: value}; a time window matches by containment), unscoped, min_confidence (as extracted),
+// min_effective_confidence and effective_confidence_below (after guardrails), qualified (some guardrail applies), grounded
+// (mentions an entity), actor (a name) and actor_role, standard (PCI DSS, GDPR, ...), has_conflict (in an open conflict),
+// conflict_type (one or a list) and conflict_status (open, resolved, context_difference), superseded (an update, retraction
+// or owner change overrides it), outdated (superseded, or about a superseded entity), violates_rule (breaks a rule's bound),
+// expired (its time window ended by `date`) and aging (an observation older than stale_after_days at `date`; `date` defaults
+// to the newest date in the store, as audit's as_of does). Relations: entity (either end), ids, predicate, modality, polarity,
+// source, text, min_confidence (strength), stale_dependency (depends on a superseded entity); kind "relationship" or a
+// predicate selects relations only, a statement-only key statements only. For both: as_of (a commit: the knowledge then,
 // instead of now), added_between ([from, to] commits: what the later state has that the earlier lacked), reachable_from
 // ({entity, max_hops, predicates, direction}: about an entity that walk reaches, the start included), limit (200).
-// An unknown key is an error, so a typo never silently selects everything.
+// Every result says why it matched: `why` has one line per filter, naming the value it was judged on (its effective confidence
+// and the guardrails behind it, what supersedes it and in which commit, the id of the statement it conflicts with, ...). Every
+// statement also carries effective_confidence, superseded_by and conflicts_with whatever the filters, and every relation
+// retracted_by, so no result is read without them. An unknown key is an error, so a typo never silently selects everything.
 bool fold_has(const std::string& hay, const std::string& needle) { return lower(hay).find(lower(needle)) != std::string::npos; }
+// The end of a time window: "2025-Q3" ends 2025-10-01, "2025-03" 2025-04-01, "2025" 2026-01-01, "a..b" when b ends, "a.." never.
+long window_end(const std::string& w) {
+  size_t dots = w.find("..");
+  std::string last = dots == std::string::npos ? w : w.substr(dots + 2);
+  if (last.empty() || day_of(last) < 0) return -1;
+  long y = atol(last.substr(0, 4).c_str());
+  unsigned m = 1;
+  if (last.size() >= 7 && last[4] == '-') {
+    if (last[5] == 'Q') return days_from_civil(last[6] == '4' ? y + 1 : y, last[6] == '4' ? 1 : 1 + 3 * (last[6] - '0'), 1);
+    if (last[5] == 'H') return days_from_civil(last[6] == '2' ? y + 1 : y, last[6] == '2' ? 1 : 7, 1);
+    m = (unsigned)atoi(last.substr(5, 2).c_str());
+    if (last.size() >= 10) return day_of(last) + 1;
+    return days_from_civil(m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, 1);
+  }
+  return days_from_civil(y + 1, 1, 1);
+}
+// What supersedes each statement of a state: an update or a retraction (from its scan) or a new owner (from its edges); as
+// JSON and as a line for `why`.
+struct Super { std::string json, why; };
+std::map<const Fact*, Super> superseded_in(const Scan& sc, const std::vector<Fact*>& facts, const std::vector<const Edge*>& edges) {
+  std::map<const Fact*, Super> over;
+  for (auto& o : sc.overrides)
+    if (o.older && o.newer)
+      over.emplace(o.older, Super{"{\"kind\":\"update\",\"delta\":" + delta_json(o) + ",\"by\":" + side(o.newer) + "}",
+                                  "superseded (update" + (o.reason == "value" ? " " + o.older->sk.nums + " -> " + o.newer->sk.nums : std::string(", polarity")) +
+                                      ") by \"" + o.newer->text + "\" @" + o.newer->commit});
+  for (auto& r : sc.retractions)
+    if (r.older_fact && r.newer_fact)
+      over.emplace(r.older_fact, Super{"{\"kind\":\"retraction\",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"by\":" + side(r.newer_fact) + "}",
+                                       "retracted by \"" + r.newer_fact->text + "\" @" + r.newer_fact->commit});
+  std::map<std::string, std::pair<std::string, std::string>> owner_of;  // the statement of an older owns edge -> the newer owner
+  for (auto& x : owner_changes(edges))
+    owner_of.emplace(x.older->id, std::make_pair("{\"kind\":\"owner_change\",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
+                                                     "},\"by\":" + ev(*x.newer) + "}",
+                                                 "superseded (owner " + x.older->subj + " -> " + x.newer->subj + ") @" + x.newer->commit));
+  for (Fact* f : facts) { auto it = owner_of.find(f->id); if (it != owner_of.end()) over.emplace(f, Super{it->second.first, it->second.second}); }
+  return over;
+}
+// Superseded entities of a state: the objects of its supersedes edges (asserted, not retracted) and what deprecated statements name.
+std::set<std::string> stale_in(const std::vector<Fact*>& facts, const std::vector<const Edge*>& edges, const EdgeJudgment& jd) {
+  std::set<std::string> out;
+  for (const Edge* e : edges) if (e->pred == "supersedes" && !e->neg() && !jd.retracted.count(e)) out.insert(e->obj);
+  for (const Fact* f : facts) if (f->status == "deprecated") out.insert(f->ents.begin(), f->ents.end());
+  return out;
+}
+// "PCI" matches "PCI DSS", "soc2" matches "SOC 2": letters and digits, any case, as a prefix.
+std::string alnum_lower(const std::string& s) { std::string o; for (char c : s) if (isalnum((unsigned char)c)) o += (char)tolower((unsigned char)c); return o; }
 std::string select(KB& kb, const std::string& spec_arg) {
   Timer timer("select");
   const std::string spec = spec_arg.empty() ? "{}" : spec_arg;
   Parser parser(spec);
   const J j = parser.val();
   if (j.t != 'o') return "{\"error\":\"bad filter\"}";
-  static const std::set<std::string> fact_only = {"kind", "scope", "unscoped", "min_effective_confidence", "qualified", "has_conflict", "conflict_type", "superseded"};
-  static const std::set<std::string> keys = {"entity", "kind", "predicate", "modality", "source", "text", "min_confidence", "min_effective_confidence", "qualified",
-                                             "has_conflict", "conflict_type", "superseded", "scope", "unscoped", "as_of", "added_between", "reachable_from", "limit"};
+  static const std::set<std::string> fact_only = {"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
+                                                  "conflict_type", "conflict_status", "superseded", "outdated", "grounded", "standard",
+                                                  "violates_rule", "expired", "aging"};
+  static const std::set<std::string> edge_only = {"stale_dependency"};
+  static const std::set<std::string> keys = {"entity", "ids", "kind", "predicate", "modality", "polarity", "source", "text", "min_confidence", "min_effective_confidence",
+                                             "effective_confidence_below", "qualified", "grounded", "actor", "actor_role", "standard", "has_conflict", "conflict_type",
+                                             "conflict_status", "superseded", "outdated", "violates_rule", "expired", "aging", "stale_after_days", "date",
+                                             "stale_dependency", "scope", "unscoped", "as_of", "added_between", "reachable_from", "limit"};
   bool want_facts = true, want_edges = true;
   for (auto& kv : j.o) {
     if (!keys.count(kv.first)) return "{\"error\":\"unknown filter\",\"key\":" + q(kv.first) + "}";
-    if (fact_only.count(kv.first) && !(kv.first == "kind" && kv.second.s == "relationship")) want_edges = false;
+    if (fact_only.count(kv.first)) want_edges = false;
+    if (edge_only.count(kv.first)) want_facts = false;
   }
-  const J &kind = j.at("kind"), &pred = j.at("predicate");
-  if (kind.s == "relationship" || pred.t == 's') want_facts = false;
-  if (kind.t == 's' && kind.s != "relationship" && kind.s != "claim" && kind.s != "decision" && kind.s != "caveat") return "{\"error\":\"unknown kind\",\"kind\":" + q(kind.s) + "}";
+  auto list = [](const J& v) { std::set<std::string> s; if (v.t == 's') s.insert(v.s); for (auto& x : v.a) if (x.t == 's') s.insert(x.s); return s; };
+  const std::set<std::string> kinds = list(j.at("kind")), ctypes = list(j.at("conflict_type")), ids = list(j.at("ids"));
+  for (auto& k : kinds) if (k != "relationship" && k != "claim" && k != "decision" && k != "caveat") return "{\"error\":\"unknown kind\",\"kind\":" + q(k) + "}";
+  if (!kinds.empty()) {
+    if (!kinds.count("relationship")) want_edges = false;
+    if (kinds.size() == 1 && kinds.count("relationship")) want_facts = false;
+  }
+  const J& pred = j.at("predicate");
+  if (pred.t == 's') want_facts = false;
+  const std::string pol = j.at("polarity").s, cstatus = j.at("conflict_status").s;
+  if (j.at("polarity").t == 's' && pol != "positive" && pol != "negative") return "{\"error\":\"polarity is positive or negative\"}";
+  if (j.at("conflict_status").t == 's' && cstatus != "open" && cstatus != "resolved" && cstatus != "context_difference")
+    return "{\"error\":\"conflict_status is open, resolved or context_difference\"}";
+  const long day = j.at("date").t == 's' ? day_of(j.at("date").s) : newest_day(kb);
+  if (j.at("date").t == 's' && day < 0) return "{\"error\":\"bad date\",\"date\":" + q(j.at("date").s) + "}";
+  const long stale_after = j.at("stale_after_days").t == 'd' ? (long)j.at("stale_after_days").d : 365;
   // The state: now, as of a commit, or what was added between two.
   State st;
   if (j.at("as_of").t == 's') {
@@ -1568,10 +2146,10 @@ std::string select(KB& kb, const std::string& spec_arg) {
     State before = state_at(kb, a), after = state_at(kb, b);
     std::set<std::string> had;
     for (Fact* f : before.facts) had.insert(f->source + "|" + f->kind + "|" + f->text);
-    for (const Edge* e : before.edges) had.insert(e->source + "|rel|" + e->subj + "|" + e->pred + "|" + e->obj);
+    for (const Edge* e : before.edges) had.insert(e->source + "|rel|" + e->subj + "|" + e->pred + "|" + e->obj + "|" + e->negation);
     State added;
     for (Fact* f : after.facts) if (!had.count(f->source + "|" + f->kind + "|" + f->text)) added.facts.push_back(f);
-    for (const Edge* e : after.edges) if (!had.count(e->source + "|rel|" + e->subj + "|" + e->pred + "|" + e->obj)) added.edges.push_back(e);
+    for (const Edge* e : after.edges) if (!had.count(e->source + "|rel|" + e->subj + "|" + e->pred + "|" + e->obj + "|" + e->negation)) added.edges.push_back(e);
     if (j.at("as_of").t == 's') {  // both: what was added in the range and is still there as of the commit
       std::set<const void*> in;
       for (Fact* f : st.facts) in.insert(f);
@@ -1581,109 +2159,209 @@ std::string select(KB& kb, const std::string& spec_arg) {
     }
     st = added;
   }
+  // The state is the first reason a record is listed: as of a commit, or added (at its commit) between two.
+  auto state_why = [&](std::vector<std::string>& why, const std::string& commit) {
+    if (range.t == 'a') why.push_back("added between " + range.a[0].s + " and " + range.a[1].s + " (" + commit + ")");
+    if (j.at("as_of").t == 's') why.push_back("as of " + j.at("as_of").s);
+  };
   std::string ent;
   if (j.at("entity").t == 's') ent = lookup(kb, j.at("entity").s);
   std::set<std::string> reach;
+  std::string reach_start;
   const J& rf = j.at("reachable_from");
   if (rf.t == 'o') {
-    const std::string start = lookup(kb, rf.at("entity").s);
-    reach.insert(start);
+    reach_start = lookup(kb, rf.at("entity").s);
+    reach.insert(reach_start);
     int h = rf.at("max_hops").t == 'd' ? (int)rf.at("max_hops").d : 3;
-    for (auto& r : traverse(kb, start, rf.at("predicates").s, rf.at("direction").s.empty() ? "out" : rf.at("direction").s, h > 0 ? h : 3)) reach.insert(r.entity);
+    for (auto& r : traverse(kb, reach_start, rf.at("predicates").s, rf.at("direction").s.empty() ? "out" : rf.at("direction").s, h > 0 ? h : 3)) reach.insert(r.entity);
   }
-  // Guardrails for effective confidence; the conflict scan of the selected state for conflict filters and for what is superseded:
-  // each statement says which newer one overrides it (an update or an owner change), so a query never presents an old value as
-  // simply current.
+  // Guardrails for effective confidence; the conflict scan of the selected state for conflicts and for what is superseded, so a
+  // query never presents an old value as simply current; the state's denials, superseded entities and rule violations.
   const Guards& g = guards(kb);
-  std::map<const Fact*, std::vector<const Conf*>> in_conf;
-  Scan then;
   const bool now = j.at("as_of").t != 's' && range.t != 'a';
-  if (!now) then = scan(st.facts, st.edges);
+  Scan then;
+  EdgeJudgment jd_then;
+  if (!now) { then = scan(st.facts, st.edges); jd_then = judge_edges(st.edges); }
   const Scan& sc = now ? scan(kb) : then;
+  const EdgeJudgment& jd = now ? judged(kb) : jd_then;
+  std::map<const Fact*, std::vector<const Conf*>> in_conf;
   for (auto& c : sc.conflicts) if (c.a && c.b) { in_conf[c.a].push_back(&c); in_conf[c.b].push_back(&c); }
-  std::map<const Fact*, std::string> over;  // the older statement -> what supersedes it
-  for (auto& o : sc.overrides)
-    if (o.older && o.newer) over.emplace(o.older, "{\"kind\":\"update\",\"delta\":" + delta_json(o) + ",\"by\":" + side(o.newer) + "}");
-  std::map<std::string, std::string> owner_of;  // the statement of an older owns edge -> the newer owner
-  for (auto& x : owner_changes(st.edges))
-    owner_of.emplace(x.older->id, "{\"kind\":\"owner_change\",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) + "},\"by\":" + ev(*x.newer) + "}");
-  for (Fact* f : st.facts) { auto it = owner_of.find(f->id); if (it != owner_of.end()) over.emplace(f, it->second); }
-  const bool need_conf = j.at("has_conflict").t == 'b' || j.at("conflict_type").t == 's';
+  std::vector<const Edge*> live;
+  for (const Edge* e : st.edges) if (!e->neg() && !jd.retracted.count(e)) live.push_back(e);
+  const auto over = superseded_in(sc, st.facts, live);
+  const std::set<std::string> stale = stale_in(st.facts, st.edges, jd);
+  std::map<const Fact*, std::vector<Violation>> broke;
+  if (j.at("violates_rule").t == 'b') {
+    std::vector<const Fact*> cf(st.facts.begin(), st.facts.end());
+    for (auto& v : rule_violations(cf, sc)) broke[v.stmt].push_back(v);
+  }
+  std::set<const Fact*> replaced;  // aging skips what an update replaced, as audit does
+  for (auto& o : sc.overrides) replaced.insert(o.older);
   const size_t limit = j.at("limit").t == 'd' && j.at("limit").d > 0 ? (size_t)j.at("limit").d : 200;
+  auto flag = [&](const char* k) { const J& v = j.at(k); return v.t == 'b' ? (v.d != 0 ? 1 : 0) : -1; };  // -1: not asked
   std::vector<std::string> facts, edges;
   size_t nf = 0, ne = 0;
   if (want_facts)
     for (Fact* f : st.facts) {
-      if (kind.t == 's' && f->kind != kind.s) continue;
-      if (!ent.empty() && !has_ent(*f, ent)) continue;
-      if (j.at("modality").t == 's' && f->modality != j.at("modality").s) continue;
-      if (j.at("source").t == 's' && f->source != j.at("source").s) continue;
-      if (j.at("text").t == 's' && !fold_has(f->text, j.at("text").s)) continue;
-      if (j.at("min_confidence").t == 'd' && f->conf + 1e-9 < j.at("min_confidence").d) continue;
-      if (j.at("unscoped").t == 'b' && (scope_json(f->scope) == "{}") != (j.at("unscoped").d != 0)) continue;
+      std::vector<std::string> why;
+      state_why(why, f->commit);
+      if (!kinds.empty()) { if (!kinds.count(f->kind)) continue; why.push_back("kind " + f->kind); }
+      if (!ids.empty()) { if (!ids.count(f->id)) continue; why.push_back("id " + f->id); }
+      if (!ent.empty()) { if (!has_ent(*f, ent)) continue; why.push_back("mentions " + ent); }
+      if (j.at("modality").t == 's') { if (f->modality != j.at("modality").s) continue; why.push_back("modality " + f->modality); }
+      if (!pol.empty()) { if ((pol == "negative") != !f->negation.empty()) continue; why.push_back("polarity " + pol + (f->negation.empty() ? "" : " (" + f->negation + ")")); }
+      if (j.at("source").t == 's') { if (f->source != j.at("source").s) continue; why.push_back("source " + f->source); }
+      if (j.at("text").t == 's') { if (!fold_has(f->text, j.at("text").s)) continue; why.push_back("text contains \"" + j.at("text").s + "\""); }
+      if (j.at("min_confidence").t == 'd') { if (f->conf + 1e-9 < j.at("min_confidence").d) continue; why.push_back("confidence " + num(f->conf) + " >= " + num(j.at("min_confidence").d)); }
+      if (j.at("unscoped").t == 'b') { if ((scope_json(f->scope) == "{}") != (j.at("unscoped").d != 0)) continue; why.push_back(j.at("unscoped").d != 0 ? "no scope" : "scope " + scope_json(f->scope)); }
       const J& sco = j.at("scope");
       if (sco.t == 'o') {
         bool ok = true;
         for (auto& [dim, v] : sco.o) {
           const std::string got = dim == "time_window" ? f->scope.time : dim == "region" ? f->scope.region : dim == "environment" ? f->scope.env :
-                                  dim == "population" ? f->scope.pop : dim == "condition" ? f->scope.cond : std::string("\x01");
+                                  dim == "client" ? f->scope.client : dim == "population" ? f->scope.pop : dim == "condition" ? f->scope.cond : std::string("\x01");
           if (got == "\x01") return "{\"error\":\"unknown scope dimension\",\"dimension\":" + q(dim) + "}";
           ok = ok && !got.empty() && (dim == "time_window" ? same_slice(got, v.s) : lower(got) == lower(v.s));
+          if (ok) why.push_back(dim + " " + got);
         }
         if (!ok) continue;
       }
-      if (!reach.empty() && std::none_of(f->ents.begin(), f->ents.end(), [&](const std::string& e) { return reach.count(e) > 0; })) continue;
-      if (need_conf) {  // has_conflict: in an unresolved conflict (or not); conflict_type: in a conflict of that type
-        bool open = false, typed = false;
-        auto it = in_conf.find(f);
-        if (it != in_conf.end())
-          for (const Conf* c : it->second) { open = open || c->unresolved; typed = typed || c->type == j.at("conflict_type").s; }
-        if (j.at("has_conflict").t == 'b' && open != (j.at("has_conflict").d != 0)) continue;
-        if (j.at("conflict_type").t == 's' && !typed) continue;
+      if (j.at("actor").t == 's' || j.at("actor_role").t == 's') {
+        const std::string want = j.at("actor").t == 's' ? lower(lookup(kb, j.at("actor").s)) : "", raw = lower(j.at("actor").s), role = j.at("actor_role").s;
+        const ActorRef* hit = nullptr;
+        for (auto& a : f->actors)
+          if ((role.empty() || a.role == role) && (want.empty() || lower(a.name) == want || lower(a.name) == raw || canon_id(a.name) == canon_id(j.at("actor").s))) { hit = &a; break; }
+        if (!hit) continue;
+        why.push_back("actor " + hit->name + " (" + hit->role + ")");
       }
+      if (j.at("standard").t == 's') {
+        const std::string want = alnum_lower(j.at("standard").s);
+        auto it = std::find_if(f->standards.begin(), f->standards.end(), [&](const std::string& s) { return !want.empty() && alnum_lower(s).rfind(want, 0) == 0; });
+        if (it == f->standards.end()) continue;
+        why.push_back("invokes " + *it);
+      }
+      if (int v = flag("grounded"); v >= 0) {
+        if (f->ents.empty() == (v == 1)) continue;
+        why.push_back(f->ents.empty() ? "mentions no entity" : "mentions " + std::to_string(f->ents.size()) + " entities");
+      }
+      if (!reach.empty()) {
+        auto it = std::find_if(f->ents.begin(), f->ents.end(), [&](const std::string& e) { return reach.count(e) > 0; });
+        if (it == f->ents.end()) continue;
+        why.push_back("about " + *it + ", reachable from " + reach_start);
+      }
+      // Conflicts of the statement, whatever the filters ask.
+      std::vector<std::string> cw;
+      const Conf* open_c = nullptr;
+      const Conf* typed_c = nullptr;
+      const Conf* status_c = nullptr;
+      if (auto it = in_conf.find(f); it != in_conf.end())
+        for (const Conf* c : it->second) {
+          const Fact* o = c->a == f ? c->b : c->a;
+          cw.push_back("{\"id\":" + q(o->id) + ",\"source_ref\":" + q(o->source) + ",\"text\":" + q(o->text) + ",\"reason\":" + q(c->reason) + ",\"type\":" + q(c->type) +
+                       ",\"status\":" + q(conf_status(*c)) + "}");
+          if (c->unresolved && !open_c) open_c = c;
+          if (ctypes.count(c->type) && !typed_c) typed_c = c;
+          if (conf_status(*c) == cstatus && !status_c) status_c = c;
+        }
+      auto with = [&](const Conf* c) { const Fact* o = c->a == f ? c->b : c->a; return " conflict (" + c->reason + ", " + c->type + ") with " + o->id + " [" + o->source + "]"; };
+      if (int v = flag("has_conflict"); v >= 0) { if ((open_c != nullptr) != (v == 1)) continue; why.push_back(open_c ? "in open" + with(open_c) : "in no open conflict"); }
+      if (!ctypes.empty()) { if (!typed_c) continue; why.push_back("in a " + typed_c->type + with(typed_c)); }
+      if (!cstatus.empty()) { if (!status_c) continue; why.push_back("in a " + cstatus + with(status_c)); }
       auto ov = over.find(f);
-      if (j.at("superseded").t == 'b' && (ov != over.end()) != (j.at("superseded").d != 0)) continue;
-      const Qual qu = qualify(g, *f);
-      if (j.at("qualified").t == 'b' && qu.reasons.empty() == (j.at("qualified").d != 0)) continue;
-      if (j.at("min_effective_confidence").t == 'd' && qu.conf + 1e-9 < j.at("min_effective_confidence").d) continue;
+      if (int v = flag("superseded"); v >= 0) { if ((ov != over.end()) != (v == 1)) continue; why.push_back(ov != over.end() ? ov->second.why : "not superseded"); }
+      if (int v = flag("outdated"); v >= 0) {
+        std::string why_o = ov != over.end() ? ov->second.why : "";
+        if (why_o.empty()) for (auto& e : f->ents) if (stale.count(e)) { why_o = "about " + e + ", which is superseded"; break; }
+        if (why_o.empty() == (v == 1)) continue;
+        why.push_back(why_o.empty() ? "not outdated" : why_o);
+      }
+      if (int v = flag("violates_rule"); v >= 0) {
+        auto it = broke.find(f);
+        if ((it != broke.end()) != (v == 1)) continue;
+        if (it != broke.end()) {  // every rule it breaks, definite ones first
+          for (const char* c : {"definite", "possible"})
+            for (auto& x : it->second)
+              if (x.certainty == c) why.push_back("breaks \"" + x.rule->text + "\" (" + x.certainty + ": " + x.sq->text + ", allowed " + x.allowed + " " + num(x.rq->base) + " " + x.rq->base_unit + ")");
+        } else why.push_back("breaks no rule");
+      }
+      if (int v = flag("expired"); v >= 0) {
+        const long end = day >= 0 && !f->scope.time.empty() ? window_end(f->scope.time) : -1;
+        const bool gone = end >= 0 && end <= day;
+        if (gone != (v == 1)) continue;
+        why.push_back(gone ? "window " + f->scope.time + " ended " + civil_from_days(end) : "not expired");
+      }
+      if (int v = flag("aging"); v >= 0) {
+        const long d = fact_day(*f);
+        const bool old = day >= 0 && f->kind == "claim" && f->modality == "observed" && !replaced.count(f) && d >= 0 && day - d > stale_after;
+        if (old != (v == 1)) continue;
+        why.push_back(old ? "observed " + std::to_string(day - d) + " days before " + civil_from_days(day) : "not aging");
+      }
+      const Qual& qu = qualify(g, *f);
+      std::string guard_list;
+      for (auto& x : qu.reasons) guard_list += (guard_list.empty() ? "" : ", ") + std::string(x.hops ? "inherited " : "") + x.type;
+      const std::string eff = "effective confidence " + num(qu.conf) + " (base " + num(qu.base) + (guard_list.empty() ? "" : "; " + guard_list) + ")";
+      if (int v = flag("qualified"); v >= 0) { if (qu.reasons.empty() == (v == 1)) continue; why.push_back(qu.reasons.empty() ? "no guardrail applies" : eff); }
+      if (j.at("min_effective_confidence").t == 'd') { if (qu.conf + 1e-9 < j.at("min_effective_confidence").d) continue; why.push_back(eff); }
+      if (j.at("effective_confidence_below").t == 'd') { if (!(qu.conf < j.at("effective_confidence_below").d)) continue; why.push_back(eff); }
       if (nf++ < limit) {
         std::string x = js(*f);
-        x.insert(x.size() - 1, ",\"effective_confidence\":" + num(qu.conf) + ",\"superseded_by\":" + (ov == over.end() ? std::string("null") : ov->second));
+        std::vector<std::string> wj;
+        for (auto& w : why) wj.push_back(q(w));
+        x.insert(x.size() - 1, ",\"effective_confidence\":" + num(qu.conf) + ",\"superseded_by\":" + (ov == over.end() ? std::string("null") : ov->second.json) +
+                                   ",\"conflicts_with\":" + arr(cw) + ",\"why\":" + arr(wj));
         facts.push_back(x);
       }
     }
-  if (want_edges)
+  if (want_edges) {
+    std::unordered_map<const Edge*, const Edge*> retracted_by;
+    for (auto& r : jd.retractions) retracted_by.emplace(r.older, r.newer);
+    // An actor filter also matches "X owns Y": X is Y's owner, unless the relation is denied, retracted or a later owner replaced X.
+    const bool by_actor = j.at("actor").t == 's' || j.at("actor_role").t == 's';
+    std::unordered_set<const Edge*> prev_owner;
+    const std::string actor_want = j.at("actor").t == 's' ? lower(lookup(kb, j.at("actor").s)) : "";
+    if (by_actor) for (auto& o : owner_changes(live)) prev_owner.insert(o.older);
     for (const Edge* e : st.edges) {
-      if (pred.t == 's' && e->pred != predicate_of(pred.s)) continue;
-      if (!ent.empty() && e->subj != ent && e->obj != ent) continue;
-      if (j.at("modality").t == 's' && e->modality != j.at("modality").s) continue;
-      if (j.at("source").t == 's' && e->source != j.at("source").s) continue;
-      if (j.at("text").t == 's' && !fold_has(e->subj + " " + e->pred + " " + e->obj, j.at("text").s)) continue;
-      if (j.at("min_confidence").t == 'd' && e->weight + 1e-9 < j.at("min_confidence").d) continue;
-      if (!reach.empty() && !reach.count(e->subj) && !reach.count(e->obj)) continue;
-      if (ne++ < limit) edges.push_back(js(*e));
+      std::vector<std::string> why;
+      state_why(why, e->commit);
+      if (!kinds.empty()) { if (!kinds.count("relationship")) continue; why.push_back("kind relationship"); }
+      if (!ids.empty()) { if (!ids.count(e->id)) continue; why.push_back("id " + e->id); }
+      if (pred.t == 's') { if (e->pred != predicate_of(pred.s)) continue; why.push_back("predicate " + e->pred); }
+      if (!ent.empty()) { if (e->subj != ent && e->obj != ent) continue; why.push_back(e->subj == ent ? "subject " + ent : "object " + ent); }
+      if (j.at("modality").t == 's') { if (e->modality != j.at("modality").s) continue; why.push_back("modality " + e->modality); }
+      if (!pol.empty()) { if ((pol == "negative") != e->neg()) continue; why.push_back("polarity " + pol + (e->neg() ? " (" + e->negation + ")" : "")); }
+      if (j.at("source").t == 's') { if (e->source != j.at("source").s) continue; why.push_back("source " + e->source); }
+      if (j.at("text").t == 's') { if (!fold_has(edge_text(*e), j.at("text").s)) continue; why.push_back("text contains \"" + j.at("text").s + "\""); }
+      if (j.at("min_confidence").t == 'd') { if (e->weight + 1e-9 < j.at("min_confidence").d) continue; why.push_back("strength " + num(e->weight) + " >= " + num(j.at("min_confidence").d)); }
+      if (!reach.empty()) { if (!reach.count(e->subj) && !reach.count(e->obj)) continue; why.push_back("touches " + (reach.count(e->subj) ? e->subj : e->obj) + ", reachable from " + reach_start); }
+      auto rb = retracted_by.find(e);
+      if (by_actor) {
+        const std::string& role = j.at("actor_role").s;
+        if (e->pred != "owns" || e->neg() || rb != retracted_by.end() || prev_owner.count(e) || (!role.empty() && role != "owner")) continue;
+        if (!actor_want.empty() && lower(e->subj) != actor_want && canon_id(e->subj) != canon_id(j.at("actor").s)) continue;
+        why.push_back("actor " + e->subj + " (owner)");
+      }
+      if (int v = flag("stale_dependency"); v >= 0) {
+        const bool dep = e->pred == "depends_on" && !e->neg() && rb == retracted_by.end() && stale.count(e->obj);
+        if (dep != (v == 1)) continue;
+        why.push_back(dep ? "depends on " + e->obj + ", which is superseded" : "no stale dependency");
+      }
+      if (ne++ < limit) {
+        std::string x = js(*e);
+        std::vector<std::string> wj;
+        for (auto& w : why) wj.push_back(q(w));
+        x.insert(x.size() - 1, ",\"retracted_by\":" + (rb == retracted_by.end() ? std::string("null") : "{\"relation\":" + q(edge_text(*rb->second)) + ",\"by\":" + ev(*rb->second) + "}") +
+                                   ",\"why\":" + arr(wj));
+        edges.push_back(x);
+      }
     }
+  }
   return "{\"facts\":" + arr(facts) + ",\"edges\":" + arr(edges) + ",\"count\":{\"facts\":" + std::to_string(nf) + ",\"edges\":" + std::to_string(ne) +
          "},\"truncated\":" + (nf > limit || ne > limit ? "true" : "false") + "}";
 }
 
 // ---- audit: one deterministic health pass over the store ----
-// The end of a time window: "2025-Q3" ends 2025-10-01, "2025-03" 2025-04-01, "2025" 2026-01-01, "a..b" when b ends, "a.." never.
-long window_end(const std::string& w) {
-  size_t dots = w.find("..");
-  std::string last = dots == std::string::npos ? w : w.substr(dots + 2);
-  if (last.empty() || day_of(last) < 0) return -1;
-  long y = atol(last.substr(0, 4).c_str());
-  unsigned m = 1;
-  if (last.size() >= 7 && last[4] == '-') {
-    if (last[5] == 'Q') return days_from_civil(last[6] == '4' ? y + 1 : y, last[6] == '4' ? 1 : 1 + 3 * (last[6] - '0'), 1);
-    if (last[5] == 'H') return days_from_civil(last[6] == '2' ? y + 1 : y, last[6] == '2' ? 1 : 7, 1);
-    m = (unsigned)atoi(last.substr(5, 2).c_str());
-    if (last.size() >= 10) return day_of(last) + 1;
-    return days_from_civil(m == 12 ? y + 1 : y, m == 12 ? 1 : m + 1, 1);
-  }
-  return days_from_civil(y + 1, 1, 1);
-}
+// Each category comes with the select filter that lists its records (`queries`), so the page can open any of them in Query:
+// conflicts list pairs, their query the statements in them; orphaned entities are names, with no query.
 std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_arg, const std::string& stale_arg) {
   Timer timer("audit");
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
@@ -1693,21 +2371,24 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   auto sup = supersessions(kb);
   const std::set<std::string> stale(sup.stale.begin(), sup.stale.end());
   const Guards& g = guards(kb);
-  std::vector<std::string> open, context, lowc, ungrounded, superseded, expired, orphans, aged;
-  for (auto& c : sc.conflicts) (c.unresolved ? open : context).push_back(js(c));
-  std::set<const Fact*> overridden;
-  for (auto& o : sc.overrides) overridden.insert(o.older);
+  std::vector<std::string> open, resolved, context, lowc, ungrounded, superseded, expired, orphans, aged, broken;
+  for (auto& c : sc.conflicts) (c.unresolved ? open : c.resolved_by ? resolved : context).push_back(js(c));
+  std::vector<Fact*> cur_facts;
+  std::vector<const Edge*> live;
+  for (auto& f : kb.facts) if (f.current) cur_facts.push_back(&f);
+  for (auto& e : kb.edges) if (walkable(kb, e)) live.push_back(&e);
+  const auto over = superseded_in(sc, cur_facts, live);
   std::set<std::string> mentioned;
-  for (auto& f : kb.facts) {
-    if (!f.current) continue;
+  for (Fact* fp : cur_facts) {
+    const Fact& f = *fp;
     for (auto& e : f.ents) mentioned.insert(e);
-    const Qual r = qualify(g, f);
+    const Qual& r = qualify(g, f);
     if (r.conf < low) lowc.push_back("{\"fact\":" + js(f) + ",\"effective_confidence\":" + num(r.conf) + ",\"reasons\":" + std::to_string(r.reasons.size()) + "}");
     if (f.ents.empty() && f.kind != "caveat") ungrounded.push_back(js(f));
     if (f.kind == "decision") {
-      std::string why;
-      for (auto& e : f.ents) if (stale.count(e)) { why = e + " is superseded"; break; }
-      if (why.empty() && overridden.count(&f)) why = "overridden by a later statement";
+      auto ov = over.find(fp);
+      std::string why = ov != over.end() ? ov->second.why : "";
+      if (why.empty()) for (auto& e : f.ents) if (stale.count(e)) { why = e + " is superseded"; break; }
       if (!why.empty()) superseded.push_back("{\"fact\":" + js(f) + ",\"why\":" + q(why) + "}");
     }
     if (as_of >= 0 && !f.scope.time.empty()) {
@@ -1715,6 +2396,8 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
       if (end >= 0 && end <= as_of) expired.push_back("{\"fact\":" + js(f) + ",\"window\":" + q(f.scope.time) + ",\"ended\":" + q(civil_from_days(end)) + "}");
     }
   }
+  int definite = 0;
+  for (auto& v : rule_violations(kb)) { definite += v.certainty == "definite"; broken.push_back(js(v)); }
   for (auto& e : kb.edges) if (e.current) { mentioned.insert(e.subj); mentioned.insert(e.obj); }
   std::set<std::string> names;
   for (auto& kv : kb.canon) names.insert(kv.second);
@@ -1725,16 +2408,23 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   int cur = 0, cedges = 0;
   for (auto& f : kb.facts) cur += f.current;
   for (auto& e : kb.edges) cedges += e.current;
-  const bool ok = open.empty() && deps.empty() && superseded.empty() && expired.empty();
+  const bool ok = open.empty() && deps.empty() && superseded.empty() && expired.empty() && definite == 0;
   auto n = [](const std::vector<std::string>& v) { return std::to_string(v.size()); };
+  const std::string date = as_of >= 0 ? ",\"date\":" + q(civil_from_days(as_of)) : "";
+  const std::string queries = "{\"open_conflicts\":{\"conflict_status\":\"open\"},\"resolved_conflicts\":{\"conflict_status\":\"resolved\"},"
+                              "\"context_differences\":{\"conflict_status\":\"context_difference\"},\"low_confidence\":{\"effective_confidence_below\":" + num(low) + "},"
+                              "\"ungrounded\":{\"grounded\":false,\"kind\":[\"claim\",\"decision\"]},\"superseded_decisions\":{\"kind\":\"decision\",\"outdated\":true},"
+                              "\"expired\":{\"expired\":true" + date + "},\"stale_dependencies\":{\"stale_dependency\":true},\"rule_violations\":{\"violates_rule\":true},"
+                              "\"aging\":{\"aging\":true" + date + ",\"stale_after_days\":" + std::to_string(stale_after) + "},\"orphaned_entities\":null}";
   return "{\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") + ",\"low_confidence_below\":" + num(low) + ",\"stale_after_days\":" + std::to_string(stale_after) +
          ",\"ok\":" + (ok ? "true" : "false") + ",\"summary\":{\"statements\":" + std::to_string(cur) + ",\"relations\":" + std::to_string(cedges) +
          ",\"sources\":" + std::to_string(kb.vers.size()) + ",\"entities\":" + std::to_string(names.size()) + ",\"open_conflicts\":" + n(open) +
-         ",\"context_differences\":" + n(context) + ",\"low_confidence\":" + n(lowc) + ",\"ungrounded\":" + n(ungrounded) + ",\"superseded_decisions\":" + n(superseded) +
-         ",\"expired\":" + n(expired) + ",\"stale_dependencies\":" + n(deps) + ",\"orphaned_entities\":" + n(orphans) + ",\"aging\":" + n(aged) + "}" +
-         ",\"open_conflicts\":" + arr(open) + ",\"context_differences\":" + arr(context) + ",\"low_confidence\":" + arr(lowc) + ",\"ungrounded\":" + arr(ungrounded) +
-         ",\"superseded_decisions\":" + arr(superseded) + ",\"expired\":" + arr(expired) + ",\"stale_dependencies\":" + arr(deps) + ",\"orphaned_entities\":" + arr(orphans) +
-         ",\"aging\":" + arr(aged) + "}";
+         ",\"resolved_conflicts\":" + n(resolved) + ",\"context_differences\":" + n(context) + ",\"low_confidence\":" + n(lowc) + ",\"ungrounded\":" + n(ungrounded) +
+         ",\"superseded_decisions\":" + n(superseded) + ",\"expired\":" + n(expired) + ",\"stale_dependencies\":" + n(deps) + ",\"rule_violations\":" + n(broken) +
+         ",\"orphaned_entities\":" + n(orphans) + ",\"aging\":" + n(aged) + "}" +
+         ",\"open_conflicts\":" + arr(open) + ",\"resolved_conflicts\":" + arr(resolved) + ",\"context_differences\":" + arr(context) + ",\"low_confidence\":" + arr(lowc) +
+         ",\"ungrounded\":" + arr(ungrounded) + ",\"superseded_decisions\":" + arr(superseded) + ",\"expired\":" + arr(expired) + ",\"stale_dependencies\":" + arr(deps) +
+         ",\"rule_violations\":" + arr(broken) + ",\"orphaned_entities\":" + arr(orphans) + ",\"aging\":" + arr(aged) + ",\"queries\":" + queries + "}";
 }
 
 // ---- proofs: why an answer holds ----
@@ -1766,7 +2456,7 @@ std::string proof_json(const Proof& p, const std::string& conclusion) {
          ",\"steps\":" + arr(steps) + ",\"support\":" + arr(support) + ",\"penalties\":" + arr(p.penalties) + ",\"conflicts\":" + arr(p.conflicts) + "}";
 }
 Step stated(const Fact& f) { return {f.text, "stated", f.conf, {ev(f)}, {}}; }
-Step edge_step(const Edge& e) { return {e.subj + " " + e.pred + " " + e.obj, "edge", e.weight, {ev(e)}, {}}; }
+Step edge_step(const Edge& e) { return {edge_text(e), "edge", e.weight, {ev(e)}, {}}; }
 // A guardrail reason as a step: the caveat, rule, constraint or staleness, and the edges it was inherited along.
 Step reason_step(const Reason& x) {
   Step s{x.type == "stale" ? x.entity + " is stale" : x.text, "guardrail." + x.type + (x.hops ? ".inherited" : ""), x.factor, {}, {}};
@@ -1790,7 +2480,7 @@ std::string explain(KB& kb, const std::string& id) {
   const Fact* f = current_fact(kb, id);
   if (!f) return "null";
   const Guards& g = guards(kb);
-  const Qual r = qualify(g, *f);
+  const Qual& r = qualify(g, *f);
   Proof p;
   p.steps.push_back(qualified_step(r));
   for (auto& x : r.reasons) p.penalties.push_back(reason_json(x));
@@ -1804,6 +2494,8 @@ std::string explain(KB& kb, const std::string& id) {
   }
   for (auto& o : sc.overrides) if (o.older == f)
     p.steps[0].steps.push_back({"Overridden by \"" + o.newer->text + "\" @" + o.newer->commit.substr(0, 8), "supersession.update", -1, {}, {stated(*o.newer)}});
+  for (auto& r : sc.retractions) if (r.older_fact == f && r.newer_fact)
+    p.steps[0].steps.push_back({"Retracted by \"" + r.newer_fact->text + "\" @" + r.newer->commit.substr(0, 8), "supersession.retraction", -1, {}, {stated(*r.newer_fact)}});
   return "{\"fact\":" + js(*f) + ",\"base_confidence\":" + num(r.base) + ",\"effective_confidence\":" + num(r.conf) + ",\"inherited_omitted\":" + std::to_string(r.omitted) +
          ",\"proof\":" + proof_json(p, f->text) + "}";
 }
@@ -1821,9 +2513,16 @@ std::string ask(KB& kb, const std::string& question) {
   auto any = [&](std::initializer_list<const char*> ks) { for (auto k : ks) if (has(lq, k)) return true; return false; };
   std::string intent, answer;
   Proof P;
+  // The structured answer: the query that reproduces it ({op, args}: select filters, a traverse, an impact report) and one
+  // object per thing the answer lists.
+  std::string query = "null";
+  std::vector<std::string> items;
+  auto with_ent = [&](const std::string& args) { return ent.empty() ? "{" + args + "}" : "{\"entity\":" + q(ent) + (args.empty() ? "" : "," + args) + "}"; };
+  auto select_query = [&](const std::string& args) { query = "{\"op\":\"select\",\"args\":" + with_ent(args) + "}"; };
 
   if (any({"conflict", "contradict", "disagree", "inconsisten"})) {
     intent = "conflicts";
+    select_query("\"conflict_status\":\"open\"");
     int n = 0;
     std::string context;  // differences explained by scope or modality: reported, not counted as conflicts
     for (auto& c : conflicts(kb)) {
@@ -1839,6 +2538,8 @@ std::string ask(KB& kb, const std::string& question) {
         continue;
       }
       n++;
+      items.push_back("{\"reason\":" + q(c.reason) + ",\"type\":" + q(c.type) + ",\"status\":" + q(conf_status(c)) + ",\"entities\":" + strs(c.ents) +
+                      (c.a ? ",\"a\":{\"id\":" + q(c.a->id) + ",\"source_ref\":" + q(c.a->source) + "}" : "") + (c.b ? ",\"b\":{\"id\":" + q(c.b->id) + ",\"source_ref\":" + q(c.b->source) + "}" : "") + "}");
       if (c.a && c.b) {
         std::string why;
         for (auto& d : c.diff) why += (why.empty() ? "" : ", ") + d[0] + " " + (d[1].empty() ? "unstated" : d[1]) + " vs " + (d[2].empty() ? "unstated" : d[2]);
@@ -1855,13 +2556,15 @@ std::string ask(KB& kb, const std::string& question) {
     }
     if (!n) answer = ent.empty() ? "No conflicting claims found." : "No conflicting claims found about " + ent + ".";
     if (!context.empty()) answer += " " + context;
-  } else if (any({"stale", "supersed", "outdated", "obsolete", "deprecat", "replaced"})) {
+  } else if (any({"stale", "supersed", "outdated", "obsolete", "deprecat", "replaced", "retract", "no longer"})) {
     intent = "supersession";
+    select_query("\"outdated\":true");
     auto s = supersessions(kb);
     const Scan& sc = scan(kb);
     for (auto e : s.edges) {
       if (!ent.empty() && e->subj != ent && e->obj != ent) continue;
       answer += (answer.empty() ? "" : " ") + e->subj + " supersedes " + e->obj + " [" + e->source + "], so " + e->obj + " is stale.";
+      items.push_back("{\"kind\":\"explicit\",\"older\":" + q(e->obj) + ",\"newer\":" + q(e->subj) + ",\"evidence\":" + ev(*e) + "}");
       cite(e->id + e->source, ev(*e));
       P.steps.push_back({e->obj + " is stale: " + e->subj + " supersedes it", "supersession.explicit", e->weight, {}, {edge_step(*e)}});
     }
@@ -1871,12 +2574,22 @@ std::string ask(KB& kb, const std::string& question) {
                 o.older->text + "\" [" + o.older->source + "] (" + (o.reason == "value" ? o.older->sk.nums + " -> " + o.newer->sk.nums : std::string("polarity flipped")) + ").";
       cite(o.newer->id + o.newer->source, ev(*o.newer)); cite(o.older->id + o.older->source, ev(*o.older));
       P.steps.push_back({"\"" + o.newer->text + "\" overrides \"" + o.older->text + "\"", "supersession.update", o.newer->conf, {}, {stated(*o.newer), stated(*o.older)}});
+      items.push_back("{\"kind\":\"update\",\"older\":{\"id\":" + q(o.older->id) + ",\"source_ref\":" + q(o.older->source) + "},\"newer\":{\"id\":" + q(o.newer->id) +
+                      ",\"source_ref\":" + q(o.newer->source) + ",\"commit\":" + q(o.newer->commit) + "}}");
+    }
+    for (auto& r : sc.retractions) {
+      if (!ent.empty() && r.older->subj != ent && r.older->obj != ent) continue;
+      answer += (answer.empty() ? "" : " ") + std::string("Retracted: ") + edge_text(*r.older) + " [" + r.older->source + "] no longer holds (" + r.newer->source + " @" + r.newer->commit.substr(0, 8) + ").";
+      cite(r.newer->id + r.newer->source, ev(*r.newer)); cite(r.older->id + r.older->source, ev(*r.older));
+      P.steps.push_back({edge_text(*r.older) + " no longer holds", "supersession.retraction", r.newer->weight, {}, {edge_step(*r.newer), edge_step(*r.older)}});
+      items.push_back("{\"kind\":\"retraction\",\"relation\":" + q(edge_text(*r.older)) + ",\"older\":" + ev(*r.older) + ",\"newer\":" + ev(*r.newer) + "}");
     }
     for (auto& x : owner_changes(kb)) {
       if (!ent.empty() && x.newer->obj != ent && x.newer->subj != ent && x.older->subj != ent) continue;
       answer += (answer.empty() ? "" : " ") + x.newer->obj + " changed owner: " + x.older->subj + " -> " + x.newer->subj + " [" + x.newer->source + "].";
       cite(x.newer->id + x.newer->source, ev(*x.newer));
       P.steps.push_back({x.newer->obj + " is owned by " + x.newer->subj + ", no longer " + x.older->subj, "supersession.owner_change", x.newer->weight, {}, {edge_step(*x.newer), edge_step(*x.older)}});
+      items.push_back("{\"kind\":\"owner_change\",\"entity\":" + q(x.newer->obj) + ",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) + ",\"evidence\":" + ev(*x.newer) + "}");
     }
     const long as_of = newest_day(kb);
     if (as_of >= 0)
@@ -1892,6 +2605,59 @@ std::string ask(KB& kb, const std::string& question) {
         P.steps.push_back({"\"" + f.text + "\" says something is deprecated", "deprecated", -1, {}, {stated(f)}});
       }
     if (answer.empty()) answer = ent.empty() ? "Nothing is marked superseded or deprecated." : ent + " is not marked superseded or deprecated.";
+  } else if (any({"violat", "breach", "exceed", "comply", "complian", "out of bounds", "break the rule", "breaks the rule", "against the rule"})) {
+    intent = "rule_violations";
+    select_query("\"violates_rule\":true");
+    for (auto& v : rule_violations(kb)) {
+      if (!ent.empty() && !has_ent(*v.rule, ent) && !has_ent(*v.stmt, ent)) continue;
+      const std::string unit = v.rq->base_unit;
+      answer += (answer.empty() ? "" : " ") + std::string(v.certainty == "definite" ? "Breaks" : "May break") + " \"" + v.rule->text + "\" [" + v.rule->source + "]: \"" +
+                v.stmt->text + "\" [" + v.stmt->source + "] has " + v.sq->text + " (" + num(v.sq->base) + " " + unit + "), allowed " + v.allowed + " " + num(v.rq->base) + " " + unit + ".";
+      cite(v.rule->id + v.rule->source, ev(*v.rule)); cite(v.stmt->id + v.stmt->source, ev(*v.stmt));
+      P.steps.push_back({"\"" + v.stmt->text + "\" " + (v.certainty == "definite" ? "breaks" : "may break") + " \"" + v.rule->text + "\"", "rule_violation." + v.certainty,
+                         v.stmt->conf, {}, {stated(*v.rule), stated(*v.stmt)}});
+      items.push_back("{\"certainty\":" + q(v.certainty) + ",\"rule\":{\"id\":" + q(v.rule->id) + ",\"source_ref\":" + q(v.rule->source) + "},\"statement\":{\"id\":" + q(v.stmt->id) +
+                      ",\"source_ref\":" + q(v.stmt->source) + "},\"quantity\":" + q(v.sq->text) + ",\"allowed\":" + q(v.allowed + " " + num(v.rq->base) + " " + unit) + "}");
+    }
+    if (answer.empty()) answer = ent.empty() ? "No statement breaks a rule's bound." : "No statement about " + ent + " breaks a rule's bound.";
+  } else if (has(" " + lq, " who ") || lq.rfind("who", 0) == 0) {
+    intent = "actors";
+    static const std::pair<const char*, const char*> roles[] = {{"approv", "approver"}, {"sign", "approver"}, {"flag", "flagged_by"}, {"raise", "flagged_by"},
+                                                                {"warn", "flagged_by"}, {"report", "flagged_by"}, {"decid", "decided_by"}, {"chose", "decided_by"},
+                                                                {"propos", "proposed_by"}, {"suggest", "proposed_by"}, {"recommend", "proposed_by"}, {"wrote", "author"},
+                                                                {"author", "author"}, {"own", "owner"}, {"ship", "owner"}, {"lead", "owner"}, {"responsib", "owner"}};
+    std::string role;
+    for (auto& r : roles) if (has(lq, r.first)) { role = r.second; break; }
+    std::unordered_set<const Edge*> prev_owner;  // owners a later owner replaced
+    for (auto& x : owner_changes(kb)) prev_owner.insert(x.older);
+    auto owner_rel = [&](const Edge& e) { return e.pred == "owns" && walkable(kb, e) && !prev_owner.count(&e); };
+    bool person = false;  // the entity is itself an actor: what did they do
+    for (auto& f : kb.facts) if (f.current) for (auto& a : f.actors) person = person || (!ent.empty() && a.name == ent);
+    for (auto& e : kb.edges) person = person || (!ent.empty() && e.subj == ent && owner_rel(e));
+    const std::string role_arg = role.empty() ? "" : "\"actor_role\":" + q(role);
+    if (person) query = "{\"op\":\"select\",\"args\":{\"actor\":" + q(ent) + (role.empty() ? "" : "," + role_arg) + "}}";
+    else select_query(role_arg);
+    for (auto& f : kb.facts) {
+      if (!f.current) continue;
+      if (!person && !ent.empty() && !has_ent(f, ent)) continue;
+      for (auto& a : f.actors) {
+        if ((!role.empty() && a.role != role) || (person && a.name != ent)) continue;
+        answer += (answer.empty() ? "" : " ") + a.name + " (" + a.role + "): \"" + f.text + "\" [" + f.source + "].";
+        cite(f.id + f.source, ev(f));
+        P.steps.push_back({a.name + " is " + a.role + " of \"" + f.text + "\"", "actor." + a.role, f.conf, {}, {stated(f)}});
+        items.push_back("{\"name\":" + q(a.name) + ",\"role\":" + q(a.role) + ",\"statement\":{\"id\":" + q(f.id) + ",\"source_ref\":" + q(f.source) + ",\"text\":" + q(f.text) + "}}");
+      }
+    }
+    if (!ent.empty() && (role.empty() || role == "owner"))  // a recorded owner of the entity, or what the actor owns
+      for (auto& e : kb.edges)
+        if (owner_rel(e) && (person ? e.subj == ent : e.obj == ent)) {
+          answer += (answer.empty() ? "" : " ") + e.subj + " owns " + e.obj + " [" + e.source + "].";
+          cite(e.id + e.source, ev(e));
+          P.steps.push_back(edge_step(e));
+          items.push_back("{\"name\":" + q(e.subj) + ",\"role\":\"owner\",\"relation\":" + ev(e) + "}");
+        }
+    if (answer.empty()) answer = "No recorded " + (role.empty() ? std::string("actor") : role) + (ent.empty() ? "" : " for " + ent) + ".";
+    P.scored = false;
   } else if (any({"changed", "change between", "history", "evolv", "version", "introduced", "what's new", "what is new", "diff"})) {
     intent = "history";
     std::vector<std::string> refs;
@@ -1909,14 +2675,17 @@ std::string ask(KB& kb, const std::string& question) {
         for (auto& i : vs[n - 1].items) a.insert(i.kind + "|" + i.id);
         for (auto& i : vs[n].items) b.insert(i.kind + "|" + i.id);
         std::string add, rem;
-        for (auto& i : vs[n].items) if (!a.count(i.kind + "|" + i.id)) add += (add.empty() ? "" : "; ") + i.text;
-        for (auto& i : vs[n - 1].items) if (!b.count(i.kind + "|" + i.id)) rem += (rem.empty() ? "" : "; ") + i.text;
+        int na = 0, nr = 0;
+        for (auto& i : vs[n].items) if (!a.count(i.kind + "|" + i.id)) { add += (add.empty() ? "" : "; ") + i.text; na++; }
+        for (auto& i : vs[n - 1].items) if (!b.count(i.kind + "|" + i.id)) { rem += (rem.empty() ? "" : "; ") + i.text; nr++; }
         answer += (answer.empty() ? "" : " ") + ref + " @" + vs[n].commit.substr(0, 8) + ": added [" + add + "], removed [" + rem + "].";
         cite(ref + vs[n].commit, ev("", ref, vs[n].commit, "null"));
+        items.push_back("{\"source_ref\":" + q(ref) + ",\"commit\":" + q(vs[n].commit) + ",\"added\":" + std::to_string(na) + ",\"removed\":" + std::to_string(nr) + "}");
         P.steps.push_back({ref + " @" + vs[n].commit.substr(0, 8) + ": added [" + add + "], removed [" + rem + "]", "version_diff", -1, {ev("", ref, vs[n].commit, "null")}, {}});
       }
     }
     if (answer.empty()) answer = "No stored source matches the question.";
+    query = "{\"op\":\"history\",\"args\":{\"sources\":" + strs(refs) + "}}";
     P.scored = false;
   } else if (ent.empty()) {
     intent = "unknown";
@@ -1929,6 +2698,13 @@ std::string ask(KB& kb, const std::string& question) {
     bool out_dir = any({"does ", "do "}) && any({"depend", "need", "require", "use "});
     intent = out_dir ? "dependencies" : "impact";
     auto r = out_dir ? traverse(kb, ent, "depends_on", "out", 5) : traverse(kb, ent, kImpactPreds, "in", 5);
+    query = out_dir ? "{\"op\":\"traverse\",\"args\":{\"entity\":" + q(ent) + ",\"predicates\":\"depends_on\",\"direction\":\"out\",\"max_hops\":5}}"
+                    : "{\"op\":\"impact.report\",\"args\":{\"entity\":" + q(ent) + ",\"predicates\":" + q(kImpactPreds) + ",\"direction\":\"in\",\"max_hops\":5}}";
+    for (auto& x : r) {
+      std::vector<std::string> path;
+      for (auto& h : x.path) path.push_back(q(edge_text(*h.edge)));
+      items.push_back("{\"entity\":" + q(x.entity) + ",\"depth\":" + std::to_string(x.depth) + ",\"strength\":" + num(std::round(x.strength * 10000) / 10000) + ",\"path\":" + arr(path) + "}");
+    }
     if (r.empty()) answer = out_dir ? ent + " has no recorded dependencies." : "Nothing recorded depends on " + ent + ".";
     else {
       answer = out_dir ? ent + " depends on:" : "Changing " + ent + " affects:";
@@ -1952,10 +2728,13 @@ std::string ask(KB& kb, const std::string& question) {
     P.conflicts = open_conflicts(kb, ent);
   } else if (any({"trust", "caveat", "reliab", "confiden", "risk", "safe", "qualif", "assum", "constraint"})) {
     intent = "guardrails";
+    select_query("\"kind\":\"claim\"");
     const Guards& g = guards(kb);
     for (auto& f : kb.facts) {
       if (!f.current || f.kind != "claim" || !has_ent(f, ent)) continue;
-      auto r = qualify(g, f);
+      const Qual& r = qualify(g, f);
+      items.push_back("{\"id\":" + q(f.id) + ",\"source_ref\":" + q(f.source) + ",\"text\":" + q(f.text) + ",\"base_confidence\":" + num(r.base) +
+                      ",\"effective_confidence\":" + num(r.conf) + ",\"guardrails\":" + std::to_string(r.reasons.size()) + "}");
       P.steps.push_back(qualified_step(r));
       for (auto& x : r.reasons) P.penalties.push_back(reason_json(x));
       answer += (answer.empty() ? "" : " ") + std::string("\"") + f.text + "\" [" + f.source + "] confidence " + num(f.conf) + (r.reasons.empty() ? "" : " -> " + num(r.conf) + " because");
@@ -1973,18 +2752,21 @@ std::string ask(KB& kb, const std::string& question) {
     P.conflicts = open_conflicts(kb, ent);
   } else {
     intent = "profile";
+    select_query("");
     QueryArgs a; a.entity = ent;
-    auto s = query(kb, a);
+    auto s = ::query(kb, a);
+    for (auto f : s.facts) items.push_back("{\"id\":" + q(f->id) + ",\"kind\":" + q(f->kind) + ",\"text\":" + q(f->text) + ",\"source_ref\":" + q(f->source) + "}");
+    for (auto e : s.edges) items.push_back("{\"id\":" + q(e->id) + ",\"kind\":\"relationship\",\"text\":" + q(edge_text(*e)) + ",\"source_ref\":" + q(e->source) + "}");
     int c = 0, d = 0, k = 0;
     std::set<std::string> srcs;
     for (auto f : s.facts) { (f->kind == "claim" ? c : f->kind == "decision" ? d : k)++; srcs.insert(f->source); cite(f->id + f->source, ev(*f)); answer += (answer.empty() ? "" : " ") + std::string("[") + f->kind + "] " + f->text + " (" + f->source + ")"; P.steps.push_back(stated(*f)); }
-    for (auto e : s.edges) { srcs.insert(e->source); cite(e->id + e->source, ev(*e)); answer += (answer.empty() ? "" : " ") + std::string("[relationship] ") + e->subj + " " + e->pred + " " + e->obj + " (" + e->source + ")"; P.steps.push_back(edge_step(*e)); }
+    for (auto e : s.edges) { srcs.insert(e->source); cite(e->id + e->source, ev(*e)); answer += (answer.empty() ? "" : " ") + std::string("[relationship] ") + edge_text(*e) + " (" + e->source + ")"; P.steps.push_back(edge_step(*e)); }
     P.scored = false;
     P.conflicts = open_conflicts(kb, ent);
     answer = ent + ": " + std::to_string(c) + " claim(s), " + std::to_string(d) + " decision(s), " + std::to_string(k) + " caveat(s), " + std::to_string(s.edges.size()) + " relationship(s) across " + std::to_string(srcs.size()) + " source(s). " + answer;
   }
-  return "{\"question\":" + q(question) + ",\"intent\":" + q(intent) + ",\"entity\":" + q(ent) + ",\"answer\":" + q(answer) + ",\"evidence\":" + arr(evs) +
-         ",\"proof\":" + proof_json(P, answer) + "}";
+  return "{\"question\":" + q(question) + ",\"intent\":" + q(intent) + ",\"entity\":" + q(ent) + ",\"answer\":" + q(answer) + ",\"query\":" + query +
+         ",\"items\":" + arr(items) + ",\"evidence\":" + arr(evs) + ",\"proof\":" + proof_json(P, answer) + "}";
 }
 
 std::vector<std::string> split(const std::string& s, size_t limit) {
@@ -2173,7 +2955,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     std::vector<const Fact*> cv;
     std::vector<const Edge*> cs;
     for (auto& f : kb->facts) if (f.current && f.kind == "caveat" && has_ent(f, e)) cv.push_back(&f);
-    for (auto& x : kb->edges) if (x.current && constraint_pred(x.pred) && x.obj == e) cs.push_back(&x);  // what limits e
+    for (auto& x : kb->edges) if (constraint_pred(x.pred) && x.obj == e && walkable(*kb, x)) cs.push_back(&x);  // what limits e
     return "{\"caveats\":" + js_all(cv) + ",\"constraints\":" + js_all(cs) + "}";
   }
   if (op == "qualify") {
@@ -2185,6 +2967,9 @@ std::string reason_impl(std::string op, const std::string& arg) {
     for (auto& c : conflicts(*kb)) o.push_back(js(c));
     return arr(o);
   }
+  if (op == "conflicts.history") return conflict_history(*kb, arg);  // optional entity
+  if (op == "rule_violations") return rule_violations_json(*kb, arg);  // optional entity
+  if (op == "impact.invalidate") { auto v = A(2); return invalidate(*kb, v[0], v[1]); }  // entity name, or a relation's statement id with "relation"
   if (op == "traverse" || op == "impact" || op == "traverse.compact" || op == "impact.compact") {  // .compact: see reach_compact
     // traverse: entity, predicates, direction, max_hops     impact: entity, max_hops, predicates (default depends_on,constrains,blocks)
     auto v = A(4);

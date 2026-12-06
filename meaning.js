@@ -133,7 +133,9 @@ export async function loadMeaning(opts = {}) {
     return store;
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
-  // ops: reset alias add ingest stats query entity history introduced supersessions caveats qualify conflicts traverse impact impact.report ask fork violations merge (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
+  // ops: reset alias add ingest stats query select entity history introduced supersessions caveats qualify explain conflicts conflicts.history
+  // rule_violations traverse impact impact.report impact.invalidate audit ask diff semdiff commits fork violations merge
+  // (fork.<op> runs <op> on the fork; reset, fork, violations and merge are main-store only)
   const call = (op, args) => { const a = cstr(op), b = cstr(args.join('\t')); try { return JSON.parse(text(M._meaning_reason(a, b))); } finally { M._free(a); M._free(b); } };
   // traverse/impact results mostly repeat hops (a node's path is its parent's path plus one hop), so they come over as
   // "<op>.compact": each hop once, and per node [entity, depth, parent node, hop, path strength]. This rebuilds exactly what the plain op's

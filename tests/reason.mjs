@@ -486,8 +486,11 @@ for (const [bn, B] of Object.entries(backends)) {
   T('audit: open conflicts, low confidence, ungrounded statements, superseded decisions, expired windows, stale dependencies, orphans, aging', () => {
     const [a, later, strict, empty] = [...run4(['audit'], ['audit', '2027-01-01', '', '365'], ['audit', '', '0.7']), B.run([['audit']])[0]];
     assert.equal(a.as_of, '2025-03-01'); assert.equal(a.ok, false);
-    assert.deepEqual(a.summary, { statements: 16, relations: 6, sources: 4, entities: 7, open_conflicts: 2, context_differences: 1, low_confidence: 1, ungrounded: 1,
-      superseded_decisions: 1, expired: 1, stale_dependencies: 1, orphaned_entities: 0, aging: 0 });
+    assert.deepEqual(a.summary, { statements: 16, relations: 6, sources: 4, entities: 7, open_conflicts: 2, resolved_conflicts: 0, context_differences: 1, low_confidence: 1,
+      ungrounded: 1, superseded_decisions: 1, expired: 1, stale_dependencies: 1, rule_violations: 1, orphaned_entities: 0, aging: 0 });
+    // The rule does not say what must stay under 300 ms, so a latency of 450 ms only may break it.
+    assert.deepEqual(a.rule_violations.map(v => [v.certainty, v.attribute, v.statement.text, v.rule.text]), [['possible', 'unstated', 'Latency of Checkout Svc is 450 ms.', 'Checkout Service must not exceed 300 ms.']]);
+    assert.match(a.rule_violations[0].explanation, /may break .*; the rule does not say what it bounds$/);
     assert.deepEqual(a.ungrounded.map(f => f.text), ['Something happened today.']);
     assert.deepEqual(a.low_confidence.map(x => [x.fact.text, x.effective_confidence]), [['Payment Gateway reportedly depends on Ledger DB.', 0.44]]);
     assert.deepEqual(a.superseded_decisions.map(x => [x.fact.text, x.why]), [['We decided to use Legacy Billing for refunds.', 'Legacy Billing is superseded']]);
@@ -503,6 +506,174 @@ for (const [bn, B] of Object.entries(backends)) {
     // A bare quarter has no year: the statement is dated by its source, not by when it was committed.
     const [q3] = run4(['ingest', 'plan2', 'c5', 1767225600, doc('2025-03-02', 'We will migrate Ledger DB in Q3.')], ['audit']).slice(1);
     assert.equal(q3.as_of, '2025-03-02');
+  });
+
+  T('denied relations are never walked; a later "no longer" retracts a relation, a plain denial clashes with it', () => {
+    const NEG = [ing('a', 'c1', 100, doc('2025-01-10', 'Report Tool depends on Legacy API.', 'Legacy API depends on Ledger DB.', 'Checkout Service uses Redis.')),
+      ing('b', 'c2', 200, doc('2025-03-10', 'Legacy API no longer depends on Ledger DB.', 'Checkout Service does not use Redis.', 'Billing App does not depend on Ledger DB.'))];
+    const ids = B.run([...NEG, ['select', '{"text":"Legacy API depends on Ledger DB"}']]).at(-1);
+    const o = B.run([...NEG, ['traverse', 'Report Tool', 'depends_on', 'out', '3'], ['impact', 'Ledger DB', '5'], ['supersessions'], ['conflicts'],
+      ['select', '{"polarity":"negative","kind":"claim"}'], ['select', '{"superseded":true}'], ['explain', ids.facts[0].id], ['ask', 'What no longer holds?'],
+      ['query', '', '', 'depends_on', '', '', '', '']]).slice(2);
+    assert.deepEqual(o[0].map(r => r.entity), ['Legacy API']);  // not Ledger DB: the relation was retracted
+    assert.deepEqual(o[1], []);  // nothing depends on Ledger DB any more: retracted, or denied
+    assert.deepEqual(o[2].hard.map(h => [h.kind, h.relation, h.superseding_commit]), [['retraction', 'Legacy API depends_on Ledger DB', 'c2']]);
+    assert.deepEqual(o[3].map(c => [c.reason, c.type, c.status, c.basis, c.relation, c.a.text, c.b.text]),
+      [['polarity', 'direct', 'open', 'relation', 'Checkout Service uses Redis', 'Checkout Service uses Redis.', 'Checkout Service does not use Redis.']]);
+    assert.deepEqual(o[4].facts.map(f => [f.text, f.negation]), [['Legacy API no longer depends on Ledger DB.', 'no_longer'],
+      ['Checkout Service does not use Redis.', 'not'], ['Billing App does not depend on Ledger DB.', 'not']]);
+    assert.deepEqual(o[5].facts.map(f => [f.text, f.superseded_by.kind, f.superseded_by.by.commit]), [['Legacy API depends on Ledger DB.', 'retraction', 'c2']]);
+    assert.match(o[5].facts[0].why[0], /^retracted by "Legacy API no longer depends on Ledger DB\." @c2$/);
+    assert.ok(o[6].proof.rules.includes('supersession.retraction'));
+    assert.equal(o[7].intent, 'supersession'); assert.match(o[7].answer, /Retracted: Legacy API depends_on Ledger DB \[a\] no longer holds/);
+    assert.deepEqual(o[8].edges.map(e => [e.subject, e.object, e.polarity, e.negation]), [['Report Tool', 'Legacy API', 'positive', undefined],
+      ['Legacy API', 'Ledger DB', 'positive', undefined], ['Legacy API', 'Ledger DB', 'negative', 'no_longer'], ['Billing App', 'Ledger DB', 'negative', 'not']]);
+    // An older "no longer" does not retract a relation taken up again later, and nothing conflicts.
+    const r = B.run([ing('b', 'c1', 100, doc('2025-01-10', 'Legacy API no longer depends on Ledger DB.')), ing('a', 'c2', 200, doc('2025-03-10', 'Legacy API depends on Ledger DB.')),
+      ['traverse', 'Legacy API', 'depends_on', 'out', '2'], ['conflicts'], ['supersessions']]).slice(2);
+    assert.deepEqual(r[0].map(x => x.entity), ['Ledger DB']); assert.deepEqual(r[1], []); assert.deepEqual(r[2].hard, []);
+  });
+
+  T('conflicts: a later statement that overrides a side resolves a conflict; the lifecycle says when each opened and closed', () => {
+    const E1 = ing('eu', 'c1', 100, doc('2025-02-10', 'Error rate of Payment Gateway is 2% in EU.')), E2 = ing('eu2', 'c2', 200, doc('2025-02-12', 'Error rate of Payment Gateway is 3% in EU.'));
+    const o = B.run([E1, E2, ['conflicts.history'], ing('eu3', 'c3', 300, doc('2025-02-20', 'Error rate of Payment Gateway is now 1% in EU.')),
+      ['conflicts'], ['audit'], ['select', '{"conflict_status":"resolved"}'], ['select', '{"has_conflict":true}'], ['conflicts.history'], ['conflicts.history', 'Ledger DB']]).slice(2);
+    assert.deepEqual(o[0].summary, { total: 1, open: 1, resolved: 0, closed: 0, context_differences: 0 });
+    assert.deepEqual([o[0].conflicts[0].status, o[0].conflicts[0].opened.commit, o[0].conflicts[0].closed, o[0].conflicts[0].current], ['open', 'c2', null, true]);
+    assert.deepEqual(o[2].map(c => [c.status, c.unresolved, c.resolved_by.kind, c.resolved_by.statement.commit]), [['resolved', false, 'update', 'c3']]);
+    assert.deepEqual([o[3].summary.open_conflicts, o[3].summary.resolved_conflicts], [0, 1]);
+    assert.deepEqual(o[4].facts.map(f => f.text), ['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3% in EU.']);
+    assert.deepEqual(o[4].facts[0].conflicts_with.map(c => [c.source_ref, c.status]), [['eu2', 'resolved']]);
+    assert.equal(o[5].count.facts, 0);
+    const h = o[6].conflicts[0];
+    assert.deepEqual([h.status, h.opened.commit, h.introduced_by.a.commit, h.introduced_by.b.commit, h.closed.commit, h.closed_by.kind, h.closed_by.statement.text],
+      ['resolved', 'c2', 'c1', 'c2', 'c3', 'update', 'Error rate of Payment Gateway is now 1% in EU.']);
+    assert.equal(o[7].summary.total, 0);  // filtered by an entity it does not involve
+    // A side retired by a later version of its source closes the conflict; the current scan no longer has it.
+    const r = B.run([E1, E2, ing('eu2', 'c3', 300, doc('2025-02-12', 'Error rate of Payment Gateway is 2% in EU.')), ['conflicts.history'], ['conflicts']]).slice(3);
+    const c = r[0].conflicts[0];
+    assert.deepEqual([c.status, c.opened.commit, c.closed.commit, c.closed_by.kind, c.closed_by.statements.map(s => s.text), c.current],
+      ['closed', 'c2', 'c3', 'retired', ['Error rate of Payment Gateway is 3% in EU.'], false]);
+    assert.deepEqual(r[1], []);
+  });
+
+  T('rule violations: quantities outside a rule\'s bound, by attribute or entity, with certainty; in audit, select, ask and merge', () => {
+    const RV = [ing('policy', 'c1', 100, doc('2025-01-10', 'Do not cache past 15 minutes.', 'Latency of Checkout Service must not exceed 300 ms.', 'Latency of Checkout Service is 250 ms.')),
+      ing('plan', 'c2', 200, doc('2025-03-01', 'Decision: Marcus is shipping a 10-minute Redis cache.', 'We will set the cache TTL to 30 minutes for Checkout Service.',
+        'Latency of Checkout Service is 450 ms.', 'Latency of Payment Gateway is 900 ms.', 'Keep the cache TTL under 20 minutes in EU staging.', 'Caching should cut latency by ~60%.'))];
+    const o = B.run([...RV, ['rule_violations'], ['select', '{"violates_rule":true}'], ['ask', 'Which statements violate a rule?'], ['audit'], ['rule_violations', 'Payment Gateway'],
+      ['fork'], ['fork.ingest', 'x', 'c3', 300, doc('2025-03-02', 'We will set the cache TTL to 45 minutes for Search Service.')], ['merge']]).slice(2);
+    // Statements in record order: a record's claims, then its decisions.
+    assert.deepEqual(o[0].violations.map(v => [v.certainty, v.about, v.quantity.text, v.allowed.comparator, v.allowed.base_value, v.allowed.base_unit, v.rule.text]), [
+      ['possible', 'ttl', '20 minutes', '<=', 900, 's', 'Do not cache past 15 minutes.'], ['definite', 'ttl', '30 minutes', '<=', 900, 's', 'Do not cache past 15 minutes.'],
+      ['definite', 'latency', '450 ms', '<=', 0.3, 's', 'Latency of Checkout Service must not exceed 300 ms.']]);
+    assert.deepEqual([o[0].count, o[0].definite], [3, 2]);
+    assert.match(o[0].violations[1].explanation, /^30 minutes \(1800 s\) breaks "Do not cache past 15 minutes\." \(allowed <= 900 s\)$/);
+    assert.deepEqual(o[1].facts.map(f => f.text), ['Latency of Checkout Service is 450 ms.', 'Keep the cache TTL under 20 minutes in EU staging.',
+      'We will set the cache TTL to 30 minutes for Checkout Service.']);
+    assert.match(o[1].facts[0].why[0], /^breaks "Latency of Checkout Service must not exceed 300 ms\." \(definite: 450 ms, allowed <= 0\.3 s\)$/);
+    assert.equal(o[2].intent, 'rule_violations'); assert.deepEqual(o[2].query, { op: 'select', args: { violates_rule: true } }); assert.equal(o[2].items.length, 3);
+    assert.ok(o[2].proof.rules.includes('rule_violation.definite') && o[2].proof.rules.includes('rule_violation.possible'));
+    assert.deepEqual([o[3].summary.rule_violations, o[3].ok], [3, false]);
+    assert.equal(o[4].count, 0);  // the latency rule names Checkout Service, not Payment Gateway
+    assert.equal(o[7].merged, false);
+    assert.deepEqual(o[7].violations.map(v => [v.type, v.certainty, v.statement.text]), [['rule_violation', 'definite', 'We will set the cache TTL to 45 minutes for Search Service.']]);
+    assert.deepEqual(o[0].violations.map(v => v.attribute), ['same', 'same', 'same']);
+    // A bare bound on a service and a cache TTL may measure different things: at most possible, and said so.
+    const bare = B.run([ing('p', 'c1', 1, doc('2025-01-10', 'Checkout Service must not exceed 300 ms.', 'Marcus is shipping a 10-minute Redis cache for Checkout Service.')), ['rule_violations']])[1];
+    assert.deepEqual(bare.violations.map(v => [v.certainty, v.attribute, v.quantity.text]), [['possible', 'unstated', '10-minute']]);
+    assert.equal(bare.definite, 0);
+    // A figure an update replaced no longer breaks the rule; the new figure is held to every rule in force.
+    const up = B.run([ing('ops', 'c1', 100, doc('2025-01-10', 'Latency of Checkout Service must not exceed 300 ms.', 'Latency of Checkout Service is 450 ms.')), ['rule_violations'],
+      ing('ops2', 'c2', 200, doc('2025-02-10', 'Latency of Checkout Service is now 280 ms.')), ['rule_violations'], ['select', '{"violates_rule":true}'],
+      ing('pol', 'c3', 300, doc('2025-03-10', 'Latency of Checkout Service must now not exceed 200 ms.')), ['rule_violations']]);
+    assert.deepEqual([up[1].count, up[3].count, up[4].count.facts], [1, 0, 0]);
+    assert.deepEqual(up[6].violations.map(v => [v.certainty, v.statement.text, v.rule.text]), [['definite', 'Latency of Checkout Service is now 280 ms.', 'Latency of Checkout Service must now not exceed 200 ms.']]);
+  });
+
+  T('impact.invalidate: what loses effective confidence if an entity is invalid, along which edges; a dropped relation', () => {
+    const IV = [ing('arch', 'c1', 100, doc('2025-01-10', 'Checkout Service depends on Payment Gateway.', 'Payment Gateway depends on Ledger DB.', 'Latency of Checkout Service is 200 ms.',
+      'Error rate of Payment Gateway is 2%.', 'However, Ledger DB backups are untested.'))];
+    const id = B.run([...IV, ['select', '{"text":"Payment Gateway depends on Ledger DB"}']]).at(-1).facts[0].id;
+    const o = B.run([...IV, ['impact.invalidate', 'Ledger DB'], ['impact.invalidate', id, 'relation'], ['impact.invalidate', 'nope', 'relation']]).slice(1);
+    // Largest drop first: stale on the entity itself (x0.8), then inherited over one hop (x0.9) and two (x0.95).
+    assert.deepEqual(o[0].affected.map(a => [a.fact.text, a.hops, a.before, a.after]), [
+      ['However, Ledger DB backups are untested.', 0, 0.8, 0.64], ['Payment Gateway depends on Ledger DB.', 0, 0.64, 0.512],
+      ['Error rate of Payment Gateway is 2%.', 1, 0.72, 0.648], ['Checkout Service depends on Payment Gateway.', 1, 0.76, 0.722],
+      ['Latency of Checkout Service is 200 ms.', 2, 0.76, 0.722]]);
+    assert.deepEqual(o[0].affected[4].via.map(v => v.edge), ['Payment Gateway depends_on Ledger DB', 'Checkout Service depends_on Payment Gateway']);
+    assert.deepEqual(o[0].by_entity, [{ entity: 'Checkout Service', hops: 2, statements: 1 }, { entity: 'Ledger DB', hops: 0, statements: 2 }, { entity: 'Payment Gateway', hops: 1, statements: 2 }]);
+    assert.equal(o[0].already_stale, false);
+    // Without the edge, the caveat on Ledger DB no longer reaches what relies on Payment Gateway: confidence rises.
+    assert.equal(o[1].kind, 'relation'); assert.equal(o[1].target, 'Payment Gateway depends_on Ledger DB');
+    assert.deepEqual(o[1].disconnected, ['Checkout Service', 'Payment Gateway']);
+    assert.ok(o[1].affected.length === 3 && o[1].affected.every(a => a.after > a.before), JSON.stringify(o[1].affected.map(a => [a.fact.text, a.before, a.after])));
+    assert.equal(o[2].error, 'no current relation with that id');
+  });
+
+  T('select: polarity, actor, standard, grounded, confidence below, expiry, aging, outdated, stale dependencies, client; every result says why; audit queries list exactly its records', () => {
+    const X = ing('a5', 'c5', 5, doc('2025-03-02', 'Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.', 'Security (Priya) flagged a PCI-DSS rule.',
+      'The proposal was approved by Priya.', 'Checkout Service does not use Redis on iOS clients.'));
+    const o = run4(X, ['select', '{"polarity":"negative"}'], ['select', '{"actor":"priya"}'], ['select', '{"actor_role":"owner"}'], ['select', '{"standard":"pci"}'],
+      ['select', '{"grounded":false}'], ['select', '{"scope":{"client":"ios"}}'], ['select', '{"stale_dependency":true}'], ['select', '{"kind":["decision","caveat"],"outdated":true}'],
+      ['select', '{"polarity":"sideways"}'], ['select', '{"date":"someday","expired":true}'], ['audit'], ['audit', '2027-01-01']).slice(1);
+    const texts = r => r.facts.map(f => f.text);
+    assert.deepEqual(texts(o[0]), ['Checkout Service does not use Redis on iOS clients.']);
+    assert.deepEqual(o[0].facts[0].why, ['polarity negative (not)']); assert.equal(o[0].edges[0].negation, 'not');
+    assert.deepEqual(texts(o[1]), ['Security (Priya) flagged a PCI-DSS rule.', 'The proposal was approved by Priya.']);
+    assert.deepEqual(o[1].facts.map(f => f.why[0]), ['actor Priya (flagged_by)', 'actor Priya (approver)']);
+    assert.deepEqual(texts(o[2]), ['Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.']);
+    assert.deepEqual(o[3].facts.map(f => [f.text, f.why[0]]), [['Security (Priya) flagged a PCI-DSS rule.', 'invokes PCI DSS']]);
+    assert.deepEqual(texts(o[4]), ['However, the Metrics Pipeline baseline is skewed.', 'Something happened today.'].filter(t => texts(o[4]).includes(t)));
+    assert.ok(texts(o[4]).includes('Something happened today.') && o[4].facts.every(f => f.entities.length === 0 && f.why[0] === 'mentions no entity'));
+    assert.deepEqual(texts(o[5]), ['Checkout Service does not use Redis on iOS clients.']);
+    assert.deepEqual(o[6].edges.map(e => [`${e.subject} ${e.predicate} ${e.object}`, e.why[0]]), [['Report Tool depends_on Legacy Billing', 'depends on Legacy Billing, which is superseded']]);
+    assert.equal(o[6].facts.length, 0);
+    assert.deepEqual(o[7].facts.map(f => [f.text, f.why[1]]), [['We decided to use Legacy Billing for refunds.', 'about Legacy Billing, which is superseded']]);
+    assert.deepEqual([o[8].error, o[9].error], ['polarity is positive or negative', 'bad date']);
+    // Every statement carries its effective confidence, what supersedes it and what it conflicts with.
+    for (const r of o.slice(0, 8)) for (const f of r.facts) assert.ok('effective_confidence' in f && 'superseded_by' in f && Array.isArray(f.conflicts_with) && Array.isArray(f.why), f.text);
+    // Each audit category's query selects exactly the records the category lists.
+    for (const a of o.slice(10)) {
+      const cats = Object.entries(a.queries).filter(([, q]) => q);
+      const sel = run4(X, ...cats.map(([, q]) => ['select', JSON.stringify({ ...q, limit: 1000 })])).slice(1);
+      cats.forEach(([cat, q], i) => {
+        const got = [...sel[i].facts.map(f => f.id), ...sel[i].edges.map(e => e.id)].sort();
+        const listed = a[cat].flatMap(x => cat.endsWith('conflicts') || cat === 'context_differences' ? [x.a && x.b ? x.a.id : null, x.b ? x.b.id : null]
+          : cat === 'stale_dependencies' ? [x.evidence.id] : cat === 'rule_violations' ? [x.statement.id] : [(x.fact || x).id]).filter(Boolean);
+        assert.deepEqual(got, [...new Set(listed)].sort(), `${cat}: ${JSON.stringify(q)}`);
+      });
+    }
+  });
+
+  T('ask: every answer carries the query that reproduces it and its items; who-questions name actors', () => {
+    const X = ing('a5', 'c5', 5, doc('2025-03-02', 'Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.', 'The proposal was approved by Priya.', 'Team Beta owns Checkout Service.'));
+    const o = run4(X, ['ask', 'What conflicts exist about Checkout Service?'], ['ask', 'What depends on Ledger DB?'], ['ask', 'What does Checkout Service depend on?'],
+      ['ask', 'Can I trust Checkout Service?'], ['ask', 'Tell me about Payment Gateway'], ['ask', 'Who approved the proposal?'], ['ask', 'Who owns Checkout Service?'],
+      ['ask', 'What did Marcus do? Who is Marcus?'], ['ask', 'What is stale?']).slice(1);
+    assert.deepEqual(o.map(a => [a.intent, a.query && a.query.op]), [['conflicts', 'select'], ['impact', 'impact.report'], ['dependencies', 'traverse'], ['guardrails', 'select'],
+      ['profile', 'select'], ['actors', 'select'], ['actors', 'select'], ['actors', 'select'], ['supersession', 'select']]);
+    assert.deepEqual(o[0].query.args, { entity: 'Checkout Service', conflict_status: 'open' });
+    assert.equal(o[0].items.length, 1); assert.deepEqual(o[0].items[0].status, 'open');
+    assert.deepEqual(o[1].items.map(i => [i.entity, i.depth]), [['Payment Gateway', 1], ['Retention Policy', 1], ['Checkout Service', 2]]);
+    assert.deepEqual(o[1].query.args, { entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks', direction: 'in', max_hops: 5 });
+    assert.ok(o[3].items.every(i => i.effective_confidence <= i.base_confidence));
+    assert.deepEqual(o[5].items.map(i => [i.name, i.role]), [['Priya', 'approver']]); assert.deepEqual(o[5].query.args, { actor_role: 'approver' });
+    assert.deepEqual(o[6].items.map(i => [i.name, i.role]), [['Marcus', 'owner'], ['Team Beta', 'owner']]);
+    assert.deepEqual(o[7].query.args, { actor: 'Marcus' }); assert.deepEqual(o[7].items.map(i => i.role), ['owner']);
+    assert.deepEqual(o[8].query.args, { outdated: true });
+    // The query reproduces the answer's records.
+    const sel = run4(X, ['select', JSON.stringify(o[0].query.args)]).at(-1);
+    assert.deepEqual(sel.facts.map(f => f.id).sort(), [o[0].items[0].a.id, o[0].items[0].b.id].sort());
+    // An owns relation names an owner, until a later owner replaces it: in ask and in the select it hands over.
+    const ow = B.run([ing('a', 'c1', 1, 'Team Alpha owns Billing API.'), ing('b', 'c2', 2, 'Team Beta owns Billing API. Marcus approved the Billing API budget.'),
+      ['ask', 'Who owns Billing API?'], ['ask', 'What does Team Beta own? Who is Team Beta?'], ['select', '{"actor":"Team Alpha"}'], ['select', '{"actor_role":"owner"}'], ['select', '{"actor_role":"approver"}']]).slice(2);
+    assert.deepEqual(ow[0].items.map(i => [i.name, i.role]), [['Team Beta', 'owner']]); assert.doesNotMatch(ow[0].answer, /Team Alpha/);
+    assert.deepEqual(ow[0].query, { op: 'select', args: { entity: 'Billing API', actor_role: 'owner' } });
+    assert.deepEqual([ow[1].query, ow[1].items.map(i => i.relation.source_ref)], [{ op: 'select', args: { actor: 'Team Beta', actor_role: 'owner' } }, ['b']]);
+    assert.deepEqual([ow[2].facts.length, ow[2].edges.length], [0, 0]);
+    assert.deepEqual(ow[3].edges.map(e => [`${e.subject} ${e.predicate} ${e.object}`, e.why]), [['Team Beta owns Billing API', ['actor Team Beta (owner)']]]);
+    assert.deepEqual([ow[4].facts.map(f => f.why[0]), ow[4].edges.length], [['actor Marcus (approver)'], 0]);
   });
 
   T('unknown op and empty store are safe', () => {

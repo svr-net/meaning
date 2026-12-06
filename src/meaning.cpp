@@ -1,6 +1,7 @@
 // Meaning pipeline core: inspect -> normalize -> extract -> JSON records with provenance.
 // Build to WebAssembly with build.sh (emcc); build natively with `g++ -DMEANING_MAIN` for tests.
 #include <algorithm>
+#include <unordered_map>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -15,10 +16,11 @@ namespace {
 
 // Recorded in every record (source.analyzer) and commit, so records from an older analyzer can be told apart and re-analysed
 // from their stored sources. Bump it whenever analyzer output changes: tests/test.mjs pins the output to this version.
-constexpr const char* kAnalyzerVersion = "4";
+constexpr const char* kAnalyzerVersion = "5";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
-// records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations.
-constexpr const char* kSchemaVersion = "2";
+// records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
+// adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
+constexpr const char* kSchemaVersion = "3";
 
 std::string esc(const std::string& s) {
   std::string o;
@@ -184,7 +186,8 @@ bool function_word(const std::string& w) {
                                           // prepositions, wh-words and quantifiers that open a sentence ("For more...", "In 2020...")
                                           "for", "in", "on", "at", "of", "to", "from", "with", "by", "as", "after", "before", "since",
                                           "during", "although", "because", "what", "why", "how", "which", "who", "where", "each",
-                                          "every", "all", "some", "many", "most", "no", "not", "yes", "my", "me", "him", "them"};
+                                          "every", "all", "some", "many", "most", "no", "not", "yes", "my", "me", "him", "them",
+                                          "please", "do", "does", "did"};
   size_t ap = std::min(w.find('\''), w.find("\xE2\x80\x99"));  // a contraction of one: "I'll", "It’s", "We've"
   return k.count(lower(w.substr(0, ap))) > 0;
 }
@@ -214,7 +217,11 @@ const char* type_of_head(const std::string& head) {
       {"app", "application"},   {"application", "application"}, {"tool", "application"}, {"dashboard", "application"}, {"portal", "application"},
       {"team", "team"},         {"squad", "team"},        {"group", "team"},         {"policy", "policy"},    {"rule", "policy"},
       {"cluster", "infrastructure"}, {"region", "infrastructure"}, {"network", "infrastructure"}, {"platform", "system"}, {"system", "system"},
-      {"model", "model"},       {"flow", "process"},      {"process", "process"},    {"library", "library"},  {"sdk", "library"}};
+      {"model", "model"},       {"flow", "process"},      {"process", "process"},    {"library", "library"},  {"sdk", "library"},
+      {"university", "organization"}, {"institute", "organization"}, {"college", "organization"}, {"hospital", "organization"},
+      {"agency", "organization"}, {"ministry", "organization"}, {"committee", "organization"}, {"council", "organization"},
+      {"foundation", "organization"}, {"association", "organization"}, {"company", "organization"}, {"inc", "organization"},
+      {"corp", "organization"}};
   for (auto& p : k) if (head == p.first) return p.second;
   return "";
 }
@@ -313,10 +320,18 @@ bool time_words(const std::string& name) {
   return any;
 }
 
+// What a version is a version of when nothing names it: "the v2 release", "v3 rollout" name no entity.
+bool version_noun(const std::string& w) {
+  static const std::set<std::string> k = {"release", "releases", "version", "versions", "update", "updates", "upgrade", "rollout", "launch",
+                                          "build", "builds", "patch", "migration", "deploy", "deployment", "branch", "beta", "alpha", "rc",
+                                          "candidate", "draft", "spec", "schema", "format", "protocol", "milestone", "phase", "plan"};
+  return k.count(lower(w)) > 0;
+}
+
 std::vector<Mention> mentions_in(const std::string& s) {
   std::vector<Mention> out;
   std::vector<std::string> ws;  // words with trailing punctuation stripped, and whether each ended a clause
-  std::vector<bool> stops;
+  std::vector<bool> stops, parens;  // parens: the word is followed by a parenthesis
   // Typographic quotes (U+2018/2019/201C/201D) and dashes (U+2013/2014) are three bytes: E2 80 xx.
   auto u3 = [&](const std::string& t, size_t at, std::initializer_list<unsigned char> last) {
     if (at + 3 > t.size() || (unsigned char)t[at] != 0xE2 || (unsigned char)t[at + 1] != 0x80) return false;
@@ -343,10 +358,19 @@ std::vector<Mention> mentions_in(const std::string& s) {
       }
     for (bool more = true; more;) {
       more = false;
-      while (!w.empty() && (w[0] == '`' || w[0] == '"' || w[0] == '(')) { w.erase(0, 1); more = true; }
+      while (!w.empty() && (w[0] == '`' || w[0] == '"' || w[0] == '(')) {
+        if (w[0] == '(' && !stops.empty()) stops.back() = parens.back() = true;  // "Security (Priya)": a parenthesis ends the name before it
+        w.erase(0, 1); more = true;
+      }
       if (u3(w, 0, {0x98, 0x9C})) { w.erase(0, 3); more = true; }
     }
+    // A closing parenthesis with no opening one in the word ends the name: "(Priya)" -> Priya; "f(x)" is kept as written.
+    if (!w.empty() && w.back() == ')' && w.find('(') == std::string::npos) {
+      while (!w.empty() && (w.back() == ')' || ispunct((unsigned char)w.back()))) w.pop_back();
+      stop = true;
+    }
     stops.push_back(stop);
+    parens.push_back(false);
     ws.push_back(w);
     i = j;
   }
@@ -363,7 +387,7 @@ std::vector<Mention> mentions_in(const std::string& s) {
     if (is_version(w)) {
       if (!cur.empty()) { first = false; out.push_back({cur, cur + " " + w, w}); cur.clear(); words = 0; }  // "Checkout Service v2.4"
       else if (k + 1 < ws.size() && !ws[k + 1].empty() && islower((unsigned char)ws[k + 1][0]) && !function_word(ws[k + 1]) &&
-               (stops[k] == false)) {  // "v2.4 checkout" or "v2.4 checkout service"
+               !version_noun(ws[k + 1]) && (stops[k] == false)) {  // "v2.4 checkout" or "v2.4 checkout service"
         std::string name = ws[k + 1];
         size_t used = 1;
         if (!stops[k + 1] && k + 2 < ws.size() && *type_of_head(expand_abbr(lower(ws[k + 2])))) { name += " " + ws[k + 2]; used = 2; }
@@ -376,7 +400,12 @@ std::vector<Mention> mentions_in(const std::string& s) {
     if (is_identifier(w)) { flush(); out.push_back({w, w, ""}); first = false; continue; }
     bool cap = !w.empty() && (isupper((unsigned char)w[0]) || (isdigit((unsigned char)w[0]) && words > 0));
     if (cap && cur.empty() && function_word(w)) cap = false;
-    if (cap) { if (cur.empty()) cur_first = k == 0; else cur += ' '; cur += w; words++; if (stops[k]) flush(); }
+    if (cap) {
+      if (cur.empty()) cur_first = k == 0; else cur += ' ';
+      cur += w; words++;
+      if (parens[k]) first = false;  // "Security (Priya) flagged": a name before a parenthesis is a name even first
+      if (stops[k]) flush();
+    }
     else flush();
     first = false;
   }
@@ -405,12 +434,70 @@ const Rel RELS[] = {
     {" governs ", "constrains", false},          {" contradicts ", "contradicts", false},   {" conflicts with ", "contradicts", false},
     {" measures ", "measures", false},           {" monitors ", "measures", false}};
 
-// "no longer depends on", "never calls", "does not use" (the verb is matched without "does"): a negated relation is no edge.
-bool negated_before(const std::string& lo, size_t p) {
-  const std::string pre = " " + lo.substr(p >= 14 ? p - 14 : 0, p >= 14 ? 14 : p) + " ";
-  for (const char* n : {" no longer", " never", " not", "n't", " no"})
-    if (pre.size() >= strlen(n) + 1 && pre.compare(pre.size() - strlen(n) - 1, strlen(n), n) == 0) return true;
+// Verbs in the form that follows a negation ("does not use", "isn't owned by", "is not part of"): matched only when negated.
+const Rel NEG_RELS[] = {
+    {" use ", "uses", false},           {" call ", "calls", false},           {" own ", "owns", false},             {" block ", "blocks", false},
+    {" mitigate ", "mitigates", false}, {" constrain ", "constrains", false}, {" limit ", "constrains", false},     {" govern ", "constrains", false},
+    {" contradict ", "contradicts", false}, {" conflict with ", "contradicts", false}, {" measure ", "measures", false},
+    {" monitor ", "measures", false},   {" supersede ", "supersedes", false}, {" replace ", "supersedes", false},   {" deprecate ", "supersedes", false},
+    {" require ", "depends_on", false}, {" part of ", "part_of", false},
+    {" used by ", "uses", true},        {" owned by ", "owns", true},         {" called by ", "calls", true},       {" blocked by ", "blocks", true},
+    {" required by ", "depends_on", true}, {" needed by ", "depends_on", true}, {" depended on by ", "depends_on", true},
+    {" replaced by ", "supersedes", true}, {" superseded by ", "supersedes", true}, {" constrained by ", "constrains", true},
+    {" limited by ", "constrains", true}, {" governed by ", "constrains", true}, {" measured by ", "measures", true},
+    {" monitored by ", "measures", true}, {" mitigated by ", "mitigates", true}};
+
+// "no longer depends on" (no_longer: a retraction), "never calls" (never), "does not use" / "isn't owned by" (not): the kind of
+// negation right before a verb, or null. A negated relation is kept as an edge with negative polarity.
+// Phrases (" word ... ", space first and last) found by their first word: one pass over the words of a text instead of a
+// search per phrase. find() gives every (phrase index, position) in phrase order, then position order, as a loop of
+// lo.find(phrase) per phrase would.
+struct PhraseIndex {
+  std::vector<const char*> ph;
+  std::unordered_map<std::string, std::vector<size_t>> by_first;
+  template <class T, class Get> PhraseIndex(const T* b, const T* e, Get get) {
+    for (; b != e; ++b) {
+      const char* x = get(*b);
+      const std::string w = x + 1;
+      by_first[w.substr(0, w.find(' '))].push_back(ph.size());
+      ph.push_back(x);
+    }
+  }
+  std::vector<std::pair<size_t, size_t>> find(const std::string& lo) const {
+    std::vector<std::pair<size_t, size_t>> out;
+    for (size_t p = lo.find(' '); p != std::string::npos; p = lo.find(' ', p + 1)) {
+      const size_t e = lo.find(' ', p + 1);
+      auto it = by_first.find(lo.substr(p + 1, (e == std::string::npos ? lo.size() : e) - p - 1));
+      if (it != by_first.end())
+        for (size_t i : it->second) if (lo.compare(p, strlen(ph[i]), ph[i]) == 0) out.push_back({i, p});
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+};
+// Whether the text has a negation word at all ("no", "not", "never", a "n't"): a cheap pass that lets sentences without one
+// skip the denial verbs and the negation phrases (most sentences have none).
+bool has_negation_word(const std::string& lo) {
+  if (lo.find("n't") != std::string::npos || lo.find("n\xE2\x80\x99t") != std::string::npos) return true;
+  for (size_t i = 0; i < lo.size();) {
+    if (!isalpha((unsigned char)lo[i])) { i++; continue; }
+    size_t j = i;
+    while (j < lo.size() && isalpha((unsigned char)lo[j])) j++;
+    const size_t n = j - i;
+    if ((n == 2 && lo.compare(i, 2, "no") == 0) || (n == 3 && lo.compare(i, 3, "not") == 0) || (n == 5 && lo.compare(i, 5, "never") == 0) ||
+        (n == 6 && lo.compare(i, 6, "cannot") == 0))
+      return true;
+    i = j;
+  }
   return false;
+}
+const char* negated_before(const std::string& lo, size_t p) {
+  const std::string pre = " " + lo.substr(p >= 14 ? p - 14 : 0, p >= 14 ? 14 : p) + " ";
+  static const std::pair<const char*, const char*> k[] = {{" no longer", "no_longer"}, {" never", "never"}, {" not", "not"}, {"n't", "not"},
+                                                          {"n\xE2\x80\x99t", "not"}, {" no", "not"}};
+  for (auto& n : k)
+    if (pre.size() >= strlen(n.first) + 1 && pre.compare(pre.size() - strlen(n.first) - 1, strlen(n.first), n.first) == 0) return n.second;
+  return nullptr;
 }
 
 // ---- modality: what kind of statement this is ----
@@ -439,9 +526,10 @@ const char* modality_of(const std::string& lo, bool is_decision, bool is_caveat)
 }
 
 // ---- scope: the slice of the world a statement applies to ----
-// time_window, region, environment, population and condition, each only when the sentence says so. Two claims that seem to
-// contradict often apply to different slices; the reasoner compares these to tell a contradiction from a context difference.
-struct Scope { std::string time, region, env, pop, cond; };
+// time_window, region, environment, client, population (the cohort) and condition, each only when the sentence says so. Two
+// claims that seem to contradict often apply to different slices; the reasoner compares these to tell a contradiction from a
+// context difference.
+struct Scope { std::string time, region, env, pop, cond, client; };
 
 int month_of(const std::string& w) {
   static const char* m[] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
@@ -546,30 +634,45 @@ Scope scope_of(const std::string& text) {
     else if (x == "dev" && k > 0 && (w[k - 1] == "in" || w[k - 1] == "on")) add(sc.env, "development");
   }
 
-  // population: "<up to two modifiers> users|customers|...", else platforms and segments named alone.
+  // client (device, OS or browser) and population (the cohort): "<up to two modifiers> users|customers|..." gives both,
+  // "mobile Safari users" -> client "mobile Safari", "returning users" -> population; client words and segments also count alone
+  // ("Guest checkout fails on iOS" -> population guest, client iOS).
   static const std::set<std::string> who = {"users", "customers", "tenants", "accounts", "subscribers", "merchants", "clients", "visitors", "buyers", "shoppers"};
-  static const std::set<std::string> plat = {"ios", "android", "mobile", "desktop", "tablet", "safari", "chrome", "firefox", "guest", "guests",
-                                             "anonymous", "logged-in", "enterprise", "premium", "free-tier", "trial"};
+  static const std::set<std::string> dev = {"ios", "android", "mobile", "desktop", "tablet", "safari", "chrome", "firefox", "macos"};
+  static const std::set<std::string> seg = {"guest", "guests", "anonymous", "logged-in", "enterprise", "premium", "free-tier", "trial"};
   static const std::set<std::string> skip = {"the", "a", "an", "all", "some", "our", "their", "for", "of", "to", "most", "many", "new", "these", "those",
                                              "with", "by", "in", "on", "and", "or"};
+  auto dev_name = [](const std::string& x) -> std::string {
+    if (x == "ios") return "iOS";
+    if (x == "macos") return "macOS";
+    if (x == "android" || x == "safari" || x == "chrome" || x == "firefox") { std::string v = x; v[0] = (char)toupper(v[0]); return v; }
+    return x;
+  };
+  std::vector<std::pair<size_t, std::string>> clients;  // word index, client as written in order of appearance
+  std::vector<bool> used(w.size(), false);
   bool phrase = false;
   for (size_t k = 0; k < w.size(); k++) {
     if (!who.count(w[k])) continue;
     size_t a = k;
     while (a > 0 && k - a < 2 && !skip.count(w[a - 1]) && !all_digits(w[a - 1]) && !codes.count(raw[a - 1]) && !places.count(raw[a - 1])) a--;
     if (a > 0 && w[a - 1] == "new" && a == k) a--;  // "new users" is a segment
-    std::string ph;
-    for (size_t i = a; i <= k; i++) ph += (ph.empty() ? "" : " ") + (plat.count(w[i]) && w[i] != "mobile" && w[i] != "desktop" ? raw[i] : w[i]);
-    if (a < k || w[k] != "users") { add(sc.pop, ph); phrase = true; }
-  }
-  if (!phrase)
-    for (size_t k = 0; k < w.size(); k++) {
-      if (!plat.count(w[k])) continue;
-      std::string v = w[k] == "guests" ? "guest" : w[k];
-      if (v == "ios") v = "iOS"; else if (v == "android") v = "Android"; else if (v == "safari") v = "Safari";
-      else if (v == "chrome") v = "Chrome"; else if (v == "firefox") v = "Firefox";
-      add(sc.pop, v);
+    std::string cl, ph;
+    for (size_t i = a; i < k; i++) {
+      used[i] = true;
+      if (dev.count(w[i]) || w[i] == "web") cl += (cl.empty() ? "" : " ") + dev_name(w[i]);
+      else ph += (ph.empty() ? "" : " ") + w[i];
     }
+    if (!cl.empty()) clients.push_back({a, cl});
+    if (!ph.empty()) { add(sc.pop, ph + " " + w[k]); phrase = true; }
+    else if (cl.empty() && w[k] != "users") { add(sc.pop, w[k]); phrase = true; }
+  }
+  for (size_t k = 0; k < w.size(); k++) {
+    if (used[k]) continue;
+    if (dev.count(w[k])) clients.push_back({k, dev_name(w[k])});
+    else if (!phrase && seg.count(w[k])) add(sc.pop, w[k] == "guests" ? "guest" : w[k]);
+  }
+  std::sort(clients.begin(), clients.end());
+  for (auto& c : clients) add(sc.client, c.second);
 
   // condition: the clause after if / when / unless / under / while / as long as / provided that / assuming.
   const std::string sp = " " + lo + " ";
@@ -593,14 +696,15 @@ bool scope_word(const std::string& name) {
                                           "Oceania", "Germany", "France", "Spain", "Italy", "Netherlands", "Ireland", "Poland", "Sweden", "Norway",
                                           "Denmark", "Finland", "Switzerland", "Austria", "Belgium", "Portugal", "Japan", "China", "India", "Singapore",
                                           "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia", "North America", "South America",
-                                          "Latin America", "iOS", "Android", "Safari", "Chrome", "Firefox", "QA", "UAT"};
+                                          "Latin America", "iOS", "Android", "Safari", "Chrome", "Firefox", "macOS", "QA", "UAT"};
   return k.count(name) > 0;
 }
 
 std::string scope_json(const Scope& sc) {
   std::string o = "{";
   auto f = [&](const char* k, const std::string& v) { if (!v.empty()) { if (o.size() > 1) o += ","; o += "\"" + std::string(k) + "\":\"" + esc(v) + "\""; } };
-  f("time_window", sc.time); f("region", sc.region); f("environment", sc.env); f("population", sc.pop); f("condition", sc.cond);
+  f("time_window", sc.time); f("region", sc.region); f("environment", sc.env); f("client", sc.client); f("population", sc.pop);
+  f("condition", sc.cond);
   return o + "}";
 }
 
@@ -615,18 +719,30 @@ std::string first_entity(const std::string& s) {
   return "";
 }
 
-// The sentence's relation, if any: the first verb of RELS it contains with an entity on each side, unless negated.
-struct Found { const Rel* rel = nullptr; std::string subj, obj; };
+// The sentence's relation, if any: the first verb of RELS it contains with an entity on each side, else a verb of NEG_RELS
+// after a negation. `negation` says whether (and how) the relation is denied.
+struct Found { const Rel* rel = nullptr; std::string subj, obj; const char* negation = nullptr; };
 Found find_rel(const std::string& text, const std::string& lo) {
   Found f;
-  for (auto& r : RELS) {
-    size_t p = lo.find(r.verb);
-    if (p == std::string::npos) continue;
-    if (negated_before(lo, p)) return f;  // "no longer depends on": not a relation
-    std::string left = last_entity(text.substr(0, p)), right = first_entity(text.substr(p + strlen(r.verb)));
-    if (left.empty() || right.empty()) continue;
-    f.rel = &r; f.subj = r.passive ? right : left; f.obj = r.passive ? left : right;
-    return f;
+  auto verb = [](const Rel& r) { return r.verb; };
+  static const PhraseIndex ix[2] = {{std::begin(RELS), std::end(RELS), verb}, {std::begin(NEG_RELS), std::end(NEG_RELS), verb}};
+  const int tables = has_negation_word(lo) ? 2 : 1;  // the denial verbs match only after a negation
+  for (int table = 0; table < tables; table++) {
+    size_t last = SIZE_MAX;
+    for (auto& [i, p] : ix[table].find(lo)) {  // each verb at its first occurrence, in table order
+      if (i == last) continue;
+      last = i;
+      const Rel* r = (table ? NEG_RELS : RELS) + i;
+      const char* neg = negated_before(lo, p);
+      if (table == 1 && !neg) continue;
+      // The subject of a verb after a negation is in its own clause: "...this page.(Do not use your browser's" has none.
+      const size_t from = table == 1 ? text.find_last_of("(.;:!?", p) : std::string::npos;
+      const size_t a = from == std::string::npos ? 0 : from + 1;
+      std::string left = last_entity(text.substr(a, p - a)), right = first_entity(text.substr(p + strlen(r->verb)));
+      if (left.empty() || right.empty()) continue;
+      f.rel = r; f.subj = r->passive ? right : left; f.obj = r->passive ? left : right; f.negation = neg;
+      return f;
+    }
   }
   return f;
 }
@@ -648,7 +764,7 @@ std::vector<std::string> numbers_missing_unit(const std::string& s) {
       bool unit = before.find('$') != std::string::npos;
       for (auto u : units) if (after.compare(0, strlen(u), u) == 0 || after.find(u) == 0) unit = true;
       bool year = num.size() == 4 && (num[0] == '1' || num[0] == '2');
-      bool alpha_after = j < l.size() && isalpha((unsigned char)l[j]);
+      bool alpha_after = j < l.size() && (isalpha((unsigned char)l[j]) || (l[j] == '-' && j + 1 < l.size() && isalpha((unsigned char)l[j + 1])));  // 15m, 10-minute
       if (!unit && !year && !alpha_after && num.size() > 0) out.push_back(num);
       i = j;
     } else i++;
@@ -684,6 +800,280 @@ std::string byline(const std::string& line) {
     if ((i == 0 || name[i - 1] == ' ') && c != ' ') { words++; if (!isupper(c)) return ""; }
   }
   return words >= 1 && words <= 5 ? name : "";
+}
+
+// ---- polarity: whether a statement asserts or denies ----
+// "Checkout Service does not use Redis" denies (not), "Legacy API no longer depends on Ledger DB" retracts (no_longer), "Billing
+// never calls Fraud Check" (never). A comparator's negation belongs to its bound, not to the statement: "must not exceed 300 ms"
+// and "no more than 3 retries" are positive, with the bound in their quantity. Returns the negation kind, or null.
+const char* negation_of(const std::string& lo) {
+  if (!has_negation_word(lo)) return nullptr;
+  std::string sp = " ";
+  for (unsigned char c : lo) sp += (c < 0x80 && ispunct(c) && c != '\'' && c != '-') ? ' ' : (char)c;  // "not-for-profit" stays a word
+  sp += ' ';
+  for (const char* k : {" not to exceed ", " not exceeding ", " not exceed ", "n't exceed ", " not more than ", " no more than ", " not less than ",
+                        " no less than ", " no fewer than ", " not fewer than ", " no later than ", " not later than ", " no longer than ",
+                        " not longer than ", " not only ", " not just ", " whether or not ", " if not ", " or not ", " no doubt "})
+    for (size_t p; (p = sp.find(k)) != std::string::npos;) sp.replace(p, strlen(k), "  ");
+  if (has(sp, " no longer ")) return "no_longer";
+  if (has(sp, " never ")) return "never";
+  if (has(sp, " not ") || has(sp, " cannot ") || has(sp, "n't ") || has(sp, "n\xE2\x80\x99t ")) return "not";
+  return nullptr;
+}
+
+// ---- quantities: numbers with a unit, a comparator and what they measure ----
+// "1.8s" -> 1.8 s; "a 10-minute cache" -> 10 min (600 s, about: ttl); "must not exceed 300 ms" -> <= 0.3 s; "by ~60%" -> a change
+// of about 60 % (delta), not a level. base_value/base_unit put a quantity in a unit shared by its dimension (seconds, bytes), so
+// the reasoner can compare "15 minutes" with "30 min" and "1.8s" with "300 ms". Numbers without a unit are left to warnings.
+struct Quantity { std::string text, unit, base_unit, comparator = "=", about; double value = 0, base = 0; bool approx = false, delta = false; };
+struct Unit { const char* w; const char* unit; const char* base; double f; bool attached_only; };
+const Unit UNITS[] = {
+    {"ms", "ms", "s", 0.001, false},   {"msec", "ms", "s", 0.001, false},  {"millisecond", "ms", "s", 0.001, false}, {"milliseconds", "ms", "s", 0.001, false},
+    {"s", "s", "s", 1, false},         {"sec", "s", "s", 1, false},        {"secs", "s", "s", 1, false},            {"second", "s", "s", 1, false},
+    {"seconds", "s", "s", 1, false},   {"m", "min", "s", 60, true},        {"min", "min", "s", 60, false},          {"mins", "min", "s", 60, false},
+    {"minute", "min", "s", 60, false}, {"minutes", "min", "s", 60, false}, {"h", "h", "s", 3600, false},            {"hr", "h", "s", 3600, false},
+    {"hrs", "h", "s", 3600, false},    {"hour", "h", "s", 3600, false},    {"hours", "h", "s", 3600, false},        {"d", "d", "s", 86400, true},
+    {"day", "d", "s", 86400, false},   {"days", "d", "s", 86400, false},   {"week", "week", "s", 604800, false},    {"weeks", "week", "s", 604800, false},
+    {"month", "month", "s", 2592000, false}, {"months", "month", "s", 2592000, false}, {"year", "year", "s", 31536000, false},
+    {"years", "year", "s", 31536000, false}, {"%", "%", "%", 1, false}, {"percent", "%", "%", 1, false},        {"kb", "KB", "B", 1e3, false},
+    {"mb", "MB", "B", 1e6, false},     {"gb", "GB", "B", 1e9, false},      {"tb", "TB", "B", 1e12, false},          {"rps", "rps", "rps", 1, false},
+    {"qps", "rps", "rps", 1, false},   {"usd", "USD", "USD", 1, false},    {"eur", "EUR", "EUR", 1, false},         {"x", "x", "x", 1, false},
+    {"users", "users", "users", 1, false}, {"requests", "requests", "requests", 1, false}, {"nodes", "nodes", "nodes", 1, false},
+    {"items", "items", "items", 1, false}, {"rows", "rows", "rows", 1, false}, {"jobs", "jobs", "jobs", 1, false},
+    {"errors", "errors", "errors", 1, false}, {"retries", "retries", "retries", 1, false}, {"replicas", "replicas", "replicas", 1, false},
+    {"instances", "instances", "instances", 1, false}, {"connections", "connections", "connections", 1, false}};
+
+// The measured attribute nearest a number: latency, ttl (cache lifetimes), timeout, error_rate, availability, throughput,
+// retention, cost, memory, size, downtime, conversion or retries. "" when the sentence names none.
+std::string attribute_near(const std::string& lo, size_t at) {
+  static const std::pair<const char*, const char*> k[] = {
+      {"latency", "latency"}, {"latencies", "latency"}, {"response time", "latency"}, {"load time", "latency"}, {"p50", "latency"},
+      {"p90", "latency"}, {"p95", "latency"}, {"p99", "latency"}, {"ttl", "ttl"}, {"cache", "ttl"}, {"caching", "ttl"}, {"cached", "ttl"},
+      {"expiry", "ttl"}, {"expiration", "ttl"}, {"timeout", "timeout"}, {"timeouts", "timeout"}, {"error rate", "error_rate"},
+      {"failure rate", "error_rate"}, {"errors", "error_rate"}, {"uptime", "availability"}, {"availability", "availability"},
+      {"throughput", "throughput"}, {"retention", "retention"}, {"retain", "retention"}, {"retained", "retention"}, {"kept", "retention"},
+      {"keep", "retention"}, {"cost", "cost"}, {"costs", "cost"}, {"budget", "cost"}, {"price", "cost"}, {"spend", "cost"},
+      {"memory", "memory"}, {"ram", "memory"}, {"heap", "memory"}, {"storage", "size"}, {"disk", "size"}, {"size", "size"},
+      {"downtime", "downtime"}, {"conversion", "conversion"}, {"retries", "retries"}, {"retry", "retries"}};
+  std::string best;
+  size_t dist = std::string::npos;
+  for (auto& a : k)
+    for (size_t p = lo.find(a.first); p != std::string::npos; p = lo.find(a.first, p + 1)) {
+      const size_t e = p + strlen(a.first);
+      if ((p > 0 && isalnum((unsigned char)lo[p - 1])) || (e < lo.size() && isalnum((unsigned char)lo[e]))) continue;
+      const size_t d = p < at ? at - p : 2 * (p - at);  // a word before the number is the likelier subject
+      if (d < dist) { dist = d; best = a.second; }
+    }
+  return best;
+}
+
+std::vector<Quantity> quantities_of(const std::string& text) {
+  std::vector<Quantity> out;
+  const std::string lo = lower(text);
+  // Comparators as they end the text before a number; the longest match wins ("must not exceed" over "exceed").
+  static const std::pair<const char*, const char*> cmp[] = {
+      {"must not exceed", "<="}, {"may not exceed", "<="}, {"should not exceed", "<="}, {"cannot exceed", "<="}, {"can't exceed", "<="},
+      {"not to exceed", "<="}, {"not exceeding", "<="}, {"not exceed", "<="}, {"no more than", "<="}, {"not more than", "<="},
+      {"no longer than", "<="}, {"at most", "<="}, {"up to", "<="}, {"maximum of", "<="}, {"max", "<="}, {"within", "<="}, {"\xE2\x89\xA4", "<="},
+      {"<=", "<="}, {"under", "<"}, {"below", "<"}, {"less than", "<"}, {"fewer than", "<"}, {"lower than", "<"}, {"shorter than", "<"},
+      {"<", "<"}, {"at least", ">="}, {"no less than", ">="}, {"not less than", ">="}, {"no fewer than", ">="}, {"minimum of", ">="},
+      {"\xE2\x89\xA5", ">="}, {">=", ">="}, {"over", ">"}, {"above", ">"}, {"more than", ">"}, {"greater than", ">"}, {"higher than", ">"},
+      {"longer than", ">"}, {"exceeds", ">"}, {"exceeding", ">"}, {"exceed", ">"}, {"past", ">"}, {"beyond", ">"}, {">", ">"}};
+  auto ends_word = [](const std::string& t, const char* w) {
+    const size_t n = strlen(w);
+    return t.size() >= n && t.compare(t.size() - n, n, w) == 0 && (t.size() == n || !isalnum((unsigned char)t[t.size() - n - 1]) || !isalnum((unsigned char)w[0]));
+  };
+  for (size_t i = 0; i < lo.size(); i++) {
+    if (!isdigit((unsigned char)lo[i])) continue;
+    const unsigned char pc = i ? (unsigned char)lo[i - 1] : ' ';
+    if (isalnum(pc) || pc == '-' || pc == '.' || pc == '_' || pc == '/' || pc == ':' || pc == ',') {  // v2.4, eu-west-1, Q3, 2025-03, 1,200
+      while (i + 1 < lo.size() && (isalnum((unsigned char)lo[i + 1]) || lo[i + 1] == '.')) i++;
+      continue;
+    }
+    size_t j = i;
+    std::string num;
+    while (j < lo.size()) {
+      const char c = lo[j];
+      if (isdigit((unsigned char)c)) num += c;
+      else if (c == ',' && j + 4 <= lo.size() && all_digits(lo.substr(j + 1, 3)) && (j + 4 == lo.size() || !isdigit((unsigned char)lo[j + 4]))) {}
+      else if (c == '.' && j + 1 < lo.size() && isdigit((unsigned char)lo[j + 1])) num += c;
+      else break;
+      j++;
+    }
+    const size_t num_end = j;
+    // The unit: letters (or %) right after the number, after one space, or after a hyphen ("10-minute").
+    std::string uw;
+    bool attached = false;
+    size_t k = j;
+    if (k < lo.size() && (isalpha((unsigned char)lo[k]) || lo[k] == '%')) attached = true;
+    else if (k + 1 < lo.size() && (lo[k] == ' ' || lo[k] == '-') && (isalpha((unsigned char)lo[k + 1]) || lo[k + 1] == '%')) k++;
+    else k = std::string::npos;
+    size_t unit_end = j;
+    if (k != std::string::npos) {
+      size_t e = k;
+      if (lo[e] == '%') e++;
+      else while (e < lo.size() && isalpha((unsigned char)lo[e])) e++;
+      uw = lo.substr(k, e - k);
+      unit_end = e;
+    }
+    const bool dollar = i > 0 && lo[i - 1] == '$';
+    const Unit* u = nullptr;
+    for (auto& x : UNITS) if (uw == x.w && (attached || !x.attached_only)) { u = &x; break; }
+    if (!u && attached && !dollar) { i = unit_end; continue; }  // 3rd, 10am, 4xx
+    if (u && ((attached && uw == "s" && is_year(num)) ||                          // 1970s: a decade
+              (unit_end < lo.size() && lo[unit_end] == '-' && k > j && lo[j] == '-'))) {  // 8-year-old: an age
+      i = unit_end; continue;
+    }
+    if (!u && !dollar) { i = num_end; continue; }
+    Quantity q;
+    q.value = strtod(num.c_str(), nullptr);
+    if (u) { q.unit = u->unit; q.base_unit = u->base; q.base = q.value * u->f; }
+    else { q.unit = q.base_unit = "USD"; q.base = q.value; unit_end = num_end; }
+    const size_t start = dollar ? i - 1 : i;
+    q.text = text.substr(start, unit_end - start);
+    // What comes before: an approximation (~, about), "by" (a change, not a level), then a comparator.
+    std::string pre = trim(lo.substr(0, start));
+    for (bool more = true; more;) {
+      more = false;
+      for (const char* a : {"~", "\xE2\x89\x88", "about", "around", "approximately", "approx.", "approx", "roughly", "nearly", "almost", "circa"})
+        if (ends_word(pre, a)) { q.approx = true; pre = trim(pre.substr(0, pre.size() - strlen(a))); more = true; }
+      if (ends_word(pre, "by")) { q.delta = true; pre = trim(pre.substr(0, pre.size() - 2)); more = true; }
+    }
+    size_t best = 0;
+    for (auto& c : cmp) if (strlen(c.first) > best && ends_word(pre, c.first)) { best = strlen(c.first); q.comparator = c.second; }
+    q.about = attribute_near(lo, start);
+    out.push_back(q);
+    i = unit_end;
+  }
+  return out;
+}
+
+std::string num_json(double v) {
+  char b[32];
+  snprintf(b, sizeof b, "%.10g", v);
+  return b;
+}
+
+std::string quantities_json(const std::vector<Quantity>& qs) {
+  std::string o = "[";
+  for (auto& q : qs) {
+    if (o.size() > 1) o += ",";
+    o += "{\"text\":\"" + esc(q.text) + "\",\"value\":" + num_json(q.value) + ",\"unit\":\"" + esc(q.unit) + "\",\"comparator\":\"" + q.comparator +
+         "\",\"base_value\":" + num_json(q.base) + ",\"base_unit\":\"" + esc(q.base_unit) + "\"" + (q.about.empty() ? "" : ",\"about\":\"" + q.about + "\"") +
+         (q.approx ? ",\"approx\":true" : "") + (q.delta ? ",\"delta\":true" : "") + "}";
+  }
+  return o + "]";
+}
+
+// ---- standards: the regulations, frameworks and service agreements a statement invokes ----
+// PCI DSS, GDPR, HIPAA, SOC 2, ISO 27001, CCPA, SOX, FedRAMP, NIST, WCAG, PSD2, SLA and SLO, by their usual spellings.
+std::string standard_of(const std::string& id) {  // canonical entity id -> the standard's name, or ""
+  static const std::pair<const char*, const char*> k[] = {
+      {"pci", "PCI DSS"}, {"pci-dss", "PCI DSS"}, {"gdpr", "GDPR"}, {"hipaa", "HIPAA"}, {"soc-2", "SOC 2"}, {"soc2", "SOC 2"},
+      {"iso-27001", "ISO 27001"}, {"iso-iec-27001", "ISO 27001"}, {"ccpa", "CCPA"}, {"sox", "SOX"}, {"fedramp", "FedRAMP"}, {"nist", "NIST"},
+      {"wcag", "WCAG"}, {"psd2", "PSD2"}, {"sla", "SLA"}, {"slas", "SLA"}, {"slo", "SLO"}, {"slos", "SLO"}};
+  for (auto& p : k) if (id == p.first) return p.second;
+  return "";
+}
+std::vector<std::string> standards_of(const std::string& text) {
+  std::vector<std::string> out;
+  std::vector<std::string> w;  // words as written, punctuation trimmed; "PCI-DSS" and "ISO/IEC" split
+  std::string cur;
+  for (size_t i = 0; i <= text.size(); i++) {
+    const char c = i < text.size() ? text[i] : ' ';
+    if (isalnum((unsigned char)c)) cur += c;
+    else { if (!cur.empty()) w.push_back(cur); cur.clear(); }
+  }
+  for (size_t i = 0; i < w.size(); i++) {
+    const bool upper = w[i].size() > 1 && std::all_of(w[i].begin(), w[i].end(), [](char c) { return isupper((unsigned char)c) || isdigit((unsigned char)c) || c == 's'; });
+    if (!upper && !(w[i].size() == 7 && lower(w[i]) == "fedramp")) continue;  // "sla" or "sox" in lower case is a word, not a standard
+    std::string id = lower(w[i]);
+    if ((id == "pci" && i + 1 < w.size() && lower(w[i + 1]) == "dss") || ((id == "soc" || id == "iso") && i + 1 < w.size() && all_digits(w[i + 1])))
+      id += "-" + lower(w[++i]);
+    else if (id == "iso" && i + 2 < w.size() && lower(w[i + 1]) == "iec" && all_digits(w[i + 2])) { id += "-" + lower(w[i + 2]); i += 2; }
+    std::string s = standard_of(id);
+    if (s.empty()) continue;
+    if (std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s);
+  }
+  return out;
+}
+
+// ---- actors: who owns, approved, flagged, decided, proposed or wrote what a statement says ----
+// "Marcus is shipping a 10-minute cache" -> Marcus, owner; "Security (Priya) flagged a PCI rule" -> Priya, flagged_by, of team
+// Security; "The proposal was approved by Priya" -> Priya, approver; "Owner: Marcus" -> owner. Names are entity mentions, so
+// "We decided" names no one.
+struct Actor { std::string name, role, team; };
+// A department named alone ("Security", "Legal") is a team; another actor without a type word is a person.
+bool department(const std::string& name) {
+  static const std::set<std::string> k = {"security", "legal", "finance", "ops", "operations", "engineering", "product", "marketing", "sales",
+                                          "compliance", "platform", "infra", "infrastructure", "sre", "support", "design", "data", "hr",
+                                          "leadership", "management", "procurement", "it", "devops", "secops", "privacy", "risk", "audit"};
+  return k.count(lower(name)) > 0;
+}
+std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
+  std::vector<Actor> out;
+  auto add = [&](const std::string& name, const char* role, const std::string& team) {
+    if (name.empty() || scope_word(name) || time_words(name)) return;
+    for (auto& a : out) if (a.name == name && a.role == role) return;
+    out.push_back({name, role, team});
+  };
+  auto strip = [](std::string t) { while (!t.empty() && (isspace((unsigned char)t.back()) || t.back() == ')')) t.pop_back(); return t; };
+  // "<Name> verb": the mention that ends right before the verb, and the team its parenthesis follows.
+  static const std::pair<const char*, const char*> after[] = {
+      {" is shipping ", "owner"}, {" ships ", "owner"}, {" will ship ", "owner"}, {" is leading ", "owner"}, {" leads ", "owner"},
+      {" will lead ", "owner"}, {" is driving ", "owner"}, {" drives ", "owner"}, {" is responsible for ", "owner"},
+      {" is accountable for ", "owner"}, {" is implementing ", "owner"}, {" will implement ", "owner"}, {" is building ", "owner"},
+      {" will build ", "owner"}, {" is rolling out ", "owner"}, {" will roll out ", "owner"}, {" will own ", "owner"},
+      {" is the owner of ", "owner"}, {" approved ", "approver"}, {" approves ", "approver"}, {" has approved ", "approver"},
+      {" signed off ", "approver"}, {" flagged ", "flagged_by"}, {" raised ", "flagged_by"}, {" warned ", "flagged_by"},
+      {" reported ", "flagged_by"}, {" noted ", "flagged_by"}, {" pointed out ", "flagged_by"}, {" cautioned ", "flagged_by"},
+      {" objected ", "flagged_by"}, {" decided ", "decided_by"}, {" chose ", "decided_by"}, {" proposed ", "proposed_by"},
+      {" proposes ", "proposed_by"}, {" suggested ", "proposed_by"}, {" recommended ", "proposed_by"}, {" recommends ", "proposed_by"},
+      {" wrote ", "author"}};
+  static const PhraseIndex after_ix(std::begin(after), std::end(after), [](auto& v) { return v.first; });
+  for (auto& [vi, p] : after_ix.find(lo)) {
+    const auto& v = after[vi];
+    if (lo.compare(p + strlen(v.first), 3, "by ") == 0) continue;  // "approved by X": the name follows
+    const std::string before = strip(text.substr(0, p));
+    auto ms = mentions_in(before);
+    if (ms.empty()) continue;
+    const Mention& m = ms.back();
+    if (before.size() < m.text.size() || before.compare(before.size() - m.text.size(), m.text.size(), m.text) != 0) continue;
+    // A plural opening the sentence is a common noun, not a name: "Researchers noted", "Customers reported" (but "Marcus").
+    const std::string lw = lower(m.name);
+    if (m.initial && lw.size() > 3 && lw.back() == 's' && !strchr("uiaos", lw[lw.size() - 2])) continue;
+    // The name is the subject only when nothing ties it to an earlier word: "colleagues at Vanderbilt reported" is not
+    // Vanderbilt reporting.
+    const std::string head = lower(trim(before.substr(0, before.size() - m.text.size())));
+    const size_t sp = head.find_last_of(' ');
+    const std::string prev = sp == std::string::npos ? head : head.substr(sp + 1);
+    static const std::set<std::string> prep = {"at", "of", "in", "from", "with", "for", "by", "to", "on", "and", "or", "about", "than"};
+    if (prep.count(prev)) continue;
+    std::string team;
+    const size_t open = before.size() - m.text.size();
+    if (open > 0 && before[open - 1] == '(') {
+      auto ts = mentions_in(strip(before.substr(0, open - 1)));
+      if (!ts.empty()) team = ts.back().name;
+    }
+    add(m.name, v.second, team);
+  }
+  // "verb by <Name>" and "Key: <Name>": the mention that starts right after.
+  static const std::pair<const char*, const char*> by[] = {
+      {" approved by ", "approver"}, {" signed off by ", "approver"}, {" decided by ", "decided_by"}, {" proposed by ", "proposed_by"},
+      {" suggested by ", "proposed_by"}, {" recommended by ", "proposed_by"}, {" flagged by ", "flagged_by"}, {" raised by ", "flagged_by"},
+      {" reported by ", "flagged_by"}, {" written by ", "author"}, {" authored by ", "author"}, {" led by ", "owner"},
+      {" driven by ", "owner"}, {" shipped by ", "owner"}};
+  static const std::pair<const char*, const char*> key[] = {{"owner:", "owner"}, {"dri:", "owner"}, {"decision owner:", "owner"},
+                                                            {"approver:", "approver"}, {"approved by:", "approver"}, {"proposed by:", "proposed_by"}};
+  auto name_at = [&](size_t from, const char* role) {
+    const std::string rest = trim(text.substr(from));
+    auto ms = mentions_in("x " + rest);  // a leading word so that a lone name is not taken for a sentence start
+    if (!ms.empty() && rest.compare(0, ms[0].text.size(), ms[0].text) == 0) add(ms[0].name, role, "");
+  };
+  static const PhraseIndex by_ix(std::begin(by), std::end(by), [](auto& v) { return v.first; });
+  for (auto& [vi, p] : by_ix.find(lo)) name_at(p + strlen(by[vi].first), by[vi].second);
+  for (auto& v : key) if (lo.rfind(v.first, 0) == 0) name_at(strlen(v.first), v.second);
+  return out;
 }
 
 }  // namespace
@@ -748,6 +1138,8 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   std::map<std::string, Ent> ents;  // canonical id -> entity
   std::map<std::string, std::string> link;  // id of a name without a type word -> id of the one typed entity with that base
   std::set<std::string> kept;  // mentions (as written) that name entities
+  std::vector<std::vector<Actor>> acts(sents.size());  // per sentence
+  std::set<std::string> persons, teams;  // ids of actors without a type word: people, and departments or teams named in parentheses
   {
     std::vector<Mention> all;
     for (auto& s : sents) if (!context_line(s)) for (auto& m : mentions_in(s.text)) all.push_back(m);
@@ -755,10 +1147,18 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     // unless it is written like one (API, PostgreSQL, S3). Region and platform words are scope, not entities.
     std::set<std::string> mid;  // ids named mid-sentence, as a relation end, or as the base of a typed name ("Ledger" of "Ledger DB")
     for (auto& m : all) { if (!m.initial) mid.insert(canon_id(m.name)); std::string b = canon_base(m.name); if (!b.empty()) mid.insert(b); }
-    for (auto& s : sents) {
+    for (size_t i = 0; i < sents.size(); i++) {
+      const Sentence& s = sents[i];
       if (context_line(s)) continue;
-      Found f = find_rel(s.text, lower(s.text));
+      const std::string lo = lower(s.text);
+      Found f = find_rel(s.text, lo);
       if (f.rel) { mid.insert(canon_id(f.subj)); mid.insert(canon_id(f.obj)); }
+      acts[i] = actors_of(s.text, lo);
+      for (auto& a : acts[i]) {  // actors and their teams are names wherever they stand
+        mid.insert(canon_id(a.name));
+        (department(a.name) ? teams : persons).insert(canon_id(a.name));
+        if (!a.team.empty()) { mid.insert(canon_id(a.team)); teams.insert(canon_id(a.team)); }
+      }
     }
     auto keep = [&](const Mention& m) {
       if (scope_word(m.name)) return false;
@@ -783,11 +1183,26 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       if (std::find(e.aliases.begin(), e.aliases.end(), m.text) == e.aliases.end()) e.aliases.push_back(m.text);
       if (!m.version.empty() && std::find(e.versions.begin(), e.versions.end(), m.version) == e.versions.end()) e.versions.push_back(m.version);
     }
+    for (auto& kv : ents) {
+      if (!kv.second.type.empty()) continue;
+      if (!standard_of(kv.first).empty()) kv.second.type = "standard";
+      else if (teams.count(kv.first)) kv.second.type = "team";
+      else if (persons.count(kv.first)) kv.second.type = "person";
+    }
   }
   auto id_of = [&](const std::string& name) { std::string id = canon_id(name); auto l = link.find(id); return l == link.end() ? id : l->second; };
   auto display = [&](const std::string& name) { auto e = ents.find(id_of(name)); return e == ents.end() ? name : e->second.name; };
+  auto actors_json = [&](const std::vector<Actor>& as) -> std::string {
+    if (as.empty()) return "";
+    std::string o = ",\"actors\":[";
+    for (size_t i = 0; i < as.size(); i++)
+      o += std::string(i ? "," : "") + "{\"name\":\"" + esc(display(as[i].name)) + "\",\"id\":\"" + esc(id_of(as[i].name)) + "\",\"role\":\"" +
+           as[i].role + "\"" + (as[i].team.empty() ? "" : ",\"team\":\"" + esc(display(as[i].team)) + "\"") + "}";
+    return o + "]";
+  };
 
-  for (auto& s : sents) {
+  for (size_t si = 0; si < sents.size(); si++) {
+    const Sentence& s = sents[si];
     std::string lo = lower(s.text);
     if (context_line(s)) continue;
     if (seen.count(lo)) continue;  // dedupe within a source
@@ -805,7 +1220,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     }
 
     bool is_decision = has(lo, "decided") || has(lo, "we chose") || has(lo, "rejected") || has(lo, "because") ||
-                       has(lo, "instead of") || has(lo, "rationale") || has(lo, "we will ");
+                       has(lo, "instead of") || has(lo, "rationale") || has(lo, "we will ") || starts_word(lo, "decision:");
     bool is_caveat = has(lo, "however") || has(lo, "assum") || has(lo, "unless") || has(lo, "except") ||
                      has(lo, "may not") || has(lo, "approximately") || has(lo, "estimated") || has(lo, "caveat") ||
                      has(lo, "might") || has(lo, "if ");
@@ -815,8 +1230,16 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
     const char* modality = modality_of(lo, is_decision && !is_caveat, is_caveat && !is_decision);
     const Scope scope = scope_of(s.text);
+    const char* negation = negation_of(lo);
+    const auto quantities = quantities_of(s.text);
+    const auto standards = standards_of(s.text);
+    std::vector<Actor> actors = acts[si];
+    if (!author.empty() && (!strcmp(modality, "decided") || !strcmp(modality, "proposal")) &&
+        std::none_of(actors.begin(), actors.end(), [&](const Actor& a) { return a.role == "author"; }))
+      actors.push_back({author, "author", ""});
 
     if (Found f = find_rel(s.text, lo); f.rel) {
+      if (f.negation && !negation) negation = f.negation;
       // Strength: an explicit statement is 1; a hedged one 0.6; a proposal or a possibility 0.5.
       double weight = hedge ? 0.6 : 1.0;
       if (!strcmp(modality, "proposal") || !strcmp(modality, "hypothetical")) weight = std::min(weight, 0.5);
@@ -825,7 +1248,8 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       rels += "{\"id\":\"" + id + "\",\"subject\":\"" + esc(display(f.subj)) + "\",\"subject_id\":\"" + esc(id_of(f.subj)) +
               "\",\"predicate\":\"" + f.rel->pred + "\",\"object\":\"" + esc(display(f.obj)) + "\",\"object_id\":\"" + esc(id_of(f.obj)) +
               "\",\"direction\":\"" + (f.rel->passive ? "reverse" : "forward") + "\",\"weight\":" + wb + ",\"modality\":\"" + modality +
-              "\",\"provenance\":" + prov + "}";
+              "\",\"polarity\":\"" + (f.negation ? "negative" : "positive") + "\"" +
+              (f.negation ? ",\"negation\":\"" + std::string(f.negation) + "\"" : "") + ",\"provenance\":" + prov + "}";
     }
 
     auto missing = numbers_missing_unit(s.text);
@@ -846,7 +1270,10 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
                       "\",\"confidence\":" + cb + ",\"valid_from\":\"" + esc(applies) + "\",\"status\":\"" +
                       (deprecated ? "deprecated" : "active") + "\",\"review_needed\":" +
                       ((hedge || deprecated || !missing.empty()) ? "true" : "false") +
-                      ",\"modality\":\"" + modality + "\",\"scope\":" + scope_json(scope) +
+                      ",\"modality\":\"" + modality + "\",\"polarity\":\"" + (negation ? "negative" : "positive") + "\"" +
+                      (negation ? ",\"negation\":\"" + std::string(negation) + "\"" : "") + ",\"scope\":" + scope_json(scope) +
+                      (quantities.empty() ? "" : ",\"quantities\":" + quantities_json(quantities)) + actors_json(actors) +
+                      (standards.empty() ? "" : ",\"standards\":" + str_arr(standards)) +
                       ",\"tags\":" + str_arr(ee) +
                       ",\"entity_ids\":" + str_arr(eids) + ",\"provenance\":" + prov + "}";
     if (is_decision) { if (nd++) decisions += ","; decisions += rec; }
