@@ -13,7 +13,7 @@ LIBGIT2=${LIBGIT2:-/opt/libgit2-wasm}
 EXPORTS='["_meaning_analyze","_meaning_reason","_store_error","_store_open","_store_close","_store_put_begin","_store_put_chunk","_store_put_end","_store_get","_store_source","_store_ret_len","_store_reanalyze","_store_reason_load","_store_list_begin","_store_log_begin","_store_next","_store_use","_store_branches","_store_branch_create","_store_branch_delete","_store_whatif","_store_merge","_malloc","_free"]'
 core() {  # $1 output, then extra flags
   out=$1; shift
-  emcc src/store.cpp -O3 -std=c++17 -fno-exceptions -fno-rtti -msimd128 -I"$LIBGIT2/include" "$LIBGIT2/lib/libgit2.a" \
+  em++ src/store.cpp -O3 -std=c++17 -fno-exceptions -fno-rtti -msimd128 -I"$LIBGIT2/include" "$LIBGIT2/lib/libgit2.a" \
     -Wl,--wrap=rename -lidbfs.js \
     -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXPORT_NAME=createMeaning \
     -s ALLOW_MEMORY_GROWTH=1 -s FORCE_FILESYSTEM=1 -s INITIAL_MEMORY=33554432 -s STACK_SIZE=1048576 -s STACK_OVERFLOW_CHECK=2 \
@@ -24,9 +24,11 @@ core() {  # $1 output, then extra flags
 if [ "$1" != tests ]; then
 # Workers: one per core beside the caller's, at most 15 (MEANING_MAX_WORKERS), prestarted as the pthread pool.
 POOL='Math.min(15,Math.max(1,((typeof navigator!="undefined"&&navigator.hardwareConcurrency)||4)-1))'
-core meaning-core.mjs -pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PTHREAD_POOL_SIZE="$POOL" -s MALLOC=mimalloc &
-core meaning-core-st.mjs -s ENVIRONMENT=web &
-wait %1 && wait %2
+core meaning-core.mjs -pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PTHREAD_POOL_SIZE="$POOL" -s MALLOC=mimalloc & P1=$!
+core meaning-core-st.mjs -s ENVIRONMENT=web & P2=$!
+# One wait per line: under set -e a failure inside an && list does not stop the script.
+wait $P1
+wait $P2
 echo "built meaning-core.mjs/.wasm (threaded) and meaning-core-st.mjs/.wasm (single-threaded)"
 exit 0
 fi
@@ -40,7 +42,7 @@ DATA="--embed-file index.html@/index.html"
 [ -d tests/data/fineweb-edu ] && DATA="$DATA --embed-file tests/data/fineweb-edu@/tests/data/fineweb-edu"
 prog() {  # $1 source, $2 output, then extra flags
   src=$1; out=$2; shift 2
-  emcc "$src" -O3 -std=c++17 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
+  em++ "$src" -O3 -std=c++17 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
     -s INITIAL_MEMORY=67108864 -s STACK_SIZE=1048576 "$@" -o "build/wasm/$out"
 }
 THREADS="-pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PROXY_TO_PTHREAD=1 -s PTHREAD_POOL_SIZE=Math.min(16,Math.max(2,(navigator.hardwareConcurrency||4)))"
@@ -48,5 +50,8 @@ prog tests/run.cpp run.mjs $THREADS & P1=$!
 prog tests/run.cpp run-st.mjs -s ENVIRONMENT=web & P2=$!
 prog tests/bench.cpp bench.mjs $THREADS & P3=$!
 prog tests/bench.cpp bench-st.mjs -s ENVIRONMENT=web & P4=$!
-wait $P1 && wait $P2 && wait $P3 && wait $P4
+wait $P1
+wait $P2
+wait $P3
+wait $P4
 echo "built build/wasm: run, run-st, bench, bench-st (.mjs/.wasm) and run.html"
