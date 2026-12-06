@@ -623,7 +623,7 @@ TEST("reason: audit: open conflicts, low confidence, ungrounded statements, supe
   J empty = run({{"audit"}})[0];
   EQS(S(a, "as_of"), "2025-03-01"); EQJ(at(a, "ok"), boolean(false));
   EQ(at(a, "summary"), "{ statements: 16, relations: 6, sources: 4, entities: 7, open_conflicts: 2, resolved_conflicts: 0, context_differences: 1, low_confidence: 1,"
-                       " ungrounded: 1, superseded_decisions: 1, expired: 1, stale_dependencies: 1, rule_violations: 1, orphaned_entities: 0, aging: 0 }");
+                       " ungrounded: 1, superseded_decisions: 1, expired: 1, stale_dependencies: 1, rule_violations: 1, orphaned_entities: 0, aging: 0, budget_risks: 0, stale_caches: 0, tradeoff_risks: 0, feedback_loops: 0 }");
   // The rule does not say what must stay under 300 ms, so a latency of 450 ms only may break it.
   EQ(map(at(a, "rule_violations"), [](const J& v) { return arr({at(v, "certainty"), at(v, "attribute"), at(v, "statement.text"), at(v, "rule.text")}); }),
      "[['possible', 'unstated', 'Latency of Checkout Svc is 450 ms.', 'Checkout Service must not exceed 300 ms.']]");
@@ -820,7 +820,7 @@ TEST("reason: ask: every answer carries the query that reproduces it and its ite
   EQ(at(o[0], "query.args"), "{ entity: 'Checkout Service', conflict_status: 'open' }");
   EQN(at(o[0], "items").a.size(), 1); EQS(S(o[0], "items.0.status"), "open");
   EQ(map(at(o[1], "items"), [](const J& i) { return arr({at(i, "entity"), at(i, "depth")}); }), "[['Payment Gateway', 1], ['Checkout Service', 2]]");
-  EQ(at(o[1], "query.args"), "{ entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks', direction: 'affected', max_hops: 5 }");
+  EQ(at(o[1], "query.args"), "{ entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks,reuses_state_from,invalidates_cache_of', direction: 'affected', max_hops: 5 }");
   OK(every(at(o[3], "items"), [](const J& i) { return D(i, "effective_confidence") <= D(i, "base_confidence"); }));
   auto who = [](const J& a) { return map(at(a, "items"), [](const J& i) { return arr({at(i, "name"), at(i, "role")}); }); };
   EQ(who(o[5]), "[['Priya', 'approver']]"); EQ(at(o[5], "query.args"), "{ actor_role: 'approver' }");
@@ -938,8 +938,8 @@ TEST("reason: counterfactual: a hypothesis on a throwaway fork reports what it i
   EQS(S(o[5], "error"), "unknown preset");
   EQJ(at(o[6], "summary"), at(o[0], "summary"));  // the store is as it was
   EQN(at(o[7], "facts").a.size() + at(o[7], "relationships").a.size(), 1, js(o[7]));  // and so is the caller's fork
-  EQ(map(o[8], [](const J& p) { return at(p, "id"); }), "['cache-ttl-30m', 'cache-ttl-10m', 'retract-skew', 'billing-cycle']");
-  OK(every(o[8], [](const J& p) { return !S(p, "text").empty() && starts(S(p, "ref"), "demo/"); }));
+  EQ(map(o[8], [](const J& p) { return at(p, "id"); }), "['cache-ttl-30m', 'cache-ttl-10m', 'retract-skew', 'billing-cycle', 'ttft-breach', 'router-loop']");
+  OK(every(o[8], [](const J& p) { return !S(p, "text").empty() && (starts(S(p, "ref"), "demo/") || starts(S(p, "ref"), "infer/")); }));
 }
 TEST("reason: merge gate: a fork that closes a dependency cycle is blocked; one that breaks the cycle resolves it") {
   std::string a = doc("2025-01-01", {"Alpha Service depends on Beta Service.", "Beta Service depends on Gamma Service."});
@@ -974,7 +974,7 @@ TEST("reason: every ask answer carries its plan: the routing words, the entity a
   auto o = tail(run(G + Steps{{"ask", "What breaks if Ledger DB goes down?"}, {"ask", "Which active decisions on Checkout Service rely on a source with an open conflict or skewed baseline?"},
     {"ask", "Hello there"}}), G.size());
   EQ(at(o[0], "plan"), "{ intent: 'impact', routed_by: ['break'], entity: { mention: 'ledger database', resolved: 'Ledger DB', context: 'default', workspace: 'main' }, workspace: 'main', "
-     "ops: [{ op: 'impact.report', args: { entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks', direction: 'affected', max_hops: 5 } }] }");
+     "ops: [{ op: 'impact.report', args: { entity: 'Ledger DB', predicates: 'depends_on,constrains,blocks,reuses_state_from,invalidates_cache_of', direction: 'affected', max_hops: 5 } }] }");
   EQ(map(at(o[1], "plan.ops"), [](const J& x) { return str(S(x, "op") + " " + js(at(x, "args"))); }),
      "['select {\"entity\":\"Checkout Service\",\"kind\":\"decision\"}', 'traverse {\"entity\":\"Checkout Service\",\"predicates\":\"depends_on\",\"direction\":\"out\",\"max_hops\":5}', "
      "'select {\"predicate\":\"measures\",\"entity\":\"Checkout Service\"}', 'select {\"conflict_status\":\"open\"}', 'select {\"kind\":\"caveat\",\"text\":\"skewed\"}']");
@@ -1032,6 +1032,46 @@ TEST("reason: traverse.compact and impact.compact rebuild to the plain traverse 
   auto f = tail(run(base + Steps{{"fork"}, {"fork.ingest", "f", "x", "3", "Search API depends on Disk Pool."}, {"fork.impact", "Disk Pool", "5"}, {"fork.impact.compact", "Disk Pool", "5"}, {"impact", "Disk Pool", "5"}}), 4);
   EQJ(expand(f[1]), f[0]);
   OK(js(f[0]) != js(f[2]));  // the fork reaches Search API; the main store does not
+}
+
+TEST("reason: budgets: a breach is broken, a thin margin or a mean against a tail budget is at risk; a config file's keys are budgets") {
+  auto o = run({ing("slo", "c1", 1, doc("2026-01-01", {"The p95 latency budget for Ranker Service is 200 ms.", "The minimum eval score for Ranker Service is 0.9."})),
+                ing("bench", "c2", 2, doc("2026-01-02", {"The p95 latency of Ranker Service is 230 ms.", "Eval score of Ranker Service is 0.95 on our targeted eval."})),
+                ing("cfg", "c3", 3, "Date: 2026-01-03\nservice: Embed Service\nmax_p99_latency_ms: 100\n"),
+                ing("bench2", "c4", 4, doc("2026-01-04", {"Mean latency of Embed Service is 60 ms."})),
+                {"budgets"}, {"audit"}});
+  auto st = [](const J& r) { return map(at(r, "budgets"), [](const J& b) { return str(S(b, "budget.text") + ": " + S(b, "status")); }); };
+  EQ(st(o[4]), "['The p95 latency budget for Ranker Service is 200 ms.: broken', 'The minimum eval score for Ranker Service is 0.9.: kept', 'max_p99_latency_ms: 100: at_risk']");
+  EQS(S(o[4], "budgets.2.risks.0.kind"), "tail_risk");
+  EQN(D(o[4], "breaches"), 1);
+  EQJ(at(o[5], "ok"), boolean(false));  // a broken budget is a rule violation
+}
+TEST("reason: phase and regime slices: figures for different phases never conflict or supersede; within a slice a later figure is an update") {
+  auto o = run({ing("a", "c1", 1, doc("2026-01-01", {"Decode throughput of Gen Server is 1,000 tokens/s."})),
+                ing("b", "c2", 2, doc("2026-01-02", {"Prefill throughput of Gen Server is 8,000 tokens/s."})),
+                {"conflicts"}, {"supersessions"},
+                ing("c", "c3", 3, doc("2026-01-03", {"Decode throughput of Gen Server is now 1,400 tokens/s."})), {"supersessions"}});
+  EQ(map(o[2], [](const J& c) { return at(c, "status"); }), "['context_difference']");
+  EQ(at(o[3], "hard"), "[]");
+  EQ(map(at(o[5], "hard"), [](const J& h) { return str(S(h, "kind") + ": " + S(h, "older.text") + " -> " + S(h, "newer.text")); }),
+     "['update: Decode throughput of Gen Server is 1,000 tokens/s. -> Decode throughput of Gen Server is now 1,400 tokens/s.']");
+}
+TEST("reason: caches: an explicit invalidation after the reuse is a miss; a reuse with no change since is a hit") {
+  auto o = run({ing("a", "c1", 1, doc("2026-01-01", {"Chat API reuses the prefix cache of Gen Server for the same system prompt.", "Batch API reuses state from Gen Server."})),
+                {"caches"}, ing("b", "c2", 2, doc("2026-01-02", {"Prompt Deploy invalidates the prefix cache of Gen Server."})), {"caches"}, {"select", "{\"stale_cache\":true}"}});
+  auto st = [](const J& r) { return map(at(r, "caches"), [](const J& c) { return str(S(c, "consumer") + ": " + S(c, "status")); }); };
+  EQ(st(o[1]), "['Chat API: hit', 'Batch API: hit']");
+  EQ(st(o[3]), "['Chat API: miss', 'Batch API: miss']");
+  EQ(map(at(o[4], "edges"), [](const J& e) { return at(e, "subject"); }), "['Chat API', 'Batch API']");
+}
+TEST("reason: loops: a dependency cycle is static and blocking; feedback with no version gate is unbounded; an open conflict on the loop makes it conflicting") {
+  auto o = run({ing("a", "c1", 1, doc("2026-01-01", {"Alpha Job depends on Beta Job.", "Beta Job depends on Alpha Job.", "Tagger Model feeds Tag Logs.", "Tag Logs feed Tagger Model."})),
+                {"loops"},
+                ing("b", "c2", 2, doc("2026-01-02", {"Latency of Tagger Model is 40 ms."})), ing("c", "c3", 3, doc("2026-01-03", {"Latency of Tagger Model is 90 ms."})), {"loops"}});
+  auto st = [](const J& r) { return map(at(r, "loops"), [](const J& l) { return str(S(l, "kind") + " " + S(l, "status") + ": " + js(at(l, "entities"))); }); };
+  EQ(st(o[1]), "['static blocking: [\"Alpha Job\",\"Beta Job\"]', 'adaptation_loop unbounded: [\"Tag Logs\",\"Tagger Model\"]']");
+  EQ(st(o[4]), "['static blocking: [\"Alpha Job\",\"Beta Job\"]', 'adaptation_loop conflicting: [\"Tag Logs\",\"Tagger Model\"]']");
+  EQN(D(o[4], "unhealthy"), 2);
 }
 
 }  // namespace reason_test

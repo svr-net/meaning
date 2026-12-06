@@ -19,7 +19,21 @@ const DemoSource kDemoSources[] = {
   {"demo/review", "Date: 2025-06-02\nWe will set the cache TTL to 30 minutes for Checkout Service. The proposal was approved by Priya. Checkout Service does not use Redis on iOS clients. "
                   "Archive Job does not depend on Payment Gateway.\n"},
   {"demo/slo", "Date: 2025-06-05\nAvailability of Ledger DB must be at least 99.9%. Availability of Ledger DB was 99.5% in H1 2025. Report Tool is deprecated. "
-               "Load Test Report contradicts Metrics Pipeline.\n"}};
+               "Load Test Report contradicts Metrics Pipeline.\n"},
+  // An inference serving stack, in a workspace of its own (budgets, phases, optimization trade-offs, cached state and an
+  // adaptation loop): the engineering notes above never meet it.
+  {"infer/budgets", "Date: 2026-03-01\nWorkspace: inference\nThe p99 TTFT budget for Llama Server is 250 ms with 20% headroom. The p99 inter-token latency budget for Llama Server is 40 ms. "
+                    "Llama Server must keep at least 30% VRAM headroom. The minimum eval score for Llama Server is 0.92. The minimum eval score for Router Model is 0.85.\n"},
+  {"infer/cache", "Date: 2026-03-02\nWorkspace: inference\nLlama Server runs model version 2.0. Chat API reuses the KV cache of Llama Server when the model version matches. "
+                  "Search API reuses the prefix cache of Llama Server for the same system prompt. Summary Service reuses state from Chat API.\n"},
+  {"infer/bench", "Date: 2026-03-03\nWorkspace: inference\nMean TTFT of Llama Server is 180 ms on online traffic. The p99 TTFT of Llama Server is 230 ms. "
+                  "Under bursty traffic, inter-token latency of Llama Server is 35 ms. VRAM headroom of Llama Server is 35%. Decode throughput of Llama Server is 1,200 tokens/s on dedicated GPUs.\n"},
+  {"infer/optim", "Date: 2026-03-05\nWorkspace: inference\nLlama Server uses FP8 quantization, which cuts VRAM by 40% on our workload. Llama Server runs continuous batching with large batch sizes. "
+                  "Large batch sizes compete with speculative decoding for spare compute on Llama Server. Speculative decoding doubles decode throughput of Llama Server on a public benchmark. "
+                  "Prefill throughput of Llama Server is 9,000 tokens/s on dedicated GPUs. Router Model uses INT4 quantization, which degrades accuracy on long prompts.\n"},
+  {"infer/eval", "Date: 2026-03-06\nWorkspace: inference\nEval score of Llama Server is 0.94 on our targeted eval.\n"},
+  {"infer/loop", "Date: 2026-03-08\nWorkspace: inference\nLlama Server feeds Trace Store. Trace Store feeds Eval Pipeline. Eval Pipeline retrains Llama Server nightly.\n"},
+  {"infer/upgrade", "Date: 2026-03-10\nWorkspace: inference\nLlama Server now runs model version 2.1.\n"}};
 const size_t kDemoCount = sizeof kDemoSources / sizeof kDemoSources[0];
 
 // Each version is committed as c1..c9 at midnight (UTC) of its Date line: the ingest steps as [op, ref, commit, time, text].
@@ -44,7 +58,12 @@ const Preset kPresets[] = {
   {"retract-skew", "Test: retract the skewed baseline caveat", "demo/ops", " However, the Metrics Pipeline baseline is skewed.", "",
    "Only a caveat goes: Checkout Service's figures lose a discount, nothing is violated or resolved."},
   {"billing-cycle", "Test: Legacy Billing depends on Report Tool", "demo/sre", "We decided to keep Legacy Billing", "Legacy Billing depends on Report Tool. We decided to keep Legacy Billing",
-   "Report Tool already depends on Legacy Billing, so this closes a cycle, and Report Tool is deprecated: a cycle and a stale dependency block the merge."}};
+   "Report Tool already depends on Legacy Billing, so this closes a cycle, and Report Tool is deprecated: a cycle and a stale dependency block the merge."},
+  {"ttft-breach", "Test: p99 TTFT of Llama Server at 270 ms", "infer/bench", "The p99 TTFT of Llama Server is 230 ms.", "The p99 TTFT of Llama Server is 270 ms.",
+   "270 ms is past the 250 ms p99 TTFT budget: a definite breach, so the merge gate blocks it (230 ms only ran short of headroom)."},
+  {"router-loop", "Test: Router Model trains on its own logs", "infer/loop", "Eval Pipeline retrains Llama Server nightly.",
+   "Eval Pipeline retrains Llama Server nightly. Router Model feeds Router Logs. Router Logs feed Router Model.",
+   "Router Model's outputs feed back into it with no retraining cadence or version: an unbounded loop, which blocks the merge. The nightly Llama Server loop stays healthy."}};
 
 bool preset_source(const std::string& id, std::string& ref, std::string& text) {
   for (auto& p : kPresets) {
@@ -205,7 +224,8 @@ namespace golden {
 
 typedef std::function<J(const J&)> Get;
 struct Check { std::string what; Get get; std::string kind; J want; };
-struct Case { std::string id, group, q; std::vector<std::string> run; std::string why; std::vector<Check> checks; };
+// ws: the workspace the case runs in (the active one is set for it and put back after); "" is main.
+struct Case { std::string id, group, q; std::vector<std::string> run; std::string why; std::vector<Check> checks; std::string ws; };
 
 const J& at(const J& j, const std::string& path) {
   static const J none;
@@ -609,6 +629,82 @@ std::vector<Case> cases() {
      "A caveat is no violation: dropping it introduces and resolves nothing (the figures it discounted only gain confidence).",
      {gate("true"), C("introduced", kinds("introduced"), "eq", "[]"), C("resolved", kinds("resolved"), "eq", "[]"),
       C("change", [](const J& r) { return at(r, "change"); }, "has", "['removed', 'baseline is skewed']")});
+  cf("cf-ttft", "ttft-breach", "What if the p99 TTFT of Llama Server is 270 ms?",
+     "The budget caps the p99 TTFT at 250 ms (0.25 s); 270 ms is past it, a definite breach the merge gate blocks. At 230 ms it only ran short of the 20% headroom.",
+     {gate("false"), C("introduced", kinds("introduced"), "eq", "['rule_violation']"),
+      C("broken budget", [](const J& r) { return at(r, "introduced.0.rule.text"); }, "eq", "'The p99 TTFT budget for Llama Server is 250 ms with 20% headroom.'")});
+  cf("cf-loop", "router-loop", "What if Router Model is trained on its own logs?",
+     "Router Model feeds Router Logs and Router Logs feed Router Model, with no retraining cadence or model version: an unbounded adaptation loop, which blocks the merge. "
+     "The nightly Llama Server loop was healthy and stays so.",
+     {gate("false"), C("introduced", [](const J& r) { return map(at(r, "introduced"), [](const J& x) { return str(S(x, "type") + " " + S(x, "status")); }); }, "eq", "['feedback_loop unbounded']"),
+      C("loop", [](const J& r) { return at(r, "introduced.0.entities"); }, "eq", "['Router Logs', 'Router Model']")});
+
+  // ---- Inference: budgets, phases, trade-offs, cached state and loops, in the "inference" workspace ----
+  ex("x-budget", "The p99 TTFT budget for Llama Server is 250 ms with 20% headroom.",
+     "A budget is a rule with its kind (a cap), metric, statistic and the margin it asks to keep; TTFT is a prefill figure.",
+     {C("modality", [](const J& r) { return at(first(r), "modality"); }, "eq", "'rule'"),
+      C("budget", [](const J& r) { return at(first(r), "budget"); }, "eq", "{ kind: 'cap', metric: 'ttft', stat: 'p99', margin_pct: 20, quantity: '250 ms' }"),
+      C("phase", [](const J& r) { return at(first(r), "scope.phase"); }, "eq", "'prefill'")});
+  ex("x-tradeoff", "Router Model uses INT4 quantization, which degrades accuracy on long prompts.",
+     "An optimization with the fidelity it states (degraded; quantization's default is unknown), what it affects, and a long-context regime.",
+     {C("tradeoff", [](const J& r) { return at(first(r), "tradeoff"); }, "eq",
+        "{ optimizations: ['quantization'], fidelity_impact: 'degraded', fidelity_basis: 'stated', affects: ['quality'] }"),
+      C("regime", [](const J& r) { return at(first(r), "scope.regime"); }, "eq", "'long_context'")});
+  ex("x-evidence", "Speculative decoding doubles decode throughput of Llama Server on a public benchmark.",
+     "A gain claim says what it rests on: a public benchmark, not an eval on this workload. Speculative decoding does not change outputs (lossless by default).",
+     {C("evidence", [](const J& r) { return at(first(r), "evidence"); }, "eq", "{ kind: 'public_benchmark', claim: 'gain' }"),
+      C("fidelity", [](const J& r) { return at(first(r), "tradeoff.fidelity_impact"); }, "eq", "'lossless'")});
+  ex("x-reuse", "Chat API reuses the KV cache of Llama Server when the model version matches.",
+     "Reused state is a relation with the conditions it holds under: here the model version must match.",
+     {C("relations", rels, "eq", "['chat-api reuses_state_from llama-server']"),
+      C("match", [](const J& r) { return at(r, "relationships.0.match"); }, "eq", "['model_version']")});
+  auto inf = [&](const std::string& id, const std::string& q, std::vector<std::string> run, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Inference", q, std::move(run), why, std::move(checks), "inference"});
+  };
+  inf("i-budgets", "Which budgets of Llama Server are at risk?", {"budgets", "Llama Server"},
+      "Nothing breaks a budget, but the p99 TTFT budget is backed only by a mean (tail risk) and a p99 of 230 ms that keeps 8% of the 20% headroom it asks for; "
+      "the inter-token latency figure is not a tail statistic under bursty traffic. The VRAM floor (35% of 30%) and the eval bar (0.94 of 0.92) are kept.",
+      {C("status", [](const J& r) { return map(at(r, "budgets"), [](const J& b) { return str(S(b, "budget.text") + ": " + S(b, "status")); }); }, "same",
+         "['The p99 TTFT budget for Llama Server is 250 ms with 20% headroom.: at_risk', 'The p99 inter-token latency budget for Llama Server is 40 ms.: at_risk',"
+         " 'Llama Server must keep at least 30% VRAM headroom.: kept', 'The minimum eval score for Llama Server is 0.92.: kept']"),
+       C("risks", [](const J& r) { return flat(map(at(r, "budgets"), [](const J& b) { return map(at(b, "risks"), [](const J& x) { return str(S(x, "kind") + ": " + S(x, "statement.text")); }); })); }, "same",
+         "['tail_risk: Mean TTFT of Llama Server is 180 ms on online traffic.', 'low_headroom: The p99 TTFT of Llama Server is 230 ms.',"
+         " 'tail_risk: Under bursty traffic, inter-token latency of Llama Server is 35 ms.']"),
+       C("p99 headroom", [](const J& r) { return at(find(flat(map(at(r, "budgets"), [](const J& b) { return at(b, "risks"); })), [](const J& x) { return S(x, "kind") == "low_headroom"; }), "margin_pct"); }, "near", "8")});
+  inf("i-phase", "Do the throughput figures of Llama Server contradict each other?", {"conflicts"},
+      "1,200 tokens/s is decode and 9,000 tokens/s is prefill: different phases, so a context difference, not a conflict. Nothing in the workspace is open.",
+      {C("conflicts", [](const J& r) { return map(r, [](const J& c) { return str(S(c, "status") + ": " + S(c, "a.text") + " | " + S(c, "b.text")); }); }, "same",
+         "['context_difference: Decode throughput of Llama Server is 1,200 tokens/s on dedicated GPUs. | Prefill throughput of Llama Server is 9,000 tokens/s on dedicated GPUs.']"),
+       C("how they differ", [](const J& r) { return at(r, "0.scope_diff"); }, "eq", "[{ dimension: 'phase', a: 'decode', b: 'prefill' }]")});
+  inf("i-tradeoffs", "How do the optimizations interact, and do they hold the quality bars?", {"tradeoffs"},
+      "Large batches compete with speculative decoding (stated); quantization reinforces batching (built in: smaller weights free VRAM for larger batches). "
+      "FP8 on Llama Server has unknown fidelity, but a targeted eval of 0.94 clears its 0.92 bar; INT4 on Router Model degrades accuracy with no eval against its 0.85 bar: at risk.",
+      {C("interactions", [](const J& r) { return map(at(r, "interactions"), [](const J& x) { return str(S(x, "a") + " " + S(x, "interaction") + " " + S(x, "b") + " (" + S(x, "basis") + ")"); }); }, "same",
+         "['speculative_decoding competes_with batching (stated)', 'quantization reinforces batching (builtin)']"),
+       C("fidelity", [](const J& r) { return map(at(r, "fidelity_risks"), [](const J& x) { return str(S(x, "verdict") + ": " + S(x, "statement.text")); }); }, "same",
+         "['verified: Llama Server uses FP8 quantization, which cuts VRAM by 40% on our workload.', 'at_risk: Router Model uses INT4 quantization, which degrades accuracy on long prompts.']"),
+       C("verified by", [](const J& r) { return at(find(at(r, "fidelity_risks"), [](const J& x) { return S(x, "verdict") == "verified"; }), "evaluated_by.text"); }, "eq",
+         "'Eval score of Llama Server is 0.94 on our targeted eval.'")});
+  inf("i-evidence", "How far can the speculative decoding gain be trusted?", {"qualify", statement_id("infer/optim", "Speculative decoding doubles decode throughput of Llama Server on a public benchmark.")},
+      "A gain resting on a public benchmark, not a targeted eval, is discounted (x 0.9): 0.8 -> 0.72.",
+      {C("reasons", [](const J& r) { return map(at(r, "reasons"), [](const J& x) { return at(x, "type"); }); }, "eq", "['evidence']"),
+       C("effective confidence", [](const J& r) { return at(r, "effective_confidence"); }, "near", "0.72")});
+  inf("i-caches", "Which cached state is still valid after the upgrade to model version 2.1?", {"caches"},
+      "Chat API reuses Llama Server's KV cache only while the model version matches, and 2.0 -> 2.1 changed it: a miss. Search API's prefix cache depends on the system prompt, "
+      "which did not change: a hit. Summary Service reuses Chat API's state, so it is derived from invalidated state: a miss.",
+      {C("status", [](const J& r) { return map(at(r, "caches"), [](const J& c) { return str(S(c, "consumer") + " <- " + S(c, "source") + ": " + S(c, "status")); }); }, "same",
+         "['Chat API <- Llama Server: miss', 'Search API <- Llama Server: hit', 'Summary Service <- Chat API: miss']"),
+       C("the change", [](const J& r) { return at(r, "caches.0.changes.0.change"); }, "eq", "'\"Llama Server runs model version 2.0.\" -> \"Llama Server now runs model version 2.1.\"'")});
+  inf("i-loops", "Is the feedback from Llama Server's traces healthy?", {"loops"},
+      "Llama Server feeds Trace Store, which feeds Eval Pipeline, which retrains Llama Server nightly: a versioned adaptation loop, not a circular dependency.",
+      {C("loops", [](const J& r) { return map(at(r, "loops"), [](const J& l) { return str(S(l, "kind") + " " + S(l, "status") + ": " + S(l, "explanation")); }); }, "eq",
+         "['adaptation_loop healthy: feedback loop: Eval Pipeline -> Llama Server -> Trace Store -> Eval Pipeline']")});
+  inf("i-audit", "What does an audit of the inference workspace find?", {"audit"},
+      "Three budget risks, two stale caches, two trade-off risks (the competing optimizations and the INT4 quality bar), no unhealthy loop. None of these blocks a merge, so it is ok; "
+      "the engineering notes in main are not part of it.",
+      {C("ok", [](const J& r) { return at(r, "ok"); }, "eq", "true"),
+       C("counts", [](const J& r) { J o = list(); for (auto k : {"statements", "budget_risks", "stale_caches", "tradeoff_risks", "feedback_loops", "open_conflicts"}) o.a.push_back(at(r, std::string("summary.") + k)); return o; },
+         "eq", "[25, 3, 2, 2, 0, 0]")});
   return v;
 }
 
@@ -667,12 +763,14 @@ std::string golden_json(const std::string& only) {
   for (auto& c : cases()) {
     if (!pick.empty() && !pick.count(c.id)) continue;
     std::string answer;
+    if (!c.ws.empty()) reason_impl("workspace", c.ws);
     if (c.run[0] == "analyze") answer = analyze_impl(c.run[1], "golden");
     else {
       std::string args;
       for (size_t i = 1; i < c.run.size(); i++) args += (i > 1 ? "\t" : "") + c.run[i];
       answer = reason_impl(c.run[0], args);
     }
+    if (!c.ws.empty()) reason_impl("workspace", "main");
     Parser p(answer);
     J a = p.all();
     std::string checks = "[";
@@ -690,7 +788,7 @@ std::string golden_json(const std::string& only) {
     }
     J run = list();
     for (auto& r : c.run) run.a.push_back(str(r));
-    res += std::string(ncases ? "," : "") + "{\"id\":" + jquote(c.id) + ",\"group\":" + jquote(c.group) + ",\"q\":" + jquote(c.q) + ",\"run\":" + jstr(run) +
+    res += std::string(ncases ? "," : "") + "{\"id\":" + jquote(c.id) + ",\"group\":" + jquote(c.group) + ",\"q\":" + jquote(c.q) + ",\"run\":" + jstr(run) + (c.ws.empty() ? "" : ",\"workspace\":" + jquote(c.ws)) +
            ",\"why\":" + jquote(c.why) + ",\"ok\":" + (ok ? "true" : "false") + ",\"checks\":" + checks + "],\"answer\":" + (p.ok ? answer : "null") + "}";
     ncases++;
     npassed += ok;

@@ -388,9 +388,11 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#life", {"closed", "no longer stated \xE2\x80\x9CLatency of Checkout Service is 200 ms.\xE2\x80\x9D", "open", "relation Archive Job depends_on Payment Gateway", "context difference"});
   page.select("#whatif-ent", "Ledger DB");
   page.expect("#whatif", {"lose confidence if Ledger DB is wrong", "Retention Policy constrains Ledger DB.", "/0\\.8 \xE2\x86\x92 0\\.64/", "Payment Gateway"});
-  page.expect("#evo", {"Sources changed: demo/slo", "+ claim", "Availability of Ledger DB must be at least 99.9%.", "new conflict", "asserted on Load Test Report, Metrics Pipeline"});
+  // The last commit is the inference stack's model upgrade (a workspace of its own, see the audit below).
+  page.expect("#evo", {"Sources changed: infer/upgrade", "+ claim", "Llama Server now runs model version 2.1."});
   page.select("#evofrom", "");  // everything since the empty store
-  page.expect("#evo", {"Sources changed: demo/arch, demo/cache, demo/ops, demo/org, demo/plan, demo/review, demo/slo, demo/sre, e2e-note"});
+  page.expect("#evo", {"Sources changed: demo/arch, demo/cache, demo/ops, demo/org, demo/plan, demo/review, demo/slo, demo/sre, e2e-note, infer/bench", "infer/upgrade",
+                       "Availability of Ledger DB must be at least 99.9%.", "new conflict", "asserted on Load Test Report, Metrics Pipeline"});
   page.select_index("#evofrom", 3);  // since demo/ops: the latency conflict it opened is resolved by the update
   page.expect("#evo", {"resolved conflict", "Checkout Service", "value 200 \xE2\x86\x92 250"});
   // Store audit: the demo leaves three open conflicts (one asserted), a stale dependency, a superseded decision and four rule
@@ -461,6 +463,20 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/1 statements, 0 relations, 1 entities in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the news workspace's audit");
   page.select("#wssel", "main");
   page.wait("!/in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the main audit");
+  // The demo's inference stack, in its own workspace: budgets at risk, stale cached state, trade-off risks; healthy as a whole.
+  page.select("#wssel", "inference");
+  page.wait("/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the inference workspace's audit");
+  page.expect("#audit", {"Healthy", "Budget risks (thin headroom, tail)", "Stale cached state", "Trade-off risks", "Unhealthy loops"});
+  for (auto& [check, n] : std::vector<std::pair<std::string, int>>{{"Budget risks", 3}, {"Stale cached state", 2}, {"Trade-off risks", 2}, {"Unhealthy loops", 0}}) {
+    const std::string count = page.js(row(check) + ".cells[1].textContent").s;
+    if (atoi(count.c_str()) != n || count.empty()) fail("#audit " + check + ": " + count + ", expected " + std::to_string(n));
+  }
+  page.expect("#audit", {"tail risk", "low headroom", "Chat API reuses state from Llama Server", "holds while model version match", "competes with", "at risk"});
+  page.js(row("Budget risks") + ".querySelector('button.auditq').click()");
+  if (page.value_json("#selq").at("budget_risk").t != 'b') fail("budget risks Query did not open its filter: " + page.value("#selq"));
+  page.expect("#selout", {"3 statement(s)", "p99 ", "The p99 TTFT of Llama Server is 230 ms.", "phase: prefill"});
+  page.select("#wssel", "main");
+  page.wait("!/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the main audit again");
   // A configuration diff: a changed key is an update naming the old value, a removed key a retraction.
   page.fill("#ref", "deploy/checkout.yaml");
   page.fill("#src", "--- a/checkout.yaml\n+++ b/checkout.yaml\n@@ -1,3 +1,2 @@\n service: Checkout Service\n-cache_ttl: 30m\n+cache_ttl: 10m\n-retries: 3\n");
@@ -490,6 +506,9 @@ void page_test(Browser& br, const std::string& url) {
   page.click("#presets button.preset[data-i=\"0\"]");
   page.wait("/raise cache TTL to 30m/.test(document.getElementById('cf-out').textContent)", 60000, "the second preset's preview");
   page.expect("#cf-out", {"Not clean.", "30-minute (1800 s) breaks"});
+  page.click("#presets button.preset[data-i=\"4\"]");  // the inference stack: a p99 TTFT past its budget
+  page.wait("/p99 TTFT of Llama Server at 270 ms/.test(document.getElementById('cf-out').textContent)", 60000, "the TTFT preset's preview");
+  page.expect("#cf-out", {"Not clean.", "270 ms (0.27 s) breaks"});
   // The golden set: run in a reasoner of its own, every answer agrees with its hand-checked golden answer.
   page.click("#goldrun");
   page.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
