@@ -327,7 +327,7 @@ async function showFineweb() {
       $('ref').value = d.url || d.id; $('src').value = 'Workspace: fineweb\n' + t; $('save').disabled = true;
       if (analyze) $('run').onclick();
     };
-  } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (build without HF_TOKEN or offline).</small>'; }
+  } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (built without the cached sample: make fineweb-cache).</small>'; }
 }
 showFineweb();
 const cite_ = e => `<small>${esc(e.source_ref)}@${esc((e.commit || '').slice(0, 8))}${e.provenance ? ' L' + e.provenance.line : ''}</small>`;

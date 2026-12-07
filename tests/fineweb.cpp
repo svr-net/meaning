@@ -2,14 +2,16 @@
 //   curl -s 'https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20' |
 //     fineweb tests/data/fineweb-edu
 // reads the datasets-server answer on stdin and writes <dir>/doc000.txt... plus <dir>/index.json ({file, id, url, score, bytes,
-// title} per document). The Dockerfile's fineweb stage runs it (with the optional HF_TOKEN sent only to huggingface.co by curl).
+// title} per document). make fineweb-cache runs it on the sample it downloads once (.cache/fineweb/rows.json), and the Dockerfile's
+// test stage on the same file, passed in as the fineweb stage. fineweb --check only says whether stdin is such an answer with at
+// least one document (exit 0) or not (exit 1), and writes nothing: make fineweb-cache keeps a download only when it is.
 #include "../src/meaning.cpp"
 #include <iostream>
 #include <sstream>
 #include <sys/stat.h>
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fprintf(stderr, "usage: fineweb <dir> < rows.json\n"); return 2; }
+  if (argc < 2) { fprintf(stderr, "usage: fineweb <dir> < rows.json\n       fineweb --check < rows.json\n"); return 2; }
   std::string dir = argv[1];
   std::stringstream ss;
   ss << std::cin.rdbuf();
@@ -17,6 +19,11 @@ int main(int argc, char** argv) {
   Parser p(body);
   J j = p.all();
   if (!p.ok || j.at("rows").t != 'a') { fprintf(stderr, "fineweb: not a datasets-server rows answer: %.200s\n", body.c_str()); return 1; }
+  if (dir == "--check") {
+    for (auto& r : j.at("rows").a) if (r.at("row").at("text").t == 's' && !r.at("row").at("text").s.empty()) return 0;
+    fprintf(stderr, "fineweb: the answer has no documents\n");
+    return 1;
+  }
   for (size_t i = 1; i <= dir.size(); i++) if (i == dir.size() || dir[i] == '/') mkdir(dir.substr(0, i).c_str(), 0755);  // mkdir -p
   std::string index = "[";
   int n = 0;

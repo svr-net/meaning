@@ -5,4 +5,5 @@ _suites
 meaning-core*.wasm
 meaning-core*.mjs
 tests/data
+.cache
 node_modules

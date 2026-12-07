@@ -2,7 +2,7 @@
 # Layers are ordered from least to most frequently changed so rebuilds reuse the cache.
 # Inputs are pinned: the Dockerfile frontend (above) and the base image by digest, libgit2 by commit, and nothing is installed
 # from package mirrors, so a rebuild cannot pick up different upstream content. To upgrade one, change its tag and pin together.
-# (The optional FineWeb-Edu sample below is fetched live; it is data for the page's picker, not part of the build.)
+# (The optional FineWeb-Edu sample is not fetched here: it is downloaded once, outside the build, and passed in; see the fineweb stage.)
 FROM emscripten/emsdk:7.0.1@sha256:73aece2e0ab748487945ad117b79fc4d277e9f656e54fc800a9b1a0a6562715b AS toolchain
 # This image already has make, g++, cmake and git, so nothing is installed from package mirrors.
 WORKDIR /app
@@ -37,14 +37,14 @@ RUN cd /tmp/libgit2 && mkdir build && cd build \
     && make -j"$(nproc)" install \
     && rm -rf /tmp/libgit2
 
-# FineWeb-Edu sample (20 documents) for the suites and the page's document picker, fetched live with curl: the optional HF_TOKEN
-# build secret is sent only to huggingface.co. Failure is non-fatal (the suites then run on their built-in documents).
-FROM toolchain AS fineweb
-RUN --mount=type=secret,id=HF_TOKEN \
-    T="$(cat /run/secrets/HF_TOKEN 2>/dev/null || true)"; \
-    curl -sSf --max-time 120 ${T:+-H "Authorization: Bearer $T"} -o /rows.json \
-      'https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20' \
-    || echo '{}' > /rows.json
+# FineWeb-Edu sample (20 documents) for the suites and the page's document picker. Never downloaded here: `make fineweb-cache`
+# downloads it once into .cache/fineweb/rows.json, and builds pass that directory in place of this stage (`make site` and
+# `make suites` do; by hand, `docker build --build-context fineweb=.cache/fineweb ...`; CI restores the file from the Actions
+# cache). Without it this stage is an empty answer: the suites run on their built-in documents and the page says it has no sample.
+FROM scratch AS fineweb
+COPY <<EOF /rows.json
+{}
+EOF
 
 # Wasm layer: only invalidated when the C++ core, store or build script change.
 FROM libgit2 AS wasm
