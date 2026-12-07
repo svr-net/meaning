@@ -645,6 +645,119 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
   rm(d); rm(e); rm(file); rm(d + "-ops.txt");
 }
+// ---- capsules: every stored version packaged losslessly, from the real repository ----
+std::vector<std::string> nonempty(const std::string& s) { std::vector<std::string> o; for (auto& l : lines(s)) if (!l.empty()) o.push_back(l); return o; }
+TEST("store: capsules: the demo and inference commits round-trip losslessly; record ids are git's blobs; reanalyze, new versions and branches keep it so") {
+  const std::string d = tmp("meaning-caps-");
+  OK(open(d), err());
+  for (auto& s : demo_ingest()) OK(is_commit(put(s[1], s[4])), s[1]);
+  J ck = parse(out(store_capsule_check()));
+  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQ(at(ck, "problems"), "[]");
+  EQN(D(ck, "versions"), 16); EQN(D(ck, "git_blob_ids"), 16); EQN(D(ck, "record_ids"), 16); OK(D(ck, "probes") > 200);
+  EQS(S(ck, "head"), GIT(d, "rev-parse", "HEAD"));
+  // JSON Lines: a header, then one capsule per version; each record id is a blob git holds with exactly the record's bytes,
+  // each base commit a commit that git knows, and the inference workspace travels with its records.
+  const std::string jl = out(store_capsules(0));
+  const auto ls = nonempty(jl);
+  EQN(ls.size(), 17);
+  EQS(S(parse(ls[0]), "format"), "meaning-capsules"); EQN(D(parse(ls[0]), "capsules"), 16);
+  std::set<std::string> workspaces;
+  for (size_t i = 1; i < ls.size(); i++) {
+    cap::Capsule c;
+    std::string why;
+    OK(cap::verify_json(ls[i], c, why), why);
+    EQS(GIT(d, "cat-file", "-t", c.record_id), "blob"); EQS(GIT(d, "cat-file", "-t", c.commit), "commit");
+    EQS(GIT(d, "cat-file", "-p", c.record_id), c.record);
+    EQS(S(get(S(parse(c.record), "source.ref")), "source.ref"), S(parse(c.record), "source.ref"));
+    workspaces.insert(c.workspace);
+  }
+  EQ(jstrs(std::vector<std::string>(workspaces.begin(), workspaces.end())), "['inference', 'main']");
+  // The wire form: a packed list, every capsule verified, the same records in the same order.
+  const std::string wire = out(store_capsules(1));
+  std::vector<std::string> wires;
+  OK(cap::unpack(wire, wires)); EQN(wires.size(), 16);
+  for (size_t i = 0; i < wires.size(); i++) {
+    cap::Capsule a, b;
+    std::string why;
+    OK(cap::verify_wire(wires[i], a, why), why); OK(cap::verify_json(ls[i + 1], b, why), why);
+    EQS(a.record, b.record); EQS(a.id, b.id); EQS(cap::to_json(a), ls[i + 1]);
+  }
+  OK(wire.size() < jl.size() / 2, std::to_string(wire.size()) + " wire bytes, " + std::to_string(jl.size()) + " JSON");
+  // Rehydrated from the capsules alone, the reasoner answers as the store's own history does.
+  J loaded = reason_load();
+  const std::string stats = reason_impl("stats", ""), audit = reason_impl("audit", ""), conflicts = reason_impl("conflicts.history", "");
+  EQN(D(parse(reason_impl("capsule.load", "main\t" + jl)), "loaded"), 16);
+  EQS(reason_impl("stats", ""), stats); EQS(reason_impl("audit", ""), audit); EQS(reason_impl("conflicts.history", ""), conflicts);
+  // Re-analysis with the same analyzer makes no versions and changes no capsule; a new version is one more capsule.
+  reanalyze();
+  EQS(out(store_capsules(0)), jl);
+  OK(is_commit(put("demo/arch", demo_ingest()[0][4] + "\nLedger DB depends on Archive Store.")));
+  ck = parse(out(store_capsule_check()));
+  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQN(D(ck, "versions"), 17); EQN(D(ck, "git_blob_ids"), 17);
+  // A counterfactual branch: its capsules (main's plus its own) rehydrate to the violations the what-if preview finds.
+  std::string ref, text;
+  OK(preset_source("cache-ttl-30m", ref, text));
+  branch("ttl-30m");
+  const std::string tip = put(ref, text, "ttl-30m");
+  OK(is_commit(tip), tip);
+  J w = whatif("ttl-30m");
+  EQN(at(w, "violations").a.size(), 1); EQJ(at(w, "mergeable"), boolean(false));
+  std::string mine, theirs;
+  { On on("ttl-30m"); theirs = out(store_capsules(0)); }
+  mine = out(store_capsules(0));
+  std::set<std::string> main_ids;
+  for (auto& l : nonempty(mine)) main_ids.insert(S(parse(l), "capsule_id"));
+  std::string extra;
+  for (auto& l : nonempty(theirs)) if (!main_ids.count(S(parse(l), "capsule_id")) && S(parse(l), "format").empty()) extra += l + "\n";
+  EQN(nonempty(extra).size(), 1);
+  EQS(S(parse(nonempty(extra)[0]), "base_commit_sha"), tip);
+  reason_impl("capsule.load", "main\t" + mine);
+  EQN(D(parse(reason_impl("capsule.load", "fork\t" + extra)), "loaded"), 1);
+  J v = parse(reason_impl("violations", ""));
+  auto kinds = [](const J& a) { return map(a, [](const J& x) { return arr({at(x, "type"), at(x, "certainty"), at(x, "rule.text")}); }); };
+  EQJ(kinds(v), kinds(at(w, "violations")));
+  EQS(S(v, "0.rule.text"), "Do not cache past 15 minutes.");
+  // The QPU's capsule circuits run the set the store packaged last (this branch's main: 17 versions).
+  J q = parse(reason_impl("qpu.run", "{\"circuit\":\"capsules\",\"n\":10,\"batch\":0,\"timings\":false}"));
+  EQN(D(q, "batch"), 17); EQ(arr({at(q, "pass.f64"), at(q, "pass.f32")}), "[true, true]"); EQJ(at(q, "exact_params_intact"), boolean(true));
+  GIT(d, "fsck", "--strict");
+  close(); rm(d);
+}
+TEST("store: meaning-cli: capsules (JSON Lines and wire), capsule-check, rehydrate to the exact records, qpu and qpu-bench") {
+  const std::string d = tmp("meaning-cli-caps-"), fj = d + "-caps.jsonl", fw = d + "-caps.bin";
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", d}); return cli_(a, in); };
+  for (auto& s : demo_ingest()) EQN(C({"put", s[1]}, s[4]).rc, 0);
+  Cli j = C({"capsules", fj});
+  EQN(j.rc, 0); OK(re(j.out, "^wrote [0-9]+ bytes to "), j.out);
+  EQN(C({"capsules", "--wire", fw}).rc, 0);
+  std::string jl, wb;
+  cli::read_file(fj, jl); cli::read_file(fw, wb);
+  EQS(C({"capsules"}).out, jl);
+  EQS(wb.substr(0, 4), "MCAL");
+  // rehydrate: each record, exactly, one per line: from JSON Lines, from the binary file, and from stdin.
+  std::string records;
+  for (size_t i = 1; i < nonempty(jl).size(); i++) { cap::Capsule c; std::string why; cap::verify_json(nonempty(jl)[i], c, why); records += c.record + "\n"; }
+  Cli r1 = C({"rehydrate", fj}), r2 = C({"rehydrate", fw}), r3 = C({"rehydrate"}, jl);
+  EQN(r1.rc, 0); EQS(r1.out, records); EQS(r2.out, records); EQS(r3.out, records);
+  EQN(nonempty(records).size(), 16);
+  // A damaged file is refused with the reason.
+  std::string bad = wb;
+  bad[bad.size() / 2] ^= 0x10;
+  write_file(fw, bad);
+  Cli rb = C({"rehydrate", fw});
+  EQN(rb.rc, 1); OK(re(rb.err, "checksum|record|capsule"), rb.err);
+  J ck = parse(C({"capsule-check"}).out);
+  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQN(D(ck, "git_blob_ids"), 16);
+  J q = parse(C({"qpu", "{\"circuit\":\"capsules\",\"n\":8,\"batch\":0,\"timings\":false}"}).out);
+  EQN(D(q, "batch"), 16); EQ(arr({at(q, "pass.f64"), at(q, "pass.f32")}), "[true, true]");
+  J p = parse(C({"qpu", "{\"circuit\":\"pow2_phase\",\"n\":8,\"alpha\":\"77\",\"timings\":false}"}).out);
+  EQN(D(p, "peak"), 77);
+  EQN(C({"qpu", "{\"n\":99}"}).rc, 1);
+  J b = parse(C({"qpu-bench"}).out);
+  EQS(S(b, "backend"), "cpu"); EQN(at(b, "runs").a.size(), 5);
+  OK(every(at(b, "runs"), [](const J& r) { return D(r, "pass.f64") && D(r, "pass.f32") && D(r, "fused_steps") < D(r, "unfused_steps"); }));
+  rm(d); rm(fj); rm(fw);
+}
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }

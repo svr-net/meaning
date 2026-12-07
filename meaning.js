@@ -4,7 +4,7 @@
 // SharedArrayBuffer is unavailable (a page that is not cross-origin isolated) the single-threaded build (meaning-core-st.mjs)
 // runs the same kernels on the calling thread. Results are identical either way.
 
-// Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad }.
+// Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad, qpu }.
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
 //     exportSnapshot(), importSnapshot(source), exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
@@ -113,6 +113,16 @@ export async function loadMeaning(opts = {}) {
       // native CLI (meaning-cli export / import) reads and writes. importSnapshot replays one onto the branch (string, bytes,
       // stream or iterable, as put): {imported, unchanged, versions, commit, from}; a snapshot that does not parse is refused whole.
       exportSnapshot: () => on(branch, () => { const o = text(M._store_export()); if (o === null) throw new Error(text(M._store_error())); return o; }),
+      // Every version on the branch as capsules (src/capsule.cpp): 'json' gives JSON Lines (a header, then one capsule per
+      // line), 'wire' the binary wire format (a packed list) as bytes. capsuleCheck() round-trips every version through both
+      // encodings and checks that a reasoner rehydrated from them answers exactly as one loaded from the store.
+      capsules: (format = 'json') => on(branch, () => {
+        const p = M._store_capsules(format === 'wire' ? 1 : 0);
+        if (!p) throw new Error(text(M._store_error()));
+        const bytes = heap().slice(p, p + M._store_ret_len());
+        return format === 'wire' ? bytes : new TextDecoder().decode(bytes);
+      }),
+      capsuleCheck: () => on(branch, () => json(text(M._store_capsule_check()))),
       importSnapshot: source => on(branch, async () => {
         check(M._store_import_begin());
         for await (const c of typeof source === 'string' ? [encoder.encode(source)] : chunks(source)) {  // a string whole: a chunk may not split a character
@@ -208,5 +218,18 @@ export async function loadMeaning(opts = {}) {
     if (!load) throw new Error('reasonLoad: the store was not opened by this module');
     return load();
   }
-  return { analyze, openStore, reason, reasonLoad };
+  // The QPU simulator's WebGPU side (src/qpu.cpp makes the kernel, the plan and the checks; qpu.js runs them on a device):
+  //   qpu.wgsl() -> the kernel source; qpu.plan(spec) -> the encoded plan (bytes) for a spec, or null when it is not valid;
+  //   qpu.check(spec, amplitudes, ms) -> the GPU's result checked against the f64 reference, the analytic result and the
+  //   plan's f32 emulation.
+  const qpu = {
+    wgsl: () => text(M._qpu_wgsl()),
+    plan: spec => { const p = withStr(spec, s => M._qpu_plan(s)); return p ? heap().slice(p, p + M._qpu_len()) : null; },
+    check: (spec, amps, ms) => {
+      const n = amps.length * 4, p = M._malloc(n);
+      try { heap().set(new Uint8Array(amps.buffer, amps.byteOffset, n), p); return JSON.parse(withStr(spec, s => text(M._qpu_check(s, p, amps.length, ms)))); }
+      finally { M._free(p); }
+    },
+  };
+  return { analyze, openStore, reason, reasonLoad, qpu };
 }

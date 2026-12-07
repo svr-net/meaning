@@ -743,6 +743,37 @@ std::vector<Case> cases() {
       {C("ok", [](const J& r) { return at(r, "ok"); }, "eq", "true"),
        C("counts", [](const J& r) { J o = list(); for (auto k : {"statements", "budget_risks", "stale_caches", "tradeoff_risks", "feedback_loops", "open_conflicts"}) o.a.push_back(at(r, std::string("summary.") + k)); return o; },
          "eq", "[25, 3, 2, 2, 0, 0]")});
+
+  // ---- Capsules and QPU: lossless packaging and rehydration; circuits on 2^n = exp(n ln 2), fused and checked ----
+  auto cq = [&](const std::string& id, const std::string& q, std::vector<std::string> run, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Capsules and QPU", q, std::move(run), why, std::move(checks)});
+  };
+  auto field = [](const char* k) { return [k](const J& r) { return at(r, k); }; };
+  auto both = [](const J& r) { return list({at(r, "pass.f64"), at(r, "pass.f32")}); };
+  cq("c-roundtrip", "Do the demo's versions survive capsule JSON and the wire format, and reason the same once rehydrated?", {"capsule.demo", ""},
+     "Sixteen versions (the engineering notes and the inference workspace) encode both ways and decode to the exact record bytes, each record id is the "
+     "record's git blob id, and a reasoner rehydrated from the wire capsules answers every probe (every mode, workspace and proof chain) as the original does.",
+     {C("lossless", field("lossless"), "eq", "true"), C("reasoning identical", field("reasoning_identical"), "eq", "true"), C("versions", field("versions"), "eq", "16"),
+      C("[JSON, wire, record ids] round trips", [](const J& r) { return list({at(r, "json_roundtrip"), at(r, "wire_roundtrip"), at(r, "record_ids")}); }, "eq", "[16, 16, 16]"),
+      C("rule bounds carried as exact lexemes", field("bounds"), "eq", "27")});
+  cq("c-counterfactual", "From capsules alone: what if Marcus ships a 30-minute cache?", {"capsule.counterfactual", "preset:cache-ttl-30m"},
+     "The demo's versions and the hypothesis travel as wire capsules; rehydrated into main and a fork, the merge gate sees the same new breach the counterfactual op finds.",
+     {gate("false"), C("introduced", kinds("introduced"), "eq", "['rule_violation']"), C("matches the counterfactual op", field("matches_counterfactual"), "eq", "true"),
+      C("capsules verified", field("verified"), "eq", "17")});
+  cq("q-pow2-integer", "Does the phase circuit for alpha = 45 on 6 qubits read out 45?", {"qpu.run", "{\"circuit\":\"pow2_phase\",\"n\":6,\"alpha\":\"45\",\"timings\":false}"},
+     "A phase pi*45*exp(-j ln 2) on qubit j, then the inverse QFT (controlled phases -pi*exp(-(j-m) ln 2)): an integer alpha reads out as the basis state |45> "
+     "with probability 1. Fused, the 33 gates are one shared-memory tile.",
+     {C("peak", field("peak"), "eq", "45"), C("probability", field("peak_probability"), "eq", "1"), C("[f64, f32] within tolerance", both, "eq", "[true, true]"),
+      C("[raw gates, fused steps]", [](const J& r) { return list({at(r, "raw_gates"), at(r, "fused_steps")}); }, "eq", "[33, 1]"),
+      C("exact parameters intact", field("exact_params_intact"), "eq", "true")});
+  cq("q-pow2-scale", "What does the block-encoded scale 2^(-3/2) leave on the ancilla?", {"qpu.run", "{\"circuit\":\"pow2_scale\",\"n\":8,\"alpha\":\"3/2\",\"timings\":false}"},
+     "Ry(2*acos(exp(-1.5*ln 2))) on the ancilla block-encodes 2^(-3/2): P(ancilla = 0) = exp(-3 ln 2) = 1/8, every amplitude there exp(-(4 + 1.5) ln 2).",
+     {C("P(ancilla = 0)", field("p_ancilla0"), "eq", "0.125"), C("[f64, f32] within tolerance", both, "eq", "[true, true]")});
+  cq("q-capsules", "Do the demo's capsules run as one fused batch within tolerance?", {"qpu.run", "{\"circuit\":\"capsules\",\"n\":10,\"batch\":0,\"capsules\":\"demo\",\"timings\":false}"},
+     "Each capsule's multivector as multi-controlled phases between Hadamard layers: 16 circuits in one batch, fused to fewer passes than gates, checked against a "
+     "fast Walsh-Hadamard transform (f64) and the GPU plan's f32 emulation.",
+     {C("batch", field("batch"), "eq", "16"), C("[f64, f32] within tolerance", both, "eq", "[true, true]"),
+      C("fewer passes than gates", [](const J& r) { J b; b.t = 'b'; b.d = at(r, "fused_steps").d < at(r, "raw_gates").d; return b; }, "eq", "true")});
   return v;
 }
 

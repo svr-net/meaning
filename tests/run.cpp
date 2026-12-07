@@ -6,5 +6,6 @@
 #include "reason_test.cpp"
 #include "golden_test.cpp"
 #include "corpus_test.cpp"
+#include "capsule_qpu_test.cpp"
 
 int main(int argc, char** argv) { return check::main(argc, argv, "engine"); }
