@@ -233,6 +233,10 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="qpu-diag"><small>Looking for WebGPU…</small></div>
 <div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
 <div id="qpu-out"></div>
+<div class="panel"><h3>Reasoning in the QPU space</h3>
+<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their capsules (capsule id, commit, source, record id, line, offset) and rehydrate from them. With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
+<div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
+<div id="qr-out"></div></div>
 </section>
 </main></div>
 <script>
@@ -1036,7 +1040,7 @@ async function openQPU(m) {
   } catch (e) { gpu = { backend: 'cpu-fallback', reason: 'qpu.js: ' + e.message, adapter: null }; }
   window.__gpu = { backend: gpu.backend, reason: gpu.reason, adapter: gpu.adapter };  // for the page test
   showQPUDiag();
-  $('qpu-run').disabled = false;
+  $('qpu-run').disabled = $('qr-run').disabled = false;
 }
 function showQPUDiag() {
   const p = reason('perf'), a = gpu.adapter;
@@ -1085,6 +1089,50 @@ $('qpu-run').onclick = async () => {
     $('qpu-note').textContent = 'QPU run failed: ' + e.message;
     window.__qpu = { backend: gpu.backend, error: e.message };
   } finally { $('qpu-run').disabled = false; }
+};
+// Reasoning in the QPU space: the engine reports (qpu.reason); with WebGPU the page runs its kernel specs on the GPU, the engine
+// checks and installs the decoded tables, and the report is run again on them.
+$('qr-run').onclick = async () => {
+  $('qr-run').disabled = true;
+  $('qr-note').textContent = 'Running…';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    try { await store.capsules('json'); } catch (e) { /* no store: findings cite the demo's capsules */ }
+    let r = reason('qpu.reason', JSON.stringify({ backend: 'cpu' }));
+    const gpuChecks = [];
+    if (gpuRun) {
+      for (const s of r.gpu_specs) { const g = await gpuRun.run(core.qpu.plan(s)); gpuChecks.push({ spec: JSON.parse(s).circuit, ...core.qpu.check(s, g.out, g.ms) }); }
+      r = reason('qpu.reason', JSON.stringify({ backend: 'webgpu' }));
+    }
+    window.__qreason = { backend: r.backend, parity: r.parity, tables_exact: r.tables_exact, batches_exact: r.batches_exact, kernels: r.kernels.length,
+      guard: r.guard.within_tolerance, paths: r.paths.within_tolerance, provenance: r.provenance, gpu: gpuChecks.map(c => ({ spec: c.spec, pass: c.pass, reason: c.reason })) };  // for the page test
+    const ms = x => x === null || x === undefined ? '—' : Number(x).toFixed(2), yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+    const dec = o => Object.entries(o).map(([k, n]) => `${esc(k)} ${n}`).join(', ') || '—';
+    $('qr-out').innerHTML =
+      `<p><b>${esc(r.backend)}</b>${r.backend_reason ? ' <small>' + esc(r.backend_reason) + '</small>' : ''} · tables ${esc(r.tables)} · parity ${r.parity.passes_agree}/${r.parity.passes} passes, ${r.parity.ops_agree}/${r.parity.ops} ops ${yes(r.parity.all)}` +
+      ` · guardrail products max_abs_err ${errCell(r.guard.max_abs_err, 1e-11)} (${r.guard.products} over ${r.guard.factors} factors, up to ${r.guard.max_qubits} qubits) · path strengths ${errCell(r.paths.max_abs_err, 1e-11)} (${r.paths.products})</p>` +
+      '<table><tr><th>Pass</th><th>Ops</th><th>Agree</th><th>Kernel decisions</th><th>Products (guard, path)</th><th>Classical ms</th><th>QPU ms</th><th></th></tr>' +
+      r.passes.map(p => `<tr><td>${esc(p.title)}</td><td>${p.ops.length}</td><td>${p.agree}</td><td><small>${dec(p.decisions)}</small></td><td>${p.products.guard}, ${p.products.path}</td><td>${ms(p.ms.classical)}</td><td>${ms(p.ms.qpu)}</td><td>${yes(p.parity)}${p.differ.length ? ' <small>' + p.differ.map(esc).join(', ') + '</small>' : ''}</td></tr>`).join('') + '</table>' +
+      '<table><tr><th>Kernel</th><th>Qubits (in + out)</th><th>Monomials</th><th>Raw gates</th><th>Fused steps</th><th>Fusion ratio</th><th>Patterns</th><th>Table run ms</th><th>max_abs_err f64</th><th>max_abs_err f32</th><th>GPU</th><th>Decoded exactly</th></tr>' +
+      r.kernels.map(k => { const t = k.table, run = t.run, g = k.gpu;
+        return `<tr><td>${esc(k.kernel)} <small>${esc(k.pass)}</small></td><td>${k.inputs.length ? k.qubits - k.outputs.length + ' + ' + k.outputs.length : k.qubits}</td><td>${k.monomials} <small>of ${k.monomials_uncomplemented}</small></td>` +
+          `<td>${run.raw_gates}</td><td>${run.fused_steps}</td><td>${Number(run.fusion_ratio).toFixed(1)}×</td><td>${t.patterns}</td><td>${ms(t.ms && t.ms.fused_run)}</td>` +
+          `<td>${errCell(Math.max(run.max_abs_err.fused_vs_reference, run.max_abs_err.fused_vs_analytic), 1e-11)}</td><td>${errCell(run.max_abs_err.f32_vs_reference, 1e-5)}</td>` +
+          `<td>${g ? `${ms(g.ms)} ms ${errCell(g.max_abs_err, 1e-5)}` : '—'}</td><td>${yes(!t.mismatches_f64 && !t.mismatches_f32 && (!g || g.installed))}</td></tr>`; }).join('') + '</table>' +
+      '<table><tr><th>Batch</th><th>Items</th><th>Qubits</th><th>Mismatches</th><th>max_abs_err f64</th><th>max_abs_err f32</th><th>ms</th></tr>' +
+      r.batches.map(b => `<tr><td>${esc(b.kernel)}</td><td>${b.items}</td><td>${b.qubits}</td><td>${b.mismatches}</td><td>${errCell(b.max_abs_err.f64, 1e-11)}</td><td>${errCell(b.max_abs_err.f32, 1e-5)}</td><td>${ms(b.ms)}</td></tr>`).join('') +
+      `<tr><td>guardrail products</td><td>${r.guard.gpu_batch}</td><td>≤ 8 + 1</td><td>—</td><td>${errCell(r.guard.max_abs_err, 1e-11)}</td><td>${r.guard.gpu ? errCell(r.guard.gpu.max_abs_err, 1e-5) : '—'}</td><td>${r.guard.gpu ? ms(r.guard.gpu.ms) : '—'}</td></tr></table>` +
+      (gpuChecks.length ? `<p><small>WebGPU: ${gpuChecks.length} kernel runs checked, ${gpuChecks.filter(c => c.pass).length} within tolerance; ${gpuChecks.filter(c => c.reason && c.reason.installed).length} tables decoded and installed.</small></p>` : '') +
+      '<h4>Findings cited to their capsules</h4><ul>' + r.citations.map(c => `<li>${esc(c.finding)}: ${esc(c.what)}<br><small>` +
+        c.cites.map(x => !x.capsule ? `${esc(x.text)} — ${esc(x.source_id)} @ ${esc(String(x.commit_sha).slice(0, 8))} <small>(no capsule: store the sources to package them)</small>` : `${esc(x.text)} — capsule ${esc(x.capsule.capsule_id)} @ ${esc(String(x.commit_sha).slice(0, 8))}, ${esc(x.source_id)} line ${x.capsule.line}, offset ${x.capsule.offset}+${x.capsule.length}` +
+          (x.capsule.bounds && x.capsule.bounds.length ? ', bound ' + x.capsule.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(x.capsule.rehydrated)}`).join('<br>') + '</small></li>').join('') + '</ul>' +
+      `<p><small>Provenance: ${r.provenance.rehydrated}/${r.provenance.cited} cited sides rehydrate from their capsules. Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
+    const ok = r.parity.all && r.tables_exact && r.batches_exact && r.guard.within_tolerance && r.paths.within_tolerance && gpuChecks.every(c => c.pass);
+    $('qr-note').textContent = `${r.passes.length} passes on ${r.backend} · ${ok ? 'same answers, within tolerance' : 'MISMATCH'}`;
+  } catch (e) {
+    $('qr-note').textContent = 'QPU reasoning failed: ' + e.message;
+    window.__qreason = { error: e.message };
+  } finally { $('qr-run').disabled = false; }
 };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too

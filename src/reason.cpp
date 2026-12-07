@@ -17,6 +17,34 @@
 
 namespace {
 
+// ---- the QPU capsule space (src/qreason.cpp) ----
+// Every reasoning decision below (is a pair an update or a conflict, which type of conflict, is it open, is an edge a
+// retraction, did an owner change, was a claim modified, does a rule bind a statement, does the statement break the bound,
+// did a branch introduce or resolve a finding) is a function of a few bits read off the two records. Each is written once, as
+// a truth function over those bits (the *_rule functions), and called through qr::decide. Classically decide runs the
+// function. While the reasoner runs in the QPU capsule space (qr::table set), decide reads the output decoded from the
+// kernel's circuit (a fixed-polarity Reed–Muller form fused into H · one diagonal pass · H), run on the fused CPU executor
+// or on the GPU. Guardrail discounts and path strengths are products of factors in [0, 1]: classically multiplied; in the
+// QPU space (qr::amp) read off one amplitude of a product state of Ry rotations with exact angles.
+namespace qr {
+enum Kernel { PAIR, CLASSIFY, STATUS, EDGE, OWNER, DELTA, GATE, BOUND, CF, NK };
+const uint32_t* table[NK] = {};          // decoded outputs, by input pattern, while reasoning runs in the QPU space
+bool amp = false;                        // products as amplitudes
+bool recording = false;                  // diagnostics: count the candidates and the patterns they present
+std::atomic<uint64_t> calls[NK];
+std::atomic<uint64_t> seen[NK][64];      // patterns met, a bit each (a kernel reads at most 12 bits)
+inline uint32_t decide(Kernel k, uint32_t bits, uint32_t (*truth)(uint32_t)) {
+  if (recording) {
+    calls[k].fetch_add(1, std::memory_order_relaxed);
+    seen[k][(bits >> 6) & 63].fetch_or(1ULL << (bits & 63), std::memory_order_relaxed);
+  }
+  const uint32_t* t = table[k];
+  return t ? t[bits] : truth(bits);
+}
+inline uint32_t bit(bool b, int i) { return (uint32_t)b << i; }
+inline bool at(uint32_t x, int i) { return x >> i & 1; }
+}  // namespace qr
+
 // ---- minimal JSON reader (enough to ingest records produced by analyze_impl / read back from the git store) ----
 struct J {
   char t = 'n';  // n null, s string, d number, b bool, a array, o object
@@ -394,6 +422,14 @@ struct EdgeJudgment {
   std::unordered_set<const Edge*> retracted;
 };
 std::string triple(const Edge& e) { return e.subj + "\x1f" + e.pred + "\x1f" + e.obj; }
+// A relation and its denial (kernel EDGE): bit 0 same source, 1 the denial says "no longer", 2 the denial is the later,
+// 3 they were never current together (lifecycle only). Output: 1 a retraction, 2 a clash, 0 nothing.
+uint32_t edge_rule(uint32_t x) {
+  using qr::at;
+  if (at(x, 0) || at(x, 3)) return 0;  // one record states what it states
+  if (at(x, 1)) return at(x, 2) ? 1 : 0;
+  return 2;
+}
 EdgeJudgment judge_edges(const std::vector<const Edge*>& edges) {
   EdgeJudgment out;
   std::unordered_map<std::string, std::vector<const Edge*>> pos;
@@ -404,10 +440,10 @@ EdgeJudgment judge_edges(const std::vector<const Edge*>& edges) {
     auto it = pos.find(triple(*n));
     if (it == pos.end()) continue;
     for (const Edge* p : it->second) {
-      if (p->source == n->source) continue;  // one record states what it states
       const bool later = n->time != p->time ? n->time > p->time : n->seq > p->seq;
-      if (n->negation == "no_longer") { if (later) { out.retractions.push_back({p, n}); out.retracted.insert(p); } }
-      else out.clashes.push_back({p, n});
+      const uint32_t o = qr::decide(qr::EDGE, qr::bit(p->source == n->source, 0) | qr::bit(n->negation == "no_longer", 1) | qr::bit(later, 2), edge_rule);
+      if (o == 1) { out.retractions.push_back({p, n}); out.retracted.insert(p); }
+      else if (o == 2) out.clashes.push_back({p, n});
     }
   }
   return out;
@@ -899,27 +935,58 @@ struct Scan { std::vector<Conf> conflicts; std::vector<Override> overrides; std:
 // The inference slice: execution phase and workload regime. Two figures meet only in the same slice: a decode throughput never
 // overrides or contradicts a prefill latency, and a figure for no stated phase is not one for a stated phase.
 bool same_regime(const Fact& a, const Fact& b) { return a.scope.phase == b.scope.phase && a.scope.regime == b.scope.regime; }
+// The conflict type (kernel CLASSIFY): bit 0 both assert, 1 same regime, then per scope dimension i (region, environment,
+// client, population, condition) bit 2+2i the values differ and bit 3+2i both are set. Output: bits 0-1 the type (0 direct,
+// 1 scope_overlap, 2 scope_conditional, 3 modality), bit 2 unresolved (a contradiction rather than a context difference).
+const char* const kConfTypes[] = {"direct", "scope_overlap", "scope_conditional", "modality"};
+uint32_t classify_rule(uint32_t x) {
+  using qr::at;
+  if (!at(x, 0)) return 3;  // one of them proposes, supposes or prescribes
+  if (!at(x, 1)) return 2;  // a context difference, whatever else they share
+  bool disjoint = false, partial = false;
+  for (int i = 0; i < 5; i++) if (at(x, 2 + 2 * i)) { if (at(x, 3 + 2 * i)) disjoint = true; else partial = true; }
+  return (disjoint ? 2u : partial ? 1u : 0u) | qr::bit(!disjoint, 2);
+}
 void classify(Conf& c) {
-  if (!assertive(*c.a) || !assertive(*c.b)) { c.type = "modality"; c.unresolved = false; return; }
-  if (!same_regime(*c.a, *c.b)) {  // a context difference, whatever else they share
-    if (c.a->scope.phase != c.b->scope.phase) c.diff.push_back({"phase", c.a->scope.phase, c.b->scope.phase});
-    if (c.a->scope.regime != c.b->scope.regime) c.diff.push_back({"regime", c.a->scope.regime, c.b->scope.regime});
-    c.type = "scope_conditional"; c.unresolved = false;
-    return;
-  }
+  using qr::bit;
+  const bool both = assertive(*c.a) && assertive(*c.b), regime = same_regime(*c.a, *c.b);
   const std::string Scope::*dims[] = {&Scope::region, &Scope::env, &Scope::client, &Scope::pop, &Scope::cond};
   const char* names[] = {"region", "environment", "client", "population", "condition"};
-  bool disjoint = false, partial = false;
+  uint32_t x = bit(both, 0) | bit(regime, 1);
   for (int i = 0; i < 5; i++) {
-    const std::string &x = c.a->scope.*dims[i], &y = c.b->scope.*dims[i];
-    if (x == y) continue;
-    c.diff.push_back({names[i], x, y});
-    if (!x.empty() && !y.empty()) disjoint = true; else partial = true;
+    const std::string &u = c.a->scope.*dims[i], &v = c.b->scope.*dims[i];
+    x |= bit(u != v, 2 + 2 * i) | bit(!u.empty() && !v.empty(), 3 + 2 * i);
   }
-  c.type = disjoint ? "scope_conditional" : partial ? "scope_overlap" : "direct";
-  c.unresolved = !disjoint;
+  const uint32_t o = qr::decide(qr::CLASSIFY, x, classify_rule);
+  c.type = kConfTypes[o & 3];
+  c.unresolved = qr::at(o, 2);
+  if (!both) return;
+  if (!regime) {  // what differs: the slice
+    if (c.a->scope.phase != c.b->scope.phase) c.diff.push_back({"phase", c.a->scope.phase, c.b->scope.phase});
+    if (c.a->scope.regime != c.b->scope.regime) c.diff.push_back({"regime", c.a->scope.regime, c.b->scope.regime});
+    return;
+  }
+  for (int i = 0; i < 5; i++) if (c.a->scope.*dims[i] != c.b->scope.*dims[i]) c.diff.push_back({names[i], c.a->scope.*dims[i], c.b->scope.*dims[i]});
 }
 
+// The pair decision (kernel PAIR): bit 0 they share an entity, 1 their signs differ, 2 their figures differ, 3 both assert,
+// 4 same regime (phase and workload), 5 same time slice, 6 the newer says it updates, 7 same source. Output: 1 the newer
+// overrides the older (an update), 2 a conflict, 0 nothing. Bits that cannot change the outcome are left 0 and not read.
+uint32_t pair_rule(uint32_t x) {
+  using qr::at;
+  if (!at(x, 0) || (!at(x, 1) && !at(x, 2))) return 0;                // nothing shared, or the same figure and sign
+  if (at(x, 4) && (!at(x, 5) || (at(x, 3) && at(x, 6)))) return at(x, 3) ? 1 : 0;  // an update when both assert
+  return at(x, 7) ? 0 : 2;                                             // within one source only an update counts
+}
+uint32_t pair_bits(const Fact& a, const Fact& b, bool shared) {
+  using qr::bit;
+  const bool neg = a.sk.neg != b.sk.neg, num = a.sk.nums != b.sk.nums;
+  uint32_t x = bit(shared, 0) | bit(neg, 1) | bit(num, 2);
+  if (!shared || (!neg && !num)) return x;
+  const bool both = assertive(a) && assertive(b), regime = same_regime(a, b), sl = same_slice(slice(a), slice(b));
+  const bool upd = regime && sl && both && update_words((newer(a, b) ? b : a).text);
+  return x | bit(both, 3) | bit(regime, 4) | bit(sl, 5) | bit(upd, 6) | bit(a.source == b.source, 7);
+}
 // Conflict scan as a hash join: two facts can only conflict when their wording skeletons are equal, so facts are bucketed by
 // skeleton and only pairs inside a bucket are compared (the sum of squared bucket sizes instead of facts squared). One virtual
 // actor per bucket of two or more facts writes only to its own facts' slots, so no sharing, no locks; reading the slots in
@@ -935,16 +1002,14 @@ void conf_scan(void* ctx, uintptr_t bi, uintptr_t) {
       const Fact& b = *cur[bucket[y]];
       std::vector<std::string> ents;
       for (auto& t : a.ents) if (has_ent(b, t)) ents.push_back(t);
-      if (ents.empty()) continue;
-      const std::string reason = a.sk.neg != b.sk.neg ? "polarity" : (a.sk.nums != b.sk.nums ? "value" : "");
-      if (reason.empty()) continue;
-      const bool both = assertive(a) && assertive(b), later = newer(a, b);
-      const Fact& o = later ? a : b; const Fact& n = later ? b : a;
-      if (same_regime(a, b) && (!same_slice(slice(a), slice(b)) || (both && update_words(n.text)))) {
-        if (both) (*J.ovr)[bucket[x]].push_back({ents, reason, &o, &n});
+      const uint32_t verdict = qr::decide(qr::PAIR, pair_bits(a, b, !ents.empty()), pair_rule);
+      if (!verdict) continue;
+      const std::string reason = a.sk.neg != b.sk.neg ? "polarity" : "value";
+      if (verdict & 1) {
+        const bool later = newer(a, b);
+        (*J.ovr)[bucket[x]].push_back({ents, reason, later ? &a : &b, later ? &b : &a});
         continue;
       }
-      if (a.source == b.source) continue;  // within one source only an update counts
       Conf c;
       c.ents = ents; c.reason = reason; c.a = &a; c.b = &b;
       classify(c);
@@ -1127,7 +1192,15 @@ std::string side(const Fact* f) {
 }
 // open: a contradiction nothing has settled; resolved: a later statement settled it; context_difference: scope or modality
 // explain it, it never was a contradiction.
-const char* conf_status(const Conf& c) { return c.unresolved ? "open" : c.resolved_by ? "resolved" : "context_difference"; }
+// A conflict's status (kernel STATUS): bit 0 unresolved, 1 settled by a later statement, 2 no longer current, 3 the lifecycle
+// view (across commits) rather than the current scan. Output: 0 open, 1 resolved, 2 context_difference, 3 closed.
+const char* const kConfStatus[] = {"open", "resolved", "context_difference", "closed"};
+uint32_t status_rule(uint32_t x) {
+  using qr::at;
+  if (!at(x, 3)) return at(x, 0) ? 0 : at(x, 1) ? 1 : 2;
+  return at(x, 1) ? 1 : !at(x, 0) ? 2 : at(x, 2) ? 3 : 0;
+}
+const char* conf_status(const Conf& c) { return kConfStatus[qr::decide(qr::STATUS, qr::bit(c.unresolved, 0) | qr::bit(c.resolved_by, 1), status_rule)]; }
 std::string js(const Conf& c) {
   std::vector<std::string> d;
   for (auto& x : c.diff) d.push_back("{\"dimension\":" + q(x[0]) + ",\"a\":" + (x[1].empty() ? "null" : q(x[1])) + ",\"b\":" + (x[2].empty() ? "null" : q(x[2])) + "}");
@@ -1160,6 +1233,9 @@ std::string delta_json(const Override& o) {
   return "{\"reason\":\"value\",\"from\":" + q(o.older->sk.nums) + ",\"to\":" + q(o.newer->sk.nums) + "}";
 }
 struct Owner { const Edge *older, *newer; };
+// An owner change (kernel OWNER): bit 0 the owners differ, 1 the sources differ, 2 the second is not older. Output: bit 0 a
+// change, bit 1 the second is the newer.
+uint32_t owner_rule(uint32_t x) { return qr::at(x, 0) && qr::at(x, 1) ? 1u | qr::bit(qr::at(x, 2), 1) : 0u; }
 std::vector<Owner> owner_changes(const std::vector<const Edge*>& edges) {
   std::vector<Owner> out;
   std::map<std::string, std::vector<const Edge*>> by_obj;
@@ -1168,7 +1244,8 @@ std::vector<Owner> owner_changes(const std::vector<const Edge*>& edges) {
     auto& v = kv.second;
     for (size_t i = 0; i < v.size(); i++)
       for (size_t j = i + 1; j < v.size(); j++)
-        if (v[i]->subj != v[j]->subj && v[i]->source != v[j]->source) out.push_back(v[j]->time >= v[i]->time ? Owner{v[i], v[j]} : Owner{v[j], v[i]});
+        if (const uint32_t o = qr::decide(qr::OWNER, qr::bit(v[i]->subj != v[j]->subj, 0) | qr::bit(v[i]->source != v[j]->source, 1) | qr::bit(v[j]->time >= v[i]->time, 2), owner_rule))
+          out.push_back(qr::at(o, 1) ? Owner{v[i], v[j]} : Owner{v[j], v[i]});
   }
   return out;
 }
@@ -1264,6 +1341,7 @@ std::string supersessions_json(KB& kb, const std::string& after_arg, const std::
 
 struct Hop { const Edge* edge; std::string from, to; };
 // parent: index of the Reach this path extends; strength: product of the edge strengths along the path (1 when all are explicit).
+double qr_path_product(const std::vector<Hop>& path);  // the QPU capsule space: one qubit per hop (src/qreason.cpp)
 struct Reach { std::string entity; int depth; std::vector<Hop> path; int parent = -1; double strength = 1; };
 // Level-synchronous BFS. Each frontier node is handled by a virtual actor; actors claim newly reached nodes by compare-exchange-min on
 // an atomic key (frontier position << 32 | adjacency slot) in unmanaged node cells, which reproduces the sequential discovery order
@@ -1363,7 +1441,7 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
       result_of[t->idx] = (int)out.size();
       for (WNode* c = t; c->parent >= 0; c = &nodes[c->parent]) r.path.push_back({&kb.edges[c->via], names[c->parent], names[c->idx]});
       std::reverse(r.path.begin(), r.path.end());
-      r.strength = (r.parent >= 0 ? out[r.parent].strength : 1.0) * r.path.back().edge->weight;
+      r.strength = qr::amp ? qr_path_product(r.path) : (r.parent >= 0 ? out[r.parent].strength : 1.0) * r.path.back().edge->weight;
       out.push_back(std::move(r));
     }
     frontier.clear();
@@ -1579,6 +1657,7 @@ struct Reason {
   std::string applies_to;                     // the fact's entity it reaches (inherited only)
   std::vector<const Edge*> via;               // edges from the guardrail's entity to the fact's entity
   double factor = 0.8;
+  double strength = 1;                        // inherited: the product of the edge strengths on the way
 };
 struct Qual { const Fact* f = nullptr; double base = 0, conf = 0; std::vector<Reason> reasons; int omitted = 0; };
 // Inherited guardrails are indirect evidence, and in a dense graph a statement reaches hundreds of them within three hops: each
@@ -1844,7 +1923,7 @@ std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f, int* omitted 
     const Guards::Cand& c = *inh[i].first;
     const auto& u = upstream(g, inh[i].second)[c.up];
     Reason r = make_reason(g, c.kind, c.fact, c.edge, u.entity);
-    r.hops = u.hops; r.applies_to = g.names[inh[i].second]; r.via = u.via; r.factor = c.factor;
+    r.hops = u.hops; r.applies_to = g.names[inh[i].second]; r.via = u.via; r.factor = c.factor; r.strength = u.strength;
     rs.push_back(std::move(r));
   }
   return rs;
@@ -1879,6 +1958,8 @@ void tradeoff_reasons(const Guards& g, const Fact& f, std::vector<Reason>& rs) {
     }
   }
 }
+// In the QPU capsule space: the confidence and every factor as one qubit each, read off one amplitude (src/qreason.cpp).
+double qr_guard_product(double base, const std::vector<Reason>& rs);
 Qual qualify_now(const Guards& g, const Fact& f) {
   Qual r;
   r.f = &f;
@@ -1886,7 +1967,8 @@ Qual qualify_now(const Guards& g, const Fact& f) {
   r.reasons = caveat_reasons(g, f, &r.omitted);
   tradeoff_reasons(g, f, r.reasons);
   double c = f.conf;
-  for (auto& x : r.reasons) c *= x.factor;
+  if (qr::amp) c = qr_guard_product(f.conf, r.reasons);
+  else for (auto& x : r.reasons) c *= x.factor;
   r.conf = std::max(0.05, std::round(c * 1000) / 1000);
   return r;
 }
@@ -1979,6 +2061,42 @@ bool scopes_meet(const Fact& a, const Fact& b) {
     if (!(a.scope.*d).empty() && !(b.scope.*d).empty() && lower(a.scope.*d) != lower(b.scope.*d)) return false;
   return same_slice(slice(a), slice(b));
 }
+// Whether a rule binds a statement (kernel GATE): bit 0 the statement is the rule, 1 both name what they measure, 2 they name
+// the same, 3 the rule names entities, 4 they share one, 5 their scopes meet. Output: 1 the rule binds it.
+uint32_t gate_rule(uint32_t x) {
+  using qr::at;
+  if (at(x, 0) || (at(x, 1) && !at(x, 2))) return 0;
+  if ((at(x, 3) || !at(x, 1)) && !at(x, 4)) return 0;
+  return at(x, 5);
+}
+// The bound itself (kernel BOUND): bits 0-2 the rule's comparator, 3 the rule is a denial ("must not exceed"), 4-6 the
+// statement's comparator, 7 the statement is a denial, 8-9 the order of the statement's figure to the rule's (0 equal, 1 below,
+// 2 above), 10 one of them does not say what it measures. Output: bit 0 both comparators bound something, 1 the statement
+// holds (its interval lies within the allowed one), 2 a definite violation (the intervals are disjoint and both say what they
+// measure); neither 1 nor 2: a possible violation. Comparators: 0 none, 1 =, 2 <, 3 <=, 4 >, 5 >=, 6 anything else.
+const char* const kCmp[] = {"", "=", "<", "<=", ">", ">=", "~", "~"};
+uint32_t cmp_code(const std::string& c) {
+  for (uint32_t i = 0; i < 6; i++) if (c == kCmp[i]) return i;
+  return 6;
+}
+uint32_t bound_of(const std::string& rc, bool rneg, double vr, const std::string& sc, bool sneg, double vs, bool unstated) {
+  const std::string allowed = rneg ? flip_cmp(rc) : rc, got_c = sneg ? flip_cmp(sc) : sc;
+  if (allowed.empty() || got_c.empty()) return 0;
+  const Interval ok = interval_of(allowed, vr), got = interval_of(got_c, vs);
+  if (inside(got, ok)) return 3;
+  return 1 | qr::bit(disjoint(got, ok) && !unstated, 2);
+}
+uint32_t bound_rule(uint32_t x) {
+  const uint32_t ord = x >> 8 & 3;
+  return bound_of(kCmp[x & 7], qr::at(x, 3), 0, kCmp[x >> 4 & 7], qr::at(x, 7), ord == 1 ? -1 : ord == 2 ? 1 : 0, qr::at(x, 10));
+}
+// The kernel reads the order of the two figures, which is all the intervals depend on while both are finite (always, for a
+// parsed figure); a figure that is not finite is checked on its value.
+uint32_t bound(const Qty& rq, bool rneg, const Qty& sq, bool sneg, bool unstated) {
+  if (!std::isfinite(rq.base) || !std::isfinite(sq.base)) return bound_of(rq.cmp, rneg, rq.base, sq.cmp, sneg, sq.base, unstated);
+  const uint32_t ord = sq.base < rq.base ? 1 : sq.base > rq.base ? 2 : 0;
+  return qr::decide(qr::BOUND, cmp_code(rq.cmp) | qr::bit(rneg, 3) | cmp_code(sq.cmp) << 4 | qr::bit(sneg, 7) | ord << 8 | qr::bit(unstated, 10), bound_rule);
+}
 struct Violation { const Fact *rule, *stmt; const Qty *rq, *sq; std::string allowed, certainty; std::vector<std::string> ents; bool unstated = false; };
 // A statement or rule a later one replaced (the older side of an update: "Latency is now 250 ms") neither breaks nor sets a bound.
 // held (optional) gets the statements a rule binds that are within its bound (certainty "holds"), for the rule builder.
@@ -2004,24 +2122,21 @@ std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, co
     for (auto& rq : r->qty) {
       if (rq.delta || (r->budget && rq.text != r->budget->qty)) continue;  // a budget's margin ("with 20% headroom") bounds nothing
       const std::string allowed = r->negation.empty() ? rq.cmp : flip_cmp(rq.cmp);
-      if (allowed.empty()) continue;
-      const Interval ok = interval_of(allowed, rq.base);
+      if (allowed.empty()) continue;  // bounds nothing (BOUND says so for every statement; skipped before the join)
       auto it = by_unit.find(rq.base_unit);
       if (it == by_unit.end()) continue;
       for (auto& [s, sq] : it->second) {
-        if (s == r) continue;
         std::vector<std::string> shared;
-        for (auto& e : r->ents) if (has_ent(*s, e)) shared.push_back(e);
+        if (s != r) for (auto& e : r->ents) if (has_ent(*s, e)) shared.push_back(e);
         const bool named = !rq.about.empty() && !sq->about.empty();
-        if (named && rq.about != sq->about) continue;
-        if ((!r->ents.empty() || !named) && shared.empty()) continue;
-        if (!scopes_meet(*r, *s)) continue;
-        const std::string sc = s->negation.empty() ? sq->cmp : flip_cmp(sq->cmp);
-        if (sc.empty()) continue;
-        const Interval got = interval_of(sc, sq->base);
-        if (inside(got, ok)) { if (held) per_held[ri].push_back({r, s, &rq, sq, allowed, "holds", shared, rq.about.empty() != sq->about.empty()}); continue; }
+        uint32_t gx = qr::bit(s == r, 0) | qr::bit(named, 1) | qr::bit(rq.about == sq->about, 2) | qr::bit(!r->ents.empty(), 3) | qr::bit(!shared.empty(), 4);
+        if (gate_rule(gx | 32)) gx |= qr::bit(scopes_meet(*r, *s), 5);  // (read only when it can decide)
+        if (!qr::decide(qr::GATE, gx, gate_rule)) continue;
         const bool unstated = rq.about.empty() != sq->about.empty();
-        out.push_back({r, s, &rq, sq, allowed, disjoint(got, ok) && !unstated ? "definite" : "possible", shared, unstated});
+        const uint32_t o = bound(rq, !r->negation.empty(), *sq, !s->negation.empty(), unstated);
+        if (!(o & 1)) continue;
+        if (o & 2) { if (held) per_held[ri].push_back({r, s, &rq, sq, allowed, "holds", shared, unstated}); continue; }
+        out.push_back({r, s, &rq, sq, allowed, qr::at(o, 2) ? "definite" : "possible", shared, unstated});
       }
     }
   }
@@ -2235,16 +2350,15 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
         if (lo >= hi) continue;  // never both current
         bool share = false;
         for (auto& t : a.ents) share = share || has_ent(c, t);
-        if (!share) continue;
-        const std::string reason = a.sk.neg != c.sk.neg ? "polarity" : (a.sk.nums != c.sk.nums ? "value" : "");
-        if (reason.empty()) continue;
-        const bool both = assertive(a) && assertive(c), later = newer(a, c);
-        const Fact& o = later ? a : c; const Fact& n = later ? c : a;
-        if (same_regime(a, c) && (!same_slice(slice(a), slice(c)) || (both && update_words(n.text)))) {
-          if (both) { ovrs.push_back({&o, &n, lo, hi, "update"}); met.insert(pair_key(&a, &c)); }
+        const uint32_t verdict = qr::decide(qr::PAIR, pair_bits(a, c, share), pair_rule);
+        if (!verdict) continue;
+        const std::string reason = a.sk.neg != c.sk.neg ? "polarity" : "value";
+        if (verdict & 1) {
+          const bool later = newer(a, c);
+          ovrs.push_back({later ? &a : &c, later ? &c : &a, lo, hi, "update"});
+          met.insert(pair_key(&a, &c));
           continue;
         }
-        if (a.source == c.source) continue;
         Life l;
         l.c.ents.clear();
         for (auto& t : a.ents) if (has_ent(c, t)) l.c.ents.push_back(t);
@@ -2267,11 +2381,12 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
     if (it == pos.end()) continue;
     for (const Edge* p : it->second) {
       const long lo = std::max(p->seq, n.seq), hi = std::min(p->until, n.until);
-      if (p->source == n.source || lo >= hi) continue;
+      const bool later = n.time != p->time ? n.time > p->time : n.seq > p->seq;
+      const uint32_t o = qr::decide(qr::EDGE, qr::bit(p->source == n.source, 0) | qr::bit(n.negation == "no_longer", 1) | qr::bit(later, 2) | qr::bit(lo >= hi, 3), edge_rule);
+      if (!o) continue;
       const Fact *a = stmt_of(*p), *c = stmt_of(n);
       if (!a || !c) continue;
-      const bool later = n.time != p->time ? n.time > p->time : n.seq > p->seq;
-      if (n.negation == "no_longer") { if (later) ovrs.push_back({a, c, lo, hi, "retraction"}); continue; }
+      if (o == 1) { ovrs.push_back({a, c, lo, hi, "retraction"}); continue; }
       if (!met.insert(pair_key(a, c)).second) continue;
       Life l;
       l.c.ents = {p->subj, p->obj}; l.c.reason = "polarity"; l.c.a = a; l.c.b = c; l.c.edge = p; l.c.edge2 = &n;
@@ -2302,11 +2417,9 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
   for (auto& l : lives) {
     if (!ent.empty() && std::find(l.c.ents.begin(), l.c.ents.end(), ent) == l.c.ents.end()) continue;
     if (!in_ws(kb, l.c.a->ctx)) continue;
-    std::string status;
-    if (l.by) { status = "resolved"; n_res++; }
-    else if (!l.c.unresolved) { status = "context_difference"; n_ctx++; }
-    else if (l.closed != kForever) { status = "closed"; n_closed++; }
-    else { status = "open"; n_open++; }
+    const uint32_t st = qr::decide(qr::STATUS, qr::bit(l.c.unresolved, 0) | qr::bit(l.by, 1) | qr::bit(l.closed != kForever, 2) | qr::bit(true, 3), status_rule);
+    const std::string status = kConfStatus[st];
+    (st == 0 ? n_open : st == 1 ? n_res : st == 2 ? n_ctx : n_closed)++;
     std::string closed = "null", closed_by = "null";
     if (l.by) { closed = at(l.settled); closed_by = "{\"kind\":" + q(l.how) + ",\"statement\":" + side(l.by) + "}"; }
     else if (l.closed != kForever) {
@@ -2969,29 +3082,50 @@ std::string cycle_json(const std::vector<std::string>& c) {
 // Resolved: violations the main store has that the fork no longer has. A violation counts whether the fork adds the
 // statement or the change that makes an existing one a violation.
 struct Preview { std::vector<std::string> introduced, resolved; };
+// A finding of main or of a branch, judged in one space (kernel CF): bits 0-2 its kind (0 conflict, 1 stale dependency,
+// 2 rule violation, 3 dependency cycle, 4 adaptation loop), 3 main has it, 4 it blocks in main (an open conflict, a definite
+// violation), 5 the branch has it, 6 it blocks in the branch, 7 a branch cycle contains it. Output: bit 0 the branch
+// introduces it, bit 1 the branch resolves it. The merge gate is closed while anything is introduced.
+uint32_t cf_rule(uint32_t x) {
+  using qr::at;
+  const uint32_t k = x & 7;
+  const bool im = at(x, 3), mb = at(x, 4), inf = at(x, 5), fb = at(x, 6), grown = at(x, 7);
+  if (k == 0 || k == 2) return qr::bit(inf && fb && !im, 0) | qr::bit(im && mb && !fb, 1);  // only what blocks counts
+  if (k == 1 || k == 4) return qr::bit(inf && !im, 0) | qr::bit(im && !inf, 1);
+  if (k == 3) return qr::bit(inf && !im, 0) | qr::bit(im && !inf && !grown, 1);            // gone, not grown into a larger cycle
+  return 0;
+}
+uint32_t cf(uint32_t kind, bool in_main, bool main_blocks, bool in_fork, bool fork_blocks, bool grown = false) {
+  using qr::bit;
+  return qr::decide(qr::CF, kind | bit(in_main, 3) | bit(main_blocks, 4) | bit(in_fork, 5) | bit(fork_blocks, 6) | bit(grown, 7), cf_rule);
+}
 Preview preview(KB& base, KB& fork) {
   Preview p;
   auto conf_json = [](const Conf& c) { std::string j = js(c); j.replace(j.find(",\"type\":"), 8, ",\"conflict_type\":"); return "{\"type\":\"conflict\"," + j.substr(1); };
-  std::set<std::string> base_all, base_open, fork_open;
+  std::set<std::string> base_all, base_open, fork_all, fork_open;
   for (auto& c : conflicts(base)) { base_all.insert(conf_key(c)); if (c.unresolved) base_open.insert(conf_key(c)); }
-  for (auto& c : conflicts(fork)) if (c.unresolved) fork_open.insert(conf_key(c));
+  for (auto& c : conflicts(fork)) { fork_all.insert(conf_key(c)); if (c.unresolved) fork_open.insert(conf_key(c)); }
   // Only unresolved conflicts block a merge: a context difference (scope_conditional) or a proposal is not a contradiction.
-  for (auto& c : conflicts(fork)) if (c.unresolved && !base_all.count(conf_key(c))) p.introduced.push_back(conf_json(c));
-  for (auto& c : conflicts(base)) if (c.unresolved && !fork_open.count(conf_key(c))) p.resolved.push_back(conf_json(c));
+  for (auto& c : conflicts(fork)) if (cf(0, base_all.count(conf_key(c)), base_open.count(conf_key(c)), true, c.unresolved) & 1) p.introduced.push_back(conf_json(c));
+  for (auto& c : conflicts(base)) if (cf(0, true, c.unresolved, fork_all.count(conf_key(c)), fork_open.count(conf_key(c))) & 2) p.resolved.push_back(conf_json(c));
   std::set<std::string> bd, fd;
   for (auto& d : stale_deps(base)) bd.insert(d.first);
-  for (auto& d : stale_deps(fork)) { fd.insert(d.first); if (!bd.count(d.first)) p.introduced.push_back(d.second); }
-  for (auto& d : stale_deps(base)) if (!fd.count(d.first)) p.resolved.push_back(d.second);
+  for (auto& d : stale_deps(fork)) { fd.insert(d.first); if (cf(1, bd.count(d.first), false, true, false) & 1) p.introduced.push_back(d.second); }
+  for (auto& d : stale_deps(base)) if (cf(1, true, false, fd.count(d.first), false) & 2) p.resolved.push_back(d.second);
   std::set<std::string> bv, fv;
   for (auto& v : rule_violations(base)) bv.insert(violation_key(v));
-  for (auto& v : rule_violations(fork)) { if (v.certainty != "definite") continue; fv.insert(violation_key(v)); if (!bv.count(violation_key(v))) p.introduced.push_back("{\"type\":\"rule_violation\"," + js(v).substr(1)); }
-  for (auto& v : rule_violations(base)) if (v.certainty == "definite" && !fv.count(violation_key(v))) p.resolved.push_back("{\"type\":\"rule_violation\"," + js(v).substr(1));
+  for (auto& v : rule_violations(fork)) {
+    const bool definite = v.certainty == "definite";
+    if (definite) fv.insert(violation_key(v));
+    if (cf(2, bv.count(violation_key(v)), false, true, definite) & 1) p.introduced.push_back("{\"type\":\"rule_violation\"," + js(v).substr(1));
+  }
+  for (auto& v : rule_violations(base)) if (cf(2, true, v.certainty == "definite", fv.count(violation_key(v)), fv.count(violation_key(v))) & 2) p.resolved.push_back("{\"type\":\"rule_violation\"," + js(v).substr(1));
   const auto bc = dep_cycles(base), fc = dep_cycles(fork);
-  for (auto& c : fc) if (!std::binary_search(bc.begin(), bc.end(), c)) p.introduced.push_back(cycle_json(c));
-  for (auto& c : bc) {  // gone, not grown into a larger cycle
-    if (std::binary_search(fc.begin(), fc.end(), c)) continue;
-    const bool grown = std::any_of(fc.begin(), fc.end(), [&](const std::vector<std::string>& f) { return std::includes(f.begin(), f.end(), c.begin(), c.end()); });
-    if (!grown) p.resolved.push_back(cycle_json(c));
+  for (auto& c : fc) if (cf(3, std::binary_search(bc.begin(), bc.end(), c), false, true, false) & 1) p.introduced.push_back(cycle_json(c));
+  for (auto& c : bc) {
+    const bool in_fork = std::binary_search(fc.begin(), fc.end(), c);
+    const bool grown = !in_fork && std::any_of(fc.begin(), fc.end(), [&](const std::vector<std::string>& f) { return std::includes(f.begin(), f.end(), c.begin(), c.end()); });
+    if (cf(3, true, false, in_fork, false, grown) & 2) p.resolved.push_back(cycle_json(c));
   }
   // Adaptation loops that feed back unbounded or conflicting state (a healthy, versioned loop blocks nothing).
   auto bad_loops = [](KB& k) {
@@ -3000,8 +3134,8 @@ Preview preview(KB& base, KB& fork) {
     return m;
   };
   const auto bl = bad_loops(base), fl = bad_loops(fork);
-  for (auto& [k, j] : fl) if (!bl.count(k)) p.introduced.push_back(j);
-  for (auto& [k, j] : bl) if (!fl.count(k)) p.resolved.push_back(j);
+  for (auto& [k, j] : fl) if (cf(4, bl.count(k), false, true, false) & 1) p.introduced.push_back(j);
+  for (auto& [k, j] : bl) if (cf(4, true, false, fl.count(k), false) & 2) p.resolved.push_back(j);
   return p;
 }
 std::string violations(KB& base, KB& fork) { return arr(preview(base, fork).introduced); }
@@ -3054,6 +3188,9 @@ std::string diff_conf_key(const Conf& c) {
   if (y < x) std::swap(x, y);
   return c.reason + "|" + x + "|" + y;
 }
+// A commit-to-commit delta (kernel DELTA): bit 0 text, 1 value, 2 polarity, 3 scope, 4 confidence (a relation's weight),
+// 5 modality, 6 status changed. Output: 1 the claim or relation was modified.
+uint32_t delta_rule(uint32_t x) { return (x & 0x7f) != 0; }
 std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (auto* st : {&A, &B})
     actor::parallel_for(st->facts.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Fact* f = st->facts[i]; if (!f->sk_ok) { f->sk = skeleton(f->text, f->scope); f->sk_ok = true; } } });
@@ -3087,14 +3224,15 @@ std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (const Fact* f : removed) removed_j.push_back(fact_brief(*f));
   for (auto& [a, b] : same) {
     std::vector<std::string> ch;
-    if (a->text != b->text) ch.push_back(change("text", q(a->text), q(b->text)));
-    if (a->sk.nums != b->sk.nums) ch.push_back(change("value", q(a->sk.nums), q(b->sk.nums)));
-    if (a->sk.neg != b->sk.neg) ch.push_back(change("polarity", a->sk.neg ? "\"negative\"" : "\"positive\"", b->sk.neg ? "\"negative\"" : "\"positive\""));
-    if (scope_json(a->scope) != scope_json(b->scope)) ch.push_back(change("scope", scope_json(a->scope), scope_json(b->scope)));
-    if (a->conf != b->conf) ch.push_back(change("confidence", num(a->conf), num(b->conf)));
-    if (a->modality != b->modality) ch.push_back(change("modality", q(a->modality), q(b->modality)));
-    if (a->status != b->status) ch.push_back(change("status", q(a->status), q(b->status)));
-    if (!ch.empty()) modified_j.push_back("{\"before\":" + fact_brief(*a) + ",\"after\":" + fact_brief(*b) + ",\"changes\":" + arr(ch) + "}");
+    uint32_t d = 0;
+    if (a->text != b->text) { d |= 1; ch.push_back(change("text", q(a->text), q(b->text))); }
+    if (a->sk.nums != b->sk.nums) { d |= 2; ch.push_back(change("value", q(a->sk.nums), q(b->sk.nums))); }
+    if (a->sk.neg != b->sk.neg) { d |= 4; ch.push_back(change("polarity", a->sk.neg ? "\"negative\"" : "\"positive\"", b->sk.neg ? "\"negative\"" : "\"positive\"")); }
+    if (scope_json(a->scope) != scope_json(b->scope)) { d |= 8; ch.push_back(change("scope", scope_json(a->scope), scope_json(b->scope))); }
+    if (a->conf != b->conf) { d |= 16; ch.push_back(change("confidence", num(a->conf), num(b->conf))); }
+    if (a->modality != b->modality) { d |= 32; ch.push_back(change("modality", q(a->modality), q(b->modality))); }
+    if (a->status != b->status) { d |= 64; ch.push_back(change("status", q(a->status), q(b->status))); }
+    if (qr::decide(qr::DELTA, d, delta_rule)) modified_j.push_back("{\"before\":" + fact_brief(*a) + ",\"after\":" + fact_brief(*b) + ",\"changes\":" + arr(ch) + "}");
   }
   // Relations.
   auto rel_key = [&](const Edge* e) { return (by_source ? e->source : "") + "|" + e->subj + "|" + e->pred + "|" + e->obj; };
@@ -3107,11 +3245,14 @@ std::string semantic_diff(const State& A, const State& B, bool by_source) {
     auto it = eb.find(k);
     if (it == eb.end()) { rrem.push_back(edge_brief(*e)); continue; }
     std::vector<std::string> ch;
-    if (e->weight != it->second->weight) ch.push_back(change("weight", num(e->weight), num(it->second->weight)));
-    if (e->modality != it->second->modality) ch.push_back(change("modality", q(e->modality), q(it->second->modality)));
-    if (e->negation != it->second->negation)
+    uint32_t d = 0;
+    if (e->weight != it->second->weight) { d |= 16; ch.push_back(change("weight", num(e->weight), num(it->second->weight))); }
+    if (e->modality != it->second->modality) { d |= 32; ch.push_back(change("modality", q(e->modality), q(it->second->modality))); }
+    if (e->negation != it->second->negation) {
+      d |= 4;
       ch.push_back(change("polarity", e->neg() ? "\"negative\"" : "\"positive\"", it->second->neg() ? "\"negative\"" : "\"positive\""));
-    if (!ch.empty()) rmod.push_back("{\"before\":" + edge_brief(*e) + ",\"after\":" + edge_brief(*it->second) + ",\"changes\":" + arr(ch) + "}");
+    }
+    if (qr::decide(qr::DELTA, d, delta_rule)) rmod.push_back("{\"before\":" + edge_brief(*e) + ",\"after\":" + edge_brief(*it->second) + ",\"changes\":" + arr(ch) + "}");
   }
   // Conflicts.
   Scan sa = scan(A.facts, A.edges), sb = scan(B.facts, B.edges);

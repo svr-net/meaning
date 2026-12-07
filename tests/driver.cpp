@@ -782,6 +782,19 @@ void page_test(Browser& br, const std::string& url) {
   }
   page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "capsule", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
   page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
+  // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings rehydrate from their capsules.
+  page.click("#qr-run");
+  page.wait("window.__qreason", 180000, "QPU reasoning");
+  {
+    const J q = page.js("window.__qreason");
+    if (q.at("error").t == 's') fail("QPU reasoning: " + q.at("error").s);
+    if (q.at("backend").s != "cpu-fallback" || !q.at("parity").at("all").d || !q.at("tables_exact").d || !q.at("batches_exact").d || !q.at("guard").d || !q.at("paths").d ||
+        q.at("kernels").d != 9 || !q.at("provenance").at("all_rehydrated").d)
+      fail("QPU reasoning: " + jstr(q));
+  }
+  page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their capsules", "capsule "});
+  if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
+  page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
   menu_test(page);
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
@@ -870,6 +883,18 @@ void gpu_test(Browser& br, const std::string& url) {
   }
   page.expect("#qpu-out", {"GPU fused ms", "(GPU)"});
   page.expect("#qpu-note", {"5 circuits on WebGPU and the CPU", "all within tolerance"});
+  // Reasoning on the GPU: each kernel's table and the live batches run in WGSL, checked and installed; then every pass reads the GPU's tables.
+  page.click("#qr-run");
+  page.wait("window.__qreason", 300000, "QPU reasoning on WebGPU");
+  {
+    const J q = page.js("window.__qreason");
+    if (q.at("error").t == 's') fail("QPU reasoning on WebGPU: " + q.at("error").s);
+    for (const J& c : q.at("gpu").a)
+      if (!c.at("pass").d || c.at("reason").at("mismatches").d > 0 || (c.at("reason").at("installed").t == 'b' && !c.at("reason").at("installed").d)) fail("QPU reasoning kernel on WebGPU: " + jstr(c));
+    if (q.at("backend").s != "webgpu" || !q.at("parity").at("all").d) fail("QPU reasoning on WebGPU: " + jstr(q));
+    printf("#   reasoning: %zu GPU kernel runs checked; parity %.0f/%.0f passes on the GPU's tables\n", q.at("gpu").a.size(), q.at("parity").at("passes_agree").d, q.at("parity").at("passes").d);
+  }
+  page.expect("#qr-note", {"10 passes on webgpu", "same answers, within tolerance"});
   if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
   page.close();
   printf("webgpu parity passed\n");

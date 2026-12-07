@@ -182,6 +182,37 @@ void qpu_capsules() {
          enc_json, enc_wire, dec_json, dec_wire);
   printf("# qpu digest: %s\n", hash(det).c_str());
 }
+// Reasoning in the QPU space (src/qreason.cpp) over the bench corpus: each pass classically and with its decisions read off
+// the kernels' decoded tables and its products off amplitudes, byte for byte. The digest covers parity, the kernels' sizes and
+// the decoding (not timings, nor decision counts, which lazily shared caches can vary with workers).
+void qreason() {
+  const std::string out = R("qpu.reason", "{\"citations\":4}");
+  Parser p(out);
+  J r = p.all();
+  std::string det;
+  printf("qpu reasoning: backend %s; parity %s/%s passes, %s/%s ops; tables %s, batches %s; guardrail products %s (max_abs_err %.1e), paths %s (%.1e); cited %s, linked to capsules %s, rehydrated %s\n",
+         r.at("backend").s.c_str(), jnum(r.at("parity").at("passes_agree").d).c_str(), jnum(r.at("parity").at("passes").d).c_str(), jnum(r.at("parity").at("ops_agree").d).c_str(),
+         jnum(r.at("parity").at("ops").d).c_str(), r.at("tables_exact").d ? "exact" : "MISMATCH", r.at("batches_exact").d ? "exact" : "MISMATCH", jnum(r.at("guard").at("products").d).c_str(),
+         r.at("guard").at("max_abs_err").d, jnum(r.at("paths").at("products").d).c_str(), r.at("paths").at("max_abs_err").d, jnum(r.at("provenance").at("cited").d).c_str(),
+         jnum(r.at("provenance").at("linked").d).c_str(), jnum(r.at("provenance").at("rehydrated").d).c_str());
+  printf("  %-16s %4s %6s %12s %9s\n", "pass", "ops", "agree", "classical ms", "qpu ms");
+  for (auto& x : r.at("passes").a) {
+    printf("  %-16s %4zu %6s %12.2f %9.2f\n", x.at("pass").s.c_str(), x.at("ops").a.size(), jnum(x.at("agree").d).c_str(), x.at("ms").at("classical").d, x.at("ms").at("qpu").d);
+    det += x.at("pass").s + " " + jstr(x.at("parity")) + " " + jnum(x.at("agree").d) + "\n";
+  }
+  printf("  %-9s %6s %9s %6s %6s %6s %8s %8s\n", "kernel", "qubits", "monomials", "gates", "fused", "ratio", "patterns", "decoded");
+  for (auto& k : r.at("kernels").a) {
+    const J& t = k.at("table");
+    printf("  %-9s %6s %9s %6s %6s %6s %8s %8s\n", k.at("kernel").s.c_str(), jnum(k.at("qubits").d).c_str(), jnum(k.at("monomials").d).c_str(), jnum(t.at("run").at("raw_gates").d).c_str(),
+           jnum(t.at("run").at("fused_steps").d).c_str(), jnum(t.at("run").at("fusion_ratio").d).c_str(), jnum(t.at("patterns").d).c_str(),
+           t.at("mismatches_f64").d || t.at("mismatches_f32").d ? "NO" : "exact");
+    det += k.at("kernel").s + " " + jnum(k.at("qubits").d) + " " + jnum(k.at("monomials").d) + " " + jnum(t.at("run").at("raw_gates").d) + " " + jnum(t.at("run").at("fused_steps").d) + " " +
+           jnum(t.at("mismatches_f64").d) + " " + jnum(t.at("mismatches_f32").d) + "\n";
+  }
+  for (auto& b : r.at("batches").a) printf("  batch %-9s %5s items, %s mismatches, %.2f ms\n", b.at("kernel").s.c_str(), jnum(b.at("items").d).c_str(), jnum(b.at("mismatches").d).c_str(), b.at("ms").d);
+  det += jstr(r.at("tables_exact")) + jstr(r.at("batches_exact")) + jstr(r.at("parity").at("all")) + jstr(r.at("guard").at("within_tolerance")) + jstr(r.at("paths").at("within_tolerance"));
+  printf("# qreason digest: %s\n", hash(det).c_str());
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -190,5 +221,6 @@ int main(int argc, char** argv) {
   notes(n);
   page(n);
   qpu_capsules();
+  qreason();
   return 0;
 }

@@ -774,6 +774,63 @@ std::vector<Case> cases() {
      "fast Walsh-Hadamard transform (f64) and the GPU plan's f32 emulation.",
      {C("batch", field("batch"), "eq", "16"), C("[f64, f32] within tolerance", both, "eq", "[true, true]"),
       C("fewer passes than gates", [](const J& r) { J b; b.t = 'b'; b.d = at(r, "fused_steps").d < at(r, "raw_gates").d; return b; }, "eq", "true")});
+
+  // ---- QPU reasoning: the passes in the QPU capsule space (src/qreason.cpp) ----
+  auto cr = [&](const std::string& id, const std::string& q, std::vector<std::string> run, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "QPU reasoning", q, std::move(run), why, std::move(checks)});
+  };
+  auto yes = [](bool b) { J j; j.t = 'b'; j.d = b; return j; };
+  auto decided = [yes](const char* k) { return [k, yes](const J& r) { return yes(at(r, std::string("decisions.") + k).d > 0); }; };
+  auto in_answer = [](const J& r) { return at(r, "answer"); };
+  cr("qr-parity", "Does every reasoning pass answer the same in the QPU capsule space?", {"qpu.reason", "{\"timings\":false,\"citations\":0}"},
+     "Each decision (update or conflict, conflict type, status, retraction, owner change, delta, rule gate, bound, branch finding) is read off a kernel "
+     "circuit's decoded output, and confidences and path strengths off amplitudes: ten passes, every op byte for byte the classical reasoner's.",
+     {C("parity", field("parity.all"), "eq", "true"), C("[passes, agreeing]", [](const J& r) { return list({at(r, "parity.passes"), at(r, "parity.passes_agree")}); }, "eq", "[10, 10]"),
+      C("tables exact", field("tables_exact"), "eq", "true"), C("batches exact", field("batches_exact"), "eq", "true"), C("backend", field("backend"), "eq", "'cpu-fallback'"),
+      C("guardrail products within 1e-11", field("guard.within_tolerance"), "eq", "true"), C("rounded confidences that differ", field("guard.rounded_differ"), "eq", "0"),
+      C("path strengths within 1e-11", field("paths.within_tolerance"), "eq", "true")});
+  cr("qr-conflicts", "In the QPU space, which statements contradict each other?", {"qpu.reason", "{\"op\":\"conflicts\"}"},
+     "The pair kernel tells updates from conflicts, the classify kernel types them and the status kernel says which are open: the same three open "
+     "conflicts and one context difference as the classical scan.",
+     {C("parity", field("parity"), "eq", "true"), C("pair and classify kernels decided", [decided](const J& r) { return list({decided("pair")(r), decided("classify")(r), decided("status")(r)}); }, "eq", "[true, true, true]"),
+      C("open", [in_answer](const J& r) { return map(filter(in_answer(r), [](const J& c) { return S(c, "status") == "open"; }), [](const J& c) { return str(pair(c)); }); }, "same",
+        "['value, scope_overlap: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 3%.',"
+        " 'polarity, direct: Archive Job depends on Payment Gateway. | Archive Job does not depend on Payment Gateway.', 'asserted: Load Test Report contradicts Metrics Pipeline']")});
+  cr("qr-violations", "In the QPU space, which figures break a rule?", {"qpu.reason", "{\"op\":\"rule_violations\"}"},
+     "The gate kernel says which rules bind which statements and the bound kernel compares comparators and the order of the figures: the same definite and "
+     "possible violations as the classical check.",
+     {C("parity", field("parity"), "eq", "true"), C("gate and bound kernels decided", [decided](const J& r) { return list({decided("gate")(r), decided("bound")(r)}); }, "eq", "[true, true]"),
+      C("definite", [in_answer](const J& r) { return map(filter(at(in_answer(r), "violations"), [](const J& x) { return S(x, "certainty") == "definite"; }), [](const J& x) { return str(S(x, "statement.text") + " / " + S(x, "rule.text")); }); }, "has",
+        "['We will set the cache TTL to 30 minutes for Checkout Service. / Do not cache past 15 minutes.', 'Availability of Ledger DB was 99.5% in H1 2025. / Availability of Ledger DB must be at least 99.9%.']")});
+  cr("qr-cite", "Which capsule does a breach of the 300 ms rule cite, found in the QPU space?", {"qpu.reason", "{\"timings\":false,\"passes\":\"rule_bounds\",\"citations\":6}"},
+     "Each side of a finding cites its capsule (capsule id, commit, source, record id, line, offset, length) and a rule's bound as its exact lexemes; every cited capsule "
+     "rehydrates from its wire form to the record that states the statement.",
+     {C("rule bound [comparator, value, unit, base, base unit]", [](const J& r) {
+        for (auto& c : at(r, "citations").a)
+          for (auto& x : at(c, "cites").a)
+            if (S(x, "text") == "Checkout Service must not exceed 300 ms.")
+              return list({at(x, "capsule.bounds.0.comparator"), at(x, "capsule.bounds.0.value"), at(x, "capsule.bounds.0.unit"), at(x, "capsule.bounds.0.base"), at(x, "capsule.bounds.0.base_unit")});
+        return J(); }, "eq", "['<=', '300', 'ms', '0.3', 's']"),
+      C("cited sides all rehydrate", field("provenance.all_rehydrated"), "eq", "true"),
+      C("rule bounds pass agrees", field("passes.0.parity"), "eq", "true")});
+  cr("qr-counterfactual", "In the QPU space, would merging a 30-minute cache pass the gate?", {"qpu.reason", "{\"op\":\"counterfactual\",\"arg\":\"preset:cache-ttl-30m\"}"},
+     "Main and the branch are judged in one space by the cf kernel: the branch introduces a definite breach of \"do not cache past 15 minutes\", so the gate stays closed.",
+     {C("parity", field("parity"), "eq", "true"), C("mergeable", [in_answer](const J& r) { return at(in_answer(r), "mergeable"); }, "eq", "false"),
+      C("introduced", [in_answer](const J& r) { return map(at(in_answer(r), "introduced"), [](const J& x) { return at(x, "type"); }); }, "eq", "['rule_violation']"),
+      C("cf kernel decided", decided("cf"), "eq", "true")});
+  cr("qr-invalidate", "In the QPU space, what loses confidence if Ledger DB is wrong?", {"qpu.reason", "{\"op\":\"impact.invalidate\",\"arg\":\"Ledger DB\"}"},
+     "Confidences before and after are amplitudes of product states (a qubit for the confidence and one per guardrail discount, 0.2·exp(−h ln 2)·s for one "
+     "inherited over h hops): the same statements lose the same confidence.",
+     {C("parity", field("parity"), "eq", "true"), C("products read off amplitudes", [yes](const J& r) { return yes(at(r, "products.guard").d > 0); }, "eq", "true")});
+  cr("qr-kernel-bound", "How big is the rule-bound kernel as a circuit?", {"qpu.reason", "{\"timings\":false,\"passes\":\"rule_bounds\",\"citations\":0}"},
+     "11 input qubits (two comparators, two denials, the order of the figures, whether both say what they measure) and 3 outputs: one table run evaluates all "
+     "2,048 patterns at once, decoded without a mismatch; the fuser turns its gates into a few passes.",
+     {C("[qubits, patterns, mismatches f64, mismatches f32]", [](const J& r) {
+        const J k = find(at(r, "kernels"), [](const J& x) { return S(x, "kernel") == "bound"; });
+        return list({at(k, "qubits"), at(k, "table.patterns"), at(k, "table.mismatches_f64"), at(k, "table.mismatches_f32")}); }, "eq", "[14, 2048, 0, 0]"),
+      C("fewer passes than gates", [yes](const J& r) {
+        const J k = find(at(r, "kernels"), [](const J& x) { return S(x, "kernel") == "bound"; });
+        return yes(at(k, "table.run.fused_steps").d * 4 < at(k, "table.run.raw_gates").d); }, "eq", "true")});
   return v;
 }
 
