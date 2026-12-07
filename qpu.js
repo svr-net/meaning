@@ -1,7 +1,7 @@
 // The QPU simulator's WebGPU backend: plumbing only. The kernel (WGSL), the encoded plan and every check come from C++
-// (src/qpu.cpp, through meaning.js's qpu); this finds a device, keeps GPU buffers in a pool, uploads a plan, dispatches one
-// pass per plan step (all batch items at once: workgroup_id.y is the item) and reads the amplitudes back through a staging
-// buffer. Without WebGPU (no navigator.gpu, no adapter, or any error) openGPU says why and the page uses the CPU backend.
+// (src/qpu.cpp, through meaning.js's qpu); this finds a device, keeps GPU buffers in a pool, uploads the plan's sections as
+// they are (steps, ops, terms, matrices, and the per-step uniform slots), dispatches one pass per plan step (all batch items
+// at once: workgroup_id.y is the item) and reads the amplitudes back through a staging buffer. No compute happens here. Without WebGPU (no navigator.gpu, no adapter, or any error) openGPU says why and the page uses the CPU backend.
 export async function openGPU() {
   const info = { backend: 'cpu-fallback', reason: '', adapter: null, limits: null, device: null };
   try {
@@ -38,13 +38,10 @@ export async function makeRunner(device, wgsl) {
   const give = (b, usage) => { const k = usage + ':' + b.size; if (!pool.has(k)) pool.set(k, []); pool.get(k).push(b); };
   async function run(plan) {
     const h = new Uint32Array(plan.buffer, plan.byteOffset, 16);
-    const [, , n, B, S] = h, off = [h[10], h[11], h[12], h[13], h[14]], N = 2 ** n, bytes = B * N * 8;
+    const [, , n, B, S] = h, off = h.subarray(10, 16), N = 2 ** n, bytes = B * N * 8;
     const usage = { amp: U.STORAGE | U.COPY_SRC, data: U.STORAGE | U.COPY_DST, uni: U.UNIFORM | U.COPY_DST, read: U.MAP_READ | U.COPY_DST };
-    const amp = take(bytes, usage.amp), stage = take(bytes, usage.read), params = take(S * 256, usage.uni);
-    const data = [0, 1, 2, 3].map(i => { const b = take(off[i + 1] - off[i], usage.data); device.queue.writeBuffer(b, 0, plan, off[i], off[i + 1] - off[i]); return b; });
-    const p = new Uint32Array(S * 64);
-    for (let s = 0; s < S; s++) p.set([s, n, S, B], s * 64);
-    device.queue.writeBuffer(params, 0, p);
+    const upload = (i, use) => { const b = take(off[i + 1] - off[i], use); device.queue.writeBuffer(b, 0, plan, off[i], off[i + 1] - off[i]); return b; };
+    const amp = take(bytes, usage.amp), stage = take(bytes, usage.read), data = [0, 1, 2, 3].map(i => upload(i, usage.data)), params = upload(4, usage.uni);
     const group = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: amp, size: bytes } },
       ...data.map((b, i) => ({ binding: i + 1, resource: { buffer: b, size: off[i + 1] - off[i] } })),
       { binding: 5, resource: { buffer: params, size: 16 } }] });

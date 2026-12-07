@@ -802,19 +802,31 @@ struct Check {
 Check check_versions(const std::vector<Version>& vs) {
   Check ck;
   KB orig, back;
-  for (auto& v : vs) {
-    const Capsule c = build(v.commit, v.time, v.record);
-    const std::string js = to_json(c), w = to_wire(c);
+  // Encoding and verifying are independent per version: one actor kernel over the versions. Folding them into the two
+  // knowledge bases stays in history order.
+  struct Coded { Capsule c, a, b; std::string js, w, why_json, why_wire; bool json_ok = false, wire_ok = false; };
+  std::vector<Coded> coded = actor::parallel_map<Coded>(vs.size(), 1, [&](size_t i) {
+    const Version& v = vs[i];
+    Coded x;
+    x.c = build(v.commit, v.time, v.record);
+    x.js = to_json(x.c); x.w = to_wire(x.c);
+    x.json_ok = verify_json(x.js, x.a, x.why_json) && x.a.record == v.record && x.a.commit == v.commit && x.a.time == v.time;
+    x.wire_ok = verify_wire(x.w, x.b, x.why_wire) && x.b.record == v.record && x.b.commit == v.commit && x.b.time == v.time;
+    return x;
+  });
+  for (size_t i = 0; i < vs.size(); i++) {
+    const Version& v = vs[i];
+    const Capsule& c = coded[i].c;
+    Capsule& b = coded[i].b;
+    const std::string &js = coded[i].js, &w = coded[i].w;
     ck.versions++;
     ck.record_bytes += v.record.size(); ck.json_bytes += js.size(); ck.wire_bytes += w.size();
     ck.terms += c.mv.terms.size();
     for (auto& p : c.prov) { ck.statements++; ck.bounds += p.bounds.size(); }
-    Capsule a, b;
-    std::string why;
-    if (verify_json(js, a, why) && a.record == v.record && a.commit == v.commit && a.time == v.time) ck.json_ok++;
-    else if (ck.problems.size() < 5) ck.problems.push_back("json " + c.source + "@" + v.commit + ": " + (why.empty() ? "differs" : why));
-    if (verify_wire(w, b, why) && b.record == v.record && b.commit == v.commit && b.time == v.time) ck.wire_ok++;
-    else if (ck.problems.size() < 5) ck.problems.push_back("wire " + c.source + "@" + v.commit + ": " + (why.empty() ? "differs" : why));
+    if (coded[i].json_ok) ck.json_ok++;
+    else if (ck.problems.size() < 5) ck.problems.push_back("json " + c.source + "@" + v.commit + ": " + (coded[i].why_json.empty() ? "differs" : coded[i].why_json));
+    if (coded[i].wire_ok) ck.wire_ok++;
+    else if (ck.problems.size() < 5) ck.problems.push_back("wire " + c.source + "@" + v.commit + ": " + (coded[i].why_wire.empty() ? "differs" : coded[i].why_wire));
     if (b.record_id == git_blob_id(v.record)) ck.ids_ok++;
     Parser po(v.record), pb(b.record);
     J jo = po.all(), jb = pb.all();
@@ -987,8 +999,7 @@ std::string capsule_op(const std::string& op, const std::string& arg) {
     const std::vector<Version> vs = demo_versions();
     long long last = 0;
     for (auto& v : vs) last = std::max(last, v.time);
-    std::vector<std::string> wires;
-    for (auto& v : vs) wires.push_back(to_wire(build(v.commit, v.time, v.record)));
+    const std::vector<std::string> wires = actor::parallel_map<std::string>(vs.size(), 1, [&](size_t i) { return to_wire(build(vs[i].commit, vs[i].time, vs[i].record)); });
     const std::string hyp = to_wire(build("hypothesis", last + 86400, analyze_impl(text, ref)));
     // Rehydrated: main from the demo's capsules, the fork from main plus the hypothesis capsule.
     KB main, fork;

@@ -357,8 +357,15 @@ TEST("qpu: the GPU plan's header and records, the WGSL kernel, and exact paramet
   std::vector<uint32_t> w(enc.size() / 4);
   memcpy(w.data(), enc.data(), w.size() * 4);
   EQN(w[0], 0x4E4C5051u); EQN(w[1], 1); EQN(w[2], 6); EQN(w[3], 2); EQN(w[4], p.steps.size() + 1); EQN(w[8], 6); EQN(w[9], 128);
-  EQN(w[10], 64); EQN(w[11] - w[10], 2 * (p.steps.size() + 1) * 16); EQN(w[14], enc.size());
+  EQN(w[10], 64); EQN(w[11] - w[10], 2 * (p.steps.size() + 1) * 16); EQN(w[15], enc.size());
   EQN(w[w[10] / 4], 4); EQN(w[w[10] / 4 + 4], 3);  // INIT, then the tile
+  // The kernel's uniform block is in the plan: a 256-byte slot per step index, {step, n, S, batch}.
+  const size_t slots = p.steps.size() + 1;
+  EQN(w[15] - w[14], slots * 256);
+  for (size_t st = 0; st < slots; st++) {
+    const uint32_t* slot = &w[w[14] / 4 + st * 64];
+    EQ(arr({number(slot[0]), number(slot[1]), number(slot[2]), number(slot[3]), number(slot[4])}), "[" + std::to_string(st) + ", 6, " + std::to_string(slots) + ", 2, 0]");
+  }
   const std::string k = qpu::wgsl();
   for (auto s : {"@compute @workgroup_size(128)", "var<workgroup> tile: array<vec2<f32>, 256>", "workgroupUniformLoad(&cur)", "workgroupBarrier()",
                  "fn sincos(", "var<uniform> P: Params"})
@@ -386,9 +393,16 @@ TEST("qpu: runs are deterministic: parallel, serial and caller-only gives the sa
   const qpu::State c = qpu::run_fused(p, true);
   actor::inline_only() = false;
   OK(a == b); OK(a == c);
+  // The f32 emulation runs as actor kernels too (items, then pairs, amplitudes or tiles): the same bits however it is split.
+  const std::string batch = qpu::encode({p, qpu::compile(random_circuit(12, 120, 8), true), p});
   std::vector<float> f1, f2;
-  qpu::emulate(qpu::encode({p}), f1); qpu::emulate(qpu::encode({p}), f2);
+  qpu::emulate(batch, f1);
+  actor::inline_only() = true;
+  qpu::emulate(batch, f2);
+  actor::inline_only() = false;
   OK(f1 == f2);
+  const size_t N = (size_t)1 << 12;
+  OK(std::equal(f1.begin(), f1.begin() + 2 * N, f1.begin() + 4 * N));  // items 0 and 2 are the same circuit
   const std::string spec = "{\"circuit\":\"pow2_phase\",\"n\":10,\"alpha\":\"341/2\",\"batch\":4,\"timings\":false}";
   const std::string r = reason_impl("qpu.run", spec);
   EQS(reason_impl("qpu.run", spec), r);

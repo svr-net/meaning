@@ -1008,16 +1008,13 @@ const char* store_capsules(int format) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   std::vector<HistRec> hs;
   if (!collect_history(hs)) return nullptr;
-  std::vector<cap::Capsule> cs;
-  for (auto& h : hs) cs.push_back(cap::build(h.commit, h.time, h.json));
+  // Packaging is independent per version: actor kernels over the versions (results in history order).
+  std::vector<cap::Capsule> cs = actor::parallel_map<cap::Capsule>(hs.size(), 1, [&](size_t i) { return cap::build(hs[i].commit, hs[i].time, hs[i].json); });
   cap::last_set() = cs;
-  if (format == 1) {
-    std::vector<std::string> wires;
-    for (auto& c : cs) wires.push_back(cap::to_wire(c));
-    return ret(cap::pack(wires));
-  }
+  const std::vector<std::string> enc = actor::parallel_map<std::string>(cs.size(), 1, [&](size_t i) { return format == 1 ? cap::to_wire(cs[i]) : cap::to_json(cs[i]); });
+  if (format == 1) return ret(cap::pack(enc));
   std::string o = capsules_header(cs.size(), "json") + "\n";
-  for (auto& c : cs) o += cap::to_json(c) + "\n";
+  for (auto& e : enc) o += e + "\n";
   return ret(o);
 }
 

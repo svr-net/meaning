@@ -404,7 +404,9 @@ State run_fused(const Plan& p, bool parallel = true) {
 
 // ---------------------------------------------------------------- the encoded plan (what the GPU runs) and its f32 emulation
 // Little-endian 32-bit words. Header (16 words): magic "QPLN", version, n, batch, steps per item S (step 0 is INIT), ops,
-// terms, matrices, tile bits, workgroup size, then the byte offsets of steps, ops, terms and matrices, and the total size.
+// terms, matrices, tile bits, workgroup size, then the byte offsets of steps, ops, terms, matrices and params, and the total
+// size. params: the kernel's uniform block, one 256-byte slot per step index ({step, n, S, batch}, then zeros: a dynamic
+// uniform offset selects the slot), so the page only uploads sections and issues one dispatch per step.
 // steps: batch·S records {kind, a, b, c}: 0 NOP, 1 U1 {wire, matrix}, 2 DIAG {first term, count, f32 global phase},
 //        3 TILE {first op, count}, 4 INIT. ops: TILE sub-steps (U1 or DIAG records). terms: {mask, f32 angle}.
 // matrices: 8 f32 each (a, b, c, d as re, im). Angles are reduced into (−π, π] in f64 before they become f32.
@@ -443,9 +445,11 @@ std::string encode(const std::vector<Plan>& items) {
   w[0] = kPlanMagic; w[1] = 1; w[2] = (uint32_t)(items.empty() ? 0 : items[0].n); w[3] = (uint32_t)items.size(); w[4] = (uint32_t)S;
   w[5] = (uint32_t)(ops.size() / 4); w[6] = (uint32_t)(terms.size() / 2); w[7] = (uint32_t)(mats.size() / 8);
   w[8] = (uint32_t)(items.empty() ? 0 : items[0].tile_bits); w[9] = kWG;
+  std::vector<uint32_t> params(S * 64, 0u);
+  for (size_t st = 0; st < S; st++) { params[st * 64] = (uint32_t)st; params[st * 64 + 1] = w[2]; params[st * 64 + 2] = (uint32_t)S; params[st * 64 + 3] = w[3]; }
   w[10] = 64; w[11] = w[10] + (uint32_t)steps.size() * 4; w[12] = w[11] + (uint32_t)ops.size() * 4; w[13] = w[12] + (uint32_t)terms.size() * 4;
-  w[14] = w[13] + (uint32_t)mats.size() * 4;
-  for (auto* v : {&steps, &ops, &terms, &mats}) w.insert(w.end(), v->begin(), v->end());
+  w[14] = w[13] + (uint32_t)mats.size() * 4; w[15] = w[14] + (uint32_t)params.size() * 4;
+  for (auto* v : {&steps, &ops, &terms, &mats, &params}) w.insert(w.end(), v->begin(), v->end());
   return std::string((const char*)w.data(), w.size() * 4);
 }
 // cos and sin in f32 as the kernel computes them (WGSL's built-ins only promise 2^-11 absolute error): Cody–Waite reduction
@@ -487,9 +491,9 @@ bool emulate(const std::string& plan, std::vector<float>& amp) {
     sincos32(ph, c, s);
   };
   auto cmul = [](float ar, float ai, float br, float bi, float& r, float& i) { r = ar * br - ai * bi; i = ar * bi + ai * br; };
-  auto apply_u1 = [&](float* a, uint32_t q, uint32_t mi, size_t pairs) {
+  auto apply_u1 = [&](float* a, uint32_t q, uint32_t mi, size_t pb, size_t pe) {  // pairs [pb, pe) of wire q
     const float* m = (const float*)&mats[8 * mi];
-    for (size_t p = 0; p < pairs; p++) {
+    for (size_t p = pb; p < pe; p++) {
       const size_t i0 = insert0(p, (int)q), i1 = i0 + ((size_t)1 << q);
       const float x0r = a[2 * i0], x0i = a[2 * i0 + 1], x1r = a[2 * i1], x1i = a[2 * i1 + 1];
       float r1, i1v, r2, i2v;
@@ -507,24 +511,32 @@ bool emulate(const std::string& plan, std::vector<float>& amp) {
       a[2 * k] = nr; a[2 * k + 1] = ni;
     }
   };
-  for (uint32_t st = 0; st < S; st++)
-    for (uint32_t item = 0; item < B; item++) {
-      const uint32_t* r = &steps[4 * (item * S + st)];
+  // As the GPU runs it: batch items are independent, and within one, each pass splits over amplitude pairs, amplitudes
+  // or tiles (a workgroup's 256 amplitudes). Every float is computed by one task in the same order, so the result does not
+  // depend on how the actor kernels split the work.
+  actor::parallel_for(B, 1, [&](size_t ib, size_t ie) {
+    for (size_t item = ib; item < ie; item++) {
       float* a = &amp[item * N * 2];
-      switch (r[0]) {
-        case 4: a[0] = 1; break;
-        case 1: apply_u1(a, r[1], r[2], N / 2); break;
-        case 2: apply_diag(a, 0, N, r); break;
-        case 3:
-          for (size_t t0 = 0; t0 < N; t0 += ts)
-            for (uint32_t o = 0; o < r[2]; o++) {
-              const uint32_t* op = &ops[4 * (r[1] + o)];
-              if (op[0] == 1) apply_u1(a + 2 * t0, op[1], op[2], ts / 2);
-              else apply_diag(a + 2 * t0, t0, ts, op);
-            }
-          break;
+      for (uint32_t st = 0; st < S; st++) {
+        const uint32_t* r = &steps[4 * (item * S + st)];
+        switch (r[0]) {
+          case 4: a[0] = 1; break;
+          case 1: actor::parallel_for(N / 2, 4096, [&](size_t b, size_t e) { apply_u1(a, r[1], r[2], b, e); }); break;
+          case 2: actor::parallel_for(N, 4096, [&](size_t b, size_t e) { apply_diag(a + 2 * b, b, e - b, r); }); break;
+          case 3:
+            actor::parallel_for(N / ts, 4, [&](size_t b, size_t e) {
+              for (size_t t0 = b * ts; t0 < e * ts; t0 += ts)
+                for (uint32_t o = 0; o < r[2]; o++) {
+                  const uint32_t* op = &ops[4 * (r[1] + o)];
+                  if (op[0] == 1) apply_u1(a + 2 * t0, op[1], op[2], 0, ts / 2);
+                  else apply_diag(a + 2 * t0, t0, ts, op);
+                }
+            });
+            break;
+        }
       }
     }
+  });
   return true;
 }
 
@@ -754,7 +766,7 @@ std::string run_json(const Spec& sp) {
   double e_ref_an = 0, e_fused_ref = 0, e_fused_an = 0, e_unf_ref = 0, e_f32_ref = 0, e_f32_an = 0;
   std::vector<State> refs;
   t0 = std::chrono::steady_clock::now();
-  for (auto& it : its) refs.push_back(run_ref(it.c));
+  refs = actor::parallel_map<State>(its.size(), 1, [&](size_t i) { return run_ref(its[i].c); });  // each one gate by gate
   const double ref_ms = ms_since(t0);
   t0 = std::chrono::steady_clock::now();
   std::vector<State> outs;
