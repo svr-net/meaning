@@ -20,7 +20,7 @@ namespace {
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
 constexpr const char* kAnalyzerVersion = "11";
 // The release (semantic versioning): shown on the page, by `meaning-cli --version` and in the README. Bump it with a release.
-constexpr const char* kReleaseVersion = "1.1.0";
+constexpr const char* kReleaseVersion = "1.2.0";
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
