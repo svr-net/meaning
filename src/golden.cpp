@@ -831,6 +831,106 @@ std::vector<Case> cases() {
       C("fewer passes than gates", [yes](const J& r) {
         const J k = find(at(r, "kernels"), [](const J& x) { return S(x, "kernel") == "bound"; });
         return yes(at(k, "table.run.fused_steps").d * 4 < at(k, "table.run.raw_gates").d); }, "eq", "true")});
+
+  // ---- QPU pipeline: every pass in one plan, one upload and one compact readback (src/qpipe.cpp) ----
+  auto cp = [&](const std::string& id, const std::string& q, const std::string& spec, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "QPU pipeline", q, {"qpu.pipeline", spec}, why, std::move(checks)});
+  };
+  auto nums = [](std::vector<const char*> ks) { return [ks](const J& r) { J o = list(); for (auto k : ks) o.a.push_back(at(r, k)); return o; }; };
+  auto flagged = [](const char* flag) {
+    return [flag](const J& r) {
+      return map(filter(at(r, "findings"), [flag](const J& f) { for (auto& x : at(f, "flags").a) if (x.s == flag) return true; return false; }), [](const J& f) { return at(f, "cite.text"); });
+    };
+  };
+  const std::string GATE3 = "[mergeable, classical, preview]";
+  cp("qp-plan", "Does the whole reasoning program run with one upload and one readback, and agree with the classical reasoner?", "{\"timings\":false,\"citations\":0}",
+     "One plan chains the kernels' circuits, the guardrail products, the rule bounds and supersession, conflicts, impact and the gate as four compute passes of one "
+     "command encoder; the masks it reads back are the classical reasoner's, flag for flag, its decision rows the truth tables', and the sparse executor agrees.",
+     {C("[uploads, readbacks, mid-pipeline host syncs, compute passes]", nums({"plan.uploads", "plan.readbacks", "plan.mid_pipeline_host_syncs", "plan.compute_passes"}), "eq", "[1, 1, 0, 4]"),
+      C("parity", field("parity.all"), "eq", "true"), C("masks identical to the classical reasoner", field("parity.classical.identical"), "eq", "true"),
+      C("decision rows exact", field("decisions.exact"), "eq", "true"), C("plan hash read back", field("hash_match"), "eq", "true"),
+      C("sparse executor agrees", field("parity.sparse.decisions_identical"), "eq", "true"), C("backend", field("backend"), "eq", "'cpu-fallback'"),
+      C("[supersedes, superseded, conflict, open, context difference, definite, possible, rule breached, retracted]",
+        nums({"masks.supersedes", "masks.superseded", "masks.conflict", "masks.conflict_open", "masks.context_difference", "masks.breach_definite", "masks.breach_possible", "masks.rule_breached", "masks.retracted"}),
+        "eq", "[2, 2, 7, 4, 4, 2, 2, 3, 1]"),
+      C("at least ten gates per state pass", [yes](const J& r) { return yes(at(r, "fusion.state_passes").d * 10 <= at(r, "fusion.raw_gates").d); }, "eq", "true")});
+  cp("qp-lifecycle", "Decided on the pipeline's rows: how did each conflict open and close across the commits?", "{\"timings\":false,\"citations\":0}",
+     "The pair, relation and classify decisions over every version are rows of the same plan; the status kernel's table (lifecycle view) says open, closed or a "
+     "context difference, and the commits come from the pairs' version spans: the same lifecycle as conflicts.history.",
+     {C("lifecycle", [](const J& r) { return map(at(r, "lifecycle.conflicts"), [](const J& c) {
+        return str(S(c, "status") + " " + S(c, "opened") + (at(c, "closed").t == 's' ? ".." + S(c, "closed") : "") + ": " + S(c, "a") + " | " + S(c, "b")); }); }, "same",
+       "['closed c2..c5: Latency of Checkout Service is 200 ms. | Latency of Checkout Svc is 450 ms.',"
+       " 'context_difference c3: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 5% in US.',"
+       " 'open c3: Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 3%.',"
+       " 'open c8: Archive Job depends on Payment Gateway. | Archive Job does not depend on Payment Gateway.']"),
+      C("closed by", [](const J& r) { return at(find(at(r, "lifecycle.conflicts"), [](const J& c) { return S(c, "status") == "closed"; }), "closed_by.statements"); }, "eq",
+        "['Latency of Checkout Service is 200 ms.']"),
+      C("agrees with conflicts.history", field("parity.lifecycle"), "eq", "true")});
+  cp("qp-conflicts", "Read back from the masks: which statements update or contradict each other now?", "{\"timings\":false,\"citations\":0}",
+     "The pair rows mark updates (supersedes, superseded); the classify rows type conflicts and the status table, fed by the supersession and retraction bits "
+     "the same pass wrote, says which are open: every status the classical scan's.",
+     {C("updates (older -> newer)", [](const J& r) { return map(at(r, "lanes.updates"), [](const J& x) { return str(S(x, "older") + " -> " + S(x, "newer")); }); }, "same",
+        "['Latency of Checkout Svc is 450 ms. -> Latency of Checkout Service is now 250 ms.', 'Llama Server runs model version 2.0. -> Llama Server now runs model version 2.1.']"),
+      C("open", [](const J& r) { return map(filter(at(r, "lanes.conflicts"), [](const J& c) { return S(c, "status") == "open"; }), [](const J& c) { return str(S(c, "a") + " | " + S(c, "b")); }); }, "same",
+        "['Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 3%.', 'Archive Job depends on Payment Gateway. | Archive Job does not depend on Payment Gateway.']"),
+      C("statuses that differ from the classical scan", [](const J& r) { return filter(at(r, "lanes.conflicts"), [](const J& c) { return S(c, "status") != S(c, "classical"); }); }, "eq", "[]")});
+  cp("qp-breaches", "Read back from the masks: which figures break a rule?", "{\"timings\":false,\"citations\":0}",
+     "The gate rows say which rules bind which figures and the bound rows compare them; the rule pass writes definite or possible on the statement and breached on the rule.",
+     {C("breaches", [](const J& r) { return map(at(r, "lanes.breaches"), [](const J& x) { return str(S(x, "certainty") + ": " + S(x, "statement") + " / " + S(x, "rule")); }); }, "same",
+        "['definite: We will set the cache TTL to 30 minutes for Checkout Service. / Do not cache past 15 minutes.',"
+        " 'definite: Availability of Ledger DB was 99.5% in H1 2025. / Availability of Ledger DB must be at least 99.9%.',"
+        " 'possible: We will set the cache TTL to 30 minutes for Checkout Service. / Checkout Service must not exceed 300 ms.',"
+        " 'possible: Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service. / Checkout Service must not exceed 300 ms.']")});
+  cp("qp-invalidate", "In the pipeline: what if Ledger DB is wrong?", "{\"whatif\":\"Ledger DB\",\"timings\":false,\"citations\":0}",
+     "Reach is a fixed number of BFS levels on the device; the what-if guardrail products run beside the main ones, with exponents, and a statement is invalidated "
+     "when its product drops: the 25 statements impact.invalidate lists, the constraint on Ledger DB losing most.",
+     {C("[invalidated, classical, listed by impact.invalidate]", nums({"whatif.invalidation.invalidated", "whatif.invalidation.classical", "whatif.invalidation.listed_by_impact_invalidate"}), "eq", "[25, 25, 25]"),
+      C("largest drop", [](const J& r) { return str(S(r, "lanes.invalidated.0.statement") + " " + S(r, "lanes.invalidated.0.before") + " -> " + S(r, "lanes.invalidated.0.after")); }, "eq",
+        "'Retention Policy constrains Ledger DB. 0.8 -> 0.64'"),
+      C("invalidated", [](const J& r) { return map(at(r, "lanes.invalidated"), [](const J& x) { return at(x, "statement"); }); }, "has",
+        "['Payment Gateway reportedly depends on Ledger DB.', 'Error rate of Payment Gateway is 2% in EU.', 'Uptime of Ledger DB was 99% in Q3 2024.']"),
+      C("statements that do not lose confidence", [](const J& r) { return filter(at(r, "lanes.invalidated"), [](const J& x) { return !(at(x, "after").d < at(x, "before").d); }); }, "eq", "[]"),
+      C("impact levels agree", field("whatif.impact.levels_agree"), "eq", "true")});
+  cp("qp-gate-breach", "In the pipeline: would merging a 30-minute cache pass the gate?", "{\"counterfactual\":\"preset:cache-ttl-30m\",\"timings\":false,\"citations\":6}",
+     "Main and the hypothesis branch are capsules of one plan; the cf table, keyed by each violation and conflict, marks what the branch introduces: a new definite "
+     "breach, so the gate is closed, as the classical check and the preview say.",
+     {C(GATE3, nums({"gate.mergeable", "gate.classical_mergeable", "gate.preview.mergeable"}), "eq", "[false, false, false]"),
+      C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[1, 0]"),
+      C("introduced", flagged("introduced"), "eq", "['Decision: Marcus is shipping a 30-minute Redis cache for Checkout Service.']"), C("parity", field("parity.all"), "eq", "true")});
+  cp("qp-gate-fix", "In the pipeline: what if review sets the TTL to 10 minutes?", "{\"counterfactual\":\"preset:cache-ttl-10m\",\"timings\":false,\"citations\":6}",
+     "The branch's 10 minutes holds, so main's definite breach is resolved by the branch and nothing new breaks: the gate opens.",
+     {C(GATE3, nums({"gate.mergeable", "gate.classical_mergeable", "gate.preview.mergeable"}), "eq", "[true, true, true]"),
+      C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[0, 1]"),
+      C("resolved by the branch", flagged("resolved_by_branch"), "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.']")});
+  cp("qp-gate-resolve", "In the pipeline: what if sre's 3% error rate is for APAC?", "{\"counterfactual\":\"preset:scope-error-rate\",\"timings\":false,\"citations\":12}",
+     "On the branch the 3% is scoped to APAC, so the open scope-overlap conflict with 2% in EU does not hold there: the branch resolves it and the gate opens.",
+     {C(GATE3, nums({"gate.mergeable", "gate.classical_mergeable", "gate.preview.mergeable"}), "eq", "[true, true, true]"),
+      C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[0, 1]"),
+      C("resolved by the branch", flagged("resolved_by_branch"), "same", "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']")});
+  cp("qp-rehydrate", "Do the pipeline's findings cite capsules that rehydrate to their records?", "{\"timings\":false,\"citations\":6}",
+     "The device returns only masks and words; each finding is cited from C++ (capsule id, commit, source, record id, line, offset, length, exact rule bounds) "
+     "and its capsule rehydrates from the wire form to the record that states it.",
+     {C("[cited, linked, rehydrated]", nums({"provenance.cited", "provenance.linked", "provenance.rehydrated"}), "eq", "[6, 6, 6]"),
+      C("first finding [statement, commit, source, line, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.span.line", "findings.0.cite.capsule.bounds.0.base"}),
+        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 2, '1800']"),
+      C("every cited capsule rehydrated", [](const J& r) { return map(at(r, "findings"), [](const J& f) { return at(f, "cite.capsule.rehydrated"); }); }, "eq", "[true, true, true, true, true, true]")});
+  cp("qp-fusion", "Fused, unfused and analytic: do the pipeline's amplitudes agree to 1e-5?", "{\"verify\":true,\"timings\":false,\"citations\":0}",
+     "The fused plan (DAG tiles in workgroup memory) against the same plan unfused, an f64 reference executor and the analytic 2^(-k/2) = exp(-(k/2) ln 2) of the guardrail "
+     "circuits' basis states: every amplitude within 1e-5 in f32.",
+     {C("pass", field("parity.fusion.pass"), "eq", "true"),
+      C("max_abs_err [fused vs unfused, vs reference, vs analytic]", nums({"parity.fusion.max_abs_err.fused_vs_unfused", "parity.fusion.max_abs_err.fused_vs_reference", "parity.fusion.max_abs_err.fused_vs_analytic"}),
+        "eq", "['<=1e-5', '<=1e-5', '<=1e-5']")});
+  cp("qp-chunked", "With a 2,048-amplitude budget, does the pipeline chunk and still agree?", "{\"amp_budget\":2048,\"timings\":false,\"citations\":0}",
+     "A capped dense state: segments run in chunks that reuse the state buffers once their results are read, so the peak is one item, the 15-qubit classify "
+     "kernel's 2^15 amplitudes (285,232 unchunked); the masks are the same as unchunked.",
+     {C("chunked", [yes](const J& r) { return yes(at(r, "plan.chunks").d > 1); }, "eq", "true"), C("peak amplitudes: one 15-qubit item", field("plan.amp_peak"), "eq", "32768"),
+      C("parity", field("parity.all"), "eq", "true"),
+      C("[conflict, open, definite, possible]", nums({"masks.conflict", "masks.conflict_open", "masks.breach_definite", "masks.breach_possible"}), "eq", "[7, 4, 2, 2]")});
+  v.push_back({"qp-scaled", "QPU pipeline", "Does a product of 300 factors of 0.5 survive in f32?", {"qpu.pipeline.scaled", "{\"factors\":300,\"timings\":false}"},
+     "0.5^301 is far below f32's range: multiplied plainly it underflows to 0. The guardrail pass keeps a mantissa and an exponent (frexp) per chunk of factors, "
+     "so the product comes back as 2^-301 to within 1e-5.",
+     {C("[exponent, chunks, underflows without the exponent]", nums({"exponent", "chunks", "underflows_without_exponent"}), "eq", "[-301, 38, true]"),
+      C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-301, '<=1e-5']")}});
   return v;
 }
 

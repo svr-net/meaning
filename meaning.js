@@ -230,6 +230,17 @@ export async function loadMeaning(opts = {}) {
       try { heap().set(new Uint8Array(amps.buffer, amps.byteOffset, n), p); return JSON.parse(withStr(spec, s => text(M._qpu_check(s, p, amps.length, ms)))); }
       finally { M._free(p); }
     },
+    // The reasoning pipeline (src/qpipe.cpp): pipe.plan(options) -> plan bytes; pipe.check(options, readback, telemetry) -> the
+    // GPU's masks and decisions against the CPU fallback's run of the same plan and the classical reasoner.
+    pipe: {
+      wgsl: () => text(M._qpu_pipe_wgsl()),
+      plan: spec => { const p = withStr(spec, s => M._qpu_pipe_plan(s)); return p ? heap().slice(p, p + M._qpu_len()) : null; },
+      check: (spec, bytes, tel) => {
+        const p = M._malloc(bytes.length);
+        try { heap().set(bytes, p); return JSON.parse(withStr(spec, s => withStr(JSON.stringify(tel || {}), t => text(M._qpu_pipe_check(s, p, bytes.length, t))))); }
+        finally { M._free(p); }
+      },
+    },
   };
   return { analyze, openStore, reason, reasonLoad, qpu };
 }
