@@ -25,20 +25,25 @@ nav.side{position:sticky;top:4.6em;display:flex;flex-direction:column;gap:.1em;f
 nav.side a{color:var(--muted);text-decoration:none;padding:.4em .75em;border-radius:8px;display:flex;gap:.55em;align-items:center}
 nav.side a:hover{background:var(--soft);color:var(--fg)}nav.side a.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
 nav.side .n{display:inline-grid;place-items:center;width:1.5em;height:1.5em;border-radius:50%;background:var(--soft);font-size:.78em;font-weight:700}nav.side a.on .n{background:var(--accent);color:var(--accent-fg)}
-@media(max-width:1000px){.layout{grid-template-columns:1fr}nav.side{position:static;flex-direction:row;flex-wrap:wrap}#wsbar{margin-left:0}}
+/* one section at a time: on narrow screens the menu is a strip that stays at the top and scrolls sideways */
+@media(max-width:1000px){header.top{position:static}.layout{display:block;padding:0 .8em 1em}#wsbar{margin-left:0}html{scroll-padding-top:3.6em}
+  nav.side{position:sticky;top:0;z-index:4;flex-direction:row;overflow-x:auto;scrollbar-width:none;margin:0 -.8em 1em;padding:.45em .8em;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  nav.side::-webkit-scrollbar{display:none}nav.side a{flex:none;white-space:nowrap}}
+@media(max-width:600px){header.top .bar{padding:.5em .8em;gap:.6em}#wsbar{flex:1 1 100%;min-width:0}#wsbar select{flex:1;min-width:0}section.card{padding:1em .95em}.hero h1{font-size:1.5em}}
 main{min-width:0}
-section.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:1.3em 1.5em;margin:0 0 1.4em}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:1.3em 1.5em;margin:0 0 1.4em;overflow-wrap:break-word}
+.pager{display:flex;justify-content:space-between;gap:1em;margin-top:1.4em;padding-top:.9em;border-top:1px solid var(--line);font-size:.92em}.pager a{text-decoration:none;font-weight:600}
 section.card>h2{margin:0 0 .2em;font-size:1.35em;display:flex;align-items:center;gap:.5em}
 .lead{color:var(--muted);margin:.1em 0 1em}
 /* hero */
 .hero{background:linear-gradient(135deg,var(--accent-soft),var(--card) 60%)!important}
 .hero h1{font-size:1.9em;margin:.1em 0 .3em}.hero p{max-width:68ch}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.8em;margin:1.2em 0 .6em}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:.8em;margin:1.2em 0 .6em}
 .step{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.8em 1em}.step b{display:block;margin-bottom:.2em}
 .step .k{display:inline-grid;place-items:center;width:1.6em;height:1.6em;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-weight:700;font-size:.85em;margin-right:.4em}
 .step a{font-size:.9em;display:block;margin-top:.35em}
 /* controls */
-input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5em .65em;width:100%;transition:border-color .15s,box-shadow .15s}
+input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5em .65em;width:100%;max-width:100%;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 textarea{height:12em;resize:vertical;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
 select[size]{padding:.2em}select[size] option{padding:.25em .4em;border-radius:5px}
@@ -48,18 +53,18 @@ button:disabled{opacity:.45;cursor:not-allowed}
 button.primary,#run,#demo,#ask,#selrun,#goldrun,#r-add,#cf-new{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 button.primary:hover:not(:disabled),#run:hover:not(:disabled),#demo:hover:not(:disabled),#ask:hover:not(:disabled),#selrun:hover:not(:disabled),#goldrun:hover:not(:disabled),#r-add:hover:not(:disabled),#cf-new:hover:not(:disabled){filter:brightness(1.08);color:var(--accent-fg)}
 button.danger{color:var(--bad)}button.danger:hover:not(:disabled){border-color:var(--bad);color:var(--bad)}
-.row{display:flex;gap:.6em;align-items:center;flex-wrap:wrap}.row>input,.row>select{flex:1;min-width:12em;width:auto}.row>button{margin:0}
+.row{display:flex;gap:.6em;align-items:center;flex-wrap:wrap}.row>input,.row>select{flex:1;min-width:min(12em,100%);width:auto}.row>button{margin:0}
 .actions{display:flex;gap:.4em;align-items:center;flex-wrap:wrap;margin:.6em 0}.actions button{margin:0}.spacer{flex:1}
-.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(13em,1fr));gap:.6em .9em;margin:.6em 0}.form label{font-size:.82em;font-weight:600;color:var(--muted);display:flex;flex-direction:column;gap:.25em}.form input,.form select{padding:.4em .55em;font-weight:400}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(13em,100%),1fr));gap:.6em .9em;margin:.6em 0}.form label{font-size:.82em;font-weight:600;color:var(--muted);display:flex;flex-direction:column;gap:.25em}.form input,.form select{padding:.4em .55em;font-weight:400}
 details>summary{cursor:pointer}details.about{background:var(--soft);border-radius:10px;padding:.55em .9em;margin:.4em 0 1em}details.about summary{font-weight:600;color:var(--muted)}details.about[open] summary{margin-bottom:.4em}
 details.about ul{margin:.2em 0;padding-left:1.2em}details.about li{margin:.25em 0}
 .split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:1.2em}@media(max-width:820px){.split{grid-template-columns:1fr}}
-/* results */
-table{border-collapse:separate;border-spacing:0;width:100%;margin:.6em 0;font-size:.92em;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+/* results: a table wider than its card scrolls sideways inside it (the row box fills the card when it fits) */
+table{display:block;overflow-x:auto;margin:.6em 0;font-size:.92em;border:1px solid var(--line);border-radius:10px}table>tbody{display:table;width:100%;border-collapse:separate;border-spacing:0}
 td,th{border-bottom:1px solid var(--line);padding:.45em .65em;text-align:left;vertical-align:top}th{background:var(--soft);font-size:.85em;font-weight:600;color:var(--muted)}tr:last-child td{border-bottom:0}
 tbody tr:hover td,table tr:hover td{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
 .panel{border:1px solid var(--line);border-radius:10px;padding:.2em 1em .8em;margin:.9em 0;background:var(--card)}.panel>h3:first-child{margin-top:.7em}
-#concepts{display:grid;gap:0}
+#concepts{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
 .tag{display:inline-block;font-size:.75em;font-weight:600;padding:.08em .6em;border-radius:99px;background:color-mix(in srgb,currentColor 12%,transparent);margin-right:.35em;white-space:nowrap;vertical-align:.05em}
 .t-direct,.t-scope_overlap,.t-asserted,.t-negative,.t-definite,.t-open,.t-tail_risk,.t-miss,.t-conflicting,.t-blocking{color:var(--bad)}
 .t-scope_conditional,.t-modality,.t-standard,.t-context_difference,.t-budget,.t-optimization,.t-evidence,.t-reinforces{color:var(--info)}
@@ -230,21 +235,41 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="qpu-out"></div>
 </section>
 </main></div>
+<script>
+// One section per menu item. The address names the section shown (#s-…), or anything in one, which is then scrolled to;
+// reveal(el) shows el's section (a new history entry, so Back returns) and scrolls to el. Each section ends with links to its neighbours.
+{
+  const views = [...document.querySelectorAll('main>section')], menu = [...document.querySelectorAll('#nav a')], nav = document.getElementById('nav');
+  const link = id => menu.find(a => a.hash === '#' + id), name = v => link(v.id).lastChild.textContent;
+  views.forEach((v, i) => v.insertAdjacentHTML('beforeend', '<nav class="pager">' + (i ? `<a href="#${views[i - 1].id}">← ${name(views[i - 1])}</a>` : '<span></span>') +
+    (i + 1 < views.length ? `<a href="#${views[i + 1].id}">${name(views[i + 1])} →</a>` : '') + '</nav>'));
+  const show = v => {
+    for (const s of views) s.hidden = s !== v;
+    for (const a of menu) a.classList.toggle('on', a.hash === '#' + v.id) ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+    const a = link(v.id);
+    nav.scrollLeft = a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;  // the strip menu keeps the current item in view
+  };
+  const route = () => {
+    const t = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const v = (t && t.closest('main>section')) || views[0];
+    show(v);
+    if (t && t !== v) t.scrollIntoView({ block: 'center' }); else scrollTo({ top: 0, behavior: 'instant' });
+  };
+  window.reveal = (el, opt = { block: 'center' }) => {
+    const v = el.closest('main>section');
+    if (v && v.hidden) { history.pushState(null, '', '#' + v.id); show(v); }
+    el.scrollIntoView(opt);
+  };
+  addEventListener('hashchange', route);
+  addEventListener('popstate', route);
+  route();
+}
+</script>
 <footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser</footer>
 <script type="module">
 import { loadMeaning } from './meaning.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
-// Navigation: the link of the section in view is highlighted.
-{
-  const links = [...document.querySelectorAll('#nav a')], seen = new Map();
-  const spy = new IntersectionObserver(es => {
-    for (const e of es) seen.set(e.target.id, e.isIntersecting ? e.intersectionRatio : 0);
-    const best = [...seen].sort((a, b) => b[1] - a[1])[0];
-    if (best && best[1] > 0) for (const l of links) l.classList.toggle('on', l.getAttribute('href') === '#' + best[0]);
-  }, { threshold: [0, .1, .25, .5], rootMargin: '-70px 0px -40% 0px' });
-  for (const l of links) { const t = document.querySelector(l.getAttribute('href')); if (t) spy.observe(t); }
-}
 let analyze = null, store = null, last = null, lastText = '', reason = null, reasonLoad = null, ANALYZER = '';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tag = t => `<span class="tag t-${esc(t)}">${esc(String(t).replace(/_/g, ' '))}</span>`;
@@ -513,7 +538,7 @@ async function showReason() {
   if (st.facts) {
     $('graph-ent').onchange = e => showGraph(e.target.value);
     $('graph-hops').onchange = () => showGraph();
-    for (const b of $('impact').querySelectorAll('button.graphq')) b.onclick = () => { showGraph(b.dataset.e); $('graph').scrollIntoView({ block: 'center' }); };
+    for (const b of $('impact').querySelectorAll('button.graphq')) b.onclick = () => { showGraph(b.dataset.e); reveal($('graph')); };
     showGraph(graphEnt || topImpact);
   }
   showPerf();
@@ -565,7 +590,7 @@ function openQuery(filter) {
   for (const el of $('selform').querySelectorAll('input,select')) el.value = '';
   $('selq').value = JSON.stringify(filter);
   runQuery();
-  $('selq').scrollIntoView({ block: 'center' });
+  reveal($('selq'));
 }
 // Query: the form composes a select filter; the JSON can be edited for the filters the form does not offer.
 function queryFromForm() {
@@ -766,7 +791,7 @@ function showGolden() {
   // Ask your store / Open in Query run the case on the store above (the same answer once the demo sources are its only sources).
   // Each first switches to the case's workspace (the inference cases run in their own).
   const inWs = async r => setWorkspace(r.workspace || 'main');
-  for (const b of $('golden').querySelectorAll('button.goldask')) b.onclick = async () => { const r = goldResults[b.dataset.i]; await inWs(r); $('q').value = r.run[1]; $('ask').onclick(); $('q').scrollIntoView({ block: 'center' }); };
+  for (const b of $('golden').querySelectorAll('button.goldask')) b.onclick = async () => { const r = goldResults[b.dataset.i]; await inWs(r); $('q').value = r.run[1]; $('ask').onclick(); reveal($('q')); };
   for (const b of $('golden').querySelectorAll('button.goldsel')) b.onclick = async () => { const r = goldResults[b.dataset.i]; await inWs(r); openQuery(JSON.parse(r.run[1])); };
   for (const b of $('golden').querySelectorAll('button.goldcf')) b.onclick = async () => {
     const r = goldResults[b.dataset.i], p = reason('presets').find(x => x.id === r.run[1].slice(7));
@@ -777,7 +802,7 @@ function showGolden() {
     const r = goldResults[b.dataset.i];
     await inWs(r);
     if (!$('graph-ent') || ![...$('graph-ent').options].some(o => o.value === goldEntity(r))) { $('status').textContent = `${goldEntity(r)} is not in your store: load the demo sources first.`; return; }
-    showGraph(goldEntity(r)); $('graph').scrollIntoView({ block: 'center' });
+    showGraph(goldEntity(r)); reveal($('graph'));
   };
 }
 $('goldfail').onchange = showGolden;
@@ -829,7 +854,7 @@ async function runPreset(p) {
     $('cf-out').innerHTML = `<p><b>${esc(p.label)}</b> <small>${esc(p.expect)}</small></p>` + whatIfHtml(await store.whatIf(b));
     $('status').textContent = `Tried ${p.label} on ${b}`;
     await showBranches();
-    $('cf-out').scrollIntoView({ block: 'start' });
+    reveal($('cf-out'), { block: 'start' });
   } catch (e) { $('status').textContent = 'Preset: ' + e.message; }
 }
 function showPresets() {
@@ -946,7 +971,7 @@ $('r-try').onclick = async () => {
     await store.on(b).put(lastRule.ref, lastRule.source);
     $('cf-out').innerHTML = `<p><b>${esc(lastRule.text)}</b> <small>on branch ${esc(b)}</small></p>` + whatIfHtml(await store.whatIf(b));
     await showBranches();
-    $('cf-out').scrollIntoView({ block: 'start' });
+    reveal($('cf-out'), { block: 'start' });
   } catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
 };
 // The release and formats come from the engine (reason('version')).
