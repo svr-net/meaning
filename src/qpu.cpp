@@ -73,11 +73,16 @@ bool rparse(const std::string& s, Rat& r) {
 // ---------------------------------------------------------------- exact angles
 struct Angle {
   char kind = 'p';  // 'p': π·(p/q)·exp(k2·ln 2)·10^k10      'a': 2·acos(exp(−(p/q)·ln 2))
+                    // 's': 2·asin(√((p/q)·exp(k2·ln 2)·w)), so Ry(θ)|0⟩ has P(1) = sin²(θ/2) = (p/q)·2^k2·w and
+                    //      P(0) = 1 − that: a probability (a confidence, an edge strength) or a discount, exactly
   int64_t p = 0, q = 1;
   int32_t k2 = 0, k10 = 0;
+  double w = 1;  // kind 's': a measured weight (an edge strength, a confidence) as the reasoner holds it
+  double sin2() const { return std::min(1.0, std::max(0.0, (double)p / (double)q * std::exp(k2 * kLn2) * w)); }
   // The float, as written: products of exp(k·ln 2) and powers of ten.
   double value() const {
     if (kind == 'a') return 2 * std::acos(std::exp(-(double)p / (double)q * kLn2));
+    if (kind == 's') return 2 * std::asin(std::sqrt(sin2()));
     return kPi * ((double)p / (double)q) * std::exp(k2 * kLn2) * std::pow(10.0, k10);
   }
   // Into (−kπ, kπ] (period 2kπ): exactly, in rational arithmetic (θ/π = P/Q reduced mod 2k), where P and Q fit 100 bits;
@@ -98,6 +103,11 @@ struct Angle {
   }
   std::string exact() const {
     if (kind == 'a') return "2*acos(exp(-(" + rstr({p, q}) + ")*ln2))";
+    if (kind == 's') {
+      char b[40];
+      snprintf(b, sizeof b, "%.17g", w);
+      return "2*asin(sqrt(" + rstr({p, q}) + (k2 ? "*exp(" + std::to_string(k2) + "*ln2)" : std::string()) + (w != 1 ? std::string("*") + b : std::string()) + "))";
+    }
     std::string o = "pi*" + rstr({p, q});
     if (k2) o += "*exp(" + std::to_string(k2) + "*ln2)";
     if (k10) o += "*1e" + std::to_string(k10);
@@ -196,7 +206,7 @@ M2 matrix(const Gate& g) {
     case S: return {1, 0, 0, I};
     case T: return {1, 0, 0, std::polar(1.0, kPi / 4)};
     case RX: return {std::cos(th / 2), -I * std::sin(th / 2), -I * std::sin(th / 2), std::cos(th / 2)};
-    case RY: { const double v = g.a.kind == 'a' ? g.a.value() : th; return {std::cos(v / 2), -std::sin(v / 2), std::sin(v / 2), std::cos(v / 2)}; }
+    case RY: { const double v = g.a.kind != 'p' ? g.a.value() : th; return {std::cos(v / 2), -std::sin(v / 2), std::sin(v / 2), std::cos(v / 2)}; }
     case RZ: return {std::polar(1.0, -th / 2), 0, 0, std::polar(1.0, th / 2)};
     case P: return {1, 0, 0, std::polar(1.0, th)};
     default: return {1, 0, 0, 1};
@@ -227,9 +237,9 @@ void apply_ref(State& s, const Gate& g) {
     }
   }
 }
-State run_ref(const Circuit& c) {
+State run_ref(const Circuit& c, size_t start = 0) {  // from basis state |start⟩
   State s((size_t)1 << c.n);
-  s[0] = 1;
+  s[start] = 1;
   for (auto& g : c.g) apply_ref(s, g);
   return s;
 }
@@ -246,6 +256,7 @@ struct Step {
 };
 struct Plan {
   int n = 0, tile_bits = 0;
+  uint32_t start = 0;  // the basis state the run starts from (the INIT step's)
   bool fused = true;
   size_t raw_gates = 0, lowered = 0, u1 = 0, diag = 0, tiles = 0, tiled = 0;
   std::vector<Step> steps;
@@ -397,7 +408,7 @@ void run_steps(State& s, const Plan& p, bool parallel) {
 }
 State run_fused(const Plan& p, bool parallel = true) {
   State s((size_t)1 << p.n);
-  s[0] = 1;
+  s[p.start] = 1;
   run_steps(s, p, parallel);
   return s;
 }
@@ -408,7 +419,7 @@ State run_fused(const Plan& p, bool parallel = true) {
 // size. params: the kernel's uniform block, one 256-byte slot per step index ({step, n, S, batch}, then zeros: a dynamic
 // uniform offset selects the slot), so the page only uploads sections and issues one dispatch per step.
 // steps: batch·S records {kind, a, b, c}: 0 NOP, 1 U1 {wire, matrix}, 2 DIAG {first term, count, f32 global phase},
-//        3 TILE {first op, count}, 4 INIT. ops: TILE sub-steps (U1 or DIAG records). terms: {mask, f32 angle}.
+//        3 TILE {first op, count}, 4 INIT {start: the basis state the item starts in, 0 unless set}. ops: TILE sub-steps (U1 or DIAG records). terms: {mask, f32 angle}.
 // matrices: 8 f32 each (a, b, c, d as re, im). Angles are reduced into (−π, π] in f64 before they become f32.
 const uint32_t kPlanMagic = 0x4E4C5051u;  // "QPLN"
 const int kWG = 128, kTile = 8;
@@ -428,7 +439,7 @@ std::string encode(const std::vector<Plan>& items) {
     }
   };
   for (auto& p : items) {
-    steps.insert(steps.end(), {4u, 0u, 0u, 0u});
+    steps.insert(steps.end(), {4u, p.start, 0u, 0u});
     for (auto& s : p.steps) {
       if (s.kind == 3) {
         steps.insert(steps.end(), {3u, (uint32_t)(ops.size() / 4), (uint32_t)s.sub.size(), 0u});
@@ -520,7 +531,7 @@ bool emulate(const std::string& plan, std::vector<float>& amp) {
       for (uint32_t st = 0; st < S; st++) {
         const uint32_t* r = &steps[4 * (item * S + st)];
         switch (r[0]) {
-          case 4: a[0] = 1; break;
+          case 4: a[2 * (size_t)r[1]] = 1; break;  // INIT: basis state r[1] (0 in plans without a start)
           case 1: actor::parallel_for(N / 2, 4096, [&](size_t b, size_t e) { apply_u1(a, r[1], r[2], b, e); }); break;
           case 2: actor::parallel_for(N, 4096, [&](size_t b, size_t e) { apply_diag(a + 2 * b, b, e - b, r); }); break;
           case 3:
@@ -595,7 +606,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
   let t0 = wg.x * TS;
   let tsize = min(TS, N);
   if (st.kind == 4u) {
-    for (var k = li; k < tsize; k = k + WG) { amp[base + t0 + k] = select(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), t0 + k == 0u); }
+    for (var k = li; k < tsize; k = k + WG) { amp[base + t0 + k] = select(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), t0 + k == st.a); }
     return;
   }
   if (st.kind == 1u) {
@@ -719,6 +730,7 @@ bool parse_spec(const std::string& s, Spec& sp, std::string& why) {
   if (j.at("capsules").t == 's') sp.capsules = j.at("capsules").s;  // "store": the last set the store packaged (else the demo's); "demo"
   if (j.at("alpha").t == 's' && !rparse(j.at("alpha").s, sp.alpha)) { why = "alpha is not p/q or a decimal"; return false; }
   if (j.at("alpha").t == 'd') sp.alpha = rnorm({(int64_t)j.at("alpha").d, 1});
+  if (sp.circuit.rfind("reason.", 0) == 0) return true;  // its qubits and batch come from the kernel and the knowledge (qreason.cpp)
   if (sp.circuit != "pow2_phase" && sp.circuit != "pow2_phase_rz" && sp.circuit != "pow2_scale" && sp.circuit != "capsules") { why = "unknown circuit"; return false; }
   const int qubits = sp.n + (sp.circuit == "pow2_scale" ? 1 : 0);
   if (sp.n < 1 || qubits > kMaxQubits) { why = "n must be 1 to " + std::to_string(kMaxQubits) + " qubits in all"; return false; }
@@ -726,9 +738,16 @@ bool parse_spec(const std::string& s, Spec& sp, std::string& why) {
   if (sp.circuit != "capsules" && sp.batch < 1) sp.batch = 1;
   return true;
 }
-struct Item { Circuit c; State analytic; };
+struct Item { Circuit c; State analytic; uint32_t start = 0; };
+Plan plan_of(const Item& it, bool fuse) { Plan p = compile(it.c, fuse); p.start = it.start; return p; }
+// The reasoning kernels' circuits (src/qreason.cpp): "reason.<kernel>" (the kernel's whole truth table in one run),
+// "reason.<kernel>.batch" (the live candidates' distinct patterns, one basis state each) and "reason.guard" (guardrail
+// discounts as amplitude products, one item per statement). reason_checked decodes a GPU result and keeps its tables.
+std::vector<Item> reason_items(const Spec& sp);
+std::string reason_checked(const Spec& sp, const float* out, size_t nfloats, double ms, bool pass);
 std::vector<Item> items(const Spec& sp) {
   std::vector<Item> v;
+  if (sp.circuit.rfind("reason.", 0) == 0) return reason_items(sp);
   if (sp.circuit == "capsules") {
     std::vector<cap::Capsule> set;
     if (sp.capsules == "demo") for (auto& x : cap::demo_versions()) set.push_back(cap::build(x.commit, x.time, x.record));
@@ -760,13 +779,13 @@ std::string run_json(const Spec& sp) {
   for (auto& it : its) exact_before.push_back(exact_json(it.c));
   std::vector<Plan> fused, unfused;
   auto t0 = std::chrono::steady_clock::now();
-  for (auto& it : its) fused.push_back(compile(it.c, true));
+  for (auto& it : its) fused.push_back(plan_of(it, true));
   const double compile_ms = ms_since(t0);
-  for (auto& it : its) unfused.push_back(compile(it.c, false));
+  for (auto& it : its) unfused.push_back(plan_of(it, false));
   double e_ref_an = 0, e_fused_ref = 0, e_fused_an = 0, e_unf_ref = 0, e_f32_ref = 0, e_f32_an = 0;
   std::vector<State> refs;
   t0 = std::chrono::steady_clock::now();
-  refs = actor::parallel_map<State>(its.size(), 1, [&](size_t i) { return run_ref(its[i].c); });  // each one gate by gate
+  refs = actor::parallel_map<State>(its.size(), 1, [&](size_t i) { return run_ref(its[i].c, its[i].start); });  // each one gate by gate
   const double ref_ms = ms_since(t0);
   t0 = std::chrono::steady_clock::now();
   std::vector<State> outs;
@@ -834,7 +853,7 @@ std::string check_json(const Spec& sp, const float* out, size_t nfloats, double 
   auto its = items(sp);
   if (its.empty()) return "{\"error\":\"no circuits\"}";
   std::vector<Plan> plans;
-  for (auto& it : its) plans.push_back(compile(it.c, sp.fuse));
+  for (auto& it : its) plans.push_back(plan_of(it, sp.fuse));
   const size_t N = (size_t)1 << its[0].c.n;
   if (nfloats != its.size() * N * 2) return "{\"error\":\"result has " + std::to_string(nfloats) + " floats, want " + std::to_string(its.size() * N * 2) + "\"}";
   std::vector<float> emu;
@@ -842,7 +861,7 @@ std::string check_json(const Spec& sp, const float* out, size_t nfloats, double 
   double e_ref = 0, e_an = 0, e_emu = 0;
   size_t raw = 0, steps = 0;
   for (size_t i = 0; i < its.size(); i++) {
-    const State ref = run_ref(its[i].c);
+    const State ref = run_ref(its[i].c, its[i].start);
     e_ref = std::max(e_ref, max_err32(out + i * N * 2, ref));
     e_an = std::max(e_an, max_err32(out + i * N * 2, its[i].analytic));
     for (size_t k = 0; k < N * 2; k++) e_emu = std::max(e_emu, (double)std::fabs(out[i * N * 2 + k] - emu[i * N * 2 + k]));
@@ -854,7 +873,8 @@ std::string check_json(const Spec& sp, const float* out, size_t nfloats, double 
          ",\"raw_gates\":" + std::to_string(raw) + ",\"steps\":" + std::to_string(steps) + ",\"fusion_ratio\":" + fnum(steps ? (double)raw / steps : 0, 2) +
          ",\"ms\":" + fnum(gpu_ms) + ",\"per_circuit_ms\":" + fnum(gpu_ms / items_n, 4) + ",\"circuits_per_s\":" + fnum(gpu_ms > 0 ? 1000 * items_n / gpu_ms : 0, 1) +
          ",\"max_abs_err\":{\"vs_reference\":" + enum_(e_ref) + ",\"vs_analytic\":" + enum_(e_an) + ",\"vs_f32_emulation\":" + enum_(e_emu) + "}" +
-         ",\"pass\":" + (e_ref <= kTolF32 && e_an <= kTolF32 ? "true" : "false") + "}";
+         ",\"pass\":" + (e_ref <= kTolF32 && e_an <= kTolF32 ? "true" : "false") +
+         (sp.circuit.rfind("reason.", 0) == 0 ? reason_checked(sp, out, nfloats, gpu_ms, e_ref <= kTolF32 && e_an <= kTolF32) : std::string()) + "}";
 }
 
 std::string g_out;  // backs the exported functions' results
@@ -866,8 +886,12 @@ std::string g_out;  // backs the exported functions' results
 //   qpu.bench  ""       -> qpu.run of every spec in the suite, with the build's runtime
 //   qpu.gates  spec     -> the first circuit, gate by gate, with each angle's exact form and its reduced float
 //   qpu.wgsl   ""       -> {"wgsl": the kernel source}
+//   qpu.reason options  -> the reasoning passes in the QPU capsule space: parity with the classical reasoner, the kernels'
+//                          circuits (synthesis, fusion, tables, batches, errors), products, citations (src/qreason.cpp)
+namespace qr { std::string report(const std::string& arg); }  // src/qreason.cpp
 std::string qpu_op(const std::string& op, const std::string& arg) {
   using namespace qpu;
+  if (op == "qpu.reason") return qr::report(arg);
   if (op == "qpu.wgsl") return "{\"wgsl\":" + jquote(wgsl()) + ",\"workgroup_size\":128,\"tile_bits\":8}";
   if (op == "qpu.suite") { std::string o = "["; auto s = suite(); for (size_t i = 0; i < s.size(); i++) o += (i ? "," : "") + s[i]; return o + "]"; }
   if (op == "qpu.bench") {
@@ -910,7 +934,7 @@ const unsigned char* qpu_plan(const char* spec) {
   qpu::g_out.clear();
   if (!qpu::parse_spec(spec ? spec : "{}", sp, why)) return nullptr;
   std::vector<qpu::Plan> plans;
-  for (auto& it : qpu::items(sp)) plans.push_back(qpu::compile(it.c, sp.fuse));
+  for (auto& it : qpu::items(sp)) plans.push_back(qpu::plan_of(it, sp.fuse));
   if (plans.empty()) return nullptr;
   qpu::g_out = qpu::encode(plans);
   return (const unsigned char*)qpu::g_out.data();

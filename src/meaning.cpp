@@ -1850,6 +1850,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 #include "golden.cpp"
 #include "capsule.cpp"
 #include "qpu.cpp"
+#include "qreason.cpp"
 
 extern "C" {
 static std::string g_out;
