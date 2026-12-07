@@ -343,8 +343,9 @@ window.__goldenFault = g => {
 
 // The FineWeb-Edu picker. A site built with the sample (the build fetches it when it can) serves ./fineweb/index.json: the picker
 // lists every document; a pick loads its text verbatim into the source box under "Workspace: fineweb" and extracts it; stored, the
-// documents land in that workspace alone, its views show only them, and main's audit is exactly what it was. A site without the
-// sample must say so (MEANING_REQUIRE_FINEWEB=1 fails then).
+// documents land in that workspace alone, its views show only them, main's audit and contexts are exactly what they were, and the
+// contexts overview (which lists every workspace's) has theirs under fineweb. A site without the sample must say so
+// (MEANING_REQUIRE_FINEWEB=1 fails then).
 void fineweb_test(Page& page) {
   page.wait("document.getElementById('fwsel') || /No FineWeb-Edu samples/.test(document.getElementById('fw').textContent)", 30000, "the FineWeb-Edu picker");
   const J idx = page.js("fetch('./fineweb/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
@@ -363,7 +364,13 @@ void fineweb_test(Page& page) {
     if (opt.find(d.at("file").s) != 0 || opt.find(" \xC2\xB7 " + std::to_string((long long)d.at("bytes").d) + " B \xC2\xB7 ") == std::string::npos)
       fail("#fwsel option " + std::to_string(i) + ": " + opt);
   }
-  const std::string main_audit = page.text("#audit");
+  // Main's own audit (its summary and checks; the contexts overview under them lists every workspace's) and main's rows there.
+  const std::string main_view = "(() => { const a = document.getElementById('audit'); let t = ''; "
+                                "for (const e of a.children) { if (e.tagName === 'P' && /^Contexts\\b/.test(e.textContent)) break; t += e.textContent + '\\n'; } "
+                                "for (const r of a.querySelectorAll('tr')) if (r.cells.length > 5 && r.cells[1].textContent === 'main') t += r.textContent + '\\n'; "
+                                "return t.replace(/[ \\t]+/g, ' '); })()";
+  const std::string main_audit = page.js(main_view).s;
+  if (main_audit.find("Open conflicts") == std::string::npos) fail("main's audit, read before: " + brief(main_audit));
   const size_t picks = std::min<size_t>(2, n);
   std::vector<std::string> refs;
   for (size_t i = 0; i < picks; i++) {
@@ -385,11 +392,22 @@ void fineweb_test(Page& page) {
   page.expect("#store", {"source(s) in other workspaces not shown"});
   if (page.text("#store").find("demo/arch") != std::string::npos) fail("#store lists main's sources in the fineweb workspace");
   if (page.text("#graph-ent").find("Ledger DB") != std::string::npos) fail("#graph-ent offers main's entities in the fineweb workspace");
-  // Main: nothing aged, conflicted, broke a rule or was counted.
+  // Main: nothing aged, conflicted, broke a rule or was counted, and its contexts are as they were; the overview lists the
+  // documents' own contexts, in their workspace.
   page.select("#wssel", "main");
-  try { page.wait("__d.text('#audit') === " + jquote(main_audit), 30000, "main's audit"); }
-  catch (const Failure&) { fail("the FineWeb documents changed main's audit\n  before: " + brief(main_audit, 600) + "\n  after:  " + brief(page.text("#audit"), 600)); }
-  printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace, main's audit unchanged\n", n, picks);
+  try { page.wait(main_view + " === " + jquote(main_audit), 30000, "main's audit"); }
+  catch (const Failure&) {
+    const std::string now = page.js(main_view).s;
+    size_t at = 0;
+    while (at < main_audit.size() && at < now.size() && main_audit[at] == now[at]) at++;
+    const size_t from = at > 200 ? at - 200 : 0;
+    fail("the FineWeb documents changed main's audit at character " + std::to_string(at) + "\n  before: ..." + brief(main_audit.substr(from), 500) + "\n  after:  ..." + brief(now.substr(from), 500));
+  }
+  const J fw = page.js("[...document.querySelectorAll('#audit tr')].filter(r => r.cells.length > 5 && r.cells[1].textContent === 'fineweb').map(r => r.cells[0].textContent + ' ' + r.cells[3].textContent)");
+  size_t in_contexts = 0;
+  for (const J& r : fw.a) in_contexts += (size_t)atoi(r.s.substr(r.s.rfind(' ') + 1).c_str());
+  if (fw.t != 'a' || fw.a.empty() || in_contexts != picks) fail("the contexts overview lacks the fineweb documents: " + jstr(fw));
+  printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace (%zu context(s)), main's audit unchanged\n", n, picks, fw.a.size());
 }
 
 void page_test(Browser& br, const std::string& url) {
