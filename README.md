@@ -1,6 +1,6 @@
 # meaning
 
-**Version 1.0.0** (analyzer 11, record schema 3, snapshot format 1). The release is `kReleaseVersion` in `src/meaning.cpp`; the page shows it in its header, `meaning-cli --version` prints it, and `reason('version')` returns it with the formats.
+**Version 1.1.0** (analyzer 11, record schema 3, snapshot format 1). The release is `kReleaseVersion` in `src/meaning.cpp`; the page shows it in its header, `meaning-cli --version` prints it, and `reason('version')` returns it with the formats. 1.1.0 adds lossless [capsules](#capsules) and the [QPU simulator](#qpu-simulator-circuits-on-2n--expn-ln-2) (gate fusion, WebGPU with a CPU fallback); records, snapshots and the store are unchanged from 1.0.0.
 
 Turn raw data into reusable meaning: inspect and normalize a source, extract claims, decisions, caveats, entities and relationships, and store them with provenance.
 
