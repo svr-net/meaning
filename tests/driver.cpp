@@ -802,10 +802,11 @@ void page_test(Browser& br, const std::string& url) {
     const J q = page.js("window.__qpipe");
     if (q.at("error").t == 's') fail("QPU pipeline: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").d || !q.at("classical").d || !q.at("decisions").d || !q.at("hash").d || q.at("plan").at("uploads").d != 1 ||
-        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_rehydrated").d || q.at("masks").at("active").d < 1)
+        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_rehydrated").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
       fail("QPU pipeline: " + jstr(q));
   }
-  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Findings, rehydrated from the masks", "recommended backend"});
+  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, rehydrated from the masks",
+                          "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
   menu_test(page);

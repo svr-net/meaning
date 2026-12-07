@@ -89,6 +89,15 @@ TEST("qpipe: the demo's reasoning in one plan: every capsule's flags as the clas
   OK(D(r, "fusion.fusion_ratio") > 10);
   OK(D(r, "fusion.packed_items") > 0);
   OK(at(r, "acceptance.classical_parity").d);
+  // The conflict lifecycle across commits, from the same rows: as conflicts.history, the latency conflict closed c2..c5.
+  OK(at(r, "parity.lifecycle").d, js(at(r, "lifecycle")));
+  EQN(D(r, "lifecycle.summary.total"), D(r, "lifecycle.classical"));
+  EQN(D(r, "lifecycle.summary.closed"), 1);
+  EQN(D(r, "lifecycle.rows_differ_from_classical"), 0);
+  // Without the history lanes the plan has no lifecycle, and parity does not need one.
+  const J nh = pipe("{\"history\":false,\"timings\":false,\"citations\":0}");
+  OK(at(nh, "lifecycle").t == 'n' && at(nh, "parity.lifecycle").t == 'n');
+  OK(at(nh, "parity.all").d);
   // The fallback runs the same bytes the same way every time.
   std::string why;
   auto B = qpipe::plan_for("{\"whatif\":\"Ledger DB\"}", why);

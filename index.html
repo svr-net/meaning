@@ -1165,7 +1165,7 @@ $('qp-run').onclick = async () => {
         compute_passes: gt.compute_passes, resident: { hit: gt2.resident_hit, uploads: gt2.uploads, readbacks: gt2.readbacks, identical: again.parity.cpu_fallback.identical },
         verify: ver ? { fusion: ver.parity.fusion.pass, amps: ver.parity.gpu_amplitudes_vs_cpu, identical: ver.parity.cpu_fallback.identical } : null,
         sweep: sweep.map(x => ({ amps: x.amplitudes, exact: x.decisions_exact, cpu: x.cpu_ms, gpu: x.gpu_ms })) } : null,
-      provenance: r.provenance, masks: r.masks, crossover: tel.crossover };  // for the page test
+      provenance: r.provenance, masks: r.masks, lifecycle: r.parity.lifecycle, crossover: tel.crossover };  // for the page test
     const st = (o) => Object.entries(o).map(([k, v]) => `${esc(k.replace(/_/g, ' '))} ${ms(v)}`).join(' · ');
     $('qp-out').innerHTML =
       `<p><b>${esc(r.backend)}</b> · plan ${esc(r.plan.hash)} (${r.plan.bytes} bytes) · ${r.plan.dispatches} dispatches in ${r.plan.compute_passes} compute passes, 1 command encoder · ` +
@@ -1182,6 +1182,8 @@ $('qp-run').onclick = async () => {
       ` · guardrail products vs f64 ${errCell(r.precision.max_rel_err_vs_f64, 1e-5)} <small>(relative)</small></p>` +
       `<p>What if ${esc(r.whatif.entity)} is wrong: ${r.whatif.impact.reached} of ${r.whatif.impact.nodes} entities within ${5} hops ${yes(r.whatif.impact.levels_agree)}, ` +
       `${r.whatif.impact.statements_reached} statements reached, ${r.whatif.invalidation.invalidated} lose confidence (classical ${r.whatif.invalidation.classical}).</p>` +
+      (r.lifecycle ? `<h4>Conflict lifecycle across commits, decided on the plan's rows ${yes(r.lifecycle.identical)}</h4><ul>` + r.lifecycle.conflicts.map(c =>
+        `<li>${tag(c.status)} ${esc(c.opened)}${c.closed ? '..' + esc(c.closed) : ''}: ${esc(c.a)} | ${esc(c.b)}</li>`).join('') + '</ul>' : '') +
       `<p><small>CPU fallback ${ms(t.cpu.total_ms)} ms (${st(t.cpu.stages_ms)})${gt ? ` · WebGPU ${ms(gt.ms)} ms wall${gt.stages_ms ? ' (' + gt.stages_ms.map((v, i) => v === null ? '' : ['circuit', 'guardrails', 'rule bounds', 'impact'][i] + ' ' + ms(v)).filter(Boolean).join(' · ') + ' on the GPU)' : ''}` : ''}` +
       ` · recommended backend for this plan: <b>${esc(t.policy.recommended)}</b> (${esc(t.policy.why)}${tel.crossover !== null ? `, GPU faster from ${tel.crossover} amplitudes` : ''})</small></p>` +
       (sweep.length ? '<table><tr><th>Sweep (pair table × items)</th>' + sweep.map(x => `<th>${x.amplitudes}</th>`).join('') + '</tr><tr><td>CPU ms</td>' + sweep.map(x => `<td>${ms(x.cpu_ms)}</td>`).join('') +

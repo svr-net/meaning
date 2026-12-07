@@ -213,6 +213,45 @@ void qreason() {
   det += jstr(r.at("tables_exact")) + jstr(r.at("batches_exact")) + jstr(r.at("parity").at("all")) + jstr(r.at("guard").at("within_tolerance")) + jstr(r.at("paths").at("within_tolerance"));
   printf("# qreason digest: %s\n", hash(det).c_str());
 }
+// The single-plan pipeline (src/qpipe.cpp) over the bench corpus: every pass in one upload and one readback, run on the CPU
+// fallback (the same plan bytes the WebGPU kernel runs), then plans of growing size for the backend crossover. The digest covers
+// what every build must agree on: parity, the plan's shape and the masks' counts (not timings, nor the plan hash: its matrices
+// come from libm, which may differ in the last place between builds).
+void pipeline() {
+  const std::string out = R("qpu.pipeline", "{\"citations\":0,\"verify\":true}");
+  Parser p(out);
+  J r = p.all();
+  if (r.at("error").t == 's') { printf("qpu pipeline: %s\n", r.at("error").s.c_str()); return; }
+  const J &pl = r.at("plan"), &fu = r.at("fusion"), &pa = r.at("parity"), &cpu = r.at("telemetry").at("cpu"), &lc = r.at("lifecycle");
+  printf("qpu pipeline: %s capsules, %s decision rows, %s dispatches in %s compute passes, %s upload, %s readback; %s gates -> %s state passes (%sx, %s tiles)\n",
+         jnum(pl.at("capsules").d).c_str(), jnum(pl.at("decision_rows").d).c_str(), jnum(pl.at("dispatches").d).c_str(), jnum(pl.at("compute_passes").d).c_str(),
+         jnum(pl.at("uploads").d).c_str(), jnum(pl.at("readbacks").d).c_str(), jnum(fu.at("raw_gates").d).c_str(), jnum(fu.at("state_passes").d).c_str(),
+         jnum(fu.at("fusion_ratio").d).c_str(), jnum(fu.at("tiles").d).c_str());
+  printf("  parity: classical %s, decisions %s, sparse %s, lifecycle %s, fusion %s (fused vs unfused %.1e, vs analytic %.1e); all %s\n",
+         pa.at("classical").at("identical").d ? "identical" : "MISMATCH", r.at("decisions").at("exact").d ? "exact" : "MISMATCH",
+         pa.at("sparse").at("decisions_identical").d ? "identical" : "MISMATCH", pa.at("lifecycle").t == 'b' ? (pa.at("lifecycle").d ? "identical" : "MISMATCH") : "off",
+         pa.at("fusion").at("pass").d ? "pass" : "FAIL", pa.at("fusion").at("max_abs_err").at("fused_vs_unfused").d, pa.at("fusion").at("max_abs_err").at("fused_vs_analytic").d,
+         pa.at("all").d ? "true" : "FALSE");
+  printf("  cpu fallback %.2f ms:", cpu.at("total_ms").d);
+  for (auto& kv : cpu.at("stages_ms").o) printf(" %s %.2f", kv.first.c_str(), kv.second.d);
+  printf("; record %.2f ms, build %.2f ms; amplitudes %s\n", r.at("telemetry").at("record_ms").d, r.at("telemetry").at("build_ms").d, jnum(pl.at("amp_peak").d).c_str());
+  std::string det = jstr(pa.at("all")) + jstr(pa.at("classical").at("identical")) + jstr(r.at("decisions").at("exact")) + jstr(pa.at("fusion").at("pass")) + " " +
+                    jnum(pl.at("capsules").d) + " " + jnum(pl.at("decision_rows").d) + " " + jnum(pl.at("compute_passes").d) + " " + jstr(r.at("masks")) + " " +
+                    (lc.t == 'o' ? jstr(lc.at("summary")) + jstr(lc.at("identical")) : std::string("null")) + "\n";
+  printf("  %-6s %11s %10s %10s\n", "items", "amplitudes", "dispatches", "cpu ms");
+  for (int items : {1, 16, 256, 1024}) {
+    const std::string so = R("qpu.pipeline", "{\"sweep\":" + std::to_string(items) + "}");
+    Parser q(so);
+    J s = q.all();
+    printf("  %-6d %11s %10s %10.2f%s\n", items, jnum(s.at("amplitudes").d).c_str(), jnum(s.at("dispatches").d).c_str(), s.at("cpu_ms").d, s.at("decisions_exact").d ? "" : "  MISMATCH");
+    det += std::to_string(items) + " " + jnum(s.at("amplitudes").d) + " " + jstr(s.at("decisions_exact")) + "\n";
+  }
+  const std::string to = R("qpu.telemetry", "");
+  Parser t(to);
+  J tj = t.all();
+  printf("  crossover: %s (default %s amplitudes)\n", tj.at("crossover").t == 'd' ? jnum(tj.at("crossover").d).c_str() : "not measured on a GPU here", jnum(tj.at("default_crossover").d).c_str());
+  printf("# qpipe digest: %s\n", hash(det).c_str());
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -222,5 +261,6 @@ int main(int argc, char** argv) {
   page(n);
   qpu_capsules();
   qreason();
+  pipeline();
   return 0;
 }

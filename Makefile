@@ -8,7 +8,7 @@ LIBGIT2 ?= /opt/libgit2
 native: build/meaning
 build/meaning: $(ENGINE)
 	mkdir -p build && $(CXX) $(CXXFLAGS) -DMEANING_MAIN src/meaning.cpp -o $@
-build/run: $(ENGINE) tests/run.cpp tests/check.hpp tests/analyzer_test.cpp tests/reason_test.cpp tests/golden_test.cpp tests/corpus_test.cpp tests/capsule_qpu_test.cpp tests/qreason_test.cpp tests/docs.hpp
+build/run: $(ENGINE) tests/run.cpp tests/check.hpp tests/analyzer_test.cpp tests/reason_test.cpp tests/golden_test.cpp tests/corpus_test.cpp tests/capsule_qpu_test.cpp tests/qreason_test.cpp tests/qpipe_test.cpp tests/docs.hpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/run.cpp -o $@
 build/bench: $(ENGINE) tests/bench.cpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/bench.cpp -o $@
