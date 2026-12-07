@@ -4,7 +4,8 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
-# Least privilege: every job can only read the repository; only deploy can publish Pages (pages + OIDC token).
+# Least privilege: every job can only read the repository; only deploy can publish Pages (pages + OIDC token), and only release
+# (after a green push to the default branch) can write to the repository, to make tags and releases.
 # Actions are pinned to commit SHAs (a tag can be moved; a commit cannot), with the release in a comment.
 # Dependabot (.github/dependabot.yml) proposes upgrades weekly; by hand, resolve the release's commit
 # (git ls-remote --tags <repo>) and change SHA and comment together.
@@ -130,3 +131,35 @@ jobs:
         env:
           PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
         run: build/driver page "$PAGE_URL"
+  release:
+    # A release per version, made by the repository's own token: after a push to the default branch is built, deployed and
+    # passes e2e, each version of the release constant (kReleaseVersion in src/meaning.cpp) without a GitHub release gets the tag
+    # v<version> on the commit that first set it and a release with notes generated from the merged PRs (.github/release.sh).
+    # Bump the version in a PR; once it is merged and green, it is released. The only job that can write to the repository.
+    needs: e2e
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.e2e.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # tags and releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the release constant's history: each version's first commit
+          persist-credentials: false  # nothing is pushed: the release (and its tag) is made through the REST API
+      - name: Tag and release each new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/release.sh
+  release-plan:
+    # On a PR, what the release job will do once it is merged (read-only; it creates nothing).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh .github/release.sh --plan
