@@ -3,6 +3,7 @@
 // import) moves knowledge between it and the page. Build: make cli LIBGIT2=<native libgit2 prefix>.
 //
 //   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] COMMAND [ARGS]
+//     --version                the release, analyzer, record schema and snapshot format
 //     put REF [FILE]           store a source (FILE, or stdin); prints the commit or "unchanged"
 //     get REF | source REF     the latest analysis (JSON) / the raw source
 //     list                     every source's latest analysis, one JSON per line
@@ -49,6 +50,10 @@ bool write_file(const std::string& path, const std::string& data) {
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const char* env = getenv("MEANING_REPO");
   std::string repo = env && *env ? env : ".meaning", branch, workspace;
+  if (!args.empty() && (args[0] == "--version" || args[0] == "version")) {
+    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot " + std::to_string(kSnapshotVersion) + ")\n";
+    return 0;
+  }
   while (!args.empty() && args[0].size() > 2 && args[0].compare(0, 2, "--") == 0) {
     const std::string flag = args[0];
     if (args.size() < 2 || (flag != "--repo" && flag != "--branch" && flag != "--workspace")) { err = "unknown option " + flag + "\n" + kUsage; return 2; }

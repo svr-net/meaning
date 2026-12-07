@@ -821,7 +821,7 @@ const char* store_merge(const char* branch, int force) {
 // whichever build wrote it (wasm in the page, or the native CLI), so it moves knowledge between browsers, machines and git.
 namespace {
 constexpr const char* kSnapshotFormat = "meaning-snapshot";
-constexpr int kSnapshotVersion = 1;
+constexpr int kSnapshotVersion = 1;  // also in reason("version")
 const char* kB64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 std::string b64(const std::string& in) {
   std::string o;
