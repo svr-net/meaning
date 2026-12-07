@@ -130,11 +130,14 @@ TEST("qpipe: the plan's bytes: header, one contiguous upload (prog, work, params
 
 TEST("qpipe: fused vs unfused vs f64 reference vs analytic exp(n ln 2): max_abs_err <= 1e-5 in f32; unfused plan, same flags") {
   ingest();
-  const J v = pipe("{\"verify\":true,\"timings\":false}");
+  const J v = pipe("{\"verify\":true,\"timings\":false,\"citations\":0}");
+  for (auto k : {"fused_vs_unfused", "fused_vs_reference", "fused_vs_analytic"}) EQ(at(v, std::string("parity.fusion.max_abs_err.") + k), "'<=1e-5'");  // timings off: tolerances
+  EQ(at(v, "telemetry.environment"), "null"); EQ(at(v, "plan.hash"), "null");
+  const J vt = pipe("{\"verify\":true,\"citations\":0}");
   OK(at(v, "parity.fusion.pass").d, js(at(v, "parity.fusion")));
-  OK(D(v, "parity.fusion.max_abs_err.fused_vs_unfused") <= 1e-5);
-  OK(D(v, "parity.fusion.max_abs_err.fused_vs_reference") <= 1e-5);
-  OK(D(v, "parity.fusion.max_abs_err.fused_vs_analytic") <= 1e-5);
+  OK(D(vt, "parity.fusion.max_abs_err.fused_vs_unfused") <= 1e-5);
+  OK(D(vt, "parity.fusion.max_abs_err.fused_vs_reference") <= 1e-5);
+  OK(D(vt, "parity.fusion.max_abs_err.fused_vs_analytic") <= 1e-5);
   OK(D(v, "parity.fusion.segments") >= 5);
   std::string why;
   auto F = qpipe::plan_for("{}", why), U = qpipe::plan_for("{\"fuse\":false}", why);

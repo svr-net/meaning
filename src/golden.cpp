@@ -918,20 +918,19 @@ std::vector<Case> cases() {
      "The fused plan (DAG tiles in workgroup memory) against the same plan unfused, an f64 reference executor and the analytic 2^(-k/2) = exp(-(k/2) ln 2) of the guardrail "
      "circuits' basis states: every amplitude within 1e-5 in f32.",
      {C("pass", field("parity.fusion.pass"), "eq", "true"),
-      C("[fused vs unfused, vs reference, vs analytic] under 1e-5", [yes](const J& r) {
-        J o = list(); for (auto k : {"fused_vs_unfused", "fused_vs_reference", "fused_vs_analytic"}) o.a.push_back(yes(at(r, std::string("parity.fusion.max_abs_err.") + k).d <= 1e-5)); return o; },
-        "eq", "[true, true, true]")});
+      C("max_abs_err [fused vs unfused, vs reference, vs analytic]", nums({"parity.fusion.max_abs_err.fused_vs_unfused", "parity.fusion.max_abs_err.fused_vs_reference", "parity.fusion.max_abs_err.fused_vs_analytic"}),
+        "eq", "['<=1e-5', '<=1e-5', '<=1e-5']")});
   cp("qp-chunked", "With a 2,048-amplitude budget, does the pipeline chunk and still agree?", "{\"amp_budget\":2048,\"timings\":false,\"citations\":0}",
      "A capped dense state: segments run in chunks that reuse the state buffers once their results are read, so the peak is one item, the 15-qubit classify "
      "kernel's 2^15 amplitudes (285,232 unchunked); the masks are the same as unchunked.",
      {C("chunked", [yes](const J& r) { return yes(at(r, "plan.chunks").d > 1); }, "eq", "true"), C("peak amplitudes: one 15-qubit item", field("plan.amp_peak"), "eq", "32768"),
       C("parity", field("parity.all"), "eq", "true"),
       C("[conflict, open, definite, possible]", nums({"masks.conflict", "masks.conflict_open", "masks.breach_definite", "masks.breach_possible"}), "eq", "[7, 4, 2, 2]")});
-  v.push_back({"qp-scaled", "QPU pipeline", "Does a product of 300 factors of 0.5 survive in f32?", {"qpu.pipeline.scaled", "{\"factors\":300}"},
+  v.push_back({"qp-scaled", "QPU pipeline", "Does a product of 300 factors of 0.5 survive in f32?", {"qpu.pipeline.scaled", "{\"factors\":300,\"timings\":false}"},
      "0.5^301 is far below f32's range: multiplied plainly it underflows to 0. The guardrail pass keeps a mantissa and an exponent (frexp) per chunk of factors, "
      "so the product comes back as 2^-301 to within 1e-5.",
      {C("[exponent, chunks, underflows without the exponent]", nums({"exponent", "chunks", "underflows_without_exponent"}), "eq", "[-301, 38, true]"),
-      C("relative error under 1e-5", [yes](const J& r) { return yes(at(r, "rel_err").d <= 1e-5); }, "eq", "true")}});
+      C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-301, '<=1e-5']")}});
   return v;
 }
 

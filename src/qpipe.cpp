@@ -1697,7 +1697,8 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
   for (int k = 1; k < (int)NPASS; k++) if (b.per_pass[k]) { pp += std::string(first ? "" : ",") + "\"" + kPassNames[k] + "\":" + std::to_string(b.per_pass[k]); first = false; }
   pp += "}";
   const size_t state_passes = b.state_passes;
-  out += ",\"plan\":{\"version\":2,\"hash\":\"" + hex64(B.hash) + "\",\"bytes\":" + std::to_string(B.bytes.size()) + ",\"dispatches\":" + std::to_string(b.disp.size()) +
+  // With timings off the answer is the same in every build: no plan hash, environment or policy, errors as within tolerance.
+  out += ",\"plan\":{\"version\":2,\"hash\":" + (on ? "\"" + hex64(B.hash) + "\"" : std::string("null")) + ",\"bytes\":" + std::to_string(B.bytes.size()) + ",\"dispatches\":" + std::to_string(b.disp.size()) +
          ",\"compute_passes\":" + std::to_string(nstages) + ",\"command_encoders\":1,\"submits\":1,\"uploads\":1,\"readbacks\":1,\"mid_pipeline_host_syncs\":0" +
          ",\"prog_bytes\":" + std::to_string(b.prog.size() * 4) + ",\"work_bytes\":" + std::to_string(b.work.size() * 4) + ",\"state_bytes\":" + std::to_string((size_t)B.amps * 16) +
          ",\"amp_budget\":" + std::to_string(b.budget) + ",\"amp_peak\":" + std::to_string(B.amps) + ",\"chunks\":" + std::to_string(b.chunks) + ",\"segments\":" + std::to_string(b.segments) +
@@ -1769,8 +1770,9 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
             ",\"nnz_peak\":" + std::to_string(sp.nnz_peak) + ",\"dense_switches\":" + std::to_string(sp.dense) + "}";
   if (o.verify) {
     const Fusion f = fusion_check(o);
-    parity += ",\"fusion\":{\"segments\":" + std::to_string(f.segs) + ",\"items_checked\":" + std::to_string(f.items) + ",\"max_abs_err\":{\"fused_vs_unfused\":" + qpu::enum_(f.fu) +
-              ",\"fused_vs_reference\":" + qpu::enum_(f.ref) + ",\"fused_vs_analytic\":" + qpu::enum_(f.an) + "},\"tolerance\":1e-5,\"pass\":" + (f.ok ? "true" : "false") + "}";
+    auto err = [on](double x) { return on ? qpu::enum_(x) : std::string(x <= 1e-5 ? "\"<=1e-5\"" : "\">1e-5\""); };
+    parity += ",\"fusion\":{\"segments\":" + std::to_string(f.segs) + ",\"items_checked\":" + std::to_string(f.items) + ",\"max_abs_err\":{\"fused_vs_unfused\":" + err(f.fu) +
+              ",\"fused_vs_reference\":" + err(f.ref) + ",\"fused_vs_analytic\":" + err(f.an) + "},\"tolerance\":1e-5,\"pass\":" + (f.ok ? "true" : "false") + "}";
     if (gpu_amps) {  // the GPU's amplitudes against the fallback's
       double e = 0;
       size_t at = 0;
@@ -1780,7 +1782,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
         for (size_t k = 0; k < nf && at + k < gpu_amp_floats; k++) e = std::max(e, (double)std::fabs(gpu_amps[at + k] - c[k]));
         at += nf;
       }
-      parity += ",\"gpu_amplitudes_vs_cpu\":" + qpu::enum_(e);
+      parity += ",\"gpu_amplitudes_vs_cpu\":" + err(e);
     }
   }
   const Lifecycle life = lifecycle(B, w);
@@ -1794,11 +1796,11 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
   first = true;
   for (int k = 1; k < (int)NPASS; k++) if (b.per_pass[k]) { passes += std::string(first ? "" : ",") + "\"" + kPassNames[k] + "\":" + ms(cpu.pass_ms[k], on); first = false; }
   passes += "}";
-  out += ",\"telemetry\":{\"environment\":{\"build\":" + jquote(build_mode()) + ",\"simd\":" + jquote(simd_mode()) + ",\"workers\":" + std::to_string(actor::workers()) + "}" +
+  out += ",\"telemetry\":{\"environment\":" + (on ? "{\"build\":" + jquote(build_mode()) + ",\"simd\":" + jquote(simd_mode()) + ",\"workers\":" + std::to_string(actor::workers()) + "}" : std::string("null")) +
          ",\"record_ms\":" + ms(B.record_ms, on) + ",\"build_ms\":" + ms(B.build_ms, on) + ",\"cpu\":{\"total_ms\":" + ms(cpu.total_ms, on) + ",\"stages_ms\":" + stage_json(cpu.stage_ms, on) +
          ",\"passes_ms\":" + passes + ",\"dispatches\":" + std::to_string(cpu.dispatches) + ",\"workgroups\":" + std::to_string(cpu.workgroups) + "}";
   if (!gpu_tel.empty()) out += ",\"gpu\":" + gpu_tel;
-  out += ",\"policy\":" + policy_json(B.amps, !gpu_tel.empty()) + "}";
+  out += ",\"policy\":" + (on ? policy_json(B.amps, !gpu_tel.empty()) : std::string("null")) + "}";
   // The lanes' outcomes as the reasoner states them: updates, conflicts and their status, breaches, what the what-if lowers.
   {
     const char* const kStatus[] = {"open", "resolved", "context_difference", "closed"};
@@ -1908,6 +1910,7 @@ std::string op(const std::string& name, const std::string& arg) {
     J j = p.all();
     const int n = j.at("factors").t == 'd' ? (int)j.at("factors").d : 300;
     const double f = j.at("factor").t == 'd' ? j.at("factor").d : 0.5, base = j.at("base").t == 'd' ? j.at("base").d : 0.5;
+    const bool on = j.at("timings").t != 'b' || j.at("timings").d != 0;  // off: the same answer in every build
     if (n < 1 || n > 4096 || !(f > 0 && f <= 1) || !(base > 0 && base <= 1)) return "{\"error\":\"factors 1-4096, factor and base in (0, 1]\"}";
     auto B = build_scaled(n, f, base);
     const Run r = execute(B->bytes);
@@ -1917,8 +1920,8 @@ std::string op(const std::string& name, const std::string& arg) {
     for (int i = 0; i < n; i++) naive *= (float)f;
     const double le = std::log2(base) + n * std::log2(f), lv = std::log2((double)m) + e;  // log2 of the exact product and of what came back
     return "{\"factors\":" + std::to_string(n) + ",\"factor\":" + jnum(f) + ",\"base\":" + jnum(base) + ",\"chunks\":" + std::to_string(B->guards[0].chunks) +
-           ",\"mantissa\":" + jnum(m) + ",\"exponent\":" + std::to_string(e) + ",\"log2\":" + qpu::fnum(lv, 6) + ",\"log2_exact\":" + qpu::fnum(le, 6) +
-           ",\"rel_err\":" + qpu::enum_(std::fabs(std::exp2(lv - le) - 1)) + ",\"f32_plain_product\":" + jnum(naive) + ",\"underflows_without_exponent\":" + (naive == 0 ? "true" : "false") + "}";
+           ",\"mantissa\":" + (on ? jnum(m) : std::string("null")) + ",\"exponent\":" + std::to_string(e) + ",\"log2\":" + qpu::fnum(lv, on ? 6 : 3) + ",\"log2_exact\":" + qpu::fnum(le, on ? 6 : 3) +
+           ",\"rel_err\":" + (on ? qpu::enum_(std::fabs(std::exp2(lv - le) - 1)) : std::string(std::fabs(std::exp2(lv - le) - 1) <= 1e-5 ? "\"<=1e-5\"" : "\">1e-5\"")) + ",\"f32_plain_product\":" + jnum(naive) + ",\"underflows_without_exponent\":" + (naive == 0 ? "true" : "false") + "}";
   }
   std::string why;
   auto B = plan_for(arg, why);

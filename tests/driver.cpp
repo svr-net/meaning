@@ -910,7 +910,10 @@ void gpu_test(Browser& br, const std::string& url) {
   }
   page.expect("#qr-note", {"10 passes on webgpu", "same answers, within tolerance"});
   // The pipeline on the GPU: one upload, one submit, one readback; identical masks and work words to the CPU fallback's run of
-  // the same bytes; a resident re-run uploads nothing; verify mode's amplitudes and the fusion check within 1e-5.
+  // the same bytes; a resident re-run uploads nothing; verify mode's amplitudes and the fusion check within 1e-5. Over the demo,
+  // so the plan carries the whole program: every capsule's lanes, the what-if and the conflict lifecycle across commits.
+  page.click("#demo");
+  page.wait("document.getElementById('status').textContent === 'Demo sources stored.'", 60000, "the demo sources (WebGPU)");
   page.click("#qp-run");
   page.wait("window.__qpipe", 300000, "QPU pipeline on WebGPU");
   {
@@ -919,11 +922,12 @@ void gpu_test(Browser& br, const std::string& url) {
     const J& g = q.at("gpu");
     if (q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || !q.at("hash").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
         g.at("uploads").d != 1 || g.at("readbacks").d != 1 || g.at("submits").d != 1 || g.at("map_async").d != 1 || !g.at("resident").at("hit").d || g.at("resident").at("uploads").d != 0 ||
-        g.at("resident").at("readbacks").d != 1 || !g.at("resident").at("identical").d || !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !g.at("verify").at("identical").d)
+        g.at("resident").at("readbacks").d != 1 || !g.at("resident").at("identical").d || !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !g.at("verify").at("identical").d ||
+        q.at("plan").at("capsules").d < 40 || q.at("plan").at("compute_passes").d != 4 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d || !q.at("decisions").d)
       fail("QPU pipeline on WebGPU: " + jstr(q));
     for (const J& x : g.at("sweep").a) if (!x.at("exact").d) fail("QPU pipeline sweep on WebGPU: " + jstr(x));
-    printf("#   pipeline: %.0f dispatches in %.0f compute passes, 1 upload, 1 readback; masks identical to the CPU fallback; resident re-run uploads %.0f; GPU amplitudes vs CPU %.1e\n",
-           q.at("plan").at("dispatches").d, g.at("compute_passes").d, g.at("resident").at("uploads").d, g.at("verify").at("amps").d);
+    printf("#   pipeline: %.0f capsules, %.0f dispatches in %.0f compute passes, 1 upload, 1 readback; masks, rows and lifecycle identical to the CPU fallback; resident re-run uploads %.0f; GPU amplitudes vs CPU %.1e\n",
+           q.at("plan").at("capsules").d, q.at("plan").at("dispatches").d, g.at("compute_passes").d, g.at("resident").at("uploads").d, g.at("verify").at("amps").d);
     for (const J& x : g.at("sweep").a) printf("#   sweep %7.0f amplitudes: CPU %.2f ms, GPU %.2f ms\n", x.at("amps").d, x.at("cpu").d, x.at("gpu").d);
   }
   page.expect("#qp-note", {"on webgpu", "identical masks, within tolerance"});
