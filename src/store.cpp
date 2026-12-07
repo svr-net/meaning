@@ -142,6 +142,7 @@ struct VersionIndex {
 };
 VersionIndex g_vi;
 
+std::string hexof(const git_oid* id) { char h[GIT_OID_MAX_HEXSIZE + 1]; git_oid_tostr(h, sizeof h, id); return h; }
 std::string oid_key(const git_oid* id) { return std::string((const char*)id->id, GIT_OID_MAX_SIZE); }
 // source.hash of the record blob `id`, "" if it has none (or is not a readable blob).
 const std::string& blob_source_hash(const git_oid* id) {
@@ -424,32 +425,28 @@ const char* store_source(const char* ref) {
   return head_file(base_for(ref) + ".src");
 }
 
-// Replaces the reasoner's knowledge with the store's history: every version of every source, oldest first (in commit order,
-// so a reload reasons exactly as the session that made the commits did), each with its commit and time. A version's record
-// is the last analysis the store held of it: for the latest version HEAD's, so current knowledge is what store_get gives
-// (re-analyses included), and for an older one the record the next version replaced. Records are parsed once, here, with
-// no JSON round trip through JS. Returns the reasoner's stats JSON.
-const char* store_reason_load() {
-  if (!g_repo) { g_err = "store not open"; return nullptr; }
-  reason_impl("reset", "");
+}  // extern "C"
+namespace {
+// Every version of every source on the current branch, oldest first (in commit order; tree order within a commit), each
+// with its commit and time and the record it had: the last analysis the store held of it (for the latest version HEAD's,
+// so re-analyses count; for an older one the record the next version replaced), with that record blob's id. A record no
+// version accounts for (history that could not be read) comes last, without a commit. Sets g_last_commit.
+struct HistRec { std::string json, commit, blob; long long time = 0; };
+bool collect_history(std::vector<HistRec>& out) {
   g_last_commit.clear();
   git_commit* head; git_tree* head_tree;
   const int rc = load_head(&head, &head_tree);
-  if (rc < 0) return nullptr;
-  if (rc > 0) return ret(reason_impl("stats", ""));
+  if (rc < 0) return false;
+  if (rc > 0) return true;  // an empty store
   const bool ok = index_update(git_commit_id(head));
   if (ok) {
     struct Step { long long seq; const std::string* base; size_t i; };
     std::vector<Step> steps;
     for (auto& kv : g_vi.by_base) for (size_t i = 0; i < kv.second.size(); i++) steps.push_back({kv.second[i].seq, &kv.first, i});
     std::sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) { return a.seq != b.seq ? a.seq < b.seq : *a.base < *b.base; });  // tree order within a commit
-    // Three stages: read every version's record from git (libgit2: this thread), parse them all in one parallel kernel, then
-    // add them to the reasoner in history order.
-    struct Load { std::string json, commit; long long time; J rec; };
-    std::vector<Load> loads;
     auto add = [&](const git_oid* record, const std::string& commit, long long time) {
-      Load l{"", commit, time, J()};
-      if (read_blob(record, l.json)) loads.push_back(std::move(l));
+      HistRec h{"", commit, hexof(record), time};
+      if (read_blob(record, h.json)) out.push_back(std::move(h));
     };
     for (const Step& st : steps) {
       const auto& vs = g_vi.by_base[*st.base];
@@ -457,22 +454,35 @@ const char* store_reason_load() {
       git_oid record = v.record, at_head;
       if (st.i + 1 < vs.size()) { if (vs[st.i + 1].has_before) record = vs[st.i + 1].before; }
       else if (entry_id(head_tree, *st.base + ".json", &at_head)) record = at_head;
-      char hex[GIT_OID_MAX_HEXSIZE + 1];
-      git_oid_tostr(hex, sizeof hex, &v.commit);
+      const std::string hex = hexof(&v.commit);
       add(&record, hex, v.time);
       g_last_commit = hex;
     }
-    // A record no version accounts for (history that could not be read) is still known, without a commit, as before.
     for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
       const git_tree_entry* e = git_tree_entry_byindex(head_tree, i);
       const std::string name = git_tree_entry_name(e);
       if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) add(git_tree_entry_id(e), "", 0);
     }
-    actor::parallel_for(loads.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Parser p(loads[i].json); loads[i].rec = p.val(); } });
-    for (auto& l : loads) if (l.rec.t == 'o') add_record(g_kb, l.rec, l.commit, (long)l.time);
   }
   git_tree_free(head_tree); git_commit_free(head);
-  return ok ? ret(reason_impl("stats", "")) : nullptr;
+  return ok;
+}
+}  // namespace
+extern "C" {
+
+// Replaces the reasoner's knowledge with the store's history (collect_history), so a reload reasons exactly as the
+// session that made the commits did. Three stages: read every version's record from git (libgit2: this thread), parse them
+// all in one parallel kernel, then add them to the reasoner in history order. Records are parsed once, here, with no JSON
+// round trip through JS. Returns the reasoner's stats JSON.
+const char* store_reason_load() {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  reason_impl("reset", "");
+  std::vector<HistRec> loads;
+  if (!collect_history(loads)) return nullptr;
+  std::vector<J> recs(loads.size());
+  actor::parallel_for(loads.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Parser p(loads[i].json); recs[i] = p.val(); } });
+  for (size_t i = 0; i < loads.size(); i++) if (recs[i].t == 'o') add_record(g_kb, recs[i], loads[i].commit, (long)loads[i].time);
+  return ret(reason_impl("stats", ""));
 }
 
 // Iterator over the latest JSON of every source. Pull with store_next() until it returns NULL.
@@ -520,7 +530,6 @@ const char* store_next() {
 
 // ---- counterfactual branches ----
 namespace {
-std::string hexof(const git_oid* id) { char h[GIT_OID_MAX_HEXSIZE + 1]; git_oid_tostr(h, sizeof h, id); return h; }
 std::string jarr(const std::vector<std::string>& v) { std::string o = "["; for (size_t i = 0; i < v.size(); i++) o += (i ? "," : "") + q(v[i]); return o + "]"; }
 bool valid_branch(const std::string& name) {
   int ok = 0;
@@ -976,5 +985,58 @@ const char* store_import_end() {
   }
   return ret("{\"imported\":" + std::to_string(imported) + ",\"unchanged\":" + std::to_string(unchanged) + ",\"versions\":" + std::to_string(entries.size()) +
              ",\"commit\":" + q(last) + ",\"from\":" + header + "}");
+}
+}  // extern "C"
+
+// ---- capsules (src/capsule.cpp): every version on the branch, packaged losslessly ----
+namespace {
+std::string branch_head_hex() {
+  git_oid id;
+  return git_reference_name_to_id(&id, g_repo, cur_ref().c_str()) == 0 ? hexof(&id) : "";
+}
+std::string capsules_header(size_t n, const char* encoding) {
+  return "{\"format\":\"meaning-capsules\",\"version\":1,\"encoding\":\"" + std::string(encoding) + "\",\"branch\":" + q(g_branch.empty() ? head_branch() : g_branch) +
+         ",\"head\":" + q(branch_head_hex()) + ",\"capsules\":" + std::to_string(n) + ",\"analyzer\":" + q(kAnalyzerVersion) + "}";
+}
+}  // namespace
+
+extern "C" {
+// Every version of every source on the current branch as capsules, in history order (as store_reason_load replays them):
+// format 0, JSON Lines (a header line, then one capsule per line); 1, the wire format (a packed list, "MCAL"; length:
+// store_ret_len()). The set is also the batch the QPU's capsule circuits run (qpu.run with circuit "capsules").
+const char* store_capsules(int format) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  std::vector<HistRec> hs;
+  if (!collect_history(hs)) return nullptr;
+  std::vector<cap::Capsule> cs;
+  for (auto& h : hs) cs.push_back(cap::build(h.commit, h.time, h.json));
+  cap::last_set() = cs;
+  if (format == 1) {
+    std::vector<std::string> wires;
+    for (auto& c : cs) wires.push_back(cap::to_wire(c));
+    return ret(cap::pack(wires));
+  }
+  std::string o = capsules_header(cs.size(), "json") + "\n";
+  for (auto& c : cs) o += cap::to_json(c) + "\n";
+  return ret(o);
+}
+
+// The capsule round trip over the branch: every version is encoded both ways, decoded and verified (its record's bytes,
+// its record id against the blob id libgit2 holds, its provenance index and multivector), and a reasoner rehydrated from
+// the wire capsules must answer every probe exactly as one loaded from the store. The reasoner's own state is not touched.
+const char* store_capsule_check() {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  std::vector<HistRec> hs;
+  if (!collect_history(hs)) return nullptr;
+  std::vector<cap::Version> vs;
+  size_t git_ids = 0;
+  for (auto& h : hs) {
+    vs.push_back({h.commit, h.time, h.json});
+    git_ids += cap::git_blob_id(h.json) == h.blob;
+  }
+  cap::Check ck = cap::check_versions(vs);
+  cap::last_set() = ck.rehydrated;
+  const std::string body = cap::check_json(ck);
+  return ret("{\"branch\":" + q(g_branch.empty() ? head_branch() : g_branch) + ",\"head\":" + q(branch_head_hex()) + ",\"git_blob_ids\":" + std::to_string(git_ids) + "," + body.substr(1));
 }
 }  // extern "C"

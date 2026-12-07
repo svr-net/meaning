@@ -15,6 +15,11 @@
 //     whatif NAME | merge NAME [--force]
 //     reason OP [ARG...]       any reasoner op (as reason(op, ...args) on the page) over the branch's history
 //     ask QUESTION...          reason ask, with the words joined
+//     capsules [--wire] [FILE] every version on the branch as capsules: JSON Lines, or the binary wire format (a packed list)
+//     capsule-check            round-trip every version through both encodings and check the rehydrated reasoning
+//     rehydrate FILE           read capsules (JSON Lines, wire, or base64 wire lines), verify each, print each record exactly
+//     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON), or the benchmark suite; capsule
+//                              circuits run the branch's capsules
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -26,7 +31,8 @@ const char* kUsage =
     "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] COMMAND [ARGS]\n"
     "commands: put REF [FILE] | get REF | source REF | list | log REF | reanalyze [REF] | export [FILE] | import [FILE]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
-    "          reason OP [ARG...] | ask QUESTION...\n";
+    "          reason OP [ARG...] | ask QUESTION...\n"
+    "          capsules [--wire] [FILE] | capsule-check | rehydrate FILE | qpu SPEC | qpu-bench\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -126,6 +132,37 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "delete-branch" && need(1, 1)) { if (store_branch_delete(a[0].c_str()) < 0) { err = store_error(); return 1; } out = "deleted " + a[0] + "\n"; return 0; }
   if (cmd == "whatif" && need(1, 1)) return give(store_whatif(a[0].c_str()));
   if (cmd == "merge" && need(1, 2) && (a.size() == 1 || a[1] == "--force")) return give(store_merge(a[0].c_str(), a.size() > 1));
+  if (cmd == "capsules" && need(0, 2)) {
+    std::vector<std::string> b(a);
+    const bool wire = !b.empty() && b[0] == "--wire";
+    if (wire) b.erase(b.begin());
+    if (b.size() > 1) { err = "usage: capsules [--wire] [FILE]"; return 2; }
+    const char* r = store_capsules(wire ? 1 : 0);
+    if (!r) { err = store_error(); return 1; }
+    const std::string data(r, (size_t)store_ret_len());
+    if (b.empty()) { out = data; return 0; }
+    if (!write_file(b[0], data)) { err = "cannot write " + b[0]; return 1; }
+    out = "wrote " + std::to_string(data.size()) + " bytes to " + b[0] + "\n";
+    return 0;
+  }
+  if (cmd == "capsule-check" && need(0, 0)) return give(store_capsule_check());
+  if (cmd == "rehydrate" && need(0, 1)) {
+    std::string data;
+    if (!source_arg(0, data)) return 1;
+    std::vector<cap::Capsule> cs;
+    std::string why;
+    std::vector<std::string> wires;
+    if (cap::unpack(data, wires)) {
+      for (auto& w : wires) { cap::Capsule c; if (!cap::verify_wire(w, c, why)) { err = why; return 1; } cs.push_back(std::move(c)); }
+    } else if (!cap::read_set(data, cs, why)) { err = why; return 1; }
+    for (auto& c : cs) out += c.record + "\n";
+    return 0;
+  }
+  if ((cmd == "qpu" && need(1, 1)) || (cmd == "qpu-bench" && need(0, 0))) {
+    if (store_capsules(0) == nullptr) { err = store_error(); return 1; }  // the branch's capsules are the capsule circuits' batch
+    out = reason_impl(cmd == "qpu" ? "qpu.run" : "qpu.bench", cmd == "qpu" ? a[0] : "") + "\n";
+    return out.compare(0, 9, "{\"error\":") == 0 ? 1 : 0;
+  }
   if ((cmd == "reason" && !a.empty()) || (cmd == "ask" && !a.empty())) {
     if (!load()) return 1;
     std::string arg;

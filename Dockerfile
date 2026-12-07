@@ -66,7 +66,7 @@ RUN sh build.sh tests && make build/bench && build/run > build/wasm/native-run.t
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
 # Built on the toolchain image (already pulled and pinned) rather than another base image.
 FROM toolchain AS pages
-COPY index.html meaning.js coi.js /pages/
+COPY index.html meaning.js coi.js qpu.js /pages/
 ARG BUILD_ID=dev
 RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
 

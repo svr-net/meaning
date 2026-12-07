@@ -4636,6 +4636,9 @@ std::string bench(int n) {
 
 // The demo sources and the golden set (golden.cpp, included after this file).
 std::string demo_json();
+// Capsules (src/capsule.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
+std::string capsule_op(const std::string& op, const std::string& arg);
+std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
 std::string presets_json();
 bool preset_source(const std::string& id, std::string& ref, std::string& text);
@@ -4679,6 +4682,8 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"facts\":" + std::to_string(kb->facts.size()) + "}";
   }
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
+  if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
+  if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own

@@ -149,6 +149,7 @@ struct Browser {
   std::vector<std::string> errors, console;
   std::function<void(const J&)> on_event;  // also called for every event (after the built-in handling)
   bool echo = false;                       // print console lines as they come
+  bool webgpu = false;                     // launch with WebGPU (SwiftShader where there is no GPU) instead of --disable-gpu
 
   void launch() {
     const std::string chrome = find_chrome();
@@ -163,8 +164,9 @@ struct Browser {
       for (int fd = 5; fd < 1024; fd++) close(fd);
       if (!getenv("MEANING_DRIVER_LOG")) { int nul = open("/dev/null", O_WRONLY); dup2(nul, 1); dup2(nul, 2); }
       const std::string user = "--user-data-dir=" + profile;
+      const char* gpu = webgpu ? "--enable-unsafe-webgpu" : "--disable-gpu";
       execl(chrome.c_str(), chrome.c_str(), "--headless=new", "--no-sandbox", "--remote-debugging-pipe", user.c_str(), "--no-first-run",
-            "--no-default-browser-check", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--mute-audio", "about:blank", (char*)nullptr);
+            "--no-default-browser-check", gpu, "--disable-dev-shm-usage", "--disable-extensions", "--mute-audio", "about:blank", (char*)nullptr);
       _exit(127);
     }
     close(in[0]); close(out[1]);
@@ -612,6 +614,45 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/dependency cycles/.test(document.getElementById('stressout').textContent)", 120000, "the stress test");
   page.expect("#stressout", {"90 walks of up to 10 hops reached 900", "30 dependency cycles", "conflict scan", "multi-hop walk"});
   page.expect("#benchnote", {"1020 entities", "5873 statements"});
+  // Capsules: every stored version (the demo, the inference workspace, the e2e note and the snapshot's) round-trips through
+  // capsule JSON and the wire format with zero loss, each record id is the blob id git holds, and a reasoner rehydrated from
+  // the capsules answers every probe (every mode, every workspace, every proof chain) exactly as the store's does.
+  page.click("#cap-check");
+  page.wait("window.__capsuleCheck", 120000, "the capsule check");
+  {
+    const J cc = page.js("window.__capsuleCheck");
+    const double v = cc.at("versions").d;
+    if (v < 18 || cc.at("lossless").t != 'b' || !cc.at("lossless").d || cc.at("reasoning_identical").t != 'b' || !cc.at("reasoning_identical").d ||
+        cc.at("json_roundtrip").d != v || cc.at("wire_roundtrip").d != v || cc.at("git_blob_ids").d != v || cc.at("probes").d < 150 || cc.at("bounds").d < 20)
+      fail("capsule check: " + page.js("JSON.stringify(window.__capsuleCheck)").s);
+    printf("# capsules: %.0f versions lossless (JSON and wire), %.0f probes identical, wire %.0f%% of the records\n", v, cc.at("probes").d, cc.at("wire_ratio").d * 100);
+  }
+  page.expect("#capout", {"Lossless", "reasoning identical", "git blob ids"});
+  // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
+  page.wait("window.__gpu", 30000, "the WebGPU probe");
+  if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);
+  page.expect("#qpu-diag", {"cpu-fallback", "no WebGPU adapter", "Cross-origin isolated", "SIMD"});
+  // And without navigator.gpu at all (a browser without WebGPU): the same fallback, saying so.
+  const std::string absent = page.js("(async () => { const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'gpu'); "
+                                     "Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true }); "
+                                     "try { const r = await (await import('./qpu.js')).openGPU(); return r.backend + '|' + r.reason; } "
+                                     "finally { if (d) Object.defineProperty(Navigator.prototype, 'gpu', d); } })()").s;
+  if (absent.find("cpu-fallback|navigator.gpu is not available") != 0) fail("QPU without navigator.gpu: " + absent);
+  page.click("#qpu-run");
+  page.wait("window.__qpu", 180000, "the QPU benchmark");
+  {
+    const J q = page.js("window.__qpu");
+    if (q.at("error").t == 's') fail("QPU benchmark: " + q.at("error").s);
+    const J& rows = q.at("rows");
+    if (rows.a.size() != 5) fail("QPU benchmark rows: " + std::to_string(rows.a.size()));
+    for (const J& r : rows.a) {
+      const J& c = r.at("cpu");
+      if (!c.at("pass").at("f64").d || !c.at("pass").at("f32").d || !c.at("exact_params_intact").d || c.at("fused_steps").d >= c.at("raw_gates").d)
+        fail("QPU run out of tolerance or unfused: " + jstr(c));
+    }
+  }
+  page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "capsule", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
+  page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
 
@@ -666,6 +707,45 @@ void page_test(Browser& br, const std::string& url) {
   printf("page e2e passed\n");
 }
 
+// WebGPU parity: in a browser with WebGPU (SwiftShader when there is no GPU), the QPU benchmark runs every circuit on the GPU,
+// unfused and fused, and each result must match the CPU's f64 reference within the f32 tolerance (1e-5), the page starting
+// with no error. Where this Chromium offers no adapter the check is reported as skipped (MEANING_REQUIRE_WEBGPU=1 fails it).
+void gpu_test(Browser& br, const std::string& url) {
+  Page page(br);
+  page.go(url);
+  page.wait("/^(WebAssembly ready|Error)/.test(document.getElementById('status').textContent)", 60000, "the engine to load");
+  page.wait("window.__gpu", 30000, "the WebGPU probe");
+  const J g = page.js("window.__gpu");
+  if (g.at("backend").s != "webgpu") {
+    const char* req = getenv("MEANING_REQUIRE_WEBGPU");
+    if (req && *req == '1') fail("no WebGPU: " + g.at("reason").s);
+    printf("# webgpu: not available in this Chromium (%s): parity not checked\n", g.at("reason").s.c_str());
+    page.close();
+    return;
+  }
+  const J& a = g.at("adapter");
+  printf("# webgpu: adapter %s %s%s\n", a.at("vendor").s.c_str(), a.at("architecture").s.c_str(), a.at("fallback").d ? " (fallback)" : "");
+  page.expect("#qpu-diag", {"webgpu", "Cross-origin isolated"});
+  page.click("#qpu-run");
+  page.wait("window.__qpu", 300000, "the QPU benchmark on WebGPU");
+  const J q = page.js("window.__qpu");
+  if (q.at("error").t == 's') fail("QPU on WebGPU: " + q.at("error").s);
+  for (const J& r : q.at("rows").a) {
+    const J &gf = r.at("gpu"), &gu = r.at("gpuUnfused"), &c = r.at("cpu");
+    if (gf.t != 'o' || gu.t != 'o') fail("no GPU result: " + jstr(r));
+    for (const J* x : {&gf, &gu})
+      if (x->at("pass").t != 'b' || !x->at("pass").d || x->at("max_abs_err").at("vs_reference").d > 1e-5) fail("GPU out of tolerance: " + jstr(*x));
+    printf("#   %-14s batch %2.0f: %3.0f gates, %3.0f fused / %3.0f unfused steps; GPU fused %.2f ms, unfused %.2f ms; CPU fused %.2f ms; GPU max_abs_err %.1e (vs f32 emulation %.1e)\n",
+           c.at("circuit").s.c_str(), c.at("batch").d, c.at("raw_gates").d, gf.at("steps").d, gu.at("steps").d, gf.at("ms").d, gu.at("ms").d, c.at("ms").at("fused").d,
+           gf.at("max_abs_err").at("vs_reference").d, gf.at("max_abs_err").at("vs_f32_emulation").d);
+  }
+  page.expect("#qpu-out", {"GPU fused ms", "(GPU)"});
+  page.expect("#qpu-note", {"5 circuits on WebGPU and the CPU", "all within tolerance"});
+  if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
+  page.close();
+  printf("webgpu parity passed\n");
+}
+
 int run_suite(Browser& br, const std::string& url, const std::string& digests) {
   br.echo = true;
   Page page(br);
@@ -715,7 +795,14 @@ int main(int argc, char** argv) {
     if (!url) server.start(target);
     Browser br;
     br.launch();
-    if (mode == "page") { page_test(br, url ? target : server.url()); return 0; }
+    if (mode == "page") {
+      page_test(br, url ? target : server.url());
+      Browser gbr;  // a second browser with WebGPU on
+      gbr.webgpu = true;
+      gbr.launch();
+      gpu_test(gbr, url ? target : server.url());
+      return 0;
+    }
     std::string digests;
     for (int i = 4; i + 1 < argc; i++) if (std::string(argv[i]) == "--digests") digests = argv[i + 1];
     return run_suite(br, (url ? target : server.url()) + "run.html?" + argv[3], digests);

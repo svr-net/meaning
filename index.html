@@ -98,6 +98,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <a href="#s-cf"><span class="n">6</span>What if</a>
 <a href="#s-golden"><span class="n">7</span>Golden set</a>
 <a href="#s-perf"><span class="n">8</span>Performance</a>
+<a href="#s-qpu"><span class="n">9</span>QPU</a>
 </nav>
 <main>
 <section class="card hero" id="s-start">
@@ -126,9 +127,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <h2>Store</h2>
 <p class="lead">A git repository (libgit2 in WebAssembly) kept in this browser's IndexedDB: one file per source and one per analysis, one commit per version.</p>
 <div id="store"></div>
-<div class="actions"><button id="reanalyze" disabled>Re-analyze stored sources</button><button id="snap-export" disabled>Export snapshot</button><button id="snap-import-btn" disabled>Import snapshot…</button><input id="snap-import" type="file" accept=".jsonl,.json,application/x-ndjson,text/plain" hidden><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
+<div class="actions"><button id="reanalyze" disabled>Re-analyze stored sources</button><button id="snap-export" disabled>Export snapshot</button><button id="snap-import-btn" disabled>Import snapshot…</button><input id="snap-import" type="file" accept=".jsonl,.json,application/x-ndjson,text/plain" hidden><button id="cap-check" disabled title="Round-trip every version through capsule JSON and the wire format, then rehydrate and compare the reasoning">Check capsules</button><button id="cap-export" disabled>Export capsules</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
 <small id="reanote"></small>
 <p><small id="snapnote">A snapshot is every version of every source with its time (JSON Lines), so it carries history, not just the latest text. Back up or move knowledge between browsers, or use it with the native CLI: <code>meaning-cli import snapshot.jsonl</code>, <code>meaning-cli ask …</code>, <code>meaning-cli export</code>. Importing replays versions onto main; versions already stored are skipped.</small></p>
+<p><small id="capnote">A capsule is one version of one source packaged losslessly: its commit, time, workspace, source and record id (the git blob id), every statement's provenance span, polarity, modality, scope and rule bounds (exact lexemes, never floats), an exact sparse multivector of what it says, and the record's bytes verbatim; as JSON or a compact binary wire format. <b>Check capsules</b> rehydrates every version and compares the reasoning; <code>meaning-cli capsules</code>, <code>capsule-check</code> and <code>rehydrate</code> do the same from a shell.</small></p>
+<div id="capout"></div>
 </section>
 <section class="card" id="s-reason">
 <h2>Reasoning</h2>
@@ -218,6 +221,13 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
 <div id="perf"></div>
+</section>
+<section class="card" id="s-qpu">
+<h2>QPU simulator</h2>
+<p class="lead">A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and each capsule's multivector as multi-controlled phases, run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles) and run on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels). Every result is checked against an unfused f64 reference and the analytic answer; exact parameters (n, α, the ln 2 factors, capsule ids and rule bounds) stay apart from the floats.</p>
+<div id="qpu-diag"><small>Looking for WebGPU…</small></div>
+<div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
+<div id="qpu-out"></div>
 </section>
 </main></div>
 <footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser</footer>
@@ -967,8 +977,92 @@ async function importSnapshot(data, name) {
 window.__importSnapshot = importSnapshot;  // for the page test
 $('snap-import-btn').onclick = () => $('snap-import').click();
 $('snap-import').onchange = async e => { const f = e.target.files[0]; if (f) await importSnapshot(f.stream(), f.name); e.target.value = ''; };
+// Capsules (src/capsule.cpp via the store): the engine encodes, verifies and compares; the page shows the summary.
+$('cap-check').onclick = async () => {
+  $('capout').innerHTML = '<p><small>Checking capsules…</small></p>';
+  const r = await store.capsuleCheck();
+  window.__capsuleCheck = r;  // for the page test
+  const kb = n => (n / 1024).toFixed(1) + ' KB';
+  $('capout').innerHTML = `<p class="${r.lossless && r.reasoning_identical ? 'ok' : 'warn'}"><b>${r.lossless ? 'Lossless' : 'NOT lossless'}</b> · ${r.versions} version(s) on ${esc(r.branch)} · JSON ${r.json_roundtrip}/${r.versions}, wire ${r.wire_roundtrip}/${r.versions}, git blob ids ${r.git_blob_ids}/${r.versions} · ` +
+    `reasoning ${r.reasoning_identical ? 'identical' : 'DIFFERS'} over ${r.probes} probes</p>` +
+    `<p><small>${r.statements} statements and relations with provenance, ${r.bounds} rule bounds, ${r.terms} multivector terms · records ${kb(r.record_bytes)}, capsule JSON ${kb(r.json_bytes)}, wire ${kb(r.wire_bytes)} (${(r.wire_ratio * 100).toFixed(0)}% of the records)</small></p>` +
+    (r.mismatches.length || r.problems.length ? list([...r.problems, ...r.mismatches].map(esc)) : '');
+};
+$('cap-export').onclick = async () => {
+  const text = await store.capsules('json'), head = JSON.parse(text.slice(0, text.indexOf('\n')));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/x-ndjson' }));
+  a.download = `meaning-capsules-${head.branch || 'main'}-${(head.head || 'empty').slice(0, 8)}.jsonl`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  $('capout').innerHTML = `<p><small>Exported ${head.capsules} capsule(s) of ${esc(head.branch)} at ${esc((head.head || 'empty').slice(0, 8))} (${(text.length / 1024).toFixed(1)} KB).</small></p>`;
+};
+// QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
+// else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.
+let gpu = { backend: 'cpu-fallback', reason: 'not checked yet', adapter: null }, gpuRun = null, core = null;
+async function openQPU(m) {
+  core = m;
+  try {
+    const q = await import('./qpu.js' + V);
+    gpu = await q.openGPU();
+    if (gpu.device) {
+      try { gpuRun = await q.makeRunner(gpu.device, m.qpu.wgsl()); }
+      catch (e) { gpu = { ...gpu, backend: 'cpu-fallback', reason: 'WebGPU kernel: ' + e.message }; gpuRun = null; }
+    }
+  } catch (e) { gpu = { backend: 'cpu-fallback', reason: 'qpu.js: ' + e.message, adapter: null }; }
+  window.__gpu = { backend: gpu.backend, reason: gpu.reason, adapter: gpu.adapter };  // for the page test
+  showQPUDiag();
+  $('qpu-run').disabled = false;
+}
+function showQPUDiag() {
+  const p = reason('perf'), a = gpu.adapter;
+  const adapter = a ? [a.vendor, a.architecture, a.device, a.description].filter(Boolean).map(esc).join(' · ') + (a.fallback ? ' <small>(fallback adapter)</small>' : '') : '—';
+  $('qpu-diag').innerHTML = '<table><tr><th>Backend</th><th>Adapter</th><th>Cross-origin isolated</th><th>CPU workers</th><th>SIMD</th></tr>' +
+    `<tr><td><b>${esc(gpu.backend)}</b>${gpu.backend === 'webgpu' ? '' : `<br><small>${esc(gpu.reason)}</small>`}</td><td>${adapter}</td><td>${globalThis.crossOriginIsolated ? 'yes' : 'no'}</td>` +
+    `<td>${p.workers} + the page's thread</td><td>${esc(p.simd)}</td></tr></table>`;
+}
+const errCell = (e, tol) => e === null || e === undefined ? '—' : `<span class="${e <= tol ? 'ok' : 'warn'}">${Number(e).toExponential(2)}</span>`;
+$('qpu-run').onclick = async () => {
+  $('qpu-run').disabled = true;
+  $('qpu-note').textContent = 'Running…';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    try { await store.capsules('json'); } catch (e) { /* no store: the demo's capsules */ }
+    const specs = reason('qpu.suite'), cpu = reason('qpu.bench'), rows = [];
+    for (let i = 0; i < specs.length; i++) {
+      const row = { spec: specs[i], cpu: cpu.runs[i] };
+      if (gpuRun) {
+        for (const fuse of [false, true]) {
+          const s = JSON.stringify({ ...specs[i], fuse }), plan = core.qpu.plan(s);
+          const g = await gpuRun.run(plan);
+          row[fuse ? 'gpu' : 'gpuUnfused'] = core.qpu.check(s, g.out, g.ms);
+        }
+      }
+      rows.push(row);
+    }
+    window.__qpu = { backend: gpu.backend, rows };  // for the page test
+    const label = r => `${esc(r.cpu.circuit.replace(/_/g, ' '))} <small>${r.cpu.qubits} qubits${r.cpu.batch > 1 ? ' × ' + r.cpu.batch : ''}${r.spec.alpha ? ', α = ' + esc(r.spec.alpha) : ''}</small>`;
+    const g = !!gpuRun;
+    $('qpu-out').innerHTML = `<table><tr><th>Circuit</th><th>Raw gates</th><th>Fused steps</th><th>Fusion ratio</th><th>CPU unfused ms</th><th>CPU fused ms</th>` +
+      (g ? '<th>GPU unfused ms</th><th>GPU fused ms</th>' : '') + `<th>Circuits/s</th><th>max_abs_err f64</th><th>max_abs_err f32 ${g ? '(GPU)' : '(emulated)'}</th><th></th></tr>` +
+      rows.map(r => {
+        const c = r.cpu, f32 = g ? r.gpu.max_abs_err.vs_reference : c.max_abs_err.f32_vs_reference;
+        const pass = c.pass.f64 && c.pass.f32 && (!g || (r.gpu.pass && r.gpuUnfused.pass)) && c.exact_params_intact;
+        const best = g ? Math.max(c.circuits_per_s.fused, r.gpu.circuits_per_s) : c.circuits_per_s.fused;
+        return `<tr><td>${label(r)}</td><td>${c.raw_gates}</td><td>${c.fused_steps}</td><td>${c.fusion_ratio.toFixed(1)}×</td><td>${c.ms.unfused.toFixed(2)}</td><td>${c.ms.fused.toFixed(2)}</td>` +
+          (g ? `<td>${r.gpuUnfused.ms.toFixed(2)}</td><td>${r.gpu.ms.toFixed(2)}</td>` : '') + `<td>${best.toFixed(0)}</td><td>${errCell(Math.max(c.max_abs_err.fused_vs_reference, c.max_abs_err.fused_vs_analytic), 1e-11)}</td><td>${errCell(f32, 1e-5)}</td>` +
+          `<td>${pass ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>'}</td></tr>`;
+      }).join('') + '</table>' +
+      `<p><small>Batched latency is per circuit (a batch runs as one dispatch per step). f64 errors: fused against the unfused reference and the analytic answer (tolerance 1e-11); f32: ${g ? 'the WebGPU result' : 'the GPU plan emulated in f32 on the CPU'} against the f64 reference (1e-5). ` +
+      `Exact parameters intact in every run: ${rows.every(r => r.cpu.exact_params_intact) ? 'yes' : 'NO'}. CPU: ${esc(cpu.build)}, ${cpu.workers} workers, SIMD ${esc(cpu.simd)}.</small></p>`;
+    const ok = rows.every(r => r.cpu.pass.f64 && r.cpu.pass.f32 && (!g || (r.gpu.pass && r.gpuUnfused.pass)));
+    $('qpu-note').textContent = `${rows.length} circuits on ${g ? 'WebGPU and the CPU' : 'the CPU (' + gpu.backend + ')'} · ${ok ? 'all within tolerance' : 'OUT OF TOLERANCE'}`;
+  } catch (e) {
+    $('qpu-note').textContent = 'QPU run failed: ' + e.message;
+    window.__qpu = { backend: gpu.backend, error: e.message };
+  } finally { $('qpu-run').disabled = false; }
+};
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

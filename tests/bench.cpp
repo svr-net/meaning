@@ -1,7 +1,7 @@
 // Performance benchmark of the engine on deterministic synthetic corpora (not part of `make test`). Built natively by
 // `make bench` and to WebAssembly by build.sh (tests/bench.html, run in Chromium by tests/driver).
 //   bench [docs=400]
-// Two workloads:
+// Two workloads, then the QPU and capsules:
 //   notes: engineering notes (dependency chains, caveats, rules, figures, conflicting values) through ingest_batch, then the
 //          heavy ops once each; per-op times come from the reasoner's own perf counters.
 //   page:  the page's reasoning panels over a random corpus: analyze every document, ingest it, then ask every panel's question
@@ -136,6 +136,52 @@ void page(int n) {
   printf("  output %.1f MB\n", all.size() / 1048576.0);
   printf("# bench digest: %d docs %s\n", n, hash(all).c_str());  // the same in every build and with any number of workers
 }
+// The QPU (src/qpu.cpp): the suite's circuits on 2^n = exp(n ln 2), unfused and fused/batched on the CPU: gates and passes,
+// times, throughput, and errors against the f64 reference and the analytic result (f64 and the GPU plan's f32 emulation).
+// Then the capsule codec (src/capsule.cpp) over the demo's versions. The digest covers only what every build must agree on
+// (counts, sizes, peaks and pass flags), not timings or error magnitudes.
+void qpu_capsules() {
+  std::string det;
+  J b = Parser(R("qpu.bench")).all();
+  printf("qpu: backend %s, %s, simd %s, %s workers\n", b.at("backend").s.c_str(), b.at("build").s.c_str(), b.at("simd").s.c_str(), jnum(b.at("workers").d).c_str());
+  printf("  %-14s %6s %5s %6s %8s %6s %6s %11s %9s %9s %10s %9s %9s %5s\n", "circuit", "qubits", "batch", "gates", "unfused", "fused", "ratio", "unfused ms",
+         "fused ms", "f32 ms", "fused c/s", "err f64", "err f32", "pass");
+  for (auto& r : b.at("runs").a) {
+    const J& ms = r.at("ms");
+    const J& e = r.at("max_abs_err");
+    printf("  %-14s %6s %5s %6s %8s %6s %6s %11.2f %9.2f %9.2f %10.1f %9.1e %9.1e %5s\n", r.at("circuit").s.c_str(), jnum(r.at("qubits").d).c_str(),
+           jnum(r.at("batch").d).c_str(), jnum(r.at("raw_gates").d).c_str(), jnum(r.at("unfused_steps").d).c_str(), jnum(r.at("fused_steps").d).c_str(),
+           jnum(r.at("fusion_ratio").d).c_str(), ms.at("unfused").d, ms.at("fused").d, ms.at("f32_emulation").d, r.at("circuits_per_s").at("fused").d,
+           std::max(e.at("fused_vs_reference").d, e.at("fused_vs_analytic").d), std::max(e.at("f32_vs_reference").d, e.at("f32_vs_analytic").d),
+           r.at("pass").at("f64").d && r.at("pass").at("f32").d ? "yes" : "NO");
+    for (const char* k : {"circuit", "qubits", "batch", "raw_gates", "lowered_ops", "unfused_steps", "fused_steps", "step_kinds", "plan_bytes", "peak", "pass", "exact"})
+      det += jstr(r.at(k)) + " ";
+    det += "\n";
+  }
+  // The capsule codec: every demo version encoded and decoded (verified) both ways, repeated.
+  const auto vs = cap::demo_versions();
+  const int reps = 20;
+  size_t rec = 0, jb = 0, wb = 0;
+  std::vector<std::string> js, ws;
+  double t = now_ms();
+  for (int k = 0; k < reps; k++) { js.clear(); for (auto& v : vs) js.push_back(cap::to_json(cap::build(v.commit, v.time, v.record))); }
+  const double enc_json = (now_ms() - t) / reps;
+  t = now_ms();
+  for (int k = 0; k < reps; k++) { ws.clear(); for (auto& v : vs) ws.push_back(cap::to_wire(cap::build(v.commit, v.time, v.record))); }
+  const double enc_wire = (now_ms() - t) / reps;
+  size_t ok = 0;
+  t = now_ms();
+  for (int k = 0; k < reps; k++) for (auto& x : js) { cap::Capsule c; std::string why; ok += cap::verify_json(x, c, why); }
+  const double dec_json = (now_ms() - t) / reps;
+  t = now_ms();
+  for (int k = 0; k < reps; k++) for (auto& x : ws) { cap::Capsule c; std::string why; ok += cap::verify_wire(x, c, why); }
+  const double dec_wire = (now_ms() - t) / reps;
+  for (size_t i = 0; i < vs.size(); i++) { rec += vs[i].record.size(); jb += js[i].size(); wb += ws[i].size(); det += js[i].substr(0, 64) + " " + std::to_string(ws[i].size()) + "\n"; }
+  printf("capsules: %zu versions, %zu record bytes; JSON %zu bytes, wire %zu (%.0f%%); verified %zu/%zu\n", vs.size(), rec, jb, wb, 100.0 * wb / rec, ok, 2 * reps * vs.size());
+  printf("  encode  JSON %7.2f ms  wire %7.2f ms   (all versions)\n  decode  JSON %7.2f ms  wire %7.2f ms   (verified: rebuilt from the record and compared)\n",
+         enc_json, enc_wire, dec_json, dec_wire);
+  printf("# qpu digest: %s\n", hash(det).c_str());
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -143,5 +189,6 @@ int main(int argc, char** argv) {
   if (n < 2) n = 2;
   notes(n);
   page(n);
+  qpu_capsules();
   return 0;
 }
