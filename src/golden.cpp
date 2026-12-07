@@ -931,6 +931,52 @@ std::vector<Case> cases() {
      "so the product comes back as 2^-301 to within 1e-5.",
      {C("[exponent, chunks, underflows without the exponent]", nums({"exponent", "chunks", "underflows_without_exponent"}), "eq", "[-301, 38, true]"),
       C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-301, '<=1e-5']")}});
+
+  // ---- Engine mode: Classical, QPU Space or Parity for reasoning, queries and counterfactuals (src/engine.cpp) ----
+  auto ce = [&](const std::string& id, const std::string& q, const std::string& spec, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Engine mode", q, {"engine", spec}, why, std::move(checks)});
+  };
+  const std::string PLAN1 = "[uploads per plan, readbacks per plan, readbacks per pass, mid-pipeline host syncs, plans]";
+  auto plan1 = nums({"status.pipeline.uploads_per_plan", "status.pipeline.readbacks_per_plan", "status.pipeline.per_pass_readbacks", "status.pipeline.mid_pipeline_host_syncs", "status.pipeline.plans"});
+  ce("eng-parity-reasoning", "In Parity, do supersession, conflicts, rule bounds, the lifecycle, budgets, impact, the audit and Ask answer byte for byte as the classical reasoner?",
+     R"({"mode":"parity","timings":false,"ops":[["supersessions",""],["conflicts",""],["rule_violations",""],["conflicts.history",""],["budgets",""],["impact.report","Ledger DB"],["audit",""],)"
+     R"(["ask","What depends on Ledger DB?"],["ask","Which statements violate a rule?"]]})",
+     "Each call runs twice: classically, and in the QPU capsule space (decisions from the kernels' decoded tables, products off amplitudes); the bytes are the same, "
+     "every citation (source, commit, span) the same, and the batch's pipeline plan, uploaded once and read back once, holds the classical reasoner's masks.",
+     {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[9, 9, true]"),
+      C(PLAN1, plan1, "eq", "[1, 1, 0, 0, 1]"),
+      C("[masks, decision rows, lifecycle]", nums({"status.pipeline.masks_identical", "status.pipeline.decisions_exact", "status.pipeline.lifecycle_identical"}), "eq", "[true, true, true]"),
+      C("citations identical", field("status.citations.identical"), "eq", "true"),
+      C("max_abs_err [guardrails, paths, pipeline relative]", nums({"status.max_abs_err.guard", "status.max_abs_err.path", "status.max_abs_err.pipeline_rel"}), "eq", "['<=1e-11', '<=1e-11', '<=1e-5']"),
+      C("rounded confidences that differ", field("status.products.rounded_differ"), "eq", "0"), C("verified", field("status.match"), "eq", "true")});
+  const std::string SEL = R"(["select","{\"reachable_from\":{\"entity\":\"Ledger DB\",\"direction\":\"in\",\"max_hops\":3},\"effective_confidence_below\":0.9}"])";
+  ce("eng-qpu-select", "In QPU Space, which statements about what reaches Ledger DB within 3 hops have an effective confidence below 0.9?",
+     R"({"mode":"qpu","timings":false,"ops":[)" + SEL + "]}",
+     "The walk is the device's breadth-first levels over the plan's graph, and the threshold the device's guardrail products against 0.8995, the boundary "
+     "below which a confidence rounds under 0.9 (a product within the f32 error of it is decided on the host). The JSON and its provenance stay the classical records'.",
+     {C("count", field("answers.0.count.facts"), "eq", "27"),
+      C("statements", [](const J& r) { return map(at(r, "answers.0.facts"), [](const J& f) { return at(f, "text"); }); }, "has",
+        "['Payment Gateway reportedly depends on Ledger DB.', 'Availability of Ledger DB was 99.5% in H1 2025.', 'Retention Policy constrains Ledger DB.', 'Archive Job depends on Payment Gateway.']"),
+      C("walks on the device", field("status.masked.reach_walks"), "eq", "1"),
+      C("threshold decisions on the device", [yes](const J& r) { return yes(at(r, "status.masked.below_device").d > 0); }, "eq", "true"),
+      C(PLAN1, plan1, "eq", "[1, 1, 0, 0, 1]"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-parity-select", "In Parity, does the select read off the masks answer byte for byte as the classical one?", R"({"mode":"parity","timings":false,"ops":[)" + SEL + "]}",
+     "The same select run classically (traverse and the rounded confidence) and over the device's masks: the same statements, in the same order, with the same why lines.",
+     {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[1, 1, true]"),
+      C("ran on the masks", field("status.per_op.0.masked"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-branches", "In Parity, three hypotheses at once: what would each introduce or resolve, and does the device's gate agree?",
+     R"({"mode":"parity","timings":false,"ops":[["counterfactual","preset:cache-ttl-30m"],["counterfactual","preset:cache-ttl-10m"],["counterfactual","preset:scope-error-rate"]]})",
+     "Main and the three branches are capsules of one plan (main uploaded once): each branch's merge gate runs through the cf table with its own counters, and the "
+     "counts are those the classical lanes imply; the hypotheses' answers are byte for byte the classical ones.",
+     {C("[branch, introduced, resolved, agrees]", [](const J& r) { return map(at(r, "status.branches"), [](const J& b) { return list({at(b, "branch"), at(b, "introduced"), at(b, "resolved"), at(b, "agree")}); }); }, "eq",
+        "[['preset:cache-ttl-30m', 1, 0, true], ['preset:cache-ttl-10m', 0, 1, true], ['preset:scope-error-rate', 0, 1, true]]"),
+      C("mergeable (the reasoner's gate)", [](const J& r) { return map(at(r, "answers"), [](const J& a) { return at(a, "mergeable"); }); }, "eq", "[false, true, true]"),
+      C("[plans, capsules, branches]", nums({"status.pipeline.plans", "status.pipeline.capsules", "status.pipeline.branches"}), "eq", "[1, 228, 3]"),
+      C("byte for byte", field("status.byte_for_byte"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-classical", "In Classical, does the engine leave the reasoner as it is?", R"({"mode":"classical","ops":[["conflicts",""]]})",
+     "Classical runs the reasoner as always: no plan, nothing compared, the answer the conflicts op gives.",
+     {C("[mode, pipeline, match]", nums({"status.mode", "status.pipeline", "status.match"}), "eq", "['classical', null, null]"),
+      C("conflicts in main", [](const J& r) { J n; n.t = 'd'; n.d = (double)at(r, "answers.0").a.size(); return n; }, "eq", "4")});
   return v;
 }
 

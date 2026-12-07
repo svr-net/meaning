@@ -86,7 +86,9 @@ const char* const kMaskNames[] = {"active", "supersedes", "superseded", "conflic
                                   "discounted", "below_threshold", "breach_definite", "breach_possible", "rule_breached", "reached",
                                   "invalidated", "retracted", "introduced", "", "", "", "", "fork", "resolved_by_branch"};
 const int kMaskBits = 22;
-const uint32_t kInputs = M_ACTIVE | M_RETRACTED | M_FORK;  // set by the plan; the passes set the rest
+const int kBranchShift = 24;          // bits 24-27: a branch capsule's branch (1-15; 0 on main)
+const uint32_t M_BRANCH = 0xfu << kBranchShift;
+const uint32_t kInputs = M_ACTIVE | M_RETRACTED | M_FORK | M_BRANCH;  // set by the plan; the passes set the rest
 // Work words.
 const uint32_t W_HASH = 0, W_CAPS = 2, W_SUM = 4, W_INTRODUCED = W_SUM + 24, W_RESOLVED = W_SUM + 25, W_HEAD = W_SUM + 32;
 
@@ -849,11 +851,16 @@ Run execute(const std::string& bytes) {
 // ---------------------------------------------------------------- building a plan from the knowledge
 struct Options {
   std::string whatif, counterfactual;
+  std::vector<std::string> counterfactuals;  // branches of main in the one plan (counterfactual is the first), then the fork
   bool fork = false, fuse = true, verify = false, timings = true, history = true;
   double threshold = 0.5;
   uint32_t budget = kDefaultBudget;
   int citations = 6, sweep = 0;
+  // The reach walk (select's reachable_from): from this entity (else the what-if entity), over these predicates and direction.
+  std::string reach_entity, reach_preds = kImpactPreds, reach_dir = "affected";
+  int reach_hops = kMaxHops;
 };
+const size_t kMaxBranches = 15;  // a capsule's branch index is 4 bits of its mask
 bool parse_options(const std::string& s, Options& o, std::string& why) {
   const std::string in = s.empty() ? "{}" : s;
   Parser p(in);
@@ -861,7 +868,23 @@ bool parse_options(const std::string& s, Options& o, std::string& why) {
   if (!p.ok || j.t != 'o') { why = "options are not a JSON object"; return false; }
   if (j.at("whatif").t == 's') o.whatif = j.at("whatif").s;
   if (j.at("counterfactual").t == 's') o.counterfactual = j.at("counterfactual").s;
+  if (!o.counterfactual.empty()) o.counterfactuals.push_back(o.counterfactual);
+  if (j.at("counterfactuals").t == 'a')
+    for (auto& x : j.at("counterfactuals").a) {
+      if (x.t != 's' || x.s.empty()) { why = "counterfactuals is a list of preset:<id> or <ref>\\t<text>"; return false; }
+      o.counterfactuals.push_back(x.s);
+    }
   if (j.at("fork").t == 'b') o.fork = j.at("fork").d != 0;
+  if (o.counterfactuals.size() + o.fork > kMaxBranches) { why = "at most 15 branches in one plan"; return false; }
+  const J& r = j.at("reach");
+  if (r.t == 'o') {
+    if (r.at("entity").t == 's') o.reach_entity = r.at("entity").s;
+    if (r.at("predicates").t == 's') o.reach_preds = r.at("predicates").s;
+    if (r.at("direction").t == 's') o.reach_dir = r.at("direction").s;
+    if (r.at("max_hops").t == 'd') o.reach_hops = (int)r.at("max_hops").d;
+    if (o.reach_dir != "out" && o.reach_dir != "in" && o.reach_dir != "both" && o.reach_dir != "affected") { why = "reach direction is out, in, both or affected"; return false; }
+    if (o.reach_hops < 1 || o.reach_hops > 15) { why = "reach max_hops must be 1 to 15"; return false; }
+  }
   if (j.at("fuse").t == 'b') o.fuse = j.at("fuse").d != 0;
   if (j.at("verify").t == 'b') o.verify = j.at("verify").d != 0;
   if (j.at("timings").t == 'b') o.timings = j.at("timings").d != 0;
@@ -885,7 +908,14 @@ struct Built {
   std::string bytes, error;
   uint64_t hash = 0;
   Options opt;
-  std::shared_ptr<KB> forkkb;           // the branch (a copy, kept alive with the plan)
+  std::string spec;   // the options as given, and the knowledge they were built on (kb_fingerprint)
+  uint64_t fp = 0;
+  std::shared_ptr<KB> forkkb;           // the first branch (a copy, kept alive with the plan)
+  std::vector<std::shared_ptr<KB>> branches;  // every branch, in order: counterfactuals, then the fork
+  std::vector<std::string> branch_labels;
+  // Per branch (index 1 on): its gate counters (introduced, resolved) in the work buffer, and what the classical preview says.
+  std::vector<uint32_t> gate_word;
+  std::vector<size_t> branch_intro, branch_resolved, branch_cintro, branch_cres;
   KB* main = nullptr;
   std::vector<Cap> caps;
   std::unordered_map<const Fact*, uint32_t> cap_of;
@@ -905,6 +935,7 @@ struct Built {
   uint32_t status0 = 0;        // the STATUS table's first row word
   size_t pair_lanes = 0, cf_lanes = 0, skipped_lanes = 0, lanes_recorded = 0;
   std::string root;                     // the what-if entity
+  std::string reach_root;               // where the reach walk starts (the what-if entity unless the options name another)
   int root_node = -1;
   size_t whatif_candidates = 0, whatif_listed = 0;  // statements whose product may change; those impact.invalidate lists (rounded)
   std::vector<std::string> node_names;
@@ -1069,26 +1100,32 @@ std::shared_ptr<Built> build(const Options& opt) {
   Builder& b = B.b;
   b.verify = opt.verify; b.fuse = opt.fuse; b.budget = opt.budget;
   B.main = &g_kb;
-  // The branch: a hypothesis on a copy of main (as capsule.counterfactual does), or the store's fork.
-  if (!opt.counterfactual.empty()) {
-    std::string ref = opt.counterfactual, text;
+  // The branches: hypotheses, each on a copy of main (as capsule.counterfactual does), then the store's fork. One plan holds
+  // main and every branch: main's capsules are uploaded once, whatever the number of branches.
+  long tmax = 0;
+  for (auto& kv : g_kb.vers) for (auto& ver : kv.second) tmax = std::max(tmax, ver.time);
+  for (const std::string& cf : opt.counterfactuals) {
+    std::string ref = cf, text;
     if (ref.rfind("preset:", 0) == 0) { if (!preset_source(ref.substr(7), ref, text)) { B.error = "unknown preset"; return Bp; } }
     else { const size_t tab = ref.find('\t'); if (tab == std::string::npos) { B.error = "counterfactual is preset:<id> or <ref>\\t<text>"; return Bp; } text = ref.substr(tab + 1); ref = ref.substr(0, tab); }
-    B.forkkb = std::make_shared<KB>(g_kb);
-    long t = 0;
-    for (auto& kv : B.forkkb->vers) for (auto& ver : kv.second) t = std::max(t, ver.time);
+    auto kb = std::make_shared<KB>(g_kb);
     const std::string raw = analyze_impl(text, ref);
     Parser p(raw);
     J rec = p.all();
     if (rec.t != 'o' || !p.ok) { B.error = "bad record"; return Bp; }
-    add_record(*B.forkkb, rec, "hypothesis", t + 86400);
-  } else if (opt.fork && g_has_fork) B.forkkb = std::make_shared<KB>(g_fork);
-  KB* kbs[2] = {B.main, B.forkkb.get()};
-  const int nbr = B.forkkb ? 2 : 1;
+    add_record(*kb, rec, "hypothesis", tmax + 86400);
+    B.branches.push_back(kb);
+    B.branch_labels.push_back(cf.rfind("preset:", 0) == 0 ? cf : ref);
+  }
+  if (opt.fork && g_has_fork) { B.branches.push_back(std::make_shared<KB>(g_fork)); B.branch_labels.push_back("fork"); }
+  if (!B.branches.empty()) B.forkkb = B.branches[0];
+  const int nbr = 1 + (int)B.branches.size();
+  std::vector<KB*> kbs{B.main};
+  for (auto& k : B.branches) kbs.push_back(k.get());
 
   // Lanes: the decisions of one scan and one rule check per branch, in a fixed order.
   const auto tr = std::chrono::steady_clock::now();
-  std::vector<qr::Lane> lanes[2];
+  std::vector<std::vector<qr::Lane>> lanes(nbr);
   for (int br = 0; br < nbr; br++) lanes[br] = record(*kbs[br]);
   std::vector<qr::Lane> hl;
   if (opt.history) {
@@ -1122,7 +1159,7 @@ std::shared_ptr<Built> build(const Options& opt) {
   for (int k : {qr::PAIR, qr::CLASSIFY, qr::EDGE, qr::GATE, qr::BOUND})
     if (!pats[k].empty()) ks.push_back({k, false, std::vector<uint32_t>(pats[k].begin(), pats[k].end())});
   ks.push_back({qr::STATUS, true, {}});
-  if (nbr == 2) ks.push_back({qr::CF, true, {}});
+  if (nbr >= 2) ks.push_back({qr::CF, true, {}});
   std::map<std::pair<int, uint32_t>, uint32_t> row_of;
   for (auto& s : ks) {
     s.first_row = (uint32_t)B.row_key.size();
@@ -1133,9 +1170,9 @@ std::shared_ptr<Built> build(const Options& opt) {
 
   // Classical results, and the masks they imply.
   B.expect.assign(ncaps, 0);
-  for (uint32_t i = 0; i < ncaps; i++) B.expect[i] = M_ACTIVE | (B.caps[i].branch ? M_FORK : 0);
-  std::map<std::string, std::string> vio[2];  // violation key -> certainty
-  std::set<std::string> c_all[2], c_open[2];
+  for (uint32_t i = 0; i < ncaps; i++) B.expect[i] = M_ACTIVE | (B.caps[i].branch ? M_FORK | (uint32_t)B.caps[i].branch << kBranchShift : 0);
+  std::vector<std::map<std::string, std::string>> vio(nbr);  // violation key -> certainty
+  std::vector<std::set<std::string>> c_all(nbr), c_open(nbr);
   for (int br = 0; br < nbr; br++) {
     KB& kb = *kbs[br];
     const Scan& sc = scan(kb);
@@ -1218,15 +1255,16 @@ std::shared_ptr<Built> build(const Options& opt) {
   const Graph* G = nullptr;
   {
     std::set<std::string> want;
-    std::string preds = kImpactPreds;
+    const std::string& preds = opt.reach_preds;  // as traverse reads its predicates
     for (size_t p = 0, e; p <= preds.size(); p = e + 1) { e = preds.find(',', p); if (e == std::string::npos) e = preds.size(); if (e > p) want.insert(predicate_of(preds.substr(p, e - p))); }
-    G = &graph(kb, want, "affected");
+    G = &graph(kb, want, opt.reach_dir);
     B.nodes = (uint32_t)G->names.size();
     B.node_names = G->names;
   }
   const uint32_t dist_a = b.walloc(B.nodes, kInf), dist_b = b.walloc(B.nodes, kInf);
   B.dec_off = b.walloc(B.rows);
-  if (!B.root.empty()) { auto it = G->id.find(B.root); if (it != G->id.end()) { B.root_node = it->second; b.work[dist_a + it->second] = 0; } }
+  B.reach_root = opt.reach_entity.empty() ? B.root : lookup(kb, opt.reach_entity);
+  if (!B.reach_root.empty()) { auto it = G->id.find(B.reach_root); if (it != G->id.end()) { B.root_node = it->second; b.work[dist_a + it->second] = 0; } }
 
   // Stage 1: the kernels' circuits; stage 2: the guardrail products.
   circuit_stage(B, ks);
@@ -1237,8 +1275,8 @@ std::shared_ptr<Built> build(const Options& opt) {
 
   // Stage 3: rule bounds.
   std::vector<uint32_t> rec;
-  std::map<std::string, std::vector<uint32_t>> rkeys[2], ckeys[2];
-  std::map<std::string, std::pair<uint32_t, uint32_t>> rcap[2], ccap[2];
+  std::vector<std::map<std::string, std::vector<uint32_t>>> rkeys(nbr), ckeys(nbr);
+  std::vector<std::map<std::string, std::pair<uint32_t, uint32_t>>> rcap(nbr), ccap(nbr);
   for (int br = 0; br < nbr; br++)
     for (auto& l : lanes[br]) {
       if (l.k != qr::GATE) continue;
@@ -1292,12 +1330,12 @@ std::shared_ptr<Built> build(const Options& opt) {
     for (auto& v : in) { std::sort(v.begin(), v.end()); idx.insert(idx.end(), v.begin(), v.end()); off.push_back((uint32_t)idx.size()); }
     if (idx.empty()) idx.push_back(0);
     const uint32_t off_w = b.put(off), idx_w = b.put(idx);
-    for (uint32_t L = 1; L <= (uint32_t)kMaxHops; L++) {
+    for (uint32_t L = 1; L <= (uint32_t)opt.reach_hops; L++) {
       b.emit(S_IMPACT, P_REACH, 0, B.nodes, 0, 0, 0, {src, dst, off_w, idx_w, L, 0, 0}, B.nodes);
       std::swap(src, dst);
     }
-    for (auto& r : traverse(kb, B.root, kImpactPreds, "affected", kMaxHops)) B.classical_depth[r.entity] = r.depth;
-    B.classical_depth[B.root] = 0;
+    for (auto& r : traverse(kb, B.reach_root, opt.reach_preds, opt.reach_dir, opt.reach_hops)) B.classical_depth[r.entity] = r.depth;
+    B.classical_depth[B.reach_root] = 0;
   }
   B.dist_final = src;
   rec.clear();
@@ -1312,58 +1350,84 @@ std::shared_ptr<Built> build(const Options& opt) {
       auto d = B.classical_depth.find(e);
       if (d != B.classical_depth.end()) h = std::min(h, d->second);
     }
-    if (h <= kMaxHops) B.expect[i] |= M_REACHED | ((uint32_t)std::min(h, 15) << 16);
+    if (h <= opt.reach_hops) B.expect[i] |= M_REACHED | ((uint32_t)std::min(h, 15) << 16);
     rec.insert(rec.end(), {i, b.put(nodes.empty() ? std::vector<uint32_t>{kInf} : nodes), (uint32_t)nodes.size(), gmain[i], gwhat[i], 0u});
   }
   const size_t nstmt = rec.size() / 6;
-  if (nstmt) b.emit(S_IMPACT, C_STMT, 0, (uint32_t)nstmt, b.put(rec), 0, 0, {B.mask_off, B.dist_final, B.obs_off, (uint32_t)kMaxHops, 0, 0, 0}, nstmt);
-  // The merge gate: each finding key of main and of the branch through the cf table.
-  if (nbr == 2) {
-    rec.clear();
+  if (nstmt) b.emit(S_IMPACT, C_STMT, 0, (uint32_t)nstmt, b.put(rec), 0, 0, {B.mask_off, B.dist_final, B.obs_off, (uint32_t)opt.reach_hops, 0, 0, 0}, nstmt);
+  // The merge gate: each finding key of main and of a branch through the cf table, one dispatch per branch, each with its
+  // own counters (the first branch's at W_INTRODUCED and W_RESOLVED).
+  if (nbr >= 2) {
     auto put_list = [&](const std::map<std::string, std::vector<uint32_t>>& m, const std::string& k, uint32_t& off, uint32_t& cnt) {
       auto it = m.find(k);
       if (it == m.end()) { off = 0; cnt = 0; return; }
       off = b.put(it->second); cnt = (uint32_t)it->second.size();
     };
     const uint32_t cft = dec(qr::CF, 0);
-    for (int kind : {0, 2})
-      for (int side = 0; side < 2; side++) {  // 0: the branch's keys (introduced), 1: main's (resolved)
-        auto& keys = kind == 2 ? rkeys : ckeys;
-        auto& caps2 = kind == 2 ? rcap : ccap;
-        for (auto& [key, words] : keys[side == 0 ? 1 : 0]) {
-          (void)words;
-          uint32_t mo, mc, fo, fc;
-          put_list(keys[0], key, mo, mc);
-          put_list(keys[1], key, fo, fc);
-          auto cm = caps2[0].count(key) ? caps2[0][key] : std::make_pair(kInf, kInf);
-          auto cfk = caps2[1].count(key) ? caps2[1][key] : std::make_pair(kInf, kInf);
-          rec.insert(rec.end(), {(uint32_t)kind | (uint32_t)side << 8, mo, mc, fo, fc, cft, cm.first, cm.second, cfk.first, cfk.second});
-          B.cf_lanes++;
+    // What each lane's word will hold, by key and branch: a rule key's breach bits (1 any, 2 definite); a conflict key's
+    // presence and whether one of its lanes is open. The classical side of the gate counters.
+    std::vector<std::map<std::string, uint32_t>> rbits(nbr), cbits(nbr);
+    for (auto& r : B.rules) rbits[r.branch][vkey(r.r, r.s, r.sq)] |= r.expect;
+    for (auto& c : B.confs) cbits[c.branch][c.key] |= 4u | (c.expect_status == 0 ? 8u : 0u);
+    B.gate_word.assign(nbr, 0);
+    B.branch_intro.assign(nbr, 0); B.branch_resolved.assign(nbr, 0); B.branch_cintro.assign(nbr, 0); B.branch_cres.assign(nbr, 0);
+    for (int br = 1; br < nbr; br++) {
+      B.gate_word[br] = br == 1 ? W_INTRODUCED : b.walloc(2);
+      rec.clear();
+      size_t lanes_br = 0;
+      for (int kind : {0, 2})
+        for (int side = 0; side < 2; side++) {  // 0: the branch's keys (introduced), 1: main's (resolved)
+          auto& keys = kind == 2 ? rkeys : ckeys;
+          auto& caps2 = kind == 2 ? rcap : ccap;
+          auto& bits = kind == 2 ? rbits : cbits;
+          for (auto& [key, words] : keys[side == 0 ? br : 0]) {
+            (void)words;
+            uint32_t mo, mc, fo, fc;
+            put_list(keys[0], key, mo, mc);
+            put_list(keys[br], key, fo, fc);
+            auto cm = caps2[0].count(key) ? caps2[0][key] : std::make_pair(kInf, kInf);
+            auto cfk = caps2[br].count(key) ? caps2[br][key] : std::make_pair(kInf, kInf);
+            rec.insert(rec.end(), {(uint32_t)kind | (uint32_t)side << 8, mo, mc, fo, fc, cft, cm.first, cm.second, cfk.first, cfk.second});
+            lanes_br++;
+            // The kernel's input pattern, from the classical words.
+            const uint32_t m = bits[0].count(key) ? bits[0][key] : 0, f = bits[br].count(key) ? bits[br][key] : 0;
+            const bool mh = kind == 2 ? (m & 1) : (m & 4), mb = kind == 2 ? (m & 2) : (m & 8), fh = kind == 2 ? (f & 1) : (f & 4), fb = kind == 2 ? (f & 2) : (f & 8);
+            if (side == 0 && fh) {
+              const uint32_t x = (uint32_t)kind | (mh ? 8u : 0u) | (kind == 2 ? 0u : (mb ? 16u : 0u)) | 32u | (fb ? 64u : 0u);
+              B.branch_cintro[br] += cf_rule(x) & 1;
+            }
+            if (side == 1 && mh) {
+              const uint32_t x = (uint32_t)kind | 8u | (mb ? 16u : 0u) | ((kind == 2 ? fb : fh) ? 32u : 0u) | (fb ? 64u : 0u);
+              B.branch_cres[br] += (cf_rule(x) >> 1) & 1;
+            }
+          }
         }
+      B.cf_lanes += lanes_br;
+      if (lanes_br) b.emit(S_IMPACT, C_CF, 0, (uint32_t)lanes_br, b.put(rec), 0, 0, {B.mask_off, B.gate_word[br], 0, 0, 0, 0, 0}, lanes_br);
+      // What the classical preview says, by the same keys (conflicts and rule violations; the gate also weighs stale
+      // dependencies, cycles and loops, which stay classical).
+      std::set<std::string> fdef;
+      for (auto& [k, c] : vio[br]) if (c == "definite") fdef.insert(k);
+      for (auto& r : B.rules) {
+        if (!r.expect) continue;
+        const std::string key = vkey(r.r, r.s, r.sq);
+        const uint32_t ci = capi(r.s);
+        if (r.branch == br && (cf_rule(2 | (vio[0].count(key) ? 8u : 0u) | 32u | (r.expect == 3 ? 64u : 0u)) & 1)) { B.expect[ci] |= M_INTRODUCED; }
+        if (r.branch == 0 && (cf_rule(2 | 8u | (r.expect == 3 ? 16u : 0u) | (fdef.count(key) ? 96u : 0u)) & 2)) { B.expect[ci] |= M_RESOLVES; }
       }
-    if (B.cf_lanes) b.emit(S_IMPACT, C_CF, 0, (uint32_t)B.cf_lanes, b.put(rec), 0, 0, {B.mask_off, W_INTRODUCED, 0, 0, 0, 0, 0}, B.cf_lanes);
-    // What the classical preview says, by the same keys (conflicts and rule violations; the gate also weighs stale
-    // dependencies, cycles and loops, which stay classical).
-    std::set<std::string> fdef;
-    for (auto& [k, c] : vio[1]) if (c == "definite") fdef.insert(k);
-    for (auto& r : B.rules) {
-      if (!r.expect) continue;
-      const std::string key = vkey(r.r, r.s, r.sq);
-      const uint32_t ci = capi(r.s);
-      if (r.branch == 1 && (cf_rule(2 | (vio[0].count(key) ? 8u : 0u) | 32u | (r.expect == 3 ? 64u : 0u)) & 1)) { B.expect[ci] |= M_INTRODUCED; }
-      if (r.branch == 0 && (cf_rule(2 | 8u | (r.expect == 3 ? 16u : 0u) | (fdef.count(key) ? 96u : 0u)) & 2)) { B.expect[ci] |= M_RESOLVES; }
+      for (auto& c : B.confs) {
+        const bool open = c.expect_status == 0;
+        if (c.branch == br && (cf_rule(0 | (c_all[0].count(c.key) ? 8u : 0u) | (c_open[0].count(c.key) ? 16u : 0u) | 32u | (open ? 64u : 0u)) & 1))
+          for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_INTRODUCED;
+        if (c.branch == 0 && (cf_rule(0 | 8u | (open ? 16u : 0u) | (c_all[br].count(c.key) ? 32u : 0u) | (c_open[br].count(c.key) ? 64u : 0u)) & 2))
+          for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_RESOLVES;
+      }
+      const Preview pv = preview(*B.main, *kbs[br]);
+      auto blocking = [](const std::string& j) { return j.rfind("{\"type\":\"conflict\"", 0) == 0 || j.rfind("{\"type\":\"rule_violation\"", 0) == 0; };
+      for (auto& j : pv.introduced) B.branch_intro[br] += blocking(j);
+      for (auto& j : pv.resolved) B.branch_resolved[br] += blocking(j);
+      if (br == 1) { B.preview_intro = B.branch_intro[1]; B.preview_resolved = B.branch_resolved[1]; }
     }
-    for (auto& c : B.confs) {
-      const bool open = c.expect_status == 0;
-      if (c.branch == 1 && (cf_rule(0 | (c_all[0].count(c.key) ? 8u : 0u) | (c_open[0].count(c.key) ? 16u : 0u) | 32u | (open ? 64u : 0u)) & 1))
-        for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_INTRODUCED;
-      if (c.branch == 0 && (cf_rule(0 | 8u | (open ? 16u : 0u) | (c_all[1].count(c.key) ? 32u : 0u) | (c_open[1].count(c.key) ? 64u : 0u)) & 2))
-        for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_RESOLVES;
-    }
-    const Preview pv = preview(*B.main, *B.forkkb);
-    auto blocking = [](const std::string& j) { return j.rfind("{\"type\":\"conflict\"", 0) == 0 || j.rfind("{\"type\":\"rule_violation\"", 0) == 0; };
-    for (auto& j : pv.introduced) B.preview_intro += blocking(j);
-    for (auto& j : pv.resolved) B.preview_resolved += blocking(j);
   }
   if (ncaps) b.emit(S_IMPACT, C_SUM, 0, ncaps, 0, 0, 0, {B.mask_off, W_SUM, 0, 0, 0, 0, 0}, ncaps);
   finish(B);
@@ -1752,15 +1816,30 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
     auto it = B.classical_depth.find(B.node_names[v]);
     node_mism += (it == B.classical_depth.end()) != (d == kInf) || (it != B.classical_depth.end() && (uint32_t)it->second != d);
   }
-  out += ",\"whatif\":{\"entity\":" + jquote(B.root) + ",\"impact\":{\"nodes\":" + std::to_string(B.nodes) + ",\"reached\":" + std::to_string(nodes_reached) +
+  out += ",\"whatif\":{\"entity\":" + jquote(B.root) + (B.reach_root != B.root || !o.reach_entity.empty() ? ",\"reach\":{\"entity\":" + jquote(B.reach_root) + ",\"predicates\":" + jquote(o.reach_preds) +
+         ",\"direction\":" + jquote(o.reach_dir) + ",\"max_hops\":" + std::to_string(o.reach_hops) + "}" : std::string()) + ",\"impact\":{\"nodes\":" + std::to_string(B.nodes) + ",\"reached\":" + std::to_string(nodes_reached) +
          ",\"classical_reached\":" + std::to_string(B.classical_depth.size()) + ",\"levels_agree\":" + (node_mism ? "false" : "true") + ",\"statements_reached\":" + std::to_string(reached) +
          ",\"classical_statements\":" + std::to_string(creached) + "},\"invalidation\":{\"candidates\":" + std::to_string(B.whatif_candidates) + ",\"invalidated\":" + std::to_string(inval) +
          ",\"classical\":" + std::to_string(cinval) + ",\"listed_by_impact_invalidate\":" + std::to_string(B.whatif_listed) + "}}";
   if (B.forkkb) {
     const uint32_t intro = w[W_INTRODUCED], res = w[W_RESOLVED];
     size_t cintro = 0;
-    for (size_t i = 0; i < B.caps.size(); i++) cintro += (B.expect[i] & M_INTRODUCED) != 0;
-    out += ",\"gate\":{\"branch\":" + jquote(o.counterfactual.empty() ? "fork" : o.counterfactual) + ",\"introduced\":" + std::to_string(intro) + ",\"resolved\":" + std::to_string(res) +
+    for (size_t i = 0; i < B.caps.size(); i++) cintro += B.caps[i].branch == 1 && (B.expect[i] & M_INTRODUCED) != 0;
+    // Every branch of the plan: its gate counters off the device, the same counts worked out classically from the lanes'
+    // words, and the classical preview's (conflicts and rule violations).
+    std::string bj = "[";
+    for (size_t br = 1; br <= B.branches.size(); br++) {
+      const uint32_t di = w[B.gate_word[br]], dr = w[B.gate_word[br] + 1];
+      size_t caps_br = 0;
+      for (auto& c : B.caps) caps_br += c.branch == (int)br;
+      bj += std::string(br > 1 ? "," : "") + "{\"branch\":" + jquote(B.branch_labels[br - 1]) + ",\"index\":" + std::to_string(br) + ",\"capsules\":" + std::to_string(caps_br) +
+            ",\"introduced\":" + std::to_string(di) + ",\"resolved\":" + std::to_string(dr) + ",\"classical_introduced\":" + std::to_string(B.branch_cintro[br]) +
+            ",\"classical_resolved\":" + std::to_string(B.branch_cres[br]) + ",\"agree\":" + (di == B.branch_cintro[br] && dr == B.branch_cres[br] ? "true" : "false") +
+            ",\"mergeable\":" + (di ? "false" : "true") + ",\"preview\":{\"introduced\":" + std::to_string(B.branch_intro[br]) + ",\"resolved\":" + std::to_string(B.branch_resolved[br]) +
+            ",\"mergeable\":" + (B.branch_intro[br] ? "false" : "true") + "}}";
+    }
+    out += ",\"branches\":" + bj + "]";
+    out += ",\"gate\":{\"branch\":" + jquote(B.branch_labels[0]) + ",\"introduced\":" + std::to_string(intro) + ",\"resolved\":" + std::to_string(res) +
            ",\"mergeable\":" + (intro ? "false" : "true") + ",\"classical_mergeable\":" + (cintro ? "false" : "true") + ",\"preview\":{\"introduced\":" + std::to_string(B.preview_intro) +
            ",\"resolved\":" + std::to_string(B.preview_resolved) + ",\"mergeable\":" + (B.preview_intro ? "false" : "true") + "},\"kinds\":[\"conflict\",\"rule_violation\"]}";
   }
@@ -1861,11 +1940,52 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
 // ---------------------------------------------------------------- ops and the WebGPU side's C API
 std::map<uint64_t, std::shared_ptr<Built>> g_built;  // recent plans by hash (the page checks the GPU's result against them)
 std::mutex g_built_mu;
+// What the knowledge is: a plan holds pointers into it, so any change (a new version, a reset, a merge, an alias, a reload)
+// makes a plan stale. The vectors' addresses, sizes and current flags, the record count, names and contexts, of main and fork.
+uint64_t kb_fingerprint() {
+  auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ULL; };
+  uint64_t h = 1469598103934665603ULL;
+  for (const KB* kb : {&g_kb, g_has_fork ? &g_fork : nullptr}) {
+    if (!kb) { h = mix(h, 0x9e37); continue; }
+    h = mix(h, kb->instance.id); h = mix(h, (uint64_t)kb->seq); h = mix(h, kb->facts.size()); h = mix(h, kb->edges.size());
+    h = mix(h, (uint64_t)(uintptr_t)kb->facts.data()); h = mix(h, (uint64_t)(uintptr_t)kb->edges.data());
+    h = mix(h, kb->canon.size()); h = mix(h, kb->vers.size()); h = mix(h, kb->ctx_kind.size());
+    uint64_t c = 0;
+    for (size_t i = 0; i < kb->facts.size(); i++) c = mix(c, kb->facts[i].current ? i + 1 : 0);
+    for (size_t i = 0; i < kb->edges.size(); i++) c = mix(c, kb->edges[i].current ? i + 1 : 0);
+    h = mix(h, c);
+  }
+  return h;
+}
+// The GPU's readbacks of recent plans, by plan hash and the knowledge it was run on (its work words and the runner's
+// telemetry): an engine session whose plan the page ran on WebGPU reads its masks from these instead of the CPU fallback's run.
+// A readback serves only the knowledge it was run on: the same plan bytes over a knowledge base rebuilt since are run again.
+struct GpuRun { std::vector<uint32_t> words; std::string telemetry; };
+std::map<std::pair<uint64_t, uint64_t>, GpuRun> g_gpu_runs;
+void stash_gpu(uint64_t hash, uint64_t fp, const std::vector<uint32_t>& words, const std::string& tel) {
+  std::lock_guard<std::mutex> lock(g_built_mu);
+  const std::pair<uint64_t, uint64_t> key{hash, fp};
+  if (g_gpu_runs.size() >= 8 && !g_gpu_runs.count(key)) g_gpu_runs.erase(g_gpu_runs.begin());
+  g_gpu_runs[key] = {words, tel};
+}
+bool gpu_run_of(uint64_t hash, uint64_t fp, GpuRun& out) {
+  std::lock_guard<std::mutex> lock(g_built_mu);
+  auto it = g_gpu_runs.find({hash, fp});
+  if (it == g_gpu_runs.end()) return false;
+  out = it->second;
+  return true;
+}
 std::shared_ptr<Built> plan_for(const std::string& spec, std::string& why) {
   Options o;
   if (!parse_options(spec, o, why)) return nullptr;
+  const uint64_t fp = kb_fingerprint();
+  if (!o.sweep) {  // the same options on the same knowledge: the plan already built (an engine session's, run again on the GPU)
+    std::lock_guard<std::mutex> lock(g_built_mu);
+    for (auto& [h, b] : g_built) if (b->spec == spec && b->fp == fp) return b;
+  }
   auto B = o.sweep ? build_sweep(o.sweep) : build(o);
   if (!B->error.empty()) { why = B->error; return nullptr; }
+  B->spec = spec; B->fp = fp;
   std::lock_guard<std::mutex> lock(g_built_mu);
   if (g_built.size() >= 8) g_built.erase(g_built.begin());
   g_built[B->hash] = B;
@@ -1971,6 +2091,7 @@ const char* qpu_pipe_check(const char* spec, const unsigned char* bytes, int len
   double gpu_ms = -1;
   if (!tel.empty()) { Parser p(tel); J j = p.all(); if (!p.ok || j.t != 'o') tel.clear(); else if (j.at("ms").t == 'd') gpu_ms = j.at("ms").d; }
   const Run cpu = execute(B->bytes);
+  if (!B->opt.sweep && gw[W_HASH] == (uint32_t)B->hash && gw[W_HASH + 1] == (uint32_t)(B->hash >> 32)) stash_gpu(B->hash, B->fp, gw, tel.empty() ? "{}" : tel);
   qpu::g_out = B->opt.sweep ? sweep_report(*B, cpu, gw.data(), gpu_ms) : report(*B, cpu, gw.data(), tel.empty() ? "{}" : tel, amps.empty() ? nullptr : amps.data(), amps.size());
   return qpu::g_out.c_str();
 }

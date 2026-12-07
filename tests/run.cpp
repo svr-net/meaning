@@ -9,5 +9,6 @@
 #include "capsule_qpu_test.cpp"
 #include "qreason_test.cpp"
 #include "qpipe_test.cpp"
+#include "engine_test.cpp"
 
 int main(int argc, char** argv) { return check::main(argc, argv, "engine"); }

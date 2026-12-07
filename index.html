@@ -85,6 +85,8 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:var(--bad);font-weight:bold}
 #graph path.denied{stroke:var(--bad);stroke-dasharray:2 3}#graph path.retracted,#graph path.superseded{stroke:var(--muted);stroke-dasharray:8 4;opacity:.6}#graph path.cons{stroke:var(--violet)}
 #graph .el{font-size:10px;fill:var(--muted)}#graph .legend span{margin-right:1em}
 footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);font-size:.85em;text-align:center}
+.engbar{display:flex;flex-wrap:wrap;gap:.3em .8em;align-items:baseline;background:var(--soft);border-radius:10px;padding:.45em .9em;margin:.4em 0 .9em}.engbar label{font-weight:600}.engbar select{width:auto}
+.engstat{flex:1 1 20em;min-width:0}.engstat details summary{font-size:.9em}.engstat table{font-size:.85em}.engstat ul{margin:.2em 0;padding-left:1.2em}
 </style></head><body>
 <header class="top"><div class="bar">
 <a class="brand" href="#s-start"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d5dfc"/><stop offset="1" stop-color="#22b8cf"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#lg)"/><circle cx="10" cy="11" r="3" fill="#fff"/><circle cx="22" cy="11" r="3" fill="#fff"/><circle cx="16" cy="22" r="3" fill="#fff"/><path d="M10 11L16 22L22 11M10 11H22" stroke="#fff" stroke-width="1.6" fill="none"/></svg>Meaning</a>
@@ -141,6 +143,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <section class="card" id="s-reason">
 <h2>Reasoning</h2>
 <p class="lead">Records are typed, linked to provenance and versioned, so they are reasoned over deterministically. Every answer cites source, commit and provenance.</p>
+<div class="engbar" data-view="reason"></div>
 <details class="about"><summary>What the reasoner does</summary><ul>
 <li><b>Supersession</b>: hard overrides (an explicit <i>supersedes</i>, a later figure for the same attribute, a new owner), each with the superseding commit and what changed; soft aging of old observations nothing has replaced.</li>
 <li><b>Conflicts</b>: sources disagreeing about an entity in the same period, typed: <i>direct</i> and <i>scope overlap</i> are contradictions; <i>scope conditional</i> (EU vs US) and <i>modality</i> (a proposal vs a fact) are context, not contradictions.</li>
@@ -160,6 +163,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <section class="card" id="s-ask">
 <h2>Ask &amp; query</h2>
 <p class="lead">Ask in plain words: the question is compiled to a query plan you can see, and the answer cites its sources.</p>
+<div class="engbar" data-view="ask"></div>
 <div class="row"><input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button></div>
 <div id="qs"></div><div id="ans"></div>
 <h3>Query</h3>
@@ -206,8 +210,9 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <section class="card" id="s-cf">
 <h2>What if: counterfactual branches</h2>
 <p class="lead">Try a hypothesis on a git branch: sources stored there leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in or resolve, its impact, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced.</p>
+<div class="engbar" data-view="cf"></div>
 <h3>One-click hypotheses <small>(need the demo sources)</small></h3>
-<div id="presets"></div>
+<div id="presets"></div><div class="actions"><button id="cf-all" disabled title="Every hypothesis as a branch of main, all in one pipeline plan: main is uploaded once">Try every hypothesis at once</button></div>
 <h3>Your own branch</h3>
 <div class="row"><input id="cf-name" placeholder="new branch name, e.g. what-if-latency"><button id="cf-new" disabled>Branch from main</button></div>
 <div class="row" style="margin-top:.5em"><button id="cf-put" disabled>Store the source from “Add a source” on</button><select id="cf-target" style="max-width:16em"></select></div>
@@ -519,8 +524,79 @@ function showGraph(name) {
   $('graph').innerHTML = graphSvg(g);
   for (const n of $('graph').querySelectorAll('g.gn')) n.onclick = () => showGraph(n.dataset.name);
 }
+// ---- engine mode (src/engine.cpp): Classical, QPU Space or Parity for Reasoning, Ask & query and What if ----
+// A view's reasoner calls run in an engine session. QPU Space decides in the QPU capsule space and reads select's reach and
+// threshold filters off the pipeline's masks: one upload and one readback per plan (with WebGPU the page runs the plan's
+// bytes and hands the readback back; otherwise the engine's CPU fallback runs them). Parity also runs every call classically
+// and compares byte for byte. The engine does the work and the checks; the page shows the status.
+const ENGINE_MODES = { classical: 'Classical', qpu: 'QPU Space', parity: 'Parity' };
+let engineMode = 'classical';
+try { const m = localStorage.getItem('meaning-engine'); if (ENGINE_MODES[m]) engineMode = m; } catch { /* no storage */ }
+const engineStatus = {};
+window.__engine = engineStatus;  // for the page test: the last status of each view
+function showEngineBars() {
+  for (const el of document.querySelectorAll('.engbar')) {
+    if (!el.firstChild) el.innerHTML = `<label>Engine <select class="engmode">${Object.entries(ENGINE_MODES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label><span class="engstat"></span>`;
+    el.querySelector('.engmode').value = engineMode;
+    el.querySelector('.engmode').onchange = e => setEngineMode(e.target.value);
+    el.querySelector('.engstat').innerHTML = engineHtml(engineStatus[el.dataset.view]);
+  }
+}
+async function setEngineMode(m) {
+  engineMode = ENGINE_MODES[m] ? m : 'classical';
+  try { localStorage.setItem('meaning-engine', engineMode); } catch { /* no storage */ }
+  showEngineBars();
+  if (!reason) return;
+  await showReason();
+  if ($('ans').innerHTML) await $('ask').onclick();
+  if ($('selout').innerHTML) await runQuery();
+}
+window.__setEngine = setEngineMode;
+// Runs fn (which makes the view's reasoner calls) in a session of the current mode; ops: the calls the view will make that
+// shape the plan (a what-if entity, a select's walk and threshold, hypotheses, fork ops).
+async function inEngine(view, ops, fn) {
+  if (engineMode === 'classical') { const r = await fn(); engineStatus[view] = { mode: 'classical' }; showEngineBars(); return r; }
+  const b = reason('engine.begin', JSON.stringify({ mode: engineMode, label: view, ops: ops.map(([o, ...a]) => [o, a.join('\t')]) }));
+  if (b.error) { engineStatus[view] = { mode: engineMode, error: b.error }; showEngineBars(); return fn(); }
+  try {
+    if (b.spec && gpuPipe) {
+      try { const x = await gpuPipe.run(core.qpu.pipe.plan(b.spec)); core.qpu.pipe.check(b.spec, x.bytes, x.telemetry); }
+      catch (e) { /* the CPU fallback's readback stands */ }
+    }
+    return await fn();
+  } finally { engineStatus[view] = reason('engine.end'); showEngineBars(); }
+}
+function engineHtml(s) {
+  if (!s || !s.mode) return '';
+  if (s.mode === 'classical') return '<small>The classical reasoner.</small>';
+  if (s.error) return `<small class="warn">${esc(s.error)}</small>`;
+  const yes = b => b === null || b === undefined ? '—' : b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>', p = s.pipeline;
+  const head = `${tag(s.mode === 'qpu' ? 'QPU space' : 'parity')}on <b>${esc(s.backend)}</b> · ` +
+    (s.mode === 'parity' ? `byte for byte ${yes(s.byte_for_byte)} ${s.identical}/${s.compared} · citations ${yes(s.citations.identical)} · ` : '') +
+    `masks ${yes(p.masks_identical)} · ${p.uploads} upload${p.uploads === 1 ? '' : 's'}, ${p.readbacks} readback${p.readbacks === 1 ? '' : 's'}, ${p.per_pass_readbacks} per pass · ${p.raw_gates} gates → ${p.state_passes} passes · ` +
+    (s.match ? '<span class="ok">verified</span>' : '<span class="warn">MISMATCH</span>');
+  const err = x => typeof x === 'string' ? esc(x) : Number(x).toExponential(1);
+  const mm = (s.mismatches || []).map(m => `<li><code>${esc(m.op)}</code> ${esc(m.arg)}: ${m.paths.map(x => `<code>${esc(x.path)}</code> ${esc(x.classical)} → ${esc(x.qpu)}`).join('; ')}` +
+    `${m.citations_identical ? '' : ' · <span class="warn">citations differ</span>'}</li>`).join('');
+  const br = (s.branches || []).map(b => `<tr><td>${esc(b.branch)}</td><td>${b.capsules}</td><td>${b.introduced} / ${b.classical_introduced}</td><td>${b.resolved} / ${b.classical_resolved}</td><td>${yes(b.agree)}</td><td>${b.preview.mergeable ? 'clean' : 'blocked'}</td></tr>`).join('');
+  return `<details><summary>${head}</summary><small>` +
+    `<p>${p.plans} plan${p.plans === 1 ? '' : 's'} (${p.built} built, ${p.reused} reused) · ${p.dispatches} dispatches in ${p.compute_passes} compute passes · ${p.capsules} capsules${p.branches ? `, ${p.branches} branch${p.branches === 1 ? '' : 'es'}` : ''} · fusion ${p.fusion_ratio}× · ` +
+    `decisions ${yes(p.decisions_exact)} · lifecycle ${yes(p.lifecycle_identical)} · merge gates ${yes(p.gates_agree)} · WebGPU vs CPU ${yes(p.gpu_vs_cpu)}<br>` +
+    `Kernel decisions: ${Object.entries(s.decisions).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'none'} · products off amplitudes: ${s.products.guard} guardrail, ${s.products.path} path · ` +
+    `error vs f64: guardrails ${err(s.max_abs_err.guard)}, paths ${err(s.max_abs_err.path)}, pipeline ${err(s.max_abs_err.pipeline_rel)} (relative)<br>` +
+    `Select on the device: ${s.masked.reach_walks} walk${s.masked.reach_walks === 1 ? '' : 's'}, ${s.masked.below_device} threshold decision${s.masked.below_device === 1 ? '' : 's'} (${s.masked.below_host} at the rounding boundary, decided on the host)` +
+    `${s.mode === 'parity' ? ` · citations ${s.citations.classical} classical, ${s.citations.qpu} QPU` : ''}</p>` +
+    (br ? '<table><tr><th>Branch</th><th>Capsules</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
+    (mm ? `<p class="warn">Differences</p><ul>${mm}</ul>` : '') +
+    `<p>${s.per_op.length} call${s.per_op.length === 1 ? '' : 's'}: ${s.per_op.map(o => `<code>${esc(o.op)}</code>${o.identical === false ? ' <span class="warn">✗</span>' : ''}${o.masked ? ' <small>(masks)</small>' : ''}`).join(' ')}</p></small></details>`;
+}
 let topImpact = '';
+// Reasoning runs in the engine's mode (the what-if entity chosen, if any, goes into the plan).
 async function showReason() {
+  const w = $('whatif-ent') && $('whatif-ent').value;
+  return inEngine('reason', w ? [['impact.invalidate', w]] : [], reasonView);
+}
+async function reasonView() {
   showWorkspaces(); ruleEntities(); if ($('r-entity').value) previewRule();
   const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts');
   $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
@@ -542,7 +618,10 @@ async function showReason() {
     panel('What if it is wrong?', `<label>Treat as invalid <select id="whatif-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label><div id="whatif"></div>`)
     : '<small class="empty">Store some sources (or load the demo) to see reasoning.</small>';
   enablePresets();
-  if (st.facts) $('whatif-ent').onchange = e => { $('whatif').innerHTML = e.target.value ? invalidateHtml(reason('impact.invalidate', e.target.value)) : ''; };
+  if (st.facts) $('whatif-ent').onchange = e => {
+    const v = e.target.value;
+    return inEngine('reason', v ? [['impact.invalidate', v]] : [], () => { $('whatif').innerHTML = v ? invalidateHtml(reason('impact.invalidate', v)) : ''; });
+  };
   if (st.facts) {
     $('graph-ent').onchange = e => showGraph(e.target.value);
     $('graph-hops').onchange = () => showGraph();
@@ -624,6 +703,9 @@ function queryFromForm() {
 for (const el of $('selform').querySelectorAll('input,select')) el.oninput = el.onchange = queryFromForm;
 function runQuery() {
   keepWs();
+  return inEngine('ask', [['select', $('selq').value]], queryView);
+}
+function queryView() {
   const r = reason('select', $('selq').value);
   if (r.error) { $('selout').innerHTML = `<p class="warn">${esc(r.error)}${r.key ? ': ' + esc(r.key) : ''}${r.commit ? ': ' + esc(r.commit) : ''}${r.dimension ? ': ' + esc(r.dimension) : ''}${r.kind ? ': ' + esc(r.kind) : ''}</p>`; return; }
   $('selout').innerHTML = `<p><small>${r.count.facts} statement(s), ${r.count.edges} relation(s)${r.truncated ? ' (first ones shown)' : ''}</small></p>` +
@@ -636,10 +718,10 @@ function runQuery() {
     (r.edges.length ? '<table><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Strength</th><th>Source</th></tr>' + r.edges.map(e =>
       `<tr><td>${esc(e.subject)}</td><td>${neg(e)}${e.retracted_by ? `<span class="dep">${esc(e.predicate)}</span>` : esc(e.predicate)}${e.retracted_by ? `<br><small>retracted by ${ref(e.retracted_by.by)}</small>` : ''}` +
       `${e.why.length ? `<br><small class="why">matched: ${e.why.map(esc).join('; ')}</small>` : ''}</td><td>${esc(e.object)}</td><td>${e.weight}</td><td>${ref(e)}</td></tr>`).join('') + '</table>' : '');
-  for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => {
+  for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => inEngine('ask', [], () => {
     const x = reason('explain', b.dataset.id);
     $('explain').innerHTML = x ? `<div class="ans"><b>Why</b> ${quote(x.fact)}: confidence ${x.base_confidence} → <b>${x.effective_confidence}</b>${x.inherited_omitted ? ` <small>(+${x.inherited_omitted} weaker inherited guardrails not counted)</small>` : ''}${proofHtml(x.proof)}</div>` : '<small>That statement is no longer current.</small>';
-  };
+  });
 }
 $('selrun').onclick = runQuery;
 // Evolution: the knowledge as of one commit against another (default: the last commit against the one before it).
@@ -742,15 +824,15 @@ function planHtml(a) {
   return `<details class="plan" open><summary><b>Compiled query plan</b> · ${esc(p.intent)}${p.routed_by.length ? ' · routed by ' + p.routed_by.map(w => `<code>${esc(w.trim())}</code>`).join(' ') : ''}` +
     `${p.entity ? ' · ' + esc(p.entity.mention) + ' → ' + esc(p.entity.resolved) : ''} · ${p.ops.length} op(s)</summary><pre style="white-space:pre-wrap;font-size:.85em">${esc(JSON.stringify(view, null, 2))}</pre></details>`;
 }
-$('ask').onclick = () => {
-  keepWs();
+$('ask').onclick = () => { keepWs(); return inEngine('ask', [['ask', $('q').value]], askView); };
+function askView() {
   const a = reason('ask', $('q').value);
   const q = a.query, sel = q && q.op === 'select';
   $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') +
     (q ? `<p class="askq"><small>${a.items.length} item(s) · reproduced by <code>${esc(q.op)} ${esc(JSON.stringify(q.args))}</code></small>${sel ? ' <button class="chip" id="askopen">Open in Query</button>' : ''}</p>` : '') +
     planHtml(a) + proofHtml(a.proof) + '</div>';
   if (sel) $('askopen').onclick = () => openQuery(q.args);
-};
+}
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
 // Golden set (src/golden.cpp): hand-checked answers over the demo sources. The engine sets the store's knowledge aside, loads the
 // demo sources, asks every question, judges each answer and puts the store's knowledge back; the page only shows the verdicts.
@@ -834,6 +916,11 @@ async function showBranches() {
     `<button data-cf="merge" data-b="${esc(b.name)}">Merge</button><button data-cf="force" data-b="${esc(b.name)}">Force merge</button>` +
     `<button data-cf="delete" data-b="${esc(b.name)}">Delete</button></td></tr>`).join('') + '</table>' : '<small>No branches yet.</small>';
 }
+// After a branch's preview (the store leaves the branch as the reasoner's fork): the gate's findings, in the engine's mode.
+async function checkGate() {
+  if (engineMode === 'classical') return;
+  await inEngine('cf', [['violations', ''], ['violations.resolved', '']], () => { reason('violations'); reason('violations.resolved'); });
+}
 function whatIfHtml(w) {
   const d = w.diff, claims = (xs, sign) => xs.map(c => `<li>${sign} ${quote(c)}</li>`).join('');
   const rels = (xs, sign) => xs.map(x => `<li>${sign} ${esc(x.subject)} ${x.polarity === 'negative' ? 'not ' : ''}${esc(x.predicate)} ${esc(x.object)} ${ref(x)}</li>`).join('');
@@ -860,6 +947,7 @@ async function runPreset(p) {
     await store.branch(b);
     await store.on(b).put(p.ref, p.text);
     $('cf-out').innerHTML = `<p><b>${esc(p.label)}</b> <small>${esc(p.expect)}</small></p>` + whatIfHtml(await store.whatIf(b));
+    await checkGate();
     $('status').textContent = `Tried ${p.label} on ${b}`;
     await showBranches();
     reveal($('cf-out'), { block: 'start' });
@@ -874,6 +962,7 @@ function enablePresets() {
   // A preset edits a demo source: offered once the demo sources are in the store.
   const on = reason('stats').facts > 0 && ['demo/cache', 'demo/review', 'demo/ops', 'demo/sre'].every(r => reason('history', r).length > 0);
   for (const b of $('presets').querySelectorAll('button')) b.disabled = !on;
+  $('cf-all').disabled = !on;
   return on;
 }
 $('cf-new').onclick = async () => {
@@ -889,7 +978,7 @@ $('cf-list').onclick = async e => {
   const k = e.target.dataset.cf, b = e.target.dataset.b;
   if (!k) return;
   try {
-    if (k === 'whatif') { $('cf-out').innerHTML = whatIfHtml(await store.whatIf(b)); }
+    if (k === 'whatif') { $('cf-out').innerHTML = whatIfHtml(await store.whatIf(b)); await checkGate(); }
     else if (k === 'delete') { await store.deleteBranch(b); $('cf-out').innerHTML = ''; }
     else {
       const r = await store.merge(b, { force: k === 'force' });
@@ -902,8 +991,28 @@ $('cf-list').onclick = async e => {
 };
 $('cf-out').onclick = e => {
   if (e.target.id !== 'cf-ask') return;
-  const a = reason('fork.ask', $('cf-q').value);
-  $('cf-ans').innerHTML = a.error ? `<p class="warn">${esc(a.error)}</p>` : `<p>${esc(a.answer)}</p>`;
+  return inEngine('cf', [['fork.ask', $('cf-q').value]], () => {
+    const a = reason('fork.ask', $('cf-q').value);
+    $('cf-ans').innerHTML = a.error ? `<p class="warn">${esc(a.error)}</p>` : `<p>${esc(a.answer)}</p>`;
+  });
+};
+// Every one-click hypothesis at once: each a branch of main in the reasoner (the store is not touched), all in one pipeline
+// plan, so main is uploaded once; each merge gate as the reasoner states it and as the device counted it.
+$('cf-all').onclick = async () => {
+  const ps = reason('presets');
+  $('cf-all').disabled = true;
+  try {
+    const rs = await inEngine('cf', ps.map(p => ['counterfactual', 'preset:' + p.id]), () => ps.map(p => reason('counterfactual', 'preset:' + p.id)));
+    const st = engineStatus.cf, dev = Object.fromEntries(((st && st.branches) || []).map(b => [b.branch, b]));
+    const yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+    $('cf-out').innerHTML = `<p><b>${ps.length} hypotheses</b> <small>${engineMode === 'classical' ? 'classically, one fork each' : `in one plan: ${st.pipeline.capsules} capsules, ${st.pipeline.uploads} upload, ${st.pipeline.readbacks} readback`}</small></p>` +
+      '<table><tr><th>Hypothesis</th><th>Merge gate</th><th>Introduced</th><th>Resolved</th><th>On the device (introduced, resolved)</th></tr>' + ps.map((p, i) => {
+        const r = rs[i], d = dev['preset:' + p.id];
+        return `<tr><td>${esc(p.label)}<br><small>${esc(p.expect)}</small></td><td>${r.error ? `<span class="warn">${esc(r.error)}</span>` : r.mergeable ? '<span class="ok">clean</span>' : '<span class="warn">blocked</span>'}</td>` +
+          `<td>${(r.introduced || []).length}</td><td>${(r.resolved || []).length}</td><td>${d ? `${d.introduced}, ${d.resolved} ${yes(d.agree)}` : '<small>—</small>'}</td></tr>`;
+      }).join('') + '</table>';
+    reveal($('cf-out'), { block: 'start' });
+  } finally { $('cf-all').disabled = !enablePresets(); }
 };
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { lastText = $('src').value; last = analyze(lastText, $('ref').value.trim()); render(last); $('save').disabled = false; };
@@ -978,6 +1087,7 @@ $('r-try').onclick = async () => {
     await store.branch(b);
     await store.on(b).put(lastRule.ref, lastRule.source);
     $('cf-out').innerHTML = `<p><b>${esc(lastRule.text)}</b> <small>on branch ${esc(b)}</small></p>` + whatIfHtml(await store.whatIf(b));
+    await checkGate();
     await showBranches();
     reveal($('cf-out'), { block: 'start' });
   } catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
@@ -1200,6 +1310,6 @@ $('qp-run').onclick = async () => {
 };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

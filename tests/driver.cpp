@@ -467,6 +467,7 @@ void menu_test(Page& page) {
   printf("# menu: %zu sections, one per menu item; nothing sticks out at 360 or 1280 px; Back returns to the section before\n", ids.a.size());
 }
 
+void engine_test(Page& page);
 void page_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
@@ -809,6 +810,7 @@ void page_test(Browser& br, const std::string& url) {
                           "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
+  engine_test(page);
   menu_test(page);
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
@@ -866,6 +868,65 @@ void page_test(Browser& br, const std::string& url) {
 // WebGPU parity: in a browser with WebGPU (SwiftShader when there is no GPU), the QPU benchmark runs every circuit on the GPU,
 // unfused and fused, and each result must match the CPU's f64 reference within the f32 tolerance (1e-5), the page starting
 // with no error. Where this Chromium offers no adapter the check is reported as skipped (MEANING_REQUIRE_WEBGPU=1 fails it).
+// The engine mode (Reasoning, Ask & query, What if): Parity answers byte for byte as the classical reasoner, with one upload
+// and one readback per plan; QPU Space selects over the device's masks; every hypothesis runs in one plan. Back to Classical.
+void engine_test(Page& page) {
+  auto status = [&](const char* view, const char* mode) {
+    page.wait(std::string("window.__engine.") + view + " && window.__engine." + view + ".mode === '" + mode + "'", 120000, std::string("the engine status of ") + view);
+    return page.js(std::string("window.__engine.") + view);
+  };
+  auto verified = [&](const J& s, const char* what) {
+    const J& p = s.at("pipeline");
+    if (s.at("error").t == 's' || !s.at("match").d || p.at("uploads_per_plan").d != 1 || p.at("readbacks_per_plan").d != 1 || p.at("per_pass_readbacks").d != 0 ||
+        p.at("mid_pipeline_host_syncs").d != 0 || !p.at("masks_identical").d || !p.at("decisions_exact").d || !p.at("lifecycle_identical").d || !p.at("gates_agree").d ||
+        s.at("backend").s != "cpu-fallback")
+      fail(std::string("engine ") + what + ": " + jstr(s));
+  };
+  page.js("window.__setEngine('parity')");
+  {
+    const J s = status("reason", "parity");
+    verified(s, "reasoning (parity)");
+    if (!s.at("byte_for_byte").d || s.at("compared").d < 8 || s.at("identical").d != s.at("compared").d || !s.at("citations").at("identical").d || s.at("pipeline").at("plans").d != 1)
+      fail("engine reasoning (parity): " + jstr(s));
+  }
+  page.expect("#s-reason .engstat", {"parity", "cpu-fallback", "byte for byte", "1 upload, 1 readback, 0 per pass", "verified"});
+  page.js("document.getElementById('q').value = 'What depends on Ledger DB?'; document.getElementById('ask').click()");
+  page.wait("window.__engine.ask && window.__engine.ask.per_op && window.__engine.ask.per_op.some(o => o.op === 'ask')", 60000, "Ask in parity");
+  {
+    const J s = page.js("window.__engine.ask");
+    verified(s, "ask (parity)");
+    if (!s.at("byte_for_byte").d) fail("engine ask (parity): " + jstr(s));
+  }
+  // QPU Space: a select's reach walk and confidence threshold read off the device's masks.
+  page.js("window.__setEngine('qpu')");
+  status("reason", "qpu");
+  page.js("document.getElementById('selq').value = JSON.stringify({ reachable_from: { entity: 'Ledger DB', direction: 'in', max_hops: 3 }, effective_confidence_below: 0.9 }); "
+          "document.getElementById('selrun').click()");
+  page.wait("window.__engine.ask.mode === 'qpu' && window.__engine.ask.per_op.some(o => o.op === 'select' && o.masked)", 60000, "a select on the masks");
+  {
+    const J s = page.js("window.__engine.ask");
+    verified(s, "select (qpu)");
+    if (s.at("masked").at("reach_walks").d < 1 || s.at("masked").at("below_device").d < 1) fail("engine select (qpu): not on the masks: " + jstr(s));
+  }
+  page.expect("#selout", {"statement(s)", "reachable from Ledger DB"});
+  page.expect("#s-ask .engstat", {"QPU space", "masks", "verified"});
+  // Every hypothesis in one plan, in parity.
+  page.js("window.__setEngine('parity')");
+  status("reason", "parity");
+  page.click("#cf-all");
+  page.wait("/hypotheses/.test(document.getElementById('cf-out').textContent) && window.__engine.cf && window.__engine.cf.mode === 'parity'", 120000, "every hypothesis at once");
+  {
+    const J s = page.js("window.__engine.cf");
+    verified(s, "every hypothesis (parity)");
+    const double n = page.js("document.querySelectorAll('#presets button.preset').length").d;
+    if (!s.at("byte_for_byte").d || s.at("pipeline").at("plans").d != 1 || s.at("pipeline").at("branches").d != n || s.at("branches").a.size() != (size_t)n) fail("engine hypotheses (parity): " + jstr(s));
+  }
+  page.expect("#cf-out", {"in one plan", "1 upload, 1 readback", "blocked", "clean"});
+  page.js("window.__setEngine('classical')");
+  status("reason", "classical");
+  printf("engine modes: parity, QPU space and every hypothesis in one plan verified\n");
+}
+
 void gpu_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
