@@ -341,6 +341,57 @@ window.__goldenFault = g => {
 };
 </script>)JS";
 
+// The FineWeb-Edu picker. A site built with the sample (the build fetches it when it can) serves ./fineweb/index.json: the picker
+// lists every document; a pick loads its text verbatim into the source box under "Workspace: fineweb" and extracts it; stored, the
+// documents land in that workspace alone, its views show only them, and main's audit is exactly what it was. A site without the
+// sample must say so (MEANING_REQUIRE_FINEWEB=1 fails then).
+void fineweb_test(Page& page) {
+  page.wait("document.getElementById('fwsel') || /No FineWeb-Edu samples/.test(document.getElementById('fw').textContent)", 30000, "the FineWeb-Edu picker");
+  const J idx = page.js("fetch('./fineweb/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
+  if (idx.t != 'a' || idx.a.empty()) {
+    page.expect("#fw", {"No FineWeb-Edu samples available"});
+    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
+    if (req && *req == '1') fail("no FineWeb-Edu sample in this site (./fineweb/index.json)");
+    printf("# fineweb: no sample in this site, and the page says so: picker not checked\n");
+    return;
+  }
+  const size_t n = idx.a.size();
+  if ((size_t)page.count("#fwsel option") != n) fail("#fwsel lists " + std::to_string(page.count("#fwsel option")) + " documents, index.json " + std::to_string(n));
+  for (size_t i : {(size_t)0, n - 1}) {
+    const J& d = idx.a[i];
+    const std::string opt = page.js("document.querySelectorAll('#fwsel option')[" + std::to_string(i) + "].textContent").s;
+    if (opt.find(d.at("file").s) != 0 || opt.find(" \xC2\xB7 " + std::to_string((long long)d.at("bytes").d) + " B \xC2\xB7 ") == std::string::npos)
+      fail("#fwsel option " + std::to_string(i) + ": " + opt);
+  }
+  const std::string main_audit = page.text("#audit");
+  const size_t picks = std::min<size_t>(2, n);
+  std::vector<std::string> refs;
+  for (size_t i = 0; i < picks; i++) {
+    const J& d = idx.a[i];
+    const std::string file = d.at("file").s, ref = d.at("url").s.empty() ? d.at("id").s : d.at("url").s;
+    refs.push_back(ref);
+    page.select_index("#fwsel", (int)i);
+    page.wait("document.getElementById('ref').value === " + jquote(ref) + " && /Workspace: fineweb/.test(document.getElementById('out').textContent) && !document.getElementById('save').disabled",
+              30000, file + " loaded and extracted");
+    const J same = page.js("fetch('./fineweb/' + " + jquote(file) + ").then(r => r.text()).then(t => document.getElementById('src').value === 'Workspace: fineweb\\n' + t)");
+    if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
+    page.click("#save");
+    page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(i + 1) + " sources") + ")", 30000, file + " stored in the fineweb workspace");
+  }
+  // Their workspace: its audit counts only them, the store lists only them, the graph offers none of main's entities.
+  page.select("#wssel", "fineweb");
+  page.wait("/\\bin " + std::to_string(picks) + " sources\\b/.test(document.getElementById('audit').textContent)", 30000, "the fineweb workspace's audit");
+  for (auto& r : refs) page.expect("#store", {r, "fineweb"});
+  page.expect("#store", {"source(s) in other workspaces not shown"});
+  if (page.text("#store").find("demo/arch") != std::string::npos) fail("#store lists main's sources in the fineweb workspace");
+  if (page.text("#graph-ent").find("Ledger DB") != std::string::npos) fail("#graph-ent offers main's entities in the fineweb workspace");
+  // Main: nothing aged, conflicted, broke a rule or was counted.
+  page.select("#wssel", "main");
+  try { page.wait("__d.text('#audit') === " + jquote(main_audit), 30000, "main's audit"); }
+  catch (const Failure&) { fail("the FineWeb documents changed main's audit\n  before: " + brief(main_audit, 600) + "\n  after:  " + brief(page.text("#audit"), 600)); }
+  printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace, main's audit unchanged\n", n, picks);
+}
+
 void page_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
@@ -474,6 +525,7 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/1 statements, 0 relations, 1 entities in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the news workspace's audit");
   page.select("#wssel", "main");
   page.wait("!/in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the main audit");
+  fineweb_test(page);  // the FineWeb-Edu sample, in a workspace of its own the same way
   // The demo's inference stack, in its own workspace: budgets at risk, stale cached state, trade-off risks; healthy as a whole.
   page.select("#wssel", "inference");
   page.wait("/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the inference workspace's audit");
