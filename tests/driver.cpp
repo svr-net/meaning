@@ -252,6 +252,20 @@ window.__d = {
   check(sel, on) { const e = this.q(sel); if (e.checked !== on) e.click(); return true; },
   // The first element matching sel whose text contains has (and, with inner, that contains a match of inner).
   row(sel, has, inner) { for (const e of document.querySelectorAll(sel)) if ((!has || e.textContent.includes(has)) && (!inner || e.querySelector(inner))) return e; throw new Error('no ' + sel + ' with ' + (has || inner)); },
+  // The page shows one section per menu item: open picks the menu item of the section holding sel, as a person would.
+  open(sel) { const s = this.q(sel).closest('main>section'); if (s && s.hidden) this.q('#nav a[href="#' + s.id + '"]').click(); return true; },
+  shown(sel) { const s = this.q(sel).closest('main>section'); return !s || !s.hidden; },
+  // The section shown alone, or why not; and what sticks out of it or the page (a table wider than its card scrolls inside it).
+  alone() { const v = [...document.querySelectorAll('main>section')].filter(s => !s.hidden); return v.length === 1 && location.hash === '#' + v[0].id ? v[0].id : v.map(s => s.id).join() + ' at ' + location.hash; },
+  overflow() {
+    const s = document.querySelector('main>section:not([hidden])'), W = innerWidth, page = document.documentElement.scrollWidth;
+    if (page <= W && s.scrollWidth <= s.clientWidth + 1) return '';
+    const R = Math.min(s.getBoundingClientRect().right, W) + 1;
+    const clipped = e => { for (let p = e.parentElement; p && p !== s; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
+    const e = [...s.querySelectorAll('*')].find(e => e.getBoundingClientRect().right > R && !clipped(e));
+    return `#${s.id} at ${W} px: page ${page} px wide, section ${s.scrollWidth} > ${s.clientWidth}` +
+      (e ? `; first out: <${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${e.className && typeof e.className === 'string' ? '.' + e.className.replace(/ /g, '.') : ''}> right ${Math.round(e.getBoundingClientRect().right)}: ${e.textContent.trim().slice(0, 60)}` : '');
+  },
 };
 )JS";
 
@@ -309,11 +323,18 @@ struct Page {
     }
   }
   std::string text(const std::string& sel) { return js("__d.text(" + jquote(sel) + ")").s; }
-  void fill(const std::string& sel, const std::string& v) { wait("document.querySelector(" + jquote(sel) + ")", 30000, sel); js("__d.fill(" + jquote(sel) + "," + jquote(v) + ")"); }
-  void click(const std::string& sel) { wait("__d.ready(" + jquote(sel) + ")", 30000, sel + " to be enabled"); js("__d.q(" + jquote(sel) + ").click()"); }
-  void select(const std::string& sel, const std::string& v) { js("__d.select(" + jquote(sel) + "," + jquote(v) + ")"); }
-  void select_index(const std::string& sel, int i) { js("__d.select(" + jquote(sel) + "," + std::to_string(i) + ")"); }
-  void check(const std::string& sel, bool on) { js("__d.check(" + jquote(sel) + "," + (on ? "true" : "false") + ")"); }
+  // Opens the section holding sel from the menu (the page shows one at a time) and waits until it is shown.
+  void open(const std::string& sel) {
+    wait("document.querySelector(" + jquote(sel) + ")", 30000, sel);
+    js("__d.open(" + jquote(sel) + ")");
+    try { wait("__d.shown(" + jquote(sel) + ")", 10000, "the section of " + sel); }
+    catch (const Failure& f) { fail(std::string(f.what()) + ": showing " + js("__d.alone()").s); }
+  }
+  void fill(const std::string& sel, const std::string& v) { open(sel); js("__d.fill(" + jquote(sel) + "," + jquote(v) + ")"); }
+  void click(const std::string& sel) { wait("__d.ready(" + jquote(sel) + ")", 30000, sel + " to be enabled"); open(sel); js("__d.q(" + jquote(sel) + ").click()"); }
+  void select(const std::string& sel, const std::string& v) { open(sel); js("__d.select(" + jquote(sel) + "," + jquote(v) + ")"); }
+  void select_index(const std::string& sel, int i) { open(sel); js("__d.select(" + jquote(sel) + "," + std::to_string(i) + ")"); }
+  void check(const std::string& sel, bool on) { open(sel); js("__d.check(" + jquote(sel) + "," + (on ? "true" : "false") + ")"); }
   std::string value(const std::string& sel) { return js("__d.q(" + jquote(sel) + ").value").s; }
   J value_json(const std::string& sel) { std::string v = value(sel); Parser p(v); return p.all(); }
   bool disabled(const std::string& sel) { return js("__d.q(" + jquote(sel) + ").disabled").d != 0; }
@@ -422,6 +443,30 @@ void fineweb_test(Page& page) {
   printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace (%zu context(s)), main's audit unchanged\n", n, picks, fw.a.size());
 }
 
+// The menu: each item shows its section alone (the address names it), Back returns to the section before, and at a phone's width
+// and a desktop's nothing sticks out of a section or the page (a table wider than its card scrolls inside it). Run last, with every
+// panel filled and every <details> opened.
+void menu_test(Page& page) {
+  page.js("document.querySelectorAll('main details').forEach(d => d.open = true), true");
+  const J ids = page.js("[...document.querySelectorAll('#nav a')].map(a => a.hash.slice(1))");
+  if (ids.t != 'a' || ids.a.size() < 10 || (size_t)page.count("main>section") != ids.a.size()) fail("menu items: " + jstr(ids) + ", sections: " + std::to_string(page.count("main>section")));
+  for (const int w : {360, 1280}) {
+    page.b.call("Emulation.setDeviceMetricsOverride", "{\"width\":" + std::to_string(w) + ",\"height\":800,\"deviceScaleFactor\":1,\"mobile\":" + (w < 600 ? "true" : "false") + "}", page.session);
+    for (const J& id : ids.a) {
+      page.js("__d.q('#nav a[href=\"#" + id.s + "\"]').click(), true");
+      try { page.wait("__d.alone() === " + jquote(id.s), 10000, id.s + " shown alone"); }
+      catch (const Failure& f) { fail(std::string(f.what()) + ": showing " + page.js("__d.alone()").s); }
+      const std::string out = page.js("__d.overflow()").s;
+      if (!out.empty()) fail("sticks out: " + out);
+    }
+  }
+  const std::string before = ids.a[ids.a.size() - 2].s;
+  page.js("history.back(), true");
+  page.wait("__d.alone() === " + jquote(before), 10000, "Back to " + before);
+  page.b.call("Emulation.clearDeviceMetricsOverride", "{}", page.session);
+  printf("# menu: %zu sections, one per menu item; nothing sticks out at 360 or 1280 px; Back returns to the section before\n", ids.a.size());
+}
+
 void page_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
@@ -498,6 +543,8 @@ void page_test(Browser& br, const std::string& url) {
   // Each check opens its query: exactly its records, each saying why it matched.
   page.js(row("Rule violations") + ".querySelector('button.auditq').click()");
   if (page.value_json("#selq").at("violates_rule").t != 'b') fail("audit Query did not open its filter: " + page.value("#selq"));
+  try { page.wait("__d.alone() === 's-ask'", 10000, "the audit check's query shown in Ask & query"); }
+  catch (const Failure& f) { fail(std::string(f.what()) + ": showing " + page.js("__d.alone()").s); }
   page.expect("#selout", {"3 statement(s)", "We will set the cache TTL to 30 minutes for Checkout Service.", "Marcus is shipping a 10-minute Redis cache",
                           "matched: breaks \"Checkout Service must not exceed 300 ms.\" (possible: 10-minute", "breaks \"Do not cache past 15 minutes.\" (definite: 30 minutes",
                           "breaks \"Availability of Ledger DB must be at least 99.9%.\" (definite: 99.5%"});
@@ -735,6 +782,7 @@ void page_test(Browser& br, const std::string& url) {
   }
   page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "capsule", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
   page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
+  menu_test(page);
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
 
