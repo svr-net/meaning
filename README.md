@@ -1,5 +1,7 @@
 # meaning
 
+**Version 1.0.0** (analyzer 11, record schema 3, snapshot format 1). The release is `kReleaseVersion` in `src/meaning.cpp`; the page shows it in its header, `meaning-cli --version` prints it, and `reason('version')` returns it with the formats.
+
 Turn raw data into reusable meaning: inspect and normalize a source, extract claims, decisions, caveats, entities and relationships, and store them with provenance.
 
 - `src/meaning.cpp` – C++ core exposing `meaning_analyze(text, source_ref)` returning JSON.

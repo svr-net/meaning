@@ -636,6 +636,11 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   EQN(C({"--color", "x", "list"}).rc, 2);
   EQN(C({"reason", "no-such-op"}).rc, 1);
   EQN(C({"help"}).rc, 0);
+  std::string readme;  // the README states the same release and formats (the suite runs from the repository root)
+  OK(cli::read_file("README.md", readme), "README.md");
+  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1)") != std::string::npos,
+     "README.md does not state version " + std::string(kReleaseVersion));
+  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1)\n");
   GIT(d, "fsck", "--strict");
   OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
   rm(d); rm(e); rm(file); rm(d + "-ops.txt");

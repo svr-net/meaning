@@ -57,7 +57,7 @@ RUN sh build.sh
 FROM wasm AS test
 COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
 COPY --from=fineweb /rows.json /tmp/rows.json
-COPY Makefile index.html ./
+COPY Makefile index.html README.md ./
 COPY tests/ tests/
 RUN make build/fineweb && (build/fineweb tests/data/fineweb-edu < /tmp/rows.json || mkdir -p tests/data/fineweb-edu)
 RUN make test store-test cli LIBGIT2=/opt/libgit2

@@ -568,6 +568,9 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/scope sre's error rate to APAC/.test(document.getElementById('cf-out').textContent)", 60000, "the golden case's preset");
   page.expect("#cf-out", {"Clean: can merge.", "Resolved violations"});
   if (page.value("#wssel") != "main") fail("a main case did not switch back to main: " + page.value("#wssel"));
+  // The release, from the engine, in the header and the footer.
+  if (page.text("#version") != std::string("v") + kReleaseVersion) fail("#version: " + page.text("#version"));
+  page.expect("footer", {std::string(kReleaseVersion) + " (analyzer " + kAnalyzerVersion});
   // The rule / budget builder: a template worded and read as a bound, previewed on the workspace, tried on a branch, stored.
   page.select("#r-tpl", "error-rate");
   page.wait("/must stay below 4%/.test(document.getElementById('r-out').textContent)", 30000, "the rule builder's preview");
