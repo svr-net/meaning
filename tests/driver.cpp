@@ -296,6 +296,18 @@ struct Page {
       b.pump(100);
     }
   }
+  // Waits for the engine to load (the status line says it is ready, or why not). On a timeout it says which document the
+  // browser shows instead (its own error page after a failed navigation, a host's error page, or the page stuck loading) and
+  // the first page error, as the condition alone cannot.
+  void wait_engine(const std::string& ready = "/^(WebAssembly ready|Error)/.test(document.getElementById('status').textContent)") {
+    try { wait(ready, 60000, "the engine to load"); }
+    catch (const Failure& f) {
+      std::string shown;
+      try { shown = js("location.href + ' | title: ' + document.title + ' | text: ' + (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').slice(0, 300)").s; }
+      catch (const Failure& g) { shown = std::string("unknown (") + g.what() + ")"; }
+      fail(std::string(f.what()) + "\n  showing: " + shown + (b.errors.empty() ? "" : "\n  page error: " + b.errors[0]));
+    }
+  }
   std::string text(const std::string& sel) { return js("__d.text(" + jquote(sel) + ")").s; }
   void fill(const std::string& sel, const std::string& v) { wait("document.querySelector(" + jquote(sel) + ")", 30000, sel); js("__d.fill(" + jquote(sel) + "," + jquote(v) + ")"); }
   void click(const std::string& sel) { wait("__d.ready(" + jquote(sel) + ")", 30000, sel + " to be enabled"); js("__d.q(" + jquote(sel) + ").click()"); }
@@ -413,7 +425,7 @@ void fineweb_test(Page& page) {
 void page_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
-  page.wait("/^(WebAssembly ready|Error)/.test(document.getElementById('status').textContent)", 60000, "the engine to load");
+  page.wait_engine();
   const std::string status = page.text("#status");
   if (status != "WebAssembly ready.") fail("page status: " + status);
   printf("# page: %s, %s\n", url.c_str(), page.js("crossOriginIsolated ? 'cross-origin isolated (threaded build)' : 'not isolated (single-threaded build)'").s.c_str());
@@ -760,8 +772,7 @@ void page_test(Browser& br, const std::string& url) {
     if (prev) prev(m);
   };
   bad.go(url);
-  try { bad.wait("document.getElementById('status').textContent === 'WebAssembly ready.'", 60000, "the engine to load"); }
-  catch (const Failure& f) { fail(std::string(f.what()) + "; status: " + bad.text("#status") + (br.errors.empty() ? "" : "; error: " + br.errors[0])); }
+  bad.wait_engine("document.getElementById('status').textContent === 'WebAssembly ready.'");
   if (!faulted) fail("the page no longer calls reason('golden') once in a <head>ed document: the fault was not injected");
   bad.click("#goldrun");
   bad.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
@@ -783,7 +794,7 @@ void page_test(Browser& br, const std::string& url) {
 void gpu_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
-  page.wait("/^(WebAssembly ready|Error)/.test(document.getElementById('status').textContent)", 60000, "the engine to load");
+  page.wait_engine();
   page.wait("window.__gpu", 30000, "the WebGPU probe");
   const J g = page.js("window.__gpu");
   if (g.at("backend").s != "webgpu") {
