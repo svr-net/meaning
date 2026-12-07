@@ -889,9 +889,11 @@ std::string g_out;  // backs the exported functions' results
 //   qpu.reason options  -> the reasoning passes in the QPU capsule space: parity with the classical reasoner, the kernels'
 //                          circuits (synthesis, fusion, tables, batches, errors), products, citations (src/qreason.cpp)
 namespace qr { std::string report(const std::string& arg); }  // src/qreason.cpp
+std::string qpipe_op(const std::string& op, const std::string& arg);  // src/qpipe.cpp: qpu.pipeline*, qpu.telemetry
 std::string qpu_op(const std::string& op, const std::string& arg) {
   using namespace qpu;
   if (op == "qpu.reason") return qr::report(arg);
+  if (op.rfind("qpu.pipeline", 0) == 0 || op == "qpu.telemetry") return qpipe_op(op, arg);
   if (op == "qpu.wgsl") return "{\"wgsl\":" + jquote(wgsl()) + ",\"workgroup_size\":128,\"tile_bits\":8}";
   if (op == "qpu.suite") { std::string o = "["; auto s = suite(); for (size_t i = 0; i < s.size(); i++) o += (i ? "," : "") + s[i]; return o + "]"; }
   if (op == "qpu.bench") {

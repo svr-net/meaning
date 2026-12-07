@@ -237,6 +237,10 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their capsules (capsule id, commit, source, record id, line, offset) and rehydrate from them. With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
 <div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
 <div id="qr-out"></div></div>
+<div class="panel"><h3>One pipeline: upload once, read back once</h3>
+<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per capsule; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and rehydrates the findings from their capsules.</small></p>
+<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><span id="qp-note"></span></div>
+<div id="qp-out"></div></div>
 </section>
 </main></div>
 <script>
@@ -1027,20 +1031,20 @@ $('cap-export').onclick = async () => {
 };
 // QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
 // else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.
-let gpu = { backend: 'cpu-fallback', reason: 'not checked yet', adapter: null }, gpuRun = null, core = null;
+let gpu = { backend: 'cpu-fallback', reason: 'not checked yet', adapter: null }, gpuRun = null, gpuPipe = null, core = null;
 async function openQPU(m) {
   core = m;
   try {
     const q = await import('./qpu.js' + V);
     gpu = await q.openGPU();
     if (gpu.device) {
-      try { gpuRun = await q.makeRunner(gpu.device, m.qpu.wgsl()); }
-      catch (e) { gpu = { ...gpu, backend: 'cpu-fallback', reason: 'WebGPU kernel: ' + e.message }; gpuRun = null; }
+      try { gpuRun = await q.makeRunner(gpu.device, m.qpu.wgsl()); gpuPipe = await q.makePipeline(gpu.device, m.qpu.pipe.wgsl()); }
+      catch (e) { gpu = { ...gpu, backend: 'cpu-fallback', reason: 'WebGPU kernel: ' + e.message }; gpuRun = gpuPipe = null; }
     }
   } catch (e) { gpu = { backend: 'cpu-fallback', reason: 'qpu.js: ' + e.message, adapter: null }; }
   window.__gpu = { backend: gpu.backend, reason: gpu.reason, adapter: gpu.adapter };  // for the page test
   showQPUDiag();
-  $('qpu-run').disabled = $('qr-run').disabled = false;
+  $('qpu-run').disabled = $('qr-run').disabled = $('qp-run').disabled = false;
 }
 function showQPUDiag() {
   const p = reason('perf'), a = gpu.adapter;
@@ -1133,6 +1137,64 @@ $('qr-run').onclick = async () => {
     $('qr-note').textContent = 'QPU reasoning failed: ' + e.message;
     window.__qreason = { error: e.message };
   } finally { $('qr-run').disabled = false; }
+};
+// The pipeline: the engine builds the plan and runs it on the CPU fallback (qpu.pipeline); with WebGPU the page runs the same
+// bytes (qpu.js), twice (the second run is resident: nothing uploaded), then the crossover sweep, and the engine checks each.
+$('qp-run').onclick = async () => {
+  $('qp-run').disabled = true;
+  $('qp-note').textContent = 'Running…';
+  await new Promise(r => setTimeout(r, 30));
+  try {
+    try { await store.capsules('json'); } catch (e) { /* no store: findings cite the demo's capsules */ }
+    const spec = JSON.stringify({ citations: 6 }), vspec = JSON.stringify({ citations: 0, verify: true });
+    const cpu = reason('qpu.pipeline', spec);
+    if (cpu.error) throw new Error(cpu.error);
+    let g = null, again = null, ver = null, sweep = [];
+    if (gpuPipe) {
+      const plan = core.qpu.pipe.plan(spec), a = gpu.adapter;
+      const run = async (p, s) => { const x = await gpuPipe.run(p); return core.qpu.pipe.check(s, x.bytes, { ...x.telemetry, adapter: a ? [a.vendor, a.architecture, a.device].filter(Boolean).join(' ') : '' }); };
+      g = await run(plan, spec);
+      again = await run(plan, spec);
+      ver = await run(core.qpu.pipe.plan(vspec), vspec);
+      for (const s of reason('qpu.pipeline.sweep').specs) { const js = JSON.stringify(s); sweep.push(await run(core.qpu.pipe.plan(js), js)); }
+    }
+    const tel = reason('qpu.telemetry'), r = g || cpu, t = r.telemetry, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+    const ms = x => x === null || x === undefined ? '—' : Number(x).toFixed(2), gt = g && g.telemetry.gpu, gt2 = again && again.telemetry.gpu;
+    window.__qpipe = { backend: r.backend, parity: r.parity.all, classical: r.parity.classical.identical, decisions: r.decisions.exact, hash: r.hash_match, plan: r.plan,
+      gpu: g ? { cpu_identical: g.parity.cpu_fallback.identical, words_differ: g.parity.work_words_differ, uploads: gt.uploads, readbacks: gt.readbacks, submits: gt.submits, map_async: gt.map_async,
+        compute_passes: gt.compute_passes, resident: { hit: gt2.resident_hit, uploads: gt2.uploads, readbacks: gt2.readbacks, identical: again.parity.cpu_fallback.identical },
+        verify: ver ? { fusion: ver.parity.fusion.pass, amps: ver.parity.gpu_amplitudes_vs_cpu, identical: ver.parity.cpu_fallback.identical } : null,
+        sweep: sweep.map(x => ({ amps: x.amplitudes, exact: x.decisions_exact, cpu: x.cpu_ms, gpu: x.gpu_ms })) } : null,
+      provenance: r.provenance, masks: r.masks, crossover: tel.crossover };  // for the page test
+    const st = (o) => Object.entries(o).map(([k, v]) => `${esc(k.replace(/_/g, ' '))} ${ms(v)}`).join(' · ');
+    $('qp-out').innerHTML =
+      `<p><b>${esc(r.backend)}</b> · plan ${esc(r.plan.hash)} (${r.plan.bytes} bytes) · ${r.plan.dispatches} dispatches in ${r.plan.compute_passes} compute passes, 1 command encoder · ` +
+      `${g ? `${gt.uploads} upload (${gt.upload_bytes} B), ${gt.readbacks} readback (${gt.readback_bytes} B), ${gt.submits} submit; resident re-run: ${gt2.uploads} uploads ${yes(gt2.resident_hit && !gt2.uploads)}` : '1 upload, 1 readback (CPU fallback: the same plan bytes)'}</p>` +
+      '<table><tr><th>Capsules</th><th>Lanes (pair, conflict, rule, guard)</th><th>Decision rows</th><th>Raw gates → state passes</th><th>Tiles</th><th>Packed items</th><th>Amplitudes (budget)</th><th>Chunks</th></tr>' +
+      `<tr><td>${r.plan.capsules}</td><td>${r.plan.lanes.pair}, ${r.plan.lanes.conflict}, ${r.plan.lanes.rule}, ${r.plan.lanes.guard}</td><td>${r.decisions.rows} ${yes(r.decisions.exact)}</td>` +
+      `<td>${r.fusion.raw_gates} → ${r.fusion.state_passes} (${r.fusion.fusion_ratio}×)</td><td>${r.fusion.tiles} <small>(${r.fusion.tiled_ops} ops)</small></td><td>${r.fusion.packed_items}</td><td>${r.plan.amp_peak} (${r.plan.amp_budget})</td><td>${r.plan.chunks}</td></tr></table>` +
+      '<table><tr><th>reasoning_mask</th>' + Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('') + '</tr><tr><td>capsules</td>' +
+      Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<td>${r.masks[k]}</td>`).join('') + '</tr></table>' +
+      `<p>Parity: classical ${yes(r.parity.classical.identical)} (${r.parity.classical.mismatches} of ${r.parity.classical.capsules} capsules differ)` +
+      (g ? ` · WebGPU vs CPU fallback ${yes(g.parity.cpu_fallback.identical)} (${g.parity.work_words_differ} work words differ)` : '') +
+      ` · sparse executor ${yes(r.parity.sparse.decisions_identical)} (${r.parity.sparse.items} items, nnz ≤ ${r.parity.sparse.nnz_peak})` +
+      (ver ? ` · fused vs unfused, f64 reference and exp(n ln 2): ${errCell(Math.max(ver.parity.fusion.max_abs_err.fused_vs_unfused, ver.parity.fusion.max_abs_err.fused_vs_reference, ver.parity.fusion.max_abs_err.fused_vs_analytic), 1e-5)}, GPU amplitudes vs CPU ${errCell(ver.parity.gpu_amplitudes_vs_cpu, 1e-5)}` : '') +
+      ` · guardrail products vs f64 ${errCell(r.precision.max_rel_err_vs_f64, 1e-5)} <small>(relative)</small></p>` +
+      `<p>What if ${esc(r.whatif.entity)} is wrong: ${r.whatif.impact.reached} of ${r.whatif.impact.nodes} entities within ${5} hops ${yes(r.whatif.impact.levels_agree)}, ` +
+      `${r.whatif.impact.statements_reached} statements reached, ${r.whatif.invalidation.invalidated} lose confidence (classical ${r.whatif.invalidation.classical}).</p>` +
+      `<p><small>CPU fallback ${ms(t.cpu.total_ms)} ms (${st(t.cpu.stages_ms)})${gt ? ` · WebGPU ${ms(gt.ms)} ms wall${gt.stages_ms ? ' (' + gt.stages_ms.map((v, i) => v === null ? '' : ['circuit', 'guardrails', 'rule bounds', 'impact'][i] + ' ' + ms(v)).filter(Boolean).join(' · ') + ' on the GPU)' : ''}` : ''}` +
+      ` · recommended backend for this plan: <b>${esc(t.policy.recommended)}</b> (${esc(t.policy.why)}${tel.crossover !== null ? `, GPU faster from ${tel.crossover} amplitudes` : ''})</small></p>` +
+      (sweep.length ? '<table><tr><th>Sweep (pair table × items)</th>' + sweep.map(x => `<th>${x.amplitudes}</th>`).join('') + '</tr><tr><td>CPU ms</td>' + sweep.map(x => `<td>${ms(x.cpu_ms)}</td>`).join('') +
+        '</tr><tr><td>WebGPU ms</td>' + sweep.map(x => `<td>${ms(x.gpu_ms)}</td>`).join('') + '</tr></table>' : '') +
+      '<h4>Findings, rehydrated from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(f.cite.text)}` +
+        `<br><small>${f.cite.capsule ? `capsule ${esc(f.cite.capsule.capsule_id)} @ ${esc(String(f.cite.commit_sha).slice(0, 8))}, ${esc(f.cite.source_id)} line ${f.cite.capsule.line}, offset ${f.cite.capsule.offset}+${f.cite.capsule.length} ${yes(f.cite.capsule.rehydrated)}` : `${esc(f.cite.source_id)} @ ${esc(String(f.cite.commit_sha).slice(0, 8))} (no capsule: store the sources to package them)`}` +
+        `${f.confidence !== null ? ` · confidence ${f.confidence}` : ''}${f.hops !== null ? ` · ${f.hops} hops` : ''}</small></li>`).join('') + '</ul>';
+    const ok = r.parity.all && (!g || (g.parity.all && again.parity.all && (!ver || ver.parity.fusion.pass)));
+    $('qp-note').textContent = `${r.plan.dispatches} dispatches on ${r.backend} · ${ok ? 'identical masks, within tolerance' : 'MISMATCH'}`;
+  } catch (e) {
+    $('qp-note').textContent = 'Pipeline failed: ' + e.message;
+    window.__qpipe = { error: e.message };
+  } finally { $('qp-run').disabled = false; }
 };
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too

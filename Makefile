@@ -1,7 +1,7 @@
 # Native builds and tests (g++). The same C++ suites also build to WebAssembly (build.sh) and run in Chromium (tests/driver).
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
-ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/actor.cpp src/capsule.cpp src/qpu.cpp src/qreason.cpp
+ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/actor.cpp src/capsule.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp
 .PHONY: native test bench store-test cli browser-test page-test fineweb-cache site suites
 # The store suite links libgit2 built natively (the Dockerfile's options, without emscripten): LIBGIT2 is its install prefix.
 LIBGIT2 ?= /opt/libgit2

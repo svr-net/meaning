@@ -10,6 +10,7 @@
 #include <map>
 #include <set>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -43,6 +44,15 @@ inline uint32_t decide(Kernel k, uint32_t bits, uint32_t (*truth)(uint32_t)) {
 }
 inline uint32_t bit(bool b, int i) { return (uint32_t)b << i; }
 inline bool at(uint32_t x, int i) { return x >> i & 1; }
+// Lanes: the QPU pipeline (src/qpipe.cpp) records the decisions of one reasoning pass, each with the input bits, the classical
+// output and the two records (facts) it read, and replays them on the GPU in one batch. Off (null) except while it records.
+struct Lane { Kernel k; uint32_t bits, out, aux; const void *a, *b, *c; long lo = 0, hi = 0; };  // lo, hi: a pair's shared version span (history)
+std::vector<Lane>* lanes = nullptr;
+std::mutex lane_mu;
+inline void lane(Kernel k, uint32_t bits, uint32_t out, const void* a, const void* b, uint32_t aux = 0, const void* c = nullptr, long lo = 0, long hi = 0) {
+  std::lock_guard<std::mutex> lock(lane_mu);
+  lanes->push_back({k, bits, out, aux, a, b, c, lo, hi});
+}
 }  // namespace qr
 
 // ---- minimal JSON reader (enough to ingest records produced by analyze_impl / read back from the git store) ----
@@ -958,6 +968,7 @@ void classify(Conf& c) {
     x |= bit(u != v, 2 + 2 * i) | bit(!u.empty() && !v.empty(), 3 + 2 * i);
   }
   const uint32_t o = qr::decide(qr::CLASSIFY, x, classify_rule);
+  if (qr::lanes) qr::lane(qr::CLASSIFY, x, o, c.a, c.b);
   c.type = kConfTypes[o & 3];
   c.unresolved = qr::at(o, 2);
   if (!both) return;
@@ -1002,7 +1013,8 @@ void conf_scan(void* ctx, uintptr_t bi, uintptr_t) {
       const Fact& b = *cur[bucket[y]];
       std::vector<std::string> ents;
       for (auto& t : a.ents) if (has_ent(b, t)) ents.push_back(t);
-      const uint32_t verdict = qr::decide(qr::PAIR, pair_bits(a, b, !ents.empty()), pair_rule);
+      const uint32_t pb = pair_bits(a, b, !ents.empty()), verdict = qr::decide(qr::PAIR, pb, pair_rule);
+      if (qr::lanes) qr::lane(qr::PAIR, pb, verdict, &a, &b, newer(a, b));  // aux: b is the newer
       if (!verdict) continue;
       const std::string reason = a.sk.neg != b.sk.neg ? "polarity" : "value";
       if (verdict & 1) {
@@ -2092,10 +2104,16 @@ uint32_t bound_rule(uint32_t x) {
 }
 // The kernel reads the order of the two figures, which is all the intervals depend on while both are finite (always, for a
 // parsed figure); a figure that is not finite is checked on its value.
-uint32_t bound(const Qty& rq, bool rneg, const Qty& sq, bool sneg, bool unstated) {
-  if (!std::isfinite(rq.base) || !std::isfinite(sq.base)) return bound_of(rq.cmp, rneg, rq.base, sq.cmp, sneg, sq.base, unstated);
+// The BOUND kernel's input bits for two finite figures (bit 31 set), or the classical verdict for a figure that is not finite
+// (bit 30 set, verdict in bits 0-2): what a rule lane of the QPU pipeline replays.
+uint32_t bound_input(const Qty& rq, bool rneg, const Qty& sq, bool sneg, bool unstated) {
+  if (!std::isfinite(rq.base) || !std::isfinite(sq.base)) return 1u << 30 | bound_of(rq.cmp, rneg, rq.base, sq.cmp, sneg, sq.base, unstated);
   const uint32_t ord = sq.base < rq.base ? 1 : sq.base > rq.base ? 2 : 0;
-  return qr::decide(qr::BOUND, cmp_code(rq.cmp) | qr::bit(rneg, 3) | cmp_code(sq.cmp) << 4 | qr::bit(sneg, 7) | ord << 8 | qr::bit(unstated, 10), bound_rule);
+  return 1u << 31 | cmp_code(rq.cmp) | qr::bit(rneg, 3) | cmp_code(sq.cmp) << 4 | qr::bit(sneg, 7) | ord << 8 | qr::bit(unstated, 10);
+}
+uint32_t bound(const Qty& rq, bool rneg, const Qty& sq, bool sneg, bool unstated) {
+  const uint32_t x = bound_input(rq, rneg, sq, sneg, unstated);
+  return x >> 31 ? qr::decide(qr::BOUND, x & 0x7ff, bound_rule) : x & 7;
 }
 struct Violation { const Fact *rule, *stmt; const Qty *rq, *sq; std::string allowed, certainty; std::vector<std::string> ents; bool unstated = false; };
 // A statement or rule a later one replaced (the older side of an update: "Latency is now 250 ms") neither breaks nor sets a bound.
@@ -2131,8 +2149,10 @@ std::vector<Violation> rule_violations(const std::vector<const Fact*>& facts, co
         const bool named = !rq.about.empty() && !sq->about.empty();
         uint32_t gx = qr::bit(s == r, 0) | qr::bit(named, 1) | qr::bit(rq.about == sq->about, 2) | qr::bit(!r->ents.empty(), 3) | qr::bit(!shared.empty(), 4);
         if (gate_rule(gx | 32)) gx |= qr::bit(scopes_meet(*r, *s), 5);  // (read only when it can decide)
-        if (!qr::decide(qr::GATE, gx, gate_rule)) continue;
+        const uint32_t binds = qr::decide(qr::GATE, gx, gate_rule);
         const bool unstated = rq.about.empty() != sq->about.empty();
+        if (qr::lanes) qr::lane(qr::GATE, gx, binds, r, s, bound_input(rq, !r->negation.empty(), *sq, !s->negation.empty(), unstated), sq);
+        if (!binds) continue;
         const uint32_t o = bound(rq, !r->negation.empty(), *sq, !s->negation.empty(), unstated);
         if (!(o & 1)) continue;
         if (o & 2) { if (held) per_held[ri].push_back({r, s, &rq, sq, allowed, "holds", shared, unstated}); continue; }
@@ -2350,7 +2370,8 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
         if (lo >= hi) continue;  // never both current
         bool share = false;
         for (auto& t : a.ents) share = share || has_ent(c, t);
-        const uint32_t verdict = qr::decide(qr::PAIR, pair_bits(a, c, share), pair_rule);
+        const uint32_t pb = pair_bits(a, c, share), verdict = qr::decide(qr::PAIR, pb, pair_rule);
+        if (qr::lanes) qr::lane(qr::PAIR, pb, verdict, &a, &c, newer(a, c), nullptr, lo, hi);
         if (!verdict) continue;
         const std::string reason = a.sk.neg != c.sk.neg ? "polarity" : "value";
         if (verdict & 1) {
@@ -2382,9 +2403,10 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
     for (const Edge* p : it->second) {
       const long lo = std::max(p->seq, n.seq), hi = std::min(p->until, n.until);
       const bool later = n.time != p->time ? n.time > p->time : n.seq > p->seq;
-      const uint32_t o = qr::decide(qr::EDGE, qr::bit(p->source == n.source, 0) | qr::bit(n.negation == "no_longer", 1) | qr::bit(later, 2) | qr::bit(lo >= hi, 3), edge_rule);
-      if (!o) continue;
+      const uint32_t ex = qr::bit(p->source == n.source, 0) | qr::bit(n.negation == "no_longer", 1) | qr::bit(later, 2) | qr::bit(lo >= hi, 3), o = qr::decide(qr::EDGE, ex, edge_rule);
       const Fact *a = stmt_of(*p), *c = stmt_of(n);
+      if (qr::lanes && a && c) qr::lane(qr::EDGE, ex, o, a, c, 0, nullptr, lo, hi);
+      if (!o) continue;
       if (!a || !c) continue;
       if (o == 1) { ovrs.push_back({a, c, lo, hi, "retraction"}); continue; }
       if (!met.insert(pair_key(a, c)).second) continue;

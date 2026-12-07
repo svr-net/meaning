@@ -795,6 +795,19 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their capsules", "capsule "});
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
+  // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every capsule, findings rehydrated.
+  page.click("#qp-run");
+  page.wait("window.__qpipe", 180000, "QPU pipeline");
+  {
+    const J q = page.js("window.__qpipe");
+    if (q.at("error").t == 's') fail("QPU pipeline: " + q.at("error").s);
+    if (q.at("backend").s != "cpu-fallback" || !q.at("parity").d || !q.at("classical").d || !q.at("decisions").d || !q.at("hash").d || q.at("plan").at("uploads").d != 1 ||
+        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_rehydrated").d || q.at("masks").at("active").d < 1)
+      fail("QPU pipeline: " + jstr(q));
+  }
+  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Findings, rehydrated from the masks", "recommended backend"});
+  if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
+  page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
   menu_test(page);
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
@@ -895,6 +908,24 @@ void gpu_test(Browser& br, const std::string& url) {
     printf("#   reasoning: %zu GPU kernel runs checked; parity %.0f/%.0f passes on the GPU's tables\n", q.at("gpu").a.size(), q.at("parity").at("passes_agree").d, q.at("parity").at("passes").d);
   }
   page.expect("#qr-note", {"10 passes on webgpu", "same answers, within tolerance"});
+  // The pipeline on the GPU: one upload, one submit, one readback; identical masks and work words to the CPU fallback's run of
+  // the same bytes; a resident re-run uploads nothing; verify mode's amplitudes and the fusion check within 1e-5.
+  page.click("#qp-run");
+  page.wait("window.__qpipe", 300000, "QPU pipeline on WebGPU");
+  {
+    const J q = page.js("window.__qpipe");
+    if (q.at("error").t == 's') fail("QPU pipeline on WebGPU: " + q.at("error").s);
+    const J& g = q.at("gpu");
+    if (q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || !q.at("hash").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
+        g.at("uploads").d != 1 || g.at("readbacks").d != 1 || g.at("submits").d != 1 || g.at("map_async").d != 1 || !g.at("resident").at("hit").d || g.at("resident").at("uploads").d != 0 ||
+        g.at("resident").at("readbacks").d != 1 || !g.at("resident").at("identical").d || !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !g.at("verify").at("identical").d)
+      fail("QPU pipeline on WebGPU: " + jstr(q));
+    for (const J& x : g.at("sweep").a) if (!x.at("exact").d) fail("QPU pipeline sweep on WebGPU: " + jstr(x));
+    printf("#   pipeline: %.0f dispatches in %.0f compute passes, 1 upload, 1 readback; masks identical to the CPU fallback; resident re-run uploads %.0f; GPU amplitudes vs CPU %.1e\n",
+           q.at("plan").at("dispatches").d, g.at("compute_passes").d, g.at("resident").at("uploads").d, g.at("verify").at("amps").d);
+    for (const J& x : g.at("sweep").a) printf("#   sweep %7.0f amplitudes: CPU %.2f ms, GPU %.2f ms\n", x.at("amps").d, x.at("cpu").d, x.at("gpu").d);
+  }
+  page.expect("#qp-note", {"on webgpu", "identical masks, within tolerance"});
   if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
   page.close();
   printf("webgpu parity passed\n");
