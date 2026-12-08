@@ -4902,7 +4902,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"mmprog\":" + std::to_string(kMmprogVersion) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities

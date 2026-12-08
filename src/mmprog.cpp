@@ -50,7 +50,7 @@
 namespace {
 namespace mm {
 
-constexpr int kVersion = 1;
+constexpr int kVersion = kMmprogVersion;
 enum : uint8_t { LOSSLESS = 0, COMPACT = 1 };
 enum : uint8_t { F_DEFLATE = 1, F_DELTA = 2 };
 const char* profile_name(int p) { return p == COMPACT ? "micro-compact" : "lossless-full"; }
@@ -830,11 +830,16 @@ std::vector<std::string> project(const std::string& family, const std::string& a
 }
 uint64_t lines_digest(const std::vector<std::string>& v) { std::string s; for (auto& x : v) s += x + "\n"; return fnv(s); }
 
-// The ops each family's answers come from. Impact runs from each root the program names.
+// The ops each family's answers come from. Impact runs from each root the program names. The guardrail select asks for every
+// statement below the threshold (a limit past any knowledge base, so it is never cut at select's default 200): the VM
+// recomputes all of them, and one long document has more than 200. The limit is a constant, so the op is the same text in
+// every program, and a delta does not carry a new one.
+constexpr const char* kEveryStatement = "1000000000";
 struct AnswerOp { std::string family, op, arg; };
 std::vector<AnswerOp> answer_ops(const std::vector<std::string>& roots, const std::vector<std::string>& presets, double t) {
   std::vector<AnswerOp> v = {{"supersessions", "supersessions", ""}, {"conflicts", "conflicts", ""},
-                             {"guardrails", "select", "{\"effective_confidence_below\":" + dbl(t) + "}"}, {"guardrails", "audit", ""},
+                             {"guardrails", "select", "{\"effective_confidence_below\":" + dbl(t) + ",\"limit\":" + kEveryStatement + "}"},
+                             {"guardrails", "audit", ""},
                              {"rule_bounds", "rule_violations", ""}, {"rule_bounds", "budgets", ""}};
   for (auto& r : roots) v.push_back({"impact", "impact.report", r});
   for (auto& p : presets) v.push_back({"what_if", "counterfactual", "preset:" + p});
@@ -1045,43 +1050,101 @@ bool decode(const std::string& w, Program& p, std::string& why, Frame* fr = null
 }
 
 // ---------------------------------------------------------------- deltas
-// An edit script from base to target ops (Myers' diff on whole ops; past 4096 edits, the common prefix and suffix).
-std::vector<Ins> diff_ops(const std::vector<Ins>& A, const std::vector<Ins>& B) {
-  std::vector<Ins> out;
-  const int N = (int)A.size(), M = (int)B.size();
-  std::vector<char> keepA(N, 0), keepB(M, 0);
-  const int MAXD = 4096, off = MAXD + 1;
-  std::vector<std::vector<int>> trace;
+// An edit script from base to target ops. A stretch of up to 20,000 ops (on both sides together) is Myers' diff on whole
+// ops, the shortest script, when it needs at most 1024 edits. A longer stretch, or one that needs more, is anchored on the ops
+// that occur once on each side (patience diff: the longest run of such ops in the same order on both), and each stretch
+// between anchors is diffed the same way; one with no anchors is dropped and added whole. So a small change is the shortest
+// script, and a program that gains long documents keeps every op it already had, however many ops are new, with memory linear
+// in the ops (Myers' trace keeps only each step's live diagonals). Ops are compared by hash first, then whole.
+namespace dif {
+uint64_t hash(const Ins& x) {
+  std::string k(1, (char)x.op);
+  for (auto& t : x.s) { k += t; k += '\x1f'; }
+  k += '\x1e';
+  for (auto n : x.n) { k += std::to_string(n); k += ','; }
+  k += '\x1d';
+  k += x.b;
+  return fnv(k);
+}
+// Myers on A[a0,a1) against B[b0,b1): marks the pairs it keeps; false, marking nothing, past maxd edits.
+bool myers(const std::vector<Ins>& A, const std::vector<uint64_t>& ha, int a0, int a1, const std::vector<Ins>& B, const std::vector<uint64_t>& hb, int b0, int b1,
+           std::vector<char>& keepA, std::vector<char>& keepB, int maxd) {
+  const int N = a1 - a0, M = b1 - b0;
+  maxd = std::min(maxd, N + M);
+  const int off = maxd + 1;
+  std::vector<std::vector<int>> trace;  // trace[d]: V on diagonals -d..d before step d
   std::vector<int> V(2 * off + 2, 0);
-  bool found = false;
   int D = 0;
-  for (; D <= MAXD && !found; D++) {
-    trace.push_back(V);
+  bool found = false;
+  for (; D <= maxd && !found; D++) {
+    trace.emplace_back(V.begin() + off - D, V.begin() + off + D + 1);
     for (int k = -D; k <= D; k += 2) {
       int x = (k == -D || (k != D && V[off + k - 1] < V[off + k + 1])) ? V[off + k + 1] : V[off + k - 1] + 1;
       int y = x - k;
-      while (x < N && y < M && A[x] == B[y]) { x++; y++; }
+      while (x < N && y < M && ha[a0 + x] == hb[b0 + y] && A[a0 + x] == B[b0 + y]) { x++; y++; }
       V[off + k] = x;
       if (x >= N && y >= M) { found = true; break; }
     }
   }
-  if (found) {
-    int x = N, y = M;
-    for (int d = D - 1; d >= 0 && (x > 0 || y > 0); d--) {
-      const std::vector<int>& Vd = trace[d];
-      const int k = x - y;
-      int pk;
-      if (d == 0) pk = 0;
-      else pk = (k == -d || (k != d && Vd[off + k - 1] < Vd[off + k + 1])) ? k + 1 : k - 1;
-      const int px = d == 0 ? 0 : Vd[off + pk], py = px - pk;
-      while (x > px && y > py) { keepA[x - 1] = keepB[y - 1] = 1; x--; y--; }
-      x = px; y = py;
+  if (!found) return false;
+  auto T = [&](int d, int k) { return trace[d][k + d]; };
+  int x = N, y = M;
+  for (int d = D - 1; d >= 0 && (x > 0 || y > 0); d--) {
+    const int k = x - y;
+    const int pk = d == 0 ? 0 : (k == -d || (k != d && T(d, k - 1) < T(d, k + 1))) ? k + 1 : k - 1;
+    const int px = d == 0 ? 0 : T(d, pk), py = px - pk;
+    while (x > px && y > py) { keepA[a0 + x - 1] = keepB[b0 + y - 1] = 1; x--; y--; }
+    x = px; y = py;
+  }
+  return true;
+}
+}  // namespace dif
+std::vector<Ins> diff_ops(const std::vector<Ins>& A, const std::vector<Ins>& B) {
+  std::vector<Ins> out;
+  const int N = (int)A.size(), M = (int)B.size();
+  std::vector<char> keepA(N, 0), keepB(M, 0);
+  std::vector<uint64_t> ha(N), hb(M);
+  actor::parallel_for(N, 2048, [&](size_t lo, size_t hi) { for (size_t i = lo; i < hi; i++) ha[i] = dif::hash(A[i]); });
+  actor::parallel_for(M, 2048, [&](size_t lo, size_t hi) { for (size_t j = lo; j < hi; j++) hb[j] = dif::hash(B[j]); });
+  struct Gap { int a0, a1, b0, b1; };
+  std::vector<Gap> work{{0, N, 0, M}};
+  while (!work.empty()) {
+    Gap g = work.back();
+    work.pop_back();
+    while (g.a0 < g.a1 && g.b0 < g.b1 && A[g.a0] == B[g.b0]) { keepA[g.a0++] = 1; keepB[g.b0++] = 1; }
+    while (g.a0 < g.a1 && g.b0 < g.b1 && A[g.a1 - 1] == B[g.b1 - 1]) { keepA[--g.a1] = 1; keepB[--g.b1] = 1; }
+    if (g.a0 == g.a1 || g.b0 == g.b1) continue;
+    const bool small = (g.a1 - g.a0) + (g.b1 - g.b0) <= 20000;
+    if (small && dif::myers(A, ha, g.a0, g.a1, B, hb, g.b0, g.b1, keepA, keepB, 1024)) continue;
+    // Anchors: the ops that occur once in this gap on each side, the same op on both.
+    std::unordered_map<uint64_t, std::pair<int, int>> ca, cb;  // hash -> (count, position)
+    for (int i = g.a0; i < g.a1; i++) { auto& c = ca[ha[i]]; c.first++; c.second = i; }
+    for (int j = g.b0; j < g.b1; j++) { auto& c = cb[hb[j]]; c.first++; c.second = j; }
+    std::vector<std::pair<int, int>> pairs;  // (position in A, in B), in A's order
+    for (int i = g.a0; i < g.a1; i++) {
+      if (ca[ha[i]].first != 1) continue;
+      auto y = cb.find(ha[i]);
+      if (y != cb.end() && y->second.first == 1 && A[i] == B[y->second.second]) pairs.push_back({i, y->second.second});
     }
-  } else {
-    int p = 0;
-    while (p < N && p < M && A[p] == B[p]) { keepA[p] = keepB[p] = 1; p++; }
-    int s = 0;
-    while (s < N - p && s < M - p && A[N - 1 - s] == B[M - 1 - s]) { keepA[N - 1 - s] = keepB[M - 1 - s] = 1; s++; }
+    // The longest run of anchors in the same order on both sides (patience sorting on B's positions).
+    std::vector<int> tails, prev(pairs.size(), -1);
+    for (size_t p = 0; p < pairs.size(); p++) {
+      int lo = 0, hi = (int)tails.size();
+      while (lo < hi) { const int mid = (lo + hi) / 2; if (pairs[tails[mid]].second < pairs[p].second) lo = mid + 1; else hi = mid; }
+      if (lo > 0) prev[p] = tails[lo - 1];
+      if (lo == (int)tails.size()) tails.push_back((int)p); else tails[lo] = (int)p;
+    }
+    if (tails.empty()) continue;  // nothing to anchor on, and too many edits for Myers: dropped and added whole
+    std::vector<std::pair<int, int>> anchors;
+    for (int p = tails.back(); p >= 0; p = prev[p]) anchors.push_back(pairs[p]);
+    std::reverse(anchors.begin(), anchors.end());
+    int a = g.a0, b = g.b0;
+    for (auto& [x, y] : anchors) {
+      keepA[x] = keepB[y] = 1;
+      if (x > a || y > b) work.push_back({a, x, b, y});
+      a = x + 1; b = y + 1;
+    }
+    if (a < g.a1 || b < g.b1) work.push_back({a, g.a1, b, g.b1});
   }
   int i = 0, j = 0;
   while (i < N || j < M) {

@@ -161,7 +161,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   const char* env = getenv("MEANING_REPO");
   std::string repo = env && *env ? env : ".meaning", branch, workspace;
   if (!args.empty() && (args[0] == "--version" || args[0] == "version")) {
-    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot " + std::to_string(kSnapshotVersion) + ")\n";
+    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot " + std::to_string(kSnapshotVersion) + ", mmprog " + std::to_string(kMmprogVersion) + ")\n";
     return 0;
   }
   while (!args.empty() && args[0].size() > 2 && args[0].compare(0, 2, "--") == 0) {

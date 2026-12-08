@@ -638,9 +638,9 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   EQN(C({"help"}).rc, 0);
   std::string readme;  // the README states the same release and formats (the suite runs from the repository root)
   OK(cli::read_file("README.md", readme), "README.md");
-  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1)") != std::string::npos,
+  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) + ")") != std::string::npos,
      "README.md does not state version " + std::string(kReleaseVersion));
-  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1)\n");
+  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1, mmprog " + std::to_string(kMmprogVersion) + ")\n");
   GIT(d, "fsck", "--strict");
   OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
   rm(d); rm(e); rm(file); rm(d + "-ops.txt");
@@ -922,6 +922,74 @@ TEST("store: meaning-cli mmprog: export (binary, JSON, micro-compact, --at, --si
   EQN(demo_run.rc, 0); EQ(at(parse(demo_run.out), "ok"), "true");
   rm(d); rm(e);
   for (auto sfx : {".c12", ".mmprog", ".json", "-c.mmprog", "-12.mmprog", "-d.mmprog", "-d2.mmprog", "-d3.mmprog", "-applied.mmprog", "-bad.mmprog", "-cut.mmprog"}) std::remove((x + sfx).c_str());
+}
+// The long FineWeb-Edu documents (tests/data/fineweb-edu-large, 30-110 KB each) end to end: stored one commit each, through the
+// store's API and through meaning-cli, exported as one lossless-full program, imported into new stores with the same commits,
+// again with nothing new; a delta of the last four onto a store of the first four; snapshots agree with the programs.
+TEST("store: long FineWeb-Edu documents: stored, exported as one program, imported into new stores with the same commits; a delta adds the rest; meaning-cli too") {
+  const auto L = check::read_fineweb_large();
+  if (L.empty()) {
+    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
+    OK(!(req && *req == '1'), "MEANING_REQUIRE_FINEWEB=1, and there are no long documents");
+    printf("  (no long FineWeb-Edu documents: skipped)\n");
+    return;
+  }
+  const std::string d = tmp("meaning-lg-"), e = tmp("meaning-lg2-"), f = tmp("meaning-lg3-");
+  size_t raw = 0;
+  OK(open(d), err());
+  std::string c4;
+  for (size_t i = 0; i < L.size(); i++) {
+    put("fineweb-large/" + L[i].second, L[i].first);
+    raw += L[i].first.size();
+    if (i == 3) c4 = head_of(d);
+  }
+  EQN(nonempty(GIT(d, "log", "--format=%H")).size(), L.size());
+  const std::string full = mm_export("{}"), base = mm_export(R"({"at":")" + c4 + R"("})"), delta = mm_export(R"({"since":")" + c4 + R"("})");
+  const std::string snap = exported();
+  const J t = at(parse(full), "telemetry");
+  EQN(D(t, "capsules"), L.size()); EQN(D(t, "sources"), L.size()); EQN(D(t, "raw_source_bytes"), raw);
+  const std::string fb = program_bytes(full), bb = program_bytes(base), db = program_bytes(delta);
+  OK(fb.size() < raw, std::to_string(fb.size()) + " program bytes for " + std::to_string(raw) + " bytes of text");
+  OK(D(t, "savings_vs_json_pct") > 90, js(t));
+  OK(db.size() * 3 < fb.size() * 2, std::to_string(db.size()) + " delta bytes for a " + std::to_string(fb.size()) + "-byte program");
+  EQ(at(mm_read("run:all", fb), "match"), "true");
+  EQ(at(mm_read("run:parity", db, bb), "match"), "true");
+  printf("  %zu documents, %zu bytes of text: program %zu bytes, delta of the last %zu %zu bytes, snapshot %zu bytes\n", L.size(), raw, fb.size(), L.size() - 4, db.size(), snap.size());
+  close();
+  // A new store from the program: every version, the same commits; again, nothing new.
+  OK(open(e), err());
+  J im = mm_import(fb);
+  EQN(D(im, "imported"), L.size()); EQN(D(im, "records_verified"), L.size());
+  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
+  EQN(D(mm_import(fb), "unchanged"), L.size());
+  EQS(GIT(e, "ls-tree", "-r", "HEAD"), GIT(d, "ls-tree", "-r", "HEAD"));  // every source and record blob, byte for byte
+  close();
+  GIT(e, "fsck", "--strict");
+  // The first four from the base program, the rest from the delta (its base is the branch's own program).
+  OK(open(f), err());
+  EQN(D(mm_import(bb), "imported"), 4);
+  J dl = mm_import(db);
+  EQN(D(dl, "imported"), L.size() - 4); EQN(D(dl, "unchanged"), 4); EQ(at(dl, "from.delta"), "true");
+  EQS(GIT(f, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
+  close();
+  // meaning-cli: put each document from stdin, export, import into a new directory: the same history; run every mode.
+  const std::string g = tmp("meaning-lg-cli-"), h = tmp("meaning-lg-cli2-"), x = g + "-x";
+  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  for (auto& doc : L) EQN(C(g, {"put", "fineweb-large/" + doc.second}, doc.first).rc, 0, doc.second);
+  EQN(C(g, {"mmprog", "export", x + ".mmprog"}).rc, 0);
+  std::string prog;
+  cli::read_file(x + ".mmprog", prog);
+  EQN(D(parse(C(g, {"mmprog", "inspect", x + ".mmprog"}).out), "telemetry.raw_source_bytes"), raw);
+  EQN(prog.size() / 1000, fb.size() / 1000, "the same program but for its commits and times");
+  Cli run = C(g, {"mmprog", "run", "all", x + ".mmprog"});
+  EQN(run.rc, 0); EQ(at(parse(run.out), "match"), "true");
+  J ci = parse(C(h, {"mmprog", "import", x + ".mmprog"}).out);
+  EQN(D(ci, "imported"), L.size());
+  EQS(GIT(h, "log", "--format=%H"), GIT(g, "log", "--format=%H"));
+  EQN(D(parse(C(h, {"mmprog", "import", x + ".mmprog"}).out), "unchanged"), L.size());
+  GIT(h, "fsck", "--strict");
+  rm(d); rm(e); rm(f); rm(g); rm(h);
+  std::remove((x + ".mmprog").c_str());
 }
 }  // namespace store_test
 

@@ -35,11 +35,13 @@ fi
 
 # `build.sh tests` instead builds the C++ suites (tests/run.cpp) and the workload (tests/bench.cpp) as wasm programs, threaded and
 # single-threaded, in build/wasm with tests/run.html; tests/driver runs them in Chromium (make browser-test). main runs on a
-# worker (PROXY_TO_PTHREAD) so the page stays free; the FineWeb sample and index.html are embedded where the suites read them.
+# worker (PROXY_TO_PTHREAD) so the page stays free; the FineWeb samples (the long documents too) and index.html are embedded
+# where the suites read them.
 mkdir -p build/wasm
 cp tests/run.html build/wasm/
 DATA="--embed-file index.html@/index.html"
 [ -d tests/data/fineweb-edu ] && DATA="$DATA --embed-file tests/data/fineweb-edu@/tests/data/fineweb-edu"
+[ -d tests/data/fineweb-edu-large ] && DATA="$DATA --embed-file tests/data/fineweb-edu-large@/tests/data/fineweb-edu-large"
 prog() {  # $1 source, $2 output, then extra flags
   src=$1; out=$2; shift 2
   em++ "$src" -O3 -std=c++17 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \

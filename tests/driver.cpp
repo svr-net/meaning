@@ -443,6 +443,68 @@ void fineweb_test(Page& page) {
   printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace (%zu context(s)), main's audit unchanged\n", n, picks, fw.a.size());
 }
 
+// The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
+// second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as this source's
+// micro-program, compiles from the whole text and re-executes in Classical, QPU Space and Parity with every mode matching;
+// both are stored in the fineweb workspace. (The branch's micro-program check that follows then exports, re-executes and
+// imports a program that holds them.) A site without them must not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
+size_t fineweb_large_test(Page& page) {
+  const J idx = page.js("fetch('./fineweb/large/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
+  if (idx.t != 'a' || idx.a.empty()) {
+    if (page.count("#fwlsel") != 0) fail("#fwlsel is shown without ./fineweb/large/index.json");
+    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
+    if (req && *req == '1') fail("no long FineWeb-Edu documents in this site (./fineweb/large/index.json)");
+    printf("# fineweb-large: no long documents in this site: not checked\n");
+    return 0;
+  }
+  page.wait("document.getElementById('fwlsel')", 30000, "the long documents' picker");
+  const size_t n = idx.a.size();
+  if ((size_t)page.count("#fwlsel option") != n) fail("#fwlsel lists " + std::to_string(page.count("#fwlsel option")) + " documents, index.json " + std::to_string(n));
+  size_t longest = 0, shortest = 0, total = 0;
+  for (size_t i = 0; i < n; i++) {
+    const double b = idx.a[i].at("bytes").d;
+    total += (size_t)b;
+    if (b > idx.a[longest].at("bytes").d) longest = i;
+    if (b < idx.a[shortest].at("bytes").d) shortest = i;
+    const std::string opt = page.js("document.querySelectorAll('#fwlsel option')[" + std::to_string(i) + "].textContent").s;
+    if (opt.find(idx.a[i].at("file").s) != 0 || opt.find(" \xC2\xB7 " + std::to_string((long long)b) + " B \xC2\xB7 ") == std::string::npos) fail("#fwlsel option " + std::to_string(i) + ": " + opt);
+  }
+  if (idx.a[shortest].at("bytes").d < 30000) fail("a long document of " + jstr(idx.a[shortest].at("bytes")) + " bytes");
+  page.expect("#fwl", {"Long documents", std::to_string(n) + " FineWeb-Edu documents of 8,000 tokens or more"});
+  const int before = atoi(page.js("(/fineweb \\u00b7 (\\d+) sources/.exec(document.getElementById('wsbar').textContent) || [0, 0])[1]").s.c_str());
+  int stored = before;
+  for (size_t i : {longest, shortest}) {
+    const J& d = idx.a[i];
+    const std::string file = d.at("file").s, ref = d.at("url").s.empty() ? d.at("id").s : d.at("url").s;
+    const double t0 = page.js("performance.now()").d;
+    page.select_index("#fwlsel", (int)i);
+    page.wait("document.getElementById('ref').value === " + jquote(ref) + " && /Workspace: fineweb/.test(document.getElementById('out').textContent) && !document.getElementById('save').disabled",
+              60000, file + " loaded and extracted");
+    const double ms = page.js("performance.now()").d - t0;
+    const J same = page.js("fetch('./fineweb/large/' + " + jquote(file) + ").then(r => r.text()).then(t => document.getElementById('src').value === 'Workspace: fineweb\\n' + t)");
+    if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
+    const int rows = page.count("#out tr");
+    if (rows < 100) fail(file + ": " + std::to_string(rows) + " rows extracted from " + jstr(d.at("bytes")) + " bytes");
+    if (i == longest) {  // this source as a micro-program: the whole text in, every mode matching
+      page.select("#mm-source-mode", "all");
+      page.click("#mm-source-export");
+      page.wait("/Exported 1 capsule/.test(document.getElementById('mm-source-out').textContent)", 120000, file + "'s micro-program");
+      const J tel = page.js("window.__mm.source.exported");
+      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("micro_program_bytes").d;
+      if (raw != d.at("bytes").d + 19 || prog <= 0 || prog >= raw || tel.at("lanes").d < 100) fail(file + "'s micro-program: " + jstr(tel));
+      page.click("#mm-source-run");
+      page.wait("/Every mode matches/.test(document.getElementById('mm-source-out').textContent)", 300000, "re-executing " + file + "'s micro-program");
+      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its micro-program %.0f bytes (%.3f of the text), every mode matches\n", file.c_str(), d.at("bytes").d, ms, rows,
+             prog, prog / raw);
+    }
+    page.click("#save");
+    stored++;
+    page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
+  }
+  printf("# fineweb-large: %zu long documents in the picker (%zu bytes); the longest and the shortest stored (fineweb: %d sources)\n", n, total, stored);
+  return (size_t)(idx.a[longest].at("bytes").d + idx.a[shortest].at("bytes").d);
+}
+
 // The menu: each item shows its section alone (the address names it), Back returns to the section before, and at a phone's width
 // and a desktop's nothing sticks out of a section or the page (a table wider than its card scrolls inside it). Run last, with every
 // panel filled and every <details> opened.
@@ -604,6 +666,7 @@ void page_test(Browser& br, const std::string& url) {
   page.select("#wssel", "main");
   page.wait("!/in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the main audit");
   fineweb_test(page);  // the FineWeb-Edu sample, in a workspace of its own the same way
+  const size_t long_bytes = fineweb_large_test(page);  // and two of the long documents, into the same workspace
   // The demo's inference stack, in its own workspace: budgets at risk, stale cached state, trade-off risks; healthy as a whole.
   page.select("#wssel", "inference");
   page.wait("/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the inference workspace's audit");
@@ -767,7 +830,8 @@ void page_test(Browser& br, const std::string& url) {
     const J& L = m.at("lossless");
     const bool good = m.at("error").t == 'n' && m.at("run").t == 'b' && m.at("run").d && m.at("runC").t == 'b' && m.at("runC").d && m.at("imported").d == 0 &&
                       m.at("unchanged").d >= 18 && m.at("refused").s.find("checksum mismatch") != std::string::npos &&
-                      m.at("compactRefused").s.find("micro-compact") != std::string::npos && L.at("savings_vs_json_pct").d >= 85 && m.at("compact").at("verbatim_text").t == 'b' && !m.at("compact").at("verbatim_text").d;
+                      m.at("compactRefused").s.find("micro-compact") != std::string::npos && L.at("savings_vs_json_pct").d >= 85 && m.at("compact").at("verbatim_text").t == 'b' && !m.at("compact").at("verbatim_text").d &&
+                      L.at("raw_source_bytes").d >= (double)long_bytes;  // the long documents just stored are in the branch's program
     if (!good) fail("micro-programs: " + page.js("JSON.stringify(window.__mmResult)").s.substr(0, 1500));
     printf("# micro-programs: %.0f capsules, raw source %.0f B, lossless-full %.0f B, micro-compact %.0f B, %.1f%% smaller than capsule JSON; every mode matches\n", L.at("capsules").d,
            L.at("raw_source_bytes").d, L.at("micro_program_bytes").d, m.at("compact").at("micro_program_bytes").d, L.at("savings_vs_json_pct").d);

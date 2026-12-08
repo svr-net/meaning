@@ -127,6 +127,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button></div>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
+<div id="fwl"></div>
 </div></div>
 <div id="out"></div>
 <div class="panel" id="mm-source"></div>
@@ -358,17 +359,29 @@ function render(r) {
     `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(warning).join('') : '<small>none</small>');
 }
 
+// A sample's picker: its index.json lists the documents; a pick loads one verbatim into the source box (fineweb workspace) and extracts it.
+async function finewebList(dir, el, sel, size) {
+  const r = await fetch(dir + 'index.json'); if (!r.ok) throw 0;
+  const docs = await r.json(); if (!docs.length) throw 0;
+  $(el).innerHTML = `<select id="${sel}" size="${size}">` + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${d.tokens ? `${d.tokens} tokens · ` : ''}${esc(d.title)}</option>`).join('') + '</select>';
+  $(sel).onchange = async e => {
+    const d = docs[e.target.value], t = await (await fetch(dir + d.file)).text();
+    $('ref').value = d.url || d.id; $('src').value = 'Workspace: fineweb\n' + t; $('save').disabled = true;
+    if (analyze) $('run').onclick();
+  };
+  return docs;
+}
 async function showFineweb() {
   try {
-    const r = await fetch('./fineweb/index.json'); if (!r.ok) throw 0;
-    const docs = await r.json(); if (!docs.length) throw 0;
-    $('fw').innerHTML = '<select id="fwsel" size="8">' + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${esc(d.title)}</option>`).join('') + '</select><small>Select a document to load it into the source box, then Extract and Store. Samples go to their own workspace (<code>Workspace: fineweb</code>), so a web page never ages, conflicts with or breaks the rules of your engineering notes; pick their workspace with the switcher at the top.</small>';
-    $('fwsel').onchange = async e => {
-      const d = docs[e.target.value], t = await (await fetch('./fineweb/' + d.file)).text();
-      $('ref').value = d.url || d.id; $('src').value = 'Workspace: fineweb\n' + t; $('save').disabled = true;
-      if (analyze) $('run').onclick();
-    };
+    await finewebList('./fineweb/', 'fw', 'fwsel', 8);
+    $('fw').insertAdjacentHTML('beforeend', '<small>Select a document to load it into the source box, then Extract and Store. Samples go to their own workspace (<code>Workspace: fineweb</code>), so a web page never ages, conflicts with or breaks the rules of your engineering notes; pick their workspace with the switcher at the top.</small>');
   } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (built without the cached sample: make fineweb-cache).</small>'; }
+  try {
+    $('fwl').innerHTML = '<h3>Long documents</h3><div id="fwl-list"></div>';
+    const docs = await finewebList('./fineweb/large/', 'fwl-list', 'fwlsel', 4);
+    const total = docs.reduce((s, d) => s + d.bytes, 0);
+    $('fwl').insertAdjacentHTML('beforeend', `<small>${docs.length} FineWeb-Edu documents of 8,000 tokens or more (${Math.round(total / 1024)} KB in all), into the same workspace: whole web pages and book chapters, hundreds of statements each, for extraction, the store, the micro-programs and the engine at length.</small>`);
+  } catch { $('fwl').innerHTML = ''; }
 }
 showFineweb();
 const cite_ = e => `<small>${esc(e.source_ref)}@${esc((e.commit || '').slice(0, 8))}${e.provenance ? ' L' + e.provenance.line : ''}</small>`;
@@ -1106,7 +1119,7 @@ $('r-try').onclick = async () => {
 function showVersion() {
   const v = reason('version');
   $('version').textContent = 'v' + v.release;
-  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · snapshot format ${v.snapshot}`;
+  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · snapshot format ${v.snapshot} · micro-program format ${v.mmprog}`;
   $('version-foot').textContent = `${v.release} (analyzer ${v.analyzer}, schema ${v.schema})`;
 }
 // Snapshots (src/store.cpp): the engine writes and reads them; the page only downloads the text and hands a file back.
