@@ -1125,7 +1125,7 @@ TEST("store: meaning-cli synprog: compaction options in the header (--frames, --
   EQN(pl.rc, 0, pl.err);
   Cli ex = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "intern", "--single-witness", "--derived-fuses", file});
   EQN(ex.rc, 0, ex.err);
-  const J t = parse(ex.out);
+  const J t = parse(ex.out.substr(ex.out.find('\n') + 1));  // after the "wrote N bytes" line
   EQS(S(t, "compaction.frames"), "intern_templates"); EQ(at(t, "compaction.single_witness"), "true"); EQ(at(t, "compaction.derived_fuses"), "true");
   OK(D(t, "compaction.single_witness_groups") + D(t, "compaction.multi_witness_groups") == D(t, "meaning_group_count"), ex.out.substr(0, 300));
   std::string before, base;
