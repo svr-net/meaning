@@ -638,7 +638,8 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   EQN(C({"help"}).rc, 0);
   std::string readme;  // the README states the same release and formats (the suite runs from the repository root)
   OK(cli::read_file("README.md", readme), "README.md");
-  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) + ")") != std::string::npos,
+  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) +
+                        ", synaptic program format " + std::to_string(kSynprogVersion) + ")") != std::string::npos,
      "README.md does not state version " + std::string(kReleaseVersion));
   EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1, mmprog " + std::to_string(kMmprogVersion) + ", synprog " + std::to_string(kSynprogVersion) + ")\n");
   GIT(d, "fsck", "--strict");
