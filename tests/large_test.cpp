@@ -285,4 +285,30 @@ TEST("large: the reasoner over all eight: select past its default 200 says it is
   reason_impl("reset", "");
 }
 
+
+// The compaction options (frames, single witnesses, derived fuses) over FineWeb-Edu: the 20 sample documents (one commit each)
+// and the 8 long ones, in a few option sets against the default synaptic-compact.
+std::vector<mm::Version> versions_of_docs(const Docs& d, const std::string& dir) {
+  return actor::parallel_map<mm::Version>(d.size(), 1, [&](size_t i) {
+    mm::Version v;
+    v.ref = dir + "/" + d[i].second; v.commit = "D" + std::to_string(i); v.time = 1760000000 + (long long)i * 86400;
+    v.source = d[i].first; v.has_source = true; v.record = analyze_impl(v.source, v.ref);
+    return v;
+  });
+}
+const std::vector<synaptic_test::Cfg> kFewCfgs = {{syn::FR_KEEP, true, true}, {syn::FR_INTERN, false, true}, {syn::FR_DROP, true, false}};
+TEST("large: compaction options over the 8 long documents: every mode canonical, the same reasoning in Classical and QPU Space, refused when its header is changed") {
+  if (!present()) return;
+  synaptic_test::matrix("fineweb-large", versions(), kFewCfgs);
+}
+TEST("large: compaction options over the 20 FineWeb-Edu sample documents") {
+  const Docs d = read_fineweb();
+  if (d.empty()) {
+    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
+    OK(!(req && *req == '1'), "MEANING_REQUIRE_FINEWEB=1, and there are no documents in " + data_dir() + "/fineweb-edu");
+    printf("  (no FineWeb-Edu documents in %s/fineweb-edu: skipped)\n", data_dir().c_str());
+    return;
+  }
+  synaptic_test::matrix("fineweb-20", versions_of_docs(d, "fineweb"), kFewCfgs);
+}
 }  // namespace large_test

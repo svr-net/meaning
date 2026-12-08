@@ -420,4 +420,148 @@ TEST("synaptic: witness ledgers: every occurrence kept with its source, commit, 
   OK(!syn::check_ledgers(bad, xs, w3) && contains(w3, "ledger and the raw bytes disagree"), w3);
   parse(reason_impl("synprog.compile", R"({"source":"demo","branches":false})"));
 }
+
+// ---------------------------------------------------------------- compaction options (header byte 7)
+struct Cfg { int frames; bool single, fuses; };
+syn::Opt compact_opt(const Cfg& c) {
+  syn::Opt o;
+  o.profile = syn::COMPACT;
+  o.frames = c.frames; o.single = c.single; o.fuses = c.fuses;
+  return o;
+}
+std::string cfg_name(const Cfg& c) { return std::string(syn::frames_name(c.frames)) + (c.single ? "+single" : "") + (c.fuses ? "+derived_fuses" : ""); }
+std::vector<Cfg> all_cfgs() {
+  std::vector<Cfg> v;
+  for (int f : {syn::FR_KEEP, syn::FR_INTERN, syn::FR_DROP}) for (bool s : {false, true}) for (bool u : {false, true}) v.push_back({f, s, u});
+  return v;
+}
+// Every option set over `vs` against the default synaptic-compact: valid, canonical, the same reasoning in Classical and QPU
+// Space (with the preset branches), the same witnesses and fuses, growth append-only and resumable; the header's options
+// cannot be changed, and a program that does not match them is refused. Prints each program's size.
+void matrix(const std::string& label, const std::vector<mm::Version>& vs, const std::vector<Cfg>& cfgs) {
+  std::string why;
+  const std::string base_wire = syn::compile(vs, compact_opt({syn::FR_KEEP, false, false})).wire;
+  syn::Shape bs;
+  OK(syn::shape_of(base_wire, bs, why), why);
+  syn::Grower bg = syn::compile(vs, compact_opt({syn::FR_KEEP, false, false}));
+  syn::add_preset_branches(bg);
+  const syn::Run bc = syn::run(bg.wire, false, true, syn::Caps(), why);
+  OK(bc.ok(), why);
+  size_t half = 0;
+  { const auto groups = syn::by_commit(vs); for (size_t i = 0; i < groups.size() / 2; i++) half += groups[i].size(); }
+  for (const Cfg& cf : cfgs) {
+    const std::string n = label + " " + cfg_name(cf);
+    const syn::Opt o = compact_opt(cf);
+    const std::string w = syn::compile(vs, o).wire;
+    EQN((unsigned char)w[7], (cf.frames & syn::M_FRAMES) | (cf.single ? syn::M_SINGLE : 0) | (cf.fuses ? syn::M_FUSES : 0), n);
+    EQS(refusal(w), "", n);
+    std::string again;
+    OK(syn::reencode(w, again, why) && again == w, n + ": canonical (re-encoding gives the same bytes) " + why);
+    syn::Shape sh;
+    OK(syn::shape_of(w, sh, why), n + ": " + why);
+    EQN(sh.meanings, bs.meanings, n);
+    EQN(sh.witnesses, bs.witnesses, n + ": every witness kept");
+    EQN(sh.statement_witnesses, bs.statement_witnesses, n);
+    EQN(sh.lane_fuses + sh.path_fuses, bs.lane_fuses + bs.path_fuses, n + ": the fuses are rebuilt or kept, the same");
+    EQN(sh.c.singles > 0, cf.single, n + ": single-witness groups are stored inline only when asked");
+    if (cf.fuses) for (auto& sg : sh.c.segs) for (auto& x : sg.ops) OK(x.op != syn::SYN_FUSE, n + ": no SYN_FUSE is stored");
+    // Classical and QPU Space re-execute it as the default does, at every commit and branch.
+    syn::Grower g = syn::compile(vs, o);
+    syn::add_preset_branches(g);
+    for (bool q : {false, true}) {
+      const syn::Run r = syn::run(g.wire, q, true, syn::Caps(), why);
+      OK(r.ok(), n + ": " + why);
+      OK(r.evolution == bc.evolution && r.branch_masks == bc.branch_masks && r.head.mask_digest() == bc.head.mask_digest(), n + ": " + (q ? "qpu" : "classical") + ": the same masks");
+      EQN(r.fuse_checks, bc.fuse_checks, n);
+    }
+    // Growth: a program's bytes are never rewritten; resuming from half the history gives the whole.
+    if (half && half < vs.size()) {
+      const std::vector<mm::Version> head(vs.begin(), vs.begin() + (long)half);
+      const std::string hw = syn::compile(head, o).wire;
+      OK(w.compare(0, hw.size(), hw) == 0, n + ": the prefix program's bytes are the first of the whole's");
+      syn::Grower rg;
+      size_t added = 0;
+      OK(syn::resume(rg, hw, vs, o, added, why), n + ": " + why);
+      OK(rg.wire == w, n + ": resumed from half equals compiled whole");
+    }
+    // Damage: every cut, and a changed option bit in the header (its checksum made right), are refused.
+    size_t cuts = 0, cut_ok = 0;
+    for (size_t k = 13; k < w.size(); k += 1 + w.size() / 41, cuts++) cut_ok += contains(refusal(w.substr(0, k)), "truncated");
+    EQN(cut_ok, cuts, n);
+    for (int bit = 0; bit < 8; bit++) {
+      std::string d = w;
+      d[7] = (char)((unsigned char)d[7] ^ (1 << bit));
+      OK(!refusal(syn::with_crc(d)).empty(), n + ": header bit " + std::to_string(bit) + " changed");
+    }
+    // A forged program that is chained and checksummed right but is not what its header says.
+    const int m = syn::mode_of(o);
+    const bool fused = bs.lane_fuses + bs.path_fuses > 0;
+    std::vector<std::pair<int, std::string>> forgeries;
+    if (cf.frames != syn::FR_DROP) forgeries.push_back({(m & ~syn::M_FRAMES) | syn::FR_DROP, "frames kept, header says drop"});
+    else forgeries.push_back({m & ~syn::M_FRAMES, "frames dropped, header says keep"});
+    if (fused && !cf.fuses) forgeries.push_back({m | syn::M_FUSES, "fuses stored, header says rebuilt"});
+    if (fused && cf.fuses) forgeries.push_back({m & ~syn::M_FUSES, "fuses rebuilt, header says stored"});
+    for (auto& fg : forgeries) {
+      syn::Container c;
+      OK(syn::unframe(w, c, why), why);
+      syn::Grower f;
+      f.opt = o; syn::mode_to(f.opt, fg.first);
+      f.wire = syn::header(syn::COMPACT, c.flags, c.version, fg.first);
+      f.prev = syn::fnv(f.wire);
+      for (auto& sg : c.segs) f.emit(sg.kind, sg.ops, sg.has_meta ? &sg.meta : nullptr);
+      OK(!refusal(f.wire).empty(), n + ": " + fg.second);
+    }
+    if (cf.fuses && bs.lane_fuses + bs.path_fuses > 0) {  // a wrong digest or count of the rebuilt fuses
+      syn::Container c;
+      OK(syn::unframe(w, c, why), why);
+      syn::Grower f;
+      f.opt = o;
+      f.wire = syn::header(syn::COMPACT, c.flags, c.version, syn::mode_of(o));
+      f.prev = syn::fnv(f.wire);
+      size_t at = c.segs.size();
+      for (size_t k = 0; k < c.segs.size(); k++) if (c.segs[k].meta.n[0] > 0) at = k;
+      for (size_t k = 0; k < c.segs.size(); k++) {
+        syn::Ins meta = c.segs[k].meta;
+        if (k == at) meta.n[0]++;
+        f.emit(c.segs[k].kind, c.segs[k].ops, &meta);
+      }
+      OK(contains(refusal(f.wire), "rebuilt fuses"), n + ": a changed fuse count is refused: " + refusal(f.wire));
+    }
+    printf("  synprog %s: %zu B (%.3f of default), %zu inline single-witness records, %zu groups\n", n.c_str(), w.size(), (double)w.size() / base_wire.size(), sh.c.singles, sh.meanings);
+  }
+}
+
+TEST("synaptic: compaction options: every frame, single-witness and derived-fuse mode is canonical, the same reasoning in Classical and QPU Space, append-only, and refused when its header is not what it holds") {
+  matrix("demo", demo(), all_cfgs());
+}
+
+TEST("synaptic: compaction options: the stress preset (many entities, high-n capsules) under the same modes, chunked dispatch under a tight cap") {
+  const std::vector<mm::Version> vs = syn::stress_versions(150, 3);
+  matrix("stress", vs, {{syn::FR_KEEP, true, true}, {syn::FR_INTERN, true, false}, {syn::FR_DROP, false, true}});
+  syn::Caps tight;
+  tight.max_pipeline_bytes = 64 << 10;
+  std::string why;
+  const syn::Opt o = compact_opt({syn::FR_INTERN, true, true});
+  const std::string w = syn::compile(vs, o).wire, d = syn::compile(vs, compact_opt({syn::FR_KEEP, false, false})).wire;
+  const syn::Run a = syn::run(w, true, true, tight, why), b = syn::run(d, true, true, syn::Caps(), why);
+  OK(a.ok() && b.ok(), why);
+  OK(a.dispatch.peak_bytes <= a.dispatch.cap_bytes, "peak " + std::to_string(a.dispatch.peak_bytes));
+  OK(a.evolution == b.evolution && a.head.mask_digest() == b.head.mask_digest(), "the same masks in chunks under a tight cap");
+}
+
+TEST("synaptic: compaction options: a lossless-full program takes none (its derived segments are its rebuild), a mismatched or forged header is refused") {
+  const syn::Opt lo = [] { syn::Opt o; o.frames = syn::FR_DROP; o.single = o.fuses = true; return o; }();
+  const std::string w = syn::compile(demo(), lo).wire;
+  EQN((unsigned char)w[7], 0);  // the options belong to synaptic-compact: lossless-full writes none
+  EQS(refusal(w), "");
+  std::string d = w;
+  d[7] = 4;  // a lossless-full program claiming single witnesses
+  const std::string r = refusal(syn::with_crc(d));
+  OK(contains(r, "compaction options"), r);
+  std::string e = grown(syn::COMPACT).wire;
+  e[7] = 3;  // both frame bits
+  OK(contains(refusal(syn::with_crc(e)), "unknown flags"), refusal(syn::with_crc(e)));
+  e[7] = 16;
+  OK(contains(refusal(syn::with_crc(e)), "unknown flags"), refusal(syn::with_crc(e)));
+}
 }  // namespace synaptic_test

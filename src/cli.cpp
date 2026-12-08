@@ -29,7 +29,11 @@
 //       delta BASE TARGET [FILE] | apply BASE DELTA [FILE]   make or apply a delta program
 //       demo                   the self-check over the demo's versions (round trips, profiles, deltas, errors, parity)
 //     synprog SUB ...          synaptic micro-programs (src/synaptic.cpp): .synprog bytecode, or its JSON envelope with --json
-//       export [--profile lossless-full|synaptic-compact] [--at COMMIT] [--append FILE] [--no-deflate] [--json] [FILE]
+//       export [--profile lossless-full|synaptic-compact] [--at COMMIT] [--append FILE] [--no-deflate] [--json]
+//              [--frames keep|intern|drop] [--single-witness] [--derived-fuses] [FILE]
+//                              (the last three, synaptic-compact only, are recorded in the header: --frames sets how a
+//                              meaning's wording frame is kept, --single-witness stores a group of one witness inline,
+//                              --derived-fuses leaves SYN_FUSE items to be rebuilt on read)
 //                              the branch as a program grown one segment per commit (with --append, FILE's program grown
 //                              by the commits it does not have: its bytes unchanged)
 //       append FILE [OUT]      the same, written back to FILE (or OUT); nothing new is a no-op
@@ -55,7 +59,8 @@ const char* kUsage =
     "          mmprog export [--profile P] [--at C] [--since C | --base F] [--no-deflate] [--json] [FILE]\n"
     "          mmprog import [--base F] [FILE] | mmprog inspect [--base F] FILE | mmprog run MODE [--base F] FILE\n"
     "          mmprog delta BASE TARGET [FILE] | mmprog apply BASE DELTA [FILE] | mmprog demo\n"
-    "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [FILE] | synprog append FILE [OUT]\n"
+    "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [--frames keep|intern|drop]\n"
+    "                         [--single-witness] [--derived-fuses] [FILE] | synprog append FILE [OUT]\n"
     "          synprog import [FILE] | synprog inspect FILE | synprog verify FILE | synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE\n"
     "          synprog demo | synprog stress [ENTITIES]\n";
 
@@ -173,14 +178,16 @@ int mmprog(const std::vector<std::string>& a, const std::function<std::string()>
 int synprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const std::string sub = a[0];
   std::vector<std::string> pos;
-  std::string profile, at, append_file, pipe_cap;
-  bool as_json = false, deflate = true;
+  std::string profile, at, append_file, pipe_cap, frames;
+  bool as_json = false, deflate = true, single = false, fuses = false;
   for (size_t i = 1; i < a.size(); i++) {
     const std::string& x = a[i];
-    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--append" ? &append_file : x == "--max-pipeline-bytes" ? &pipe_cap : nullptr;
+    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--append" ? &append_file : x == "--max-pipeline-bytes" ? &pipe_cap : x == "--frames" ? &frames : nullptr;
     if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
     else if (x == "--json") as_json = true;
     else if (x == "--no-deflate") deflate = false;
+    else if (x == "--single-witness") single = true;
+    else if (x == "--derived-fuses") fuses = true;
     else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
     else pos.push_back(x);
   }
@@ -218,9 +225,15 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   if ((sub == "export" && pos.size() <= 1) || (sub == "append" && (pos.size() == 1 || pos.size() == 2))) {
     if (!profile.empty() && profile != "lossless-full" && profile != "synaptic-compact") { err = "--profile is lossless-full or synaptic-compact"; return 2; }
     const std::string base_file = sub == "append" ? pos[0] : append_file;
+    if (!frames.empty() && frames != "keep" && frames != "intern" && frames != "drop") { err = "--frames is keep, intern or drop"; return 2; }
+    if ((single || fuses || (!frames.empty() && frames != "keep")) && profile != "synaptic-compact") { err = "--frames, --single-witness and --derived-fuses belong to --profile synaptic-compact"; return 2; }
+    if (!base_file.empty() && (single || fuses || !frames.empty())) { err = "an appended program keeps the options in its header: drop --frames, --single-witness and --derived-fuses"; return 2; }
     std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false");
     if (!profile.empty()) spec += ",\"profile\":" + q(profile);
     if (!at.empty()) spec += ",\"at\":" + q(at);
+    if (!frames.empty()) spec += ",\"frames\":" + q(frames);
+    if (single) spec += ",\"single_witness\":true";
+    if (fuses) spec += ",\"derived_fuses\":true";
     spec += "}";
     if (!base_file.empty()) {
       std::string base;

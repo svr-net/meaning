@@ -1115,6 +1115,44 @@ TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing 
   std::remove(file.c_str());
 }
 
+
+TEST("store: meaning-cli synprog: compaction options in the header (--frames, --single-witness, --derived-fuses), kept by append, refused where they do not belong") {
+  const std::string d = tmp("meaning-synopt-"), file = d + "-prog.synprog", plain = d + "-plain.synprog";
+  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < 12; i++) EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0);
+  Cli pl = C(d, {"synprog", "export", "--profile", "synaptic-compact", plain});
+  EQN(pl.rc, 0, pl.err);
+  Cli ex = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "intern", "--single-witness", "--derived-fuses", file});
+  EQN(ex.rc, 0, ex.err);
+  const J t = parse(ex.out);
+  EQS(S(t, "compaction.frames"), "intern_templates"); EQ(at(t, "compaction.single_witness"), "true"); EQ(at(t, "compaction.derived_fuses"), "true");
+  OK(D(t, "compaction.single_witness_groups") + D(t, "compaction.multi_witness_groups") == D(t, "meaning_group_count"), ex.out.substr(0, 300));
+  std::string before, base;
+  OK(cli::read_file(file, before) && cli::read_file(plain, base));
+  EQN((unsigned char)before[7], 1 | 4 | 8); EQN((unsigned char)base[7], 0);
+  for (size_t i = 12; i < demo.size(); i++) EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0);
+  Cli ap = C(d, {"synprog", "append", file});
+  EQN(ap.rc, 0, ap.err);
+  std::string after;
+  OK(cli::read_file(file, after));
+  EQS(after.substr(0, before.size()), before);
+  EQN((unsigned char)after[7], 1 | 4 | 8);  // the options stay the program's
+  Cli ru = C(d, {"synprog", "run", "all", file});
+  EQN(ru.rc, 0, ru.out.substr(0, 400) + ru.err);
+  Cli inspect = C(d, {"synprog", "inspect", file});
+  EQN(inspect.rc, 0, inspect.out.substr(0, 300));
+  std::string bad = after;
+  bad[7] = (char)(bad[7] ^ 4);
+  OK(cli::write_file(file + ".bad", bad));
+  OK(C(d, {"synprog", "inspect", file + ".bad"}).rc != 0, "a changed option bit is refused");
+  EQN(C(d, {"synprog", "export", "--frames", "drop"}).rc, 2);                                              // lossless-full takes none
+  EQN(C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "sideways"}).rc, 2);
+  EQN(C(d, {"synprog", "export", "--profile", "synaptic-compact", "--single-witness", "--append", file}).rc, 2);  // an appended program keeps its header's
+  rm(d);
+  for (const std::string& f : {file, plain, file + ".bad"}) std::remove(f.c_str());
+}
+
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }
