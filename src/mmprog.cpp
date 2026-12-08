@@ -865,9 +865,18 @@ template <class F> void with_kb(KB& kb, F f) {
   g_fork = std::move(fork); g_has_fork = had;
   changed(g_kb);
 }
+// Knowledge that lives in one workspace is reasoned over in that workspace (a FineWeb-Edu source alone reasons in
+// "fineweb", not in main, where none of its statements would count); knowledge across workspaces, in main.
+void own_workspace(KB& kb) {
+  std::set<std::string> ws;
+  for (auto& f : kb.facts) ws.insert(ws_of(kb, f.ctx));
+  for (auto& e : kb.edges) ws.insert(ws_of(kb, e.ctx));
+  kb.active_ws = ws.size() == 1 ? *ws.begin() : "main";
+}
 KB kb_of(const std::vector<std::pair<std::string, std::pair<std::string, long long>>>& recs) {  // record, (commit, time)
   KB kb;
   for (auto& r : recs) { Parser p(r.first); J j = p.all(); if (j.t == 'o') add_record(kb, j, r.second.first, (long)r.second.second); }
+  own_workspace(kb);
   changed(kb);
   return kb;
 }
