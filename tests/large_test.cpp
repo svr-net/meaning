@@ -147,6 +147,34 @@ TEST("large: one lossless-full program holds all eight: every source and record 
   printf("# fineweb-large program digest: lossless-full %s, micro-compact %s\n", mm::hex16(mm::digest_of(L.p)).c_str(), mm::hex16(mm::digest_of(C.p)).c_str());
 }
 
+TEST("large: the synaptic program over all eight stores only their sources (each segment rebuilt from them) in fewer bytes than the micro-program; every source and record back") {
+  if (!present()) return;
+  const std::string w = syn::compile(versions(), syn::Opt()).wire;
+  syn::Shape sh;
+  std::string why;
+  OK(syn::shape_of(w, sh, why), why);
+  EQN(sh.c.segs.size(), docs().size());
+  EQN(sh.c.derived_segments, docs().size());
+  const mm::Compiled& L = program(mm::LOSSLESS);
+  OK(w.size() <= L.wire.size(), std::to_string(w.size()) + " synaptic bytes, " + std::to_string(L.wire.size()) + " micro-program bytes");
+  OK(w.size() < raw_bytes() / 2, std::to_string(w.size()) + " bytes for " + std::to_string(raw_bytes()) + " bytes of text");
+  std::vector<mm::Version> back;
+  OK(syn::versions_of(sh.st, back, why), why);
+  EQN(back.size(), versions().size());
+  for (size_t i = 0; i < back.size() && i < versions().size(); i++)
+    OK(back[i].source == versions()[i].source && back[i].record == versions()[i].record, versions()[i].ref + ": its source and record byte for byte");
+  syn::Opt co;
+  co.profile = syn::COMPACT;
+  const std::string cw = syn::compile(versions(), co).wire;
+  syn::Container c;
+  OK(syn::unframe(cw, c, why), why);
+  OK(c.circuit_refs > 1000 && c.implied_blades > 1000, std::to_string(c.circuit_refs) + " circuit references, " + std::to_string(c.implied_blades) + " implied blades");
+  const mm::Compiled& C = program(mm::COMPACT);
+  printf("  synaptic: lossless-full %zu bytes (%.3f of the text, %.3f of the micro-program); synaptic-compact %zu (%.3f of micro-compact)\n", w.size(), (double)w.size() / raw_bytes(),
+         (double)w.size() / L.wire.size(), cw.size(), (double)cw.size() / C.wire.size());
+  printf("# fineweb-large synaptic digest: lossless-full %s, synaptic-compact %s\n", mm::hex16(mm::fnv(w)).c_str(), mm::hex16(mm::fnv(cw)).c_str());
+}
+
 TEST("large: micro-compact carries none of the documents' text, keeps every capsule's anchors, and is smaller than lossless-full") {
   if (!present()) return;
   const mm::Compiled& C = program(mm::COMPACT);

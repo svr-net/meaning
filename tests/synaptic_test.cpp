@@ -40,7 +40,7 @@ TEST("synaptic: DEFLATE with a dictionary round-trips and reaches back into the 
 TEST("synaptic: the container says what it is; every truncation and every damaged byte is refused with its reason") {
   const std::string& w = grown(syn::LOSSLESS).wire;
   EQS(w.substr(0, 4), "SYNP");
-  EQN((unsigned char)w[4], 1); EQN((unsigned char)w[5], 0); EQN((unsigned char)w[6], 1); EQN((unsigned char)w[7], 0);  // version, lossless-full, deflate
+  EQN((unsigned char)w[4], kSynprogVersion); EQN((unsigned char)w[5], 0); EQN((unsigned char)w[6], 1); EQN((unsigned char)w[7], 0);  // version, lossless-full, deflate
   EQN((unsigned char)w[12], 0x53);  // the first segment
   EQS(refusal(w), "");
   size_t cut_ok = 0, flip_ok = 0, cuts = 0, flips = 0;
@@ -69,6 +69,103 @@ TEST("synaptic: both profiles round-trip byte for byte; lossless-full gives back
   EQN(D(r, "lossless-full.witness_count"), D(r, "synaptic-compact.witness_count"));
   OK(D(r, "lossless-full.soma_count") > 90 && D(r, "lossless-full.synapse_count") > 30, js(at(r, "lossless-full")));
   EQ(at(r, "params"), "true");
+}
+
+// A program's stored segments changed by f and framed again as they are (a derived segment stays derived).
+template <class F>
+std::string reframed(const std::string& wire, F f) {
+  syn::Container c;
+  std::string why;
+  if (!syn::unframe(wire, c, why, false)) return "";
+  f(c.segs);
+  syn::Grower g;
+  g.opt.profile = c.profile;
+  g.opt.deflate = c.flags & syn::F_DEFLATE;
+  g.wire = syn::header(c.profile, c.flags, c.version);
+  g.prev = syn::fnv(g.wire);
+  for (auto& x : c.segs) g.emit(x.kind, x.ops);
+  return g.wire;
+}
+syn::Ins* last_op(std::vector<syn::Seg>& ss, size_t k, uint8_t op) {
+  for (auto it = ss[k].ops.rbegin(); it != ss[k].ops.rend(); ++it) if (it->op == op) return &*it;
+  return nullptr;
+}
+
+TEST("synaptic: lossless-full stores each commit's sources and rebuilds every other op from them, in fewer bytes than the micro-program; a changed digest, count, option or source is refused") {
+  const std::vector<mm::Version> phrasing = syn::phrasing_versions();
+  for (auto* vs : {&demo(), &phrasing}) {
+    const std::string w = syn::compile(*vs, syn::Opt()).wire;
+    mm::Options mo;
+    const std::string mw = mm::compile(*vs, mo).wire;
+    OK(w.size() <= mw.size(), std::to_string(w.size()) + " synaptic bytes, " + std::to_string(mw.size()) + " micro-program bytes");
+    syn::Container c;
+    std::string why;
+    OK(syn::unframe(w, c, why, false), why);
+    EQN(c.derived_segments, c.segs.size());
+    EQN(c.version, kSynprogVersion);
+    for (auto& x : c.segs) {  // as stored: the head, the sources it adds, SYN_DERIVED; no meaning, lane or answer
+      EQN(x.ops.back().op, syn::SYN_DERIVED);
+      for (auto& y : x.ops) OK(!syn::is_meaning(y) && y.op != syn::LANE && y.op != syn::ANSWER && y.op != syn::WITNESS_APPEND, syn::def_of(y.op)->name);
+    }
+  }
+  const std::string& w = grown(syn::LOSSLESS).wire;
+  EQS(refusal(w), "");
+  syn::Shape sh;
+  std::string why;
+  OK(syn::shape_of(w, sh, why), why);
+  EQN(sh.c.derived_segments, 16);
+  // The rebuilt ops are the program's: re-encoded as stored, the same bytes; every source and record back.
+  std::string back;
+  OK(syn::reencode(w, back, why) && back == w, why);
+  std::vector<mm::Version> vs;
+  OK(syn::versions_of(sh.st, vs, why), why);
+  EQN(vs.size(), demo().size());
+  for (size_t i = 0; i < vs.size() && i < demo().size(); i++) OK(vs[i].source == demo()[i].source && vs[i].record == demo()[i].record, demo()[i].ref);
+  // Forged: what a derived segment stores is checked against what its sources rebuild.
+  const std::string digest = reframed(w, [](std::vector<syn::Seg>& ss) { if (auto* x = last_op(ss, 3, syn::SYN_DERIVED)) x->s[1] = "0123456789abcdef"; });
+  const std::string count = reframed(w, [](std::vector<syn::Seg>& ss) { if (auto* x = last_op(ss, 3, syn::SYN_DERIVED)) x->n[0] += 1; });
+  const std::string option = reframed(w, [](std::vector<syn::Seg>& ss) {
+    for (auto& x : ss) { auto& o = x.ops.back().s[0]; const size_t at = o.find("whatif=1"); if (at != std::string::npos) o[at + 7] = '0'; }
+  });
+  const std::string source = reframed(w, [](std::vector<syn::Seg>& ss) { if (auto* x = last_op(ss, 3, syn::SRC)) x->b += "\nArchive Store latency is 9 ms.\n"; });
+  const std::string early = reframed(w, [](std::vector<syn::Seg>& ss) { auto& o = ss[2].ops; std::swap(o[o.size() - 1], o[o.size() - 2]); });
+  for (auto& f : {std::make_pair(&digest, "not the ones its digest names"), std::make_pair(&count, "not the ones its digest names"), std::make_pair(&option, ""),
+                  std::make_pair(&source, ""), std::make_pair(&early, "SYN_DERIVED does not end its segment")}) {
+    OK(!f.first->empty(), "forged");
+    const std::string r = refusal(*f.first);
+    OK(!r.empty() && r.find(f.second) != std::string::npos, "refused: " + r);
+  }
+  // Only lossless-full rebuilds: SYN_DERIVED in a synaptic-compact program is refused.
+  const std::string compact = reframed(grown(syn::COMPACT).wire, [](std::vector<syn::Seg>& ss) { ss[1].ops.push_back(syn::mk(syn::SYN_DERIVED, {"x", "0000000000000000"}, {1})); });
+  OK(contains(refusal(compact), "a derived segment in a synaptic-compact program"), refusal(compact));
+}
+
+TEST("synaptic: synaptic-compact writes each lane circuit once and no meaning's own blade; the reader puts them back; a lane naming a circuit not yet written is refused") {
+  const std::string& w = grown(syn::COMPACT).wire;
+  syn::Container c;
+  std::string why;
+  OK(syn::unframe(w, c, why), why);
+  OK(c.circuit_refs > 0, "lanes that name an earlier circuit: " + std::to_string(c.circuit_refs));
+  OK(c.implied_blades > 0, "meanings whose blade is implied: " + std::to_string(c.implied_blades));
+  size_t lanes = 0, meanings = 0;
+  for (auto& x : c.segs)
+    for (auto& sp : syn::item_spans(x.ops)) {
+      const syn::Ins& h = x.ops[sp.first];
+      if (h.op == syn::LANE) { lanes++; EQS(syn::lane_circuit(x.ops, sp.first, sp.second), h.s[1]); OK(x.ops[sp.second - 1].op == syn::WITNESS_REF && x.ops[sp.first + 1].op == syn::FUSE_ROT, "a lane's body"); }
+      if (syn::is_meaning(h)) { meanings++; const size_t j = syn::blade_at(x.ops, sp.first, sp.second); OK(j < sp.second && x.ops[j].op == syn::BLADE_ADD, "a meaning's blade"); }
+    }
+  OK(lanes > c.circuit_refs && meanings >= c.implied_blades, std::to_string(lanes) + " lanes, " + std::to_string(meanings) + " meanings");
+  // A frame token is eight bytes in the pool (3, then the bytes), and comes back as itself.
+  for (auto& t : c.pool) if (t.size() == 17 && t[0] == '#') OK(syn::is_frame_token(t), t);
+  // Hand-made: a group register, then a lane naming circuit 7 of a program with none.
+  std::string b;
+  b += (char)1; b += (char)2; b += 'g';  // the pool: one string, "g"
+  b += (char)syn::SET_GROUP; b += (char)0;
+  b += (char)syn::LANE; b += (char)2; b += (char)7; b += (char)0;  // D: 2 and the circuit's index; the base: slot 0
+  syn::Reader rd;
+  std::vector<syn::Ins> out;
+  OK(!rd.body(b, out), "refused");
+  EQS(rd.why, "a lane names a circuit the program has not defined");
 }
 
 TEST("synaptic: growth: one segment per commit, earlier bytes never rewritten; resuming gives the program compiled whole; re-importing is a no-op") {
@@ -275,7 +372,16 @@ TEST("synaptic: meaning first: equivalent phrasings across sources and commits s
     EQS(cap::sha1_hex(syn::ir_text(m)), m.id, "a group's meaning_id is the hash of what it holds");
   }
   EQN(groups, 8);
-  EQN(sh.c.derived, 9);  // every meaning_id is derived on load, none written out (8 groups, 1 relation)
+  // lossless-full writes no meaning layer at all: each segment is rebuilt from its sources and checked against its digest.
+  EQN(sh.c.derived, 0);
+  EQN(sh.c.derived_segments, sh.c.segs.size());
+  // synaptic-compact writes the groups, but no meaning_id: each is derived on load (8 groups, 1 relation).
+  syn::Opt co;
+  co.profile = syn::COMPACT;
+  syn::Shape sc;
+  OK(syn::shape_of(syn::compile(vs, co).wire, sc, why), why);
+  EQN(sc.c.derived, 9);
+  EQN(sc.c.derived_segments, 0);
 }
 
 TEST("synaptic: witness ledgers: every occurrence kept with its source, commit, line, span and hash; a restated version attenuates and appends, never re-emits the group") {

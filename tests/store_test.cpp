@@ -1023,7 +1023,9 @@ TEST("store: synaptic programs: grown one segment per commit; appending keeps ev
   EQS(gb.substr(0, fb.size()), fb);
   EQN(D(gj, "appended_bytes"), gb.size() - fb.size());
   EQS(gb, program_bytes(whole));
-  OK(D(gj, "appended_bytes") * 2 < fb.size(), "six commits appended are a fraction of the first ten: " + grown.substr(0, 200));
+  size_t raw6 = 0;  // lossless-full stores the six commits' sources and rebuilds the rest: less than their text
+  for (size_t i = 10; i < demo.size(); i++) raw6 += demo[i][4].size();
+  OK(D(gj, "appended_bytes") < raw6, "six commits appended cost less than their sources' " + std::to_string(raw6) + " bytes: " + grown.substr(0, 200));
   // Nothing new: the same bytes.
   const J same = parse(syn_export("{}", gb));
   EQN(D(same, "appended_commits"), 0); EQS(program_bytes(js(same)), gb);
