@@ -7,7 +7,8 @@
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad, qpu }.
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
-//     exportSnapshot(), importSnapshot(source), exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
+//     exportSnapshot(), importSnapshot(source), exportProgram(spec), importProgram(source, base), program(op, source, base),
+//     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
 //     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
 //     over stored sources in one commit that is not a version.
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
@@ -66,6 +67,14 @@ export async function loadMeaning(opts = {}) {
       yield* source;
     }
     const encoder = new TextEncoder();
+    // Feeds bytes to the engine (store_import_begin, then store_put_chunk per piece): a snapshot, or a program.
+    const feed = async source => {
+      check(M._store_import_begin());
+      for await (const c of typeof source === 'string' ? [encoder.encode(source)] : chunks(source)) {  // a string whole: a chunk may not split a character
+        const b = typeof c === 'string' ? encoder.encode(c) : c, p = M._malloc(b.length + 1); heap().set(b, p);
+        try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
+      }
+    };
 
     // Runs fn with the store acting on `branch` ("" = HEAD), under the lock.
     const on = async (branch, fn) => {
@@ -123,15 +132,19 @@ export async function loadMeaning(opts = {}) {
         return format === 'wire' ? bytes : new TextDecoder().decode(bytes);
       }),
       capsuleCheck: () => on(branch, () => json(text(M._store_capsule_check()))),
-      importSnapshot: source => on(branch, async () => {
-        check(M._store_import_begin());
-        for await (const c of typeof source === 'string' ? [encoder.encode(source)] : chunks(source)) {  // a string whole: a chunk may not split a character
-          const b = typeof c === 'string' ? encoder.encode(c) : c, p = M._malloc(b.length + 1); heap().set(b, p);
-          try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
-        }
-        const r = json(text(M._store_import_end()));
-        await sync();
-        return r;
+      // Also takes a micro-program (src/mmprog.cpp: .mmprog bytes, base64 or its JSON envelope), recognised by the engine.
+      importSnapshot: source => on(branch, async () => { await feed(source); const r = json(text(M._store_import_end())); await sync(); return r; }),
+      // Micro-programs: exportProgram(spec) -> the envelope (telemetry; the program as base64) for the branch, spec as
+      // store_mmprog_export takes it; importProgram(source, base?) imports one (base: a delta's base program); program(op,
+      // source, base?) reads one without storing it: 'inspect', or 'run:classical' | 'run:qpu' | 'run:parity' | 'run:all'.
+      exportProgram: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_mmprog_export(p))))),
+      importProgram: (source, base) => on(branch, async () => {
+        if (base) { await feed(base); check(M._store_mmprog_base()); }
+        await feed(source); const r = json(text(M._store_import_end())); await sync(); return r;
+      }),
+      program: (op, source, base) => on(branch, async () => {
+        if (base) { await feed(base); check(M._store_mmprog_base()); }
+        await feed(source); return withStr(op, p => json(text(M._store_mmprog_read(p))));
       }),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {

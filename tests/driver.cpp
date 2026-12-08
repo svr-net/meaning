@@ -443,6 +443,68 @@ void fineweb_test(Page& page) {
   printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace (%zu context(s)), main's audit unchanged\n", n, picks, fw.a.size());
 }
 
+// The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
+// second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as this source's
+// micro-program, compiles from the whole text and re-executes in Classical, QPU Space and Parity with every mode matching;
+// both are stored in the fineweb workspace. (The branch's micro-program check that follows then exports, re-executes and
+// imports a program that holds them.) A site without them must not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
+size_t fineweb_large_test(Page& page) {
+  const J idx = page.js("fetch('./fineweb/large/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
+  if (idx.t != 'a' || idx.a.empty()) {
+    if (page.count("#fwlsel") != 0) fail("#fwlsel is shown without ./fineweb/large/index.json");
+    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
+    if (req && *req == '1') fail("no long FineWeb-Edu documents in this site (./fineweb/large/index.json)");
+    printf("# fineweb-large: no long documents in this site: not checked\n");
+    return 0;
+  }
+  page.wait("document.getElementById('fwlsel')", 30000, "the long documents' picker");
+  const size_t n = idx.a.size();
+  if ((size_t)page.count("#fwlsel option") != n) fail("#fwlsel lists " + std::to_string(page.count("#fwlsel option")) + " documents, index.json " + std::to_string(n));
+  size_t longest = 0, shortest = 0, total = 0;
+  for (size_t i = 0; i < n; i++) {
+    const double b = idx.a[i].at("bytes").d;
+    total += (size_t)b;
+    if (b > idx.a[longest].at("bytes").d) longest = i;
+    if (b < idx.a[shortest].at("bytes").d) shortest = i;
+    const std::string opt = page.js("document.querySelectorAll('#fwlsel option')[" + std::to_string(i) + "].textContent").s;
+    if (opt.find(idx.a[i].at("file").s) != 0 || opt.find(" \xC2\xB7 " + std::to_string((long long)b) + " B \xC2\xB7 ") == std::string::npos) fail("#fwlsel option " + std::to_string(i) + ": " + opt);
+  }
+  if (idx.a[shortest].at("bytes").d < 30000) fail("a long document of " + jstr(idx.a[shortest].at("bytes")) + " bytes");
+  page.expect("#fwl", {"Long documents", std::to_string(n) + " FineWeb-Edu documents of 8,000 tokens or more"});
+  const int before = atoi(page.js("(/fineweb \\u00b7 (\\d+) sources/.exec(document.getElementById('wsbar').textContent) || [0, 0])[1]").s.c_str());
+  int stored = before;
+  for (size_t i : {longest, shortest}) {
+    const J& d = idx.a[i];
+    const std::string file = d.at("file").s, ref = d.at("url").s.empty() ? d.at("id").s : d.at("url").s;
+    const double t0 = page.js("performance.now()").d;
+    page.select_index("#fwlsel", (int)i);
+    page.wait("document.getElementById('ref').value === " + jquote(ref) + " && /Workspace: fineweb/.test(document.getElementById('out').textContent) && !document.getElementById('save').disabled",
+              60000, file + " loaded and extracted");
+    const double ms = page.js("performance.now()").d - t0;
+    const J same = page.js("fetch('./fineweb/large/' + " + jquote(file) + ").then(r => r.text()).then(t => document.getElementById('src').value === 'Workspace: fineweb\\n' + t)");
+    if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
+    const int rows = page.count("#out tr");
+    if (rows < 100) fail(file + ": " + std::to_string(rows) + " rows extracted from " + jstr(d.at("bytes")) + " bytes");
+    if (i == longest) {  // this source as a micro-program: the whole text in, every mode matching
+      page.select("#mm-source-mode", "all");
+      page.click("#mm-source-export");
+      page.wait("/Exported 1 capsule/.test(document.getElementById('mm-source-out').textContent)", 120000, file + "'s micro-program");
+      const J tel = page.js("window.__mm.source.exported");
+      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("micro_program_bytes").d;
+      if (raw != d.at("bytes").d + 19 || prog <= 0 || prog >= raw || tel.at("lanes").d < 100) fail(file + "'s micro-program: " + jstr(tel));
+      page.click("#mm-source-run");
+      page.wait("/Every mode matches/.test(document.getElementById('mm-source-out').textContent)", 300000, "re-executing " + file + "'s micro-program");
+      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its micro-program %.0f bytes (%.3f of the text), every mode matches\n", file.c_str(), d.at("bytes").d, ms, rows,
+             prog, prog / raw);
+    }
+    page.click("#save");
+    stored++;
+    page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
+  }
+  printf("# fineweb-large: %zu long documents in the picker (%zu bytes); the longest and the shortest stored (fineweb: %d sources)\n", n, total, stored);
+  return (size_t)(idx.a[longest].at("bytes").d + idx.a[shortest].at("bytes").d);
+}
+
 // The menu: each item shows its section alone (the address names it), Back returns to the section before, and at a phone's width
 // and a desktop's nothing sticks out of a section or the page (a table wider than its card scrolls inside it). Run last, with every
 // panel filled and every <details> opened.
@@ -467,6 +529,7 @@ void menu_test(Page& page) {
   printf("# menu: %zu sections, one per menu item; nothing sticks out at 360 or 1280 px; Back returns to the section before\n", ids.a.size());
 }
 
+void engine_test(Page& page);
 void page_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
@@ -603,6 +666,7 @@ void page_test(Browser& br, const std::string& url) {
   page.select("#wssel", "main");
   page.wait("!/in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the main audit");
   fineweb_test(page);  // the FineWeb-Edu sample, in a workspace of its own the same way
+  const size_t long_bytes = fineweb_large_test(page);  // and two of the long documents, into the same workspace
   // The demo's inference stack, in its own workspace: budgets at risk, stale cached state, trade-off risks; healthy as a whole.
   page.select("#wssel", "inference");
   page.wait("/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the inference workspace's audit");
@@ -757,6 +821,27 @@ void page_test(Browser& br, const std::string& url) {
     printf("# capsules: %.0f versions lossless (JSON and wire), %.0f probes identical, wire %.0f%% of the records\n", v, cc.at("probes").d, cc.at("wire_ratio").d * 100);
   }
   page.expect("#capout", {"Lossless", "reasoning identical", "git blob ids"});
+  // Micro-programs (src/mmprog.cpp): the branch in both profiles, re-executed in every engine mode, imported back (nothing
+  // new), a damaged copy and a micro-compact import refused with their reasons; then the Store panel's export and re-execute.
+  page.js("window.__mmResult = null; __mmCheck().then(r => window.__mmResult = r, e => window.__mmResult = {error: e.message})");
+  page.wait("window.__mmResult", 180000, "the micro-program check");
+  {
+    const J m = page.js("window.__mmResult");
+    const J& L = m.at("lossless");
+    const bool good = m.at("error").t == 'n' && m.at("run").t == 'b' && m.at("run").d && m.at("runC").t == 'b' && m.at("runC").d && m.at("imported").d == 0 &&
+                      m.at("unchanged").d >= 18 && m.at("refused").s.find("checksum mismatch") != std::string::npos &&
+                      m.at("compactRefused").s.find("micro-compact") != std::string::npos && L.at("savings_vs_json_pct").d >= 85 && m.at("compact").at("verbatim_text").t == 'b' && !m.at("compact").at("verbatim_text").d &&
+                      L.at("raw_source_bytes").d >= (double)long_bytes;  // the long documents just stored are in the branch's program
+    if (!good) fail("micro-programs: " + page.js("JSON.stringify(window.__mmResult)").s.substr(0, 1500));
+    printf("# micro-programs: %.0f capsules, raw source %.0f B, lossless-full %.0f B, micro-compact %.0f B, %.1f%% smaller than capsule JSON; every mode matches\n", L.at("capsules").d,
+           L.at("raw_source_bytes").d, L.at("micro_program_bytes").d, m.at("compact").at("micro_program_bytes").d, L.at("savings_vs_json_pct").d);
+  }
+  page.click("#mm-store-export");
+  page.wait("/Exported [0-9]+ capsule/.test(document.getElementById('mm-store-out').textContent)", 60000, "the micro-program export");
+  page.select("#mm-store-mode", "all");
+  page.click("#mm-store-run");
+  page.wait("/Every mode matches/.test(document.getElementById('mm-store-out').textContent)", 180000, "re-executing the micro-program");
+  page.expect("#mm-store-out", {"lossless-full", "Ratio vs raw", "Saved vs capsule JSON", "parity"});
   // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
   page.wait("window.__gpu", 30000, "the WebGPU probe");
   if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);
@@ -809,6 +894,20 @@ void page_test(Browser& br, const std::string& url) {
                           "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
+  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its capsule.
+  page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
+  page.click("#qp-run");
+  page.wait("window.__qpipe", 180000, "QPU pipeline (adaptive)");
+  {
+    const J q = page.js("window.__qpipe");
+    const J& a = q.at("adaptive");
+    if (q.at("error").t == 's' || !q.at("parity").d || !q.at("classical").d || a.t != 'o' || !a.at("enabled").d || a.at("lanes").d < 1 ||
+        a.at("amplitudes").at("adaptive").d > a.at("amplitudes").at("fixed").d || a.at("trace_count").d < 2 * a.at("lanes").d || a.at("traces").a.empty())
+      fail("QPU pipeline (adaptive): " + jstr(q));
+  }
+  page.expect("#qp-out", {"Adaptive parameters", "register widths n_eff", "traces, digest", "resolution", "far from every boundary"});
+  page.js("document.getElementById('qp-adaptive').checked = false");
+  engine_test(page);
   menu_test(page);
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
@@ -866,6 +965,75 @@ void page_test(Browser& br, const std::string& url) {
 // WebGPU parity: in a browser with WebGPU (SwiftShader when there is no GPU), the QPU benchmark runs every circuit on the GPU,
 // unfused and fused, and each result must match the CPU's f64 reference within the f32 tolerance (1e-5), the page starting
 // with no error. Where this Chromium offers no adapter the check is reported as skipped (MEANING_REQUIRE_WEBGPU=1 fails it).
+// The engine mode (Reasoning, Ask & query, What if): Parity answers byte for byte as the classical reasoner, with one upload
+// and one readback per plan; QPU Space selects over the device's masks; every hypothesis runs in one plan. Back to Classical.
+void engine_test(Page& page) {
+  auto status = [&](const char* view, const char* mode) {
+    page.wait(std::string("window.__engine.") + view + " && window.__engine." + view + ".mode === '" + mode + "'", 120000, std::string("the engine status of ") + view);
+    return page.js(std::string("window.__engine.") + view);
+  };
+  auto verified = [&](const J& s, const char* what) {
+    const J& p = s.at("pipeline");
+    if (s.at("error").t == 's' || !s.at("match").d || p.at("uploads_per_plan").d != 1 || p.at("readbacks_per_plan").d != 1 || p.at("per_pass_readbacks").d != 0 ||
+        p.at("mid_pipeline_host_syncs").d != 0 || !p.at("masks_identical").d || !p.at("decisions_exact").d || !p.at("lifecycle_identical").d || !p.at("gates_agree").d ||
+        s.at("backend").s != "cpu-fallback")
+      fail(std::string("engine ") + what + ": " + jstr(s));
+  };
+  page.js("window.__setEngine('parity')");
+  {
+    const J s = status("reason", "parity");
+    verified(s, "reasoning (parity)");
+    if (!s.at("byte_for_byte").d || s.at("compared").d < 8 || s.at("identical").d != s.at("compared").d || !s.at("citations").at("identical").d || s.at("pipeline").at("plans").d != 1)
+      fail("engine reasoning (parity): " + jstr(s));
+  }
+  page.expect("#s-reason .engstat", {"parity", "cpu-fallback", "byte for byte", "1 upload, 1 readback, 0 per pass", "verified"});
+  page.js("document.getElementById('q').value = 'What depends on Ledger DB?'; document.getElementById('ask').click()");
+  page.wait("window.__engine.ask && window.__engine.ask.per_op && window.__engine.ask.per_op.some(o => o.op === 'ask')", 60000, "Ask in parity");
+  {
+    const J s = page.js("window.__engine.ask");
+    verified(s, "ask (parity)");
+    if (!s.at("byte_for_byte").d) fail("engine ask (parity): " + jstr(s));
+  }
+  // QPU Space: a select's reach walk and confidence threshold read off the device's masks.
+  page.js("window.__setEngine('qpu')");
+  status("reason", "qpu");
+  page.js("document.getElementById('selq').value = JSON.stringify({ reachable_from: { entity: 'Ledger DB', direction: 'in', max_hops: 3 }, effective_confidence_below: 0.9 }); "
+          "document.getElementById('selrun').click()");
+  page.wait("window.__engine.ask.mode === 'qpu' && window.__engine.ask.per_op.some(o => o.op === 'select' && o.masked)", 60000, "a select on the masks");
+  {
+    const J s = page.js("window.__engine.ask");
+    verified(s, "select (qpu)");
+    if (s.at("masked").at("reach_walks").d < 1 || s.at("masked").at("below_device").d < 1) fail("engine select (qpu): not on the masks: " + jstr(s));
+  }
+  page.expect("#selout", {"statement(s)", "reachable from Ledger DB"});
+  page.expect("#s-ask .engstat", {"QPU space", "masks", "verified"});
+  // Every hypothesis in one plan, in parity.
+  page.js("window.__setEngine('parity')");
+  status("reason", "parity");
+  page.click("#cf-all");
+  page.wait("/hypotheses/.test(document.getElementById('cf-out').textContent) && window.__engine.cf && window.__engine.cf.mode === 'parity'", 120000, "every hypothesis at once");
+  {
+    const J s = page.js("window.__engine.cf");
+    verified(s, "every hypothesis (parity)");
+    const double n = page.js("document.querySelectorAll('#presets button.preset').length").d;
+    if (!s.at("byte_for_byte").d || s.at("pipeline").at("plans").d != 1 || s.at("pipeline").at("branches").d != n || s.at("branches").a.size() != (size_t)n) fail("engine hypotheses (parity): " + jstr(s));
+  }
+  page.expect("#cf-out", {"in one plan", "1 upload, 1 readback", "blocked", "clean"});
+  // Adaptive parameters in a session: the same bytes on fewer amplitudes, traced.
+  page.js("window.__engine.reason = null; window.__setEngine('parity', true)");
+  {
+    const J s = status("reason", "parity");
+    verified(s, "reasoning (parity, adaptive)");
+    const J& a = s.at("adaptive");
+    if (!s.at("byte_for_byte").d || a.t != 'o' || a.at("lanes").d < 1 || a.at("amplitudes").at("adaptive").d > a.at("amplitudes").at("fixed").d || a.at("traces").d < 1)
+      fail("engine reasoning (parity, adaptive): " + jstr(s));
+  }
+  page.expect("#s-reason .engstat", {"Adaptive parameters", "coarse", "traces"});
+  page.js("window.__setEngine('classical', false)");
+  status("reason", "classical");
+  printf("engine modes: parity, QPU space and every hypothesis in one plan verified\n");
+}
+
 void gpu_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
@@ -931,6 +1099,20 @@ void gpu_test(Browser& br, const std::string& url) {
     for (const J& x : g.at("sweep").a) printf("#   sweep %7.0f amplitudes: CPU %.2f ms, GPU %.2f ms\n", x.at("amps").d, x.at("cpu").d, x.at("gpu").d);
   }
   page.expect("#qp-note", {"on webgpu", "identical masks, within tolerance"});
+  // The adaptive plan on WebGPU: its register widths and fused (cos^2) rotations give the CPU fallback's words.
+  page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
+  page.click("#qp-run");
+  page.wait("window.__qpipe", 300000, "QPU pipeline on WebGPU (adaptive)");
+  {
+    const J q = page.js("window.__qpipe");
+    const J& g = q.at("gpu");
+    if (q.at("error").t == 's' || q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
+        !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !q.at("adaptive").at("enabled").d)
+      fail("QPU pipeline on WebGPU (adaptive): " + jstr(q));
+    printf("#   adaptive: %.0f lanes, amplitudes %.0f -> %.0f; WebGPU words identical to the CPU fallback\n", q.at("adaptive").at("lanes").d,
+           q.at("adaptive").at("amplitudes").at("fixed").d, q.at("adaptive").at("amplitudes").at("adaptive").d);
+  }
+  page.js("document.getElementById('qp-adaptive').checked = false");
   if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
   page.close();
   printf("webgpu parity passed\n");

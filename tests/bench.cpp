@@ -246,6 +246,19 @@ void pipeline() {
     printf("  %-6d %11s %10s %10.2f%s\n", items, jnum(s.at("amplitudes").d).c_str(), jnum(s.at("dispatches").d).c_str(), s.at("cpu_ms").d, s.at("decisions_exact").d ? "" : "  MISMATCH");
     det += std::to_string(items) + " " + jnum(s.at("amplitudes").d) + " " + jstr(s.at("decisions_exact")) + "\n";
   }
+  // The same plan with adaptive parameters: register widths from the data, underflow-safe chunks, fused rotations far from every
+  // boundary; the masks must be the same and the traces deterministic.
+  {
+    const std::string ao = R("qpu.pipeline", "{\"citations\":0,\"adaptive\":true}");
+    Parser q(ao);
+    J a = q.all();
+    const J& ad = a.at("adaptive");
+    printf("  adaptive: %s lanes (%s coarse, %s full, %s none), widths %s, amplitudes %s -> %s (%s%% fewer), %s dispatches, guardrails %.2f ms, parity %s, %s traces %s\n",
+           jnum(ad.at("lanes").d).c_str(), jnum(ad.at("resolution").at("coarse").d).c_str(), jnum(ad.at("resolution").at("full").d).c_str(), jnum(ad.at("resolution").at("none").d).c_str(),
+           jstr(ad.at("n_eff")).c_str(), jnum(ad.at("amplitudes").at("fixed").d).c_str(), jnum(ad.at("amplitudes").at("adaptive").d).c_str(), jnum(ad.at("amplitudes").at("saved_pct").d).c_str(),
+           jnum(a.at("plan").at("dispatches").d).c_str(), a.at("telemetry").at("cpu").at("stages_ms").at("guardrails").d, a.at("parity").at("all").d ? "all" : "MISMATCH", jnum(ad.at("trace_count").d).c_str(), ad.at("trace_digest").s.c_str());
+    det += jstr(a.at("parity").at("all")) + jstr(a.at("masks")) + jstr(ad.at("amplitudes")) + ad.at("trace_digest").s + "\n";
+  }
   const std::string to = R("qpu.telemetry", "");
   Parser t(to);
   J tj = t.all();

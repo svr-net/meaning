@@ -218,4 +218,114 @@ TEST("qpipe: telemetry: sweep points give a crossover; an empty knowledge base s
   OK(at(e, "parity.all").d);
   EQN(D(e, "plan.capsules"), 0);
 }
+TEST("qpipe: adaptive parameters: the classical masks on registers the data needs, fused far from every boundary, fewer amplitudes") {
+  ingest();
+  for (const char* extra : {"", ",\"whatif\":\"Ledger DB\"", ",\"threshold\":0.8995", ",\"counterfactual\":\"preset:cache-ttl-30m\""}) {
+    const std::string tail = std::string(extra) + "}";
+    const J fixed = pipe("{\"timings\":false,\"citations\":0" + tail), a = pipe("{\"timings\":false,\"citations\":0,\"adaptive\":{\"merge_below\":0,\"traces\":4096}" + tail);
+    OK(at(a, "parity.all").d, std::string(extra) + " " + js(at(a, "parity.classical")));
+    EQS(js(at(a, "masks")), js(at(fixed, "masks")), extra);
+    const J& ad = at(a, "adaptive");
+    OK(at(ad, "enabled").d);
+    EQN(D(ad, "lanes"), D(a, "plan.lanes.guard"));
+    EQN(D(ad, "resolution.coarse") + D(ad, "resolution.full") + D(ad, "resolution.none"), D(ad, "lanes"));
+    OK(D(ad, "amplitudes.adaptive") < D(ad, "amplitudes.fixed"), js(at(ad, "amplitudes")));
+    size_t widths = 0;
+    for (auto& [n, c] : at(ad, "n_eff").o) { OK(std::stoi(n) >= 1 && std::stoi(n) <= D(ad, "fixed_width")); widths += (size_t)c.d; }
+    EQN(widths, D(ad, "lanes"));
+    // No fused lane at a boundary: not a capsule with a what-if lane, nor one in a conflict or a rule breach.
+    std::set<double> whatif;
+    for (auto& t : at(ad, "traces").a) if (S(t, "pass") == "what-if") whatif.insert(D(t, "capsule"));
+    for (auto& t : at(ad, "traces").a)
+      if (S(t, "rule") == "resolution" && S(t, "chosen") == "coarse") {
+        OK(!whatif.count(D(t, "capsule")), js(t));
+        OK(starts(S(t, "why"), "far from every boundary"), js(t));
+      } else if (S(t, "rule") == "resolution" && S(t, "chosen") == "full") OK(!starts(S(t, "why"), "far"), js(t));
+  }
+  // The amplitudes within 1e-5 of the f64 reference and the analytic values, fused and unfused, as without adaptation.
+  const J v = pipe("{\"verify\":true,\"timings\":false,\"citations\":0,\"adaptive\":true}");
+  OK(at(v, "parity.fusion.pass").d, js(at(v, "parity.fusion")));
+  EQ(at(v, "precision.within_1e-5"), "true");
+}
+
+TEST("qpipe: adaptive traces are deterministic: the same digest from a fresh memo; every decision names its rule, inputs and capsule") {
+  ingest();
+  const std::string spec = "{\"timings\":false,\"citations\":0,\"whatif\":\"Ledger DB\",\"adaptive\":{\"merge_below\":0,\"traces\":4096}}";
+  qpipe::memo_clear();
+  const J a = pipe(spec);
+  qpipe::memo_clear();
+  reason_impl("reset", "");
+  ingest();  // a new knowledge base, the same content: a new plan
+  const J b = pipe(spec);
+  EQS(S(a, "adaptive.trace_digest"), S(b, "adaptive.trace_digest"));
+  EQS(js(at(a, "adaptive.traces")), js(at(b, "adaptive.traces")));
+  size_t n = 0;
+  for (auto& [r, c] : at(a, "adaptive.by_rule").o) n += (size_t)c.d;
+  EQN(D(a, "adaptive.trace_count"), n);
+  EQN(at(a, "adaptive.traces").a.size(), n);
+  EQN(D(a, "adaptive.by_rule.resolution"), D(a, "adaptive.lanes"));
+  EQN(D(a, "adaptive.by_rule.n_eff"), D(a, "adaptive.lanes"));
+  for (auto& t : at(a, "adaptive.traces").a) {
+    OK(has(t, "rule") && has(t, "inputs"), js(t));
+    if (S(t, "rule") != "register") OK(!S(t, "provenance.statement_id").empty() && !S(t, "provenance.commit_sha").empty(), js(t));
+  }
+  // Shown traces are capped by the option; all are counted and digested.
+  const J c = pipe("{\"timings\":false,\"citations\":0,\"whatif\":\"Ledger DB\",\"adaptive\":{\"merge_below\":0,\"traces\":3}}");
+  EQN(at(c, "adaptive.traces").a.size(), 3);
+  EQS(S(c, "adaptive.trace_digest"), S(a, "adaptive.trace_digest"));
+}
+
+TEST("qpipe: memoized parameter sets: a re-plan reuses every lane's; a new commit compiles only what changed") {
+  ingest();
+  qpipe::memo_clear();
+  const J a = pipe("{\"citations\":0,\"adaptive\":true}");
+  EQN(D(a, "adaptive.memo.hits"), 0);
+  EQN(D(a, "adaptive.memo.misses"), D(a, "adaptive.lanes"));
+  const J b = pipe("{\"citations\":1,\"adaptive\":true}");  // another spec: built again, on the same knowledge
+  EQN(D(b, "adaptive.memo.hits"), D(b, "adaptive.lanes"));
+  EQN(D(b, "adaptive.memo.misses"), 0);
+  reason_impl("ingest", "notes/extra.md\tc99\t1767225600\tContext: Billing (operational)\nInvoice Service depends on Ledger DB.\nInvoice Service latency must not exceed 500 ms.");
+  const J c = pipe("{\"citations\":2,\"adaptive\":true}");
+  OK(D(c, "adaptive.memo.hits") > 0 && D(c, "adaptive.memo.misses") > 0, js(at(c, "adaptive.memo")));
+  OK(at(c, "parity.all").d);
+  ingest();
+}
+
+TEST("qpipe: adaptive alpha_eff: 300 factors of 1e-6 keep their exponent where fixed chunks underflow; 0.5^300 takes 6 chunks, not 38") {
+  const J fixed = parse(reason_impl("qpu.pipeline.scaled", "{\"factors\":300,\"factor\":1e-6,\"timings\":false}"));
+  EQ(at(fixed, "rel_err"), "'>1e-5'");  // a chunk of 8 is 1e-48: 0 in f32
+  const J a = parse(reason_impl("qpu.pipeline.scaled", "{\"factors\":300,\"factor\":1e-6,\"timings\":false,\"adaptive\":true}"));
+  EQ(at(a, "rel_err"), "'<=1e-5'");
+  EQN(D(a, "exponent"), -5980);
+  EQN(D(a, "chunks"), 101);
+  EQN(D(a, "adaptive.alpha_splits"), 100);
+  EQN(D(a, "adaptive.alpha_eff_min"), -5980);
+  EQN(D(a, "adaptive.by_rule.alpha_eff"), 1);
+  const J h = parse(reason_impl("qpu.pipeline.scaled", "{\"factors\":300,\"factor\":0.5,\"timings\":false,\"adaptive\":true}"));
+  EQ(at(h, "rel_err"), "'<=1e-5'");
+  EQN(D(h, "exponent"), -301);  // 2^-301 comes back a hair under it in f32 (mantissa 1 - 2^-24), as the fixed layout's
+  EQN(D(h, "chunks"), 6);
+  EQN(D(h, "adaptive.n_eff.2"), 1);  // the confidence and one fused rotation
+}
+
+TEST("qpipe: a fused rotation's cos^2 is its product, however small (angle kind 'c': never through 1 - x)") {
+  for (double x : {0.75, 1e-6, 1e-18, 1e-30, std::ldexp(1.0, -120)}) {
+    qpu::Angle a;
+    a.kind = 'c'; a.p = 1; a.q = 1; a.w = x;
+    const qpu::M2 m = qpu::matrix(qpu::GA(qpu::RY, 0, a));
+    OK(std::fabs(std::norm(m.a) - x) <= 1e-15 * x, std::to_string(x));
+    OK(std::fabs(std::norm(m.a) + std::norm(m.c) - 1) <= 1e-15);
+    OK(std::fabs(a.sin2() - (1 - x)) <= 1e-15);
+  }
+}
+
+TEST("qpipe: adaptive options are checked") {
+  std::string why;
+  for (const char* bad : {"{\"adaptive\":{\"margin\":0}}", "{\"adaptive\":{\"margin\":0.9}}", "{\"adaptive\":{\"min_log2\":-200}}", "{\"adaptive\":{\"min_log2\":0}}", "{\"adaptive\":\"yes\"}"}) {
+    const J r = pipe(bad);
+    OK(contains(S(r, "error"), "adaptive"), bad);
+  }
+  OK(!has(pipe("{\"adaptive\":{\"margin\":0.01,\"min_log2\":-100,\"merge_below\":0,\"traces\":0},\"timings\":false}"), "error"));
+  OK(!at(pipe("{\"adaptive\":false,\"timings\":false}"), "adaptive.enabled").d);
+}
 }  // namespace qpipe_test

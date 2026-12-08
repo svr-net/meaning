@@ -70,6 +70,7 @@ build/
 meaning-core.wasm
 meaning-core.mjs
 _site/
+_suites/
 tests/data/
 
 meaning-core-st.wasm

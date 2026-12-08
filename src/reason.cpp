@@ -11,6 +11,7 @@
 #include <set>
 #include <memory>
 #include <mutex>
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -53,6 +54,22 @@ inline void lane(Kernel k, uint32_t bits, uint32_t out, const void* a, const voi
   std::lock_guard<std::mutex> lock(lane_mu);
   lanes->push_back({k, bits, out, aux, a, b, c, lo, hi});
 }
+}  // namespace qr
+struct KB;
+struct Fact;
+namespace qr {
+// Masks: while an engine session runs in the QPU space (src/engine.cpp), select reads two of its filters off the pipeline's
+// readback instead of working them out: reachable_from (the device's breadth-first levels) and effective_confidence_below
+// (the device's guardrail products against the threshold's rounding boundary). Null otherwise, and for any knowledge or
+// arguments the session's plan was not built for.
+struct Masks {
+  virtual ~Masks() = default;
+  // The entities a walk from `start` reaches, the start included; false: the plan holds no such walk.
+  virtual bool reach(const KB& kb, const std::string& start, const std::string& preds, const std::string& dir, int hops, std::set<std::string>& out) = 0;
+  // 1 or 0: whether the statement's effective confidence is below t; -1: not on the device (decided on the host).
+  virtual int below(const KB& kb, const Fact& f, double t) = 0;
+};
+Masks* masks = nullptr;
 }  // namespace qr
 
 // ---- minimal JSON reader (enough to ingest records produced by analyze_impl / read back from the git store) ----
@@ -371,7 +388,20 @@ struct Derived {
   Derived(const Derived&) {}
   Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); return *this; }
 };
+// A knowledge base's instance: new for every KB made or copied (a reset, a fork), kept by a move (the same facts in memory).
+// Plans and readbacks that point into a KB's facts are keyed by it, so a KB rebuilt with the same content is never mistaken
+// for the one they point into.
+struct Instance {
+  static uint64_t next() { static std::atomic<uint64_t> n{0}; return ++n; }
+  uint64_t id = next();
+  Instance() = default;
+  Instance(const Instance&) : id(next()) {}
+  Instance(Instance&& o) noexcept : id(o.id) {}
+  Instance& operator=(const Instance& o) { if (this != &o) id = next(); return *this; }
+  Instance& operator=(Instance&& o) noexcept { id = o.id; return *this; }
+};
 struct KB {
+  Instance instance;
   long seq = 0;  // record versions added so far: orders versions across sources, so the knowledge as of any commit can be rebuilt
   std::vector<Fact> facts;
   std::vector<Edge> edges;
@@ -3538,9 +3568,12 @@ std::string select(KB& kb, const std::string& spec_arg) {
   const J& rf = j.at("reachable_from");
   if (rf.t == 'o') {
     reach_start = lookup(kb, rf.at("entity").s);
-    reach.insert(reach_start);
     int h = rf.at("max_hops").t == 'd' ? (int)rf.at("max_hops").d : 3;
-    for (auto& r : traverse(kb, reach_start, rf.at("predicates").s, rf.at("direction").s.empty() ? "out" : rf.at("direction").s, h > 0 ? h : 3)) reach.insert(r.entity);
+    const std::string dir = rf.at("direction").s.empty() ? "out" : rf.at("direction").s;
+    if (!qr::masks || !qr::masks->reach(kb, reach_start, rf.at("predicates").s, dir, h > 0 ? h : 3, reach)) {
+      reach.insert(reach_start);
+      for (auto& r : traverse(kb, reach_start, rf.at("predicates").s, dir, h > 0 ? h : 3)) reach.insert(r.entity);
+    }
   }
   // Guardrails for effective confidence; the conflict scan of the selected state for conflicts and for what is superseded, so a
   // query never presents an old value as simply current; the state's denials, superseded entities and rule violations.
@@ -3709,7 +3742,12 @@ std::string select(KB& kb, const std::string& spec_arg) {
       const std::string eff = "effective confidence " + num(qu.conf) + " (base " + num(qu.base) + (guard_list.empty() ? "" : "; " + guard_list) + ")";
       if (int v = flag("qualified"); v >= 0) { if (qu.reasons.empty() == (v == 1)) return 0; why.push_back(qu.reasons.empty() ? "no guardrail applies" : eff); }
       if (j.at("min_effective_confidence").t == 'd') { if (qu.conf + 1e-9 < j.at("min_effective_confidence").d) return 0; why.push_back(eff); }
-      if (j.at("effective_confidence_below").t == 'd') { if (!(qu.conf < j.at("effective_confidence_below").d)) return 0; why.push_back(eff); }
+      if (j.at("effective_confidence_below").t == 'd') {
+        const double t = j.at("effective_confidence_below").d;
+        const int m = qr::masks ? qr::masks->below(kb, *f, t) : -1;  // the device's flag, else the host's comparison
+        if (m >= 0 ? !m : !(qu.conf < t)) return 0;
+        why.push_back(eff);
+      }
       if (!out) return 1;
       std::string x = js(*f);
       std::vector<std::string> wj;
@@ -4801,12 +4839,24 @@ std::string bench(int n) {
 std::string demo_json();
 // Capsules (src/capsule.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
 std::string capsule_op(const std::string& op, const std::string& arg);
+// Micro-programs (src/mmprog.cpp, included after engine.cpp): mmprog.* ops.
+std::string mmprog_op(const std::string& op, const std::string& arg);
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
 std::string presets_json();
 bool preset_source(const std::string& id, std::string& ref, std::string& text);
 
+// The engine mode (src/engine.cpp, included after this file): a session runs the reasoning ops in Classical, QPU Space or Parity.
+std::string engine_op(const std::string& op, const std::string& arg);
+std::string engine_route(const std::string& op, const std::string& arg, bool& routed);
+
 std::string reason_impl(std::string op, const std::string& arg) {
+  {
+    bool routed = false;
+    std::string r = engine_route(op, arg, routed);
+    if (routed) return r;
+  }
+  if (op.rfind("engine", 0) == 0 && (op.size() == 6 || op[6] == '.')) return engine_op(op, arg);
   KB* kb = &g_kb;
   if (op.rfind("fork.", 0) == 0) {
     if (!g_has_fork) return "{\"error\":\"no fork\"}";
@@ -4846,12 +4896,13 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
   if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
+  if (op.rfind("mmprog.", 0) == 0) return mmprog_op(op, arg);
   if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"mmprog\":" + std::to_string(kMmprogVersion) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities

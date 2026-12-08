@@ -10,7 +10,7 @@
 set -e
 cd "$(dirname "$0")"
 LIBGIT2=${LIBGIT2:-/opt/libgit2-wasm}
-EXPORTS='["_meaning_analyze","_meaning_reason","_store_error","_store_open","_store_close","_store_put_begin","_store_put_chunk","_store_put_end","_store_get","_store_source","_store_ret_len","_store_reanalyze","_store_reason_load","_store_list_begin","_store_log_begin","_store_next","_store_use","_store_branches","_store_branch_create","_store_branch_delete","_store_whatif","_store_merge","_store_export","_store_import_begin","_store_import_end","_store_capsules","_store_capsule_check","_qpu_wgsl","_qpu_plan","_qpu_len","_qpu_check","_qpu_pipe_wgsl","_qpu_pipe_plan","_qpu_pipe_check","_malloc","_free"]'
+EXPORTS='["_meaning_analyze","_meaning_reason","_store_error","_store_open","_store_close","_store_put_begin","_store_put_chunk","_store_put_end","_store_get","_store_source","_store_ret_len","_store_reanalyze","_store_reason_load","_store_list_begin","_store_log_begin","_store_next","_store_use","_store_branches","_store_branch_create","_store_branch_delete","_store_whatif","_store_merge","_store_export","_store_import_begin","_store_import_end","_store_capsules","_store_capsule_check","_store_mmprog_export","_store_mmprog_base","_store_mmprog_read","_qpu_wgsl","_qpu_plan","_qpu_len","_qpu_check","_qpu_pipe_wgsl","_qpu_pipe_plan","_qpu_pipe_check","_malloc","_free"]'
 core() {  # $1 output, then extra flags
   out=$1; shift
   em++ src/store.cpp -O3 -std=c++17 -fno-exceptions -fno-rtti -msimd128 -I"$LIBGIT2/include" "$LIBGIT2/lib/libgit2.a" \
@@ -35,11 +35,13 @@ fi
 
 # `build.sh tests` instead builds the C++ suites (tests/run.cpp) and the workload (tests/bench.cpp) as wasm programs, threaded and
 # single-threaded, in build/wasm with tests/run.html; tests/driver runs them in Chromium (make browser-test). main runs on a
-# worker (PROXY_TO_PTHREAD) so the page stays free; the FineWeb sample and index.html are embedded where the suites read them.
+# worker (PROXY_TO_PTHREAD) so the page stays free; the FineWeb samples (the long documents too) and index.html are embedded
+# where the suites read them.
 mkdir -p build/wasm
 cp tests/run.html build/wasm/
 DATA="--embed-file index.html@/index.html"
 [ -d tests/data/fineweb-edu ] && DATA="$DATA --embed-file tests/data/fineweb-edu@/tests/data/fineweb-edu"
+[ -d tests/data/fineweb-edu-large ] && DATA="$DATA --embed-file tests/data/fineweb-edu-large@/tests/data/fineweb-edu-large"
 prog() {  # $1 source, $2 output, then extra flags
   src=$1; out=$2; shift 2
   em++ "$src" -O3 -std=c++17 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \

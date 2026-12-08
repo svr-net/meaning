@@ -26,27 +26,27 @@ jobs:
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
-      # The FineWeb-Edu sample is downloaded once and kept in the Actions cache under a fixed key: every run restores it and passes
-      # it to both builds as the Dockerfile's fineweb stage, so nothing downloads it again. Only a cache miss downloads it (make
-      # fineweb-cache; HF_TOKEN goes only to huggingface.co, never into the docker build), and only a good download is saved, so a
-      # failed one is retried on the next run instead of being kept.
-      - name: Restore the FineWeb-Edu sample
+      # The FineWeb-Edu samples (20 documents, and 8 long ones) are downloaded once and kept in the Actions cache under a fixed key:
+      # every run restores them and passes them to both builds as the Dockerfile's fineweb stage, so nothing downloads them again.
+      # Only a cache miss downloads them (make fineweb-cache; HF_TOKEN goes only to huggingface.co, never into the docker build),
+      # and only a good download of both is saved, so a failed one is retried on the next run instead of being kept.
+      - name: Restore the FineWeb-Edu samples
         id: fineweb
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: .cache/fineweb
-          key: fineweb-edu-sample-10BT-offset0-length20-v1  # change with FINEWEB_URL in the Makefile
-      - name: Download the FineWeb-Edu sample (cache miss only)
+          key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2  # change with FINEWEB_URL or FINEWEB_LARGE_URL in the Makefile
+      - name: Download the FineWeb-Edu samples (cache miss only)
         if: steps.fineweb.outputs.cache-hit != 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: make fineweb-cache
-      - name: Keep the FineWeb-Edu sample in the cache
-        if: steps.fineweb.outputs.cache-hit != 'true' && hashFiles('.cache/fineweb/rows.json') != ''
+      - name: Keep the FineWeb-Edu samples in the cache
+        if: steps.fineweb.outputs.cache-hit != 'true' && hashFiles('.cache/fineweb/rows.json') != '' && hashFiles('.cache/fineweb/large.json') != ''
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: .cache/fineweb
-          key: fineweb-edu-sample-10BT-offset0-length20-v1
+          key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2
       - name: Build, test (wasm + native) and export site with cached layers
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:

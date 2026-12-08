@@ -1,9 +1,10 @@
-// Writes a sample of FineWeb-Edu documents for the page's document picker and the cross-build analyzer check:
+// Writes a sample of FineWeb-Edu documents for the page's document picker and the cross-build checks:
 //   curl -s 'https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20' |
 //     fineweb tests/data/fineweb-edu
-// reads the datasets-server answer on stdin and writes <dir>/doc000.txt... plus <dir>/index.json ({file, id, url, score, bytes,
-// title} per document). make fineweb-cache runs it on the sample it downloads once (.cache/fineweb/rows.json), and the Dockerfile's
-// test stage on the same file, passed in as the fineweb stage. fineweb --check only says whether stdin is such an answer with at
+// reads the datasets-server answer on stdin (/rows or /filter: both list rows the same way) and writes <dir>/doc000.txt... plus
+// <dir>/index.json ({file, id, url, score, tokens, bytes, title} per document). make fineweb-cache runs it on the samples it
+// downloads once (.cache/fineweb/rows.json into tests/data/fineweb-edu, .cache/fineweb/large.json, the long documents, into
+// tests/data/fineweb-edu-large), and the Dockerfile's test stage on the same files, passed in as the fineweb stage. fineweb --check only says whether stdin is such an answer with at
 // least one document (exit 0) or not (exit 1), and writes nothing: make fineweb-cache keeps a download only when it is.
 #include "../src/meaning.cpp"
 #include <iostream>
@@ -48,7 +49,7 @@ int main(int argc, char** argv) {
       while (i + 1 < text.size() && ((unsigned char)text[i + 1] & 0xC0) == 0x80) title += text[++i];
     }
     index += std::string(n ? "," : "") + "{\"file\":" + jquote(file) + ",\"id\":" + jstr(row.at("id")) + ",\"url\":" + jstr(row.at("url")) + ",\"score\":" + jstr(row.at("score")) +
-             ",\"bytes\":" + std::to_string(text.size()) + ",\"title\":" + jquote(title) + "}";
+             ",\"tokens\":" + jstr(row.at("token_count")) + ",\"bytes\":" + std::to_string(text.size()) + ",\"title\":" + jquote(title) + "}";
     n++;
   }
   FILE* f = fopen((dir + "/index.json").c_str(), "wb");

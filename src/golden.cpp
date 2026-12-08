@@ -931,6 +931,126 @@ std::vector<Case> cases() {
      "so the product comes back as 2^-301 to within 1e-5.",
      {C("[exponent, chunks, underflows without the exponent]", nums({"exponent", "chunks", "underflows_without_exponent"}), "eq", "[-301, 38, true]"),
       C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-301, '<=1e-5']")}});
+
+  cp("qp-adaptive", "With adaptive parameters, do the guardrail lanes run on the registers they need, fused only far from every boundary, and still give the classical masks?",
+     "{\"timings\":false,\"citations\":0,\"adaptive\":{\"merge_below\":0,\"traces\":4096}}",
+     "Each lane's parameters are pure functions of its factors, its capsule's classical flags and the thresholds: a capsule in a conflict or a rule breach, or with a "
+     "what-if lane (whose invalidation compares two lanes bit for bit), keeps every factor's own exact angle; one far from the threshold and the discount boundary has "
+     "its factors fused into one rotation; each register is as wide as its lane's widest chunk. The masks are the classical reasoner's, on fewer amplitudes, and "
+     "every decision is traced to its capsule.",
+     {C("parity", field("parity.all"), "eq", "true"),
+      C("[conflict, open, definite, possible]", nums({"masks.conflict", "masks.conflict_open", "masks.breach_definite", "masks.breach_possible"}), "eq", "[7, 4, 2, 2]"),
+      C("fewer amplitudes than the fixed layout", [yes](const J& r) { return yes(at(r, "adaptive.amplitudes.adaptive").d < at(r, "adaptive.amplitudes.fixed").d); }, "eq", "true"),
+      C("every lane's resolution traced to its statement", [yes](const J& r) {
+          size_t n = 0;
+          bool cited = true;
+          for (auto& t : at(r, "adaptive.traces").a)
+            if (at(t, "rule").s == "resolution") { n++; cited = cited && !at(t, "provenance.statement_id").s.empty() && at(t, "provenance.capsule_id").t == 's'; }
+          return yes(cited && n == (size_t)at(r, "adaptive.lanes").d && n == (size_t)at(r, "plan.lanes.guard").d); }, "eq", "true"),
+      C("no fused lane at a boundary", [yes](const J& r) {
+          std::set<double> whatif;
+          for (auto& t : at(r, "adaptive.traces").a) if (at(t, "pass").s == "what-if") whatif.insert(at(t, "capsule").d);
+          bool ok = !whatif.empty();
+          for (auto& t : at(r, "adaptive.traces").a)
+            if (at(t, "rule").s == "resolution" && at(t, "chosen").s == "coarse") ok = ok && !whatif.count(at(t, "capsule").d) && at(t, "why").s.rfind("far from every boundary", 0) == 0;
+          return yes(ok); }, "eq", "true")});
+  v.push_back({"qp-adaptive-alpha", "QPU pipeline", "With adaptive parameters, does a product of 300 factors of 1e-6 keep its exponent in f32?",
+     {"qpu.pipeline.scaled", "{\"factors\":300,\"factor\":1e-6,\"timings\":false,\"adaptive\":true}"},
+     "0.5 x (1e-6)^300 = 2^-5980.47. In fixed chunks of eight a chunk's product is 1e-48, below f32's least normal number, and comes back 0. Adaptive chunks stop "
+     "before a chunk's product falls below 2^-60: the first holds the confidence and two factors (5e-13; a third would make 5e-19), each later one three (1e-18), so "
+     "the 300 factors take 101 chunks and 100 splits, and the exponent (frexp: -5980) comes back exactly.",
+     {C("[exponent, chunks, alpha splits]", nums({"exponent", "chunks", "adaptive.alpha_splits"}), "eq", "[-5980, 101, 100]"),
+      C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-5980.471, '<=1e-5']")}});
+
+  // ---- Engine mode: Classical, QPU Space or Parity for reasoning, queries and counterfactuals (src/engine.cpp) ----
+  auto ce = [&](const std::string& id, const std::string& q, const std::string& spec, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Engine mode", q, {"engine", spec}, why, std::move(checks)});
+  };
+  const std::string PLAN1 = "[uploads per plan, readbacks per plan, readbacks per pass, mid-pipeline host syncs, plans]";
+  auto plan1 = nums({"status.pipeline.uploads_per_plan", "status.pipeline.readbacks_per_plan", "status.pipeline.per_pass_readbacks", "status.pipeline.mid_pipeline_host_syncs", "status.pipeline.plans"});
+  ce("eng-parity-reasoning", "In Parity, do supersession, conflicts, rule bounds, the lifecycle, budgets, impact, the audit and Ask answer byte for byte as the classical reasoner?",
+     R"({"mode":"parity","timings":false,"ops":[["supersessions",""],["conflicts",""],["rule_violations",""],["conflicts.history",""],["budgets",""],["impact.report","Ledger DB"],["audit",""],)"
+     R"(["ask","What depends on Ledger DB?"],["ask","Which statements violate a rule?"]]})",
+     "Each call runs twice: classically, and in the QPU capsule space (decisions from the kernels' decoded tables, products off amplitudes); the bytes are the same, "
+     "every citation (source, commit, span) the same, and the batch's pipeline plan, uploaded once and read back once, holds the classical reasoner's masks.",
+     {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[9, 9, true]"),
+      C(PLAN1, plan1, "eq", "[1, 1, 0, 0, 1]"),
+      C("[masks, decision rows, lifecycle]", nums({"status.pipeline.masks_identical", "status.pipeline.decisions_exact", "status.pipeline.lifecycle_identical"}), "eq", "[true, true, true]"),
+      C("citations identical", field("status.citations.identical"), "eq", "true"),
+      C("max_abs_err [guardrails, paths, pipeline relative]", nums({"status.max_abs_err.guard", "status.max_abs_err.path", "status.max_abs_err.pipeline_rel"}), "eq", "['<=1e-11', '<=1e-11', '<=1e-5']"),
+      C("rounded confidences that differ", field("status.products.rounded_differ"), "eq", "0"), C("verified", field("status.match"), "eq", "true")});
+  const std::string SEL = R"(["select","{\"reachable_from\":{\"entity\":\"Ledger DB\",\"direction\":\"in\",\"max_hops\":3},\"effective_confidence_below\":0.9}"])";
+  ce("eng-qpu-select", "In QPU Space, which statements about what reaches Ledger DB within 3 hops have an effective confidence below 0.9?",
+     R"({"mode":"qpu","timings":false,"ops":[)" + SEL + "]}",
+     "The walk is the device's breadth-first levels over the plan's graph, and the threshold the device's guardrail products against 0.8995, the boundary "
+     "below which a confidence rounds under 0.9 (a product within the f32 error of it is decided on the host). The JSON and its provenance stay the classical records'.",
+     {C("count", field("answers.0.count.facts"), "eq", "27"),
+      C("statements", [](const J& r) { return map(at(r, "answers.0.facts"), [](const J& f) { return at(f, "text"); }); }, "has",
+        "['Payment Gateway reportedly depends on Ledger DB.', 'Availability of Ledger DB was 99.5% in H1 2025.', 'Retention Policy constrains Ledger DB.', 'Archive Job depends on Payment Gateway.']"),
+      C("walks on the device", field("status.masked.reach_walks"), "eq", "1"),
+      C("threshold decisions on the device", [yes](const J& r) { return yes(at(r, "status.masked.below_device").d > 0); }, "eq", "true"),
+      C(PLAN1, plan1, "eq", "[1, 1, 0, 0, 1]"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-parity-select", "In Parity, does the select read off the masks answer byte for byte as the classical one?", R"({"mode":"parity","timings":false,"ops":[)" + SEL + "]}",
+     "The same select run classically (traverse and the rounded confidence) and over the device's masks: the same statements, in the same order, with the same why lines.",
+     {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[1, 1, true]"),
+      C("ran on the masks", field("status.per_op.0.masked"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-branches", "In Parity, three hypotheses at once: what would each introduce or resolve, and does the device's gate agree?",
+     R"({"mode":"parity","timings":false,"ops":[["counterfactual","preset:cache-ttl-30m"],["counterfactual","preset:cache-ttl-10m"],["counterfactual","preset:scope-error-rate"]]})",
+     "Main and the three branches are capsules of one plan (main uploaded once): each branch's merge gate runs through the cf table with its own counters, and the "
+     "counts are those the classical lanes imply; the hypotheses' answers are byte for byte the classical ones.",
+     {C("[branch, introduced, resolved, agrees]", [](const J& r) { return map(at(r, "status.branches"), [](const J& b) { return list({at(b, "branch"), at(b, "introduced"), at(b, "resolved"), at(b, "agree")}); }); }, "eq",
+        "[['preset:cache-ttl-30m', 1, 0, true], ['preset:cache-ttl-10m', 0, 1, true], ['preset:scope-error-rate', 0, 1, true]]"),
+      C("mergeable (the reasoner's gate)", [](const J& r) { return map(at(r, "answers"), [](const J& a) { return at(a, "mergeable"); }); }, "eq", "[false, true, true]"),
+      C("[plans, capsules, branches]", nums({"status.pipeline.plans", "status.pipeline.capsules", "status.pipeline.branches"}), "eq", "[1, 228, 3]"),
+      C("byte for byte", field("status.byte_for_byte"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-adaptive", "In Parity with adaptive parameters, do the reasoning ops still answer byte for byte?",
+     R"({"mode":"parity","timings":false,"adaptive":true,"ops":[["supersessions",""],["conflicts",""],["rule_violations",""],["impact.report","Ledger DB"],["ask","What depends on Ledger DB?"]]})",
+     "Adaptive parameters change only how the guardrail products are evaluated (register widths, chunking, fused rotations far from every boundary), never the classical "
+     "facts: the answers and their citations are the same bytes, on fewer amplitudes.",
+     {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[5, 5, true]"),
+      C("fewer amplitudes", [yes](const J& r) { return yes(at(r, "status.adaptive.amplitudes.adaptive").d <= at(r, "status.adaptive.amplitudes.fixed").d && at(r, "status.adaptive.lanes").d > 0); }, "eq", "true"),
+      C("verified", field("status.match"), "eq", "true")});
+  ce("eng-classical", "In Classical, does the engine leave the reasoner as it is?", R"({"mode":"classical","ops":[["conflicts",""]]})",
+     "Classical runs the reasoner as always: no plan, nothing compared, the answer the conflicts op gives.",
+     {C("[mode, pipeline, match]", nums({"status.mode", "status.pipeline", "status.match"}), "eq", "['classical', null, null]"),
+      C("conflicts in main", [](const J& r) { J n; n.t = 'd'; n.d = (double)at(r, "answers.0").a.size(); return n; }, "eq", "4")});
+
+  // ---- Micro-programs: the demo's versions compiled to .mmprog bytecode, read back, re-executed (src/mmprog.cpp) ----
+  auto cm = [&](const std::string& id, const std::string& q, const std::string& arg, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Micro-programs", q, {"mmprog.demo", arg}, why, std::move(checks)});
+  };
+  cm("mm-lossless", "Does a lossless-full micro-program give back every source and record of the demo byte for byte?", "norun",
+     "lossless-full keeps each version's raw source bytes; the reader re-analyses them and checks each record against its record id (the git blob id), and "
+     "both profiles expand to the same capsule ops: the bytecode is a lossless, deterministic encoding of the capsules.",
+     {C("[versions, records identical, sources identical]", nums({"versions", "records_identical", "sources_identical"}), "eq", "[16, 16, 16]"),
+      C("round trips [lossless-full, micro-compact]", nums({"round_trip.lossless-full", "round_trip.micro-compact"}), "eq", "[true, true]"),
+      C("profiles expand alike", field("profiles_expand_alike"), "eq", "true"),
+      C("[profile, verbatim text]", nums({"lossless-full.profile", "lossless-full.verbatim_text", "micro-compact.profile", "micro-compact.verbatim_text"}), "eq",
+        "['lossless-full', true, 'micro-compact', false]")});
+  cm("mm-compact", "How much smaller is the demo as a micro-program than as capsule JSON, and does micro-compact drop the verbatim text?", "norun",
+     "The symbol pool makes repeated strings one-byte slots, times and offsets are deltas, numbers exact lexemes, and the body is deflated; micro-compact keeps "
+     "the capsule ops (spans, bounds, blades) without one byte of source text.",
+     {C("both save at least 90% against capsule JSON", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 90 && at(r, "micro-compact.savings_vs_json_pct").d >= 90); }, "eq", "true"),
+      C("[micro-compact sources, its source bytes]", nums({"micro-compact.sources", "micro-compact.source_bytes"}), "eq", "[0, 0]"),
+      C("[capsules, lanes, decision kernels]", nums({"lossless-full.capsules", "lossless-full.lanes", "lossless-full.ops.RM_KERNEL"}), "eq", "[16, 33, 9]"),
+      C("deflate helps", [yes](const J& r) { return yes(at(r, "lossless-full.micro_program_bytes").d < at(r, "lossless_without_deflate_bytes").d); }, "eq", "true")});
+  cm("mm-deltas", "Do delta programs across the demo's last commits apply, and how much smaller are they?", "norun",
+     "A delta (DIFF_BASE, KEEP, PATCH_OP, DROP_OP) names its base's digest and its target's; applied to its base it must give the target exactly. Across the last "
+     "four commits each delta is a fraction of the full program.",
+     {C("all apply", [](const J& r) { return map(at(r, "deltas"), [](const J& d) { return at(d, "applies"); }); }, "eq", "[true, true, true, true]"),
+      C("each under 15% of the full program", [yes](const J& r) { bool ok = !at(r, "deltas").a.empty(); for (auto& d : at(r, "deltas").a) ok &= at(d, "delta_bytes").d < 0.15 * at(d, "full_bytes").d; return yes(ok); }, "eq", "true")});
+  cm("mm-errors", "Is a damaged micro-program refused, saying what is wrong?", "norun",
+     "The frame checks itself: the magic, the version, the flags, the stored lengths (a truncated program is caught before its checksum), the CRC-32 and the body's digest.",
+     {C("[case, refused with its reason]", [](const J& r) { return map(at(r, "errors"), [](const J& e) { return list({at(e, "case"), at(e, "ok")}); }); }, "eq",
+        "[['bad magic', true], ['unsupported version', true], ['bad header', true], ['truncated header', true], ['truncated body', true], ['trailing bytes', true], ['damaged byte', true]]")});
+  cm("mm-parity", "Does a micro-program re-execute to the same supersessions, conflicts, guardrails, impact, rule bounds and what-ifs in Classical, QPU Space and Parity?", "",
+     "The VM rebuilds every family from the program's ops (guardrail lanes as chunked product states on the QPU, decision kernels from their Reed–Muller terms) and "
+     "compares it with the answers compiled in; a lossless-full program also rebuilds the records and re-runs the reasoner in each engine mode.",
+     {C("[lossless-full matches, micro-compact matches]", nums({"runs.lossless-full.match", "runs.micro-compact.match"}), "eq", "[true, true]"),
+      C("parity [mask diff, kernel rows, rows that differ, identical]", nums({"runs.lossless-full.modes.2.vm.parity.mask_diff", "runs.lossless-full.modes.2.vm.parity.kernel_rows_compared",
+        "runs.lossless-full.modes.2.vm.parity.kernel_rows_diff", "runs.lossless-full.modes.2.vm.parity.identical"}), "eq", "[0, 6888, 0, true]"),
+      C("reasoner re-run [answers, identical]", nums({"runs.lossless-full.modes.2.reasoner.answers", "runs.lossless-full.modes.2.reasoner.identical"}), "eq", "[20, 20]"),
+      C("self-check", field("ok"), "eq", "true")});
   return v;
 }
 

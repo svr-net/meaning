@@ -85,6 +85,8 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:var(--bad);font-weight:bold}
 #graph path.denied{stroke:var(--bad);stroke-dasharray:2 3}#graph path.retracted,#graph path.superseded{stroke:var(--muted);stroke-dasharray:8 4;opacity:.6}#graph path.cons{stroke:var(--violet)}
 #graph .el{font-size:10px;fill:var(--muted)}#graph .legend span{margin-right:1em}
 footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);font-size:.85em;text-align:center}
+.engbar{display:flex;flex-wrap:wrap;gap:.3em .8em;align-items:baseline;background:var(--soft);border-radius:10px;padding:.45em .9em;margin:.4em 0 .9em}.engbar label{font-weight:600}.engbar select{width:auto}
+.engstat{flex:1 1 20em;min-width:0}.engstat details summary{font-size:.9em}.engstat table{font-size:.85em}.engstat ul{margin:.2em 0;padding-left:1.2em}
 </style></head><body>
 <header class="top"><div class="bar">
 <a class="brand" href="#s-start"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d5dfc"/><stop offset="1" stop-color="#22b8cf"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#lg)"/><circle cx="10" cy="11" r="3" fill="#fff"/><circle cx="22" cy="11" r="3" fill="#fff"/><circle cx="16" cy="22" r="3" fill="#fff"/><path d="M10 11L16 22L22 11M10 11H22" stroke="#fff" stroke-width="1.6" fill="none"/></svg>Meaning</a>
@@ -125,8 +127,10 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button></div>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
+<div id="fwl"></div>
 </div></div>
 <div id="out"></div>
+<div class="panel" id="mm-source"></div>
 </section>
 <section class="card" id="s-store">
 <h2>Store</h2>
@@ -137,10 +141,12 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <p><small id="snapnote">A snapshot is every version of every source with its time (JSON Lines), so it carries history, not just the latest text. Back up or move knowledge between browsers, or use it with the native CLI: <code>meaning-cli import snapshot.jsonl</code>, <code>meaning-cli ask …</code>, <code>meaning-cli export</code>. Importing replays versions onto main; versions already stored are skipped.</small></p>
 <p><small id="capnote">A capsule is one version of one source packaged losslessly: its commit, time, workspace, source and record id (the git blob id), every statement's provenance span, polarity, modality, scope and rule bounds (exact lexemes, never floats), an exact sparse multivector of what it says, and the record's bytes verbatim; as JSON or a compact binary wire format. <b>Check capsules</b> rehydrates every version and compares the reasoning; <code>meaning-cli capsules</code>, <code>capsule-check</code> and <code>rehydrate</code> do the same from a shell.</small></p>
 <div id="capout"></div>
+<div class="panel" id="mm-store"></div>
 </section>
 <section class="card" id="s-reason">
 <h2>Reasoning</h2>
 <p class="lead">Records are typed, linked to provenance and versioned, so they are reasoned over deterministically. Every answer cites source, commit and provenance.</p>
+<div class="engbar" data-view="reason"></div>
 <details class="about"><summary>What the reasoner does</summary><ul>
 <li><b>Supersession</b>: hard overrides (an explicit <i>supersedes</i>, a later figure for the same attribute, a new owner), each with the superseding commit and what changed; soft aging of old observations nothing has replaced.</li>
 <li><b>Conflicts</b>: sources disagreeing about an entity in the same period, typed: <i>direct</i> and <i>scope overlap</i> are contradictions; <i>scope conditional</i> (EU vs US) and <i>modality</i> (a proposal vs a fact) are context, not contradictions.</li>
@@ -160,6 +166,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <section class="card" id="s-ask">
 <h2>Ask &amp; query</h2>
 <p class="lead">Ask in plain words: the question is compiled to a query plan you can see, and the answer cites its sources.</p>
+<div class="engbar" data-view="ask"></div>
 <div class="row"><input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button></div>
 <div id="qs"></div><div id="ans"></div>
 <h3>Query</h3>
@@ -206,8 +213,9 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <section class="card" id="s-cf">
 <h2>What if: counterfactual branches</h2>
 <p class="lead">Try a hypothesis on a git branch: sources stored there leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in or resolve, its impact, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced.</p>
+<div class="engbar" data-view="cf"></div>
 <h3>One-click hypotheses <small>(need the demo sources)</small></h3>
-<div id="presets"></div>
+<div id="presets"></div><div class="actions"><button id="cf-all" disabled title="Every hypothesis as a branch of main, all in one pipeline plan: main is uploaded once">Try every hypothesis at once</button></div>
 <h3>Your own branch</h3>
 <div class="row"><input id="cf-name" placeholder="new branch name, e.g. what-if-latency"><button id="cf-new" disabled>Branch from main</button></div>
 <div class="row" style="margin-top:.5em"><button id="cf-put" disabled>Store the source from “Add a source” on</button><select id="cf-target" style="max-width:16em"></select></div>
@@ -239,8 +247,9 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="qr-out"></div></div>
 <div class="panel"><h3>One pipeline: upload once, read back once</h3>
 <p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per capsule; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and rehydrates the findings from their capsules.</small></p>
-<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><span id="qp-note"></span></div>
+<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
 <div id="qp-out"></div></div>
+<div class="panel" id="mm-qpu"></div>
 </section>
 </main></div>
 <script>
@@ -350,17 +359,29 @@ function render(r) {
     `<h3>Warnings</h3>` + (r.warnings.length ? r.warnings.map(warning).join('') : '<small>none</small>');
 }
 
+// A sample's picker: its index.json lists the documents; a pick loads one verbatim into the source box (fineweb workspace) and extracts it.
+async function finewebList(dir, el, sel, size) {
+  const r = await fetch(dir + 'index.json'); if (!r.ok) throw 0;
+  const docs = await r.json(); if (!docs.length) throw 0;
+  $(el).innerHTML = `<select id="${sel}" size="${size}">` + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${d.tokens ? `${d.tokens} tokens · ` : ''}${esc(d.title)}</option>`).join('') + '</select>';
+  $(sel).onchange = async e => {
+    const d = docs[e.target.value], t = await (await fetch(dir + d.file)).text();
+    $('ref').value = d.url || d.id; $('src').value = 'Workspace: fineweb\n' + t; $('save').disabled = true;
+    if (analyze) $('run').onclick();
+  };
+  return docs;
+}
 async function showFineweb() {
   try {
-    const r = await fetch('./fineweb/index.json'); if (!r.ok) throw 0;
-    const docs = await r.json(); if (!docs.length) throw 0;
-    $('fw').innerHTML = '<select id="fwsel" size="8">' + docs.map((d, i) => `<option value="${i}">${esc(d.file)} · ${d.bytes} B · ${esc(d.title)}</option>`).join('') + '</select><small>Select a document to load it into the source box, then Extract and Store. Samples go to their own workspace (<code>Workspace: fineweb</code>), so a web page never ages, conflicts with or breaks the rules of your engineering notes; pick their workspace with the switcher at the top.</small>';
-    $('fwsel').onchange = async e => {
-      const d = docs[e.target.value], t = await (await fetch('./fineweb/' + d.file)).text();
-      $('ref').value = d.url || d.id; $('src').value = 'Workspace: fineweb\n' + t; $('save').disabled = true;
-      if (analyze) $('run').onclick();
-    };
+    await finewebList('./fineweb/', 'fw', 'fwsel', 8);
+    $('fw').insertAdjacentHTML('beforeend', '<small>Select a document to load it into the source box, then Extract and Store. Samples go to their own workspace (<code>Workspace: fineweb</code>), so a web page never ages, conflicts with or breaks the rules of your engineering notes; pick their workspace with the switcher at the top.</small>');
   } catch { $('fw').innerHTML = '<small>No FineWeb-Edu samples available (built without the cached sample: make fineweb-cache).</small>'; }
+  try {
+    $('fwl').innerHTML = '<h3>Long documents</h3><div id="fwl-list"></div>';
+    const docs = await finewebList('./fineweb/large/', 'fwl-list', 'fwlsel', 4);
+    const total = docs.reduce((s, d) => s + d.bytes, 0);
+    $('fwl').insertAdjacentHTML('beforeend', `<small>${docs.length} FineWeb-Edu documents of 8,000 tokens or more (${Math.round(total / 1024)} KB in all), into the same workspace: whole web pages and book chapters, hundreds of statements each, for extraction, the store, the micro-programs and the engine at length.</small>`);
+  } catch { $('fwl').innerHTML = ''; }
 }
 showFineweb();
 const cite_ = e => `<small>${esc(e.source_ref)}@${esc((e.commit || '').slice(0, 8))}${e.provenance ? ' L' + e.provenance.line : ''}</small>`;
@@ -519,8 +540,86 @@ function showGraph(name) {
   $('graph').innerHTML = graphSvg(g);
   for (const n of $('graph').querySelectorAll('g.gn')) n.onclick = () => showGraph(n.dataset.name);
 }
+// ---- engine mode (src/engine.cpp): Classical, QPU Space or Parity for Reasoning, Ask & query and What if ----
+// A view's reasoner calls run in an engine session. QPU Space decides in the QPU capsule space and reads select's reach and
+// threshold filters off the pipeline's masks: one upload and one readback per plan (with WebGPU the page runs the plan's
+// bytes and hands the readback back; otherwise the engine's CPU fallback runs them). Parity also runs every call classically
+// and compares byte for byte. The engine does the work and the checks; the page shows the status.
+const ENGINE_MODES = { classical: 'Classical', qpu: 'QPU Space', parity: 'Parity' };
+let engineMode = 'classical', engineAdaptive = false;
+try { const m = localStorage.getItem('meaning-engine'); if (ENGINE_MODES[m]) engineMode = m; engineAdaptive = localStorage.getItem('meaning-adaptive') === '1'; } catch { /* no storage */ }
+const engineStatus = {};
+window.__engine = engineStatus;  // for the page test: the last status of each view
+function showEngineBars() {
+  for (const el of document.querySelectorAll('.engbar')) {
+    if (!el.firstChild) el.innerHTML = `<label>Engine <select class="engmode">${Object.entries(ENGINE_MODES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>` +
+      '<label><input type="checkbox" class="engadapt"> adaptive</label><span class="engstat"></span>';
+    el.querySelector('.engmode').value = engineMode;
+    el.querySelector('.engmode').onchange = e => setEngineMode(e.target.value);
+    el.querySelector('.engadapt').checked = engineAdaptive;
+    el.querySelector('.engadapt').disabled = engineMode === 'classical';
+    el.querySelector('.engadapt').onchange = e => setEngineMode(engineMode, e.target.checked);
+    el.querySelector('.engstat').innerHTML = engineHtml(engineStatus[el.dataset.view]);
+  }
+}
+async function setEngineMode(m, adaptive = engineAdaptive) {
+  engineMode = ENGINE_MODES[m] ? m : 'classical';
+  engineAdaptive = !!adaptive;
+  try { localStorage.setItem('meaning-engine', engineMode); localStorage.setItem('meaning-adaptive', engineAdaptive ? '1' : '0'); } catch { /* no storage */ }
+  showEngineBars();
+  if (!reason) return;
+  await showReason();
+  if ($('ans').innerHTML) await $('ask').onclick();
+  if ($('selout').innerHTML) await runQuery();
+}
+window.__setEngine = setEngineMode;
+// Runs fn (which makes the view's reasoner calls) in a session of the current mode; ops: the calls the view will make that
+// shape the plan (a what-if entity, a select's walk and threshold, hypotheses, fork ops).
+async function inEngine(view, ops, fn) {
+  if (engineMode === 'classical') { const r = await fn(); engineStatus[view] = { mode: 'classical' }; showEngineBars(); return r; }
+  const b = reason('engine.begin', JSON.stringify({ mode: engineMode, label: view, adaptive: engineAdaptive, ops: ops.map(([o, ...a]) => [o, a.join('\t')]) }));
+  if (b.error) { engineStatus[view] = { mode: engineMode, error: b.error }; showEngineBars(); return fn(); }
+  try {
+    if (b.spec && gpuPipe) {
+      try { const x = await gpuPipe.run(core.qpu.pipe.plan(b.spec)); core.qpu.pipe.check(b.spec, x.bytes, x.telemetry); }
+      catch (e) { /* the CPU fallback's readback stands */ }
+    }
+    return await fn();
+  } finally { engineStatus[view] = reason('engine.end'); showEngineBars(); }
+}
+function engineHtml(s) {
+  if (!s || !s.mode) return '';
+  if (s.mode === 'classical') return '<small>The classical reasoner.</small>';
+  if (s.error) return `<small class="warn">${esc(s.error)}</small>`;
+  const yes = b => b === null || b === undefined ? '—' : b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>', p = s.pipeline;
+  const head = `${tag(s.mode === 'qpu' ? 'QPU space' : 'parity')}on <b>${esc(s.backend)}</b> · ` +
+    (s.mode === 'parity' ? `byte for byte ${yes(s.byte_for_byte)} ${s.identical}/${s.compared} · citations ${yes(s.citations.identical)} · ` : '') +
+    `masks ${yes(p.masks_identical)} · ${p.uploads} upload${p.uploads === 1 ? '' : 's'}, ${p.readbacks} readback${p.readbacks === 1 ? '' : 's'}, ${p.per_pass_readbacks} per pass · ${p.raw_gates} gates → ${p.state_passes} passes · ` +
+    (s.match ? '<span class="ok">verified</span>' : '<span class="warn">MISMATCH</span>');
+  const err = x => typeof x === 'string' ? esc(x) : Number(x).toExponential(1);
+  const mm = (s.mismatches || []).map(m => `<li><code>${esc(m.op)}</code> ${esc(m.arg)}: ${m.paths.map(x => `<code>${esc(x.path)}</code> ${esc(x.classical)} → ${esc(x.qpu)}`).join('; ')}` +
+    `${m.citations_identical ? '' : ' · <span class="warn">citations differ</span>'}</li>`).join('');
+  const br = (s.branches || []).map(b => `<tr><td>${esc(b.branch)}</td><td>${b.capsules}</td><td>${b.introduced} / ${b.classical_introduced}</td><td>${b.resolved} / ${b.classical_resolved}</td><td>${yes(b.agree)}</td><td>${b.preview.mergeable ? 'clean' : 'blocked'}</td></tr>`).join('');
+  return `<details><summary>${head}</summary><small>` +
+    `<p>${p.plans} plan${p.plans === 1 ? '' : 's'} (${p.built} built, ${p.reused} reused) · ${p.dispatches} dispatches in ${p.compute_passes} compute passes · ${p.capsules} capsules${p.branches ? `, ${p.branches} branch${p.branches === 1 ? '' : 'es'}` : ''} · fusion ${p.fusion_ratio}× · ` +
+    `decisions ${yes(p.decisions_exact)} · lifecycle ${yes(p.lifecycle_identical)} · merge gates ${yes(p.gates_agree)} · WebGPU vs CPU ${yes(p.gpu_vs_cpu)}<br>` +
+    `Kernel decisions: ${Object.entries(s.decisions).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'none'} · products off amplitudes: ${s.products.guard} guardrail, ${s.products.path} path · ` +
+    `error vs f64: guardrails ${err(s.max_abs_err.guard)}, paths ${err(s.max_abs_err.path)}, pipeline ${err(s.max_abs_err.pipeline_rel)} (relative)<br>` +
+    (s.adaptive ? `Adaptive parameters: ${s.adaptive.lanes} lanes (${s.adaptive.coarse} coarse, ${s.adaptive.full} full), amplitudes ${s.adaptive.amplitudes.fixed} → ${s.adaptive.amplitudes.adaptive}` +
+      `${s.adaptive.memo ? `, memo ${s.adaptive.memo.hits} hits` : ''}, ${s.adaptive.traces} traces <code>${esc(s.adaptive.trace_digest)}</code><br>` : '') +
+    `Select on the device: ${s.masked.reach_walks} walk${s.masked.reach_walks === 1 ? '' : 's'}, ${s.masked.below_device} threshold decision${s.masked.below_device === 1 ? '' : 's'} (${s.masked.below_host} at the rounding boundary, decided on the host)` +
+    `${s.mode === 'parity' ? ` · citations ${s.citations.classical} classical, ${s.citations.qpu} QPU` : ''}</p>` +
+    (br ? '<table><tr><th>Branch</th><th>Capsules</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
+    (mm ? `<p class="warn">Differences</p><ul>${mm}</ul>` : '') +
+    `<p>${s.per_op.length} call${s.per_op.length === 1 ? '' : 's'}: ${s.per_op.map(o => `<code>${esc(o.op)}</code>${o.identical === false ? ' <span class="warn">✗</span>' : ''}${o.masked ? ' <small>(masks)</small>' : ''}`).join(' ')}</p></small></details>`;
+}
 let topImpact = '';
+// Reasoning runs in the engine's mode (the what-if entity chosen, if any, goes into the plan).
 async function showReason() {
+  const w = $('whatif-ent') && $('whatif-ent').value;
+  return inEngine('reason', w ? [['impact.invalidate', w]] : [], reasonView);
+}
+async function reasonView() {
   showWorkspaces(); ruleEntities(); if ($('r-entity').value) previewRule();
   const st = reason('stats'), sup = reason('supersessions'), conf = reason('conflicts');
   $('ask').disabled = !st.facts; $('selrun').disabled = !st.facts;
@@ -542,7 +641,10 @@ async function showReason() {
     panel('What if it is wrong?', `<label>Treat as invalid <select id="whatif-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label><div id="whatif"></div>`)
     : '<small class="empty">Store some sources (or load the demo) to see reasoning.</small>';
   enablePresets();
-  if (st.facts) $('whatif-ent').onchange = e => { $('whatif').innerHTML = e.target.value ? invalidateHtml(reason('impact.invalidate', e.target.value)) : ''; };
+  if (st.facts) $('whatif-ent').onchange = e => {
+    const v = e.target.value;
+    return inEngine('reason', v ? [['impact.invalidate', v]] : [], () => { $('whatif').innerHTML = v ? invalidateHtml(reason('impact.invalidate', v)) : ''; });
+  };
   if (st.facts) {
     $('graph-ent').onchange = e => showGraph(e.target.value);
     $('graph-hops').onchange = () => showGraph();
@@ -624,6 +726,9 @@ function queryFromForm() {
 for (const el of $('selform').querySelectorAll('input,select')) el.oninput = el.onchange = queryFromForm;
 function runQuery() {
   keepWs();
+  return inEngine('ask', [['select', $('selq').value]], queryView);
+}
+function queryView() {
   const r = reason('select', $('selq').value);
   if (r.error) { $('selout').innerHTML = `<p class="warn">${esc(r.error)}${r.key ? ': ' + esc(r.key) : ''}${r.commit ? ': ' + esc(r.commit) : ''}${r.dimension ? ': ' + esc(r.dimension) : ''}${r.kind ? ': ' + esc(r.kind) : ''}</p>`; return; }
   $('selout').innerHTML = `<p><small>${r.count.facts} statement(s), ${r.count.edges} relation(s)${r.truncated ? ' (first ones shown)' : ''}</small></p>` +
@@ -636,10 +741,10 @@ function runQuery() {
     (r.edges.length ? '<table><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Strength</th><th>Source</th></tr>' + r.edges.map(e =>
       `<tr><td>${esc(e.subject)}</td><td>${neg(e)}${e.retracted_by ? `<span class="dep">${esc(e.predicate)}</span>` : esc(e.predicate)}${e.retracted_by ? `<br><small>retracted by ${ref(e.retracted_by.by)}</small>` : ''}` +
       `${e.why.length ? `<br><small class="why">matched: ${e.why.map(esc).join('; ')}</small>` : ''}</td><td>${esc(e.object)}</td><td>${e.weight}</td><td>${ref(e)}</td></tr>`).join('') + '</table>' : '');
-  for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => {
+  for (const b of $('selout').querySelectorAll('button.explain')) b.onclick = () => inEngine('ask', [], () => {
     const x = reason('explain', b.dataset.id);
     $('explain').innerHTML = x ? `<div class="ans"><b>Why</b> ${quote(x.fact)}: confidence ${x.base_confidence} → <b>${x.effective_confidence}</b>${x.inherited_omitted ? ` <small>(+${x.inherited_omitted} weaker inherited guardrails not counted)</small>` : ''}${proofHtml(x.proof)}</div>` : '<small>That statement is no longer current.</small>';
-  };
+  });
 }
 $('selrun').onclick = runQuery;
 // Evolution: the knowledge as of one commit against another (default: the last commit against the one before it).
@@ -742,15 +847,15 @@ function planHtml(a) {
   return `<details class="plan" open><summary><b>Compiled query plan</b> · ${esc(p.intent)}${p.routed_by.length ? ' · routed by ' + p.routed_by.map(w => `<code>${esc(w.trim())}</code>`).join(' ') : ''}` +
     `${p.entity ? ' · ' + esc(p.entity.mention) + ' → ' + esc(p.entity.resolved) : ''} · ${p.ops.length} op(s)</summary><pre style="white-space:pre-wrap;font-size:.85em">${esc(JSON.stringify(view, null, 2))}</pre></details>`;
 }
-$('ask').onclick = () => {
-  keepWs();
+$('ask').onclick = () => { keepWs(); return inEngine('ask', [['ask', $('q').value]], askView); };
+function askView() {
   const a = reason('ask', $('q').value);
   const q = a.query, sel = q && q.op === 'select';
   $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') +
     (q ? `<p class="askq"><small>${a.items.length} item(s) · reproduced by <code>${esc(q.op)} ${esc(JSON.stringify(q.args))}</code></small>${sel ? ' <button class="chip" id="askopen">Open in Query</button>' : ''}</p>` : '') +
     planHtml(a) + proofHtml(a.proof) + '</div>';
   if (sel) $('askopen').onclick = () => openQuery(q.args);
-};
+}
 $('q').onkeydown = e => { if (e.key === 'Enter') $('ask').onclick(); };
 // Golden set (src/golden.cpp): hand-checked answers over the demo sources. The engine sets the store's knowledge aside, loads the
 // demo sources, asks every question, judges each answer and puts the store's knowledge back; the page only shows the verdicts.
@@ -834,6 +939,11 @@ async function showBranches() {
     `<button data-cf="merge" data-b="${esc(b.name)}">Merge</button><button data-cf="force" data-b="${esc(b.name)}">Force merge</button>` +
     `<button data-cf="delete" data-b="${esc(b.name)}">Delete</button></td></tr>`).join('') + '</table>' : '<small>No branches yet.</small>';
 }
+// After a branch's preview (the store leaves the branch as the reasoner's fork): the gate's findings, in the engine's mode.
+async function checkGate() {
+  if (engineMode === 'classical') return;
+  await inEngine('cf', [['violations', ''], ['violations.resolved', '']], () => { reason('violations'); reason('violations.resolved'); });
+}
 function whatIfHtml(w) {
   const d = w.diff, claims = (xs, sign) => xs.map(c => `<li>${sign} ${quote(c)}</li>`).join('');
   const rels = (xs, sign) => xs.map(x => `<li>${sign} ${esc(x.subject)} ${x.polarity === 'negative' ? 'not ' : ''}${esc(x.predicate)} ${esc(x.object)} ${ref(x)}</li>`).join('');
@@ -860,6 +970,7 @@ async function runPreset(p) {
     await store.branch(b);
     await store.on(b).put(p.ref, p.text);
     $('cf-out').innerHTML = `<p><b>${esc(p.label)}</b> <small>${esc(p.expect)}</small></p>` + whatIfHtml(await store.whatIf(b));
+    await checkGate();
     $('status').textContent = `Tried ${p.label} on ${b}`;
     await showBranches();
     reveal($('cf-out'), { block: 'start' });
@@ -874,6 +985,7 @@ function enablePresets() {
   // A preset edits a demo source: offered once the demo sources are in the store.
   const on = reason('stats').facts > 0 && ['demo/cache', 'demo/review', 'demo/ops', 'demo/sre'].every(r => reason('history', r).length > 0);
   for (const b of $('presets').querySelectorAll('button')) b.disabled = !on;
+  $('cf-all').disabled = !on;
   return on;
 }
 $('cf-new').onclick = async () => {
@@ -889,7 +1001,7 @@ $('cf-list').onclick = async e => {
   const k = e.target.dataset.cf, b = e.target.dataset.b;
   if (!k) return;
   try {
-    if (k === 'whatif') { $('cf-out').innerHTML = whatIfHtml(await store.whatIf(b)); }
+    if (k === 'whatif') { $('cf-out').innerHTML = whatIfHtml(await store.whatIf(b)); await checkGate(); }
     else if (k === 'delete') { await store.deleteBranch(b); $('cf-out').innerHTML = ''; }
     else {
       const r = await store.merge(b, { force: k === 'force' });
@@ -902,8 +1014,28 @@ $('cf-list').onclick = async e => {
 };
 $('cf-out').onclick = e => {
   if (e.target.id !== 'cf-ask') return;
-  const a = reason('fork.ask', $('cf-q').value);
-  $('cf-ans').innerHTML = a.error ? `<p class="warn">${esc(a.error)}</p>` : `<p>${esc(a.answer)}</p>`;
+  return inEngine('cf', [['fork.ask', $('cf-q').value]], () => {
+    const a = reason('fork.ask', $('cf-q').value);
+    $('cf-ans').innerHTML = a.error ? `<p class="warn">${esc(a.error)}</p>` : `<p>${esc(a.answer)}</p>`;
+  });
+};
+// Every one-click hypothesis at once: each a branch of main in the reasoner (the store is not touched), all in one pipeline
+// plan, so main is uploaded once; each merge gate as the reasoner states it and as the device counted it.
+$('cf-all').onclick = async () => {
+  const ps = reason('presets');
+  $('cf-all').disabled = true;
+  try {
+    const rs = await inEngine('cf', ps.map(p => ['counterfactual', 'preset:' + p.id]), () => ps.map(p => reason('counterfactual', 'preset:' + p.id)));
+    const st = engineStatus.cf, dev = Object.fromEntries(((st && st.branches) || []).map(b => [b.branch, b]));
+    const yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+    $('cf-out').innerHTML = `<p><b>${ps.length} hypotheses</b> <small>${engineMode === 'classical' ? 'classically, one fork each' : `in one plan: ${st.pipeline.capsules} capsules, ${st.pipeline.uploads} upload, ${st.pipeline.readbacks} readback`}</small></p>` +
+      '<table><tr><th>Hypothesis</th><th>Merge gate</th><th>Introduced</th><th>Resolved</th><th>On the device (introduced, resolved)</th></tr>' + ps.map((p, i) => {
+        const r = rs[i], d = dev['preset:' + p.id];
+        return `<tr><td>${esc(p.label)}<br><small>${esc(p.expect)}</small></td><td>${r.error ? `<span class="warn">${esc(r.error)}</span>` : r.mergeable ? '<span class="ok">clean</span>' : '<span class="warn">blocked</span>'}</td>` +
+          `<td>${(r.introduced || []).length}</td><td>${(r.resolved || []).length}</td><td>${d ? `${d.introduced}, ${d.resolved} ${yes(d.agree)}` : '<small>—</small>'}</td></tr>`;
+      }).join('') + '</table>';
+    reveal($('cf-out'), { block: 'start' });
+  } finally { $('cf-all').disabled = !enablePresets(); }
 };
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { lastText = $('src').value; last = analyze(lastText, $('ref').value.trim()); render(last); $('save').disabled = false; };
@@ -978,6 +1110,7 @@ $('r-try').onclick = async () => {
     await store.branch(b);
     await store.on(b).put(lastRule.ref, lastRule.source);
     $('cf-out').innerHTML = `<p><b>${esc(lastRule.text)}</b> <small>on branch ${esc(b)}</small></p>` + whatIfHtml(await store.whatIf(b));
+    await checkGate();
     await showBranches();
     reveal($('cf-out'), { block: 'start' });
   } catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
@@ -986,7 +1119,7 @@ $('r-try').onclick = async () => {
 function showVersion() {
   const v = reason('version');
   $('version').textContent = 'v' + v.release;
-  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · snapshot format ${v.snapshot}`;
+  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · snapshot format ${v.snapshot} · micro-program format ${v.mmprog}`;
   $('version-foot').textContent = `${v.release} (analyzer ${v.analyzer}, schema ${v.schema})`;
 }
 // Snapshots (src/store.cpp): the engine writes and reads them; the page only downloads the text and hands a file back.
@@ -1029,6 +1162,95 @@ $('cap-export').onclick = async () => {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   $('capout').innerHTML = `<p><small>Exported ${head.capsules} capsule(s) of ${esc(head.branch)} at ${esc((head.head || 'empty').slice(0, 8))} (${(text.length / 1024).toFixed(1)} KB).</small></p>`;
 };
+// Meaning micro-programs (src/mmprog.cpp): the engine compiles, checks, imports and re-executes them (store_mmprog_*); the page
+// picks options, moves bytes and shows what comes back. One panel in three places: 'source' (the source being added, not yet
+// stored), 'store' (the branch: export, and import into it), 'qpu' (the branch: re-execute in the QPU space; imports are only
+// read, never stored).
+const mmLast = {}, mmBytes = env => Uint8Array.from(atob(env.program), c => c.charCodeAt(0));
+const mmTel = t => {
+  const ne = Object.entries(t.n_eff || {}).map(([k, n]) => `${k}×${n}`).join(', ') || '—', a = t.alpha_eff ? `${t.alpha_eff.min}…${t.alpha_eff.max}` : '—';
+  return '<table><tr><th>Profile</th><th>Raw source</th><th>Program</th><th>Ratio vs raw</th><th>Saved vs capsule JSON</th><th>Ops</th><th>Dictionary</th><th>n_eff (lanes)</th><th>α_eff</th><th>Digest</th></tr>' +
+    `<tr><td>${esc(t.profile)}${t.verbatim_text ? '' : '<br><span class="tag">verbatim text omitted</span>'}</td><td>${t.raw_source_bytes} B</td><td><b>${t.micro_program_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
+    `<td>${t.savings_vs_json_pct}%</td><td>${t.op_count}</td><td>${t.dictionary_entries}</td><td>${ne}</td><td>${a}</td><td><code>${esc(t.digest)}</code></td></tr></table>`;
+};
+const mmRuns = r => '<table><tr><th>Mode</th><th>Supersession · conflicts · guardrails · impact · rule bounds · what if</th><th>Lanes below</th><th>Kernel rows</th><th>Reasoner re-run</th><th>Parity</th></tr>' +
+  r.modes.map(m => {
+    const f = m.vm.families, fam = ['supersessions', 'conflicts', 'guardrails', 'impact', 'rule_bounds', 'what_if'].map(k => `<span class="${f[k] ? 'ok' : 'warn'}">${f[k] ? '✓' : '✗'}</span>`).join(' ');
+    const rr = m.reasoner ? `${m.reasoner.identical}/${m.reasoner.answers} identical` : '<small>no records (micro-compact)</small>', pv = m.vm.parity;
+    return `<tr><td><b>${esc(m.mode)}</b></td><td>${fam}</td><td>${m.vm.below}/${m.vm.lanes}</td><td>${m.vm.kernel_rows}</td><td>${rr}</td>` +
+      `<td>${pv ? `<span class="${pv.identical ? 'ok' : 'warn'}">${pv.identical ? 'identical' : 'DIFFERS'}</span> <small>mask diff ${pv.mask_diff}, rel err ${esc(pv.max_rel_err)}</small>` : '—'}</td></tr>`;
+  }).join('') + '</table>' + `<p class="${r.match ? 'ok' : 'warn'}"><b>${r.match ? 'Every mode matches the compiled answers' : 'MISMATCH'}</b></p>`;
+function mmPanel(id, scope, what) {
+  const el = $(id), q = k => $(id + '-' + k);
+  el.innerHTML = `<h3>Micro-program <small>(.mmprog)</small></h3><p><small>${what}</small></p><div class="actions">` +
+    `<select id="${id}-profile" title="Profile"><option value="lossless-full">lossless-full: verbatim source text kept</option><option value="micro-compact">micro-compact: verbatim text omitted</option></select>` +
+    `<select id="${id}-enc" title="File"><option value="bin">.mmprog (binary)</option><option value="json">JSON envelope</option></select>` +
+    `<button id="${id}-export" disabled>Export micro-program</button><button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} micro-program…</button>` +
+    `<input id="${id}-import" type="file" accept=".mmprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
+    `<select id="${id}-mode" title="Engine mode"><option value="classical">Classical</option><option value="qpu">QPU Space</option><option value="parity"${scope === 'qpu' ? ' selected' : ''}>Parity</option><option value="all">All three</option></select>` +
+    `<button id="${id}-run" disabled>Re-execute</button></div><div id="${id}-out"></div>`;
+  const out = html => { q('out').innerHTML = html; };
+  const state = window.__mm[scope] = {};
+  q('export').onclick = async () => {
+    try {
+      const profile = q('profile').value;
+      const env = scope === 'source' ? reason('mmprog.compile', JSON.stringify({ source: 'text', ref: $('ref').value.trim() || 'pasted', text: $('src').value, profile })) : await store.exportProgram({ profile });
+      if (env.error) throw new Error(env.error);
+      const json = q('enc').value === 'json', data = json ? JSON.stringify(env) : mmBytes(env);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([data], { type: json ? 'application/json' : 'application/octet-stream' }));
+      a.download = `meaning-${scope}-${env.digest}.mmprog${json ? '.json' : ''}`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      mmLast[id] = data; q('run').disabled = false;
+      Object.assign(state, { exported: env.telemetry, bytes: env.bytes });
+      out(`<p><small>Exported ${env.telemetry.capsules} capsule(s) as ${esc(a.download)}.</small></p>` + mmTel(env.telemetry));
+    } catch (e) { out(`<p class="warn">Export failed: ${esc(e.message)}</p>`); }
+  };
+  q('import-btn').onclick = () => q('import').click();
+  q('import').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const data = new Uint8Array(await f.arrayBuffer());
+    try {
+      const ins = await store.program('inspect', data);  // checked whole (header, lengths, CRC, digest) before anything is stored
+      mmLast[id] = data; q('run').disabled = false;
+      let note = `Read ${esc(f.name)}: ${ins.capsules.length} capsule(s), digest <code>${esc(ins.program_digest)}</code>.`;
+      if (scope !== 'qpu') {
+        try {
+          const r = await store.importProgram(data);
+          note += ` Imported ${r.imported} new version(s), ${r.unchanged} already stored; ${r.records_verified} record(s) verified against their record ids.`;
+          await reasonLoad(store); await showStore(); await showBranches();
+          const last = ins.capsules[ins.capsules.length - 1];
+          if (scope === 'source' && last) { $('ref').value = last.source_id; $('src').value = (await store.source(last.source_id)) || ''; }
+          Object.assign(state, { imported: r });
+        } catch (x) { note += ` <span class="warn">Not stored: ${esc(x.message)}</span>`; Object.assign(state, { refused: x.message }); }
+      }
+      Object.assign(state, { inspected: ins.telemetry });
+      out(`<p><small>${note}</small></p>` + mmTel(ins.telemetry));
+    } catch (x) { Object.assign(state, { error: x.message }); out(`<p class="warn">Refused: ${esc(x.message)}</p>`); }
+  };
+  q('run').onclick = async () => {
+    q('run').disabled = true;
+    try { const r = await store.program('run:' + q('mode').value, mmLast[id]); state.run = { mode: q('mode').value, match: r.match }; out(q('out').innerHTML.replace(/<table><tr><th>Mode[\s\S]*$/, '') + mmRuns(r)); }
+    catch (x) { out(`<p class="warn">Re-execution failed: ${esc(x.message)}</p>`); }
+    finally { q('run').disabled = false; }
+  };
+}
+window.__mm = {};  // for the page test
+mmPanel('mm-source', 'source', 'This source as a micro-program before it is stored: its capsule (claims, relations, caveats, rule bounds, spans, sparse multivector), the guardrail lanes and decision kernels, as compact bytecode. Importing a lossless-full program stores its versions and opens its latest source here.');
+mmPanel('mm-store', 'store', 'The branch as one deterministic bytecode stream: lossless-full keeps every source\'s raw bytes (an import replays its versions, skipping those already stored; a failed import leaves the branch as it was); micro-compact keeps the capsule ops and no verbatim text. Same file from a shell: <code>meaning-cli mmprog export|import|inspect|run</code>.');
+mmPanel('mm-qpu', 'qpu', 'Re-execute the branch\'s micro-program, or one opened here (never stored), in the QPU space: guardrail products as chunked product states (fused rotations far from the threshold), decision kernels rebuilt from their Reed–Muller terms; Parity runs both and compares every mask and table.');
+// For the page test: the branch in both profiles, re-executed, imported back (nothing new), a damaged copy and micro-compact refused.
+window.__mmCheck = async () => {
+  const L = await store.exportProgram({}), C = await store.exportProgram({ profile: 'micro-compact' }), lb = mmBytes(L), bad = mmBytes(L);
+  const run = await store.program('run:all', lb), runC = await store.program('run:parity', mmBytes(C)), imp = await store.importProgram(lb);
+  bad[bad.length >> 1] ^= 64;
+  const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
+  return { lossless: L.telemetry, compact: C.telemetry, run: run.match, runC: runC.match, imported: imp.imported, unchanged: imp.unchanged,
+           refused: await refusal(() => store.program('inspect', bad)), compactRefused: await refusal(() => store.importProgram(mmBytes(C))) };
+};
+const mmEnable = () => { for (const id of ['mm-source', 'mm-store', 'mm-qpu']) for (const k of ['export', 'import-btn']) $(id + '-' + k).disabled = false; };
 // QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
 // else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.
 let gpu = { backend: 'cpu-fallback', reason: 'not checked yet', adapter: null }, gpuRun = null, gpuPipe = null, core = null;
@@ -1146,7 +1368,8 @@ $('qp-run').onclick = async () => {
   await new Promise(r => setTimeout(r, 30));
   try {
     try { await store.capsules('json'); } catch (e) { /* no store: findings cite the demo's capsules */ }
-    const spec = JSON.stringify({ citations: 6 }), vspec = JSON.stringify({ citations: 0, verify: true });
+    const ad = $('qp-adaptive').checked ? { adaptive: { traces: 24 } } : {};
+    const spec = JSON.stringify({ citations: 6, ...ad }), vspec = JSON.stringify({ citations: 0, verify: true, ...ad });
     const cpu = reason('qpu.pipeline', spec);
     if (cpu.error) throw new Error(cpu.error);
     let g = null, again = null, ver = null, sweep = [];
@@ -1165,7 +1388,7 @@ $('qp-run').onclick = async () => {
         compute_passes: gt.compute_passes, resident: { hit: gt2.resident_hit, uploads: gt2.uploads, readbacks: gt2.readbacks, identical: again.parity.cpu_fallback.identical },
         verify: ver ? { fusion: ver.parity.fusion.pass, amps: ver.parity.gpu_amplitudes_vs_cpu, identical: ver.parity.cpu_fallback.identical } : null,
         sweep: sweep.map(x => ({ amps: x.amplitudes, exact: x.decisions_exact, cpu: x.cpu_ms, gpu: x.gpu_ms })) } : null,
-      provenance: r.provenance, masks: r.masks, lifecycle: r.parity.lifecycle, crossover: tel.crossover };  // for the page test
+      provenance: r.provenance, masks: r.masks, lifecycle: r.parity.lifecycle, crossover: tel.crossover, adaptive: r.adaptive };  // for the page test
     const st = (o) => Object.entries(o).map(([k, v]) => `${esc(k.replace(/_/g, ' '))} ${ms(v)}`).join(' · ');
     $('qp-out').innerHTML =
       `<p><b>${esc(r.backend)}</b> · plan ${esc(r.plan.hash)} (${r.plan.bytes} bytes) · ${r.plan.dispatches} dispatches in ${r.plan.compute_passes} compute passes, 1 command encoder · ` +
@@ -1188,6 +1411,7 @@ $('qp-run').onclick = async () => {
       ` · recommended backend for this plan: <b>${esc(t.policy.recommended)}</b> (${esc(t.policy.why)}${tel.crossover !== null ? `, GPU faster from ${tel.crossover} amplitudes` : ''})</small></p>` +
       (sweep.length ? '<table><tr><th>Sweep (pair table × items)</th>' + sweep.map(x => `<th>${x.amplitudes}</th>`).join('') + '</tr><tr><td>CPU ms</td>' + sweep.map(x => `<td>${ms(x.cpu_ms)}</td>`).join('') +
         '</tr><tr><td>WebGPU ms</td>' + sweep.map(x => `<td>${ms(x.gpu_ms)}</td>`).join('') + '</tr></table>' : '') +
+      adaptHtml(r.adaptive) +
       '<h4>Findings, rehydrated from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(f.cite.text)}` +
         `<br><small>${f.cite.capsule ? `capsule ${esc(f.cite.capsule.capsule_id)} @ ${esc(String(f.cite.commit_sha).slice(0, 8))}, ${esc(f.cite.source_id)} line ${f.cite.capsule.line}, offset ${f.cite.capsule.offset}+${f.cite.capsule.length} ${yes(f.cite.capsule.rehydrated)}` : `${esc(f.cite.source_id)} @ ${esc(String(f.cite.commit_sha).slice(0, 8))} (no capsule: store the sources to package them)`}` +
         `${f.confidence !== null ? ` · confidence ${f.confidence}` : ''}${f.hops !== null ? ` · ${f.hops} hops` : ''}</small></li>`).join('') + '</ul>';
@@ -1198,8 +1422,21 @@ $('qp-run').onclick = async () => {
     window.__qpipe = { error: e.message };
   } finally { $('qp-run').disabled = false; }
 };
+// The adaptive parameters: what they decided (pure functions of each capsule's factors, its classical flags and the thresholds),
+// against what the fixed layout runs, and the traces, each linked to its capsule.
+function adaptHtml(a) {
+  if (!a || !a.enabled) return '';
+  const w = Object.entries(a.n_eff).map(([n, c]) => `${c}×${n}`).join(', ');
+  return `<h4>Adaptive parameters</h4><p>${a.lanes} guardrail lanes: ${a.resolution.coarse} coarse (fused rotations, far from every boundary), ${a.resolution.full} at full resolution, ` +
+    `${a.resolution.none} with no factor · register widths n_eff ${esc(w)} (fixed ${a.fixed_width}) · amplitudes ${a.amplitudes.fixed} → ${a.amplitudes.adaptive} (${a.amplitudes.saved_pct}% fewer) · ` +
+    `chunks ${a.chunks.fixed} → ${a.chunks.adaptive} · α_eff splits ${a.alpha_splits} (min exponent ${a.alpha_eff_min}, floor 2^${a.min_log2})` +
+    `${a.memo ? ` · memo ${a.memo.hits} hits, ${a.memo.misses} misses (${a.memo.entries} parameter sets)` : ''} · ${a.trace_count} traces, digest <code>${esc(a.trace_digest)}</code></p>` +
+    '<table><tr><th>Rule</th><th>Chosen</th><th>Capsule</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
+      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.capsule_id ? ' · capsule ' + esc(t.provenance.capsule_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
+      `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
+}
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

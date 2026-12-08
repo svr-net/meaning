@@ -431,21 +431,26 @@ namespace {
 // with its commit and time and the record it had: the last analysis the store held of it (for the latest version HEAD's,
 // so re-analyses count; for an older one the record the next version replaced), with that record blob's id. A record no
 // version accounts for (history that could not be read) comes last, without a commit. Sets g_last_commit.
-struct HistRec { std::string json, commit, blob; long long time = 0; };
-bool collect_history(std::vector<HistRec>& out) {
-  g_last_commit.clear();
-  git_commit* head; git_tree* head_tree;
-  const int rc = load_head(&head, &head_tree);
-  if (rc < 0) return false;
-  if (rc > 0) return true;  // an empty store
+// With `sources`, each version also carries the raw source its commit kept (micro-programs, src/mmprog.cpp).
+struct HistRec { std::string json, commit, blob; long long time = 0; std::string base, source; bool has_source = false; };
+// The history as of `head` (any commit on the branch's first-parent line: the version index is rebuilt for it); `last` gets
+// the newest commit a version came from.
+bool history_of(git_commit* head, git_tree* head_tree, std::vector<HistRec>& out, bool sources, std::string& last) {
   const bool ok = index_update(git_commit_id(head));
+  TreeCache tc;
   if (ok) {
     struct Step { long long seq; const std::string* base; size_t i; };
     std::vector<Step> steps;
     for (auto& kv : g_vi.by_base) for (size_t i = 0; i < kv.second.size(); i++) steps.push_back({kv.second[i].seq, &kv.first, i});
     std::sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) { return a.seq != b.seq ? a.seq < b.seq : *a.base < *b.base; });  // tree order within a commit
-    auto add = [&](const git_oid* record, const std::string& commit, long long time) {
-      HistRec h{"", commit, hexof(record), time};
+    auto add = [&](const git_oid* record, const std::string& commit, long long time, const std::string& base, const git_oid* at) {
+      HistRec h{"", commit, hexof(record), time, base};
+      git_commit* c = nullptr;
+      git_tree* t = nullptr;
+      git_oid src;
+      if (sources && at && git_commit_lookup(&c, g_repo, at) == 0 && (t = tc.get(git_commit_tree_id(c))) && entry_id(t, base + ".src", &src)) h.has_source = read_blob(&src, h.source);
+      else if (sources && !at && entry_id(head_tree, base + ".src", &src)) h.has_source = read_blob(&src, h.source);
+      git_commit_free(c);
       if (read_blob(record, h.json)) out.push_back(std::move(h));
     };
     for (const Step& st : steps) {
@@ -455,15 +460,24 @@ bool collect_history(std::vector<HistRec>& out) {
       if (st.i + 1 < vs.size()) { if (vs[st.i + 1].has_before) record = vs[st.i + 1].before; }
       else if (entry_id(head_tree, *st.base + ".json", &at_head)) record = at_head;
       const std::string hex = hexof(&v.commit);
-      add(&record, hex, v.time);
-      g_last_commit = hex;
+      add(&record, hex, v.time, *st.base, &v.commit);
+      last = hex;
     }
     for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
       const git_tree_entry* e = git_tree_entry_byindex(head_tree, i);
       const std::string name = git_tree_entry_name(e);
-      if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) add(git_tree_entry_id(e), "", 0);
+      if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) add(git_tree_entry_id(e), "", 0, name.substr(0, name.size() - 5), nullptr);
     }
   }
+  return ok;
+}
+bool collect_history(std::vector<HistRec>& out) {
+  g_last_commit.clear();
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return false;
+  if (rc > 0) return true;  // an empty store
+  const bool ok = history_of(head, head_tree, out, false, g_last_commit);
   git_tree_free(head_tree); git_commit_free(head);
   return ok;
 }
@@ -864,10 +878,156 @@ bool valid_utf8(const std::string& s) {
   }
   return true;
 }
+// The versions the branch already has, as "<base> <source hash> <time>": an import does not put them again, so importing the
+// same knowledge twice, or into the store it came from, adds nothing.
+bool versions_had(std::set<std::string>& have) {
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return false;
+  if (rc > 0) return true;
+  const git_oid id = *git_commit_id(head);
+  git_tree_free(head_tree); git_commit_free(head);
+  if (!index_update(&id)) return false;
+  for (auto& kv : g_vi.by_base)
+    for (const Version& v : kv.second) have.insert(kv.first + " " + blob_source_hash(&v.record) + " " + std::to_string(v.time));
+  return true;
+}
+// The branch's ref as an import found it. If a put fails midway, restore() moves the ref back (the commits already made stay
+// in the object database, unreferenced), so a failed import leaves the branch, and every other branch, as it was.
+struct RefGuard {
+  std::string name;  // the ref commits go to: refs/heads/<branch>, HEAD's target, or HEAD when detached
+  git_oid id{};
+  bool had = false;
+  RefGuard() : name(cur_ref()) {
+    git_reference* h = nullptr;
+    if (name == "HEAD" && git_reference_lookup(&h, g_repo, "HEAD") == 0) {
+      if (git_reference_type(h) == GIT_REFERENCE_SYMBOLIC) name = git_reference_symbolic_target(h);
+      git_reference_free(h);
+    }
+    had = git_reference_name_to_id(&id, g_repo, name.c_str()) == 0;
+  }
+  void restore() {
+    const std::string err = g_err;
+    git_reference* r = nullptr;
+    if (had && name == "HEAD") git_repository_set_head_detached(g_repo, &id);
+    else if (had) { if (git_reference_create(&r, g_repo, name.c_str(), &id, 1, "meaning: import rolled back") == 0) git_reference_free(r); }
+    else if (git_reference_lookup(&r, g_repo, name.c_str()) == 0) { git_reference_delete(r); git_reference_free(r); }
+    g_vi.built = false;  // the index may hold versions the ref no longer reaches
+    g_err = err;
+  }
+};
+// Tests set this to make the n-th put of an import fail (-1: never), to check the rollback.
+int g_import_fail_at = -1;
+
 std::string snapshot_header(const std::string& branch, const std::string& commit, size_t versions, size_t sources, int skipped) {
   return "{\"format\":" + q(kSnapshotFormat) + ",\"version\":" + std::to_string(kSnapshotVersion) + ",\"analyzer\":" + q(kAnalyzerVersion) + ",\"schema\":" + q(kSchemaVersion) +
          ",\"branch\":" + q(branch) + ",\"commit\":" + q(commit) + ",\"versions\":" + std::to_string(versions) + ",\"sources\":" + std::to_string(sources) +
          ",\"without_source\":" + std::to_string(skipped) + "}";
+}
+
+// ---- micro-programs (src/mmprog.cpp): the branch compiled to .mmprog bytecode, and a lossless-full program replayed onto it ----
+std::string g_mm_base;  // the program store_mmprog_base was given: the base of the next delta export, or of a delta import
+
+// Every version on the branch as of `at` (a commit the branch reaches; its head when empty), for a micro-program: in history
+// order as collect_history reads them, each with its ref (from its record) and the raw source its commit kept.
+bool mm_versions(const std::string& at, std::vector<mm::Version>& out, std::string& head_hex) {
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return false;
+  if (rc > 0) { if (at.empty()) return true; g_err = "the branch has no commits"; return false; }
+  if (!at.empty()) {
+    git_object* o = nullptr;
+    git_commit* c = nullptr;
+    const bool found = git_revparse_single(&o, g_repo, at.c_str()) == 0 && git_commit_lookup(&c, g_repo, git_object_id(o)) == 0;
+    const bool on = found && (git_oid_equal(git_commit_id(c), git_commit_id(head)) || git_graph_descendant_of(g_repo, git_commit_id(head), git_commit_id(c)) == 1);
+    git_object_free(o); git_tree_free(head_tree); git_commit_free(head);
+    if (!on) { git_commit_free(c); g_err = found ? "commit " + at + " is not on the branch" : "no such commit: " + at; return false; }
+    head = c;
+    if (git_commit_tree(&head_tree, head) < 0) { git_commit_free(head); fail("tree"); return false; }
+  }
+  head_hex = hexof(git_commit_id(head));
+  std::vector<HistRec> hs;
+  std::string last;
+  const bool ok = history_of(head, head_tree, hs, true, last);
+  git_tree_free(head_tree); git_commit_free(head);
+  if (!ok) return false;
+  std::unordered_map<std::string, std::string> refs;  // base -> ref, read once from a record
+  for (HistRec& h : hs) {
+    auto r = refs.find(h.base);
+    if (r == refs.end()) {
+      Parser p(h.json);
+      const J j = p.val();
+      r = refs.emplace(h.base, j.t == 'o' && !j.at("source").at("ref").s.empty() ? j.at("source").at("ref").s : h.base).first;
+    }
+    mm::Version v;
+    v.ref = r->second; v.commit = h.commit; v.time = h.time; v.record = std::move(h.json); v.source = std::move(h.source); v.has_source = h.has_source;
+    out.push_back(std::move(v));
+  }
+  return true;
+}
+// The branch's program as of `at` with the options of `spec` (see store_mmprog_export).
+bool mm_program(const J& spec, const std::string& at, mm::Compiled& c) {
+  mm::Options opt = mm::options_of(spec);
+  opt.branch = g_branch.empty() ? head_branch() : g_branch;
+  std::vector<mm::Version> vs;
+  if (!mm_versions(at, vs, opt.head)) return false;
+  c = mm::compile(vs, opt);
+  return true;
+}
+// .mmprog bytes, their base64, or a micro-program's JSON envelope (single-line or pretty-printed); a snapshot is none of these.
+bool is_mmprog(const std::string& d) {
+  if (d.compare(0, 4, "MMPG") == 0 || d.compare(0, 6, "TU1QRw") == 0) return true;
+  const std::string first = trim(d.substr(0, d.find('\n')));
+  return first.find("\"format\":\"meaning-mmprog\"") != std::string::npos || (first == "{" && d.find("\"meaning-mmprog\"") != std::string::npos);
+}
+// A micro-program import (store_import_end hands it here). A delta is applied to its base first: the program store_mmprog_base
+// was given, else the branch's own program (default options) when the delta was made from it. Only a lossless-full program
+// carries the sources a version is stored as; the whole program is decoded and its checksums and digests checked before
+// anything is stored, versions the branch already has are skipped (as for a snapshot), and if a put fails the branch is moved
+// back to where it was.
+const char* mm_import(const std::string& data) {
+  const std::string base_text = std::move(g_mm_base);
+  g_mm_base.clear();
+  std::string wire, why;
+  mm::Frame f;
+  mm::Program p;
+  if (!mm::read_any(data, wire, why) || !mm::unframe(wire, f, why)) { g_err = why; return nullptr; }
+  const bool delta = f.flags & mm::F_DELTA;
+  if (!delta) { if (!mm::decode(wire, p, why)) { g_err = why; return nullptr; } }
+  else if (!base_text.empty()) { if (!mm::load(data, base_text, p, f, why)) { g_err = why; return nullptr; } }
+  else {
+    mm::Compiled own;
+    if (!mm_program(J(), "", own)) return nullptr;
+    if (!mm::apply(own.p, wire, p, why)) {
+      g_err = "this is a delta program, and the branch's own program is not its base (" + why + "): import its base program first, or give it as the base";
+      return nullptr;
+    }
+  }
+  if (p.profile != mm::LOSSLESS)
+    { g_err = "a micro-compact program cannot be imported into the store: it omits the verbatim source text a version is stored as (export lossless-full to move knowledge; a micro-compact program can still be inspected and re-executed)"; return nullptr; }
+  mm::Expanded x;
+  if (!mm::expand(p, x, why, false)) { g_err = why; return nullptr; }
+  std::set<std::string> have;
+  if (!versions_had(have)) return nullptr;
+  RefGuard guard;
+  int imported = 0, unchanged = 0, without = 0, verified = 0, puts = 0;
+  std::string last;
+  for (const mm::Rehydrated& r : x.caps) {
+    if (!r.has_source) { without++; continue; }
+    verified += r.has_record;  // its source re-analyses to the record its record_id names
+    if (have.count(base_for(r.ref) + " " + hash(r.source) + " " + std::to_string(r.time))) { unchanged++; continue; }
+    g_time = r.time > 0 ? r.time : 0;
+    const char* c = puts++ == g_import_fail_at ? (g_err = "failing as the test asked", nullptr) : put_source(r.ref, r.source);
+    g_time = 0;
+    if (!c) { g_err = r.ref + ": " + g_err + " (nothing imported: the branch is as it was)"; guard.restore(); return nullptr; }
+    if (std::string(c) == "unchanged") unchanged++;
+    else { imported++; last = c; }
+  }
+  return ret("{\"imported\":" + std::to_string(imported) + ",\"unchanged\":" + std::to_string(unchanged) + ",\"versions\":" + std::to_string(x.caps.size()) +
+             ",\"without_source\":" + std::to_string(without) + ",\"records_verified\":" + std::to_string(verified) + ",\"commit\":" + q(last) +
+             ",\"from\":{\"format\":\"meaning-mmprog\",\"version\":" + std::to_string(f.version) + ",\"profile\":" + q(mm::profile_name(p.profile)) +
+             ",\"delta\":" + (delta ? "true" : "false") + ",\"digest\":\"" + mm::hex16(mm::digest_of(p)) + "\",\"bytes\":" + std::to_string(wire.size()) +
+             ",\"analyzer\":" + q(mm::meta(p.ins, "analyzer")) + ",\"branch\":" + q(mm::meta(p.ins, "branch")) + ",\"head\":" + q(mm::meta(p.ins, "head")) + "}}");
 }
 }  // namespace
 
@@ -918,8 +1078,10 @@ const char* store_export() {
 }
 
 // Import: store_import_begin, the snapshot's bytes through store_put_chunk, then store_import_end. The whole snapshot is read
-// and checked before anything is stored, then each version is put on the current branch with its time. Returns
-// {"imported","unchanged","versions","commit","from":<header>} (commit: the last new one, "" if none), or NULL on error.
+// and checked before anything is stored, then each version is put on the current branch with its time; if a put fails, the
+// branch is moved back to where it was. Returns {"imported","unchanged","versions","commit","from":<header>} (commit: the last
+// new one, "" if none), or NULL on error. A micro-program (.mmprog bytes, their base64, or its JSON envelope) is recognised by
+// its first bytes and imported as one (see store_mmprog_export).
 int store_import_begin() {
   if (!g_repo) { g_err = "store not open"; return -1; }
   g_put_buf.clear(); g_importing = true; g_putting = false;
@@ -930,6 +1092,7 @@ const char* store_import_end() {
   g_importing = false;
   const std::string data = std::move(g_put_buf);
   g_put_buf.clear();
+  if (is_mmprog(data)) return mm_import(data);
   struct Entry { std::string ref, raw; long long time; };
   std::vector<Entry> entries;
   std::string header;
@@ -943,7 +1106,11 @@ const char* store_import_end() {
     if (line.empty()) continue;
     Parser ps(line);
     J j = ps.all();
-    if (!ps.ok || j.t != 'o') { g_err = "line " + std::to_string(line_no) + ": not a JSON object"; return nullptr; }
+    if (!ps.ok || j.t != 'o') {
+      g_err = header.empty() ? "not a meaning snapshot or micro-program (line " + std::to_string(line_no) + " is not a JSON object, and the data does not start with \"MMPG\")"
+                             : "line " + std::to_string(line_no) + ": not a JSON object";
+      return nullptr;
+    }
     if (header.empty()) {
       if (j.at("format").s != kSnapshotFormat) { g_err = "not a meaning snapshot (line " + std::to_string(line_no) + " has no \"format\":\"" + kSnapshotFormat + "\")"; return nullptr; }
       if (j.at("version").d != kSnapshotVersion) { g_err = "snapshot version " + num(j.at("version").d) + " is not supported (this build reads " + std::to_string(kSnapshotVersion) + ")"; return nullptr; }
@@ -957,29 +1124,18 @@ const char* store_import_end() {
     entries.push_back(std::move(en));
   }
   if (header.empty()) { g_err = "empty snapshot"; return nullptr; }
-  // Versions the branch already has (the same source at the same time) are not put again, so importing a snapshot twice, or
-  // into the store it came from, adds nothing.
+  // Versions the branch already has (the same source at the same time) are not put again.
   std::set<std::string> have;
-  {
-    git_commit* head; git_tree* head_tree;
-    const int rc = load_head(&head, &head_tree);
-    if (rc < 0) return nullptr;
-    if (rc == 0) {
-      const git_oid id = *git_commit_id(head);
-      git_tree_free(head_tree); git_commit_free(head);
-      if (!index_update(&id)) return nullptr;
-      for (auto& kv : g_vi.by_base)
-        for (const Version& v : kv.second) have.insert(kv.first + " " + blob_source_hash(&v.record) + " " + std::to_string(v.time));
-    }
-  }
-  int imported = 0, unchanged = 0;
+  if (!versions_had(have)) return nullptr;
+  RefGuard guard;
+  int imported = 0, unchanged = 0, puts = 0;
   std::string last;
   for (const Entry& en : entries) {
     if (have.count(base_for(en.ref) + " " + hash(en.raw) + " " + std::to_string(en.time))) { unchanged++; continue; }
     g_time = en.time > 0 ? en.time : 0;
-    const char* r = put_source(en.ref, en.raw);
+    const char* r = puts++ == g_import_fail_at ? (g_err = "failing as the test asked", nullptr) : put_source(en.ref, en.raw);
     g_time = 0;
-    if (!r) { g_err = en.ref + ": " + g_err; return nullptr; }
+    if (!r) { g_err = en.ref + ": " + g_err + " (nothing imported: the branch is as it was)"; guard.restore(); return nullptr; }
     if (std::string(r) == "unchanged") unchanged++;
     else { imported++; last = r; }
   }
@@ -1035,5 +1191,62 @@ const char* store_capsule_check() {
   cap::last_set() = ck.rehydrated;
   const std::string body = cap::check_json(ck);
   return ret("{\"branch\":" + q(g_branch.empty() ? head_branch() : g_branch) + ",\"head\":" + q(branch_head_hex()) + ",\"git_blob_ids\":" + std::to_string(git_ids) + "," + body.substr(1));
+}
+}  // extern "C"
+
+extern "C" {
+// The current branch as a micro-program (src/mmprog.cpp): a JSON envelope {"format":"meaning-mmprog", ..., "telemetry", "program":
+// base64 of the .mmprog bytes}, or NULL on error. spec (JSON, every field optional): profile ("lossless-full", the default:
+// every source's raw bytes, so a store can import it; or "micro-compact": capsule ops and no verbatim text), deflate, answers,
+// kernels, whatif, threshold, roots; at: a commit the branch reaches, to compile the branch as it was there; since: a commit,
+// for a delta from the program as of it; delta: true for a delta from the program store_mmprog_base was given.
+const char* store_mmprog_export(const char* spec) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  const std::string text = spec && *spec ? spec : "{}";
+  Parser ps(text);
+  const J j = ps.all();
+  if (!ps.ok || j.t != 'o') { g_err = "store_mmprog_export takes a JSON object"; return nullptr; }
+  mm::Compiled c;
+  if (!mm_program(j, j.at("at").s, c)) return nullptr;
+  const bool from_commit = !j.at("since").s.empty(), from_base = j.at("delta").t == 'b' && j.at("delta").d != 0;
+  if (!from_commit && !from_base) return ret(mm::envelope(c.wire, c.tel, c.f));
+  mm::Program base;
+  if (from_commit) {
+    mm::Compiled b;
+    if (!mm_program(j, j.at("since").s, b)) return nullptr;
+    base = b.p;
+  } else {
+    std::string bw, why;
+    const std::string base_text = std::move(g_mm_base);
+    g_mm_base.clear();
+    if (base_text.empty()) { g_err = "a delta needs its base: give since (a commit) or a base program (store_mmprog_base)"; return nullptr; }
+    if (!mm::read_any(base_text, bw, why) || !mm::decode(bw, base, why)) { g_err = "base: " + why; return nullptr; }
+  }
+  return ret(mm::delta_envelope(base, c.p));
+}
+// Takes the bytes fed through store_put_chunk since store_import_begin as the base program of the next store_mmprog_export
+// (delta: true) or of the next import of a delta program. Returns 0, or -1 if no import was begun.
+int store_mmprog_base() {
+  if (!g_importing) { g_err = "import not started"; return -1; }
+  g_mm_base = std::move(g_put_buf);
+  g_put_buf.clear();
+  g_importing = false;
+  return 0;
+}
+// Reads the bytes fed since store_import_begin as a program (.mmprog bytes, base64 or an envelope; a delta through the base
+// store_mmprog_base was given) without storing anything: op "inspect" (header, telemetry, capsules, the first ops) or
+// "run:<mode>" (re-execution in classical | qpu | parity | all). Returns the JSON, or NULL with the reason (a bad header, a
+// truncated program, a checksum mismatch, ...).
+const char* store_mmprog_read(const char* op) {
+  if (!g_importing) { g_err = "no program fed (store_import_begin, then store_put_chunk)"; return nullptr; }
+  g_importing = false;
+  const std::string data = std::move(g_put_buf), base = std::move(g_mm_base), o = op ? op : "";
+  g_put_buf.clear(); g_mm_base.clear();
+  std::string r;
+  if (o == "inspect") r = mm::inspect_json(data, base, 64);
+  else if (o.compare(0, 4, "run:") == 0) r = mm::run_json(o.substr(4), data, base);
+  else { g_err = "unknown micro-program op " + o; return nullptr; }
+  if (r.compare(0, 9, "{\"error\":") == 0) { Parser p(r); const J j = p.all(); g_err = j.at("error").s; return nullptr; }
+  return ret(r);
 }
 }  // extern "C"

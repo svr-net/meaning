@@ -638,9 +638,9 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   EQN(C({"help"}).rc, 0);
   std::string readme;  // the README states the same release and formats (the suite runs from the repository root)
   OK(cli::read_file("README.md", readme), "README.md");
-  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1)") != std::string::npos,
+  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) + ")") != std::string::npos,
      "README.md does not state version " + std::string(kReleaseVersion));
-  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1)\n");
+  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1, mmprog " + std::to_string(kMmprogVersion) + ")\n");
   GIT(d, "fsck", "--strict");
   OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
   rm(d); rm(e); rm(file); rm(d + "-ops.txt");
@@ -757,6 +757,239 @@ TEST("store: meaning-cli: capsules (JSON Lines and wire), capsule-check, rehydra
   EQS(S(b, "backend"), "cpu"); EQN(at(b, "runs").a.size(), 5);
   OK(every(at(b, "runs"), [](const J& r) { return D(r, "pass.f64") && D(r, "pass.f32") && D(r, "fused_steps") < D(r, "unfused_steps"); }));
   rm(d); rm(fj); rm(fw);
+}
+
+// ---- micro-programs (src/mmprog.cpp) through the store ----
+std::string mm_export(const std::string& spec) { const char* p = store_mmprog_export(spec.c_str()); return p ? std::string(p) : "error: " + err(); }
+std::string program_bytes(const std::string& env) { std::string w; cap::unb64(S(parse(env), "program"), w); return w; }
+void feed(const std::string& data) { store_import_begin(); store_put_chunk(data.data(), (int)data.size()); }
+J mm_import(const std::string& prog, const std::string& base = "") {
+  if (!base.empty()) { feed(base); store_mmprog_base(); }
+  return import_(prog);
+}
+J mm_read(const std::string& op, const std::string& prog, const std::string& base = "") {
+  if (!base.empty()) { feed(base); store_mmprog_base(); }
+  feed(prog);
+  const char* p = store_mmprog_read(op.c_str());
+  return p ? parse(p) : str("error: " + err());
+}
+std::string head_of(const std::string& repo) { return trim(GIT(repo, "rev-parse", "HEAD")); }
+TEST("store: micro-programs: a lossless-full program replays every version with the same commits; again adds nothing; micro-compact and damaged programs are refused; a failed import is rolled back") {
+  const std::string d = tmp("meaning-mm-"), e = tmp("meaning-mm2-"), f = tmp("meaning-mm3-"), g = tmp("meaning-mm4-");
+  OK(open(d), err());
+  for (auto& s : demo_ingest()) put(s[1], s[4]);
+  const std::string L = mm_export("{}"), C = mm_export(R"({"profile":"micro-compact"})"), Ljson = L;
+  const J lj = parse(L), cj = parse(C);
+  EQS(S(lj, "format"), "meaning-mmprog"); EQS(S(lj, "profile"), "lossless-full"); EQS(S(cj, "profile"), "micro-compact");
+  EQN(D(lj, "telemetry.capsules"), 16); EQN(D(lj, "telemetry.sources"), 16); EQN(D(cj, "telemetry.sources"), 0);
+  OK(D(lj, "telemetry.savings_vs_json_pct") >= 90 && D(cj, "telemetry.savings_vs_json_pct") >= 90, L.substr(0, 400));
+  const std::string lb = program_bytes(L), cb = program_bytes(C);
+  EQS(lb.substr(0, 4), "MMPG"); EQN(lb.size(), D(lj, "bytes"));
+  // Re-executed in every engine mode straight from the bytes (nothing stored).
+  EQ(at(mm_read("run:all", lb), "match"), "true");
+  EQ(at(mm_read("run:parity", cb), "match"), "true");
+  EQN(at(mm_read("inspect", L), "capsules").a.size(), 16);
+  close();
+  // Into an empty store: every version, with the same commits (same sources, times and messages).
+  OK(open(e), err());
+  J im = mm_import(lb);
+  EQN(D(im, "imported"), 16); EQN(D(im, "unchanged"), 0); EQN(D(im, "records_verified"), 16); EQN(D(im, "without_source"), 0);
+  EQS(S(im, "from.head"), head_of(d)); EQS(S(im, "commit"), head_of(d));
+  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
+  // Again, as the JSON envelope or as base64: nothing new.
+  J again = mm_import(Ljson), again64 = mm_import(cap::b64(lb));
+  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 16); EQN(D(again64, "unchanged"), 16);
+  // Refused whole, the branch as it was: micro-compact (no verbatim text), damaged, truncated, not a program.
+  const std::string before = head_of(e);
+  OK(re(S(mm_import(cb)), "micro-compact program cannot be imported"), S(mm_import(cb)));
+  std::string bad = lb; bad[bad.size() / 2] ^= 0x20;
+  OK(re(S(mm_import(bad)), "checksum mismatch"), S(mm_import(bad)));
+  OK(re(S(mm_import(lb.substr(0, lb.size() - 7))), "truncated micro-program"));
+  OK(re(S(mm_import("MMPG")), "truncated micro-program"));
+  OK(re(S(mm_import("not json at all\n")), "not a meaning snapshot or micro-program"));
+  EQS(head_of(e), before);
+  close();
+  GIT(e, "fsck", "--strict");
+  // A put that fails midway rolls the branch back: on a branch with history, and on an empty store (no ref left behind).
+  OK(open(f), err());
+  put("keep", "Checkout Service depends on Payment Gateway.");
+  const std::string keep = head_of(f);
+  g_import_fail_at = 5;
+  J failed = mm_import(lb);
+  g_import_fail_at = -1;
+  OK(re(S(failed), "failing as the test asked.*nothing imported: the branch is as it was"), S(failed));
+  EQS(head_of(f), keep);
+  EQN(nonempty(GIT(f, "log", "--format=%H")).size(), 1);
+  g_import_fail_at = 2;
+  J failed_snap = import_(([&] { close(); open(d); const std::string s = exported(); close(); open(f); return s; })());
+  g_import_fail_at = -1;
+  OK(re(S(failed_snap), "nothing imported"), S(failed_snap));
+  EQS(head_of(f), keep);
+  EQN(D(mm_import(lb), "imported"), 16);  // and then it imports
+  close();
+  OK(open(g), err());
+  g_import_fail_at = 3;
+  OK(re(S(mm_import(lb)), "nothing imported"));
+  g_import_fail_at = -1;
+  EQS(trim(GIT(g, "for-each-ref")), "");
+  EQN(D(mm_import(lb), "imported"), 16);
+  EQS(GIT(g, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
+  close();
+  GIT(f, "fsck", "--strict"); GIT(g, "fsck", "--strict");
+  rm(d); rm(e); rm(f); rm(g);
+}
+TEST("store: micro-programs: deltas across commits (since a commit, or from a base program) apply on import; a delta without its base is refused") {
+  const std::string d = tmp("meaning-mmd-"), e = tmp("meaning-mmd2-"), f = tmp("meaning-mmd3-");
+  OK(open(d), err());
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < 12; i++) put(demo[i][1], demo[i][4]);
+  const std::string c12 = head_of(d);
+  for (size_t i = 12; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
+  const std::string base = mm_export(R"({"at":")" + c12 + R"("})"), full = mm_export("{}"), delta = mm_export(R"({"since":")" + c12 + R"("})");
+  EQN(D(parse(base), "telemetry.capsules"), 12);
+  const J dj = parse(delta);
+  EQ(at(dj, "delta"), "true");
+  EQS(S(dj, "base_digest"), S(parse(base), "digest")); EQS(S(dj, "target_digest"), S(parse(full), "digest"));
+  OK(D(dj, "delta_bytes") * 5 < D(dj, "target_bytes"), delta.substr(0, 300));
+  feed(base); store_mmprog_base();
+  EQS(program_bytes(mm_export(R"({"delta":true})")), program_bytes(delta));  // the same delta from the base program
+  OK(re(mm_export(R"({"at":"0123456789012345678901234567890123456789"})"), "no such commit"));
+  EQ(at(mm_read("run:parity", program_bytes(delta), program_bytes(base)), "match"), "true");
+  close();
+  // The base first, then the delta: its base is the branch's own program, so no base needs giving.
+  OK(open(e), err());
+  EQN(D(mm_import(program_bytes(base)), "imported"), 12);
+  J dl = mm_import(program_bytes(delta));
+  EQN(D(dl, "imported"), 4); EQN(D(dl, "unchanged"), 12); EQ(at(dl, "from.delta"), "true");
+  EQS(GIT(e, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
+  close();
+  OK(open(f), err());
+  OK(re(S(mm_import(program_bytes(delta))), "this is a delta program, and the branch's own program is not its base"));
+  EQS(trim(GIT(f, "for-each-ref")), "");
+  EQN(D(mm_import(program_bytes(delta), program_bytes(base)), "imported"), 16);
+  EQS(GIT(f, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
+  close();
+  rm(d); rm(e); rm(f);
+}
+TEST("store: meaning-cli mmprog: export (binary, JSON, micro-compact, --at, --since, --base), import, inspect, run, delta, apply, demo, errors") {
+  const std::string d = tmp("meaning-cli-mm-"), e = tmp("meaning-cli-mm2-"), x = d + "-x";
+  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < demo.size(); i++) { EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0); if (i == 11) write_file(x + ".c12", trim(GIT(d, "rev-parse", "HEAD"))); }
+  std::string c12;
+  cli::read_file(x + ".c12", c12);
+  Cli ex = C(d, {"mmprog", "export", x + ".mmprog"});
+  EQN(ex.rc, 0); OK(re(ex.out, "^wrote [0-9]+ bytes to .*\n\\{\"profile\":\"lossless-full\""), ex.out);
+  EQN(C(d, {"mmprog", "export", "--json", x + ".json"}).rc, 0);
+  EQN(C(d, {"mmprog", "export", "--profile", "micro-compact", x + "-c.mmprog"}).rc, 0);
+  EQN(C(d, {"mmprog", "export", "--at", c12, x + "-12.mmprog"}).rc, 0);
+  EQN(C(d, {"mmprog", "export", "--since", c12, x + "-d.mmprog"}).rc, 0);
+  EQN(C(d, {"mmprog", "export", "--base", x + "-12.mmprog", x + "-d2.mmprog"}).rc, 0);
+  EQN(C(d, {"mmprog", "delta", x + "-12.mmprog", x + ".mmprog", x + "-d3.mmprog"}).rc, 0);
+  EQN(C(d, {"mmprog", "apply", x + "-12.mmprog", x + "-d.mmprog", x + "-applied.mmprog"}).rc, 0);
+  std::string full, dl, dl2, dl3, applied, js, stdout_bytes = C(d, {"mmprog", "export"}).out;
+  cli::read_file(x + ".mmprog", full); cli::read_file(x + "-d.mmprog", dl); cli::read_file(x + "-d2.mmprog", dl2); cli::read_file(x + "-d3.mmprog", dl3);
+  cli::read_file(x + "-applied.mmprog", applied); cli::read_file(x + ".json", js);
+  EQS(stdout_bytes, full);
+  OK(dl == dl2 && dl == dl3, "--since, --base and delta give the same delta");
+  OK(applied == full, "apply gives the full program byte for byte");
+  OK(dl.size() * 5 < full.size());
+  EQS(S(parse(js), "format"), "meaning-mmprog");
+  J ins = parse(C(d, {"mmprog", "inspect", x + ".json"}).out);
+  EQN(at(ins, "capsules").a.size(), 16); EQS(S(ins, "header.magic"), "MMPG");
+  for (auto file : {x + ".mmprog", x + "-c.mmprog"}) {
+    Cli run = C(d, {"mmprog", "run", "all", file});
+    EQN(run.rc, 0, file); EQ(at(parse(run.out), "match"), "true", file);
+  }
+  EQN(C(d, {"mmprog", "run", "parity", "--base", x + "-12.mmprog", x + "-d.mmprog"}).rc, 0);
+  // import: a new store gets the same history; again: unchanged; micro-compact and a delta without its base refused.
+  J im = parse(C(e, {"mmprog", "import", x + ".mmprog"}).out);
+  EQN(D(im, "imported"), 16);
+  EQS(GIT(e, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
+  EQN(D(parse(C(e, {"mmprog", "import"}, js).out), "unchanged"), 16);  // the envelope on stdin
+  Cli cc = C(e, {"mmprog", "import", x + "-c.mmprog"});
+  EQN(cc.rc, 1); OK(re(cc.err, "micro-compact program cannot be imported"), cc.err);
+  std::string bad = full; bad[bad.size() / 3] ^= 1;
+  write_file(x + "-bad.mmprog", bad);
+  Cli b = C(e, {"mmprog", "inspect", x + "-bad.mmprog"});
+  EQN(b.rc, 1); OK(re(b.err, "checksum mismatch"), b.err);
+  write_file(x + "-cut.mmprog", full.substr(0, full.size() / 2));
+  Cli t = C(e, {"mmprog", "import", x + "-cut.mmprog"});
+  EQN(t.rc, 1); OK(re(t.err, "truncated micro-program"), t.err);
+  EQN(C(e, {"mmprog", "export", "--profile", "tiny"}).rc, 2);
+  EQN(C(e, {"mmprog", "frobnicate"}).rc, 2);
+  Cli demo_run = C(e, {"mmprog", "demo"});
+  EQN(demo_run.rc, 0); EQ(at(parse(demo_run.out), "ok"), "true");
+  rm(d); rm(e);
+  for (auto sfx : {".c12", ".mmprog", ".json", "-c.mmprog", "-12.mmprog", "-d.mmprog", "-d2.mmprog", "-d3.mmprog", "-applied.mmprog", "-bad.mmprog", "-cut.mmprog"}) std::remove((x + sfx).c_str());
+}
+// The long FineWeb-Edu documents (tests/data/fineweb-edu-large, 30-110 KB each) end to end: stored one commit each, through the
+// store's API and through meaning-cli, exported as one lossless-full program, imported into new stores with the same commits,
+// again with nothing new; a delta of the last four onto a store of the first four; snapshots agree with the programs.
+TEST("store: long FineWeb-Edu documents: stored, exported as one program, imported into new stores with the same commits; a delta adds the rest; meaning-cli too") {
+  const auto L = check::read_fineweb_large();
+  if (L.empty()) {
+    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
+    OK(!(req && *req == '1'), "MEANING_REQUIRE_FINEWEB=1, and there are no long documents");
+    printf("  (no long FineWeb-Edu documents: skipped)\n");
+    return;
+  }
+  const std::string d = tmp("meaning-lg-"), e = tmp("meaning-lg2-"), f = tmp("meaning-lg3-");
+  size_t raw = 0;
+  OK(open(d), err());
+  std::string c4;
+  for (size_t i = 0; i < L.size(); i++) {
+    put("fineweb-large/" + L[i].second, L[i].first);
+    raw += L[i].first.size();
+    if (i == 3) c4 = head_of(d);
+  }
+  EQN(nonempty(GIT(d, "log", "--format=%H")).size(), L.size());
+  const std::string full = mm_export("{}"), base = mm_export(R"({"at":")" + c4 + R"("})"), delta = mm_export(R"({"since":")" + c4 + R"("})");
+  const std::string snap = exported();
+  const J t = at(parse(full), "telemetry");
+  EQN(D(t, "capsules"), L.size()); EQN(D(t, "sources"), L.size()); EQN(D(t, "raw_source_bytes"), raw);
+  const std::string fb = program_bytes(full), bb = program_bytes(base), db = program_bytes(delta);
+  OK(fb.size() < raw, std::to_string(fb.size()) + " program bytes for " + std::to_string(raw) + " bytes of text");
+  OK(D(t, "savings_vs_json_pct") > 90, js(t));
+  OK(db.size() * 3 < fb.size() * 2, std::to_string(db.size()) + " delta bytes for a " + std::to_string(fb.size()) + "-byte program");
+  EQ(at(mm_read("run:all", fb), "match"), "true");
+  EQ(at(mm_read("run:parity", db, bb), "match"), "true");
+  printf("  %zu documents, %zu bytes of text: program %zu bytes, delta of the last %zu %zu bytes, snapshot %zu bytes\n", L.size(), raw, fb.size(), L.size() - 4, db.size(), snap.size());
+  close();
+  // A new store from the program: every version, the same commits; again, nothing new.
+  OK(open(e), err());
+  J im = mm_import(fb);
+  EQN(D(im, "imported"), L.size()); EQN(D(im, "records_verified"), L.size());
+  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
+  EQN(D(mm_import(fb), "unchanged"), L.size());
+  EQS(GIT(e, "ls-tree", "-r", "HEAD"), GIT(d, "ls-tree", "-r", "HEAD"));  // every source and record blob, byte for byte
+  close();
+  GIT(e, "fsck", "--strict");
+  // The first four from the base program, the rest from the delta (its base is the branch's own program).
+  OK(open(f), err());
+  EQN(D(mm_import(bb), "imported"), 4);
+  J dl = mm_import(db);
+  EQN(D(dl, "imported"), L.size() - 4); EQN(D(dl, "unchanged"), 4); EQ(at(dl, "from.delta"), "true");
+  EQS(GIT(f, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
+  close();
+  // meaning-cli: put each document from stdin, export, import into a new directory: the same history; run every mode.
+  const std::string g = tmp("meaning-lg-cli-"), h = tmp("meaning-lg-cli2-"), x = g + "-x";
+  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  for (auto& doc : L) EQN(C(g, {"put", "fineweb-large/" + doc.second}, doc.first).rc, 0, doc.second);
+  EQN(C(g, {"mmprog", "export", x + ".mmprog"}).rc, 0);
+  std::string prog;
+  cli::read_file(x + ".mmprog", prog);
+  EQN(D(parse(C(g, {"mmprog", "inspect", x + ".mmprog"}).out), "telemetry.raw_source_bytes"), raw);
+  EQN(prog.size() / 1000, fb.size() / 1000, "the same program but for its commits and times");
+  Cli run = C(g, {"mmprog", "run", "all", x + ".mmprog"});
+  EQN(run.rc, 0); EQ(at(parse(run.out), "match"), "true");
+  J ci = parse(C(h, {"mmprog", "import", x + ".mmprog"}).out);
+  EQN(D(ci, "imported"), L.size());
+  EQS(GIT(h, "log", "--format=%H"), GIT(g, "log", "--format=%H"));
+  EQN(D(parse(C(h, {"mmprog", "import", x + ".mmprog"}).out), "unchanged"), L.size());
+  GIT(h, "fsck", "--strict");
+  rm(d); rm(e); rm(f); rm(g); rm(h);
+  std::remove((x + ".mmprog").c_str());
 }
 }  // namespace store_test
 

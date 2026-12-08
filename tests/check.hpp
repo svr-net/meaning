@@ -163,6 +163,8 @@ inline std::vector<std::pair<std::string, std::string>> read_dir(const std::stri
 }
 inline std::string& data_dir() { static std::string d = getenv("MEANING_TEST_DATA") ? getenv("MEANING_TEST_DATA") : "tests/data"; return d; }
 inline std::vector<std::pair<std::string, std::string>> read_fineweb() { return read_dir(data_dir() + "/fineweb-edu", ".txt"); }
+// The long FineWeb-Edu documents (8 of 8,000 tokens or more; make fineweb-cache writes them): empty when they were not fetched.
+inline std::vector<std::pair<std::string, std::string>> read_fineweb_large() { return read_dir(data_dir() + "/fineweb-edu-large", ".txt"); }
 
 // Runs every test whose name contains one of the arguments (all with none). Exit status: the number of failed checks, capped.
 inline int main(int argc, char** argv, const char* suite) {

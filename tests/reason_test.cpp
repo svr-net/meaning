@@ -1146,6 +1146,7 @@ TEST("reason: version: the release (semantic versioning) and the formats this bu
   EQS(S(o[0], "release"), kReleaseVersion);
   OK(re(S(o[0], "release"), "^[0-9]+\\.[0-9]+\\.[0-9]+$"), S(o[0], "release"));
   EQS(S(o[0], "analyzer"), kAnalyzerVersion); EQS(S(o[0], "schema"), kSchemaVersion); EQN(D(o[0], "snapshot"), 1);
+  EQN(D(o[0], "mmprog"), kMmprogVersion);
 }
 
 }  // namespace reason_test

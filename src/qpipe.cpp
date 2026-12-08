@@ -86,7 +86,9 @@ const char* const kMaskNames[] = {"active", "supersedes", "superseded", "conflic
                                   "discounted", "below_threshold", "breach_definite", "breach_possible", "rule_breached", "reached",
                                   "invalidated", "retracted", "introduced", "", "", "", "", "fork", "resolved_by_branch"};
 const int kMaskBits = 22;
-const uint32_t kInputs = M_ACTIVE | M_RETRACTED | M_FORK;  // set by the plan; the passes set the rest
+const int kBranchShift = 24;          // bits 24-27: a branch capsule's branch (1-15; 0 on main)
+const uint32_t M_BRANCH = 0xfu << kBranchShift;
+const uint32_t kInputs = M_ACTIVE | M_RETRACTED | M_FORK | M_BRANCH;  // set by the plan; the passes set the rest
 // Work words.
 const uint32_t W_HASH = 0, W_CAPS = 2, W_SUM = 4, W_INTRODUCED = W_SUM + 24, W_RESOLVED = W_SUM + 25, W_HEAD = W_SUM + 32;
 
@@ -849,11 +851,24 @@ Run execute(const std::string& bytes) {
 // ---------------------------------------------------------------- building a plan from the knowledge
 struct Options {
   std::string whatif, counterfactual;
+  std::vector<std::string> counterfactuals;  // branches of main in the one plan (counterfactual is the first), then the fork
   bool fork = false, fuse = true, verify = false, timings = true, history = true;
   double threshold = 0.5;
   uint32_t budget = kDefaultBudget;
   int citations = 6, sweep = 0;
+  // The reach walk (select's reachable_from): from this entity (else the what-if entity), over these predicates and direction.
+  std::string reach_entity, reach_preds = kImpactPreds, reach_dir = "affected";
+  int reach_hops = kMaxHops;
+  // Adaptive parametrisation of the guardrail products (off: the fixed layout, 8 factors per chunk on one register width).
+  // Its configured thresholds: the relative margin from every amplitude boundary beyond which a lane's factors may fuse, and
+  // the least binary exponent a chunk's product may reach in f32 before the chunk is split (no underflow).
+  bool adaptive = false;
+  double ad_margin = 1e-3;
+  int ad_min_log2 = -60;
+  int ad_traces = 12;  // the traces a report shows (all are counted and digested)
+  uint32_t ad_merge = 1024;  // a register width whose lanes would save fewer amplitudes than this runs at the next wider one
 };
+const size_t kMaxBranches = 15;  // a capsule's branch index is 4 bits of its mask
 bool parse_options(const std::string& s, Options& o, std::string& why) {
   const std::string in = s.empty() ? "{}" : s;
   Parser p(in);
@@ -861,8 +876,35 @@ bool parse_options(const std::string& s, Options& o, std::string& why) {
   if (!p.ok || j.t != 'o') { why = "options are not a JSON object"; return false; }
   if (j.at("whatif").t == 's') o.whatif = j.at("whatif").s;
   if (j.at("counterfactual").t == 's') o.counterfactual = j.at("counterfactual").s;
+  if (!o.counterfactual.empty()) o.counterfactuals.push_back(o.counterfactual);
+  if (j.at("counterfactuals").t == 'a')
+    for (auto& x : j.at("counterfactuals").a) {
+      if (x.t != 's' || x.s.empty()) { why = "counterfactuals is a list of preset:<id> or <ref>\\t<text>"; return false; }
+      o.counterfactuals.push_back(x.s);
+    }
   if (j.at("fork").t == 'b') o.fork = j.at("fork").d != 0;
+  if (o.counterfactuals.size() + o.fork > kMaxBranches) { why = "at most 15 branches in one plan"; return false; }
+  const J& r = j.at("reach");
+  if (r.t == 'o') {
+    if (r.at("entity").t == 's') o.reach_entity = r.at("entity").s;
+    if (r.at("predicates").t == 's') o.reach_preds = r.at("predicates").s;
+    if (r.at("direction").t == 's') o.reach_dir = r.at("direction").s;
+    if (r.at("max_hops").t == 'd') o.reach_hops = (int)r.at("max_hops").d;
+    if (o.reach_dir != "out" && o.reach_dir != "in" && o.reach_dir != "both" && o.reach_dir != "affected") { why = "reach direction is out, in, both or affected"; return false; }
+    if (o.reach_hops < 1 || o.reach_hops > 15) { why = "reach max_hops must be 1 to 15"; return false; }
+  }
   if (j.at("fuse").t == 'b') o.fuse = j.at("fuse").d != 0;
+  const J& ad = j.at("adaptive");
+  if (ad.t == 'b') o.adaptive = ad.d != 0;
+  else if (ad.t == 'o') {
+    o.adaptive = ad.at("enabled").t != 'b' || ad.at("enabled").d != 0;
+    if (ad.at("margin").t == 'd') o.ad_margin = ad.at("margin").d;
+    if (ad.at("min_log2").t == 'd') o.ad_min_log2 = (int)ad.at("min_log2").d;
+    if (ad.at("merge_below").t == 'd') o.ad_merge = (uint32_t)std::max(0.0, std::min(1048576.0, ad.at("merge_below").d));
+    if (ad.at("traces").t == 'd') o.ad_traces = std::max(0, std::min(4096, (int)ad.at("traces").d));
+    if (!(o.ad_margin >= 1e-6 && o.ad_margin <= 0.5)) { why = "adaptive margin must be 1e-6 to 0.5"; return false; }
+    if (o.ad_min_log2 < -120 || o.ad_min_log2 > -8) { why = "adaptive min_log2 must be -120 to -8"; return false; }
+  } else if (ad.t != 'n') { why = "adaptive is true, false or {margin, min_log2}"; return false; }
   if (j.at("verify").t == 'b') o.verify = j.at("verify").d != 0;
   if (j.at("timings").t == 'b') o.timings = j.at("timings").d != 0;
   if (j.at("history").t == 'b') o.history = j.at("history").d != 0;
@@ -879,13 +921,31 @@ bool parse_options(const std::string& s, Options& o, std::string& why) {
 }
 struct Cap { const Fact* f; int branch; };
 struct GuardLane { uint32_t cap; int branch; double base, raw; size_t factors, chunks; };
+// What the adaptive parametrisation decided for a plan: per rule counts, the register widths, what the fixed layout would have
+// run, the memo's use, and the traces (each decision with the inputs it read and the capsule it is about).
+struct Adapt {
+  size_t lanes = 0, coarse = 0, full = 0, none = 0, pruned = 0, splits = 0, chunks_fixed = 0, chunks = 0, segments = 0, hits = 0, misses = 0;
+  uint64_t amps_fixed = 0, amps = 0;
+  int alpha_min = 0, n_fixed = 0;
+  std::map<int, size_t> neff;
+  std::map<std::string, size_t> by_rule;
+  std::vector<std::string> traces;
+  uint64_t digest = 1469598103934665603ULL;
+};
 struct RuleLane { const Fact *r, *s; const Qty* sq; uint32_t out_word; int branch; uint32_t expect; };
 struct ConfLane { const Fact *a, *b; uint32_t out_word; int branch; std::string key; uint32_t expect_status; };
 struct Built {
   std::string bytes, error;
   uint64_t hash = 0;
   Options opt;
-  std::shared_ptr<KB> forkkb;           // the branch (a copy, kept alive with the plan)
+  std::string spec;   // the options as given, and the knowledge they were built on (kb_fingerprint)
+  uint64_t fp = 0;
+  std::shared_ptr<KB> forkkb;           // the first branch (a copy, kept alive with the plan)
+  std::vector<std::shared_ptr<KB>> branches;  // every branch, in order: counterfactuals, then the fork
+  std::vector<std::string> branch_labels;
+  // Per branch (index 1 on): its gate counters (introduced, resolved) in the work buffer, and what the classical preview says.
+  std::vector<uint32_t> gate_word;
+  std::vector<size_t> branch_intro, branch_resolved, branch_cintro, branch_cres;
   KB* main = nullptr;
   std::vector<Cap> caps;
   std::unordered_map<const Fact*, uint32_t> cap_of;
@@ -893,6 +953,7 @@ struct Built {
   std::vector<uint32_t> expect;         // the masks the classical reasoner implies
   std::vector<std::pair<int, uint32_t>> row_key;  // per decision row: kernel, input pattern
   std::vector<GuardLane> guards;
+  Adapt ad;
   std::vector<RuleLane> rules;
   std::vector<ConfLane> confs;
   struct PairLane { const Fact *a, *b; uint32_t dec_word; bool b_newer; int branch; };
@@ -905,6 +966,7 @@ struct Built {
   uint32_t status0 = 0;        // the STATUS table's first row word
   size_t pair_lanes = 0, cf_lanes = 0, skipped_lanes = 0, lanes_recorded = 0;
   std::string root;                     // the what-if entity
+  std::string reach_root;               // where the reach walk starts (the what-if entity unless the options name another)
   int root_node = -1;
   size_t whatif_candidates = 0, whatif_listed = 0;  // statements whose product may change; those impact.invalidate lists (rounded)
   std::vector<std::string> node_names;
@@ -1010,37 +1072,113 @@ void circuit_stage(Built& B, std::vector<KernelSeg>& ks) {
     }
   }
 }
-// Guard lanes: each a statement's confidence and guardrail factors, 8 per chunk; one item per chunk.
-struct GuardSpec { uint32_t cap; int branch; double base; std::vector<Reason> rs; uint32_t obs; };
-void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
+// Guard lanes: each a statement's confidence and guardrail factors, one item per chunk. Fixed layout: 8 factors per chunk, every
+// lane on one register width. Adaptive (Options::adaptive): see adapt_lane.
+struct GuardSpec {
+  uint32_t cap; int branch; double base; std::vector<Reason> rs; uint32_t obs;
+  bool coarse = false;   // adaptive: far from every boundary (resolution)
+  std::string why;       // adaptive: the rule that set the resolution
+  const Fact* f = nullptr;
+};
+// A lane's circuit: per chunk, one matrix per wire (wire 0 the confidence on the first chunk, |1> on the others), and the gates
+// the logical circuit has (the confidence and one rotation per factor, fused or not).
+struct LaneCircuit { std::vector<std::vector<M2>> chunks; size_t gates = 0; };
+
+// Adaptive parameters: pure functions of the lane's factors, the capsule's classical flags, the pass context and the configured
+// thresholds. No state is read but the arguments; the memo only saves recomputing what the same key gives.
+//  - n_eff: a factor of exactly 1 (no discount) is pruned; the register is 1 + the widest chunk, so lanes run on the width they need.
+//  - alpha_eff: a chunk is split before its product (the first with the confidence) would fall below 2^min_log2, so no chunk's
+//    |amplitude|^2 leaves f32's normal range; the product's binary exponent (frexp) is carried across chunks.
+//  - resolution: far from every boundary, each chunk's factors fuse into one rotation (cos^2 = their product); at or near one
+//    (the threshold, the discount boundary, a conflict, a rule breach, a what-if lane) every factor keeps its own exact angle.
+struct LaneParams {
+  struct Wire { int reason = -1; double factor = 1; };  // reason >= 0: rs[reason]'s exact angle; else a fused factor
+  std::vector<std::vector<Wire>> chunks;
+  int n_eff = 1, alpha_eff = 0;
+  size_t pruned = 0, splits = 0;
+};
+LaneParams adapt_lane(double base, const std::vector<Reason>& rs, bool coarse, int min_log2) {
+  LaneParams L;
+  const double floor = std::ldexp(1.0, min_log2);
+  std::vector<LaneParams::Wire> cur;
+  double p = base, l2 = std::log2(std::max(base, 1e-300));
+  for (size_t i = 0; i < rs.size(); i++) {
+    if (qr::discount_angle(rs[i]).sin2() == 0) { L.pruned++; continue; }
+    const double f = rs[i].factor;
+    l2 += std::log2(std::max(f, 1e-300));
+    const bool wide = !coarse && cur.size() >= qr::kChunk, under = !cur.empty() && p * f < floor;
+    if (wide || under) { L.splits += under; L.chunks.push_back(cur); cur.clear(); p = 1; }
+    cur.push_back({(int)i, f});
+    p *= f;
+  }
+  L.chunks.push_back(cur);
+  if (coarse)
+    for (auto& c : L.chunks)
+      if (c.size() > 1) { double q = 1; for (auto& w : c) q *= w.factor; c = {{-1, q}}; }
+  for (auto& c : L.chunks) L.n_eff = std::max(L.n_eff, 1 + (int)c.size());
+  L.alpha_eff = (int)std::floor(l2) + 1;  // frexp's exponent of base * every factor
+  return L;
+}
+uint64_t fnv(uint64_t h, const void* p, size_t n) { const unsigned char* c = (const unsigned char*)p; for (size_t i = 0; i < n; i++) h = (h ^ c[i]) * 1099511628211ULL; return h; }
+uint64_t fnv(uint64_t h, const std::string& s) { h = fnv(h, s.data(), s.size()); return fnv(h, "\x1f", 1); }
+uint64_t fnv(uint64_t h, double d) { return fnv(h, &d, sizeof d); }
+
+// Memoized parameter sets: (capsule hash, n_eff, alpha_eff, pass mask) and the digest of the parameters themselves (a guardrail
+// depends on more than its capsule: the statements around it), so a key always gives the same circuit. Reused across plans,
+// commits and branches: a capsule unchanged since the last plan reuses its compiled rotations.
+struct MemoKey {
+  uint64_t capsule, params; int n_eff, alpha_eff; uint32_t pass_mask;
+  bool operator<(const MemoKey& o) const { return std::tie(capsule, params, n_eff, alpha_eff, pass_mask) < std::tie(o.capsule, o.params, o.n_eff, o.alpha_eff, o.pass_mask); }
+};
+std::mutex g_memo_mu;
+std::map<MemoKey, std::shared_ptr<const LaneCircuit>> g_memo;
+const size_t kMemoMax = 8192;
+void memo_clear() { std::lock_guard<std::mutex> lock(g_memo_mu); g_memo.clear(); }
+size_t memo_size() { std::lock_guard<std::mutex> lock(g_memo_mu); return g_memo.size(); }
+
+// The capsule a statement belongs to: its id and record id when the store holds it, and a hash of what identifies the statement.
+uint64_t capsule_hash(const Fact* f) {
+  if (!f) return 0;
+  uint64_t h = 1469598103934665603ULL;
+  for (const std::string* x : {&f->source, &f->commit, &f->id, &f->text}) h = fnv(h, *x);
+  return h;
+}
+std::string prov_link(const Fact* f) {
+  if (!f) return "null";
+  std::string o = "{\"statement_id\":" + jquote(f->id) + ",\"source_id\":" + jquote(f->source) + ",\"commit_sha\":" + jquote(f->commit);
+  const auto& idx = qr::capsule_index();
+  auto it = idx.find(f->source + "\x1f" + f->commit);
+  if (it != idx.end()) o += ",\"capsule_id\":" + jquote(it->second.id) + ",\"record_id\":" + jquote(it->second.record_id);
+  else o += ",\"capsule_id\":null,\"record_id\":null";
+  return o + "}";
+}
+void trace(Adapt& A, const std::string& rule, const std::string& json) {
+  A.by_rule[rule]++;
+  A.digest = fnv(A.digest, json);
+  if (A.traces.size() < 4096) A.traces.push_back(json);
+}
+
+// Lanes `ids` of gs on registers of n wires, as many lanes per run as the amplitude budget holds.
+void guard_runs(Built& B, std::vector<GuardSpec>& gs, const std::vector<size_t>& ids, int n, const std::vector<std::shared_ptr<const LaneCircuit>>& circ) {
   Builder& b = B.b;
-  if (gs.empty()) return;
-  size_t maxr = 1;
-  for (auto& g : gs) maxr = std::max(maxr, std::min<size_t>(g.rs.size(), qr::kChunk));
-  const int n = 1 + (int)maxr;
   const uint32_t per_chunk = std::max<uint32_t>(1, b.budget >> n);
-  const M2 I{1, 0, 0, 1}, X = qpu::matrix(qpu::G1(qpu::X, 0));
   size_t at = 0;
   b.segments++;
-  while (at < gs.size()) {
-    // the lanes whose chunks fit in this run
+  while (at < ids.size()) {
     std::vector<std::vector<M2>> wm(n);
     std::vector<uint32_t> lane_words;
     uint32_t items = 0;
-    size_t first_lane = at;
-    while (at < gs.size()) {
-      const auto& g = gs[at];
-      const uint32_t nch = (uint32_t)std::max<size_t>(1, (g.rs.size() + qr::kChunk - 1) / qr::kChunk);
+    const size_t first_lane = at;
+    while (at < ids.size()) {
+      const auto& g = gs[ids[at]];
+      const LaneCircuit& lc = *circ[ids[at]];
+      const uint32_t nch = (uint32_t)lc.chunks.size();
       if (items && items + nch > per_chunk) break;
       int te;
       const float tm = std::frexp((float)(g.base * (1 - 1e-4)), &te);
       lane_words.insert(lane_words.end(), {items, nch, 1u, g.cap, fbits(tm), (uint32_t)te, g.obs, (uint32_t)g.branch});
-      size_t i = 0;
-      for (uint32_t c = 0; c < nch; c++) {
-        wm[0].push_back(c == 0 ? qpu::matrix(qpu::GA(qpu::RY, 0, qr::sine_angle(g.base))) : X);
-        for (int w = 1; w < n; w++) wm[w].push_back(i < g.rs.size() && (size_t)(w - 1) < qr::kChunk ? qpu::matrix(qpu::GA(qpu::RY, 0, qr::discount_angle(g.rs[i++]))) : I);
-        b.raw_gates += 1 + std::min(qr::kChunk, g.rs.size() - std::min(g.rs.size(), (size_t)c * qr::kChunk));
-      }
+      for (auto& ch : lc.chunks) for (int w = 0; w < n; w++) wm[w].push_back(w < (int)ch.size() ? ch[w] : M2{1, 0, 0, 1});
+      b.raw_gates += lc.gates;
       items += nch;
       at++;
     }
@@ -1061,6 +1199,146 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
   }
 }
 
+void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
+  if (gs.empty()) return;
+  size_t maxr = 1;
+  for (auto& g : gs) maxr = std::max(maxr, std::min<size_t>(g.rs.size(), qr::kChunk));
+  const int nfix = 1 + (int)maxr;
+  const M2 I{1, 0, 0, 1}, X = qpu::matrix(qpu::G1(qpu::X, 0));
+  std::vector<std::shared_ptr<const LaneCircuit>> circ(gs.size());
+  if (!B.opt.adaptive) {
+    // The fixed layout: 8 factors per chunk, every lane padded to the widest.
+    for (size_t l = 0; l < gs.size(); l++) {
+      const auto& g = gs[l];
+      auto lc = std::make_shared<LaneCircuit>();
+      const uint32_t nch = (uint32_t)std::max<size_t>(1, (g.rs.size() + qr::kChunk - 1) / qr::kChunk);
+      size_t i = 0;
+      for (uint32_t c = 0; c < nch; c++) {
+        std::vector<M2> ch(nfix);
+        ch[0] = c == 0 ? qpu::matrix(qpu::GA(qpu::RY, 0, qr::sine_angle(g.base))) : X;
+        for (int w = 1; w < nfix; w++) ch[w] = i < g.rs.size() && (size_t)(w - 1) < qr::kChunk ? qpu::matrix(qpu::GA(qpu::RY, 0, qr::discount_angle(g.rs[i++]))) : I;
+        lc->gates += 1 + std::min(qr::kChunk, g.rs.size() - std::min(g.rs.size(), (size_t)c * qr::kChunk));
+        lc->chunks.push_back(std::move(ch));
+      }
+      circ[l] = lc;
+    }
+    std::vector<size_t> ids(gs.size());
+    for (size_t l = 0; l < gs.size(); l++) ids[l] = l;
+    guard_runs(B, gs, ids, nfix, circ);
+    return;
+  }
+  // Adaptive: each lane's parameters (pure), its circuit from the memo or compiled once, lanes grouped by register width.
+  Adapt& A = B.ad;
+  A.n_fixed = nfix;
+  std::map<int, std::vector<size_t>> by_width;
+  std::vector<int> neffs;
+  std::vector<size_t> nchunks;
+  std::vector<std::string> heads;
+  for (size_t l = 0; l < gs.size(); l++) {
+    const auto& g = gs[l];
+    const LaneParams L = adapt_lane(g.base, g.rs, g.coarse, B.opt.ad_min_log2);
+    const size_t fixed_chunks = std::max<size_t>(1, (g.rs.size() + qr::kChunk - 1) / qr::kChunk);
+    A.lanes++; A.pruned += L.pruned; A.splits += L.splits;
+    A.chunks_fixed += fixed_chunks; A.chunks += L.chunks.size();
+    A.amps_fixed += (uint64_t)fixed_chunks << nfix;
+    A.neff[L.n_eff]++;
+    A.alpha_min = std::min(A.alpha_min, L.alpha_eff);
+    const bool fused = g.coarse && L.n_eff < 1 + (int)(g.rs.size() - L.pruned);
+    const char* res = L.n_eff == 1 ? "none" : g.coarse ? "coarse" : "full";
+    (L.n_eff == 1 ? A.none : g.coarse ? A.coarse : A.full)++;
+    // The key: the capsule, the parameters (confidence, each wire's angle or fused factor), n_eff, alpha_eff and the pass mask
+    // (bit 0: main's guardrail pass, bit 1: the what-if pass, bit 2: fused).
+    uint64_t ph = fnv(1469598103934665603ULL, g.base);
+    for (auto& c : L.chunks) {
+      ph = fnv(ph, std::string("|"));
+      for (auto& w : c) {
+        if (w.reason >= 0) { const qpu::Angle a = qr::discount_angle(g.rs[w.reason]); ph = fnv(ph, &a.kind, 1); ph = fnv(ph, (double)a.p); ph = fnv(ph, (double)a.q); ph = fnv(ph, (double)a.k2); ph = fnv(ph, (double)a.k10); ph = fnv(ph, a.w); }
+        else ph = fnv(ph, w.factor);
+      }
+    }
+    const uint32_t pass_mask = (g.branch == 0 ? 1u : 2u) | (fused ? 4u : 0u);
+    const MemoKey key{capsule_hash(g.f), ph, L.n_eff, L.alpha_eff, pass_mask};
+    std::shared_ptr<const LaneCircuit> lc;
+    {
+      std::lock_guard<std::mutex> lock(g_memo_mu);
+      auto it = g_memo.find(key);
+      if (it != g_memo.end()) lc = it->second;
+    }
+    if (lc) A.hits++;
+    else {
+      A.misses++;
+      auto c = std::make_shared<LaneCircuit>();
+      c->gates = 1 + g.rs.size();
+      for (size_t k = 0; k < L.chunks.size(); k++) {
+        std::vector<M2> ch(L.n_eff, I);
+        ch[0] = k == 0 ? qpu::matrix(qpu::GA(qpu::RY, 0, qr::sine_angle(g.base))) : X;
+        for (size_t w = 0; w < L.chunks[k].size(); w++) {
+          const auto& x = L.chunks[k][w];
+          qpu::Angle fused;
+          fused.kind = 'c'; fused.p = 1; fused.q = 1; fused.w = x.factor;
+          ch[w + 1] = qpu::matrix(qpu::GA(qpu::RY, 0, x.reason >= 0 ? qr::discount_angle(g.rs[x.reason]) : fused));
+        }
+        c->chunks.push_back(std::move(ch));
+      }
+      lc = c;
+      std::lock_guard<std::mutex> lock(g_memo_mu);
+      if (g_memo.size() >= kMemoMax) g_memo.clear();
+      g_memo[key] = lc;
+    }
+    circ[l] = lc;
+    by_width[L.n_eff].push_back(l);
+    // The traces: every decision, the inputs it read, the capsule it is about.
+    const std::string head = "{\"lane\":" + std::to_string(l) + ",\"capsule\":" + std::to_string(g.cap) + ",\"pass\":\"" + (g.branch == 0 ? "guardrails" : "what-if") + "\",\"provenance\":" + prov_link(g.f);
+    trace(A, "resolution", head + ",\"rule\":\"resolution\",\"chosen\":\"" + res + "\",\"why\":" + jquote(g.why) + ",\"inputs\":{\"factors\":" + std::to_string(g.rs.size()) +
+                               ",\"margin\":" + jnum(B.opt.ad_margin) + ",\"threshold\":" + jnum(B.opt.threshold) + "}}");
+    neffs.push_back(L.n_eff);
+    nchunks.push_back(L.chunks.size());
+    heads.push_back(head);
+    trace(A, "n_eff", head + ",\"rule\":\"n_eff\",\"chosen\":" + std::to_string(L.n_eff) + ",\"inputs\":{\"factors\":" + std::to_string(g.rs.size()) + ",\"pruned\":" + std::to_string(L.pruned) +
+                          ",\"fused\":" + (fused ? "true" : "false") + ",\"fixed_width\":" + std::to_string(nfix) + ",\"chunks\":" + std::to_string(L.chunks.size()) + ",\"fixed_chunks\":" + std::to_string(fixed_chunks) + "}}");
+    if (L.splits || L.alpha_eff < B.opt.ad_min_log2)
+      trace(A, "alpha_eff", head + ",\"rule\":\"alpha_eff\",\"chosen\":" + std::to_string(L.alpha_eff) + ",\"inputs\":{\"min_log2\":" + std::to_string(B.opt.ad_min_log2) +
+                                ",\"splits\":" + std::to_string(L.splits) + ",\"chunks\":" + std::to_string(L.chunks.size()) + "}}");
+  }
+  // Register widths: a group whose lanes would save fewer amplitudes than ad_merge (a dispatch costs more) runs at the next
+  // wider width, its rotations padded with identities.
+  std::vector<std::pair<int, std::vector<size_t>>> groups(by_width.begin(), by_width.end());
+  for (size_t i = 0; i + 1 < groups.size();) {
+    uint64_t items = 0;
+    for (size_t l : groups[i].second) items += nchunks[l];
+    const uint64_t saved = items * ((1ull << groups[i + 1].first) - (1ull << groups[i].first));
+    if (saved < B.opt.ad_merge) {
+      auto& to = groups[i + 1].second;
+      to.insert(to.end(), groups[i].second.begin(), groups[i].second.end());
+      std::sort(to.begin(), to.end());
+      trace(A, "register", "{\"rule\":\"register\",\"width\":" + std::to_string(groups[i].first) + ",\"runs_at\":" + std::to_string(groups[i + 1].first) +
+                               ",\"inputs\":{\"lanes\":" + std::to_string(groups[i].second.size()) + ",\"chunks\":" + std::to_string(items) + ",\"amplitudes_saved\":" + std::to_string(saved) +
+                               ",\"merge_below\":" + std::to_string(B.opt.ad_merge) + "}}");
+      groups.erase(groups.begin() + i);
+    } else i++;
+  }
+  for (auto& [n, ids] : groups) {
+    for (size_t l : ids) A.amps += (uint64_t)nchunks[l] << n;
+    guard_runs(B, gs, ids, n, circ);
+    A.segments++;
+  }
+}
+
+// A guard lane's resolution (adaptive), from the capsule's classical flags, the pass context and the configured margin: coarse
+// only far from every boundary an amplitude decides (the threshold, the discount boundary) and outside every boundary the
+// classical reasoner decides (a conflict, a rule breach, a what-if lane, whose invalidation compares two lanes bit for bit).
+bool far_from_boundaries(const GuardSpec& g, uint32_t expect, bool whatif, const Options& o, std::string& why) {
+  if (whatif) { why = "what-if boundary: the capsule's main and what-if products are compared bit for bit"; return false; }
+  if (expect & (M_CONFLICT | M_DEFINITE | M_POSSIBLE | M_RULE_BREACHED)) { why = "conflict or rule boundary: the capsule is in a conflict or a rule breach"; return false; }
+  double prod = 1;
+  for (auto& r : g.rs) prod *= r.factor;
+  const double raw = g.base * prod, thr = o.threshold;
+  if (thr > 0 && std::fabs(raw - thr) <= o.ad_margin * thr) { why = "threshold boundary: the product is within the margin of the threshold"; return false; }
+  if (prod < 1 && std::fabs(prod - (1 - 1e-4)) <= o.ad_margin) { why = "discount boundary: the factors' product is within the margin of 1 - 1e-4"; return false; }
+  why = "far from every boundary: |product - threshold| > margin * threshold, no conflict, rule breach or what-if lane";
+  return true;
+}
+
 std::shared_ptr<Built> build(const Options& opt) {
   auto Bp = std::make_shared<Built>();
   Built& B = *Bp;
@@ -1069,26 +1347,32 @@ std::shared_ptr<Built> build(const Options& opt) {
   Builder& b = B.b;
   b.verify = opt.verify; b.fuse = opt.fuse; b.budget = opt.budget;
   B.main = &g_kb;
-  // The branch: a hypothesis on a copy of main (as capsule.counterfactual does), or the store's fork.
-  if (!opt.counterfactual.empty()) {
-    std::string ref = opt.counterfactual, text;
+  // The branches: hypotheses, each on a copy of main (as capsule.counterfactual does), then the store's fork. One plan holds
+  // main and every branch: main's capsules are uploaded once, whatever the number of branches.
+  long tmax = 0;
+  for (auto& kv : g_kb.vers) for (auto& ver : kv.second) tmax = std::max(tmax, ver.time);
+  for (const std::string& cf : opt.counterfactuals) {
+    std::string ref = cf, text;
     if (ref.rfind("preset:", 0) == 0) { if (!preset_source(ref.substr(7), ref, text)) { B.error = "unknown preset"; return Bp; } }
     else { const size_t tab = ref.find('\t'); if (tab == std::string::npos) { B.error = "counterfactual is preset:<id> or <ref>\\t<text>"; return Bp; } text = ref.substr(tab + 1); ref = ref.substr(0, tab); }
-    B.forkkb = std::make_shared<KB>(g_kb);
-    long t = 0;
-    for (auto& kv : B.forkkb->vers) for (auto& ver : kv.second) t = std::max(t, ver.time);
+    auto kb = std::make_shared<KB>(g_kb);
     const std::string raw = analyze_impl(text, ref);
     Parser p(raw);
     J rec = p.all();
     if (rec.t != 'o' || !p.ok) { B.error = "bad record"; return Bp; }
-    add_record(*B.forkkb, rec, "hypothesis", t + 86400);
-  } else if (opt.fork && g_has_fork) B.forkkb = std::make_shared<KB>(g_fork);
-  KB* kbs[2] = {B.main, B.forkkb.get()};
-  const int nbr = B.forkkb ? 2 : 1;
+    add_record(*kb, rec, "hypothesis", tmax + 86400);
+    B.branches.push_back(kb);
+    B.branch_labels.push_back(cf.rfind("preset:", 0) == 0 ? cf : ref);
+  }
+  if (opt.fork && g_has_fork) { B.branches.push_back(std::make_shared<KB>(g_fork)); B.branch_labels.push_back("fork"); }
+  if (!B.branches.empty()) B.forkkb = B.branches[0];
+  const int nbr = 1 + (int)B.branches.size();
+  std::vector<KB*> kbs{B.main};
+  for (auto& k : B.branches) kbs.push_back(k.get());
 
   // Lanes: the decisions of one scan and one rule check per branch, in a fixed order.
   const auto tr = std::chrono::steady_clock::now();
-  std::vector<qr::Lane> lanes[2];
+  std::vector<std::vector<qr::Lane>> lanes(nbr);
   for (int br = 0; br < nbr; br++) lanes[br] = record(*kbs[br]);
   std::vector<qr::Lane> hl;
   if (opt.history) {
@@ -1122,7 +1406,7 @@ std::shared_ptr<Built> build(const Options& opt) {
   for (int k : {qr::PAIR, qr::CLASSIFY, qr::EDGE, qr::GATE, qr::BOUND})
     if (!pats[k].empty()) ks.push_back({k, false, std::vector<uint32_t>(pats[k].begin(), pats[k].end())});
   ks.push_back({qr::STATUS, true, {}});
-  if (nbr == 2) ks.push_back({qr::CF, true, {}});
+  if (nbr >= 2) ks.push_back({qr::CF, true, {}});
   std::map<std::pair<int, uint32_t>, uint32_t> row_of;
   for (auto& s : ks) {
     s.first_row = (uint32_t)B.row_key.size();
@@ -1133,9 +1417,9 @@ std::shared_ptr<Built> build(const Options& opt) {
 
   // Classical results, and the masks they imply.
   B.expect.assign(ncaps, 0);
-  for (uint32_t i = 0; i < ncaps; i++) B.expect[i] = M_ACTIVE | (B.caps[i].branch ? M_FORK : 0);
-  std::map<std::string, std::string> vio[2];  // violation key -> certainty
-  std::set<std::string> c_all[2], c_open[2];
+  for (uint32_t i = 0; i < ncaps; i++) B.expect[i] = M_ACTIVE | (B.caps[i].branch ? M_FORK | (uint32_t)B.caps[i].branch << kBranchShift : 0);
+  std::vector<std::map<std::string, std::string>> vio(nbr);  // violation key -> certainty
+  std::vector<std::set<std::string>> c_all(nbr), c_open(nbr);
   for (int br = 0; br < nbr; br++) {
     KB& kb = *kbs[br];
     const Scan& sc = scan(kb);
@@ -1167,6 +1451,7 @@ std::shared_ptr<Built> build(const Options& opt) {
       const Qual& q = qualify(g0, *B.caps[i].f);
       gmain[i] = (uint32_t)gs.size();
       gs.push_back({i, 0, q.base, q.reasons, gmain[i]});
+      gs.back().f = B.caps[i].f;
       const double raw = raw_product(q.base, q.reasons);
       B.guards.push_back({i, 0, q.base, raw, q.reasons.size(), std::max<size_t>(1, (q.reasons.size() + qr::kChunk - 1) / qr::kChunk)});
       if (raw < q.base * (1 - 1e-4)) B.expect[i] |= M_DISCOUNTED;
@@ -1198,6 +1483,7 @@ std::shared_ptr<Built> build(const Options& opt) {
         const Qual q1 = qualify_now(g1, f);
         gwhat[i] = (uint32_t)gs.size();
         gs.push_back({i, 1, q1.base, q1.reasons, gwhat[i]});
+        gs.back().f = &f;
         const double r1 = raw_product(q1.base, q1.reasons), r0 = B.guards[gmain[i]].raw;
         B.guards.push_back({i, 1, q1.base, r1, q1.reasons.size(), std::max<size_t>(1, (q1.reasons.size() + qr::kChunk - 1) / qr::kChunk)});
         B.whatif_candidates++;
@@ -1218,18 +1504,24 @@ std::shared_ptr<Built> build(const Options& opt) {
   const Graph* G = nullptr;
   {
     std::set<std::string> want;
-    std::string preds = kImpactPreds;
+    const std::string& preds = opt.reach_preds;  // as traverse reads its predicates
     for (size_t p = 0, e; p <= preds.size(); p = e + 1) { e = preds.find(',', p); if (e == std::string::npos) e = preds.size(); if (e > p) want.insert(predicate_of(preds.substr(p, e - p))); }
-    G = &graph(kb, want, "affected");
+    G = &graph(kb, want, opt.reach_dir);
     B.nodes = (uint32_t)G->names.size();
     B.node_names = G->names;
   }
   const uint32_t dist_a = b.walloc(B.nodes, kInf), dist_b = b.walloc(B.nodes, kInf);
   B.dec_off = b.walloc(B.rows);
-  if (!B.root.empty()) { auto it = G->id.find(B.root); if (it != G->id.end()) { B.root_node = it->second; b.work[dist_a + it->second] = 0; } }
+  B.reach_root = opt.reach_entity.empty() ? B.root : lookup(kb, opt.reach_entity);
+  if (!B.reach_root.empty()) { auto it = G->id.find(B.reach_root); if (it != G->id.end()) { B.root_node = it->second; b.work[dist_a + it->second] = 0; } }
 
   // Stage 1: the kernels' circuits; stage 2: the guardrail products.
   circuit_stage(B, ks);
+  if (opt.adaptive) {
+    std::vector<char> whatif(ncaps, 0);
+    for (auto& g : gs) if (g.branch) whatif[g.cap] = 1;
+    for (auto& g : gs) g.coarse = far_from_boundaries(g, B.expect[g.cap], whatif[g.cap], opt, g.why);
+  }
   guard_stage(B, gs);
   auto dec = [&](int k, uint32_t x) { return B.dec_off + row_of.at({k, x}); };
   B.status0 = dec(qr::STATUS, 0);
@@ -1237,8 +1529,8 @@ std::shared_ptr<Built> build(const Options& opt) {
 
   // Stage 3: rule bounds.
   std::vector<uint32_t> rec;
-  std::map<std::string, std::vector<uint32_t>> rkeys[2], ckeys[2];
-  std::map<std::string, std::pair<uint32_t, uint32_t>> rcap[2], ccap[2];
+  std::vector<std::map<std::string, std::vector<uint32_t>>> rkeys(nbr), ckeys(nbr);
+  std::vector<std::map<std::string, std::pair<uint32_t, uint32_t>>> rcap(nbr), ccap(nbr);
   for (int br = 0; br < nbr; br++)
     for (auto& l : lanes[br]) {
       if (l.k != qr::GATE) continue;
@@ -1292,12 +1584,12 @@ std::shared_ptr<Built> build(const Options& opt) {
     for (auto& v : in) { std::sort(v.begin(), v.end()); idx.insert(idx.end(), v.begin(), v.end()); off.push_back((uint32_t)idx.size()); }
     if (idx.empty()) idx.push_back(0);
     const uint32_t off_w = b.put(off), idx_w = b.put(idx);
-    for (uint32_t L = 1; L <= (uint32_t)kMaxHops; L++) {
+    for (uint32_t L = 1; L <= (uint32_t)opt.reach_hops; L++) {
       b.emit(S_IMPACT, P_REACH, 0, B.nodes, 0, 0, 0, {src, dst, off_w, idx_w, L, 0, 0}, B.nodes);
       std::swap(src, dst);
     }
-    for (auto& r : traverse(kb, B.root, kImpactPreds, "affected", kMaxHops)) B.classical_depth[r.entity] = r.depth;
-    B.classical_depth[B.root] = 0;
+    for (auto& r : traverse(kb, B.reach_root, opt.reach_preds, opt.reach_dir, opt.reach_hops)) B.classical_depth[r.entity] = r.depth;
+    B.classical_depth[B.reach_root] = 0;
   }
   B.dist_final = src;
   rec.clear();
@@ -1312,58 +1604,84 @@ std::shared_ptr<Built> build(const Options& opt) {
       auto d = B.classical_depth.find(e);
       if (d != B.classical_depth.end()) h = std::min(h, d->second);
     }
-    if (h <= kMaxHops) B.expect[i] |= M_REACHED | ((uint32_t)std::min(h, 15) << 16);
+    if (h <= opt.reach_hops) B.expect[i] |= M_REACHED | ((uint32_t)std::min(h, 15) << 16);
     rec.insert(rec.end(), {i, b.put(nodes.empty() ? std::vector<uint32_t>{kInf} : nodes), (uint32_t)nodes.size(), gmain[i], gwhat[i], 0u});
   }
   const size_t nstmt = rec.size() / 6;
-  if (nstmt) b.emit(S_IMPACT, C_STMT, 0, (uint32_t)nstmt, b.put(rec), 0, 0, {B.mask_off, B.dist_final, B.obs_off, (uint32_t)kMaxHops, 0, 0, 0}, nstmt);
-  // The merge gate: each finding key of main and of the branch through the cf table.
-  if (nbr == 2) {
-    rec.clear();
+  if (nstmt) b.emit(S_IMPACT, C_STMT, 0, (uint32_t)nstmt, b.put(rec), 0, 0, {B.mask_off, B.dist_final, B.obs_off, (uint32_t)opt.reach_hops, 0, 0, 0}, nstmt);
+  // The merge gate: each finding key of main and of a branch through the cf table, one dispatch per branch, each with its
+  // own counters (the first branch's at W_INTRODUCED and W_RESOLVED).
+  if (nbr >= 2) {
     auto put_list = [&](const std::map<std::string, std::vector<uint32_t>>& m, const std::string& k, uint32_t& off, uint32_t& cnt) {
       auto it = m.find(k);
       if (it == m.end()) { off = 0; cnt = 0; return; }
       off = b.put(it->second); cnt = (uint32_t)it->second.size();
     };
     const uint32_t cft = dec(qr::CF, 0);
-    for (int kind : {0, 2})
-      for (int side = 0; side < 2; side++) {  // 0: the branch's keys (introduced), 1: main's (resolved)
-        auto& keys = kind == 2 ? rkeys : ckeys;
-        auto& caps2 = kind == 2 ? rcap : ccap;
-        for (auto& [key, words] : keys[side == 0 ? 1 : 0]) {
-          (void)words;
-          uint32_t mo, mc, fo, fc;
-          put_list(keys[0], key, mo, mc);
-          put_list(keys[1], key, fo, fc);
-          auto cm = caps2[0].count(key) ? caps2[0][key] : std::make_pair(kInf, kInf);
-          auto cfk = caps2[1].count(key) ? caps2[1][key] : std::make_pair(kInf, kInf);
-          rec.insert(rec.end(), {(uint32_t)kind | (uint32_t)side << 8, mo, mc, fo, fc, cft, cm.first, cm.second, cfk.first, cfk.second});
-          B.cf_lanes++;
+    // What each lane's word will hold, by key and branch: a rule key's breach bits (1 any, 2 definite); a conflict key's
+    // presence and whether one of its lanes is open. The classical side of the gate counters.
+    std::vector<std::map<std::string, uint32_t>> rbits(nbr), cbits(nbr);
+    for (auto& r : B.rules) rbits[r.branch][vkey(r.r, r.s, r.sq)] |= r.expect;
+    for (auto& c : B.confs) cbits[c.branch][c.key] |= 4u | (c.expect_status == 0 ? 8u : 0u);
+    B.gate_word.assign(nbr, 0);
+    B.branch_intro.assign(nbr, 0); B.branch_resolved.assign(nbr, 0); B.branch_cintro.assign(nbr, 0); B.branch_cres.assign(nbr, 0);
+    for (int br = 1; br < nbr; br++) {
+      B.gate_word[br] = br == 1 ? W_INTRODUCED : b.walloc(2);
+      rec.clear();
+      size_t lanes_br = 0;
+      for (int kind : {0, 2})
+        for (int side = 0; side < 2; side++) {  // 0: the branch's keys (introduced), 1: main's (resolved)
+          auto& keys = kind == 2 ? rkeys : ckeys;
+          auto& caps2 = kind == 2 ? rcap : ccap;
+          auto& bits = kind == 2 ? rbits : cbits;
+          for (auto& [key, words] : keys[side == 0 ? br : 0]) {
+            (void)words;
+            uint32_t mo, mc, fo, fc;
+            put_list(keys[0], key, mo, mc);
+            put_list(keys[br], key, fo, fc);
+            auto cm = caps2[0].count(key) ? caps2[0][key] : std::make_pair(kInf, kInf);
+            auto cfk = caps2[br].count(key) ? caps2[br][key] : std::make_pair(kInf, kInf);
+            rec.insert(rec.end(), {(uint32_t)kind | (uint32_t)side << 8, mo, mc, fo, fc, cft, cm.first, cm.second, cfk.first, cfk.second});
+            lanes_br++;
+            // The kernel's input pattern, from the classical words.
+            const uint32_t m = bits[0].count(key) ? bits[0][key] : 0, f = bits[br].count(key) ? bits[br][key] : 0;
+            const bool mh = kind == 2 ? (m & 1) : (m & 4), mb = kind == 2 ? (m & 2) : (m & 8), fh = kind == 2 ? (f & 1) : (f & 4), fb = kind == 2 ? (f & 2) : (f & 8);
+            if (side == 0 && fh) {
+              const uint32_t x = (uint32_t)kind | (mh ? 8u : 0u) | (kind == 2 ? 0u : (mb ? 16u : 0u)) | 32u | (fb ? 64u : 0u);
+              B.branch_cintro[br] += cf_rule(x) & 1;
+            }
+            if (side == 1 && mh) {
+              const uint32_t x = (uint32_t)kind | 8u | (mb ? 16u : 0u) | ((kind == 2 ? fb : fh) ? 32u : 0u) | (fb ? 64u : 0u);
+              B.branch_cres[br] += (cf_rule(x) >> 1) & 1;
+            }
+          }
         }
+      B.cf_lanes += lanes_br;
+      if (lanes_br) b.emit(S_IMPACT, C_CF, 0, (uint32_t)lanes_br, b.put(rec), 0, 0, {B.mask_off, B.gate_word[br], 0, 0, 0, 0, 0}, lanes_br);
+      // What the classical preview says, by the same keys (conflicts and rule violations; the gate also weighs stale
+      // dependencies, cycles and loops, which stay classical).
+      std::set<std::string> fdef;
+      for (auto& [k, c] : vio[br]) if (c == "definite") fdef.insert(k);
+      for (auto& r : B.rules) {
+        if (!r.expect) continue;
+        const std::string key = vkey(r.r, r.s, r.sq);
+        const uint32_t ci = capi(r.s);
+        if (r.branch == br && (cf_rule(2 | (vio[0].count(key) ? 8u : 0u) | 32u | (r.expect == 3 ? 64u : 0u)) & 1)) { B.expect[ci] |= M_INTRODUCED; }
+        if (r.branch == 0 && (cf_rule(2 | 8u | (r.expect == 3 ? 16u : 0u) | (fdef.count(key) ? 96u : 0u)) & 2)) { B.expect[ci] |= M_RESOLVES; }
       }
-    if (B.cf_lanes) b.emit(S_IMPACT, C_CF, 0, (uint32_t)B.cf_lanes, b.put(rec), 0, 0, {B.mask_off, W_INTRODUCED, 0, 0, 0, 0, 0}, B.cf_lanes);
-    // What the classical preview says, by the same keys (conflicts and rule violations; the gate also weighs stale
-    // dependencies, cycles and loops, which stay classical).
-    std::set<std::string> fdef;
-    for (auto& [k, c] : vio[1]) if (c == "definite") fdef.insert(k);
-    for (auto& r : B.rules) {
-      if (!r.expect) continue;
-      const std::string key = vkey(r.r, r.s, r.sq);
-      const uint32_t ci = capi(r.s);
-      if (r.branch == 1 && (cf_rule(2 | (vio[0].count(key) ? 8u : 0u) | 32u | (r.expect == 3 ? 64u : 0u)) & 1)) { B.expect[ci] |= M_INTRODUCED; }
-      if (r.branch == 0 && (cf_rule(2 | 8u | (r.expect == 3 ? 16u : 0u) | (fdef.count(key) ? 96u : 0u)) & 2)) { B.expect[ci] |= M_RESOLVES; }
+      for (auto& c : B.confs) {
+        const bool open = c.expect_status == 0;
+        if (c.branch == br && (cf_rule(0 | (c_all[0].count(c.key) ? 8u : 0u) | (c_open[0].count(c.key) ? 16u : 0u) | 32u | (open ? 64u : 0u)) & 1))
+          for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_INTRODUCED;
+        if (c.branch == 0 && (cf_rule(0 | 8u | (open ? 16u : 0u) | (c_all[br].count(c.key) ? 32u : 0u) | (c_open[br].count(c.key) ? 64u : 0u)) & 2))
+          for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_RESOLVES;
+      }
+      const Preview pv = preview(*B.main, *kbs[br]);
+      auto blocking = [](const std::string& j) { return j.rfind("{\"type\":\"conflict\"", 0) == 0 || j.rfind("{\"type\":\"rule_violation\"", 0) == 0; };
+      for (auto& j : pv.introduced) B.branch_intro[br] += blocking(j);
+      for (auto& j : pv.resolved) B.branch_resolved[br] += blocking(j);
+      if (br == 1) { B.preview_intro = B.branch_intro[1]; B.preview_resolved = B.branch_resolved[1]; }
     }
-    for (auto& c : B.confs) {
-      const bool open = c.expect_status == 0;
-      if (c.branch == 1 && (cf_rule(0 | (c_all[0].count(c.key) ? 8u : 0u) | (c_open[0].count(c.key) ? 16u : 0u) | 32u | (open ? 64u : 0u)) & 1))
-        for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_INTRODUCED;
-      if (c.branch == 0 && (cf_rule(0 | 8u | (open ? 16u : 0u) | (c_all[1].count(c.key) ? 32u : 0u) | (c_open[1].count(c.key) ? 64u : 0u)) & 2))
-        for (const Fact* x : {c.a, c.b}) B.expect[capi(x)] |= M_RESOLVES;
-    }
-    const Preview pv = preview(*B.main, *B.forkkb);
-    auto blocking = [](const std::string& j) { return j.rfind("{\"type\":\"conflict\"", 0) == 0 || j.rfind("{\"type\":\"rule_violation\"", 0) == 0; };
-    for (auto& j : pv.introduced) B.preview_intro += blocking(j);
-    for (auto& j : pv.resolved) B.preview_resolved += blocking(j);
   }
   if (ncaps) b.emit(S_IMPACT, C_SUM, 0, ncaps, 0, 0, 0, {B.mask_off, W_SUM, 0, 0, 0, 0, 0}, ncaps);
   finish(B);
@@ -1558,9 +1876,10 @@ std::shared_ptr<Built> build_sweep(int items) {
 }
 // Scaled products: one statement with many guardrail factors, as chunks of 8; the product's exponent is tracked (frexp)
 // across chunks, so 0.5^300 comes back as mantissa 0.5 and exponent -299 where a plain f32 product is 0.
-std::shared_ptr<Built> build_scaled(int factors, double factor, double base) {
+std::shared_ptr<Built> build_scaled(int factors, double factor, double base, bool adaptive = false) {
   auto Bp = std::make_shared<Built>();
   Built& B = *Bp;
+  B.opt.adaptive = adaptive;
   B.b.walloc(W_HEAD);
   B.mask_off = B.b.walloc(1);
   B.obs_off = B.b.walloc(2);
@@ -1568,6 +1887,7 @@ std::shared_ptr<Built> build_scaled(int factors, double factor, double base) {
   for (auto& r : rs) { r.type = "caveat"; r.factor = factor; }
   std::vector<GuardSpec> gs{{0, 1, base, rs, 0}};
   B.guards.push_back({0, 1, base, raw_product(base, rs), rs.size(), (rs.size() + qr::kChunk - 1) / qr::kChunk});
+  if (adaptive) gs[0].coarse = far_from_boundaries(gs[0], 0, false, B.opt, gs[0].why);
   guard_stage(B, gs);
   finish(B);
   return Bp;
@@ -1575,6 +1895,26 @@ std::shared_ptr<Built> build_scaled(int factors, double factor, double base) {
 
 // ---------------------------------------------------------------- the report
 std::string ms(double x, bool on) { return on ? qpu::fnum(x) : std::string("null"); }
+// The adaptive parametrisation: what it decided, against what the fixed layout runs, and its traces (all digested; `show` listed).
+std::string adapt_json(const Built& B, bool on) {
+  if (!B.opt.adaptive) return "{\"enabled\":false}";
+  const Adapt& A = B.ad;
+  std::string nj = "{", rj = "{", tj = "[";
+  for (auto& [n, c] : A.neff) nj += std::string(nj.size() > 1 ? "," : "") + "\"" + std::to_string(n) + "\":" + std::to_string(c);
+  for (auto& [r, c] : A.by_rule) rj += std::string(rj.size() > 1 ? "," : "") + "\"" + r + "\":" + std::to_string(c);
+  for (size_t i = 0; i < A.traces.size() && (int)i < B.opt.ad_traces; i++) tj += (i ? "," : "") + A.traces[i];
+  size_t total = 0;
+  for (auto& [r, c] : A.by_rule) total += c;
+  const double saved = A.amps_fixed ? 100.0 * (1.0 - (double)A.amps / (double)A.amps_fixed) : 0;
+  return "{\"enabled\":true,\"margin\":" + jnum(B.opt.ad_margin) + ",\"min_log2\":" + std::to_string(B.opt.ad_min_log2) + ",\"lanes\":" + std::to_string(A.lanes) +
+         ",\"resolution\":{\"coarse\":" + std::to_string(A.coarse) + ",\"full\":" + std::to_string(A.full) + ",\"none\":" + std::to_string(A.none) + "}" +
+         ",\"pruned_factors\":" + std::to_string(A.pruned) + ",\"alpha_splits\":" + std::to_string(A.splits) + ",\"alpha_eff_min\":" + std::to_string(A.alpha_min) +
+         ",\"n_eff\":" + nj + "},\"fixed_width\":" + std::to_string(A.n_fixed) + ",\"segments\":" + std::to_string(A.segments) +
+         ",\"chunks\":{\"fixed\":" + std::to_string(A.chunks_fixed) + ",\"adaptive\":" + std::to_string(A.chunks) + "}" +
+         ",\"amplitudes\":{\"fixed\":" + std::to_string(A.amps_fixed) + ",\"adaptive\":" + std::to_string(A.amps) + ",\"saved_pct\":" + qpu::fnum(saved, 1) + "}" +
+         ",\"memo\":" + (on ? "{\"hits\":" + std::to_string(A.hits) + ",\"misses\":" + std::to_string(A.misses) + ",\"entries\":" + std::to_string(memo_size()) + "}" : std::string("null")) +
+         ",\"by_rule\":" + rj + "},\"trace_count\":" + std::to_string(total) + ",\"trace_digest\":\"" + hex64(A.digest) + "\",\"traces\":" + tj + "]}";
+}
 std::string sum_json(const uint32_t* work) {
   std::string o = "{";
   bool first = true;
@@ -1709,6 +2049,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
   out += ",\"fusion\":{\"raw_gates\":" + std::to_string(b.raw_gates) + ",\"lowered_ops\":" + std::to_string(b.lowered) + ",\"state_passes\":" + std::to_string(state_passes) +
          ",\"fusion_ratio\":" + qpu::fnum(state_passes ? (double)b.raw_gates / state_passes : 0, 2) + ",\"tiles\":" + std::to_string(b.tiles) + ",\"tiled_ops\":" + std::to_string(b.tiled_ops) +
          ",\"packed_items\":" + std::to_string(b.packed_items) + "}";
+  out += ",\"adaptive\":" + adapt_json(B, on);
   // What came back.
   const bool hash_ok = w[W_HASH] == (uint32_t)B.hash && w[W_HASH + 1] == (uint32_t)(B.hash >> 32);
   const Cmp classical = compare_masks(B, w + B.mask_off, B.expect.data());
@@ -1752,15 +2093,30 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
     auto it = B.classical_depth.find(B.node_names[v]);
     node_mism += (it == B.classical_depth.end()) != (d == kInf) || (it != B.classical_depth.end() && (uint32_t)it->second != d);
   }
-  out += ",\"whatif\":{\"entity\":" + jquote(B.root) + ",\"impact\":{\"nodes\":" + std::to_string(B.nodes) + ",\"reached\":" + std::to_string(nodes_reached) +
+  out += ",\"whatif\":{\"entity\":" + jquote(B.root) + (B.reach_root != B.root || !o.reach_entity.empty() ? ",\"reach\":{\"entity\":" + jquote(B.reach_root) + ",\"predicates\":" + jquote(o.reach_preds) +
+         ",\"direction\":" + jquote(o.reach_dir) + ",\"max_hops\":" + std::to_string(o.reach_hops) + "}" : std::string()) + ",\"impact\":{\"nodes\":" + std::to_string(B.nodes) + ",\"reached\":" + std::to_string(nodes_reached) +
          ",\"classical_reached\":" + std::to_string(B.classical_depth.size()) + ",\"levels_agree\":" + (node_mism ? "false" : "true") + ",\"statements_reached\":" + std::to_string(reached) +
          ",\"classical_statements\":" + std::to_string(creached) + "},\"invalidation\":{\"candidates\":" + std::to_string(B.whatif_candidates) + ",\"invalidated\":" + std::to_string(inval) +
          ",\"classical\":" + std::to_string(cinval) + ",\"listed_by_impact_invalidate\":" + std::to_string(B.whatif_listed) + "}}";
   if (B.forkkb) {
     const uint32_t intro = w[W_INTRODUCED], res = w[W_RESOLVED];
     size_t cintro = 0;
-    for (size_t i = 0; i < B.caps.size(); i++) cintro += (B.expect[i] & M_INTRODUCED) != 0;
-    out += ",\"gate\":{\"branch\":" + jquote(o.counterfactual.empty() ? "fork" : o.counterfactual) + ",\"introduced\":" + std::to_string(intro) + ",\"resolved\":" + std::to_string(res) +
+    for (size_t i = 0; i < B.caps.size(); i++) cintro += B.caps[i].branch == 1 && (B.expect[i] & M_INTRODUCED) != 0;
+    // Every branch of the plan: its gate counters off the device, the same counts worked out classically from the lanes'
+    // words, and the classical preview's (conflicts and rule violations).
+    std::string bj = "[";
+    for (size_t br = 1; br <= B.branches.size(); br++) {
+      const uint32_t di = w[B.gate_word[br]], dr = w[B.gate_word[br] + 1];
+      size_t caps_br = 0;
+      for (auto& c : B.caps) caps_br += c.branch == (int)br;
+      bj += std::string(br > 1 ? "," : "") + "{\"branch\":" + jquote(B.branch_labels[br - 1]) + ",\"index\":" + std::to_string(br) + ",\"capsules\":" + std::to_string(caps_br) +
+            ",\"introduced\":" + std::to_string(di) + ",\"resolved\":" + std::to_string(dr) + ",\"classical_introduced\":" + std::to_string(B.branch_cintro[br]) +
+            ",\"classical_resolved\":" + std::to_string(B.branch_cres[br]) + ",\"agree\":" + (di == B.branch_cintro[br] && dr == B.branch_cres[br] ? "true" : "false") +
+            ",\"mergeable\":" + (di ? "false" : "true") + ",\"preview\":{\"introduced\":" + std::to_string(B.branch_intro[br]) + ",\"resolved\":" + std::to_string(B.branch_resolved[br]) +
+            ",\"mergeable\":" + (B.branch_intro[br] ? "false" : "true") + "}}";
+    }
+    out += ",\"branches\":" + bj + "]";
+    out += ",\"gate\":{\"branch\":" + jquote(B.branch_labels[0]) + ",\"introduced\":" + std::to_string(intro) + ",\"resolved\":" + std::to_string(res) +
            ",\"mergeable\":" + (intro ? "false" : "true") + ",\"classical_mergeable\":" + (cintro ? "false" : "true") + ",\"preview\":{\"introduced\":" + std::to_string(B.preview_intro) +
            ",\"resolved\":" + std::to_string(B.preview_resolved) + ",\"mergeable\":" + (B.preview_intro ? "false" : "true") + "},\"kinds\":[\"conflict\",\"rule_violation\"]}";
   }
@@ -1861,11 +2217,52 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
 // ---------------------------------------------------------------- ops and the WebGPU side's C API
 std::map<uint64_t, std::shared_ptr<Built>> g_built;  // recent plans by hash (the page checks the GPU's result against them)
 std::mutex g_built_mu;
+// What the knowledge is: a plan holds pointers into it, so any change (a new version, a reset, a merge, an alias, a reload)
+// makes a plan stale. The vectors' addresses, sizes and current flags, the record count, names and contexts, of main and fork.
+uint64_t kb_fingerprint() {
+  auto mix = [](uint64_t h, uint64_t v) { return (h ^ v) * 1099511628211ULL; };
+  uint64_t h = 1469598103934665603ULL;
+  for (const KB* kb : {&g_kb, g_has_fork ? &g_fork : nullptr}) {
+    if (!kb) { h = mix(h, 0x9e37); continue; }
+    h = mix(h, kb->instance.id); h = mix(h, (uint64_t)kb->seq); h = mix(h, kb->facts.size()); h = mix(h, kb->edges.size());
+    h = mix(h, (uint64_t)(uintptr_t)kb->facts.data()); h = mix(h, (uint64_t)(uintptr_t)kb->edges.data());
+    h = mix(h, kb->canon.size()); h = mix(h, kb->vers.size()); h = mix(h, kb->ctx_kind.size());
+    uint64_t c = 0;
+    for (size_t i = 0; i < kb->facts.size(); i++) c = mix(c, kb->facts[i].current ? i + 1 : 0);
+    for (size_t i = 0; i < kb->edges.size(); i++) c = mix(c, kb->edges[i].current ? i + 1 : 0);
+    h = mix(h, c);
+  }
+  return h;
+}
+// The GPU's readbacks of recent plans, by plan hash and the knowledge it was run on (its work words and the runner's
+// telemetry): an engine session whose plan the page ran on WebGPU reads its masks from these instead of the CPU fallback's run.
+// A readback serves only the knowledge it was run on: the same plan bytes over a knowledge base rebuilt since are run again.
+struct GpuRun { std::vector<uint32_t> words; std::string telemetry; };
+std::map<std::pair<uint64_t, uint64_t>, GpuRun> g_gpu_runs;
+void stash_gpu(uint64_t hash, uint64_t fp, const std::vector<uint32_t>& words, const std::string& tel) {
+  std::lock_guard<std::mutex> lock(g_built_mu);
+  const std::pair<uint64_t, uint64_t> key{hash, fp};
+  if (g_gpu_runs.size() >= 8 && !g_gpu_runs.count(key)) g_gpu_runs.erase(g_gpu_runs.begin());
+  g_gpu_runs[key] = {words, tel};
+}
+bool gpu_run_of(uint64_t hash, uint64_t fp, GpuRun& out) {
+  std::lock_guard<std::mutex> lock(g_built_mu);
+  auto it = g_gpu_runs.find({hash, fp});
+  if (it == g_gpu_runs.end()) return false;
+  out = it->second;
+  return true;
+}
 std::shared_ptr<Built> plan_for(const std::string& spec, std::string& why) {
   Options o;
   if (!parse_options(spec, o, why)) return nullptr;
+  const uint64_t fp = kb_fingerprint();
+  if (!o.sweep) {  // the same options on the same knowledge: the plan already built (an engine session's, run again on the GPU)
+    std::lock_guard<std::mutex> lock(g_built_mu);
+    for (auto& [h, b] : g_built) if (b->spec == spec && b->fp == fp) return b;
+  }
   auto B = o.sweep ? build_sweep(o.sweep) : build(o);
   if (!B->error.empty()) { why = B->error; return nullptr; }
+  B->spec = spec; B->fp = fp;
   std::lock_guard<std::mutex> lock(g_built_mu);
   if (g_built.size() >= 8) g_built.erase(g_built.begin());
   g_built[B->hash] = B;
@@ -1912,16 +2309,18 @@ std::string op(const std::string& name, const std::string& arg) {
     const double f = j.at("factor").t == 'd' ? j.at("factor").d : 0.5, base = j.at("base").t == 'd' ? j.at("base").d : 0.5;
     const bool on = j.at("timings").t != 'b' || j.at("timings").d != 0;  // off: the same answer in every build
     if (n < 1 || n > 4096 || !(f > 0 && f <= 1) || !(base > 0 && base <= 1)) return "{\"error\":\"factors 1-4096, factor and base in (0, 1]\"}";
-    auto B = build_scaled(n, f, base);
+    const bool adaptive = j.at("adaptive").t == 'b' && j.at("adaptive").d != 0;
+    auto B = build_scaled(n, f, base, adaptive);
     const Run r = execute(B->bytes);
     const float m = bitsf(r.work[B->obs_off]);
     const int e = (int)r.work[B->obs_off + 1];
     float naive = (float)base;
     for (int i = 0; i < n; i++) naive *= (float)f;
     const double le = std::log2(base) + n * std::log2(f), lv = std::log2((double)m) + e;  // log2 of the exact product and of what came back
-    return "{\"factors\":" + std::to_string(n) + ",\"factor\":" + jnum(f) + ",\"base\":" + jnum(base) + ",\"chunks\":" + std::to_string(B->guards[0].chunks) +
+    return "{\"factors\":" + std::to_string(n) + ",\"factor\":" + jnum(f) + ",\"base\":" + jnum(base) + ",\"chunks\":" + std::to_string(adaptive ? B->ad.chunks : B->guards[0].chunks) +
            ",\"mantissa\":" + (on ? jnum(m) : std::string("null")) + ",\"exponent\":" + std::to_string(e) + ",\"log2\":" + qpu::fnum(lv, on ? 6 : 3) + ",\"log2_exact\":" + qpu::fnum(le, on ? 6 : 3) +
-           ",\"rel_err\":" + (on ? qpu::enum_(std::fabs(std::exp2(lv - le) - 1)) : std::string(std::fabs(std::exp2(lv - le) - 1) <= 1e-5 ? "\"<=1e-5\"" : "\">1e-5\"")) + ",\"f32_plain_product\":" + jnum(naive) + ",\"underflows_without_exponent\":" + (naive == 0 ? "true" : "false") + "}";
+           ",\"rel_err\":" + (on ? qpu::enum_(std::fabs(std::exp2(lv - le) - 1)) : std::string(std::fabs(std::exp2(lv - le) - 1) <= 1e-5 ? "\"<=1e-5\"" : "\">1e-5\"")) + ",\"f32_plain_product\":" + jnum(naive) + ",\"underflows_without_exponent\":" + (naive == 0 ? "true" : "false") +
+           ",\"adaptive\":" + (adaptive ? adapt_json(*B, false) : std::string("{\"enabled\":false}")) + "}";
   }
   std::string why;
   auto B = plan_for(arg, why);
@@ -1971,6 +2370,7 @@ const char* qpu_pipe_check(const char* spec, const unsigned char* bytes, int len
   double gpu_ms = -1;
   if (!tel.empty()) { Parser p(tel); J j = p.all(); if (!p.ok || j.t != 'o') tel.clear(); else if (j.at("ms").t == 'd') gpu_ms = j.at("ms").d; }
   const Run cpu = execute(B->bytes);
+  if (!B->opt.sweep && gw[W_HASH] == (uint32_t)B->hash && gw[W_HASH + 1] == (uint32_t)(B->hash >> 32)) stash_gpu(B->hash, B->fp, gw, tel.empty() ? "{}" : tel);
   qpu::g_out = B->opt.sweep ? sweep_report(*B, cpu, gw.data(), gpu_ms) : report(*B, cpu, gw.data(), tel.empty() ? "{}" : tel, amps.empty() ? nullptr : amps.data(), amps.size());
   return qpu::g_out.c_str();
 }

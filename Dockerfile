@@ -37,12 +37,17 @@ RUN cd /tmp/libgit2 && mkdir build && cd build \
     && make -j"$(nproc)" install \
     && rm -rf /tmp/libgit2
 
-# FineWeb-Edu sample (20 documents) for the suites and the page's document picker. Never downloaded here: `make fineweb-cache`
-# downloads it once into .cache/fineweb/rows.json, and builds pass that directory in place of this stage (`make site` and
-# `make suites` do; by hand, `docker build --build-context fineweb=.cache/fineweb ...`; CI restores the file from the Actions
-# cache). Without it this stage is an empty answer: the suites run on their built-in documents and the page says it has no sample.
+# FineWeb-Edu samples for the suites and the page's document picker: rows.json (20 documents) and large.json (8 long ones,
+# 30-110 KB each). Never downloaded here: `make fineweb-cache` downloads them once into .cache/fineweb, and builds pass that
+# directory in place of this stage (`make site` and `make suites` do; by hand, `docker build --build-context
+# fineweb=.cache/fineweb ...`; CI restores it from the Actions cache). Without them this stage is two empty answers: the suites
+# run on their built-in documents and skip the long-document checks, and the page says it has no sample. A directory holding
+# only rows.json (an older cache) works too: the test stage copies the whole stage and converts whichever answers it holds.
 FROM scratch AS fineweb
 COPY <<EOF /rows.json
+{}
+EOF
+COPY <<EOF /large.json
 {}
 EOF
 
@@ -56,10 +61,11 @@ RUN sh build.sh
 # then the same suites built to wasm for the browser (tests/driver runs those in Chromium: make browser-test, and the e2e job).
 FROM wasm AS test
 COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
-COPY --from=fineweb /rows.json /tmp/rows.json
+COPY --from=fineweb / /tmp/fineweb/
 COPY Makefile index.html README.md ./
 COPY tests/ tests/
-RUN make build/fineweb && (build/fineweb tests/data/fineweb-edu < /tmp/rows.json || mkdir -p tests/data/fineweb-edu)
+RUN make build/fineweb && (build/fineweb tests/data/fineweb-edu < /tmp/fineweb/rows.json || mkdir -p tests/data/fineweb-edu) && \
+    (build/fineweb tests/data/fineweb-edu-large < /tmp/fineweb/large.json || mkdir -p tests/data/fineweb-edu-large)
 RUN make test store-test cli LIBGIT2=/opt/libgit2
 RUN sh build.sh tests && make build/bench && build/run > build/wasm/native-run.txt && build/bench 200 > build/wasm/native-bench.txt
 
@@ -73,6 +79,7 @@ RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#B
 FROM scratch AS site
 COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /app/meaning-core-st.mjs /app/meaning-core-st.wasm /
 COPY --from=test /app/tests/data/fineweb-edu/ /fineweb/
+COPY --from=test /app/tests/data/fineweb-edu-large/ /fineweb/large/
 COPY --from=pages /pages/ /
 
 # The wasm suites and the native digests they must reproduce, for tests/driver in the e2e job (not deployed).

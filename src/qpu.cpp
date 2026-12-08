@@ -75,14 +75,18 @@ struct Angle {
   char kind = 'p';  // 'p': π·(p/q)·exp(k2·ln 2)·10^k10      'a': 2·acos(exp(−(p/q)·ln 2))
                     // 's': 2·asin(√((p/q)·exp(k2·ln 2)·w)), so Ry(θ)|0⟩ has P(1) = sin²(θ/2) = (p/q)·2^k2·w and
                     //      P(0) = 1 − that: a probability (a confidence, an edge strength) or a discount, exactly
+                    // 'c': 2·acos(√((p/q)·exp(k2·ln 2)·w)), so P(0) = cos²(θ/2) is that value: a product of factors fused
+                    //      into one rotation, however small (its matrix is √x and √(1 − x), never through 1 − x)
   int64_t p = 0, q = 1;
   int32_t k2 = 0, k10 = 0;
   double w = 1;  // kind 's': a measured weight (an edge strength, a confidence) as the reasoner holds it
-  double sin2() const { return std::min(1.0, std::max(0.0, (double)p / (double)q * std::exp(k2 * kLn2) * w)); }
+  double mag() const { return std::min(1.0, std::max(0.0, (double)p / (double)q * std::exp(k2 * kLn2) * w)); }
+  double sin2() const { return kind == 'c' ? 1 - mag() : mag(); }
   // The float, as written: products of exp(k·ln 2) and powers of ten.
   double value() const {
     if (kind == 'a') return 2 * std::acos(std::exp(-(double)p / (double)q * kLn2));
     if (kind == 's') return 2 * std::asin(std::sqrt(sin2()));
+    if (kind == 'c') return 2 * std::acos(std::sqrt(mag()));
     return kPi * ((double)p / (double)q) * std::exp(k2 * kLn2) * std::pow(10.0, k10);
   }
   // Into (−kπ, kπ] (period 2kπ): exactly, in rational arithmetic (θ/π = P/Q reduced mod 2k), where P and Q fit 100 bits;
@@ -103,10 +107,10 @@ struct Angle {
   }
   std::string exact() const {
     if (kind == 'a') return "2*acos(exp(-(" + rstr({p, q}) + ")*ln2))";
-    if (kind == 's') {
+    if (kind == 's' || kind == 'c') {
       char b[40];
       snprintf(b, sizeof b, "%.17g", w);
-      return "2*asin(sqrt(" + rstr({p, q}) + (k2 ? "*exp(" + std::to_string(k2) + "*ln2)" : std::string()) + (w != 1 ? std::string("*") + b : std::string()) + "))";
+      return std::string(kind == 's' ? "2*asin" : "2*acos") + "(sqrt(" + rstr({p, q}) + (k2 ? "*exp(" + std::to_string(k2) + "*ln2)" : std::string()) + (w != 1 ? std::string("*") + b : std::string()) + "))";
     }
     std::string o = "pi*" + rstr({p, q});
     if (k2) o += "*exp(" + std::to_string(k2) + "*ln2)";
@@ -206,7 +210,11 @@ M2 matrix(const Gate& g) {
     case S: return {1, 0, 0, I};
     case T: return {1, 0, 0, std::polar(1.0, kPi / 4)};
     case RX: return {std::cos(th / 2), -I * std::sin(th / 2), -I * std::sin(th / 2), std::cos(th / 2)};
-    case RY: { const double v = g.a.kind != 'p' ? g.a.value() : th; return {std::cos(v / 2), -std::sin(v / 2), std::sin(v / 2), std::cos(v / 2)}; }
+    case RY: {
+      if (g.a.kind == 'c') { const double c = std::sqrt(g.a.mag()), s = std::sqrt(1 - g.a.mag()); return {c, -s, s, c}; }
+      const double v = g.a.kind != 'p' ? g.a.value() : th;
+      return {std::cos(v / 2), -std::sin(v / 2), std::sin(v / 2), std::cos(v / 2)};
+    }
     case RZ: return {std::polar(1.0, -th / 2), 0, 0, std::polar(1.0, th / 2)};
     case P: return {1, 0, 0, std::polar(1.0, th)};
     default: return {1, 0, 0, 1};
