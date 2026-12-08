@@ -932,6 +932,36 @@ std::vector<Case> cases() {
      {C("[exponent, chunks, underflows without the exponent]", nums({"exponent", "chunks", "underflows_without_exponent"}), "eq", "[-301, 38, true]"),
       C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-301, '<=1e-5']")}});
 
+  cp("qp-adaptive", "With adaptive parameters, do the guardrail lanes run on the registers they need, fused only far from every boundary, and still give the classical masks?",
+     "{\"timings\":false,\"citations\":0,\"adaptive\":{\"merge_below\":0,\"traces\":4096}}",
+     "Each lane's parameters are pure functions of its factors, its capsule's classical flags and the thresholds: a capsule in a conflict or a rule breach, or with a "
+     "what-if lane (whose invalidation compares two lanes bit for bit), keeps every factor's own exact angle; one far from the threshold and the discount boundary has "
+     "its factors fused into one rotation; each register is as wide as its lane's widest chunk. The masks are the classical reasoner's, on fewer amplitudes, and "
+     "every decision is traced to its capsule.",
+     {C("parity", field("parity.all"), "eq", "true"),
+      C("[conflict, open, definite, possible]", nums({"masks.conflict", "masks.conflict_open", "masks.breach_definite", "masks.breach_possible"}), "eq", "[7, 4, 2, 2]"),
+      C("fewer amplitudes than the fixed layout", [yes](const J& r) { return yes(at(r, "adaptive.amplitudes.adaptive").d < at(r, "adaptive.amplitudes.fixed").d); }, "eq", "true"),
+      C("every lane's resolution traced to its statement", [yes](const J& r) {
+          size_t n = 0;
+          bool cited = true;
+          for (auto& t : at(r, "adaptive.traces").a)
+            if (at(t, "rule").s == "resolution") { n++; cited = cited && !at(t, "provenance.statement_id").s.empty() && at(t, "provenance.capsule_id").t == 's'; }
+          return yes(cited && n == (size_t)at(r, "adaptive.lanes").d && n == (size_t)at(r, "plan.lanes.guard").d); }, "eq", "true"),
+      C("no fused lane at a boundary", [yes](const J& r) {
+          std::set<double> whatif;
+          for (auto& t : at(r, "adaptive.traces").a) if (at(t, "pass").s == "what-if") whatif.insert(at(t, "capsule").d);
+          bool ok = !whatif.empty();
+          for (auto& t : at(r, "adaptive.traces").a)
+            if (at(t, "rule").s == "resolution" && at(t, "chosen").s == "coarse") ok = ok && !whatif.count(at(t, "capsule").d) && at(t, "why").s.rfind("far from every boundary", 0) == 0;
+          return yes(ok); }, "eq", "true")});
+  v.push_back({"qp-adaptive-alpha", "QPU pipeline", "With adaptive parameters, does a product of 300 factors of 1e-6 keep its exponent in f32?",
+     {"qpu.pipeline.scaled", "{\"factors\":300,\"factor\":1e-6,\"timings\":false,\"adaptive\":true}"},
+     "0.5 x (1e-6)^300 = 2^-5980.47. In fixed chunks of eight a chunk's product is 1e-48, below f32's least normal number, and comes back 0. Adaptive chunks stop "
+     "before a chunk's product falls below 2^-60: the first holds the confidence and two factors (5e-13; a third would make 5e-19), each later one three (1e-18), so "
+     "the 300 factors take 101 chunks and 100 splits, and the exponent (frexp: -5980) comes back exactly.",
+     {C("[exponent, chunks, alpha splits]", nums({"exponent", "chunks", "adaptive.alpha_splits"}), "eq", "[-5980, 101, 100]"),
+      C("[log2, relative error]", nums({"log2", "rel_err"}), "eq", "[-5980.471, '<=1e-5']")}});
+
   // ---- Engine mode: Classical, QPU Space or Parity for reasoning, queries and counterfactuals (src/engine.cpp) ----
   auto ce = [&](const std::string& id, const std::string& q, const std::string& spec, const std::string& why, std::vector<Check> checks) {
     v.push_back({id, "Engine mode", q, {"engine", spec}, why, std::move(checks)});
@@ -973,6 +1003,13 @@ std::vector<Case> cases() {
       C("mergeable (the reasoner's gate)", [](const J& r) { return map(at(r, "answers"), [](const J& a) { return at(a, "mergeable"); }); }, "eq", "[false, true, true]"),
       C("[plans, capsules, branches]", nums({"status.pipeline.plans", "status.pipeline.capsules", "status.pipeline.branches"}), "eq", "[1, 228, 3]"),
       C("byte for byte", field("status.byte_for_byte"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
+  ce("eng-adaptive", "In Parity with adaptive parameters, do the reasoning ops still answer byte for byte?",
+     R"({"mode":"parity","timings":false,"adaptive":true,"ops":[["supersessions",""],["conflicts",""],["rule_violations",""],["impact.report","Ledger DB"],["ask","What depends on Ledger DB?"]]})",
+     "Adaptive parameters change only how the guardrail products are evaluated (register widths, chunking, fused rotations far from every boundary), never the classical "
+     "facts: the answers and their citations are the same bytes, on fewer amplitudes.",
+     {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[5, 5, true]"),
+      C("fewer amplitudes", [yes](const J& r) { return yes(at(r, "status.adaptive.amplitudes.adaptive").d <= at(r, "status.adaptive.amplitudes.fixed").d && at(r, "status.adaptive.lanes").d > 0); }, "eq", "true"),
+      C("verified", field("status.match"), "eq", "true")});
   ce("eng-classical", "In Classical, does the engine leave the reasoner as it is?", R"({"mode":"classical","ops":[["conflicts",""]]})",
      "Classical runs the reasoner as always: no plan, nothing compared, the answer the conflicts op gives.",
      {C("[mode, pipeline, match]", nums({"status.mode", "status.pipeline", "status.match"}), "eq", "['classical', null, null]"),

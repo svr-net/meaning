@@ -244,7 +244,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="qr-out"></div></div>
 <div class="panel"><h3>One pipeline: upload once, read back once</h3>
 <p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per capsule; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and rehydrates the findings from their capsules.</small></p>
-<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><span id="qp-note"></span></div>
+<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
 <div id="qp-out"></div></div>
 </section>
 </main></div>
@@ -530,21 +530,26 @@ function showGraph(name) {
 // bytes and hands the readback back; otherwise the engine's CPU fallback runs them). Parity also runs every call classically
 // and compares byte for byte. The engine does the work and the checks; the page shows the status.
 const ENGINE_MODES = { classical: 'Classical', qpu: 'QPU Space', parity: 'Parity' };
-let engineMode = 'classical';
-try { const m = localStorage.getItem('meaning-engine'); if (ENGINE_MODES[m]) engineMode = m; } catch { /* no storage */ }
+let engineMode = 'classical', engineAdaptive = false;
+try { const m = localStorage.getItem('meaning-engine'); if (ENGINE_MODES[m]) engineMode = m; engineAdaptive = localStorage.getItem('meaning-adaptive') === '1'; } catch { /* no storage */ }
 const engineStatus = {};
 window.__engine = engineStatus;  // for the page test: the last status of each view
 function showEngineBars() {
   for (const el of document.querySelectorAll('.engbar')) {
-    if (!el.firstChild) el.innerHTML = `<label>Engine <select class="engmode">${Object.entries(ENGINE_MODES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label><span class="engstat"></span>`;
+    if (!el.firstChild) el.innerHTML = `<label>Engine <select class="engmode">${Object.entries(ENGINE_MODES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>` +
+      '<label><input type="checkbox" class="engadapt"> adaptive</label><span class="engstat"></span>';
     el.querySelector('.engmode').value = engineMode;
     el.querySelector('.engmode').onchange = e => setEngineMode(e.target.value);
+    el.querySelector('.engadapt').checked = engineAdaptive;
+    el.querySelector('.engadapt').disabled = engineMode === 'classical';
+    el.querySelector('.engadapt').onchange = e => setEngineMode(engineMode, e.target.checked);
     el.querySelector('.engstat').innerHTML = engineHtml(engineStatus[el.dataset.view]);
   }
 }
-async function setEngineMode(m) {
+async function setEngineMode(m, adaptive = engineAdaptive) {
   engineMode = ENGINE_MODES[m] ? m : 'classical';
-  try { localStorage.setItem('meaning-engine', engineMode); } catch { /* no storage */ }
+  engineAdaptive = !!adaptive;
+  try { localStorage.setItem('meaning-engine', engineMode); localStorage.setItem('meaning-adaptive', engineAdaptive ? '1' : '0'); } catch { /* no storage */ }
   showEngineBars();
   if (!reason) return;
   await showReason();
@@ -556,7 +561,7 @@ window.__setEngine = setEngineMode;
 // shape the plan (a what-if entity, a select's walk and threshold, hypotheses, fork ops).
 async function inEngine(view, ops, fn) {
   if (engineMode === 'classical') { const r = await fn(); engineStatus[view] = { mode: 'classical' }; showEngineBars(); return r; }
-  const b = reason('engine.begin', JSON.stringify({ mode: engineMode, label: view, ops: ops.map(([o, ...a]) => [o, a.join('\t')]) }));
+  const b = reason('engine.begin', JSON.stringify({ mode: engineMode, label: view, adaptive: engineAdaptive, ops: ops.map(([o, ...a]) => [o, a.join('\t')]) }));
   if (b.error) { engineStatus[view] = { mode: engineMode, error: b.error }; showEngineBars(); return fn(); }
   try {
     if (b.spec && gpuPipe) {
@@ -584,6 +589,8 @@ function engineHtml(s) {
     `decisions ${yes(p.decisions_exact)} · lifecycle ${yes(p.lifecycle_identical)} · merge gates ${yes(p.gates_agree)} · WebGPU vs CPU ${yes(p.gpu_vs_cpu)}<br>` +
     `Kernel decisions: ${Object.entries(s.decisions).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'none'} · products off amplitudes: ${s.products.guard} guardrail, ${s.products.path} path · ` +
     `error vs f64: guardrails ${err(s.max_abs_err.guard)}, paths ${err(s.max_abs_err.path)}, pipeline ${err(s.max_abs_err.pipeline_rel)} (relative)<br>` +
+    (s.adaptive ? `Adaptive parameters: ${s.adaptive.lanes} lanes (${s.adaptive.coarse} coarse, ${s.adaptive.full} full), amplitudes ${s.adaptive.amplitudes.fixed} → ${s.adaptive.amplitudes.adaptive}` +
+      `${s.adaptive.memo ? `, memo ${s.adaptive.memo.hits} hits` : ''}, ${s.adaptive.traces} traces <code>${esc(s.adaptive.trace_digest)}</code><br>` : '') +
     `Select on the device: ${s.masked.reach_walks} walk${s.masked.reach_walks === 1 ? '' : 's'}, ${s.masked.below_device} threshold decision${s.masked.below_device === 1 ? '' : 's'} (${s.masked.below_host} at the rounding boundary, decided on the host)` +
     `${s.mode === 'parity' ? ` · citations ${s.citations.classical} classical, ${s.citations.qpu} QPU` : ''}</p>` +
     (br ? '<table><tr><th>Branch</th><th>Capsules</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
@@ -1256,7 +1263,8 @@ $('qp-run').onclick = async () => {
   await new Promise(r => setTimeout(r, 30));
   try {
     try { await store.capsules('json'); } catch (e) { /* no store: findings cite the demo's capsules */ }
-    const spec = JSON.stringify({ citations: 6 }), vspec = JSON.stringify({ citations: 0, verify: true });
+    const ad = $('qp-adaptive').checked ? { adaptive: { traces: 24 } } : {};
+    const spec = JSON.stringify({ citations: 6, ...ad }), vspec = JSON.stringify({ citations: 0, verify: true, ...ad });
     const cpu = reason('qpu.pipeline', spec);
     if (cpu.error) throw new Error(cpu.error);
     let g = null, again = null, ver = null, sweep = [];
@@ -1275,7 +1283,7 @@ $('qp-run').onclick = async () => {
         compute_passes: gt.compute_passes, resident: { hit: gt2.resident_hit, uploads: gt2.uploads, readbacks: gt2.readbacks, identical: again.parity.cpu_fallback.identical },
         verify: ver ? { fusion: ver.parity.fusion.pass, amps: ver.parity.gpu_amplitudes_vs_cpu, identical: ver.parity.cpu_fallback.identical } : null,
         sweep: sweep.map(x => ({ amps: x.amplitudes, exact: x.decisions_exact, cpu: x.cpu_ms, gpu: x.gpu_ms })) } : null,
-      provenance: r.provenance, masks: r.masks, lifecycle: r.parity.lifecycle, crossover: tel.crossover };  // for the page test
+      provenance: r.provenance, masks: r.masks, lifecycle: r.parity.lifecycle, crossover: tel.crossover, adaptive: r.adaptive };  // for the page test
     const st = (o) => Object.entries(o).map(([k, v]) => `${esc(k.replace(/_/g, ' '))} ${ms(v)}`).join(' · ');
     $('qp-out').innerHTML =
       `<p><b>${esc(r.backend)}</b> · plan ${esc(r.plan.hash)} (${r.plan.bytes} bytes) · ${r.plan.dispatches} dispatches in ${r.plan.compute_passes} compute passes, 1 command encoder · ` +
@@ -1298,6 +1306,7 @@ $('qp-run').onclick = async () => {
       ` · recommended backend for this plan: <b>${esc(t.policy.recommended)}</b> (${esc(t.policy.why)}${tel.crossover !== null ? `, GPU faster from ${tel.crossover} amplitudes` : ''})</small></p>` +
       (sweep.length ? '<table><tr><th>Sweep (pair table × items)</th>' + sweep.map(x => `<th>${x.amplitudes}</th>`).join('') + '</tr><tr><td>CPU ms</td>' + sweep.map(x => `<td>${ms(x.cpu_ms)}</td>`).join('') +
         '</tr><tr><td>WebGPU ms</td>' + sweep.map(x => `<td>${ms(x.gpu_ms)}</td>`).join('') + '</tr></table>' : '') +
+      adaptHtml(r.adaptive) +
       '<h4>Findings, rehydrated from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(f.cite.text)}` +
         `<br><small>${f.cite.capsule ? `capsule ${esc(f.cite.capsule.capsule_id)} @ ${esc(String(f.cite.commit_sha).slice(0, 8))}, ${esc(f.cite.source_id)} line ${f.cite.capsule.line}, offset ${f.cite.capsule.offset}+${f.cite.capsule.length} ${yes(f.cite.capsule.rehydrated)}` : `${esc(f.cite.source_id)} @ ${esc(String(f.cite.commit_sha).slice(0, 8))} (no capsule: store the sources to package them)`}` +
         `${f.confidence !== null ? ` · confidence ${f.confidence}` : ''}${f.hops !== null ? ` · ${f.hops} hops` : ''}</small></li>`).join('') + '</ul>';
@@ -1308,6 +1317,19 @@ $('qp-run').onclick = async () => {
     window.__qpipe = { error: e.message };
   } finally { $('qp-run').disabled = false; }
 };
+// The adaptive parameters: what they decided (pure functions of each capsule's factors, its classical flags and the thresholds),
+// against what the fixed layout runs, and the traces, each linked to its capsule.
+function adaptHtml(a) {
+  if (!a || !a.enabled) return '';
+  const w = Object.entries(a.n_eff).map(([n, c]) => `${c}×${n}`).join(', ');
+  return `<h4>Adaptive parameters</h4><p>${a.lanes} guardrail lanes: ${a.resolution.coarse} coarse (fused rotations, far from every boundary), ${a.resolution.full} at full resolution, ` +
+    `${a.resolution.none} with no factor · register widths n_eff ${esc(w)} (fixed ${a.fixed_width}) · amplitudes ${a.amplitudes.fixed} → ${a.amplitudes.adaptive} (${a.amplitudes.saved_pct}% fewer) · ` +
+    `chunks ${a.chunks.fixed} → ${a.chunks.adaptive} · α_eff splits ${a.alpha_splits} (min exponent ${a.alpha_eff_min}, floor 2^${a.min_log2})` +
+    `${a.memo ? ` · memo ${a.memo.hits} hits, ${a.memo.misses} misses (${a.memo.entries} parameter sets)` : ''} · ${a.trace_count} traces, digest <code>${esc(a.trace_digest)}</code></p>` +
+    '<table><tr><th>Rule</th><th>Chosen</th><th>Capsule</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
+      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.capsule_id ? ' · capsule ' + esc(t.provenance.capsule_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
+      `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
+}
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
 loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })

@@ -810,6 +810,19 @@ void page_test(Browser& br, const std::string& url) {
                           "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
+  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its capsule.
+  page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
+  page.click("#qp-run");
+  page.wait("window.__qpipe", 180000, "QPU pipeline (adaptive)");
+  {
+    const J q = page.js("window.__qpipe");
+    const J& a = q.at("adaptive");
+    if (q.at("error").t == 's' || !q.at("parity").d || !q.at("classical").d || a.t != 'o' || !a.at("enabled").d || a.at("lanes").d < 1 ||
+        a.at("amplitudes").at("adaptive").d > a.at("amplitudes").at("fixed").d || a.at("trace_count").d < 2 * a.at("lanes").d || a.at("traces").a.empty())
+      fail("QPU pipeline (adaptive): " + jstr(q));
+  }
+  page.expect("#qp-out", {"Adaptive parameters", "register widths n_eff", "traces, digest", "resolution", "far from every boundary"});
+  page.js("document.getElementById('qp-adaptive').checked = false");
   engine_test(page);
   menu_test(page);
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
@@ -922,7 +935,17 @@ void engine_test(Page& page) {
     if (!s.at("byte_for_byte").d || s.at("pipeline").at("plans").d != 1 || s.at("pipeline").at("branches").d != n || s.at("branches").a.size() != (size_t)n) fail("engine hypotheses (parity): " + jstr(s));
   }
   page.expect("#cf-out", {"in one plan", "1 upload, 1 readback", "blocked", "clean"});
-  page.js("window.__setEngine('classical')");
+  // Adaptive parameters in a session: the same bytes on fewer amplitudes, traced.
+  page.js("window.__engine.reason = null; window.__setEngine('parity', true)");
+  {
+    const J s = status("reason", "parity");
+    verified(s, "reasoning (parity, adaptive)");
+    const J& a = s.at("adaptive");
+    if (!s.at("byte_for_byte").d || a.t != 'o' || a.at("lanes").d < 1 || a.at("amplitudes").at("adaptive").d > a.at("amplitudes").at("fixed").d || a.at("traces").d < 1)
+      fail("engine reasoning (parity, adaptive): " + jstr(s));
+  }
+  page.expect("#s-reason .engstat", {"Adaptive parameters", "coarse", "traces"});
+  page.js("window.__setEngine('classical', false)");
   status("reason", "classical");
   printf("engine modes: parity, QPU space and every hypothesis in one plan verified\n");
 }
@@ -992,6 +1015,20 @@ void gpu_test(Browser& br, const std::string& url) {
     for (const J& x : g.at("sweep").a) printf("#   sweep %7.0f amplitudes: CPU %.2f ms, GPU %.2f ms\n", x.at("amps").d, x.at("cpu").d, x.at("gpu").d);
   }
   page.expect("#qp-note", {"on webgpu", "identical masks, within tolerance"});
+  // The adaptive plan on WebGPU: its register widths and fused (cos^2) rotations give the CPU fallback's words.
+  page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
+  page.click("#qp-run");
+  page.wait("window.__qpipe", 300000, "QPU pipeline on WebGPU (adaptive)");
+  {
+    const J q = page.js("window.__qpipe");
+    const J& g = q.at("gpu");
+    if (q.at("error").t == 's' || q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
+        !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !q.at("adaptive").at("enabled").d)
+      fail("QPU pipeline on WebGPU (adaptive): " + jstr(q));
+    printf("#   adaptive: %.0f lanes, amplitudes %.0f -> %.0f; WebGPU words identical to the CPU fallback\n", q.at("adaptive").at("lanes").d,
+           q.at("adaptive").at("amplitudes").at("fixed").d, q.at("adaptive").at("amplitudes").at("adaptive").d);
+  }
+  page.js("document.getElementById('qp-adaptive').checked = false");
   if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
   page.close();
   printf("webgpu parity passed\n");

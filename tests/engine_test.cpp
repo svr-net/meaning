@@ -144,6 +144,24 @@ TEST("engine: counterfactuals: three hypotheses in one plan (main uploaded once)
   EQN(D(b.a[1], "resolved"), 1);
 }
 
+TEST("engine: adaptive parameters: Parity byte for byte over reasoning, filtered selects and branches, on fewer amplitudes") {
+  ingest();
+  Ops ops = kReasoning;
+  ops.push_back({"select", sel("Ledger DB", "in", 3, 0.9)});
+  ops.push_back({"counterfactual", "preset:cache-ttl-30m"});
+  const auto want = classical(ops);
+  const J r = parse(reason_impl("engine", spec("parity", ops, ",\"adaptive\":true")));
+  same_answers(r, want, ops);
+  OK(at(r, "status.match").d, js(at(r, "status.mismatches")) + js(at(r, "status.pipeline")));
+  OK(at(r, "status.byte_for_byte").d);
+  OK(D(r, "status.adaptive.lanes") > 0);
+  OK(D(r, "status.adaptive.amplitudes.adaptive") <= D(r, "status.adaptive.amplitudes.fixed"));
+  OK(D(r, "status.adaptive.traces") >= 2 * D(r, "status.adaptive.lanes"));
+  OK(contains(S(r, "status.pipeline.spec"), "\"adaptive\":true") || at(r, "status.pipeline.spec").t == 'o');
+  const J off = engine("parity", {{"conflicts", ""}});
+  OK(at(off, "status.adaptive").t == 'n');
+}
+
 TEST("engine: a session around ordinary calls: engine.begin routes reasoning ops, engine.end gives the status and restores the mode") {
   ingest();
   const std::string conflicts = reason_impl("conflicts", ""), impact = reason_impl("impact.report", "Ledger DB");

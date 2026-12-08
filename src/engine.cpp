@@ -86,7 +86,7 @@ struct OpRecord { std::string op, arg; int identical = -1; bool masked = false; 
 struct Mismatch { std::string op, arg, paths; bool citations = true; size_t cc = 0, cq = 0; };
 
 struct Session {
-  bool active = false, inside = false, timings = true, want_gpu = true;
+  bool active = false, inside = false, timings = true, want_gpu = true, adaptive = false;
   Mode mode = CLASSICAL, cur = CLASSICAL;
   qr::Mode caller{};
   uint64_t fp = 0;
@@ -129,6 +129,7 @@ void to(Mode m) {
 
 std::string spec_json(const qpipe::Options& o) {
   std::string s = "{\"timings\":" + std::string(S.timings ? "true" : "false") + ",\"citations\":0,\"history\":true";
+  if (S.adaptive) s += ",\"adaptive\":true";
   if (!o.whatif.empty()) s += ",\"whatif\":" + jquote(o.whatif);
   if (o.threshold != 0.5) s += ",\"threshold\":" + jnum(o.threshold);
   if (!o.counterfactuals.empty()) { s += ",\"counterfactuals\":["; for (size_t i = 0; i < o.counterfactuals.size(); i++) s += (i ? "," : "") + jquote(o.counterfactuals[i]); s += "]"; }
@@ -365,6 +366,9 @@ std::string status() {
   bool masks = true, decisions = true, lifecycle = true, all = true, gpu_cpu = true, any_gpu = false;
   double prec = 0;
   std::string hash = "null", bj = "[";
+  size_t a_lanes = 0, a_coarse = 0, a_full = 0, a_hits = 0, a_misses = 0, a_traces = 0;
+  uint64_t a_fixed = 0, a_amps = 0;
+  std::string a_digest;
   for (size_t i = 0; i < S.plans.size(); i++) {
     PlanRun& r = *S.plans[i];
     const J& rep = plan_report(r);
@@ -379,6 +383,12 @@ std::string status() {
     if (rep.at("precision").at("max_rel_err_vs_f64").t == 'd') prec = std::max(prec, rep.at("precision").at("max_rel_err_vs_f64").d);
     else if (!rep.at("precision").at("within_1e-5").d) prec = std::max(prec, 1.0);
     if (i + 1 == S.plans.size()) hash = S.timings ? "\"" + qpipe::hex64(r.B->hash) + "\"" : "null";
+    if (r.B->opt.adaptive) {
+      const qpipe::Adapt& A = r.B->ad;
+      a_lanes += A.lanes; a_coarse += A.coarse; a_full += A.full; a_fixed += A.amps_fixed; a_amps += A.amps; a_hits += A.hits; a_misses += A.misses;
+      for (auto& kv : A.by_rule) a_traces += kv.second;
+      a_digest = qpipe::hex64(A.digest);
+    }
     for (auto& b : rep.at("branches").a) {
       bj += std::string(branches ? "," : "") + jstr(b);
       branches++;
@@ -402,6 +412,13 @@ std::string status() {
        ",\"lifecycle_identical\":" + (lifecycle ? "true" : "false") + ",\"gates_agree\":" + (gate_ok ? "true" : "false") + ",\"gpu_vs_cpu\":" + (any_gpu ? (gpu_cpu ? "true" : "false") : "null") +
        ",\"all\":" + (pipeline_ok ? "true" : "false") + ",\"spec\":" + (nplans ? S.plans.back()->spec : std::string("null")) + "}";
   o += ",\"branches\":" + bj;
+  // Adaptive parameters (engine.begin's "adaptive"): what they decided across the session's plans.
+  if (S.adaptive)
+    o += ",\"adaptive\":{\"lanes\":" + std::to_string(a_lanes) + ",\"coarse\":" + std::to_string(a_coarse) + ",\"full\":" + std::to_string(a_full) +
+         ",\"amplitudes\":{\"fixed\":" + std::to_string(a_fixed) + ",\"adaptive\":" + std::to_string(a_amps) + "},\"memo\":" +
+         (S.timings ? "{\"hits\":" + std::to_string(a_hits) + ",\"misses\":" + std::to_string(a_misses) + "}" : std::string("null")) +
+         ",\"traces\":" + std::to_string(a_traces) + ",\"trace_digest\":\"" + a_digest + "\"}";
+  else o += ",\"adaptive\":null";
   o += ",\"masked\":{\"reach_walks\":" + std::to_string(S.reach_walks.load()) + ",\"below_device\":" + std::to_string(S.below_device.load()) + ",\"below_host\":" + std::to_string(S.below_host.load()) + "}";
   std::string kc = "{";
   for (auto& d : qr::defs()) if (qr::calls[d.id].load()) kc += std::string(kc.size() > 1 ? "," : "") + jquote(d.name) + ":" + std::to_string(qr::calls[d.id].load());
@@ -447,6 +464,7 @@ std::string begin(const J& a) {
   S.timings = a.at("timings").t != 'b' || a.at("timings").d != 0;
   S.want_gpu = !(a.at("backend").t == 's' && a.at("backend").s == "cpu");
   S.label = a.at("label").t == 's' ? a.at("label").s : "";
+  S.adaptive = a.at("adaptive").t == 'b' && a.at("adaptive").d != 0;
   S.caller = qr::mode_now();
   S.cur = S.caller.amp ? QPU : CLASSICAL;
   S.fp = fingerprint();
