@@ -1014,6 +1014,43 @@ std::vector<Case> cases() {
      "Classical runs the reasoner as always: no plan, nothing compared, the answer the conflicts op gives.",
      {C("[mode, pipeline, match]", nums({"status.mode", "status.pipeline", "status.match"}), "eq", "['classical', null, null]"),
       C("conflicts in main", [](const J& r) { J n; n.t = 'd'; n.d = (double)at(r, "answers.0").a.size(); return n; }, "eq", "4")});
+
+  // ---- Micro-programs: the demo's versions compiled to .mmprog bytecode, read back, re-executed (src/mmprog.cpp) ----
+  auto cm = [&](const std::string& id, const std::string& q, const std::string& arg, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Micro-programs", q, {"mmprog.demo", arg}, why, std::move(checks)});
+  };
+  cm("mm-lossless", "Does a lossless-full micro-program give back every source and record of the demo byte for byte?", "norun",
+     "lossless-full keeps each version's raw source bytes; the reader re-analyses them and checks each record against its record id (the git blob id), and "
+     "both profiles expand to the same capsule ops: the bytecode is a lossless, deterministic encoding of the capsules.",
+     {C("[versions, records identical, sources identical]", nums({"versions", "records_identical", "sources_identical"}), "eq", "[16, 16, 16]"),
+      C("round trips [lossless-full, micro-compact]", nums({"round_trip.lossless-full", "round_trip.micro-compact"}), "eq", "[true, true]"),
+      C("profiles expand alike", field("profiles_expand_alike"), "eq", "true"),
+      C("[profile, verbatim text]", nums({"lossless-full.profile", "lossless-full.verbatim_text", "micro-compact.profile", "micro-compact.verbatim_text"}), "eq",
+        "['lossless-full', true, 'micro-compact', false]")});
+  cm("mm-compact", "How much smaller is the demo as a micro-program than as capsule JSON, and does micro-compact drop the verbatim text?", "norun",
+     "The symbol pool makes repeated strings one-byte slots, times and offsets are deltas, numbers exact lexemes, and the body is deflated; micro-compact keeps "
+     "the capsule ops (spans, bounds, blades) without one byte of source text.",
+     {C("both save at least 90% against capsule JSON", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 90 && at(r, "micro-compact.savings_vs_json_pct").d >= 90); }, "eq", "true"),
+      C("[micro-compact sources, its source bytes]", nums({"micro-compact.sources", "micro-compact.source_bytes"}), "eq", "[0, 0]"),
+      C("[capsules, lanes, decision kernels]", nums({"lossless-full.capsules", "lossless-full.lanes", "lossless-full.ops.RM_KERNEL"}), "eq", "[16, 33, 9]"),
+      C("deflate helps", [yes](const J& r) { return yes(at(r, "lossless-full.micro_program_bytes").d < at(r, "lossless_without_deflate_bytes").d); }, "eq", "true")});
+  cm("mm-deltas", "Do delta programs across the demo's last commits apply, and how much smaller are they?", "norun",
+     "A delta (DIFF_BASE, KEEP, PATCH_OP, DROP_OP) names its base's digest and its target's; applied to its base it must give the target exactly. Across the last "
+     "four commits each delta is a fraction of the full program.",
+     {C("all apply", [](const J& r) { return map(at(r, "deltas"), [](const J& d) { return at(d, "applies"); }); }, "eq", "[true, true, true, true]"),
+      C("each under 15% of the full program", [yes](const J& r) { bool ok = !at(r, "deltas").a.empty(); for (auto& d : at(r, "deltas").a) ok &= at(d, "delta_bytes").d < 0.15 * at(d, "full_bytes").d; return yes(ok); }, "eq", "true")});
+  cm("mm-errors", "Is a damaged micro-program refused, saying what is wrong?", "norun",
+     "The frame checks itself: the magic, the version, the flags, the stored lengths (a truncated program is caught before its checksum), the CRC-32 and the body's digest.",
+     {C("[case, refused with its reason]", [](const J& r) { return map(at(r, "errors"), [](const J& e) { return list({at(e, "case"), at(e, "ok")}); }); }, "eq",
+        "[['bad magic', true], ['unsupported version', true], ['bad header', true], ['truncated header', true], ['truncated body', true], ['trailing bytes', true], ['damaged byte', true]]")});
+  cm("mm-parity", "Does a micro-program re-execute to the same supersessions, conflicts, guardrails, impact, rule bounds and what-ifs in Classical, QPU Space and Parity?", "",
+     "The VM rebuilds every family from the program's ops (guardrail lanes as chunked product states on the QPU, decision kernels from their Reed–Muller terms) and "
+     "compares it with the answers compiled in; a lossless-full program also rebuilds the records and re-runs the reasoner in each engine mode.",
+     {C("[lossless-full matches, micro-compact matches]", nums({"runs.lossless-full.match", "runs.micro-compact.match"}), "eq", "[true, true]"),
+      C("parity [mask diff, kernel rows, rows that differ, identical]", nums({"runs.lossless-full.modes.2.vm.parity.mask_diff", "runs.lossless-full.modes.2.vm.parity.kernel_rows_compared",
+        "runs.lossless-full.modes.2.vm.parity.kernel_rows_diff", "runs.lossless-full.modes.2.vm.parity.identical"}), "eq", "[0, 6888, 0, true]"),
+      C("reasoner re-run [answers, identical]", nums({"runs.lossless-full.modes.2.reasoner.answers", "runs.lossless-full.modes.2.reasoner.identical"}), "eq", "[20, 20]"),
+      C("self-check", field("ok"), "eq", "true")});
   return v;
 }
 

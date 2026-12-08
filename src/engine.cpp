@@ -104,6 +104,7 @@ struct Session {
   std::string label;
 };
 Session S;
+std::string g_begin_arg;  // the last engine.begin, so a pause (src/mmprog.cpp) can open the same session again
 
 // Plans by spec and knowledge, across sessions: re-rendering a panel reuses its plan and its readback.
 std::map<std::string, std::shared_ptr<PlanRun>> g_runs;
@@ -512,7 +513,7 @@ std::string engine_op(const std::string& op, const std::string& arg) {
   Parser p(in);
   J a = p.all();
   if (!p.ok || a.t != 'o') return "{\"error\":\"engine takes a JSON object\"}";
-  if (op == "engine.begin") return eng::begin(a);
+  if (op == "engine.begin") { eng::g_begin_arg = in; return eng::begin(a); }
   if (op != "engine") return "{\"error\":\"unknown op\"}";
   const std::string b = eng::begin(a);
   if (b.rfind("{\"error\"", 0) == 0) return b;

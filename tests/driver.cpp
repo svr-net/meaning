@@ -758,6 +758,26 @@ void page_test(Browser& br, const std::string& url) {
     printf("# capsules: %.0f versions lossless (JSON and wire), %.0f probes identical, wire %.0f%% of the records\n", v, cc.at("probes").d, cc.at("wire_ratio").d * 100);
   }
   page.expect("#capout", {"Lossless", "reasoning identical", "git blob ids"});
+  // Micro-programs (src/mmprog.cpp): the branch in both profiles, re-executed in every engine mode, imported back (nothing
+  // new), a damaged copy and a micro-compact import refused with their reasons; then the Store panel's export and re-execute.
+  page.js("window.__mmResult = null; __mmCheck().then(r => window.__mmResult = r, e => window.__mmResult = {error: e.message})");
+  page.wait("window.__mmResult", 180000, "the micro-program check");
+  {
+    const J m = page.js("window.__mmResult");
+    const J& L = m.at("lossless");
+    const bool good = m.at("error").t == 'n' && m.at("run").t == 'b' && m.at("run").d && m.at("runC").t == 'b' && m.at("runC").d && m.at("imported").d == 0 &&
+                      m.at("unchanged").d >= 18 && m.at("refused").s.find("checksum mismatch") != std::string::npos &&
+                      m.at("compactRefused").s.find("micro-compact") != std::string::npos && L.at("savings_vs_json_pct").d >= 85 && m.at("compact").at("verbatim_text").t == 'b' && !m.at("compact").at("verbatim_text").d;
+    if (!good) fail("micro-programs: " + page.js("JSON.stringify(window.__mmResult)").s.substr(0, 1500));
+    printf("# micro-programs: %.0f capsules, raw source %.0f B, lossless-full %.0f B, micro-compact %.0f B, %.1f%% smaller than capsule JSON; every mode matches\n", L.at("capsules").d,
+           L.at("raw_source_bytes").d, L.at("micro_program_bytes").d, m.at("compact").at("micro_program_bytes").d, L.at("savings_vs_json_pct").d);
+  }
+  page.click("#mm-store-export");
+  page.wait("/Exported [0-9]+ capsule/.test(document.getElementById('mm-store-out').textContent)", 60000, "the micro-program export");
+  page.select("#mm-store-mode", "all");
+  page.click("#mm-store-run");
+  page.wait("/Every mode matches/.test(document.getElementById('mm-store-out').textContent)", 180000, "re-executing the micro-program");
+  page.expect("#mm-store-out", {"lossless-full", "Ratio vs raw", "Saved vs capsule JSON", "parity"});
   // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
   page.wait("window.__gpu", 30000, "the WebGPU probe");
   if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);

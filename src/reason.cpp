@@ -4839,6 +4839,8 @@ std::string bench(int n) {
 std::string demo_json();
 // Capsules (src/capsule.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
 std::string capsule_op(const std::string& op, const std::string& arg);
+// Micro-programs (src/mmprog.cpp, included after engine.cpp): mmprog.* ops.
+std::string mmprog_op(const std::string& op, const std::string& arg);
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
 std::string presets_json();
@@ -4894,6 +4896,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
   if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
+  if (op.rfind("mmprog.", 0) == 0) return mmprog_op(op, arg);
   if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();
   if (op == "bench") return bench(atoi(arg.c_str()));

@@ -10,7 +10,7 @@
 set -e
 cd "$(dirname "$0")"
 LIBGIT2=${LIBGIT2:-/opt/libgit2-wasm}
-EXPORTS='["_meaning_analyze","_meaning_reason","_store_error","_store_open","_store_close","_store_put_begin","_store_put_chunk","_store_put_end","_store_get","_store_source","_store_ret_len","_store_reanalyze","_store_reason_load","_store_list_begin","_store_log_begin","_store_next","_store_use","_store_branches","_store_branch_create","_store_branch_delete","_store_whatif","_store_merge","_store_export","_store_import_begin","_store_import_end","_store_capsules","_store_capsule_check","_qpu_wgsl","_qpu_plan","_qpu_len","_qpu_check","_qpu_pipe_wgsl","_qpu_pipe_plan","_qpu_pipe_check","_malloc","_free"]'
+EXPORTS='["_meaning_analyze","_meaning_reason","_store_error","_store_open","_store_close","_store_put_begin","_store_put_chunk","_store_put_end","_store_get","_store_source","_store_ret_len","_store_reanalyze","_store_reason_load","_store_list_begin","_store_log_begin","_store_next","_store_use","_store_branches","_store_branch_create","_store_branch_delete","_store_whatif","_store_merge","_store_export","_store_import_begin","_store_import_end","_store_capsules","_store_capsule_check","_store_mmprog_export","_store_mmprog_base","_store_mmprog_read","_qpu_wgsl","_qpu_plan","_qpu_len","_qpu_check","_qpu_pipe_wgsl","_qpu_pipe_plan","_qpu_pipe_check","_malloc","_free"]'
 core() {  # $1 output, then extra flags
   out=$1; shift
   em++ src/store.cpp -O3 -std=c++17 -fno-exceptions -fno-rtti -msimd128 -I"$LIBGIT2/include" "$LIBGIT2/lib/libgit2.a" \

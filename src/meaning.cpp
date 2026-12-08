@@ -1853,6 +1853,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 #include "qreason.cpp"
 #include "qpipe.cpp"
 #include "engine.cpp"
+#include "mmprog.cpp"
 
 extern "C" {
 static std::string g_out;

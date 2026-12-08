@@ -20,6 +20,14 @@
 //     rehydrate FILE           read capsules (JSON Lines, wire, or base64 wire lines), verify each, print each record exactly
 //     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON), or the benchmark suite; capsule
 //                              circuits run the branch's capsules
+//     mmprog SUB ...           meaning micro-programs (src/mmprog.cpp): .mmprog bytecode, or its JSON envelope with --json
+//       export [--profile lossless-full|micro-compact] [--at COMMIT] [--since COMMIT | --base FILE] [--no-deflate] [--json] [FILE]
+//                              the branch as a program (a delta with --since or --base); with FILE, prints its telemetry
+//       import [--base FILE] [FILE]   replay a lossless-full program's versions onto the branch (idempotent; rolled back on failure)
+//       inspect [--base FILE] FILE    header, telemetry, capsules and the first ops disassembled
+//       run MODE [--base FILE] FILE   re-execute in classical | qpu | parity | all; exit 1 unless every mode matches
+//       delta BASE TARGET [FILE] | apply BASE DELTA [FILE]   make or apply a delta program
+//       demo                   the self-check over the demo's versions (round trips, profiles, deltas, errors, parity)
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -32,7 +40,10 @@ const char* kUsage =
     "commands: put REF [FILE] | get REF | source REF | list | log REF | reanalyze [REF] | export [FILE] | import [FILE]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION...\n"
-    "          capsules [--wire] [FILE] | capsule-check | rehydrate FILE | qpu SPEC | qpu-bench\n";
+    "          capsules [--wire] [FILE] | capsule-check | rehydrate FILE | qpu SPEC | qpu-bench\n"
+    "          mmprog export [--profile P] [--at C] [--since C | --base F] [--no-deflate] [--json] [FILE]\n"
+    "          mmprog import [--base F] [FILE] | mmprog inspect [--base F] FILE | mmprog run MODE [--base F] FILE\n"
+    "          mmprog delta BASE TARGET [FILE] | mmprog apply BASE DELTA [FILE] | mmprog demo\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -49,6 +60,99 @@ bool write_file(const std::string& path, const std::string& data) {
   if (!f) return false;
   const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
   return fclose(f) == 0 && ok;
+}
+
+// `meaning-cli mmprog ...` on the open store (see the header). Programs are read as .mmprog bytes, base64 or an envelope.
+int mmprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
+  const std::string sub = a[0];
+  std::vector<std::string> pos;
+  std::string profile, at, since, base_file;
+  bool as_json = false, deflate = true;
+  for (size_t i = 1; i < a.size(); i++) {
+    const std::string& x = a[i];
+    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--since" ? &since : x == "--base" ? &base_file : nullptr;
+    if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
+    else if (x == "--json") as_json = true;
+    else if (x == "--no-deflate") deflate = false;
+    else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
+    else pos.push_back(x);
+  }
+  std::string base;
+  if (!base_file.empty() && !read_file(base_file, base)) { err = "cannot read " + base_file; return 1; }
+  auto program = [&](const std::string& path, std::string& wire) {  // a program file as .mmprog bytes
+    std::string data, why;
+    if (path == "-") data = input();
+    else if (!read_file(path, data)) { err = "cannot read " + path; return false; }
+    if (!mm::read_any(data, wire, why)) { err = path + ": " + why; return false; }
+    return true;
+  };
+  auto feed_base = [&]() {  // the --base program, for the next export or import
+    if (base.empty()) return true;
+    store_import_begin();
+    store_put_chunk(base.data(), (int)base.size());
+    if (store_mmprog_base() < 0) { err = store_error(); return false; }
+    return true;
+  };
+  // An envelope as the program's bytes (the envelope itself with --json), to FILE (pos[file_at]) or stdout; with FILE, the
+  // telemetry is printed.
+  auto emit = [&](const std::string& env, size_t file_at) {
+    Parser p(env);
+    const J j = p.all();
+    if (!p.ok || j.t != 'o') { err = "not an envelope"; return 1; }
+    if (j.at("error").t == 's') { err = j.at("error").s; return 1; }
+    std::string bytes = env + "\n";
+    if (!as_json && !cap::unb64(j.at("program").s, bytes)) { err = "the envelope's program is not base64"; return 1; }
+    if (pos.size() <= file_at) { out = bytes; return 0; }
+    if (!write_file(pos[file_at], bytes)) { err = "cannot write " + pos[file_at]; return 1; }
+    const size_t t = env.find("\"telemetry\":"), e = env.find(",\"program\":\"");
+    out = "wrote " + std::to_string(bytes.size()) + " bytes to " + pos[file_at] + "\n" + (t != std::string::npos && e != std::string::npos && e > t ? env.substr(t + 12, e - t - 12) + "\n" : "");
+    return 0;
+  };
+  if (sub == "export" && pos.size() <= 1) {
+    if (!since.empty() && !base.empty()) { err = "give --since or --base, not both"; return 2; }
+    if (!profile.empty() && profile != "lossless-full" && profile != "micro-compact") { err = "--profile is lossless-full or micro-compact"; return 2; }
+    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false");
+    if (!profile.empty()) spec += ",\"profile\":" + q(profile);
+    if (!at.empty()) spec += ",\"at\":" + q(at);
+    if (!since.empty()) spec += ",\"since\":" + q(since);
+    if (!base.empty()) spec += ",\"delta\":true";
+    spec += "}";
+    if (!feed_base()) return 1;
+    const char* r = store_mmprog_export(spec.c_str());
+    if (!r) { err = store_error(); return 1; }
+    return emit(r, 0);
+  }
+  if (sub == "import" && pos.size() <= 1) {
+    std::string data;
+    if (pos.empty() || pos[0] == "-") data = input();
+    else if (!read_file(pos[0], data)) { err = "cannot read " + pos[0]; return 1; }
+    if (!feed_base()) return 1;
+    store_import_begin();
+    store_put_chunk(data.data(), (int)data.size());
+    const char* r = store_import_end();
+    if (!r) { err = store_error(); return 1; }
+    out = std::string(r) + "\n";
+    return 0;
+  }
+  if ((sub == "inspect" && pos.size() == 1) || (sub == "run" && pos.size() == 2)) {
+    std::string wire;
+    if (!program(pos.back(), wire)) return 1;
+    out = (sub == "run" ? mm::run_json(pos[0], wire, base) : mm::inspect_json(wire, base, 64)) + "\n";
+    if (out.compare(0, 9, "{\"error\":") == 0) { err = out.substr(0, out.size() - 1); out.clear(); return 1; }
+    const std::string ok_end = "\"match\":true}\n";
+    return sub == "run" && (out.size() < ok_end.size() || out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) != 0) ? 1 : 0;
+  }
+  if ((sub == "delta" || sub == "apply") && (pos.size() == 2 || pos.size() == 3)) {
+    std::string b, t;
+    if (!program(pos[0], b) || !program(pos[1], t)) return 1;
+    return emit(reason_impl("mmprog." + sub, cap::b64(b) + "\t" + cap::b64(t)), 2);
+  }
+  if (sub == "demo" && pos.empty()) {
+    out = reason_impl("mmprog.demo", "") + "\n";
+    return out.size() > 11 && out.compare(out.size() - 11, 11, "\"ok\":true}\n") == 0 ? 0 : 1;
+  }
+  err = "bad mmprog command or arguments: " + sub + "\n" + kUsage;
+  return 2;
 }
 
 // Runs one command. `input` reads stdin (only called by commands that take it). Output goes to `out`, a message to `err`;
@@ -163,6 +267,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     out = reason_impl(cmd == "qpu" ? "qpu.run" : "qpu.bench", cmd == "qpu" ? a[0] : "") + "\n";
     return out.compare(0, 9, "{\"error\":") == 0 ? 1 : 0;
   }
+  if (cmd == "mmprog" && !a.empty()) return mmprog(a, input, out, err);
   if ((cmd == "reason" && !a.empty()) || (cmd == "ask" && !a.empty())) {
     if (!load()) return 1;
     std::string arg;
