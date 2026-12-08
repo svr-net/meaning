@@ -1101,7 +1101,7 @@ std::vector<Case> cases() {
                 C("its nuances apart [bound, scope, polarity]", [](const J& r) {
                     return map(filter(at(r, "groups"), [](const J& x) { return S(x, "frame") == "@0 latency" && S(x, "entities") == "Checkout Service" && at(x, "witnesses").d == 1; }),
                                [](const J& x) { return list({at(x, "bound"), at(x, "scope"), at(x, "polarity")}); }); }, "eq",
-                  "[['= 0.25 s', 'default|region=EU', 'asserted'], ['= 0.25 s ~', 'default|', 'asserted'], ['= 0.3 s', 'default|', 'asserted'], ['= 0.25 s', 'default|', 'not']]"),
+                  "[['= 0.3 s', 'default|', 'asserted'], ['= 0.25 s', 'default|region=EU', 'asserted'], ['= 0.25 s', 'default|', 'not'], ['= 0.25 s ~', 'default|', 'asserted']]"),
                 C("related_to [shared / all invariants]", [](const J& r) { return map(at(r, "related_to"), [](const J& x) { return str(S(x, "shared") + "/" + S(x, "total")); }); }, "eq",
                   "['4/5', '3/5', '3/5', '3/5']"),
                 C("the restated version's segment [a meaning group emitted again, witnesses appended, attenuated]", [yes](const J& r) {
