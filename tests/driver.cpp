@@ -842,6 +842,47 @@ void page_test(Browser& br, const std::string& url) {
   page.click("#mm-store-run");
   page.wait("/Every mode matches/.test(document.getElementById('mm-store-out').textContent)", 180000, "re-executing the micro-program");
   page.expect("#mm-store-out", {"lossless-full", "Ratio vs raw", "Saved vs capsule JSON", "parity"});
+  // Synaptic programs (src/synaptic.cpp): the branch in both profiles, run in every engine mode, verified against the store,
+  // imported back and appended to (nothing new either way), a damaged copy and a synaptic-compact import refused; the resident
+  // program reasoned over, queried with citations and branched. Then the Store panel's export and run, and tabs 3, 4 and 6.
+  page.js("window.__synResult = null; __synCheck().then(r => window.__synResult = r, e => window.__synResult = {error: e.message})");
+  page.wait("window.__synResult", 300000, "the synaptic program check");
+  {
+    const J m = page.js("window.__synResult");
+    const J& L = m.at("lossless");
+    auto yes = [&](const char* k) { return m.at(k).t == 'b' && m.at(k).d; };
+    const bool good = m.at("error").t == 'n' && yes("run") && yes("runC") && yes("verified") && yes("verifiedC") && m.at("imported").d == 0 && m.at("unchanged").d >= 18 &&
+                      m.at("appended").d == 0 && yes("appendedSame") && m.at("refused").s.size() > 0 && m.at("compactRefused").s.find("synaptic-compact") != std::string::npos &&
+                      yes("reason") && m.at("query").d > 0 && m.at("cited").d > 0 && m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos &&
+                      m.at("forkParity").t == 'b' && m.at("forkParity").d && L.at("savings_vs_json_pct").d >= 80 && m.at("compact").at("verbatim_text").t == 'b' &&
+                      !m.at("compact").at("verbatim_text").d && L.at("raw_source_bytes").d >= (double)long_bytes;
+    if (!good) fail("synaptic programs: " + page.js("JSON.stringify(window.__synResult)").s.substr(0, 1500));
+    printf("# synaptic: %.0f commits, raw source %.0f B, lossless-full %.0f B, synaptic-compact %.0f B, %.1f%% smaller than capsule JSON; %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
+           L.at("delta_commits").d, L.at("raw_source_bytes").d, L.at("synaptic_bytes").d, m.at("compact").at("synaptic_bytes").d, L.at("savings_vs_json_pct").d, L.at("soma_count").d,
+           L.at("synapse_count").d, L.at("fused_hot_paths").d);
+  }
+  page.click("#syn-store-export");
+  page.wait("/Exported [0-9]+ commit/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
+  page.select("#syn-store-mode", "all");
+  page.click("#syn-store-run");
+  page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");
+  page.expect("#syn-store-out", {"lossless-full", "Ratio vs raw", "Somata", "Synapses", "Fused hot paths", "max_abs_err", "Every commit's passes match"});
+  page.click("#syn-store-verify");
+  page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the synaptic program");
+  page.expect("#syn-store-out", {"Verified", "byte for byte"});
+  page.js("window.__syn.reason = null");
+  page.click("#syn-reason button");
+  page.wait("window.__syn.reason", 60000, "the synaptic reasoning passes");
+  if (!page.js("window.__syn.reason.ok").d) fail("synaptic passes: " + page.js("JSON.stringify(window.__syn.reason)").s);
+  page.click("#syn-ask button");
+  page.wait("window.__syn.query", 60000, "the synaptic query");
+  if (page.js("window.__syn.query.count").d <= 0) fail("synaptic query: " + page.js("JSON.stringify(window.__syn.query)").s.substr(0, 800));
+  page.expect("#syn-ask", {"finding(s)", "line"});
+  page.js("window.__syn.fork = null");
+  page.click("#syn-cf button");
+  page.wait("window.__syn.fork", 120000, "the synaptic what-if branch");
+  if (page.js("window.__syn.fork.error").t == 's') fail("synaptic fork: " + page.js("window.__syn.fork.error").s);
+  page.expect("#syn-cf", {"Branch", "the history as it is", "introduced"});
   // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
   page.wait("window.__gpu", 30000, "the WebGPU probe");
   if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);

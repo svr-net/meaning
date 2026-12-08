@@ -4739,9 +4739,10 @@ std::string syllable_name(int i) {
   n[0] = (char)toupper((unsigned char)n[0]);
   return n + " Service";
 }
-std::string stress(const std::string& arg) {
-  const int ents = std::max(110, std::min(10000, arg.empty() ? 1000 : atoi(arg.c_str())));
-  const int nsrc = 100;
+// The stress workload's sources: ents services over nsrc sources (figures in scopes, caveats, owners, rules, a second
+// source disagreeing on every other latency, dependency chains of 11 with a cycle in every third). src/synaptic.cpp
+// grows a program from them.
+std::vector<std::string> stress_texts(int ents, int nsrc) {
   std::vector<std::string> text(nsrc);
   for (int i = 0; i < nsrc; i++) text[i] = "Date: 2025-" + std::string(i / 28 + 1 < 10 ? "0" : "") + std::to_string(i / 28 + 1) + "-" + (i % 28 + 1 < 10 ? "0" : "") + std::to_string(i % 28 + 1) + "\n";
   for (int e = 0; e < ents; e++) {
@@ -4759,6 +4760,12 @@ std::string stress(const std::string& arg) {
     if (pos < 10 && e + 1 < ents) t += n + " depends on " + syllable_name(e + 1) + ". ";
     else if (pos == 10 && chain % 3 == 0) t += n + " depends on " + syllable_name(e - 10) + ". ";
   }
+  return text;
+}
+std::string stress(const std::string& arg) {
+  const int ents = std::max(110, std::min(10000, arg.empty() ? 1000 : atoi(arg.c_str())));
+  const int nsrc = 100;
+  const std::vector<std::string> text = stress_texts(ents, nsrc);
   std::string batch;
   for (int i = 0; i < nsrc; i++) batch += std::string(i ? "\x1e" : "") + "stress/" + std::to_string(i) + "\tc" + std::to_string(i + 1) + "\t" + std::to_string(1735689600L + i * 86400L) + "\t" + text[i];
   KB kb;
@@ -4841,6 +4848,7 @@ std::string demo_json();
 std::string capsule_op(const std::string& op, const std::string& arg);
 // Micro-programs (src/mmprog.cpp, included after engine.cpp): mmprog.* ops.
 std::string mmprog_op(const std::string& op, const std::string& arg);
+std::string synprog_op(const std::string& op, const std::string& arg);  // src/synaptic.cpp
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
 std::string presets_json();
@@ -4897,12 +4905,13 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
   if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
   if (op.rfind("mmprog.", 0) == 0) return mmprog_op(op, arg);
+  if (op.rfind("synprog.", 0) == 0) return synprog_op(op, arg);
   if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"mmprog\":" + std::to_string(kMmprogVersion) + "}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"mmprog\":" + std::to_string(kMmprogVersion) + ",\"synprog\":" + std::to_string(kSynprogVersion) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities

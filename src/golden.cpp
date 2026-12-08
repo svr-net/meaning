@@ -1051,6 +1051,61 @@ std::vector<Case> cases() {
         "runs.lossless-full.modes.2.vm.parity.kernel_rows_diff", "runs.lossless-full.modes.2.vm.parity.identical"}), "eq", "[0, 6888, 0, true]"),
       C("reasoner re-run [answers, identical]", nums({"runs.lossless-full.modes.2.reasoner.answers", "runs.lossless-full.modes.2.reasoner.identical"}), "eq", "[20, 20]"),
       C("self-check", field("ok"), "eq", "true")});
+
+  // ---- Synaptic programs: the demo grown one segment per commit, replayed, refused when damaged or forged, run (src/synaptic.cpp) ----
+  auto cy = [&](const std::string& id, const std::string& q, const std::string& arg, const std::string& why, std::vector<Check> checks) {
+    v.push_back({id, "Synaptic programs", q, {"synprog.demo", arg}, why, std::move(checks)});
+  };
+  cy("syn-lossless", "Does a lossless-full synaptic program give back every source and record of the demo byte for byte, with the same somata as synaptic-compact?", "norun",
+     "lossless-full keeps each capsule's raw source; on load it is re-analysed, checked against its record id, and its statements and blades derived again: they "
+     "equal the ones synaptic-compact stores. Re-encoding every segment's ops gives the program's bytes back.",
+     {C("[sources, records, statement and blade bodies] identical", nums({"sources_identical", "records_identical", "bodies_identical"}), "eq", "[16, 16, 16]"),
+      C("round trips [lossless-full, synaptic-compact]", nums({"round_trip.lossless-full", "round_trip.synaptic-compact"}), "eq", "[true, true]"),
+      C("[synaptic-compact sources, its verbatim text]", nums({"synaptic-compact.sources", "synaptic-compact.verbatim_text"}), "eq", "[0, false]")});
+  cy("syn-growth", "Does the synaptic program grow one segment per commit without rewriting earlier bytes, and is appending commits it already has a no-op?", "norun",
+     "Each commit's segment holds only what changed (references into the state before it, then new items); the first eight commits compiled alone are the "
+     "first bytes of the sixteen; resuming them with the whole history gives the same program; a what-if branch leaves the commit segments as they are.",
+     {C("[commits, prefix compiled alone, resumed from half, appended, re-import no-op, branch keeps history]",
+        nums({"commits", "growth.prefix_compiled_alone", "growth.resumed_from_half", "growth.appended", "growth.reimport_noop", "growth.branch_keeps_history"}), "eq", "[16, true, true, 8, true, true]"),
+      C("both save at least 80% against capsule JSON", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 80 && at(r, "synaptic-compact.savings_vs_json_pct").d >= 80); }, "eq", "true")});
+  cy("syn-errors", "Is a damaged or forged synaptic program refused, saying what is wrong?", "norun",
+     "The container checks its magic, version, flags, header and segment checksums, lengths and chain digests; the replay checks what a valid frame can still get "
+     "wrong: commits out of order or with another parent, references past the state, attenuating or appending a witness to what has no ledger, a meaning_id "
+     "that is not the hash of its group's invariants (or a bound changed under it), a fuse before its commits made it due.",
+     {C("[case, refused with its reason]", [](const J& r) { return map(at(r, "errors"), [](const J& e) { return list({at(e, "case"), at(e, "ok")}); }); }, "eq",
+        "[['bad magic', true], ['unsupported version', true], ['unknown flags', true], ['damaged header', true], ['truncated header', true], ['truncated segment', true], "
+        "['trailing bytes', true], ['damaged byte', true], ['segments out of order', true], ['commit ordinal skipped', true], ['wrong parent commit', true], ['commit removed', true], "
+        "['reference past the state', true], ['attenuating an item without a ledger', true], ['a witness onto an item without a ledger', true], "
+        "['a forged meaning_id', true], ['a changed bound under the same meaning_id', true], ['a fuse before it is due', true]]"),
+      C("adaptive parameters at their edges", field("params"), "eq", "true")});
+  cy("syn-parity", "Does every commit of a synaptic program reason to the same masks in Classical, QPU Space and Parity, with and without its fused hot paths, in both profiles?", "",
+     "Each commit's passes (supersession, conflicts, guardrail lanes in their precision tiers, impact with fused shortcuts, rule bounds in exact decimals, what-ifs) "
+     "are recomputed from the state and checked against the reasoner's answers compiled in; capsules are dispatched dense or sparse in chunks; Parity compares "
+     "the masks commit by commit; lossless-full also re-runs the reasoner over its records.",
+     {C("[lossless-full matches, synaptic-compact matches, profiles reason alike]", nums({"runs.lossless-full.match", "runs.synaptic-compact.match", "profiles_reason_alike"}), "eq", "[true, true, true]"),
+      C("parity [commits that differ, soma masks that differ, identical]", nums({"runs.lossless-full.modes.2.parity.commits_diff", "runs.lossless-full.modes.2.parity.soma_mask_diff",
+        "runs.lossless-full.modes.2.parity.identical"}), "eq", "[0, 0, true]"),
+      C("fused hot paths change nothing", field("runs.lossless-full.fusion.same_without"), "eq", "true"),
+      C("self-check", field("ok"), "eq", "true")});
+  v.push_back({"syn-grouping", "Synaptic programs",
+               "Do equivalent phrasings of one statement, across sources and commits, share one meaning group, while another value, region, negation, approximation or service stays apart?",
+               {"synprog.grouping", ""},
+               "A statement's meaning_id hashes its canonical invariants, not its words: its wording frame with entity mentions as places (@0) and "
+               "plurals, order and function words normalized, its quantities in base units (250 ms and 0.25 s are both 0.25 s), scope, polarity and "
+               "modality. Each occurrence is a witness in its group's ledger; a source's next version attenuates its old witness and appends the new one, "
+               "and the group is not emitted again. Near matches (same entities and frame) are related_to synapses weighted by the invariants they share.",
+               {C("[statements, meaning groups, relations, slot frames]", nums({"statements", "meaning_groups", "relations", "slot_frames"}), "eq", "[18, 8, 1, 5]"),
+                C("the most witnessed meaning [frame, bound, witnesses, current, sources]", [](const J& r) {
+                    const J g = find(at(r, "groups"), [](const J& x) { return at(x, "witnesses").d == 5; });
+                    return list({at(g, "frame"), at(g, "bound"), at(g, "witnesses"), at(g, "current"), at(g, "sources")}); }, "eq", "['@0 latency', '= 0.25 s', 5, 4, 3]"),
+                C("its nuances apart [bound, scope, polarity]", [](const J& r) {
+                    return map(filter(at(r, "groups"), [](const J& x) { return S(x, "frame") == "@0 latency" && S(x, "entities") == "Checkout Service" && at(x, "witnesses").d == 1; }),
+                               [](const J& x) { return list({at(x, "bound"), at(x, "scope"), at(x, "polarity")}); }); }, "eq",
+                  "[['= 0.25 s', 'default|region=EU', 'asserted'], ['= 0.25 s ~', 'default|', 'asserted'], ['= 0.3 s', 'default|', 'asserted'], ['= 0.25 s', 'default|', 'not']]"),
+                C("related_to [shared / all invariants]", [](const J& r) { return map(at(r, "related_to"), [](const J& x) { return str(S(x, "shared") + "/" + S(x, "total")); }); }, "eq",
+                  "['4/5', '3/5', '3/5', '3/5']"),
+                C("the restated version's segment [a meaning group emitted again, witnesses appended, attenuated]", [yes](const J& r) {
+                    return list({yes(at(r, "last_segment.GROUP_INIT:2").t != 'n'), at(r, "last_segment.WITNESS_APPEND:ref"), at(r, "last_segment.SYN_ATTENUATE")}); }, "eq", "[false, 4, 4]")}});
   return v;
 }
 

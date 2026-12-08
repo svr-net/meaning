@@ -638,9 +638,10 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   EQN(C({"help"}).rc, 0);
   std::string readme;  // the README states the same release and formats (the suite runs from the repository root)
   OK(cli::read_file("README.md", readme), "README.md");
-  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) + ")") != std::string::npos,
+  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) +
+                        ", synaptic program format " + std::to_string(kSynprogVersion) + ")") != std::string::npos,
      "README.md does not state version " + std::string(kReleaseVersion));
-  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1, mmprog " + std::to_string(kMmprogVersion) + ")\n");
+  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1, mmprog " + std::to_string(kMmprogVersion) + ", synprog " + std::to_string(kSynprogVersion) + ")\n");
   GIT(d, "fsck", "--strict");
   OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
   rm(d); rm(e); rm(file); rm(d + "-ops.txt");
@@ -991,6 +992,127 @@ TEST("store: long FineWeb-Edu documents: stored, exported as one program, import
   rm(d); rm(e); rm(f); rm(g); rm(h);
   std::remove((x + ".mmprog").c_str());
 }
+// ---- synaptic micro-programs (src/synaptic.cpp) through the store ----
+std::string syn_export(const std::string& spec, const std::string& base = "") {
+  if (!base.empty()) { feed(base); store_synprog_base(); }
+  const char* p = store_synprog_export(spec.c_str());
+  return p ? std::string(p) : "error: " + err();
+}
+J syn_read(const std::string& op, const std::string& prog) {
+  feed(prog);
+  const char* p = store_synprog_read(op.c_str());
+  return p ? parse(p) : str("error: " + err());
+}
+TEST("store: synaptic programs: grown one segment per commit; appending keeps every earlier byte; nothing new is a no-op; both profiles verify against the branch") {
+  const std::string d = tmp("meaning-syn-");
+  OK(open(d), err());
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < 10; i++) put(demo[i][1], demo[i][4]);
+  const std::string first = syn_export("{}");
+  const J fj = parse(first);
+  EQS(S(fj, "format"), "meaning-synprog"); EQS(S(fj, "profile"), "lossless-full");
+  EQN(D(fj, "telemetry.delta_commits"), 10); EQN(D(fj, "appended_commits"), 10);
+  const std::string fb = program_bytes(first);
+  EQS(fb.substr(0, 4), "SYNP");
+  for (size_t i = 10; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
+  // Appended: the first program's bytes are the start of the grown one, and it is the program compiled whole.
+  const std::string grown = syn_export("{}", fb), whole = syn_export("{}");
+  const J gj = parse(grown);
+  EQN(D(gj, "appended_commits"), 6);
+  const std::string gb = program_bytes(grown);
+  EQS(gb.substr(0, fb.size()), fb);
+  EQN(D(gj, "appended_bytes"), gb.size() - fb.size());
+  EQS(gb, program_bytes(whole));
+  OK(D(gj, "appended_bytes") * 2 < fb.size(), "six commits appended are a fraction of the first ten: " + grown.substr(0, 200));
+  // Nothing new: the same bytes.
+  const J same = parse(syn_export("{}", gb));
+  EQN(D(same, "appended_commits"), 0); EQS(program_bytes(js(same)), gb);
+  // Run in every mode and verified against the branch, in both profiles.
+  const std::string cb = program_bytes(syn_export(R"({"profile":"synaptic-compact"})"));
+  EQ(at(syn_read("run:all", gb), "match"), "true");
+  EQ(at(syn_read("run:parity", cb), "match"), "true");
+  const J vl = syn_read("verify", gb), vc = syn_read("verify", cb);
+  EQ(at(vl, "ok"), "true", js(vl)); EQ(at(vc, "ok"), "true", js(vc));
+  EQN(D(vl, "sources_identical"), 16); EQN(D(vl, "records_identical"), 16); EQN(D(vl, "same_commit"), 16);
+  EQ(at(vc, "sources_identical"), "null"); OK(D(vc, "spans") >= 80 && D(vc, "spans_verified") == D(vc, "spans"), js(vc));
+  EQN(at(syn_read("inspect", gb), "segments").a.size(), 16);
+  // A program from another history is not appended to.
+  const std::string other = tmp("meaning-syn-o-");
+  close();
+  OK(open(other), err());
+  put("x", "Checkout Service depends on Payment Gateway.");
+  OK(re(syn_export("{}", gb), "not the same history"), syn_export("{}", gb));
+  close();
+  rm(d); rm(other);
+}
+TEST("store: synaptic programs: a lossless-full import replays every version with the same commits; again stores nothing; synaptic-compact, damaged and forged programs are refused") {
+  const std::string d = tmp("meaning-syni-"), e = tmp("meaning-syni2-");
+  OK(open(d), err());
+  for (auto& s : demo_ingest()) put(s[1], s[4]);
+  const std::string L = syn_export("{}"), C = syn_export(R"({"profile":"synaptic-compact"})"), lb = program_bytes(L), cb = program_bytes(C);
+  close();
+  OK(open(e), err());
+  J im = import_(lb);
+  EQN(D(im, "imported"), 16); EQN(D(im, "unchanged"), 0); EQN(D(im, "records_verified"), 16);
+  EQS(S(im, "from.format"), "meaning-synprog"); EQN(D(im, "from.commits"), 16);
+  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
+  J again = import_(L), again64 = import_(cap::b64(lb));
+  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 16); EQN(D(again64, "unchanged"), 16);
+  // The importing store's own program is the same bytes (the same commits, sources and times).
+  EQS(program_bytes(syn_export("{}")), lb);
+  const std::string before = head_of(e);
+  OK(re(S(import_(cb)), "synaptic-compact program cannot be imported"), S(import_(cb)));
+  std::string bad = lb; bad[bad.size() / 2] ^= 0x20;
+  OK(re(S(import_(bad)), "checksum mismatch|chain digest|truncated|bad"), S(import_(bad)));
+  OK(re(S(import_(lb.substr(0, lb.size() - 5))), "truncated synaptic program"), S(import_(lb.substr(0, lb.size() - 5))));
+  OK(re(S(import_("SYNP")), "truncated synaptic program"));
+  EQS(head_of(e), before);
+  close();
+  GIT(e, "fsck", "--strict");
+  rm(d); rm(e);
+}
+TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing new), import, inspect, run, verify, demo") {
+  const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog";
+  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < 12; i++) EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0);
+  Cli ex = C(d, {"synprog", "export", file});
+  EQN(ex.rc, 0, ex.err);
+  OK(re(ex.out, "^wrote [0-9]+ bytes to .*\\(appended_commits 12"), ex.out);
+  std::string before;
+  OK(cli::read_file(file, before));
+  for (size_t i = 12; i < demo.size(); i++) EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0);
+  Cli ap = C(d, {"synprog", "append", file});
+  EQN(ap.rc, 0, ap.err);
+  OK(re(ap.out, "appended_commits 4"), ap.out);
+  std::string after;
+  OK(cli::read_file(file, after));
+  EQS(after.substr(0, before.size()), before);
+  Cli ap2 = C(d, {"synprog", "append", file});
+  OK(re(ap2.out, "appended_commits 0, appended_bytes 0"), ap2.out);
+  std::string again;
+  OK(cli::read_file(file, again));
+  EQS(again, after);
+  Cli in = C(d, {"synprog", "inspect", file});
+  EQN(in.rc, 0); EQS(S(parse(in.out), "header.magic"), "SYNP");
+  Cli ru = C(d, {"synprog", "run", "all", "--max-pipeline-bytes", "8192", file});
+  EQN(ru.rc, 0, ru.out.substr(0, 400) + ru.err);
+  OK(D(parse(ru.out), "modes.1.dispatch.chunks") > 1, "a small cap: several chunks");
+  Cli ve = C(d, {"synprog", "verify", file});
+  EQN(ve.rc, 0, ve.out);
+  Cli im = C(e, {"synprog", "import", file});
+  EQN(im.rc, 0, im.err);
+  EQN(D(parse(im.out), "imported"), 16);
+  EQN(D(parse(C(e, {"synprog", "import", file}).out), "imported"), 0);
+  Cli js_ = C(e, {"synprog", "export", "--profile", "synaptic-compact", "--json"});
+  EQS(S(parse(js_.out), "profile"), "synaptic-compact");
+  EQN(C(e, {"synprog", "export", "--profile", "sideways"}).rc, 2);
+  Cli dm = C(e, {"synprog", "demo"});
+  EQN(dm.rc, 0, dm.out.substr(0, 600));
+  rm(d); rm(e);
+  std::remove(file.c_str());
+}
+
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }
