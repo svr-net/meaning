@@ -142,8 +142,9 @@ void codes(const std::vector<uint8_t>& len, std::vector<uint16_t>& code) {
 }
 struct Tok { uint16_t len, dist; uint8_t lit; };
 
-std::string deflate(const std::string& s) {
-  // LZ77 with hash chains (32 KiB window, lazy matching).
+std::string deflate_from(const std::string& s, size_t start) {
+  // LZ77 with hash chains (32 KiB window, lazy matching). The bytes before start are a preset dictionary: matches reach
+  // back into them, and they are not emitted.
   const size_t n = s.size();
   std::vector<Tok> toks;
   toks.reserve(n / 2 + 16);
@@ -165,7 +166,8 @@ std::string deflate(const std::string& s) {
     }
     return best >= 3 ? best : 0;
   };
-  size_t i = 0;
+  for (size_t k = start > 32768 ? start - 32768 : 0; k < start; k++) insert(k);
+  size_t i = start;
   while (i < n) {
     int d = 0;
     const int l = match(i, d);
@@ -187,7 +189,7 @@ std::string deflate(const std::string& s) {
   // Blocks of up to 16K tokens, each dynamic, fixed or stored, whichever is smallest.
   BitW w;
   const size_t kBlock = 16384;
-  size_t byte_at = 0;
+  size_t byte_at = start;
   if (toks.empty()) { w.put(1, 1); w.put(1, 2); w.put(0, 7); w.align(); return w.o; }  // one empty fixed block
   for (size_t t0 = 0; t0 < toks.size(); t0 += kBlock) {
     const size_t t1 = std::min(toks.size(), t0 + kBlock);
@@ -285,6 +287,12 @@ std::string deflate(const std::string& s) {
   w.align();
   return w.o;
 }
+std::string deflate(const std::string& s) { return deflate_from(s, 0); }
+// DEFLATE of body with dict (its last 32 KiB) as the preset window (synaptic segments: the previous bodies).
+std::string deflate_dict(const std::string& dict, const std::string& body) {
+  const std::string d = dict.size() > 32768 ? dict.substr(dict.size() - 32768) : dict;
+  return deflate_from(d + body, d.size());
+}
 
 // Inflate (canonical decoding, as zlib's puff): stops at the final block; fails on a bad or truncated stream, or when the
 // output would pass `limit` bytes.
@@ -330,8 +338,8 @@ int decode(BitR& r, const Huff& h) {
   }
   return -1;
 }
-bool inflate(const std::string& in, std::string& out, size_t limit, std::string& why) {
-  out.clear();
+// Appends to out (limit: out's size at most, after).
+bool inflate_into(const std::string& in, std::string& out, size_t limit, std::string& why) {
   BitR r(in);
   static Huff fl, fd;
   static std::once_flag once;
@@ -402,6 +410,15 @@ bool inflate(const std::string& in, std::string& out, size_t limit, std::string&
       if (!codes_(L, D)) return false;
     } else { why = "bad deflate block type"; return false; }
   }
+  return true;
+}
+bool inflate(const std::string& in, std::string& out, size_t limit, std::string& why) { out.clear(); return inflate_into(in, out, limit, why); }
+// A stream deflate_dict made, with the same dictionary.
+bool inflate_dict(const std::string& in, const std::string& dict, std::string& out, size_t limit, std::string& why) {
+  std::string o = dict.size() > 32768 ? dict.substr(dict.size() - 32768) : dict;
+  const size_t d = o.size();
+  if (!inflate_into(in, o, limit + d, why)) return false;
+  out = o.substr(d);
   return true;
 }
 }  // namespace z

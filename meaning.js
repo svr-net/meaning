@@ -8,6 +8,7 @@
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
 //     exportSnapshot(), importSnapshot(source), exportProgram(spec), importProgram(source, base), program(op, source, base),
+//     exportSynaptic(spec, base), synaptic(op, source),
 //     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
 //     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
 //     over stored sources in one commit that is not a version.
@@ -146,6 +147,15 @@ export async function loadMeaning(opts = {}) {
         if (base) { await feed(base); check(M._store_mmprog_base()); }
         await feed(source); return withStr(op, p => json(text(M._store_mmprog_read(p))));
       }),
+      // Synaptic programs (src/synaptic.cpp): exportSynaptic(spec, base?) -> the envelope for the branch, spec as
+      // store_synprog_export takes it (base: a program the branch's new commits are appended to); importProgram takes one
+      // too; synaptic(op, source) reads one without storing it: 'inspect', 'run:<mode>', 'verify' (against the branch) or
+      // 'load' (the reasoner's resident program, for synprog.reason, .query, .cite and .fork).
+      exportSynaptic: (spec = {}, base) => on(branch, async () => {
+        if (base) { await feed(base); check(M._store_synprog_base()); }
+        return withStr(JSON.stringify(spec), p => json(text(M._store_synprog_export(p))));
+      }),
+      synaptic: (op, source) => on(branch, async () => { await feed(source); return withStr(op, p => json(text(M._store_synprog_read(p)))); }),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {
         const release = await lock();

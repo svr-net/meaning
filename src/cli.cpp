@@ -28,6 +28,17 @@
 //       run MODE [--base FILE] FILE   re-execute in classical | qpu | parity | all; exit 1 unless every mode matches
 //       delta BASE TARGET [FILE] | apply BASE DELTA [FILE]   make or apply a delta program
 //       demo                   the self-check over the demo's versions (round trips, profiles, deltas, errors, parity)
+//     synprog SUB ...          synaptic micro-programs (src/synaptic.cpp): .synprog bytecode, or its JSON envelope with --json
+//       export [--profile lossless-full|synaptic-compact] [--at COMMIT] [--append FILE] [--no-deflate] [--json] [FILE]
+//                              the branch as a program grown one segment per commit (with --append, FILE's program grown
+//                              by the commits it does not have: its bytes unchanged)
+//       append FILE [OUT]      the same, written back to FILE (or OUT); nothing new is a no-op
+//       import [FILE]          replay a lossless-full program's versions onto the branch (idempotent; rolled back on failure)
+//       inspect FILE | verify FILE   header, segments, telemetry (meaning groups, witnesses) and ops | each source and
+//                              witness span against the branch, and parity
+//       run MODE [--max-pipeline-bytes N] FILE   every commit's passes in classical | qpu | parity | all; exit 1 unless all match
+//       parity FILE            run parity FILE
+//       demo | stress [ENTITIES]   the self-check over the demo | bounded dispatch at scale
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -43,7 +54,10 @@ const char* kUsage =
     "          capsules [--wire] [FILE] | capsule-check | rehydrate FILE | qpu SPEC | qpu-bench\n"
     "          mmprog export [--profile P] [--at C] [--since C | --base F] [--no-deflate] [--json] [FILE]\n"
     "          mmprog import [--base F] [FILE] | mmprog inspect [--base F] FILE | mmprog run MODE [--base F] FILE\n"
-    "          mmprog delta BASE TARGET [FILE] | mmprog apply BASE DELTA [FILE] | mmprog demo\n";
+    "          mmprog delta BASE TARGET [FILE] | mmprog apply BASE DELTA [FILE] | mmprog demo\n"
+    "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [FILE] | synprog append FILE [OUT]\n"
+    "          synprog import [FILE] | synprog inspect FILE | synprog verify FILE | synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE\n"
+    "          synprog demo | synprog stress [ENTITIES]\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -155,13 +169,117 @@ int mmprog(const std::vector<std::string>& a, const std::function<std::string()>
   return 2;
 }
 
+// `meaning-cli synprog ...` on the open store (see the header). Programs are read as .synprog bytes, base64 or an envelope.
+int synprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
+  const std::string sub = a[0];
+  std::vector<std::string> pos;
+  std::string profile, at, append_file, pipe_cap;
+  bool as_json = false, deflate = true;
+  for (size_t i = 1; i < a.size(); i++) {
+    const std::string& x = a[i];
+    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--append" ? &append_file : x == "--max-pipeline-bytes" ? &pipe_cap : nullptr;
+    if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
+    else if (x == "--json") as_json = true;
+    else if (x == "--no-deflate") deflate = false;
+    else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
+    else pos.push_back(x);
+  }
+  auto read_program = [&](const std::string& path, std::string& data) {
+    if (path == "-") { data = input(); return true; }
+    if (!read_file(path, data)) { err = "cannot read " + path; return false; }
+    return true;
+  };
+  // An envelope as the program's bytes (the envelope itself with --json), to `file` or stdout; with a file, the telemetry.
+  auto emit = [&](const std::string& env, const std::string& file) {
+    Parser p(env);
+    const J j = p.all();
+    if (!p.ok || j.t != 'o') { err = "not an envelope"; return 1; }
+    if (j.at("error").t == 's') { err = j.at("error").s; return 1; }
+    std::string bytes = env + "\n";
+    if (!as_json && !cap::unb64(j.at("program").s, bytes)) { err = "the envelope's program is not base64"; return 1; }
+    if (file.empty()) { out = bytes; return 0; }
+    if (!write_file(file, bytes)) { err = "cannot write " + file; return 1; }
+    const size_t t = env.find("\"telemetry\":"), e = env.find(",\"program\":\"");
+    std::string extra;
+    for (const char* k : {"appended_commits", "appended_bytes"}) if (j.at(k).t == 'd') extra += std::string(extra.empty() ? "" : ", ") + k + " " + jstr(j.at(k));
+    out = "wrote " + std::to_string(bytes.size()) + " bytes to " + file + (extra.empty() ? "" : " (" + extra + ")") + "\n" +
+          (t != std::string::npos && e != std::string::npos && e > t ? env.substr(t + 12, e - t - 12) + "\n" : "");
+    return 0;
+  };
+  auto read_op = [&](const std::string& op, const std::string& data) {
+    store_import_begin();
+    store_put_chunk(data.data(), (int)data.size());
+    const char* r = store_synprog_read(op.c_str());
+    if (!r) { err = store_error(); return 1; }
+    out = std::string(r) + "\n";
+    const std::string ok_end = (op == "verify" ? "\"ok\":true}\n" : "\"match\":true}\n");
+    return op == "inspect" || (out.size() >= ok_end.size() && out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) == 0) ? 0 : 1;
+  };
+  if ((sub == "export" && pos.size() <= 1) || (sub == "append" && (pos.size() == 1 || pos.size() == 2))) {
+    if (!profile.empty() && profile != "lossless-full" && profile != "synaptic-compact") { err = "--profile is lossless-full or synaptic-compact"; return 2; }
+    const std::string base_file = sub == "append" ? pos[0] : append_file;
+    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false");
+    if (!profile.empty()) spec += ",\"profile\":" + q(profile);
+    if (!at.empty()) spec += ",\"at\":" + q(at);
+    spec += "}";
+    if (!base_file.empty()) {
+      std::string base;
+      if (!read_program(base_file, base)) return 1;
+      store_import_begin();
+      store_put_chunk(base.data(), (int)base.size());
+      if (store_synprog_base() < 0) { err = store_error(); return 1; }
+    }
+    const char* r = store_synprog_export(spec.c_str());
+    if (!r) { err = store_error(); return 1; }
+    // append FILE [OUT]: grown in place unless OUT is given
+    return emit(r, sub == "append" ? (pos.size() == 2 ? pos[1] : pos[0]) : pos.empty() ? "" : pos[0]);
+  }
+  if (sub == "import" && pos.size() <= 1) {
+    std::string data;
+    if (!read_program(pos.empty() ? "-" : pos[0], data)) return 1;
+    store_import_begin();
+    store_put_chunk(data.data(), (int)data.size());
+    const char* r = store_import_end();
+    if (!r) { err = store_error(); return 1; }
+    out = std::string(r) + "\n";
+    return 0;
+  }
+  if ((sub == "inspect" || sub == "verify") && pos.size() == 1) {
+    std::string data;
+    if (!read_program(pos[0], data)) return 1;
+    return read_op(sub, data);
+  }
+  if ((sub == "run" && pos.size() == 2) || (sub == "parity" && pos.size() == 1)) {  // parity FILE: run parity FILE
+    const std::string mode = sub == "parity" ? "parity" : pos[0], file = pos.back();
+    std::string data, wire, why;
+    if (!read_program(file, data)) return 1;
+    if (!syn::read_any(data, wire, why)) { err = file + ": " + why; return 1; }
+    syn::Caps caps;
+    if (!pipe_cap.empty()) caps.max_pipeline_bytes = (uint64_t)std::max(4096.0, atof(pipe_cap.c_str()));
+    out = syn::run_json(mode, wire, caps) + "\n";
+    if (out.compare(0, 9, "{\"error\":") == 0) { err = out.substr(0, out.size() - 1); out.clear(); return 1; }
+    const std::string ok_end = "\"match\":true}\n";
+    return out.size() >= ok_end.size() && out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) == 0 ? 0 : 1;
+  }
+  if (sub == "demo" && pos.empty()) {
+    out = reason_impl("synprog.demo", "") + "\n";
+    return out.size() > 11 && out.compare(out.size() - 11, 11, "\"ok\":true}\n") == 0 ? 0 : 1;
+  }
+  if (sub == "stress" && pos.size() <= 1) {
+    out = reason_impl("synprog.stress", pos.empty() ? "{}" : "{\"entities\":" + std::to_string(atoi(pos[0].c_str())) + "}") + "\n";
+    return out.size() > 11 && out.compare(out.size() - 11, 11, "\"ok\":true}\n") == 0 ? 0 : 1;
+  }
+  err = "bad synprog command or arguments: " + sub + "\n" + kUsage;
+  return 2;
+}
+
 // Runs one command. `input` reads stdin (only called by commands that take it). Output goes to `out`, a message to `err`;
 // returns the exit status. The store is closed again before returning, so calls can follow each other in one process.
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const char* env = getenv("MEANING_REPO");
   std::string repo = env && *env ? env : ".meaning", branch, workspace;
   if (!args.empty() && (args[0] == "--version" || args[0] == "version")) {
-    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot " + std::to_string(kSnapshotVersion) + ", mmprog " + std::to_string(kMmprogVersion) + ")\n";
+    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot " + std::to_string(kSnapshotVersion) + ", mmprog " + std::to_string(kMmprogVersion) + ", synprog " + std::to_string(kSynprogVersion) + ")\n";
     return 0;
   }
   while (!args.empty() && args[0].size() > 2 && args[0].compare(0, 2, "--") == 0) {
@@ -268,6 +386,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     return out.compare(0, 9, "{\"error\":") == 0 ? 1 : 0;
   }
   if (cmd == "mmprog" && !a.empty()) return mmprog(a, input, out, err);
+  if (cmd == "synprog" && !a.empty()) return synprog(a, input, out, err);
   if ((cmd == "reason" && !a.empty()) || (cmd == "ask" && !a.empty())) {
     if (!load()) return 1;
     std::string arg;

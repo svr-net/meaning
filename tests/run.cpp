@@ -11,6 +11,7 @@
 #include "qpipe_test.cpp"
 #include "engine_test.cpp"
 #include "mmprog_test.cpp"
+#include "synaptic_test.cpp"
 #include "large_test.cpp"
 
 int main(int argc, char** argv) { return check::main(argc, argv, "engine"); }

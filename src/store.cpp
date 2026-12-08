@@ -1029,6 +1029,107 @@ const char* mm_import(const std::string& data) {
              ",\"delta\":" + (delta ? "true" : "false") + ",\"digest\":\"" + mm::hex16(mm::digest_of(p)) + "\",\"bytes\":" + std::to_string(wire.size()) +
              ",\"analyzer\":" + q(mm::meta(p.ins, "analyzer")) + ",\"branch\":" + q(mm::meta(p.ins, "branch")) + ",\"head\":" + q(mm::meta(p.ins, "head")) + "}}");
 }
+
+// ---- synaptic micro-programs (src/synaptic.cpp): the branch grown one segment per commit ----
+std::string g_syn_base;  // the program store_synprog_base was given: the one the next store_synprog_export appends to
+
+// .synprog bytes, their base64, or a synaptic program's JSON envelope.
+bool is_synprog(const std::string& d) {
+  if (d.compare(0, 4, "SYNP") == 0 || d.compare(0, 6, "U1lOUA") == 0) return true;
+  const std::string first = trim(d.substr(0, d.find('\n')));
+  return first.find("\"format\":\"meaning-synprog\"") != std::string::npos || (first == "{" && d.find("\"meaning-synprog\"") != std::string::npos);
+}
+// A synaptic program import (store_import_end hands it here). The whole program is replayed and checked (frame, checksums,
+// chain, every commit's state and fuses) before anything is stored; then each capsule of its head whose source the branch
+// does not have yet is put with its time, in commit order (a re-import stores nothing), and if a put fails the branch is
+// moved back to where it was. Branch segments (what-if previews) are not stored.
+const char* syn_import(const std::string& data) {
+  std::string wire, why;
+  syn::Shape sh;
+  if (!syn::read_any(data, wire, why) || !syn::shape_of(wire, sh, why)) { g_err = why; return nullptr; }
+  if (sh.c.profile != syn::LOSSLESS)
+    { g_err = "a synaptic-compact program cannot be imported into the store: it omits the verbatim source text a version is stored as (export lossless-full to move knowledge; a synaptic-compact program can still be inspected, run and cited)"; return nullptr; }
+  const std::vector<syn::CapsuleX> xs = syn::expand(sh.st, false, why);  // sources as stored; each record checked below
+  if (!why.empty()) { g_err = why; return nullptr; }
+  std::set<std::string> have;
+  if (!versions_had(have)) return nullptr;
+  std::vector<char> verified = actor::parallel_map<char>(xs.size(), 1, [&](size_t i) {
+    const syn::Rehydrated& r = xs[i].r;
+    return (char)(r.has_source && cap::git_blob_id(analyze_impl(r.source, r.ref)) == r.record_id);
+  });
+  RefGuard guard;
+  int imported = 0, unchanged = 0, without = 0, nverified = 0, puts = 0;
+  std::string last;
+  for (size_t i = 0; i < xs.size(); i++) {
+    const syn::Rehydrated& r = xs[i].r;
+    if (!r.has_source) { without++; continue; }
+    nverified += verified[i];
+    if (have.count(base_for(r.ref) + " " + hash(r.source) + " " + std::to_string(r.time))) { unchanged++; continue; }
+    g_time = r.time > 0 ? r.time : 0;
+    const char* c = puts++ == g_import_fail_at ? (g_err = "failing as the test asked", nullptr) : put_source(r.ref, r.source);
+    g_time = 0;
+    if (!c) { g_err = r.ref + ": " + g_err + " (nothing imported: the branch is as it was)"; guard.restore(); return nullptr; }
+    if (std::string(c) == "unchanged") unchanged++;
+    else { imported++; last = c; }
+  }
+  return ret("{\"imported\":" + std::to_string(imported) + ",\"unchanged\":" + std::to_string(unchanged) + ",\"versions\":" + std::to_string(xs.size()) +
+             ",\"without_source\":" + std::to_string(without) + ",\"records_verified\":" + std::to_string(nverified) + ",\"commit\":" + q(last) +
+             ",\"from\":{\"format\":\"meaning-synprog\",\"version\":" + std::to_string(sh.c.version) + ",\"profile\":" + q(syn::profile_name(sh.c.profile)) +
+             ",\"digest\":\"" + mm::hex16(syn::program_digest(wire)) + "\",\"bytes\":" + std::to_string(wire.size()) + ",\"commits\":" + std::to_string(sh.commits) +
+             ",\"branches\":" + std::to_string(sh.branches) + ",\"analyzer\":" + q(syn::meta_of(sh.st, "analyzer")) + ",\"branch\":" + q(syn::meta_of(sh.st, "branch")) + "}}");
+}
+// A program checked against the branch, nothing changed: each capsule of its head found among the branch's versions (by
+// commit and source, else by source and time) and its source compared byte for byte (lossless-full), or each statement's
+// span hashed in the branch's source and compared with the hash the program keeps (synaptic-compact); then its passes in
+// Classical and QPU Space compared (Parity).
+std::string syn_verify(const std::string& data) {
+  std::string wire, why, head;
+  syn::Shape sh;
+  if (!syn::read_any(data, wire, why) || !syn::shape_of(wire, sh, why)) return "{\"error\":" + jquote(why) + "}";
+  std::vector<mm::Version> vs;
+  if (!mm_versions("", vs, head)) return "{\"error\":" + jquote(g_err) + "}";
+  std::map<std::string, const mm::Version*> by_commit, by_time;
+  for (auto& v : vs) { by_commit[v.commit + "\t" + v.ref] = &v; by_time[v.ref + "\t" + std::to_string(v.time)] = &v; }
+  const bool lossless = sh.c.profile == syn::LOSSLESS;
+  const std::vector<syn::CapsuleX> xs = syn::expand(sh.st, lossless, why);
+  if (!why.empty()) return "{\"error\":" + jquote(why) + "}";
+  size_t found = 0, by_sha = 0, same_src = 0, same_rec = 0, spans = 0, spans_ok = 0;
+  std::vector<std::string> missing;
+  std::map<std::string, const mm::Version*> at_key;  // each source's key in the state -> the branch's version
+  for (auto& x : xs) {
+    const mm::Version* pv = nullptr;
+    auto a = by_commit.find(x.r.commit + "\t" + x.r.ref);
+    if (a != by_commit.end()) { pv = a->second; by_sha++; }
+    else { auto b = by_time.find(x.r.ref + "\t" + std::to_string(x.r.time)); if (b != by_time.end()) pv = b->second; }
+    if (!pv) { if (missing.size() < 8) missing.push_back(x.r.ref + " @ " + x.r.commit.substr(0, 12)); continue; }
+    const mm::Version& v = *pv;
+    found++;
+    at_key[x.key] = pv;
+    if (lossless) { same_src += v.has_source && x.r.source == v.source; same_rec += cap::git_blob_id(v.record) == x.r.record_id; }
+  }
+  // Every witness's span, in the branch's own bytes: the hash its ledger holds.
+  for (auto& kv : sh.st) {
+    if (!syn::has_ledger(kv.second.ops[0])) continue;
+    for (auto& op : kv.second.ops) {
+      if (op.op != syn::WITNESS_APPEND) continue;
+      const syn::Wit w = syn::wit_of(op);
+      auto it = at_key.find(syn::source_key(w.ordinal, w.index));
+      if (it == at_key.end() || w.len <= 0 || !it->second->has_source) continue;
+      const std::string& src = it->second->source;
+      spans++;
+      if (w.off >= 0 && (size_t)(w.off + w.len) <= src.size() && mm::fnv32(src.substr((size_t)w.off, (size_t)w.len)) == (uint32_t)w.hash) spans_ok++;
+    }
+  }
+  const std::string run = syn::run_json("parity", wire, syn::Caps());
+  const bool parity = run.size() > 13 && run.compare(run.size() - 13, 13, "\"match\":true}") == 0;
+  std::string ms = "[";
+  for (size_t i = 0; i < missing.size(); i++) ms += (i ? "," : "") + q(missing[i]);
+  const bool ok = found == xs.size() && (!lossless || (same_src == xs.size() && same_rec == xs.size())) && spans_ok == spans && parity;
+  return "{\"profile\":" + q(syn::profile_name(sh.c.profile)) + ",\"capsules\":" + std::to_string(xs.size()) + ",\"found\":" + std::to_string(found) +
+         ",\"same_commit\":" + std::to_string(by_sha) + ",\"missing\":" + ms + "],\"sources_identical\":" + (lossless ? std::to_string(same_src) : "null") +
+         ",\"records_identical\":" + (lossless ? std::to_string(same_rec) : "null") + ",\"spans\":" + std::to_string(spans) + ",\"spans_verified\":" + std::to_string(spans_ok) +
+         ",\"parity\":" + (parity ? "true" : "false") + ",\"ok\":" + (ok ? "true" : "false") + "}";
+}
 }  // namespace
 
 extern "C" {
@@ -1093,6 +1194,7 @@ const char* store_import_end() {
   const std::string data = std::move(g_put_buf);
   g_put_buf.clear();
   if (is_mmprog(data)) return mm_import(data);
+  if (is_synprog(data)) return syn_import(data);
   struct Entry { std::string ref, raw; long long time; };
   std::vector<Entry> entries;
   std::string header;
@@ -1246,6 +1348,65 @@ const char* store_mmprog_read(const char* op) {
   if (o == "inspect") r = mm::inspect_json(data, base, 64);
   else if (o.compare(0, 4, "run:") == 0) r = mm::run_json(o.substr(4), data, base);
   else { g_err = "unknown micro-program op " + o; return nullptr; }
+  if (r.compare(0, 9, "{\"error\":") == 0) { Parser p(r); const J j = p.all(); g_err = j.at("error").s; return nullptr; }
+  return ret(r);
+}
+// The current branch as a synaptic program (src/synaptic.cpp): a JSON envelope {"format":"meaning-synprog", ..., "telemetry",
+// "program": base64 of the .synprog bytes}, or NULL on error. spec (JSON, every field optional): profile ("lossless-full",
+// the default, or "synaptic-compact"), deflate, answers, kernels, whatif, threshold, roots, max_dense_qubits,
+// max_pipeline_bytes; at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
+// does not have are appended to it (its bytes unchanged; none when it has them all), with the options it was compiled with.
+const char* store_synprog_export(const char* spec) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  const std::string text = spec && *spec ? spec : "{}", base_text = std::move(g_syn_base);
+  g_syn_base.clear();
+  Parser ps(text);
+  const J j = ps.all();
+  if (!ps.ok || j.t != 'o') { g_err = "store_synprog_export takes a JSON object"; return nullptr; }
+  syn::Opt opt = syn::options_of(j);
+  opt.branch = g_branch.empty() ? head_branch() : g_branch;
+  std::vector<mm::Version> vs;
+  std::string head, why, base;
+  if (!mm_versions(j.at("at").s, vs, head)) return nullptr;
+  syn::Grower g;
+  size_t added = 0;
+  if (!base_text.empty()) {
+    if (!syn::read_any(base_text, base, why)) { g_err = "base: " + why; return nullptr; }
+    if (!syn::resume(g, base, vs, opt, added, why)) { g_err = why; return nullptr; }
+  } else {
+    g = syn::compile(vs, opt);
+    added = g.ends.size();
+  }
+  syn::Shape sh;
+  if (!syn::shape_of(g.wire, sh, why)) { g_err = why; return nullptr; }
+  const std::string env = syn::envelope(g.wire, syn::telemetry(g.wire, sh, nullptr), sh.c.profile);
+  return ret(env.substr(0, env.size() - 1) + ",\"appended_commits\":" + std::to_string(added) + ",\"base_bytes\":" + std::to_string(base.size()) +
+             ",\"appended_bytes\":" + std::to_string(g.wire.size() - base.size()) + ",\"head\":" + q(head) + "}");
+}
+// Takes the bytes fed through store_put_chunk since store_import_begin as the program the next store_synprog_export appends
+// to. Returns 0, or -1 if no import was begun.
+int store_synprog_base() {
+  if (!g_importing) { g_err = "import not started"; return -1; }
+  g_syn_base = std::move(g_put_buf);
+  g_put_buf.clear();
+  g_importing = false;
+  return 0;
+}
+// Reads the bytes fed since store_import_begin as a synaptic program without storing anything: op "inspect", "run:<mode>"
+// (classical | qpu | parity | all), "verify" (against the branch: sources, records, spans, parity) or "load" (the reasoner's
+// resident synaptic program, for synprog.reason, synprog.query, synprog.cite and synprog.fork). Returns the JSON, or NULL
+// with the reason.
+const char* store_synprog_read(const char* op) {
+  if (!g_importing) { g_err = "no program fed (store_import_begin, then store_put_chunk)"; return nullptr; }
+  g_importing = false;
+  const std::string data = std::move(g_put_buf), o = op ? op : "";
+  g_put_buf.clear();
+  std::string r;
+  if (o == "inspect") r = syn::inspect_json(data, 64);
+  else if (o.compare(0, 4, "run:") == 0) r = syn::run_json(o.substr(4), data, syn::Caps());
+  else if (o == "verify") r = syn_verify(data);
+  else if (o == "load") r = synprog_op("synprog.load", data);
+  else { g_err = "unknown synaptic program op " + o; return nullptr; }
   if (r.compare(0, 9, "{\"error\":") == 0) { Parser p(r); const J j = p.all(); g_err = j.at("error").s; return nullptr; }
   return ret(r);
 }

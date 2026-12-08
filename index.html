@@ -142,6 +142,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <p><small id="capnote">A capsule is one version of one source packaged losslessly: its commit, time, workspace, source and record id (the git blob id), every statement's provenance span, polarity, modality, scope and rule bounds (exact lexemes, never floats), an exact sparse multivector of what it says, and the record's bytes verbatim; as JSON or a compact binary wire format. <b>Check capsules</b> rehydrates every version and compares the reasoning; <code>meaning-cli capsules</code>, <code>capsule-check</code> and <code>rehydrate</code> do the same from a shell.</small></p>
 <div id="capout"></div>
 <div class="panel" id="mm-store"></div>
+<div class="panel" id="syn-store"></div>
 </section>
 <section class="card" id="s-reason">
 <h2>Reasoning</h2>
@@ -162,6 +163,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="concepts"><small class="empty">Store some sources (or load the demo) to see reasoning.</small></div>
 <div class="panel"><h3>Evolution between commits</h3><div id="evopick"></div><div id="evo"><small>Store some sources to compare commits.</small></div></div>
 <div class="panel"><h3>Store audit</h3><div id="audit"><small>Store some sources to audit them.</small></div></div>
+<div class="panel" id="syn-reason"></div>
 </section>
 <section class="card" id="s-ask">
 <h2>Ask &amp; query</h2>
@@ -192,6 +194,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </div>
 <textarea id="selq" style="height:4.5em">{}</textarea><div class="actions"><button id="selrun" disabled>Run query</button></div>
 <div id="selout"></div><div id="explain"></div>
+<div class="panel" id="syn-ask"></div>
 </section>
 <section class="card" id="s-rules">
 <h2>Rule / budget builder</h2>
@@ -220,6 +223,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="row"><input id="cf-name" placeholder="new branch name, e.g. what-if-latency"><button id="cf-new" disabled>Branch from main</button></div>
 <div class="row" style="margin-top:.5em"><button id="cf-put" disabled>Store the source from “Add a source” on</button><select id="cf-target" style="max-width:16em"></select></div>
 <div id="cf-list"></div><div id="cf-out"></div>
+<div class="panel" id="syn-cf"></div>
 </section>
 <section class="card" id="s-golden">
 <h2>Golden set</h2>
@@ -250,6 +254,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
 <div id="qp-out"></div></div>
 <div class="panel" id="mm-qpu"></div>
+<div class="panel" id="syn-qpu"></div>
 </section>
 </main></div>
 <script>
@@ -1119,7 +1124,7 @@ $('r-try').onclick = async () => {
 function showVersion() {
   const v = reason('version');
   $('version').textContent = 'v' + v.release;
-  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · snapshot format ${v.snapshot} · micro-program format ${v.mmprog}`;
+  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · snapshot format ${v.snapshot} · micro-program format ${v.mmprog} · synaptic program format ${v.synprog}`;
   $('version-foot').textContent = `${v.release} (analyzer ${v.analyzer}, schema ${v.schema})`;
 }
 // Snapshots (src/store.cpp): the engine writes and reads them; the page only downloads the text and hands a file back.
@@ -1251,6 +1256,159 @@ window.__mmCheck = async () => {
            refused: await refusal(() => store.program('inspect', bad)), compactRefused: await refusal(() => store.importProgram(mmBytes(C))) };
 };
 const mmEnable = () => { for (const id of ['mm-source', 'mm-store', 'mm-qpu']) for (const k of ['export', 'import-btn']) $(id + '-' + k).disabled = false; };
+// Synaptic micro-programs (src/synaptic.cpp): the branch as an append-only synaptic network, one segment per commit. The
+// engine compiles, appends, checks, imports, runs and cites them (store_synprog_*, synprog.*); the page picks options, moves
+// bytes and shows what comes back. One resident program (the last exported, appended or opened) is what Reasoning, Ask &
+// query and What if reason over in the engine mode.
+const syn = { data: null, digest: '', profile: '', status: null }, synBytes = env => Uint8Array.from(atob(env.program), c => c.charCodeAt(0));
+const synHist = h => Object.entries(h || {}).map(([k, n]) => `${k}×${n}`).join(', ') || '—';
+const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs capsule JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
+  `<tr><td>${esc(t.profile)}${t.verbatim_text ? '' : '<br><span class="tag">compact semantic mode</span>'}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
+  `<td>${t.savings_vs_json_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
+  `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
+  `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
+  `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>`;
+const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
+  r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
+    `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.capsules} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
+    `<td>${m.parity ? `<span class="${m.parity.identical ? 'ok' : 'warn'}">${m.parity.identical ? 'identical' : 'DIFFERS'}</span> <small>max_abs_err ${esc(m.parity.max_abs_err.lanes)} (lanes), ${esc(m.parity.max_abs_err.capsule_energies)} (somata) vs f64</small>` : '—'}</td></tr>`).join('') + '</table>' +
+  `<p><small>n_eff ${synHist(r.telemetry.n_eff)} · α_eff ${synHist(r.telemetry.alpha_eff)} · tiers ${synHist(r.telemetry.tiers)} · f64 escalations ${r.telemetry.f64_escalations} · ` +
+  `fused ${r.fusion.lane_fuses} lane(s), ${r.fusion.path_fuses} path(s): ${r.fusion.same_without ? 'same masks without them' : 'NOT the same without them'}</small></p>` +
+  `<p class="${r.match ? 'ok' : 'warn'}"><b>${r.match ? 'Every commit\'s passes match in every mode' : 'MISMATCH'}</b></p>`;
+// The program the tabs reason over: loaded into the reasoner (checked whole), its status shown in each strip.
+async function synResident(data) {
+  const r = await store.synaptic('load', data);
+  Object.assign(syn, { data, digest: r.digest, profile: r.telemetry.profile, status: r.telemetry });
+  for (const el of document.querySelectorAll('.synstrip')) {
+    el.querySelector('.synres').innerHTML = `Resident: <code>${esc(r.digest)}</code> · ${esc(r.telemetry.profile)} · ${r.telemetry.delta_commits} commit(s), ${r.telemetry.meaning_group_count} meaning groups (${r.telemetry.witness_count} witnesses), ${r.telemetry.synapse_count} synapses`;
+    for (const b of el.querySelectorAll('button')) b.disabled = false;
+  }
+  return r;
+}
+function synPanel(id, scope, what) {
+  const el = $(id), q = k => $(id + '-' + k);
+  el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog)</small></h3><p><small>${what}</small></p><div class="actions">` +
+    `<select id="${id}-profile" title="Profile"><option value="lossless-full">lossless-full: verbatim source kept</option><option value="synaptic-compact">synaptic-compact: compact semantic mode</option></select>` +
+    `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
+    `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button><button id="${id}-append" disabled title="Grow the resident program by the branch's commits it does not have: its bytes stay as they are">Append new commits</button>` +
+    `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
+    `<input id="${id}-import" type="file" accept=".synprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
+    `<select id="${id}-mode" title="Engine mode"><option value="classical">Classical</option><option value="qpu">QPU Space</option><option value="parity" selected>Parity</option><option value="all">All three</option></select>` +
+    `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Each capsule against the branch: sources byte for byte (lossless-full) or spans by hash (synaptic-compact)">Verify against the store</button></div><div id="${id}-out"></div>`;
+  const out = html => { q('out').innerHTML = html; }, state = window.__syn[scope] = {}, ready = () => { q('run').disabled = q('verify').disabled = q('append').disabled = !syn.data; };
+  const save = env => {
+    const json = q('enc').value === 'json', data = json ? JSON.stringify(env) : synBytes(env), a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([data], { type: json ? 'application/json' : 'application/octet-stream' }));
+    a.download = `meaning-synaptic-${env.digest}.synprog${json ? '.json' : ''}`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    return a.download;
+  };
+  q('export').onclick = async () => {
+    try {
+      const env = await store.exportSynaptic({ profile: q('profile').value }), name = save(env);
+      await synResident(synBytes(env)); ready();
+      Object.assign(state, { exported: env.telemetry });
+      out(`<p><small>Exported ${env.telemetry.delta_commits} commit(s) as ${esc(name)}; it is now the resident program of Reasoning, Ask &amp; query and What if.</small></p>` + synTel(env.telemetry));
+    } catch (e) { out(`<p class="warn">Export failed: ${esc(e.message)}</p>`); }
+  };
+  q('append').onclick = async () => {
+    try {
+      const env = await store.exportSynaptic({}, syn.data), name = save(env);
+      await synResident(synBytes(env));
+      Object.assign(state, { appended: { commits: env.appended_commits, bytes: env.appended_bytes } });
+      out(`<p><small>${env.appended_commits ? `Appended ${env.appended_commits} commit(s), ${env.appended_bytes} B, as ${esc(name)}: the earlier segments are byte for byte as they were.` : 'Nothing to append: the program has every commit of the branch (a no-op).'}</small></p>` + synTel(env.telemetry));
+    } catch (e) { out(`<p class="warn">Append failed: ${esc(e.message)}</p>`); }
+  };
+  q('import-btn').onclick = () => q('import').click();
+  q('import').onchange = async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const data = new Uint8Array(await f.arrayBuffer());
+    try {
+      const ins = await store.synaptic('inspect', data);  // replayed and checked whole (frame, checksums, chain, states, fuses)
+      let note = `Read ${esc(f.name)}: ${ins.telemetry.delta_commits} commit segment(s), ${ins.telemetry.somata.sources} source(s), ${ins.telemetry.meaning_group_count} meaning group(s).`;
+      if (scope !== 'qpu') {
+        try {
+          const r = await store.importProgram(data);
+          note += ` Imported ${r.imported} new version(s), ${r.unchanged} already stored; ${r.records_verified} record(s) verified against their record ids.`;
+          await reasonLoad(store); await showStore(); await showBranches();
+          Object.assign(state, { imported: r });
+        } catch (x) { note += ` <span class="warn">Not stored: ${esc(x.message)}</span>`; Object.assign(state, { refused: x.message }); }
+      }
+      await synResident(data); ready();
+      Object.assign(state, { inspected: ins.telemetry });
+      out(`<p><small>${note} It is now the resident program.</small></p>` + synTel(ins.telemetry));
+    } catch (x) { Object.assign(state, { error: x.message }); out(`<p class="warn">Refused: ${esc(x.message)}</p>`); }
+  };
+  q('run').onclick = async () => {
+    q('run').disabled = true;
+    try { const r = await store.synaptic('run:' + q('mode').value, syn.data); state.run = { mode: q('mode').value, match: r.match }; out(synTel(r.telemetry) + synRuns(r)); }
+    catch (x) { out(`<p class="warn">Run failed: ${esc(x.message)}</p>`); }
+    finally { q('run').disabled = false; }
+  };
+  q('verify').onclick = async () => {
+    try {
+      const v = await store.synaptic('verify', syn.data);
+      state.verify = v;
+      out(`<p class="${v.ok ? 'ok' : 'warn'}"><b>${v.ok ? 'Verified' : 'NOT verified'}</b> <small>${v.found}/${v.capsules} capsule(s) found on the branch (${v.same_commit} at the same commit)` +
+        (v.sources_identical !== null ? `, ${v.sources_identical} source(s) and ${v.records_identical} record(s) byte for byte` : '') +
+        `, ${v.spans_verified}/${v.spans} statement span(s) by hash, parity ${v.parity ? 'identical' : 'DIFFERS'}${v.missing.length ? '; missing: ' + v.missing.map(esc).join(', ') : ''}</small></p>`);
+    } catch (x) { out(`<p class="warn">Verify failed: ${esc(x.message)}</p>`); }
+  };
+}
+window.__syn = {};  // for the page test
+synPanel('syn-store', 'store', 'The branch grouped by meaning first, then compiled as a synaptic network grown one segment per commit: one MeaningGroup soma per canonical meaning_id (equivalent phrasings across sources and commits share it; another bound, unit, scope, polarity or modality never does), each with its witness ledger (every occurrence: source, commit, line, byte span and hash), source and entity somata, synapses between meanings (typed relations, supersessions, contradictions, weighted related_to), rule checks, guardrail lanes, impact hops and Hebbian fused hot paths. A new occurrence of a meaning the program has appends a witness; nothing else is emitted again. Appending a commit adds a segment and never rewrites one; importing commits the store already has is a no-op. lossless-full keeps every source\'s raw bytes; synaptic-compact keeps provenance ids, spans and their hashes, exact bounds and the executable program, no verbatim text. Same files from a shell: <code>meaning-cli synprog export|append|import|inspect|run|verify</code>.');
+synPanel('syn-qpu', 'qpu', 'Run the branch\'s synaptic program, or one opened here (never stored), in the QPU space: sources and meaning groups routed dense or to the sparse subspace kernel by n_eff and density, dispatched in chunks under max_pipeline_bytes (one upload and one reasoning-mask readback each); lanes in precision tiers (exact, coarse 12-bit tables, f32 with f64 escalation near a bound). Parity compares every commit\'s masks with Classical.');
+// Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations rehydrated on demand.
+const synCites = s => s.map(x => `<li><code>${esc(x.statement || x.meaning_id)}</code>: ` + x.citations.map(c => `meaning <code>${esc(c.meaning_id.slice(0, 10))}</code> witness <code>${esc(c.witness_id.slice(0, 10))}</code>${c.current ? '' : ' <small>(attenuated)</small>'}: ${esc(c.source_id)} @ <code>${esc(c.commit_sha.slice(0, 8))}</code> line ${c.line}, bytes ${c.byte_offset}+${c.byte_length}` +
+  (c.text !== null ? ` <q>${esc(c.text.slice(0, 160))}</q>${c.text_verified ? '' : ' <span class="warn">hash differs</span>'}` : ' <small>(compact: span and hash only)</small>')).join('; ') + '</li>').join('');
+function synStrips() {
+  const strip = (id, controls) => { const el = $(id); el.classList.add('synstrip'); el.innerHTML = `<h3>Synaptic program</h3><p><small class="synres">No resident synaptic program: export or import one in Store or QPU.</small></p><div class="actions">${controls}</div><div class="synout"></div>`; return el; };
+  const show = (el, html) => { el.querySelector('.synout').innerHTML = html; };
+  const r3 = strip('syn-reason', '<button disabled>Run reasoning passes on it</button>');
+  r3.querySelector('button').onclick = () => {
+    const r = reason('synprog.reason', engineMode);
+    window.__syn.reason = r;
+    show(r3, r.error ? `<p class="warn">${esc(r.error)}</p>` : `<p><small>${esc(r.mode)} over <code>${esc(r.digest)}</code>: ` + Object.entries(r.families).map(([k, n]) => `${esc(k)} ${n}`).join(' · ') +
+      `; reasoning masks: ${Object.entries(r.masks).map(([k, n]) => `${esc(k)} ${n}`).join(', ')} (<code>${esc(r.mask_digest)}</code>); ${r.answers.identical}/${r.answers.checked} compiled answers recomputed` +
+      (r.parity ? `; parity ${r.parity.identical ? 'identical' : 'DIFFERS'}` : '') + `</small></p>`);
+  };
+  const r4 = strip('syn-ask', '<select class="synfam"><option>guardrails</option><option>conflicts</option><option>supersessions</option><option>rule_bounds</option><option>impact</option><option>what_if</option></select><input class="synarg" placeholder="impact root or what-if preset (optional)" style="max-width:18em"><button disabled>Query it</button>');
+  r4.querySelector('button').onclick = () => {
+    const r = reason('synprog.query', JSON.stringify({ family: r4.querySelector('.synfam').value, arg: r4.querySelector('.synarg').value.trim(), mode: engineMode, limit: 12 }));
+    window.__syn.query = r;
+    show(r4, r.error ? `<p class="warn">${esc(r.error)}</p>` : `<p><small>${r.count} finding(s) in ${esc(r.mode)}${r.cut ? ', the first 12 shown' : ''}${r.parity === null ? '' : `; parity ${r.parity ? 'identical' : 'DIFFERS'}`}</small></p><ul>` +
+      r.findings.map(f => `<li><code>${esc(f.finding)}</code><ul>${synCites(f.somata)}</ul></li>`).join('') + '</ul>');
+  };
+  const r6 = strip('syn-cf', `<select class="synpre">${reason('presets').map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('')}</select><button disabled>Branch it on the synaptic program</button>`);
+  r6.querySelector('button').onclick = async () => {
+    const r = reason('synprog.fork', JSON.stringify({ preset: r6.querySelector('.synpre').value, mode: engineMode }));
+    window.__syn.fork = r;
+    if (!r.error) { syn.data = Uint8Array.from(atob(reason('synprog.export').program), c => c.charCodeAt(0)); syn.digest = r.telemetry.digest; }
+    show(r6, r.error ? `<p class="warn">${esc(r.error)}</p>` : `<p><small>Branch <b>${esc(r.branch)}</b> (${r.segment_bytes} B, the history as it is) in ${esc(r.mode)}: ${r.introduced_count} finding(s) introduced, ${r.resolved_count} resolved, ` +
+      `${r.somata_changed} soma(ta) with another reasoning mask; ${r.mergeable ? 'mergeable' : 'not mergeable'}${r.parity === null ? '' : `; parity ${r.parity ? 'identical' : 'DIFFERS'}`}</small></p>` +
+      (r.introduced.length ? '<p><small>Introduced:</small></p><ul>' + r.introduced.map(x => `<li><code>${esc(x)}</code></li>`).join('') + '</ul>' : '') +
+      (r.resolved.length ? '<p><small>Resolved:</small></p><ul>' + r.resolved.map(x => `<li><code>${esc(x)}</code></li>`).join('') + '</ul>' : ''));
+  };
+}
+const synEnable = () => { for (const id of ['syn-store', 'syn-qpu']) for (const k of ['export', 'import-btn']) $(id + '-' + k).disabled = false; };
+// For the page test: both profiles exported, run, verified; imported back (nothing new), appended to (nothing new), a damaged
+// copy and a compact import refused; the resident program reasoned, queried and branched.
+window.__synCheck = async () => {
+  const L = await store.exportSynaptic({}), C = await store.exportSynaptic({ profile: 'synaptic-compact' }), lb = synBytes(L), cb = synBytes(C), bad = synBytes(L);
+  const run = await store.synaptic('run:all', lb), runC = await store.synaptic('run:parity', cb), ver = await store.synaptic('verify', lb), verC = await store.synaptic('verify', cb);
+  const imp = await store.importProgram(lb), app = await store.exportSynaptic({}, lb);
+  bad[bad.length >> 1] ^= 64;
+  const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
+  await synResident(lb);
+  const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
+  const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
+  return { lossless: L.telemetry, compact: C.telemetry, run: run.match, runC: runC.match, verified: ver.ok, verifiedC: verC.ok, imported: imp.imported, unchanged: imp.unchanged,
+           appended: app.appended_commits, appendedSame: app.digest === L.digest, refused: await refusal(() => store.synaptic('inspect', bad)),
+           compactRefused: await refusal(() => store.importProgram(cb)), reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0,
+           fork: fk.error || fk.branch, forkParity: fk.parity };
+};
 // QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
 // else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.
 let gpu = { backend: 'cpu-fallback', reason: 'not checked yet', adapter: null }, gpuRun = null, gpuPipe = null, core = null;
@@ -1437,6 +1595,6 @@ function adaptHtml(a) {
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); synEnable(); synStrips(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>
