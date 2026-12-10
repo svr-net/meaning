@@ -1396,7 +1396,8 @@ const char* store_synprog_export(const char* spec) {
 // Returns the JSON, or NULL on error.
 const char* store_synprog_codecs(const char* spec) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
-  Parser ps(spec && *spec ? spec : "{}");
+  const std::string text = spec && *spec ? spec : "{}";  // the parser holds a reference: a named string outlives it
+  Parser ps(text);
   const J j = ps.all();
   if (!ps.ok || j.t != 'o') { g_err = "store_synprog_codecs takes a JSON object"; return nullptr; }
   syn::Opt opt = syn::options_of(j);
