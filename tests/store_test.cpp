@@ -1108,7 +1108,8 @@ TEST("store: synaptic programs: each codec option exports, verifies and grows wi
   const J cr = parse(r ? r : "{}");
   EQ(at(cr, "ok"), "true", js(cr).substr(0, 600));
   EQN(at(cr, "variants").a.size(), 2);
-  OK(D(cr, "variants.0.program_bytes") < D(cr, "variants.1.program_bytes"), js(cr).substr(0, 600));
+  auto bytes_of = [&](const std::string& name) { for (auto& v : at(cr, "variants").a) if (v.at("variant").s == name) return v.at("program_bytes").d; return -1.0; };
+  OK(bytes_of("synaptic-compact") > 0 && bytes_of("synaptic-compact") < bytes_of("synaptic-compact format-2"), js(cr).substr(0, 600));
   OK(store_synprog_codecs(R"({"variants":["nonsense"]})") == nullptr && re(err(), "unknown codec variant"), err());
   // lossless-full written in full (single-witness records, interned tables) imports with the same commits.
   const std::string lm = program_bytes(syn_export(R"({"derived":"materialize"})"));
