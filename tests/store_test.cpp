@@ -1420,6 +1420,20 @@ TEST("store: meaning-cli ingest --store: parts committed into the repository; th
   EQN(rr.rc, 0, rr.err);
   EQN(D(parse(rr.out), "store.stored"), 2);
   EQS(C({"source", "fw/5"}).out, "Ledger DB uses Disk A.");
+  // `capsules` writes the branch's capsules as they are made, a block of 16 at a time: over many blocks, the same bytes
+  // as the store's whole capsule set, as JSON Lines and as wire.
+  Cli small = C({"ingest", "--store", "--max-segment", "64", "--ref", "small", doc});
+  EQN(small.rc, 0, small.err);
+  OK(D(parse(small.out), "parts") > 64, small.out);
+  const std::string jl = C({"capsules"}).out;
+  EQN(C({"capsules", "--wire", d + "/caps.bin"}).rc, 0);
+  std::string wb;
+  cli::read_file(d + "/caps.bin", wb);
+  OK(open(repo), err());
+  EQS(store_test::out(store_capsules(0)), jl);
+  EQS(store_test::out(store_capsules(1)), wb);
+  close();
+  OK(nonempty(jl).size() > 128, std::to_string(nonempty(jl).size()));
   // Usage: the capsules' commit and time are the store's.
   EQN(C({"ingest", "--store", "--commit", "c1", doc}).rc, 2);
   rm(d);

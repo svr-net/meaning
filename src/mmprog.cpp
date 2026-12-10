@@ -1145,6 +1145,9 @@ std::vector<Ins> compile_ops(const Each& each, const Options& opt, Sizes& z, std
   });
   if (!read) { why = "the versions could not be read"; return {}; }
   v.insert(v.begin() + (long)versions_at, mk(META, {"versions", std::to_string(count)}));
+  // As kb_of does: knowledge that lives in one workspace (a FineWeb-Edu source alone) is reasoned over in that workspace.
+  own_workspace(kb);
+  changed(kb);
   Classical classical;
   const double t = opt.threshold, bnd = eng::below_boundary(t);
   with_kb(kb, [&] {

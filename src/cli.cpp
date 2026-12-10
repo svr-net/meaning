@@ -373,7 +373,7 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
   // A part's capsule line and index line (commit: the store's, when the part went into it).
   auto on_part = [&](const std::string& part_ref, const std::string& doc_ref, size_t doc, size_t index, uint64_t base_offset, uint64_t base_line, uint64_t bytes, bool last,
                      const std::string& commit, const cap::Capsule* c) {
-    if (c) {
+    if (c && fo) {
       const std::string line = (wire ? cap::b64(cap::to_wire(*c)) : cap::to_json(*c)) + "\n";
       out_bytes += line.size();
       put(fo, line);
@@ -572,12 +572,20 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     const bool wire = !b.empty() && b[0] == "--wire";
     if (wire) b.erase(b.begin());
     if (b.size() > 1) { err = "usage: capsules [--wire] [FILE]"; return 2; }
-    const char* r = store_capsules(wire ? 1 : 0);
-    if (!r) { err = store_error(); return 1; }
-    const std::string data(r, (size_t)store_ret_len());
-    if (b.empty()) { out = data; return 0; }
-    if (!write_file(b[0], data)) { err = "cannot write " + b[0]; return 1; }
-    out = "wrote " + std::to_string(data.size()) + " bytes to " + b[0] + "\n";
+    // Written as they are made, a block at a time (capsules_write): the same bytes as store_capsules, never all held.
+    FILE* f = b.empty() ? nullptr : fopen(b[0].c_str(), "wb");
+    if (!b.empty() && !f) { err = "cannot write " + b[0]; return 1; }
+    uint64_t bytes = 0;
+    bool wrote = true;
+    const bool ok = capsules_write(wire ? 1 : 0, [&](const std::string& x) {
+      bytes += x.size();
+      if (!f) { out += x; return true; }
+      return wrote = fwrite(x.data(), 1, x.size(), f) == x.size();
+    });
+    if (f && fclose(f) != 0) wrote = false;
+    if (!ok && wrote) { err = store_error(); return 1; }
+    if (!wrote) { err = "cannot write " + b[0]; return 1; }
+    if (f) out = "wrote " + std::to_string(bytes) + " bytes to " + b[0] + "\n";
     return 0;
   }
   if (cmd == "capsule-check" && need(0, 0)) return give(store_capsule_check());

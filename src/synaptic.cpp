@@ -1426,7 +1426,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     if (!keep) {
       if (!derived_ok(k, s)) return false;
       s.ops = std::vector<Ins>();
-      s.body = std::string();
+      std::string().swap(s.body);  // freed (assigning an empty string would keep the buffer, and the segment would carry it)
     }
     c.segs.push_back(std::move(s));
     at = (size_t)end;

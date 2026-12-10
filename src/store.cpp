@@ -336,7 +336,8 @@ struct Ingested {
 // a put of that part writes. The blobs are written as the parts come; the parts are committed together each time
 // commit_bytes of their text is pending, and when the ingest ends. So the tree (one flat tree of every source) is written
 // once per commit, never once per part. A commit's capsules are made once its id and time are known, from the records
-// read back from git a block at a time: an ingest holds a batch of parts and, per pending part, its refs and blob ids.
+// read back from git a block at a time: an ingest holds a batch of parts, per pending part its refs and blob ids, and one
+// block's records and capsules.
 class StoreIngest {
  public:
   StoreIngest(const stream::Options& o, uint64_t commit_bytes, std::function<void(const Ingested&)> on_part, std::function<void(const stream::Doc&)> on_doc = {})
@@ -348,6 +349,7 @@ class StoreIngest {
     if (!g_repo) { g_err = "store not open"; return false; }
     if (load_head(&head_, &head_tree_) < 0) return false;
     if (git_treebuilder_new(&tb_, g_repo, head_tree_) < 0) { fail("treebuilder"); return false; }
+    bounded_heap();  // what a block frees goes back (see release_memory below)
     return ok_ = true;
   }
   void doc_begin(const std::string& ref) { in_.begin(ref); }
@@ -425,8 +427,9 @@ class StoreIngest {
         commits_.push_back(hex);
       }
     }
-    // The capsules, a block at a time: records read back from git, then built in parallel.
-    const size_t kBlock = 64;
+    // The capsules, a block at a time (as many as the stream analyses at once): records read back from git, then built in one
+    // fused launch, handed on and dropped; the pages a block freed are handed back before the next.
+    const size_t kBlock = std::max<size_t>(in_.batch(), 1);
     for (size_t a = 0; a < pending_.size() && ok_; a += kBlock) {
       const size_t z = std::min(pending_.size(), a + kBlock);
       std::vector<std::string> recs(z - a);
@@ -444,7 +447,13 @@ class StoreIngest {
       for (size_t i = a; i < z; i++) {
         on_part_(pending_[i].x);
         if (pending_[i].doc && on_doc_) on_doc_(*pending_[i].doc);
+        // Handed on, so dropped: moved out and destroyed (assigning an empty capsule would copy into the old strings and
+        // keep their buffers), so a commit holds one block's capsules at a time.
+        { cap::Capsule gone = std::move(pending_[i].x.capsule); }
+        pending_[i].doc.reset();
       }
+      recs.clear(); recs.shrink_to_fit();
+      release_memory();
     }
     pending_.clear();
     pending_bases_.clear();
@@ -1527,6 +1536,51 @@ std::string branch_head_hex() {
 std::string capsules_header(size_t n, const char* encoding) {
   return "{\"format\":\"meaning-capsules\",\"version\":1,\"encoding\":\"" + std::string(encoding) + "\",\"branch\":" + q(g_branch.empty() ? head_branch() : g_branch) +
          ",\"head\":" + q(branch_head_hex()) + ",\"capsules\":" + std::to_string(n) + ",\"analyzer\":" + q(kAnalyzerVersion) + "}";
+}
+// The branch's capsules as store_capsules gives them, byte for byte, but written a block at a time as they are made: the
+// history is read one version at a time, and each block of 16 is built and encoded in one fused launch, written, and
+// dropped. So nothing holds more than a block, however long the branch. write returns false to stop (an error).
+bool capsules_write(int format, const std::function<bool(const std::string&)>& write) {
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return false;
+  size_t n = 0;
+  bool ok = rc > 0 || index_update(git_commit_id(head));
+  if (rc == 0 && ok) {  // the versions the walk visits: every indexed one, and each record at HEAD that no version names
+    for (auto& kv : g_vi.by_base) n += kv.second.size();
+    for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
+      const std::string name = git_tree_entry_name(git_tree_entry_byindex(head_tree, i));
+      if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) n++;
+    }
+  }
+  if (ok) {
+    std::string h;
+    if (format == 1) { cap::Out o; o.b = "MCAL"; o.u(n); h = o.b; } else h = capsules_header(n, "json") + "\n";
+    ok = write(h);
+  }
+  std::vector<HistRec> block;
+  size_t written = 0;
+  auto flush = [&] {
+    std::vector<std::string> enc(block.size());
+    actor::fused_for(block.size(), 1, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        const cap::Capsule c = cap::build(block[i].commit, block[i].time, block[i].json);
+        if (format == 1) { cap::Out o; o.bytes(cap::to_wire(c)); enc[i] = std::move(o.b); } else enc[i] = cap::to_json(c) + "\n";
+      }
+    });
+    for (auto& x : enc) if (ok) ok = write(x);
+    written += block.size();
+    block.clear();
+    return ok;
+  };
+  if (ok && rc == 0) {
+    std::string last;
+    ok = history_walk(head, head_tree, false, last, [&](HistRec&& h) { block.push_back(std::move(h)); return block.size() < 16 || flush(); });
+    if (ok && !block.empty()) flush();
+    if (ok && written != n) { g_err = "capsules: read " + std::to_string(written) + " of " + std::to_string(n) + " versions"; ok = false; }
+  }
+  if (rc == 0) { git_tree_free(head_tree); git_commit_free(head); }
+  return ok;
 }
 }  // namespace
 

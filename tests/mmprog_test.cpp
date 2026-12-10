@@ -1,7 +1,8 @@
 // Meaning micro-programs (src/mmprog.cpp): the deflate codec, the frame and every way a damaged program is refused, both
 // profiles over the demo (byte-identical round trips, every source and record back, the same capsule ops), the exactness
 // anchors, deterministic compiling on the actor kernels, deltas across commits, re-execution in Classical, QPU Space and
-// Parity, a tampered program caught by the VM, and the reasoner ops. Included by tests/run.cpp.
+// Parity, a tampered program caught by the VM, the reasoner ops, and a source alone in its own workspace. Included by
+// tests/run.cpp.
 namespace mmprog_test {
 using namespace check;
 
@@ -190,6 +191,20 @@ TEST("mmprog: reasoner ops: compile one source from text, inspect it, load a los
   EQN(D(loaded, "loaded"), 1);
   OK(D(loaded, "facts") >= 2, js(loaded));
   OK(contains(S(parse(reason_impl("mmprog.run", "sideways\t" + text)), "error"), "mode"), "an unknown mode is an error");
+  reason_impl("reset", "");
+}
+TEST("mmprog: a source alone in its own workspace is reasoned over there: the same lanes, checks and kernels as in main") {
+  // The page compiles a FineWeb-Edu document under "Workspace: fineweb": its program must carry its lanes, not none.
+  const std::string text = "Checkout Service depends on Payment Gateway. Latency of Checkout Service is 450 ms.\\n"
+                           "Latency of Checkout Service must not exceed 300 ms. Payment Gateway uses Ledger DB.";
+  auto compile = [&](const std::string& head) {
+    return parse(reason_impl("mmprog.compile", "{\"source\":\"text\",\"ref\":\"note-ws\",\"text\":\"" + head + text + "\"}"));
+  };
+  const J main_ = compile(""), own = compile("Workspace: fineweb\\n");
+  OK(D(main_, "telemetry.lanes") >= 4, js(main_));
+  EQN(D(own, "telemetry.lanes"), D(main_, "telemetry.lanes"));
+  OK(D(own, "telemetry.ops.CHK_BOUND") >= 1, js(own));
+  EQS(js(at(own, "telemetry.ops")), js(at(main_, "telemetry.ops")));
   reason_impl("reset", "");
 }
 }  // namespace mmprog_test

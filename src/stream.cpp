@@ -162,6 +162,7 @@ class Ingest {
   uint64_t bytes() const { return bytes_; }
   size_t held() const { size_t b = buf_.size(); for (auto& s : q_) b += s.text.size(); return b; }
   size_t peak_held() const { return peak_; }
+  size_t batch() const { return o_.batch; }
 
  private:
   struct Seg { size_t doc = 0, index = 0; std::string ref, part_ref, text; uint64_t off = 0, line = 1; bool last = false; };
