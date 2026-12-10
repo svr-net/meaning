@@ -721,11 +721,13 @@ double max_err32(const float* f, const State& b) {
 }
 
 // ---------------------------------------------------------------- specs and runs
-// A spec (JSON): {"circuit": "pow2_phase" | "pow2_phase_rz" | "pow2_scale" | "capsules", "n": qubits, "alpha": "p/q" (or a
-// decimal), "batch": items (pow2 circuits: α, α + 1, ...; capsules: the first that many, 0 = all), "fuse": true,
-// "capsules": "store" (the set the store last packaged, else the demo's) or "demo", "timings": true (false leaves out the
-// timings and error magnitudes, which differ between runs and builds, and keeps the counts, the peak and the pass flags)}.
-struct Spec { std::string circuit = "pow2_phase", capsules = "store"; int n = 8, batch = 1; Rat alpha{5, 1}; bool fuse = true, timings = true; };
+// A spec (JSON): {"circuit": "pow2_phase" | "pow2_phase_rz" | "pow2_scale" | "capsules" | "program", "n": qubits, "alpha":
+// "p/q" (or a decimal), "batch": items (pow2 circuits: α, α + 1, ...; capsules and program: the first that many, 0 = all),
+// "fuse": true, "capsules": "store" (the set the store last packaged, else the demo's) or "demo", "items": the resident
+// synaptic program's circuits to run ("source", "meaning", "lane", "kernel"; n folds a source's or meaning's blade onto
+// that many wires), "timings": true (false leaves out the timings and error magnitudes, which differ between runs and
+// builds, and keeps the counts, the peak and the pass flags)}.
+struct Spec { std::string circuit = "pow2_phase", capsules = "store", items = "source"; int n = 8, batch = 1; Rat alpha{5, 1}; bool fuse = true, timings = true; };
 bool parse_spec(const std::string& s, Spec& sp, std::string& why) {
   Parser p(s);
   J j = p.all();
@@ -736,14 +738,16 @@ bool parse_spec(const std::string& s, Spec& sp, std::string& why) {
   if (j.at("fuse").t == 'b') sp.fuse = j.at("fuse").d != 0;
   if (j.at("timings").t == 'b') sp.timings = j.at("timings").d != 0;  // false: no timings or error magnitudes, only what every build agrees on
   if (j.at("capsules").t == 's') sp.capsules = j.at("capsules").s;  // "store": the last set the store packaged (else the demo's); "demo"
+  if (j.at("items").t == 's') sp.items = j.at("items").s;
+  if (sp.circuit == "program" && sp.items != "source" && sp.items != "meaning" && sp.items != "lane" && sp.items != "kernel") { why = "items is source, meaning, lane or kernel"; return false; }
   if (j.at("alpha").t == 's' && !rparse(j.at("alpha").s, sp.alpha)) { why = "alpha is not p/q or a decimal"; return false; }
   if (j.at("alpha").t == 'd') sp.alpha = rnorm({(int64_t)j.at("alpha").d, 1});
   if (sp.circuit.rfind("reason.", 0) == 0) return true;  // its qubits and batch come from the kernel and the knowledge (qreason.cpp)
-  if (sp.circuit != "pow2_phase" && sp.circuit != "pow2_phase_rz" && sp.circuit != "pow2_scale" && sp.circuit != "capsules") { why = "unknown circuit"; return false; }
+  if (sp.circuit != "pow2_phase" && sp.circuit != "pow2_phase_rz" && sp.circuit != "pow2_scale" && sp.circuit != "capsules" && sp.circuit != "program") { why = "unknown circuit"; return false; }
   const int qubits = sp.n + (sp.circuit == "pow2_scale" ? 1 : 0);
   if (sp.n < 1 || qubits > kMaxQubits) { why = "n must be 1 to " + std::to_string(kMaxQubits) + " qubits in all"; return false; }
   if (sp.batch < 0 || sp.batch > 4096) { why = "batch must be 0 to 4096"; return false; }
-  if (sp.circuit != "capsules" && sp.batch < 1) sp.batch = 1;
+  if (sp.circuit != "capsules" && sp.circuit != "program" && sp.batch < 1) sp.batch = 1;
   return true;
 }
 struct Item { Circuit c; State analytic; uint32_t start = 0; };
@@ -752,10 +756,14 @@ Plan plan_of(const Item& it, bool fuse) { Plan p = compile(it.c, fuse); p.start 
 // "reason.<kernel>.batch" (the live candidates' distinct patterns, one basis state each) and "reason.guard" (guardrail
 // discounts as amplitude products, one item per statement). reason_checked decodes a GPU result and keeps its tables.
 std::vector<Item> reason_items(const Spec& sp);
+// The resident synaptic program's circuits of one kind (src/synaptic.cpp), each with its analytic state, every one on the
+// widest one's wires (the rest idle at |0⟩).
+std::vector<Item> program_items(const Spec& sp);
 std::string reason_checked(const Spec& sp, const float* out, size_t nfloats, double ms, bool pass);
 std::vector<Item> items(const Spec& sp) {
   std::vector<Item> v;
   if (sp.circuit.rfind("reason.", 0) == 0) return reason_items(sp);
+  if (sp.circuit == "program") return program_items(sp);
   if (sp.circuit == "capsules") {
     std::vector<cap::Capsule> set;
     if (sp.capsules == "demo") for (auto& x : cap::demo_versions()) set.push_back(cap::build(x.commit, x.time, x.record));
@@ -782,7 +790,7 @@ std::string enum_(double x) { if (!std::isfinite(x)) return "null"; char b[40]; 
 // parameters, which must come out as they went in.
 std::string run_json(const Spec& sp) {
   auto its = items(sp);
-  if (its.empty()) return "{\"error\":\"no circuits (no capsules?)\"}";
+  if (its.empty()) return std::string("{\"error\":\"") + (sp.circuit == "program" ? "no circuits (no synaptic program is resident?)" : "no circuits (no capsules?)") + "\"}";
   std::vector<std::string> exact_before;
   for (auto& it : its) exact_before.push_back(exact_json(it.c));
   std::vector<Plan> fused, unfused;

@@ -1210,7 +1210,7 @@ const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic<
   `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
   `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
   `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>` + synCodecTel(t);
-// The program's codec (format 3; implied by the version before it) and what it saved: single-witness records, implied lanes,
+// The program's codec (format 3 and later; implied by the version before it) and what it saved: single-witness records, implied lanes,
 // interned lists, fuses and kernels rebuilt on load; with compare, the bytes against the branch's raw text.
 const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_version}): <b>${esc(t.codec.single_witness)}</b> · <b>${esc(t.codec.frames)}</b> · derived <b>${esc(t.codec.derived)}</b> · tables <b>${esc(t.codec.tables)}</b> — ` +
   `${t.records.meaning_groups} meaning group record(s), ${t.records.single_witness} single-witness record(s) (${t.meanings_by_witnesses.single} meaning(s) with one witness, ${t.meanings_by_witnesses.multi} with more); ` +
@@ -1253,7 +1253,7 @@ function synPanel(id, scope, what) {
     `<input id="${id}-import" type="file" accept=".synprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
     `<select id="${id}-mode" title="Engine mode"><option value="classical">Classical</option><option value="qpu">QPU Space</option><option value="parity" selected>Parity</option><option value="all">All three</option></select>` +
     `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Each capsule against the branch: sources byte for byte (lossless-full) or spans by hash (synaptic-compact)">Verify against the store</button></div>` +
-    `<details class="about syncodec"><summary>Codec options (format 3)</summary><p><small>Written in the header and kept for the program's life: Append grows it with the options it was written with. ` +
+    `<details class="about syncodec"><summary>Codec options (format 3 and later)</summary><p><small>Written in the header and kept for the program's life: Append grows it with the options it was written with. ` +
     `The profile's default leaves an option to the engine (synaptic-compact: single-witness records, templates, derived ops rebuilt, interned tables; lossless-full: rebuilt from its sources). ` +
     `The meaning_ids, witness spans, record ids, bound lexemes and QPU floats are exact in every codec.</small></p><div class="form">` +
     synSel(id, 'single', 'Single-witness meanings', [['group_all', 'group_all: every meaning a group'], ['compact_single_witness', 'compact_single_witness: one record']]) +

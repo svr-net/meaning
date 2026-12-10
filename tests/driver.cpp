@@ -876,7 +876,7 @@ void page_test(Browser& br, const std::string& url) {
   page.check("#syn-store-compare", true);
   page.click("#syn-store-export");
   page.wait("/Exported [0-9]+ commit|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export with codec options");
-  page.expect("#syn-store-out", {"synaptic-compact", "Codec (format 3)", "keep_frames", "compact_single_witness", "single-witness record(s)", "B of raw source ("});
+  page.expect("#syn-store-out", {"synaptic-compact", "Codec (format 4)", "keep_frames", "compact_single_witness", "single-witness record(s)", "B of raw source ("});
   page.click("#syn-store-codecs");
   page.wait("/Every variant round-trips|A variant DIFFERS|Compare failed/.test(document.getElementById('syn-store-out').textContent)", 600000, "the codec comparison");
   page.expect("#syn-store-out", {"Every variant round-trips and reasons alike", "synaptic-compact format-2", "synaptic-compact drop_frames", "byte for byte", "identical"});

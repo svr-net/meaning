@@ -47,7 +47,17 @@ TEST("synaptic: the container says what it is; every truncation and every damage
   EQN((unsigned char)w[12], 0x53);  // the first segment
   EQS(refusal(w), "");
   size_t cut_ok = 0, flip_ok = 0, cuts = 0, flips = 0;
-  for (size_t n = 13; n < w.size(); n += 1 + w.size() / 97, cuts++) cut_ok += contains(refusal(w.substr(0, n)), "truncated");
+  syn::Container whole;
+  std::string why;
+  OK(syn::unframe(w, whole, why), why);
+  std::set<size_t> ends;  // a cut where a segment ends is the program of the commits before it (it is append-only)
+  for (auto& sg : whole.segs) ends.insert(sg.at + sg.bytes);
+  for (size_t n = 13; n < w.size(); n += 1 + w.size() / 97, cuts++) {
+    const std::string r = refusal(w.substr(0, n));
+    const bool ok = ends.count(n) ? r.empty() : contains(r, "truncated");
+    cut_ok += ok;
+    OK(ok, "cut at " + std::to_string(n) + " of " + std::to_string(w.size()) + (ends.count(n) ? " (a segment's end)" : "") + ": " + r);
+  }
   for (size_t i = 4; i < w.size(); i += 1 + w.size() / 89, flips++) { std::string d = w; d[i] ^= 0x10; flip_ok += !refusal(d).empty(); }
   EQN(cut_ok, cuts);
   EQN(flip_ok, flips);
@@ -140,12 +150,132 @@ TEST("synaptic: lossless-full stores each commit's sources and rebuilds every ot
   OK(contains(refusal(compact), "a derived segment in a program that writes its ops in full"), refusal(compact));
   syn::Opt f2 = mo;
   f2.codec = {0, syn::FR_INTERN, 0, 0};
+  f2.version = 2;  // capsules' heads, as format 2 wrote them
   const std::string v2 = syn::rechained(syn::compile(demo(), f2).wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 2));
   EQS(refusal(v2), "");
   const std::string v2d = reframed(v2, [](std::vector<syn::Seg>& ss) { ss[1].ops.push_back(syn::mk(syn::SYN_DERIVED, {"x", "0000000000000000"}, {1})); });
   OK(contains(refusal(v2d), "a derived segment in a synaptic-compact program"), refusal(v2d));
 }
 
+TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes and lines; no record id); a changed source is refused by its SHA-1; a capsule's head in format 4, or a register in format 3, is refused") {
+  std::map<std::string, const mm::Version*> by;
+  for (auto& v : demo()) by[v.ref + "\t" + v.commit] = &v;
+  for (int profile : {syn::LOSSLESS, syn::COMPACT}) {
+    const std::string& w = grown(profile).wire;
+    syn::Container c;
+    std::string why;
+    OK(syn::unframe(w, c, why), why);
+    EQN(c.version, 4);
+    size_t regs = 0;
+    for (auto& sg : c.segs)
+      for (auto& x : sg.ops) {
+        OK(!(x.op == syn::GROUP_INIT && x.n[0] == syn::G_SOURCE), "no capsule's head in format 4");
+        if (!syn::is_register(x)) continue;
+        regs++;
+        auto v = by.find(mm::unlex(x.s[0]) + "\t" + x.s[1]);
+        if (v == by.end()) { OK(false, "a register for a version the demo does not have: " + x.s[0]); continue; }
+        const std::string& src = v->second->source;
+        EQS(x.s[3], cap::sha1_hex(src), v->second->ref + ": the source's SHA-1");
+        EQN(x.n[6], src.size(), v->second->ref + ": bytes");
+        EQN(x.n[7], std::count(src.begin(), src.end(), '\n') + 1, v->second->ref + ": lines");
+      }
+    EQN(regs, demo().size(), syn::profile_name(profile));
+  }
+  // A changed source, in a lossless-full program written in full (nothing rebuilt to catch it first): refused by its SHA-1.
+  syn::Opt mat;
+  mat.codec.rebuild = 0;
+  const std::string m = syn::compile(demo(), mat).wire;
+  const std::string changed = reframed(m, [](std::vector<syn::Seg>& ss) { if (auto* x = last_op(ss, 3, syn::SRC)) x->b += "\nArchive Store latency is 9 ms.\n"; });
+  syn::Shape sh;
+  std::string why;
+  if (syn::shape_of(changed, sh, why)) syn::expand(sh.st, true, why);  // refused as it is read, or as it is expanded
+  OK(contains(why, "its source does not match its SHA-1"), why);
+  // The head the format does not have.
+  syn::Opt f3;
+  f3.version = 3;
+  const syn::Grower g3 = syn::compile(demo(), f3);
+  OK(contains(refusal(syn::rechained(g3.wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 4, (uint8_t)g3.wire[7]))), "a capsule's head in a format 4 program"), "format 4 with capsules' heads");
+  OK(contains(refusal(syn::rechained(grown(syn::LOSSLESS).wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 3, (uint8_t)grown(syn::LOSSLESS).wire[7]))), "a source register in a format 3 program"),
+     "format 3 with registers");
+}
+
+TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel and the threshold is a gate list with exact angles; each runs to its analytic state, a lane's chunks to its classical product, a kernel to the analyzer's table; a source's circuit is its capsule's, a kernel's the reasoner's") {
+  auto same_gates = [](const qpu::Circuit& a, const qpu::Circuit& b) {
+    if (a.n != b.n || a.g.size() != b.g.size()) return false;
+    for (size_t i = 0; i < a.g.size(); i++) {
+      const qpu::Gate &x = a.g[i], &y = b.g[i];
+      if (x.k != y.k || x.mask != y.mask || x.a.exact() != y.a.exact() || x.r != y.r) return false;
+      if (x.k != qpu::MCP && x.k != qpu::GPH && x.q != y.q) return false;
+    }
+    return true;
+  };
+  std::map<std::string, const mm::Version*> by;
+  for (auto& v : demo()) by[v.ref + "\t" + v.commit] = &v;
+  for (int profile : {syn::LOSSLESS, syn::COMPACT}) {
+    const std::string pn = syn::profile_name(profile);
+    syn::Shape sh;
+    std::string why;
+    OK(syn::shape_of(grown(profile).wire, sh, why), why);
+    syn::CircuitsOpt co;
+    co.list = 3;
+    const J r = parse(syn::circuits_json(sh.st, co));
+    OK(r.at("pass").t == 'b' && r.at("pass").d != 0, pn + ": every check passes: " + syn::circuits_json(sh.st, co).substr(0, 600));
+    EQN((size_t)r.at("items").at("source").d, demo().size(), pn + ": a circuit per source");
+    OK(r.at("items").at("meaning").d > 0 && r.at("items").at("lane").d > 0, pn + ": meanings and lanes");
+    EQN((size_t)r.at("items").at("kernel").d, qr::defs().size(), pn + ": a circuit per decision kernel");
+    EQN(r.at("items").at("threshold").d, 1, pn + ": the threshold");
+    OK(r.at("exact_items").d > 0, pn + ": bounds, relations, findings and answers carry no gates");
+    for (const char* k : {"source", "meaning", "lane", "kernel", "threshold"}) OK(r.at("checks").at(k).at("runs").d > 0, pn + ": " + k + " circuits ran");
+    EQN(r.at("checks").at("kernel").at("mismatches").d, 0, pn + ": every kernel decodes to the analyzer's table");
+    EQN(r.at("checks").at("lane").at("rounding_differs").d, 0, pn + ": every lane rounds as its classical product");
+    EQN(r.at("list").a.size(), 3, pn + ": listed gate by gate");
+    OK(r.at("list").a[0].at("circuits").a[0].at("gates").a.size() > 0, pn + ": a listed circuit's gates");
+    size_t sources = 0, kernels = 0, lanes = 0;
+    for (auto& kv : sh.st) {
+      syn::ItemCircuit ic;
+      if (!syn::circuit_of(kv.first, kv.second, 10, ic)) continue;
+      const syn::Ins& h = kv.second.ops[0];
+      if (ic.kind == "source") {
+        auto v = by.find(mm::unlex(h.s[0]) + "\t" + h.s[1]);
+        if (v == by.end()) { OK(false, "a source the demo does not have"); continue; }
+        const cap::Capsule cp = cap::build(v->second->commit, v->second->time, v->second->record);
+        OK(same_gates(ic.c[0], qpu::capsule_circuit(ic.c[0].n, cp)), pn + ": " + v->second->ref + "'s circuit is its capsule's, gate for gate");
+        OK(contains(ic.c[0].params, "\"register_id\""), pn + ": cited by its register");
+        sources++;
+      } else if (ic.kind == "kernel") {
+        const qr::Def* d = qr::def_named(h.s[0]);
+        OK(d && same_gates(ic.c[0], qr::circuit(*d, true)), pn + ": kernel " + h.s[0] + " is the reasoner's circuit");
+        kernels++;
+      } else if (ic.kind == "lane") {
+        for (auto& c : ic.c) for (auto& g : c.g) OK(g.k == qpu::RY || (g.k == qpu::X && g.q == 0), pn + ": a lane is Ry rotations (and X on its confidence wire after the first chunk)");
+        lanes++;
+      }
+    }
+    EQN(sources, demo().size(), pn);
+    EQN(kernels, qr::defs().size(), pn);
+    OK(lanes > 0, pn);
+  }
+  // On the QPU's pipeline: the resident program's circuits, fused and as the GPU plan (f32), against their analytic states.
+  std::string why;
+  OK(!syn::set_resident(grown(syn::COMPACT).wire, why).empty(), why);
+  for (const char* k : {"source", "meaning", "lane", "kernel"}) {
+    const J q = parse(reason_impl("qpu.run", std::string("{\"circuit\":\"program\",\"items\":\"") + k + "\",\"n\":10,\"batch\":" + (std::string(k) == "kernel" ? "0" : "32") + ",\"timings\":false}"));
+    OK(q.at("error").t != 's', std::string(k) + ": " + q.at("error").s);
+    OK(q.at("batch").d > 0, std::string(k) + ": circuits ran");
+    OK(q.at("pass").at("f64").d != 0 && q.at("pass").at("f32").d != 0, std::string(k) + ": fused f64 and the GPU plan (f32) match the analytic states");
+    OK(q.at("exact_params_intact").d != 0, std::string(k) + ": exact parameters intact");
+  }
+  const J bad = parse(reason_impl("qpu.run", "{\"circuit\":\"program\",\"items\":\"bound\"}"));
+  OK(contains(bad.at("error").s, "items is source, meaning, lane or kernel"), bad.at("error").s);
+  // The op: the resident program, or one given after a tab.
+  const J a = parse(reason_impl("synprog.circuits", "{\"kind\":\"kernel\",\"list\":1}"));
+  EQN(a.at("items").at("kernel").d, qr::defs().size(), "synprog.circuits over the resident program");
+  OK(a.at("pass").d != 0, "its checks pass");
+  const J b = parse(reason_impl("synprog.circuits", "{\"kind\":\"source\",\"check\":false}\t" + syn::envelope(grown(syn::LOSSLESS).wire, "{}", syn::LOSSLESS)));
+  EQN((size_t)b.at("items").at("source").d, demo().size(), "synprog.circuits over a program given");
+  EQN(b.at("format").d, 4, "its format");
+  OK(contains(parse(reason_impl("synprog.circuits", "{\"kind\":\"bound\"}")).at("error").s, "kind is all"), "an unknown kind is refused");
+}
 TEST("synaptic: synaptic-compact writes each lane circuit once and no meaning's own blade; the reader puts them back; a lane naming a circuit not yet written is refused") {
   syn::Opt f2;  // the lanes written as format 2 wrote them (no record implies one)
   f2.profile = syn::COMPACT;
@@ -334,7 +464,7 @@ TEST("synaptic: reasoner ops: compile, inspect, load, reason, query with citatio
   EQ(at(q, "parity"), "true");
   const J& cite = at(q, "findings.0.somata.0.citations.0");
   OK(S(cite, "text").size() > 0 && at(cite, "text_verified").t == 'b' && at(cite, "text_verified").d, js(cite));
-  OK(!S(cite, "commit_sha").empty() && S(cite, "capsule_id").size() == 16 && S(cite, "record_id").size() == 40, js(cite));
+  OK(!S(cite, "commit_sha").empty() && S(cite, "register_id").size() == 16 && S(cite, "source_sha1").size() == 40 && !has(cite, "capsule_id") && !has(cite, "record_id"), js(cite));
   const J one = parse(reason_impl("synprog.cite", S(q, "findings.0.somata.0.statement")));
   EQ(at(one, "citations.0"), js(cite));
   const J f = parse(reason_impl("synprog.fork", R"({"preset":"cache-ttl-30m","mode":"parity"})"));
@@ -641,22 +771,32 @@ TEST("synaptic codec: tamper, truncation and option mismatches are refused in ev
     OK(!refusal(syn::rechained(wire, syn::header(syn::COMPACT, syn::F_DEFLATE, kSynprogVersion, other))).empty(), "codec " + std::to_string(other) + " refused");
 }
 
-TEST("synaptic codec: format 2 and format 1 programs still read, reason and grow as they were written") {
+TEST("synaptic codec: format 3, 2 and 1 programs still read, reason and grow as they were written, their sources headed as capsules") {
   // Format 2 synaptic-compact: its codec implied (group_all, templates, ops in full, an inline pool), its bytes the same.
-  const syn::Opt f2c = codec_opt(syn::COMPACT, {0, syn::FR_INTERN, 0, 0});
+  syn::Opt f2c = codec_opt(syn::COMPACT, {0, syn::FR_INTERN, 0, 0});
+  f2c.version = 2;
   const std::string v2 = syn::rechained(syn::compile(demo(), f2c).wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 2));
   // Format 2 lossless-full: its segments rebuilt from their sources; format 1: written in full.
-  const std::string v2l = syn::rechained(grown(syn::LOSSLESS).wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 2));
-  const syn::Opt f1 = codec_opt(syn::LOSSLESS, {0, -1, 0, 0});
+  syn::Opt l2;
+  l2.version = 2;
+  const std::string v2l = syn::rechained(syn::compile(demo(), l2).wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 2));
+  syn::Opt f1 = codec_opt(syn::LOSSLESS, {0, -1, 0, 0});
+  f1.version = 1;
   const std::string v1 = syn::rechained(syn::compile(demo(), f1).wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 1));
+  // Format 3: the codec in its header, its sources headed as capsules (their records' git blob ids).
+  syn::Opt f3 = codec_opt(syn::COMPACT, {});
+  f3.version = 3;
+  const syn::Grower g3 = syn::compile(demo(), f3);
+  const std::string v3 = syn::rechained(g3.wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 3, (uint8_t)g3.wire[7]));
   std::string why;
-  for (auto& p : {std::make_pair(&v2, 2), std::make_pair(&v2l, 2), std::make_pair(&v1, 1)}) {
+  for (auto& p : {std::make_pair(&v3, 3), std::make_pair(&v2, 2), std::make_pair(&v2l, 2), std::make_pair(&v1, 1)}) {
     const std::string& w = *p.first;
     EQS(refusal(w), "");
     syn::Container c;
     OK(syn::unframe(w, c, why), why);
     EQN(c.version, p.second);
-    OK(c.codec == syn::implied_codec(c.version, c.profile), syn::codec_json(c.codec));
+    if (p.second < 3) OK(c.codec == syn::implied_codec(c.version, c.profile), syn::codec_json(c.codec));
+    for (auto& x : c.segs) for (auto& y : x.ops) OK(!syn::is_register(y), "format " + std::to_string(p.second) + ": no register");
     const J r = parse(syn::run_json("all", w, syn::Caps()));
     EQ(at(r, "match"), "true", js(at(r, "modes.2")).substr(0, 600));
     std::string back;

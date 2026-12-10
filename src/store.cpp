@@ -1251,7 +1251,8 @@ const char* syn_import(const std::string& data) {
   if (!versions_had(have)) return nullptr;
   std::vector<char> verified = actor::parallel_map<char>(xs.size(), 1, [&](size_t i) {
     const syn::Rehydrated& r = xs[i].r;
-    return (char)(r.has_source && cap::git_blob_id(analyze_impl(r.source, r.ref)) == r.record_id);
+    // A register names its source by SHA-1; a capsule's head (formats 1 to 3), its record by git blob id.
+    return (char)(r.has_source && (r.reg ? cap::sha1_hex(r.source) == r.sha1 && r.analyzer == kAnalyzerVersion : cap::git_blob_id(analyze_impl(r.source, r.ref)) == r.record_id));
   });
   RefGuard guard;
   int imported = 0, unchanged = 0, without = 0, nverified = 0, puts = 0;
@@ -1305,7 +1306,11 @@ std::string syn_verify(const std::string& data) {
     Res r;
     r.found = true;
     r.sha = sha;
-    if (lossless) { r.same_src = v.has_source && xs[i].r.source == v.source; r.same_rec = cap::git_blob_id(v.record) == xs[i].r.record_id; }
+    if (lossless) {
+      const syn::Rehydrated& x = xs[i].r;
+      r.same_src = v.has_source && x.source == v.source;
+      r.same_rec = x.reg ? v.has_source && cap::sha1_hex(v.source) == x.sha1 : cap::git_blob_id(v.record) == x.record_id;
+    }
     auto sp = spans_of.find(xs[i].key);
     if (sp != spans_of.end() && v.has_source)
       for (auto& w : sp->second) {

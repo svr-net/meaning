@@ -68,7 +68,7 @@
 // buffer stays under max_pipeline_bytes (128 MiB by default); each chunk is one upload buffer and one reasoning-mask readback.
 //
 // Wire format (little endian)
-//   header   "SYNP", version (2; 1 is still read), profile (0 lossless-full, 1 synaptic-compact), flags (1 deflate), 0, CRC-32
+//   header   "SYNP", version (4; 1 to 3 are still read), profile (0 lossless-full, 1 synaptic-compact), flags (1 deflate), 0, CRC-32
 //            of those 8
 //   segment  0x53 'S', kind (0 commit, 1 branch), the body's length and the payload's (LEB128), the chain digest (FNV-1a 64
 //            of the previous segment's digest, or the header's, then the body), the payload (raw DEFLATE of the body with
@@ -190,6 +190,7 @@ enum : uint8_t {
   SYN_DERIVED = 0x42,  // lossless-full: the segment's ops are rebuilt from its sources (format 2)
 };
 enum : int64_t { G_SOURCE = 0, G_ENTITY = 1, G_MEANING = 2 };   // GROUP_INIT kinds
+constexpr int64_t G_REGISTER = 5;       // format 4's source head: a source register (G_SOURCE, a capsule's head, before it)
 constexpr int64_t G_MEANING_BLADE = 3;  // on the wire only: a meaning whose own blade (meaning_blade) is implied, not written
 constexpr int64_t G_MEANING_1 = 4;      // on the wire only: a single-witness record (its head and witness; blade and n_eff implied)
 enum : int64_t { W_BODY = 0, W_REF = 1 };                       // WITNESS_APPEND kinds: in an item, or onto an item of the state
@@ -233,7 +234,7 @@ const OpDef* def_of(uint8_t op) {
 bool kinded(uint8_t op) { return op == GROUP_INIT || op == WITNESS_APPEND || op == SYN_FUSE; }
 // The schema after a kind operand.
 const char* kind_schema(uint8_t op, int64_t kind) {
-  if (op == GROUP_INIT) return kind == G_SOURCE ? "sctshssuuuu" : kind == G_ENTITY ? "sss" : kind == G_MEANING || kind == G_MEANING_BLADE ? "ssCPssELu" : nullptr;
+  if (op == GROUP_INIT) return kind == G_SOURCE ? "sctshssuuuu" : kind == G_REGISTER ? "sctshssuuuuuu" : kind == G_ENTITY ? "sss" : kind == G_MEANING || kind == G_MEANING_BLADE ? "ssCPssELu" : nullptr;
   if (op == WITNESS_APPEND) return kind == W_BODY ? SYN_W : kind == W_REF ? "i" SYN_W : nullptr;
   if (op == SYN_FUSE) return kind == F_LANE ? "G8xzu" : kind == F_PATH ? "ssuL" : nullptr;
   return "";
@@ -252,13 +253,14 @@ bool is_head(const Ins& x) {
 bool is_synapse(const Ins& h) { return h.op == SYN_LINK || h.op == SYN_SUPERSEDE || h.op == CONFLICT_TAG || h.op == SYN_RELATED; }
 bool has_ledger(const Ins& h) { return (h.op == GROUP_INIT && h.n[0] == G_MEANING) || h.op == SYN_LINK; }
 bool is_meaning(const Ins& h) { return h.op == GROUP_INIT && h.n[0] == G_MEANING; }
-bool is_source(const Ins& h) { return h.op == GROUP_INIT && h.n[0] == G_SOURCE; }
+bool is_source(const Ins& h) { return h.op == GROUP_INIT && (h.n[0] == G_SOURCE || h.n[0] == G_REGISTER); }
+bool is_register(const Ins& h) { return h.op == GROUP_INIT && h.n[0] == G_REGISTER; }
 // Which body ops a head takes.
 bool body_ok(const Ins& head, const Ins& x) {
   const uint8_t op = x.op;
   switch (head.op) {
     case GROUP_INIT:
-      if (head.n[0] == G_SOURCE) return op == SRC || op == REC || op == BASIS || op == BLADE_ADD;
+      if (is_source(head)) return op == SRC || op == REC || op == BASIS || op == BLADE_ADD;
       if (head.n[0] == G_MEANING) return op == BOUND || op == BLADE_ADD || (op == WITNESS_APPEND && x.n[0] == W_BODY);
       return false;
     case SYN_LINK: return op == WITNESS_APPEND && x.n[0] == W_BODY;
@@ -935,6 +937,7 @@ struct Writer {
 
 struct Reader {
   Codec codec;                    // how the ops are written (the header's)
+  int version = 0;                // the header's format: 4 heads a source with its register, 1 to 3 with a capsule's head
   std::vector<std::string> pool;  // every segment's strings so far
   Regs rg;
   cap::In* in = nullptr;
@@ -1172,6 +1175,8 @@ struct Reader {
         if (x.op == GROUP_INIT && x.n[0] == G_MEANING) groups++;
         const char* ks = kind_schema(x.op, x.n[0]);
         if (!ks) { why = std::string("unknown ") + d->name + " kind " + std::to_string(x.n[0]); return false; }
+        if (x.op == GROUP_INIT && (x.n[0] == G_SOURCE || x.n[0] == G_REGISTER) && (x.n[0] == G_REGISTER) != (version >= 4))
+          { why = version >= 4 ? "a capsule's head in a format " + std::to_string(version) + " program (its sources are headed by registers)" : "a source register in a format " + std::to_string(version) + " program"; return false; }
         if (!operands(x, ks)) return false;
       }
       if (is_ref(x) && ref_index(x) < rg.idx) { why = "state references out of order"; return false; }
@@ -1375,6 +1380,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   std::string dict;
   Reader rd;
   rd.codec = c.codec;
+  rd.version = c.version;
   // Where SYN_DERIVED may stand (checked once every segment is read, or as each is read when its ops are not kept).
   auto derived_ok = [&](size_t k, Seg& s) {
     for (size_t i = 0; i < s.ops.size(); i++) {
@@ -1502,20 +1508,20 @@ CapsuleParams capsule_params(const cap::MV& mv, const Caps& caps) {
 // ---------------------------------------------------------------- sources: the stored item and its derived body
 // A source's sparse ECGA multivector (what synaptic-compact stores and lossless-full derives on load): BASIS, then each
 // BLADE_ADD (ascending masks).
-std::vector<Ins> source_blades(const cap::Capsule& c) {
+std::vector<Ins> source_blades(const cap::MV& mv, const std::string& record) {
   std::vector<Ins> v;
   cap::Lex lx;
   cap::LNode root;
-  cap::LParser p(c.record, lx);
+  cap::LParser p(record, lx);
   const bool ok = p.all(root) && root.t == 'o';
   Ins basis = mk(BASIS);
-  basis.n.push_back((int64_t)(c.mv.basis.empty() ? 0 : c.mv.basis.size() - 1));
-  for (size_t i = 1; i < c.mv.basis.size(); i++) basis.s.push_back(c.mv.basis[i]);
-  basis.n.push_back(c.mv.truncated);
-  basis.n.push_back(c.mv.inexact);
+  basis.n.push_back((int64_t)(mv.basis.empty() ? 0 : mv.basis.size() - 1));
+  for (size_t i = 1; i < mv.basis.size(); i++) basis.s.push_back(mv.basis[i]);
+  basis.n.push_back(mv.truncated);
+  basis.n.push_back(mv.inexact);
   basis.s.push_back(ok ? cap::lexeme(cap::member(cap::member(&root, lx, "source"), lx, "hash"), lx) : "");
   v.push_back(basis);
-  for (auto& t : c.mv.terms) v.push_back(mk(BLADE_ADD, {}, {(int64_t)t.mask, t.c.m, t.c.e}));
+  for (auto& t : mv.terms) v.push_back(mk(BLADE_ADD, {}, {(int64_t)t.mask, t.c.m, t.c.e}));
   return v;
 }
 // The statements a source's record states, as the occurrences they are (id, line, byte span, the span's hash): what a
@@ -1530,9 +1536,9 @@ int64_t span_hash(const std::string& source, bool has_source, int64_t off, int64
   if (!has_source || off < 0 || len < 0 || (size_t)(off + len) > source.size()) return 0;
   return (int64_t)mm::fnv32(source.substr((size_t)off, (size_t)len));
 }
-std::vector<Stmt> source_statements(const cap::Capsule& c, const std::string& source, bool has_source) {
+std::vector<Stmt> source_statements(const std::vector<cap::Prov>& prov, const std::string& source, bool has_source) {
   std::vector<Stmt> v;
-  for (auto& pv : c.prov) {
+  for (auto& pv : prov) {
     Stmt s;
     s.id = pv.id; s.section = pv.section;
     s.line = atoll(pv.line.c_str()); s.off = atoll(pv.offset.c_str()); s.len = atoll(pv.length.c_str());
@@ -1541,9 +1547,22 @@ std::vector<Stmt> source_statements(const cap::Capsule& c, const std::string& so
   }
   return v;
 }
-Ins source_head(const cap::Capsule& c, long long time, const Caps& caps) {
-  const CapsuleParams p = capsule_params(c.mv, caps);
-  return mk(GROUP_INIT, {c.source, c.commit, c.workspace, c.record_id, c.analyzer, c.schema}, {G_SOURCE, time, p.n_raw, p.n_eff, p.alpha, p.routing});
+// A source version's head. Format 4 writes its register: where it is (ref, commit, time, workspace), the source's SHA-1 (zeros
+// when the program is compiled from a record alone), the analyzer and schema that read it, its circuit's parameters, and the
+// source's bytes and lines (the record's own count). Formats 1 to 3 wrote a capsule's head, with the record's git blob id.
+const std::string kNoSha1(40, '0');
+Ins source_head(const cap::Analysis& a, const std::string& commit, long long time, const std::string& sha1, const std::string& record, int version, const Caps& caps) {
+  const CapsuleParams p = capsule_params(a.mv, caps);
+  if (version < 4) return mk(GROUP_INIT, {a.source, commit, a.workspace, cap::git_blob_id(record), a.analyzer, a.schema}, {G_SOURCE, time, p.n_raw, p.n_eff, p.alpha, p.routing});
+  Parser pr(record);
+  const J r = pr.all();
+  const J& src = r.at("source");
+  return mk(GROUP_INIT, {a.source, commit, a.workspace, sha1, a.analyzer, a.schema},
+            {G_REGISTER, time, p.n_raw, p.n_eff, p.alpha, p.routing, (int64_t)src.at("bytes").d, (int64_t)src.at("lines").d});
+}
+// A register's id: its place in the history and the source it read (a capsule's id was the record's).
+std::string register_id(const std::string& commit, long long time, const std::string& ws, const std::string& ref, const std::string& sha1) {
+  return cap::sha1_hex("register\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + ref + "\n" + sha1).substr(0, 16);
 }
 struct Opt {
   int profile = LOSSLESS;
@@ -1553,6 +1572,7 @@ struct Opt {
   Caps caps;
   std::string branch;
   CodecReq codec;     // the codec options asked for (the profile's defaults otherwise)
+  int version = kVersion;  // the format written: a program grows in the format it was written in
   std::string error;  // an option given a value it does not take
 };
 // One version as its source item (the stored form for the profile) and the record the knowledge base is built from.
@@ -1561,23 +1581,32 @@ CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
   CapsuleIn k;
   const std::string again = x.has_source && (opt.profile == LOSSLESS || x.record.empty()) ? analyze_impl(x.source, x.ref) : "";
   k.record = x.record.empty() ? again : x.record;
-  const cap::Capsule c = cap::build(x.commit, x.time, k.record);
-  k.item.ops.push_back(source_head(c, x.time, opt.caps));
+  const cap::Analysis a = cap::analysis_of(k.record);
+  k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? cap::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
   if (opt.profile == LOSSLESS) {
     if (x.has_source) k.item.ops.push_back(mk(SRC, {}, {}, x.source));
     if (!x.has_source || again != k.record) k.item.ops.push_back(mk(REC, {}, {}, k.record));  // re-analysis would not give its bytes
   } else
-    for (auto& y : source_blades(c)) k.item.ops.push_back(std::move(y));
+    for (auto& y : source_blades(a.mv, k.record)) k.item.ops.push_back(std::move(y));
   return k;
 }
-// A stored source item back to its source, record and blades (lossless-full: re-analysed, checked against its record id,
-// and its statements derived).
-struct Rehydrated { std::string ref, commit, workspace, record_id, capsule_id, source, record; long long time = 0; bool has_source = false, has_record = false; std::vector<Stmt> stmts; };
+// A stored source item back to its source, record and blades (lossless-full: re-analysed, checked and its statements
+// derived). A register (format 4) is checked by its source's SHA-1, bytes and lines; a capsule's head (formats 1 to 3) by its
+// record id.
+struct Rehydrated {
+  std::string ref, commit, workspace, analyzer, record_id, sha1, capsule_id, source, record;  // capsule_id: the register's id (format 4)
+  long long time = 0;
+  int64_t bytes = -1, lines = -1;
+  bool has_source = false, has_record = false, reg = false;
+  std::vector<Stmt> stmts;
+};
 bool rehydrate(const Item& it, Rehydrated& r, std::vector<Ins>& body, bool lossless, std::string& why) {
   const Ins& h = it.ops[0];
   r = Rehydrated();
-  r.ref = mm::unlex(h.s[0]); r.commit = h.s[1]; r.workspace = h.s[2]; r.record_id = h.s[3]; r.time = h.n[1];
-  r.capsule_id = mm::capsule_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]);
+  r.reg = is_register(h);
+  r.ref = mm::unlex(h.s[0]); r.commit = h.s[1]; r.workspace = h.s[2]; r.analyzer = h.s[4]; r.time = h.n[1];
+  if (r.reg) { r.sha1 = h.s[3]; r.bytes = h.n[6]; r.lines = h.n[7]; r.capsule_id = register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]); }
+  else { r.record_id = h.s[3]; r.capsule_id = mm::capsule_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]); }
   bool stored_record = false;
   body.clear();
   for (size_t j = 1; j < it.ops.size(); j++) {
@@ -1587,16 +1616,29 @@ bool rehydrate(const Item& it, Rehydrated& r, std::vector<Ins>& body, bool lossl
     else body.push_back(x);
   }
   if (!lossless) return true;
+  const std::string what = (r.reg ? "register " : "capsule ") + r.capsule_id + " (" + r.ref + ")";
+  if (r.reg && r.has_source && cap::sha1_hex(r.source) != r.sha1) { why = what + ": its source does not match its SHA-1"; return false; }
   if (!r.has_record && r.has_source) { r.record = analyze_impl(r.source, r.ref); r.has_record = true; }
-  if (!r.has_record || cap::git_blob_id(r.record) != r.record_id) {
-    why = "capsule " + r.capsule_id + " (" + r.ref + "): " + (!r.has_record ? "it has neither source nor record" : stored_record ? "its record does not match its record_id" :
+  if (!r.has_record) { why = what + ": it has neither source nor record"; return false; }
+  if (!r.reg && cap::git_blob_id(r.record) != r.record_id) {
+    why = what + ": " + (stored_record ? "its record does not match its record_id" :
           "re-analysing its source does not give its record (record_id " + r.record_id + "); this build's analyzer is " + kAnalyzerVersion);
     return false;
   }
-  const cap::Capsule c = cap::build(r.commit, r.time, r.record);
-  if (c.source != h.s[0] || c.workspace != h.s[2] || c.analyzer != h.s[4] || c.schema != h.s[5]) { why = "capsule " + r.capsule_id + ": its header differs from its record"; return false; }
-  body = source_blades(c);
-  r.stmts = source_statements(c, r.source, r.has_source);
+  const cap::Analysis a = cap::analysis_of(r.record);
+  if (r.reg && !stored_record && a.analyzer != h.s[4]) {
+    why = what + ": re-analysing its source does not give its record (it was read by analyzer " + h.s[4] + "); this build's analyzer is " + kAnalyzerVersion;
+    return false;
+  }
+  bool same = a.source == h.s[0] && a.workspace == h.s[2] && a.analyzer == h.s[4] && a.schema == h.s[5];
+  if (same && r.reg) {
+    Parser pr(r.record);
+    const J src = pr.all().at("source");
+    same = (int64_t)src.at("bytes").d == r.bytes && (int64_t)src.at("lines").d == r.lines;
+  }
+  if (!same) { why = what + ": its header differs from its record"; return false; }
+  body = source_blades(a.mv, r.record);
+  r.stmts = source_statements(a.prov, r.source, r.has_source);
   return true;
 }
 
@@ -3006,7 +3048,7 @@ void count_item(const Item& it, Shape& s, const SrcName& src_name) {
   s.witnesses += w;
   switch (h.op) {
     case GROUP_INIT:
-      if (h.n[0] == G_SOURCE) { s.capsules++; for (auto& x : it.ops) if (x.op == SRC) { s.sources++; s.source_bytes += x.b.size(); } }
+      if (is_source(h)) { s.capsules++; for (auto& x : it.ops) if (x.op == SRC) { s.sources++; s.source_bytes += x.b.size(); } }
       else if (h.n[0] == G_ENTITY) s.entities++;
       else {
         s.meanings++;
@@ -3443,7 +3485,7 @@ struct Grower {
     derive = o.profile == LOSSLESS && codec.rebuild;
     elide = o.profile == COMPACT && codec.rebuild;
     w.codec = codec;
-    wire = header(o.profile, o.deflate ? F_DEFLATE : 0, kVersion, codec.bits());
+    wire = header(o.profile, o.deflate ? F_DEFLATE : 0, o.version, codec.bits());
     prev = fnv(wire);
   }
   // What a derived segment stores: its head, the source items it adds (their raw bytes, and a record re-analysis would not
@@ -3731,6 +3773,7 @@ bool underive(Container& c, const std::string& w, std::string& why) {
   if (!opts_of(first, o)) { why = "a derived segment's options are not readable: " + first; return false; }
   o.profile = LOSSLESS;
   o.deflate = c.flags & F_DEFLATE;
+  o.version = c.version;  // rebuilt with the heads its format wrote
   Grower g;
   g.begin(o);
   g.dry = true;
@@ -3960,6 +4003,7 @@ bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt&
   g = Grower();
   g.opt = opt_of(R.st, opt);
   g.opt.profile = R.c.profile;
+  g.opt.version = R.c.version;  // a format 3 program grows with capsules' heads
   g.opt.deflate = R.c.flags & F_DEFLATE;
   g.codec = had;
   g.w.codec = had;
@@ -4994,6 +5038,344 @@ std::string codecs_json(const std::vector<mm::Version>& vs, const Opt& base, boo
   return codecs_json(mm::each_of(vs), base, branches, runs, names);
 }
 
+// ---------------------------------------------------------------- the program as circuits
+// Every item of a state that carries gates, as QPU circuits with the QPU's exact angles. Its ops are the gates; the H and X
+// layers around them are implied by the item's kind.
+//   source     a source register (a capsule's head before format 4): H on every wire, each BLADE_ADD (mask, m, e) an
+//              MCP(π·m·10^e) on its blade's wires (basis vector b on wire b mod n; the empty blade a global phase), H again
+//   meaning    the same over its own blade (its entities on wires 1 to k, signed by its polarity), the angle π times its
+//              corroboration (the sum of its current witnesses' strengths, an exact decimal)
+//   lane       a product state per chunk (FUSE_ROT): wire 0 the confidence, Ry(2·asin√c) in the first chunk and X after it;
+//              a wire per factor, Ry(2·asin√(1 − factor)) (inherited: 2·asin√(0.2·exp(−h·ln 2)·s)), or, for a fused chunk,
+//              one Ry(2·acos√(product)); |⟨0…01|ψ⟩|² is the chunk's product, its exponent carried between chunks (SCALE_EXP2)
+//   kernel     RM_KERNEL (k inputs, m outputs, polarity) and its RM_TERMs: H on the inputs, X on the complemented ones, H on
+//              the outputs, an MCP(π) per monomial on its inputs and its output, H on the outputs, X again
+//   threshold  SIN2_AMP: Ry(2·asin√t) on one wire
+// Bounds, relations, conflicts, supersessions, impact hops, what-ifs and answers carry no gates: they are the circuits' exact
+// section (ids, spans, decimals and lexemes), read as they are.
+struct ItemCircuit {
+  std::string key, kind;
+  std::vector<qpu::Circuit> c;
+  std::vector<qpu::State> analytic;  // each circuit's state, computed without running it
+  int natural = 0;                   // the item's own wires (a source's basis, a meaning's entities and e0), before folding
+};
+const int kCircuitWires = 20;  // qpu::kMaxQubits
+qpu::Circuit blade_circuit(const char* name, int n, const std::vector<std::pair<uint64_t, cap::Dec>>& terms, const std::string& params) {
+  qpu::Circuit c;
+  c.name = name;
+  c.n = n;
+  for (int j = 0; j < n; j++) c.g.push_back(qpu::G1(qpu::H, j));
+  for (auto& t : terms) {
+    uint64_t m = 0;
+    for (int b = 0; b < 64; b++) if (t.first >> b & 1) m |= 1ULL << (b % n);
+    qpu::Gate g;
+    g.k = t.first ? qpu::MCP : qpu::GPH;
+    g.mask = m;
+    g.a.p = t.second.m; g.a.k10 = t.second.e;  // π·m·10^e, exactly
+    c.g.push_back(g);
+  }
+  for (int j = 0; j < n; j++) c.g.push_back(qpu::G1(qpu::H, j));
+  c.params = params;
+  return c;
+}
+// A product state's amplitudes: each wire's Ry on |0⟩ (after an X when the circuit starts with one on it).
+qpu::State product_state(const qpu::Circuit& c) {
+  std::vector<double> a0(c.n, 1), a1(c.n, 0);
+  for (auto& g : c.g) {
+    if (g.k == qpu::X) { std::swap(a0[g.q], a1[g.q]); continue; }
+    const double h = g.a.value() / 2, cs = std::cos(h), sn = std::sin(h);
+    const double x0 = a0[g.q], x1 = a1[g.q];
+    a0[g.q] = cs * x0 - sn * x1; a1[g.q] = sn * x0 + cs * x1;
+  }
+  qpu::State s((size_t)1 << c.n);
+  for (size_t x = 0; x < s.size(); x++) {
+    double v = 1;
+    for (int w = 0; w < c.n && v != 0; w++) v *= x >> w & 1 ? a1[w] : a0[w];
+    s[x] = v;
+  }
+  return s;
+}
+// A kernel's truth table from its terms alone: output j of x is the parity of the monomials y of j that (x ^ polarity) covers.
+std::vector<uint32_t> kernel_truth(int k, int m, uint32_t pol, const std::vector<std::pair<int, uint32_t>>& terms) {
+  std::vector<uint32_t> t((size_t)1 << k, 0);
+  for (uint32_t x = 0; x < t.size(); x++)
+    for (auto& tm : terms) if (((x ^ pol) & tm.second) == tm.second) t[x] ^= 1u << tm.first;
+  return t;
+}
+qpu::State kernel_state(int k, int m, const std::vector<uint32_t>& truth) {  // Σx 2^(−k/2)|x⟩|f(x)⟩
+  qpu::State st((size_t)1 << (k + m));
+  const double a = std::exp(-0.5 * k * qpu::kLn2);
+  for (uint32_t x = 0; x < truth.size(); x++) st[x | (size_t)truth[x] << k] = a;
+  return st;
+}
+// The circuits of one item (none for an item that carries no gates). fold: the most wires a source's or meaning's circuit
+// takes (0: kCircuitWires); a wider blade folds basis vector b onto wire b mod fold, as the capsule circuits did.
+bool circuit_of(const std::string& key, const Item& it, int fold, ItemCircuit& out, bool analytic = true) {
+  const Ins& h = it.ops[0];
+  out = ItemCircuit();
+  out.key = key;
+  if (fold <= 0 || fold > kCircuitWires) fold = kCircuitWires;
+  if (is_source(h)) {
+    std::vector<std::pair<uint64_t, cap::Dec>> terms;
+    int basis = 0;
+    auto read = [&](const std::vector<Ins>& ops) {
+      for (auto& x : ops) {
+        if (x.op == BASIS) basis = (int)x.n[0] + 1;
+        else if (x.op == BLADE_ADD) { cap::Dec d; d.m = x.n[1]; d.e = (int32_t)x.n[2]; terms.push_back({(uint64_t)x.n[0], d}); }
+      }
+    };
+    read(it.ops);
+    if (terms.empty()) {  // lossless-full keeps a source's text, not its blades: they are its analysis's
+      Rehydrated x;
+      std::vector<Ins> body;
+      std::string why;
+      if (!rehydrate(it, x, body, true, why)) return false;
+      read(body);
+    }
+    if (terms.empty()) return false;
+    out.kind = "source";
+    out.natural = std::max(1, basis ? basis : (int)h.n[2]);
+    const int n = std::min(out.natural, fold);
+    const std::string id = is_register(h) ? register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]) : std::string();
+    const std::string params = "{\"source_id\":" + jquote(h.s[0]) + ",\"commit_sha\":" + jquote(h.s[1]) + (is_register(h) ? ",\"register_id\":\"" + id + "\",\"source_sha1\":\"" + h.s[3] + "\"" : ",\"record_id\":\"" + h.s[3] + "\"") +
+                               ",\"terms\":" + std::to_string(terms.size()) + ",\"wires\":" + std::to_string(out.natural) + ",\"angle\":\"pi*coefficient\"}";
+    out.c.push_back(blade_circuit("source", n, terms, params));
+    if (analytic) out.analytic.push_back(qpu::analytic_capsule(out.c.back()));
+    return true;
+  }
+  if (is_meaning(h)) {
+    uint64_t mask = 0;
+    int64_t sign = 1;
+    bool blade = false;
+    cap::Dec coef;
+    bool exact = true;
+    for (auto& x : it.ops) {
+      if (x.op == BLADE_ADD) { mask = (uint64_t)x.n[0]; sign = x.n[1]; blade = true; }
+      if (x.op != WITNESS_APPEND) continue;
+      const Wit w = wit_of(x);
+      cap::Dec d, s;
+      if (w.until != 0) continue;
+      if (!cap::dec_parse(w.strength, d) || !cap::dec_add(coef, d, s)) { exact = false; continue; }
+      coef = s;
+    }
+    if (!blade || !exact) return false;
+    if (sign < 0) coef = cap::dec_neg(coef);
+    out.kind = "meaning";
+    out.natural = 64 - __builtin_clzll(mask | 1);
+    const int n = std::min(out.natural, fold);
+    const std::string params = "{\"meaning_id\":" + jquote(h.s[0]) + ",\"kind\":" + jquote(h.s[1]) + ",\"corroboration\":" + jquote(cap::dec_str(coef)) + ",\"wires\":" + std::to_string(out.natural) +
+                               ",\"angle\":\"pi*corroboration\"}";
+    out.c.push_back(blade_circuit("meaning", n, {{mask, coef}}, params));
+    if (analytic) out.analytic.push_back(qpu::analytic_capsule(out.c.back()));
+    return true;
+  }
+  if (h.op == LANE) {
+    const LaneV l = lane_view(key, it);
+    std::vector<mm::Chunk> ch = l.ch;
+    if (ch.empty()) ch.push_back({l.rs.size(), false});
+    out.kind = "lane";
+    size_t i = 0;
+    for (size_t k = 0; k < ch.size(); k++) {
+      const bool first = k == 0;
+      std::vector<qpu::Angle> a;
+      if (first) a.push_back(qr::sine_angle(l.base));
+      if (ch[k].fused) {
+        double prod = 1;
+        for (size_t t = 0; t < ch[k].k && i + t < l.rs.size(); t++) prod *= l.rs[i + t].factor;
+        qpu::Angle f;
+        f.kind = 'c'; f.p = 1; f.q = 1; f.w = prod;
+        a.push_back(f);
+      } else
+        for (size_t t = 0; t < ch[k].k && i + t < l.rs.size(); t++) a.push_back(qr::discount_angle(l.rs[i + t]));
+      i += ch[k].k;
+      qpu::Circuit c;
+      c.name = "lane";
+      c.n = (int)a.size() + (first ? 0 : 1);
+      if (!first) c.g.push_back(qpu::G1(qpu::X, 0));
+      for (size_t w = 0; w < a.size(); w++) c.g.push_back(qpu::GA(qpu::RY, (int)w + (first ? 0 : 1), a[w]));
+      c.params = "{\"meaning_id\":" + jquote(l.mid) + ",\"circuit\":" + jquote(l.circuit) + ",\"chunk\":" + std::to_string(k) + ",\"factors\":" + std::to_string(ch[k].k) +
+                 ",\"fused\":" + (ch[k].fused ? "true" : "false") + ",\"read\":1}";
+      if (analytic) out.analytic.push_back(product_state(c));
+      out.c.push_back(std::move(c));
+    }
+    out.natural = 0;
+    for (auto& c : out.c) out.natural = std::max(out.natural, c.n);
+    return true;
+  }
+  if (h.op == RM_KERNEL) {
+    const int k = (int)h.n[0], m = (int)h.n[1];
+    const uint32_t pol = (uint32_t)h.n[2];
+    if (k < 1 || m < 1 || k + m > kCircuitWires) return false;
+    std::vector<std::pair<int, uint32_t>> terms;
+    for (size_t i = 1; i < it.ops.size(); i++) if (it.ops[i].op == RM_TERM) terms.push_back({(int)it.ops[i].n[0], (uint32_t)it.ops[i].n[1]});
+    qpu::Circuit c;
+    c.name = "kernel";
+    c.n = k + m;
+    char p[16];
+    snprintf(p, sizeof p, "0x%x", pol);
+    c.params = "{\"kernel\":" + jquote(h.s[0]) + ",\"inputs\":" + std::to_string(k) + ",\"outputs\":" + std::to_string(m) + ",\"polarity\":\"" + p + "\",\"monomials\":" + std::to_string(terms.size()) + "}";
+    for (int i = 0; i < k; i++) c.g.push_back(qpu::G1(qpu::H, i));
+    for (int i = 0; i < k; i++) if (pol >> i & 1) c.g.push_back(qpu::G1(qpu::X, i));
+    for (int j = 0; j < m; j++) c.g.push_back(qpu::G1(qpu::H, k + j));
+    for (auto& t : terms) { qpu::Gate g; g.k = qpu::MCP; g.q = k + t.first; g.mask = (uint64_t)t.second | (1ULL << (k + t.first)); g.a = qr::pi_angle(); c.g.push_back(g); }
+    for (int j = 0; j < m; j++) c.g.push_back(qpu::G1(qpu::H, k + j));
+    for (int i = 0; i < k; i++) if (pol >> i & 1) c.g.push_back(qpu::G1(qpu::X, i));
+    out.kind = "kernel";
+    out.natural = c.n;
+    if (analytic) out.analytic.push_back(kernel_state(k, m, kernel_truth(k, m, pol, terms)));
+    out.c.push_back(std::move(c));
+    return true;
+  }
+  if (h.op == SIN2_AMP) {
+    qpu::Circuit c;
+    c.name = "threshold";
+    c.n = 1;
+    c.g.push_back(qpu::GA(qpu::RY, 0, qr::sine_angle(num_of(h.s[0]))));
+    c.params = "{\"threshold\":" + jquote(h.s[0]) + ",\"boundary\":" + jquote(h.s[1]) + "}";
+    out.kind = "threshold";
+    out.natural = 1;
+    if (analytic) out.analytic.push_back(product_state(c));
+    out.c.push_back(std::move(c));
+    return true;
+  }
+  return false;
+}
+std::string gate_json(const qpu::Gate& g) {
+  std::string o = "[\"" + std::string(qpu::kGateNames[g.k]) + "\"";
+  if (g.k == qpu::MCP || g.k == qpu::GPH) { char b[24]; snprintf(b, sizeof b, "\"0x%llx\"", (unsigned long long)g.mask); o += std::string(",") + b; }
+  else o += "," + std::to_string(g.q);
+  if (g.k == qpu::CP || g.k == qpu::CX || g.k == qpu::CZ || g.k == qpu::SWAP) o += "," + std::to_string(g.r);
+  if (g.k == qpu::RX || g.k == qpu::RY || g.k == qpu::RZ || g.k == qpu::P || g.k == qpu::CP || g.k == qpu::MCP || g.k == qpu::GPH) o += "," + jquote(g.a.exact());
+  return o + "]";
+}
+std::string circuit_json(const qpu::Circuit& c) {
+  std::string o = "{\"name\":" + jquote(c.name) + ",\"qubits\":" + std::to_string(c.n) + ",\"params\":" + c.params + ",\"gates\":[";
+  for (size_t i = 0; i < c.g.size(); i++) o += (i ? "," : "") + gate_json(c.g[i]);
+  return o + "]}";
+}
+// Every circuit of a state, with each kind's checks: each circuit run gate by gate (f64) against its analytic state (blade
+// circuits up to `simulate` wires); each lane's chunks read as amplitudes, their product against the classical product of
+// its confidence and factors; each kernel's decoded table against the table its terms give and the analyzer's kernel.
+struct CircuitsOpt { std::string kind = "all"; size_t list = 8; int fold = 0, simulate = 14; bool check = true; };
+struct CircStats {
+  std::map<std::string, size_t> items;
+  size_t exact = 0, circuits = 0, gates = 0, folded = 0;
+  int widest = 0;
+  std::map<std::string, size_t> gate_kinds;
+  std::map<std::string, std::array<double, 4>> by;  // per kind: runs, max error, kernel mismatches, lanes off by a rounding
+  void merge(const CircStats& o) {
+    for (auto& kv : o.items) items[kv.first] += kv.second;
+    exact += o.exact; circuits += o.circuits; gates += o.gates; folded += o.folded; widest = std::max(widest, o.widest);
+    for (auto& kv : o.gate_kinds) gate_kinds[kv.first] += kv.second;
+    for (auto& kv : o.by) { auto& a = by[kv.first]; a[0] += kv.second[0]; a[1] = std::max(a[1], kv.second[1]); a[2] += kv.second[2]; a[3] += kv.second[3]; }
+  }
+};
+// One item's checks: [ran, max error, kernel mismatch, lane rounding differs].
+std::array<double, 4> check_circuit(const ItemCircuit& ic, const Item& it, int simulate) {
+  std::array<double, 4> r{0, 0, 0, 0};
+  if (ic.kind == "lane") {
+    double m = 0.5;
+    int ex = 1;
+    for (size_t k = 0; k < ic.c.size(); k++) {
+      const qpu::State s = qpu::run_fused(qpu::compile(ic.c[k], true), false);
+      r[1] = std::max(r[1], qpu::max_err(s, ic.analytic[k]));
+      const double v = s[1].real();
+      int x = 0;
+      m = std::frexp(m * v * v, &x);
+      ex += x;
+    }
+    const LaneV l = lane_view(ic.key, it);
+    mm::Lane ml; ml.base = l.base; ml.rs = l.rs;
+    double cm = 0; int ce = 0;
+    mm::product_classical(ml, cm, ce);
+    const double q = mm::value_of(m, ex), c = mm::value_of(cm, ce);
+    r[1] = std::max(r[1], std::fabs(q - c));
+    r[3] = mm::round3(q) != mm::round3(c);
+    r[0] = 1;
+  } else if (ic.kind == "kernel") {
+    const qpu::State s = qpu::run_fused(qpu::compile(ic.c[0], true), false);
+    r[1] = qpu::max_err(s, ic.analytic[0]);
+    const Ins& h = it.ops[0];
+    const qr::Def* d = qr::def_named(h.s[0]);
+    bool bad = !d || d->k != (int)h.n[0] || d->m != (int)h.n[1];
+    for (uint32_t x = 0; !bad && x < (1u << d->k); x++) {
+      uint32_t best = 0;
+      double bm = -1;
+      for (uint32_t y = 0; y < (1u << d->m); y++) { const double v = std::abs(s[x | (size_t)y << d->k]); if (v > bm) { bm = v; best = y; } }
+      bad = best != qr::synth(*d).truth[x];
+    }
+    r[2] = bad;
+    r[0] = 1;
+  } else if (ic.c[0].n <= simulate) {
+    for (size_t k = 0; k < ic.c.size(); k++) r[1] = std::max(r[1], qpu::max_err(qpu::run_ref(ic.c[k]), ic.analytic[k]));
+    r[0] = 1;
+  }
+  return r;
+}
+// Every circuit of a state, with each kind's checks: each circuit run (f64) against its analytic state (blade circuits up to
+// `simulate` wires, gate by gate); each lane's chunks read as amplitudes, their product against the classical product of its
+// confidence and factors; each kernel's decoded table against the analyzer's. Items are made, checked and dropped a range at a
+// time; the first `list` are listed gate by gate.
+std::string circuits_json(const State& st, const CircuitsOpt& o) {
+  std::vector<std::pair<const std::string*, const Item*>> its;
+  its.reserve(st.size());
+  for (auto& kv : st) its.push_back({&kv.first, &kv.second});
+  CircStats all;
+  std::mutex mu;
+  actor::parallel_for(its.size(), 64, [&](size_t b, size_t e) {
+    CircStats loc;
+    for (size_t i = b; i < e; i++) {
+      ItemCircuit ic;
+      if (!circuit_of(*its[i].first, *its[i].second, o.fold, ic, o.check)) { loc.exact++; continue; }
+      if (o.kind != "all" && ic.kind != o.kind) continue;
+      loc.items[ic.kind]++;
+      if (ic.natural > ic.c[0].n) loc.folded++;
+      for (auto& c : ic.c) { loc.circuits++; loc.gates += c.g.size(); loc.widest = std::max(loc.widest, c.n); for (auto& g : c.g) loc.gate_kinds[qpu::kGateNames[g.k]]++; }
+      if (!o.check) continue;
+      const auto r = check_circuit(ic, *its[i].second, o.simulate);
+      if (!r[0]) continue;
+      auto& a = loc.by[ic.kind];
+      a[0]++; a[1] = std::max(a[1], r[1]); a[2] += r[2]; a[3] += r[3];
+    }
+    std::lock_guard<std::mutex> lock(mu);
+    all.merge(loc);
+  });
+  auto obj = [](const std::map<std::string, size_t>& m) {
+    std::string s = "{";
+    for (auto& kv : m) s += (s.size() > 1 ? "," : "") + jquote(kv.first) + ":" + std::to_string(kv.second);
+    return s + "}";
+  };
+  std::string out = "{\"kind\":" + jquote(o.kind) + ",\"items\":" + obj(all.items) + ",\"exact_items\":" + std::to_string(all.exact) + ",\"circuits\":" + std::to_string(all.circuits) +
+                    ",\"gates\":" + std::to_string(all.gates) + ",\"gate_kinds\":" + obj(all.gate_kinds) + ",\"widest\":" + std::to_string(all.widest) + ",\"folded\":" + std::to_string(all.folded);
+  if (o.check) {
+    bool pass = true;
+    out += ",\"checks\":{";
+    bool first = true;
+    for (auto& kv : all.by) {
+      const auto& a = kv.second;
+      const bool ok = a[1] <= qpu::kTolF64 && a[2] == 0 && a[3] == 0;
+      pass = pass && ok;
+      out += std::string(first ? "" : ",") + jquote(kv.first) + ":{\"runs\":" + std::to_string((size_t)a[0]) + ",\"max_abs_err\":" + qpu::enum_(a[1]) +
+             (kv.first == "kernel" ? ",\"mismatches\":" + std::to_string((size_t)a[2]) : std::string()) + (kv.first == "lane" ? ",\"rounding_differs\":" + std::to_string((size_t)a[3]) : std::string()) +
+             ",\"pass\":" + (ok ? "true" : "false") + "}";
+      first = false;
+    }
+    out += std::string("},\"pass\":") + (pass ? "true" : "false");
+  }
+  out += ",\"list\":[";
+  size_t listed = 0;
+  for (auto& kv : st) {
+    if (listed >= o.list) break;
+    ItemCircuit ic;
+    if (!circuit_of(kv.first, kv.second, o.fold, ic, false) || (o.kind != "all" && ic.kind != o.kind)) continue;
+    out += std::string(listed ? "," : "") + "{\"key\":" + jquote(ic.key) + ",\"kind\":" + jquote(ic.kind) + ",\"circuits\":[";
+    for (size_t k = 0; k < ic.c.size(); k++) out += (k ? "," : "") + circuit_json(ic.c[k]);
+    out += "]}";
+    listed++;
+  }
+  return out + "]}";
+}
+
 // ---------------------------------------------------------------- the resident program (the page's Reasoning, Ask, What if)
 struct Resident {
   std::string wire;
@@ -5045,8 +5427,8 @@ const std::map<std::string, std::string>& citations() {
         text = jquote(t);
       }
       const std::string c = "{\"meaning_id\":\"" + h.s[0] + "\",\"witness_id\":\"" + cap::sha1_hex(x.capsule_id + "\t" + w.id) + "\",\"statement\":" + jquote(w.id) +
-                            ",\"kind\":" + jquote(h.op == SYN_LINK ? "relation" : h.s[1]) + ",\"source_id\":" + jquote(x.ref) + ",\"record_id\":\"" + x.record_id + "\",\"commit_sha\":" + jquote(x.commit) +
-                            ",\"capsule_id\":\"" + x.capsule_id + "\",\"line\":" + std::to_string(w.line) + ",\"byte_offset\":" + std::to_string(w.off) + ",\"byte_length\":" + std::to_string(w.len) +
+                            ",\"kind\":" + jquote(h.op == SYN_LINK ? "relation" : h.s[1]) + ",\"source_id\":" + jquote(x.ref) + (x.reg ? ",\"source_sha1\":\"" + x.sha1 : ",\"record_id\":\"" + x.record_id) + "\",\"commit_sha\":" + jquote(x.commit) +
+                            (x.reg ? ",\"register_id\":\"" : ",\"capsule_id\":\"") + x.capsule_id + "\",\"line\":" + std::to_string(w.line) + ",\"byte_offset\":" + std::to_string(w.off) + ",\"byte_length\":" + std::to_string(w.len) +
                             ",\"text_hash\":\"" + hex16((uint32_t)w.hash).substr(8) + "\",\"strength\":" + w.strength + ",\"current\":" + (w.until == 0 ? "true" : "false") +
                             ",\"text\":" + text + ",\"text_verified\":" + (verified ? "true" : "false") + "}";
       std::string& a = r.cites[w.id];
@@ -5196,6 +5578,27 @@ std::string fork_json(const J& j) {
 }
 }  // namespace syn
 
+namespace qpu {
+// The resident program's circuits of one kind, the first sp.batch of them (0: all, at most 4096), each on the widest one's
+// wires: a circuit's analytic state is placed at the same indices, the extra wires idle at |0⟩.
+std::vector<Item> program_items(const Spec& sp) {
+  std::vector<Item> v;
+  const syn::Resident& r = syn::resident();
+  const size_t want = sp.batch ? (size_t)sp.batch : 4096;
+  for (auto& kv : r.head) {
+    if (v.size() >= want) break;
+    syn::ItemCircuit ic;
+    if (!syn::circuit_of(kv.first, kv.second, sp.n, ic) || ic.kind != sp.items) continue;
+    for (size_t k = 0; k < ic.c.size() && v.size() < want; k++) { Item it; it.c = std::move(ic.c[k]); it.analytic = std::move(ic.analytic[k]); v.push_back(std::move(it)); }
+  }
+  int n = 0;
+  for (auto& it : v) n = std::max(n, it.c.n);
+  for (auto& it : v)
+    if (it.c.n < n) { it.c.n = n; it.analytic.resize((size_t)1 << n); }  // idle wires: the state's indices are unchanged
+  return v;
+}
+}  // namespace qpu
+
 // ---------------------------------------------------------------- reasoner ops (synprog.*)
 //   synprog.compile  {"source":"demo"|"capsules"|"text"|"stress", "profile":"lossless-full"|"synaptic-compact", "deflate",
 //                    "answers", "kernels", "whatif", "branches", "max_dense_qubits", "max_pipeline_bytes", the codec:
@@ -5336,6 +5739,32 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     return "{\"" + std::string(citations().count(arg) ? "statement" : "meaning_id") + "\":" + jquote(arg) + ",\"profile\":" + jquote(profile_name(resident().profile)) + ",\"citations\":" + c + "}";
   }
   if (op == "synprog.fork") { J j; if (!obj(j)) return "{\"error\":\"synprog.fork takes a JSON object\"}"; return fork_json(j); }
+  if (op == "synprog.circuits") {  // options, then (after a tab) a program; without one, the resident program
+    auto v = split(arg, 2);
+    const std::string spec = v[0].empty() ? "{}" : v[0];  // named: a Parser keeps a reference to its input
+    Parser ps(spec);
+    const J j = ps.all();
+    if (!ps.ok || j.t != 'o') return "{\"error\":\"synprog.circuits takes a JSON object, then a tab and a program\"}";
+    CircuitsOpt co;
+    if (j.at("kind").t == 's') co.kind = j.at("kind").s;
+    if (co.kind != "all" && co.kind != "source" && co.kind != "meaning" && co.kind != "lane" && co.kind != "kernel" && co.kind != "threshold")
+      return "{\"error\":\"kind is all, source, meaning, lane, kernel or threshold\"}";
+    if (j.at("list").t == 'd') co.list = (size_t)std::max(0.0, j.at("list").d);
+    if (j.at("fold").t == 'd') co.fold = (int)j.at("fold").d;
+    if (j.at("simulate").t == 'd') co.simulate = std::min(kCircuitWires, (int)j.at("simulate").d);
+    if (j.at("check").t == 'b') co.check = j.at("check").d != 0;
+    if (v.size() > 1 && !v[1].empty()) {
+      std::string wire, why;
+      Shape sh;
+      if (!read_any(v[1], wire, why) || !shape_of(wire, sh, why)) return "{\"error\":" + jquote(why) + "}";
+      const std::string o = circuits_json(sh.st, co);
+      return "{\"program\":\"" + hex16(program_digest(wire)) + "\",\"format\":" + std::to_string(sh.c.version) + "," + o.substr(1);
+    }
+    const Resident& r = resident();
+    if (r.wire.empty()) return "{\"error\":\"no synaptic program is resident\"}";
+    const std::string o = circuits_json(r.head, co);
+    return "{\"program\":\"" + hex16(program_digest(r.wire)) + "\",\"resident\":true," + o.substr(1);
+  }
   return "{\"error\":\"unknown op\"}";
 }
 }  // namespace
