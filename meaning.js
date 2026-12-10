@@ -6,7 +6,7 @@
 
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad, qpu }.
 //   analyze(text, ref) -> record (sync)
-//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
+//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), ingest(docs, opts), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
 //     exportSnapshot(), importSnapshot(source), exportProgram(spec), importProgram(source, base), program(op, source, base),
 //     exportSynaptic(spec, base), synaptic(op, source), synapticCodecs(spec),
 //     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
@@ -57,25 +57,46 @@ export async function loadMeaning(opts = {}) {
     let tail = Promise.resolve();
     const lock = () => { let release; const prev = tail; tail = new Promise(r => (release = r)); return prev.then(() => release); };
 
-    async function* chunks(source) {
-      if (typeof source === 'string') { for (let i = 0; i < source.length; i += 65536) yield source.slice(i, i + 65536); return; }
+    // A source as bytes, a piece at a time: a string in pieces of at most 64 Ki UTF-16 units, never between the two halves of
+    // a surrogate pair (each piece encodes whole); bytes, a stream or an (async) iterable as they come. Bytes are sent as
+    // they are: the engine joins them, and its stream cuts only between UTF-8 characters.
+    const encoder = new TextEncoder();
+    async function* bytesOf(source) {
+      if (typeof source === 'string') {
+        for (let i = 0; i < source.length;) {
+          let j = Math.min(source.length, i + 65536);
+          if (j < source.length && (source.charCodeAt(j - 1) & 0xfc00) === 0xd800) j--;
+          yield encoder.encode(source.slice(i, j)); i = j;
+        }
+        return;
+      }
       if (source instanceof ArrayBuffer) { yield new Uint8Array(source); return; }
       if (ArrayBuffer.isView(source)) { yield new Uint8Array(source.buffer, source.byteOffset, source.byteLength); return; }
       if (typeof source.getReader === 'function') {
         const r = source.getReader();
         try { for (;;) { const { done, value } = await r.read(); if (done) return; yield value; } } finally { r.releaseLock(); }
       }
-      yield* source;
-    }
-    const encoder = new TextEncoder();
-    // Feeds bytes to the engine (store_import_begin, then store_put_chunk per piece): a snapshot, or a program.
-    const feed = async source => {
-      check(M._store_import_begin());
-      for await (const c of typeof source === 'string' ? [encoder.encode(source)] : chunks(source)) {  // a string whole: a chunk may not split a character
-        const b = typeof c === 'string' ? encoder.encode(c) : c, p = M._malloc(b.length + 1); heap().set(b, p);
-        try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
+      let carry = '';  // pieces given as strings: a high surrogate that ends one waits for its low half in the next
+      for await (const c of source) {
+        if (typeof c !== 'string') { if (carry) yield encoder.encode(carry); carry = ''; yield* bytesOf(c); continue; }
+        let t = carry + c; carry = '';
+        if ((t.charCodeAt(t.length - 1) & 0xfc00) === 0xd800) { carry = t.slice(-1); t = t.slice(0, -1); }
+        yield* bytesOf(t);
       }
+      if (carry) yield encoder.encode(carry);
+    }
+    // Copies each piece of `source` into the module's memory and hands it to send(ptr, len) (a store_*_chunk call).
+    const pump = async (source, send) => {
+      let n = 0;
+      for await (const b of bytesOf(source)) {
+        const p = M._malloc(b.length + 1); heap().set(b, p);
+        try { check(send(p, b.length)); } finally { M._free(p); }
+        n += b.length;
+      }
+      return n;
     };
+    // Feeds bytes to the engine (store_import_begin, then store_put_chunk per piece): a snapshot, or a program.
+    const feed = async source => { check(M._store_import_begin()); await pump(source, M._store_put_chunk); };
 
     // Runs fn with the store acting on `branch` ("" = HEAD), under the lock.
     const on = async (branch, fn) => {
@@ -86,25 +107,36 @@ export async function loadMeaning(opts = {}) {
     const view = branch => ({
       name: branch || null,  // the branch a view acts on (null: HEAD)
       put: (ref, source) => on(branch, async () => {
-        {
-          withStr(ref, p => check(M._store_put_begin(p)));
-          // A chunk may split a character: bytes mid-sequence (decoded as a stream) or a string between the two halves of a
-          // surrogate pair (the high half is carried to the next piece), so every piece is re-encoded whole.
-          const decoder = new TextDecoder();
-          let carry = '';
-          const push = (str, final = false) => {
-            str = carry + str; carry = '';
-            if (!final && str && (str.charCodeAt(str.length - 1) & 0xfc00) === 0xd800) { carry = str.slice(-1); str = str.slice(0, -1); }
-            const b = encoder.encode(str), p = M._malloc(b.length + 1); heap().set(b, p);
-            try { check(M._store_put_chunk(p, b.length)); } finally { M._free(p); }
-          };
-          for await (const c of chunks(source)) push(typeof c === 'string' ? c : decoder.decode(c, { stream: true }));
-          push(decoder.decode(), true);
-          const out = text(M._store_put_end());
-          if (out === null) throw new Error(text(M._store_error()));
-          await sync();
-          return out;
-        }
+        withStr(ref, p => check(M._store_put_begin(p)));
+        await pump(source, M._store_put_chunk);
+        const out = text(M._store_put_end());
+        if (out === null) throw new Error(text(M._store_error()));
+        await sync();
+        return out;
+      }),
+      // Streams documents into the branch part by part (src/stream.cpp cuts each at most maxSegment bytes, at the best
+      // boundary; src/store.cpp's StoreIngest commits them): each part is a version of its own ref (the document's, or
+      // ref#pNNNNN when it was cut), stored as a put of that part would store it, and the parts are committed together every
+      // commitBytes of text (64 MiB) and at the end, so a large file never sits whole in memory or makes a commit per part.
+      // docs: { ref, source, meta } or an (async) iterable of them; source as put takes it. Returns { documents, parts,
+      // stored, unchanged, bytes, commits, head, peak_held, max_segment, commit_bytes, capsules: [{ part, ref, doc, index,
+      // base_offset, base_line, bytes, commit, capsule_id, record_id }] (the first 1000; listed), each part's capsule as
+      // capsules() gives it }. A source that fails part way leaves what came before it stored and committed, then throws.
+      ingest: (docs, { maxSegment, batch, commitBytes, onProgress } = {}) => on(branch, async () => {
+        withStr(JSON.stringify({ max_segment: maxSegment, batch, commit_bytes: commitBytes }), p => check(M._store_ingest_begin(p)));
+        let documents = 0, bytes = 0, failure = null;
+        try {
+          for await (const d of typeof docs.ref === 'string' ? [docs] : docs) {
+            withStr(d.ref, p => check(M._store_ingest_doc(p)));
+            await pump(d.source, (p, n) => { const rc = M._store_ingest_chunk(p, n); bytes += n; if (onProgress) onProgress({ documents, bytes, ref: d.ref }); return rc; });
+            withStr(d.meta === undefined ? '' : typeof d.meta === 'string' ? d.meta : JSON.stringify(d.meta), p => check(M._store_ingest_doc_end(p)));
+            if (onProgress) onProgress({ documents: ++documents, bytes, ref: d.ref });
+          }
+        } catch (e) { failure = e; }
+        const out = text(M._store_ingest_end());  // what came before a failure is stored and committed
+        await sync();
+        if (failure) throw failure;
+        return json(out);
       }),
       get: ref => on(branch, () => { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); }),
       // The raw source exactly as put, or null (also for records stored before sources were kept, until put again).

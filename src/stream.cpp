@@ -94,6 +94,7 @@ struct Options {
   size_t batch = 16;              // parts analysed together, in parallel, then handed over in order
   std::string commit = "stream";  // the capsules' commit and time
   long long time = 0;
+  bool capsules = true;           // make each part's capsule here (a store makes them once the part's commit is known)
 };
 // One part as the sink sees it (valid until the sink returns).
 struct Part {
@@ -182,8 +183,15 @@ class Ingest {
   }
   void flush() {
     if (q_.empty()) return;
-    std::vector<std::string> recs = actor::parallel_map<std::string>(q_.size(), 1, [&](size_t i) { return analyze_impl(q_[i].text, q_[i].part_ref); });
-    std::vector<cap::Capsule> caps = actor::parallel_map<cap::Capsule>(q_.size(), 1, [&](size_t i) { return cap::build(o_.commit, o_.time, recs[i]); });
+    // One fused kernel: each part is analysed and made a capsule by the same actor, in one pass over the batch.
+    std::vector<std::string> recs(q_.size());
+    std::vector<cap::Capsule> caps(q_.size());
+    actor::parallel_for(q_.size(), 1, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        recs[i] = analyze_impl(q_[i].text, q_[i].part_ref);
+        if (o_.capsules) caps[i] = cap::build(o_.commit, o_.time, recs[i]);
+      }
+    });
     for (size_t i = 0; i < q_.size(); i++) {
       Seg& s = q_[i];
       Part p;

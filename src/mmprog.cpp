@@ -1304,8 +1304,8 @@ std::vector<Ins> diff_ops(const std::vector<Ins>& A, const std::vector<Ins>& B) 
   const int N = (int)A.size(), M = (int)B.size();
   std::vector<char> keepA(N, 0), keepB(M, 0);
   std::vector<uint64_t> ha(N), hb(M);
-  actor::parallel_for(N, 2048, [&](size_t lo, size_t hi) { for (size_t i = lo; i < hi; i++) ha[i] = dif::hash(A[i]); });
-  actor::parallel_for(M, 2048, [&](size_t lo, size_t hi) { for (size_t j = lo; j < hi; j++) hb[j] = dif::hash(B[j]); });
+  // Both sides' hashes in one launch over N + M indices.
+  actor::parallel_for((size_t)N + M, 2048, [&](size_t lo, size_t hi) { for (size_t i = lo; i < hi; i++) if (i < (size_t)N) ha[i] = dif::hash(A[i]); else hb[i - N] = dif::hash(B[i - N]); });
   struct Gap { int a0, a1, b0, b1; };
   std::vector<Gap> work{{0, N, 0, M}};
   while (!work.empty()) {

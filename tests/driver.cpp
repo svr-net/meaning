@@ -807,6 +807,13 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/dependency cycles/.test(document.getElementById('stressout').textContent)", 120000, "the stress test");
   page.expect("#stressout", {"90 walks of up to 10 hops reached 900", "30 dependency cycles", "conflict scan", "multi-hop walk"});
   page.expect("#benchnote", {"1020 entities", "5873 statements"});
+  // The runtime counters: kernels as fused launches whose chunks the caller and the helper actors claim (with workers, some
+  // launches; every chunk run is counted once, by the caller or a helper).
+  page.expect("#perf", {"fused kernel launches", "claimed by helper actors", "helper actors scheduled"});
+  {
+    const J p = page.js("window.__perf");
+    if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
+  }
   // Capsules: every stored version (the demo, the inference workspace, the e2e note and the snapshot's) round-trips through
   // capsule JSON and the wire format with zero loss, each record id is the blob id git holds, and a reasoner rehydrated from
   // the capsules answers every probe (every mode, every workspace, every proof chain) exactly as the store's does.
@@ -987,6 +994,39 @@ void page_test(Browser& br, const std::string& url) {
   page.js("document.getElementById('qp-adaptive').checked = false");
   engine_test(page);
   menu_test(page);
+  // Ingest into the store: a document streamed part by part (parts of at most 512 bytes, a commit per KiB of text), each part
+  // a version of its own ref with its analysis and its capsule; the branch's capsule check counts every part and still holds;
+  // the same document again stores nothing.
+  {
+    auto check_caps = [&](const char* what) {
+      page.js("window.__capsuleCheck = null");
+      page.click("#cap-check");
+      page.wait("window.__capsuleCheck", 120000, what);
+      const J cc = page.js("window.__capsuleCheck");
+      if (!cc.at("lossless").d || !cc.at("reasoning_identical").d || cc.at("git_blob_ids").d != cc.at("versions").d) fail(std::string(what) + ": " + jstr(cc));
+      return cc.at("versions").d;
+    };
+    const double before = check_caps("the capsule check before the ingest");
+    const std::string go = "window.__ingestDone = null; { let t = ''; for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Ingest Service depends on Ledger DB. "
+                           "Latency of Ingest Service must not exceed 300 ms.\\n\\n'; __ingest([{ref: 'notes/ingest.txt', source: new Blob([t]).stream()}], "
+                           "{maxSegment: 512, commitBytes: 1024}).then(r => window.__ingestDone = r || {error: document.getElementById('ingest-out').textContent}); }";
+    page.js(go);
+    page.wait("window.__ingestDone", 120000, "the ingest");
+    const J r = page.js("window.__ingestDone");
+    const double parts = r.at("parts").d;
+    if (parts < 5 || r.at("stored").d != parts || r.at("unchanged").d != 0 || r.at("commits").a.size() < 2 || r.at("commits").a.size() >= parts || r.at("capsules").a.size() != parts ||
+        r.at("capsules").a[0].at("part").s != "notes/ingest.txt#p00000" || r.at("capsules").a[0].at("commit").s != r.at("commits").a[0].s)
+      fail("ingest: " + jstr(r));
+    page.expect("#ingest-out", {"Ingested 1 document", "new version(s), 0 unchanged", "commit(s)", "notes/ingest.txt#p00000", "Capsule", "Record (git blob)"});
+    const double after = check_caps("the capsule check after the ingest");
+    if (after != before + parts) fail("ingest: the capsule check counts " + std::to_string(after) + " versions, not " + std::to_string(before) + " + " + std::to_string(parts));
+    page.js(go);
+    page.wait("window.__ingestDone", 120000, "the ingest again");
+    const J again = page.js("window.__ingestDone");
+    if (again.at("stored").d != 0 || again.at("unchanged").d != parts || !again.at("commits").a.empty()) fail("ingest again: " + jstr(again));
+    page.expect("#ingest-out", {"0 new version(s)", "0 commit(s)"});
+    printf("# ingest: %.0f parts in %zu commits, each part's capsule in the branch's capsule check (%.0f versions)\n", parts, r.at("commits").a.size(), after);
+  }
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
 

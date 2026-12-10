@@ -1285,6 +1285,146 @@ TEST("store: meaning-cli ingest: a document and datasets-server answers streamed
   rm(d);
 }
 
+
+// Streams documents into the store as meaning.js's store.ingest does, `chunk` bytes at a time; the summary (or null).
+J ingest(const std::vector<std::pair<std::string, std::string>>& docs, const std::string& options, size_t chunk = 100) {
+  if (store_ingest_begin(options.c_str()) < 0) return J();
+  for (auto& d : docs) {
+    if (store_ingest_doc(d.first.c_str()) < 0) return J();
+    for (size_t i = 0; i < d.second.size(); i += chunk) store_ingest_chunk(d.second.data() + i, (int)std::min(chunk, d.second.size() - i));
+    store_ingest_doc_end("");
+  }
+  const char* p = store_ingest_end();
+  return p ? parse(p) : J();
+}
+
+TEST("store: ingest: documents streamed into the branch part by part, each part a version, committed in batches; their capsules are the branch's; capsule-check holds; again is unchanged") {
+  const std::string d = tmp("meaning-ingest-");
+  OK(open(d), err());
+  std::string text;
+  for (int i = 0; i < 40; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
+  const std::string note = "Ledger DB depends on Archive Store.";
+  J s = ingest({{"arch", text}, {"notes/a", note}}, "{\"max_segment\":512,\"commit_bytes\":1024}");
+  EQN(D(s, "documents"), 2);
+  const size_t parts = (size_t)D(s, "parts");
+  OK(parts > 4, jstr(s));
+  EQN(D(s, "stored"), parts); EQN(D(s, "unchanged"), 0); EQN(D(s, "bytes"), text.size() + note.size());
+  EQN(D(s, "max_segment"), 512); EQN(D(s, "commit_bytes"), 1024); EQN(D(s, "listed"), parts);
+  const J& commits = at(s, "commits");
+  OK(commits.a.size() > 1 && commits.a.size() < parts, "parts are committed together, " + std::to_string(commits.a.size()) + " commits");
+  EQS(S(s, "head"), GIT(d, "rev-parse", "HEAD"));
+  EQS(commits.a.back().s, S(s, "head"));
+  EQN(std::stoul(GIT(d, "rev-list", "--count", "HEAD")), commits.a.size());
+  GIT(d, "fsck", "--strict");
+  // Each part is a version of its own ref with its bytes and its analysis, as a put of the part would store it.
+  std::string back;
+  for (size_t i = 0; i + 1 < parts; i++) {
+    char k[32];
+    snprintf(k, sizeof k, "arch#p%05zu", i);
+    const J& c = at(s, "capsules." + std::to_string(i));
+    EQS(S(c, "part"), k); EQS(S(c, "ref"), "arch"); EQN(D(c, "index"), i); EQN(D(c, "base_offset"), back.size());
+    const std::string part = S(source(k));
+    EQN(D(c, "bytes"), part.size());
+    EQS(jstr(get(k)), jstr(parse(analyze_impl(part, k))), k);
+    EQN(log(k).size(), 1);
+    EQS(log(k)[0].commit, S(c, "commit"));
+    OK(includes(commits, S(c, "commit")), S(c, "commit"));
+    back += part;
+  }
+  OK(back == text, "the parts are the document");
+  EQS(S(source("notes/a")), note);
+  EQS(S(s, "capsules." + std::to_string(parts - 1) + ".part"), "notes/a");
+  // The capsules made as the parts were committed are the branch's: the same capsules, commit by commit (within a commit
+  // the branch lists them in tree order), and the round trip holds.
+  const auto ls = nonempty(out(store_capsules(0)));
+  EQN(ls.size(), parts + 1);
+  std::vector<std::string> branch_caps, ingest_caps;
+  for (size_t i = 1; i < ls.size(); i++) {
+    cap::Capsule c;
+    std::string why;
+    OK(cap::verify_json(ls[i], c, why), why);
+    branch_caps.push_back(c.commit + " " + c.id + " " + c.record_id);
+    const J& x = at(s, "capsules." + std::to_string(i - 1));
+    ingest_caps.push_back(S(x, "commit") + " " + S(x, "capsule_id") + " " + S(x, "record_id"));
+  }
+  EQJ(jstrs(sorted(ingest_caps)), jstrs(sorted(branch_caps)));
+  J ck = parse(out(store_capsule_check()));
+  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQ(at(ck, "problems"), "[]");
+  EQN(D(ck, "versions"), parts); EQN(D(ck, "git_blob_ids"), parts);
+  // The reasoner loads the ingested parts like any other versions.
+  EQN(D(reason_load(), "sources"), parts);
+  // Again: nothing new, no commit. One part changed (same length, so the cuts stay): one version, one commit.
+  J again = ingest({{"arch", text}, {"notes/a", note}}, "{\"max_segment\":512,\"commit_bytes\":1024}", 7);
+  EQN(D(again, "stored"), 0); EQN(D(again, "unchanged"), parts); EQN(at(again, "commits").a.size(), 0);
+  EQS(S(again, "head"), S(s, "head")); OK(!has(again, "capsules.0.commit") || at(again, "capsules.0.commit").t == 'n', jstr(again));
+  std::string edited = text;
+  const size_t at3 = edited.find("Part 3.") + 5;
+  edited[at3] = '4';
+  J one = ingest({{"arch", edited}}, "{\"max_segment\":512}");
+  EQN(D(one, "stored"), 1); EQN(D(one, "unchanged"), parts - 2); EQN(at(one, "commits").a.size(), 1);
+  EQN(nonempty(out(store_capsules(0))).size(), parts + 2);
+  // A ref that comes twice before a commit: the earlier version is committed first, so both are versions.
+  J dup = ingest({{"dup", "Ledger DB uses Disk A."}, {"dup", "Ledger DB uses Disk B."}}, "");
+  EQN(D(dup, "stored"), 2); EQN(at(dup, "commits").a.size(), 2);
+  EQN(log("dup").size(), 2);
+  EQS(S(source("dup")), "Ledger DB uses Disk B.");
+  // Errors: no store, calls out of order.
+  close();
+  EQN(store_ingest_begin(""), -1);
+  OK(open(d), err());
+  EQN(store_ingest_chunk("x", 1), -1);
+  OK(store_ingest_end() == nullptr);
+  EQN(store_ingest_begin("[1]"), -1);
+  close();
+  rm(d);
+}
+
+TEST("store: meaning-cli ingest --store: parts committed into the repository; their capsules are `capsules`; capsule-check; again adds nothing") {
+  const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", out = d + "/caps.jsonl", idx = d + "/index.jsonl";
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  std::string text;
+  for (int i = 0; i < 40; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
+  write_file(doc, text);
+  Cli r = C({"ingest", "--store", "--commit-bytes", "1024", "--max-segment", "512", "--ref", "arch", "--out", out, "--index", idx, doc});
+  EQN(r.rc, 0, r.err);
+  J s = parse(r.out);
+  const size_t parts = (size_t)D(s, "parts");
+  OK(parts > 4, r.out);
+  EQN(D(s, "capsules"), parts);
+  EQN(D(s, "store.stored"), parts); EQN(D(s, "store.unchanged"), 0);
+  OK(at(s, "store.commits").a.size() > 1, r.out);
+  EQS(S(s, "store.head"), GIT(repo, "rev-parse", "HEAD"));
+  std::string caps, ix;
+  cli::read_file(out, caps);
+  cli::read_file(idx, ix);
+  const auto ls = nonempty(C({"capsules"}).out);
+  EQN(ls.size(), parts + 1);
+  std::vector<std::string> branch_caps(ls.begin() + (ls.empty() ? 0 : 1), ls.end());
+  EQJ(jstrs(sorted(nonempty(caps))), jstrs(sorted(branch_caps)), "--out gets the capsules `capsules` gives, in the parts' order");
+  const auto il = snap_lines(ix);
+  EQN(il.size(), parts + 1);
+  for (size_t i = 0; i < parts && i < il.size(); i++) OK(includes(at(s, "store.commits"), S(parse(il[i]), "commit")), il[i]);
+  J ck = parse(C({"capsule-check"}).out);
+  EQJ(at(ck, "lossless"), boolean(true)); EQN(D(ck, "versions"), parts);
+  EQN(cli_({"verify-capsules", out}).rc, 0);
+  // Again: nothing stored, no commit, no capsule (each part's index line says so).
+  Cli a = C({"ingest", "--store", "--max-segment", "512", "--ref", "arch", "--index", idx, doc});
+  EQN(a.rc, 0, a.err);
+  J aj = parse(a.out);
+  EQN(D(aj, "store.stored"), 0); EQN(D(aj, "store.unchanged"), parts); EQN(at(aj, "store.commits").a.size(), 0); EQN(D(aj, "capsules"), 0);
+  cli::read_file(idx, ix);
+  OK(contains(snap_lines(ix)[0], "\"commit\":null"), snap_lines(ix)[0]);
+  // --rows into the store: each row a document of its own.
+  write_file(d + "/rows.json", "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":" + jquote(ARCH) + "}},{\"row_idx\":5,\"row\":{\"text\":\"Ledger DB uses Disk A.\"}}]}");
+  Cli rr = C({"ingest", "--store", "--rows", "--ref", "fw", d + "/rows.json"});
+  EQN(rr.rc, 0, rr.err);
+  EQN(D(parse(rr.out), "store.stored"), 2);
+  EQS(C({"source", "fw/5"}).out, "Ledger DB uses Disk A.");
+  // Usage: the capsules' commit and time are the store's.
+  EQN(C({"ingest", "--store", "--commit", "c1", doc}).rc, 2);
+  rm(d);
+}
+
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }

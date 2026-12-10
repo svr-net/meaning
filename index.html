@@ -120,11 +120,12 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-ingest">
 <h2>Add a source</h2>
-<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version).</p>
+<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version with its analysis and its capsule, committed in batches.</p>
 <div class="split"><div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)" style="margin-bottom:.5em">
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
-<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button></div>
+<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version with its capsule, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
+<div id="ingest-out"></div>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
 <div id="fwl"></div>
@@ -233,7 +234,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-perf">
 <h2>Performance</h2>
-<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing). Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
+<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, capsules). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range (analyse and make a capsule, build and encode) run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
 <div id="diag"></div>
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
@@ -771,16 +772,16 @@ function showEvolution() {
   run();
 }
 function showPerf(b) {
-  const p = reason('perf');
+  const p = window.__perf = reason('perf');  // (for the page test)
   // Runtime: isolation decides the build (threads need SharedArrayBuffer); the engine reports how it was compiled.
   $('diag').innerHTML = '<table><tr><th>Cross-origin isolated</th><th>Build</th><th>Workers</th><th>SIMD</th><th>Hardware threads</th></tr>' +
     `<tr><td>${globalThis.crossOriginIsolated ? 'yes' : 'no'}</td><td>${esc(p.build)}</td><td>${p.workers} + the page's thread</td><td>${esc(p.simd)}</td><td>${navigator.hardwareConcurrency || '?'}</td></tr></table>` +
-    '<table><tr><th>Kernel</th><th>Calls</th><th>Total ms</th><th>Actor messages</th><th>Timers</th></tr>' + p.kernels.map(k =>
-      `<tr><td>${esc(k.kernel)}</td><td>${k.calls}</td><td>${k.ms.toFixed(2)}</td><td>${k.messages}</td><td><small>${k.timers.map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
+    '<table><tr><th>Kernel</th><th>Calls</th><th>Total ms</th><th>Fused launches</th><th>Helper actors</th><th>Timers</th></tr>' + p.kernels.map(k =>
+      `<tr><td>${esc(k.kernel)}</td><td>${k.calls}</td><td>${k.ms.toFixed(2)}</td><td>${k.launches}</td><td>${k.messages}</td><td><small>${k.timers.map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
   $('threads').textContent = p.workers ? `This build: threaded, ${p.workers} workers + the page's thread.` : 'This build: single-threaded (the page is not cross-origin isolated).';
-  $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Messages</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
-    `<p><small>Workers: ${p.workers} · sent ${p.sent} · handled ${p.handled} · actors activated ${p.activations} · schedules ${p.schedules} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
-    (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Actor messages</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');
+  $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Fused launches</th><th>Chunks</th><th>Helper actors</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.launches}</td><td>${r.chunks}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
+    `<p><small>Workers: ${p.workers} · fused kernel launches ${p.launches} · chunks ${p.chunks} (${p.caller_chunks} by the launching thread, ${p.chunks - p.caller_chunks} claimed by helper actors) · helper actors scheduled ${p.sent}, run ${p.handled} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
+    (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Fused launches</th><th>Helper actors</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.launches}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');
 }
 $('stress').onclick = () => {
   $('benchnote').textContent = 'Running the stress test…';
@@ -788,7 +789,7 @@ $('stress').onclick = () => {
     const r = reason('stress', 1000);
     $('benchnote').textContent = `${r.entities} entities, ${r.statements} statements, ${r.relations} relations in ${r.sources} sources · ${r.total_ms.toFixed(1)} ms`;
     $('stressout').innerHTML = `<p><small>${r.conflicts} conflicts · ${r.rule_violations} rule violations · ${r.guarded_statements} statements under guardrails · ${r.walks} walks of up to 10 hops reached ${r.reached} · ${r.cycles} dependency cycles · ${esc(r.build)}, ${r.workers} workers, SIMD ${esc(r.simd)}</small></p>` +
-      '<table><tr><th>Kernel</th><th>ms</th><th>Actor messages</th></tr>' + r.kernels.map(k => `<tr><td>${esc(k.kernel)}</td><td>${k.ms.toFixed(2)}</td><td>${k.messages}</td></tr>`).join('') + '</table>';
+      '<table><tr><th>Kernel</th><th>ms</th><th>Fused launches</th><th>Helper actors</th></tr>' + r.kernels.map(k => `<tr><td>${esc(k.kernel)}</td><td>${k.ms.toFixed(2)}</td><td>${k.launches}</td><td>${k.messages}</td></tr>`).join('') + '</table>';
     showPerf();
   }, 0);
 };
@@ -1050,6 +1051,39 @@ $('save').onclick = async () => {
   if (d) showChanges([[last.source.ref, d]]);
   await showStore();
 };
+// Files of any size go into the store part by part (store.ingest: src/stream.cpp reads and cuts them, src/store.cpp commits
+// them): never held whole, each part a version of its own ref (file#pNNNNN once cut) with its analysis and its capsule,
+// committed together every 64 MiB of text and at the end. docs: [{ ref, source }] (source: a File's stream, a string, bytes).
+async function ingestDocs(docs, opts = {}) {
+  const out = $('ingest-out'), t0 = performance.now(), mb = n => (n / 1048576).toFixed(n < 1048576 ? 3 : 1) + ' MB';
+  let shown = 0;
+  out.innerHTML = '<p><small>Ingesting…</small></p>';
+  $('ingest-btn').disabled = true;
+  try {
+    const r = await store.ingest(docs, { maxSegment: Math.max(64, +$('ingest-seg').value || 65536), ...opts, onProgress: p => {
+      const now = performance.now();
+      if (now - shown > 250) { shown = now; out.innerHTML = `<p><small>Ingesting ${esc(p.ref)}: ${mb(p.bytes)} read, ${p.documents} of ${docs.length || '?'} document(s) done…</small></p>`; }
+    } });
+    const ms = Math.round(performance.now() - t0), caps = r.capsules.filter(c => c.commit);
+    window.__lastIngest = r;  // for the page test
+    out.innerHTML = `<p class="ok"><b>Ingested ${r.documents} document(s)</b> · ${mb(r.bytes)} in ${r.parts} part(s) of at most ${r.max_segment} B · ` +
+      `${r.stored} new version(s), ${r.unchanged} unchanged · ${r.commits.length} commit(s)${r.head ? ' · head <code>' + esc(r.head.slice(0, 8)) + '</code>' : ''} · ${ms} ms</p>` +
+      (caps.length ? '<table><tr><th>Part</th><th>Offset</th><th>Line</th><th>Bytes</th><th>Commit</th><th>Capsule</th><th>Record (git blob)</th></tr>' +
+        caps.slice(0, 8).map(c => `<tr><td>${esc(c.part)}</td><td>${c.base_offset}</td><td>${c.base_line}</td><td>${c.bytes}</td><td><code>${esc(c.commit.slice(0, 8))}</code></td><td><code>${esc(c.capsule_id)}</code></td><td><code>${esc(c.record_id.slice(0, 12))}</code></td></tr>`).join('') +
+        '</table>' + (r.stored > 8 ? `<small>…and ${r.stored - 8} more; every part's capsule is the one Export capsules gives for its version.</small>` : '') : '');
+    $('status').textContent = r.stored ? `Ingested ${r.stored} part(s) in ${r.commits.length} commit(s).` : 'Every part was already stored; no new version.';
+    return r;
+  } catch (e) {
+    out.innerHTML = `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
+    return null;
+  } finally {
+    $('ingest-btn').disabled = false;
+    await reasonLoad(store); await showStore();
+  }
+}
+window.__ingest = ingestDocs;  // for the page test
+$('ingest-btn').onclick = () => $('ingest-files').click();
+$('ingest-files').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) await ingestDocs(fs.map(f => ({ ref: f.name, source: f.stream() }))); };
 // Re-analysis replaces stored analyses without adding versions; records stored before sources were kept are skipped until put again.
 // What it changed in each record is shown as a semantic diff (cause: reanalysis).
 $('reanalyze').onclick = async () => {
@@ -1653,6 +1687,6 @@ function adaptHtml(a) {
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); synEnable(); synStrips(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); synEnable(); synStrips(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

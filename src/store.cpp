@@ -322,6 +322,152 @@ const char* put_source(const std::string& ref, const std::string& raw) {
   return result;
 }
 
+// ---- streaming ingest into the store ----
+// What an ingest stored, one per part, once its commit is made.
+struct Ingested {
+  std::string ref, part_ref, commit;  // commit: "" for a part whose source the branch already held (unchanged)
+  size_t doc = 0, index = 0;
+  uint64_t base_offset = 0, base_line = 1, bytes = 0;
+  bool last = false;
+  cap::Capsule capsule;  // cap::build(commit, time, record): the capsule store_capsules gives for this version
+};
+// Documents streamed into the current branch (src/stream.cpp cuts and analyses them part by part). Each part becomes a version
+// of its own ref (the document's, or ref#pNNNNN when it was cut): its bytes as <h>.src and its record as <h>.json, the files
+// a put of that part writes. The blobs are written as the parts come; the parts are committed together each time
+// commit_bytes of their text is pending, and when the ingest ends. So the tree (one flat tree of every source) is written
+// once per commit, never once per part. A commit's capsules are made once its id and time are known, from the records
+// read back from git a block at a time: an ingest holds a batch of parts and, per pending part, its refs and blob ids.
+class StoreIngest {
+ public:
+  StoreIngest(const stream::Options& o, uint64_t commit_bytes, std::function<void(const Ingested&)> on_part, std::function<void(const stream::Doc&)> on_doc = {})
+      : commit_bytes_(commit_bytes ? commit_bytes : 1), on_part_(std::move(on_part)), on_doc_(std::move(on_doc)),
+        in_(with_no_capsules(o), [this](const stream::Part& p) { part(p); }, [this](const stream::Doc& d) { doc(d); }) {}
+  ~StoreIngest() { git_treebuilder_free(tb_); git_tree_free(head_tree_); git_commit_free(head_); }
+  // Opens the current branch's tree for writing; false (g_err set) on error.
+  bool begin() {
+    if (!g_repo) { g_err = "store not open"; return false; }
+    if (load_head(&head_, &head_tree_) < 0) return false;
+    if (git_treebuilder_new(&tb_, g_repo, head_tree_) < 0) { fail("treebuilder"); return false; }
+    return ok_ = true;
+  }
+  void doc_begin(const std::string& ref) { in_.begin(ref); }
+  void feed(const char* p, size_t n) { in_.feed(p, n); }
+  void doc_end(const std::string& meta = "") { in_.end(meta); }
+  // Every part analysed, stored and committed; false (g_err set) if a blob or commit could not be written.
+  bool finish() {
+    in_.finish();
+    if (ok_) commit();
+    return ok_;
+  }
+  size_t documents() const { return in_.documents(); }
+  size_t parts() const { return in_.parts(); }
+  size_t unchanged() const { return unchanged_; }
+  uint64_t bytes() const { return in_.bytes(); }
+  size_t peak_held() const { return in_.peak_held(); }
+  const std::vector<std::string>& commits() const { return commits_; }
+  std::string head() const {
+    if (!head_) return "";
+    char hex[GIT_OID_MAX_HEXSIZE + 1];
+    git_oid_tostr(hex, sizeof hex, git_commit_id(head_));
+    return hex;
+  }
+
+ private:
+  struct Pending { Ingested x; git_oid record; bool stored = false; std::unique_ptr<stream::Doc> doc; };
+  static stream::Options with_no_capsules(stream::Options o) { o.capsules = false; return o; }
+  void part(const stream::Part& p) {
+    if (!ok_) return;
+    Pending q;
+    q.x.ref = p.ref; q.x.part_ref = p.part_ref; q.x.doc = p.doc; q.x.index = p.index;
+    q.x.base_offset = p.base_offset; q.x.base_line = p.base_line; q.x.bytes = p.text.size(); q.x.last = p.last;
+    const std::string base = base_for(p.part_ref);
+    if (pending_bases_.count(base)) commit();  // the same ref again: its earlier version is committed first
+    if (!ok_) return;
+    git_oid src;
+    if (git_blob_create_from_buffer(&src, g_repo, p.text.data(), p.text.size()) < 0) { fail("blob"); ok_ = false; return; }
+    const git_tree_entry* have = git_treebuilder_get(tb_, (base + ".src").c_str());
+    if (have && git_oid_equal(git_tree_entry_id(have), &src)) unchanged_++;  // stored already: not a new version
+    else if (!have && tree_source_hash(head_tree_, base) == hash(p.text)) {  // recorded before .src files existed: as a put does,
+      if (!insert(tb_, base + ".src", &src)) { ok_ = false; return; }       // store the source and keep its analysis
+      unchanged_++;
+      touched_ = true;
+    } else if (git_blob_create_from_buffer(&q.record, g_repo, p.record.data(), p.record.size()) < 0 || !insert(tb_, base + ".src", &src) ||
+             !insert(tb_, base + ".json", &q.record)) { if (g_err.empty()) fail("blob"); ok_ = false; return; }
+    else { q.stored = true; pending_bytes_ += p.text.size(); stored_++; pending_bases_.insert(base); }
+    pending_.push_back(std::move(q));
+    if (pending_bytes_ >= commit_bytes_) commit();
+  }
+  // A document's line follows its last part's: with it while that part waits for its commit, else at once.
+  void doc(const stream::Doc& d) {
+    if (!pending_.empty()) pending_.back().doc.reset(new stream::Doc(d));
+    else if (on_doc_) on_doc_(d);
+  }
+  void commit() {
+    if (pending_.empty()) return;
+    std::string hex;
+    long long time = 0;
+    if (stored_ || touched_) {
+      const std::string first = pending_.front().x.part_ref, last = pending_.back().x.part_ref;
+      const char* r = commit_tree(tb_, head_, head_tree_, std::string(kPrefix) + "ingest " + std::to_string(stored_) + (stored_ == 1 ? " part" : " parts") + ": " + first +
+                                                                (first == last ? "" : " .. " + last) + "\n\nanalyzer: " + kAnalyzerVersion + "\n");
+      if (!r) { ok_ = false; return; }
+      if (strcmp(r, "unchanged") != 0) {
+        hex = r;
+        git_oid id;
+        git_commit* c = nullptr;
+        git_tree* t = nullptr;
+        if (git_oid_fromstr(&id, hex.c_str()) < 0 || git_commit_lookup(&c, g_repo, &id) < 0 || git_commit_tree(&t, c) < 0) {
+          git_commit_free(c); fail("commit lookup"); ok_ = false; return;
+        }
+        git_commit_free(head_); git_tree_free(head_tree_);
+        head_ = c; head_tree_ = t;
+        time = (long long)git_commit_time(c);
+        commits_.push_back(hex);
+      }
+    }
+    // The capsules, a block at a time: records read back from git, then built in parallel.
+    const size_t kBlock = 64;
+    for (size_t a = 0; a < pending_.size() && ok_; a += kBlock) {
+      const size_t z = std::min(pending_.size(), a + kBlock);
+      std::vector<std::string> recs(z - a);
+      for (size_t i = a; i < z; i++)
+        if (pending_[i].stored && !hex.empty() && !read_blob(&pending_[i].record, recs[i - a])) { ok_ = false; break; }
+      if (!ok_) break;
+      actor::parallel_for(z - a, 1, [&](size_t b, size_t e) {
+        for (size_t k = b; k < e; k++) {
+          Pending& q = pending_[a + k];
+          if (!q.stored || hex.empty()) continue;
+          q.x.commit = hex;
+          q.x.capsule = cap::build(hex, time, recs[k]);
+        }
+      });
+      for (size_t i = a; i < z; i++) {
+        on_part_(pending_[i].x);
+        if (pending_[i].doc && on_doc_) on_doc_(*pending_[i].doc);
+      }
+    }
+    pending_.clear();
+    pending_bases_.clear();
+    pending_bytes_ = 0;
+    stored_ = 0;
+    touched_ = false;
+  }
+  uint64_t commit_bytes_;
+  std::function<void(const Ingested&)> on_part_;
+  std::function<void(const stream::Doc&)> on_doc_;
+  stream::Ingest in_;
+  git_commit* head_ = nullptr;
+  git_tree* head_tree_ = nullptr;
+  git_treebuilder* tb_ = nullptr;
+  std::vector<Pending> pending_;
+  std::unordered_set<std::string> pending_bases_;  // the refs (their file names) the pending parts write
+  uint64_t pending_bytes_ = 0;
+  size_t stored_ = 0, unchanged_ = 0;
+  bool touched_ = false;  // a pending part's source was added to its old analysis (no new version)
+  std::vector<std::string> commits_;
+  bool ok_ = false;
+};
+
 }  // namespace
 
 extern "C" {
@@ -367,6 +513,71 @@ const char* store_put_end() {
   const std::string raw = std::move(g_put_buf);
   g_put_buf.clear();
   return put_source(g_put_ref, raw);
+}
+// Streaming ingest into the current branch (StoreIngest): store_ingest_begin(options), then per document store_ingest_doc(ref),
+// store_ingest_chunk any number of times and store_ingest_doc_end(meta), then store_ingest_end(). Options (JSON, all
+// optional): max_segment (65536), batch (16), commit_bytes (64 MiB). store_ingest_end returns {documents, parts, stored,
+// unchanged, bytes, commits, head, peak_held, max_segment, commit_bytes, capsules: [{part, ref, doc, index, base_offset,
+// base_line, bytes, commit, capsule_id, record_id}] (the first 1000), listed}, or NULL on error.
+std::unique_ptr<StoreIngest> g_ingest;
+std::string g_ingest_list;
+size_t g_ingest_listed = 0, g_ingest_max_segment = 0;
+uint64_t g_ingest_commit_bytes = 0;
+int store_ingest_begin(const char* options) {
+  if (!g_repo) { g_err = "store not open"; return -1; }
+  stream::Options o;
+  uint64_t commit_bytes = 64ull << 20;
+  if (options && *options) {
+    const std::string text = options;
+    Parser p(text);
+    const J j = p.all();
+    if (j.t != 'o') { g_err = "ingest options are not a JSON object"; return -1; }
+    if (j.at("max_segment").t == 'd') o.max_segment = (size_t)j.at("max_segment").d;
+    if (j.at("batch").t == 'd') o.batch = (size_t)j.at("batch").d;
+    if (j.at("commit_bytes").t == 'd') commit_bytes = (uint64_t)j.at("commit_bytes").d;
+  }
+  g_ingest_list.clear();
+  g_ingest_listed = 0;
+  g_ingest_max_segment = std::max<size_t>(o.max_segment, 64);
+  g_ingest_commit_bytes = commit_bytes;
+  g_ingest.reset(new StoreIngest(o, commit_bytes, [](const Ingested& x) {
+    if (g_ingest_listed >= 1000) return;
+    g_ingest_list += std::string(g_ingest_listed++ ? "," : "") + "{\"part\":" + q(x.part_ref) + ",\"ref\":" + q(x.ref) + ",\"doc\":" + std::to_string(x.doc) +
+                     ",\"index\":" + std::to_string(x.index) + ",\"base_offset\":" + std::to_string(x.base_offset) + ",\"base_line\":" + std::to_string(x.base_line) +
+                     ",\"bytes\":" + std::to_string(x.bytes) + ",\"commit\":" + (x.commit.empty() ? "null" : q(x.commit)) +
+                     ",\"capsule_id\":" + (x.commit.empty() ? "null" : q(x.capsule.id)) + ",\"record_id\":" + (x.commit.empty() ? "null" : q(x.capsule.record_id)) + "}";
+  }));
+  if (!g_ingest->begin()) { g_ingest.reset(); return -1; }
+  return 0;
+}
+int store_ingest_doc(const char* ref) {
+  if (!g_ingest) { g_err = "ingest not started"; return -1; }
+  g_ingest->doc_begin(ref ? ref : "");
+  return 0;
+}
+int store_ingest_chunk(const char* data, int len) {
+  if (!g_ingest) { g_err = "ingest not started"; return -1; }
+  g_ingest->feed(data, (size_t)len);
+  return 0;
+}
+int store_ingest_doc_end(const char* meta) {
+  if (!g_ingest) { g_err = "ingest not started"; return -1; }
+  g_ingest->doc_end(meta ? meta : "");
+  return 0;
+}
+const char* store_ingest_end() {
+  if (!g_ingest) { g_err = "ingest not started"; return nullptr; }
+  std::unique_ptr<StoreIngest> in = std::move(g_ingest);
+  if (!in->finish()) return nullptr;
+  std::string commits;
+  for (auto& c : in->commits()) commits += (commits.empty() ? "" : ",") + q(c);
+  const std::string o = "{\"documents\":" + std::to_string(in->documents()) + ",\"parts\":" + std::to_string(in->parts()) +
+                        ",\"stored\":" + std::to_string(in->parts() - in->unchanged()) + ",\"unchanged\":" + std::to_string(in->unchanged()) +
+                        ",\"bytes\":" + std::to_string(in->bytes()) + ",\"commits\":[" + commits + "],\"head\":" + (in->head().empty() ? "null" : q(in->head())) +
+                        ",\"peak_held\":" + std::to_string(in->peak_held()) + ",\"max_segment\":" + std::to_string(g_ingest_max_segment) +
+                        ",\"commit_bytes\":" + std::to_string(g_ingest_commit_bytes) + ",\"capsules\":[" + g_ingest_list + "],\"listed\":" + std::to_string(g_ingest_listed) + "}";
+  g_ingest_list.clear();
+  return ret(o);
 }
 // Re-runs the current analyzer over stored sources (one ref, or every source when ref is empty) and commits the new analyses
 // as one commit, which is not a version of any source. Returns its id, "unchanged", or NULL on error (e.g. no stored source).
@@ -1327,10 +1538,13 @@ const char* store_capsules(int format) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   std::vector<HistRec> hs;
   if (!collect_history(hs)) return nullptr;
-  // Packaging is independent per version: actor kernels over the versions (results in history order).
-  std::vector<cap::Capsule> cs = actor::parallel_map<cap::Capsule>(hs.size(), 1, [&](size_t i) { return cap::build(hs[i].commit, hs[i].time, hs[i].json); });
+  // Packaging is independent per version: one fused launch over the versions builds and encodes each (results in history order).
+  std::vector<cap::Capsule> cs(hs.size());
+  std::vector<std::string> enc(hs.size());
+  actor::fused_for(hs.size(), 1,
+                   [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) cs[i] = cap::build(hs[i].commit, hs[i].time, hs[i].json); },
+                   [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) enc[i] = format == 1 ? cap::to_wire(cs[i]) : cap::to_json(cs[i]); });
   cap::last_set() = cs;
-  const std::vector<std::string> enc = actor::parallel_map<std::string>(cs.size(), 1, [&](size_t i) { return format == 1 ? cap::to_wire(cs[i]) : cap::to_json(cs[i]); });
   if (format == 1) return ret(cap::pack(enc));
   std::string o = capsules_header(cs.size(), "json") + "\n";
   for (auto& e : enc) o += e + "\n";
