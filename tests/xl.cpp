@@ -14,6 +14,7 @@
 #include "../src/meaning.cpp"
 #include <chrono>
 #include <dirent.h>
+#include <set>
 #include <sys/resource.h>
 
 namespace {
@@ -135,11 +136,13 @@ int main(int argc, char** argv) {
         if (doc_sha.hex() != d.sha1) bad(d.ref + ": its parts are not its bytes (SHA-1)");
       });
   size_t page_no = 0, rows_total = 0;
+  std::set<long long> seen_rows;  // the datasets server orders by token_count, whose ties can put a row on two pages
+  size_t repeated = 0;
   for (const std::string& name : files) {
     FILE* f = fopen((dir + "/" + name).c_str(), "rb");
     if (!f) { bad("cannot read " + name); continue; }
     stream::Rows rd;
-    rd.on_begin = [&](long long i) { in.begin("fineweb-edu/" + std::to_string(i)); };
+    rd.on_begin = [&](long long i) { if (!seen_rows.insert(i).second) repeated++; in.begin("fineweb-edu/" + std::to_string(i)); };
     rd.on_text = [&](const char* p, size_t n) { in.feed(p, n); text += n; };
     rd.on_end = [&](long long, const std::string& m) { in.end(m); };
     char b[65536];
@@ -194,8 +197,8 @@ int main(int argc, char** argv) {
   const size_t rss = rss_mb();
   if (in.documents() != done_docs || seen_parts != in.parts() || in.bytes() != text) bad("the totals do not add up");
   if (rss > max_rss) bad("peak RSS " + std::to_string(rss) + " MB is over " + std::to_string(max_rss) + " MB");
-  printf("# xl: %zu pages, %zu rows, %zu documents (%llu cut into parts; the largest %llu bytes), %zu parts of at most %zu bytes, %.1f MB of text\n", files.size(), rows_total,
-         in.documents(), (unsigned long long)cut_docs, (unsigned long long)biggest_doc, in.parts(), std::max<size_t>(o.max_segment, 64), text / 1e6);
+  printf("# xl: %zu pages, %zu rows, %zu documents (%zu distinct; %zu on two pages), %llu of them cut into parts (the largest %llu bytes), %zu parts of at most %zu bytes, %.1f MB of text\n",
+         files.size(), rows_total, in.documents(), seen_rows.size(), repeated, (unsigned long long)cut_docs, (unsigned long long)biggest_doc, in.parts(), std::max<size_t>(o.max_segment, 64), text / 1e6);
   printf("# xl: %llu statements; records %.1f MB, capsules %.1f MB as JSON Lines, %.1f MB as wire\n", (unsigned long long)statements, record_bytes / 1e6, json_bytes / 1e6, wire_bytes / 1e6);
   printf("# xl: %.1f s, %.2f MB/s of text on %u workers; peak RSS %zu MB (%zu MB before the first page), held at most %zu bytes of text\n", secs, text / 1e6 / std::max(secs, 1e-9),
          std::max(1u, std::thread::hardware_concurrency()), rss, rss0, in.peak_held());
