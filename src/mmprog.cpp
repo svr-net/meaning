@@ -746,6 +746,23 @@ bool unframe(const std::string& w, Frame& f, std::string& why) {
 
 // ---------------------------------------------------------------- compiling
 struct Version { std::string ref, commit, source, record; long long time = 0; bool has_source = false; };
+// A branch's versions as a stream: each(fn) hands fn one commit's versions at a time, in history order (fn may move them
+// out; it returns false to stop), and returns false if they could not be read. A compiler may pull it more than once.
+using Each = std::function<bool(const std::function<bool(std::vector<Version>&)>&)>;
+// The versions in memory as a stream, one commit at a time (a version outside any commit is a group of its own).
+Each each_of(const std::vector<Version>& vs) {
+  return [&vs](const std::function<bool(std::vector<Version>&)>& fn) {
+    std::vector<Version> g;
+    for (size_t i = 0; i < vs.size(); i++) {
+      g.push_back(vs[i]);
+      if (i + 1 == vs.size() || vs[i + 1].commit != vs[i].commit || vs[i + 1].commit.empty() || vs[i].commit.empty()) {
+        if (!fn(g)) return true;
+        g.clear();
+      }
+    }
+    return true;
+  };
+}
 struct Options {
   int profile = LOSSLESS;
   bool deflate = true, answers = true, kernels = true, whatif = true;
@@ -823,29 +840,123 @@ std::string key_of(const J& x) {  // a what-if finding, by what it names
   add(es);
   return k;
 }
-std::vector<std::string> project(const std::string& family, const std::string& arg, const J& j) {
+// ---- a reasoner answer the size of the knowledge, read without its whole tree ----
+// The end of the JSON value at s[i] (just past it), or npos if it is not well formed.
+size_t json_skip(const std::string& s, size_t i) {
+  const size_t npos = std::string::npos;
+  while (i < s.size() && isspace((unsigned char)s[i])) i++;
+  if (i >= s.size()) return npos;
+  if (s[i] == '"') {
+    for (i++; i < s.size(); i++) { if (s[i] == '\\') i++; else if (s[i] == '"') return i + 1; }
+    return npos;
+  }
+  if (s[i] == '{' || s[i] == '[') {
+    int depth = 0;
+    for (; i < s.size(); i++) {
+      const char c = s[i];
+      if (c == '"') {
+        for (i++; i < s.size() && s[i] != '"'; i++) if (s[i] == '\\') i++;
+        if (i >= s.size()) return npos;
+      } else if (c == '{' || c == '[') depth++;
+      else if ((c == '}' || c == ']') && --depth == 0) return i + 1;
+    }
+    return npos;
+  }
+  while (i < s.size() && s[i] != ',' && s[i] != '}' && s[i] != ']' && !isspace((unsigned char)s[i])) i++;
+  return i;
+}
+// Where the value of `key` starts in the JSON object s (its first member of that name, as J::at finds it), or npos; an
+// empty key: where s's own value starts.
+size_t json_value_at(const std::string& s, const char* key) {
+  Parser p(s);
+  p.ws();
+  if (!*key) return p.i;
+  if (p.i >= s.size() || s[p.i] != '{') return std::string::npos;
+  p.i++;
+  for (;;) {
+    p.ws();
+    if (p.i >= s.size() || s[p.i] != '"') return std::string::npos;
+    const std::string k = p.str();
+    p.ws();
+    if (p.i >= s.size() || s[p.i] != ':') return std::string::npos;
+    p.i++;
+    p.ws();
+    if (k == key) return p.i;
+    const size_t e = json_skip(s, p.i);
+    if (e == std::string::npos) return e;
+    p.i = e;
+    p.ws();
+    if (p.i >= s.size() || s[p.i] != ',') return std::string::npos;
+    p.i++;
+  }
+}
+// The value of `key` in the JSON object s, parsed alone (null when it has none).
+J json_field(const std::string& s, const char* key) {
+  const size_t i = json_value_at(s, key);
+  if (i == std::string::npos) return J();
+  Parser p(s);
+  p.i = i;
+  return p.val();
+}
+// Calls f on each element of the array that is the value of `key` in s (an empty key: s is the array), each parsed alone,
+// so an answer as large as the knowledge is never one tree in memory. Not an array: no elements (as J's .a would be).
+void json_each(const std::string& s, const char* key, const std::function<void(const J&)>& f) {
+  const size_t i = json_value_at(s, key);
+  if (i == std::string::npos || i >= s.size() || s[i] != '[') return;
+  Parser p(s);
+  p.i = i + 1;
+  for (bool first = true;; first = false) {
+    p.ws();
+    if (p.i >= s.size() || s[p.i] == ']') return;
+    if (!first) {
+      if (s[p.i] != ',') return;
+      p.i++;
+    }
+    const J e = p.val();
+    f(e);
+  }
+}
+// A family's answer as sorted lines (what its digest is over), from the elements `each` hands over and the fields `field`
+// gives: the one projection, over a parsed tree or over the answer's text read element by element.
+std::string supersession_line(const J& h) { return "S|" + h.at("kind").s + "|" + idof(h.at("older")) + "|" + idof(h.at("newer")) + "|" + h.at("superseding_commit").s; }
+template <class Each, class Field> std::vector<std::string> project_by(const std::string& family, const std::string& arg, Each each, Field field) {
   std::vector<std::string> v;
   if (family == "supersessions")
-    for (auto& h : j.at("hard").a) v.push_back("S|" + h.at("kind").s + "|" + idof(h.at("older")) + "|" + idof(h.at("newer")) + "|" + h.at("superseding_commit").s);
+    each("hard", [&](const J& h) { v.push_back(supersession_line(h)); });
   else if (family == "conflicts")
-    for (auto& c : j.a) v.push_back("C|" + c.at("type").s + "|" + c.at("status").s + "|" + c.at("reason").s + "|" + idof(c.at("a")) + "|" + idof(c.at("b")));
+    each("", [&](const J& c) { v.push_back("C|" + c.at("type").s + "|" + c.at("status").s + "|" + c.at("reason").s + "|" + idof(c.at("a")) + "|" + idof(c.at("b"))); });
   else if (family == "guardrails")
-    for (auto& f : j.at("facts").a) v.push_back("G|" + f.at("id").s);
+    each("facts", [&](const J& f) { v.push_back("G|" + f.at("id").s); });
   else if (family == "impact")
-    for (auto& n : j.at("nodes").a) v.push_back("I|" + arg + "|" + n.at("entity").s + "|" + jstr(n.at("depth")));
+    each("nodes", [&](const J& n) { v.push_back("I|" + arg + "|" + n.at("entity").s + "|" + jstr(n.at("depth"))); });
   else if (family == "rule_bounds")
-    for (auto& x : j.at("violations").a)
+    each("violations", [&](const J& x) {
       v.push_back("B|" + x.at("certainty").s + "|" + idof(x.at("rule")) + "|" + idof(x.at("statement")) + "|" + x.at("about").s + "|" + x.at("allowed").at("comparator").s +
                   "|" + jstr(x.at("allowed").at("base_value")) + "|" + jstr(x.at("quantity").at("base_value")) + "|" + x.at("allowed").at("base_unit").s);
+    });
   else if (family == "what_if") {
-    v.push_back("W|" + arg + "|mergeable|" + (j.at("mergeable").d ? "true" : "false"));
+    v.push_back("W|" + arg + "|mergeable|" + (field("mergeable").d ? "true" : "false"));
     for (const char* dir : {"introduced", "resolved"})
-      for (auto& x : j.at(dir).a) v.push_back("W|" + arg + "|" + dir + "|" + x.at("type").s + "|" + key_of(x));
+      each(dir, [&](const J& x) { v.push_back("W|" + arg + "|" + dir + "|" + x.at("type").s + "|" + key_of(x)); });
   }
   std::sort(v.begin(), v.end());
   return v;
 }
-uint64_t lines_digest(const std::vector<std::string>& v) { std::string s; for (auto& x : v) s += x + "\n"; return fnv(s); }
+std::vector<std::string> project(const std::string& family, const std::string& arg, const J& j) {
+  return project_by(
+      family, arg, [&](const char* k, const std::function<void(const J&)>& f) { for (auto& x : (*k ? j.at(k) : j).a) f(x); }, [&](const char* k) { return j.at(k); });
+}
+// The same projection from the answer's text, an element at a time.
+std::vector<std::string> project_text(const std::string& family, const std::string& arg, const std::string& json) {
+  return project_by(
+      family, arg, [&](const char* k, const std::function<void(const J&)>& f) { json_each(json, k, f); }, [&](const char* k) { return json_field(json, k); });
+}
+uint64_t lines_digest(const std::vector<std::string>& v) {  // the FNV-1a 64 of the lines, each ended by a newline
+  uint64_t h = 1469598103934665603ULL;
+  auto add = [&](const char* p, size_t n) { for (size_t i = 0; i < n; i++) { h ^= (unsigned char)p[i]; h *= 1099511628211ULL; } };
+  for (auto& x : v) { add(x.data(), x.size()); add("\n", 1); }
+  return h;
+}
 
 // The ops each family's answers come from. Impact runs from each root the program names. The guardrail select asks for every
 // statement below the threshold (a limit past any knowledge base, so it is never cut at select's default 200): the VM
@@ -863,6 +974,50 @@ std::vector<AnswerOp> answer_ops(const std::vector<std::string>& roots, const st
   return v;
 }
 bool projected(const AnswerOp& a) { return a.op != "audit" && a.op != "budgets"; }
+// An answer's digests as ANSWER records them: its text's, and its projection's (zero when the family has none). The text is
+// hashed and read an element at a time, and the caller drops it: no answer is kept, or parsed whole.
+struct AnswerDigest { uint64_t text = 0, proj = 0; };
+AnswerDigest answer_digest(const AnswerOp& a, const std::string& json) {
+  return {fnv(json), projected(a) ? lines_digest(project_text(a.family, a.arg.rfind("preset:", 0) == 0 ? a.arg.substr(7) : a.arg, json)) : 0};
+}
+// Each (op, arg) the reasoner was asked, with its answer's digests: an op that items and an answer both read is asked once.
+struct Asked {
+  std::map<std::string, AnswerDigest> digests;
+  // The answer's text (for the items that read it); its digests are kept as the family `family` would record them.
+  std::string ask(const std::string& family, const std::string& op, const std::string& arg) {
+    std::string r = reason_impl(op, arg);
+    digests[op + "\t" + arg] = answer_digest({family, op, arg}, r);
+    return r;
+  }
+  // The supersessions' hard list, an element at a time: where the reasoner writes the answer in pieces it is hashed as it
+  // comes and only the hard rows are read (the aging list, often most of it, is never held); else as ask reads it.
+  void supersessions(const std::function<void(const J&)>& each) {
+    if (!digest_streams("supersessions")) { json_each(ask("supersessions", "supersessions", ""), "hard", each); return; }
+    std::vector<std::string> lines;
+    const uint64_t text = reason_digest("supersessions", "", [&](const std::string& row) {
+      Parser p(row);
+      const J h = p.all();
+      lines.push_back(supersession_line(h));
+      each(h);
+    });
+    std::sort(lines.begin(), lines.end());
+    digests["supersessions\t"] = {text, lines_digest(lines)};
+  }
+  AnswerDigest of(const AnswerOp& a) {
+    auto it = digests.find(a.op + "\t" + a.arg);
+    if (it != digests.end()) return it->second;
+    // An answer without a projection is only hashed: written in pieces where the reasoner can, so it is never held whole.
+    if (!projected(a)) return digests[a.op + "\t" + a.arg] = {reason_digest(a.op, a.arg), 0};
+    // The guardrail select too: its projection is read from its statement rows, one at a time, as project_text reads them.
+    if (a.family == "guardrails" && a.op == "select" && digest_streams(a.op)) {
+      std::vector<std::string> lines;
+      const uint64_t text = reason_digest(a.op, a.arg, [&](const std::string& row) { Parser p(row); lines.push_back("G|" + p.all().at("id").s); });
+      std::sort(lines.begin(), lines.end());
+      return digests[a.op + "\t" + a.arg] = {text, lines_digest(lines)};
+    }
+    return digests[a.op + "\t" + a.arg] = answer_digest(a, reason_impl(a.op, a.arg));
+  }
+};
 
 // An engine session the page has open is closed for the knowledge swap and opened again after.
 struct Classical {
@@ -935,7 +1090,12 @@ std::vector<Chunk> chunks_of(double base, const std::vector<Reason>& rs, double 
   return out;
 }
 
-std::vector<Ins> compile_ops(const std::vector<Version>& vs, const Options& opt, std::string& why) {
+struct Sizes { size_t raw_source = 0, records = 0, capsule_json = 0, capsule_wire = 0, snapshot_json = 0; };
+// The program's ops, from the versions as each streams them: a commit's versions become capsules (one actor kernel over
+// them: re-analysis, packaging, their ops) and their records join the knowledge base, then the commit is dropped; the
+// reasoning is the knowledge's at the end. z gets the versions' sizes.
+std::vector<Ins> compile_ops(const Each& each, const Options& opt, Sizes& z, std::string& why) {
+  bounded_heap();
   std::vector<Ins> v;
   v.push_back(mk(META, {"release", kReleaseVersion}));
   v.push_back(mk(META, {"analyzer", kAnalyzerVersion}));
@@ -943,45 +1103,61 @@ std::vector<Ins> compile_ops(const std::vector<Version>& vs, const Options& opt,
   v.push_back(mk(META, {"profile", profile_name(opt.profile)}));
   if (!opt.branch.empty()) v.push_back(mk(META, {"branch", opt.branch}));
   if (!opt.head.empty()) v.push_back(mk(META, {"head", opt.head}));
-  v.push_back(mk(META, {"versions", std::to_string(vs.size())}));
+  const size_t versions_at = v.size();
   // Capsules, in history order. Each version is independent work (re-analysis, packaging, its ops): one actor kernel over
-  // the versions, each chunk writing its own slots, so the ops come out in history order whatever ran where.
-  struct Cap { std::string record; std::vector<Ins> ops; };
-  std::vector<Cap> caps = actor::parallel_map<Cap>(vs.size(), 1, [&](size_t i) {
-    const Version& x = vs[i];
-    Cap k;
-    const std::string again = x.has_source && (opt.profile == LOSSLESS || x.record.empty()) ? analyze_impl(x.source, x.ref) : "";
-    k.record = x.record.empty() ? again : x.record;
-    const cap::Capsule c = cap::build(x.commit, x.time, k.record);
-    k.ops.push_back(mk(CAPSULE, {c.source, c.commit, c.workspace, c.record_id, c.analyzer, c.schema}, {x.time}));
-    if (opt.profile == LOSSLESS) {
-      if (x.has_source) k.ops.push_back(mk(SRC, {}, {}, x.source));
-      if (!x.has_source || again != k.record) k.ops.push_back(mk(REC, {}, {}, k.record));  // re-analysis would not give its bytes
-    } else {
-      for (auto& y : capsule_ops(c, x.source, x.has_source)) k.ops.push_back(std::move(y));
+  // a commit's versions, each chunk writing its own slots, so the ops come out in history order whatever ran where.
+  struct Cap { std::string record; std::vector<Ins> ops; size_t json = 0, wire = 0; };
+  KB kb;
+  size_t count = 0;
+  const bool read = each([&](std::vector<Version>& vs) {
+    std::vector<Cap> caps = actor::parallel_map<Cap>(vs.size(), 1, [&](size_t i) {
+      const Version& x = vs[i];
+      Cap k;
+      const std::string again = x.has_source && (opt.profile == LOSSLESS || x.record.empty()) ? analyze_impl(x.source, x.ref) : "";
+      k.record = x.record.empty() ? again : x.record;
+      const cap::Capsule c = cap::build(x.commit, x.time, k.record);
+      k.json = cap::to_json(c).size() + 1;
+      k.wire = cap::to_wire(c).size();
+      k.ops.push_back(mk(CAPSULE, {c.source, c.commit, c.workspace, c.record_id, c.analyzer, c.schema}, {x.time}));
+      if (opt.profile == LOSSLESS) {
+        if (x.has_source) k.ops.push_back(mk(SRC, {}, {}, x.source));
+        if (!x.has_source || again != k.record) k.ops.push_back(mk(REC, {}, {}, k.record));  // re-analysis would not give its bytes
+      } else {
+        for (auto& y : capsule_ops(c, x.source, x.has_source)) k.ops.push_back(std::move(y));
+      }
+      return k;
+    });
+    for (size_t i = 0; i < vs.size(); i++) {
+      z.raw_source += vs[i].has_source ? vs[i].source.size() : 0;
+      z.records += caps[i].record.size();
+      z.capsule_json += caps[i].json;
+      z.capsule_wire += caps[i].wire;
+      z.snapshot_json += vs[i].has_source ? jquote(vs[i].source).size() + jquote(vs[i].ref).size() + 32 : 0;
+      // The reasoning, from a knowledge base built from the records (as an import rebuilds it), in history order.
+      Parser p(caps[i].record);
+      const J j = p.all();
+      if (j.t == 'o') add_record(kb, j, vs[i].commit, (long)vs[i].time);
+      for (auto& y : caps[i].ops) v.push_back(std::move(y));
     }
-    return k;
+    count += vs.size();
+    release_memory();
+    return true;
   });
-  std::vector<std::pair<std::string, std::pair<std::string, long long>>> recs;
-  for (size_t i = 0; i < vs.size(); i++) {
-    recs.push_back({std::move(caps[i].record), {vs[i].commit, vs[i].time}});
-    for (auto& y : caps[i].ops) v.push_back(std::move(y));
-  }
-  // The reasoning, from a knowledge base built from the records (as an import rebuilds it).
-  KB kb = kb_of(recs);
+  if (!read) { why = "the versions could not be read"; return {}; }
+  v.insert(v.begin() + (long)versions_at, mk(META, {"versions", std::to_string(count)}));
   Classical classical;
   const double t = opt.threshold, bnd = eng::below_boundary(t);
   with_kb(kb, [&] {
-    auto ask = [&](const std::string& op, const std::string& arg) { const std::string r = reason_impl(op, arg); Parser p(r); return std::make_pair(r, p.all()); };
-    const auto sup = ask("supersessions", "");
-    for (auto& h : sup.second.at("hard").a) v.push_back(mk(SUPERSEDE_TAG, {h.at("kind").s, idof(h.at("older")), idof(h.at("newer")), h.at("superseding_commit").s}));
-    const auto con = ask("conflicts", "");
-    for (auto& c : con.second.a) v.push_back(mk(CONFLICT_TAG, {c.at("type").s, c.at("status").s, c.at("reason").s, idof(c.at("a")), idof(c.at("b"))}));
-    const auto rv = ask("rule_violations", "");
-    for (auto& x : rv.second.at("violations").a)
+    // The reasoner's answers are read an element at a time and dropped once read: what an answer op records is its digests.
+    Asked asked;
+    asked.supersessions([&](const J& h) { v.push_back(mk(SUPERSEDE_TAG, {h.at("kind").s, idof(h.at("older")), idof(h.at("newer")), h.at("superseding_commit").s})); });
+    json_each(asked.ask("conflicts", "conflicts", ""), "",
+              [&](const J& c) { v.push_back(mk(CONFLICT_TAG, {c.at("type").s, c.at("status").s, c.at("reason").s, idof(c.at("a")), idof(c.at("b"))})); });
+    json_each(asked.ask("rule_bounds", "rule_violations", ""), "violations", [&](const J& x) {
       v.push_back(mk(CHK_BOUND, {x.at("certainty").s, idof(x.at("rule")), idof(x.at("statement")), x.at("about").s, x.at("allowed").at("comparator").s,
                                  jstr(x.at("allowed").at("base_value")), jstr(x.at("quantity").at("base_value")), x.at("allowed").at("base_unit").s,
                                  x.at("quantity").at("comparator").s}));
+    });
     // Guardrail lanes.
     v.push_back(mk(SIN2_AMP, {dbl(t), dbl(bnd)}));
     for (auto& l : lanes_now()) {
@@ -1019,15 +1195,15 @@ std::vector<Ins> compile_ops(const std::vector<Version>& vs, const Options& opt,
     // What if: each preset's findings.
     std::vector<std::string> presets;  // the presets whose source this knowledge has
     if (opt.whatif) for (auto& pr : kPresets) if (g_kb.vers.count(pr.ref)) presets.push_back(pr.id);
-    std::map<std::string, J> cf;
+    std::set<std::string> cf;  // the presets with findings, by name
     for (auto& p : presets) {
-      const auto r = ask("counterfactual", "preset:" + p);
-      if (r.second.at("error").t == 's') continue;
-      cf[p] = r.second;
+      const std::string r = asked.ask("what_if", "counterfactual", "preset:" + p);
+      if (json_field(r, "error").t == 's') continue;
+      cf.insert(p);
       std::vector<Ins> tags;
       for (const char* dir : {"introduced", "resolved"})
-        for (auto& x : r.second.at(dir).a) tags.push_back(mk(WHATIF_TAG, {dir, x.at("type").s, key_of(x)}));
-      v.push_back(mk(WHATIF, {p}, {r.second.at("mergeable").d ? 1 : 0, (int64_t)tags.size()}));
+        json_each(r, dir, [&](const J& x) { tags.push_back(mk(WHATIF_TAG, {dir, x.at("type").s, key_of(x)})); });
+      v.push_back(mk(WHATIF, {p}, {json_field(r, "mergeable").d ? 1 : 0, (int64_t)tags.size()}));
       for (auto& x : tags) v.push_back(std::move(x));
     }
     // Decision kernels as Reed–Muller monomials.
@@ -1039,12 +1215,10 @@ std::vector<Ins> compile_ops(const std::vector<Version>& vs, const Options& opt,
       }
     // The answers' digests.
     if (opt.answers) {
-      std::vector<std::string> ps;
-      for (auto& kv : cf) ps.push_back(kv.first);
+      const std::vector<std::string> ps(cf.begin(), cf.end());
       for (auto& a : answer_ops(roots, ps, t)) {
-        const auto r = ask(a.op, a.arg);
-        const uint64_t proj = projected(a) ? lines_digest(project(a.family, a.arg.rfind("preset:", 0) == 0 ? a.arg.substr(7) : a.arg, r.second)) : 0;
-        v.push_back(mk(ANSWER, {a.family, a.op, a.arg, hex16(fnv(r.first)), hex16(proj)}));
+        const AnswerDigest d = asked.of(a);
+        v.push_back(mk(ANSWER, {a.family, a.op, a.arg, hex16(d.text), hex16(d.proj)}));
       }
     }
   });
@@ -1607,10 +1781,8 @@ ModeRun reexec(const Expanded& x, const std::vector<Ins>& answers, const std::st
       if (same) m.identical++;
       if (a.s[4] != hex16(0)) {
         m.projections++;
-        Parser p(r);
-        const J j = p.all();
         const std::string arg = a.s[0] == "what_if" ? a.s[2].substr(7) : a.s[2];
-        if (hex16(lines_digest(project(a.s[0], arg, j))) == a.s[4]) m.projections_identical++;
+        if (hex16(lines_digest(project_text(a.s[0], arg, r))) == a.s[4]) m.projections_identical++;
         else if (m.mismatches.size() < 8) m.mismatches.push_back("projection " + a.s[1] + " " + a.s[2]);
       }
       if (!same && m.mismatches.size() < 8) m.mismatches.push_back(a.s[1] + (a.s[2].empty() ? "" : " " + a.s[2]));
@@ -1632,7 +1804,6 @@ std::string meta(const std::vector<Ins>& ins, const std::string& key) {
 std::string pct(double x) { char b[32]; snprintf(b, sizeof b, "%.1f", x); return b; }
 std::string ratio(double x) { char b[32]; snprintf(b, sizeof b, "%.3f", x); return b; }
 // Sizes measured at compile time, kept in META so a reader can report them too.
-struct Sizes { size_t raw_source = 0, records = 0, capsule_json = 0, capsule_wire = 0, snapshot_json = 0; };
 Sizes sizes_of(const std::vector<Version>& vs) {
   Sizes z;
   std::vector<std::string> recs(vs.size());
@@ -1714,16 +1885,18 @@ bool read_any(const std::string& in, std::string& wire, std::string& why) {
 }
 
 // ---------------------------------------------------------------- compile to bytes
-struct Compiled { std::string wire, tel; Program p; Frame f; std::vector<std::string> pool; };
-Compiled compile(const std::vector<Version>& vs, const Options& opt) {
+struct Compiled { std::string wire, tel; Program p; Frame f; std::vector<std::string> pool; size_t raw = 0; };
+Compiled compile(const Each& each, const Options& opt) {
   Compiled c;
   std::string why;
   c.p.profile = opt.profile;
-  c.p.ins = compile_ops(vs, opt, why);
-  const Sizes z = sizes_of(vs);
+  Sizes z;
+  c.p.ins = compile_ops(each, opt, z, why);
+  c.raw = z.raw_source;
   // Measured sizes, before END.
   std::vector<Ins> m = {mk(META, {"raw_source_bytes", std::to_string(z.raw_source)}), mk(META, {"record_bytes", std::to_string(z.records)}),
                         mk(META, {"capsule_json_bytes", std::to_string(z.capsule_json)}), mk(META, {"capsule_wire_bytes", std::to_string(z.capsule_wire)})};
+  if (c.p.ins.empty()) return c;
   c.p.ins.insert(c.p.ins.begin() + 1, m.begin(), m.end());
   c.wire = encode(c.p, opt.deflate, &c.pool);
   std::string w;
@@ -1731,6 +1904,7 @@ Compiled compile(const std::vector<Version>& vs, const Options& opt) {
   c.tel = telemetry(c.p, c.wire, c.f, c.pool);
   return c;
 }
+Compiled compile(const std::vector<Version>& vs, const Options& opt) { return compile(each_of(vs), opt); }
 std::vector<Version> demo_versions() {
   const auto ds = demo_ingest();
   return actor::parallel_map<Version>(ds.size(), 1, [&](size_t i) {

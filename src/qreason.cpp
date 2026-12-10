@@ -319,7 +319,7 @@ uint32_t record_word(const Fact& f) {
   for (uint32_t i = 0; i < 6; i++) if (f.modality == kModalities[i]) mod = i;
   uint32_t w = bit(!f.negation.empty(), 0) | mod << 1 | bit(assertive(f), 4);
   const std::string Scope::*dims[] = {&Scope::region, &Scope::env, &Scope::client, &Scope::pop, &Scope::cond, &Scope::phase, &Scope::regime};
-  for (int i = 0; i < 7; i++) w |= bit(!(f.scope.*dims[i]).empty(), 5 + i);
+  for (int i = 0; i < 7; i++) w |= bit(!(f.scope->*dims[i]).empty(), 5 + i);
   if (!f.qty.empty()) w |= cmp_code(f.qty[0].cmp) << 12 | bit(true, 15);
   return w | bit(f.current, 16) | (uint32_t)(f.seq & 0xfff) << 20;
 }
@@ -350,7 +350,7 @@ Cited cite(const Fact& f) {
   char word[16];
   snprintf(word, sizeof word, "0x%08x", record_word(f));
   std::string o = "{\"statement_id\":" + q(f.id) + ",\"source_id\":" + q(f.source) + ",\"commit_sha\":" + q(f.commit) + ",\"text\":" + q(f.text) +
-                  ",\"record_word\":\"" + word + "\",\"span\":" + (f.prov.empty() ? std::string("null") : f.prov);
+                  ",\"record_word\":\"" + word + "\",\"span\":" + (f.prov.set ? f.prov.json() : std::string("null"));
   const auto& idx = capsule_index();
   auto it = idx.find(f.source + "\x1f" + f.commit);
   const cap::Prov* p = nullptr;

@@ -1140,7 +1140,7 @@ size_t memo_size() { std::lock_guard<std::mutex> lock(g_memo_mu); return g_memo.
 uint64_t capsule_hash(const Fact* f) {
   if (!f) return 0;
   uint64_t h = 1469598103934665603ULL;
-  for (const std::string* x : {&f->source, &f->commit, &f->id, &f->text}) h = fnv(h, *x);
+  for (const std::string* x : {&f->source.str(), &f->commit.str(), &f->id, &f->text}) h = fnv(h, *x);
   return h;
 }
 std::string prov_link(const Fact* f) {

@@ -21,6 +21,9 @@
 #define ACTOR_THREADS 1
 #include <thread>
 #endif
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 namespace actor {
 
@@ -232,3 +235,22 @@ template <class T, class F> std::vector<T> parallel_map(size_t n, size_t grain, 
 }
 
 }  // namespace actor
+
+// Hands freed heap pages back to the system. A compiler that streams a branch calls it after each commit: what the commit
+// needed is freed by then, and glibc otherwise keeps it in its per-thread arenas (the actor kernels allocate on every
+// worker), so the resident size would follow the sum of every commit's peak instead of the largest. A no-op elsewhere.
+inline void release_memory() {
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#endif
+}
+// Fixed heap thresholds for a compiler that streams: glibc raises its mmap and trim thresholds to the largest block freed so
+// far (up to 32 MB), so once a commit frees a large table the next ones are carved from the heap, and their pages stay
+// resident after they are freed. Fixed, a large block is mapped and unmapped on its own, and the heap's top is handed back
+// once 1 MB of it is free: the resident size follows what is live. Set once, before the first commit. A no-op elsewhere.
+inline void bounded_heap() {
+#if defined(__GLIBC__)
+  static const bool once = [] { mallopt(M_MMAP_THRESHOLD, 256 << 10); mallopt(M_TRIM_THRESHOLD, 1 << 20); return true; }();
+  (void)once;
+#endif
+}
