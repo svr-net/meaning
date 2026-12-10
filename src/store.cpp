@@ -11,6 +11,7 @@
 #include <git2.h>
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -321,6 +322,161 @@ const char* put_source(const std::string& ref, const std::string& raw) {
   return result;
 }
 
+// ---- streaming ingest into the store ----
+// What an ingest stored, one per part, once its commit is made.
+struct Ingested {
+  std::string ref, part_ref, commit;  // commit: "" for a part whose source the branch already held (unchanged)
+  size_t doc = 0, index = 0;
+  uint64_t base_offset = 0, base_line = 1, bytes = 0;
+  bool last = false;
+  cap::Capsule capsule;  // cap::build(commit, time, record): the capsule store_capsules gives for this version
+};
+// Documents streamed into the current branch (src/stream.cpp cuts and analyses them part by part). Each part becomes a version
+// of its own ref (the document's, or ref#pNNNNN when it was cut): its bytes as <h>.src and its record as <h>.json, the files
+// a put of that part writes. The blobs are written as the parts come; the parts are committed together each time
+// commit_bytes of their text is pending, and when the ingest ends. So the tree (one flat tree of every source) is written
+// once per commit, never once per part. A commit's capsules are made once its id and time are known, from the records
+// read back from git a block at a time: an ingest holds a batch of parts, per pending part its refs and blob ids, and one
+// block's records and capsules.
+class StoreIngest {
+ public:
+  StoreIngest(const stream::Options& o, uint64_t commit_bytes, std::function<void(const Ingested&)> on_part, std::function<void(const stream::Doc&)> on_doc = {})
+      : commit_bytes_(commit_bytes ? commit_bytes : 1), on_part_(std::move(on_part)), on_doc_(std::move(on_doc)),
+        in_(with_no_capsules(o), [this](const stream::Part& p) { part(p); }, [this](const stream::Doc& d) { doc(d); }) {}
+  ~StoreIngest() { git_treebuilder_free(tb_); git_tree_free(head_tree_); git_commit_free(head_); }
+  // Opens the current branch's tree for writing; false (g_err set) on error.
+  bool begin() {
+    if (!g_repo) { g_err = "store not open"; return false; }
+    if (load_head(&head_, &head_tree_) < 0) return false;
+    if (git_treebuilder_new(&tb_, g_repo, head_tree_) < 0) { fail("treebuilder"); return false; }
+    bounded_heap();  // what a block frees goes back (see release_memory below)
+    return ok_ = true;
+  }
+  void doc_begin(const std::string& ref) { in_.begin(ref); }
+  void feed(const char* p, size_t n) { in_.feed(p, n); }
+  void doc_end(const std::string& meta = "") { in_.end(meta); }
+  // Every part analysed, stored and committed; false (g_err set) if a blob or commit could not be written.
+  bool finish() {
+    in_.finish();
+    if (ok_) commit();
+    return ok_;
+  }
+  size_t documents() const { return in_.documents(); }
+  size_t parts() const { return in_.parts(); }
+  size_t unchanged() const { return unchanged_; }
+  uint64_t bytes() const { return in_.bytes(); }
+  size_t peak_held() const { return in_.peak_held(); }
+  const std::vector<std::string>& commits() const { return commits_; }
+  std::string head() const {
+    if (!head_) return "";
+    char hex[GIT_OID_MAX_HEXSIZE + 1];
+    git_oid_tostr(hex, sizeof hex, git_commit_id(head_));
+    return hex;
+  }
+
+ private:
+  struct Pending { Ingested x; git_oid record; bool stored = false; std::unique_ptr<stream::Doc> doc; };
+  static stream::Options with_no_capsules(stream::Options o) { o.capsules = false; return o; }
+  void part(const stream::Part& p) {
+    if (!ok_) return;
+    Pending q;
+    q.x.ref = p.ref; q.x.part_ref = p.part_ref; q.x.doc = p.doc; q.x.index = p.index;
+    q.x.base_offset = p.base_offset; q.x.base_line = p.base_line; q.x.bytes = p.text.size(); q.x.last = p.last;
+    const std::string base = base_for(p.part_ref);
+    if (pending_bases_.count(base)) commit();  // the same ref again: its earlier version is committed first
+    if (!ok_) return;
+    git_oid src;
+    if (git_blob_create_from_buffer(&src, g_repo, p.text.data(), p.text.size()) < 0) { fail("blob"); ok_ = false; return; }
+    const git_tree_entry* have = git_treebuilder_get(tb_, (base + ".src").c_str());
+    if (have && git_oid_equal(git_tree_entry_id(have), &src)) unchanged_++;  // stored already: not a new version
+    else if (!have && tree_source_hash(head_tree_, base) == hash(p.text)) {  // recorded before .src files existed: as a put does,
+      if (!insert(tb_, base + ".src", &src)) { ok_ = false; return; }       // store the source and keep its analysis
+      unchanged_++;
+      touched_ = true;
+    } else if (git_blob_create_from_buffer(&q.record, g_repo, p.record.data(), p.record.size()) < 0 || !insert(tb_, base + ".src", &src) ||
+             !insert(tb_, base + ".json", &q.record)) { if (g_err.empty()) fail("blob"); ok_ = false; return; }
+    else { q.stored = true; pending_bytes_ += p.text.size(); stored_++; pending_bases_.insert(base); }
+    pending_.push_back(std::move(q));
+    if (pending_bytes_ >= commit_bytes_) commit();
+  }
+  // A document's line follows its last part's: with it while that part waits for its commit, else at once.
+  void doc(const stream::Doc& d) {
+    if (!pending_.empty()) pending_.back().doc.reset(new stream::Doc(d));
+    else if (on_doc_) on_doc_(d);
+  }
+  void commit() {
+    if (pending_.empty()) return;
+    std::string hex;
+    long long time = 0;
+    if (stored_ || touched_) {
+      const std::string first = pending_.front().x.part_ref, last = pending_.back().x.part_ref;
+      const char* r = commit_tree(tb_, head_, head_tree_, std::string(kPrefix) + "ingest " + std::to_string(stored_) + (stored_ == 1 ? " part" : " parts") + ": " + first +
+                                                                (first == last ? "" : " .. " + last) + "\n\nanalyzer: " + kAnalyzerVersion + "\n");
+      if (!r) { ok_ = false; return; }
+      if (strcmp(r, "unchanged") != 0) {
+        hex = r;
+        git_oid id;
+        git_commit* c = nullptr;
+        git_tree* t = nullptr;
+        if (git_oid_fromstr(&id, hex.c_str()) < 0 || git_commit_lookup(&c, g_repo, &id) < 0 || git_commit_tree(&t, c) < 0) {
+          git_commit_free(c); fail("commit lookup"); ok_ = false; return;
+        }
+        git_commit_free(head_); git_tree_free(head_tree_);
+        head_ = c; head_tree_ = t;
+        time = (long long)git_commit_time(c);
+        commits_.push_back(hex);
+      }
+    }
+    // The capsules, a block at a time (as many as the stream analyses at once): records read back from git, then built in one
+    // fused launch, handed on and dropped; the pages a block freed are handed back before the next.
+    const size_t kBlock = std::max<size_t>(in_.batch(), 1);
+    for (size_t a = 0; a < pending_.size() && ok_; a += kBlock) {
+      const size_t z = std::min(pending_.size(), a + kBlock);
+      std::vector<std::string> recs(z - a);
+      for (size_t i = a; i < z; i++)
+        if (pending_[i].stored && !hex.empty() && !read_blob(&pending_[i].record, recs[i - a])) { ok_ = false; break; }
+      if (!ok_) break;
+      actor::parallel_for(z - a, 1, [&](size_t b, size_t e) {
+        for (size_t k = b; k < e; k++) {
+          Pending& q = pending_[a + k];
+          if (!q.stored || hex.empty()) continue;
+          q.x.commit = hex;
+          q.x.capsule = cap::build(hex, time, recs[k]);
+        }
+      });
+      for (size_t i = a; i < z; i++) {
+        on_part_(pending_[i].x);
+        if (pending_[i].doc && on_doc_) on_doc_(*pending_[i].doc);
+        // Handed on, so dropped: moved out and destroyed (assigning an empty capsule would copy into the old strings and
+        // keep their buffers), so a commit holds one block's capsules at a time.
+        { cap::Capsule gone = std::move(pending_[i].x.capsule); }
+        pending_[i].doc.reset();
+      }
+      recs.clear(); recs.shrink_to_fit();
+      release_memory();
+    }
+    pending_.clear();
+    pending_bases_.clear();
+    pending_bytes_ = 0;
+    stored_ = 0;
+    touched_ = false;
+  }
+  uint64_t commit_bytes_;
+  std::function<void(const Ingested&)> on_part_;
+  std::function<void(const stream::Doc&)> on_doc_;
+  stream::Ingest in_;
+  git_commit* head_ = nullptr;
+  git_tree* head_tree_ = nullptr;
+  git_treebuilder* tb_ = nullptr;
+  std::vector<Pending> pending_;
+  std::unordered_set<std::string> pending_bases_;  // the refs (their file names) the pending parts write
+  uint64_t pending_bytes_ = 0;
+  size_t stored_ = 0, unchanged_ = 0;
+  bool touched_ = false;  // a pending part's source was added to its old analysis (no new version)
+  std::vector<std::string> commits_;
+  bool ok_ = false;
+};
+
 }  // namespace
 
 extern "C" {
@@ -366,6 +522,71 @@ const char* store_put_end() {
   const std::string raw = std::move(g_put_buf);
   g_put_buf.clear();
   return put_source(g_put_ref, raw);
+}
+// Streaming ingest into the current branch (StoreIngest): store_ingest_begin(options), then per document store_ingest_doc(ref),
+// store_ingest_chunk any number of times and store_ingest_doc_end(meta), then store_ingest_end(). Options (JSON, all
+// optional): max_segment (65536), batch (16), commit_bytes (64 MiB). store_ingest_end returns {documents, parts, stored,
+// unchanged, bytes, commits, head, peak_held, max_segment, commit_bytes, capsules: [{part, ref, doc, index, base_offset,
+// base_line, bytes, commit, capsule_id, record_id}] (the first 1000), listed}, or NULL on error.
+std::unique_ptr<StoreIngest> g_ingest;
+std::string g_ingest_list;
+size_t g_ingest_listed = 0, g_ingest_max_segment = 0;
+uint64_t g_ingest_commit_bytes = 0;
+int store_ingest_begin(const char* options) {
+  if (!g_repo) { g_err = "store not open"; return -1; }
+  stream::Options o;
+  uint64_t commit_bytes = 64ull << 20;
+  if (options && *options) {
+    const std::string text = options;
+    Parser p(text);
+    const J j = p.all();
+    if (j.t != 'o') { g_err = "ingest options are not a JSON object"; return -1; }
+    if (j.at("max_segment").t == 'd') o.max_segment = (size_t)j.at("max_segment").d;
+    if (j.at("batch").t == 'd') o.batch = (size_t)j.at("batch").d;
+    if (j.at("commit_bytes").t == 'd') commit_bytes = (uint64_t)j.at("commit_bytes").d;
+  }
+  g_ingest_list.clear();
+  g_ingest_listed = 0;
+  g_ingest_max_segment = std::max<size_t>(o.max_segment, 64);
+  g_ingest_commit_bytes = commit_bytes;
+  g_ingest.reset(new StoreIngest(o, commit_bytes, [](const Ingested& x) {
+    if (g_ingest_listed >= 1000) return;
+    g_ingest_list += std::string(g_ingest_listed++ ? "," : "") + "{\"part\":" + q(x.part_ref) + ",\"ref\":" + q(x.ref) + ",\"doc\":" + std::to_string(x.doc) +
+                     ",\"index\":" + std::to_string(x.index) + ",\"base_offset\":" + std::to_string(x.base_offset) + ",\"base_line\":" + std::to_string(x.base_line) +
+                     ",\"bytes\":" + std::to_string(x.bytes) + ",\"commit\":" + (x.commit.empty() ? "null" : q(x.commit)) +
+                     ",\"capsule_id\":" + (x.commit.empty() ? "null" : q(x.capsule.id)) + ",\"record_id\":" + (x.commit.empty() ? "null" : q(x.capsule.record_id)) + "}";
+  }));
+  if (!g_ingest->begin()) { g_ingest.reset(); return -1; }
+  return 0;
+}
+int store_ingest_doc(const char* ref) {
+  if (!g_ingest) { g_err = "ingest not started"; return -1; }
+  g_ingest->doc_begin(ref ? ref : "");
+  return 0;
+}
+int store_ingest_chunk(const char* data, int len) {
+  if (!g_ingest) { g_err = "ingest not started"; return -1; }
+  g_ingest->feed(data, (size_t)len);
+  return 0;
+}
+int store_ingest_doc_end(const char* meta) {
+  if (!g_ingest) { g_err = "ingest not started"; return -1; }
+  g_ingest->doc_end(meta ? meta : "");
+  return 0;
+}
+const char* store_ingest_end() {
+  if (!g_ingest) { g_err = "ingest not started"; return nullptr; }
+  std::unique_ptr<StoreIngest> in = std::move(g_ingest);
+  if (!in->finish()) return nullptr;
+  std::string commits;
+  for (auto& c : in->commits()) commits += (commits.empty() ? "" : ",") + q(c);
+  const std::string o = "{\"documents\":" + std::to_string(in->documents()) + ",\"parts\":" + std::to_string(in->parts()) +
+                        ",\"stored\":" + std::to_string(in->parts() - in->unchanged()) + ",\"unchanged\":" + std::to_string(in->unchanged()) +
+                        ",\"bytes\":" + std::to_string(in->bytes()) + ",\"commits\":[" + commits + "],\"head\":" + (in->head().empty() ? "null" : q(in->head())) +
+                        ",\"peak_held\":" + std::to_string(in->peak_held()) + ",\"max_segment\":" + std::to_string(g_ingest_max_segment) +
+                        ",\"commit_bytes\":" + std::to_string(g_ingest_commit_bytes) + ",\"capsules\":[" + g_ingest_list + "],\"listed\":" + std::to_string(g_ingest_listed) + "}";
+  g_ingest_list.clear();
+  return ret(o);
 }
 // Re-runs the current analyzer over stored sources (one ref, or every source when ref is empty) and commits the new analyses
 // as one commit, which is not a version of any source. Returns its id, "unchanged", or NULL on error (e.g. no stored source).
@@ -435,7 +656,9 @@ namespace {
 struct HistRec { std::string json, commit, blob; long long time = 0; std::string base, source; bool has_source = false; };
 // The history as of `head` (any commit on the branch's first-parent line: the version index is rebuilt for it); `last` gets
 // the newest commit a version came from.
-bool history_of(git_commit* head, git_tree* head_tree, std::vector<HistRec>& out, bool sources, std::string& last) {
+// Every version as of head, in history order, handed to visit one at a time with its record (and source, when asked) read
+// just before (visit returns false to stop). Only the versions' ids are held, never their bytes.
+bool history_walk(git_commit* head, git_tree* head_tree, bool sources, std::string& last, const std::function<bool(HistRec&&)>& visit) {
   const bool ok = index_update(git_commit_id(head));
   TreeCache tc;
   if (ok) {
@@ -443,6 +666,7 @@ bool history_of(git_commit* head, git_tree* head_tree, std::vector<HistRec>& out
     std::vector<Step> steps;
     for (auto& kv : g_vi.by_base) for (size_t i = 0; i < kv.second.size(); i++) steps.push_back({kv.second[i].seq, &kv.first, i});
     std::sort(steps.begin(), steps.end(), [](const Step& a, const Step& b) { return a.seq != b.seq ? a.seq < b.seq : *a.base < *b.base; });  // tree order within a commit
+    bool go = true;
     auto add = [&](const git_oid* record, const std::string& commit, long long time, const std::string& base, const git_oid* at) {
       HistRec h{"", commit, hexof(record), time, base};
       git_commit* c = nullptr;
@@ -451,9 +675,10 @@ bool history_of(git_commit* head, git_tree* head_tree, std::vector<HistRec>& out
       if (sources && at && git_commit_lookup(&c, g_repo, at) == 0 && (t = tc.get(git_commit_tree_id(c))) && entry_id(t, base + ".src", &src)) h.has_source = read_blob(&src, h.source);
       else if (sources && !at && entry_id(head_tree, base + ".src", &src)) h.has_source = read_blob(&src, h.source);
       git_commit_free(c);
-      if (read_blob(record, h.json)) out.push_back(std::move(h));
+      if (read_blob(record, h.json)) go = visit(std::move(h));
     };
     for (const Step& st : steps) {
+      if (!go) break;
       const auto& vs = g_vi.by_base[*st.base];
       const Version& v = vs[st.i];
       git_oid record = v.record, at_head;
@@ -463,13 +688,16 @@ bool history_of(git_commit* head, git_tree* head_tree, std::vector<HistRec>& out
       add(&record, hex, v.time, *st.base, &v.commit);
       last = hex;
     }
-    for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
+    for (size_t i = 0; go && i < git_tree_entrycount(head_tree); i++) {
       const git_tree_entry* e = git_tree_entry_byindex(head_tree, i);
       const std::string name = git_tree_entry_name(e);
       if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) add(git_tree_entry_id(e), "", 0, name.substr(0, name.size() - 5), nullptr);
     }
   }
   return ok;
+}
+bool history_of(git_commit* head, git_tree* head_tree, std::vector<HistRec>& out, bool sources, std::string& last) {
+  return history_walk(head, head_tree, sources, last, [&](HistRec&& h) { out.push_back(std::move(h)); return true; });
 }
 bool collect_history(std::vector<HistRec>& out) {
   g_last_commit.clear();
@@ -929,50 +1157,87 @@ std::string snapshot_header(const std::string& branch, const std::string& commit
 std::string g_mm_base;  // the program store_mmprog_base was given: the base of the next delta export, or of a delta import
 
 // Every version on the branch as of `at` (a commit the branch reaches; its head when empty), for a micro-program: in history
-// order as collect_history reads them, each with its ref (from its record) and the raw source its commit kept.
-bool mm_versions(const std::string& at, std::vector<mm::Version>& out, std::string& head_hex) {
-  git_commit* head; git_tree* head_tree;
-  const int rc = load_head(&head, &head_tree);
-  if (rc < 0) return false;
-  if (rc > 0) { if (at.empty()) return true; g_err = "the branch has no commits"; return false; }
+// order as collect_history reads them, each with its ref (from its record) and the raw source its commit kept. They are
+// handed to fn one commit at a time (a version outside any commit is a group of its own), read from git just before and
+// dropped after, so a branch of any size is compiled in the memory of its largest commit; fn returns false to stop.
+// The commit `at` names on the branch (its head when empty), with its tree: 0, or 1 when the branch has no commits and `at` is
+// empty (nothing to read), or -1 on error (g_err says why).
+int commit_at(const std::string& at, git_commit** head, git_tree** head_tree) {
+  const int rc = load_head(head, head_tree);
+  if (rc < 0) return -1;
+  if (rc > 0) { if (at.empty()) return 1; g_err = "the branch has no commits"; return -1; }
   if (!at.empty()) {
     git_object* o = nullptr;
     git_commit* c = nullptr;
     const bool found = git_revparse_single(&o, g_repo, at.c_str()) == 0 && git_commit_lookup(&c, g_repo, git_object_id(o)) == 0;
-    const bool on = found && (git_oid_equal(git_commit_id(c), git_commit_id(head)) || git_graph_descendant_of(g_repo, git_commit_id(head), git_commit_id(c)) == 1);
-    git_object_free(o); git_tree_free(head_tree); git_commit_free(head);
-    if (!on) { git_commit_free(c); g_err = found ? "commit " + at + " is not on the branch" : "no such commit: " + at; return false; }
-    head = c;
-    if (git_commit_tree(&head_tree, head) < 0) { git_commit_free(head); fail("tree"); return false; }
+    const bool on = found && (git_oid_equal(git_commit_id(c), git_commit_id(*head)) || git_graph_descendant_of(g_repo, git_commit_id(*head), git_commit_id(c)) == 1);
+    git_object_free(o); git_tree_free(*head_tree); git_commit_free(*head);
+    if (!on) { git_commit_free(c); g_err = found ? "commit " + at + " is not on the branch" : "no such commit: " + at; return -1; }
+    *head = c;
+    if (git_commit_tree(head_tree, *head) < 0) { git_commit_free(*head); fail("tree"); return -1; }
   }
+  return 0;
+}
+// The commit id `at` names ("" when the branch has no commits).
+bool head_at(const std::string& at, std::string& head_hex) {
+  git_commit* head; git_tree* head_tree;
+  const int rc = commit_at(at, &head, &head_tree);
+  head_hex.clear();
+  if (rc != 0) return rc > 0;
   head_hex = hexof(git_commit_id(head));
-  std::vector<HistRec> hs;
-  std::string last;
-  const bool ok = history_of(head, head_tree, hs, true, last);
   git_tree_free(head_tree); git_commit_free(head);
-  if (!ok) return false;
+  return true;
+}
+bool mm_each(const std::string& at, std::string& head_hex, const std::function<bool(std::vector<mm::Version>&)>& fn) {
+  git_commit* head; git_tree* head_tree;
+  const int rc = commit_at(at, &head, &head_tree);
+  if (rc != 0) return rc > 0;
+  head_hex = hexof(git_commit_id(head));
+  std::string last;
   std::unordered_map<std::string, std::string> refs;  // base -> ref, read once from a record
-  for (HistRec& h : hs) {
+  std::vector<mm::Version> group;
+  bool go = true;
+  auto flush = [&] {
+    if (go && !group.empty()) go = fn(group);
+    group.clear();
+    return go;
+  };
+  const bool ok = history_walk(head, head_tree, true, last, [&](HistRec&& h) {
     auto r = refs.find(h.base);
     if (r == refs.end()) {
       Parser p(h.json);
       const J j = p.val();
       r = refs.emplace(h.base, j.t == 'o' && !j.at("source").at("ref").s.empty() ? j.at("source").at("ref").s : h.base).first;
     }
+    if (!group.empty() && (h.commit.empty() || group.front().commit != h.commit) && !flush()) return false;
     mm::Version v;
     v.ref = r->second; v.commit = h.commit; v.time = h.time; v.record = std::move(h.json); v.source = std::move(h.source); v.has_source = h.has_source;
-    out.push_back(std::move(v));
-  }
+    group.push_back(std::move(v));
+    return true;
+  });
+  git_tree_free(head_tree); git_commit_free(head);
+  if (!ok) return false;
+  flush();
   return true;
+}
+// The same versions, all of them at once (what holds only a few: the page's branches, tests).
+bool mm_versions(const std::string& at, std::vector<mm::Version>& out, std::string& head_hex) {
+  return mm_each(at, head_hex, [&](std::vector<mm::Version>& g) { for (auto& v : g) out.push_back(std::move(v)); return true; });
+}
+// The branch's versions as a stream a compiler pulls more than once (each pass reads them from git again).
+mm::Each branch_each(const std::string& at) {
+  return [at](const std::function<bool(std::vector<mm::Version>&)>& fn) { std::string head; return mm_each(at, head, fn); };
 }
 // The branch's program as of `at` with the options of `spec` (see store_mmprog_export).
 bool mm_program(const J& spec, const std::string& at, mm::Compiled& c) {
   mm::Options opt = mm::options_of(spec);
   opt.branch = g_branch.empty() ? head_branch() : g_branch;
-  std::vector<mm::Version> vs;
-  if (!mm_versions(at, vs, opt.head)) return false;
-  c = mm::compile(vs, opt);
-  return true;
+  // The versions stream through the compiler a commit at a time, from the head `at` names.
+  if (!head_at(at, opt.head)) return false;
+  bool read = true;
+  mm::Each each = [&](const std::function<bool(std::vector<mm::Version>&)>& fn) { std::string head; return read = mm_each(at, head, fn); };
+  c = mm::compile(each, opt);
+  return read;
 }
 // .mmprog bytes, their base64, or a micro-program's JSON envelope (single-line or pretty-printed); a snapshot is none of these.
 bool is_mmprog(const std::string& d) {
@@ -1086,39 +1351,55 @@ std::string syn_verify(const std::string& data) {
   std::string wire, why, head;
   syn::Shape sh;
   if (!syn::read_any(data, wire, why) || !syn::shape_of(wire, sh, why)) return "{\"error\":" + jquote(why) + "}";
-  std::vector<mm::Version> vs;
-  if (!mm_versions("", vs, head)) return "{\"error\":" + jquote(g_err) + "}";
-  std::map<std::string, const mm::Version*> by_commit, by_time;
-  for (auto& v : vs) { by_commit[v.commit + "\t" + v.ref] = &v; by_time[v.ref + "\t" + std::to_string(v.time)] = &v; }
   const bool lossless = sh.c.profile == syn::LOSSLESS;
   const std::vector<syn::CapsuleX> xs = syn::expand(sh.st, lossless, why);
   if (!why.empty()) return "{\"error\":" + jquote(why) + "}";
-  size_t found = 0, by_sha = 0, same_src = 0, same_rec = 0, spans = 0, spans_ok = 0;
-  std::vector<std::string> missing;
-  std::map<std::string, const mm::Version*> at_key;  // each source's key in the state -> the branch's version
-  for (auto& x : xs) {
-    const mm::Version* pv = nullptr;
-    auto a = by_commit.find(x.r.commit + "\t" + x.r.ref);
-    if (a != by_commit.end()) { pv = a->second; by_sha++; }
-    else { auto b = by_time.find(x.r.ref + "\t" + std::to_string(x.r.time)); if (b != by_time.end()) pv = b->second; }
-    if (!pv) { if (missing.size() < 8) missing.push_back(x.r.ref + " @ " + x.r.commit.substr(0, 12)); continue; }
-    const mm::Version& v = *pv;
-    found++;
-    at_key[x.key] = pv;
-    if (lossless) { same_src += v.has_source && x.r.source == v.source; same_rec += cap::git_blob_id(v.record) == x.r.record_id; }
+  // Each capsule's checks against the branch's version it is (by commit and source, else by source and time); the branch
+  // streams past a commit at a time, so each version is compared as it is read and nothing of it is kept.
+  struct Res { bool found = false, sha = false, same_src = false, same_rec = false; size_t spans = 0, spans_ok = 0; };
+  std::vector<Res> res(xs.size());
+  std::unordered_map<std::string, std::vector<size_t>> by_commit, by_time;
+  for (size_t i = 0; i < xs.size(); i++) {
+    by_commit[xs[i].r.commit + "\t" + xs[i].r.ref].push_back(i);
+    by_time[xs[i].r.ref + "\t" + std::to_string(xs[i].r.time)].push_back(i);
   }
-  // Every witness's span, in the branch's own bytes: the hash its ledger holds.
+  // Every witness's span by its source's key: checked in the branch's own bytes against the hash its ledger holds.
+  std::unordered_map<std::string, std::vector<syn::Wit>> spans_of;
   for (auto& kv : sh.st) {
     if (!syn::has_ledger(kv.second.ops[0])) continue;
-    for (auto& op : kv.second.ops) {
-      if (op.op != syn::WITNESS_APPEND) continue;
-      const syn::Wit w = syn::wit_of(op);
-      auto it = at_key.find(syn::source_key(w.ordinal, w.index));
-      if (it == at_key.end() || w.len <= 0 || !it->second->has_source) continue;
-      const std::string& src = it->second->source;
-      spans++;
-      if (w.off >= 0 && (size_t)(w.off + w.len) <= src.size() && mm::fnv32(src.substr((size_t)w.off, (size_t)w.len)) == (uint32_t)w.hash) spans_ok++;
+    for (auto& op : kv.second.ops)
+      if (op.op == syn::WITNESS_APPEND) { syn::Wit w = syn::wit_of(op); if (w.len > 0) spans_of[syn::source_key(w.ordinal, w.index)].push_back(std::move(w)); }
+  }
+  auto check = [&](size_t i, const mm::Version& v, bool sha) {
+    Res r;
+    r.found = true;
+    r.sha = sha;
+    if (lossless) { r.same_src = v.has_source && xs[i].r.source == v.source; r.same_rec = cap::git_blob_id(v.record) == xs[i].r.record_id; }
+    auto sp = spans_of.find(xs[i].key);
+    if (sp != spans_of.end() && v.has_source)
+      for (auto& w : sp->second) {
+        r.spans++;
+        if (w.off >= 0 && (size_t)(w.off + w.len) <= v.source.size() && mm::fnv32(v.source.substr((size_t)w.off, (size_t)w.len)) == (uint32_t)w.hash) r.spans_ok++;
+      }
+    res[i] = r;
+  };
+  const bool read = mm_each("", head, [&](std::vector<mm::Version>& g) {
+    for (auto& v : g) {
+      auto a = by_commit.find(v.commit + "\t" + v.ref);
+      if (a != by_commit.end()) for (size_t i : a->second) check(i, v, true);
+      auto b = by_time.find(v.ref + "\t" + std::to_string(v.time));
+      if (b != by_time.end()) for (size_t i : b->second) if (!res[i].sha) check(i, v, false);
     }
+    g.clear();
+    return true;
+  });
+  if (!read) return "{\"error\":" + jquote(g_err) + "}";
+  size_t found = 0, by_sha = 0, same_src = 0, same_rec = 0, spans = 0, spans_ok = 0;
+  std::vector<std::string> missing;
+  for (size_t i = 0; i < xs.size(); i++) {
+    const Res& r = res[i];
+    if (!r.found) { if (missing.size() < 8) missing.push_back(xs[i].r.ref + " @ " + xs[i].r.commit.substr(0, 12)); continue; }
+    found++; by_sha += r.sha; same_src += r.same_src; same_rec += r.same_rec; spans += r.spans; spans_ok += r.spans_ok;
   }
   const std::string run = syn::run_json("parity", wire, syn::Caps());
   const bool parity = run.size() > 13 && run.compare(run.size() - 13, 13, "\"match\":true}") == 0;
@@ -1256,6 +1537,51 @@ std::string capsules_header(size_t n, const char* encoding) {
   return "{\"format\":\"meaning-capsules\",\"version\":1,\"encoding\":\"" + std::string(encoding) + "\",\"branch\":" + q(g_branch.empty() ? head_branch() : g_branch) +
          ",\"head\":" + q(branch_head_hex()) + ",\"capsules\":" + std::to_string(n) + ",\"analyzer\":" + q(kAnalyzerVersion) + "}";
 }
+// The branch's capsules as store_capsules gives them, byte for byte, but written a block at a time as they are made: the
+// history is read one version at a time, and each block of 16 is built and encoded in one fused launch, written, and
+// dropped. So nothing holds more than a block, however long the branch. write returns false to stop (an error).
+bool capsules_write(int format, const std::function<bool(const std::string&)>& write) {
+  git_commit* head; git_tree* head_tree;
+  const int rc = load_head(&head, &head_tree);
+  if (rc < 0) return false;
+  size_t n = 0;
+  bool ok = rc > 0 || index_update(git_commit_id(head));
+  if (rc == 0 && ok) {  // the versions the walk visits: every indexed one, and each record at HEAD that no version names
+    for (auto& kv : g_vi.by_base) n += kv.second.size();
+    for (size_t i = 0; i < git_tree_entrycount(head_tree); i++) {
+      const std::string name = git_tree_entry_name(git_tree_entry_byindex(head_tree, i));
+      if (ends_with(name, ".json") && !g_vi.by_base.count(name.substr(0, name.size() - 5))) n++;
+    }
+  }
+  if (ok) {
+    std::string h;
+    if (format == 1) { cap::Out o; o.b = "MCAL"; o.u(n); h = o.b; } else h = capsules_header(n, "json") + "\n";
+    ok = write(h);
+  }
+  std::vector<HistRec> block;
+  size_t written = 0;
+  auto flush = [&] {
+    std::vector<std::string> enc(block.size());
+    actor::fused_for(block.size(), 1, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        const cap::Capsule c = cap::build(block[i].commit, block[i].time, block[i].json);
+        if (format == 1) { cap::Out o; o.bytes(cap::to_wire(c)); enc[i] = std::move(o.b); } else enc[i] = cap::to_json(c) + "\n";
+      }
+    });
+    for (auto& x : enc) if (ok) ok = write(x);
+    written += block.size();
+    block.clear();
+    return ok;
+  };
+  if (ok && rc == 0) {
+    std::string last;
+    ok = history_walk(head, head_tree, false, last, [&](HistRec&& h) { block.push_back(std::move(h)); return block.size() < 16 || flush(); });
+    if (ok && !block.empty()) flush();
+    if (ok && written != n) { g_err = "capsules: read " + std::to_string(written) + " of " + std::to_string(n) + " versions"; ok = false; }
+  }
+  if (rc == 0) { git_tree_free(head_tree); git_commit_free(head); }
+  return ok;
+}
 }  // namespace
 
 extern "C" {
@@ -1266,10 +1592,13 @@ const char* store_capsules(int format) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   std::vector<HistRec> hs;
   if (!collect_history(hs)) return nullptr;
-  // Packaging is independent per version: actor kernels over the versions (results in history order).
-  std::vector<cap::Capsule> cs = actor::parallel_map<cap::Capsule>(hs.size(), 1, [&](size_t i) { return cap::build(hs[i].commit, hs[i].time, hs[i].json); });
+  // Packaging is independent per version: one fused launch over the versions builds and encodes each (results in history order).
+  std::vector<cap::Capsule> cs(hs.size());
+  std::vector<std::string> enc(hs.size());
+  actor::fused_for(hs.size(), 1,
+                   [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) cs[i] = cap::build(hs[i].commit, hs[i].time, hs[i].json); },
+                   [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) enc[i] = format == 1 ? cap::to_wire(cs[i]) : cap::to_json(cs[i]); });
   cap::last_set() = cs;
-  const std::vector<std::string> enc = actor::parallel_map<std::string>(cs.size(), 1, [&](size_t i) { return format == 1 ? cap::to_wire(cs[i]) : cap::to_json(cs[i]); });
   if (format == 1) return ret(cap::pack(enc));
   std::string o = capsules_header(cs.size(), "json") + "\n";
   for (auto& e : enc) o += e + "\n";
@@ -1354,8 +1683,12 @@ const char* store_mmprog_read(const char* op) {
 // The current branch as a synaptic program (src/synaptic.cpp): a JSON envelope {"format":"meaning-synprog", ..., "telemetry",
 // "program": base64 of the .synprog bytes}, or NULL on error. spec (JSON, every field optional): profile ("lossless-full",
 // the default, or "synaptic-compact"), deflate, answers, kernels, whatif, threshold, roots, max_dense_qubits,
-// max_pipeline_bytes; at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
-// does not have are appended to it (its bytes unchanged; none when it has them all), with the options it was compiled with.
+// max_pipeline_bytes; the codec (format 3): single_witness ("group_all" | "compact_single_witness"), frames ("keep_frames" |
+// "intern_templates" | "drop_frames"), derived ("materialize" | "rebuild"), tables ("inline" | "interned"), each the
+// profile's default when absent; compare: also the program's bytes against the branch's raw text and its micro-programs
+// (telemetry.compare); at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
+// does not have are appended to it (its bytes unchanged; none when it has them all), with the options it was compiled with
+// (codec options that differ from its own are refused).
 const char* store_synprog_export(const char* spec) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   const std::string text = spec && *spec ? spec : "{}", base_text = std::move(g_syn_base);
@@ -1364,24 +1697,63 @@ const char* store_synprog_export(const char* spec) {
   const J j = ps.all();
   if (!ps.ok || j.t != 'o') { g_err = "store_synprog_export takes a JSON object"; return nullptr; }
   syn::Opt opt = syn::options_of(j);
+  if (!opt.error.empty()) { g_err = opt.error; return nullptr; }
   opt.branch = g_branch.empty() ? head_branch() : g_branch;
-  std::vector<mm::Version> vs;
+  // The branch streams through the compiler a commit at a time: a commit's versions are read from git, compiled and freed
+  // before the next is read, so the memory is the network's, not the branch's text.
   std::string head, why, base;
-  if (!mm_versions(j.at("at").s, vs, head)) return nullptr;
+  const std::string at = j.at("at").s;
+  mm::Each each = [&](const std::function<bool(std::vector<mm::Version>&)>& fn) { return mm_each(at, head, fn); };
   syn::Grower g;
   size_t added = 0;
   if (!base_text.empty()) {
     if (!syn::read_any(base_text, base, why)) { g_err = "base: " + why; return nullptr; }
-    if (!syn::resume(g, base, vs, opt, added, why)) { g_err = why; return nullptr; }
+    if (!syn::resume(g, base, each, opt, added, why)) { g_err = g.read_ok ? why : g_err; return nullptr; }
   } else {
-    g = syn::compile(vs, opt);
+    g = syn::compile(each, opt);
+    if (!g.read_ok) return nullptr;
     added = g.ends.size();
   }
+  // The telemetry comes from what the grower holds (the program is read back once, not compiled again), once what only
+  // growing needed is freed.
+  g.finish();
   syn::Shape sh;
-  if (!syn::shape_of(g.wire, sh, why)) { g_err = why; return nullptr; }
-  const std::string env = syn::envelope(g.wire, syn::telemetry(g.wire, sh, nullptr), sh.c.profile);
+  if (!syn::shape_from(g, sh, why)) { g_err = why; return nullptr; }
+  std::string tel = syn::telemetry(g.wire, sh, nullptr);
+  if (j.at("compare").t == 'b' && j.at("compare").d != 0) {
+    tel = tel.substr(0, tel.size() - 1) + ",\"compare\":" + syn::compare_json(syn::baseline_of(each, g.opt), g.wire.size()) + "}";
+  }
+  const std::string env = syn::envelope(g.wire, tel, sh.c.profile);
   return ret(env.substr(0, env.size() - 1) + ",\"appended_commits\":" + std::to_string(added) + ",\"base_bytes\":" + std::to_string(base.size()) +
              ",\"appended_bytes\":" + std::to_string(g.wire.size() - base.size()) + ",\"head\":" + q(head) + "}");
+}
+// Every codec variant of a synaptic program over the branch (src/synaptic.cpp, codecs_json): each one's bytes and ratios
+// (the raw text, .mmprog, micro-compact), records, round trip and, unless "runs" is false, its passes in Classical and QPU
+// Space compared with the first variant's. spec: the export's options, at, and "variants" (names; all when absent).
+// Returns the JSON, or NULL on error.
+const char* store_synprog_codecs(const char* spec) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  const std::string text = spec && *spec ? spec : "{}";  // the parser holds a reference: a named string outlives it
+  Parser ps(text);
+  const J j = ps.all();
+  if (!ps.ok || j.t != 'o') { g_err = "store_synprog_codecs takes a JSON object"; return nullptr; }
+  syn::Opt opt = syn::options_of(j);
+  if (!opt.error.empty()) { g_err = opt.error; return nullptr; }
+  opt.branch = g_branch.empty() ? head_branch() : g_branch;
+  std::string head;
+  const std::string at = j.at("at").s;
+  bool read = true;
+  mm::Each each = [&](const std::function<bool(std::vector<mm::Version>&)>& fn) { return read = mm_each(at, head, fn); };
+  std::vector<std::string> names;
+  for (auto& x : j.at("variants").a) names.push_back(x.s);
+  for (auto& nm : names) {
+    bool known = false;
+    for (auto& v : syn::variants()) known = known || nm == v.name;
+    if (!known) { g_err = "unknown codec variant " + nm; return nullptr; }
+  }
+  const std::string out = syn::codecs_json(each, opt, false, j.at("runs").t == 'b' ? j.at("runs").d != 0 : true, names);
+  if (!read) return nullptr;
+  return ret(out);
 }
 // Takes the bytes fed through store_put_chunk since store_import_begin as the program the next store_synprog_export appends
 // to. Returns 0, or -1 if no import was begun.

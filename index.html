@@ -120,11 +120,12 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-ingest">
 <h2>Add a source</h2>
-<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version).</p>
+<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version with its analysis and its capsule, committed in batches.</p>
 <div class="split"><div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)" style="margin-bottom:.5em">
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
-<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button></div>
+<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version with its capsule, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
+<div id="ingest-out"></div>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
 <div id="fwl"></div>
@@ -233,7 +234,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-perf">
 <h2>Performance</h2>
-<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing). Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
+<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, capsules). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range (analyse and make a capsule, build and encode) run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
 <div id="diag"></div>
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
@@ -771,16 +772,16 @@ function showEvolution() {
   run();
 }
 function showPerf(b) {
-  const p = reason('perf');
+  const p = window.__perf = reason('perf');  // (for the page test)
   // Runtime: isolation decides the build (threads need SharedArrayBuffer); the engine reports how it was compiled.
   $('diag').innerHTML = '<table><tr><th>Cross-origin isolated</th><th>Build</th><th>Workers</th><th>SIMD</th><th>Hardware threads</th></tr>' +
     `<tr><td>${globalThis.crossOriginIsolated ? 'yes' : 'no'}</td><td>${esc(p.build)}</td><td>${p.workers} + the page's thread</td><td>${esc(p.simd)}</td><td>${navigator.hardwareConcurrency || '?'}</td></tr></table>` +
-    '<table><tr><th>Kernel</th><th>Calls</th><th>Total ms</th><th>Actor messages</th><th>Timers</th></tr>' + p.kernels.map(k =>
-      `<tr><td>${esc(k.kernel)}</td><td>${k.calls}</td><td>${k.ms.toFixed(2)}</td><td>${k.messages}</td><td><small>${k.timers.map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
+    '<table><tr><th>Kernel</th><th>Calls</th><th>Total ms</th><th>Fused launches</th><th>Helper actors</th><th>Timers</th></tr>' + p.kernels.map(k =>
+      `<tr><td>${esc(k.kernel)}</td><td>${k.calls}</td><td>${k.ms.toFixed(2)}</td><td>${k.launches}</td><td>${k.messages}</td><td><small>${k.timers.map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
   $('threads').textContent = p.workers ? `This build: threaded, ${p.workers} workers + the page's thread.` : 'This build: single-threaded (the page is not cross-origin isolated).';
-  $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Messages</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
-    `<p><small>Workers: ${p.workers} · sent ${p.sent} · handled ${p.handled} · actors activated ${p.activations} · schedules ${p.schedules} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
-    (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Actor messages</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');
+  $('perf').innerHTML = (b ? `<table><tr><th>Mode</th><th>ms</th><th>Fused launches</th><th>Chunks</th><th>Helper actors</th><th>CAS retries</th><th>Spins</th><th>Helped</th></tr>` + b.runs.map(r => `<tr><td>${esc(r.mode)}</td><td>${r.ms.toFixed(1)}</td><td>${r.launches}</td><td>${r.chunks}</td><td>${r.messages}</td><td>${r.cas_retries}</td><td>${r.spins}</td><td>${r.helped}</td></tr>`).join('') + '</table>' : '') +
+    `<p><small>Workers: ${p.workers} · fused kernel launches ${p.launches} · chunks ${p.chunks} (${p.caller_chunks} by the launching thread, ${p.chunks - p.caller_chunks} claimed by helper actors) · helper actors scheduled ${p.sent}, run ${p.handled} · CAS retries ${p.cas_retries} · spins ${p.spins} · helped ${p.helped}</small></p>` +
+    (p.ops.length ? '<table><tr><th>Operation</th><th>Calls</th><th>Total ms</th><th>Fused launches</th><th>Helper actors</th></tr>' + p.ops.map(o => `<tr><td>${esc(o.op)}</td><td>${o.calls}</td><td>${o.ms.toFixed(2)}</td><td>${o.launches}</td><td>${o.messages}</td></tr>`).join('') + '</table>' : '');
 }
 $('stress').onclick = () => {
   $('benchnote').textContent = 'Running the stress test…';
@@ -788,7 +789,7 @@ $('stress').onclick = () => {
     const r = reason('stress', 1000);
     $('benchnote').textContent = `${r.entities} entities, ${r.statements} statements, ${r.relations} relations in ${r.sources} sources · ${r.total_ms.toFixed(1)} ms`;
     $('stressout').innerHTML = `<p><small>${r.conflicts} conflicts · ${r.rule_violations} rule violations · ${r.guarded_statements} statements under guardrails · ${r.walks} walks of up to 10 hops reached ${r.reached} · ${r.cycles} dependency cycles · ${esc(r.build)}, ${r.workers} workers, SIMD ${esc(r.simd)}</small></p>` +
-      '<table><tr><th>Kernel</th><th>ms</th><th>Actor messages</th></tr>' + r.kernels.map(k => `<tr><td>${esc(k.kernel)}</td><td>${k.ms.toFixed(2)}</td><td>${k.messages}</td></tr>`).join('') + '</table>';
+      '<table><tr><th>Kernel</th><th>ms</th><th>Fused launches</th><th>Helper actors</th></tr>' + r.kernels.map(k => `<tr><td>${esc(k.kernel)}</td><td>${k.ms.toFixed(2)}</td><td>${k.launches}</td><td>${k.messages}</td></tr>`).join('') + '</table>';
     showPerf();
   }, 0);
 };
@@ -1050,6 +1051,39 @@ $('save').onclick = async () => {
   if (d) showChanges([[last.source.ref, d]]);
   await showStore();
 };
+// Files of any size go into the store part by part (store.ingest: src/stream.cpp reads and cuts them, src/store.cpp commits
+// them): never held whole, each part a version of its own ref (file#pNNNNN once cut) with its analysis and its capsule,
+// committed together every 64 MiB of text and at the end. docs: [{ ref, source }] (source: a File's stream, a string, bytes).
+async function ingestDocs(docs, opts = {}) {
+  const out = $('ingest-out'), t0 = performance.now(), mb = n => (n / 1048576).toFixed(n < 1048576 ? 3 : 1) + ' MB';
+  let shown = 0;
+  out.innerHTML = '<p><small>Ingesting…</small></p>';
+  $('ingest-btn').disabled = true;
+  try {
+    const r = await store.ingest(docs, { maxSegment: Math.max(64, +$('ingest-seg').value || 65536), ...opts, onProgress: p => {
+      const now = performance.now();
+      if (now - shown > 250) { shown = now; out.innerHTML = `<p><small>Ingesting ${esc(p.ref)}: ${mb(p.bytes)} read, ${p.documents} of ${docs.length || '?'} document(s) done…</small></p>`; }
+    } });
+    const ms = Math.round(performance.now() - t0), caps = r.capsules.filter(c => c.commit);
+    window.__lastIngest = r;  // for the page test
+    out.innerHTML = `<p class="ok"><b>Ingested ${r.documents} document(s)</b> · ${mb(r.bytes)} in ${r.parts} part(s) of at most ${r.max_segment} B · ` +
+      `${r.stored} new version(s), ${r.unchanged} unchanged · ${r.commits.length} commit(s)${r.head ? ' · head <code>' + esc(r.head.slice(0, 8)) + '</code>' : ''} · ${ms} ms</p>` +
+      (caps.length ? '<table><tr><th>Part</th><th>Offset</th><th>Line</th><th>Bytes</th><th>Commit</th><th>Capsule</th><th>Record (git blob)</th></tr>' +
+        caps.slice(0, 8).map(c => `<tr><td>${esc(c.part)}</td><td>${c.base_offset}</td><td>${c.base_line}</td><td>${c.bytes}</td><td><code>${esc(c.commit.slice(0, 8))}</code></td><td><code>${esc(c.capsule_id)}</code></td><td><code>${esc(c.record_id.slice(0, 12))}</code></td></tr>`).join('') +
+        '</table>' + (r.stored > 8 ? `<small>…and ${r.stored - 8} more; every part's capsule is the one Export capsules gives for its version.</small>` : '') : '');
+    $('status').textContent = r.stored ? `Ingested ${r.stored} part(s) in ${r.commits.length} commit(s).` : 'Every part was already stored; no new version.';
+    return r;
+  } catch (e) {
+    out.innerHTML = `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
+    return null;
+  } finally {
+    $('ingest-btn').disabled = false;
+    await reasonLoad(store); await showStore();
+  }
+}
+window.__ingest = ingestDocs;  // for the page test
+$('ingest-btn').onclick = () => $('ingest-files').click();
+$('ingest-files').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) await ingestDocs(fs.map(f => ({ ref: f.name, source: f.stream() }))); };
 // Re-analysis replaces stored analyses without adding versions; records stored before sources were kept are skipped until put again.
 // What it changed in each record is shown as a semantic diff (cause: reanalysis).
 $('reanalyze').onclick = async () => {
@@ -1267,7 +1301,21 @@ const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic<
   `<td>${t.savings_vs_json_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
   `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
   `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
-  `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>`;
+  `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>` + synCodecTel(t);
+// The program's codec (format 3; implied by the version before it) and what it saved: single-witness records, implied lanes,
+// interned lists, fuses and kernels rebuilt on load; with compare, the bytes against the .mmprog and micro-compact.
+const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_version}): <b>${esc(t.codec.single_witness)}</b> · <b>${esc(t.codec.frames)}</b> · derived <b>${esc(t.codec.derived)}</b> · tables <b>${esc(t.codec.tables)}</b> — ` +
+  `${t.records.meaning_groups} meaning group record(s), ${t.records.single_witness} single-witness record(s) (${t.meanings_by_witnesses.single} meaning(s) with one witness, ${t.meanings_by_witnesses.multi} with more); ` +
+  `${t.implied_lanes} implied lane(s), ${t.interned_lists} interned list(s) (${t.list_refs} reference(s)); rebuilt on load: ${t.rebuilt.fuses} fuse(s), ${t.rebuilt.kernels} kernel(s)</small></p>` +
+  (t.compare ? `<p><small>${t.compare.program_bytes} B against ${t.compare.raw_bytes} B of raw source (<b>${t.compare.ratio_vs_raw}</b>), the .mmprog lossless-full's ${t.compare.mmprog_bytes} B (<b>${t.compare.ratio_vs_mmprog}</b>) ` +
+    `and micro-compact's ${t.compare.micro_compact_bytes} B (<b>${t.compare.ratio_vs_micro_compact}</b>)</small></p>` : '');
+// Every codec variant over the branch (store_synprog_codecs): bytes, ratios, records, round trip and parity against the first.
+const synCodecs = r => `<table><tr><th>Variant</th><th>Codec</th><th>Bytes</th><th>vs raw</th><th>vs .mmprog</th><th>vs micro-compact</th><th>Records (groups / single)</th><th>Implied lanes</th><th>Round trip</th><th>Parity</th></tr>` +
+  r.variants.map(v => `<tr><td><b>${esc(v.variant)}</b></td><td><small>${esc(v.codec.single_witness)}, ${esc(v.codec.frames)}, ${esc(v.codec.derived)}, ${esc(v.codec.tables)}</small></td><td><b>${v.program_bytes} B</b></td>` +
+    `<td>${v.ratio_vs_raw}</td><td>${v.ratio_vs_mmprog}</td><td>${v.ratio_vs_micro_compact}</td><td>${v.records.meaning_groups} / ${v.records.single_witness}</td><td>${v.implied_lanes}</td>` +
+    `<td>${v.round_trip ? '<span class="ok">byte for byte</span>' : '<span class="warn">DIFFERS</span>'}</td>` +
+    `<td>${!v.parity ? '—' : `<span class="${v.parity.ok && v.parity.classical_qpu_identical && v.parity.masks_identical ? 'ok' : 'warn'}">${v.parity.ok && v.parity.classical_qpu_identical && v.parity.masks_identical ? 'identical' : 'DIFFERS'}</span> <small>${v.parity.answers_identical}/${v.parity.answers} answers; ${v.meaning_ids_identical ? 'same' : 'OTHER'} meaning_ids, ${v.parity.citations_identical ? 'same' : 'OTHER'} citations and ${v.parity.bounds_identical ? 'same' : 'OTHER'} bounds; ${v.parity.tight_chunks} chunk(s) under 64 KiB</small>`}</td></tr>`).join('') +
+  `</table><p class="${r.ok ? 'ok' : 'warn'}"><b>${r.ok ? 'Every variant round-trips and reasons alike' : 'A variant DIFFERS'}</b> <small>(${r.versions} version(s), ${r.raw_bytes} B of raw source; .mmprog ${r.mmprog_bytes} B, micro-compact ${r.micro_compact_bytes} B)</small></p>`;
 const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
   r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
     `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.capsules} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
@@ -1285,17 +1333,43 @@ async function synResident(data) {
   }
   return r;
 }
+// A codec option: the profile's default first (the option left out of the spec), then each value.
+const synSel = (id, k, label, opts) => `<label>${label}<select id="${id}-${k}"><option value="">profile default</option>` + opts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('') + '</select></label>';
 function synPanel(id, scope, what) {
   const el = $(id), q = k => $(id + '-' + k);
   el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog)</small></h3><p><small>${what}</small></p><div class="actions">` +
     `<select id="${id}-profile" title="Profile"><option value="lossless-full">lossless-full: verbatim source kept</option><option value="synaptic-compact">synaptic-compact: compact semantic mode</option></select>` +
     `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
+    `<label style="display:inline-flex;gap:.35em;align-items:center" title="Also measure the program against the .mmprog and micro-compact of the same commits"><input type="checkbox" id="${id}-compare" style="width:auto"> vs .mmprog</label>` +
     `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button><button id="${id}-append" disabled title="Grow the resident program by the branch's commits it does not have: its bytes stay as they are">Append new commits</button>` +
     `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
     `<input id="${id}-import" type="file" accept=".synprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
     `<select id="${id}-mode" title="Engine mode"><option value="classical">Classical</option><option value="qpu">QPU Space</option><option value="parity" selected>Parity</option><option value="all">All three</option></select>` +
-    `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Each capsule against the branch: sources byte for byte (lossless-full) or spans by hash (synaptic-compact)">Verify against the store</button></div><div id="${id}-out"></div>`;
+    `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Each capsule against the branch: sources byte for byte (lossless-full) or spans by hash (synaptic-compact)">Verify against the store</button></div>` +
+    `<details class="about syncodec"><summary>Codec options (format 3)</summary><p><small>Written in the header and kept for the program's life: Append grows it with the options it was written with. ` +
+    `The profile's default leaves an option to the engine (synaptic-compact: single-witness records, templates, derived ops rebuilt, interned tables; lossless-full: rebuilt from its sources). ` +
+    `The meaning_ids, witness spans, record ids, bound lexemes and QPU floats are exact in every codec.</small></p><div class="form">` +
+    synSel(id, 'single', 'Single-witness meanings', [['group_all', 'group_all: every meaning a group'], ['compact_single_witness', 'compact_single_witness: one record']]) +
+    synSel(id, 'frames', 'Wording frames', [['intern_templates', 'intern_templates: words or token'], ['keep_frames', 'keep_frames: the words'], ['drop_frames', 'drop_frames: ids stored']]) +
+    synSel(id, 'derived', 'Derived ops', [['rebuild', 'rebuild on load'], ['materialize', 'materialize: every op written']]) +
+    synSel(id, 'tables', 'Tables', [['interned', 'interned: one pool, deltas'], ['inline', 'inline: per segment']]) +
+    `</div><div class="actions"><button id="${id}-codecs" disabled title="Compile the branch with every codec variant: bytes, ratios, records, round trip, and parity in Classical, QPU Space and under a 64 KiB cap">Compare codecs</button></div></details><div id="${id}-out"></div>`;
   const out = html => { q('out').innerHTML = html; }, state = window.__syn[scope] = {}, ready = () => { q('run').disabled = q('verify').disabled = q('append').disabled = !syn.data; };
+  // lossless-full keeps its frames, and writes single-witness records and interned tables only when its ops are materialized.
+  const sync = () => {
+    const lossless = q('profile').value === 'lossless-full', rebuilt = q('derived').value !== 'materialize';
+    if (lossless) q('frames').value = '';
+    q('frames').disabled = lossless;
+    q('single').disabled = q('tables').disabled = lossless && rebuilt;
+  };
+  q('profile').onchange = q('derived').onchange = sync;
+  sync();
+  const spec = () => {
+    const s = { profile: q('profile').value };
+    for (const [k, key] of [['single', 'single_witness'], ['frames', 'frames'], ['derived', 'derived'], ['tables', 'tables']]) if (!q(k).disabled && q(k).value) s[key] = q(k).value;
+    if (q('compare').checked) s.compare = true;
+    return s;
+  };
   const save = env => {
     const json = q('enc').value === 'json', data = json ? JSON.stringify(env) : synBytes(env), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type: json ? 'application/json' : 'application/octet-stream' }));
@@ -1305,9 +1379,9 @@ function synPanel(id, scope, what) {
   };
   q('export').onclick = async () => {
     try {
-      const env = await store.exportSynaptic({ profile: q('profile').value }), name = save(env);
+      const sp = spec(), env = await store.exportSynaptic(sp), name = save(env);
       await synResident(synBytes(env)); ready();
-      Object.assign(state, { exported: env.telemetry });
+      Object.assign(state, { exported: env.telemetry, spec: sp });
       out(`<p><small>Exported ${env.telemetry.delta_commits} commit(s) as ${esc(name)}; it is now the resident program of Reasoning, Ask &amp; query and What if.</small></p>` + synTel(env.telemetry));
     } catch (e) { out(`<p class="warn">Export failed: ${esc(e.message)}</p>`); }
   };
@@ -1318,6 +1392,13 @@ function synPanel(id, scope, what) {
       Object.assign(state, { appended: { commits: env.appended_commits, bytes: env.appended_bytes } });
       out(`<p><small>${env.appended_commits ? `Appended ${env.appended_commits} commit(s), ${env.appended_bytes} B, as ${esc(name)}: the earlier segments are byte for byte as they were.` : 'Nothing to append: the program has every commit of the branch (a no-op).'}</small></p>` + synTel(env.telemetry));
     } catch (e) { out(`<p class="warn">Append failed: ${esc(e.message)}</p>`); }
+  };
+  q('codecs').onclick = async () => {
+    q('codecs').disabled = true;
+    out('<p><small>Compiling the branch with every codec variant and running each in Classical, QPU Space and under a 64 KiB cap…</small></p>');
+    try { const r = await store.synapticCodecs({}); state.codecs = { ok: r.ok, variants: r.variants.length }; out(synCodecs(r)); }
+    catch (x) { out(`<p class="warn">Compare failed: ${esc(x.message)}</p>`); }
+    finally { q('codecs').disabled = false; }
   };
   q('import-btn').onclick = () => q('import').click();
   q('import').onchange = async e => {
@@ -1392,7 +1473,7 @@ function synStrips() {
       (r.resolved.length ? '<p><small>Resolved:</small></p><ul>' + r.resolved.map(x => `<li><code>${esc(x)}</code></li>`).join('') + '</ul>' : ''));
   };
 }
-const synEnable = () => { for (const id of ['syn-store', 'syn-qpu']) for (const k of ['export', 'import-btn']) $(id + '-' + k).disabled = false; };
+const synEnable = () => { for (const id of ['syn-store', 'syn-qpu']) for (const k of ['export', 'import-btn', 'codecs']) $(id + '-' + k).disabled = false; };
 // For the page test: both profiles exported, run, verified; imported back (nothing new), appended to (nothing new), a damaged
 // copy and a compact import refused; the resident program reasoned, queried and branched.
 window.__synCheck = async () => {
@@ -1401,13 +1482,24 @@ window.__synCheck = async () => {
   const imp = await store.importProgram(lb), app = await store.exportSynaptic({}, lb);
   bad[bad.length >> 1] ^= 64;
   const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
+  // The codec (format 3): synaptic-compact's defaults, other options named in the header and kept on append (another refused),
+  // lossless-full written in full imported (nothing new), and the variants over the branch.
+  const D = await store.exportSynaptic({ profile: 'synaptic-compact', single_witness: 'group_all', frames: 'drop_frames', derived: 'materialize', tables: 'inline', compare: true });
+  const db = synBytes(D), dIns = await store.synaptic('inspect', db), dRun = await store.synaptic('run:parity', db), dApp = await store.exportSynaptic({}, db);
+  const Lm = await store.exportSynaptic({ derived: 'materialize' }), mImp = await store.importProgram(synBytes(Lm));
+  const cx = await store.synapticCodecs({ runs: false, variants: ['synaptic-compact', 'synaptic-compact format-2'] });
+  const codec = { compact: C.telemetry.codec, singles: C.telemetry.records.single_witness, header: dIns.header.codec, drop: D.telemetry.codec, compare: D.telemetry.compare,
+                  dropRun: dRun.match, dropAppended: dApp.appended_commits, dropSame: dApp.digest === D.digest,
+                  mismatch: await refusal(() => store.exportSynaptic({ profile: 'synaptic-compact', frames: 'drop_frames' }, cb)),
+                  materialized: Lm.telemetry.codec, materializedSingles: Lm.telemetry.records.single_witness, materializedImported: mImp.imported,
+                  codecsOk: cx.ok, codecsBytes: ['synaptic-compact', 'synaptic-compact format-2'].map(n => (cx.variants.find(v => v.variant === n) || {}).program_bytes), codecsSame: cx.variants.every(v => v.round_trip && v.meaning_ids_identical) };
   await synResident(lb);
   const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
   const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
   return { lossless: L.telemetry, compact: C.telemetry, run: run.match, runC: runC.match, verified: ver.ok, verifiedC: verC.ok, imported: imp.imported, unchanged: imp.unchanged,
            appended: app.appended_commits, appendedSame: app.digest === L.digest, refused: await refusal(() => store.synaptic('inspect', bad)),
            compactRefused: await refusal(() => store.importProgram(cb)), reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0,
-           fork: fk.error || fk.branch, forkParity: fk.parity };
+           fork: fk.error || fk.branch, forkParity: fk.parity, codec };
 };
 // QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
 // else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.
@@ -1595,6 +1687,6 @@ function adaptHtml(a) {
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); synEnable(); synStrips(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); await m.reasonLoad(store); await showStore(); await showBranches(); $('cf-new').disabled = false; $('snap-export').disabled = $('snap-import-btn').disabled = false; showRuleBuilder(); $('cap-check').disabled = $('cap-export').disabled = false; mmEnable(); synEnable(); synStrips(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>

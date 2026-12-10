@@ -1073,6 +1073,55 @@ TEST("store: synaptic programs: a lossless-full import replays every version wit
   GIT(e, "fsck", "--strict");
   rm(d); rm(e);
 }
+TEST("store: synaptic programs: each codec option exports, verifies and grows with its own options (another is refused); lossless-full written in full imports; compare and codecs over the branch") {
+  const std::string d = tmp("meaning-synx-"), e = tmp("meaning-synx2-");
+  OK(open(d), err());
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < 10; i++) put(demo[i][1], demo[i][4]);
+  const std::vector<std::string> specs = {R"({"profile":"synaptic-compact"})", R"({"profile":"synaptic-compact","frames":"drop_frames"})",
+                                          R"({"profile":"synaptic-compact","frames":"keep_frames","single_witness":"group_all"})",
+                                          R"({"profile":"synaptic-compact","derived":"materialize","tables":"inline"})", R"({"derived":"materialize"})"};
+  const std::vector<std::string> frames = {"intern_templates", "drop_frames", "keep_frames", "intern_templates", "keep_frames"};
+  std::vector<std::string> firsts;
+  for (auto& sp : specs) { firsts.push_back(program_bytes(syn_export(sp))); OK(firsts.back().size() > 12, sp + ": " + syn_export(sp).substr(0, 200)); }
+  for (size_t i = 10; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
+  for (size_t k = 0; k < specs.size(); k++) {
+    const std::string grown = program_bytes(syn_export(specs[k], firsts[k])), whole = program_bytes(syn_export(specs[k]));
+    EQS(grown.substr(0, firsts[k].size()), firsts[k], specs[k] + ": appended, its bytes kept");
+    EQS(grown, whole, specs[k] + ": appended is the program compiled whole");
+    const J v = syn_read("verify", whole);
+    EQ(at(v, "ok"), "true", specs[k] + ": " + js(v));
+    EQ(at(v, "parity"), "true", specs[k]);
+    EQS(S(syn_read("inspect", whole), "header.codec.frames"), frames[k], specs[k]);
+  }
+  OK(re(syn_export(R"({"profile":"synaptic-compact","frames":"drop_frames"})", firsts[0]), "grows only with the options it was written with"), "another option on append is refused");
+  OK(re(syn_export(R"({"tables":"sometimes"})"), "tables is one of"), syn_export(R"({"tables":"sometimes"})"));
+  OK(re(syn_export(R"({"frames":"drop_frames"})"), "keeps its wording frames"), syn_export(R"({"frames":"drop_frames"})"));
+  // The program against the branch's text and its micro-programs.
+  const J cj = parse(syn_export(R"({"profile":"synaptic-compact","compare":true})"));
+  OK(D(cj, "telemetry.compare.raw_bytes") > 0 && D(cj, "telemetry.compare.mmprog_bytes") > 0 && D(cj, "telemetry.compare.micro_compact_bytes") > 0, js(at(cj, "telemetry.compare")));
+  EQN(D(cj, "telemetry.compare.program_bytes"), D(cj, "bytes"));
+  OK(D(cj, "telemetry.records.single_witness") > 0 && D(cj, "telemetry.program_bytes") == D(cj, "bytes"), js(at(cj, "telemetry.records")));
+  // Every variant over the branch (sizes only here).
+  const char* r = store_synprog_codecs(R"({"runs":false,"variants":["synaptic-compact","synaptic-compact format-2"]})");
+  OK(r != nullptr, err());
+  const J cr = parse(r ? r : "{}");
+  EQ(at(cr, "ok"), "true", js(cr).substr(0, 600));
+  EQN(at(cr, "variants").a.size(), 2);
+  auto bytes_of = [&](const std::string& name) { for (auto& v : at(cr, "variants").a) if (v.at("variant").s == name) return v.at("program_bytes").d; return -1.0; };
+  OK(bytes_of("synaptic-compact") > 0 && bytes_of("synaptic-compact") < bytes_of("synaptic-compact format-2"), js(cr).substr(0, 600));
+  OK(store_synprog_codecs(R"({"variants":["nonsense"]})") == nullptr && re(err(), "unknown codec variant"), err());
+  // lossless-full written in full (single-witness records, interned tables) imports with the same commits.
+  const std::string lm = program_bytes(syn_export(R"({"derived":"materialize"})"));
+  close();
+  OK(open(e), err());
+  const J im = import_(lm);
+  EQN(D(im, "imported"), 16); EQN(D(im, "records_verified"), 16);
+  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
+  close();
+  GIT(e, "fsck", "--strict");
+  rm(d); rm(e);
+}
 TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing new), import, inspect, run, verify, demo") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
@@ -1111,8 +1160,283 @@ TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing 
   EQN(C(e, {"synprog", "export", "--profile", "sideways"}).rc, 2);
   Cli dm = C(e, {"synprog", "demo"});
   EQN(dm.rc, 0, dm.out.substr(0, 600));
+  // The codec options: exported with them, named in the header, kept on append (another is refused), compared.
+  const std::string cfile = d + "-compact.synprog";
+  Cli cx = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "drop_frames", "--tables", "inline", "--compare", cfile});
+  EQN(cx.rc, 0, cx.err);
+  OK(re(cx.out, "\"compare\":\\{\"raw_bytes\":[0-9]+") && re(cx.out, "\"frames\":\"drop_frames\""), cx.out.substr(0, 400));
+  Cli ci = C(d, {"synprog", "inspect", cfile});
+  EQN(ci.rc, 0); EQS(S(parse(ci.out), "header.codec.frames"), "drop_frames"); EQS(S(parse(ci.out), "header.codec.tables"), "inline");
+  EQN(C(d, {"synprog", "verify", cfile}).rc, 0);
+  Cli bad = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "keep_frames", "--append", cfile});
+  EQN(bad.rc, 1); OK(re(bad.err, "grows only with the options it was written with"), bad.err);
+  EQN(C(d, {"synprog", "export", "--frames", "sideways"}).rc, 1);
+  Cli cd = C(d, {"synprog", "codecs", "demo", "--no-runs", "--variants", "synaptic-compact,synaptic-compact format-2"});
+  EQN(cd.rc, 0, cd.out.substr(0, 400) + cd.err);
+  EQN(at(parse(cd.out), "variants").a.size(), 2);
+  Cli cbr = C(d, {"synprog", "codecs", "branch", "--variants", "synaptic-compact"});
+  EQN(cbr.rc, 0, cbr.out.substr(0, 400) + cbr.err);
+  EQ(at(parse(cbr.out), "variants.0.parity.classical_qpu_identical"), "true");
+  EQN(C(d, {"synprog", "codecs", "sideways"}).rc, 2);
   rm(d); rm(e);
   std::remove(file.c_str());
+  std::remove(cfile.c_str());
+}
+
+// meaning-cli ingest: no store, inputs and outputs streamed (src/stream.cpp); verify-capsules reads the stream a line at a time.
+TEST("store: meaning-cli ingest: a document and datasets-server answers streamed into capsules; verify-capsules; tampering refused") {
+  const std::string d = tmp("meaning-cli-ingest-"), doc = d + "/doc.txt", out = d + "/caps.jsonl", wout = d + "/caps.b64", idx = d + "/index.jsonl", rows = d + "/rows.json";
+  std::string text;
+  for (int i = 0; i < 12; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
+  write_file(doc, text);
+  Cli r = cli_({"ingest", "--out", out, "--index", idx, "--ref", "arch", "--max-segment", "512", "--commit", "c1", "--time", "7", doc});
+  EQN(r.rc, 0, r.err);
+  J s = parse(r.out);
+  EQN(D(s, "documents"), 1);
+  OK(D(s, "parts") > 2, r.out);
+  EQN(D(s, "bytes"), text.size());
+  EQS(S(s, "encoding"), "json");
+  OK(D(s, "peak_held") > 0 && D(s, "peak_held") <= (16 + 2) * 512, r.out);
+  std::string caps, ix;
+  cli::read_file(out, caps);
+  cli::read_file(idx, ix);
+  std::vector<cap::Capsule> cs;
+  std::string why;
+  OK(cap::read_set(caps, cs, why), why);
+  EQN(cs.size(), D(s, "parts"));
+  const auto il = snap_lines(ix);
+  EQN(il.size(), cs.size() + 1);  // a line per part, then the document's
+  std::string back;
+  for (size_t i = 0; i + 1 < il.size() && i < cs.size(); i++) {
+    J p = parse(il[i]);
+    char k[32];
+    snprintf(k, sizeof k, "arch#p%05zu", i);
+    EQS(S(p, "part"), k);
+    EQN(D(p, "base_offset"), back.size());
+    EQN(D(p, "base_line"), 1 + std::count(back.begin(), back.end(), '\n'));
+    const std::string part = text.substr(back.size(), (size_t)D(p, "bytes"));
+    EQS(cs[i].record, analyze_impl(part, k), "each capsule carries its part's analysis");
+    EQS(S(p, "record_id"), cs[i].record_id);
+    EQS(cs[i].commit, "c1");
+    EQN(cs[i].time, 7);
+    back += part;
+  }
+  OK(back == text, "the parts are the document");
+  J dl = parse(il.back());
+  EQS(S(dl, "document"), "arch");
+  EQS(S(dl, "sha1"), cap::sha1_hex(text));
+  EQN(D(dl, "parts"), cs.size());
+  // verify-capsules, and the same capsules as base64 wire lines (rehydrate gives every record back)
+  Cli v = cli_({"verify-capsules", out});
+  EQN(v.rc, 0, v.err);
+  J vj = parse(v.out);
+  EQN(D(vj, "capsules"), cs.size());
+  EQN(cli_({"ingest", "--wire", "--out", wout, "--ref", "arch", "--max-segment", "512", "--commit", "c1", "--time", "7", doc}).rc, 0);
+  Cli vw = cli_({"verify-capsules", wout});
+  EQN(vw.rc, 0, vw.err);
+  EQS(S(parse(vw.out), "records_sha1"), S(vj, "records_sha1"), "the same records either way");
+  std::string recs;
+  for (auto& c : cs) recs += c.record + "\n";
+  EQS(cli_({"--repo", d + "/repo", "rehydrate", wout}).out, recs);
+  // tampering: a record id, a record's bytes, a cut line
+  std::string bad = caps;
+  const size_t rid = bad.find("\"record_id\":\"") + 13;
+  bad[rid] = bad[rid] == '0' ? '1' : '0';
+  write_file(d + "/bad1.jsonl", bad);
+  Cli b1 = cli_({"verify-capsules", d + "/bad1.jsonl"});
+  EQN(b1.rc, 1);
+  OK(re(b1.err, "line 1: record does not match its record_id"), b1.err);
+  bad = caps;
+  const size_t dep = bad.find("depends on", bad.find("\n") + 1);  // in the second capsule
+  OK(dep != std::string::npos && dep < bad.find("\n", bad.find("\n") + 1));
+  if (dep != std::string::npos) bad[dep] = 'D';
+  write_file(d + "/bad2.jsonl", bad);
+  Cli b2 = cli_({"verify-capsules", d + "/bad2.jsonl"});
+  EQN(b2.rc, 1);
+  OK(re(b2.err, "line 2: "), b2.err);
+  write_file(d + "/bad3.jsonl", caps.substr(0, caps.size() - 40));
+  EQN(cli_({"verify-capsules", d + "/bad3.jsonl"}).rc, 1);
+  // datasets-server answers: each row's text a document R/<row_idx>, its other fields in the index
+  write_file(rows, "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":" + jquote(ARCH) + ",\"id\":\"u0\",\"token_count\":30}},{\"row_idx\":5,\"row\":{\"text\":\"Ledger DB uses Disk\\u00e9.\",\"id\":\"u5\"}}]}");
+  Cli rr = cli_({"ingest", "--rows", "--ref", "fw", "--out", out, "--index", idx, rows});
+  EQN(rr.rc, 0, rr.err);
+  EQN(D(parse(rr.out), "documents"), 2);
+  EQN(D(parse(rr.out), "answers"), 1);
+  cli::read_file(out, caps);
+  cli::read_file(idx, ix);
+  cs.clear();
+  OK(cap::read_set(caps, cs, why), why);
+  EQN(cs.size(), 2);
+  if (cs.size() == 2) {
+    EQS(cs[0].record, analyze_impl(ARCH, "fw/0"));
+    EQS(cs[1].record, analyze_impl("Ledger DB uses Disk\xc3\xa9.", "fw/5"));
+  }
+  OK(contains(ix, "{\"document\":\"fw/5\",\"doc\":1,\"bytes\":22,\"lines\":1,\"parts\":1,\"sha1\":\"" + cap::sha1_hex("Ledger DB uses Disk\xc3\xa9.") + "\",\"meta\":{\"id\":\"u5\"}}"), ix);
+  write_file(rows, "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":\"Ledger DB uses Di");
+  Cli tr = cli_({"ingest", "--rows", "--out", out, rows});
+  EQN(tr.rc, 1);
+  OK(re(tr.err, "truncated"), tr.err);
+  // usage errors
+  EQN(cli_({"ingest", doc}).rc, 2);
+  EQN(cli_({"ingest", "--out", out, "--ref", "x", doc, doc}).rc, 2);
+  EQN(cli_({"ingest", "--out", out, "--frobnicate", doc}).rc, 2);
+  EQN(cli_({"ingest", "--out", out, d + "/nope.txt"}).rc, 1);
+  EQN(cli_({"verify-capsules"}).rc, 2);
+  rm(d);
+}
+
+
+// Streams documents into the store as meaning.js's store.ingest does, `chunk` bytes at a time; the summary (or null).
+J ingest(const std::vector<std::pair<std::string, std::string>>& docs, const std::string& options, size_t chunk = 100) {
+  if (store_ingest_begin(options.c_str()) < 0) return J();
+  for (auto& d : docs) {
+    if (store_ingest_doc(d.first.c_str()) < 0) return J();
+    for (size_t i = 0; i < d.second.size(); i += chunk) store_ingest_chunk(d.second.data() + i, (int)std::min(chunk, d.second.size() - i));
+    store_ingest_doc_end("");
+  }
+  const char* p = store_ingest_end();
+  return p ? parse(p) : J();
+}
+
+TEST("store: ingest: documents streamed into the branch part by part, each part a version, committed in batches; their capsules are the branch's; capsule-check holds; again is unchanged") {
+  const std::string d = tmp("meaning-ingest-");
+  OK(open(d), err());
+  std::string text;
+  for (int i = 0; i < 40; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
+  const std::string note = "Ledger DB depends on Archive Store.";
+  J s = ingest({{"arch", text}, {"notes/a", note}}, "{\"max_segment\":512,\"commit_bytes\":1024}");
+  EQN(D(s, "documents"), 2);
+  const size_t parts = (size_t)D(s, "parts");
+  OK(parts > 4, jstr(s));
+  EQN(D(s, "stored"), parts); EQN(D(s, "unchanged"), 0); EQN(D(s, "bytes"), text.size() + note.size());
+  EQN(D(s, "max_segment"), 512); EQN(D(s, "commit_bytes"), 1024); EQN(D(s, "listed"), parts);
+  const J& commits = at(s, "commits");
+  OK(commits.a.size() > 1 && commits.a.size() < parts, "parts are committed together, " + std::to_string(commits.a.size()) + " commits");
+  EQS(S(s, "head"), GIT(d, "rev-parse", "HEAD"));
+  EQS(commits.a.back().s, S(s, "head"));
+  EQN(std::stoul(GIT(d, "rev-list", "--count", "HEAD")), commits.a.size());
+  GIT(d, "fsck", "--strict");
+  // Each part is a version of its own ref with its bytes and its analysis, as a put of the part would store it.
+  std::string back;
+  for (size_t i = 0; i + 1 < parts; i++) {
+    char k[32];
+    snprintf(k, sizeof k, "arch#p%05zu", i);
+    const J& c = at(s, "capsules." + std::to_string(i));
+    EQS(S(c, "part"), k); EQS(S(c, "ref"), "arch"); EQN(D(c, "index"), i); EQN(D(c, "base_offset"), back.size());
+    const std::string part = S(source(k));
+    EQN(D(c, "bytes"), part.size());
+    EQS(jstr(get(k)), jstr(parse(analyze_impl(part, k))), k);
+    EQN(log(k).size(), 1);
+    EQS(log(k)[0].commit, S(c, "commit"));
+    OK(includes(commits, S(c, "commit")), S(c, "commit"));
+    back += part;
+  }
+  OK(back == text, "the parts are the document");
+  EQS(S(source("notes/a")), note);
+  EQS(S(s, "capsules." + std::to_string(parts - 1) + ".part"), "notes/a");
+  // The capsules made as the parts were committed are the branch's: the same capsules, commit by commit (within a commit
+  // the branch lists them in tree order), and the round trip holds.
+  const auto ls = nonempty(out(store_capsules(0)));
+  EQN(ls.size(), parts + 1);
+  std::vector<std::string> branch_caps, ingest_caps;
+  for (size_t i = 1; i < ls.size(); i++) {
+    cap::Capsule c;
+    std::string why;
+    OK(cap::verify_json(ls[i], c, why), why);
+    branch_caps.push_back(c.commit + " " + c.id + " " + c.record_id);
+    const J& x = at(s, "capsules." + std::to_string(i - 1));
+    ingest_caps.push_back(S(x, "commit") + " " + S(x, "capsule_id") + " " + S(x, "record_id"));
+  }
+  EQJ(jstrs(sorted(ingest_caps)), jstrs(sorted(branch_caps)));
+  J ck = parse(out(store_capsule_check()));
+  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQ(at(ck, "problems"), "[]");
+  EQN(D(ck, "versions"), parts); EQN(D(ck, "git_blob_ids"), parts);
+  // The reasoner loads the ingested parts like any other versions.
+  EQN(D(reason_load(), "sources"), parts);
+  // Again: nothing new, no commit. One part changed (same length, so the cuts stay): one version, one commit.
+  J again = ingest({{"arch", text}, {"notes/a", note}}, "{\"max_segment\":512,\"commit_bytes\":1024}", 7);
+  EQN(D(again, "stored"), 0); EQN(D(again, "unchanged"), parts); EQN(at(again, "commits").a.size(), 0);
+  EQS(S(again, "head"), S(s, "head")); OK(!has(again, "capsules.0.commit") || at(again, "capsules.0.commit").t == 'n', jstr(again));
+  std::string edited = text;
+  const size_t at3 = edited.find("Part 3.") + 5;
+  edited[at3] = '4';
+  J one = ingest({{"arch", edited}}, "{\"max_segment\":512}");
+  EQN(D(one, "stored"), 1); EQN(D(one, "unchanged"), parts - 2); EQN(at(one, "commits").a.size(), 1);
+  EQN(nonempty(out(store_capsules(0))).size(), parts + 2);
+  // A ref that comes twice before a commit: the earlier version is committed first, so both are versions.
+  J dup = ingest({{"dup", "Ledger DB uses Disk A."}, {"dup", "Ledger DB uses Disk B."}}, "");
+  EQN(D(dup, "stored"), 2); EQN(at(dup, "commits").a.size(), 2);
+  EQN(log("dup").size(), 2);
+  EQS(S(source("dup")), "Ledger DB uses Disk B.");
+  // Errors: no store, calls out of order.
+  close();
+  EQN(store_ingest_begin(""), -1);
+  OK(open(d), err());
+  EQN(store_ingest_chunk("x", 1), -1);
+  OK(store_ingest_end() == nullptr);
+  EQN(store_ingest_begin("[1]"), -1);
+  close();
+  rm(d);
+}
+
+TEST("store: meaning-cli ingest --store: parts committed into the repository; their capsules are `capsules`; capsule-check; again adds nothing") {
+  const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", out = d + "/caps.jsonl", idx = d + "/index.jsonl";
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  std::string text;
+  for (int i = 0; i < 40; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
+  write_file(doc, text);
+  Cli r = C({"ingest", "--store", "--commit-bytes", "1024", "--max-segment", "512", "--ref", "arch", "--out", out, "--index", idx, doc});
+  EQN(r.rc, 0, r.err);
+  J s = parse(r.out);
+  const size_t parts = (size_t)D(s, "parts");
+  OK(parts > 4, r.out);
+  EQN(D(s, "capsules"), parts);
+  EQN(D(s, "store.stored"), parts); EQN(D(s, "store.unchanged"), 0);
+  OK(at(s, "store.commits").a.size() > 1, r.out);
+  EQS(S(s, "store.head"), GIT(repo, "rev-parse", "HEAD"));
+  std::string caps, ix;
+  cli::read_file(out, caps);
+  cli::read_file(idx, ix);
+  const auto ls = nonempty(C({"capsules"}).out);
+  EQN(ls.size(), parts + 1);
+  std::vector<std::string> branch_caps(ls.begin() + (ls.empty() ? 0 : 1), ls.end());
+  EQJ(jstrs(sorted(nonempty(caps))), jstrs(sorted(branch_caps)), "--out gets the capsules `capsules` gives, in the parts' order");
+  const auto il = snap_lines(ix);
+  EQN(il.size(), parts + 1);
+  for (size_t i = 0; i < parts && i < il.size(); i++) OK(includes(at(s, "store.commits"), S(parse(il[i]), "commit")), il[i]);
+  J ck = parse(C({"capsule-check"}).out);
+  EQJ(at(ck, "lossless"), boolean(true)); EQN(D(ck, "versions"), parts);
+  EQN(cli_({"verify-capsules", out}).rc, 0);
+  // Again: nothing stored, no commit, no capsule (each part's index line says so).
+  Cli a = C({"ingest", "--store", "--max-segment", "512", "--ref", "arch", "--index", idx, doc});
+  EQN(a.rc, 0, a.err);
+  J aj = parse(a.out);
+  EQN(D(aj, "store.stored"), 0); EQN(D(aj, "store.unchanged"), parts); EQN(at(aj, "store.commits").a.size(), 0); EQN(D(aj, "capsules"), 0);
+  cli::read_file(idx, ix);
+  OK(contains(snap_lines(ix)[0], "\"commit\":null"), snap_lines(ix)[0]);
+  // --rows into the store: each row a document of its own.
+  write_file(d + "/rows.json", "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":" + jquote(ARCH) + "}},{\"row_idx\":5,\"row\":{\"text\":\"Ledger DB uses Disk A.\"}}]}");
+  Cli rr = C({"ingest", "--store", "--rows", "--ref", "fw", d + "/rows.json"});
+  EQN(rr.rc, 0, rr.err);
+  EQN(D(parse(rr.out), "store.stored"), 2);
+  EQS(C({"source", "fw/5"}).out, "Ledger DB uses Disk A.");
+  // `capsules` writes the branch's capsules as they are made, a block of 16 at a time: over many blocks, the same bytes
+  // as the store's whole capsule set, as JSON Lines and as wire.
+  Cli small = C({"ingest", "--store", "--max-segment", "64", "--ref", "small", doc});
+  EQN(small.rc, 0, small.err);
+  OK(D(parse(small.out), "parts") > 64, small.out);
+  const std::string jl = C({"capsules"}).out;
+  EQN(C({"capsules", "--wire", d + "/caps.bin"}).rc, 0);
+  std::string wb;
+  cli::read_file(d + "/caps.bin", wb);
+  OK(open(repo), err());
+  EQS(store_test::out(store_capsules(0)), jl);
+  EQS(store_test::out(store_capsules(1)), wb);
+  close();
+  OK(nonempty(jl).size() > 128, std::to_string(nonempty(jl).size()));
+  // Usage: the capsules' commit and time are the store's.
+  EQN(C({"ingest", "--store", "--commit", "c1", doc}).rc, 2);
+  rm(d);
 }
 
 }  // namespace store_test

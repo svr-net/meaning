@@ -475,9 +475,13 @@ TEST("reason: actors: parallel ingest_batch equals serial ingest; bench is deter
   for (int i = 0; i < 3; i++) EQJ(batch[i + 1], serial[i]);
   auto bp = run({{"bench", "2000"}, {"perf"}});
   const J &b = bp[0], &p = bp[1];
-  EQJ(at(b, "identical"), boolean(true)); EQN(at(b, "runs").a.size(), 2); OK(D(b, "runs.0.messages") > 0 && D(b, "runs.0.messages") == D(b, "runs.1.messages"));
-  EQN(D(p, "sent"), D(p, "handled")); OK(D(p, "activations") >= 1 && D(p, "activations") <= 256);
-  OK(some(at(p, "ops"), [](const J& o) { return S(o, "op") == "traverse" && D(o, "messages") > 0; }));
+  // Both modes make the same fused launches of the same chunks; only the pool schedules helper actors (with workers).
+  EQJ(at(b, "identical"), boolean(true)); EQN(at(b, "runs").a.size(), 2); EQN(D(b, "runs.0.messages"), 0);
+  EQN(D(b, "runs.0.launches"), D(b, "runs.1.launches")); EQN(D(b, "runs.0.chunks"), D(b, "runs.1.chunks"));
+  const bool pool = D(p, "workers") > 0;
+  OK(pool ? D(b, "runs.0.launches") > 0 && D(b, "runs.1.messages") > 0 : D(b, "runs.1.messages") == 0, jstr(b));
+  OK(D(p, "handled") <= D(p, "sent") && D(p, "chunks") >= D(p, "caller_chunks"), jstr(p));  // a helper may run after its launch is done
+  OK(some(at(p, "ops"), [&](const J& o) { return S(o, "op") == "traverse" && (pool ? D(o, "launches") > 0 : D(o, "launches") == 0); }), jstr(at(p, "ops")));
 }
 TEST("reason: unix times and large offsets survive exactly (no %g rounding)") {
   const long now = 1733400123;

@@ -326,12 +326,98 @@ struct Tradeoff { std::vector<std::string> opts, affects; std::string fidelity, 
 struct Evidence { std::string kind, name, claim; };
 struct ActorRef { std::string name, role; };  // name: the canonical entity name when the actor is an entity, else as written
 const long kForever = LONG_MAX;  // until: never retired (long is 32 bits in wasm32)
+// A short value many statements share (a kind, status, date, source, commit, context, modality or negation): each distinct
+// value is kept once, for the life of the process, and a statement holds a pointer to it (8 bytes, where a string is 32 and
+// its own copy). It reads as the string it holds; two atoms are equal when they point to the same value.
+class Atom {
+  const std::string* p_;
+  static const std::string* intern(const std::string& s) {
+    static const std::string none;
+    if (s.empty()) return &none;
+    static std::mutex mu;
+    static auto* pool = new std::unordered_set<std::string>();
+    std::lock_guard<std::mutex> lock(mu);
+    return &*pool->insert(s).first;
+  }
+ public:
+  Atom() : p_(intern(std::string())) {}
+  Atom(const std::string& s) : p_(intern(s)) {}
+  Atom(const char* s) : p_(intern(s)) {}
+  Atom& operator=(const std::string& s) { p_ = intern(s); return *this; }
+  Atom& operator=(const char* s) { p_ = intern(s); return *this; }
+  operator const std::string&() const { return *p_; }
+  const std::string& str() const { return *p_; }
+  bool empty() const { return p_->empty(); }
+  size_t size() const { return p_->size(); }
+  const char* c_str() const { return p_->c_str(); }
+  const char* data() const { return p_->data(); }
+  char operator[](size_t i) const { return (*p_)[i]; }
+  std::string::const_iterator begin() const { return p_->begin(); }
+  std::string::const_iterator end() const { return p_->end(); }
+  std::string substr(size_t pos = 0, size_t n = std::string::npos) const { return p_->substr(pos, n); }
+  size_t find(const std::string& x, size_t pos = 0) const { return p_->find(x, pos); }
+  size_t find(char c, size_t pos = 0) const { return p_->find(c, pos); }
+  size_t rfind(const std::string& x, size_t pos = std::string::npos) const { return p_->rfind(x, pos); }
+  int compare(const std::string& x) const { return p_->compare(x); }
+  int compare(size_t pos, size_t n, const std::string& x) const { return p_->compare(pos, n, x); }
+  int compare(size_t pos, size_t n, const char* x) const { return p_->compare(pos, n, x); }
+  friend bool operator==(const Atom& a, const Atom& b) { return a.p_ == b.p_; }
+  friend bool operator!=(const Atom& a, const Atom& b) { return a.p_ != b.p_; }
+  friend bool operator<(const Atom& a, const Atom& b) { return *a.p_ < *b.p_; }
+};
+inline bool operator==(const Atom& a, const std::string& b) { return a.str() == b; }
+inline bool operator==(const std::string& a, const Atom& b) { return a == b.str(); }
+inline bool operator==(const Atom& a, const char* b) { return a.str() == b; }
+inline bool operator==(const char* a, const Atom& b) { return b.str() == a; }
+inline bool operator!=(const Atom& a, const std::string& b) { return a.str() != b; }
+inline bool operator!=(const std::string& a, const Atom& b) { return a != b.str(); }
+inline bool operator!=(const Atom& a, const char* b) { return a.str() != b; }
+inline bool operator!=(const char* a, const Atom& b) { return b.str() != a; }
+inline bool operator<(const Atom& a, const std::string& b) { return a.str() < b; }
+inline bool operator<(const std::string& a, const Atom& b) { return a < b.str(); }
+inline std::string operator+(const Atom& a, const std::string& b) { return a.str() + b; }
+inline std::string operator+(const std::string& a, const Atom& b) { return a + b.str(); }
+inline std::string operator+(const Atom& a, const char* b) { return a.str() + b; }
+inline std::string operator+(const char* a, const Atom& b) { return a + b.str(); }
+inline std::string operator+(const Atom& a, char b) { return a.str() + b; }
+inline std::string operator+(char a, const Atom& b) { return a + b.str(); }
+inline std::string operator+(std::string&& a, const Atom& b) { a += b.str(); return std::move(a); }
+// A statement's scope, shared: most statements have none, and none is a null pointer (8 or 16 bytes, not nine strings).
+class ScopeRef {
+  std::shared_ptr<const Scope> p_;
+ public:
+  ScopeRef() = default;
+  ScopeRef(const Scope& s) { *this = s; }
+  ScopeRef& operator=(const Scope& s) {
+    const bool none = s.time.empty() && s.region.empty() && s.env.empty() && s.pop.empty() && s.cond.empty() && s.client.empty() && s.phase.empty() &&
+                      s.regime.empty() && s.bottleneck.empty();
+    p_ = none ? nullptr : std::make_shared<const Scope>(s);
+    return *this;
+  }
+  const Scope& get() const { static const Scope none; return p_ ? *p_ : none; }
+  operator const Scope&() const { return get(); }
+  const Scope* operator->() const { return &get(); }
+  const std::string& operator->*(std::string Scope::*d) const { return get().*d; }
+  const std::string& operator->*(const std::string Scope::*d) const { return get().*d; }
+};
+// A statement's provenance: its source's name (interned) and where in it, as the record gave them; written as the JSON it
+// was read as when asked (json()), so no statement holds that text.
+struct ProvRef {
+  Atom ref;
+  double line = 0, offset = 0, length = 0;
+  bool set = false;
+  std::string json() const;
+};
 struct Fact {
-  std::string id, kind, text, status, valid_from, source, commit, prov;
-  std::string ctx = "default";        // the context of its source (analyzer 8; older records: default)
-  std::string modality = "observed";  // schema 1 records: decided for decisions, caveat for caveats, observed otherwise
-  std::string negation;               // schema 3: not, never or no_longer when the statement denies; "" asserts (older schemas: "")
-  Scope scope;
+  std::string id;
+  Atom kind;
+  std::string text;
+  Atom status, valid_from, source, commit;
+  ProvRef prov;
+  Atom ctx = "default";        // the context of its source (analyzer 8; older records: default)
+  Atom modality = "observed";  // schema 1 records: decided for decisions, caveat for caveats, observed otherwise
+  Atom negation;               // schema 3: not, never or no_longer when the statement denies; "" asserts (older schemas: "")
+  ScopeRef scope;
   double conf = 0;
   long time = 0, seq = 0;  // seq: the record version it came from (KB::seq when it was added)
   long until = kForever;   // the record version that retired it (a later version of its source)
@@ -358,7 +444,13 @@ struct Edge {
   bool neg() const { return !negation.empty(); }
   mutable std::string hop[2];  // traverse hop JSON, subject->object and object->subject: formatted once (add_alias clears)
 };
-struct Item { std::string id, kind, text; };
+// A version's item: a statement, by its place in the knowledge's facts (its id, kind and text are the fact's, not copied), or
+// a relation, with its id and text as they read when it was added (an alias may rename its ends later).
+struct Item {
+  std::string id, text;  // a relation's; empty for a statement
+  Atom kind;
+  long fact = -1;
+};
 struct Ver { std::string commit; long time; std::vector<Item> items; long seq = 0; };
 // Adjacency of the current edges with some predicates, in one direction: node names and, per node, (edge index, neighbour)
 // in edge order, as one flat array (CSR: node n's pairs are nbr[off[n] .. off[n+1])). Built once and reused by every traverse
@@ -682,6 +774,17 @@ std::string prov_json(const J& p, const std::string& ref) {
   return "{\"source_ref\":" + q(p.at("source_ref").t == 's' ? p.at("source_ref").s : ref) + ",\"line\":" + num(p.at("line").d) +
          ",\"offset\":" + num(p.at("offset").d) + ",\"length\":" + num(p.at("length").d) + "}";
 }
+ProvRef prov_of(const J& p, const std::string& ref) {
+  ProvRef r;
+  r.ref = p.at("source_ref").t == 's' ? p.at("source_ref").s : ref;
+  r.line = p.at("line").d; r.offset = p.at("offset").d; r.length = p.at("length").d;
+  r.set = true;
+  return r;
+}
+std::string ProvRef::json() const {
+  if (!set) return "";
+  return "{\"source_ref\":" + q(ref) + ",\"line\":" + num(line) + ",\"offset\":" + num(offset) + ",\"length\":" + num(length) + "}";
+}
 
 void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   const std::string ref = r.at("source").at("ref").s, applies = r.at("source").at("applies").s;
@@ -705,6 +808,11 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   for (auto& e : r.at("entities").a) if (e.t == 'o') id_names[e.at("id").s] = e.at("name").s;
   static const char* sections[][2] = {{"claims", "claim"}, {"decisions", "decision"}, {"caveats", "caveat"}};
   std::unordered_map<std::string, size_t> removed_at;  // a diff's removed lines: id -> its fact (never current)
+  // Room for the record's statements, grown by a quarter at a time rather than doubled: a Fact is large, and a doubled array
+  // of a large knowledge base is mostly empty.
+  size_t adding = r.at("removed").a.size();
+  for (auto& sec : sections) adding += r.at(sec[0]).a.size();
+  if (kb.facts.size() + adding > kb.facts.capacity()) kb.facts.reserve(std::max(kb.facts.size() + adding, kb.facts.capacity() + kb.facts.capacity() / 4 + 64));
   for (int pass = 0; pass < 4; pass++) {
     const char* const* sec = pass ? sections[pass - 1] : nullptr;
     static const char* const removed_sec[2] = {"removed", "claim"};
@@ -713,7 +821,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       Fact f;
       f.id = c.at("id").s; f.kind = sec[1]; f.text = c.at("claim").s; f.conf = c.at("confidence").d; f.status = c.at("status").s;
       f.valid_from = c.at("valid_from").s.empty() ? applies : c.at("valid_from").s;
-      f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_json(c.at("provenance"), ref);
+      f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_of(c.at("provenance"), ref);
       f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
       const J& sc = c.at("scope");
       f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
@@ -768,7 +876,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
         auto it = removed_at.find(c.at("supersedes").s);
         if (it != removed_at.end()) kb.diff_links.push_back({it->second, kb.facts.size()});
       }
-      v.items.push_back({f.id, f.kind, f.text});
+      v.items.push_back({"", "", f.kind, (long)kb.facts.size()});
       lf.push_back(kb.facts.size());
       kb.facts.push_back(std::move(f));
     }
@@ -782,7 +890,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
     if (!x.at("modality").s.empty()) e.modality = x.at("modality").s;
     if (x.at("polarity").s == "negative") e.negation = x.at("negation").s.empty() ? "not" : x.at("negation").s;
     for (auto& m : x.at("match").a) e.match.push_back(m.s);
-    v.items.push_back({e.id, "relationship", e.subj + (e.neg() ? " not " : " ") + e.pred + " " + e.obj});
+    v.items.push_back({e.id, e.subj + (e.neg() ? " not " : " ") + e.pred + " " + e.obj, "relationship"});
     le.push_back(kb.edges.size());
     kb.edges.push_back(std::move(e));
   }
@@ -795,7 +903,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
 std::string ev(const std::string& id, const std::string& src, const std::string& commit, const std::string& prov) {
   return "{\"id\":" + q(id) + ",\"source_ref\":" + q(src) + ",\"commit\":" + q(commit) + ",\"provenance\":" + prov + "}";
 }
-std::string ev(const Fact& f) { return ev(f.id, f.source, f.commit, f.prov); }
+std::string ev(const Fact& f) { return ev(f.id, f.source, f.commit, f.prov.json()); }
 std::string ev(const Edge& e) { return ev(e.id, e.source, e.commit, e.prov); }
 std::string strs(const std::vector<std::string>& v) {
   std::vector<std::string> o;
@@ -829,7 +937,7 @@ std::string js(const Fact& f) {
   return "{\"id\":" + q(f.id) + ",\"kind\":" + q(f.kind) + ",\"text\":" + q(f.text) + ",\"confidence\":" + num(f.conf) + ",\"status\":" + q(f.status) +
          ",\"modality\":" + q(f.modality) + extras_json(f) + ",\"scope\":" + scope_json(f.scope) +
          ",\"entities\":" + strs(f.ents) + ",\"context\":" + q(f.ctx) + ",\"source_ref\":" + q(f.source) + ",\"commit\":" + q(f.commit) + ",\"time\":" + num((double)f.time) +
-         ",\"provenance\":" + f.prov + "}";
+         ",\"provenance\":" + f.prov.json() + "}";
 }
 std::string polarity_json(const Edge& e) { return ",\"polarity\":" + std::string(e.neg() ? "\"negative\",\"negation\":" + q(e.negation) : "\"positive\""); }
 std::string js(const Edge& e) {
@@ -864,12 +972,12 @@ Sel query(KB& kb, const QueryArgs& a) {
 }
 
 // Op timers for the page's performance diagnostics.
-struct OpStat { uint64_t calls = 0, ns = 0, msgs = 0; };
+struct OpStat { uint64_t calls = 0, ns = 0, msgs = 0, launches = 0; };  // msgs: helper actors scheduled
 std::map<std::string, OpStat>& opstats() { static std::map<std::string, OpStat> m; return m; }
 struct Timer {
   const char* name;
   std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-  uint64_t sent0 = actor::stats().sent.load();
+  uint64_t sent0 = actor::stats().sent.load(), launches0 = actor::stats().launches.load();
   explicit Timer(const char* n) : name(n) {}
   ~Timer() {
     if (actor::in_kernel()) return;  // op timings are kept by the caller's thread only (the map is not shared)
@@ -877,6 +985,7 @@ struct Timer {
     o.calls++;
     o.ns += (uint64_t)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     o.msgs += actor::stats().sent.load() - sent0;
+    o.launches += actor::stats().launches.load() - launches0;
   }
 };
 
@@ -914,7 +1023,7 @@ long day_of(const std::string& t) {
 }
 // The time slice a statement speaks about: its scope's time_window when it states one, else the year of its record's date
 // (document dates are coarse context, so two documents from the same year speak about the same slice).
-std::string slice(const Fact& f) { return !f.scope.time.empty() ? f.scope.time : f.valid_from.substr(0, 4); }
+std::string slice(const Fact& f) { return !f.scope->time.empty() ? f.scope->time : f.valid_from.substr(0, 4); }
 // Same slice when either is unknown or one contains the other (2025 contains 2025-Q3 and 2025-03).
 bool same_slice(const std::string& a, const std::string& b) {
   auto start = [](const std::string& x) { return x.substr(0, x.find("..")); };
@@ -974,7 +1083,7 @@ struct Scan { std::vector<Conf> conflicts; std::vector<Override> overrides; std:
 
 // The inference slice: execution phase and workload regime. Two figures meet only in the same slice: a decode throughput never
 // overrides or contradicts a prefill latency, and a figure for no stated phase is not one for a stated phase.
-bool same_regime(const Fact& a, const Fact& b) { return a.scope.phase == b.scope.phase && a.scope.regime == b.scope.regime; }
+bool same_regime(const Fact& a, const Fact& b) { return a.scope->phase == b.scope->phase && a.scope->regime == b.scope->regime; }
 // The conflict type (kernel CLASSIFY): bit 0 both assert, 1 same regime, then per scope dimension i (region, environment,
 // client, population, condition) bit 2+2i the values differ and bit 3+2i both are set. Output: bits 0-1 the type (0 direct,
 // 1 scope_overlap, 2 scope_conditional, 3 modality), bit 2 unresolved (a contradiction rather than a context difference).
@@ -994,7 +1103,7 @@ void classify(Conf& c) {
   const char* names[] = {"region", "environment", "client", "population", "condition"};
   uint32_t x = bit(both, 0) | bit(regime, 1);
   for (int i = 0; i < 5; i++) {
-    const std::string &u = c.a->scope.*dims[i], &v = c.b->scope.*dims[i];
+    const std::string &u = c.a->scope->*dims[i], &v = c.b->scope->*dims[i];
     x |= bit(u != v, 2 + 2 * i) | bit(!u.empty() && !v.empty(), 3 + 2 * i);
   }
   const uint32_t o = qr::decide(qr::CLASSIFY, x, classify_rule);
@@ -1003,11 +1112,11 @@ void classify(Conf& c) {
   c.unresolved = qr::at(o, 2);
   if (!both) return;
   if (!regime) {  // what differs: the slice
-    if (c.a->scope.phase != c.b->scope.phase) c.diff.push_back({"phase", c.a->scope.phase, c.b->scope.phase});
-    if (c.a->scope.regime != c.b->scope.regime) c.diff.push_back({"regime", c.a->scope.regime, c.b->scope.regime});
+    if (c.a->scope->phase != c.b->scope->phase) c.diff.push_back({"phase", c.a->scope->phase, c.b->scope->phase});
+    if (c.a->scope->regime != c.b->scope->regime) c.diff.push_back({"regime", c.a->scope->regime, c.b->scope->regime});
     return;
   }
-  for (int i = 0; i < 5; i++) if (c.a->scope.*dims[i] != c.b->scope.*dims[i]) c.diff.push_back({names[i], c.a->scope.*dims[i], c.b->scope.*dims[i]});
+  for (int i = 0; i < 5; i++) if (c.a->scope->*dims[i] != c.b->scope->*dims[i]) c.diff.push_back({names[i], c.a->scope->*dims[i], c.b->scope->*dims[i]});
 }
 
 // The pair decision (kernel PAIR): bit 0 they share an entity, 1 their signs differ, 2 their figures differ, 3 both assert,
@@ -1111,9 +1220,9 @@ Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   std::vector<std::vector<Conf>> per(cur.size());
   std::vector<std::vector<Override>> ovr(cur.size());
   ConfJob job{&cur, &buckets, &per, &ovr};
-  std::atomic<long> done{0};
-  for (size_t b = 0; b < buckets.size(); b++) if (buckets[b].size() > 1) actor::send(b, conf_scan, &job, b, 0, &done);
-  actor::wait(done);
+  std::vector<size_t> multi;  // the buckets with something to compare, scanned in one fused launch (each writes its own slots)
+  for (size_t b = 0; b < buckets.size(); b++) if (buckets[b].size() > 1) multi.push_back(b);
+  actor::parallel_for(multi.size(), 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) conf_scan(&job, multi[i], 0); });
   Scan out;  // slot order == the sequential order, so results are deterministic
   for (auto& v : per) out.conflicts.insert(out.conflicts.end(), v.begin(), v.end());
   for (auto& v : ovr) out.overrides.insert(out.overrides.end(), v.begin(), v.end());
@@ -1125,15 +1234,30 @@ Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
 // so after an ingest only the buckets that gained or lost a fact are scanned again; the others keep their results. Results are
 // kept by fact index (the facts vector may move as it grows) and put in the order a full scan gives: by the first fact's index,
 // then the pair order within its bucket (each fact is in one bucket), then the contradicts edges.
+// A bucket's key: the 128-bit hash of its skeleton key (two 64-bit mixes), so no bucket holds its key's text.
+struct Key128 {
+  uint64_t a = 0, b = 0;
+  bool operator==(const Key128& o) const { return a == o.a && b == o.b; }
+  bool operator<(const Key128& o) const { return a != o.a ? a < o.a : b < o.b; }
+};
+struct Key128Hash { size_t operator()(const Key128& k) const { return (size_t)(k.a ^ (k.b * 0x9e3779b97f4a7c15ULL)); } };
+Key128 key128(const std::string& s) {
+  Key128 k{1469598103934665603ULL, 0x6a09e667f3bcc909ULL};
+  for (unsigned char c : s) { k.a = (k.a ^ c) * 1099511628211ULL; k.b = (k.b + c + 1) * 0xff51afd7ed558ccdULL; k.b ^= k.b >> 31; }
+  return k;
+}
 struct ScanState {
-  struct Bucket {
-    std::vector<int> members;              // current facts with this skeleton, ascending index
+  struct Found {
     std::vector<Conf> confs;               // with (a, b, slot) fact indices
     std::vector<std::array<int, 3>> cidx;
     std::vector<Override> ovr;             // with (older, newer, slot)
     std::vector<std::array<int, 3>> oidx;
   };
-  std::unordered_map<std::string, Bucket> buckets;
+  struct Bucket {
+    std::vector<int> members;     // current facts with this skeleton, ascending index
+    std::unique_ptr<Found> found;  // what its pairs gave (most buckets hold one fact and find nothing)
+  };
+  std::unordered_map<Key128, Bucket, Key128Hash> buckets;
   size_t nfacts = 0;         // facts the buckets account for
   std::vector<int> retired;  // facts made non-current since
 };
@@ -1147,7 +1271,7 @@ const Scan& scan(KB& kb) {
   Timer timer("conflicts");
   auto& st = kb.d.scan_state;
   auto skel = [](Fact& f) { if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; } return bucket_key(f); };
-  std::set<std::string> dirty;
+  std::set<Key128> dirty;
   if (!st) st = std::make_shared<ScanState>();
   actor::parallel_for(kb.facts.size() - std::min(st->nfacts, kb.facts.size()), 128, [&](size_t b, size_t e) {  // new facts' skeletons
     for (size_t i = st->nfacts + b; i < st->nfacts + e; i++) { Fact& f = kb.facts[i]; if (f.current && f.kind != "caveat" && !f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; } }
@@ -1155,7 +1279,7 @@ const Scan& scan(KB& kb) {
   for (int i : st->retired) {
     Fact& f = kb.facts[i];
     if (!f.sk_ok) continue;  // never scanned
-    auto it = st->buckets.find(bucket_key(f));
+    auto it = st->buckets.find(key128(bucket_key(f)));
     if (it == st->buckets.end()) continue;
     auto& m = it->second.members;
     auto pos = std::lower_bound(m.begin(), m.end(), i);
@@ -1164,7 +1288,7 @@ const Scan& scan(KB& kb) {
   for (size_t i = st->nfacts; i < kb.facts.size(); i++) {
     Fact& f = kb.facts[i];
     if (!f.current || f.kind == "caveat") continue;  // caveats are context, never compared
-    const std::string k = skel(f);
+    const Key128 k = key128(skel(f));
     st->buckets[k].members.push_back((int)i);
     dirty.insert(k);
   }
@@ -1178,7 +1302,7 @@ const Scan& scan(KB& kb) {
   for (auto& k : dirty) {
     auto it = st->buckets.find(k);
     auto& b = it->second;
-    b.confs.clear(); b.cidx.clear(); b.ovr.clear(); b.oidx.clear();
+    b.found.reset();
     if (b.members.empty()) { st->buckets.erase(it); continue; }
     if (b.members.size() < 2) continue;
     std::vector<int> j;
@@ -1189,21 +1313,23 @@ const Scan& scan(KB& kb) {
   std::vector<std::vector<Conf>> per(cur.size());
   std::vector<std::vector<Override>> ovr(cur.size());
   ConfJob job{&cur, &jobs, &per, &ovr};
-  std::atomic<long> done{0};
-  for (size_t b = 0; b < jobs.size(); b++) actor::send(b, conf_scan, &job, b, 0, &done);
-  actor::wait(done);
+  actor::parallel_for(jobs.size(), 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) conf_scan(&job, i, 0); });
   const Fact* base = kb.facts.data();
   for (size_t b = 0; b < jobs.size(); b++)
     for (int i : jobs[b]) {
-      for (auto& c : per[i]) { which[b]->cidx.push_back({(int)(c.a - base), (int)(c.b - base), idx[i]}); which[b]->confs.push_back(std::move(c)); }
-      for (auto& o : ovr[i]) { which[b]->oidx.push_back({(int)(o.older - base), (int)(o.newer - base), idx[i]}); which[b]->ovr.push_back(std::move(o)); }
+      if (per[i].empty() && ovr[i].empty()) continue;
+      auto& F = which[b]->found;
+      if (!F) F = std::make_unique<ScanState::Found>();
+      for (auto& c : per[i]) { F->cidx.push_back({(int)(c.a - base), (int)(c.b - base), idx[i]}); F->confs.push_back(std::move(c)); }
+      for (auto& o : ovr[i]) { F->oidx.push_back({(int)(o.older - base), (int)(o.newer - base), idx[i]}); F->ovr.push_back(std::move(o)); }
     }
   // Gather every bucket's results in full-scan order.
   auto out = std::make_shared<Scan>();
   std::vector<std::pair<int, Conf*>> cs;
   std::vector<std::pair<int, Override*>> os;
   for (auto& kv : st->buckets) {
-    auto& b = kv.second;
+    if (!kv.second.found) continue;
+    auto& b = *kv.second.found;
     for (size_t j = 0; j < b.confs.size(); j++) { b.confs[j].a = &kb.facts[b.cidx[j][0]]; b.confs[j].b = &kb.facts[b.cidx[j][1]]; cs.push_back({b.cidx[j][2], &b.confs[j]}); }
     for (size_t j = 0; j < b.ovr.size(); j++) { b.ovr[j].older = &kb.facts[b.oidx[j][0]]; b.ovr[j].newer = &kb.facts[b.oidx[j][1]]; os.push_back({b.oidx[j][2], &b.ovr[j]}); }
   }
@@ -1304,9 +1430,9 @@ long window_end(const std::string& w);
 long fact_day(const Fact& f) {
   long src = day_of(f.valid_from);
   if (src < 0 && f.time > 100000000) src = f.time / 86400;
-  const long end = f.scope.time.empty() ? -1 : window_end(f.scope.time);  // the first day after the window
+  const long end = f.scope->time.empty() ? -1 : window_end(f.scope->time);  // the first day after the window
   if (end >= 0) return src >= 0 ? std::min(end - 1, src) : end - 1;
-  if (src < 0) src = day_of(f.scope.time);  // only a start is known
+  if (src < 0) src = day_of(f.scope->time);  // only a start is known
   return src;
 }
 // The newest day each operational context's statements reach: what "now" is for that context when no date is given, so a
@@ -1351,43 +1477,67 @@ std::vector<Soft> aging(KB& kb, const Scan& sc, const AsOf& as_of, long after) {
   return out;
 }
 std::string cache_invalidations_json(KB& kb);  // cached state whose source changed (see cache_checks)
-std::string supersessions_json(KB& kb, const std::string& after_arg, const std::string& as_of_arg) {
+// Where an answer written in pieces goes (their concatenation is the answer).
+using JOut = std::function<void(const std::string&)>;
+// The supersessions answer, written to out in pieces (supersessions_json gathers them): each list's rows in blocks, and the
+// hard rows also to hard_rows one at a time. Only a block is held: the aging list alone can be most of a long history.
+void supersessions_out(KB& kb, const std::string& after_arg, const std::string& as_of_arg, const JOut& out, const JOut& hard_rows = JOut()) {
   auto s = supersessions(kb);
   const Scan& sc = scan(kb);
-  std::vector<std::string> o, hard, soft;
+  std::string blk;
+  bool first = true;
+  auto list = [&](const char* head) { blk += head; first = true; };
+  auto row = [&](const std::string& r) {
+    blk += first ? "" : ",";
+    blk += r;
+    first = false;
+    if (blk.size() >= 65536) { out(blk); blk.clear(); }
+  };
+  auto hard = [&](const std::string& r) { if (hard_rows) hard_rows(r); row(r); };
   // Only the active workspace's (see KB::active_ws), as in audit.
-  for (auto e : s.edges) {
-    if (!in_ws(kb, e->ctx)) continue;
-    o.push_back("{\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"evidence\":" + ev(*e) + "}");
-    hard.push_back("{\"kind\":\"explicit\",\"entities\":" + strs({e->obj}) + ",\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"superseding_commit\":" + q(e->commit) + ",\"evidence\":" + ev(*e) + "}");
-  }
+  list("{\"supersedes\":[");
+  for (auto e : s.edges)
+    if (in_ws(kb, e->ctx)) row("{\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"evidence\":" + ev(*e) + "}");
+  blk += "],\"stale\":" + strs(s.stale);
+  list(",\"hard\":[");
+  for (auto e : s.edges)
+    if (in_ws(kb, e->ctx))
+      hard("{\"kind\":\"explicit\",\"entities\":" + strs({e->obj}) + ",\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"superseding_commit\":" + q(e->commit) + ",\"evidence\":" + ev(*e) + "}");
   for (auto& x : sc.overrides)
-    if (in_ws(kb, x.newer->ctx)) hard.push_back("{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
+    if (in_ws(kb, x.newer->ctx)) hard("{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
                    ",\"newer\":" + side(x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
   for (auto& r : sc.retractions)
-    if (in_ws(kb, r.newer->ctx)) hard.push_back("{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
+    if (in_ws(kb, r.newer->ctx)) hard("{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
                    ",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"older\":" + (r.older_fact ? side(r.older_fact) : ev(*r.older)) +
                    ",\"newer\":" + (r.newer_fact ? side(r.newer_fact) : ev(*r.newer)) + ",\"superseding_commit\":" + q(r.newer->commit) + "}");
   for (auto& x : owner_changes(kb))
-    if (in_ws(kb, x.newer->ctx)) hard.push_back("{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
+    if (in_ws(kb, x.newer->ctx)) hard("{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
                    "},\"older\":" + ev(*x.older) + ",\"newer\":" + ev(*x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
+  blk += "]";
   const long after = after_arg.empty() ? 365 : atol(after_arg.c_str());
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
+  list(",\"soft\":[");
   if (as_of >= 0)
     for (auto& x : aging(kb, sc, AsOf(kb, as_of, !as_of_arg.empty()), after))
-      if (in_ws(kb, x.f->ctx)) soft.push_back("{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
-  return "{\"supersedes\":" + arr(o) + ",\"stale\":" + strs(s.stale) + ",\"hard\":" + arr(hard) + ",\"soft\":" + arr(soft) +
-         ",\"cache_invalidations\":" + cache_invalidations_json(kb) +
-         ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") + ",\"stale_after_days\":" + std::to_string(after) + "}";
+      if (in_ws(kb, x.f->ctx)) row("{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
+  blk += "],\"cache_invalidations\":" + cache_invalidations_json(kb) + ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") +
+         ",\"stale_after_days\":" + std::to_string(after) + "}";
+  out(blk);
+}
+std::string supersessions_json(KB& kb, const std::string& after_arg, const std::string& as_of_arg) {
+  std::string o;
+  supersessions_out(kb, after_arg, as_of_arg, [&](const std::string& x) { o += x; });
+  return o;
 }
 
 struct Hop { const Edge* edge; std::string from, to; };
 // parent: index of the Reach this path extends; strength: product of the edge strengths along the path (1 when all are explicit).
 double qr_path_product(const std::vector<Hop>& path);  // the QPU capsule space: one qubit per hop (src/qreason.cpp)
 struct Reach { std::string entity; int depth; std::vector<Hop> path; int parent = -1; double strength = 1; };
-// Level-synchronous BFS. Each frontier node is handled by a virtual actor; actors claim newly reached nodes by compare-exchange-min on
-// an atomic key (frontier position << 32 | adjacency slot) in unmanaged node cells, which reproduces the sequential discovery order
-// exactly. The first claimer pushes the node onto a lock-free "touched" stack; the caller spin-waits on the level barrier.
+// Level-synchronous BFS. Each level is one fused launch over the frontier, its chunks claimed by the caller and the helper actors;
+// they claim newly reached nodes by compare-exchange-min on an atomic key (frontier position << 32 | adjacency slot) in
+// unmanaged node cells, which reproduces the sequential discovery order exactly whichever lane expanded which node. The first
+// claimer pushes the node onto a lock-free "touched" stack; the launch returning is the level barrier.
 struct WNode { std::atomic<uint64_t> claim{~0ULL}; std::atomic<WNode*> next_touched{nullptr}; int idx = 0, depth = -1, parent = -1, via = -1; };
 struct Walk {
   WNode* nodes;
@@ -1467,9 +1617,8 @@ std::vector<Reach> traverse(KB& kb, const std::string& name, const std::string& 
   std::vector<int> result_of(names.size(), -1);  // node -> index of its Reach in `out` (the start has none)
   for (int d = 1; d <= maxd && !frontier.empty(); d++) {
     Walk W{nodes, &g, &frontier};
-    std::atomic<long> done{0};
-    for (size_t i = 0; i < frontier.size(); i++) actor::send((uint64_t)frontier[i], expand, &W, i, 0, &done);
-    actor::wait(done);  // level barrier
+    // The level in one fused launch over the frontier; it returns when every node is expanded (the level barrier).
+    actor::parallel_for(frontier.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) expand(&W, i, 0); });
     std::vector<WNode*> found;
     for (WNode* t = W.touched.load(std::memory_order_acquire); t; t = t->next_touched.load(std::memory_order_relaxed)) found.push_back(t);
     std::sort(found.begin(), found.end(), [](WNode* a, WNode* b) { return a->claim.load() < b->claim.load(); });
@@ -1693,19 +1842,42 @@ std::string path_text(const Reach& r) {
 //   X part_of Y:                    X -> Y   (a problem with a part is a problem with the whole)
 // up to 3 hops, each entity once (cycle-safe). A direct guardrail multiplies confidence by 0.8; one inherited over h hops by
 // 1 - 0.2 * 0.5^h * s, where s is the product of the edge strengths on the way, so distant and weakly linked guardrails count less.
+// A string the reasons of many statements share (a guardrail's text and evidence, an entity's name): a copy is a reference, so
+// a reason costs the same whatever it quotes.
+struct RStr {
+  std::shared_ptr<const std::string> p;
+  RStr() = default;
+  RStr(const std::string& x) : p(x.empty() ? nullptr : std::make_shared<const std::string>(x)) {}
+  RStr(std::string&& x) : p(x.empty() ? nullptr : std::make_shared<const std::string>(std::move(x))) {}
+  RStr(const char* x) : RStr(std::string(x)) {}
+  const std::string& str() const { static const std::string none; return p ? *p : none; }
+  operator const std::string&() const { return str(); }
+  bool empty() const { return !p || p->empty(); }
+};
+inline std::string operator+(const std::string& a, const RStr& b) { return a + b.str(); }
+inline std::string operator+(const RStr& a, const std::string& b) { return a.str() + b; }
+inline std::string operator+(const char* a, const RStr& b) { return a + b.str(); }
+inline std::string operator+(const RStr& a, const char* b) { return a.str() + b; }
+inline bool operator==(const RStr& a, const std::string& b) { return a.str() == b; }
 struct Reason {
-  std::string type, entity, text, evidence;  // entity: where the guardrail sits
-  int hops = 0;                               // 0: on the fact's own entity
-  std::string applies_to;                     // the fact's entity it reaches (inherited only)
+  Atom type;  // one of a few kinds: interned
+  RStr entity, text, evidence;  // entity: where the guardrail sits
+  int hops = 0;                 // 0: on the fact's own entity
+  RStr applies_to;              // the fact's entity it reaches (inherited only)
   std::vector<const Edge*> via;               // edges from the guardrail's entity to the fact's entity
   double factor = 0.8;
   double strength = 1;                        // inherited: the product of the edge strengths on the way
 };
-struct Qual { const Fact* f = nullptr; double base = 0, conf = 0; std::vector<Reason> reasons; int omitted = 0; };
+struct Qual { const Fact* f = nullptr; double base = 0, conf = 0; std::vector<Reason> reasons; int omitted = 0, direct_omitted = 0; };
 // Inherited guardrails are indirect evidence, and in a dense graph a statement reaches hundreds of them within three hops: each
 // statement counts at most the kInherited strongest (smallest factor; the nearer, earlier one among equals) and says how many
-// more it reached. Direct guardrails all count.
+// more it reached.
 const size_t kInherited = 3;
+// Direct guardrails count up to kDirect: in web text a common entity gathers hundreds of caveats, and every statement about it
+// would list them all (statements times caveats). Past kDirect the effective confidence is at its floor whichever count
+// (0.8^16 < 0.05), so the cap changes no confidence; a statement keeps its stale flags, constraints, rules and then caveats, in
+// that order of preference and listed as before, and says how many more applied (direct_omitted).
+const size_t kDirect = 16;
 // What qualifies a fact, gathered in one pass over the KB and kept until the KB changes (guards(kb)): entity names interned
 // to numbers; per entity its current caveats, rules and constraints (in fact and edge order) and whether it is stale; where
 // problems flow from, as flat (CSR) adjacency. Per entity, on first use: the upstream walk (a visited stamp per entity, no
@@ -1724,7 +1896,10 @@ struct Guards {
   uint64_t serial = 0;  // tells thread-local scratch (walk marks, admission stamps) which tables it was sized for
   const Fact* base = nullptr;  // the KB's facts: dense per-fact tables below are indexed by f - base
   size_t nbase = 0;
-  std::vector<std::vector<std::string>> about;  // per fact (current ones): about_words, sorted
+  std::vector<RStr> rnames;                     // names, shared by the reasons that quote them
+  std::vector<RStr> gtext, gev;                 // per guardrail number: the text and evidence its reasons quote
+  std::unordered_map<std::string, uint32_t> word_id;  // the about words, numbered
+  std::vector<uint32_t> about_off, about_w;     // per fact (current ones): about_words as numbers, sorted, in about_w[about_off[i] .. about_off[i+1])
   std::vector<char> about_ok;
   mutable std::vector<Qual> dense;  // per fact: its qualification, once computed (prime fills them in parallel)
   mutable std::vector<char> dense_ok;
@@ -1815,21 +1990,47 @@ std::shared_ptr<Guards> build_guards(KB& kb, const std::string& invalid, const E
     if (g.stale[t]) g.stale_gid[t] = num('s', g.names[t]);
   }
   g.ngids = (int)g.gids.size();
+  g.rnames.assign(g.names.begin(), g.names.end());
+  g.gtext.resize(g.ngids); g.gev.resize(g.ngids);
+  for (size_t t = 0; t < n; t++) {
+    for (size_t j = 0; j < g.caveats[t].size(); j++) { const int k = g.caveat_gid[t][j]; if (!g.gev[k].p) { g.gtext[k] = g.caveats[t][j]->text; g.gev[k] = ev(*g.caveats[t][j]); } }
+    for (size_t j = 0; j < g.rules[t].size(); j++) { const int k = g.rule_gid[t][j]; if (!g.gev[k].p) { g.gtext[k] = g.rules[t][j]->text; g.gev[k] = ev(*g.rules[t][j]); } }
+    for (size_t j = 0; j < g.constraints[t].size(); j++) {
+      const int k = g.constraint_gid[t][j];
+      const Edge* e = g.constraints[t][j];
+      if (!g.gev[k].p) { g.gtext[k] = e->subj + " " + e->pred + " " + e->obj; g.gev[k] = ev(*e); }
+    }
+  }
   static std::atomic<uint64_t> serials{0};
   g.serial = ++serials;
   // What each current statement is about (for rules), computed for all of them in parallel: qualification only reads it.
   g.base = kb.facts.data(); g.nbase = kb.facts.size();
-  g.about.resize(g.nbase); g.about_ok.assign(g.nbase, 0);
+  g.about_off.assign(g.nbase + 1, 0); g.about_ok.assign(g.nbase, 0);
   g.dense.resize(g.nbase); g.dense_ok.assign(g.nbase, 0);
-  actor::parallel_for(g.nbase, 256, [&](size_t b, size_t e) {
-    for (size_t i = b; i < e; i++) {
-      const Fact& f = kb.facts[i];
-      if (!f.current) continue;
-      auto w = about_words(f);
-      g.about[i].assign(w.begin(), w.end());
+  // A block of statements at a time: their words in parallel, then numbered in statement order.
+  const size_t block = 4096;
+  for (size_t a = 0; a < g.nbase; a += block) {
+    const size_t z = std::min(g.nbase, a + block);
+    std::vector<std::vector<std::string>> ws(z - a);
+    actor::parallel_for(z - a, 256, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        const Fact& f = kb.facts[a + i];
+        if (!f.current) continue;
+        auto w = about_words(f);
+        ws[i].assign(w.begin(), w.end());
+      }
+    });
+    for (size_t i = a; i < z; i++) {
+      const size_t at = g.about_w.size();
+      g.about_off[i] = (uint32_t)at;
+      if (!kb.facts[i].current) continue;
+      for (auto& w : ws[i - a]) g.about_w.push_back(g.word_id.emplace(w, (uint32_t)g.word_id.size()).first->second);
+      std::sort(g.about_w.begin() + (long)at, g.about_w.end());
       g.about_ok[i] = 1;
     }
-  });
+  }
+  g.about_off[g.nbase] = (uint32_t)g.about_w.size();
+  g.about_w.shrink_to_fit();
   return gp;
 }
 const Guards& guards(KB& kb) {
@@ -1890,21 +2091,32 @@ const std::vector<Guards::Cand>& candidates(const Guards& g, int start) {
   }
   return out;
 }
-// What a statement is about: from the tables for the KB's current statements, else worked out into `tmp` (never cached, so
-// kernels on any thread can call it).
-const std::vector<std::string>& about_of(const Guards& g, const Fact& f, std::vector<std::string>& tmp) {
-  if (&f >= g.base && &f < g.base + g.nbase && g.about_ok[&f - g.base]) return g.about[&f - g.base];
-  auto w = about_words(f);
-  tmp.assign(w.begin(), w.end());
-  return tmp;
+// What a statement is about, as the tables number its words: from the tables for the KB's current statements, else worked out
+// into `tmp` (never cached, so kernels on any thread can call it; a word the tables never numbered is one no statement of
+// theirs shares, and is left out).
+struct Words { const uint32_t* p = nullptr; size_t n = 0; };
+Words about_of(const Guards& g, const Fact& f, std::vector<uint32_t>& tmp) {
+  if (&f >= g.base && &f < g.base + g.nbase && g.about_ok[&f - g.base]) {
+    const size_t i = &f - g.base;
+    return {g.about_w.data() + g.about_off[i], (size_t)(g.about_off[i + 1] - g.about_off[i])};
+  }
+  tmp.clear();
+  for (auto& w : about_words(f)) { auto it = g.word_id.find(w); if (it != g.word_id.end()) tmp.push_back(it->second); }
+  std::sort(tmp.begin(), tmp.end());
+  return {tmp.data(), tmp.size()};
 }
 bool shares_words(const Guards& g, const Fact& a, const Fact& b) {
-  std::vector<std::string> ta, tb;
-  const auto &x = about_of(g, a, ta), &y = about_of(g, b, tb);
-  for (size_t i = 0, j = 0; i < x.size() && j < y.size();) {
-    int c = x[i].compare(y[j]);
-    if (!c) return true;
-    c < 0 ? i++ : j++;
+  const bool in_a = &a >= g.base && &a < g.base + g.nbase && g.about_ok[&a - g.base], in_b = &b >= g.base && &b < g.base + g.nbase && g.about_ok[&b - g.base];
+  if (!in_a && !in_b) {  // neither is in the tables: their own words
+    const auto x = about_words(a), y = about_words(b);
+    for (auto& w : x) if (y.count(w)) return true;
+    return false;
+  }
+  std::vector<uint32_t> ta, tb;
+  const Words x = about_of(g, a, ta), y = about_of(g, b, tb);
+  for (size_t i = 0, j = 0; i < x.n && j < y.n;) {
+    if (x.p[i] == y.p[j]) return true;
+    x.p[i] < y.p[j] ? i++ : j++;
   }
   return false;
 }
@@ -1920,27 +2132,41 @@ bool admit(const Guards& g, const Fact& f, char kind, const Fact* x, const Edge*
   stamp = gen;
   return true;
 }
-Reason make_reason(const Guards& g, char kind, const Fact* x, const Edge* e, int t) {
-  if (kind == 'c') return {"caveat", g.names[t], x->text, ev(*x)};
-  if (kind == 'r') return {"rule", g.names[t], x->text, ev(*x)};
-  if (kind == 'k') return {"constraint", g.names[t], e->subj + " " + e->pred + " " + e->obj, ev(*e)};
-  return {"stale", g.names[t], "", ""};
+Reason make_reason(const Guards& g, char kind, int t, int gid) {
+  if (kind == 'c') return {"caveat", g.rnames[t], g.gtext[gid], g.gev[gid]};
+  if (kind == 'r') return {"rule", g.rnames[t], g.gtext[gid], g.gev[gid]};
+  if (kind == 'k') return {"constraint", g.rnames[t], g.gtext[gid], g.gev[gid]};
+  return {"stale", g.rnames[t], RStr(), RStr()};
 }
 // The guardrails on entity t itself, as reasons (factor 0.8): its caveats, the rules about what the fact is about, and the
 // edges that constrain or block it (not the fact that states the edge).
 void direct(const Guards& g, const Fact& f, int t, unsigned gen, std::vector<Reason>& rs) {
-  for (size_t j = 0; j < g.caveats[t].size(); j++) { const Fact* x = g.caveats[t][j]; if (admit(g, f, 'c', x, nullptr, g.caveat_gid[t][j], gen)) rs.push_back(make_reason(g, 'c', x, nullptr, t)); }
-  for (size_t j = 0; j < g.rules[t].size(); j++) { const Fact* x = g.rules[t][j]; if (admit(g, f, 'r', x, nullptr, g.rule_gid[t][j], gen)) rs.push_back(make_reason(g, 'r', x, nullptr, t)); }
-  for (size_t j = 0; j < g.constraints[t].size(); j++) { const Edge* e = g.constraints[t][j]; if (admit(g, f, 'k', nullptr, e, g.constraint_gid[t][j], gen)) rs.push_back(make_reason(g, 'k', nullptr, e, t)); }
-  if (g.stale[t] && admit(g, f, 's', nullptr, nullptr, g.stale_gid[t], gen)) rs.push_back(make_reason(g, 's', nullptr, nullptr, t));
+  for (size_t j = 0; j < g.caveats[t].size(); j++) { const Fact* x = g.caveats[t][j]; if (admit(g, f, 'c', x, nullptr, g.caveat_gid[t][j], gen)) rs.push_back(make_reason(g, 'c', t, g.caveat_gid[t][j])); }
+  for (size_t j = 0; j < g.rules[t].size(); j++) { const Fact* x = g.rules[t][j]; if (admit(g, f, 'r', x, nullptr, g.rule_gid[t][j], gen)) rs.push_back(make_reason(g, 'r', t, g.rule_gid[t][j])); }
+  for (size_t j = 0; j < g.constraints[t].size(); j++) { const Edge* e = g.constraints[t][j]; if (admit(g, f, 'k', nullptr, e, g.constraint_gid[t][j], gen)) rs.push_back(make_reason(g, 'k', t, g.constraint_gid[t][j])); }
+  if (g.stale[t] && admit(g, f, 's', nullptr, nullptr, g.stale_gid[t], gen)) rs.push_back(make_reason(g, 's', t, g.stale_gid[t]));
 }
-std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f, int* omitted = nullptr) {
+std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f, int* omitted = nullptr, int* direct_omitted = nullptr) {
   std::vector<Reason> rs;
   std::vector<int> ts;
   for (auto& name : f.ents) { int t = g.of(name); if (t >= 0) ts.push_back(t); }
   for (int t : ts) candidates(g, t);  // number every guardrail this statement can reach before stamping
   const unsigned gen = ++scratch(g).sgen;
-  for (int t : ts) direct(g, f, t, gen, rs);
+  for (int t : ts) direct(g, f, t, gen, rs);  // each is stamped, so one left out below is not counted again as inherited
+  if (direct_omitted) *direct_omitted = 0;
+  if (rs.size() > kDirect) {
+    auto rank = [](const Reason& r) { return r.type == "stale" ? 0 : r.type == "constraint" ? 1 : r.type == "rule" ? 2 : 3; };
+    std::vector<size_t> keep(rs.size());
+    for (size_t i = 0; i < keep.size(); i++) keep[i] = i;
+    std::stable_sort(keep.begin(), keep.end(), [&](size_t a, size_t b) { return rank(rs[a]) < rank(rs[b]); });
+    keep.resize(kDirect);
+    std::sort(keep.begin(), keep.end());
+    std::vector<Reason> kept;
+    kept.reserve(kDirect);
+    for (size_t i : keep) kept.push_back(std::move(rs[i]));
+    if (direct_omitted) *direct_omitted = (int)(rs.size() - kDirect);
+    rs = std::move(kept);
+  }
   const bool quant = quantitative(f);
   std::vector<std::pair<const Guards::Cand*, int>> inh;  // admitted inherited guardrails (candidate, the fact's entity), walk order
   for (int t : ts) {
@@ -1964,8 +2190,8 @@ std::vector<Reason> caveat_reasons(const Guards& g, const Fact& f, int* omitted 
   for (size_t i : keep) {
     const Guards::Cand& c = *inh[i].first;
     const auto& u = upstream(g, inh[i].second)[c.up];
-    Reason r = make_reason(g, c.kind, c.fact, c.edge, u.entity);
-    r.hops = u.hops; r.applies_to = g.names[inh[i].second]; r.via = u.via; r.factor = c.factor; r.strength = u.strength;
+    Reason r = make_reason(g, c.kind, u.entity, c.gid);
+    r.hops = u.hops; r.applies_to = g.rnames[inh[i].second]; r.via = u.via; r.factor = c.factor; r.strength = u.strength;
     rs.push_back(std::move(r));
   }
   return rs;
@@ -2006,7 +2232,7 @@ Qual qualify_now(const Guards& g, const Fact& f) {
   Qual r;
   r.f = &f;
   r.base = f.conf;
-  r.reasons = caveat_reasons(g, f, &r.omitted);
+  r.reasons = caveat_reasons(g, f, &r.omitted, &r.direct_omitted);
   tradeoff_reasons(g, f, r.reasons);
   double c = f.conf;
   if (qr::amp) c = qr_guard_product(f.conf, r.reasons);
@@ -2066,7 +2292,8 @@ std::string js(const Qual& r) {
   std::vector<std::string> rs;
   for (auto& x : r.reasons) rs.push_back(reason_json(x));
   return "{\"fact\":" + js(*r.f) + ",\"base_confidence\":" + num(r.base) + ",\"effective_confidence\":" + num(r.conf) + ",\"confidence\":" + num(r.conf) +
-         ",\"qualified\":" + (rs.empty() ? "false" : "true") + ",\"reasons\":" + arr(rs) + ",\"inherited_omitted\":" + std::to_string(r.omitted) + ",\"evidence\":" + ev(*r.f) + "}";
+         ",\"qualified\":" + (rs.empty() ? "false" : "true") + ",\"reasons\":" + arr(rs) + ",\"inherited_omitted\":" + std::to_string(r.omitted) +
+         (r.direct_omitted ? ",\"direct_omitted\":" + std::to_string(r.direct_omitted) : "") + ",\"evidence\":" + ev(*r.f) + "}";
 }
 
 // ---- rule violations: statements whose quantities break a rule's bound ----
@@ -2100,7 +2327,7 @@ bool inside(const Interval& x, const Interval& y) {  // x within y
 bool scopes_meet(const Fact& a, const Fact& b) {
   if (a.ctx != b.ctx) return false;  // a rule binds the statements of its own context only
   for (auto d : {&Scope::region, &Scope::env, &Scope::client, &Scope::pop, &Scope::cond, &Scope::phase, &Scope::regime})
-    if (!(a.scope.*d).empty() && !(b.scope.*d).empty() && lower(a.scope.*d) != lower(b.scope.*d)) return false;
+    if (!(a.scope->*d).empty() && !(b.scope->*d).empty() && lower(a.scope->*d) != lower(b.scope->*d)) return false;
   return same_slice(slice(a), slice(b));
 }
 // Whether a rule binds a statement (kernel GATE): bit 0 the statement is the rule, 1 both name what they measure, 2 they name
@@ -2656,14 +2883,14 @@ std::vector<BudgetRisk> budget_risks(KB& kb) {
           out.push_back({&r, s, &rq, sq, "low_headroom", sq->text + " keeps \"" + r.text + "\" with " + num(margin) + "% headroom; the budget asks for " + num(required) + "%",
                          margin, required});
         const std::string rstat = !rq.stat.empty() ? rq.stat : r.budget->stat;
-        const bool spiky = in_list(s->scope.regime, "bursty") || in_list(r.scope.regime, "bursty") || in_list(s->scope.regime, "long_context") ||
-                           in_list(r.scope.regime, "long_context");
+        const bool spiky = in_list(s->scope->regime, "bursty") || in_list(r.scope->regime, "bursty") || in_list(s->scope->regime, "long_context") ||
+                           in_list(r.scope->regime, "long_context");
         if (tail_stat(rstat) && central_stat(sq->stat))
           out.push_back({&r, s, &rq, sq, "tail_risk", sq->text + " is a " + (sq->stat == "p50" ? "median" : "mean") + "; \"" + r.text + "\" bounds the " + rstat +
                          ", which a passing " + sq->stat + " does not show", margin, required});
         else if (spiky && !tail_stat(sq->stat))
           out.push_back({&r, s, &rq, sq, "tail_risk", sq->text + " passes as " + (sq->stat.empty() ? "an unstated statistic" : "a " + sq->stat) + ", but under " +
-                         (in_list(s->scope.regime, "bursty") || in_list(r.scope.regime, "bursty") ? "bursty" : "long-context") + " traffic the tail can spike past \"" + r.text + "\"",
+                         (in_list(s->scope->regime, "bursty") || in_list(r.scope->regime, "bursty") ? "bursty" : "long-context") + " traffic the tail can spike past \"" + r.text + "\"",
                          margin, required});
       }
     }
@@ -3037,7 +3264,7 @@ std::string graph_json(KB& kb, const std::string& ent_arg, const std::string& ho
   // Node flags.
   std::set<std::string> stale, conflicted, ruled, caveated;
   for (auto& x : supersessions(kb).stale) stale.insert(x);
-  for (auto& c : sc.conflicts) if (c.unresolved && in_ws(kb, c.a ? c.a->ctx : c.edge->ctx)) for (auto& e : c.ents) conflicted.insert(e);
+  for (auto& c : sc.conflicts) if (c.unresolved && in_ws(kb, c.a ? c.a->ctx.str() : c.edge->ctx)) for (auto& e : c.ents) conflicted.insert(e);
   for (auto& f : kb.facts) {
     if (!f.current || !in_ws(kb, f.ctx)) continue;
     for (auto& e : f.ents) { if (f.modality == "rule") ruled.insert(e); if (f.kind == "caveat") caveated.insert(e); if (f.status == "deprecated") stale.insert(e); }
@@ -3192,9 +3419,11 @@ Preview preview(KB& base, KB& fork) {
 }
 std::string violations(KB& base, KB& fork) { return arr(preview(base, fork).introduced); }
 
-std::string version_items(const std::vector<Item>& v) {
+const std::string& item_id(const KB& kb, const Item& i) { return i.fact >= 0 ? kb.facts[(size_t)i.fact].id : i.id; }
+const std::string& item_text(const KB& kb, const Item& i) { return i.fact >= 0 ? kb.facts[(size_t)i.fact].text : i.text; }
+std::string version_items(const KB& kb, const std::vector<Item>& v) {
   std::vector<std::string> o;
-  for (auto& i : v) o.push_back("{\"id\":" + q(i.id) + ",\"kind\":" + q(i.kind) + ",\"text\":" + q(i.text) + "}");
+  for (auto& i : v) o.push_back("{\"id\":" + q(item_id(kb, i)) + ",\"kind\":" + q(i.kind) + ",\"text\":" + q(item_text(kb, i)) + "}");
   return arr(o);
 }
 // State evolution of one source: what each version added or removed relative to the previous one.
@@ -3202,7 +3431,7 @@ std::string history(KB& kb, const std::string& ref) {
   std::vector<std::string> out;
   auto it = kb.vers.find(ref);
   if (it == kb.vers.end()) return "[]";
-  auto key = [](const Item& i) { return i.kind + "|" + i.id; };
+  auto key = [&](const Item& i) { return i.kind + "|" + item_id(kb, i); };
   for (size_t n = 0; n < it->second.size(); n++) {
     auto& cur = it->second[n];
     std::set<std::string> a, b;
@@ -3211,7 +3440,7 @@ std::string history(KB& kb, const std::string& ref) {
     std::vector<Item> added, removed;
     for (auto& i : cur.items) if (!a.count(key(i))) added.push_back(i);
     if (n) for (auto& i : it->second[n - 1].items) if (!b.count(key(i))) removed.push_back(i);
-    out.push_back("{\"commit\":" + q(cur.commit) + ",\"time\":" + num((double)cur.time) + ",\"added\":" + version_items(added) + ",\"removed\":" + version_items(removed) + "}");
+    out.push_back("{\"commit\":" + q(cur.commit) + ",\"time\":" + num((double)cur.time) + ",\"added\":" + version_items(kb, added) + ",\"removed\":" + version_items(kb, removed) + "}");
   }
   return arr(out);
 }
@@ -3480,12 +3709,13 @@ std::set<std::string> stale_in(const std::vector<Fact*>& facts, const std::vecto
 }
 // "PCI" matches "PCI DSS", "soc2" matches "SOC 2": letters and digits, any case, as a prefix.
 std::string alnum_lower(const std::string& s) { std::string o; for (char c : s) if (isalnum((unsigned char)c)) o += (char)tolower((unsigned char)c); return o; }
-std::string select(KB& kb, const std::string& spec_arg) {
+// select, written to `sink` a piece at a time; each statement row it lists also goes, whole, to `fact_rows` when given.
+void select_out(KB& kb, const std::string& spec_arg, const JOut& sink, const JOut& fact_rows = JOut()) {
   Timer timer("select");
   const std::string spec = spec_arg.empty() ? "{}" : spec_arg;
   Parser parser(spec);
   const J j = parser.all();
-  if (j.t != 'o' || !parser.ok) return "{\"error\":\"bad filter\"}";
+  if (j.t != 'o' || !parser.ok) return sink("{\"error\":\"bad filter\"}");
   static const std::set<std::string> fact_only = {"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
                                                   "conflict_type", "conflict_status", "superseded", "outdated", "grounded", "standard",
                                                   "violates_rule", "expired", "aging", "budget_risk", "evidence", "optimization"};
@@ -3497,13 +3727,13 @@ std::string select(KB& kb, const std::string& spec_arg) {
                                              "budget_risk", "evidence", "optimization", "stale_cache"};
   bool want_facts = true, want_edges = true;
   for (auto& kv : j.o) {
-    if (!keys.count(kv.first)) return "{\"error\":\"unknown filter\",\"key\":" + q(kv.first) + "}";
+    if (!keys.count(kv.first)) return sink("{\"error\":\"unknown filter\",\"key\":" + q(kv.first) + "}");
     if (fact_only.count(kv.first)) want_edges = false;
     if (edge_only.count(kv.first)) want_facts = false;
   }
   auto list = [](const J& v) { std::set<std::string> s; if (v.t == 's') s.insert(v.s); for (auto& x : v.a) if (x.t == 's') s.insert(x.s); return s; };
   const std::set<std::string> kinds = list(j.at("kind")), ctypes = list(j.at("conflict_type")), ids = list(j.at("ids"));
-  for (auto& k : kinds) if (k != "relationship" && k != "claim" && k != "decision" && k != "caveat") return "{\"error\":\"unknown kind\",\"kind\":" + q(k) + "}";
+  for (auto& k : kinds) if (k != "relationship" && k != "claim" && k != "decision" && k != "caveat") return sink("{\"error\":\"unknown kind\",\"kind\":" + q(k) + "}");
   if (!kinds.empty()) {
     if (!kinds.count("relationship")) want_edges = false;
     if (kinds.size() == 1 && kinds.count("relationship")) want_facts = false;
@@ -3511,11 +3741,11 @@ std::string select(KB& kb, const std::string& spec_arg) {
   const J& pred = j.at("predicate");
   if (pred.t == 's') want_facts = false;
   const std::string pol = j.at("polarity").s, cstatus = j.at("conflict_status").s;
-  if (j.at("polarity").t == 's' && pol != "positive" && pol != "negative") return "{\"error\":\"polarity is positive or negative\"}";
+  if (j.at("polarity").t == 's' && pol != "positive" && pol != "negative") return sink("{\"error\":\"polarity is positive or negative\"}");
   if (j.at("conflict_status").t == 's' && cstatus != "open" && cstatus != "resolved" && cstatus != "context_difference")
-    return "{\"error\":\"conflict_status is open, resolved or context_difference\"}";
+    return sink("{\"error\":\"conflict_status is open, resolved or context_difference\"}");
   const long day = j.at("date").t == 's' ? day_of(j.at("date").s) : newest_day(kb);
-  if (j.at("date").t == 's' && day < 0) return "{\"error\":\"bad date\",\"date\":" + q(j.at("date").s) + "}";
+  if (j.at("date").t == 's' && day < 0) return sink("{\"error\":\"bad date\",\"date\":" + q(j.at("date").s) + "}");
   const long stale_after = j.at("stale_after_days").t == 'd' ? (long)j.at("stale_after_days").d : 365;
   const AsOf at(kb, day, j.at("date").t == 's');
   const std::set<std::string> ctxs = list(j.at("context"));
@@ -3523,7 +3753,7 @@ std::string select(KB& kb, const std::string& spec_arg) {
   State st;
   if (j.at("as_of").t == 's') {
     long a = seq_of(kb, j.at("as_of").s, true);
-    if (a < 0) return "{\"error\":\"unknown commit\",\"commit\":" + q(j.at("as_of").s) + "}";
+    if (a < 0) return sink("{\"error\":\"unknown commit\",\"commit\":" + q(j.at("as_of").s) + "}");
     st = state_at(kb, a);
   } else {
     for (auto& f : kb.facts) if (f.current) st.facts.push_back(&f);
@@ -3537,9 +3767,9 @@ std::string select(KB& kb, const std::string& spec_arg) {
   }
   const J& range = j.at("added_between");
   if (range.t == 'a') {
-    if (range.a.size() != 2) return "{\"error\":\"added_between takes [from, to]\"}";
+    if (range.a.size() != 2) return sink("{\"error\":\"added_between takes [from, to]\"}");
     long a = seq_of(kb, range.a[0].s, false), b = seq_of(kb, range.a[1].s, true);
-    if (a < 0 || b < 0) return "{\"error\":\"unknown commit\",\"commit\":" + q(a < 0 ? range.a[0].s : range.a[1].s) + "}";
+    if (a < 0 || b < 0) return sink("{\"error\":\"unknown commit\",\"commit\":" + q(a < 0 ? range.a[0].s : range.a[1].s) + "}");
     State before = state_at(kb, a), after = state_at(kb, b);
     std::set<std::string> had;
     for (Fact* f : before.facts) had.insert(f->source + "|" + f->kind + "|" + f->text);
@@ -3612,7 +3842,6 @@ std::string select(KB& kb, const std::string& spec_arg) {
   for (auto& r : sc.retractions) if (r.older_fact) replaced.insert(r.older_fact);
   const size_t limit = j.at("limit").t == 'd' && j.at("limit").d > 0 ? (size_t)j.at("limit").d : 200;
   auto flag = [&](const char* k) { const J& v = j.at(k); return v.t == 'b' ? (v.d != 0 ? 1 : 0) : -1; };  // -1: not asked
-  std::vector<std::string> facts, edges;
   size_t nf = 0, ne = 0;
   // Statements: one fused kernel per pass. Pass 1 runs every filter on every candidate in parallel (match or not); pass 2
   // writes the JSON of the first `limit` matches in parallel. Both keep the candidates' order.
@@ -3633,9 +3862,9 @@ std::string select(KB& kb, const std::string& spec_arg) {
       if (sco.t == 'o') {
         bool ok = true;
         for (auto& [dim, v] : sco.o) {
-          const std::string got = dim == "time_window" ? f->scope.time : dim == "region" ? f->scope.region : dim == "environment" ? f->scope.env :
-                                  dim == "client" ? f->scope.client : dim == "population" ? f->scope.pop : dim == "condition" ? f->scope.cond :
-                                  dim == "phase" ? f->scope.phase : dim == "regime" ? f->scope.regime : dim == "bottleneck" ? f->scope.bottleneck : std::string("\x01");
+          const std::string got = dim == "time_window" ? f->scope->time : dim == "region" ? f->scope->region : dim == "environment" ? f->scope->env :
+                                  dim == "client" ? f->scope->client : dim == "population" ? f->scope->pop : dim == "condition" ? f->scope->cond :
+                                  dim == "phase" ? f->scope->phase : dim == "regime" ? f->scope->regime : dim == "bottleneck" ? f->scope->bottleneck : std::string("\x01");
           if (got == "\x01") { if (out) *out = dim; return -1; }
           const bool listed = dim == "phase" || dim == "regime" || dim == "bottleneck";  // these hold lists ("prefill, decode")
           ok = ok && !got.empty() && (dim == "time_window" ? same_slice(got, v.s) : listed ? in_list(got, lower(v.s).c_str()) : lower(got) == lower(v.s));
@@ -3725,10 +3954,10 @@ std::string select(KB& kb, const std::string& spec_arg) {
       }
       if (int v = flag("expired"); v >= 0) {
         const long fday = at.day(kb, *f);
-        const long end = fday >= 0 && !f->scope.time.empty() ? window_end(f->scope.time) : -1;
+        const long end = fday >= 0 && !f->scope->time.empty() ? window_end(f->scope->time) : -1;
         const bool gone = end >= 0 && end <= fday;
         if (gone != (v == 1)) return 0;
-        why.push_back(gone ? "window " + f->scope.time + " ended " + civil_from_days(end) : "not expired");
+        why.push_back(gone ? "window " + f->scope->time + " ended " + civil_from_days(end) : "not expired");
       }
       if (int v = flag("aging"); v >= 0) {
         const long d = fact_day(*f), fday = at.day(kb, *f);
@@ -3757,15 +3986,29 @@ std::string select(KB& kb, const std::string& spec_arg) {
       *out = std::move(x);
       return 1;
       };
+  // The rows are written a block at a time (each block's in parallel), once nothing can fail: no answer is held whole.
+  auto rows = [&](const std::vector<size_t>& shown, const std::function<void(size_t, std::string&)>& row, const JOut& each) {
+    const size_t kBlock = 1024;
+    for (size_t b = 0; b < shown.size(); b += kBlock) {
+      const size_t e = std::min(shown.size(), b + kBlock);
+      const auto xs = actor::parallel_map<std::string>(e - b, 16, [&](size_t k) { std::string x; row(shown[b + k], x); return x; });
+      std::string o;
+      for (size_t k = 0; k < xs.size(); k++) o += (b + k ? "," : "") + xs[k];
+      sink(o);
+      if (each) for (auto& x : xs) each(x);
+    }
+  };
+  std::vector<size_t> shown_facts;
   if (want_facts) {
     const auto hit = actor::parallel_map<signed char>(st.facts.size(), 128, [&](size_t i) { return (signed char)fact_row(st.facts[i], nullptr); });
-    std::vector<size_t> shown;
     for (size_t i = 0; i < hit.size(); i++) {
-      if (hit[i] < 0) { std::string dim; fact_row(st.facts[i], &dim); return "{\"error\":\"unknown scope dimension\",\"dimension\":" + q(dim) + "}"; }
-      if (hit[i] > 0 && nf++ < limit) shown.push_back(i);
+      if (hit[i] < 0) { std::string dim; fact_row(st.facts[i], &dim); return sink("{\"error\":\"unknown scope dimension\",\"dimension\":" + q(dim) + "}"); }
+      if (hit[i] > 0 && nf++ < limit) shown_facts.push_back(i);
     }
-    facts = actor::parallel_map<std::string>(shown.size(), 16, [&](size_t k) { std::string x; fact_row(st.facts[shown[k]], &x); return x; });
   }
+  sink("{\"facts\":[");
+  rows(shown_facts, [&](size_t i, std::string& x) { fact_row(st.facts[i], &x); }, fact_rows);
+  sink("],\"edges\":[");
   if (want_edges) {
     std::unordered_map<const Edge*, const Edge*> retracted_by;
     for (auto& r : jd.retractions) retracted_by.emplace(r.older, r.newer);
@@ -3818,16 +4061,23 @@ std::string select(KB& kb, const std::string& spec_arg) {
     const auto hit = actor::parallel_map<signed char>(st.edges.size(), 256, [&](size_t i) { return (signed char)edge_row(st.edges[i], nullptr); });
     std::vector<size_t> shown;
     for (size_t i = 0; i < hit.size(); i++) if (hit[i] > 0 && ne++ < limit) shown.push_back(i);
-    edges = actor::parallel_map<std::string>(shown.size(), 16, [&](size_t k) { std::string x; edge_row(st.edges[shown[k]], &x); return x; });
+    rows(shown, [&](size_t i, std::string& x) { edge_row(st.edges[i], &x); }, JOut());
   }
-  return "{\"facts\":" + arr(facts) + ",\"edges\":" + arr(edges) + ",\"count\":{\"facts\":" + std::to_string(nf) + ",\"edges\":" + std::to_string(ne) +
-         "},\"truncated\":" + (nf > limit || ne > limit ? "true" : "false") + "}";
+  sink("],\"count\":{\"facts\":" + std::to_string(nf) + ",\"edges\":" + std::to_string(ne) + "},\"truncated\":" + (nf > limit || ne > limit ? "true" : "false") + "}");
+}
+std::string select(KB& kb, const std::string& spec_arg) {
+  std::string s;
+  select_out(kb, spec_arg, [&](const std::string& x) { s += x; });
+  return s;
 }
 
 // ---- audit: one deterministic health pass over the store ----
 // Each category comes with the select filter that lists its records (`queries`), so the page can open any of them in Query:
 // conflicts list pairs, their query the statements in them; orphaned entities are names, with no query.
-std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_arg, const std::string& stale_arg) {
+// The audit, written to `out` a piece at a time: the per-statement lists (low confidence, ungrounded, superseded decisions,
+// expired windows) are counted first and then written a block of statements at a time, so however large the knowledge, the
+// audit never holds its own text (audit() gathers the pieces into one string; a program's answer only hashes them).
+void audit_out(KB& kb, const std::string& as_of_arg, const std::string& low_arg, const std::string& stale_arg, const JOut& out) {
   Timer timer("audit");
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
   const double low = low_arg.empty() ? 0.5 : atof(low_arg.c_str());
@@ -3838,62 +4088,99 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   const std::set<std::string> stale(sup.stale.begin(), sup.stale.end());
   const Guards& g = [&]() -> const Guards& { Timer t("audit.qualify"); return qualified(kb); }();
   Timer rows_timer("audit.kernels");
-  std::vector<std::string> open, resolved, context, lowc, ungrounded, superseded, expired, orphans, aged, broken;
-  // One fused kernel per list: every conflict and every current statement is judged and written as JSON in parallel (each
-  // task fills its own slot), then the lists are gathered in order.
+  std::vector<std::string> deps, broken;
+  // One fused kernel per list: every conflict and every current statement is judged in parallel (each task fills its own
+  // slot), then the lists are gathered in order.
   // Only the active workspace's (see KB::active_ws): another corpus's conflicts, rules and ages are its own business.
-  auto conf_ctx = [](const Conf& c) -> const std::string& { return c.a ? c.a->ctx : c.edge->ctx; };
-  const auto cj = actor::parallel_map<std::string>(sc.conflicts.size(), 128, [&](size_t i) { return in_ws(kb, conf_ctx(sc.conflicts[i])) ? js(sc.conflicts[i]) : std::string(); });
-  for (size_t i = 0; i < cj.size(); i++) { auto& c = sc.conflicts[i]; if (!cj[i].empty()) (c.unresolved ? open : c.resolved_by ? resolved : context).push_back(std::move(cj[i])); }
+  auto conf_ctx = [](const Conf& c) -> const std::string& { return c.a ? c.a->ctx.str() : c.edge->ctx; };
+  std::vector<const Conf*> open, resolved, context;
+  for (auto& c : sc.conflicts) if (in_ws(kb, conf_ctx(c))) (c.unresolved ? open : c.resolved_by ? resolved : context).push_back(&c);
   std::vector<Fact*> cur_facts;
   std::vector<const Edge*> live;
   for (auto& f : kb.facts) if (f.current && in_ws(kb, f.ctx)) cur_facts.push_back(&f);
   for (auto& e : kb.edges) if (walkable(kb, e) && in_ws(kb, e.ctx)) live.push_back(&e);
   const auto over = superseded_in(sc, cur_facts, live);
-  struct Row { std::string low, ungrounded, superseded, expired; };
-  const auto rows = actor::parallel_map<Row>(cur_facts.size(), 64, [&](size_t i) {
-    Row row;
+  // Which lists each current statement is on (low, ungrounded, superseded, expired), and the row it is on each.
+  enum : char { L_LOW = 1, L_UNGROUNDED = 2, L_SUPERSEDED = 4, L_EXPIRED = 8 };
+  auto superseded_why = [&](size_t i) {
     const Fact& f = *cur_facts[i];
-    const Qual& r = qualify(g, f);
-    if (r.conf < low) row.low = "{\"fact\":" + js(f) + ",\"effective_confidence\":" + num(r.conf) + ",\"reasons\":" + std::to_string(r.reasons.size()) + "}";
-    if (f.ents.empty() && f.kind != "caveat") row.ungrounded = js(f);
-    if (f.kind == "decision") {
-      auto ov = over.find(cur_facts[i]);
-      std::string why = ov != over.end() ? ov->second.why : "";
-      if (why.empty()) for (auto& e : f.ents) if (stale.count(e)) { why = e + " is superseded"; break; }
-      if (!why.empty()) row.superseded = "{\"fact\":" + js(f) + ",\"why\":" + q(why) + "}";
-    }
+    if (f.kind != "decision") return std::string();
+    auto ov = over.find(cur_facts[i]);
+    std::string why = ov != over.end() ? ov->second.why : "";
+    if (why.empty()) for (auto& e : f.ents) if (stale.count(e)) { why = e + " is superseded"; break; }
+    return why;
+  };
+  auto expired_end = [&](size_t i) -> long {
+    const Fact& f = *cur_facts[i];
     const long day = at.day(kb, f);
-    if (day >= 0 && !f.scope.time.empty()) {
-      long end = window_end(f.scope.time);
-      if (end >= 0 && end <= day) row.expired = "{\"fact\":" + js(f) + ",\"window\":" + q(f.scope.time) + ",\"ended\":" + q(civil_from_days(end)) + "}";
-    }
-    return row;
+    if (day < 0 || f.scope->time.empty()) return -1;
+    const long end = window_end(f.scope->time);
+    return end >= 0 && end <= day ? end : -1;
+  };
+  const auto lists = actor::parallel_map<char>(cur_facts.size(), 64, [&](size_t i) {
+    const Fact& f = *cur_facts[i];
+    char l = 0;
+    if (qualify(g, f).conf < low) l |= L_LOW;
+    if (f.ents.empty() && f.kind != "caveat") l |= L_UNGROUNDED;
+    if (!superseded_why(i).empty()) l |= L_SUPERSEDED;
+    if (expired_end(i) >= 0) l |= L_EXPIRED;
+    return l;
   });
-  std::unordered_set<std::string> mentioned;
-  for (size_t i = 0; i < rows.size(); i++) {
+  size_t nlow = 0, nungrounded = 0, nsuperseded = 0, nexpired = 0;
+  std::unordered_set<std::string_view> mentioned;  // views of the names the knowledge holds (no copies)
+  for (size_t i = 0; i < lists.size(); i++) {
     for (auto& e : cur_facts[i]->ents) mentioned.insert(e);
-    const Row& row = rows[i];
-    if (!row.low.empty()) lowc.push_back(row.low);
-    if (!row.ungrounded.empty()) ungrounded.push_back(row.ungrounded);
-    if (!row.superseded.empty()) superseded.push_back(row.superseded);
-    if (!row.expired.empty()) expired.push_back(row.expired);
+    nlow += (lists[i] & L_LOW) != 0; nungrounded += (lists[i] & L_UNGROUNDED) != 0;
+    nsuperseded += (lists[i] & L_SUPERSEDED) != 0; nexpired += (lists[i] & L_EXPIRED) != 0;
   }
+  // A list of n rows, written a block at a time (each block's rows made in parallel).
+  auto list = [&](size_t n, const std::function<std::string(size_t)>& row_of) {
+    out("[");
+    const size_t block = 1024;
+    for (size_t a = 0; a < n; a += block) {
+      const size_t z = std::min(n, a + block);
+      const auto part = actor::parallel_map<std::string>(z - a, 64, [&](size_t k) { return row_of(a + k); });
+      std::string o;
+      for (size_t k = 0; k < part.size(); k++) o += (a + k ? "," : "") + part[k];
+      out(o);
+    }
+    out("]");
+  };
+  auto row = [&](size_t i, char l) {
+    const Fact& f = *cur_facts[i];
+    if (l == L_LOW) { const Qual& r = qualify(g, f); return "{\"fact\":" + js(f) + ",\"effective_confidence\":" + num(r.conf) + ",\"reasons\":" + std::to_string(r.reasons.size()) + "}"; }
+    if (l == L_UNGROUNDED) return js(f);
+    if (l == L_SUPERSEDED) return "{\"fact\":" + js(f) + ",\"why\":" + q(superseded_why(i)) + "}";
+    return "{\"fact\":" + js(f) + ",\"window\":" + q(f.scope->time) + ",\"ended\":" + q(civil_from_days(expired_end(i))) + "}";
+  };
+  // A list of the statements on list l, its rows made a block at a time.
+  auto rows = [&](char l) {
+    out("[");
+    bool first = true;
+    const size_t block = 1024;
+    for (size_t a = 0; a < cur_facts.size(); a += block) {
+      const size_t z = std::min(cur_facts.size(), a + block);
+      const auto part = actor::parallel_map<std::string>(z - a, 64, [&](size_t k) { return lists[a + k] & l ? row(a + k, l) : std::string(); });
+      for (size_t k = 0; k < part.size(); k++) if (lists[a + k] & l) { if (!first) out(","); out(part[k]); first = false; }
+    }
+    out("]");
+  };
   int definite = 0;
   auto vs = rule_violations(kb);
   vs.erase(std::remove_if(vs.begin(), vs.end(), [&](const Violation& v) { return !in_ws(kb, v.stmt->ctx); }), vs.end());
   broken = actor::parallel_map<std::string>(vs.size(), 64, [&](size_t i) { return js(vs[i]); });
   for (auto& v : vs) definite += v.certainty == "definite";
   for (auto& e : kb.edges) if (e.current) { mentioned.insert(e.subj); mentioned.insert(e.obj); }
-  std::set<std::string> names;
-  for (auto& kv : kb.canon) if (in_ws(kb, ctx_of(kb, kv.second))) names.insert(kv.second);
-  for (auto& n : names) if (!mentioned.count(n)) orphans.push_back(q(n));
-  std::vector<std::string> deps;
+  auto by_text = [](const std::string* a, const std::string* b) { return *a < *b; };
+  std::set<const std::string*, decltype(by_text)> names(by_text);  // the canonical names, each once (as the knowledge holds them)
+  for (auto& kv : kb.canon) if (in_ws(kb, ctx_of(kb, kv.second))) names.insert(&kv.second);
+  std::vector<const std::string*> orphans;
+  for (auto* n : names) if (!mentioned.count(*n)) orphans.push_back(n);
   for (auto& d : stale_deps(kb, true)) deps.push_back(d.second);
+  std::vector<Soft> aged;
   if (as_of >= 0) {
-    auto ag = aging(kb, sc, at, stale_after);
-    ag.erase(std::remove_if(ag.begin(), ag.end(), [&](const Soft& x) { return !in_ws(kb, x.f->ctx); }), ag.end());
-    aged = actor::parallel_map<std::string>(ag.size(), 128, [&](size_t i) { return "{\"fact\":" + side(ag[i].f) + ",\"age_days\":" + std::to_string(ag[i].age) + "}"; });
+    aged = aging(kb, sc, at, stale_after);
+    aged.erase(std::remove_if(aged.begin(), aged.end(), [&](const Soft& x) { return !in_ws(kb, x.f->ctx); }), aged.end());
   }
   // Inference engineering: budgets at risk, cached state that misses, competing optimizations or ones that may cost quality
   // against a quality bar, and feedback loops that are not healthy. Findings to look at; they do not make the store not ok.
@@ -3911,8 +4198,8 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
   for (auto& f : kb.facts) cur += f.current && in_ws(kb, f.ctx);
   for (auto& e : kb.edges) cedges += e.current && in_ws(kb, e.ctx);
   for (auto& kv : kb.vers) { auto c = kb.src_ctx.find(kv.first); nsrc += in_ws(kb, c == kb.src_ctx.end() ? "default" : c->second); }
-  const bool ok = open.empty() && deps.empty() && superseded.empty() && expired.empty() && definite == 0;
-  auto n = [](const std::vector<std::string>& v) { return std::to_string(v.size()); };
+  const bool ok = open.empty() && deps.empty() && nsuperseded == 0 && nexpired == 0 && definite == 0;
+  auto n = [](const auto& v) { return std::to_string(v.size()); };
   const std::string date = as_of >= 0 ? ",\"date\":" + q(civil_from_days(as_of)) : "";
   const std::string queries = "{\"open_conflicts\":{\"conflict_status\":\"open\"},\"resolved_conflicts\":{\"conflict_status\":\"resolved\"},"
                               "\"context_differences\":{\"conflict_status\":\"context_difference\"},\"low_confidence\":{\"effective_confidence_below\":" + num(low) + "},"
@@ -3920,17 +4207,37 @@ std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_a
                               "\"expired\":{\"expired\":true" + date + "},\"stale_dependencies\":{\"stale_dependency\":true},\"rule_violations\":{\"violates_rule\":true},"
                               "\"aging\":{\"aging\":true" + date + ",\"stale_after_days\":" + std::to_string(stale_after) + "},\"orphaned_entities\":null," +
                               "\"budget_risks\":{\"budget_risk\":true},\"stale_caches\":{\"stale_cache\":true},\"tradeoff_risks\":null,\"feedback_loops\":null}";
-  return "{\"workspace\":" + q(kb.active_ws) + ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") + ",\"low_confidence_below\":" + num(low) + ",\"stale_after_days\":" + std::to_string(stale_after) +
-         ",\"ok\":" + (ok ? "true" : "false") + ",\"summary\":{\"statements\":" + std::to_string(cur) + ",\"relations\":" + std::to_string(cedges) +
-         ",\"sources\":" + std::to_string(nsrc) + ",\"entities\":" + std::to_string(names.size()) + ",\"open_conflicts\":" + n(open) +
-         ",\"resolved_conflicts\":" + n(resolved) + ",\"context_differences\":" + n(context) + ",\"low_confidence\":" + n(lowc) + ",\"ungrounded\":" + n(ungrounded) +
-         ",\"superseded_decisions\":" + n(superseded) + ",\"expired\":" + n(expired) + ",\"stale_dependencies\":" + n(deps) + ",\"rule_violations\":" + n(broken) +
-         ",\"orphaned_entities\":" + n(orphans) + ",\"aging\":" + n(aged) + ",\"budget_risks\":" + n(brisks) + ",\"stale_caches\":" + n(caches) +
-         ",\"tradeoff_risks\":" + n(trisks) + ",\"feedback_loops\":" + n(loops) + "}" +
-         ",\"open_conflicts\":" + arr(open) + ",\"resolved_conflicts\":" + arr(resolved) + ",\"context_differences\":" + arr(context) + ",\"low_confidence\":" + arr(lowc) +
-         ",\"ungrounded\":" + arr(ungrounded) + ",\"superseded_decisions\":" + arr(superseded) + ",\"expired\":" + arr(expired) + ",\"stale_dependencies\":" + arr(deps) +
-         ",\"rule_violations\":" + arr(broken) + ",\"orphaned_entities\":" + arr(orphans) + ",\"aging\":" + arr(aged) + ",\"budget_risks\":" + arr(brisks) +
-         ",\"stale_caches\":" + arr(caches) + ",\"tradeoff_risks\":" + arr(trisks) + ",\"feedback_loops\":" + arr(loops) + ",\"queries\":" + queries + "}";
+  out("{\"workspace\":" + q(kb.active_ws) + ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") + ",\"low_confidence_below\":" + num(low) + ",\"stale_after_days\":" + std::to_string(stale_after) +
+      ",\"ok\":" + (ok ? "true" : "false") + ",\"summary\":{\"statements\":" + std::to_string(cur) + ",\"relations\":" + std::to_string(cedges) +
+      ",\"sources\":" + std::to_string(nsrc) + ",\"entities\":" + std::to_string(names.size()) + ",\"open_conflicts\":" + n(open) +
+      ",\"resolved_conflicts\":" + n(resolved) + ",\"context_differences\":" + n(context) + ",\"low_confidence\":" + std::to_string(nlow) + ",\"ungrounded\":" + std::to_string(nungrounded) +
+      ",\"superseded_decisions\":" + std::to_string(nsuperseded) + ",\"expired\":" + std::to_string(nexpired) + ",\"stale_dependencies\":" + n(deps) + ",\"rule_violations\":" + n(broken) +
+      ",\"orphaned_entities\":" + n(orphans) + ",\"aging\":" + n(aged) + ",\"budget_risks\":" + n(brisks) + ",\"stale_caches\":" + n(caches) +
+      ",\"tradeoff_risks\":" + n(trisks) + ",\"feedback_loops\":" + n(loops) + "}" +
+      ",\"open_conflicts\":");
+  for (auto* l : {&open, &resolved, &context}) {
+    if (l != &open) out(l == &resolved ? ",\"resolved_conflicts\":" : ",\"context_differences\":");
+    list(l->size(), [&](size_t i) { return js(*(*l)[i]); });
+  }
+  out(",\"low_confidence\":");
+  rows(L_LOW);
+  out(",\"ungrounded\":");
+  rows(L_UNGROUNDED);
+  out(",\"superseded_decisions\":");
+  rows(L_SUPERSEDED);
+  out(",\"expired\":");
+  rows(L_EXPIRED);
+  out(",\"stale_dependencies\":" + arr(deps) + ",\"rule_violations\":" + arr(broken) + ",\"orphaned_entities\":");
+  list(orphans.size(), [&](size_t i) { return q(*orphans[i]); });
+  out(",\"aging\":");
+  list(aged.size(), [&](size_t i) { return "{\"fact\":" + side(aged[i].f) + ",\"age_days\":" + std::to_string(aged[i].age) + "}"; });
+  out(",\"budget_risks\":" + arr(brisks) +
+      ",\"stale_caches\":" + arr(caches) + ",\"tradeoff_risks\":" + arr(trisks) + ",\"feedback_loops\":" + arr(loops) + ",\"queries\":" + queries + "}");
+}
+std::string audit(KB& kb, const std::string& as_of_arg, const std::string& low_arg, const std::string& stale_arg) {
+  std::string o;
+  audit_out(kb, as_of_arg, low_arg, stale_arg, [&](const std::string& x) { o += x; });
+  return o;
 }
 
 // ---- proofs: why an answer holds ----
@@ -3965,7 +4272,7 @@ Step stated(const Fact& f) { return {f.text, "stated", f.conf, {ev(f)}, {}}; }
 Step edge_step(const Edge& e) { return {edge_text(e), "edge", e.weight, {ev(e)}, {}}; }
 // A guardrail reason as a step: the caveat, rule, constraint or staleness, and the edges it was inherited along.
 Step reason_step(const Reason& x) {
-  Step s{x.type == "stale" ? x.entity + " is stale" : x.text, "guardrail." + x.type + (x.hops ? ".inherited" : ""), x.factor, {}, {}};
+  Step s{x.type == "stale" ? x.entity + " is stale" : x.text.str(), "guardrail." + x.type + (x.hops ? ".inherited" : ""), x.factor, {}, {}};
   if (!x.evidence.empty()) s.support.push_back(x.evidence);
   for (const Edge* e : x.via) s.steps.push_back(edge_step(*e));
   return s;
@@ -4003,7 +4310,7 @@ std::string explain(KB& kb, const std::string& id) {
   for (auto& r : sc.retractions) if (r.older_fact == f && r.newer_fact)
     p.steps[0].steps.push_back({"Retracted by \"" + r.newer_fact->text + "\" @" + r.newer->commit.substr(0, 8), "supersession.retraction", -1, {}, {stated(*r.newer_fact)}});
   return "{\"fact\":" + js(*f) + ",\"base_confidence\":" + num(r.base) + ",\"effective_confidence\":" + num(r.conf) + ",\"inherited_omitted\":" + std::to_string(r.omitted) +
-         ",\"proof\":" + proof_json(p, f->text) + "}";
+         (r.direct_omitted ? ",\"direct_omitted\":" + std::to_string(r.direct_omitted) : "") + ",\"proof\":" + proof_json(p, f->text) + "}";
 }
 
 // ---- contexts: the bodies of knowledge the store holds side by side ----
@@ -4186,7 +4493,7 @@ std::string ask(KB& kb, const std::string& question) {
     std::map<std::string, std::map<std::string, std::vector<std::string>>> cond;  // entity -> condition -> evidence
     if (c_conf) {
       ops.push_back("{\"op\":\"select\",\"args\":{\"conflict_status\":\"open\"}}");
-      for (auto& c : conflicts(kb)) if (c.unresolved && in_ws(kb, c.a ? c.a->ctx : c.edge->ctx))
+      for (auto& c : conflicts(kb)) if (c.unresolved && in_ws(kb, c.a ? c.a->ctx.str() : c.edge->ctx))
         for (auto& e : c.ents) if (upset.count(e)) cond[e]["open conflict"].push_back(c.b ? "\"" + c.a->text + "\" vs \"" + c.b->text + "\"" : c.ents[0] + " contradicts " + c.ents.back());
     }
     if (c_cav) {
@@ -4375,7 +4682,7 @@ std::string ask(KB& kb, const std::string& question) {
     std::string context;  // differences explained by scope or modality: reported, not counted as conflicts
     for (auto& c : conflicts(kb)) {
       if (!ent.empty() && std::find(c.ents.begin(), c.ents.end(), ent) == c.ents.end()) continue;
-      if (!in_ws(kb, c.a ? c.a->ctx : c.edge->ctx)) continue;
+      if (!in_ws(kb, c.a ? c.a->ctx.str() : c.edge->ctx)) continue;
       if (!c.unresolved) {
         std::string why;
         for (auto& d : c.diff) why += (why.empty() ? "" : ", ") + d[0] + " " + (d[1].empty() ? "unstated" : d[1]) + " vs " + (d[2].empty() ? "unstated" : d[2]);
@@ -4600,7 +4907,7 @@ std::string ask(KB& kb, const std::string& question) {
           answer += " inherited from " + x.entity + " via";
           for (const Edge* e : x.via) { answer += " " + e->subj + " " + e->pred + " " + e->obj + ";"; cite(e->id + e->source, ev(*e)); }
         } else answer += ";";
-        if (!x.evidence.empty()) cite(x.type + x.text, x.evidence);
+        if (!x.evidence.empty()) cite(x.type.str() + x.text, x.evidence);
       }
       cite(f.id + f.source, ev(f));
     }
@@ -4657,7 +4964,7 @@ void ingest_one(void* ctx, uintptr_t i, uintptr_t) {
   Parser p((*j.json)[i]);
   (*j.parsed)[i] = p.val();
 }
-// docs separated by \x1e, each "ref \t commit \t time \t text". Analysis + parsing run as one actor per document; the KB update stays ordered.
+// docs separated by \x1e, each "ref \t commit \t time \t text". Analysis + parsing run in one fused launch over the documents; the KB update stays ordered.
 std::string ingest_batch(KB& kb, const std::string& arg) {
   Timer timer("ingest_batch");
   std::vector<std::vector<std::string>> docs;
@@ -4671,11 +4978,9 @@ std::string ingest_batch(KB& kb, const std::string& arg) {
   std::vector<std::string> json(docs.size());
   std::vector<J> parsed(docs.size());
   IngestJob job{&docs, &json, &parsed};
-  std::atomic<long> done{0};
   {
     Timer t("ingest.analyze");
-    for (size_t i = 0; i < docs.size(); i++) actor::send(1000003 + i, ingest_one, &job, i, 0, &done);
-    actor::wait(done);
+    actor::parallel_for(docs.size(), 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) ingest_one(&job, i, 0); });
   }
   Timer t("ingest.add");
   int bad = 0;
@@ -4717,16 +5022,17 @@ std::string perf_json() {
   auto& s = actor::stats();
   std::vector<std::string> ops, kernels;
   for (auto& kv : opstats())
-    ops.push_back("{\"op\":" + q(kv.first) + ",\"calls\":" + std::to_string(kv.second.calls) + ",\"ms\":" + num(kv.second.ns / 1e6) + ",\"messages\":" + std::to_string(kv.second.msgs) + "}");
+    ops.push_back("{\"op\":" + q(kv.first) + ",\"calls\":" + std::to_string(kv.second.calls) + ",\"ms\":" + num(kv.second.ns / 1e6) + ",\"launches\":" + std::to_string(kv.second.launches) + ",\"messages\":" + std::to_string(kv.second.msgs) + "}");
   for (auto& [k, names] : kKernels) {
-    uint64_t calls = 0, ns = 0, msgs = 0;
-    for (auto n : names) { auto it = opstats().find(n); if (it != opstats().end()) { calls += it->second.calls; ns += it->second.ns; msgs += it->second.msgs; } }
+    uint64_t calls = 0, ns = 0, msgs = 0, launches = 0;
+    for (auto n : names) { auto it = opstats().find(n); if (it != opstats().end()) { calls += it->second.calls; ns += it->second.ns; msgs += it->second.msgs; launches += it->second.launches; } }
     kernels.push_back("{\"kernel\":" + q(k) + ",\"timers\":" + strs(std::vector<std::string>(names.begin(), names.end())) + ",\"calls\":" + std::to_string(calls) +
-                      ",\"ms\":" + num(ns / 1e6) + ",\"messages\":" + std::to_string(msgs) + "}");
+                      ",\"ms\":" + num(ns / 1e6) + ",\"launches\":" + std::to_string(launches) + ",\"messages\":" + std::to_string(msgs) + "}");
   }
   return "{\"build\":" + q(build_mode()) + ",\"simd\":" + q(simd_mode()) + ",\"kernels\":" + arr(kernels) + ",\"workers\":" + std::to_string(actor::workers()) + ",\"sent\":" + std::to_string(s.sent.load()) + ",\"handled\":" + std::to_string(s.handled.load()) +
-         ",\"activations\":" + std::to_string(s.activations.load()) + ",\"spawned\":" + std::to_string(s.spawned.load()) + ",\"schedules\":" + std::to_string(s.schedules.load()) + ",\"cas_retries\":" + std::to_string(s.cas_retries.load()) +
-         ",\"spins\":" + std::to_string(s.spins.load()) + ",\"helped\":" + std::to_string(s.helped.load()) + ",\"ops\":" + arr(ops) + "}";
+         ",\"cas_retries\":" + std::to_string(s.cas_retries.load()) +
+         ",\"spins\":" + std::to_string(s.spins.load()) + ",\"helped\":" + std::to_string(s.helped.load()) + ",\"launches\":" + std::to_string(s.launches.load()) +
+         ",\"chunks\":" + std::to_string(s.chunks.load()) + ",\"caller_chunks\":" + std::to_string(s.caller_chunks.load()) + ",\"ops\":" + arr(ops) + "}";
 }
 
 // The scale preset: a synthetic store of `ents` services (default 1,000) in 100 dated sources, five statements each (a latency,
@@ -4773,11 +5079,12 @@ std::string stress(const std::string& arg) {
   double total = 0;
   auto timed = [&](const char* name, auto&& f) {
     const auto t0 = std::chrono::steady_clock::now();
-    const uint64_t m0 = actor::stats().sent.load();
+    const uint64_t m0 = actor::stats().sent.load(), l0 = actor::stats().launches.load();
     f();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     total += ms;
-    kernels.push_back("{\"kernel\":" + q(name) + ",\"ms\":" + num(std::round(ms * 100) / 100) + ",\"messages\":" + std::to_string(actor::stats().sent.load() - m0) + "}");
+    kernels.push_back("{\"kernel\":" + q(name) + ",\"ms\":" + num(std::round(ms * 100) / 100) + ",\"launches\":" + std::to_string(actor::stats().launches.load() - l0) +
+                      ",\"messages\":" + std::to_string(actor::stats().sent.load() - m0) + "}");
   };
   size_t nconf = 0, nviol = 0, reached = 0, walks = 0, ncyc = 0, flagged = 0;
   timed("ingest / parse", [&] { ingest_batch(kb, batch); });
@@ -4815,9 +5122,11 @@ std::string bench(int n) {
     f.text = std::string("E") + std::to_string(i % 39) + (i % 3 ? " listens on port " : " does not listen on port ") + std::to_string(8000 + i % 5);
     kb.facts.push_back(f);
   }
+  uint64_t launches[2] = {}, chunks[2] = {};
+  int mode = 0;
   auto sig = [&](std::string& s, double& ms, uint64_t& msgs, uint64_t& retries, uint64_t& spins, uint64_t& helped) {
     auto& st = actor::stats();
-    uint64_t m0 = st.sent, r0 = st.cas_retries, s0 = st.spins, h0 = st.helped;
+    uint64_t m0 = st.sent, r0 = st.cas_retries, s0 = st.spins, h0 = st.helped, l0 = st.launches, c0 = st.chunks;
     changed(kb);
     for (auto& f : kb.facts) f.sk_ok = false;  // both modes start cold
     auto t0 = std::chrono::steady_clock::now();
@@ -4827,6 +5136,7 @@ std::string bench(int n) {
     for (auto& r : reach) { for (char c : r.entity) h = (h ^ (unsigned char)c) * 1099511628211ULL; h = (h ^ (uint64_t)r.depth) * 1099511628211ULL; }
     ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     msgs = st.sent - m0; retries = st.cas_retries - r0; spins = st.spins - s0; helped = st.helped - h0;
+    launches[mode] = st.launches - l0; chunks[mode] = st.chunks - c0; mode++;
     s = std::to_string(nc) + ":" + std::to_string(reach.size()) + ":" + std::to_string(h);
   };
   std::string s1, s2; double t1, t2; uint64_t m1, r1, p1, h1, m2, r2, p2, h2;
@@ -4835,11 +5145,12 @@ std::string bench(int n) {
   sig(s1, t1, m1, r1, p1, h1);
   actor::inline_only() = false;
   sig(s2, t2, m2, r2, p2, h2);
-  auto run = [&](const char* name, double ms, uint64_t m, uint64_t r, uint64_t sp, uint64_t h) {
-    return std::string("{\"mode\":\"") + name + "\",\"ms\":" + num(ms) + ",\"messages\":" + std::to_string(m) + ",\"cas_retries\":" + std::to_string(r) + ",\"spins\":" + std::to_string(sp) + ",\"helped\":" + std::to_string(h) + "}";
+  auto run = [&](const char* name, int k, double ms, uint64_t m, uint64_t r, uint64_t sp, uint64_t h) {
+    return std::string("{\"mode\":\"") + name + "\",\"ms\":" + num(ms) + ",\"launches\":" + std::to_string(launches[k]) + ",\"chunks\":" + std::to_string(chunks[k]) +
+           ",\"messages\":" + std::to_string(m) + ",\"cas_retries\":" + std::to_string(r) + ",\"spins\":" + std::to_string(sp) + ",\"helped\":" + std::to_string(h) + "}";
   };
   return "{\"nodes\":" + std::to_string(n) + ",\"facts\":" + std::to_string(nf) + ",\"workers\":" + std::to_string(actor::workers()) + ",\"identical\":" + (s1 == s2 ? "true" : "false") +
-         ",\"signature\":" + q(s1) + ",\"runs\":" + arr({run("caller only", t1, m1, r1, p1, h1), run("actor pool", t2, m2, r2, p2, h2)}) + "}";
+         ",\"signature\":" + q(s1) + ",\"runs\":" + arr({run("caller only", 0, t1, m1, r1, p1, h1), run("actor pool", 1, t2, m2, r2, p2, h2)}) + "}";
 }
 
 // The demo sources and the golden set (golden.cpp, included after this file).
@@ -4857,7 +5168,28 @@ bool preset_source(const std::string& id, std::string& ref, std::string& text);
 // The engine mode (src/engine.cpp, included after this file): a session runs the reasoning ops in Classical, QPU Space or Parity.
 std::string engine_op(const std::string& op, const std::string& arg);
 std::string engine_route(const std::string& op, const std::string& arg, bool& routed);
+bool engine_routes(const std::string& op);
 
+std::string reason_impl(std::string op, const std::string& arg);
+// Whether reason_digest writes op's answer in pieces: audit and select, on the main knowledge outside an engine session.
+bool digest_streams(const std::string& op) { return (op == "audit" || op == "select" || op == "supersessions") && !engine_routes(op); }
+// The FNV-1a 64 of reason_impl(op, arg)'s answer. An op that writes itself in pieces (digest_streams) is hashed as it is
+// written, never held whole; its rows also go to `rows`, one at a time: select's statements, supersessions' hard list.
+uint64_t reason_digest(const std::string& op, const std::string& arg, const JOut& rows = JOut()) {
+  uint64_t h = 1469598103934665603ULL;
+  auto add = [&](const std::string& x) { for (unsigned char c : x) { h ^= c; h *= 1099511628211ULL; } };
+  if (op == "audit" && digest_streams(op)) {
+    auto v = split(arg, 99);
+    v.resize(std::max<size_t>(v.size(), 3));
+    audit_out(g_kb, v[0], v[1], v[2], add);
+  } else if (op == "select" && digest_streams(op)) select_out(g_kb, arg, add, rows);
+  else if (op == "supersessions" && digest_streams(op)) {
+    auto v = split(arg, 99);
+    v.resize(std::max<size_t>(v.size(), 2));
+    supersessions_out(g_kb, v[0], v[1], add, rows);
+  } else add(reason_impl(op, arg));
+  return h;
+}
 std::string reason_impl(std::string op, const std::string& arg) {
   {
     bool routed = false;
@@ -4962,7 +5294,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     auto v = A(2);
     auto it = kb->vers.find(v[0]);
     if (it != kb->vers.end())
-      for (auto& ver : it->second) for (auto& i : ver.items) if (i.id == v[1]) return "{\"commit\":" + q(ver.commit) + ",\"time\":" + num((double)ver.time) + "}";
+      for (auto& ver : it->second) for (auto& i : ver.items) if (item_id(*kb, i) == v[1]) return "{\"commit\":" + q(ver.commit) + ",\"time\":" + num((double)ver.time) + "}";
     return "null";
   }
   if (op == "supersessions") { auto v = A(2); return supersessions_json(*kb, v[0], v[1]); }  // args: stale_after_days, as_of (date)
@@ -4980,7 +5312,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   if (op == "conflicts") {
     std::vector<std::string> o;
-    for (auto& c : conflicts(*kb)) if (in_ws(*kb, c.a ? c.a->ctx : c.edge->ctx)) o.push_back(js(c));  // the active workspace's, as in audit
+    for (auto& c : conflicts(*kb)) if (in_ws(*kb, c.a ? c.a->ctx.str() : c.edge->ctx)) o.push_back(js(c));  // the active workspace's, as in audit
     return arr(o);
   }
   if (op == "conflicts.history") return conflict_history(*kb, arg);  // optional entity

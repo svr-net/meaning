@@ -493,6 +493,7 @@ std::string begin(const J& a) {
 }
 }  // namespace eng
 
+bool engine_routes(const std::string& op) { return eng::S.active && !eng::S.inside && eng::routable(op); }
 std::string engine_route(const std::string& op, const std::string& arg, bool& routed) {
   routed = eng::S.active && !eng::S.inside && eng::routable(op);
   return routed ? eng::run(op, arg) : std::string();
