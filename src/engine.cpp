@@ -104,7 +104,7 @@ struct Session {
   std::string label;
 };
 Session S;
-std::string g_begin_arg;  // the last engine.begin, so a pause (src/mmprog.cpp) can open the same session again
+std::string g_begin_arg;  // the last engine.begin, so a pause can open the same session again
 
 // Plans by spec and knowledge, across sessions: re-rendering a panel reuses its plan and its readback.
 std::map<std::string, std::shared_ptr<PlanRun>> g_runs;

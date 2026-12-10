@@ -5157,8 +5157,6 @@ std::string bench(int n) {
 std::string demo_json();
 // Capsules (src/capsule.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
 std::string capsule_op(const std::string& op, const std::string& arg);
-// Micro-programs (src/mmprog.cpp, included after engine.cpp): mmprog.* ops.
-std::string mmprog_op(const std::string& op, const std::string& arg);
 std::string synprog_op(const std::string& op, const std::string& arg);  // src/synaptic.cpp
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
@@ -5236,14 +5234,13 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
   if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
-  if (op.rfind("mmprog.", 0) == 0) return mmprog_op(op, arg);
   if (op.rfind("synprog.", 0) == 0) return synprog_op(op, arg);
   if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"mmprog\":" + std::to_string(kMmprogVersion) + ",\"synprog\":" + std::to_string(kSynprogVersion) + "}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"synprog\":" + std::to_string(kSynprogVersion) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities

@@ -444,9 +444,9 @@ void fineweb_test(Page& page) {
 }
 
 // The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
-// second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as this source's
-// micro-program, compiles from the whole text and re-executes in Classical, QPU Space and Parity with every mode matching;
-// both are stored in the fineweb workspace. (The branch's micro-program check that follows then exports, re-executes and
+// second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as a synaptic
+// program of its own, compiles from the whole text and runs in Classical, QPU Space and Parity with every mode matching;
+// both are stored in the fineweb workspace. (The branch's synaptic program check that follows then exports, runs and
 // imports a program that holds them.) A site without them must not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
 size_t fineweb_large_test(Page& page) {
   const J idx = page.js("fetch('./fineweb/large/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
@@ -485,17 +485,17 @@ size_t fineweb_large_test(Page& page) {
     if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
     const int rows = page.count("#out tr");
     if (rows < 100) fail(file + ": " + std::to_string(rows) + " rows extracted from " + jstr(d.at("bytes")) + " bytes");
-    if (i == longest) {  // this source as a micro-program: the whole text in, every mode matching
-      page.select("#mm-source-mode", "all");
-      page.click("#mm-source-export");
-      page.wait("/Exported 1 capsule/.test(document.getElementById('mm-source-out').textContent)", 120000, file + "'s micro-program");
-      const J tel = page.js("window.__mm.source.exported");
-      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("micro_program_bytes").d;
-      if (raw != d.at("bytes").d + 19 || prog <= 0 || prog >= raw || tel.at("lanes").d < 100) fail(file + "'s micro-program: " + jstr(tel));
-      page.click("#mm-source-run");
-      page.wait("/Every mode matches/.test(document.getElementById('mm-source-out').textContent)", 300000, "re-executing " + file + "'s micro-program");
-      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its micro-program %.0f bytes (%.3f of the text), every mode matches\n", file.c_str(), d.at("bytes").d, ms, rows,
-             prog, prog / raw);
+    if (i == longest) {  // this source as a synaptic program of its own: the whole text in, every mode matching
+      page.js("window.__synSourceResult = null; setTimeout(() => { try { window.__synSourceResult = __synSource(); } catch (e) { window.__synSourceResult = {error: e.message}; } }, 0)");
+      page.wait("window.__synSourceResult", 300000, file + "'s synaptic program");
+      const J r = page.js("window.__synSourceResult");
+      const J& tel = r.at("telemetry");
+      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("synaptic_bytes").d;
+      if (r.at("error").t != 'n' || r.at("match").t != 'b' || !r.at("match").d || r.at("modes").d != 3 || raw != d.at("bytes").d + 19 || prog <= 0 || prog >= raw ||
+          r.at("lanes").d < 100)
+        fail(file + "'s synaptic program: " + page.js("JSON.stringify(window.__synSourceResult)").s.substr(0, 1500));
+      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its synaptic program %.0f bytes (%.3f of the text), %.0f lanes, every mode matches\n", file.c_str(),
+             d.at("bytes").d, ms, rows, prog, prog / raw, r.at("lanes").d);
     }
     page.click("#save");
     stored++;
@@ -828,27 +828,6 @@ void page_test(Browser& br, const std::string& url) {
     printf("# capsules: %.0f versions lossless (JSON and wire), %.0f probes identical, wire %.0f%% of the records\n", v, cc.at("probes").d, cc.at("wire_ratio").d * 100);
   }
   page.expect("#capout", {"Lossless", "reasoning identical", "git blob ids"});
-  // Micro-programs (src/mmprog.cpp): the branch in both profiles, re-executed in every engine mode, imported back (nothing
-  // new), a damaged copy and a micro-compact import refused with their reasons; then the Store panel's export and re-execute.
-  page.js("window.__mmResult = null; __mmCheck().then(r => window.__mmResult = r, e => window.__mmResult = {error: e.message})");
-  page.wait("window.__mmResult", 180000, "the micro-program check");
-  {
-    const J m = page.js("window.__mmResult");
-    const J& L = m.at("lossless");
-    const bool good = m.at("error").t == 'n' && m.at("run").t == 'b' && m.at("run").d && m.at("runC").t == 'b' && m.at("runC").d && m.at("imported").d == 0 &&
-                      m.at("unchanged").d >= 18 && m.at("refused").s.find("checksum mismatch") != std::string::npos &&
-                      m.at("compactRefused").s.find("micro-compact") != std::string::npos && L.at("savings_vs_json_pct").d >= 85 && m.at("compact").at("verbatim_text").t == 'b' && !m.at("compact").at("verbatim_text").d &&
-                      L.at("raw_source_bytes").d >= (double)long_bytes;  // the long documents just stored are in the branch's program
-    if (!good) fail("micro-programs: " + page.js("JSON.stringify(window.__mmResult)").s.substr(0, 1500));
-    printf("# micro-programs: %.0f capsules, raw source %.0f B, lossless-full %.0f B, micro-compact %.0f B, %.1f%% smaller than capsule JSON; every mode matches\n", L.at("capsules").d,
-           L.at("raw_source_bytes").d, L.at("micro_program_bytes").d, m.at("compact").at("micro_program_bytes").d, L.at("savings_vs_json_pct").d);
-  }
-  page.click("#mm-store-export");
-  page.wait("/Exported [0-9]+ capsule/.test(document.getElementById('mm-store-out').textContent)", 60000, "the micro-program export");
-  page.select("#mm-store-mode", "all");
-  page.click("#mm-store-run");
-  page.wait("/Every mode matches/.test(document.getElementById('mm-store-out').textContent)", 180000, "re-executing the micro-program");
-  page.expect("#mm-store-out", {"lossless-full", "Ratio vs raw", "Saved vs capsule JSON", "parity"});
   // Synaptic programs (src/synaptic.cpp): the branch in both profiles, run in every engine mode, verified against the store,
   // imported back and appended to (nothing new either way), a damaged copy and a synaptic-compact import refused; the resident
   // program reasoned over, queried with citations and branched. Then the Store panel's export and run, and tabs 3, 4 and 6.
@@ -872,7 +851,7 @@ void page_test(Browser& br, const std::string& url) {
     };
     const bool codec_good = is(c.at("compact"), "compact_single_witness", "intern_templates", "rebuild", "interned") && c.at("singles").d > 0 &&
                             is(c.at("header"), "group_all", "drop_frames", "materialize", "inline") && is(c.at("drop"), "group_all", "drop_frames", "materialize", "inline") &&
-                            c.at("compare").at("mmprog_bytes").d > 0 && c.at("compare").at("micro_compact_bytes").d > 0 && c.at("compare").at("ratio_vs_mmprog").d > 0 &&
+                            c.at("compare").at("raw_bytes").d > 0 && c.at("compare").at("ratio_vs_raw").d > 0 &&
                             c.at("dropRun").t == 'b' && c.at("dropRun").d && c.at("dropAppended").d == 0 && c.at("dropSame").t == 'b' && c.at("dropSame").d &&
                             c.at("mismatch").s.find("grows only with the options it was written with") != std::string::npos &&
                             is(c.at("materialized"), "compact_single_witness", "keep_frames", "materialize", "interned") && c.at("materializedSingles").d > 0 &&
@@ -882,8 +861,8 @@ void page_test(Browser& br, const std::string& url) {
     printf("# synaptic: %.0f commits, raw source %.0f B, lossless-full %.0f B, synaptic-compact %.0f B, %.1f%% smaller than capsule JSON; %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
            L.at("delta_commits").d, L.at("raw_source_bytes").d, L.at("synaptic_bytes").d, m.at("compact").at("synaptic_bytes").d, L.at("savings_vs_json_pct").d, L.at("soma_count").d,
            L.at("synapse_count").d, L.at("fused_hot_paths").d);
-    printf("# synaptic codec: synaptic-compact %.0f B (format 2's options: %.0f B), %.0f single-witness records; group_all + drop_frames + materialize + inline %.0f B (%.3fx the .mmprog's bytes); every option kept on append\n",
-           c.at("codecsBytes").a[0].d, c.at("codecsBytes").a[1].d, c.at("singles").d, c.at("compare").at("program_bytes").d, c.at("compare").at("ratio_vs_mmprog").d);
+    printf("# synaptic codec: synaptic-compact %.0f B (format 2's options: %.0f B), %.0f single-witness records; group_all + drop_frames + materialize + inline %.0f B (%.3f of the raw text); every option kept on append\n",
+           c.at("codecsBytes").a[0].d, c.at("codecsBytes").a[1].d, c.at("singles").d, c.at("compare").at("program_bytes").d, c.at("compare").at("ratio_vs_raw").d);
   }
   // The panel's codec options: lossless-full takes no frame mode and, rebuilt from its sources, no record or table options.
   page.js("document.querySelector('#syn-store .syncodec').open = true");
@@ -897,7 +876,7 @@ void page_test(Browser& br, const std::string& url) {
   page.check("#syn-store-compare", true);
   page.click("#syn-store-export");
   page.wait("/Exported [0-9]+ commit|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export with codec options");
-  page.expect("#syn-store-out", {"synaptic-compact", "Codec (format 3)", "keep_frames", "compact_single_witness", "single-witness record(s)", "the .mmprog lossless-full's"});
+  page.expect("#syn-store-out", {"synaptic-compact", "Codec (format 3)", "keep_frames", "compact_single_witness", "single-witness record(s)", "B of raw source ("});
   page.click("#syn-store-codecs");
   page.wait("/Every variant round-trips|A variant DIFFERS|Compare failed/.test(document.getElementById('syn-store-out').textContent)", 600000, "the codec comparison");
   page.expect("#syn-store-out", {"Every variant round-trips and reasons alike", "synaptic-compact format-2", "synaptic-compact drop_frames", "byte for byte", "identical"});

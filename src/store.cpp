@@ -652,7 +652,7 @@ namespace {
 // with its commit and time and the record it had: the last analysis the store held of it (for the latest version HEAD's,
 // so re-analyses count; for an older one the record the next version replaced), with that record blob's id. A record no
 // version accounts for (history that could not be read) comes last, without a commit. Sets g_last_commit.
-// With `sources`, each version also carries the raw source its commit kept (micro-programs, src/mmprog.cpp).
+// With `sources`, each version also carries the raw source its commit kept (synaptic programs, src/synaptic.cpp).
 struct HistRec { std::string json, commit, blob; long long time = 0; std::string base, source; bool has_source = false; };
 // The history as of `head` (any commit on the branch's first-parent line: the version index is rebuilt for it); `last` gets
 // the newest commit a version came from.
@@ -1153,10 +1153,8 @@ std::string snapshot_header(const std::string& branch, const std::string& commit
          ",\"without_source\":" + std::to_string(skipped) + "}";
 }
 
-// ---- micro-programs (src/mmprog.cpp): the branch compiled to .mmprog bytecode, and a lossless-full program replayed onto it ----
-std::string g_mm_base;  // the program store_mmprog_base was given: the base of the next delta export, or of a delta import
-
-// Every version on the branch as of `at` (a commit the branch reaches; its head when empty), for a micro-program: in history
+// ---- the branch's versions as a stream, for a synaptic program ----
+// Every version on the branch as of `at` (a commit the branch reaches; its head when empty), for a program: in history
 // order as collect_history reads them, each with its ref (from its record) and the raw source its commit kept. They are
 // handed to fn one commit at a time (a version outside any commit is a group of its own), read from git just before and
 // dropped after, so a branch of any size is compiled in the memory of its largest commit; fn returns false to stop.
@@ -1228,74 +1226,7 @@ bool mm_versions(const std::string& at, std::vector<mm::Version>& out, std::stri
 mm::Each branch_each(const std::string& at) {
   return [at](const std::function<bool(std::vector<mm::Version>&)>& fn) { std::string head; return mm_each(at, head, fn); };
 }
-// The branch's program as of `at` with the options of `spec` (see store_mmprog_export).
-bool mm_program(const J& spec, const std::string& at, mm::Compiled& c) {
-  mm::Options opt = mm::options_of(spec);
-  opt.branch = g_branch.empty() ? head_branch() : g_branch;
-  // The versions stream through the compiler a commit at a time, from the head `at` names.
-  if (!head_at(at, opt.head)) return false;
-  bool read = true;
-  mm::Each each = [&](const std::function<bool(std::vector<mm::Version>&)>& fn) { std::string head; return read = mm_each(at, head, fn); };
-  c = mm::compile(each, opt);
-  return read;
-}
-// .mmprog bytes, their base64, or a micro-program's JSON envelope (single-line or pretty-printed); a snapshot is none of these.
-bool is_mmprog(const std::string& d) {
-  if (d.compare(0, 4, "MMPG") == 0 || d.compare(0, 6, "TU1QRw") == 0) return true;
-  const std::string first = trim(d.substr(0, d.find('\n')));
-  return first.find("\"format\":\"meaning-mmprog\"") != std::string::npos || (first == "{" && d.find("\"meaning-mmprog\"") != std::string::npos);
-}
-// A micro-program import (store_import_end hands it here). A delta is applied to its base first: the program store_mmprog_base
-// was given, else the branch's own program (default options) when the delta was made from it. Only a lossless-full program
-// carries the sources a version is stored as; the whole program is decoded and its checksums and digests checked before
-// anything is stored, versions the branch already has are skipped (as for a snapshot), and if a put fails the branch is moved
-// back to where it was.
-const char* mm_import(const std::string& data) {
-  const std::string base_text = std::move(g_mm_base);
-  g_mm_base.clear();
-  std::string wire, why;
-  mm::Frame f;
-  mm::Program p;
-  if (!mm::read_any(data, wire, why) || !mm::unframe(wire, f, why)) { g_err = why; return nullptr; }
-  const bool delta = f.flags & mm::F_DELTA;
-  if (!delta) { if (!mm::decode(wire, p, why)) { g_err = why; return nullptr; } }
-  else if (!base_text.empty()) { if (!mm::load(data, base_text, p, f, why)) { g_err = why; return nullptr; } }
-  else {
-    mm::Compiled own;
-    if (!mm_program(J(), "", own)) return nullptr;
-    if (!mm::apply(own.p, wire, p, why)) {
-      g_err = "this is a delta program, and the branch's own program is not its base (" + why + "): import its base program first, or give it as the base";
-      return nullptr;
-    }
-  }
-  if (p.profile != mm::LOSSLESS)
-    { g_err = "a micro-compact program cannot be imported into the store: it omits the verbatim source text a version is stored as (export lossless-full to move knowledge; a micro-compact program can still be inspected and re-executed)"; return nullptr; }
-  mm::Expanded x;
-  if (!mm::expand(p, x, why, false)) { g_err = why; return nullptr; }
-  std::set<std::string> have;
-  if (!versions_had(have)) return nullptr;
-  RefGuard guard;
-  int imported = 0, unchanged = 0, without = 0, verified = 0, puts = 0;
-  std::string last;
-  for (const mm::Rehydrated& r : x.caps) {
-    if (!r.has_source) { without++; continue; }
-    verified += r.has_record;  // its source re-analyses to the record its record_id names
-    if (have.count(base_for(r.ref) + " " + hash(r.source) + " " + std::to_string(r.time))) { unchanged++; continue; }
-    g_time = r.time > 0 ? r.time : 0;
-    const char* c = puts++ == g_import_fail_at ? (g_err = "failing as the test asked", nullptr) : put_source(r.ref, r.source);
-    g_time = 0;
-    if (!c) { g_err = r.ref + ": " + g_err + " (nothing imported: the branch is as it was)"; guard.restore(); return nullptr; }
-    if (std::string(c) == "unchanged") unchanged++;
-    else { imported++; last = c; }
-  }
-  return ret("{\"imported\":" + std::to_string(imported) + ",\"unchanged\":" + std::to_string(unchanged) + ",\"versions\":" + std::to_string(x.caps.size()) +
-             ",\"without_source\":" + std::to_string(without) + ",\"records_verified\":" + std::to_string(verified) + ",\"commit\":" + q(last) +
-             ",\"from\":{\"format\":\"meaning-mmprog\",\"version\":" + std::to_string(f.version) + ",\"profile\":" + q(mm::profile_name(p.profile)) +
-             ",\"delta\":" + (delta ? "true" : "false") + ",\"digest\":\"" + mm::hex16(mm::digest_of(p)) + "\",\"bytes\":" + std::to_string(wire.size()) +
-             ",\"analyzer\":" + q(mm::meta(p.ins, "analyzer")) + ",\"branch\":" + q(mm::meta(p.ins, "branch")) + ",\"head\":" + q(mm::meta(p.ins, "head")) + "}}");
-}
-
-// ---- synaptic micro-programs (src/synaptic.cpp): the branch grown one segment per commit ----
+// ---- synaptic programs (src/synaptic.cpp): the branch grown one segment per commit ----
 std::string g_syn_base;  // the program store_synprog_base was given: the one the next store_synprog_export appends to
 
 // .synprog bytes, their base64, or a synaptic program's JSON envelope.
@@ -1462,8 +1393,8 @@ const char* store_export() {
 // Import: store_import_begin, the snapshot's bytes through store_put_chunk, then store_import_end. The whole snapshot is read
 // and checked before anything is stored, then each version is put on the current branch with its time; if a put fails, the
 // branch is moved back to where it was. Returns {"imported","unchanged","versions","commit","from":<header>} (commit: the last
-// new one, "" if none), or NULL on error. A micro-program (.mmprog bytes, their base64, or its JSON envelope) is recognised by
-// its first bytes and imported as one (see store_mmprog_export).
+// new one, "" if none), or NULL on error. A synaptic program (.synprog bytes, their base64, or its JSON envelope) is
+// recognised by its first bytes and imported as one (see store_synprog_export).
 int store_import_begin() {
   if (!g_repo) { g_err = "store not open"; return -1; }
   g_put_buf.clear(); g_importing = true; g_putting = false;
@@ -1474,7 +1405,6 @@ const char* store_import_end() {
   g_importing = false;
   const std::string data = std::move(g_put_buf);
   g_put_buf.clear();
-  if (is_mmprog(data)) return mm_import(data);
   if (is_synprog(data)) return syn_import(data);
   struct Entry { std::string ref, raw; long long time; };
   std::vector<Entry> entries;
@@ -1490,7 +1420,7 @@ const char* store_import_end() {
     Parser ps(line);
     J j = ps.all();
     if (!ps.ok || j.t != 'o') {
-      g_err = header.empty() ? "not a meaning snapshot or micro-program (line " + std::to_string(line_no) + " is not a JSON object, and the data does not start with \"MMPG\")"
+      g_err = header.empty() ? "not a meaning snapshot or synaptic program (line " + std::to_string(line_no) + " is not a JSON object, and the data does not start with \"SYNP\")"
                              : "line " + std::to_string(line_no) + ": not a JSON object";
       return nullptr;
     }
@@ -1626,67 +1556,12 @@ const char* store_capsule_check() {
 }  // extern "C"
 
 extern "C" {
-// The current branch as a micro-program (src/mmprog.cpp): a JSON envelope {"format":"meaning-mmprog", ..., "telemetry", "program":
-// base64 of the .mmprog bytes}, or NULL on error. spec (JSON, every field optional): profile ("lossless-full", the default:
-// every source's raw bytes, so a store can import it; or "micro-compact": capsule ops and no verbatim text), deflate, answers,
-// kernels, whatif, threshold, roots; at: a commit the branch reaches, to compile the branch as it was there; since: a commit,
-// for a delta from the program as of it; delta: true for a delta from the program store_mmprog_base was given.
-const char* store_mmprog_export(const char* spec) {
-  if (!g_repo) { g_err = "store not open"; return nullptr; }
-  const std::string text = spec && *spec ? spec : "{}";
-  Parser ps(text);
-  const J j = ps.all();
-  if (!ps.ok || j.t != 'o') { g_err = "store_mmprog_export takes a JSON object"; return nullptr; }
-  mm::Compiled c;
-  if (!mm_program(j, j.at("at").s, c)) return nullptr;
-  const bool from_commit = !j.at("since").s.empty(), from_base = j.at("delta").t == 'b' && j.at("delta").d != 0;
-  if (!from_commit && !from_base) return ret(mm::envelope(c.wire, c.tel, c.f));
-  mm::Program base;
-  if (from_commit) {
-    mm::Compiled b;
-    if (!mm_program(j, j.at("since").s, b)) return nullptr;
-    base = b.p;
-  } else {
-    std::string bw, why;
-    const std::string base_text = std::move(g_mm_base);
-    g_mm_base.clear();
-    if (base_text.empty()) { g_err = "a delta needs its base: give since (a commit) or a base program (store_mmprog_base)"; return nullptr; }
-    if (!mm::read_any(base_text, bw, why) || !mm::decode(bw, base, why)) { g_err = "base: " + why; return nullptr; }
-  }
-  return ret(mm::delta_envelope(base, c.p));
-}
-// Takes the bytes fed through store_put_chunk since store_import_begin as the base program of the next store_mmprog_export
-// (delta: true) or of the next import of a delta program. Returns 0, or -1 if no import was begun.
-int store_mmprog_base() {
-  if (!g_importing) { g_err = "import not started"; return -1; }
-  g_mm_base = std::move(g_put_buf);
-  g_put_buf.clear();
-  g_importing = false;
-  return 0;
-}
-// Reads the bytes fed since store_import_begin as a program (.mmprog bytes, base64 or an envelope; a delta through the base
-// store_mmprog_base was given) without storing anything: op "inspect" (header, telemetry, capsules, the first ops) or
-// "run:<mode>" (re-execution in classical | qpu | parity | all). Returns the JSON, or NULL with the reason (a bad header, a
-// truncated program, a checksum mismatch, ...).
-const char* store_mmprog_read(const char* op) {
-  if (!g_importing) { g_err = "no program fed (store_import_begin, then store_put_chunk)"; return nullptr; }
-  g_importing = false;
-  const std::string data = std::move(g_put_buf), base = std::move(g_mm_base), o = op ? op : "";
-  g_put_buf.clear(); g_mm_base.clear();
-  std::string r;
-  if (o == "inspect") r = mm::inspect_json(data, base, 64);
-  else if (o.compare(0, 4, "run:") == 0) r = mm::run_json(o.substr(4), data, base);
-  else { g_err = "unknown micro-program op " + o; return nullptr; }
-  if (r.compare(0, 9, "{\"error\":") == 0) { Parser p(r); const J j = p.all(); g_err = j.at("error").s; return nullptr; }
-  return ret(r);
-}
 // The current branch as a synaptic program (src/synaptic.cpp): a JSON envelope {"format":"meaning-synprog", ..., "telemetry",
 // "program": base64 of the .synprog bytes}, or NULL on error. spec (JSON, every field optional): profile ("lossless-full",
 // the default, or "synaptic-compact"), deflate, answers, kernels, whatif, threshold, roots, max_dense_qubits,
 // max_pipeline_bytes; the codec (format 3): single_witness ("group_all" | "compact_single_witness"), frames ("keep_frames" |
 // "intern_templates" | "drop_frames"), derived ("materialize" | "rebuild"), tables ("inline" | "interned"), each the
-// profile's default when absent; compare: also the program's bytes against the branch's raw text and its micro-programs
-// (telemetry.compare); at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
+// profile's default when absent; compare: also the program's bytes against the branch's raw text (telemetry.compare); at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
 // does not have are appended to it (its bytes unchanged; none when it has them all), with the options it was compiled with
 // (codec options that differ from its own are refused).
 const char* store_synprog_export(const char* spec) {
@@ -1728,7 +1603,7 @@ const char* store_synprog_export(const char* spec) {
              ",\"appended_bytes\":" + std::to_string(g.wire.size() - base.size()) + ",\"head\":" + q(head) + "}");
 }
 // Every codec variant of a synaptic program over the branch (src/synaptic.cpp, codecs_json): each one's bytes and ratios
-// (the raw text, .mmprog, micro-compact), records, round trip and, unless "runs" is false, its passes in Classical and QPU
+// (against the raw text), records, round trip and, unless "runs" is false, its passes in Classical and QPU
 // Space compared with the first variant's. spec: the export's options, at, and "variants" (names; all when absent).
 // Returns the JSON, or NULL on error.
 const char* store_synprog_codecs(const char* spec) {

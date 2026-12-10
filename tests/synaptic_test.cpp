@@ -90,13 +90,10 @@ syn::Ins* last_op(std::vector<syn::Seg>& ss, size_t k, uint8_t op) {
   return nullptr;
 }
 
-TEST("synaptic: lossless-full stores each commit's sources and rebuilds every other op from them, in fewer bytes than the micro-program; a changed digest, count, option or source is refused") {
+TEST("synaptic: lossless-full stores each commit's sources and rebuilds every other op from them; a changed digest, count, option or source is refused") {
   const std::vector<mm::Version> phrasing = syn::phrasing_versions();
   for (auto* vs : {&demo(), &phrasing}) {
     const std::string w = syn::compile(*vs, syn::Opt()).wire;
-    mm::Options mo;
-    const std::string mw = mm::compile(*vs, mo).wire;
-    OK(w.size() <= mw.size(), std::to_string(w.size()) + " synaptic bytes, " + std::to_string(mw.size()) + " micro-program bytes");
     syn::Container c;
     std::string why;
     OK(syn::unframe(w, c, why, false), why);
@@ -498,11 +495,11 @@ TEST("synaptic codec: the header names every option; each variant round-trips an
   OK(contains(S(parse(reason_impl("synprog.compile", R"({"source":"demo","frames":"drop_frames"})")), "error"), "keeps its wording frames"));
   OK(contains(S(parse(reason_impl("synprog.compile", R"({"source":"demo","profile":"synaptic-compact","tables":"sometimes"})")), "error"), "tables is one of"));
   OK(contains(S(parse(reason_impl("synprog.codecs", R"({"variants":["nonsense"]})")), "error"), "unknown codec variant"));
-  // With compare, the telemetry puts the program's bytes against the raw text, .mmprog and micro-compact of its versions.
+  // With compare, the telemetry puts the program's bytes against the raw text of its versions.
   const J cmp = parse(reason_impl("synprog.compile", R"({"source":"demo","profile":"synaptic-compact","branches":false,"compare":true})"));
   EQN(D(cmp, "telemetry.compare.program_bytes"), D(cmp, "telemetry.program_bytes"));
-  OK(D(cmp, "telemetry.compare.raw_bytes") == D(cmp, "telemetry.raw_bytes") && D(cmp, "telemetry.compare.mmprog_bytes") > 0 && D(cmp, "telemetry.compare.micro_compact_bytes") > 0, js(at(cmp, "telemetry.compare")));
-  EQN(std::round(1000 * D(cmp, "telemetry.compare.program_bytes") / D(cmp, "telemetry.compare.micro_compact_bytes")) / 1000, D(cmp, "telemetry.compare.ratio_vs_micro_compact"));
+  OK(D(cmp, "telemetry.compare.raw_bytes") == D(cmp, "telemetry.raw_bytes") && D(cmp, "telemetry.compare.raw_bytes") > 0, js(at(cmp, "telemetry.compare")));
+  EQN(std::round(1000 * D(cmp, "telemetry.compare.program_bytes") / D(cmp, "telemetry.compare.raw_bytes")) / 1000, D(cmp, "telemetry.compare.ratio_vs_raw"));
 }
 
 TEST("synaptic codec: compact_single_witness writes a single-witness meaning as one record; a later witness promotes it to a group with an append-only delta, its record never rewritten") {

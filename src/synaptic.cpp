@@ -1,5 +1,5 @@
 // Synaptic micro-programs (.synprog): a branch's knowledge grouped by meaning first, then compiled to compact bytecode as an
-// append-only, commit-anchored synaptic network, grown one segment per commit. Included by meaning.cpp after mmprog.cpp (it
+// append-only, commit-anchored synaptic network, grown one segment per commit. Included by meaning.cpp after progcore.cpp (it
 // reuses that file's DEFLATE codec, CRC-32, symbol pool and the per-capsule derivation); not compiled alone.
 //
 // Meaning first. A statement is never keyed on its surface (its record id hashes its source and text). Its meaning_id is
@@ -2869,7 +2869,7 @@ Dispatch dispatch(std::vector<CapTask>& ts, const Caps& caps, bool on_qpu) {
 }
 
 // ---------------------------------------------------------------- the passes at one state
-// Family lines (as src/mmprog.cpp projects the reasoner's answers) and each soma's reasoning mask.
+// Family lines (as src/progcore.cpp projects the reasoner's answers) and each soma's reasoning mask.
 enum : uint32_t { M_SUPERSEDED = 1, M_CONFLICT = 2, M_GUARDRAIL = 4, M_IMPACT = 8, M_BOUND = 16, M_WHATIF = 32 };
 struct Pass {
   std::map<std::string, std::vector<std::string>> fam;
@@ -4883,32 +4883,16 @@ std::pair<uint64_t, uint64_t> ledger_digests(const State& st) {
   std::sort(bl.begin(), bl.end());
   return {fnv(join_with(wl, "\n")), fnv(join_with(bl, "\n"))};
 }
-// What a program's bytes are compared against: the raw text of its versions and the micro-programs of the same versions
-// (.mmprog lossless-full and micro-compact, compiled with the same options).
+// What a program's bytes are compared against: the raw text of its versions.
 struct Baseline {
-  size_t raw = 0, mmprog = 0, micro = 0;
-  std::string ratios(size_t w) const {
-    return std::string("\"ratio_vs_raw\":") + (raw ? ratio((double)w / raw) : "null") + ",\"ratio_vs_mmprog\":" + ratio((double)w / mmprog) + ",\"ratio_vs_micro_compact\":" + ratio((double)w / micro);
-  }
-  std::string sizes() const {
-    return "\"raw_bytes\":" + std::to_string(raw) + ",\"mmprog_bytes\":" + std::to_string(mmprog) + ",\"micro_compact_bytes\":" + std::to_string(micro);
-  }
+  size_t raw = 0;
+  std::string ratios(size_t w) const { return std::string("\"ratio_vs_raw\":") + (raw ? ratio((double)w / raw) : "null"); }
+  std::string sizes() const { return "\"raw_bytes\":" + std::to_string(raw); }
 };
-// The .mmprog lossless-full and micro-compact of the same versions (each streamed through its compiler in turn).
-Baseline baseline_of(const mm::Each& each, const Opt& base) {
+// The raw text of the same versions (streamed, one commit at a time).
+Baseline baseline_of(const mm::Each& each, const Opt&) {
   Baseline b;
-  mm::Options mo;
-  mo.answers = base.answers; mo.kernels = base.kernels; mo.whatif = base.whatif; mo.threshold = base.threshold; mo.margin = base.margin; mo.roots = base.roots; mo.branch = base.branch;
-  mo.profile = mm::LOSSLESS;
-  {
-    const mm::Compiled c = mm::compile(each, mo);
-    b.mmprog = c.wire.size();
-    b.raw = c.raw;
-  }
-  release_memory();
-  mo.profile = mm::COMPACT;
-  b.micro = mm::compile(each, mo).wire.size();
-  release_memory();
+  each([&](std::vector<mm::Version>& g) { for (auto& v : g) b.raw += v.has_source ? v.source.size() : 0; return true; });
   return b;
 }
 Baseline baseline_of(const std::vector<mm::Version>& vs, const Opt& base) { return baseline_of(mm::each_of(vs), base); }
@@ -4934,8 +4918,7 @@ const std::vector<Variant>& variants() {
   };
   return v;
 }
-// Each variant compiled over the same versions: its bytes against the raw text and the micro-programs (.mmprog lossless-full
-// and micro-compact), its records, a round trip, and (runs) its passes in Classical and QPU Space (also under a tight
+// Each variant compiled over the same versions: its bytes against the raw text, its records, a round trip, and (runs) its passes in Classical and QPU Space (also under a tight
 // pipeline cap), compared with the first variant's: masks at every commit and branch, families, dispatch, citations and
 // bounds. names: only these variants (all when empty).
 std::string codecs_json(const mm::Each& each, const Opt& base, bool branches, bool runs, const std::vector<std::string>& names) {
@@ -5219,12 +5202,12 @@ std::string fork_json(const J& j) {
 //                    "single_witness":"group_all"|"compact_single_witness", "frames":"keep_frames"|"intern_templates"|
 //                    "drop_frames", "derived":"materialize"|"rebuild", "tables":"inline"|"interned", "compare", ...}
 //                    -> the JSON envelope (the program as base64, with its telemetry; with compare, its bytes against the
-//                    raw text, .mmprog and micro-compact of the same versions); the program becomes resident
+//                    raw text of the same versions); the program becomes resident
 //   synprog.inspect  program            -> header, segments, telemetry, the first ops disassembled
 //   synprog.run      mode \t program [\t caps]  -> every commit's passes in classical | qpu | parity | all, checked
 //   synprog.append   program \t spec    -> the program grown by the commits of spec's source it does not have yet
 //   synprog.codecs   {"source", "variants":[names], "runs", "branches", ...} -> every codec variant over the same versions:
-//                                          bytes and ratios (raw, .mmprog, micro-compact), records, round trip, parity
+//                                          bytes and ratio to the raw text, records, round trip, parity
 //   synprog.demo     [norun]            -> the self-check over the demo's versions
 //   synprog.grouping                    -> meaning-first grouping over phrasing_versions(): the groups and their ledgers
 //   synprog.stress   {"entities","commits","small_cap"}  -> bounded dispatch at scale

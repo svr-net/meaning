@@ -165,20 +165,9 @@ export async function loadMeaning(opts = {}) {
         return format === 'wire' ? bytes : new TextDecoder().decode(bytes);
       }),
       capsuleCheck: () => on(branch, () => json(text(M._store_capsule_check()))),
-      // Also takes a micro-program (src/mmprog.cpp: .mmprog bytes, base64 or its JSON envelope), recognised by the engine.
+      // Also takes a synaptic program (.synprog bytes, base64 or its JSON envelope), recognised by the engine.
       importSnapshot: source => on(branch, async () => { await feed(source); const r = json(text(M._store_import_end())); await sync(); return r; }),
-      // Micro-programs: exportProgram(spec) -> the envelope (telemetry; the program as base64) for the branch, spec as
-      // store_mmprog_export takes it; importProgram(source, base?) imports one (base: a delta's base program); program(op,
-      // source, base?) reads one without storing it: 'inspect', or 'run:classical' | 'run:qpu' | 'run:parity' | 'run:all'.
-      exportProgram: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_mmprog_export(p))))),
-      importProgram: (source, base) => on(branch, async () => {
-        if (base) { await feed(base); check(M._store_mmprog_base()); }
-        await feed(source); const r = json(text(M._store_import_end())); await sync(); return r;
-      }),
-      program: (op, source, base) => on(branch, async () => {
-        if (base) { await feed(base); check(M._store_mmprog_base()); }
-        await feed(source); return withStr(op, p => json(text(M._store_mmprog_read(p))));
-      }),
+      importProgram: source => on(branch, async () => { await feed(source); const r = json(text(M._store_import_end())); await sync(); return r; }),
       // Synaptic programs (src/synaptic.cpp): exportSynaptic(spec, base?) -> the envelope for the branch, spec as
       // store_synprog_export takes it (base: a program the branch's new commits are appended to); importProgram takes one
       // too; synaptic(op, source) reads one without storing it: 'inspect', 'run:<mode>', 'verify' (against the branch) or
@@ -189,7 +178,7 @@ export async function loadMeaning(opts = {}) {
       }),
       synaptic: (op, source) => on(branch, async () => { await feed(source); return withStr(op, p => json(text(M._store_synprog_read(p)))); }),
       // synapticCodecs(spec) compiles the branch with every codec variant (spec as store_synprog_codecs takes it: variants,
-      // runs, at, ...) -> bytes, ratios against the raw text, .mmprog and micro-compact, records, round trip and parity.
+      // runs, at, ...) -> bytes, the ratio against the raw text, records, round trip and parity.
       synapticCodecs: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_synprog_codecs(p))))),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {
