@@ -8,7 +8,7 @@
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
 //     exportSnapshot(), importSnapshot(source), exportProgram(spec), importProgram(source, base), program(op, source, base),
-//     exportSynaptic(spec, base), synaptic(op, source),
+//     exportSynaptic(spec, base), synaptic(op, source), synapticCodecs(spec),
 //     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
 //     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
 //     over stored sources in one commit that is not a version.
@@ -156,6 +156,9 @@ export async function loadMeaning(opts = {}) {
         return withStr(JSON.stringify(spec), p => json(text(M._store_synprog_export(p))));
       }),
       synaptic: (op, source) => on(branch, async () => { await feed(source); return withStr(op, p => json(text(M._store_synprog_read(p)))); }),
+      // synapticCodecs(spec) compiles the branch with every codec variant (spec as store_synprog_codecs takes it: variants,
+      // runs, at, ...) -> bytes, ratios against the raw text, .mmprog and micro-compact, records, round trip and parity.
+      synapticCodecs: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_synprog_codecs(p))))),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {
         const release = await lock();

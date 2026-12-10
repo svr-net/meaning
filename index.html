@@ -1267,7 +1267,21 @@ const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic<
   `<td>${t.savings_vs_json_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
   `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
   `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
-  `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>`;
+  `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>` + synCodecTel(t);
+// The program's codec (format 3; implied by the version before it) and what it saved: single-witness records, implied lanes,
+// interned lists, fuses and kernels rebuilt on load; with compare, the bytes against the .mmprog and micro-compact.
+const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_version}): <b>${esc(t.codec.single_witness)}</b> · <b>${esc(t.codec.frames)}</b> · derived <b>${esc(t.codec.derived)}</b> · tables <b>${esc(t.codec.tables)}</b> — ` +
+  `${t.records.meaning_groups} meaning group record(s), ${t.records.single_witness} single-witness record(s) (${t.meanings_by_witnesses.single} meaning(s) with one witness, ${t.meanings_by_witnesses.multi} with more); ` +
+  `${t.implied_lanes} implied lane(s), ${t.interned_lists} interned list(s) (${t.list_refs} reference(s)); rebuilt on load: ${t.rebuilt.fuses} fuse(s), ${t.rebuilt.kernels} kernel(s)</small></p>` +
+  (t.compare ? `<p><small>${t.compare.program_bytes} B against ${t.compare.raw_bytes} B of raw source (<b>${t.compare.ratio_vs_raw}</b>), the .mmprog lossless-full's ${t.compare.mmprog_bytes} B (<b>${t.compare.ratio_vs_mmprog}</b>) ` +
+    `and micro-compact's ${t.compare.micro_compact_bytes} B (<b>${t.compare.ratio_vs_micro_compact}</b>)</small></p>` : '');
+// Every codec variant over the branch (store_synprog_codecs): bytes, ratios, records, round trip and parity against the first.
+const synCodecs = r => `<table><tr><th>Variant</th><th>Codec</th><th>Bytes</th><th>vs raw</th><th>vs .mmprog</th><th>vs micro-compact</th><th>Records (groups / single)</th><th>Implied lanes</th><th>Round trip</th><th>Parity</th></tr>` +
+  r.variants.map(v => `<tr><td><b>${esc(v.variant)}</b></td><td><small>${esc(v.codec.single_witness)}, ${esc(v.codec.frames)}, ${esc(v.codec.derived)}, ${esc(v.codec.tables)}</small></td><td><b>${v.program_bytes} B</b></td>` +
+    `<td>${v.ratio_vs_raw}</td><td>${v.ratio_vs_mmprog}</td><td>${v.ratio_vs_micro_compact}</td><td>${v.records.meaning_groups} / ${v.records.single_witness}</td><td>${v.implied_lanes}</td>` +
+    `<td>${v.round_trip ? '<span class="ok">byte for byte</span>' : '<span class="warn">DIFFERS</span>'}</td>` +
+    `<td>${!v.parity ? '—' : `<span class="${v.parity.ok && v.parity.classical_qpu_identical && v.parity.masks_identical ? 'ok' : 'warn'}">${v.parity.ok && v.parity.classical_qpu_identical && v.parity.masks_identical ? 'identical' : 'DIFFERS'}</span> <small>${v.parity.answers_identical}/${v.parity.answers} answers; ${v.meaning_ids_identical ? 'same' : 'OTHER'} meaning_ids, ${v.parity.citations_identical ? 'same' : 'OTHER'} citations and ${v.parity.bounds_identical ? 'same' : 'OTHER'} bounds; ${v.parity.tight_chunks} chunk(s) under 64 KiB</small>`}</td></tr>`).join('') +
+  `</table><p class="${r.ok ? 'ok' : 'warn'}"><b>${r.ok ? 'Every variant round-trips and reasons alike' : 'A variant DIFFERS'}</b> <small>(${r.versions} version(s), ${r.raw_bytes} B of raw source; .mmprog ${r.mmprog_bytes} B, micro-compact ${r.micro_compact_bytes} B)</small></p>`;
 const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
   r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
     `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.capsules} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
@@ -1285,17 +1299,43 @@ async function synResident(data) {
   }
   return r;
 }
+// A codec option: the profile's default first (the option left out of the spec), then each value.
+const synSel = (id, k, label, opts) => `<label>${label}<select id="${id}-${k}"><option value="">profile default</option>` + opts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('') + '</select></label>';
 function synPanel(id, scope, what) {
   const el = $(id), q = k => $(id + '-' + k);
   el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog)</small></h3><p><small>${what}</small></p><div class="actions">` +
     `<select id="${id}-profile" title="Profile"><option value="lossless-full">lossless-full: verbatim source kept</option><option value="synaptic-compact">synaptic-compact: compact semantic mode</option></select>` +
     `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
+    `<label style="display:inline-flex;gap:.35em;align-items:center" title="Also measure the program against the .mmprog and micro-compact of the same commits"><input type="checkbox" id="${id}-compare" style="width:auto"> vs .mmprog</label>` +
     `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button><button id="${id}-append" disabled title="Grow the resident program by the branch's commits it does not have: its bytes stay as they are">Append new commits</button>` +
     `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
     `<input id="${id}-import" type="file" accept=".synprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
     `<select id="${id}-mode" title="Engine mode"><option value="classical">Classical</option><option value="qpu">QPU Space</option><option value="parity" selected>Parity</option><option value="all">All three</option></select>` +
-    `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Each capsule against the branch: sources byte for byte (lossless-full) or spans by hash (synaptic-compact)">Verify against the store</button></div><div id="${id}-out"></div>`;
+    `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Each capsule against the branch: sources byte for byte (lossless-full) or spans by hash (synaptic-compact)">Verify against the store</button></div>` +
+    `<details class="about syncodec"><summary>Codec options (format 3)</summary><p><small>Written in the header and kept for the program's life: Append grows it with the options it was written with. ` +
+    `The profile's default leaves an option to the engine (synaptic-compact: single-witness records, templates, derived ops rebuilt, interned tables; lossless-full: rebuilt from its sources). ` +
+    `The meaning_ids, witness spans, record ids, bound lexemes and QPU floats are exact in every codec.</small></p><div class="form">` +
+    synSel(id, 'single', 'Single-witness meanings', [['group_all', 'group_all: every meaning a group'], ['compact_single_witness', 'compact_single_witness: one record']]) +
+    synSel(id, 'frames', 'Wording frames', [['intern_templates', 'intern_templates: words or token'], ['keep_frames', 'keep_frames: the words'], ['drop_frames', 'drop_frames: ids stored']]) +
+    synSel(id, 'derived', 'Derived ops', [['rebuild', 'rebuild on load'], ['materialize', 'materialize: every op written']]) +
+    synSel(id, 'tables', 'Tables', [['interned', 'interned: one pool, deltas'], ['inline', 'inline: per segment']]) +
+    `</div><div class="actions"><button id="${id}-codecs" disabled title="Compile the branch with every codec variant: bytes, ratios, records, round trip, and parity in Classical, QPU Space and under a 64 KiB cap">Compare codecs</button></div></details><div id="${id}-out"></div>`;
   const out = html => { q('out').innerHTML = html; }, state = window.__syn[scope] = {}, ready = () => { q('run').disabled = q('verify').disabled = q('append').disabled = !syn.data; };
+  // lossless-full keeps its frames, and writes single-witness records and interned tables only when its ops are materialized.
+  const sync = () => {
+    const lossless = q('profile').value === 'lossless-full', rebuilt = q('derived').value !== 'materialize';
+    if (lossless) q('frames').value = '';
+    q('frames').disabled = lossless;
+    q('single').disabled = q('tables').disabled = lossless && rebuilt;
+  };
+  q('profile').onchange = q('derived').onchange = sync;
+  sync();
+  const spec = () => {
+    const s = { profile: q('profile').value };
+    for (const [k, key] of [['single', 'single_witness'], ['frames', 'frames'], ['derived', 'derived'], ['tables', 'tables']]) if (!q(k).disabled && q(k).value) s[key] = q(k).value;
+    if (q('compare').checked) s.compare = true;
+    return s;
+  };
   const save = env => {
     const json = q('enc').value === 'json', data = json ? JSON.stringify(env) : synBytes(env), a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type: json ? 'application/json' : 'application/octet-stream' }));
@@ -1305,9 +1345,9 @@ function synPanel(id, scope, what) {
   };
   q('export').onclick = async () => {
     try {
-      const env = await store.exportSynaptic({ profile: q('profile').value }), name = save(env);
+      const sp = spec(), env = await store.exportSynaptic(sp), name = save(env);
       await synResident(synBytes(env)); ready();
-      Object.assign(state, { exported: env.telemetry });
+      Object.assign(state, { exported: env.telemetry, spec: sp });
       out(`<p><small>Exported ${env.telemetry.delta_commits} commit(s) as ${esc(name)}; it is now the resident program of Reasoning, Ask &amp; query and What if.</small></p>` + synTel(env.telemetry));
     } catch (e) { out(`<p class="warn">Export failed: ${esc(e.message)}</p>`); }
   };
@@ -1318,6 +1358,13 @@ function synPanel(id, scope, what) {
       Object.assign(state, { appended: { commits: env.appended_commits, bytes: env.appended_bytes } });
       out(`<p><small>${env.appended_commits ? `Appended ${env.appended_commits} commit(s), ${env.appended_bytes} B, as ${esc(name)}: the earlier segments are byte for byte as they were.` : 'Nothing to append: the program has every commit of the branch (a no-op).'}</small></p>` + synTel(env.telemetry));
     } catch (e) { out(`<p class="warn">Append failed: ${esc(e.message)}</p>`); }
+  };
+  q('codecs').onclick = async () => {
+    q('codecs').disabled = true;
+    out('<p><small>Compiling the branch with every codec variant and running each in Classical, QPU Space and under a 64 KiB cap…</small></p>');
+    try { const r = await store.synapticCodecs({}); state.codecs = { ok: r.ok, variants: r.variants.length }; out(synCodecs(r)); }
+    catch (x) { out(`<p class="warn">Compare failed: ${esc(x.message)}</p>`); }
+    finally { q('codecs').disabled = false; }
   };
   q('import-btn').onclick = () => q('import').click();
   q('import').onchange = async e => {
@@ -1392,7 +1439,7 @@ function synStrips() {
       (r.resolved.length ? '<p><small>Resolved:</small></p><ul>' + r.resolved.map(x => `<li><code>${esc(x)}</code></li>`).join('') + '</ul>' : ''));
   };
 }
-const synEnable = () => { for (const id of ['syn-store', 'syn-qpu']) for (const k of ['export', 'import-btn']) $(id + '-' + k).disabled = false; };
+const synEnable = () => { for (const id of ['syn-store', 'syn-qpu']) for (const k of ['export', 'import-btn', 'codecs']) $(id + '-' + k).disabled = false; };
 // For the page test: both profiles exported, run, verified; imported back (nothing new), appended to (nothing new), a damaged
 // copy and a compact import refused; the resident program reasoned, queried and branched.
 window.__synCheck = async () => {
@@ -1401,13 +1448,24 @@ window.__synCheck = async () => {
   const imp = await store.importProgram(lb), app = await store.exportSynaptic({}, lb);
   bad[bad.length >> 1] ^= 64;
   const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
+  // The codec (format 3): synaptic-compact's defaults, other options named in the header and kept on append (another refused),
+  // lossless-full written in full imported (nothing new), and the variants over the branch.
+  const D = await store.exportSynaptic({ profile: 'synaptic-compact', single_witness: 'group_all', frames: 'drop_frames', derived: 'materialize', tables: 'inline', compare: true });
+  const db = synBytes(D), dIns = await store.synaptic('inspect', db), dRun = await store.synaptic('run:parity', db), dApp = await store.exportSynaptic({}, db);
+  const Lm = await store.exportSynaptic({ derived: 'materialize' }), mImp = await store.importProgram(synBytes(Lm));
+  const cx = await store.synapticCodecs({ runs: false, variants: ['synaptic-compact', 'synaptic-compact format-2'] });
+  const codec = { compact: C.telemetry.codec, singles: C.telemetry.records.single_witness, header: dIns.header.codec, drop: D.telemetry.codec, compare: D.telemetry.compare,
+                  dropRun: dRun.match, dropAppended: dApp.appended_commits, dropSame: dApp.digest === D.digest,
+                  mismatch: await refusal(() => store.exportSynaptic({ profile: 'synaptic-compact', frames: 'drop_frames' }, cb)),
+                  materialized: Lm.telemetry.codec, materializedSingles: Lm.telemetry.records.single_witness, materializedImported: mImp.imported,
+                  codecsOk: cx.ok, codecsBytes: cx.variants.map(v => v.program_bytes), codecsSame: cx.variants.every(v => v.round_trip && v.meaning_ids_identical) };
   await synResident(lb);
   const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
   const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
   return { lossless: L.telemetry, compact: C.telemetry, run: run.match, runC: runC.match, verified: ver.ok, verifiedC: verC.ok, imported: imp.imported, unchanged: imp.unchanged,
            appended: app.appended_commits, appendedSame: app.digest === L.digest, refused: await refusal(() => store.synaptic('inspect', bad)),
            compactRefused: await refusal(() => store.importProgram(cb)), reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0,
-           fork: fk.error || fk.branch, forkParity: fk.parity };
+           fork: fk.error || fk.branch, forkParity: fk.parity, codec };
 };
 // QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
 // else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.

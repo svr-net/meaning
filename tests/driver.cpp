@@ -857,12 +857,49 @@ void page_test(Browser& br, const std::string& url) {
                       m.at("forkParity").t == 'b' && m.at("forkParity").d && L.at("savings_vs_json_pct").d >= 80 && m.at("compact").at("verbatim_text").t == 'b' &&
                       !m.at("compact").at("verbatim_text").d && L.at("raw_source_bytes").d >= (double)long_bytes;
     if (!good) fail("synaptic programs: " + page.js("JSON.stringify(window.__synResult)").s.substr(0, 1500));
+    // The codec: synaptic-compact's defaults; every option named in the header, run alike and kept on append (another refused);
+    // lossless-full written in full (single-witness records) imports nothing new; the default smaller than format 2's.
+    const J& c = m.at("codec");
+    auto is = [](const J& j, const char* a, const char* b, const char* d, const char* t) {
+      return j.at("single_witness").s == a && j.at("frames").s == b && j.at("derived").s == d && j.at("tables").s == t;
+    };
+    const bool codec_good = is(c.at("compact"), "compact_single_witness", "intern_templates", "rebuild", "interned") && c.at("singles").d > 0 &&
+                            is(c.at("header"), "group_all", "drop_frames", "materialize", "inline") && is(c.at("drop"), "group_all", "drop_frames", "materialize", "inline") &&
+                            c.at("compare").at("mmprog_bytes").d > 0 && c.at("compare").at("micro_compact_bytes").d > 0 && c.at("compare").at("ratio_vs_mmprog").t == 's' &&
+                            c.at("dropRun").t == 'b' && c.at("dropRun").d && c.at("dropAppended").d == 0 && c.at("dropSame").t == 'b' && c.at("dropSame").d &&
+                            c.at("mismatch").s.find("grows only with the options it was written with") != std::string::npos &&
+                            is(c.at("materialized"), "compact_single_witness", "keep_frames", "materialize", "interned") && c.at("materializedSingles").d > 0 &&
+                            c.at("materializedImported").d == 0 && c.at("codecsOk").t == 'b' && c.at("codecsOk").d && c.at("codecsSame").t == 'b' && c.at("codecsSame").d &&
+                            c.at("codecsBytes").a.size() == 2 && c.at("codecsBytes").a[0].d < c.at("codecsBytes").a[1].d;
+    if (!codec_good) fail("synaptic codec: " + page.js("JSON.stringify(window.__synResult.codec)").s.substr(0, 1500));
     printf("# synaptic: %.0f commits, raw source %.0f B, lossless-full %.0f B, synaptic-compact %.0f B, %.1f%% smaller than capsule JSON; %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
            L.at("delta_commits").d, L.at("raw_source_bytes").d, L.at("synaptic_bytes").d, m.at("compact").at("synaptic_bytes").d, L.at("savings_vs_json_pct").d, L.at("soma_count").d,
            L.at("synapse_count").d, L.at("fused_hot_paths").d);
+    printf("# synaptic codec: synaptic-compact %.0f B (format 2's options: %.0f B), %.0f single-witness records; group_all + drop_frames + materialize + inline %.0f B (%s of the .mmprog); every option kept on append\n",
+           c.at("codecsBytes").a[0].d, c.at("codecsBytes").a[1].d, c.at("singles").d, c.at("compare").at("program_bytes").d, c.at("compare").at("ratio_vs_mmprog").s.c_str());
   }
+  // The panel's codec options: lossless-full takes no frame mode and, rebuilt from its sources, no record or table options.
+  page.js("document.querySelector('#syn-store .syncodec').open = true");
+  if (!page.disabled("#syn-store-frames") || !page.disabled("#syn-store-single") || !page.disabled("#syn-store-tables")) fail("synaptic codec options enabled for lossless-full");
+  page.select("#syn-store-derived", "materialize");
+  if (!page.disabled("#syn-store-frames") || page.disabled("#syn-store-single") || page.disabled("#syn-store-tables")) fail("synaptic codec options for lossless-full written in full");
+  page.select("#syn-store-derived", "");
+  page.select("#syn-store-profile", "synaptic-compact");
+  if (page.disabled("#syn-store-frames") || page.disabled("#syn-store-single")) fail("synaptic codec options disabled for synaptic-compact");
+  page.select("#syn-store-frames", "keep_frames");
+  page.check("#syn-store-compare", true);
   page.click("#syn-store-export");
-  page.wait("/Exported [0-9]+ commit/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
+  page.wait("/Exported [0-9]+ commit|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export with codec options");
+  page.expect("#syn-store-out", {"synaptic-compact", "Codec (format 3)", "keep_frames", "compact_single_witness", "single-witness record(s)", "the .mmprog lossless-full's"});
+  page.click("#syn-store-codecs");
+  page.wait("/Every variant round-trips|A variant DIFFERS|Compare failed/.test(document.getElementById('syn-store-out').textContent)", 600000, "the codec comparison");
+  page.expect("#syn-store-out", {"Every variant round-trips and reasons alike", "synaptic-compact format-2", "synaptic-compact drop_frames", "byte for byte", "identical"});
+  printf("# synaptic codecs in the page: %.0f variants, every one round-trips and reasons alike\n", page.js("window.__syn.store.codecs.variants").d);
+  // Back to lossless-full with the profile's defaults for the export the rest of the test runs.
+  page.select("#syn-store-profile", "lossless-full");
+  page.check("#syn-store-compare", false);
+  page.click("#syn-store-export");
+  page.wait("/Exported [0-9]+ commit/.test(document.getElementById('syn-store-out').textContent) && /lossless-full/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
   page.select("#syn-store-mode", "all");
   page.click("#syn-store-run");
   page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");
