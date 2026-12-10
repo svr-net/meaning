@@ -865,7 +865,7 @@ void page_test(Browser& br, const std::string& url) {
     };
     const bool codec_good = is(c.at("compact"), "compact_single_witness", "intern_templates", "rebuild", "interned") && c.at("singles").d > 0 &&
                             is(c.at("header"), "group_all", "drop_frames", "materialize", "inline") && is(c.at("drop"), "group_all", "drop_frames", "materialize", "inline") &&
-                            c.at("compare").at("mmprog_bytes").d > 0 && c.at("compare").at("micro_compact_bytes").d > 0 && c.at("compare").at("ratio_vs_mmprog").t == 's' &&
+                            c.at("compare").at("mmprog_bytes").d > 0 && c.at("compare").at("micro_compact_bytes").d > 0 && c.at("compare").at("ratio_vs_mmprog").d > 0 &&
                             c.at("dropRun").t == 'b' && c.at("dropRun").d && c.at("dropAppended").d == 0 && c.at("dropSame").t == 'b' && c.at("dropSame").d &&
                             c.at("mismatch").s.find("grows only with the options it was written with") != std::string::npos &&
                             is(c.at("materialized"), "compact_single_witness", "keep_frames", "materialize", "interned") && c.at("materializedSingles").d > 0 &&
@@ -875,8 +875,8 @@ void page_test(Browser& br, const std::string& url) {
     printf("# synaptic: %.0f commits, raw source %.0f B, lossless-full %.0f B, synaptic-compact %.0f B, %.1f%% smaller than capsule JSON; %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
            L.at("delta_commits").d, L.at("raw_source_bytes").d, L.at("synaptic_bytes").d, m.at("compact").at("synaptic_bytes").d, L.at("savings_vs_json_pct").d, L.at("soma_count").d,
            L.at("synapse_count").d, L.at("fused_hot_paths").d);
-    printf("# synaptic codec: synaptic-compact %.0f B (format 2's options: %.0f B), %.0f single-witness records; group_all + drop_frames + materialize + inline %.0f B (%s of the .mmprog); every option kept on append\n",
-           c.at("codecsBytes").a[0].d, c.at("codecsBytes").a[1].d, c.at("singles").d, c.at("compare").at("program_bytes").d, c.at("compare").at("ratio_vs_mmprog").s.c_str());
+    printf("# synaptic codec: synaptic-compact %.0f B (format 2's options: %.0f B), %.0f single-witness records; group_all + drop_frames + materialize + inline %.0f B (%.3fx the .mmprog's bytes); every option kept on append\n",
+           c.at("codecsBytes").a[0].d, c.at("codecsBytes").a[1].d, c.at("singles").d, c.at("compare").at("program_bytes").d, c.at("compare").at("ratio_vs_mmprog").d);
   }
   // The panel's codec options: lossless-full takes no frame mode and, rebuilt from its sources, no record or table options.
   page.js("document.querySelector('#syn-store .syncodec').open = true");

@@ -1,14 +1,14 @@
 # Native builds and tests (g++). The same C++ suites also build to WebAssembly (build.sh) and run in Chromium (tests/driver).
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
-ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/actor.cpp src/capsule.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/mmprog.cpp src/synaptic.cpp
-.PHONY: native test bench store-test cli browser-test page-test fineweb-cache site suites
+ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/actor.cpp src/capsule.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/mmprog.cpp src/synaptic.cpp src/stream.cpp
+.PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites
 # The store suite links libgit2 built natively (the Dockerfile's options, without emscripten): LIBGIT2 is its install prefix.
 LIBGIT2 ?= /opt/libgit2
 native: build/meaning
 build/meaning: $(ENGINE)
 	mkdir -p build && $(CXX) $(CXXFLAGS) -DMEANING_MAIN src/meaning.cpp -o $@
-build/run: $(ENGINE) tests/run.cpp tests/check.hpp tests/analyzer_test.cpp tests/reason_test.cpp tests/golden_test.cpp tests/corpus_test.cpp tests/capsule_qpu_test.cpp tests/qreason_test.cpp tests/qpipe_test.cpp tests/engine_test.cpp tests/mmprog_test.cpp tests/synaptic_test.cpp tests/large_test.cpp tests/docs.hpp
+build/run: $(ENGINE) tests/run.cpp tests/check.hpp tests/analyzer_test.cpp tests/reason_test.cpp tests/golden_test.cpp tests/corpus_test.cpp tests/capsule_qpu_test.cpp tests/qreason_test.cpp tests/qpipe_test.cpp tests/engine_test.cpp tests/mmprog_test.cpp tests/synaptic_test.cpp tests/large_test.cpp tests/stream_test.cpp tests/docs.hpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/run.cpp -o $@
 build/bench: $(ENGINE) tests/bench.cpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/bench.cpp -o $@
@@ -39,6 +39,35 @@ fineweb-cache: build/fineweb
 	  build/fineweb --check < $(FINEWEB_LARGE).part; then mv $(FINEWEB_LARGE).part $(FINEWEB_LARGE) && echo "fineweb: downloaded $(FINEWEB_LARGE); reused from now on"; \
 	else rm -f $(FINEWEB_LARGE).part; echo "fineweb: no long documents (download failed; retried next time): their checks are skipped"; fi; \
 	if [ -s $(FINEWEB_LARGE) ]; then build/fineweb tests/data/fineweb-edu-large < $(FINEWEB_LARGE); fi
+# The very large sample (1 GiB of text) for the scale test: the largest documents of sample-10BT first (the datasets server's
+# filter, ordered by token_count, 100 a request), into .cache/fineweb-xl as page-00000.json, page-00001.json... until their text
+# holds FINEWEB_XL_BYTES. Each page is kept only when fineweb --check accepts it, and a page already there is not downloaded
+# again, so an interrupted download resumes where it stopped; a failed request is retried 8 times (the server answers 503
+# while it loads its index), then the target fails (and is resumed next time). Never part of a docker build's context: xl-test reads it where it is (1 GiB is far past what the suites,
+# the store and the page run on). HF_TOKEN, if set, is sent only to huggingface.co.
+FINEWEB_XL_URL = https://datasets-server.huggingface.co/filter?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&where=%22token_count%22%3E%3D1000&orderby=%22token_count%22%20DESC&length=100
+FINEWEB_XL = .cache/fineweb-xl
+FINEWEB_XL_BYTES ?= 1073741824
+fineweb-xl-cache: build/fineweb
+	@mkdir -p $(FINEWEB_XL); total=0; docs=0; n=0; \
+	while [ $$total -lt $(FINEWEB_XL_BYTES) ]; do \
+	  f=$(FINEWEB_XL)/page-$$(printf %05d $$n).json; \
+	  if [ ! -s $$f ]; then \
+	    ok=; for t in 1 2 3 4 5 6 7 8; do \
+	      if curl -sSf --max-time 300 $${HF_TOKEN:+-H "Authorization: Bearer $$HF_TOKEN"} -o $$f.part '$(FINEWEB_XL_URL)&offset='$$((n * 100)) && \
+	        build/fineweb --check < $$f.part; then mv $$f.part $$f; ok=1; break; fi; \
+	      rm -f $$f.part; sleep $$((t * 15)); \
+	    done; \
+	    if [ -z "$$ok" ]; then echo "fineweb-xl: page $$n failed after 8 tries ($$total bytes so far; resumed next time)"; exit 1; fi; \
+	  fi; \
+	  set -- $$(build/fineweb --bytes < $$f); docs=$$((docs + $$1)); total=$$((total + $$2)); n=$$((n + 1)); \
+	  if [ $$((n % 20)) -eq 0 ]; then echo "fineweb-xl: $$n pages, $$docs documents, $$total bytes"; fi; \
+	done; echo "fineweb-xl: $$n pages, $$docs documents, $$total bytes of text in $(FINEWEB_XL)"
+# The scale test (tests/xl.cpp) over that sample, page by page: see the file. FINEWEB_XL_PAGES=N stops after N pages.
+build/xl: $(ENGINE) tests/xl.cpp tests/check.hpp
+	mkdir -p build && $(CXX) $(CXXFLAGS) tests/xl.cpp -o $@
+xl-test: build/xl
+	build/xl $(FINEWEB_XL) $(if $(FINEWEB_XL_PAGES),--pages $(FINEWEB_XL_PAGES))
 # Docker builds with cached layers (the site; the wasm suites with their native digests), given the cached sample when there is one.
 DOCKER_FINEWEB = $$([ -s $(FINEWEB) ] && echo --build-context fineweb=.cache/fineweb)
 site: fineweb-cache

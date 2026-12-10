@@ -69,6 +69,19 @@ RUN make build/fineweb && (build/fineweb tests/data/fineweb-edu < /tmp/fineweb/r
 RUN make test store-test cli LIBGIT2=/opt/libgit2
 RUN sh build.sh tests && make build/bench && build/run > build/wasm/native-run.txt && build/bench 200 > build/wasm/native-bench.txt
 
+# Native tools for the very large sample, outside the suites and the site: fineweb (the streaming checker and converter: make
+# fineweb-xl-cache), xl (the scale test: make xl-test) and meaning-cli (ingest, verify-capsules), built in the same pinned image:
+#   docker build --target tools -o build/tools .
+# then build/tools/xl .cache/fineweb-xl (the sample itself is never part of a build's context: 1 GiB).
+FROM toolchain AS tools-build
+COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
+COPY Makefile ./
+COPY src/ src/
+COPY tests/ tests/
+RUN make build/fineweb build/xl build/meaning-cli LIBGIT2=/opt/libgit2
+FROM scratch AS tools
+COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /
+
 # Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
 # Built on the toolchain image (already pulled and pinned) rather than another base image.
 FROM toolchain AS pages

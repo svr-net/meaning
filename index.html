@@ -1458,7 +1458,7 @@ window.__synCheck = async () => {
                   dropRun: dRun.match, dropAppended: dApp.appended_commits, dropSame: dApp.digest === D.digest,
                   mismatch: await refusal(() => store.exportSynaptic({ profile: 'synaptic-compact', frames: 'drop_frames' }, cb)),
                   materialized: Lm.telemetry.codec, materializedSingles: Lm.telemetry.records.single_witness, materializedImported: mImp.imported,
-                  codecsOk: cx.ok, codecsBytes: cx.variants.map(v => v.program_bytes), codecsSame: cx.variants.every(v => v.round_trip && v.meaning_ids_identical) };
+                  codecsOk: cx.ok, codecsBytes: ['synaptic-compact', 'synaptic-compact format-2'].map(n => (cx.variants.find(v => v.variant === n) || {}).program_bytes), codecsSame: cx.variants.every(v => v.round_trip && v.meaning_ids_identical) };
   await synResident(lb);
   const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
   const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));

@@ -44,6 +44,15 @@
 //       demo | stress [ENTITIES]   the self-check over the demo | bounded dispatch at scale
 //       codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]   every codec variant over the same versions:
 //                              bytes and ratios, records, round trip and parity; exit 1 unless all hold
+//     ingest --out FILE [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T] [--max-segment N] [--batch N] [FILE...|-]
+//                              stream documents into capsules in bounded memory (src/stream.cpp): each FILE (or stdin) is
+//                              read 64 KiB at a time, cut into parts of at most N bytes (65536) at the best boundary, each
+//                              part analysed and made a capsule, written to --out as it is made (JSON Lines, or base64 wire
+//                              lines with --wire); --index gets a line per part (its place in its document) and per document
+//                              (bytes, lines, parts, SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's
+//                              /rows or /filter) and each row's text a document, R/<row_idx>. No store is opened
+//     verify-capsules FILE     a capsule stream (JSON Lines or base64 wire lines) read a line at a time, each capsule verified
+//                              (its record against its record id, and the capsule against what the record encodes to)
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -63,7 +72,9 @@ const char* kUsage =
     "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [--single-witness S] [--frames F] [--derived D]\n"
     "                         [--tables T] [--compare] [FILE] | synprog append FILE [OUT]\n"
     "          synprog import [FILE] | synprog inspect FILE | synprog verify FILE | synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE\n"
-    "          synprog demo | synprog stress [ENTITIES] | synprog codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]\n";
+    "          synprog demo | synprog stress [ENTITIES] | synprog codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]\n"
+    "          ingest --out FILE [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T] [--max-segment N] [--batch N] [FILE...|-]\n"
+    "          verify-capsules FILE\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -311,6 +322,117 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   return 2;
 }
 
+// `meaning-cli ingest ...` (see the header): no store; inputs and outputs are streamed, so nothing is held whole.
+int ingest(const std::vector<std::string>& a, std::string& out, std::string& err) {
+  stream::Options o;
+  std::string out_path, index_path, ref;
+  bool wire = false, rows = false;
+  std::vector<std::string> inputs;
+  for (size_t i = 0; i < a.size(); i++) {
+    const std::string& f = a[i];
+    const bool more = i + 1 < a.size();
+    if (f == "--wire") wire = true;
+    else if (f == "--rows") rows = true;
+    else if (f == "--out" && more) out_path = a[++i];
+    else if (f == "--index" && more) index_path = a[++i];
+    else if (f == "--ref" && more) ref = a[++i];
+    else if (f == "--commit" && more) o.commit = a[++i];
+    else if (f == "--time" && more) o.time = atoll(a[++i].c_str());
+    else if (f == "--max-segment" && more) o.max_segment = (size_t)atoll(a[++i].c_str());
+    else if (f == "--batch" && more) o.batch = (size_t)atoll(a[++i].c_str());
+    else if (f.size() > 1 && f[0] == '-' && f != "-") { err = "bad ingest option " + f + "\n" + kUsage; return 2; }
+    else inputs.push_back(f);
+  }
+  if (out_path.empty()) { err = "ingest needs --out FILE\n" + std::string(kUsage); return 2; }
+  if (inputs.empty()) inputs.push_back("-");
+  if (!rows && !ref.empty() && inputs.size() > 1) { err = "ingest: --ref names one document; give one FILE (or --rows)"; return 2; }
+  FILE* fo = fopen(out_path.c_str(), "wb");
+  if (!fo) { err = "cannot write " + out_path; return 1; }
+  FILE* fi = index_path.empty() ? nullptr : fopen(index_path.c_str(), "wb");
+  if (!index_path.empty() && !fi) { fclose(fo); err = "cannot write " + index_path; return 1; }
+  bool wrote = true;
+  uint64_t out_bytes = 0;
+  auto put = [&](FILE* f, const std::string& s) { if (f && fwrite(s.data(), 1, s.size(), f) != s.size()) wrote = false; };
+  stream::Ingest in(
+      o,
+      [&](const stream::Part& p) {
+        const std::string line = (wire ? cap::b64(cap::to_wire(p.capsule)) : cap::to_json(p.capsule)) + "\n";
+        out_bytes += line.size();
+        put(fo, line);
+        put(fi, "{\"part\":" + jquote(p.part_ref) + ",\"ref\":" + jquote(p.ref) + ",\"doc\":" + std::to_string(p.doc) + ",\"index\":" + std::to_string(p.index) +
+                    ",\"base_offset\":" + std::to_string(p.base_offset) + ",\"base_line\":" + std::to_string(p.base_line) + ",\"bytes\":" + std::to_string(p.text.size()) +
+                    ",\"last\":" + (p.last ? "true" : "false") + ",\"record_id\":\"" + p.capsule.record_id + "\",\"capsule_id\":\"" + p.capsule.id + "\"}\n");
+      },
+      [&](const stream::Doc& d) {
+        put(fi, "{\"document\":" + jquote(d.ref) + ",\"doc\":" + std::to_string(d.doc) + ",\"bytes\":" + std::to_string(d.bytes) + ",\"lines\":" + std::to_string(d.lines) +
+                    ",\"parts\":" + std::to_string(d.parts) + ",\"sha1\":\"" + d.sha1 + "\"" + (d.meta.empty() ? "" : ",\"meta\":" + d.meta) + "}\n");
+      });
+  std::string bad;
+  size_t answers = 0;
+  for (const std::string& path : inputs) {
+    FILE* f = path == "-" ? stdin : fopen(path.c_str(), "rb");
+    if (!f) { bad = "cannot read " + path; break; }
+    stream::Rows rd;
+    const std::string prefix = !ref.empty() ? ref : rows ? "rows" : path == "-" ? "stdin" : path;
+    if (rows) {
+      rd.on_begin = [&](long long i) { in.begin(prefix + "/" + std::to_string(i)); };
+      rd.on_text = [&](const char* p, size_t n) { in.feed(p, n); };
+      rd.on_end = [&](long long, const std::string& m) { in.end(m); };
+    } else in.begin(prefix);
+    char b[65536];
+    size_t k;
+    while ((k = fread(b, 1, sizeof b, f)) > 0) {
+      if (!rows) { in.feed(b, k); continue; }
+      rd.feed(b, k);
+      if (!rd.error().empty()) break;
+    }
+    const bool read_err = ferror(f) != 0;
+    if (f != stdin) fclose(f);
+    if (read_err) { bad = "cannot read " + path; break; }
+    if (rows && !rd.finish()) { bad = path + ": " + rd.error(); break; }
+    if (rows) answers++; else in.end();
+  }
+  in.finish();
+  const bool closed = fclose(fo) == 0 && (!fi || fclose(fi) == 0);
+  if (!bad.empty()) { err = "ingest: " + bad + " (what came before it is in " + out_path + ")"; return 1; }
+  if (!wrote || !closed) { err = "cannot write " + out_path + (fi ? " or " + index_path : ""); return 1; }
+  out = "{\"documents\":" + std::to_string(in.documents()) + ",\"parts\":" + std::to_string(in.parts()) + ",\"bytes\":" + std::to_string(in.bytes()) +
+        (rows ? ",\"answers\":" + std::to_string(answers) : "") + ",\"capsules\":" + std::to_string(in.parts()) + ",\"encoding\":\"" + (wire ? "wire-base64" : "json") +
+        "\",\"out\":" + jquote(out_path) + ",\"out_bytes\":" + std::to_string(out_bytes) + ",\"max_segment\":" + std::to_string(std::max<size_t>(o.max_segment, 64)) +
+        ",\"peak_held\":" + std::to_string(in.peak_held()) + "}\n";
+  return 0;
+}
+// `meaning-cli verify-capsules FILE`: a capsule stream verified a line at a time (cap::read_set's rules, never the file whole).
+int verify_capsules(const std::string& path, std::string& out, std::string& err) {
+  FILE* f = path == "-" ? stdin : fopen(path.c_str(), "rb");
+  if (!f) { err = "cannot read " + path; return 1; }
+  std::string line, why;
+  size_t capsules = 0, lineno = 0;
+  uint64_t record_bytes = 0;
+  stream::Sha1 records;  // over every record, in order
+  bool ok = true;
+  auto take = [&] {
+    lineno++;
+    std::vector<cap::Capsule> cs;
+    if (!cap::read_set(line, cs, why)) { err = path + ": line " + std::to_string(lineno) + ": " + why; ok = false; }
+    for (auto& c : cs) { capsules++; record_bytes += c.record.size(); records.update(c.record.data(), c.record.size()); }
+    line.clear();
+  };
+  char b[65536];
+  size_t k;
+  while (ok && (k = fread(b, 1, sizeof b, f)) > 0) {
+    for (size_t i = 0; i < k && ok; i++) {
+      if (b[i] != '\n') { line += b[i]; continue; }
+      take();
+    }
+  }
+  if (ok && !line.empty()) take();
+  if (f != stdin) fclose(f);
+  if (!ok) return 1;
+  out = "{\"capsules\":" + std::to_string(capsules) + ",\"record_bytes\":" + std::to_string(record_bytes) + ",\"records_sha1\":\"" + records.hex() + "\",\"verified\":true}\n";
+  return 0;
+}
+
 // Runs one command. `input` reads stdin (only called by commands that take it). Output goes to `out`, a message to `err`;
 // returns the exit status. The store is closed again before returning, so calls can follow each other in one process.
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
@@ -329,6 +451,8 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (args.empty() || args[0] == "help" || args[0] == "--help") { out = kUsage; return args.empty() ? 2 : 0; }
   const std::string cmd = args[0];
   const std::vector<std::string> a(args.begin() + 1, args.end());
+  if (cmd == "ingest") return ingest(a, out, err);  // no store
+  if (cmd == "verify-capsules") { if (a.size() != 1) { err = "usage: verify-capsules FILE"; return 2; } return verify_capsules(a[0], out, err); }
   auto need = [&](size_t lo, size_t hi) { return a.size() >= lo && a.size() <= hi; };
   auto source_arg = [&](size_t i, std::string& data) {  // FILE at a[i], or stdin
     if (a.size() > i && a[i] != "-") { if (!read_file(a[i], data)) { err = "cannot read " + a[i]; return false; } return true; }

@@ -1183,6 +1183,108 @@ TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing 
   std::remove(cfile.c_str());
 }
 
+// meaning-cli ingest: no store, inputs and outputs streamed (src/stream.cpp); verify-capsules reads the stream a line at a time.
+TEST("store: meaning-cli ingest: a document and datasets-server answers streamed into capsules; verify-capsules; tampering refused") {
+  const std::string d = tmp("meaning-cli-ingest-"), doc = d + "/doc.txt", out = d + "/caps.jsonl", wout = d + "/caps.b64", idx = d + "/index.jsonl", rows = d + "/rows.json";
+  std::string text;
+  for (int i = 0; i < 12; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
+  write_file(doc, text);
+  Cli r = cli_({"ingest", "--out", out, "--index", idx, "--ref", "arch", "--max-segment", "512", "--commit", "c1", "--time", "7", doc});
+  EQN(r.rc, 0, r.err);
+  J s = parse(r.out);
+  EQN(D(s, "documents"), 1);
+  OK(D(s, "parts") > 2, r.out);
+  EQN(D(s, "bytes"), text.size());
+  EQS(S(s, "encoding"), "json");
+  OK(D(s, "peak_held") > 0 && D(s, "peak_held") <= (16 + 2) * 512, r.out);
+  std::string caps, ix;
+  cli::read_file(out, caps);
+  cli::read_file(idx, ix);
+  std::vector<cap::Capsule> cs;
+  std::string why;
+  OK(cap::read_set(caps, cs, why), why);
+  EQN(cs.size(), D(s, "parts"));
+  const auto il = snap_lines(ix);
+  EQN(il.size(), cs.size() + 1);  // a line per part, then the document's
+  std::string back;
+  for (size_t i = 0; i + 1 < il.size() && i < cs.size(); i++) {
+    J p = parse(il[i]);
+    char k[32];
+    snprintf(k, sizeof k, "arch#p%05zu", i);
+    EQS(S(p, "part"), k);
+    EQN(D(p, "base_offset"), back.size());
+    EQN(D(p, "base_line"), 1 + std::count(back.begin(), back.end(), '\n'));
+    const std::string part = text.substr(back.size(), (size_t)D(p, "bytes"));
+    EQS(cs[i].record, analyze_impl(part, k), "each capsule carries its part's analysis");
+    EQS(S(p, "record_id"), cs[i].record_id);
+    EQS(cs[i].commit, "c1");
+    EQN(cs[i].time, 7);
+    back += part;
+  }
+  OK(back == text, "the parts are the document");
+  J dl = parse(il.back());
+  EQS(S(dl, "document"), "arch");
+  EQS(S(dl, "sha1"), cap::sha1_hex(text));
+  EQN(D(dl, "parts"), cs.size());
+  // verify-capsules, and the same capsules as base64 wire lines (rehydrate gives every record back)
+  Cli v = cli_({"verify-capsules", out});
+  EQN(v.rc, 0, v.err);
+  J vj = parse(v.out);
+  EQN(D(vj, "capsules"), cs.size());
+  EQN(cli_({"ingest", "--wire", "--out", wout, "--ref", "arch", "--max-segment", "512", "--commit", "c1", "--time", "7", doc}).rc, 0);
+  Cli vw = cli_({"verify-capsules", wout});
+  EQN(vw.rc, 0, vw.err);
+  EQS(S(parse(vw.out), "records_sha1"), S(vj, "records_sha1"), "the same records either way");
+  std::string recs;
+  for (auto& c : cs) recs += c.record + "\n";
+  EQS(cli_({"--repo", d + "/repo", "rehydrate", wout}).out, recs);
+  // tampering: a record id, a record's bytes, a cut line
+  std::string bad = caps;
+  const size_t rid = bad.find("\"record_id\":\"") + 13;
+  bad[rid] = bad[rid] == '0' ? '1' : '0';
+  write_file(d + "/bad1.jsonl", bad);
+  Cli b1 = cli_({"verify-capsules", d + "/bad1.jsonl"});
+  EQN(b1.rc, 1);
+  OK(re(b1.err, "line 1: record does not match its record_id"), b1.err);
+  bad = caps;
+  const size_t dep = bad.find("depends on", bad.find("\n") + 1);  // in the second capsule
+  OK(dep != std::string::npos && dep < bad.find("\n", bad.find("\n") + 1));
+  if (dep != std::string::npos) bad[dep] = 'D';
+  write_file(d + "/bad2.jsonl", bad);
+  Cli b2 = cli_({"verify-capsules", d + "/bad2.jsonl"});
+  EQN(b2.rc, 1);
+  OK(re(b2.err, "line 2: "), b2.err);
+  write_file(d + "/bad3.jsonl", caps.substr(0, caps.size() - 40));
+  EQN(cli_({"verify-capsules", d + "/bad3.jsonl"}).rc, 1);
+  // datasets-server answers: each row's text a document R/<row_idx>, its other fields in the index
+  write_file(rows, "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":" + jquote(ARCH) + ",\"id\":\"u0\",\"token_count\":30}},{\"row_idx\":5,\"row\":{\"text\":\"Ledger DB uses Disk\\u00e9.\",\"id\":\"u5\"}}]}");
+  Cli rr = cli_({"ingest", "--rows", "--ref", "fw", "--out", out, "--index", idx, rows});
+  EQN(rr.rc, 0, rr.err);
+  EQN(D(parse(rr.out), "documents"), 2);
+  EQN(D(parse(rr.out), "answers"), 1);
+  cli::read_file(out, caps);
+  cli::read_file(idx, ix);
+  cs.clear();
+  OK(cap::read_set(caps, cs, why), why);
+  EQN(cs.size(), 2);
+  if (cs.size() == 2) {
+    EQS(cs[0].record, analyze_impl(ARCH, "fw/0"));
+    EQS(cs[1].record, analyze_impl("Ledger DB uses Disk\xc3\xa9.", "fw/5"));
+  }
+  OK(contains(ix, "{\"document\":\"fw/5\",\"doc\":1,\"bytes\":22,\"lines\":1,\"parts\":1,\"sha1\":\"" + cap::sha1_hex("Ledger DB uses Disk\xc3\xa9.") + "\",\"meta\":{\"id\":\"u5\"}}"), ix);
+  write_file(rows, "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":\"Ledger DB uses Di");
+  Cli tr = cli_({"ingest", "--rows", "--out", out, rows});
+  EQN(tr.rc, 1);
+  OK(re(tr.err, "truncated"), tr.err);
+  // usage errors
+  EQN(cli_({"ingest", doc}).rc, 2);
+  EQN(cli_({"ingest", "--out", out, "--ref", "x", doc, doc}).rc, 2);
+  EQN(cli_({"ingest", "--out", out, "--frobnicate", doc}).rc, 2);
+  EQN(cli_({"ingest", "--out", out, d + "/nope.txt"}).rc, 1);
+  EQN(cli_({"verify-capsules"}).rc, 2);
+  rm(d);
+}
+
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }
