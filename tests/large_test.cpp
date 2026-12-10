@@ -168,11 +168,46 @@ TEST("large: the synaptic program over all eight stores only their sources (each
   const std::string cw = syn::compile(versions(), co).wire;
   syn::Container c;
   OK(syn::unframe(cw, c, why), why);
-  OK(c.circuit_refs > 1000 && c.implied_blades > 1000, std::to_string(c.circuit_refs) + " circuit references, " + std::to_string(c.implied_blades) + " implied blades");
+  OK(c.singles > 1000 && c.implied_lanes > 1000 && c.implied_blades > 1000 && c.list_refs > 100,
+     std::to_string(c.singles) + " single-witness records, " + std::to_string(c.implied_lanes) + " implied lanes, " + std::to_string(c.implied_blades) + " implied blades, " + std::to_string(c.list_refs) + " interned entity lists named again");
   const mm::Compiled& C = program(mm::COMPACT);
   printf("  synaptic: lossless-full %zu bytes (%.3f of the text, %.3f of the micro-program); synaptic-compact %zu (%.3f of micro-compact)\n", w.size(), (double)w.size() / raw_bytes(),
          (double)w.size() / L.wire.size(), cw.size(), (double)cw.size() / C.wire.size());
   printf("# fineweb-large synaptic digest: lossless-full %s, synaptic-compact %s\n", mm::hex16(mm::fnv(w)).c_str(), mm::hex16(mm::fnv(cw)).c_str());
+}
+
+// Every codec variant over the same versions: its bytes against the text, .mmprog and micro-compact; each round-trips, keeps the
+// same meaning_ids, citations and bounds, and reasons alike in Classical, QPU Space and under a 64 KiB cap.
+void codec_matrix(const std::string& name, const std::vector<mm::Version>& vs) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const J r = parse(syn::codecs_json(vs, syn::Opt(), false, true, {}));
+  EQ(at(r, "ok"), "true", name + ": " + js(r).substr(0, 1500));
+  printf("  %s: %.0f bytes of text, .mmprog %.0f, micro-compact %.0f (%.0f ms)\n", name.c_str(), D(r, "raw_bytes"), D(r, "mmprog_bytes"), D(r, "micro_compact_bytes"),
+         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  for (auto& v : at(r, "variants").a) {
+    EQ(at(v, "ok"), "true", name + " " + S(v, "variant") + ": " + js(v).substr(0, 600));
+    printf("    %-44s %8.0f B  %.3f of the text, %.3f of .mmprog, %.3f of micro-compact; %5.0f single-witness records, %5.0f groups, %5.0f implied lanes\n", S(v, "variant").c_str(),
+           D(v, "program_bytes"), D(v, "ratio_vs_raw"), D(v, "ratio_vs_mmprog"), D(v, "ratio_vs_micro_compact"), D(v, "records.single_witness"), D(v, "records.meaning_groups"), D(v, "implied_lanes"));
+  }
+  const J* f2 = nullptr;
+  const J* def = nullptr;
+  for (auto& v : at(r, "variants").a) { if (S(v, "variant") == "synaptic-compact format-2") f2 = &v; if (S(v, "variant") == "synaptic-compact") def = &v; }
+  OK(f2 && def && D(*def, "program_bytes") < 0.85 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 15% under format 2's");
+}
+
+TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long ones: smaller synaptic-compact, every variant round-trips and reasons alike") {
+  const auto twenty = read_fineweb();
+  if (!twenty.empty()) {
+    const std::vector<mm::Version> vs = actor::parallel_map<mm::Version>(twenty.size(), 1, [&](size_t i) {
+      mm::Version v;
+      v.ref = "fineweb/" + twenty[i].second; v.commit = "F" + std::to_string(i); v.time = 1760000000 + (long long)i * 86400;
+      v.source = twenty[i].first; v.has_source = true; v.record = analyze_impl(v.source, v.ref);
+      return v;
+    });
+    codec_matrix("fineweb-edu (20)", vs);
+  }
+  if (!present()) return;
+  codec_matrix("fineweb-edu-large (8)", versions());
 }
 
 TEST("large: micro-compact carries none of the documents' text, keeps every capsule's anchors, and is smaller than lossless-full") {

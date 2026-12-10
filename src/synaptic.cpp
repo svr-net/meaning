@@ -111,6 +111,66 @@ enum : uint8_t { LOSSLESS = 0, COMPACT = 1 };
 enum : uint8_t { F_DEFLATE = 1 };
 enum : uint8_t { SEG_COMMIT = 0, SEG_BRANCH = 1 };
 const char* profile_name(int p) { return p == COMPACT ? "synaptic-compact" : "lossless-full"; }
+// The codec (format 3): how a program writes its ops, in its header's last byte, so every option it was written with is
+// part of the bytes the header's CRC and every chain digest cover. A format 2 or 1 program's codec is implied by its profile.
+//   single   compact_single_witness: a meaning with one witness, that no finding or fuse names, is one record (its head, its
+//            witness, its blade and n_eff implied); group_all writes every meaning as its group and ledger
+//   frames   keep_frames (a frame's words), intern_templates (a long frame as its 64-bit template token, each template once
+//            in the branch's pool), drop_frames (no frame: meaning_ids are stored and verified as they are, not re-derived)
+//   rebuild  derived ops rebuilt on load: lossless-full from its sources (SYN_DERIVED); synaptic-compact its fused hot paths,
+//            decision kernels and the lane of each single-witness meaning (SYN_DERIVED holds the full ops' digest and count)
+//   tables   interned: strings enter the pool where first used, entity lists are interned branch-wide, a segment's new
+//            meanings are written in source order and their spans as deltas; inline: the pool's strings head each segment
+enum : uint8_t { C_SINGLE = 1, C_FRAMES = 6, C_REBUILD = 8, C_TABLES = 16 };
+enum : int { FR_INTERN = 0, FR_KEEP = 1, FR_DROP = 2 };
+struct Codec {
+  bool single = false;
+  int frames = FR_INTERN;
+  bool rebuild = false;
+  bool tables = false;
+  uint8_t bits() const { return (uint8_t)((single ? C_SINGLE : 0) | (frames << 1) | (rebuild ? C_REBUILD : 0) | (tables ? C_TABLES : 0)); }
+  static bool of(uint8_t b, Codec& c) {
+    if ((b & ~(C_SINGLE | C_FRAMES | C_REBUILD | C_TABLES)) || ((b & C_FRAMES) >> 1) > FR_DROP) return false;
+    c.single = b & C_SINGLE; c.frames = (b & C_FRAMES) >> 1; c.rebuild = b & C_REBUILD; c.tables = b & C_TABLES;
+    return true;
+  }
+  bool operator==(const Codec& o) const { return bits() == o.bits(); }
+  bool operator!=(const Codec& o) const { return bits() != o.bits(); }
+};
+const char* frames_name(int f) { return f == FR_KEEP ? "keep_frames" : f == FR_DROP ? "drop_frames" : "intern_templates"; }
+// A format 1 or 2 program's codec: lossless-full keeps its frames (format 2 rebuilds its ops from its sources), synaptic-compact
+// interns its templates; nothing else.
+Codec implied_codec(int version, int profile) {
+  Codec c;
+  if (profile == LOSSLESS) { c.frames = FR_KEEP; c.rebuild = version >= 2; }
+  return c;
+}
+// What a caller asked for (-1: the profile's default).
+struct CodecReq {
+  int single = -1, frames = -1, rebuild = -1, tables = -1;
+  bool any() const { return single >= 0 || frames >= 0 || rebuild >= 0 || tables >= 0; }
+};
+// The codec a new program is written with. synaptic-compact: everything on, intern_templates. lossless-full: rebuilt from its
+// sources (what it stores is its sources: the other options have nothing to act on, and its frames are its words); written
+// out in full on request (materialize), with single-witness records and interned tables unless asked otherwise.
+Codec effective_codec(int profile, const CodecReq& r) {
+  Codec c;
+  c.rebuild = r.rebuild != 0;
+  if (profile == LOSSLESS) {
+    c.frames = FR_KEEP;
+    c.single = !c.rebuild && r.single != 0;
+    c.tables = !c.rebuild && r.tables != 0;
+  } else {
+    c.frames = r.frames >= 0 ? r.frames : FR_INTERN;
+    c.single = r.single != 0;
+    c.tables = r.tables != 0;
+  }
+  return c;
+}
+std::string codec_json(const Codec& c) {
+  return std::string("{\"single_witness\":\"") + (c.single ? "compact_single_witness" : "group_all") + "\",\"frames\":\"" + frames_name(c.frames) + "\",\"derived\":\"" +
+         (c.rebuild ? "rebuild" : "materialize") + "\",\"tables\":\"" + (c.tables ? "interned" : "inline") + "\",\"bits\":" + std::to_string(c.bits()) + "}";
+}
 constexpr int kFuseAfter = 3;            // consecutive commits a lane or path is traversed unchanged before it is fused
 constexpr size_t kNewPathFuses = 64;     // path fuses a segment adds at most (the first by key)
 constexpr size_t kDictBytes = 32768;     // the DEFLATE dictionary: the previous bodies' tail
@@ -131,6 +191,7 @@ enum : uint8_t {
 };
 enum : int64_t { G_SOURCE = 0, G_ENTITY = 1, G_MEANING = 2 };   // GROUP_INIT kinds
 constexpr int64_t G_MEANING_BLADE = 3;  // on the wire only: a meaning whose own blade (meaning_blade) is implied, not written
+constexpr int64_t G_MEANING_1 = 4;      // on the wire only: a single-witness record (its head and witness; blade and n_eff implied)
 enum : int64_t { W_BODY = 0, W_REF = 1 };                       // WITNESS_APPEND kinds: in an item, or onto an item of the state
 enum : int64_t { WF_REVERSE = 1, WF_REMOVED = 2 };              // witness flags: a passive relation; a diff's removed line
 enum : int64_t { F_LANE = 0, F_PATH = 1 };                      // SYN_FUSE kinds
@@ -139,13 +200,16 @@ enum : int64_t { F_LANE = 0, F_PATH = 1 };                      // SYN_FUSE kind
 // the item's previous blade), r a monomial (zigzag delta from the kernel's previous term of the same output), i a state
 // index (LEB128 delta from the segment's previous reference), c a commit (0 and a slot, or 1 and 20 raw bytes), h 20 raw
 // bytes, 8 eight raw bytes, D a digest its item derives (0; or 1 and eight raw bytes when it is not the derived one), 4
-// four raw bytes, b bytes, R a record (a tree of pool lexemes), L a list of slots, and the registers G
+// four raw bytes, b bytes, R a record (a tree of pool lexemes), L a list of slots, E a meaning's entities (a list; with
+// interned tables 2·count and its slots, or 2·k+1 for the k-th list the program interned), and the registers G
 // (group: a meaning_id), C (scope), P (predicate). GROUP_INIT, WITNESS_APPEND and SYN_FUSE take their kind first; the rest
 // of their schema follows it.
-//   witness (W): the source's commit ordinal and its place in that commit (u u), the statement's id (s), line (u), byte
-//   offset (o) and length (u), the span's FNV-1a 32 (4), its confidence or weight (x), the version that retired it (u, 0:
-//   current) and flags (u).
-#define SYN_W "uusuou4xuu"
+//   witness (W): the source's commit ordinal (w: u; with interned tables zigzag from the segment's) and its place in that
+//   commit (u), the statement's id (s), line (l: u; interned, a zigzag delta from the previous witness's when it is in the
+//   same source), byte offset (o: a zigzag delta from the item's previous witness's; interned, from where the previous
+//   witness's span ended when it is in the same source) and length (u), the span's FNV-1a 32 (4), its confidence or weight
+//   (x), the version that retired it (u, 0: current) and flags (u).
+#define SYN_W "wusl" "ou4xuu"
 struct OpDef { uint8_t op; const char* name; const char* schema; };
 const OpDef kOps[] = {
     {SET_GROUP, "SET_GROUP", "s"}, {SET_SCOPE, "SET_SCOPE", "s"}, {SET_PRED, "SET_PRED", "s"},
@@ -169,7 +233,7 @@ const OpDef* def_of(uint8_t op) {
 bool kinded(uint8_t op) { return op == GROUP_INIT || op == WITNESS_APPEND || op == SYN_FUSE; }
 // The schema after a kind operand.
 const char* kind_schema(uint8_t op, int64_t kind) {
-  if (op == GROUP_INIT) return kind == G_SOURCE ? "sctshssuuuu" : kind == G_ENTITY ? "sss" : kind == G_MEANING || kind == G_MEANING_BLADE ? "ssCPssLLu" : nullptr;
+  if (op == GROUP_INIT) return kind == G_SOURCE ? "sctshssuuuu" : kind == G_ENTITY ? "sss" : kind == G_MEANING || kind == G_MEANING_BLADE ? "ssCPssELu" : nullptr;
   if (op == WITNESS_APPEND) return kind == W_BODY ? SYN_W : kind == W_REF ? "i" SYN_W : nullptr;
   if (op == SYN_FUSE) return kind == F_LANE ? "G8xzu" : kind == F_PATH ? "ssuL" : nullptr;
   return "";
@@ -273,15 +337,48 @@ struct Regs {
   std::string group, scope, pred;
   bool has_group = false, has_scope = false, has_pred = false;
   int64_t time = 0, off = 0, mask = 0, mono = 0, out = -1, idx = 0;
+  // Interned tables: the segment's commit ordinal, and the last witness's source (ordinal, place), where its span ended and
+  // its line (they run on across items).
+  int64_t seg = 0, word = -1, widx = -1, wend = 0, wline = 0;
   void after(const Ins& x) {
     if (is_source(x)) time = x.n[1];
-    else if (x.op == DIFF_BASE) time = x.n[0];
+    else if (x.op == DIFF_BASE) { time = x.n[0]; seg = x.n[1]; }
+    else if (x.op == SYN_BRANCH_FORK) seg = x.n[0] + 1;
     if (is_head(x)) { off = 0; mask = 0; }
-    if (x.op == WITNESS_APPEND) off = x.n[x.n[0] == W_REF ? 5 : 4];
+    if (x.op == WITNESS_APPEND) {
+      const size_t a = x.n[0] == W_REF ? 2 : 1;
+      off = x.n[a + 3];
+      word = x.n[a]; widx = x.n[a + 1]; wline = x.n[a + 2]; wend = x.n[a + 3] + x.n[a + 4];
+    }
     else if (x.op == BLADE_ADD) mask = x.n[0];
     else if (x.op == RM_KERNEL) { mono = 0; out = -1; }
     else if (x.op == RM_TERM) { out = x.n[0]; mono = x.n[1]; }
     if (is_ref(x)) idx = ref_index(x);
+  }
+  bool same_src(int64_t ordinal, int64_t index) const { return word == ordinal && widx == index; }
+};
+// A segment's new items begin after its references (and the items PATCH_OPs replace them with): the index of the first.
+size_t new_region(const std::vector<Ins>& v) {
+  size_t at = v.empty() ? 0 : 1;
+  for (size_t i = at; i < v.size();) {
+    if (!is_ref(v[i])) { i++; continue; }
+    size_t j = i + 1;
+    if (v[i].op == PATCH_OP && j < v.size()) { j++; while (j < v.size() && !is_head(v[j]) && !is_ref(v[j])) j++; }
+    at = i = j;
+  }
+  return at;
+}
+// Interned entity lists (interned tables): each distinct list once, numbered as the program first writes them.
+std::string list_key(const std::vector<std::string>& l) { std::string k; for (auto& x : l) { k += x; k += '\x1f'; } return k; }
+struct Lists {
+  std::unordered_map<std::string, size_t> at;
+  std::vector<std::vector<std::string>> v;
+  void learn(const std::vector<std::string>& l) {
+    if (l.empty()) return;
+    const std::string k = list_key(l);
+    if (at.count(k)) return;
+    at[k] = v.size();
+    v.push_back(l);
   }
 };
 // The items of an op list: [head, end) for each head (its body: the ops up to the next head or reference).
@@ -350,7 +447,14 @@ bool packed_token(const std::string& s) { return is_frame_token(s); }
 // it from that item. A placeholder stands for it until the segment's ops are read.
 std::string placeholder(size_t k) { return std::string("\0\x01", 2) + std::to_string(k); }
 bool is_placeholder(const std::string& s) { return s.size() > 2 && s[0] == 0 && s[1] == 1; }
+// A meaning item's n_eff as its invariants give it, from its ops [a, b) (defined with meaning_ir below).
+int64_t meaning_neff(const std::vector<Ins>& ops, size_t a, size_t b);
+// A single-witness record (compact_single_witness): its witness, and the circuit of the lane it implies (-1: none).
+struct Single { const Ins* wit = nullptr; int64_t lane = -1; };
+// The fields of a single-witness record's witness after its strings: index, retired and flags packed in one integer.
+bool single_witness_ok(const Ins& w) { return w.op == WITNESS_APPEND && w.n.size() == 9 && w.n[0] == W_BODY && w.n[2] >= 0 && w.n[7] >= 0 && w.n[8] >= 0 && w.n[8] <= 3; }
 struct Writer {
+  Codec codec;                                      // how the ops are written
   std::unordered_map<std::string, uint32_t> slot;  // the pool so far: string -> slot
   size_t base = 0;                                  // slots before this segment
   std::vector<std::string> added;                   // the segment's own strings, in slot order
@@ -360,14 +464,28 @@ struct Writer {
   cap::Out o;
   size_t sets = 0;  // register ops written
   size_t derived_entries = 0;  // meaning_ids not written
+  std::unordered_set<std::string> derived;   // the segment's derived meaning_ids
   std::unordered_set<const Ins*> derivable;  // lane heads whose circuit their body gives
   Circuits circ;                             // the circuits written so far
+  Lists lists;                               // the entity lists interned so far (interned tables)
   std::unordered_map<const Ins*, size_t> circ_ref;  // lane heads written as a reference to a circuit
   std::unordered_set<const Ins*> implied;    // meaning heads whose own blade is implied
-  std::unordered_set<const Ins*> skip;       // ops not written: those circuits' bodies, those blades
+  std::unordered_map<const Ins*, Single> single;  // meaning heads written as single-witness records
+  std::unordered_set<const Ins*> skip;       // ops not written: those circuits' bodies, those blades, those witnesses and lanes
+  size_t singles = 0, implied_lanes = 0;
   void str(const std::string& x) {
     if (counting) { uses[x]++; return; }
-    o.u(slot.at(x));
+    if (!codec.tables) { o.u(slot.at(x)); return; }
+    // Interned tables: a slot is 2·k; a string the pool does not have yet enters it here (odd: 1 a derived meaning_id, 3 a
+    // frame token's eight bytes, 5 a packed hex string, 2·(len+3)+1 the bytes).
+    auto it = slot.find(x);
+    if (it != slot.end()) { o.u(2 * (uint64_t)it->second); return; }
+    slot[x] = (uint32_t)slot.size();
+    added.push_back(x);
+    if (derived.count(x)) { o.u(1); derived_entries++; }
+    else if (packed_token(x)) { o.u(3); o.b += mm::unhex(x.substr(1)); }
+    else if (mm::packable(x)) { o.u(5); o.u(x.size() / 2); o.b += mm::unhex(x); }
+    else { o.u(2 * ((uint64_t)x.size() + 3) + 1); o.b += x; }
   }
   void reg(uint8_t op, std::string& cur, bool& has, const std::string& v) {
     if (has && cur == v) return;
@@ -386,6 +504,20 @@ struct Writer {
       default: o.b += (char)6; o.u(n.kids.size()); for (size_t k = 0; k < n.kids.size(); k++) { str(lx.v[n.keys[k]]); tree(n.kids[k], lx); }
     }
   }
+  // A list of k strings from x.s[si]; a meaning's entities (interned) as the index of the same list written before.
+  void list(const Ins& x, size_t& si, int64_t k, bool ents) {
+    if (ents && codec.tables) {
+      const std::vector<std::string> l(x.s.begin() + (long)si, x.s.begin() + (long)si + k);
+      auto it = k > 0 ? lists.at.find(list_key(l)) : lists.at.end();
+      if (it != lists.at.end()) { o.u(2 * (uint64_t)it->second + 1); si += (size_t)k; return; }
+      o.u(2 * (uint64_t)k);
+      for (int64_t j = 0; j < k; j++) str(x.s[si++]);
+      if (!counting) lists.learn(l);
+      return;
+    }
+    o.u((uint64_t)k);
+    for (int64_t j = 0; j < k; j++) str(x.s[si++]);
+  }
   void operands(const Ins& x, const char* p, size_t& si, size_t& ni) {
     for (; *p; p++) {
       switch (*p) {
@@ -396,7 +528,9 @@ struct Writer {
         case 'u': o.u((uint64_t)x.n[ni++]); break;
         case 'z': o.z(x.n[ni++]); break;
         case 't': o.z(x.n[ni++] - rg.time); break;
-        case 'o': o.z(x.n[ni++] - rg.off); break;
+        case 'w': if (codec.tables) o.z(x.n[ni++] - rg.seg); else o.u((uint64_t)x.n[ni++]); break;
+        case 'l': if (codec.tables) { o.z(x.n[ni] - (rg.same_src(x.n[ni - 2], x.n[ni - 1]) ? rg.wline : 0)); ni++; } else o.u((uint64_t)x.n[ni++]); break;
+        case 'o': if (codec.tables) { o.z(x.n[ni] - (rg.same_src(x.n[ni - 3], x.n[ni - 2]) ? rg.wend : 0)); ni++; } else o.z(x.n[ni++] - rg.off); break;
         case 'm': o.z(x.n[ni++] - rg.mask); break;
         case 'r': o.z(x.n[ni] - (x.n[0] == rg.out ? rg.mono : 0)); ni++; break;
         case 'i': o.u((uint64_t)(x.n[ni++] - rg.idx)); break;
@@ -413,7 +547,7 @@ struct Writer {
         }
         case 'c': { const std::string& c = x.s[si++]; if (mm::is_hex40(c)) { o.u(1); o.b += mm::unhex(c); } else { o.u(0); str(c); } break; }
         case 'b': o.bytes(x.b); break;
-        case 'L': { const int64_t k = x.n[ni++]; o.u((uint64_t)k); for (int64_t j = 0; j < k; j++) str(x.s[si++]); break; }
+        case 'L': case 'E': list(x, si, x.n[ni++], *p == 'E'); break;
         case 'R': {
           cap::Lex lx;
           cap::LNode root;
@@ -434,11 +568,43 @@ struct Writer {
       else if (*p == 'C') reg(SET_SCOPE, rg.scope, rg.has_scope, x.s[si]);
       else if (*p == 'P') reg(SET_PRED, rg.pred, rg.has_pred, x.s[si]);
       if (*p == 's' || *p == 'x' || *p == 'G' || *p == 'C' || *p == 'P' || *p == 'h' || *p == '8' || *p == 'D' || *p == 'c') si++;
-      else if (*p == 'L') si += 0;  // a list's strings follow its count; lists never precede a register in a schema
+      else if (*p == 'L' || *p == 'E') si += 0;  // a list's strings follow its count; lists never precede a register in a schema
     }
+  }
+  // A single-witness record: GROUP_INIT kind 4, the meaning's invariants but n_eff (ssCPssEL), then its witness: ordinal
+  // (w), index·8 + 4 if retired + flags (u), the version that retired it (u, when retired), id (s), line (l), offset (o),
+  // length (u), hash (4), strength (x); then, when the program rebuilds its lanes, the lane it implies (u: 0 none, k+1 the
+  // k-th circuit; the lane's base is the witness's strength, its statement the witness's).
+  void single_record(const Ins& h, const Single& sg) {
+    const Ins& w = *sg.wit;
+    reg(SET_SCOPE, rg.scope, rg.has_scope, h.s[2]);
+    reg(SET_PRED, rg.pred, rg.has_pred, h.s[3]);
+    const cap::Out keep = o;
+    if (!counting) { o.b += (char)GROUP_INIT; o.u(G_MEANING_1); }
+    size_t si = 0;
+    str(h.s[0]); str(h.s[1]); str(h.s[4]); str(h.s[5]);
+    si = 6;
+    list(h, si, h.n[1], true);
+    list(h, si, h.n[2], false);
+    const Wit x = wit_of(w);
+    if (codec.tables) o.z(x.ordinal - rg.seg); else o.u((uint64_t)x.ordinal);
+    o.u((uint64_t)(x.index * 8 + (x.until ? 4 : 0) + x.flags));
+    if (x.until) o.u((uint64_t)x.until);
+    str(x.id);
+    const bool same = rg.same_src(x.ordinal, x.index);
+    if (codec.tables) { o.z(x.line - (same ? rg.wline : 0)); o.z(x.off - (same ? rg.wend : 0)); }
+    else { o.u((uint64_t)x.line); o.z(x.off); }
+    o.u((uint64_t)x.len);
+    for (int k = 0; k < 4; k++) o.b += (char)((uint32_t)x.hash >> (8 * k) & 0xff);
+    str(x.strength);
+    if (codec.rebuild) o.u((uint64_t)(sg.lane + 1));
+    if (counting) o = keep;
+    rg.after(h);
+    rg.after(w);
   }
   void ins(const Ins& op) {
     if (skip.count(&op)) return;
+    if (auto sg = single.find(&op); sg != single.end()) { single_record(op, sg->second); return; }
     Ins wire_kind;
     const bool imp = implied.count(&op);
     if (imp) { wire_kind = op; wire_kind.n[0] = G_MEANING_BLADE; }
@@ -464,20 +630,58 @@ struct Writer {
     rg.after(op);
   }
   // What the segment's ops leave unwritten: a lane's body when its circuit was written before (the program's circuits
-  // grow here, in op order: the reader learns them in the same order), a meaning's own blade.
+  // grow here, in op order: the reader learns them in the same order), a meaning's own blade; with compact_single_witness,
+  // each single-witness meaning that no finding or fuse of the segment names is one record, and (rebuild) its lane, when
+  // the segment adds it and it is exactly a circuit the program has with that witness, is implied by the record.
   void plan(const std::vector<Ins>& v) {
     circ_ref.clear();
     implied.clear();
     skip.clear();
+    single.clear();
+    const size_t fresh = new_region(v);
+    std::unordered_set<std::string> named;  // meanings a finding or a fuse names
+    if (codec.single)
+      for (auto& x : v)
+        if (x.op == CONFLICT_TAG || x.op == SYN_SUPERSEDE || x.op == CHK_BOUND || (x.op == SYN_FUSE && x.n[0] == F_LANE)) {
+          named.insert(x.s[0]);
+          if (x.op != SYN_FUSE) named.insert(x.s[1]);
+        }
+    std::unordered_map<std::string, const Ins*> fresh_single;  // the segment's new single-witness records, by meaning_id
     for (auto& sp : item_spans(v)) {
       const Ins& h = v[sp.first];
       if (is_meaning(h)) {
         const size_t j = blade_at(v, sp.first, sp.second);
-        if (j < sp.second && v[j] == meaning_blade(h)) { implied.insert(&h); skip.insert(&v[j]); }
+        const bool blade = j < sp.second && v[j] == meaning_blade(h);
+        if (codec.single && blade && j + 2 == sp.second && single_witness_ok(v[j + 1]) && h.n.size() == 4 && !named.count(h.s[0]) &&
+            h.s.size() == 6 + (size_t)h.n[1] + (size_t)h.n[2] && meaning_neff(v, sp.first, sp.second) == h.n[3]) {
+          single[&h] = {&v[j + 1], -1};
+          skip.insert(&v[j]);
+          skip.insert(&v[j + 1]);
+          singles++;
+          if (sp.first >= fresh) fresh_single[h.s[0]] = &h;
+          continue;
+        }
+        if (blade) { implied.insert(&h); skip.insert(&v[j]); }
         continue;
       }
       if (h.op != LANE || lane_circuit(v, sp.first, sp.second) != h.s[1]) continue;
       auto it = circ.at.find(h.s[1]);
+      if (codec.single && codec.rebuild && it != circ.at.end() && sp.first >= fresh) {
+        auto m = fresh_single.find(h.s[0]);
+        if (m != fresh_single.end()) {
+          Single& sg = single[m->second];
+          const std::vector<Ins>& cb = circ.body[it->second];
+          bool same = sg.lane < 0 && sp.second == sp.first + cb.size() + 2 && v[sp.second - 1].op == WITNESS_REF && v[sp.second - 1].s.size() == 1 &&
+                      v[sp.second - 1].s[0] == sg.wit->s[0] && h.s.size() == 3 && h.s[2] == sg.wit->s[1];
+          for (size_t i = 0; same && i < cb.size(); i++) same = v[sp.first + 1 + i] == cb[i];
+          if (same) {
+            sg.lane = (int64_t)it->second;
+            for (size_t i = sp.first; i < sp.second; i++) skip.insert(&v[i]);
+            implied_lanes++;
+            continue;
+          }
+        }
+      }
       if (it == circ.at.end()) { circ.learn(v, sp.first, sp.second); continue; }
       size_t refs = sp.second;  // its WITNESS_REFs must close the item: the reader puts the body back before them
       while (refs > sp.first + 1 && v[refs - 1].op == WITNESS_REF) refs--;
@@ -488,23 +692,35 @@ struct Writer {
       for (size_t i = sp.first + 1; i < refs; i++) skip.insert(&v[i]);
     }
   }
-  // A segment's body: the strings it adds to the pool (most used first), then its ops.
+  // A segment's body: the strings it adds to the pool (most used first), then its ops. With interned tables, its ops alone
+  // (each string enters the pool where it is first used).
   std::string body(const std::vector<Ins>& v) {
     plan(v);
-    counting = true;
-    uses.clear();
-    rg = Regs();
-    for (auto& x : v) ins(x);
-    std::vector<std::pair<std::string, uint64_t>> own;
-    for (auto& kv : uses) if (!slot.count(kv.first)) own.push_back(kv);
-    std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-    std::unordered_set<std::string> derived;
+    derived.clear();
     derivable.clear();
     for (auto& sp : item_spans(v)) {
       const Ins& h = v[sp.first];
       if (derives_id(h) && !slot.count(h.s[0]) && derived_id(v, sp.first, sp.second) == h.s[0]) derived.insert(h.s[0]);
       if (h.op == LANE && lane_circuit(v, sp.first, sp.second) == h.s[1]) derivable.insert(&h);
     }
+    if (codec.tables) {
+      base = slot.size();
+      added.clear();
+      counting = false;
+      o = cap::Out();
+      rg = Regs();
+      sets = 0;
+      for (auto& x : v) ins(x);
+      return o.b;
+    }
+    counting = true;
+    uses.clear();
+    rg = Regs();
+    o = cap::Out();
+    for (auto& x : v) ins(x);
+    std::vector<std::pair<std::string, uint64_t>> own;
+    for (auto& kv : uses) if (!slot.count(kv.first)) own.push_back(kv);
+    std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
     base = slot.size();
     added.clear();
     for (auto& kv : own) { slot[kv.first] = (uint32_t)slot.size(); added.push_back(kv.first); }
@@ -515,29 +731,57 @@ struct Writer {
     cap::Out h;
     h.u(added.size());
     for (auto& s : added) {
-      if (derived.count(s)) h.u(1);
+      if (derived.count(s)) { h.u(1); derived_entries++; }
       else if (packed_token(s)) { h.u(3); h.b += mm::unhex(s.substr(1)); }
       else mm::pool_put(h, s);
     }
-    derived_entries += derived.size();
     for (auto& x : v) ins(x);
     return h.b + o.b;
   }
 };
 
 struct Reader {
+  Codec codec;                    // how the ops are written (the header's)
   std::vector<std::string> pool;  // every segment's strings so far
   Regs rg;
   cap::In* in = nullptr;
   std::string why;
   size_t sets = 0, derived = 0;
   Circuits circ;         // the program's circuits so far
+  Lists lists;           // its interned entity lists (interned tables)
   bool implied = false;  // the op just read is a meaning whose own blade is implied
-  size_t circuit_refs = 0, implied_blades = 0;
+  Single single;         // the op just read is a single-witness record: its witness (held until its item ends) and lane
+  Ins single_wit;
+  std::vector<size_t> pend;  // the segment's derived pool entries
+  size_t circuit_refs = 0, implied_blades = 0, singles = 0, groups = 0, implied_lanes = 0, list_refs = 0, inlined = 0;
   bool str(std::string& out) {
     const uint64_t k = in->u();
-    if (!in->ok || k >= pool.size()) { why = "bad pool slot"; return false; }
-    out = pool[k];
+    if (!in->ok) { why = "truncated segment"; return false; }
+    if (!codec.tables) {
+      if (k >= pool.size()) { why = "bad pool slot"; return false; }
+      out = pool[k];
+      return true;
+    }
+    if (!(k & 1)) {
+      if ((k >> 1) >= pool.size()) { why = "bad pool slot"; return false; }
+      out = pool[k >> 1];
+      return true;
+    }
+    const uint64_t t = k >> 1;  // a string entering the pool here
+    if (t == 0) { pend.push_back(pool.size()); out = placeholder(pool.size()); }
+    else if (t == 1) {
+      if (in->i + 8 > in->b.size()) { in->ok = false; why = "truncated segment"; return false; }
+      out = "#" + mm::tohex(in->b.substr(in->i, 8));
+      in->i += 8;
+    } else {
+      const uint64_t n = t == 2 ? in->u() : t - 3;
+      if (!in->ok || n > in->b.size() - in->i || (t == 2 && n == 0)) { in->ok = false; why = "truncated segment"; return false; }
+      out = in->b.substr(in->i, (size_t)n);
+      in->i += (size_t)n;
+      if (t == 2) out = mm::tohex(out);
+    }
+    pool.push_back(out);
+    inlined++;
     return true;
   }
   bool tree(std::string& o, int depth = 0) {
@@ -565,6 +809,41 @@ struct Reader {
     }
     return false;
   }
+  // A list (its count, then its slots); a meaning's entities (interned) may name a list the program interned before.
+  bool list(Ins& x, bool ents) {
+    std::string t;
+    const uint64_t c = in->u();
+    if (!in->ok) { why = "truncated segment"; return false; }
+    if (ents && codec.tables) {
+      if (c & 1) {
+        if ((c >> 1) >= lists.v.size()) { why = "an entity list the program has not interned"; return false; }
+        const auto& l = lists.v[(size_t)(c >> 1)];
+        x.n.push_back((int64_t)l.size());
+        for (auto& e : l) x.s.push_back(e);
+        list_refs++;
+        return true;
+      }
+      const uint64_t k = c >> 1;
+      if (k > in->b.size()) { in->ok = false; why = "truncated segment"; return false; }
+      std::vector<std::string> l;
+      for (uint64_t j = 0; j < k; j++) { if (!str(t)) return false; l.push_back(t); }
+      x.n.push_back((int64_t)k);
+      for (auto& e : l) x.s.push_back(e);
+      lists.learn(l);
+      return true;
+    }
+    if (c > in->b.size()) { in->ok = false; why = "truncated segment"; return false; }
+    x.n.push_back((int64_t)c);
+    for (uint64_t j = 0; j < c; j++) { if (!str(t)) return false; x.s.push_back(t); }
+    return true;
+  }
+  uint32_t raw32() {
+    if (in->i + 4 > in->b.size()) { in->ok = false; return 0; }
+    uint32_t v = 0;
+    for (int k = 0; k < 4; k++) v |= (uint32_t)(unsigned char)in->b[in->i + k] << (8 * k);
+    in->i += 4;
+    return v;
+  }
   bool operands(Ins& x, const char* p) {
     std::string t;
     for (; *p; p++) {
@@ -576,18 +855,23 @@ struct Reader {
         case 'u': x.n.push_back((int64_t)in->u()); break;
         case 'z': x.n.push_back(in->z()); break;
         case 't': x.n.push_back(rg.time + in->z()); break;
-        case 'o': x.n.push_back(rg.off + in->z()); break;
+        case 'w': x.n.push_back(codec.tables ? rg.seg + in->z() : (int64_t)in->u()); break;
+        case 'l': {
+          const size_t n = x.n.size();
+          if (codec.tables) x.n.push_back(in->z() + (n >= 2 && rg.same_src(x.n[n - 2], x.n[n - 1]) ? rg.wline : 0));
+          else x.n.push_back((int64_t)in->u());
+          break;
+        }
+        case 'o': {
+          const size_t n = x.n.size();
+          if (codec.tables) x.n.push_back(in->z() + (n >= 3 && rg.same_src(x.n[n - 3], x.n[n - 2]) ? rg.wend : 0));
+          else x.n.push_back(rg.off + in->z());
+          break;
+        }
         case 'm': x.n.push_back(rg.mask + in->z()); break;
         case 'r': { const int64_t d = in->z(); x.n.push_back(d + (!x.n.empty() && x.n[0] == rg.out ? rg.mono : 0)); break; }
         case 'i': x.n.push_back(rg.idx + (int64_t)in->u()); break;
-        case '4': {
-          if (in->i + 4 > in->b.size()) { in->ok = false; break; }
-          uint32_t v = 0;
-          for (int k = 0; k < 4; k++) v |= (uint32_t)(unsigned char)in->b[in->i + k] << (8 * k);
-          in->i += 4;
-          x.n.push_back(v);
-          break;
-        }
+        case '4': x.n.push_back(raw32()); break;
         case 'h': { if (in->i + 20 > in->b.size()) { in->ok = false; break; } x.s.push_back(mm::tohex(in->b.substr(in->i, 20))); in->i += 20; break; }
         case '8': {
           if (in->i + 8 > in->b.size()) { in->ok = false; break; }
@@ -616,7 +900,7 @@ struct Reader {
           break;
         }
         case 'b': x.b = in->bytes(); break;
-        case 'L': { const uint64_t k = in->u(); if (!in->ok || k > in->b.size()) { in->ok = false; break; } x.n.push_back((int64_t)k); for (uint64_t j = 0; j < k; j++) { if (!str(t)) return false; x.s.push_back(t); } break; }
+        case 'L': case 'E': if (!list(x, *p == 'E')) return false; break;
         case 'R': {
           if (!in->ok || in->i >= in->b.size()) { in->ok = false; break; }
           if ((uint8_t)in->b[in->i] == 7) { in->i++; x.b = in->bytes(); break; }
@@ -626,6 +910,43 @@ struct Reader {
       }
       if (!in->ok) { why = "truncated segment"; return false; }
     }
+    return true;
+  }
+  // A single-witness record after its kind: the meaning's head (n_eff: 0 until its item ends) and its witness.
+  bool single_record(Ins& x) {
+    if (!codec.single) { why = "a single-witness record in a program written group_all"; return false; }
+    std::string t;
+    for (int k = 0; k < 2; k++) { if (!str(t)) return false; x.s.push_back(t); }
+    if (!rg.has_scope || !rg.has_pred) { why = "a single-witness record before SET_SCOPE and SET_PRED"; return false; }
+    x.s.push_back(rg.scope);
+    x.s.push_back(rg.pred);
+    for (int k = 0; k < 2; k++) { if (!str(t)) return false; x.s.push_back(t); }
+    Ins lists_of;  // the entities and extras, then moved behind the six invariants
+    if (!list(lists_of, true) || !list(lists_of, false)) return false;
+    for (auto& e : lists_of.s) x.s.push_back(e);
+    x.n[0] = G_MEANING;
+    x.n.push_back(lists_of.n[0]);
+    x.n.push_back(lists_of.n[1]);
+    x.n.push_back(0);
+    Wit w;
+    w.ordinal = codec.tables ? rg.seg + in->z() : (int64_t)in->u();
+    const uint64_t pack = in->u();
+    w.index = (int64_t)(pack >> 3);
+    w.flags = (int64_t)(pack & 3);
+    if (pack & 4) { w.until = (int64_t)in->u(); if (in->ok && w.until <= 0) { why = "a single-witness record retired at version 0"; return false; } }
+    if (!str(w.id)) return false;
+    const bool same = rg.same_src(w.ordinal, w.index);
+    if (codec.tables) { w.line = in->z() + (same ? rg.wline : 0); w.off = in->z() + (same ? rg.wend : 0); }
+    else { w.line = (int64_t)in->u(); w.off = in->z(); }
+    w.len = (int64_t)in->u();
+    w.hash = raw32();
+    if (!str(w.strength)) return false;
+    single = Single();
+    if (codec.rebuild) single.lane = (int64_t)in->u() - 1;
+    if (!in->ok) { why = "truncated segment"; return false; }
+    single_wit = witness_op(w);
+    single.wit = &single_wit;
+    singles++;
     return true;
   }
   // The next canonical op (register ops are applied and skipped); false at the body's end (why empty) or on an error.
@@ -646,8 +967,16 @@ struct Reader {
       }
       if (!operands(x, d->schema)) return false;
       implied = false;
+      single.wit = nullptr;
       if (kinded(x.op)) {
+        if (x.op == GROUP_INIT && x.n[0] == G_MEANING_1) {
+          if (!single_record(x)) return false;
+          rg.after(x);
+          rg.after(single_wit);
+          return true;
+        }
         if (x.op == GROUP_INIT && x.n[0] == G_MEANING_BLADE) { x.n[0] = G_MEANING; implied = true; }
+        if (x.op == GROUP_INIT && x.n[0] == G_MEANING) groups++;
         const char* ks = kind_schema(x.op, x.n[0]);
         if (!ks) { why = std::string("unknown ") + d->name + " kind " + std::to_string(x.n[0]); return false; }
         if (!operands(x, ks)) return false;
@@ -662,43 +991,62 @@ struct Reader {
     cap::In i(b);
     in = &i;
     rg = Regs();
-    const uint64_t np = i.u();
-    if (!i.ok || np > b.size()) { why = "truncated segment"; return false; }
-    std::vector<size_t> pend;
-    for (uint64_t k = 0; k < np && i.ok; k++) {
-      const uint64_t l = i.u();
-      if (!i.ok) break;
-      if (l == 1) { pend.push_back(pool.size()); pool.push_back(placeholder(pool.size())); continue; }
-      if (l == 3) {  // a frame token
-        if (i.i + 8 > b.size()) { i.ok = false; break; }
-        pool.push_back("#" + mm::tohex(b.substr(i.i, 8)));
-        i.i += 8;
-        continue;
+    pend.clear();
+    if (!codec.tables) {
+      const uint64_t np = i.u();
+      if (!i.ok || np > b.size()) { why = "truncated segment"; return false; }
+      for (uint64_t k = 0; k < np && i.ok; k++) {
+        const uint64_t l = i.u();
+        if (!i.ok) break;
+        if (l == 1) { pend.push_back(pool.size()); pool.push_back(placeholder(pool.size())); continue; }
+        if (l == 3) {  // a frame token
+          if (i.i + 8 > b.size()) { i.ok = false; break; }
+          pool.push_back("#" + mm::tohex(b.substr(i.i, 8)));
+          i.i += 8;
+          continue;
+        }
+        if ((l >> 1) > b.size() - i.i) { i.ok = false; break; }
+        std::string t = b.substr(i.i, (size_t)(l >> 1));
+        i.i += (size_t)(l >> 1);
+        pool.push_back(l & 1 ? mm::tohex(t) : t);
       }
-      if ((l >> 1) > b.size() - i.i) { i.ok = false; break; }
-      std::string t = b.substr(i.i, (size_t)(l >> 1));
-      i.i += (size_t)(l >> 1);
-      pool.push_back(l & 1 ? mm::tohex(t) : t);
+      if (!i.ok) { why = "truncated segment"; return false; }
     }
-    if (!i.ok) { why = "truncated segment"; return false; }
     out.clear();
     Ins x;
     std::vector<char> imp;
-    while (ins(x)) { out.push_back(std::move(x)); imp.push_back(implied); }
+    std::vector<Single> singles_at;  // per op: a single-witness record's lane (and witness, kept below)
+    std::vector<Ins> wits;
+    while (ins(x)) {
+      out.push_back(std::move(x));
+      imp.push_back(implied || single.wit);
+      Single s = single;
+      if (single.wit) { s.wit = nullptr; wits.push_back(single_wit); s.lane = single.lane; singles_at.push_back(s); singles_at.back().wit = reinterpret_cast<const Ins*>(wits.size()); }
+      else singles_at.push_back(Single());
+    }
     if (!why.empty()) return false;
-    // What the writer left out, in op order: each implied blade; each lane's derived digest (its circuit, from its body: a
-    // lane written in full defines it if the program has none) or the body of the circuit it names.
+    // What the writer left out, in op order: each implied blade (and a single-witness record's witness, and n_eff); each
+    // lane's derived digest (its circuit, from its body: a lane written in full defines it if the program has none) or the
+    // body of the circuit it names.
     std::vector<Ins> full;
     full.reserve(out.size());
+    std::vector<std::pair<size_t, int64_t>> lanes;  // single-witness records (their place in full) whose lane is implied
     size_t at = 0;
     for (auto& sp : item_spans(out)) {
       for (; at < sp.first; at++) full.push_back(std::move(out[at]));
       Ins& h = out[sp.first];
       if (imp[sp.first]) {
         const size_t j = blade_at(out, sp.first, sp.second);
+        const size_t head_at = full.size();
         for (; at < j; at++) full.push_back(std::move(out[at]));
-        full.push_back(meaning_blade(full[full.size() - (j - sp.first)]));
+        full.push_back(meaning_blade(full[head_at]));
         implied_blades++;
+        if (singles_at[sp.first].wit) {
+          if (j != sp.second) { why = "a single-witness record holds more than its bounds"; return false; }
+          full.push_back(wits[(size_t)reinterpret_cast<uintptr_t>(singles_at[sp.first].wit) - 1]);
+          full[head_at].n[3] = meaning_neff(full, head_at, full.size());
+          if (singles_at[sp.first].lane >= 0) lanes.push_back({head_at, singles_at[sp.first].lane});
+        }
       } else if (h.op == LANE && h.s[1] == kDerivedDigest) {
         h.s[1] = lane_circuit(out, sp.first, sp.second);
         circ.learn(out, sp.first, sp.second);
@@ -717,23 +1065,51 @@ struct Reader {
     }
     for (; at < out.size(); at++) full.push_back(std::move(out[at]));
     out = std::move(full);
-    if (pend.empty()) return true;
-    // The derived entries: each the meaning_id of the one item of this segment that names it.
-    std::unordered_map<std::string, std::string> to;
+    if (!pend.empty()) {
+      // The derived entries: each the meaning_id of the one item of this segment that names it.
+      std::unordered_map<std::string, std::string> to;
+      for (auto& sp : item_spans(out)) {
+        const Ins& h = out[sp.first];
+        if (!derives_id(h) || !is_placeholder(h.s[0])) continue;
+        if (to.count(h.s[0])) { why = "two items derive one meaning_id"; return false; }
+        to[h.s[0]] = derived_id(out, sp.first, sp.second);
+      }
+      for (size_t k : pend) {
+        auto it = to.find(pool[k]);
+        if (it == to.end()) { why = "a derived meaning_id that no item of its segment derives"; return false; }
+        pool[k] = it->second;
+      }
+      derived += pend.size();
+      for (auto& y : out) for (auto& t : y.s) if (is_placeholder(t)) { auto it = to.find(t); if (it == to.end()) { why = "a derived meaning_id that no item of its segment derives"; return false; } t = it->second; }
+      if (is_placeholder(rg.group)) rg.group = to[rg.group];
+    }
+    if (lanes.empty()) return true;
+    // Implied lanes (rebuild): each single-witness record's lane, its circuit's body and the record's statement, among the
+    // segment's new items where its key puts it.
+    std::vector<std::pair<std::string, std::vector<Ins>>> add;
+    for (auto& l : lanes) {
+      if ((size_t)l.second >= circ.key.size()) { why = "a single-witness record implies a lane on a circuit the program has not defined"; return false; }
+      const Ins& h = out[l.first];
+      const Ins& w = out[l.first + (size_t)blade_at(out, l.first, out.size()) - l.first + 1];
+      std::vector<Ins> it = {mk(LANE, {h.s[0], circ.key[(size_t)l.second], w.s[1]})};
+      for (auto& y : circ.body[(size_t)l.second]) it.push_back(y);
+      it.push_back(mk(WITNESS_REF, {w.s[0]}));
+      add.push_back({key_of(it[0], 0, 0), std::move(it)});
+      implied_lanes++;
+    }
+    std::sort(add.begin(), add.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const size_t fresh = new_region(out);
+    std::vector<Ins> merged(out.begin(), out.begin() + (long)fresh);
+    size_t k = 0;
     for (auto& sp : item_spans(out)) {
+      if (sp.first < fresh) continue;
       const Ins& h = out[sp.first];
-      if (!derives_id(h) || !is_placeholder(h.s[0])) continue;
-      if (to.count(h.s[0])) { why = "two items derive one meaning_id"; return false; }
-      to[h.s[0]] = derived_id(out, sp.first, sp.second);
+      const std::string key = h.op == SYN_DERIVED ? std::string("\x7f") : key_of(h, 0, 0);
+      for (; k < add.size() && add[k].first < key; k++) for (auto& y : add[k].second) merged.push_back(std::move(y));
+      for (size_t i = sp.first; i < sp.second; i++) merged.push_back(std::move(out[i]));
     }
-    for (size_t k : pend) {
-      auto it = to.find(pool[k]);
-      if (it == to.end()) { why = "a derived meaning_id that no item of its segment derives"; return false; }
-      pool[k] = it->second;
-    }
-    derived += pend.size();
-    for (auto& y : out) for (auto& t : y.s) if (is_placeholder(t)) { auto it = to.find(t); if (it == to.end()) { why = "a derived meaning_id that no item of its segment derives"; return false; } t = it->second; }
-    if (is_placeholder(rg.group)) rg.group = to[rg.group];
+    for (; k < add.size(); k++) for (auto& y : add[k].second) merged.push_back(std::move(y));
+    out = std::move(merged);
     return true;
   }
 };
@@ -743,9 +1119,11 @@ void put32(std::string& o, uint32_t v) { for (int k = 0; k < 4; k++) o += (char)
 void put64(std::string& o, uint64_t v) { for (int k = 0; k < 8; k++) o += (char)(v >> (8 * k) & 0xff); }
 uint32_t get32(const std::string& s, size_t a) { uint32_t v = 0; for (int k = 0; k < 4; k++) v |= (uint32_t)(unsigned char)s[a + k] << (8 * k); return v; }
 uint64_t get64(const std::string& s, size_t a) { uint64_t v = 0; for (int k = 0; k < 8; k++) v |= (uint64_t)(unsigned char)s[a + k] << (8 * k); return v; }
-std::string header(int profile, int flags, int version = kVersion) {
+// The header: magic, version, profile, flags and (format 3) the codec, then their CRC-32. Every segment's chain digest
+// starts from the header's, so none of them can be read under other options.
+std::string header(int profile, int flags, int version = kVersion, uint8_t codec = 0) {
   std::string h = "SYNP";
-  h += (char)version; h += (char)profile; h += (char)flags; h += (char)0;
+  h += (char)version; h += (char)profile; h += (char)flags; h += (char)(version >= 3 ? codec : 0);
   put32(h, mm::crc32(h, 8));
   return h;
 }
@@ -766,10 +1144,22 @@ std::string segment(int kind, const std::string& body, uint64_t prev, bool defla
 // A segment: its ops (a derived segment's as the reader rebuilt them) and, for a derived segment, the ops it stores (its head,
 // its sources and SYN_DERIVED).
 struct Seg { int kind = 0; std::string body; uint64_t digest = 0; size_t at = 0, bytes = 0; std::vector<Ins> ops, stored; bool derived = false; };
-struct Container { int version = 0, profile = 0, flags = 0; std::vector<Seg> segs; std::vector<std::string> pool; size_t bytes = 0; size_t sets = 0, derived = 0, derived_segments = 0, circuit_refs = 0, implied_blades = 0; };
+struct Container {
+  int version = 0, profile = 0, flags = 0;
+  Codec codec;
+  std::vector<Seg> segs;
+  std::vector<std::string> pool;
+  Circuits circ;  // the circuits and entity lists the segments defined, in the order the writer learned them
+  Lists lists;
+  size_t bytes = 0;
+  size_t sets = 0, derived = 0, derived_segments = 0, circuit_refs = 0, implied_blades = 0;
+  size_t singles = 0, groups = 0, implied_lanes = 0, list_refs = 0, inlined = 0, rebuilt_fuses = 0, rebuilt_kernels = 0;
+};
 const std::vector<Ins>& stored_ops(const Seg& s) { return s.derived ? s.stored : s.ops; }
-// Rebuilds each derived segment's ops from the sources the program stores (defined with the compiler below).
+// Rebuilds each derived segment's ops: lossless-full's from the sources the program stores, synaptic-compact's from the
+// ops it stores, its fused hot paths and decision kernels rebuilt (defined with the compiler below).
 bool underive(Container& c, const std::string& w, std::string& why);
+bool underive_compact(Container& c, const std::string& w, std::string& why);
 std::string tail(const std::string& s, size_t n) { return s.size() <= n ? s : s.substr(s.size() - n); }
 // Reads and checks the whole container: the header, then each segment's length, CRC, inflation, chain digest and ops; then
 // (expand) rebuilds the ops of derived segments and checks them against the digests they store.
@@ -781,10 +1171,15 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   if (get32(w, 8) != mm::crc32(w, 8)) { why = "header checksum mismatch: the program is damaged"; return false; }
   if (c.version < 1 || c.version > kVersion) { why = "synaptic program version " + std::to_string(c.version) + " is not supported (this build reads 1 to " + std::to_string(kVersion) + ")"; return false; }
   if (c.profile > COMPACT) { why = "unknown synaptic profile " + std::to_string(c.profile); return false; }
-  if (c.flags & ~F_DEFLATE || w[7] != 0) { why = "bad synaptic header (unknown flags)"; return false; }
+  if (c.flags & ~F_DEFLATE || (c.version < 3 && w[7] != 0)) { why = "bad synaptic header (unknown flags)"; return false; }
+  if (c.version < 3) c.codec = implied_codec(c.version, c.profile);
+  else if (!Codec::of((uint8_t)w[7], c.codec)) { why = "bad synaptic header (unknown codec bits 0x" + hex16((uint8_t)w[7]).substr(14) + ")"; return false; }
+  if (c.profile == LOSSLESS && c.codec.frames != FR_KEEP) { why = "bad synaptic header (a lossless-full program keeps its wording frames)"; return false; }
+  if (c.profile == LOSSLESS && c.codec.rebuild && (c.codec.single || c.codec.tables)) { why = "bad synaptic header (a lossless-full program rebuilt from its sources stores no single-witness records or interned tables)"; return false; }
   uint64_t prev = fnv(w.substr(0, 12));
   std::string dict;
   Reader rd;
+  rd.codec = c.codec;
   for (size_t at = 12; at < w.size();) {
     const size_t k = c.segs.size();
     const std::string n = "segment " + std::to_string(k + 1);
@@ -820,6 +1215,13 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   c.derived = rd.derived;
   c.circuit_refs = rd.circuit_refs;
   c.implied_blades = rd.implied_blades;
+  c.singles = rd.singles;
+  c.groups = rd.groups;
+  c.implied_lanes = rd.implied_lanes;
+  c.list_refs = rd.list_refs;
+  c.inlined = rd.inlined;
+  c.circ = std::move(rd.circ);
+  c.lists = std::move(rd.lists);
   c.bytes = w.size();
   for (size_t k = 0; k < c.segs.size(); k++) {
     Seg& s = c.segs[k];
@@ -828,12 +1230,21 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
       const std::string n = "segment " + std::to_string(k + 1);
       if (i + 1 != s.ops.size()) { why = n + ": SYN_DERIVED does not end its segment"; return false; }
       if (c.version < 2) { why = n + ": a derived segment in a version 1 program"; return false; }
-      if (c.profile != LOSSLESS) { why = n + ": a derived segment in a synaptic-compact program (only lossless-full rebuilds its ops from its sources)"; return false; }
+      if (c.version < 3 && c.profile != LOSSLESS) { why = n + ": a derived segment in a synaptic-compact program (only lossless-full rebuilds its ops from its sources)"; return false; }
+      if (!c.codec.rebuild) { why = n + ": a derived segment in a program that writes its ops in full (derived: materialize)"; return false; }
       s.derived = true;
       c.derived_segments++;
     }
+    if (c.profile == COMPACT && c.codec.rebuild) {
+      // synaptic-compact rebuilds its fuses and kernels: every segment derived, none of them stored.
+      const std::string n = "segment " + std::to_string(k + 1);
+      if (!s.derived) { why = n + ": a synaptic-compact program that rebuilds its derived ops ends every segment with SYN_DERIVED"; return false; }
+      for (auto& x : s.ops)
+        if (x.op == SYN_FUSE || x.op == RM_KERNEL) { why = n + ": " + def_of(x.op)->name + " stored in a program that rebuilds its fused hot paths and kernels"; return false; }
+    }
   }
-  return !c.derived_segments || !expand || underive(c, w, why);
+  if (!c.derived_segments || !expand) return true;
+  return c.profile == LOSSLESS ? underive(c, w, why) : underive_compact(c, w, why);
 }
 uint64_t program_digest(const std::string& w) {  // the last segment's chain digest (the header's when there is none)
   Container c;
@@ -937,6 +1348,8 @@ struct Opt {
   size_t roots = 16;
   Caps caps;
   std::string branch;
+  CodecReq codec;     // the codec options asked for (the profile's defaults otherwise)
+  std::string error;  // an option given a value it does not take
 };
 // One version as its source item (the stored form for the profile) and the record the knowledge base is built from.
 struct CapsuleIn { Item item; std::string record; };
@@ -1117,6 +1530,14 @@ MeaningIR ir_of(const Item& it) {
   const std::string sc = bar == std::string::npos ? "" : m.cs.substr(bar + 1);
   for (size_t a = 0, e; a < sc.size(); a = e + 1) { e = sc.find(';', a); if (e == std::string::npos) e = sc.size(); if (e > a) m.scope.push_back(sc.substr(a, e - a)); }
   return m;
+}
+int64_t meaning_neff(const std::vector<Ins>& ops, size_t a, size_t b) {
+  const Ins& h = ops[a];
+  if (h.n.size() < 4 || h.s.size() != 6 + (size_t)h.n[1] + (size_t)h.n[2]) return -1;
+  Item it;
+  it.ops.assign(ops.begin() + (long)a, ops.begin() + (long)b);
+  const MeaningIR m = ir_of(it);
+  return n_eff_of(m.ents.size() + m.qty.size() + m.scope.size() + 1);
 }
 std::string relation_ir(const Edge& e) {
   std::vector<std::string> mt = e.match;
@@ -1299,6 +1720,19 @@ void sort_pairs(Pairs& P, std::vector<Item>& v) {
 // Every reasoning item of the knowledge in g_kb, over its meanings: supersessions, conflicts and rule checks between
 // meaning_ids (with the statement pairs they hold), lanes (one per meaning and circuit, with the statements sharing it),
 // impact hops, what-ifs, kernels, the threshold, the answers.
+// The decision kernels (one per decision rule, its Reed-Muller terms): the same at every commit of a program compiled
+// with them, so a program that rebuilds its derived ops stores none.
+std::vector<Item> kernel_items() {
+  std::vector<Item> v;
+  for (auto& d : qr::defs()) {
+    const qr::Synth& s = qr::synth(d);
+    Item it;
+    it.ops.push_back(mk(RM_KERNEL, {d.name}, {d.k, d.m, s.pol}));
+    for (int j = 0; j < d.m; j++) for (uint32_t y : s.mono[j]) it.ops.push_back(mk(RM_TERM, {}, {j, y}));
+    v.push_back(std::move(it));
+  }
+  return v;
+}
 Reasoning reasoning_items(const Opt& opt, const Meanings& M) {
   Reasoning R;
   auto& v = R.items;
@@ -1398,13 +1832,7 @@ Reasoning reasoning_items(const Opt& opt, const Meanings& M) {
       v.push_back(std::move(it));
     }
   if (opt.kernels)
-    for (auto& d : qr::defs()) {
-      const qr::Synth& s = qr::synth(d);
-      Item it;
-      it.ops.push_back(mk(RM_KERNEL, {d.name}, {d.k, d.m, s.pol}));
-      for (int j = 0; j < d.m; j++) for (uint32_t y : s.mono[j]) it.ops.push_back(mk(RM_TERM, {}, {j, y}));
-      v.push_back(std::move(it));
-    }
+    for (auto& it : kernel_items()) v.push_back(std::move(it));
   if (opt.answers)
     for (auto& a : mm::answer_ops(R.roots, presets, t)) {
       const Asked& r = ask(a.op, a.arg);
@@ -1417,10 +1845,17 @@ Reasoning reasoning_items(const Opt& opt, const Meanings& M) {
 // ---------------------------------------------------------------- states: diff and apply
 // A meaning group's or relation's id is the hash of the invariants it holds: what apply checks of every item it adds or
 // replaces, so a meaning_id can never name other invariants.
-bool invariants_ok(const Item& it, std::string& why) {
+// A program that drops its wording frames (drop_frames) stores its meaning_ids as they are: a meaning's frame is empty and
+// its meaning_id 40 hex digits, verified directly (the segment's chain digest and CRC cover it), not rehashed.
+bool invariants_ok(const Item& it, std::string& why, bool drop = false) {
   const Ins& h = it.ops[0];
   if (is_meaning(h)) {
     if (h.n.size() < 4 || h.s.size() != 6 + (size_t)h.n[1] + (size_t)h.n[2]) { why = "a meaning group's head is malformed"; return false; }
+    if (drop) {
+      if (!h.s[3].empty()) { why = "meaning " + h.s[0] + ": a wording frame in a program that drops its frames"; return false; }
+      if (!mm::is_hex40(h.s[0])) { why = "meaning " + h.s[0] + ": its stored meaning_id is not 40 hex digits"; return false; }
+      return true;
+    }
     if (cap::sha1_hex(ir_text(ir_of(it))) != h.s[0]) { why = "meaning " + h.s[0] + ": its meaning_id is not the hash of its invariants"; return false; }
   } else if (h.op == SYN_LINK) {
     if (h.n.empty() || h.s.size() != 7 + (size_t)h.n[0]) { why = "a relation's head is malformed"; return false; }
@@ -1453,8 +1888,21 @@ bool ledger_grew(const Item& a, const Item& b, int64_t i, std::vector<Ins>& out)
   for (auto& x : o) out.push_back(std::move(x));
   return true;
 }
-// Segment ops turning a into b: references into a by index (ascending), then b's new items by key.
-std::vector<Ins> diff(const State& a, const State& b) {
+// The order a segment's new items are written in: by key; with interned tables, a meaning group by its first witness (its
+// source, then the span's place), so consecutive witnesses are mostly in one source and their spans deltas.
+std::string emit_key(const std::string& key, const Item& it, bool by_witness) {
+  if (!by_witness || key.compare(0, 3, "3G\t") != 0) return key;
+  for (auto& x : it.ops)
+    if (x.op == WITNESS_APPEND && x.n.size() == 9) {
+      const Wit w = wit_of(x);
+      if (w.ordinal < 0 || w.index < 0 || w.off < 0 || w.len < 0) break;
+      return "3G\t" + pad(w.ordinal, 10) + pad(w.index, 8) + pad(w.off, 12) + pad(w.len, 10) + "\t" + key;
+    }
+  return "3G\t~" + key;
+}
+// Segment ops turning a into b: references into a by index (ascending), then b's new items by key (by_witness: in emit
+// order).
+std::vector<Ins> diff(const State& a, const State& b, bool by_witness = false) {
   std::vector<Ins> v;
   int64_t i = 0;
   for (auto& kv : a) {
@@ -1466,11 +1914,16 @@ std::vector<Ins> diff(const State& a, const State& b) {
     }
     i++;
   }
-  for (auto& kv : b) if (!a.count(kv.first)) for (auto& y : kv.second.ops) v.push_back(y);
+  std::vector<std::pair<std::string, const Item*>> fresh;
+  for (auto& kv : b) if (!a.count(kv.first)) fresh.push_back({emit_key(kv.first, kv.second, by_witness), &kv.second});
+  if (by_witness) std::sort(fresh.begin(), fresh.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+  for (auto& f : fresh) for (auto& y : f.second->ops) v.push_back(y);
   return v;
 }
 // Applies a segment's ops (after its head) to st. ordinal: the segment's, for the keys of the sources it adds.
-bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal, std::string& why) {
+// codec: the program's (its frames dropped, its new meanings in witness order).
+bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal, std::string& why, const Codec& codec = Codec()) {
+  const bool drop = codec.frames == FR_DROP, by_witness = codec.tables;
   std::vector<std::string> keys;
   keys.reserve(st.size());
   for (auto& kv : st) keys.push_back(kv.first);
@@ -1525,7 +1978,7 @@ bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal,
           it.ops.push_back(ops[i++]);
         }
         if (is_source(it.ops[0]) || key_of(it.ops[0], ordinal, 0) != k) { why = "PATCH_OP replaces an item with another"; return false; }
-        if (!invariants_ok(it, why)) return false;
+        if (!invariants_ok(it, why, drop)) return false;
         cur = std::move(it);
         touched[k] = 1;
       }
@@ -1539,12 +1992,13 @@ bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal,
       if (!body_ok(it.ops[0], ops[i])) { why = std::string("op ") + def_of(ops[i].op)->name + " does not belong to " + def_of(it.ops[0].op)->name; return false; }
       it.ops.push_back(ops[i++]);
     }
-    if (!invariants_ok(it, why)) return false;
+    if (!invariants_ok(it, why, drop)) return false;
     const bool src = is_source(x);
     const std::string k = key_of(x, ordinal, src ? sources++ : 0);
-    if (!last_add.empty() && k <= last_add) { why = "new items out of order"; return false; }
+    const std::string ek = emit_key(k, it, by_witness);
+    if (!last_add.empty() && ek <= last_add) { why = "new items out of order"; return false; }
     if (st.count(k)) { why = "a new item that the state already has (" + std::string(def_of(x.op)->name) + ")"; return false; }
-    last_add = k;
+    last_add = ek;
     st.emplace(k, std::move(it));
   }
   return true;
@@ -2126,9 +2580,37 @@ bool opts_of(const std::string& t, Opt& o) {
 }
 // A segment's ops as one digest: their encoding from an empty pool (the same ops, the same bytes, wherever they are).
 uint64_t ops_digest(const std::vector<Ins>& ops) { Writer x; return fnv(x.body(ops)); }
+// The items a synaptic-compact program that rebuilds its derived ops does not store: its fused hot paths and its decision
+// kernels (rebuilt on load: the fuses from the commits' passes, as the replay checks them; the kernels from the options).
+bool rebuilt_key(const std::string& k) { return k.compare(0, 3, "CF\t") == 0 || k.compare(0, 3, "2K\t") == 0; }
+// A segment's ops on `prev` without those items, or the references to them.
+std::vector<Ins> elided_ops(const State& prev, const std::vector<Ins>& ops) {
+  std::vector<const std::string*> keys;
+  keys.reserve(prev.size());
+  for (auto& kv : prev) keys.push_back(&kv.first);
+  std::vector<Ins> v = {ops[0]};
+  for (size_t i = 1; i < ops.size();) {
+    const Ins& x = ops[i];
+    size_t j = i + 1;
+    bool out = false;
+    if (is_ref(x)) {
+      const int64_t r = ref_index(x);
+      out = r >= 0 && (size_t)r < keys.size() && rebuilt_key(*keys[(size_t)r]);
+      if (x.op == PATCH_OP) while (j < ops.size() && (j == i + 1 || (!is_head(ops[j]) && !is_ref(ops[j])))) j++;
+    } else if (is_head(x)) {
+      while (j < ops.size() && !is_head(ops[j]) && !is_ref(ops[j])) j++;
+      out = x.op == SYN_FUSE || x.op == RM_KERNEL;
+    }
+    if (!out) for (size_t k = i; k < j; k++) v.push_back(ops[k]);
+    i = j;
+  }
+  return v;
+}
 struct Grower {
   Opt opt;
+  Codec codec;          // how the program writes its ops (the header's)
   bool derive = false;  // lossless-full, format 2: each segment stores its sources and the digest of its ops
+  bool elide = false;   // synaptic-compact, rebuild: each segment stores its ops but its fuses and kernels, and that digest
   bool dry = false;     // rebuilding a program's ops: nothing is written, each segment's ops are kept in `last`
   std::vector<Ins> last;
   std::string wire;    // the header and every segment so far
@@ -2146,8 +2628,11 @@ struct Grower {
   std::vector<size_t> ends;  // the program's size after each commit this grower added
   void begin(const Opt& o) {
     opt = o;
-    derive = o.profile == LOSSLESS;
-    wire = header(o.profile, o.deflate ? F_DEFLATE : 0);
+    codec = effective_codec(o.profile, o.codec);
+    derive = o.profile == LOSSLESS && codec.rebuild;
+    elide = o.profile == COMPACT && codec.rebuild;
+    w.codec = codec;
+    wire = header(o.profile, o.deflate ? F_DEFLATE : 0, kVersion, codec.bits());
     prev = fnv(wire);
   }
   // What a derived segment stores: its head, the source items it adds (their raw bytes, and a record re-analysis would not
@@ -2162,11 +2647,16 @@ struct Grower {
     v.push_back(mk(SYN_DERIVED, {opts_text(opt), hex16(ops_digest(ops))}, {(int64_t)ops.size()}));
     return v;
   }
+  // One segment's ops on the state `st` (the last commit's, or a branch's base).
   void emit(int kind, const std::vector<Ins>& ops) {
     if (dry) { last = ops; return; }
     std::string body;
     if (derive) body = w.body(stored_form(ops));
-    else body = w.body(ops);
+    else if (elide) {
+      std::vector<Ins> v = elided_ops(st, ops);
+      v.push_back(mk(SYN_DERIVED, {opts_text(opt), hex16(ops_digest(ops))}, {(int64_t)ops.size()}));
+      body = w.body(v);
+    } else body = w.body(ops);
     wire += segment(kind, body, prev, opt.deflate, dict);
     prev = chain(prev, body);
     dict = tail(dict + body, kDictBytes);
@@ -2192,8 +2682,8 @@ struct Grower {
       std::vector<Item> items;
       const Meanings M = meaning_items(g_kb, l, items);
       for (auto& it : reasoning_items(opt, M).items) items.push_back(std::move(it));
-      if (opt.profile == COMPACT)  // no sentence's words: a long frame is its token
-        for (auto& it : items) if (is_meaning(it.ops[0])) it.ops[0].s[3] = frame_compact(it.ops[0].s[3]);
+      if (opt.profile == COMPACT && codec.frames != FR_KEEP)  // no sentence's words: a long frame is its token, or no frame
+        for (auto& it : items) if (is_meaning(it.ops[0])) it.ops[0].s[3] = codec.frames == FR_DROP ? std::string() : frame_compact(it.ops[0].s[3]);
       for (auto& it : items) { const std::string key = key_of(it.ops[0], ordinal, 0); next.emplace(key, std::move(it)); }
     });
     for (auto& it : metas()) { const std::string key = key_of(it.ops[0], ordinal, 0); next[key] = std::move(it); }
@@ -2223,7 +2713,7 @@ struct Grower {
     reason_into(next, kb, led);
     set_fuses(next, observe(hebb, view_of(next), fuses_of(st)));
     std::vector<Ins> ops = {mk(DIFF_BASE, {last_commit, group.front()->commit}, {group.front()->time, ordinal})};
-    for (auto& y : diff(st, next)) ops.push_back(std::move(y));
+    for (auto& y : diff(st, next, codec.tables)) ops.push_back(std::move(y));
     emit(SEG_COMMIT, ops);
     ends.push_back(wire.size());
     st = std::move(next);
@@ -2251,7 +2741,7 @@ struct Grower {
     reason_into(next, fork, fl);
     set_fuses(next, still_valid(view_of(next), fuses_of(st)));
     std::vector<Ins> ops = {mk(SYN_BRANCH_FORK, {name, last_commit}, {ordinal})};
-    for (auto& y : diff(st, next)) ops.push_back(std::move(y));
+    for (auto& y : diff(st, next, codec.tables)) ops.push_back(std::move(y));
     emit(SEG_BRANCH, ops);
     branches++;
   }
@@ -2337,6 +2827,88 @@ bool underive(Container& c, const std::string& w, std::string& why) {
   return true;
 }
 
+// A synaptic-compact program's derived ops (rebuild): each segment's stored ops applied to the state before it, its kernels
+// set from the options and its fuses from the passes (observe at a commit, still_valid on a branch, as the compiler does);
+// its ops are then the diff, and must have the digest and count it stores, and the ops it stores must be exactly them
+// without the fuses and kernels. The last program rebuilt is kept.
+bool underive_compact(Container& c, const std::string& w, std::string& why) {
+  static std::mutex mu;
+  static std::string last_wire;
+  static std::vector<std::vector<Ins>> last_ops;
+  static size_t last_fuses = 0, last_kernels = 0;
+  auto take = [&](std::vector<std::vector<Ins>>& rebuilt) {
+    for (size_t k = 0; k < c.segs.size(); k++)
+      if (c.segs[k].derived) { c.segs[k].stored = std::move(c.segs[k].ops); c.segs[k].ops = rebuilt[k]; }
+  };
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    if (last_wire == w && last_ops.size() == c.segs.size()) { take(last_ops); c.rebuilt_fuses = last_fuses; c.rebuilt_kernels = last_kernels; return true; }
+  }
+  const std::string first = c.segs.empty() ? std::string() : c.segs[0].ops.back().s[0];
+  Opt o;
+  if (!opts_of(first, o)) { why = "a derived segment's options are not readable: " + first; return false; }
+  const std::vector<Item> kernels = o.kernels ? kernel_items() : std::vector<Item>();
+  std::set<int64_t> bases;
+  for (auto& s : c.segs) if (s.kind == SEG_BRANCH && s.ops[0].op == SYN_BRANCH_FORK) bases.insert(s.ops[0].n[0]);
+  std::map<int64_t, State> at;  // states that branches start from
+  if (bases.count(0)) at[0] = State();
+  State st;
+  Hebb hebb;
+  std::vector<std::vector<Ins>> rebuilt(c.segs.size());
+  size_t fuses = 0, kerns = 0;
+  for (size_t k = 0; k < c.segs.size(); k++) {
+    const Seg& s = c.segs[k];
+    const std::string n = "segment " + std::to_string(k + 1);
+    const Ins& h = s.ops[0];
+    const Ins& d = s.ops.back();
+    if (d.s[0] != first) { why = n + ": its options differ from the program's"; return false; }
+    const State* base = &st;
+    int64_t ord = 0;
+    if (s.kind == SEG_COMMIT) {
+      if (h.op != DIFF_BASE) { why = n + ": a commit segment starts with DIFF_BASE"; return false; }
+      ord = h.n[1];
+    } else {
+      if (h.op != SYN_BRANCH_FORK) { why = n + ": a branch segment starts with SYN_BRANCH_FORK"; return false; }
+      auto b = at.find(h.n[0]);
+      if (b == at.end()) { why = n + ": its base commit " + std::to_string(h.n[0]) + " is not one before it"; return false; }
+      base = &b->second;
+      ord = h.n[0] + 1;
+    }
+    const std::vector<Ins> stored(s.ops.begin(), s.ops.end() - 1);
+    State next = *base;
+    if (!apply(next, stored, 1, ord, why, c.codec)) { why = n + ": " + why; return false; }
+    for (auto it = next.begin(); it != next.end();) { if (rebuilt_key(it->first)) it = next.erase(it); else ++it; }
+    for (auto& kr : kernels) next.emplace(key_of(kr.ops[0], 0, 0), kr);
+    {
+      const View v = view_of(next);
+      set_fuses(next, s.kind == SEG_COMMIT ? observe(hebb, v, fuses_of(*base)) : still_valid(v, fuses_of(*base)));
+    }
+    std::vector<Ins> full = {h};
+    for (auto& y : diff(*base, next, c.codec.tables)) full.push_back(std::move(y));
+    if ((int64_t)full.size() != d.n[0] || hex16(ops_digest(full)) != d.s[1] || !(elided_ops(*base, full) == stored)) {
+      why = n + ": its ops rebuilt (its fused hot paths and kernels) are not the ones its digest names";
+      return false;
+    }
+    for (auto& y : full) { fuses += y.op == SYN_FUSE; kerns += y.op == RM_KERNEL; }
+    rebuilt[k] = std::move(full);
+    if (s.kind == SEG_COMMIT) {
+      if (bases.count(ord)) at[ord] = next;
+      st = std::move(next);
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    last_wire = w;
+    last_ops = rebuilt;
+    last_fuses = fuses;
+    last_kernels = kerns;
+  }
+  take(rebuilt);
+  c.rebuilt_fuses = fuses;
+  c.rebuilt_kernels = kerns;
+  return true;
+}
+
 // ---------------------------------------------------------------- replaying a program
 // Each main segment's state in turn (and each branch's, on the state at its base), with the checks every replay makes: the
 // segments chain in commit order, every reference and item is well formed, and the fuses are exactly the ones due.
@@ -2371,7 +2943,7 @@ bool replay(const std::string& wire, Replay& R, std::string& why, F on_state) {
       for (auto& kv : had_fuses) had.emplace(kv.first, *kv.second);
       std::map<std::string, const Item*> had_ptr;
       for (auto& kv : had) had_ptr[kv.first] = &kv.second;
-      if (!apply(R.st, s.ops, 1, h.n[1], why)) { why = n + ": " + why; return false; }
+      if (!apply(R.st, s.ops, 1, h.n[1], why, R.c.codec)) { why = n + ": " + why; return false; }
       R.ordinal = h.n[1];
       R.last_commit = h.s[1];
       R.commits.push_back(h.s[1]);
@@ -2389,7 +2961,7 @@ bool replay(const std::string& wire, Replay& R, std::string& why, F on_state) {
       auto b = at.find(h.n[0]);
       if (b == at.end() || h.n[0] > R.ordinal) { why = n + ": its base commit " + std::to_string(h.n[0]) + " is not one before it"; return false; }
       State fs = b->second;
-      if (!apply(fs, s.ops, 1, b->first + 1, why)) { why = n + ": " + why; return false; }
+      if (!apply(fs, s.ops, 1, b->first + 1, why, R.c.codec)) { why = n + ": " + why; return false; }
       const View v = view_of(fs);
       const auto keep = still_valid(v, fuses_of(b->second));
       const auto now = fuses_of(fs);
@@ -2424,18 +2996,26 @@ bool resume(Grower& g, const std::string& wire, const std::vector<mm::Version>& 
   if (R.commits.size() > groups.size()) { why = "the program has " + std::to_string(R.commits.size()) + " commits, the branch " + std::to_string(groups.size()) + ": not the same history"; return false; }
   for (size_t i = 0; i < R.commits.size(); i++)
     if (groups[i].front()->commit != R.commits[i]) { why = "the program's commit " + std::to_string(i + 1) + " is " + R.commits[i] + ", the branch's " + groups[i].front()->commit + ": not the same history"; return false; }
+  // It grows with the codec it was written with (a version 1 or 2 program's, its profile's): options asked for that
+  // differ are refused.
+  const Codec want = effective_codec(R.c.profile, opt.codec), had = R.c.codec;
+  if ((opt.codec.single >= 0 && want.single != had.single) || (opt.codec.frames >= 0 && want.frames != had.frames) ||
+      (opt.codec.rebuild >= 0 && want.rebuild != had.rebuild) || (opt.codec.tables >= 0 && want.tables != had.tables)) {
+    why = "the program was written with " + codec_json(had) + ": it grows only with the options it was written with";
+    return false;
+  }
   g = Grower();
   g.opt = opt_of(R.st, opt);
   g.opt.profile = R.c.profile;
   g.opt.deflate = R.c.flags & F_DEFLATE;
-  g.derive = R.c.profile == LOSSLESS && R.c.version >= 2;  // a version 1 program grows as it was written
+  g.codec = had;
+  g.w.codec = had;
+  g.derive = R.c.profile == LOSSLESS && had.rebuild;  // a version 1 program grows as it was written
+  g.elide = R.c.profile == COMPACT && had.rebuild;
   g.wire = wire;
   for (size_t i = 0; i < R.c.pool.size(); i++) g.w.slot[R.c.pool[i]] = (uint32_t)i;
-  for (auto& s : R.c.segs) {  // the circuits its segments defined, in the order the writer learned them
-    const std::vector<Ins>& ops = stored_ops(s);
-    for (auto& sp : item_spans(ops))
-      if (ops[sp.first].op == LANE && lane_circuit(ops, sp.first, sp.second) == ops[sp.first].s[1]) g.w.circ.learn(ops, sp.first, sp.second);
-  }
+  g.w.circ = R.c.circ;  // the circuits and entity lists its segments defined, in the order the writer learned them
+  g.w.lists = R.c.lists;
   for (auto& s : R.c.segs) g.dict = tail(g.dict + s.body, kDictBytes);
   g.prev = R.c.segs.empty() ? fnv(wire.substr(0, 12)) : R.c.segs.back().digest;
   g.st = std::move(R.st);
@@ -2512,7 +3092,7 @@ std::vector<CapsuleX> expand(const State& st, bool lossless, std::string& why) {
 // A meaning group's checks (its meaning_id is the hash of its invariants, its n_eff and blade the ones they give) and its
 // corroboration: the sum of its current witnesses' strengths, signed by its polarity.
 struct GroupX { std::string key, mid, workspace; int64_t order = 0; size_t witnesses = 0, current = 0, sources = 0; double coef = 0; uint64_t mask = 0; int n_raw = 0, n_eff = 2; };
-std::vector<GroupX> groups_of(const State& st, std::vector<std::string>& problems) {
+std::vector<GroupX> groups_of(const State& st, std::vector<std::string>& problems, bool drop = false) {
   std::vector<GroupX> gs;
   for (auto it = st.lower_bound("3G\t"); it != st.end() && it->first.compare(0, 3, "3G\t") == 0; ++it) {
     const Item& item = it->second;
@@ -2520,7 +3100,8 @@ std::vector<GroupX> groups_of(const State& st, std::vector<std::string>& problem
     GroupX g;
     g.key = it->first; g.mid = h.s[0];
     const MeaningIR m = ir_of(item);
-    if (cap::sha1_hex(ir_text(m)) != m.id && problems.size() < 64) problems.push_back("meaning " + m.id + ": its meaning_id is not the hash of its invariants");
+    if (drop ? !(m.frame.empty() && mm::is_hex40(m.id)) : cap::sha1_hex(ir_text(m)) != m.id)
+      if (problems.size() < 64) problems.push_back("meaning " + m.id + ": its meaning_id is not the hash of its invariants");
     if (n_eff_of(m.ents.size() + m.qty.size() + m.scope.size() + 1) != m.n_eff && problems.size() < 64) problems.push_back("meaning " + m.id + ": its n_eff is not the one its invariants give");
     int64_t sign = 0;
     std::set<std::string> srcs;
@@ -2548,7 +3129,7 @@ std::vector<GroupX> groups_of(const State& st, std::vector<std::string>& problem
   }
   return gs;
 }
-std::vector<CapTask> tasks_of(const std::vector<CapsuleX>& xs, const State& st, std::vector<std::string>& problems, const Caps& compiled) {
+std::vector<CapTask> tasks_of(const std::vector<CapsuleX>& xs, const State& st, std::vector<std::string>& problems, const Caps& compiled, bool drop = false) {
   std::vector<CapTask> ts;
   for (auto& x : xs) {
     const Ins& h = st.at(x.key).ops[0];
@@ -2565,7 +3146,7 @@ std::vector<CapTask> tasks_of(const std::vector<CapsuleX>& xs, const State& st, 
     ts.push_back(std::move(t));
   }
   // Meaning groups: one blade over e0 and the group's entities, its coefficient the group's corroboration.
-  for (auto& g : groups_of(st, problems)) {
+  for (auto& g : groups_of(st, problems, drop)) {
     CapTask t;
     t.meaning = true;
     t.workspace = g.workspace; t.capsule_id = g.mid; t.order = g.order;
@@ -2622,7 +3203,7 @@ Run run(const std::string& wire, bool on_qpu, bool use_fuse, const Caps& caps, s
   Caps compiled = caps;
   auto mq = head.find("0M\tmax_dense_qubits");
   if (mq != head.end()) compiled.max_dense_qubits = atoi(mq->second.ops[0].s[1].c_str());
-  std::vector<CapTask> ts = tasks_of(xs, head, R.problems, compiled);
+  std::vector<CapTask> ts = tasks_of(xs, head, R.problems, compiled, P.c.codec.frames == FR_DROP);
   for (auto& t : ts) { R.neff[t.meaning ? t.n_eff : n_eff_of(t.terms.size())]++; R.alpha[t.alpha]++; }
   R.dispatch = dispatch(ts, caps, on_qpu);
   for (auto& t : ts) R.routing[t.routing]++;
@@ -2645,7 +3226,7 @@ struct Shape {  // what a decoded program holds, without running it
   Container c;
   State st;
   size_t commits = 0, branches = 0, capsules = 0, entities = 0, synapses = 0, relations = 0, attenuated = 0, supersedes = 0, contradicts = 0, related = 0;
-  size_t meanings = 0, witnesses = 0, current = 0, restated = 0, corroborated = 0, frames = 0, statement_witnesses = 0, max_witnesses = 0, pairs = 0, lane_witnesses = 0;
+  size_t meanings = 0, witnesses = 0, current = 0, restated = 0, corroborated = 0, frames = 0, statement_witnesses = 0, max_witnesses = 0, pairs = 0, lane_witnesses = 0, single_witness = 0;
   size_t lanes = 0, lane_fuses = 0, path_fuses = 0, hops = 0, checks = 0, kernels = 0, answers = 0, sources = 0, source_bytes = 0;
   std::map<std::string, size_t> ops;
   std::vector<size_t> segment_bytes;
@@ -2680,6 +3261,7 @@ bool shape_of(const std::string& wire, Shape& s, std::string& why) {
           s.meanings++;
           s.statement_witnesses += w;
           s.restated += w > 1;
+          s.single_witness += w == 1;
           s.corroborated += refs.size() > 1;
           s.max_witnesses = std::max(s.max_witnesses, w);
           frames.insert(frame_id(h));
@@ -2728,7 +3310,12 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
                   ",\"lanes\":" + std::to_string(s.lanes) + ",\"rule_checks\":" + std::to_string(s.checks) + ",\"impact_hops\":" + std::to_string(s.hops) + ",\"kernels\":" + std::to_string(s.kernels) +
                   ",\"answers\":" + std::to_string(s.answers) + ",\"sources\":" + std::to_string(s.sources) + ",\"source_bytes\":" + std::to_string(s.source_bytes) +
                   ",\"format_version\":" + std::to_string(s.c.version) + ",\"derived_segments\":" + std::to_string(s.c.derived_segments) + ",\"circuit_refs\":" + std::to_string(s.c.circuit_refs) + ",\"implied_blades\":" + std::to_string(s.c.implied_blades) + ",\"dictionary_entries\":" + std::to_string(s.c.pool.size()) + ",\"register_sets\":" + std::to_string(s.c.sets) + ",\"deflate\":" + (s.c.flags & F_DEFLATE ? "true" : "false") +
-                  ",\"digest\":\"" + hex16(s.c.segs.empty() ? 0 : s.c.segs.back().digest) + "\",\"ops\":" + ops + "}";
+                  ",\"digest\":\"" + hex16(s.c.segs.empty() ? 0 : s.c.segs.back().digest) + "\",\"ops\":" + ops + "}" +
+                  ",\"codec\":" + codec_json(s.c.codec) + ",\"raw_bytes\":" + std::to_string(raw) + ",\"program_bytes\":" + std::to_string(wire.size()) +
+                  ",\"records\":{\"meaning_groups\":" + std::to_string(s.c.groups) + ",\"single_witness\":" + std::to_string(s.c.singles) + "}" +
+                  ",\"meanings_by_witnesses\":{\"single\":" + std::to_string(s.single_witness) + ",\"multi\":" + std::to_string(s.restated) + "}" +
+                  ",\"implied_lanes\":" + std::to_string(s.c.implied_lanes) + ",\"interned_lists\":" + std::to_string(s.c.lists.v.size()) + ",\"list_refs\":" + std::to_string(s.c.list_refs) +
+                  ",\"inline_strings\":" + std::to_string(s.c.inlined) + ",\"rebuilt\":{\"fuses\":" + std::to_string(s.c.rebuilt_fuses) + ",\"kernels\":" + std::to_string(s.c.rebuilt_kernels) + "}";
   if (r) {
     o += ",\"n_eff\":" + hist(r->neff) + ",\"alpha_eff\":" + hist(r->alpha) + ",\"tiers\":" + hist(r->tiers) + ",\"f64_escalations\":" + std::to_string(r->f64) +
          ",\"routing\":{\"dense\":" + std::to_string(r->dispatch.dense) + ",\"sparse\":" + std::to_string(r->dispatch.sparse) + ",\"forced\":" + std::to_string(r->dispatch.forced) + "}" +
@@ -2771,20 +3358,42 @@ Opt options_of(const J& j) {
   if (j.at("roots").t == 'd') o.roots = (size_t)j.at("roots").d;
   if (j.at("max_dense_qubits").t == 'd') o.caps.max_dense_qubits = std::max(2, std::min(24, (int)j.at("max_dense_qubits").d));
   if (j.at("max_pipeline_bytes").t == 'd') o.caps.max_pipeline_bytes = (uint64_t)std::max(4096.0, j.at("max_pipeline_bytes").d);
+  // The codec (format 3): each option by name, or the profile's default.
+  auto pick = [&](const char* key, std::initializer_list<std::pair<const char*, int>> names, int& to) {
+    const J& v = j.at(key);
+    if (v.t == 'n' || (v.t == 's' && v.s.empty())) return;
+    if (v.t == 's') for (auto& nm : names) if (v.s == nm.first) { to = nm.second; return; }
+    std::string want;
+    for (auto& nm : names) want += std::string(want.empty() ? "" : ", ") + nm.first;
+    if (o.error.empty()) o.error = std::string(key) + " is one of " + want;
+  };
+  pick("single_witness", {{"group_all", 0}, {"compact_single_witness", 1}}, o.codec.single);
+  pick("frames", {{"intern_templates", FR_INTERN}, {"keep_frames", FR_KEEP}, {"drop_frames", FR_DROP}}, o.codec.frames);
+  pick("derived", {{"materialize", 0}, {"rebuild", 1}}, o.codec.rebuild);
+  pick("tables", {{"inline", 0}, {"interned", 1}}, o.codec.tables);
+  if (o.error.empty() && o.profile == LOSSLESS && o.codec.frames >= 0 && o.codec.frames != FR_KEEP) o.error = "a lossless-full program keeps its wording frames (frames: keep_frames)";
   return o;
 }
 Caps caps_of(const J& j) { return options_of(j).caps; }
 
 // ---------------------------------------------------------------- re-encoding (round trips)
 // Each segment's ops encoded again from the pool so far: the same bytes, or the program is not canonical.
+// A grower that frames segments as they are given (nothing compiled): the container's profile and version, with these
+// flags and this codec.
+Grower framer(const Container& c, int flags, const Codec& codec) {
+  Grower g;
+  g.opt.profile = c.profile;
+  g.opt.deflate = flags & F_DEFLATE;
+  g.codec = codec;
+  g.w.codec = codec;
+  g.wire = header(c.profile, flags, c.version, codec.bits());
+  g.prev = fnv(g.wire);
+  return g;
+}
 bool reencode(const std::string& wire, std::string& out, std::string& why) {
   Container c;
   if (!unframe(wire, c, why)) return false;
-  Grower g;
-  g.opt.profile = c.profile;
-  g.opt.deflate = c.flags & F_DEFLATE;
-  g.wire = header(c.profile, c.flags, c.version);
-  g.prev = fnv(g.wire);
+  Grower g = framer(c, c.flags, c.codec);
   for (auto& s : c.segs) g.emit(s.kind, stored_ops(s));
   out = g.wire;
   return true;
@@ -2902,6 +3511,7 @@ std::string inspect_json(const std::string& text, size_t max_ops) {
     for (auto& x : s.ops) if (shown < max_ops) ops += std::string(shown++ ? "," : "") + jquote(op_text(x));
   }
   return "{\"header\":{\"magic\":\"SYNP\",\"version\":" + std::to_string(sh.c.version) + ",\"profile\":" + jquote(profile_name(sh.c.profile)) + ",\"deflate\":" + (sh.c.flags & F_DEFLATE ? "true" : "false") +
+         ",\"codec\":" + codec_json(sh.c.codec) +
          ",\"bytes\":" + std::to_string(sh.c.bytes) + "},\"segments\":" + segs + "],\"telemetry\":" + telemetry(wire, sh, nullptr) + ",\"ops\":" + ops + "]}";
 }
 
@@ -3038,11 +3648,9 @@ std::string forge(const std::string& wire, F f) {
   std::string why;
   if (!unframe(wire, c, why)) return "";
   f(c.segs);
-  Grower g;  // every segment written out in full: a forged op is what the replay sees
-  g.opt.profile = c.profile;
-  g.opt.deflate = c.flags & F_DEFLATE;
-  g.wire = header(c.profile, c.flags, c.version);
-  g.prev = fnv(g.wire);
+  Codec full = c.codec;  // every segment written out in full: a forged op is what the replay sees
+  full.rebuild = false;
+  Grower g = framer(c, c.flags, full);
   for (auto& s : c.segs) g.emit(s.kind, s.ops);
   return g.wire;
 }
@@ -3051,13 +3659,37 @@ std::string undeflated(const std::string& wire) {
   Container c;
   std::string why;
   if (!unframe(wire, c, why)) return "";
-  Grower g;
-  g.opt.profile = c.profile;
-  g.opt.deflate = false;
-  g.wire = header(c.profile, 0, c.version);
-  g.prev = fnv(g.wire);
+  Grower g = framer(c, 0, c.codec);
   for (auto& s : c.segs) g.emit(s.kind, stored_ops(s));
   return g.wire;
+}
+// The program's stored ops changed by f, framed again with its own codec: what only the rebuild's checks can catch.
+template <class F>
+std::string restored(const std::string& wire, F f) {
+  Container c;
+  std::string why;
+  if (!unframe(wire, c, why)) return "";
+  std::vector<std::vector<Ins>> ops;
+  for (auto& s : c.segs) ops.push_back(stored_ops(s));
+  f(ops);
+  Grower g = framer(c, c.flags, c.codec);
+  for (size_t k = 0; k < c.segs.size(); k++) g.emit(c.segs[k].kind, ops[k]);
+  return g.wire;
+}
+// The segments' bodies framed again under another header (their chain digests and checksums right): a stream whose header
+// names options its bodies were not written with.
+std::string rechained(const std::string& wire, const std::string& hdr) {
+  Container c;
+  std::string why;
+  if (!unframe(wire, c, why, false)) return "";
+  std::string out = hdr, dict;
+  uint64_t prev = fnv(hdr);
+  for (auto& s : c.segs) {
+    out += segment(s.kind, s.body, prev, (unsigned char)hdr[6] & F_DEFLATE, dict);
+    prev = chain(prev, s.body);
+    dict = tail(dict + s.body, kDictBytes);
+  }
+  return out;
 }
 std::string with_crc(std::string w) {  // the header's checksum made right again (a header changed on purpose)
   const std::string h = w.substr(0, 8);
@@ -3067,13 +3699,36 @@ std::string with_crc(std::string w) {  // the header's checksum made right again
 }
 
 // ---------------------------------------------------------------- the self-check over the demo
+// The codec's refusals (format 3), on the demo's lossless-full program L and synaptic-compact program C: a header with codec
+// bits this build does not know, a lossless-full header with templates, bodies under a header naming other options, a
+// rebuilt segment's digest or stored ops forged, a truncated compact program.
+template <class F>
+std::string codec_refusals(const std::string& L, const std::string& C, F refused) {
+  std::string unknown = C, templ = L;
+  unknown[7] |= 0x40;
+  templ[7] = (char)((unsigned char)templ[7] & ~C_FRAMES);
+  const uint8_t cb = (uint8_t)C[7];
+  const int flags = (unsigned char)C[6];
+  const std::string fused = restored(C, [](std::vector<std::vector<Ins>>& ss) {  // a fuse stored in the first segment
+    if (ss.empty()) return;
+    std::vector<Ins>& o = ss[0];
+    o.insert(o.end() - 1, mk(SYN_FUSE, {"x", "0000000000000000", "1"}, {F_LANE, 0, 0}));
+  });
+  return refused(with_crc(unknown), "unknown codec bits", "unknown codec bits") + "," +
+         refused(with_crc(templ), "keeps its wording frames", "a lossless-full header with templates") + "," +
+         refused(rechained(C, header(COMPACT, flags, kVersion, cb & ~C_SINGLE)), "a single-witness record in a program written group_all", "single-witness records under group_all") + "," +
+         refused(rechained(L, header(LOSSLESS, (unsigned char)L[6], kVersion, (uint8_t)L[7] & ~C_REBUILD)), "writes its ops in full", "rebuilt segments under materialize") + "," +
+         refused(restored(C, [](std::vector<std::vector<Ins>>& ss) { ss[0].back().s[1] = hex16(0); }), "not the ones its digest names", "a forged digest of rebuilt ops") + "," +
+         refused(fused, "stored in a program that rebuilds", "a fuse stored where fuses are rebuilt") + "," +
+         refused(C.substr(0, C.size() - 9), "truncated synaptic program", "a truncated compact program");
+}
 std::string demo_json(bool rerun) {
   const std::vector<mm::Version> vs = mm::demo_versions();
   Opt lo, co;
   co.profile = COMPACT;
   Grower L = compile(vs, lo), C = compile(vs, co);
   const std::string Lh = L.wire, Ch = C.wire;  // the history alone
-  const std::vector<size_t> ends = L.ends;
+  const std::vector<size_t> ends = L.ends, cends = C.ends;
   const size_t nbranch = add_preset_branches(L);
   add_preset_branches(C);
   std::string why;
@@ -3101,6 +3756,35 @@ std::string demo_json(bool rerun) {
   size_t added1 = 0, added2 = 0;
   const bool resumed = resume(R1, Lh.substr(0, ends[hk - 1]), vs, lo, added1, why) && R1.wire == Lh && added1 == groups.size() - hk;
   const bool idem = resume(R2, Lh, vs, lo, added2, why) && added2 == 0 && R2.wire == Lh;
+  // synaptic-compact grows the same way: the first half compiled alone is its prefix, resuming it gives the whole program.
+  // A meaning first written as a single-witness record and witnessed again later is promoted by the later segment's
+  // witnesses alone (WITNESS_APPEND onto it): its record is never written again.
+  const Grower HC = compile(std::vector<mm::Version>(vs.begin(), vs.begin() + hv), co);
+  const bool prefix_c = HC.wire == Ch.substr(0, cends[hk - 1]);
+  Grower R3;
+  size_t added_c = 0;
+  const bool resumed_c = resume(R3, Ch.substr(0, cends[hk - 1]), vs, co, added_c, why) && R3.wire == Ch && added_c == groups.size() - hk;
+  size_t promoted = 0, rewritten = 0, appended_witnesses = 0;
+  {
+    Replay RP;
+    std::string y;
+    std::set<std::string> was_single, counted;
+    replay(Ch, RP, y, [&](const Seg& s, const State& st, const View&, bool branch) {
+      if (branch) return true;
+      for (auto& x : s.ops) {
+        if (is_meaning(x) && was_single.count(x.s[0])) rewritten++;
+        if (x.op == WITNESS_APPEND && x.n[0] == W_REF) appended_witnesses++;
+      }
+      for (auto it = st.lower_bound("3G\t"); it != st.end() && it->first.compare(0, 3, "3G\t") == 0; ++it) {
+        size_t w = 0;
+        for (auto& x : it->second.ops) w += x.op == WITNESS_APPEND;
+        const std::string& mid = it->second.ops[0].s[0];
+        if (w == 1) was_single.insert(mid);
+        else if (was_single.count(mid) && counted.insert(mid).second) promoted++;
+      }
+      return true;
+    });
+  }
   // A branch leaves the history as it is: appending after it gives the same commit segments' ops.
   Grower B;
   size_t added3 = 0;
@@ -3168,7 +3852,7 @@ std::string demo_json(bool rerun) {
                            refused(forge(Lh, [](std::vector<Seg>& ss) {
                                      for (auto& x : ss[0].ops) if (x.op == BOUND) { x.s[3] = x.s[3] + "1"; return; }
                                    }), "not the hash of its invariants", "a changed bound under the same meaning_id") + "," +
-                           refused(early, "fused hot paths", "a fuse before it is due") + "]";
+                           refused(early, "fused hot paths", "a fuse before it is due") + "," + codec_refusals(Lh, Ch, refused) + "]";
   const bool errs_ok = errs.find("\"ok\":false") == std::string::npos;
   // Adaptive parameters at their edges.
   const bool params_ok = n_eff_of(0) == 2 && n_eff_of(4) == 2 && n_eff_of(5) == 3 && n_eff_of(1 << 13) == 13 && n_eff_of(100000) == 14 && alpha_of(1) == 0 && alpha_of(0.75) == 0 &&
@@ -3186,6 +3870,7 @@ std::string demo_json(bool rerun) {
     runs = "{\"lossless-full\":" + rl + ",\"synaptic-compact\":" + rc + "}";
   }
   const bool ok = rt_l && rt_c && shaped && same_src == vs.size() && same_rec == vs.size() && same_body == xl.size() && sc.sources == 0 && prefix && resumed && idem && branch_kept &&
+                  prefix_c && resumed_c && rewritten == 0 &&
                   errs_ok && params_ok && run_ok && profiles_alike && nbranch > 0;
   return "{\"versions\":" + std::to_string(vs.size()) + ",\"commits\":" + std::to_string(groups.size()) + ",\"branches\":" + std::to_string(nbranch) +
          ",\"lossless-full\":" + (shaped ? telemetry(L.wire, sl, nullptr) : "null") + ",\"synaptic-compact\":" + (shaped ? telemetry(C.wire, sc, nullptr) : "null") +
@@ -3193,7 +3878,9 @@ std::string demo_json(bool rerun) {
          ",\"round_trip\":{\"lossless-full\":" + (rt_l ? "true" : "false") + ",\"synaptic-compact\":" + (rt_c ? "true" : "false") + "}" +
          ",\"sources_identical\":" + std::to_string(same_src) + ",\"records_identical\":" + std::to_string(same_rec) + ",\"bodies_identical\":" + std::to_string(same_body) +
          ",\"growth\":{\"commits\":" + growth + ",\"prefix_compiled_alone\":" + (prefix ? "true" : "false") + ",\"resumed_from_half\":" + (resumed ? "true" : "false") +
-         ",\"appended\":" + std::to_string(added1) + ",\"reimport_noop\":" + (idem ? "true" : "false") + ",\"branch_keeps_history\":" + (branch_kept ? "true" : "false") + "}" +
+         ",\"appended\":" + std::to_string(added1) + ",\"reimport_noop\":" + (idem ? "true" : "false") + ",\"branch_keeps_history\":" + (branch_kept ? "true" : "false") +
+         ",\"compact\":{\"prefix_compiled_alone\":" + (prefix_c ? "true" : "false") + ",\"resumed_from_half\":" + (resumed_c ? "true" : "false") + ",\"appended\":" + std::to_string(added_c) +
+         ",\"promoted\":" + std::to_string(promoted) + ",\"records_rewritten\":" + std::to_string(rewritten) + ",\"witnesses_appended\":" + std::to_string(appended_witnesses) + "}}" +
          ",\"errors\":" + errs + ",\"params\":" + (params_ok ? "true" : "false") + ",\"profiles_reason_alike\":" + (rerun ? (profiles_alike ? "true" : "false") : "null") +
          ",\"runs\":" + runs + (why_x.empty() ? "" : ",\"expand_error\":" + jquote(why_x)) + ",\"ok\":" + (ok ? "true" : "false") + "}";
 }
@@ -3203,6 +3890,7 @@ std::string stress_json(const J& j) {
   const int ents = std::max(110, std::min(10000, j.at("entities").t == 'd' ? (int)j.at("entities").d : 1000));
   const int commits = j.at("commits").t == 'd' ? (int)j.at("commits").d : 4;
   Opt o = options_of(j);
+  if (!o.error.empty()) return "{\"error\":" + jquote(o.error) + "}";
   if (j.at("answers").t != 'b') o.answers = false;  // the reasoner's own answers at every commit: not what this measures
   const uint64_t small = j.at("small_cap").t == 'd' ? (uint64_t)j.at("small_cap").d : 65536;
   const auto t0 = std::chrono::steady_clock::now();
@@ -3231,6 +3919,132 @@ std::string stress_json(const J& j) {
          ",\"dispatch\":" + disp(q.dispatch) + ",\"tight\":" + disp(qt.dispatch) + ",\"backend\":\"cpu\",\"classical_qpu_identical\":" + (same ? "true" : "false") +
          ",\"max_abs_err\":" + sci(std::max(q.max_abs_err, q.dispatch.max_abs_err)) + ",\"problems\":" + std::to_string(q.problems.size() + c.problems.size() + qt.problems.size()) +
          ",\"compile_ms\":" + ms(t0, t1) + ",\"run_ms\":" + ms(t1, t2) + ",\"ok\":" + (ok ? "true" : "false") + "}";
+}
+
+// ---------------------------------------------------------------- the codec variants side by side
+// The ledgers of a state as two digests: every witness (its statement, span and strength: what a citation shows) and every
+// bound, by meaning. Programs written with different codecs hold the same.
+std::pair<uint64_t, uint64_t> ledger_digests(const State& st) {
+  std::vector<std::string> wl, bl;
+  for (auto& kv : st) {
+    const Ins& h = kv.second.ops[0];
+    if (!has_ledger(h)) continue;
+    for (auto& x : kv.second.ops)
+      if (x.op == WITNESS_APPEND) {
+        const Wit w = wit_of(x);
+        wl.push_back(h.s[0] + "\t" + w.id + "\t" + std::to_string(w.ordinal) + "\t" + std::to_string(w.index) + "\t" + std::to_string(w.line) + "\t" + std::to_string(w.off) + "\t" +
+                     std::to_string(w.len) + "\t" + std::to_string(w.hash) + "\t" + w.strength + "\t" + std::to_string(w.until) + "\t" + std::to_string(w.flags));
+      } else if (x.op == BOUND) bl.push_back(h.s[0] + "\t" + join_with(x.s, "\t") + "\t" + std::to_string(x.n[0]));
+  }
+  std::sort(wl.begin(), wl.end());
+  std::sort(bl.begin(), bl.end());
+  return {fnv(join_with(wl, "\n")), fnv(join_with(bl, "\n"))};
+}
+// What a program's bytes are compared against: the raw text of its versions and the micro-programs of the same versions
+// (.mmprog lossless-full and micro-compact, compiled with the same options).
+struct Baseline {
+  size_t raw = 0, mmprog = 0, micro = 0;
+  std::string ratios(size_t w) const {
+    return std::string("\"ratio_vs_raw\":") + (raw ? ratio((double)w / raw) : "null") + ",\"ratio_vs_mmprog\":" + ratio((double)w / mmprog) + ",\"ratio_vs_micro_compact\":" + ratio((double)w / micro);
+  }
+  std::string sizes() const {
+    return "\"raw_bytes\":" + std::to_string(raw) + ",\"mmprog_bytes\":" + std::to_string(mmprog) + ",\"micro_compact_bytes\":" + std::to_string(micro);
+  }
+};
+Baseline baseline_of(const std::vector<mm::Version>& vs, const Opt& base) {
+  Baseline b;
+  for (auto& v : vs) b.raw += v.has_source ? v.source.size() : 0;
+  mm::Options mo;
+  mo.answers = base.answers; mo.kernels = base.kernels; mo.whatif = base.whatif; mo.threshold = base.threshold; mo.margin = base.margin; mo.roots = base.roots; mo.branch = base.branch;
+  mo.profile = mm::LOSSLESS;
+  b.mmprog = mm::compile(vs, mo).wire.size();
+  mo.profile = mm::COMPACT;
+  b.micro = mm::compile(vs, mo).wire.size();
+  return b;
+}
+// A program's bytes against its baseline, as a telemetry field (meaning-cli synprog export --compare).
+std::string compare_json(const Baseline& b, size_t program_bytes) {
+  return "{" + b.sizes() + ",\"program_bytes\":" + std::to_string(program_bytes) + "," + b.ratios(program_bytes) + "}";
+}
+struct Variant { const char* name; int profile; CodecReq req; };
+// The options compared: lossless-full rebuilt from its sources (the default) or written in full; synaptic-compact as format
+// 2 wrote it, then each option added, then its default with each frame mode.
+const std::vector<Variant>& variants() {
+  static const std::vector<Variant> v = {
+      {"lossless-full", LOSSLESS, {-1, -1, -1, -1}},
+      {"lossless-full materialize", LOSSLESS, {0, -1, 0, 0}},
+      {"lossless-full materialize single interned", LOSSLESS, {1, -1, 0, 1}},
+      {"synaptic-compact format-2", COMPACT, {0, FR_INTERN, 0, 0}},
+      {"synaptic-compact single", COMPACT, {1, FR_INTERN, 0, 0}},
+      {"synaptic-compact single interned", COMPACT, {1, FR_INTERN, 0, 1}},
+      {"synaptic-compact group_all rebuild interned", COMPACT, {0, FR_INTERN, 1, 1}},
+      {"synaptic-compact", COMPACT, {-1, -1, -1, -1}},
+      {"synaptic-compact keep_frames", COMPACT, {-1, FR_KEEP, -1, -1}},
+      {"synaptic-compact drop_frames", COMPACT, {-1, FR_DROP, -1, -1}},
+  };
+  return v;
+}
+// Each variant compiled over the same versions: its bytes against the raw text and the micro-programs (.mmprog lossless-full
+// and micro-compact), its records, a round trip, and (runs) its passes in Classical and QPU Space (also under a tight
+// pipeline cap), compared with the first variant's: masks at every commit and branch, families, dispatch, citations and
+// bounds. names: only these variants (all when empty).
+std::string codecs_json(const std::vector<mm::Version>& vs, const Opt& base, bool branches, bool runs, const std::vector<std::string>& names) {
+  const Baseline bl = baseline_of(vs, base);
+  Caps tight = base.caps;
+  tight.max_pipeline_bytes = 65536;
+  std::unique_ptr<Run> ref;
+  std::pair<uint64_t, uint64_t> ref_ledgers;
+  uint64_t ref_ids = 0;
+  bool all_ok = true;
+  std::string out = "[";
+  size_t n = 0;
+  for (auto& vr : variants()) {
+    if (!names.empty() && std::find(names.begin(), names.end(), vr.name) == names.end()) continue;
+    Opt o = base;
+    o.profile = vr.profile;
+    o.codec = vr.req;
+    Grower g = compile(vs, o);
+    if (branches) add_preset_branches(g);
+    std::string why, back;
+    Shape sh;
+    const bool shaped = shape_of(g.wire, sh, why);
+    const bool rt = shaped && reencode(g.wire, back, why) && back == g.wire;
+    // The same meaning_ids whatever the codec: it never changes how they are made.
+    std::vector<std::string> ids;
+    for (auto it = sh.st.lower_bound("3G\t"); it != sh.st.end() && it->first.compare(0, 3, "3G\t") == 0; ++it) ids.push_back(it->second.ops[0].s[0]);
+    std::sort(ids.begin(), ids.end());
+    const uint64_t id_digest = fnv(join_with(ids, "\n"));
+    if (!n) ref_ids = id_digest;
+    bool ok = shaped && rt && id_digest == ref_ids;
+    std::string pj = "null";
+    if (runs && shaped) {
+      const Run q = run(g.wire, true, true, base.caps, why), c = run(g.wire, false, true, base.caps, why), qt = run(g.wire, true, true, tight, why);
+      const auto led = ledger_digests(sh.st);
+      const bool modes_same = q.evolution == c.evolution && q.head.fam == c.head.fam && q.dispatch.digest == c.dispatch.digest && q.branch_masks == c.branch_masks &&
+                              qt.evolution == q.evolution && qt.dispatch.digest == q.dispatch.digest;
+      if (!ref) { ref.reset(new Run(q)); ref_ledgers = led; }
+      const bool masks = q.evolution == ref->evolution && q.branch_masks == ref->branch_masks, fams = q.head.fam == ref->head.fam, disp = q.dispatch.digest == ref->dispatch.digest;
+      const bool cites = led.first == ref_ledgers.first, bounds = led.second == ref_ledgers.second;
+      const bool runs_ok = q.ok() && c.ok() && qt.ok() && why.empty() && qt.dispatch.peak_bytes <= qt.dispatch.cap_bytes;
+      ok = ok && modes_same && masks && fams && disp && cites && bounds && runs_ok;
+      auto b = [](bool x) { return x ? "true" : "false"; };
+      pj = std::string("{\"classical_qpu_identical\":") + b(modes_same) + ",\"masks_identical\":" + b(masks) + ",\"families_identical\":" + b(fams) + ",\"dispatch_identical\":" + b(disp) +
+           ",\"citations_identical\":" + b(cites) + ",\"bounds_identical\":" + b(bounds) + ",\"answers\":" + std::to_string(q.answers) + ",\"answers_identical\":" + std::to_string(q.answers_same) +
+           ",\"tight_chunks\":" + std::to_string(qt.dispatch.chunks) + ",\"tight_peak_bytes\":" + std::to_string(qt.dispatch.peak_bytes) +
+           ",\"max_abs_err\":{\"lanes\":" + sci(q.max_abs_err) + ",\"capsule_energies\":" + sci(q.dispatch.max_abs_err) + "},\"ok\":" + b(runs_ok) + "}";
+    }
+    all_ok = all_ok && ok;
+    const size_t w = g.wire.size();
+    out += std::string(n++ ? "," : "") + "{\"variant\":" + jquote(vr.name) + ",\"profile\":" + jquote(profile_name(vr.profile)) + ",\"codec\":" + codec_json(g.codec) +
+           ",\"program_bytes\":" + std::to_string(w) + "," + bl.ratios(w) + ",\"meaning_groups\":" + std::to_string(sh.meanings) +
+           ",\"meaning_ids_digest\":\"" + hex16(id_digest) + "\",\"meaning_ids_identical\":" + (id_digest == ref_ids ? "true" : "false") +
+           ",\"records\":{\"meaning_groups\":" + std::to_string(sh.c.groups) + ",\"single_witness\":" + std::to_string(sh.c.singles) + "}" +
+           ",\"meanings_by_witnesses\":{\"single\":" + std::to_string(sh.single_witness) + ",\"multi\":" + std::to_string(sh.restated) + "}" +
+           ",\"implied_lanes\":" + std::to_string(sh.c.implied_lanes) + ",\"interned_lists\":" + std::to_string(sh.c.lists.v.size()) + ",\"rebuilt\":{\"fuses\":" + std::to_string(sh.c.rebuilt_fuses) +
+           ",\"kernels\":" + std::to_string(sh.c.rebuilt_kernels) + "},\"round_trip\":" + (rt ? "true" : "false") + ",\"parity\":" + pj + (why.empty() ? "" : ",\"error\":" + jquote(why)) +
+           ",\"ok\":" + (ok ? "true" : "false") + "}";
+  }
+  return "{\"versions\":" + std::to_string(vs.size()) + "," + bl.sizes() + ",\"variants\":" + out + "],\"ok\":" + (all_ok ? "true" : "false") + "}";
 }
 
 // ---------------------------------------------------------------- the resident program (the page's Reasoning, Ask, What if)
@@ -3437,11 +4251,16 @@ std::string fork_json(const J& j) {
 
 // ---------------------------------------------------------------- reasoner ops (synprog.*)
 //   synprog.compile  {"source":"demo"|"capsules"|"text"|"stress", "profile":"lossless-full"|"synaptic-compact", "deflate",
-//                    "answers", "kernels", "whatif", "branches", "max_dense_qubits", "max_pipeline_bytes", ...}
-//                    -> the JSON envelope (the program as base64, with its telemetry); the program becomes resident
+//                    "answers", "kernels", "whatif", "branches", "max_dense_qubits", "max_pipeline_bytes", the codec:
+//                    "single_witness":"group_all"|"compact_single_witness", "frames":"keep_frames"|"intern_templates"|
+//                    "drop_frames", "derived":"materialize"|"rebuild", "tables":"inline"|"interned", "compare", ...}
+//                    -> the JSON envelope (the program as base64, with its telemetry; with compare, its bytes against the
+//                    raw text, .mmprog and micro-compact of the same versions); the program becomes resident
 //   synprog.inspect  program            -> header, segments, telemetry, the first ops disassembled
 //   synprog.run      mode \t program [\t caps]  -> every commit's passes in classical | qpu | parity | all, checked
 //   synprog.append   program \t spec    -> the program grown by the commits of spec's source it does not have yet
+//   synprog.codecs   {"source", "variants":[names], "runs", "branches", ...} -> every codec variant over the same versions:
+//                                          bytes and ratios (raw, .mmprog, micro-compact), records, round trip, parity
 //   synprog.demo     [norun]            -> the self-check over the demo's versions
 //   synprog.grouping                    -> meaning-first grouping over phrasing_versions(): the groups and their ledgers
 //   synprog.stress   {"entities","commits","small_cap"}  -> bounded dispatch at scale
@@ -3458,15 +4277,14 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     j = ps.all();
     return ps.ok && j.t == 'o';
   };
-  auto resident_env = [&](const std::string& wire) {
+  auto resident_env = [&](const std::string& wire, const std::string& compare = "") {
     std::string why;
-    const std::string tel = set_resident(wire, why);
-    return tel.empty() ? "{\"error\":" + jquote(why) + "}" : envelope(wire, tel, resident().profile);
+    std::string tel = set_resident(wire, why);
+    if (tel.empty()) return "{\"error\":" + jquote(why) + "}";
+    if (!compare.empty()) tel = tel.substr(0, tel.size() - 1) + ",\"compare\":" + compare + "}";
+    return envelope(wire, tel, resident().profile);
   };
-  if (op == "synprog.compile") {
-    J j;
-    if (!obj(j)) return "{\"error\":\"synprog.compile takes a JSON object\"}";
-    const Opt o = options_of(j);
+  auto versions_for = [&](const J& j) {
     const std::string src = j.at("source").s;
     std::vector<mm::Version> vs;
     if (src == "text") {
@@ -3476,10 +4294,35 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
       for (auto& c : cap::working_set()) { mm::Version v; Parser pr(c.record); const J r = pr.all(); v.ref = r.at("source").at("ref").s; v.commit = c.commit; v.time = c.time; v.record = c.record; vs.push_back(v); }
     } else if (src == "stress") vs = stress_versions(j.at("entities").t == 'd' ? (int)j.at("entities").d : 1000, j.at("commits").t == 'd' ? (int)j.at("commits").d : 4);
     else vs = mm::demo_versions();
+    return vs;
+  };
+  if (op == "synprog.compile") {
+    J j;
+    if (!obj(j)) return "{\"error\":\"synprog.compile takes a JSON object\"}";
+    const Opt o = options_of(j);
+    if (!o.error.empty()) return "{\"error\":" + jquote(o.error) + "}";
+    const std::string src = j.at("source").s;
+    const std::vector<mm::Version> vs = versions_for(j);
     mm::Classical classical;
     Grower g = compile(vs, o);
     if (j.at("branches").t == 'b' ? j.at("branches").d != 0 : src.empty() || src == "demo") add_preset_branches(g);
-    return resident_env(g.wire);
+    const bool compare = j.at("compare").t == 'b' && j.at("compare").d != 0;
+    return resident_env(g.wire, compare ? compare_json(baseline_of(vs, o), g.wire.size()) : "");
+  }
+  if (op == "synprog.codecs") {
+    J j;
+    if (!obj(j)) return "{\"error\":\"synprog.codecs takes a JSON object\"}";
+    Opt o = options_of(j);
+    if (j.at("answers").t != 'b' && j.at("source").s == "stress") o.answers = false;  // as synprog.stress
+    const std::string src = j.at("source").s;
+    std::vector<std::string> names;
+    for (auto& x : j.at("variants").a) names.push_back(x.s);
+    for (auto& nm : names) {
+      bool known = false;
+      for (auto& vr : variants()) known = known || nm == vr.name;
+      if (!known) return "{\"error\":" + jquote("unknown codec variant " + nm) + "}";
+    }
+    return codecs_json(versions_for(j), o, j.at("branches").t == 'b' ? j.at("branches").d != 0 : src.empty() || src == "demo", j.at("runs").t == 'b' ? j.at("runs").d != 0 : true, names);
   }
   if (op == "synprog.inspect") return inspect_json(arg, 64);
   if (op == "synprog.run") {
@@ -3504,7 +4347,9 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     Grower g;
     size_t added = 0;
     mm::Classical classical;
-    if (!resume(g, wire, vs, options_of(j), added, why)) return "{\"error\":" + jquote(why) + "}";
+    const Opt ao = options_of(j);
+    if (!ao.error.empty()) return "{\"error\":" + jquote(ao.error) + "}";
+    if (!resume(g, wire, vs, ao, added, why)) return "{\"error\":" + jquote(why) + "}";
     const std::string env = resident_env(g.wire);
     if (env.compare(0, 9, "{\"error\":") == 0) return env;
     return env.substr(0, env.size() - 1) + ",\"added_commits\":" + std::to_string(added) + ",\"appended_bytes\":" + std::to_string(g.wire.size() - wire.size()) +

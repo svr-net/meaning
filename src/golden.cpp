@@ -1067,16 +1067,23 @@ std::vector<Case> cases() {
      "first bytes of the sixteen; resuming them with the whole history gives the same program; a what-if branch leaves the commit segments as they are.",
      {C("[commits, prefix compiled alone, resumed from half, appended, re-import no-op, branch keeps history]",
         nums({"commits", "growth.prefix_compiled_alone", "growth.resumed_from_half", "growth.appended", "growth.reimport_noop", "growth.branch_keeps_history"}), "eq", "[16, true, true, 8, true, true]"),
-      C("both save at least 80% against capsule JSON", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 80 && at(r, "synaptic-compact.savings_vs_json_pct").d >= 80); }, "eq", "true")});
+      C("both save at least 80% against capsule JSON", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 80 && at(r, "synaptic-compact.savings_vs_json_pct").d >= 80); }, "eq", "true"),
+      C("synaptic-compact [prefix compiled alone, resumed from half, appended, single-witness records rewritten]",
+        nums({"growth.compact.prefix_compiled_alone", "growth.compact.resumed_from_half", "growth.compact.appended", "growth.compact.records_rewritten"}), "eq", "[true, true, 8, 0]"),
+      C("single-witness meanings promoted to groups by appended witnesses", [yes](const J& r) { return yes(at(r, "growth.compact.promoted").d > 0); }, "eq", "true")});
   cy("syn-errors", "Is a damaged or forged synaptic program refused, saying what is wrong?", "norun",
      "The container checks its magic, version, flags, header and segment checksums, lengths and chain digests; the replay checks what a valid frame can still get "
      "wrong: commits out of order or with another parent, references past the state, attenuating or appending a witness to what has no ledger, a meaning_id "
-     "that is not the hash of its group's invariants (or a bound changed under it), a fuse before its commits made it due.",
+     "that is not the hash of its group's invariants (or a bound changed under it), a fuse before its commits made it due. The header's codec byte is "
+     "checked too: unknown bits, a lossless-full program with templates, segments read under options they were not written with, a rebuilt "
+     "segment's digest or stored fuses forged, a truncated synaptic-compact program.",
      {C("[case, refused with its reason]", [](const J& r) { return map(at(r, "errors"), [](const J& e) { return list({at(e, "case"), at(e, "ok")}); }); }, "eq",
         "[['bad magic', true], ['unsupported version', true], ['unknown flags', true], ['damaged header', true], ['truncated header', true], ['truncated segment', true], "
         "['trailing bytes', true], ['damaged byte', true], ['segments out of order', true], ['commit ordinal skipped', true], ['wrong parent commit', true], ['commit removed', true], "
         "['reference past the state', true], ['attenuating an item without a ledger', true], ['a witness onto an item without a ledger', true], "
-        "['a forged meaning_id', true], ['a changed bound under the same meaning_id', true], ['a fuse before it is due', true]]"),
+        "['a forged meaning_id', true], ['a changed bound under the same meaning_id', true], ['a fuse before it is due', true], ['unknown codec bits', true], "
+        "['a lossless-full header with templates', true], ['single-witness records under group_all', true], ['rebuilt segments under materialize', true], "
+        "['a forged digest of rebuilt ops', true], ['a fuse stored where fuses are rebuilt', true], ['a truncated compact program', true]]"),
       C("adaptive parameters at their edges", field("params"), "eq", "true")});
   cy("syn-parity", "Does every commit of a synaptic program reason to the same masks in Classical, QPU Space and Parity, with and without its fused hot paths, in both profiles?", "",
      "Each commit's passes (supersession, conflicts, guardrail lanes in their precision tiers, impact with fused shortcuts, rule bounds in exact decimals, what-ifs) "
@@ -1087,6 +1094,22 @@ std::vector<Case> cases() {
         "runs.lossless-full.modes.2.parity.identical"}), "eq", "[0, 0, true]"),
       C("fused hot paths change nothing", field("runs.lossless-full.fusion.same_without"), "eq", "true"),
       C("self-check", field("ok"), "eq", "true")});
+  v.push_back({"syn-codecs", "Synaptic programs",
+               "Does every codec option (single-witness records, wording frames kept, interned or dropped, derived ops rebuilt on load, interned tables) "
+               "round-trip and reason exactly as the others, with the same meaning_ids, citations and bounds?",
+               {"synprog.codecs", "{\"source\":\"demo\"}"},
+               "Each variant compiles the demo with its options (named in the header's codec byte); the program is re-encoded byte for byte, and its "
+               "passes run in Classical, QPU Space and under a 64 KiB pipeline cap, compared with lossless-full's: masks at every commit and branch, "
+               "families, dispatch, every witness and every bound. synaptic-compact's default is smaller than format 2's.",
+               {C("[variants, all hold]", [](const J& r) { J n; n.t = 'd'; n.d = (double)at(r, "variants").a.size(); return list({n, at(r, "ok")}); }, "eq", "[10, true]"),
+                C("synaptic-compact [single-witness, frames, derived, tables]", [](const J& r) {
+                    const J v = find(at(r, "variants"), [](const J& x) { return S(x, "variant") == "synaptic-compact"; });
+                    return list({at(v, "codec.single_witness"), at(v, "codec.frames"), at(v, "codec.derived"), at(v, "codec.tables")}); }, "eq",
+                  "['compact_single_witness', 'intern_templates', 'rebuild', 'interned']"),
+                C("smaller than format 2's synaptic-compact", [](const J& r) {
+                    const J a = find(at(r, "variants"), [](const J& x) { return S(x, "variant") == "synaptic-compact"; });
+                    const J b = find(at(r, "variants"), [](const J& x) { return S(x, "variant") == "synaptic-compact format-2"; });
+                    J o; o.t = 'b'; o.d = at(a, "program_bytes").d < at(b, "program_bytes").d; return o; }, "eq", "true")}});
   v.push_back({"syn-grouping", "Synaptic programs",
                "Do equivalent phrasings of one statement, across sources and commits, share one meaning group, while another value, region, negation, approximation or service stays apart?",
                {"synprog.grouping", ""},

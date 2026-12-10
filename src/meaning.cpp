@@ -24,7 +24,7 @@ constexpr const char* kReleaseVersion = "1.4.0";
 // The micro-program format (.mmprog, src/mmprog.cpp): the version byte of its frame and of its JSON envelope.
 constexpr int kMmprogVersion = 1;
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
-constexpr int kSynprogVersion = 2;  // 2: lossless-full segments store their sources and rebuild their ops (SYN_DERIVED); 1 is still read
+constexpr int kSynprogVersion = 3;  // 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 2: lossless-full segments store their sources and rebuild their ops (SYN_DERIVED); 1 and 2 are still read
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.

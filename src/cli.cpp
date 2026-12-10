@@ -29,9 +29,12 @@
 //       delta BASE TARGET [FILE] | apply BASE DELTA [FILE]   make or apply a delta program
 //       demo                   the self-check over the demo's versions (round trips, profiles, deltas, errors, parity)
 //     synprog SUB ...          synaptic micro-programs (src/synaptic.cpp): .synprog bytecode, or its JSON envelope with --json
-//       export [--profile lossless-full|synaptic-compact] [--at COMMIT] [--append FILE] [--no-deflate] [--json] [FILE]
+//       export [--profile lossless-full|synaptic-compact] [--at COMMIT] [--append FILE] [--no-deflate] [--json] [CODEC] [--compare] [FILE]
 //                              the branch as a program grown one segment per commit (with --append, FILE's program grown
-//                              by the commits it does not have: its bytes unchanged)
+//                              by the commits it does not have: its bytes unchanged). CODEC (format 3; each the profile's
+//                              default when absent): --single-witness group_all|compact_single_witness, --frames
+//                              keep_frames|intern_templates|drop_frames, --derived materialize|rebuild, --tables inline|interned.
+//                              --compare adds the program's bytes against the raw text, .mmprog and micro-compact
 //       append FILE [OUT]      the same, written back to FILE (or OUT); nothing new is a no-op
 //       import [FILE]          replay a lossless-full program's versions onto the branch (idempotent; rolled back on failure)
 //       inspect FILE | verify FILE   header, segments, telemetry (meaning groups, witnesses) and ops | each source and
@@ -39,6 +42,8 @@
 //       run MODE [--max-pipeline-bytes N] FILE   every commit's passes in classical | qpu | parity | all; exit 1 unless all match
 //       parity FILE            run parity FILE
 //       demo | stress [ENTITIES]   the self-check over the demo | bounded dispatch at scale
+//       codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]   every codec variant over the same versions:
+//                              bytes and ratios, records, round trip and parity; exit 1 unless all hold
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -55,9 +60,10 @@ const char* kUsage =
     "          mmprog export [--profile P] [--at C] [--since C | --base F] [--no-deflate] [--json] [FILE]\n"
     "          mmprog import [--base F] [FILE] | mmprog inspect [--base F] FILE | mmprog run MODE [--base F] FILE\n"
     "          mmprog delta BASE TARGET [FILE] | mmprog apply BASE DELTA [FILE] | mmprog demo\n"
-    "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [FILE] | synprog append FILE [OUT]\n"
+    "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [--single-witness S] [--frames F] [--derived D]\n"
+    "                         [--tables T] [--compare] [FILE] | synprog append FILE [OUT]\n"
     "          synprog import [FILE] | synprog inspect FILE | synprog verify FILE | synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE\n"
-    "          synprog demo | synprog stress [ENTITIES]\n";
+    "          synprog demo | synprog stress [ENTITIES] | synprog codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -173,14 +179,18 @@ int mmprog(const std::vector<std::string>& a, const std::function<std::string()>
 int synprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const std::string sub = a[0];
   std::vector<std::string> pos;
-  std::string profile, at, append_file, pipe_cap;
-  bool as_json = false, deflate = true;
+  std::string profile, at, append_file, pipe_cap, single, frames, derived, tables, variants;
+  bool as_json = false, deflate = true, compare = false, runs = true;
   for (size_t i = 1; i < a.size(); i++) {
     const std::string& x = a[i];
-    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--append" ? &append_file : x == "--max-pipeline-bytes" ? &pipe_cap : nullptr;
+    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--append" ? &append_file : x == "--max-pipeline-bytes" ? &pipe_cap :
+                       x == "--single-witness" ? &single : x == "--frames" ? &frames : x == "--derived" ? &derived : x == "--tables" ? &tables :
+                       x == "--variants" ? &variants : nullptr;
     if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
     else if (x == "--json") as_json = true;
     else if (x == "--no-deflate") deflate = false;
+    else if (x == "--compare") compare = true;
+    else if (x == "--no-runs") runs = false;
     else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
     else pos.push_back(x);
   }
@@ -215,12 +225,40 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     const std::string ok_end = (op == "verify" ? "\"ok\":true}\n" : "\"match\":true}\n");
     return op == "inspect" || (out.size() >= ok_end.size() && out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) == 0) ? 0 : 1;
   };
+  // The codec options as spec fields (the engine checks their values).
+  std::string codec_spec;
+  for (auto& kv : std::vector<std::pair<const char*, const std::string*>>{{"single_witness", &single}, {"frames", &frames}, {"derived", &derived}, {"tables", &tables}})
+    if (!kv.second->empty()) codec_spec += std::string(",\"") + kv.first + "\":" + q(*kv.second);
+  if (sub == "codecs" && pos.size() <= 2) {
+    const std::string src = pos.empty() ? "demo" : pos[0];
+    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false") + ",\"runs\":" + (runs ? "true" : "false");
+    if (!variants.empty()) {
+      spec += ",\"variants\":[";
+      size_t n = 0;
+      for (size_t b = 0, e; b <= variants.size(); b = e + 1) { e = variants.find(',', b); if (e == std::string::npos) e = variants.size(); if (e > b) spec += (n++ ? "," : "") + q(variants.substr(b, e - b)); }
+      spec += "]";
+    }
+    if (src == "branch") {
+      if (pos.size() > 1) { err = "bad synprog command or arguments: codecs branch takes no count\n" + std::string(kUsage); return 2; }
+      if (!at.empty()) spec += ",\"at\":" + q(at);
+      const char* r = store_synprog_codecs((spec + "}").c_str());
+      if (!r) { err = store_error(); return 1; }
+      out = std::string(r) + "\n";
+    } else if (src == "demo" || src == "stress") {
+      if (src == "stress") spec += ",\"source\":\"stress\"" + (pos.size() > 1 ? ",\"entities\":" + std::to_string(atoi(pos[1].c_str())) : std::string());
+      else if (pos.size() > 1) { err = "bad synprog command or arguments: codecs demo takes no count\n" + std::string(kUsage); return 2; }
+      out = reason_impl("synprog.codecs", spec + "}") + "\n";
+      if (out.compare(0, 9, "{\"error\":") == 0) { err = out.substr(0, out.size() - 1); out.clear(); return 1; }
+    } else { err = "synprog codecs takes demo, stress [ENTITIES] or branch\n" + std::string(kUsage); return 2; }
+    return out.size() > 11 && out.compare(out.size() - 11, 11, "\"ok\":true}\n") == 0 ? 0 : 1;
+  }
   if ((sub == "export" && pos.size() <= 1) || (sub == "append" && (pos.size() == 1 || pos.size() == 2))) {
     if (!profile.empty() && profile != "lossless-full" && profile != "synaptic-compact") { err = "--profile is lossless-full or synaptic-compact"; return 2; }
     const std::string base_file = sub == "append" ? pos[0] : append_file;
-    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false");
+    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false") + codec_spec;
     if (!profile.empty()) spec += ",\"profile\":" + q(profile);
     if (!at.empty()) spec += ",\"at\":" + q(at);
+    if (compare) spec += ",\"compare\":true";
     spec += "}";
     if (!base_file.empty()) {
       std::string base;

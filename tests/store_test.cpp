@@ -1073,6 +1073,54 @@ TEST("store: synaptic programs: a lossless-full import replays every version wit
   GIT(e, "fsck", "--strict");
   rm(d); rm(e);
 }
+TEST("store: synaptic programs: each codec option exports, verifies and grows with its own options (another is refused); lossless-full written in full imports; compare and codecs over the branch") {
+  const std::string d = tmp("meaning-synx-"), e = tmp("meaning-synx2-");
+  OK(open(d), err());
+  const auto demo = demo_ingest();
+  for (size_t i = 0; i < 10; i++) put(demo[i][1], demo[i][4]);
+  const std::vector<std::string> specs = {R"({"profile":"synaptic-compact"})", R"({"profile":"synaptic-compact","frames":"drop_frames"})",
+                                          R"({"profile":"synaptic-compact","frames":"keep_frames","single_witness":"group_all"})",
+                                          R"({"profile":"synaptic-compact","derived":"materialize","tables":"inline"})", R"({"derived":"materialize"})"};
+  const std::vector<std::string> frames = {"intern_templates", "drop_frames", "keep_frames", "intern_templates", "keep_frames"};
+  std::vector<std::string> firsts;
+  for (auto& sp : specs) { firsts.push_back(program_bytes(syn_export(sp))); OK(firsts.back().size() > 12, sp + ": " + syn_export(sp).substr(0, 200)); }
+  for (size_t i = 10; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
+  for (size_t k = 0; k < specs.size(); k++) {
+    const std::string grown = program_bytes(syn_export(specs[k], firsts[k])), whole = program_bytes(syn_export(specs[k]));
+    EQS(grown.substr(0, firsts[k].size()), firsts[k], specs[k] + ": appended, its bytes kept");
+    EQS(grown, whole, specs[k] + ": appended is the program compiled whole");
+    const J v = syn_read("verify", whole);
+    EQ(at(v, "ok"), "true", specs[k] + ": " + js(v));
+    EQ(at(v, "parity"), "true", specs[k]);
+    EQS(S(syn_read("inspect", whole), "header.codec.frames"), frames[k], specs[k]);
+  }
+  OK(re(syn_export(R"({"profile":"synaptic-compact","frames":"drop_frames"})", firsts[0]), "grows only with the options it was written with"), "another option on append is refused");
+  OK(re(syn_export(R"({"tables":"sometimes"})"), "tables is one of"), syn_export(R"({"tables":"sometimes"})"));
+  OK(re(syn_export(R"({"frames":"drop_frames"})"), "keeps its wording frames"), syn_export(R"({"frames":"drop_frames"})"));
+  // The program against the branch's text and its micro-programs.
+  const J cj = parse(syn_export(R"({"profile":"synaptic-compact","compare":true})"));
+  OK(D(cj, "telemetry.compare.raw_bytes") > 0 && D(cj, "telemetry.compare.mmprog_bytes") > 0 && D(cj, "telemetry.compare.micro_compact_bytes") > 0, js(at(cj, "telemetry.compare")));
+  EQN(D(cj, "telemetry.compare.program_bytes"), D(cj, "bytes"));
+  OK(D(cj, "telemetry.records.single_witness") > 0 && D(cj, "telemetry.program_bytes") == D(cj, "bytes"), js(at(cj, "telemetry.records")));
+  // Every variant over the branch (sizes only here).
+  const char* r = store_synprog_codecs(R"({"runs":false,"variants":["synaptic-compact","synaptic-compact format-2"]})");
+  OK(r != nullptr, err());
+  const J cr = parse(r ? r : "{}");
+  EQ(at(cr, "ok"), "true", js(cr).substr(0, 600));
+  EQN(at(cr, "variants").a.size(), 2);
+  OK(D(cr, "variants.0.program_bytes") < D(cr, "variants.1.program_bytes"), js(cr).substr(0, 600));
+  OK(store_synprog_codecs(R"({"variants":["nonsense"]})") == nullptr && re(err(), "unknown codec variant"), err());
+  // lossless-full written in full (single-witness records, interned tables) imports with the same commits.
+  const std::string lm = program_bytes(syn_export(R"({"derived":"materialize"})"));
+  close();
+  OK(open(e), err());
+  const J im = import_(lm);
+  EQN(D(im, "imported"), 16); EQN(D(im, "records_verified"), 16);
+  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
+  close();
+  GIT(e, "fsck", "--strict");
+  rm(d); rm(e);
+}
 TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing new), import, inspect, run, verify, demo") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
@@ -1111,8 +1159,27 @@ TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing 
   EQN(C(e, {"synprog", "export", "--profile", "sideways"}).rc, 2);
   Cli dm = C(e, {"synprog", "demo"});
   EQN(dm.rc, 0, dm.out.substr(0, 600));
+  // The codec options: exported with them, named in the header, kept on append (another is refused), compared.
+  const std::string cfile = d + "-compact.synprog";
+  Cli cx = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "drop_frames", "--tables", "inline", "--compare", cfile});
+  EQN(cx.rc, 0, cx.err);
+  OK(re(cx.out, "\"compare\":\\{\"raw_bytes\":[0-9]+") && re(cx.out, "\"frames\":\"drop_frames\""), cx.out.substr(0, 400));
+  Cli ci = C(d, {"synprog", "inspect", cfile});
+  EQN(ci.rc, 0); EQS(S(parse(ci.out), "header.codec.frames"), "drop_frames"); EQS(S(parse(ci.out), "header.codec.tables"), "inline");
+  EQN(C(d, {"synprog", "verify", cfile}).rc, 0);
+  Cli bad = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "keep_frames", "--append", cfile});
+  EQN(bad.rc, 1); OK(re(bad.err, "grows only with the options it was written with"), bad.err);
+  EQN(C(d, {"synprog", "export", "--frames", "sideways"}).rc, 1);
+  Cli cd = C(d, {"synprog", "codecs", "demo", "--no-runs", "--variants", "synaptic-compact,synaptic-compact format-2"});
+  EQN(cd.rc, 0, cd.out.substr(0, 400) + cd.err);
+  EQN(at(parse(cd.out), "variants").a.size(), 2);
+  Cli cbr = C(d, {"synprog", "codecs", "branch", "--variants", "synaptic-compact"});
+  EQN(cbr.rc, 0, cbr.out.substr(0, 400) + cbr.err);
+  EQ(at(parse(cbr.out), "variants.0.parity.classical_qpu_identical"), "true");
+  EQN(C(d, {"synprog", "codecs", "sideways"}).rc, 2);
   rm(d); rm(e);
   std::remove(file.c_str());
+  std::remove(cfile.c_str());
 }
 
 }  // namespace store_test

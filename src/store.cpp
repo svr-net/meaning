@@ -1354,8 +1354,12 @@ const char* store_mmprog_read(const char* op) {
 // The current branch as a synaptic program (src/synaptic.cpp): a JSON envelope {"format":"meaning-synprog", ..., "telemetry",
 // "program": base64 of the .synprog bytes}, or NULL on error. spec (JSON, every field optional): profile ("lossless-full",
 // the default, or "synaptic-compact"), deflate, answers, kernels, whatif, threshold, roots, max_dense_qubits,
-// max_pipeline_bytes; at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
-// does not have are appended to it (its bytes unchanged; none when it has them all), with the options it was compiled with.
+// max_pipeline_bytes; the codec (format 3): single_witness ("group_all" | "compact_single_witness"), frames ("keep_frames" |
+// "intern_templates" | "drop_frames"), derived ("materialize" | "rebuild"), tables ("inline" | "interned"), each the
+// profile's default when absent; compare: also the program's bytes against the branch's raw text and its micro-programs
+// (telemetry.compare); at: a commit the branch reaches. When store_synprog_base was given a program, the branch's commits it
+// does not have are appended to it (its bytes unchanged; none when it has them all), with the options it was compiled with
+// (codec options that differ from its own are refused).
 const char* store_synprog_export(const char* spec) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   const std::string text = spec && *spec ? spec : "{}", base_text = std::move(g_syn_base);
@@ -1364,6 +1368,7 @@ const char* store_synprog_export(const char* spec) {
   const J j = ps.all();
   if (!ps.ok || j.t != 'o') { g_err = "store_synprog_export takes a JSON object"; return nullptr; }
   syn::Opt opt = syn::options_of(j);
+  if (!opt.error.empty()) { g_err = opt.error; return nullptr; }
   opt.branch = g_branch.empty() ? head_branch() : g_branch;
   std::vector<mm::Version> vs;
   std::string head, why, base;
@@ -1379,9 +1384,35 @@ const char* store_synprog_export(const char* spec) {
   }
   syn::Shape sh;
   if (!syn::shape_of(g.wire, sh, why)) { g_err = why; return nullptr; }
-  const std::string env = syn::envelope(g.wire, syn::telemetry(g.wire, sh, nullptr), sh.c.profile);
+  std::string tel = syn::telemetry(g.wire, sh, nullptr);
+  if (j.at("compare").t == 'b' && j.at("compare").d != 0) tel = tel.substr(0, tel.size() - 1) + ",\"compare\":" + syn::compare_json(syn::baseline_of(vs, g.opt), g.wire.size()) + "}";
+  const std::string env = syn::envelope(g.wire, tel, sh.c.profile);
   return ret(env.substr(0, env.size() - 1) + ",\"appended_commits\":" + std::to_string(added) + ",\"base_bytes\":" + std::to_string(base.size()) +
              ",\"appended_bytes\":" + std::to_string(g.wire.size() - base.size()) + ",\"head\":" + q(head) + "}");
+}
+// Every codec variant of a synaptic program over the branch (src/synaptic.cpp, codecs_json): each one's bytes and ratios
+// (the raw text, .mmprog, micro-compact), records, round trip and, unless "runs" is false, its passes in Classical and QPU
+// Space compared with the first variant's. spec: the export's options, at, and "variants" (names; all when absent).
+// Returns the JSON, or NULL on error.
+const char* store_synprog_codecs(const char* spec) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  Parser ps(spec && *spec ? spec : "{}");
+  const J j = ps.all();
+  if (!ps.ok || j.t != 'o') { g_err = "store_synprog_codecs takes a JSON object"; return nullptr; }
+  syn::Opt opt = syn::options_of(j);
+  if (!opt.error.empty()) { g_err = opt.error; return nullptr; }
+  opt.branch = g_branch.empty() ? head_branch() : g_branch;
+  std::vector<mm::Version> vs;
+  std::string head;
+  if (!mm_versions(j.at("at").s, vs, head)) return nullptr;
+  std::vector<std::string> names;
+  for (auto& x : j.at("variants").a) names.push_back(x.s);
+  for (auto& nm : names) {
+    bool known = false;
+    for (auto& v : syn::variants()) known = known || nm == v.name;
+    if (!known) { g_err = "unknown codec variant " + nm; return nullptr; }
+  }
+  return ret(syn::codecs_json(vs, opt, false, j.at("runs").t == 'b' ? j.at("runs").d != 0 : true, names));
 }
 // Takes the bytes fed through store_put_chunk since store_import_begin as the program the next store_synprog_export appends
 // to. Returns 0, or -1 if no import was begun.
