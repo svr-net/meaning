@@ -19,7 +19,7 @@
 // whole.
 namespace {
 namespace img {
-constexpr uint32_t kAbi = 2;
+constexpr uint32_t kAbi = 4;
 const char kMagic[8] = {'M', 'N', 'G', 'I', 'M', 'G', '\r', '\n'};
 
 // ---- the archives ----
@@ -73,6 +73,8 @@ template <> struct Raw<syn::Ledger::Span> : std::true_type {};
 template <> struct Raw<syn::Digests::Row> : std::true_type {};
 template <> struct Raw<syn::HashIndex::E> : std::true_type {};
 template <> struct Raw<syn::Counts::E> : std::true_type {};
+template <> struct Raw<syn::GroupMemo> : std::true_type {};
+template <> struct Raw<syn::LaneMemo> : std::true_type {};
 
 // ---- what is written, type by type (declared first: each one's fields name the others) ----
 template <class A> void fields(A& a, Scope& x);
@@ -90,6 +92,12 @@ template <class A> void fields(A& a, ::Item& x);
 template <class A> void fields(A& a, Ver& x);
 template <class A> void fields(A& a, KB::AliasIdx& x);
 template <class A> void fields(A& a, KB& x);
+template <class A> void fields(A& a, Key128& x);
+template <class A> void fields(A& a, Conf& x);
+template <class A> void fields(A& a, Override& x);
+template <class A> void fields(A& a, ScanState::Found& x);
+template <class A> void fields(A& a, ScanState::Bucket& x);
+template <class A> void fields(A& a, ScanState& x);
 template <class A> void fields(A& a, mm::Ins& x);
 template <class A> void fields(A& a, syn::Item& x);
 template <class A> void fields(A& a, syn::Codec& x);
@@ -104,6 +112,7 @@ template <class A> void fields(A& a, syn::Writer& x);
 template <class A> void fields(A& a, syn::Digests& x);
 template <class A> void fields(A& a, syn::Counts& x);
 template <class A> void fields(A& a, syn::Hebb& x);
+template <class A> void fields(A& a, syn::Follow& x);
 template <class A> void fields(A& a, syn::Shape& x);
 template <class A> void fields(A& a, syn::Sizes& x);
 template <class A> void fields(A& a, syn::Loc& x);
@@ -118,6 +127,7 @@ template <class A, class T> void io(A& a, std::shared_ptr<const T>& x);
 template <class A, class T, class U> void io(A& a, std::pair<T, U>& x);
 template <class A, class T, size_t N> void io(A& a, std::array<T, N>& x);
 template <class A, class T> void io(A& a, std::vector<T>& x);
+template <class A, class T> void io(A& a, std::unique_ptr<T>& x);
 template <class A, class K, class V, class C> void io(A& a, std::map<K, V, C>& x);
 template <class A, class K, class C> void io(A& a, std::set<K, C>& x);
 template <class A, class K, class V, class H, class E> void io(A& a, std::unordered_map<K, V, H, E>& x);
@@ -245,6 +255,12 @@ template <class A, class K, class C> void io(A& a, std::set<K, C>& x) {
 }
 // In iteration order, then read back into the same bucket count in reverse: each element goes to the front of its bucket
 // (or of the list, its bucket empty), which rebuilds the order it was written in.
+template <class A, class T> void io(A& a, std::unique_ptr<T>& x) {
+  bool has = x != nullptr;
+  io(a, has);
+  if constexpr (A::kReading) { x.reset(); if (has) { x = std::make_unique<T>(); fields(a, *x); } }
+  else if (has) fields(a, *x);
+}
 template <class A, class K, class V, class H, class E> void io(A& a, std::unordered_map<K, V, H, E>& x) {
   if constexpr (A::kReading) {
     x.clear();
@@ -307,6 +323,28 @@ template <class A> void fields(A& a, KB& x) {
     x.live_facts, x.live_edges, x.types, x.versions, x.typed_bases, x.ai);
   if constexpr (A::kReading) changed(x);
 }
+// The conflict scan's buckets, as a grower keeps them from commit to commit (src/reason.cpp, scan): each bucket's current
+// facts and what its pairs gave. A bucket's conflicts and updates point at facts by their indices (cidx, oidx: the scan
+// points them again as it gathers them), and nothing else of theirs points anywhere.
+template <class A> void fields(A& a, Key128& x) { a(x.a, x.b); }
+template <class A> void fields(A& a, Conf& x) { a(x.ents, x.reason, x.type, x.unresolved, x.diff); }
+template <class A> void fields(A& a, Override& x) { a(x.ents, x.reason); }
+template <class A> void fields(A& a, ScanState::Found& x) { a(x.confs, x.cidx, x.ovr, x.oidx); }
+template <class A> void fields(A& a, ScanState::Bucket& x) { a(x.members, x.found); }
+template <class A> void fields(A& a, ScanState& x) { a(x.buckets, x.nfacts, x.retired, x.renamed); }
+// A grower's knowledge's scan buckets (a KB's fields leave its derived caches out), if it keeps them.
+template <class A> void scan_buckets(A& a, KB& kb) {
+  bool has = kb.d.scan_state != nullptr;
+  if constexpr (!A::kReading)
+    if (has)  // only a bucket's own conflicts and updates, which point nowhere but at facts (by index)
+      for (auto& kv : kb.d.scan_state->buckets)
+        if (kv.second.found)
+          for (auto& c : kv.second.found->confs) if (c.edge || c.edge2 || c.resolved_by) has = false;
+  io(a, has);
+  if (!has) return;
+  if constexpr (A::kReading) kb.d.scan_state = std::make_shared<ScanState>();
+  fields(a, *kb.d.scan_state);
+}
 
 // ---- the compiler ----
 template <class A> void fields(A& a, mm::Ins& x) { a(x.op, x.s, x.n, x.b); }
@@ -328,6 +366,7 @@ template <class A> void fields(A& a, syn::Writer& x) {
 template <class A> void fields(A& a, syn::Digests& x) { x.image(a); }
 template <class A> void fields(A& a, syn::Counts& x) { x.image(a); }
 template <class A> void fields(A& a, syn::Hebb& x) { a(x.lane, x.path); }
+template <class A> void fields(A& a, syn::Follow& x) { a(x.ok, x.groups, x.lanes); }
 // A grower's counts (its decoded container and state stay empty: only a reader's shape has them).
 template <class A> void fields(A& a, syn::Shape& x) {
   a(x.commits, x.branches, x.capsules, x.entities, x.synapses, x.relations, x.attenuated, x.supersedes, x.contradicts, x.related, x.meanings,
@@ -344,15 +383,17 @@ template <class A> void fields(A& a, syn::Loc& x) {
 template <class A> void fields(A& a, syn::Ledger& x) { a(x.facts, x.edges, x.at); }
 template <class A> void fields(A& a, syn::Grower& x) {
   a(x.opt, x.codec, x.derive, x.elide, x.wire, x.w, x.ws, x.dict, x.sdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
-    x.caps_total, x.srcs_total, x.src_bytes_total, x.hebb, x.ordinal, x.last_commit, x.kb, x.led, x.sz, x.branches, x.ends, x.op_counts,
+    x.caps_total, x.srcs_total, x.src_bytes_total, x.hebb, x.follow, x.ordinal, x.last_commit, x.kb, x.led, x.sz, x.branches, x.ends, x.op_counts,
     x.rebuilt_fuses, x.rebuilt_kernels, x.read_ok, x.versions);
+  scan_buckets(a, x.kb);
 }
 
 // ---- images ----
 // The platform's widths and the flat records' layouts: an image is read only by a build that lays them out the same.
 uint64_t fingerprint() {
   const size_t w[] = {sizeof(long), sizeof(size_t), sizeof(void*), sizeof(syn::Ledger::Span), sizeof(syn::Digests::Row), sizeof(syn::HashIndex::E),
-                      sizeof(syn::Counts::E), sizeof(std::pair<uint64_t, int64_t>), alignof(int64_t), (size_t)kForever % 65521};
+                      sizeof(syn::Counts::E), sizeof(std::pair<uint64_t, int64_t>), alignof(int64_t), (size_t)kForever % 65521,
+                      sizeof(syn::GroupMemo), sizeof(syn::LaneMemo)};
   std::string s(kAnalyzerVersion);
   s += '/';
   s += std::to_string(syn::kVersion);

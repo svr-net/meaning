@@ -2343,12 +2343,76 @@ Mid mid_bytes(const std::string& hex) {
   for (size_t i = 0; i < 20 && 2 * i + 1 < hex.size(); i++) m[i] = (uint8_t)(nib(hex[2 * i]) << 4 | nib(hex[2 * i + 1]));
   return m;
 }
+Mid mid_bytes(std::string_view hex) { return mid_bytes(std::string(hex)); }
 struct MidHash { size_t operator()(const Mid& m) const { uint64_t x; memcpy(&x, m.data(), 8); return (size_t)x; } };
+
+// ---------------------------------------------------------------- reasoning that follows the commit
+// A commit's reasoning makes every meaning group and lane again, though most are as the last commit made them. A grower
+// keeps, beside each one's digest, a fingerprint of what it is made from: a group's invariants and, for each of its
+// statements, everything its witness reads (its place, span, confidence, status and until); a lane's first statement's
+// circuit and the statements that share it. One whose fingerprint is the last commit's is carried: its digest, its counts
+// and (a lane) its Hebbian pass are taken from what was kept, and it is not made. Only the others are made, so the
+// segment is byte for byte the one the whole reasoning writes (g_follow false makes every item, as a check).
+bool g_follow = true;
+std::atomic<size_t> g_carried_groups{0}, g_carried_lanes{0}, g_made_groups{0}, g_made_lanes{0};  // over every commit (checks read them)
+// Commits whose conflict scan went on from the last commit's buckets, and those that had none to go on from (followed only).
+std::atomic<size_t> g_scans_followed{0}, g_scans_whole{0};
+struct GroupMemo {  // a meaning group: 48 bytes, no padding (an image copies them as they lie)
+  uint64_t fp_a = 0, fp_b = 0;    // the fingerprint of what it is made from
+  uint64_t fam_a = 0, fam_b = 0;  // its family's digest (related_to)
+  uint32_t w = 0, cur = 0;        // its witnesses, the current ones
+  uint32_t corr = 0, pad = 0;     // 1: its witnesses are in more than one source
+};
+struct LaneMemo {  // a lane: 48 bytes, no padding
+  uint64_t fp_a = 0, fp_b = 0;  // the fingerprint of what it is made from
+  uint64_t sig = 0;             // its circuit's signature (the Hebbian counts')
+  double m = 0;                 // its classical product: m·2^e
+  int32_t e = 0;
+  uint32_t n = 0;               // the statements that share it
+  uint32_t nrs = 0;             // its factors
+  uint32_t cat = 0;             // 1: its confidence and factors are all 0 or 1
+};
+// What a grower keeps of its last commit: one memo per row of its digests' "3G" and "9L" ranges, in key order (ok false:
+// none; the next commit makes every item and keeps them).
+struct Follow {
+  bool ok = false;
+  std::vector<GroupMemo> groups;
+  std::vector<LaneMemo> lanes;
+};
+// One commit's reasoning that follows it: the last commit's groups (by meaning_id) and lanes (in key order), each with its
+// row in the last commit's digests and its memo; where a carried one goes; and, made by the reasoning, the memos of this
+// commit's groups (in meaning_id order) and lanes (in key order).
+struct FollowIn {
+  struct OldGroup { Mid mid; long row; const GroupMemo* m; };
+  struct OldLane { std::string_view key; long row; const LaneMemo* m; };
+  std::vector<OldGroup> groups;  // sorted by mid
+  std::vector<OldLane> lanes;    // in key order
+  std::function<void()> sync;  // hands over the items made so far (the view holds the findings and what-ifs after it)
+  // Carried items, in bulk: their rows and memos (a lane's flagged: in an open conflict or a what-if finding).
+  std::function<void(const std::vector<long>&, const std::vector<const GroupMemo*>&)> carry_groups;
+  std::function<void(const std::vector<long>&, const std::vector<const LaneMemo*>&, const std::vector<char>&)> carry_lanes;
+  const std::set<std::string>* open_ids = nullptr;
+  const std::set<std::string>* whatif_ids = nullptr;
+  std::function<const std::string*(const std::string&)> src_name;  // a source's name by its key
+  std::vector<Mid> group_mids;
+  std::vector<GroupMemo> group_memos;
+  std::vector<LaneMemo> lane_memos;
+  size_t carried_groups = 0, carried_lanes = 0;
+};
+std::string source_key(int64_t ordinal, int64_t index);  // below: where a witness points
+bool categorical(double x);                               // below: a confidence or factor that is 0 or 1
+// A lane's signature: its circuit, the statements sharing it aside (the Hebbian counts compare it from commit to commit).
+uint64_t lane_sig(const Item& it) {
+  uint64_t sig = 1469598103934665603ULL;
+  for (auto& x : it.ops) if (x.op != WITNESS_REF) sig = (sig ^ mm::dif::hash(x)) * 1099511628211ULL;
+  return sig;
+}
 // The somata and synapses of the knowledge in kb: entities, meaning groups with their ledgers, relations, related_to.
 // A fact's invariants are made a block at a time and dropped: the first pass keeps each fact's group (and a digest of the
 // group's invariants, to tell a meaning_id collision); a group's item is made again from its first fact, a block at a time,
 // in meaning_id order; a family with more than one meaning is read again from its members.
-Meanings meaning_items(const KB& kb, const Ledger& led, const Emit& v) {
+// fo (a grower's commit): a group whose fingerprint is the last commit's is carried, not made; every group's memo is kept.
+Meanings meaning_items(const KB& kb, const Ledger& led, const Emit& v, FollowIn* fo = nullptr) {
   Meanings M;
   M.kb = &kb;
   for (auto& kv : kb.ent_ctx) {
@@ -2385,8 +2449,9 @@ Meanings meaning_items(const KB& kb, const Ledger& led, const Emit& v) {
     std::unordered_map<Mid, uint32_t, MidHash>().swap(group);
     std::sort(by.begin(), by.end());
     for (size_t i = 0; i < ng; i++) order[i] = by[i].second;
+    if (fo) { fo->group_mids.resize(ng); for (size_t i = 0; i < ng; i++) fo->group_mids[i] = by[i].first; }
   }
-  std::vector<std::pair<uint64_t, uint64_t>>().swap(inv);
+  if (!fo) std::vector<std::pair<uint64_t, uint64_t>>().swap(inv);
   // Each group's facts, in fact order: off[g] .. off[g + 1] in members.
   std::vector<uint32_t> off(ng + 1, 0), members(nf);
   for (size_t i = 0; i < nf; i++) off[M.fact[i] + 1]++;
@@ -2400,10 +2465,61 @@ Meanings meaning_items(const KB& kb, const Ledger& led, const Emit& v) {
   struct Fam { std::pair<uint64_t, uint64_t> h; uint32_t group; };  // a meaning's family, as a digest of its key
   std::vector<Fam> fams;
   fams.reserve(ng);
-  struct Made { Item it; std::pair<uint64_t, uint64_t> fam; };
+  // Following the commit: each group's fingerprint (in meaning_id order), and its row and memo in the last commit's, if
+  // it had the group (both lists are in meaning_id order).
+  std::vector<std::pair<uint64_t, uint64_t>> fps;
+  std::vector<const FollowIn::OldGroup*> was;
+  if (fo) {
+    fps.resize(ng);
+    actor::parallel_for(ng, 256, [&](size_t b, size_t e) {
+      for (size_t k = b; k < e; k++) {
+        const uint32_t g = order[k];
+        H128 h;
+        h.num(inv[g].first); h.num(inv[g].second);
+        h.num(off[g + 1] - off[g]);
+        for (size_t j = off[g]; j < off[g + 1]; j++) {
+          const size_t i = members[j];
+          const Fact& f = kb.facts[i];
+          const Ledger::Span& sp = led.facts[i];
+          auto at = led.at.find(f.seq);
+          uint64_t conf;
+          memcpy(&conf, &f.conf, 8);
+          h.num(i); h.str(f.id);
+          h.num((uint64_t)sp.hash); h.num((uint64_t)sp.off); h.num((uint64_t)(int64_t)sp.line); h.num((uint64_t)(int64_t)sp.len);
+          h.num((uint64_t)f.seq);
+          h.num(at == led.at.end() ? 0 : 1);
+          if (at != led.at.end()) { h.num((uint64_t)at->second.ordinal); h.num((uint64_t)at->second.index); }
+          h.num(conf); h.num(f.status == "removed" ? 1 : 0);
+          h.num((uint64_t)(f.current ? 0 : (int64_t)f.until));
+        }
+        fps[k] = h.get();
+      }
+    });
+    std::vector<std::pair<uint64_t, uint64_t>>().swap(inv);
+    was.assign(ng, nullptr);
+    for (size_t k = 0, j = 0; k < ng && j < fo->groups.size();) {
+      const Mid& a = fo->group_mids[k];
+      const Mid& b = fo->groups[j].mid;
+      if (a < b) k++;
+      else if (b < a) j++;
+      else { was[k] = &fo->groups[j]; k++; j++; }
+    }
+    fo->group_memos.assign(ng, GroupMemo());
+  }
+  auto carried = [&](size_t k) { return fo && was[k] && was[k]->m->fp_a == fps[k].first && was[k]->m->fp_b == fps[k].second; };
+  struct Made { Item it; std::pair<uint64_t, uint64_t> fam; GroupMemo gm; std::string id; };
+  std::vector<long> carry_rows;
+  std::vector<const GroupMemo*> carry_memos;
   for (size_t b = 0; b < ng; b += kBlock) {
     const size_t e = std::min(ng, b + kBlock);
     std::vector<Made> made = actor::parallel_map<Made>(e - b, 16, [&](size_t k) {
+      if (carried(b + k)) {  // its meaning_id, from its 20 bytes
+        static const char* const hx = "0123456789abcdef";
+        Made d;
+        d.id.assign(40, '0');
+        for (size_t i = 0; i < 20; i++) { d.id[2 * i] = hx[fo->group_mids[b + k][i] >> 4]; d.id[2 * i + 1] = hx[fo->group_mids[b + k][i] & 15]; }
+        return d;
+      }
       const uint32_t g = order[b + k];
       const MeaningIR m = meaning_ir(kb, kb.facts[first[g]]);
       std::vector<std::string> s = {m.id, m.kind, m.cs, m.frame, m.neg, m.modality};
@@ -2422,15 +2538,45 @@ Meanings meaning_items(const KB& kb, const Ledger& led, const Emit& v) {
       }
       H128 h; h.str(family_of_ir(m));
       d.fam = h.get();
+      if (fo) {
+        // Its memo: the fingerprint, the family, and the counts its witnesses add (as count_item counts them).
+        GroupMemo& gm = d.gm;
+        gm.fp_a = fps[b + k].first; gm.fp_b = fps[b + k].second;
+        gm.fam_a = d.fam.first; gm.fam_b = d.fam.second;
+        std::set<std::string> refs;
+        for (auto& x : d.it.ops) {
+          if (x.op != WITNESS_APPEND) continue;
+          const Wit y = wit_of(x);
+          gm.w++;
+          gm.cur += y.until == 0;
+          if (const std::string* n = fo->src_name(source_key(y.ordinal, y.index))) refs.insert(*n);
+        }
+        gm.corr = refs.size() > 1;
+      }
       return d;
     });
     for (size_t k = 0; k < made.size(); k++) {
       const uint32_t g = order[b + k];
+      if (carried(b + k)) {
+        // As the last commit made it: its digest and counts are carried, its meaning_id and family read from what was kept.
+        const GroupMemo& gm = *was[b + k]->m;
+        M.ids[g] = std::move(made[k].id);
+        fams.push_back({{gm.fam_a, gm.fam_b}, g});
+        fo->group_memos[b + k] = gm;
+        carry_rows.push_back(was[b + k]->row);
+        carry_memos.push_back(&gm);
+        fo->carried_groups++;
+        continue;
+      }
       M.ids[g] = made[k].it.ops[0].s[0];
       fams.push_back({made[k].fam, g});
+      if (fo) fo->group_memos[b + k] = made[k].gm;
       v(std::move(made[k].it));
     }
   }
+  if (fo) fo->carry_groups(carry_rows, carry_memos);
+  std::vector<long>().swap(carry_rows);
+  std::vector<const GroupMemo*>().swap(carry_memos);
   // Relations as meaning-level synapses between entity somata, each with its ledger.
   std::map<std::string, std::pair<size_t, std::vector<size_t>>> rels;
   M.edge.resize(kb.edges.size());
@@ -2534,7 +2680,8 @@ std::vector<Item> kernel_items() {
 // The items go to v as they are made: the findings, the threshold, the impact graph and the what-ifs before the lanes (a
 // lane's tier reads the open conflicts and what-if findings), then the kernels and answers. The meanings are dropped once the
 // lanes are made: the kernels and answers do not read them.
-Reasoning reasoning_items(const Opt& opt, Meanings&& M, const Emit& v) {
+// fo (a grower's commit): a lane whose fingerprint is the last commit's is carried, not made; every lane's memo is kept.
+Reasoning reasoning_items(const Opt& opt, Meanings&& M, const Emit& v, FollowIn* fo = nullptr) {
   Reasoning R;
   // The reasoner's answers are read an element at a time and dropped once read; an answer op records only their digests
   // (an op the items and an answer both read is asked once).
@@ -2598,7 +2745,7 @@ Reasoning reasoning_items(const Opt& opt, Meanings&& M, const Emit& v) {
     // key), then each lane is made from its first statement, with every statement that shares it, and handed over. The
     // qualifications are computed once (qualified) and only read here, so both passes run in parallel.
     const Guards& g = qualified(g_kb);
-    auto lane_of = [&](size_t i, bool head_only = false) {
+    auto lane_of = [&](size_t i, bool head_only = false, LaneMemo* lm = nullptr) {
       const Fact& f = g_kb.facts[i];
       const Qual& q = qualify(g, f);
       int e2 = 0;
@@ -2619,11 +2766,17 @@ Reasoning reasoning_items(const Opt& opt, Meanings&& M, const Emit& v) {
       mm::product_classical(ml, m, e);
       x.ops.push_back(mk(SCALE_EXP2, {}, {e2, n_eff_of(1 + q.reasons.size()), alpha_of(mm::value_of(m, e))}));
       x.ops[0].s[1] = lane_circuit(x.ops, 0, x.ops.size());
+      if (lm) {  // what the lane's pass reads of it (as lane_view and lane_tier read the item)
+        lm->m = m; lm->e = e; lm->nrs = (uint32_t)q.reasons.size();
+        bool cat = categorical(f.conf);
+        for (auto& r : q.reasons) cat = cat && categorical(r.factor);
+        lm->cat = cat ? 1 : 0;
+      }
       return x;
     };
     // A lane's key is (its meaning, its circuit): per statement 24 bytes, computed in parallel and sorted as the keys sort
     // ("9L", the meaning_id, a tab, the circuit's 16 hex digits); a lane is a run of equal keys, its statements in fact order.
-    struct At { const std::string* mid; uint64_t circuit; uint32_t fact; };
+    struct At { const std::string* mid; uint64_t circuit; uint32_t fact; uint64_t ha, hb; };  // ha, hb: its circuit's ops' digest (following)
     std::vector<uint32_t> cur;
     for (size_t i = 0; i < g_kb.facts.size(); i++) {
       const Fact& f = g_kb.facts[i];
@@ -2633,7 +2786,8 @@ Reasoning reasoning_items(const Opt& opt, Meanings&& M, const Emit& v) {
     actor::parallel_for(cur.size(), 256, [&](size_t b, size_t e) {
       for (size_t k = b; k < e; k++) {
         const Item x = lane_of(cur[k], true);
-        at[k] = {&M.of_fact(cur[k]), lane_circuit_hash(x.ops, 0, x.ops.size()), cur[k]};
+        at[k] = {&M.of_fact(cur[k]), lane_circuit_hash(x.ops, 0, x.ops.size()), cur[k], 0, 0};
+        if (fo) { H128 h; for (auto& y : x.ops) h.op(y); at[k].ha = h.a; at[k].hb = h.b; }
       }
     });
     std::vector<uint32_t>().swap(cur);
@@ -2647,17 +2801,96 @@ Reasoning reasoning_items(const Opt& opt, Meanings&& M, const Emit& v) {
       runs.push_back({(uint32_t)a, (uint32_t)b});
     }
     // The lanes in blocks: made in parallel, handed over in key order.
+    // Following the commit: each lane's fingerprint (its first statement's circuit and the statements sharing it), and its
+    // row and memo in the last commit's, if it had the lane (both lists are in key order).
+    std::vector<const FollowIn::OldLane*> was;
+    std::vector<std::pair<uint64_t, uint64_t>> fps;
+    if (fo) {
+      fps.resize(runs.size());
+      actor::parallel_for(runs.size(), 256, [&](size_t b0, size_t e0) {
+        for (size_t r = b0; r < e0; r++) {
+          const auto [a, b] = runs[r];
+          H128 h;
+          h.num(at[a].ha); h.num(at[a].hb); h.num(b - a);
+          for (size_t j = a; j < b; j++) { h.num(at[j].fact); h.str(g_kb.facts[at[j].fact].id); }
+          fps[r] = h.get();
+        }
+      });
+      was.assign(runs.size(), nullptr);
+      // A run's key ("9L", its meaning_id, a tab, its circuit's 16 hex digits), compared without making it.
+      auto cmp = [&](size_t r, std::string_view k) {  // the run's key against k: <0, 0, >0
+        static const char* const hx = "0123456789abcdef";
+        char c[16];
+        const uint64_t x = at[runs[r].first].circuit;
+        for (int i = 0; i < 16; i++) c[i] = hx[(x >> (60 - 4 * i)) & 15];
+        const std::string& mid = *at[runs[r].first].mid;
+        const std::string_view parts[] = {"9L\t", mid, "\t", std::string_view(c, 16)};
+        size_t p = 0;
+        for (auto& part : parts) {
+          const std::string_view kk = k.substr(std::min(p, k.size()), part.size());
+          const int d = part.compare(0, part.size(), kk);
+          if (d) return d;
+          p += part.size();
+        }
+        return p < k.size() ? -1 : 0;
+      };
+      bool ordered = true;
+      for (size_t r = 1; r < runs.size() && ordered; r++) {
+        const auto [a0, b0] = runs[r - 1];
+        const auto [a1, b1] = runs[r];
+        const int c = at[a0].mid->compare(*at[a1].mid);
+        ordered = c < 0 || (c == 0 && at[a0].circuit < at[a1].circuit);
+      }
+      // The lanes are made in key order (both lists are): else nothing is carried.
+      for (size_t r = 0, j = 0; ordered && r < runs.size(); r++) {
+        while (j < fo->lanes.size() && cmp(r, fo->lanes[j].key) > 0) j++;
+        if (j < fo->lanes.size() && cmp(r, fo->lanes[j].key) == 0) was[r] = &fo->lanes[j];
+      }
+      fo->lane_memos.assign(runs.size(), LaneMemo());
+      fo->sync();  // the findings and what-ifs are in the view: a carried lane's tier reads them
+    }
+    auto carried = [&](size_t r) { return fo && was[r] && was[r]->m->fp_a == fps[r].first && was[r]->m->fp_b == fps[r].second; };
+    // Whether a lane is in an open conflict or a what-if finding: its meaning or any of its statements (as flagged reads it).
+    auto flagged_run = [&](size_t r) {
+      const auto& open = *fo->open_ids;
+      const auto& wi = *fo->whatif_ids;
+      if (open.empty() && wi.empty()) return false;
+      const auto [a, b] = runs[r];
+      if (open.count(*at[a].mid)) return true;
+      for (size_t j = a; j < b; j++) { const std::string& id = g_kb.facts[at[j].fact].id; if (open.count(id) || wi.count(id)) return true; }
+      return false;
+    };
     const size_t kBlock = 1024;
+    std::vector<long> carry_rows;
+    std::vector<const LaneMemo*> carry_memos;
+    std::vector<char> carry_flags;
     for (size_t r0 = 0; r0 < runs.size(); r0 += kBlock) {
       const size_t r1 = std::min(runs.size(), r0 + kBlock);
-      std::vector<Item> items = actor::parallel_map<Item>(r1 - r0, 64, [&](size_t k) {
+      struct Made { Item it; LaneMemo lm; bool flag = false; };
+      std::vector<Made> items = actor::parallel_map<Made>(r1 - r0, 64, [&](size_t k) {
+        Made d;
+        if (carried(r0 + k)) { d.flag = !was[r0 + k]->m->cat && flagged_run(r0 + k); return d; }
         const auto [a, b] = runs[r0 + k];
-        Item x = lane_of(at[a].fact);
-        for (size_t j = a; j < b; j++) x.ops.push_back(mk(WITNESS_REF, {g_kb.facts[at[j].fact].id}));
-        return x;
+        d.it = lane_of(at[a].fact, false, fo ? &d.lm : nullptr);
+        for (size_t j = a; j < b; j++) d.it.ops.push_back(mk(WITNESS_REF, {g_kb.facts[at[j].fact].id}));
+        if (fo) { d.lm.fp_a = fps[r0 + k].first; d.lm.fp_b = fps[r0 + k].second; d.lm.sig = lane_sig(d.it); d.lm.n = (uint32_t)(b - a); }
+        return d;
       });
-      for (auto& x : items) v(std::move(x));
+      for (size_t k = 0; k < items.size(); k++) {
+        if (carried(r0 + k)) {
+          const LaneMemo& lm = *was[r0 + k]->m;
+          fo->lane_memos[r0 + k] = lm;
+          carry_rows.push_back(was[r0 + k]->row);
+          carry_memos.push_back(&lm);
+          carry_flags.push_back(items[k].flag);
+          fo->carried_lanes++;
+          continue;
+        }
+        if (fo) fo->lane_memos[r0 + k] = items[k].lm;
+        v(std::move(items[k].it));
+      }
     }
+    if (fo) fo->carry_lanes(carry_rows, carry_memos, carry_flags);
   }
   M = Meanings();
   release_memory();  // the meanings and the lanes' keys, before the answers
@@ -2885,12 +3118,18 @@ LaneV lane_view(const std::string& key, const Item& it) {
     else if (x.op == WITNESS_REF) l.ids.push_back(x.s[0]);
   }
   l.circuit_ok = lane_circuit(it.ops, 0, it.ops.size()) == l.circuit;
-  uint64_t sig = 1469598103934665603ULL;
-  for (auto& x : it.ops) if (x.op != WITNESS_REF) sig = (sig ^ mm::dif::hash(x)) * 1099511628211ULL;
-  l.sig = sig;
+  l.sig = lane_sig(it);
   return l;
 }
 // A lane's classical product, its parameters and tier, once the view's threshold and flags are known.
+// The tier itself: 0 categorical; 2 flagged (only asked when not categorical) or near the boundary; else 1.
+template <class Flag> int tier_of(const View& v, bool cat, double c, size_t nrs, const Flag& flag) {
+  const double gap = v.bnd > 0 ? std::fabs(c - v.bnd) : INFINITY;
+  const double delta = v.bnd > 0 ? gap / v.bnd : INFINITY;
+  if (cat) return 0;
+  if (flag() || delta <= 0.15 || gap <= 2 * coarse_bound(1 + nrs)) return 2;
+  return 1;
+}
 void lane_tier(const View& v, LaneV& l) {
   mm::Lane ml; ml.base = l.base; ml.rs = l.rs;
   mm::product_classical(ml, l.m, l.e);
@@ -2899,9 +3138,7 @@ void lane_tier(const View& v, LaneV& l) {
   for (auto& r : l.rs) cat = cat && categorical(r.factor);
   const double gap = v.bnd > 0 ? std::fabs(c - v.bnd) : INFINITY;
   l.delta = v.bnd > 0 ? gap / v.bnd : INFINITY;
-  if (cat) l.tier = 0;
-  else if (flagged(v, l) || l.delta <= 0.15 || gap <= 2 * coarse_bound(1 + l.rs.size())) l.tier = 2;
-  else l.tier = 1;
+  l.tier = tier_of(v, cat, c, l.rs.size(), [&] { return flagged(v, l); });
   l.f64 = l.tier == 2 && (l.delta < 1e-4 || gap <= 2 * f32_bound(1 + l.rs.size()) * std::max(c, v.bnd));
 }
 // The state indexed for the passes. lanes false: all but its lanes and where each statement is (a grower reads the lanes
@@ -2950,18 +3187,20 @@ View view_of(const State& st, bool lanes = true) {
 class Counts {
  public:
   struct E { uint64_t k1 = 0, k2 = 0, sig = 0; int32_t n = 0; uint32_t used = 0; };
-  const E* find(const std::string& k) const {
+  using Key = std::pair<uint64_t, uint64_t>;  // a key's hash: what the table holds of it
+  static Key key(std::string_view k) { H128 h; h.num(k.size()); h.bytes(k.data(), k.size()); return h.get(); }
+  const E* find(const std::string& k) const { return find(key(k)); }
+  const E* find(const Key& h) const {
     if (t_.empty()) return nullptr;
-    const auto h = hash(k);
     for (size_t i = h.first & (t_.size() - 1);; i = (i + 1) & (t_.size() - 1)) {
       if (!t_[i].used) return nullptr;
       if (t_[i].k1 == h.first && t_[i].k2 == h.second) return &t_[i];
     }
   }
   bool count(const std::string& k) const { return find(k) != nullptr; }
-  void set(const std::string& k, uint64_t sig, int n) {
+  void set(const std::string& k, uint64_t sig, int n) { set(key(k), sig, n); }
+  void set(const Key& h, uint64_t sig, int n) {
     if (4 * (n_ + 1) > 3 * t_.size()) grow();  // at most three quarters full
-    const auto h = hash(k);
     E& e = slot(h.first, h.second);
     if (!e.used) { e.used = 1; e.k1 = h.first; e.k2 = h.second; n_++; }
     e.sig = sig; e.n = n;
@@ -2971,7 +3210,6 @@ class Counts {
  private:
   std::vector<E> t_;
   size_t n_ = 0;
-  static std::pair<uint64_t, uint64_t> hash(const std::string& k) { H128 h; h.str(k); return h.get(); }
   E& slot(uint64_t k1, uint64_t k2) {
     for (size_t i = k1 & (t_.size() - 1);; i = (i + 1) & (t_.size() - 1))
       if (!t_[i].used || (t_[i].k1 == k1 && t_[i].k2 == k2)) return t_[i];
@@ -3005,12 +3243,14 @@ std::vector<std::string> inner_path(const Tree& t, const std::string& node) {  /
   std::reverse(p.begin(), p.end());
   return p;
 }
-bool lane_fusable(const LaneV& l) { return l.rs.size() >= 2 && l.tier != 2; }
-Item lane_fuse(const LaneV& l) {
+bool lane_fusable(size_t nrs, int tier) { return nrs >= 2 && tier != 2; }
+bool lane_fusable(const LaneV& l) { return lane_fusable(l.rs.size(), l.tier); }
+Item lane_fuse(const std::string& mid, const std::string& circuit, double m, int e, size_t nrs) {
   Item it;
-  it.ops.push_back(mk(SYN_FUSE, {l.mid, l.circuit, dbl(l.m)}, {F_LANE, l.e, (int64_t)l.rs.size()}));
+  it.ops.push_back(mk(SYN_FUSE, {mid, circuit, dbl(m)}, {F_LANE, e, (int64_t)nrs}));
   return it;
 }
+Item lane_fuse(const LaneV& l) { return lane_fuse(l.mid, l.circuit, l.m, l.e, l.rs.size()); }
 Item path_fuse(const std::string& root, const std::string& node, int depth, const std::vector<std::string>& inner) {
   Item it;
   std::vector<std::string> s = {root, node};
@@ -3021,10 +3261,14 @@ Item path_fuse(const std::string& root, const std::string& node, int depth, cons
 // One commit's passes: counts each lane and path traversed (unchanged since the last commit: one more; else one), and
 // returns the fuses due: every fused lane or path still due, and new ones (lanes all, paths at most kNewPathFuses by key).
 // One lane's pass: its count (one more when it is unchanged since the last commit, else one), and its fuse if it is due.
+int observe_count(const Hebb& h, const Counts::Key& key, uint64_t sig, Counts& lane) {
+  const Counts::E* was = h.lane.find(key);
+  const int n = was && was->sig == sig ? was->n + 1 : 1;
+  lane.set(key, sig, n);
+  return n;
+}
 void observe_lane(const Hebb& h, const LaneV& l, Counts& lane, std::map<std::string, Item>& due) {
-  const Counts::E* was = h.lane.find(l.key);
-  const int n = was && was->sig == l.sig ? was->n + 1 : 1;
-  lane.set(l.key, l.sig, n);
+  const int n = observe_count(h, Counts::key(l.key), l.sig, lane);
   if (n >= kFuseAfter && lane_fusable(l)) { Item f = lane_fuse(l); due.emplace(key_of(f.ops[0], 0, 0), std::move(f)); }
 }
 std::map<std::string, Item> observe_paths(Hebb& h, const View& v, const std::map<std::string, const Item*>& had, Counts lane, std::map<std::string, Item> due);
@@ -3604,6 +3848,48 @@ class Digests {
     r.woff = (uint32_t)wits_.size(); r.nw = (uint32_t)d.wits.size();
     wits_.insert(wits_.end(), d.wits.begin(), d.wits.end());
   }
+  // Rows of base (sorted, its keys its own), each as put(key, base's digest, &base, row) adds it: in bulk, the keys hashed
+  // in parallel. A key this set already has is replaced, as put replaces it.
+  void put_rows(const Digests& base, const std::vector<long>& rows) {
+    if (rows.empty()) return;
+    if (sorted_) { sorted_ = false; rebuild(); }
+    std::vector<size_t> hs(rows.size());
+    actor::parallel_for(rows.size(), 1024, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) hs[i] = hash(base.key((size_t)rows[i])); });
+    if (2 * (rows_.size() + rows.size()) > table_.size()) {
+      size_t t = std::max<size_t>(1024, table_.size());
+      while (2 * (rows_.size() + rows.size()) > t) t *= 2;
+      table_.assign(t, kEmpty);
+      index_all();
+    }
+    size_t nw = 0;
+    for (long r : rows) nw += base.rows_[(size_t)r].nw;
+    wits_.reserve(wits_.size() + nw);
+    rows_.reserve(rows_.size() + rows.size());
+    for (size_t i = 0; i < rows.size(); i++) {
+      const Row& from = base.rows_[(size_t)rows[i]];
+      const std::string_view k = base.key((size_t)rows[i]);
+      // Its slot: an empty one, or the row that has its key.
+      size_t h = hs[i] & (table_.size() - 1);
+      while (table_[h] != kEmpty && key(table_[h]) != k) h = (h + 1) & (table_.size() - 1);
+      Row r = from;
+      r.woff = (uint32_t)wits_.size();
+      wits_.insert(wits_.end(), base.wits_.begin() + from.woff, base.wits_.begin() + from.woff + from.nw);
+      if (table_[h] != kEmpty) {  // replaced: its key stays where it is
+        Row& old = rows_[table_[h]];
+        old.a = r.a; old.b = r.b; old.rest = r.rest; old.kind = r.kind; old.woff = r.woff; old.nw = r.nw;
+        continue;
+      }
+      if (!(from.koff & kInBase) && (!base_ || base_ == &base)) {
+        base_ = &base;
+        r.koff = from.koff | kInBase;
+      } else {
+        r.koff = (uint32_t)keys_.size();
+        keys_.append(k.data(), k.size());
+      }
+      table_[h] = (uint32_t)rows_.size();
+      rows_.push_back(r);
+    }
+  }
   // Key order: the table dropped, the keys (the base's too, so that the base need not outlive this set) and witnesses
   // copied in that order, then the rows permuted in place and their offsets renumbered. Besides the new keys and
   // witnesses, it holds only the order (4 bytes a row) and a mark per row.
@@ -3612,7 +3898,14 @@ class Digests {
     std::vector<uint32_t>().swap(table_);
     std::vector<uint32_t> ord(rows_.size());
     for (size_t i = 0; i < ord.size(); i++) ord[i] = (uint32_t)i;
-    std::sort(ord.begin(), ord.end(), [&](uint32_t x, uint32_t y) { return key(x) < key(y); });
+    // Two keys named in a sorted base (laid out there in key order) compare as their offsets: most of a commit's rows are
+    // its last commit's.
+    const bool in_order = base_ && base_->sorted_;
+    std::sort(ord.begin(), ord.end(), [&](uint32_t x, uint32_t y) {
+      const uint32_t a = rows_[x].koff, b = rows_[y].koff;
+      if (in_order && (a & b & kInBase)) return a < b;
+      return key(x) < key(y);
+    });
     {
       std::string keys;
       std::vector<std::pair<uint64_t, int64_t>> wits;
@@ -3895,6 +4188,8 @@ struct Grower {
   std::unordered_map<std::string, std::string> sha1_of;    // each source's latest register's SHA-1, by its ref (format 4)
   size_t caps_total = 0, srcs_total = 0, src_bytes_total = 0;
   Hebb hebb;
+  Follow follow;                       // what the next commit's reasoning reads of this one's groups and lanes
+  std::shared_ptr<FollowIn> followed;  // (while a commit closes) what its reasoning kept
   int64_t ordinal = 0;
   std::string last_commit;
   KB kb;               // the knowledge so far
@@ -3913,6 +4208,7 @@ struct Grower {
     kb = KB();
     led = Ledger();
     st = Digests();
+    follow = Follow();
     cf.clear();
     w = Writer();
     ws = Writer();
@@ -4094,6 +4390,46 @@ struct Grower {
       p.ek = std::move(r.ek);
       p.bytes = std::move(r.bytes);
     }
+    // An item carried from the last commit (row in its digests): as put would take it, its digest the last commit's and
+    // its counts and pass from what was kept of it.
+    void carry_groups(const std::vector<long>& rows, const std::vector<const GroupMemo*>& ms) {
+      for (const GroupMemo* m : ms) {
+        counts.witnesses += m->w;
+        counts.current += m->cur;
+        counts.attenuated += m->w - m->cur;
+        counts.meanings++;
+        counts.statement_witnesses += m->w;
+        counts.restated += m->w > 1;
+        counts.single_witness += m->w == 1;
+        counts.corroborated += m->corr;
+        counts.max_witnesses = std::max(counts.max_witnesses, (size_t)m->w);
+      }
+      nb.put_rows(g.st, rows);
+    }
+    // Lanes: each one's tier and pass (its key hashed in parallel), and its fuse when one is due (made in parallel).
+    void carry_lanes(const std::vector<long>& rows, const std::vector<const LaneMemo*>& ms, const std::vector<char>& flags) {
+      const size_t n = rows.size();
+      std::vector<Counts::Key> hs(n);
+      actor::parallel_for(n, 1024, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) hs[i] = Counts::key(g.st.key((size_t)rows[i])); });
+      std::vector<uint32_t> fuse;  // the ones a fuse is due for
+      for (size_t i = 0; i < n; i++) {
+        const LaneMemo& m = *ms[i];
+        counts.lanes++;
+        counts.lane_witnesses += m.n;
+        const int tier = tier_of(v, m.cat != 0, mm::value_of(m.m, m.e), m.nrs, [&] { return flags[i] != 0; });
+        if (observe_count(g.hebb, hs[i], m.sig, lane) >= kFuseAfter && lane_fusable(m.nrs, tier)) fuse.push_back((uint32_t)i);
+      }
+      std::vector<std::pair<std::string, Item>> fs = actor::parallel_map<std::pair<std::string, Item>>(fuse.size(), 256, [&](size_t k) {
+        const size_t i = fuse[k];
+        const std::string_view key = g.st.key((size_t)rows[i]);
+        const size_t t = key.find('\t', 3);
+        Item f = lane_fuse(std::string(key.substr(3, t - 3)), std::string(key.substr(t + 1)), ms[i]->m, ms[i]->e, ms[i]->nrs);
+        std::string fk = key_of(f.ops[0], 0, 0);
+        return std::make_pair(std::move(fk), std::move(f));
+      });
+      for (auto& kv : fs) due.emplace(std::move(kv.first), std::move(kv.second));
+      nb.put_rows(g.st, rows);
+    }
     // The paths' passes once every item is in, and the fuses due (put as items).
     void consolidate(const State& had) {
       for (auto& kv : v.adj) std::sort(kv.second.begin(), kv.second.end());
@@ -4139,9 +4475,39 @@ struct Grower {
     in.prepared = true;
   }
   // The meaning network and reasoning items of the knowledge in kb, then the metadata, into out.
-  void reason_into(Sink& out, KB& k, const Ledger& l) {
+  // follow (a commit's stream): the reasoning follows the commit (see FollowIn); what it keeps goes to followed.
+  void reason_into(Sink& out, KB& k, const Ledger& l, Stream* follow_out = nullptr) {
     mm::own_workspace(k);
-    changed(k);
+    // Following the commit, the conflict scan does too: its buckets stay from commit to commit (see with_kb).
+    const bool keep_scan = follow_out && g_follow;
+    changed(k, !keep_scan);
+    std::unique_ptr<FollowIn> fo;
+    if (follow_out && g_follow) {
+      fo.reset(new FollowIn());
+      // The last commit's groups and lanes, if what was kept of them is for its digests (one memo a row).
+      const size_t g0 = st.lower_bound("3G\t"), l0 = st.lower_bound("9L\t");
+      size_t g1 = g0, l1 = l0;
+      while (g1 < st.size() && st.key(g1).compare(0, 3, "3G\t") == 0) g1++;
+      while (l1 < st.size() && st.key(l1).compare(0, 3, "9L\t") == 0) l1++;
+      if (follow.ok && st.sorted() && follow.groups.size() == g1 - g0 && follow.lanes.size() == l1 - l0) {
+        fo->groups.reserve(g1 - g0);
+        for (size_t r = g0; r < g1; r++) {
+          const std::string_view key = st.key(r);
+          if (key.size() < 43) { fo->groups.clear(); break; }
+          fo->groups.push_back({mid_bytes(key.substr(key.size() - 40)), (long)r, &follow.groups[r - g0]});
+        }
+        std::sort(fo->groups.begin(), fo->groups.end(), [](const FollowIn::OldGroup& a, const FollowIn::OldGroup& b) { return a.mid < b.mid; });
+        fo->lanes.reserve(l1 - l0);
+        for (size_t r = l0; r < l1; r++) fo->lanes.push_back({st.key(r), (long)r, &follow.lanes[r - l0]});
+      }
+      fo->carry_groups = [follow_out](const std::vector<long>& r, const std::vector<const GroupMemo*>& m) { follow_out->carry_groups(r, m); };
+      fo->carry_lanes = [follow_out](const std::vector<long>& r, const std::vector<const LaneMemo*>& m, const std::vector<char>& f) { follow_out->carry_lanes(r, m, f); };
+      fo->open_ids = &follow_out->v.open_ids;
+      fo->whatif_ids = &follow_out->v.whatif_ids;
+      fo->src_name = [this](const std::string& key) -> const std::string* { auto n = src_names.find(key); return n == src_names.end() ? nullptr : &n->second; };
+    }
+    followed.reset();
+    const ScanState* had = k.d.scan_state.get();
     mm::with_kb(k, [&] {
       // No sentence's words in a compact program: a long frame is its token, or there is no frame.
       const bool frames = opt.profile == COMPACT && codec.frames != FR_KEEP;
@@ -4155,12 +4521,20 @@ struct Grower {
         block.emplace_back(std::string(), std::move(it));
         if (block.size() >= 4096) out.put_all(block, first);
       };
-      Meanings M = meaning_items(g_kb, l, put);
+      if (fo) fo->sync = [&] { if (!block.empty()) out.put_all(block, first); };
+      Meanings M = meaning_items(g_kb, l, put, fo.get());
       release_memory();  // the grouping's scratch
-      reasoning_items(opt, std::move(M), put);
+      reasoning_items(opt, std::move(M), put, fo.get());
       out.put_all(block, first);
-    });
-    changed(k);  // the reasoner's caches (guardrails, the conflict scan, graphs) are rebuilt by the next commit's reasoning
+      if (fo) {
+        g_carried_groups += fo->carried_groups; g_made_groups += fo->group_memos.size() - fo->carried_groups;
+        g_carried_lanes += fo->carried_lanes; g_made_lanes += fo->lane_memos.size() - fo->carried_lanes;
+        fo->sync = nullptr;
+        followed = std::move(fo);
+      }
+    }, keep_scan);
+    if (keep_scan) (had && k.d.scan_state.get() == had ? g_scans_followed : g_scans_whole)++;
+    changed(k, !keep_scan);  // the reasoner's caches (guardrails, the conflict scan, graphs) are rebuilt by the next commit's reasoning
     for (auto& it : metas()) { const std::string key = key_of(it.ops[0], ordinal, 0); out.put(key, std::move(it), true); }
   }
   // A source version taken from another program (a merge, without text): its register item (the register, its blades
@@ -4292,7 +4666,7 @@ struct Grower {
     std::vector<std::string>().swap(open_keys);
     kb.facts.shrink_to_fit();  // the knowledge's spare room: it is kept through the reasoning
     release_memory();  // the analysis's scratch, before the reasoning grows
-    reason_into(out, kb, led);
+    reason_into(out, kb, led, &out);
     release_memory();  // the reasoner's caches, before the segment is written
     out.consolidate(cf);
     std::vector<Ins> ops = {mk(DIFF_BASE, {last_commit, open_id}, {open_time, ordinal})};
@@ -4307,8 +4681,32 @@ struct Grower {
       if (!out.nb.has(st.key(i))) out.nb.put(st.key(i), st.dig(i), &st, (long)i);
     out.nb.sort();
     st = std::move(out.nb);
+    keep_followed();
     last_commit = open_id;
     open_.reset();
+  }
+  // What the next commit's reasoning reads of this one's groups and lanes: their memos, one per row of the digests' "3G"
+  // and "9L" ranges in key order (the groups were made in meaning_id order, the lanes in key order).
+  void keep_followed() {
+    follow = Follow();
+    if (!followed) return;
+    std::shared_ptr<FollowIn> fo = std::move(followed);
+    const size_t g0 = st.lower_bound("3G\t"), l0 = st.lower_bound("9L\t");
+    Follow f;
+    for (size_t r = g0; r < st.size() && st.key(r).compare(0, 3, "3G\t") == 0; r++) {
+      const std::string_view key = st.key(r);
+      if (key.size() < 43) return;
+      const Mid m = mid_bytes(key.substr(key.size() - 40));
+      auto it = std::lower_bound(fo->group_mids.begin(), fo->group_mids.end(), m);
+      if (it == fo->group_mids.end() || *it != m) return;
+      f.groups.push_back(fo->group_memos[(size_t)(it - fo->group_mids.begin())]);
+    }
+    size_t nl = 0;
+    for (size_t r = l0; r < st.size() && st.key(r).compare(0, 3, "9L\t") == 0; r++) nl++;
+    if (f.groups.size() != fo->group_mids.size() || nl != fo->lane_memos.size()) return;
+    f.lanes = std::move(fo->lane_memos);
+    f.ok = true;
+    follow = std::move(f);
   }
   void add(const std::vector<const mm::Version*>& group, bool consume = false) {
     open_commit(group.front()->commit, group.front()->time);
@@ -4342,6 +4740,7 @@ struct Grower {
     cf.clear();
     for (auto it = full.lower_bound("CF\t"); it != full.end() && it->first.compare(0, 3, "CF\t") == 0; ++it) cf.insert(*it);
     st = digests_of(full);
+    follow = Follow();
   }
   // A branch (a what-if preview): the hypothesis `hyp` stored on a fork of the knowledge at the last commit, as a segment on
   // that commit's state (its capsule keyed one past the commit). The history is left as it is. The hypothesis's time, as

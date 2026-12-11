@@ -699,16 +699,19 @@ struct Classical {
   ~Classical() { if (!resume.empty()) engine_op("engine.begin", resume); }
 };
 // Runs f with kb as the reasoner's knowledge (main; the fork is put aside), then puts everything back.
-template <class F> void with_kb(KB& kb, F f) {
+// keep_scan: kb's conflict scan buckets stay (a grower's knowledge, whose every change goes through changed(): its next
+// commit's scan re-evaluates only the buckets that commit touched).
+template <class F> void with_kb(KB& kb, F f, bool keep_scan = false) {
   KB fork = std::move(g_fork);
   const bool had = g_has_fork;
   g_fork = KB(); g_has_fork = false;
   std::swap(g_kb, kb);
-  changed(g_kb);
+  changed(g_kb, !keep_scan);
   f();
   std::swap(g_kb, kb);
   g_fork = std::move(fork); g_has_fork = had;
   changed(g_kb);
+  if (keep_scan) changed(kb, false);
 }
 // Knowledge that lives in one workspace is reasoned over in that workspace (a FineWeb-Edu source alone reasons in
 // "fineweb", not in main, where none of its statements would count); knowledge across workspaces, in main.

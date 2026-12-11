@@ -532,7 +532,7 @@ struct Scan;
 struct ScanState;
 struct EdgeJudgment;
 // Derived structures that hold pointers into a KB's own facts and edges. A copy of the KB (fork, merge) starts without them,
-// since its pointers would be the original's.
+// since its pointers would be the original's; a move keeps them (the same facts and edges in memory).
 struct Derived {
   std::shared_ptr<const Guards> guards;
   std::shared_ptr<const Scan> scan;       // the conflict scan of the current facts
@@ -543,6 +543,8 @@ struct Derived {
   Derived() = default;
   Derived(const Derived&) {}
   Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); return *this; }
+  Derived(Derived&&) = default;
+  Derived& operator=(Derived&&) = default;
 };
 // A knowledge base's instance: new for every KB made or copied (a reset, a fork), kept by a move (the same facts in memory).
 // Plans and readbacks that point into a KB's facts are keyed by it, so a KB rebuilt with the same content is never mistaken
@@ -598,8 +600,9 @@ struct KB {
 };
 // Every change to facts, edges or names goes through here, so derived structures never outlive what they were built from.
 // (Copies, as fork and merge make, may keep them: they describe the same content.)
-// names: entity names may have changed (an alias), which every conflict depends on; otherwise only facts and edges were added
-// or retired, and the conflict scan re-evaluates just the buckets they touch.
+// names: entity names may have changed in facts no one listed (a bucket's conflicts read its facts' names): every bucket is
+// found again. Otherwise facts and edges were added or retired, or an alias pass listed the facts it renamed (renamed_fact),
+// and the conflict scan re-evaluates just the buckets they are in.
 void changed(KB& kb, bool names = true) {
   kb.graphs.clear(); kb.d.guards.reset(); kb.d.scan.reset(); kb.d.current_ids.reset(); kb.d.edges.reset(); kb.d.mentions.reset();
   if (names) kb.d.scan_state.reset();
@@ -742,6 +745,7 @@ void note_any(KB& kb, const std::string& k, const std::string& name) {
 }
 void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts);
 void merged_names(KB& kb, const std::string& name, const std::vector<std::string>& merged);
+void renamed_fact(KB& kb, uint32_t i);
 // The base of a typed name, normalized ("Checkout Service" -> "checkout"; "" for a name without a type word).
 std::string norm_base(const std::string& name) {
   std::string b = canon_base(name);
@@ -846,6 +850,7 @@ void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::strin
       for (auto& a : f.actors) if (kb.ent_ctx.count(a.name)) fix(a.name);
     }
     for (auto& e : kb.edges) if (e.ctx == ctx) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
+    kb.d.scan_state.reset();  // this pass does not say which facts it renamed: every bucket is found again
     merged_names(kb, name, merged);
     return;
   }
@@ -918,6 +923,7 @@ void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::strin
     if (it == kb.canon.end() || it->second == e) return;
     if (!apply) { again.insert(k); return; }
     e = it->second;
+    if (fact) renamed_fact(kb, i);
     const std::string k2 = ck(ctx, norm(e));
     (fact ? ai.fact_at : ai.edge_at)[k2].push_back(i);
     auto n = kb.canon.find(k2);
@@ -943,7 +949,7 @@ void merged_names(KB& kb, const std::string& name, const std::vector<std::string
     if (v != kb.versions.end()) { for (auto& x : v->second) { auto& vs = kb.versions[name]; if (std::find(vs.begin(), vs.end(), x) == vs.end()) vs.push_back(x); } kb.versions.erase(v); }
     kb.ent_ctx.erase(a);
   }
-  changed(kb);
+  changed(kb, false);  // a bucket's conflicts read only its facts' names: the passes list the facts they renamed (renamed_fact)
 }
 
 std::string q(const std::string& s) { return "\"" + esc(s) + "\""; }
@@ -1469,7 +1475,11 @@ struct ScanState {
   std::unordered_map<Key128, Bucket, Key128Hash> buckets;
   size_t nfacts = 0;         // facts the buckets account for
   std::vector<int> retired;  // facts made non-current since
+  std::vector<int> renamed;  // facts it accounts for whose entity names an alias pass changed since: their buckets are found again
 };
+void renamed_fact(KB& kb, uint32_t i) {  // an alias pass changed a fact's entity names: its bucket's pairs are compared again
+  if (kb.d.scan_state && i < kb.d.scan_state->nfacts) kb.d.scan_state->renamed.push_back((int)i);
+}
 void retire(KB& kb, size_t i) {  // called by add_record before it numbers the new version (kb.seq + 1)
   kb.facts[i].current = false;
   kb.facts[i].until = kb.seq + 1;
@@ -1494,6 +1504,13 @@ const Scan& scan(KB& kb) {
     auto pos = std::lower_bound(m.begin(), m.end(), i);
     if (pos != m.end() && *pos == i) { m.erase(pos); dirty.insert(it->first); }
   }
+  for (int i : st->renamed) {  // still in the bucket its skeleton names (a name is no part of it), if any
+    const Fact& f = kb.facts[i];
+    if (!f.sk_ok) continue;
+    const Key128 k = key128(bucket_key(f));
+    if (st->buckets.count(k)) dirty.insert(k);
+  }
+  st->renamed.clear();
   for (size_t i = st->nfacts; i < kb.facts.size(); i++) {
     Fact& f = kb.facts[i];
     if (!f.current || f.kind == "caveat") continue;  // caveats are context, never compared

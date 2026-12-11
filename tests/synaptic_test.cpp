@@ -1093,6 +1093,58 @@ TEST("synaptic: native images: a compiler read back from its image (src/image.cp
   open.open_commit("x", 1);
   OK(!img::save_grower(open, image, why) && contains(why, "open"), why);
 }
+TEST("synaptic: a commit's reasoning follows the commit: a meaning group or lane whose fingerprint is the last commit's is carried, not made, and the conflict scan re-evaluates only the buckets the commit touched; every program is byte for byte the one written with every item made, with the same counts, in both profiles and every codec, and grown from an image") {
+  auto counts = [](const syn::Grower& g) {
+    const syn::Shape& c = g.counts;
+    return std::vector<size_t>{c.meanings, c.witnesses, c.current, c.attenuated, c.restated, c.corroborated, c.statement_witnesses, c.max_witnesses,
+                               c.single_witness, c.lanes, c.lane_witnesses, c.lane_fuses, c.path_fuses, c.entities, c.synapses, c.frames};
+  };
+  std::string why;
+  const std::vector<std::pair<std::string, std::vector<mm::Version>>> histories = {{"demo", demo()}, {"phrasings", syn::phrasing_versions()}, {"stress", syn::stress_versions(60, 12)}};
+  const std::vector<std::pair<int, syn::CodecReq>> opts = {{syn::LOSSLESS, {-1, -1, -1, -1}}, {syn::COMPACT, {-1, -1, -1, -1}}, {syn::COMPACT, {0, syn::FR_KEEP, 0, 0}}, {syn::COMPACT, {-1, syn::FR_DROP, -1, -1}}};
+  for (auto& [name, vs] : histories)
+    for (auto& [profile, req] : opts) {
+      const syn::Opt o = codec_opt(profile, req);
+      const std::string pn = name + " " + (profile == syn::LOSSLESS ? "lossless-full" : "synaptic-compact") + " " + syn::codec_json(syn::effective_codec(profile, req));
+      syn::g_follow = false;
+      const size_t made0 = syn::g_made_groups + syn::g_made_lanes, scans0 = syn::g_scans_followed + syn::g_scans_whole;
+      const syn::Grower full = syn::compile(vs, o);
+      EQN(syn::g_made_groups + syn::g_made_lanes, made0);  // nothing followed
+      EQN(syn::g_scans_followed + syn::g_scans_whole, scans0);  // every conflict scan over every bucket
+      syn::g_follow = true;
+      const size_t cg = syn::g_carried_groups, cl = syn::g_carried_lanes, mg = syn::g_made_groups, sk = syn::g_scans_followed, sw = syn::g_scans_whole;
+      const syn::Grower followed = syn::compile(vs, o);
+      OK(syn::g_scans_followed > sk && syn::g_scans_whole - sw == 1, pn + ": every commit's conflict scan but the first's went on from the last commit's buckets (" +
+                                                                 std::to_string(syn::g_scans_followed - sk) + " followed, " + std::to_string(syn::g_scans_whole - sw) + " whole)");
+      OK(followed.wire == full.wire, pn + ": the same program, " + std::to_string(followed.wire.size()) + " B and " + std::to_string(full.wire.size()) + " B");
+      OK(followed.ends == full.ends, pn + ": every commit's segment the same");
+      OK(counts(followed) == counts(full), pn + ": the same counts");
+      OK(syn::g_carried_groups > cg && syn::g_carried_lanes > cl, pn + ": groups and lanes carried (" + std::to_string(syn::g_carried_groups - cg) + ", " +
+                                                                    std::to_string(syn::g_carried_lanes - cl) + ")");
+      OK(syn::g_made_groups > mg, pn + ": groups made");
+      // Grown from an image half way: what it kept is in the image, and the program is the same.
+      std::vector<std::string> commits;
+      for (auto& v : vs) if (commits.empty() || commits.back() != v.commit) commits.push_back(v.commit);
+      std::vector<mm::Version> first, more;
+      for (auto& v : vs) ((size_t)(std::find(commits.begin(), commits.end(), v.commit) - commits.begin()) < commits.size() / 2 ? first : more).push_back(v);
+      const syn::Grower g1 = syn::compile(first, o);
+      OK(g1.follow.ok, pn + ": the memos kept");
+      std::string image;
+      OK(img::save_grower(g1, image, why), why);
+      syn::Grower g2;
+      OK(img::load_grower(image, std::string(g1.wire), g2, why), why);
+      OK(g2.follow.ok && g2.follow.groups.size() == g1.follow.groups.size() && g2.follow.lanes.size() == g1.follow.lanes.size(), pn + ": the memos read back");
+      OK(g1.kb.d.scan_state && g2.kb.d.scan_state && g2.kb.d.scan_state->buckets.size() == g1.kb.d.scan_state->buckets.size(), pn + ": the conflict scan's buckets kept and read back");
+      const size_t cg2 = syn::g_carried_groups, sw2 = syn::g_scans_whole, sk2 = syn::g_scans_followed;
+      { mm::Classical classical; for (auto& grp : syn::by_commit(more)) g2.add(grp); }
+      OK(g2.wire == full.wire, pn + ": grown from its image");
+      OK(syn::g_carried_groups > cg2, pn + ": the image's memos carried groups");
+      OK(syn::g_scans_whole == sw2 && syn::g_scans_followed > sk2, pn + ": the commits after the image went on from its buckets");
+    }
+  // A grower that took a whole state (resumed by replay) keeps no memos: its next commit makes every item.
+  syn::Grower g = syn::compile(demo(), syn::Opt());
+  OK(g.follow.ok, "a compiled grower keeps its memos");
+}
 TEST("synaptic: a merge compiles another program's registers onto a program, without text: each statement keeps its span hash and the frame it was first compiled with; taking one commit's versions it is the program compiled from their text, but for the metadata that counts the text's bytes") {
   const syn::Opt o = codec_opt(syn::COMPACT, {-1, -1, -1, -1});
   std::vector<std::string> commits;
