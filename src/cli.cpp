@@ -26,15 +26,17 @@
 //       demo | stress [ENTITIES]   the self-check over the demo | bounded dispatch at scale
 //       codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]   every codec variant over the same versions: bytes and
 //                              ratios, records, round trip and parity; exit 1 unless all hold
-//     ingest --store [--commit-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]
+//     ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]
 //            [--max-segment N] [--batch N] [FILE...|-]
 //                              stream documents in bounded memory (src/stream.cpp): each FILE (or stdin) is read 64 KiB at a
 //                              time, cut into parts of at most N bytes (65536) at the best boundary and each part analysed;
 //                              --index gets a line per part (its place in its document) and per document (bytes, lines,
 //                              parts, SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows or
 //                              /filter) and each row's text a document, R/<row_idx>.
-//       --store [--commit-bytes N]   each part is compiled into the branch's program as a version of its own ref, a commit
-//                              every N bytes of text (64 MiB) and at the end; --index gets each part's version
+//       --store [--commit-bytes N] [--shard-bytes N]   each part is compiled into the branch's program as a version of its
+//                              own ref, a commit every N bytes of text (64 MiB) and at the end; a new source goes to the
+//                              newest shard until it has taken --shard-bytes of sources (32 MiB), then to a new shard, and a
+//                              commit adds to one shard; --index gets each part's version
 //       --out FILE             no store: each part made a capsule, written as it is made (JSON Lines, or base64 wire lines
 //                              with --wire)
 //     verify-capsules FILE     a capsule stream (JSON Lines or base64 wire lines) read a line at a time, each capsule verified
@@ -51,10 +53,10 @@ const char* kUsage =
     "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
-    "          synprog export [--at V] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
+    "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
-    "          ingest --store [--commit-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]\n"
+    "          ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]\n"
     "                 [--max-segment N] [--batch N] [FILE...|-]\n"
     "          verify-capsules FILE | rehydrate FILE\n";
 
@@ -79,11 +81,11 @@ bool write_file(const std::string& path, const std::string& data) {
 int synprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const std::string sub = a[0];
   std::vector<std::string> pos;
-  std::string profile, at, pipe_cap, variants;
+  std::string profile, at, pipe_cap, variants, shard;
   bool as_json = false, runs = true;
   for (size_t i = 1; i < a.size(); i++) {
     const std::string& x = a[i];
-    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--max-pipeline-bytes" ? &pipe_cap : x == "--variants" ? &variants : nullptr;
+    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--max-pipeline-bytes" ? &pipe_cap : x == "--variants" ? &variants : x == "--shard" ? &shard : nullptr;
     if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
     else if (x == "--json") as_json = true;
     else if (x == "--no-runs") runs = false;
@@ -138,7 +140,8 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   }
   if (sub == "export" && pos.size() <= 1) {
     if (!profile.empty() && profile != "synaptic-compact") { err = "--profile: the store holds its program as synaptic-compact"; return 2; }
-    const std::string spec = at.empty() ? "{}" : "{\"at\":" + q(at) + "}";
+    if (!shard.empty() && (shard.find_first_not_of("0123456789") != std::string::npos || shard.size() > 9)) { err = "--shard takes a shard number"; return 2; }
+    const std::string spec = "{\"at\":" + q(at) + (shard.empty() ? "" : ",\"shard\":" + shard) + "}";
     const char* r = store_synprog_export(spec.c_str());
     if (!r) { err = store_error(); return 1; }
     return emit(r, pos.empty() ? "" : pos[0]);
@@ -188,7 +191,7 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
   stream::Options o;
   std::string out_path, index_path, ref;
   bool wire = false, rows = false, to_store = false;
-  uint64_t commit_bytes = 64ull << 20;
+  uint64_t commit_bytes = 64ull << 20, shard_bytes = g_shard_bytes;
   std::vector<std::string> inputs;
   for (size_t i = 0; i < a.size(); i++) {
     const std::string& f = a[i];
@@ -204,6 +207,7 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     else if (f == "--max-segment" && more) o.max_segment = (size_t)atoll(a[++i].c_str());
     else if (f == "--batch" && more) o.batch = (size_t)atoll(a[++i].c_str());
     else if (f == "--commit-bytes" && more) commit_bytes = (uint64_t)atoll(a[++i].c_str());
+    else if (f == "--shard-bytes" && more) shard_bytes = (uint64_t)atoll(a[++i].c_str());
     else if (f.size() > 1 && f[0] == '-' && f != "-") { err = "bad ingest option " + f + "\n" + kUsage; return 2; }
     else inputs.push_back(f);
   }
@@ -245,7 +249,7 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
   std::unique_ptr<StoreIngest> stored;
   size_t capsules = 0;
   if (to_store) {
-    stored.reset(new StoreIngest(o, commit_bytes, [&](const Ingested& x) {
+    stored.reset(new StoreIngest(o, commit_bytes, shard_bytes, [&](const Ingested& x) {
       on_part(x.part_ref, x.ref, x.doc, x.index, x.base_offset, x.base_line, x.bytes, x.last, x.commit, nullptr);
     }, on_doc));
     if (!stored->begin()) { if (fo) fclose(fo); if (fi) fclose(fi); err = store_error(); return 1; }
@@ -297,7 +301,7 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     for (auto& c : stored->commits()) commits += (commits.empty() ? "" : ",") + jquote(c);
     store_json = ",\"store\":{\"repo\":" + jquote(repo) + ",\"commits\":[" + commits + "],\"head\":" + (stored->head().empty() ? "null" : jquote(stored->head())) +
                  ",\"stored\":" + std::to_string(parts - stored->unchanged()) + ",\"unchanged\":" + std::to_string(stored->unchanged()) +
-                 ",\"commit_bytes\":" + std::to_string(commit_bytes) + "}";
+                 ",\"commit_bytes\":" + std::to_string(commit_bytes) + ",\"shard_bytes\":" + std::to_string(shard_bytes) + ",\"shards\":" + std::to_string(stored->shards()) + "}";
   }
   out = "{\"documents\":" + std::to_string(documents) + ",\"parts\":" + std::to_string(parts) + ",\"bytes\":" + std::to_string(bytes) +
         (rows ? ",\"answers\":" + std::to_string(answers) : "") + (to_store ? std::string() : ",\"capsules\":" + std::to_string(capsules) + ",\"encoding\":\"" + (wire ? "wire-base64" : "json") +

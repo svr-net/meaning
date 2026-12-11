@@ -1459,6 +1459,91 @@ std::string segment4(int kind, const std::string& body, const std::string& sbody
   const std::string spayload = sbody.empty() ? std::string() : deflate ? mm::z::deflate_dict(sdict, sbody) : sbody;
   return segment4_of(kind, body, payload, sbody, spayload, splice, chain4(prev, body, sbody));
 }
+// ---------------------------------------------------------------- a store's directory: a key index program
+// A store keeps its knowledge in shards (each a program of its own) and a directory (synprog/index): a program of profile
+// KEYS whose segments are key runs. Each commit appends one run: the version it made, then each source it stored, with its
+// SHA-1, the shard it went to and its bytes. Read in order, the runs give each source's latest SHA-1 and shard, each shard's
+// fill and the order of the versions, without reading a shard. A run is framed as a format 4 segment (tag, kind SEG_KEYS,
+// sizes, chain digest, payload, CRC-32) and deflated on its own (no dictionary), so it is read or skipped alone.
+enum : uint8_t { KEYS = 2 };      // the directory's profile
+enum : uint8_t { SEG_KEYS = 2 };  // its segments' kind
+struct DirEntry { std::string ref, sha1; uint32_t shard = 0; uint64_t bytes = 0; };
+struct DirRun { std::string version; std::vector<DirEntry> entries; };
+std::string dir_body(const DirRun& r) {
+  cap::Out o;
+  o.bytes(r.version);
+  o.u(r.entries.size());
+  for (auto& e : r.entries) {
+    o.bytes(e.ref);
+    if (mm::is_hex40(e.sha1)) { o.u(1); o.b += mm::unhex(e.sha1); }
+    else { o.u(0); o.bytes(e.sha1); }
+    o.u(e.shard);
+    o.u(e.bytes);
+  }
+  return o.b;
+}
+bool dir_run_of(const std::string& body, DirRun& r) {
+  cap::In in(body);
+  r = DirRun();
+  r.version = in.bytes();
+  const uint64_t n = in.u();
+  for (uint64_t k = 0; in.ok && k < n && in.i < body.size(); k++) {
+    DirEntry e;
+    e.ref = in.bytes();
+    const uint64_t hex = in.u();
+    if (hex == 1) {
+      if (in.i + 20 > body.size()) return false;
+      e.sha1 = mm::tohex(body.substr(in.i, 20));
+      in.i += 20;
+    } else e.sha1 = in.bytes();
+    e.shard = (uint32_t)in.u();
+    e.bytes = in.u();
+    r.entries.push_back(std::move(e));
+  }
+  return in.ok && r.entries.size() == n && in.i == body.size();
+}
+// Walks a directory's frames: each run's payload (and its chain digest), checked by its CRC-32. false: not a directory.
+bool dir_frames(const std::string& w, std::string& why, const std::function<bool(const std::string& payload, uint64_t blen, uint64_t digest)>& each) {
+  if (w.size() < 12 || w.compare(0, 4, "SYNP") != 0 || get32(w, 8) != mm::crc32(w, 8)) { why = "not a store directory (bad header)"; return false; }
+  if ((unsigned char)w[5] != KEYS || (unsigned char)w[4] != kVersion) { why = "not a store directory (profile " + std::to_string((unsigned char)w[5]) + ")"; return false; }
+  for (size_t at = 12; at < w.size();) {
+    const std::string n = "directory run " + std::to_string(at);
+    if ((unsigned char)w[at] != 0x53 || at + 2 > w.size() || (unsigned char)w[at + 1] != SEG_KEYS) { why = n + ": bad run tag"; return false; }
+    cap::In in(w, at + 2);
+    const uint64_t blen = in.u(), plen = in.u(), splice = in.u(), sblen = in.u(), splen = in.u();
+    if (!in.ok || splice || sblen || splen || blen > (uint64_t)256 << 20 || in.i + 8 + plen + 4 > w.size()) { why = n + ": bad run header"; return false; }
+    const size_t end = in.i + 8 + (size_t)plen + 4;
+    if (get32(w, end - 4) != mm::crc32(w.substr(at, end - 4 - at), end - 4 - at)) { why = n + ": checksum mismatch (CRC-32): the directory is damaged"; return false; }
+    if (!each(w.substr(in.i + 8, (size_t)plen), blen, get64(w, in.i))) return false;
+    at = end;
+  }
+  return true;
+}
+// Appends a run to a directory's bytes (an empty one is begun with its header).
+bool dir_append(std::string& w, const DirRun& r, std::string& why) {
+  if (w.empty()) w = header(KEYS, F_DEFLATE, kVersion, 0);
+  uint64_t prev = fnv(w.substr(0, 12));
+  if (!dir_frames(w, why, [&](const std::string&, uint64_t, uint64_t d) { prev = d; return true; })) return false;
+  const std::string body = dir_body(r);
+  w += segment4_of(SEG_KEYS, body, mm::z::deflate_dict(std::string(), body), std::string(), std::string(), 0, chain4(prev, body, std::string()));
+  return true;
+}
+// Every run of a directory, in order, each inflated, its chain digest checked and decoded.
+bool dir_read(const std::string& w, std::vector<DirRun>& runs, std::string& why) {
+  runs.clear();
+  if (w.empty()) return true;
+  uint64_t prev = fnv(w.substr(0, 12));
+  return dir_frames(w, why, [&](const std::string& payload, uint64_t blen, uint64_t d) {
+    std::string body;
+    const std::string n = "directory run " + std::to_string(runs.size() + 1);
+    if (!mm::z::inflate_dict(payload, std::string(), body, (size_t)blen, why)) { why = n + ": " + why; return false; }
+    if (body.size() != blen || chain4(prev, body, std::string()) != d) { why = n + ": chain digest mismatch"; return false; }
+    prev = d;
+    runs.emplace_back();
+    if (!dir_run_of(body, runs.back())) { why = n + ": bad entries"; return false; }
+    return true;
+  });
+}
 // Format 4: a segment's sources apart from its other ops. They are one run of new items (their keys sort together); splice:
 // where they stood.
 void split_sources(std::vector<Ins>& v, std::vector<Ins>& src, size_t& splice) {
@@ -1523,6 +1608,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   c.version = (unsigned char)w[4]; c.profile = (unsigned char)w[5]; c.flags = (unsigned char)w[6];
   if (get32(w, 8) != mm::crc32(w, 8)) { why = "header checksum mismatch: the program is damaged"; return false; }
   if (c.version < 1 || c.version > kVersion) { why = "synaptic program version " + std::to_string(c.version) + " is not supported (this build reads 1 to " + std::to_string(kVersion) + ")"; return false; }
+  if (c.profile == 2) { why = "a store's directory (its key index), not a program of meanings"; return false; }
   if (c.profile > COMPACT) { why = "unknown synaptic profile " + std::to_string(c.profile); return false; }
   if (c.flags & ~F_DEFLATE || (c.version < 3 && w[7] != 0)) { why = "bad synaptic header (unknown flags)"; return false; }
   if (c.version < 3) c.codec = implied_codec(c.version, c.profile);

@@ -141,8 +141,8 @@ export async function loadMeaning(opts = {}) {
       }),
       // A source's latest register (with its statement table), or null.
       get: ref => on(branch, () => { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); }),
-      // The branch's program (src/synaptic.cpp) as git holds it: exportProgram({ at }) -> its envelope (at: a version or commit
-      // the branch reaches; its head by default). importProgram(source) takes a program (.synprog bytes, base64 or an
+      // The branch's program (src/synaptic.cpp) as git holds it: exportProgram({ at, shard }) -> its envelope (at: a version or
+      // commit the branch reaches; its head by default; shard: which of its shard programs, needed when it has several). importProgram(source) takes a program (.synprog bytes, base64 or an
       // envelope; string, bytes, stream or iterable, as put) onto the branch: an empty one, or one whose program it extends,
       // each segment it lacks a commit -> { imported, unchanged, segments, commit, from }. program(op, source) reads one
       // without storing it: 'inspect', 'run:<mode>', 'verify' (against the branch) or 'load' (the reasoner's resident program,

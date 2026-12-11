@@ -292,10 +292,11 @@ TEST("store: the real git CLI reads the repository: each commit holds the progra
   EQN(atol(GIT(r, "rev-list", "--count", "HEAD").c_str()), n);
   EQS(GIT(r, "log", "--format=%s", "-1", "--grep", "^meaning: builtin-a$"), "meaning: builtin-a");
   const auto files = lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD"));
-  EQN(files.size(), n + 1);  // synprog/header and one segment per commit
-  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.back(), "synprog/header");
+  EQN(files.size(), 2 * n + 2);  // synprog/header and one segment per commit; its directory (synprog/index/): a header and a run per commit
+  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(n), "synprog/header");
+  EQS(files.at(n + 1), "synprog/index/00000001.seg"); EQS(files.back(), "synprog/index/header");
   EQS(GIT(r, "ls-tree", "--name-only", "HEAD"), "synprog");
-  EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), n);  // the commit before: one segment less, the same blobs
+  EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), 2 * n);  // the commit before: one segment and one run less, the same blobs
   EQS(GIT(r, "rev-parse", "HEAD:synprog/00000003.seg"), GIT(r, "rev-parse", "HEAD~1:synprog/00000003.seg"));
   // Every commit names its version.
   EQN(nonempty(GIT(r, "rev-list", "HEAD", "--grep", "^version: [0-9a-f]\\{40\\}$")).size(), n);
@@ -1234,7 +1235,7 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
   EQS(S(s, "head"), version_in(d, "HEAD"));
   EQS(commits.a.back().s, S(s, "head"));
   EQN(std::stoul(GIT(d, "rev-list", "--count", "HEAD")), commits.a.size());
-  EQN(lines(GIT(d, "ls-tree", "-r", "--name-only", "HEAD")).size(), commits.a.size() + 1);  // a segment per commit
+  EQN(lines(GIT(d, "ls-tree", "-r", "--name-only", "HEAD")).size(), 2 * commits.a.size() + 2);  // a segment and a directory run per commit
   GIT(d, "fsck", "--strict");
   OK(re(GIT(d, "log", "-1", "--format=%s", "HEAD~1"), "^meaning: [0-9]+ sources: arch#p[0-9]{5} \\.\\. arch#p[0-9]{5}$"));
   // Each part is a version of its own ref: its register has the part's SHA-1 and bytes, at its commit's version.
@@ -1290,6 +1291,169 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
   EQN(store_ingest_begin("[1]"), -1);
   close();
   GIT(d, "fsck", "--strict");
+  rm(d);
+}
+
+// Each source's latest register as list gives it, without what names its version (two stores commit the same sources as
+// different versions): ref, SHA-1, bytes, lines and statements.
+std::vector<std::string> source_rows(const std::vector<J>& rows) {
+  std::vector<std::string> o;
+  for (auto& r : rows) o.push_back(S(r, "ref") + " " + S(r, "sha1") + " " + std::to_string((long)D(r, "bytes")) + " " + std::to_string((long)D(r, "lines")) + " " + std::to_string((long)D(r, "statements")));
+  return o;
+}
+// A git diff's paths between two revisions.
+std::vector<std::string> changed(const std::string& dir, const std::string& from, const std::string& to) { return nonempty(GIT(dir, "diff", "--name-only", from, to)); }
+// The shards paths are in ("" for shard 0, "s000k" for shard k), the directory's left out.
+std::set<std::string> shards_in(const std::vector<std::string>& paths) {
+  std::set<std::string> o;
+  for (auto& p : paths) {
+    if (p.compare(0, 14, "synprog/index/") == 0) continue;
+    const size_t a = p.find('/'), b = p.find('/', a + 1);
+    o.insert(b == std::string::npos ? "" : p.substr(a + 1, b - a - 1));
+  }
+  return o;
+}
+bool has_path(const std::vector<std::string>& v, const std::string& x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+std::string joined(const std::vector<std::string>& v) { return join(v, "\n"); }
+
+TEST("store: shards: past its budget a branch keeps its sources in shard programs of their own, routed by its directory; a write compiles one shard; reads, what-if, merge, programs out and a reopen answer as one shard does") {
+  const std::string one = tmp("meaning-shard-one-"), many = tmp("meaning-shard-many-");
+  std::vector<std::pair<std::string, std::string>> docs(DOCS().begin(), DOCS().end());
+  uint64_t total = 0;
+  for (auto& d : docs) total += d.second.size();
+  const uint64_t budget = total / 5 + 1;  // about five shards
+  // The same documents into one shard and into several.
+  OK(open(one), err());
+  J s1 = ingest(docs, "{\"max_segment\":2048}");
+  EQN(D(s1, "shards"), 1);
+  const auto rows1 = source_rows(list());
+  const std::string stats1 = jstr(reason_load()), viol1 = jstr(R("violations"));
+  close();
+  OK(open(many), err());
+  J sn = ingest(docs, "{\"max_segment\":2048,\"shard_bytes\":" + std::to_string(budget) + "}");
+  const size_t shards = (size_t)D(sn, "shards");
+  OK(shards >= 4 && shards <= 7, jstr(sn));
+  EQN(D(sn, "stored"), D(s1, "stored")); EQN(D(sn, "shard_bytes"), budget);
+  EQN(at(sn, "commits").a.size(), shards);  // a commit adds to one shard: the shard's switch closes it
+  GIT(many, "fsck", "--strict");
+  // The tree: shard 0 is synprog/ itself, shard k synprog/s000k/, the directory synprog/index/; each a header and its segments.
+  const auto files = lines(GIT(many, "ls-tree", "-r", "--name-only", "HEAD"));
+  for (size_t k = 1; k < shards; k++) {
+    char sh[32];
+    snprintf(sh, sizeof sh, "synprog/s%04zu/", k);
+    OK(has_path(files, std::string(sh) + "header") && has_path(files, std::string(sh) + "00000001.seg"), sh);
+  }
+  OK(has_path(files, "synprog/header") && has_path(files, "synprog/00000001.seg") && has_path(files, "synprog/index/header"), GIT(many, "ls-tree", "-r", "--name-only", "HEAD"));
+  EQN(files.size(), 3 * shards + 1);  // each shard's header and segment; the directory's header and a run per commit
+  // Reads: the same sources, the same knowledge, the same violations.
+  EQS(joined(source_rows(list())), joined(rows1));
+  for (auto& r : list()) EQS(S(get(S(r, "ref")), "sha1"), S(r, "sha1"), S(r, "ref"));
+  EQS(jstr(reason_load()), stats1);
+  EQS(jstr(R("violations")), viol1);
+  // A source's new version goes to its shard, a new source to the newest shard: each write adds one segment and one run.
+  const std::string first = S(list().front(), "ref"), last = S(list().back(), "ref");
+  OK(is_id(put(first, "Ledger DB depends on Archive Store. Archive Store uses Tape Library.")));
+  auto c1 = changed(many, "HEAD~1", "HEAD");
+  EQN(c1.size(), 2, join(c1, " "));  // a segment of its shard and a run of the directory
+  EQN(shards_in(c1).size(), 1, join(c1, " "));
+  for (auto& f : c1) OK(re(f, "^synprog/(s[0-9]{4}/|index/)?0000000[0-9]\\.seg$"), f);
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API.")));
+  auto c2 = changed(many, "HEAD~1", "HEAD");
+  EQN(shards_in(c2).size(), 1, join(c2, " "));  // the newest shard (or a new one past the budget)
+  OK(!shards_in(c2).count(""), join(c2, " "));
+  EQS(put("zz-new", "Ledger DB depends on Billing API."), "unchanged");
+  EQN(log(first).size(), 2); EQN(log("zz-new").size(), 1);
+  // The same writes on one shard: the same sources and knowledge.
+  OK(open(one), err());
+  OK(is_id(put(first, "Ledger DB depends on Archive Store. Archive Store uses Tape Library.")));
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API.")));
+  const auto rows2 = source_rows(list());
+  const std::string stats2 = jstr(reason_load());
+  // What-if and merge: a branch that changes sources in two shards and adds one.
+  EQS(branch("b"), version_in(one, "HEAD"));
+  OK(is_id(put(last, "Archive Store depends on Ledger DB.", "b")));
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API v2.", "b")));
+  OK(is_id(put("zz-branch", "Billing API uses Ledger DB.", "b")));
+  const J w1 = whatif("b");
+  const J m1 = merge("b", true);
+  EQ(at(m1, "merged"), "true");
+  const auto rows3 = source_rows(list());
+  const std::string stats3 = jstr(reason_load());
+  close();
+  OK(open(many), err());
+  EQS(joined(source_rows(list())), joined(rows2));
+  EQS(jstr(reason_load()), stats2);
+  EQS(branch("b"), version_in(many, "HEAD"));
+  OK(is_id(put(last, "Archive Store depends on Ledger DB.", "b")));
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API v2.", "b")));
+  OK(is_id(put("zz-branch", "Billing API uses Ledger DB.", "b")));
+  const J wn = whatif("b");
+  for (const char* k : {"sources", "conflicts", "ahead", "behind", "violations", "touched", "impact", "mergeable"}) EQS(jstr(at(wn, k)), jstr(at(w1, k)), k);
+  const J mn = merge("b", true);
+  EQ(at(mn, "merged"), "true"); EQN(D(mn, "taken"), D(m1, "taken"));
+  EQS(joined(source_rows(list())), joined(rows3));
+  EQS(jstr(reason_load()), stats3);
+  EQN(lines(GIT(many, "rev-list", "--parents", "-n", "1", "HEAD"))[0].size(), 3 * 40 + 2);  // two parents
+  GIT(many, "fsck", "--strict");
+  // Programs out: a shard at a time (named when there are several), each verified against the branch's shard.
+  OK(starts(syn_export(), "error: the branch has "), syn_export());
+  const size_t now = (size_t)D(parse(syn_export("{\"shard\":0}")), "shards");
+  OK(now >= shards, std::to_string(now));
+  for (size_t k = 0; k < now; k++) {
+    const std::string env = syn_export("{\"shard\":" + std::to_string(k) + "}");
+    EQN(D(parse(env), "shard"), k);
+    const J v = syn_read("verify", program_bytes(env));
+    EQ(at(v, "ok"), "true", jstr(v)); EQN(D(v, "shard"), k);
+  }
+  OK(starts(syn_export("{\"shard\":" + std::to_string(now) + "}"), "error: no shard"), "");
+  // A program is imported into a branch of one shard only.
+  const J imp = import_(program_bytes(syn_export("{\"shard\":0}")));
+  OK(starts(jstr(imp), "\"error: the branch has "), jstr(imp));
+  // Reopened: the same.
+  close();
+  OK(open(many), err());
+  EQS(joined(source_rows(list())), joined(rows3));
+  EQS(jstr(reason_load()), stats3);
+  EQS(put(last, "Archive Store depends on Ledger DB."), "unchanged");
+  close();
+  rm(one); rm(many);
+}
+
+TEST("store: shards: a store written before its directory reads its sources from shard 0, and its next commit writes the directory whole") {
+  const std::string d = tmp("meaning-no-dir-");
+  OK(open(d), err());
+  for (const char* r : {"a", "b", "c"}) OK(is_id(put(r, std::string("Service ") + r + " depends on Service Z.")), r);
+  const auto before = source_rows(list());
+  const std::string stats = jstr(reason_load());
+  close();
+  // The same program without synprog/index/, as a store before the directory wrote it.
+  const std::string sh = "cd " + shq(d) + " && t=$(git ls-tree HEAD:synprog | grep -v 'index$' | git mktree) && r=$(printf '040000 tree %s\\tsynprog\\n' $t | git mktree)"
+                         " && c=$(git -c user.name=e2e -c user.email=e2e@localhost commit-tree $r -p HEAD -m 'meaning: before the directory') && git update-ref HEAD $c";
+  EQN(system(sh.c_str()), 0);
+  EQS(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"), "00000001.seg\n00000002.seg\n00000003.seg\nheader");
+  OK(open(d), err());
+  EQS(joined(source_rows(list())), joined(before));
+  EQS(jstr(reason_load()), stats);
+  EQS(put("b", "Service b depends on Service Z."), "unchanged");
+  OK(is_id(put("d", "Service d depends on Service Z.")));
+  EQN(lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog/index")).size(), 5);  // the three versions before it, then its own
+  EQN(log("a").size(), 1); EQN(list().size(), 4);
+  close();
+  GIT(d, "fsck", "--strict");
+  // The directory is a .synprog of its own profile: no program of meanings, so it is neither run nor imported.
+  syn::DirRun run;
+  run.version = std::string(40, 'a');
+  run.entries.push_back({"x", std::string(40, 'b'), 3, 7});
+  std::string w, why;
+  OK(syn::dir_append(w, run, why), why);
+  std::vector<syn::DirRun> back;
+  OK(syn::dir_read(w, back, why), why);
+  EQN(back.size(), 1); EQS(back[0].entries[0].ref, "x"); EQN(back[0].entries[0].shard, 3); EQN(back[0].entries[0].bytes, 7);
+  syn::Container c;
+  OK(!syn::unframe(w, c, why, false, false) && re(why, "directory"), why);
+  OK(open(d), err());
+  OK(re(jstr(import_(w)), "directory"), jstr(import_(w)));
+  close();
   rm(d);
 }
 
