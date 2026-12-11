@@ -10,7 +10,6 @@
 #include <map>
 #include <set>
 #include <memory>
-#include <mutex>
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
@@ -48,11 +47,9 @@ inline bool at(uint32_t x, int i) { return x >> i & 1; }
 // Lanes: the QPU pipeline (src/qpipe.cpp) records the decisions of one reasoning pass, each with the input bits, the classical
 // output and the two records (facts) it read, and replays them on the GPU in one batch. Off (null) except while it records.
 struct Lane { Kernel k; uint32_t bits, out, aux; const void *a, *b, *c; long lo = 0, hi = 0; };  // lo, hi: a pair's shared version span (history)
-std::vector<Lane>* lanes = nullptr;
-std::mutex lane_mu;
+actor::Log<Lane>* lanes = nullptr;  // lock-free: the kernels that reason append to it
 inline void lane(Kernel k, uint32_t bits, uint32_t out, const void* a, const void* b, uint32_t aux = 0, const void* c = nullptr, long lo = 0, long hi = 0) {
-  std::lock_guard<std::mutex> lock(lane_mu);
-  lanes->push_back({k, bits, out, aux, a, b, c, lo, hi});
+  lanes->push({k, bits, out, aux, a, b, c, lo, hi});
 }
 }  // namespace qr
 struct KB;
@@ -80,9 +77,9 @@ struct J {
   std::vector<J> a;
   std::vector<std::pair<std::string, J>> o;
   const J& at(const char* k) const {
-    static const J none;
     for (auto& p : o) if (p.first == k) return p.second;
-    return none;
+    static actor::Lazy<const J> none;
+    return none([] { return J(); });
   }
 };
 
@@ -227,7 +224,8 @@ std::vector<std::string> words(const std::string& s) {
 }
 
 std::string abbr(const std::string& w) {
-  static const std::map<std::string, std::string> m = {{"svc", "service"}, {"srv", "service"}, {"db", "database"}, {"config", "configuration"}};
+  static actor::Lazy<const std::map<std::string, std::string>> m_;
+  const std::map<std::string, std::string>& m = m_([] { return std::map<std::string, std::string>{{"svc", "service"}, {"srv", "service"}, {"db", "database"}, {"config", "configuration"}}; });
   auto it = m.find(w);
   return it == m.end() ? w : it->second;
 }
@@ -240,7 +238,8 @@ std::string norm(const std::string& s) {
 }
 
 bool is_neg(const std::string& w) {
-  static const std::set<std::string> n = {"not", "never", "no", "cannot", "can't", "isn't", "aren't", "won't", "doesn't", "don't", "without"};
+  static actor::Lazy<const std::set<std::string>> n_;
+  const std::set<std::string>& n = n_([] { return std::set<std::string>{"not", "never", "no", "cannot", "can't", "isn't", "aren't", "won't", "doesn't", "don't", "without"}; });
   return n.count(w) > 0;
 }
 
@@ -264,9 +263,12 @@ bool time_token(const std::vector<std::string>& w, size_t i) {
   return false;
 }
 Skel skeleton(const std::string& text, const Scope& sc = Scope()) {
-  static const std::set<std::string> filler = {"now", "currently", "still", "today", "presently", "anymore"};
-  static const std::set<std::string> envw = {"production", "prod", "staging", "preprod", "pre", "sandbox", "canary", "qa", "uat", "environment", "env"};
-  static const std::set<std::string> prep = {"in", "on", "for", "at", "during", "across", "within", "from", "since", "until", "between", "and", "to", "of"};
+  static actor::Lazy<const std::set<std::string>> filler_;
+  const std::set<std::string>& filler = filler_([] { return std::set<std::string>{"now", "currently", "still", "today", "presently", "anymore"}; });
+  static actor::Lazy<const std::set<std::string>> envw_;
+  const std::set<std::string>& envw = envw_([] { return std::set<std::string>{"production", "prod", "staging", "preprod", "pre", "sandbox", "canary", "qa", "uat", "environment", "env"}; });
+  static actor::Lazy<const std::set<std::string>> prep_;
+  const std::set<std::string>& prep = prep_([] { return std::set<std::string>{"in", "on", "for", "at", "during", "across", "within", "from", "since", "until", "between", "and", "to", "of"}; });
   std::vector<std::string> w = words(text);
   std::vector<bool> drop(w.size(), false);
   auto mark = [&](const std::string& phrase) {  // every occurrence of the phrase's word sequence
@@ -329,15 +331,53 @@ const long kForever = LONG_MAX;  // until: never retired (long is 32 bits in was
 // A short value many statements share (a kind, status, date, source, commit, context, modality or negation): each distinct
 // value is kept once, for the life of the process, and a statement holds a pointer to it (8 bytes, where a string is 32 and
 // its own copy). It reads as the string it holds; two atoms are equal when they point to the same value.
+// The values are interned without a lock: in insert-only tables whose slots each go once from empty to a value by
+// compare-exchange. A value probes its table's slots in a fixed order from its hash and, past kProbe slots holding other
+// values, goes on to the next table (twice the size, installed by compare-exchange the first time one is needed). A slot is
+// never emptied, so two threads interning one value walk the same slots, find the same ones taken, and meet at one: each
+// value is kept exactly once, whichever thread is first.
 class Atom {
   const std::string* p_;
+  struct Value { size_t h; std::string s; };
+  struct Table {
+    size_t cap;
+    std::atomic<const Value*>* slot;
+    std::atomic<Table*> next{nullptr};
+    explicit Table(size_t c) : cap(c), slot(new std::atomic<const Value*>[c]) { for (size_t i = 0; i < c; i++) slot[i].store(nullptr, std::memory_order_relaxed); }
+  };
+  static constexpr size_t kProbe = 64;
+  static inline const std::string kNone{};               // the empty value (made before main)
+  static inline std::atomic<Table*> first_{nullptr};     // the first table, installed by compare-exchange on first use
+  static Table* first() {
+    Table* t = first_.load(std::memory_order_acquire);
+    if (t) return t;
+    Table* fresh = new Table((size_t)1 << 16);
+    if (first_.compare_exchange_strong(t, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) return fresh;
+    delete[] fresh->slot;
+    delete fresh;
+    return t;
+  }
   static const std::string* intern(const std::string& s) {
-    static const std::string none;
-    if (s.empty()) return &none;
-    static std::mutex mu;
-    static auto* pool = new std::unordered_set<std::string>();
-    std::lock_guard<std::mutex> lock(mu);
-    return &*pool->insert(s).first;
+    if (s.empty()) return &kNone;
+    const size_t h = std::hash<std::string>()(s);
+    Value* mine = nullptr;
+    for (Table* t = first();;) {
+      for (size_t k = 0, i = h & (t->cap - 1); k < kProbe; k++, i = (i + 1) & (t->cap - 1)) {
+        const Value* v = t->slot[i].load(std::memory_order_acquire);
+        if (!v) {
+          if (!mine) mine = new Value{h, s};
+          if (t->slot[i].compare_exchange_strong(v, mine, std::memory_order_acq_rel, std::memory_order_acquire)) return &mine->s;
+        }
+        if (v->h == h && v->s == s) { delete mine; return &v->s; }  // v: the value in the slot (another thread's, if it won)
+      }
+      Table* n = t->next.load(std::memory_order_acquire);
+      if (!n) {
+        Table* fresh = new Table(t->cap * 2);
+        if (t->next.compare_exchange_strong(n, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) n = fresh;
+        else { delete[] fresh->slot; delete fresh; }
+      }
+      t = n;
+    }
   }
  public:
   Atom() : p_(intern(std::string())) {}
@@ -394,7 +434,11 @@ class ScopeRef {
     p_ = none ? nullptr : std::make_shared<const Scope>(s);
     return *this;
   }
-  const Scope& get() const { static const Scope none; return p_ ? *p_ : none; }
+  const Scope& get() const {
+    if (p_) return *p_;
+    static actor::Lazy<const Scope> none;
+    return none([] { return Scope(); });
+  }
   operator const Scope&() const { return get(); }
   const Scope* operator->() const { return &get(); }
   const std::string& operator->*(std::string Scope::*d) const { return get().*d; }
@@ -1132,7 +1176,10 @@ Sel query(KB& kb, const QueryArgs& a) {
 
 // Op timers for the page's performance diagnostics.
 struct OpStat { uint64_t calls = 0, ns = 0, msgs = 0, launches = 0; };  // msgs: helper actors scheduled
-std::map<std::string, OpStat>& opstats() { static std::map<std::string, OpStat> m; return m; }
+std::map<std::string, OpStat>& opstats() {
+  static actor::Lazy<std::map<std::string, OpStat>> m;
+  return m([] { return std::map<std::string, OpStat>(); });
+}
 struct Timer {
   const char* name;
   std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
@@ -1654,32 +1701,59 @@ void supersessions_out(KB& kb, const std::string& after_arg, const std::string& 
     if (blk.size() >= 65536) { out(blk); blk.clear(); }
   };
   auto hard = [&](const std::string& r) { if (hard_rows) hard_rows(r); row(r); };
-  // Only the active workspace's (see KB::active_ws), as in audit.
+  // A list's rows: those of the active workspace (see KB::active_ws, as in audit) are picked here, then made a block at a
+  // time in one fused launch (a row reads only its own statements) and taken in order.
+  auto rows = [&](size_t n, const std::function<bool(size_t)>& in, const std::function<std::string(size_t)>& make, const std::function<void(const std::string&)>& take) {
+    std::vector<size_t> at;
+    for (size_t i = 0; i < n; i++) if (in(i)) at.push_back(i);
+    const size_t block = 1024;
+    for (size_t a = 0; a < at.size(); a += block) {
+      const size_t z = std::min(at.size(), a + block);
+      const auto part = actor::parallel_map<std::string>(z - a, 64, [&](size_t k) { return make(at[a + k]); });
+      for (auto& r : part) take(r);
+    }
+  };
   list("{\"supersedes\":[");
-  for (auto e : s.edges)
-    if (in_ws(kb, e->ctx)) row("{\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"evidence\":" + ev(*e) + "}");
+  rows(s.edges.size(), [&](size_t i) { return in_ws(kb, s.edges[i]->ctx); }, [&](size_t i) {
+    const Edge* e = s.edges[i];
+    return "{\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"evidence\":" + ev(*e) + "}";
+  }, row);
   blk += "],\"stale\":" + strs(s.stale);
   list(",\"hard\":[");
-  for (auto e : s.edges)
-    if (in_ws(kb, e->ctx))
-      hard("{\"kind\":\"explicit\",\"entities\":" + strs({e->obj}) + ",\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"superseding_commit\":" + q(e->commit) + ",\"evidence\":" + ev(*e) + "}");
-  for (auto& x : sc.overrides)
-    if (in_ws(kb, x.newer->ctx)) hard("{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
-                   ",\"newer\":" + side(x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
-  for (auto& r : sc.retractions)
-    if (in_ws(kb, r.newer->ctx)) hard("{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
-                   ",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"older\":" + (r.older_fact ? side(r.older_fact) : ev(*r.older)) +
-                   ",\"newer\":" + (r.newer_fact ? side(r.newer_fact) : ev(*r.newer)) + ",\"superseding_commit\":" + q(r.newer->commit) + "}");
-  for (auto& x : owner_changes(kb))
-    if (in_ws(kb, x.newer->ctx)) hard("{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
-                   "},\"older\":" + ev(*x.older) + ",\"newer\":" + ev(*x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
+  rows(s.edges.size(), [&](size_t i) { return in_ws(kb, s.edges[i]->ctx); }, [&](size_t i) {
+    const Edge* e = s.edges[i];
+    return "{\"kind\":\"explicit\",\"entities\":" + strs({e->obj}) + ",\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"superseding_commit\":" + q(e->commit) + ",\"evidence\":" + ev(*e) + "}";
+  }, hard);
+  rows(sc.overrides.size(), [&](size_t i) { return in_ws(kb, sc.overrides[i].newer->ctx); }, [&](size_t i) {
+    const auto& x = sc.overrides[i];
+    return "{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
+           ",\"newer\":" + side(x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}";
+  }, hard);
+  rows(sc.retractions.size(), [&](size_t i) { return in_ws(kb, sc.retractions[i].newer->ctx); }, [&](size_t i) {
+    const auto& r = sc.retractions[i];
+    return "{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
+           ",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"older\":" + (r.older_fact ? side(r.older_fact) : ev(*r.older)) +
+           ",\"newer\":" + (r.newer_fact ? side(r.newer_fact) : ev(*r.newer)) + ",\"superseding_commit\":" + q(r.newer->commit) + "}";
+  }, hard);
+  {
+    const auto owners = owner_changes(kb);
+    rows(owners.size(), [&](size_t i) { return in_ws(kb, owners[i].newer->ctx); }, [&](size_t i) {
+      const auto& x = owners[i];
+      return "{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
+             "},\"older\":" + ev(*x.older) + ",\"newer\":" + ev(*x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}";
+    }, hard);
+  }
   blk += "]";
   const long after = after_arg.empty() ? 365 : atol(after_arg.c_str());
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
   list(",\"soft\":[");
-  if (as_of >= 0)
-    for (auto& x : aging(kb, sc, AsOf(kb, as_of, !as_of_arg.empty()), after))
-      if (in_ws(kb, x.f->ctx)) row("{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
+  if (as_of >= 0) {
+    const auto aged = aging(kb, sc, AsOf(kb, as_of, !as_of_arg.empty()), after);
+    rows(aged.size(), [&](size_t i) { return in_ws(kb, aged[i].f->ctx); }, [&](size_t i) {
+      const auto& x = aged[i];
+      return "{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}";
+    }, row);
+  }
   blk += "],\"cache_invalidations\":" + cache_invalidations_json(kb) + ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") +
          ",\"stale_after_days\":" + std::to_string(after) + "}";
   out(blk);
@@ -2010,7 +2084,11 @@ struct RStr {
   RStr(const std::string& x) : p(x.empty() ? nullptr : std::make_shared<const std::string>(x)) {}
   RStr(std::string&& x) : p(x.empty() ? nullptr : std::make_shared<const std::string>(std::move(x))) {}
   RStr(const char* x) : RStr(std::string(x)) {}
-  const std::string& str() const { static const std::string none; return p ? *p : none; }
+  const std::string& str() const {
+    if (p) return *p;
+    static actor::Lazy<const std::string> none;
+    return none([] { return std::string(); });
+  }
   operator const std::string&() const { return str(); }
   bool empty() const { return !p || p->empty(); }
 };
@@ -2083,10 +2161,11 @@ struct Guards {
 // "Team Beta owns Checkout Service" shares nothing with it).
 // A word that can say what a statement is about: not a number, nor one of the words rules are phrased in.
 bool about_word(const std::string& w) {
-  static const std::set<std::string> stop = {"must", "not", "never", "no", "do", "does", "don't", "should", "shall", "may", "can", "cannot",
+  static actor::Lazy<const std::set<std::string>> stop_;
+  const std::set<std::string>& stop = stop_([] { return std::set<std::string>{"must", "not", "never", "no", "do", "does", "don't", "should", "shall", "may", "can", "cannot",
                                              "always", "only", "exceed", "exceeds", "below", "above", "under", "over", "within", "at", "most",
                                              "least", "more", "less", "than", "be", "is", "are", "was", "were", "been", "the", "a", "an", "of",
-                                             "to", "in", "on", "for", "with", "by", "and", "or", "it", "its", "now", "keep", "stay", "remain"};
+                                             "to", "in", "on", "for", "with", "by", "and", "or", "it", "its", "now", "keep", "stay", "remain"}; });
   return !(w.size() < 2 || isdigit((unsigned char)w[0]) || stop.count(w));
 }
 // Without its text: its about-words' hashes, less those of its entities' names.
@@ -3996,15 +4075,18 @@ void select_out(KB& kb, const std::string& spec_arg, const JOut& sink, const JOu
   Parser parser(spec);
   const J j = parser.all();
   if (j.t != 'o' || !parser.ok) return sink("{\"error\":\"bad filter\"}");
-  static const std::set<std::string> fact_only = {"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
+  static actor::Lazy<const std::set<std::string>> fact_only_;
+  const std::set<std::string>& fact_only = fact_only_([] { return std::set<std::string>{"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
                                                   "conflict_type", "conflict_status", "superseded", "outdated", "grounded", "standard",
-                                                  "violates_rule", "expired", "aging", "budget_risk", "evidence", "optimization"};
-  static const std::set<std::string> edge_only = {"stale_dependency", "stale_cache"};
-  static const std::set<std::string> keys = {"entity", "ids", "kind", "predicate", "modality", "polarity", "source", "text", "workspace", "min_confidence", "min_effective_confidence",
+                                                  "violates_rule", "expired", "aging", "budget_risk", "evidence", "optimization"}; });
+  static actor::Lazy<const std::set<std::string>> edge_only_;
+  const std::set<std::string>& edge_only = edge_only_([] { return std::set<std::string>{"stale_dependency", "stale_cache"}; });
+  static actor::Lazy<const std::set<std::string>> keys_;
+  const std::set<std::string>& keys = keys_([] { return std::set<std::string>{"entity", "ids", "kind", "predicate", "modality", "polarity", "source", "text", "workspace", "min_confidence", "min_effective_confidence",
                                              "effective_confidence_below", "qualified", "grounded", "actor", "actor_role", "standard", "has_conflict", "conflict_type",
                                              "conflict_status", "superseded", "outdated", "violates_rule", "expired", "aging", "stale_after_days", "date",
                                              "stale_dependency", "scope", "unscoped", "as_of", "added_between", "reachable_from", "limit", "context",
-                                             "budget_risk", "evidence", "optimization", "stale_cache"};
+                                             "budget_risk", "evidence", "optimization", "stale_cache"}; });
   bool want_facts = true, want_edges = true;
   for (auto& kv : j.o) {
     if (!keys.count(kv.first)) return sink("{\"error\":\"unknown filter\",\"key\":" + q(kv.first) + "}");
@@ -4777,9 +4859,10 @@ std::string ask(KB& kb, const std::string& question) {
         for (auto& e : c.ents) if (upset.count(e)) cond[e]["open conflict"].push_back(c.b ? "\"" + c.a->text + "\" vs \"" + c.b->text + "\"" : c.ents[0] + " contradicts " + c.ents.back());
     }
     if (c_cav) {
-      static const std::set<std::string> stop = {"which", "active", "decisions", "decision", "claims", "statements", "source", "sources", "rely", "relies", "relying",
+      static actor::Lazy<const std::set<std::string>> stop_;
+      const std::set<std::string>& stop = stop_([] { return std::set<std::string>{"which", "active", "decisions", "decision", "claims", "statements", "source", "sources", "rely", "relies", "relying",
                                                  "depend", "depends", "based", "built", "anything", "something", "caveat", "caveats", "conflict", "conflicts",
-                                                 "current", "standing", "there", "their", "about", "service", "without"};
+                                                 "current", "standing", "there", "their", "about", "service", "without"}; });
       std::vector<std::string> terms;
       const std::string en = " " + norm(ent) + " ";
       for (auto& w : words(lq)) if (w.size() >= 5 && !stop.count(w) && en.find(" " + w + " ") == std::string::npos) terms.push_back(w);

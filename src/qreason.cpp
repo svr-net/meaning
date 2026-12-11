@@ -32,7 +32,6 @@
 // and compares the answers byte for byte; it reports the kernels' sizes, fusion, timings, batch sizes and errors, the
 // products' error against the classical products, and cites the findings back to their capsules (capsule id, commit, source,
 // record id, line, offset, length, the bounds' exact lexemes), rehydrating each from its wire form.
-#include <mutex>
 namespace {
 namespace qr {
 
@@ -40,7 +39,8 @@ namespace qr {
 struct Field { const char* name; int bits; const char* from; };
 struct Def { Kernel id; const char* name; const char* pass; const char* what; uint32_t (*truth)(uint32_t); std::vector<Field> in, out; int k = 0, m = 0; };
 const std::vector<Def>& defs() {
-  static const std::vector<Def> d = [] {
+  static actor::Lazy<const std::vector<Def>> d;
+  return d([] {
     std::vector<Def> v = {
       {PAIR, "pair", "supersession", "two statements with the same wording skeleton: an update (the newer overrides), a conflict, or nothing", pair_rule,
        {{"shared_entity", 1, "entities"}, {"polarity_differs", 1, "polarity"}, {"figure_differs", 1, "bounds.value"}, {"both_assert", 1, "modality"},
@@ -79,8 +79,7 @@ const std::vector<Def>& defs() {
     };
     for (auto& x : v) { for (auto& f : x.in) x.k += f.bits; for (auto& f : x.out) x.m += f.bits; }
     return v;
-  }();
-  return d;
+  });
 }
 const Def* def_named(const std::string& n) { for (auto& d : defs()) if (n == d.name) return &d; return nullptr; }
 
@@ -92,6 +91,7 @@ struct Synth {
   size_t terms = 0, positive_terms = 0;      // monomials with this polarity, and with none complemented
   double ms = 0;
 };
+Synth g_synth[NK];  // each kernel's, made once (actor::Once) on first use
 size_t anf(const std::vector<uint32_t>& T, int k, int j, uint32_t pol, std::vector<uint32_t>* out) {
   const size_t N = (size_t)1 << k;
   std::vector<uint8_t> a(N);
@@ -102,9 +102,9 @@ size_t anf(const std::vector<uint32_t>& T, int k, int j, uint32_t pol, std::vect
   return n;
 }
 const Synth& synth(const Def& d) {
-  static Synth cache[NK];
-  static std::once_flag once[NK];
-  std::call_once(once[d.id], [&] {
+  static actor::Once once[NK];
+  Synth* cache = g_synth;
+  once[d.id].run([&] {
     const auto t0 = std::chrono::steady_clock::now();
     Synth& s = cache[d.id];
     s.truth.resize((size_t)1 << d.k);
@@ -175,23 +175,23 @@ size_t mismatches(const Def& d, const std::vector<uint32_t>& t) { size_t n = 0; 
 
 // The tables the reasoner reads in the QPU space: decoded from the fused CPU run (once), or from the GPU's run, checked.
 struct Tables { std::vector<uint32_t> cpu, gpu; bool cpu_ok = false, gpu_ok = false; size_t gpu_mismatch = 0; double gpu_ms = 0, gpu_err = 0; };
+// The CPU's tables are built once each (actor::Once, no lock). The GPU's are installed, read and dropped only by the
+// engine's calls (the page's thread: kernels never touch them).
 Tables g_tab[NK];
-std::mutex g_mu;
+actor::Once g_cpu_once[NK];
 const std::vector<uint32_t>& cpu_table(const Def& d) {
-  std::lock_guard<std::mutex> lock(g_mu);
   Tables& t = g_tab[d.id];
-  if (!t.cpu_ok) {
+  g_cpu_once[d.id].run([&] {
     qpu::Item it; it.c = circuit(d, true);
     t.cpu = decode_table(d, qpu::run_fused(qpu::plan_of(it, true)));
     t.cpu_ok = true;
-  }
+  });
   return t.cpu;
 }
 bool gpu_all() { for (auto& d : defs()) if (!g_tab[d.id].gpu_ok) return false; return true; }
 struct GuardGpu { size_t items = 0; double err = -1, ms = 0; bool checked = false; };
 GuardGpu g_guard_gpu;
 [[maybe_unused]] void forget_gpu() {  // back to the CPU's tables only (a new page load, or a test that installed GPU tables)
-  std::lock_guard<std::mutex> lock(g_mu);
   for (auto& t : g_tab) { t.gpu.clear(); t.gpu_ok = false; t.gpu_mismatch = 0; t.gpu_ms = 0; t.gpu_err = 0; }
   g_guard_gpu = GuardGpu();
 }
@@ -201,13 +201,14 @@ struct Stats {
   std::atomic<uint64_t> guard{0}, guard_factors{0}, guard_round_diff{0}, path{0}, path_hops{0};
   std::atomic<double> guard_err{0}, path_err{0};
   std::atomic<int> max_wires{0};
-  std::string inherited_example;  // an inherited guardrail's exact angle
-  std::mutex mu;
+  std::atomic<const std::string*> inherited_example{nullptr};  // an inherited guardrail's exact angle: the first set wins (compare-exchange)
+  std::string inherited() const { const std::string* s = inherited_example.load(std::memory_order_acquire); return s ? *s : std::string(); }
 };
 Stats g_stats;
 void reset_stats() {
   g_stats.guard = 0; g_stats.guard_factors = 0; g_stats.guard_round_diff = 0; g_stats.path = 0; g_stats.path_hops = 0;
   g_stats.guard_err = 0; g_stats.path_err = 0; g_stats.max_wires = 0;
+  delete g_stats.inherited_example.exchange(nullptr, std::memory_order_acq_rel);  // between runs: no kernel reads it
 }
 void fresh() { changed(g_kb, true); if (g_has_fork) changed(g_fork, true); }
 const char* enter(bool want_gpu) {
@@ -289,8 +290,11 @@ double qr_guard_product(double base, const std::vector<Reason>& rs) {
   if (round3(v) != round3(c)) g_stats.guard_round_diff++;
   for (auto& x : rs)
     if (x.hops > 0) {
-      std::lock_guard<std::mutex> lock(g_stats.mu);
-      if (g_stats.inherited_example.empty()) g_stats.inherited_example = discount_angle(x).exact() + " (" + x.type + " on " + x.entity + ", " + std::to_string(x.hops) + " hop(s))";
+      if (!g_stats.inherited_example.load(std::memory_order_acquire)) {
+        const std::string* mine = new std::string(discount_angle(x).exact() + " (" + x.type + " on " + x.entity + ", " + std::to_string(x.hops) + " hop(s))");
+        const std::string* none = nullptr;
+        if (!g_stats.inherited_example.compare_exchange_strong(none, mine, std::memory_order_acq_rel, std::memory_order_acquire)) delete mine;
+      }
       break;
     }
   return v;
@@ -331,13 +335,15 @@ std::string word_layout() {
 }
 // The capsules citations fall back to (no register states the statement): the last set packaged, and the demo's versions.
 const std::map<std::string, cap::Capsule>& capsule_index() {
-  static std::map<std::string, cap::Capsule> idx;
-  static std::string seen_last = "-";  // the ids of the set indexed: a new set (another branch, a new commit) is indexed again
+  struct Index { std::map<std::string, cap::Capsule> idx; std::string seen_last = "-"; };  // seen_last: the ids of the set indexed
+  static actor::Lazy<Index> index;
+  auto& [idx, seen_last] = index([] { return Index(); });  // a new set (another branch, a new commit) is indexed again
   std::string ids;
   for (auto& c : cap::last_set()) ids += c.id;
   if (seen_last != ids || idx.empty()) {
     idx.clear();
-    static const std::vector<cap::Capsule> demo = [] { std::vector<cap::Capsule> v; for (auto& x : cap::demo_versions()) v.push_back(cap::build(x.commit, x.time, x.record)); return v; }();
+    static actor::Lazy<const std::vector<cap::Capsule>> demo_;
+    const auto& demo = demo_([] { std::vector<cap::Capsule> v; for (auto& x : cap::demo_versions()) v.push_back(cap::build(x.commit, x.time, x.record)); return v; });
     for (auto& c : demo) idx[c.source + "\x1f" + c.commit] = c;
     for (auto& c : cap::last_set()) idx[c.source + "\x1f" + c.commit] = c;
     seen_last = ids;
@@ -563,7 +569,6 @@ std::string reason_checked(const Spec& sp, const float* out, size_t nfloats, dou
   double err = 0;
   const State an = table_state(*d);
   err = max_err32(out, an);
-  std::lock_guard<std::mutex> lock(g_mu);
   Tables& tb = g_tab[d->id];
   tb.gpu_mismatch = bad; tb.gpu_ms = ms; tb.gpu_err = err;
   tb.gpu_ok = pass && bad == 0;
@@ -764,7 +769,7 @@ std::string report(const std::string& arg) {
          ",\"batches_exact\":" + (bad_batch ? "false" : "true") + ",\"passes\":[" + join(pj, ",") + "],\"kernels\":[" + join(kj, ",") + "],\"batches\":[" + join(bj, ",") + "]" +
          ",\"guard\":{\"products\":" + std::to_string(g_stats.guard.load()) + ",\"factors\":" + std::to_string(g_stats.guard_factors.load()) +
          ",\"max_qubits\":" + std::to_string(g_stats.max_wires.load()) + ",\"max_abs_err\":" + err(gerr) + ",\"within_tolerance\":" + (gerr <= qpu::kTolF64 ? "true" : "false") +
-         ",\"rounded_differ\":" + std::to_string(g_stats.guard_round_diff.load()) + ",\"inherited_angle\":" + jquote(g_stats.inherited_example) +
+         ",\"rounded_differ\":" + std::to_string(g_stats.guard_round_diff.load()) + ",\"inherited_angle\":" + jquote(g_stats.inherited()) +
          ",\"gpu\":" + (g_guard_gpu.checked ? "{\"products\":" + std::to_string(g_guard_gpu.items) + ",\"max_abs_err\":" + (timings ? qpu::enum_(g_guard_gpu.err) : std::string(g_guard_gpu.err <= qpu::kTolF32 ? "\"<=1e-5\"" : "\">1e-5\"")) + ",\"ms\":" + ms(g_guard_gpu.ms) + "}" : std::string("null")) +
          ",\"gpu_batch\":" + std::to_string(gf.size()) + ",\"beyond_8_qubits\":" + std::to_string(beyond) + "}" +
          ",\"paths\":{\"products\":" + std::to_string(g_stats.path.load()) + ",\"hops\":" + std::to_string(g_stats.path_hops.load()) + ",\"max_abs_err\":" + err(perr) +

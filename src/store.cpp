@@ -123,7 +123,7 @@ struct Version { git_oid commit; long long time; git_oid record, before; bool ha
 // The source.hash of a stored record. Records are written by analyze_impl, which escapes every quote inside strings, so the
 // first `"hash":"` in the text is the key of the source object (it precedes claims and every other object).
 std::string record_source_hash(const std::string& json) {
-  static const std::string key = "\"hash\":\"";
+  static constexpr std::string_view key = "\"hash\":\"";
   size_t p = json.find(key);
   if (p == std::string::npos) return "";
   p += key.size();

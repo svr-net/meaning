@@ -877,7 +877,10 @@ std::vector<Version> demo_versions() {
 }
 
 // Capsule sets for the QPU's batched capsule circuits (src/qpu.cpp): the last set the store packaged, else the demo's.
-std::vector<Capsule>& last_set() { static std::vector<Capsule> v; return v; }
+std::vector<Capsule>& last_set() {
+  static actor::Lazy<std::vector<Capsule>> v;
+  return v([] { return std::vector<Capsule>(); });
+}
 std::vector<Capsule> working_set() {
   if (!last_set().empty()) return last_set();
   std::vector<Capsule> v;

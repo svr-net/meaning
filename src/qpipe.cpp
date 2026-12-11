@@ -1026,12 +1026,14 @@ void finish(Built& B) {
 }
 double raw_product(double base, const std::vector<Reason>& rs) { double c = base; for (auto& x : rs) c *= x.factor; return c; }
 std::vector<qr::Lane> record(KB& kb) {
-  std::vector<qr::Lane> v;
-  qr::lanes = &v;
+  actor::Log<qr::Lane> log;
+  qr::lanes = &log;
   changed(kb, true);
   (void)scan(kb);
   (void)rule_violations(kb);
   qr::lanes = nullptr;
+  std::vector<qr::Lane> v;
+  log.into(v);
   return v;
 }
 std::string vkey(const Fact* r, const Fact* s, const Qty* sq) { return r->source + "|" + r->id + "|" + s->source + "|" + s->id + "|" + sq->text; }
@@ -1130,11 +1132,11 @@ struct MemoKey {
   uint64_t capsule, params; int n_eff, alpha_eff; uint32_t pass_mask;
   bool operator<(const MemoKey& o) const { return std::tie(capsule, params, n_eff, alpha_eff, pass_mask) < std::tie(o.capsule, o.params, o.n_eff, o.alpha_eff, o.pass_mask); }
 };
-std::mutex g_memo_mu;
+// Built and read only by a plan's guard stage, which runs on the engine's calling thread (never in a kernel): no lock.
 std::map<MemoKey, std::shared_ptr<const LaneCircuit>> g_memo;
 const size_t kMemoMax = 8192;
-void memo_clear() { std::lock_guard<std::mutex> lock(g_memo_mu); g_memo.clear(); }
-size_t memo_size() { std::lock_guard<std::mutex> lock(g_memo_mu); return g_memo.size(); }
+void memo_clear() { g_memo.clear(); }
+size_t memo_size() { return g_memo.size(); }
 
 // The register (2.0) or capsule a statement belongs to: its id (and a capsule's record id), and a hash of what identifies the statement.
 uint64_t capsule_hash(const Fact* f) {
@@ -1265,11 +1267,7 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
     const uint32_t pass_mask = (g.branch == 0 ? 1u : 2u) | (fused ? 4u : 0u);
     const MemoKey key{capsule_hash(g.f), ph, L.n_eff, L.alpha_eff, pass_mask};
     std::shared_ptr<const LaneCircuit> lc;
-    {
-      std::lock_guard<std::mutex> lock(g_memo_mu);
-      auto it = g_memo.find(key);
-      if (it != g_memo.end()) lc = it->second;
-    }
+    if (auto it = g_memo.find(key); it != g_memo.end()) lc = it->second;
     if (lc) A.hits++;
     else {
       A.misses++;
@@ -1287,7 +1285,6 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
         c->chunks.push_back(std::move(ch));
       }
       lc = c;
-      std::lock_guard<std::mutex> lock(g_memo_mu);
       if (g_memo.size() >= kMemoMax) g_memo.clear();
       g_memo[key] = lc;
     }
@@ -1382,9 +1379,11 @@ std::shared_ptr<Built> build(const Options& opt) {
   for (int br = 0; br < nbr; br++) lanes[br] = record(*kbs[br]);
   std::vector<qr::Lane> hl;
   if (opt.history) {
-    qr::lanes = &hl;
+    actor::Log<qr::Lane> log;
+    qr::lanes = &log;
     B.hist_classical = conflict_history(*B.main, "");
     qr::lanes = nullptr;
+    log.into(hl);
   }
   B.record_ms = qpu::ms_since(tr);
   for (int br = 0; br < nbr; br++)
@@ -1832,11 +1831,9 @@ Fusion fusion_check(const Options& opt) {
 
 // ---------------------------------------------------------------- telemetry: CPU and GPU timings by plan size, the crossover
 struct Point { uint64_t amps; double cpu_ms = -1, gpu_ms = -1; };
-std::map<uint64_t, Point> g_points;
-std::mutex g_tel_mu;
+std::map<uint64_t, Point> g_points;  // the engine's calls only (the page's thread; never a kernel): no lock
 const uint64_t kDefaultCrossover = 1u << 18;
 int64_t crossover() {  // the smallest measured size from which the GPU is faster at every measured size (-1: none measured)
-  std::lock_guard<std::mutex> lock(g_tel_mu);
   int64_t x = -1;
   bool any = false;
   for (auto it = g_points.rbegin(); it != g_points.rend(); ++it) {
@@ -2222,7 +2219,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
 
 // ---------------------------------------------------------------- ops and the WebGPU side's C API
 std::map<uint64_t, std::shared_ptr<Built>> g_built;  // recent plans by hash (the page checks the GPU's result against them)
-std::mutex g_built_mu;
+// It and the GPU's readbacks below are the engine's calls' own (the page's thread; never a kernel): no lock.
 // What the knowledge is: a plan holds pointers into it, so any change (a new version, a reset, a merge, an alias, a reload)
 // makes a plan stale. The vectors' addresses, sizes and current flags, the record count, names and contexts, of main and fork.
 uint64_t kb_fingerprint() {
@@ -2246,13 +2243,11 @@ uint64_t kb_fingerprint() {
 struct GpuRun { std::vector<uint32_t> words; std::string telemetry; };
 std::map<std::pair<uint64_t, uint64_t>, GpuRun> g_gpu_runs;
 void stash_gpu(uint64_t hash, uint64_t fp, const std::vector<uint32_t>& words, const std::string& tel) {
-  std::lock_guard<std::mutex> lock(g_built_mu);
   const std::pair<uint64_t, uint64_t> key{hash, fp};
   if (g_gpu_runs.size() >= 8 && !g_gpu_runs.count(key)) g_gpu_runs.erase(g_gpu_runs.begin());
   g_gpu_runs[key] = {words, tel};
 }
 bool gpu_run_of(uint64_t hash, uint64_t fp, GpuRun& out) {
-  std::lock_guard<std::mutex> lock(g_built_mu);
   auto it = g_gpu_runs.find({hash, fp});
   if (it == g_gpu_runs.end()) return false;
   out = it->second;
@@ -2263,13 +2258,11 @@ std::shared_ptr<Built> plan_for(const std::string& spec, std::string& why) {
   if (!parse_options(spec, o, why)) return nullptr;
   const uint64_t fp = kb_fingerprint();
   if (!o.sweep) {  // the same options on the same knowledge: the plan already built (an engine session's, run again on the GPU)
-    std::lock_guard<std::mutex> lock(g_built_mu);
     for (auto& [h, b] : g_built) if (b->spec == spec && b->fp == fp) return b;
   }
   auto B = o.sweep ? build_sweep(o.sweep) : build(o);
   if (!B->error.empty()) { why = B->error; return nullptr; }
   B->spec = spec; B->fp = fp;
-  std::lock_guard<std::mutex> lock(g_built_mu);
   if (g_built.size() >= 8) g_built.erase(g_built.begin());
   g_built[B->hash] = B;
   return B;
@@ -2282,7 +2275,6 @@ std::string sweep_json() {
 }
 std::string sweep_report(const Built& B, const Run& cpu, const uint32_t* gpu_work, double gpu_ms) {
   if (gpu_ms >= 0) {
-    std::lock_guard<std::mutex> lock(g_tel_mu);
     Point& p = g_points[B.amps];
     p.amps = B.amps; p.cpu_ms = cpu.total_ms; p.gpu_ms = gpu_ms;
   }
@@ -2293,7 +2285,6 @@ std::string sweep_report(const Built& B, const Run& cpu, const uint32_t* gpu_wor
 std::string telemetry_json() {
   std::string pts = "[";
   {
-    std::lock_guard<std::mutex> lock(g_tel_mu);
     bool first = true;
     for (auto& [a, p] : g_points) {
       pts += std::string(first ? "" : ",") + "{\"amplitudes\":" + std::to_string(a) + ",\"cpu_ms\":" + qpu::fnum(p.cpu_ms) + ",\"gpu_ms\":" + (p.gpu_ms >= 0 ? qpu::fnum(p.gpu_ms) : "null") + "}";
@@ -2360,7 +2351,6 @@ const char* qpu_pipe_check(const char* spec, const unsigned char* bytes, int len
   if (bytes && len >= 16) {
     uint32_t h[2];
     memcpy(h, bytes, 8);
-    std::lock_guard<std::mutex> lock(g_built_mu);
     auto it = g_built.find((uint64_t)h[0] | (uint64_t)h[1] << 32);
     if (it != g_built.end()) B = it->second;
   }

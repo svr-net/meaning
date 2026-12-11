@@ -93,7 +93,6 @@
 //                     exact bounds and the executable program are kept once per meaning. Labelled as compact semantic mode
 //                     everywhere; it rehydrates citations, not text.
 #include <deque>
-#include <mutex>
 #include <unordered_set>
 
 namespace {
@@ -228,8 +227,8 @@ const OpDef kOps[] = {
 };
 const OpDef* def_of(uint8_t op) {
   static const OpDef* t[256] = {nullptr};
-  static std::once_flag once;
-  std::call_once(once, [] { for (auto& d : kOps) t[d.op] = &d; });
+  static actor::Once once;
+  once.run([] { for (auto& d : kOps) t[d.op] = &d; });
   return t[op];
 }
 bool kinded(uint8_t op) { return op == GROUP_INIT || op == WITNESS_APPEND || op == SYN_FUSE; }
@@ -828,6 +827,35 @@ struct Writer {
     }
     rg.after(op);
   }
+  // What plan and the derived ids read of each item [a, b) of a body: each reads only the item's own ops (and the pool as it
+  // is before the body is written), so every item's is found at once, in one fused launch.
+  struct SpanInfo {
+    size_t blade_at = 0;
+    bool blade = false;    // a meaning whose first op after its bounds is its own blade
+    bool single = false;   // ... and whose item is a single-witness record but for the findings and fuses naming it
+    bool lane = false;     // a lane whose circuit is its head's
+    bool derived = false;  // a meaning_id the pool does not have and the item hashes to
+  };
+  std::vector<std::pair<size_t, size_t>> spans;
+  std::vector<SpanInfo> info;
+  void survey(const std::vector<Ins>& v) {
+    spans = item_spans(v);
+    info = actor::parallel_map<SpanInfo>(spans.size(), 64, [&](size_t k) {
+      const size_t a = spans[k].first, b = spans[k].second;
+      const Ins& h = v[a];
+      SpanInfo x;
+      if (is_meaning(h)) {
+        x.blade_at = blade_at(v, a, b);
+        x.blade = x.blade_at < b && v[x.blade_at] == meaning_blade(h);
+        const size_t j = x.blade_at;
+        x.single = codec.single && x.blade && j + 2 == b && single_witness_ok(v[j + 1]) && h.n.size() == 4 &&
+                   h.s.size() == 6 + (size_t)h.n[1] + (size_t)h.n[2] && meaning_neff(v, a, b) == h.n[3];
+      }
+      x.lane = h.op == LANE && lane_circuit(v, a, b) == h.s[1];
+      x.derived = derives_id(h) && !slot.count(h.s[0]) && derived_id(v, a, b) == h.s[0];
+      return x;
+    });
+  }
   // What the segment's ops leave unwritten: a lane's body when its circuit was written before (the program's circuits
   // grow here, in op order: the reader learns them in the same order), a meaning's own blade; with compact_single_witness,
   // each single-witness meaning that no finding or fuse of the segment names is one record, and (rebuild) its lane, when
@@ -846,13 +874,13 @@ struct Writer {
           if (x.op != SYN_FUSE) named.insert(x.s[1]);
         }
     std::unordered_map<std::string, const Ins*> fresh_single;  // the segment's new single-witness records, by meaning_id
-    for (auto& sp : item_spans(v)) {
+    for (size_t k = 0; k < spans.size(); k++) {
+      const auto& sp = spans[k];
       const Ins& h = v[sp.first];
       if (is_meaning(h)) {
-        const size_t j = blade_at(v, sp.first, sp.second);
-        const bool blade = j < sp.second && v[j] == meaning_blade(h);
-        if (codec.single && blade && j + 2 == sp.second && single_witness_ok(v[j + 1]) && h.n.size() == 4 && !named.count(h.s[0]) &&
-            h.s.size() == 6 + (size_t)h.n[1] + (size_t)h.n[2] && meaning_neff(v, sp.first, sp.second) == h.n[3]) {
+        const size_t j = info[k].blade_at;
+        const bool blade = info[k].blade;
+        if (info[k].single && !named.count(h.s[0])) {
           single[&h] = {&v[j + 1], -1};
           skip.insert(&v[j]);
           skip.insert(&v[j + 1]);
@@ -863,7 +891,7 @@ struct Writer {
         if (blade) { implied.insert(&h); skip.insert(&v[j]); }
         continue;
       }
-      if (h.op != LANE || lane_circuit(v, sp.first, sp.second) != h.s[1]) continue;
+      if (h.op != LANE || !info[k].lane) continue;
       const long ci = circ.find(h.s[1]);
       if (codec.single && codec.rebuild && ci >= 0 && sp.first >= fresh) {
         auto m = fresh_single.find(h.s[0]);
@@ -918,14 +946,17 @@ struct Writer {
     return b;
   }
   std::string write_body(const std::vector<Ins>& v) {
+    survey(v);
     plan(v);
     derived.clear();
     derivable.clear();
-    for (auto& sp : item_spans(v)) {
-      const Ins& h = v[sp.first];
-      if (derives_id(h) && !slot.count(h.s[0]) && derived_id(v, sp.first, sp.second) == h.s[0]) derived.insert(h.s[0]);
-      if (h.op == LANE && lane_circuit(v, sp.first, sp.second) == h.s[1]) derivable.insert(&h);
+    for (size_t k = 0; k < spans.size(); k++) {
+      const Ins& h = v[spans[k].first];
+      if (info[k].derived) derived.insert(h.s[0]);
+      if (info[k].lane) derivable.insert(&h);
     }
+    std::vector<std::pair<size_t, size_t>>().swap(spans);
+    std::vector<SpanInfo>().swap(info);
     if (codec.tables) {
       base = n;
       added.clear();
@@ -1404,10 +1435,9 @@ std::string segment(int kind, const std::string& body, uint64_t prev, bool defla
 // body's and payload's sizes, the chain digest (of the body, then the sources body), the payload, the sources payload (its
 // own DEFLATE dictionary: the earlier sources bodies' tail; none when it is empty) and the CRC-32 of all of it.
 uint64_t chain4(uint64_t prev, const std::string& body, const std::string& sbody) { return chain(chain(prev, body), sbody); }
-std::string segment4(int kind, const std::string& body, const std::string& sbody, size_t splice, uint64_t prev, bool deflate, const std::string& dict,
-                     const std::string& sdict) {
-  const std::string payload = deflate ? mm::z::deflate_dict(dict, body) : body;
-  const std::string spayload = sbody.empty() ? std::string() : deflate ? mm::z::deflate_dict(sdict, sbody) : sbody;
+// A format 4 segment from its parts as stored (payload, spayload: the bodies, deflated or not) and its chain digest.
+std::string segment4_of(int kind, const std::string& body, const std::string& payload, const std::string& sbody, const std::string& spayload, size_t splice,
+                        uint64_t digest) {
   cap::Out o;
   o.b += (char)0x53;
   o.b += (char)kind;
@@ -1416,11 +1446,18 @@ std::string segment4(int kind, const std::string& body, const std::string& sbody
   o.u(splice);
   o.u(sbody.size());
   o.u(spayload.size());
-  put64(o.b, chain4(prev, body, sbody));
+  put64(o.b, digest);
+  o.b.reserve(o.b.size() + payload.size() + spayload.size() + 4);
   o.b += payload;
   o.b += spayload;
   put32(o.b, mm::crc32(o.b, o.b.size()));
   return o.b;
+}
+std::string segment4(int kind, const std::string& body, const std::string& sbody, size_t splice, uint64_t prev, bool deflate, const std::string& dict,
+                     const std::string& sdict) {
+  const std::string payload = deflate ? mm::z::deflate_dict(dict, body) : body;
+  const std::string spayload = sbody.empty() ? std::string() : deflate ? mm::z::deflate_dict(sdict, sbody) : sbody;
+  return segment4_of(kind, body, payload, sbody, spayload, splice, chain4(prev, body, sbody));
 }
 // Format 4: a segment's sources apart from its other ops. They are one run of new items (their keys sort together); splice:
 // where they stood.
@@ -1850,24 +1887,27 @@ bool rehydrate(const Item& it, Rehydrated& r, std::vector<Ins>& body, bool lossl
 
 // ---------------------------------------------------------------- meaning first: canonical invariants and meaning_ids
 const std::set<std::string>& stop_words() {
-  static const std::set<std::string> s = {"a", "an", "the", "is", "are", "was", "were", "be", "been", "being", "am", "of", "to", "in", "on", "for", "at", "with", "and",
+  static actor::Lazy<const std::set<std::string>> s_;
+  const std::set<std::string>& s = s_([] { return std::set<std::string>{"a", "an", "the", "is", "are", "was", "were", "be", "been", "being", "am", "of", "to", "in", "on", "for", "at", "with", "and",
                                           "or", "that", "this", "these", "those", "it", "its", "as", "from", "has", "have", "had", "there", "their", "which", "who", "whose",
-                                          "then", "so", "also", "into", "onto", "we", "our", "us", "they", "them", "do", "does", "did", "currently", "now"};
+                                          "then", "so", "also", "into", "onto", "we", "our", "us", "they", "them", "do", "does", "did", "currently", "now"}; });
   return s;
 }
 // Words that say a statement's modality (it is compared on its own): rules, proposals, hedges.
 const std::set<std::string>& modal_words() {
-  static const std::set<std::string> s = {"will", "would", "should", "could", "can", "may", "might", "must", "shall", "likely", "probably", "possibly", "perhaps", "maybe",
+  static actor::Lazy<const std::set<std::string>> s_;
+  const std::set<std::string>& s = s_([] { return std::set<std::string>{"will", "would", "should", "could", "can", "may", "might", "must", "shall", "likely", "probably", "possibly", "perhaps", "maybe",
                                           "plan", "plans", "planned", "propose", "proposes", "proposed", "need", "needs", "required", "requires", "decision", "decided",
                                           "expect", "expected", "expects", "always", "reportedly", "apparently", "allegedly", "supposedly",
-                                          "seemingly", "reported", "rumored", "likelihood"};
+                                          "seemingly", "reported", "rumored", "likelihood"}; });
   return s;
 }
 // Words that say a quantity's comparator or approximation (compared in its slot), when the statement has quantities.
 const std::set<std::string>& comparator_words() {
-  static const std::set<std::string> s = {"exceed", "exceeds", "exceeded", "exceeding", "most", "least", "under", "over", "above", "below", "up", "more", "less", "than",
+  static actor::Lazy<const std::set<std::string>> s_;
+  const std::set<std::string>& s = s_([] { return std::set<std::string>{"exceed", "exceeds", "exceeded", "exceeding", "most", "least", "under", "over", "above", "below", "up", "more", "less", "than",
                                           "maximum", "minimum", "max", "min", "within", "beyond", "greater", "lower", "higher", "fewer", "equal", "equals", "around",
-                                          "about", "approximately", "roughly", "nearly", "almost", "only", "limit", "cap", "capped", "budget", "stay", "stays", "keep"};
+                                          "about", "approximately", "roughly", "nearly", "almost", "only", "limit", "cap", "capped", "budget", "stay", "stays", "keep"}; });
   return s;
 }
 std::string stem(const std::string& w) {
@@ -2896,10 +2936,11 @@ void set_fuses(State& st, std::map<std::string, Item> fs) {
 
 // ---------------------------------------------------------------- evaluating lanes: classical, or in the QPU space by tier
 // 12-bit phase tables: sin^2 of 4097 angles over [0, pi/2], as f32.
+std::vector<float> g_sin2;
+actor::Once g_sin2_once;
 const std::vector<float>& sin2_table() {
-  static std::vector<float> t;
-  static std::once_flag once;
-  std::call_once(once, [] { t.resize(4097); for (int q = 0; q <= 4096; q++) { const double s = std::sin(q * (1.5707963267948966 / 4096)); t[q] = (float)(s * s); } });
+  std::vector<float>& t = g_sin2;
+  g_sin2_once.run([&] { t.resize(4097); for (int q = 0; q <= 4096; q++) { const double s = std::sin(q * (1.5707963267948966 / 4096)); t[q] = (float)(s * s); } });
   return t;
 }
 float coarse(double f) {  // a factor through the table: its angle rounded to the grid
@@ -3213,7 +3254,7 @@ Pass passes(const State& st, const View& v, bool on_qpu, bool use_fuse) {
 struct Checked { size_t answers = 0, same = 0; std::vector<std::string> mismatches; };
 Checked check_answers(const State& st, const Pass& p) {
   Checked c;
-  static const std::vector<std::string> none;
+  const std::vector<std::string> none;
   for (auto it = st.lower_bound("DA\t"); it != st.end() && it->first.compare(0, 3, "DA\t") == 0; ++it) {
     const Ins& a = it->second.ops[0];
     if (a.s[4] == hex16(0)) continue;
@@ -3573,9 +3614,13 @@ template <class B> void diff_into(std::vector<Ins>& v, const Digests& a, const D
   std::vector<std::pair<std::string, typename B::mapped_type*>> fresh;
   for (auto& kv : b) if (!a.has(kv.first)) fresh.push_back({written_key(kv.first, kv.second, by_witness), &kv.second});
   if (by_witness) std::sort(fresh.begin(), fresh.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
-  for (auto& f : fresh) {
-    Item it = take(*f.second);
-    for (auto& y : it.ops) v.push_back(std::move(y));
+  // The new items unpacked a block at a time in one fused launch (each reads only its own bytes), appended in order.
+  const size_t kBlock = 4096;
+  for (size_t f0 = 0; f0 < fresh.size(); f0 += kBlock) {
+    const size_t f1 = std::min(fresh.size(), f0 + kBlock);
+    std::vector<Item> its = actor::parallel_map<Item>(f1 - f0, 64, [&](size_t k) { return take(*fresh[f0 + k].second); });
+    for (auto& it : its)
+      for (auto& y : it.ops) v.push_back(std::move(y));
   }
 }
 // ---------------------------------------------------------------- derived segments (lossless-full, format 2)
@@ -3744,12 +3789,18 @@ struct Grower {
       split_sources(v, src, splice);
       const size_t from = ws.n;
       const std::string sbody = ws.body(src);
+      std::vector<Ins>().swap(src);
+      // The sources part is deflated by the helper actors while the rest of the segment is written on this thread.
+      std::unique_ptr<mm::z::DeflateLater> sz_later(opt.deflate && !sbody.empty() ? new mm::z::DeflateLater(sdict, sbody) : nullptr);
       w.adopt(ws.slot, from);  // the rest of the segment names the sources' strings by their slots
       const std::string body = w.body(v);
       std::vector<Ins>().swap(v);
-      std::vector<Ins>().swap(src);
-      wire += segment4(kind, body, sbody, splice, prev, opt.deflate, dict, sdict);
-      prev = chain4(prev, body, sbody);
+      const std::string payload = opt.deflate ? mm::z::deflate_dict(dict, body) : body;
+      const std::string spayload = sz_later ? sz_later->take() : sbody;
+      sz_later.reset();
+      const uint64_t digest = chain4(prev, body, sbody);
+      wire += segment4_of(kind, body, payload, sbody, spayload, splice, digest);
+      prev = digest;
       dict = body.size() >= kDictBytes ? body.substr(body.size() - kDictBytes) : tail(dict + body, kDictBytes);
       sdict = sbody.size() >= kDictBytes ? sbody.substr(sbody.size() - kDictBytes) : tail(sdict + sbody, kDictBytes);
       return;
@@ -3777,6 +3828,13 @@ struct Grower {
   struct Sink {
     virtual ~Sink() = default;
     virtual void put(const std::string& key, Item&& it, bool replace = false) = 0;
+    // A block of items in order, as put takes them one at a time; first(key, item) is run on each before (it reads only
+    // the item and fills in its key).
+    using First = std::function<void(std::string&, Item&)>;
+    virtual void put_all(std::vector<std::pair<std::string, Item>>& v, const First& first) {
+      for (auto& kv : v) { first(kv.first, kv.second); put(kv.first, std::move(kv.second)); }
+      v.clear();
+    }
   };
   // Every item, whole (a what-if branch's network).
   struct Collect : Sink {
@@ -3800,8 +3858,36 @@ struct Grower {
     Counts lane;
     std::map<std::string, Item> due;
     explicit Stream(Grower& gr) : g(gr) { nb.reserve(g.st.size(), g.st.key_bytes()); }
+    // What put makes of an item before it touches the stream: its digest, its row in the last commit's network and, when it
+    // differs from that, its bytes. It only reads, so a block of items is made ready in one fused launch, then put in order.
+    struct Ready { Dig d; long old = -1; bool same = false; std::string ek, bytes; };
+    Ready ready(const std::string& key, const Item& it) const {
+      Ready r;
+      r.d = dig_of(it);
+      r.old = g.st.find(key);
+      r.same = r.old >= 0 && g.st.same((size_t)r.old, r.d);
+      if (r.same) return r;
+      r.ek = emit_key(key, it, g.codec.tables);
+      if (r.ek == key) r.ek.clear();
+      r.bytes = pack(it);
+      return r;
+    }
     void put(const std::string& key, Item&& it, bool replace = false) override {
       if (!replace && nb.has(key)) return;
+      Ready r = ready(key, it);
+      put_ready(key, std::move(it), std::move(r));
+    }
+    void put_all(std::vector<std::pair<std::string, Item>>& v, const First& first) override {
+      std::vector<Ready> rs = actor::parallel_map<Ready>(v.size(), 16, [&](size_t i) {
+        first(v[i].first, v[i].second);
+        return ready(v[i].first, v[i].second);
+      });
+      for (size_t i = 0; i < v.size(); i++)
+        if (!nb.has(v[i].first)) put_ready(v[i].first, std::move(v[i].second), std::move(rs[i]));
+      v.clear();
+    }
+    // A new item (its key not put yet), made ready.
+    void put_ready(const std::string& key, Item&& it, Ready&& r) {
       const Ins& h = it.ops[0];
       if (is_source(h)) {
         g.src_names[key] = h.s[0];
@@ -3824,15 +3910,11 @@ struct Grower {
       else if (h.op == LANE) { LaneV l = lane_view(key, it); lane_tier(v, l); observe_lane(g.hebb, l, lane, due); }
       else if (h.op == META) g.metas_st[key] = it;
       else if (h.op == SYN_FUSE) cf[key] = it;
-      Dig d = dig_of(it);
-      const long old = g.st.find(key);
-      const bool same = old >= 0 && g.st.same((size_t)old, d);
-      nb.put(key, d, &g.st, old);
-      if (same) { keep.erase(key); return; }
+      nb.put(key, r.d, &g.st, r.old);
+      if (r.same) { keep.erase(key); return; }
       Packed& p = keep[key];
-      p.ek = emit_key(key, it, g.codec.tables);
-      if (p.ek == key) p.ek.clear();
-      p.bytes = pack(it);
+      p.ek = std::move(r.ek);
+      p.bytes = std::move(r.bytes);
     }
     // The paths' passes once every item is in, and the fuses due (put as items).
     void consolidate(const State& had) {
@@ -3885,14 +3967,20 @@ struct Grower {
     mm::with_kb(k, [&] {
       // No sentence's words in a compact program: a long frame is its token, or there is no frame.
       const bool frames = opt.profile == COMPACT && codec.frames != FR_KEEP;
-      const Emit put = [&](Item&& it) {
+      // The items go to out a block at a time: each one's frame and key, and what out makes of it, in one fused launch.
+      const Sink::First first = [&](std::string& key, Item& it) {
         if (frames && is_meaning(it.ops[0])) it.ops[0].s[3] = codec.frames == FR_DROP ? std::string() : frame_compact(it.ops[0].s[3]);
-        const std::string key = key_of(it.ops[0], ordinal, 0);
-        out.put(key, std::move(it));
+        key = key_of(it.ops[0], ordinal, 0);
+      };
+      std::vector<std::pair<std::string, Item>> block;
+      const Emit put = [&](Item&& it) {
+        block.emplace_back(std::string(), std::move(it));
+        if (block.size() >= 4096) out.put_all(block, first);
       };
       Meanings M = meaning_items(g_kb, l, put);
       release_memory();  // the grouping's scratch
       reasoning_items(opt, std::move(M), put);
+      out.put_all(block, first);
     });
     changed(k);  // the reasoner's caches (guardrails, the conflict scan, graphs) are rebuilt by the next commit's reasoning
     for (auto& it : metas()) { const std::string key = key_of(it.ops[0], ordinal, 0); out.put(key, std::move(it), true); }
@@ -3930,17 +4018,27 @@ struct Grower {
   void add_versions(const std::vector<const mm::Version*>& group, bool consume = false) {
     Stream& out = *open_;
     versions += group.size();
-    // One fused launch: each version's source item and statement table, then the sizes its 1.x capsule would have had.
-    std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(group.size(), 1, [&](size_t i) {
-      CapsuleIn k = capsule_in(*group[i], opt);
-      prepare(k);
-      const cap::Capsule c = cap::build(group[i]->commit, group[i]->time, k.record);
-      k.json = cap::to_json(c).size() + 1;
-      k.wire = cap::to_wire(c).size();
-      k.statements = c.prov.size();
-      return k;
-    });
-    for (size_t i = 0; i < group.size(); i++) {
+    // One pipelined launch: each version's source item and statement table, the sizes its 1.x capsule would have had, and
+    // what the stream makes of its item, made in parallel; the knowledge, the ledger and the stream take them in order as
+    // they are done (the knowledge grows from one version while the next ones are analyzed).
+    std::vector<std::string> keys(group.size());
+    std::vector<Stream::Ready> rs(group.size());
+    std::vector<CapsuleIn> ins(group.size());
+    const size_t n0 = open_n;
+    auto analyze = [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        CapsuleIn k = capsule_in(*group[i], opt);
+        prepare(k);
+        const cap::Capsule c = cap::build(group[i]->commit, group[i]->time, k.record);
+        k.json = cap::to_json(c).size() + 1;
+        k.wire = cap::to_wire(c).size();
+        k.statements = c.prov.size();
+        keys[i] = key_of(k.item.ops[0], ordinal, n0 + i);
+        rs[i] = out.ready(keys[i], k.item);
+        ins[i] = std::move(k);
+      }
+    };
+    actor::ordered_for(group.size(), 1, analyze, [&](size_t i) {
       const mm::Version& v = *group[i];
       sz.raw += v.has_source ? v.source.size() : 0;
       sz.records += ins[i].record.size();
@@ -3950,9 +4048,10 @@ struct Grower {
       led.at[kb.seq + 1] = {ordinal, (int64_t)(open_n + i), &v.source, v.has_source};
       know(kb, ins[i], v.commit, (long)v.time, open_keys);
       led.grow(kb);
-      const std::string key = key_of(ins[i].item.ops[0], ordinal, open_n + i);
-      out.put(key, std::move(ins[i].item));
-    }
+      if (!out.nb.has(keys[i])) out.put_ready(keys[i], std::move(ins[i].item), std::move(rs[i]));
+      ins[i] = CapsuleIn();  // taken: its tables, record and item are dropped as the next ones are made
+      rs[i] = Stream::Ready();
+    });
     open_n += group.size();
     ins.clear();
     if (consume)
@@ -4120,18 +4219,16 @@ Grower compile(const std::vector<mm::Version>& vs, const Opt& opt) {
 // A derived program's ops: the compiler run again over the sources its segments store, with the options they name; each
 // derived segment's rebuilt ops must have the digest and count it stores. The last program rebuilt is kept (reading it
 // again, to inspect, run or verify it, does not compile it again).
+// The last program each rebuilt: its bytes, its segments' ops, and (compact) the fuses and kernels rebuilt. Published whole
+// (actor::Latest: no lock), so a reader takes its ops while another thread rebuilds another program.
+struct Rebuilt { std::string wire; std::vector<std::vector<Ins>> ops; size_t fuses = 0, kernels = 0; };
+actor::Latest<Rebuilt> g_last_underive, g_last_compact;
 bool underive(Container& c, const std::string& w, std::string& why) {
-  static std::mutex mu;
-  static std::string last_wire;
-  static std::vector<std::vector<Ins>> last_ops;
-  auto take = [&](std::vector<std::vector<Ins>>& rebuilt) {
+  auto take = [&](const std::vector<std::vector<Ins>>& rebuilt) {
     for (size_t k = 0; k < c.segs.size(); k++)
       if (c.segs[k].derived) { c.segs[k].stored = std::move(c.segs[k].ops); c.segs[k].ops = rebuilt[k]; }
   };
-  {
-    std::lock_guard<std::mutex> lock(mu);
-    if (last_wire == w && last_ops.size() == c.segs.size()) { take(last_ops); return true; }
-  }
+  if (g_last_underive.read([&](const Rebuilt* l) { if (!l || l->wire != w || l->ops.size() != c.segs.size()) return false; take(l->ops); return true; })) return true;
   std::string first;
   for (auto& s : c.segs) if (s.derived) { first = s.ops.back().s[0]; break; }
   Opt o;
@@ -4183,11 +4280,7 @@ bool underive(Container& c, const std::string& w, std::string& why) {
     rebuilt[k] = std::move(g.last);
     g.last.clear();
   }
-  {
-    std::lock_guard<std::mutex> lock(mu);
-    last_wire = w;
-    last_ops = rebuilt;
-  }
+  g_last_underive.publish(new Rebuilt{w, rebuilt, 0, 0});
   take(rebuilt);
   return true;
 }
@@ -4197,18 +4290,18 @@ bool underive(Container& c, const std::string& w, std::string& why) {
 // its ops are then the diff, and must have the digest and count it stores, and the ops it stores must be exactly them
 // without the fuses and kernels. The last program rebuilt is kept.
 bool underive_compact(Container& c, const std::string& w, std::string& why) {
-  static std::mutex mu;
-  static std::string last_wire;
-  static std::vector<std::vector<Ins>> last_ops;
-  static size_t last_fuses = 0, last_kernels = 0;
-  auto take = [&](std::vector<std::vector<Ins>>& rebuilt) {
+  auto take = [&](const std::vector<std::vector<Ins>>& rebuilt) {
     for (size_t k = 0; k < c.segs.size(); k++)
       if (c.segs[k].derived) { c.segs[k].stored = std::move(c.segs[k].ops); c.segs[k].ops = rebuilt[k]; }
   };
-  {
-    std::lock_guard<std::mutex> lock(mu);
-    if (last_wire == w && last_ops.size() == c.segs.size()) { take(last_ops); c.rebuilt_fuses = last_fuses; c.rebuilt_kernels = last_kernels; return true; }
-  }
+  if (g_last_compact.read([&](const Rebuilt* l) {
+        if (!l || l->wire != w || l->ops.size() != c.segs.size()) return false;
+        take(l->ops);
+        c.rebuilt_fuses = l->fuses;
+        c.rebuilt_kernels = l->kernels;
+        return true;
+      }))
+    return true;
   const std::string first = c.segs.empty() ? std::string() : c.segs[0].ops.back().s[0];
   Opt o;
   if (!opts_of(first, o)) { why = "a derived segment's options are not readable: " + first; return false; }
@@ -4261,13 +4354,7 @@ bool underive_compact(Container& c, const std::string& w, std::string& why) {
       st = std::move(next);
     }
   }
-  {
-    std::lock_guard<std::mutex> lock(mu);
-    last_wire = w;
-    last_ops = rebuilt;
-    last_fuses = fuses;
-    last_kernels = kerns;
-  }
+  g_last_compact.publish(new Rebuilt{w, rebuilt, fuses, kerns});
   take(rebuilt);
   c.rebuilt_fuses = fuses;
   c.rebuilt_kernels = kerns;
@@ -5513,7 +5600,8 @@ struct Variant { const char* name; int profile; CodecReq req; };
 // The options compared: lossless-full rebuilt from its sources (the default) or written in full; synaptic-compact as format
 // 2 wrote it, then each option added, then its default with each frame mode.
 const std::vector<Variant>& variants() {
-  static const std::vector<Variant> v = {
+  static actor::Lazy<const std::vector<Variant>> v;
+  return v([] { return std::vector<Variant>{
       {"lossless-full", LOSSLESS, {-1, -1, -1, -1}},
       {"lossless-full materialize", LOSSLESS, {0, -1, 0, 0}},
       {"lossless-full materialize single interned", LOSSLESS, {1, -1, 0, 1}},
@@ -5524,8 +5612,7 @@ const std::vector<Variant>& variants() {
       {"synaptic-compact", COMPACT, {-1, -1, -1, -1}},
       {"synaptic-compact keep_frames", COMPACT, {-1, FR_KEEP, -1, -1}},
       {"synaptic-compact drop_frames", COMPACT, {-1, FR_DROP, -1, -1}},
-  };
-  return v;
+  }; });
 }
 // Each variant compiled over the same versions: its bytes against the raw text, its records, a round trip, and (runs) its passes in Classical and QPU Space (also under a tight
 // pipeline cap), compared with the first variant's: masks at every commit and branch, families, dispatch, citations and
@@ -5948,26 +6035,30 @@ std::string circuits_json(const State& st, const CircuitsOpt& o) {
   std::vector<std::pair<const std::string*, const Item*>> its;
   its.reserve(st.size());
   for (auto& kv : st) its.push_back({&kv.first, &kv.second});
-  CircStats all;
-  std::mutex mu;
-  actor::parallel_for(its.size(), 64, [&](size_t b, size_t e) {
-    CircStats loc;
-    for (size_t i = b; i < e; i++) {
-      ItemCircuit ic;
-      if (!circuit_of(*its[i].first, *its[i].second, o.fold, ic, o.check)) { loc.exact++; continue; }
-      if (o.kind != "all" && ic.kind != o.kind) continue;
-      loc.items[ic.kind]++;
-      if (ic.natural > ic.c[0].n) loc.folded++;
-      for (auto& c : ic.c) { loc.circuits++; loc.gates += c.g.size(); loc.widest = std::max(loc.widest, c.n); for (auto& g : c.g) loc.gate_kinds[qpu::kGateNames[g.k]]++; }
-      if (!o.check) continue;
-      const auto r = check_circuit(ic, *its[i].second, o.simulate);
-      if (!r[0]) continue;
-      auto& a = loc.by[ic.kind];
-      a[0]++; a[1] = std::max(a[1], r[1]); a[2] += r[2]; a[3] += r[3];
+  // Each block of 64 items is counted into its own slot (no lock), and the slots are merged in order.
+  const size_t kBlock = 64, blocks = (its.size() + kBlock - 1) / kBlock;
+  std::vector<CircStats> part(blocks);
+  actor::parallel_for(blocks, 1, [&](size_t b0, size_t e0) {
+    for (size_t blk = b0; blk < e0; blk++) {
+      CircStats& loc = part[blk];
+      for (size_t i = blk * kBlock, e = std::min(its.size(), i + kBlock); i < e; i++) {
+        ItemCircuit ic;
+        if (!circuit_of(*its[i].first, *its[i].second, o.fold, ic, o.check)) { loc.exact++; continue; }
+        if (o.kind != "all" && ic.kind != o.kind) continue;
+        loc.items[ic.kind]++;
+        if (ic.natural > ic.c[0].n) loc.folded++;
+        for (auto& c : ic.c) { loc.circuits++; loc.gates += c.g.size(); loc.widest = std::max(loc.widest, c.n); for (auto& g : c.g) loc.gate_kinds[qpu::kGateNames[g.k]]++; }
+        if (!o.check) continue;
+        const auto r = check_circuit(ic, *its[i].second, o.simulate);
+        if (!r[0]) continue;
+        auto& a = loc.by[ic.kind];
+        a[0]++; a[1] = std::max(a[1], r[1]); a[2] += r[2]; a[3] += r[3];
+      }
     }
-    std::lock_guard<std::mutex> lock(mu);
-    all.merge(loc);
   });
+  CircStats all;
+  for (auto& p : part) all.merge(p);
+  std::vector<CircStats>().swap(part);
   auto obj = [](const std::map<std::string, size_t>& m) {
     std::string s = "{";
     for (auto& kv : m) s += (s.size() > 1 ? "," : "") + jquote(kv.first) + ":" + std::to_string(kv.second);
@@ -6012,7 +6103,8 @@ std::string circuits_json(const State& st, const CircuitsOpt& o) {
 bool register_cite(const std::string& key, const std::function<bool(std::string&)>& load, const std::string& ref, const std::string& version,
                    const std::string& id, const std::string& token, std::string& json, bool& verified) {
   struct Index { std::string key; std::map<std::string, Rehydrated> regs; };
-  static Index ix;
+  static actor::Lazy<Index> ix_;
+  Index& ix = ix_([] { return Index(); });
   if (ix.key != key) {
     ix = Index();
     ix.key = key;
@@ -6055,7 +6147,10 @@ struct Resident {
   std::map<std::string, std::string> groups;  // meaning_id -> its witnesses' citations
   bool cited = false;
 };
-Resident& resident() { static Resident r; return r; }
+Resident& resident() {
+  static actor::Lazy<Resident> r;
+  return r([] { return Resident(); });
+}
 std::string set_resident(const std::string& wire, std::string& why) {
   Shape sh;
   if (!shape_of(wire, sh, why)) return "";
@@ -6229,7 +6324,7 @@ std::string fork_json(const J& j) {
   std::map<std::string, std::vector<std::string>> keys;
   for (auto& kv : mh.p.fam) keys[kv.first];
   for (auto& kv : mb.p.fam) keys[kv.first];
-  static const std::vector<std::string> none;
+  const std::vector<std::string> none;
   for (auto& kv : keys) {
     if (family_of(kv.first) == "what_if") continue;  // the presets' own findings, reasoned again on the fork
     auto a = mh.p.fam.find(kv.first), c = mb.p.fam.find(kv.first);

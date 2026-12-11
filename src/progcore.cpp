@@ -4,7 +4,6 @@
 // guardrail lanes with their chunks and exact products (classical and as product states on the QPU simulator), exact decimal
 // comparison of rule bounds, and the reasoner re-run over records in every engine mode (reexec). Included by meaning.cpp
 // after engine.cpp and before synaptic.cpp; not compiled alone.
-#include <mutex>
 #include <queue>
 
 namespace {
@@ -12,10 +11,11 @@ namespace mm {
 
 
 // ---------------------------------------------------------------- CRC-32 and FNV
+uint32_t g_crc_table[256];
+actor::Once g_crc_once;
 uint32_t crc32(const std::string& s, size_t n) {
-  static uint32_t T[256];
-  static std::once_flag once;
-  std::call_once(once, [] {
+  uint32_t* T = g_crc_table;
+  g_crc_once.run([T] {
     for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; T[i] = c; }
   });
   uint32_t c = 0xFFFFFFFFu;
@@ -257,20 +257,15 @@ std::string deflate(const std::string& s) { return deflate_from(s, 0); }
 // and every chunk but the last ends on a sync flush, so the chunks' bytes joined are one stream, read as any other. The
 // chunks are fixed, so the bytes are the same however many lanes ran them; a body of one chunk is compressed as before.
 const size_t kDeflateChunk = (size_t)1 << 20;
-std::string deflate_dict(const std::string& dict, const std::string& body) {
-  const std::string d = dict.size() > 32768 ? dict.substr(dict.size() - 32768) : dict;
-  if (body.size() <= kDeflateChunk) return deflate_from(d + body, d.size());
-  const size_t n = (body.size() + kDeflateChunk - 1) / kDeflateChunk;
-  std::vector<std::string> out(n);
-  actor::parallel_for(n, 1, [&](size_t b, size_t e) {
-    for (size_t c = b; c < e; c++) {
-      const size_t at = c * kDeflateChunk, len = std::min(kDeflateChunk, body.size() - at);
-      std::string w = c ? body.substr(at - 32768, 32768) : d;  // its window: the 32 KiB before it (the first's: the dictionary)
-      const size_t from = w.size();
-      w.append(body, at, len);
-      out[c] = deflate_from(w, from, c + 1 == n);
-    }
-  });
+// The chunks of body's stream: c's bytes into out[c] (its window: the 32 KiB before it, the first's the dictionary d).
+void deflate_chunk(const std::string& d, const std::string& body, size_t c, size_t n, std::string& out) {
+  const size_t at = c * kDeflateChunk, len = std::min(kDeflateChunk, body.size() - at);
+  std::string w = c ? body.substr(at - 32768, 32768) : d;
+  const size_t from = w.size();
+  w.append(body, at, len);
+  out = deflate_from(w, from, c + 1 == n);
+}
+std::string joined(std::vector<std::string>& out) {
   size_t total = 0;
   for (auto& o : out) total += o.size();
   std::string r;
@@ -278,6 +273,37 @@ std::string deflate_dict(const std::string& dict, const std::string& body) {
   for (auto& o : out) { r += o; std::string().swap(o); }
   return r;
 }
+std::string window_of(const std::string& dict) { return dict.size() > 32768 ? dict.substr(dict.size() - 32768) : dict; }
+std::string deflate_dict(const std::string& dict, const std::string& body) {
+  const std::string d = window_of(dict);
+  if (body.size() <= kDeflateChunk) return deflate_from(d + body, d.size());
+  const size_t n = (body.size() + kDeflateChunk - 1) / kDeflateChunk;
+  std::vector<std::string> out(n);
+  actor::parallel_for(n, 1, [&](size_t b, size_t e) { for (size_t c = b; c < e; c++) deflate_chunk(d, body, c, n, out[c]); });
+  return joined(out);
+}
+// deflate_dict started on the helper actors now, while the caller goes on; take() has the caller run the chunks still left
+// and returns the stream (the same bytes). dict and body are read until then.
+class DeflateLater {
+  std::string d_;
+  const std::string& body_;
+  size_t n_;
+  std::vector<std::string> out_;
+  struct Run {
+    DeflateLater* z;
+    void operator()(size_t b, size_t e) const { for (size_t c = b; c < e; c++) deflate_chunk(z->d_, z->body_, c, z->n_, z->out_[c]); }
+  };
+  actor::Background<Run> job_;
+ public:
+  DeflateLater(const std::string& dict, const std::string& body)
+      : d_(window_of(dict)), body_(body), n_(body.size() <= kDeflateChunk ? 1 : (body.size() + kDeflateChunk - 1) / kDeflateChunk), out_(n_),
+        job_(body.size() <= kDeflateChunk ? 0 : n_, 1, Run{this}) {}
+  std::string take() {
+    if (body_.size() <= kDeflateChunk) return deflate_from(d_ + body_, d_.size());
+    job_.join();
+    return joined(out_);
+  }
+};
 
 // Inflate (canonical decoding, as zlib's puff): stops at the final block; fails on a bad or truncated stream, or when the
 // output would pass `limit` bytes.
@@ -300,6 +326,7 @@ struct BitR {
   }
 };
 struct Huff { short count[16] = {0}; std::vector<short> sym; };
+Huff g_fixed_lit, g_fixed_dist;  // the fixed Huffman codes, built once (actor::Once) on first use
 bool build(Huff& h, const uint8_t* len, int n) {
   h.sym.assign(n, 0);
   for (int k = 0; k < 16; k++) h.count[k] = 0;
@@ -326,9 +353,10 @@ int decode(BitR& r, const Huff& h) {
 // Appends to out (limit: out's size at most, after).
 bool inflate_into(const std::string& in, std::string& out, size_t limit, std::string& why) {
   BitR r(in);
-  static Huff fl, fd;
-  static std::once_flag once;
-  std::call_once(once, [] {
+  static actor::Once once;
+  Huff& fl = g_fixed_lit;
+  Huff& fd = g_fixed_dist;
+  once.run([&] {
     uint8_t l[288];
     for (int k = 0; k < 288; k++) l[k] = k < 144 ? 8 : k < 256 ? 9 : k < 280 ? 7 : 8;
     build(fl, l, 288);

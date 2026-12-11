@@ -230,7 +230,8 @@ struct Check { std::string what; Get get; std::string kind; J want; };
 struct Case { std::string id, group, q; std::vector<std::string> run; std::string why; std::vector<Check> checks; std::string ws; };
 
 const J& at(const J& j, const std::string& path) {
-  static const J none;
+  static actor::Lazy<const J> none_;
+  const J& none = none_([] { return J(); });
   const J* p = &j;
   size_t a = 0;
   while (!path.empty() && a <= path.size()) {
