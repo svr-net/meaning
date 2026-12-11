@@ -691,9 +691,11 @@ class StoreIngest {
         mm::Classical classical;
         g_tip.g.open_commit(id_, time_);
       }
-      mm::Version v;
-      v.ref = p.part_ref; v.commit = id_; v.time = time_; v.record = p.record; v.source = p.text; v.has_source = true;
-      { mm::Classical classical; g_tip.g.add_versions({&v}, true); }
+      auto v = std::make_unique<mm::Version>();
+      v->ref = p.part_ref; v->commit = id_; v->time = time_; v->record = p.record; v->source = p.text; v->has_source = true;
+      batch_bytes_ += p.text.size() + p.record.size();
+      batch_.push_back(std::move(v));
+      if (batch_.size() >= kBatch || batch_bytes_ >= kBatchBytes) compile_batch();
       q.x.commit = id_;
       last_ = p.part_ref;
       pending_bytes_ += p.text.size();
@@ -708,8 +710,18 @@ class StoreIngest {
     if (!pending_.empty()) pending_.back().doc.reset(new stream::Doc(d));
     else if (on_doc_) on_doc_(d);
   }
+  // The new parts waiting, compiled into the open commit in their order (each part's own work on every core).
+  void compile_batch() {
+    if (batch_.empty()) return;
+    std::vector<const mm::Version*> group;
+    for (auto& v : batch_) group.push_back(v.get());
+    { mm::Classical classical; g_tip.g.add_versions(group, true); }
+    batch_.clear();
+    batch_bytes_ = 0;
+  }
   void commit() {
     if (pending_.empty()) return;
+    compile_batch();
     if (g_tip.g.commit_open()) {
       { mm::Classical classical; g_tip.g.close_commit(); }
       const std::string header = g_tip.g.wire.substr(0, 12);
@@ -751,6 +763,9 @@ class StoreIngest {
   Layout L_;
   std::vector<Pending> pending_;
   std::unordered_set<std::string> pending_refs_;  // the refs the open commit has
+  static constexpr size_t kBatch = 16, kBatchBytes = (size_t)4 << 20;  // new parts compiled together: at most these many, or bytes
+  std::vector<std::unique_ptr<mm::Version>> batch_;
+  uint64_t batch_bytes_ = 0;
   uint64_t pending_bytes_ = 0;
   size_t stored_ = 0, unchanged_ = 0, start_ = 0;
   long long time_ = 0;

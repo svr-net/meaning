@@ -632,6 +632,19 @@ class StrPool {
     table_[h] = i;
   }
 };
+// A statement table as the writer writes it: its lex tree, when writing the tree back gives its bytes (else its bytes).
+struct ParsedTable { cap::Lex lx; cap::LNode root; bool ok = false; };
+void parse_table(const std::string& b, ParsedTable& q) {
+  cap::LParser ps(b, q.lx);
+  q.ok = ps.all(q.root);
+  if (q.ok) { std::string back; cap::lwrite(q.root, q.lx, back); q.ok = back == b; }
+}
+bool tabled(const Ins& x) {  // an op with a statement table among its operands
+  const OpDef* d = def_of(x.op);
+  if (strchr(d->schema, 'R')) return true;
+  const char* ks = kinded(x.op) ? kind_schema(x.op, x.n[0]) : nullptr;
+  return ks && strchr(ks, 'R');
+}
 struct Writer {
   Codec codec;                                      // how the ops are written
   StrPool slot;                                     // the pool so far: string -> slot
@@ -652,6 +665,7 @@ struct Writer {
   std::unordered_set<const Ins*> implied;    // meaning heads whose own blade is implied
   std::unordered_map<const Ins*, Single> single;  // meaning heads written as single-witness records
   std::unordered_set<const Ins*> skip;       // ops not written: those circuits' bodies, those blades, those witnesses and lanes
+  std::unordered_map<const Ins*, const ParsedTable*> parsed;  // the statement tables of the ops about to be written, parsed ahead
   size_t singles = 0, implied_lanes = 0;
   void str(const std::string& x) {
     if (counting) { const long c = uses.find(x); uses.set(x, c < 0 ? 1u : (uint32_t)c + 1); return; }
@@ -729,6 +743,11 @@ struct Writer {
         case 'b': o.bytes(x.b); break;
         case 'L': case 'E': list(x, si, x.n[ni++], *p == 'E'); break;
         case 'R': {
+          if (auto q = parsed.find(&x); q != parsed.end()) {
+            if (q->second->ok) tree(q->second->root, q->second->lx);
+            else { o.b += (char)7; o.bytes(x.b); }
+            break;
+          }
           cap::Lex lx;
           cap::LNode root;
           cap::LParser ps(x.b, lx);
@@ -914,14 +933,14 @@ struct Writer {
       o = cap::Out();
       rg = Regs();
       sets = 0;
-      for (auto& x : v) ins(x);
+      ins_all(v);
       return std::move(o.b);
     }
     counting = true;
     uses = StrPool();
     rg = Regs();
     o = cap::Out();
-    for (auto& x : v) ins(x);
+    ins_all(v);
     std::vector<std::pair<std::string_view, uint32_t>> own;  // the segment's new strings (views into uses)
     for (size_t i = 0; i < uses.size(); i++) if (!slot.count(uses.key(i))) own.push_back({uses.key(i), uses.value(i)});
     std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
@@ -941,8 +960,26 @@ struct Writer {
       else if (packed_token(s)) { h.u(3); h.b += mm::unhex(s.substr(1)); }
       else mm::pool_put(h, s);
     }
-    for (auto& x : v) ins(x);
+    ins_all(v);
     return h.b + o.b;
+  }
+  // Every op of v, in order. Writing is sequential (a string enters the pool where it is first used), but a statement
+  // table's parse reads only its own bytes: the next tables are parsed ahead, a window at a time, in one fused launch, and
+  // the writer only walks their trees.
+  void ins_all(const std::vector<Ins>& v) {
+    const size_t kAhead = 64, kWindow = (size_t)1 << 16;
+    std::vector<size_t> at;
+    for (size_t a = 0; a < v.size();) {
+      size_t b = a;
+      at.clear();
+      while (b < v.size() && at.size() < kAhead && b - a < kWindow) { if (tabled(v[b])) at.push_back(b); b++; }
+      std::vector<ParsedTable> ps(at.size());
+      actor::parallel_for(at.size(), 1, [&](size_t s, size_t e) { for (size_t k = s; k < e; k++) parse_table(v[at[k]].b, ps[k]); });
+      for (size_t k = 0; k < at.size(); k++) parsed[&v[at[k]]] = &ps[k];
+      for (size_t i = a; i < b; i++) ins(v[i]);
+      parsed.clear();
+      a = b;
+    }
   }
 };
 
@@ -1731,7 +1768,16 @@ struct Opt {
 };
 // One version as its source item (the stored form for the profile) and the record the knowledge base is built from.
 // From format 4 the knowledge is the records' statement tables (no text), as a program read back without its text states it.
-struct CapsuleIn { Item item; std::string record, table; };
+// prepared: what the knowledge reads of it, parsed off the caller (its statement table or record, and from format 4 its
+// statements' skeleton keys), so adding it is all that runs in order.
+struct CapsuleIn {
+  Item item;
+  std::string record, table;
+  size_t json = 0, wire = 0, statements = 0;
+  bool prepared = false;
+  J known;
+  std::vector<std::string> keys;
+};
 CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
   CapsuleIn k;
   const std::string again = x.has_source && (opt.profile == LOSSLESS || x.record.empty()) ? analyze_impl(x.source, x.ref) : "";
@@ -3815,10 +3861,22 @@ struct Grower {
   // A version into the knowledge: its statement table from format 4 (its statements' skeleton keys from the text into
   // keys, in the knowledge's order), its record before.
   void know(KB& k, const CapsuleIn& in, const std::string& commit, long time, std::vector<std::string>& keys) const {
+    if (in.prepared) {
+      if (in.known.t == 'o') add_record(k, in.known, commit, time);
+      keys.insert(keys.end(), in.keys.begin(), in.keys.end());
+      return;
+    }
     Parser p(opt.version >= 4 ? in.table : in.record);
     const J j = p.all();
     if (j.t == 'o') add_record(k, j, commit, time);
     if (opt.version >= 4) for (auto& x : text_keys(in.record)) keys.push_back(std::move(x));
+  }
+  // What know reads, parsed ahead (in a kernel: it reads only the version's own bytes).
+  void prepare(CapsuleIn& in) const {
+    Parser p(opt.version >= 4 ? in.table : in.record);
+    in.known = p.all();
+    if (opt.version >= 4) in.keys = text_keys(in.record);
+    in.prepared = true;
   }
   // The meaning network and reasoning items of the knowledge in kb, then the metadata, into out.
   void reason_into(Sink& out, KB& k, const Ledger& l) {
@@ -3872,15 +3930,23 @@ struct Grower {
   void add_versions(const std::vector<const mm::Version*>& group, bool consume = false) {
     Stream& out = *open_;
     versions += group.size();
-    std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(group.size(), 1, [&](size_t i) { return capsule_in(*group[i], opt); });
+    // One fused launch: each version's source item and statement table, then the sizes its 1.x capsule would have had.
+    std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(group.size(), 1, [&](size_t i) {
+      CapsuleIn k = capsule_in(*group[i], opt);
+      prepare(k);
+      const cap::Capsule c = cap::build(group[i]->commit, group[i]->time, k.record);
+      k.json = cap::to_json(c).size() + 1;
+      k.wire = cap::to_wire(c).size();
+      k.statements = c.prov.size();
+      return k;
+    });
     for (size_t i = 0; i < group.size(); i++) {
       const mm::Version& v = *group[i];
-      const cap::Capsule c = cap::build(v.commit, v.time, ins[i].record);
       sz.raw += v.has_source ? v.source.size() : 0;
       sz.records += ins[i].record.size();
-      sz.json += cap::to_json(c).size() + 1;
-      sz.wire += cap::to_wire(c).size();
-      sz.statements += c.prov.size();
+      sz.json += ins[i].json;
+      sz.wire += ins[i].wire;
+      sz.statements += ins[i].statements;
       led.at[kb.seq + 1] = {ordinal, (int64_t)(open_n + i), &v.source, v.has_source};
       know(kb, ins[i], v.commit, (long)v.time, open_keys);
       led.grow(kb);
@@ -4470,6 +4536,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
         CapsuleIn c;
         c.record = vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record;
         if (g.opt.version >= 4) c.table = statement_table(c.record);
+        g.prepare(c);
         return c;
       });
       const size_t f0 = g.kb.facts.size();

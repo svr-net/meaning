@@ -538,6 +538,17 @@ struct KB {
   std::map<std::string, std::set<std::string>> typed_bases;  // normalized base ("checkout") -> typed names with it ("Checkout Service")
   std::map<std::string, Graph> graphs;           // derived: "<dir>|<pred>|..." -> adjacency; cleared by changed()
   Derived d;                                     // derived: caches that point into facts and edges; cleared by changed()
+  // What add_alias reads so that it touches only what an alias changes (it did a pass over every fact and edge of the
+  // context, and every alias, each time): the facts and edges by each name they hold (its context-qualified normalized key),
+  // those added since their context's last pass, the keys whose canon value changed since, and canon's and any's keys by value.
+  struct AliasIdx {
+    size_t facts = 0, edges = 0;  // the facts and edges indexed so far
+    size_t passes = 0, visited = 0;  // alias passes made, and the facts and edges they visited
+    std::unordered_map<std::string, std::vector<uint32_t>> fact_at, edge_at;     // ck(ctx, norm(name)) -> facts / edges
+    std::unordered_map<std::string, std::vector<uint32_t>> new_facts, new_edges;  // ctx -> indexed since its last pass
+    std::unordered_map<std::string, std::unordered_set<std::string>> dirty;      // ctx -> keys changed since its last pass
+    std::unordered_map<std::string, std::vector<std::string>> canon_by, any_by;  // value -> keys given it (some since changed)
+  } ai;
 };
 // Every change to facts, edges or names goes through here, so derived structures never outlive what they were built from.
 // (Copies, as fork and merge make, may keep them: they describe the same content.)
@@ -658,18 +669,33 @@ std::string lookup_in(const KB& kb, const std::string& ctx, const std::string& n
   auto it = kb.canon.find(ck(ctx, norm(name)));
   return it == kb.canon.end() ? name : it->second;
 }
+// Every write to canon and any goes through these: the keys by value (a merge re-points them), and a changed key that an
+// indexed fact or edge names is one its context's next alias pass revisits.
+void set_canon(KB& kb, const std::string& key, const std::string& value) {
+  auto it = kb.canon.find(key);
+  if (it == kb.canon.end()) kb.canon.emplace(key, value);
+  else if (it->second == value) return;
+  else it->second = value;
+  kb.ai.canon_by[value].push_back(key);
+  if (kb.ai.fact_at.count(key) || kb.ai.edge_at.count(key)) kb.ai.dirty[key.substr(0, key.find('\x1f'))].insert(key);
+}
+void set_any(KB& kb, const std::string& key, const std::string& value) {
+  kb.any[key] = value;
+  kb.ai.any_by[value].push_back(key);
+}
 // Makes a context-qualified alias known to queries: an alias no entity has yet, or one a reference context holds and an
 // operational context now uses too.
 void note_any(KB& kb, const std::string& k, const std::string& name) {
   if (k.empty()) return;
   auto it = kb.any.find(k);
-  if (it == kb.any.end()) kb.any[k] = name;
+  if (it == kb.any.end()) set_any(kb, k, name);
   else if (it->second != name) {
     auto rank = [&](const std::string& e) { const std::string c = ctx_of(kb, e); return (ws_of(kb, c) != "main" ? 2 : 0) + (is_reference(kb, c) ? 1 : 0); };
-    if (rank(name) < rank(it->second)) it->second = name;
+    if (rank(name) < rank(it->second)) set_any(kb, k, name);
   }
 }
 void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts);
+void merged_names(KB& kb, const std::string& name, const std::vector<std::string>& merged);
 // The base of a typed name, normalized ("Checkout Service" -> "checkout"; "" for a name without a type word).
 std::string norm_base(const std::string& name) {
   std::string b = canon_base(name);
@@ -685,7 +711,7 @@ std::string display_name(KB& kb, const std::string& name) {
 }
 std::string new_entity(KB& kb, const std::string& k, const std::string& name) {
   const std::string d = display_name(kb, name);
-  kb.canon[ck(kb.cur, k)] = d;
+  set_canon(kb, ck(kb.cur, k), d);
   if (!kb.ent_ctx.count(d)) kb.ent_ctx[d] = kb.cur;
   note_any(kb, k, d);
   note_any(kb, norm(d), d);
@@ -703,7 +729,12 @@ std::string resolve(KB& kb, const std::string& name) {
   const std::string base = norm_base(name);
   if (base.empty()) {
     auto t = kb.typed_bases.find(ck(kb.cur, k));
-    if (t != kb.typed_bases.end() && t->second.size() == 1) { note_any(kb, k, *t->second.begin()); return kb.canon[ck(kb.cur, k)] = *t->second.begin(); }
+    if (t != kb.typed_bases.end() && t->second.size() == 1) {
+      const std::string d = *t->second.begin();
+      note_any(kb, k, d);
+      set_canon(kb, ck(kb.cur, k), d);
+      return d;
+    }
     return new_entity(kb, k, name);
   }
   const std::string d = new_entity(kb, k, name);
@@ -724,7 +755,7 @@ void add_entities(KB& kb, const J& r) {
       std::string k = norm(a.s);
       if (k.empty()) continue;
       auto it = kb.canon.find(ck(kb.cur, k));
-      if (it == kb.canon.end()) { kb.canon[ck(kb.cur, k)] = name; note_any(kb, k, name); }
+      if (it == kb.canon.end()) { set_canon(kb, ck(kb.cur, k), name); note_any(kb, k, name); }
       else if (it->second != name && norm_base(it->second).empty() && !norm_base(name).empty() && norm(it->second) == k) add_alias(kb, name, {it->second});
     }
     const std::string type = e.at("type").s;
@@ -736,6 +767,9 @@ void add_entities(KB& kb, const J& r) {
   }
 }
 
+// Tests: every alias pass made over the whole context and every alias, as add_alias did before it was indexed (the reference
+// the indexed pass must match).
+bool alias_full_pass = false;
 // Makes alts names of `name`, within name's context: statements and relations of that context that named them now name it.
 void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::string>& alts) {
   const std::string name = kb.ent_ctx.count(name_arg) ? name_arg : lookup(kb, name_arg);
@@ -749,22 +783,113 @@ void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::strin
     auto it = kb.canon.find(ck(ctx, norm(a)));
     if (it != kb.canon.end() && it->second != name) merged.push_back(it->second);
   }
-  kb.canon[ck(ctx, norm(name))] = name;
+  set_canon(kb, ck(ctx, norm(name)), name);
   note_any(kb, norm(name), name);
-  for (auto& a : alts) if (!a.empty()) { kb.canon[ck(ctx, norm(a))] = name; note_any(kb, norm(a), name); }
-  for (auto& m : merged) {  // every alias of a merged entity now names this one
-    for (auto& kv : kb.canon) if (kv.second == m && kv.first.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) kv.second = name;
-    for (auto& kv : kb.any) if (kv.second == m) kv.second = name;
+  for (auto& a : alts) if (!a.empty()) { set_canon(kb, ck(ctx, norm(a)), name); note_any(kb, norm(a), name); }
+  KB::AliasIdx& ai = kb.ai;
+  if (alias_full_pass) {
+    for (auto& m : merged) {
+      for (auto& kv : kb.canon) if (kv.second == m && kv.first.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) kv.second = name;
+      for (auto& kv : kb.any) if (kv.second == m) kv.second = name;
+    }
+    auto fix = [&](std::string& e) { auto it = kb.canon.find(ck(ctx, norm(e))); if (it != kb.canon.end()) e = it->second; };
+    for (auto& f : kb.facts) {
+      if (f.ctx != ctx) continue;
+      for (auto& e : f.ents) fix(e);
+      std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u;
+      for (auto& a : f.actors) if (kb.ent_ctx.count(a.name)) fix(a.name);
+    }
+    for (auto& e : kb.edges) if (e.ctx == ctx) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
+    merged_names(kb, name, merged);
+    return;
   }
-  auto fix = [&](std::string& e) { auto it = kb.canon.find(ck(ctx, norm(e))); if (it != kb.canon.end()) e = it->second; };
-  for (auto& f : kb.facts) {
-    if (f.ctx != ctx) continue;
-    for (auto& e : f.ents) fix(e);
+  for (auto& m : merged) {  // every alias of a merged entity now names this one (its keys by value: some since changed)
+    auto cb = ai.canon_by.find(m);
+    if (cb != ai.canon_by.end()) {
+      std::vector<std::string> keys = std::move(cb->second), other;
+      ai.canon_by.erase(cb);
+      for (auto& k : keys) {
+        auto it = kb.canon.find(k);
+        if (it == kb.canon.end() || it->second != m) continue;
+        if (k.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) set_canon(kb, k, name);
+        else other.push_back(k);  // another context's: still m
+      }
+      if (!other.empty()) { auto& v = ai.canon_by[m]; v.insert(v.end(), other.begin(), other.end()); }
+    }
+    auto ab = ai.any_by.find(m);
+    if (ab != ai.any_by.end()) {
+      std::vector<std::string> keys = std::move(ab->second);
+      ai.any_by.erase(ab);
+      for (auto& k : keys) {
+        auto it = kb.any.find(k);
+        if (it != kb.any.end() && it->second == m) set_any(kb, k, name);
+      }
+    }
+  }
+  // Statements and relations of the context that named an alias now name the entity. Only those that can change are
+  // visited: the ones added since the context's last pass, and the ones naming a key whose canon value changed since (every
+  // other one names what canon maps its names to already, or what it cannot map: a full pass would leave it as it is).
+  for (; ai.facts < kb.facts.size(); ai.facts++) {
+    const Fact& f = kb.facts[ai.facts];
+    for (auto& e : f.ents) ai.fact_at[ck(f.ctx, norm(e))].push_back((uint32_t)ai.facts);
+    for (auto& a : f.actors) ai.fact_at[ck(f.ctx, norm(a.name))].push_back((uint32_t)ai.facts);
+    ai.new_facts[f.ctx].push_back((uint32_t)ai.facts);
+  }
+  for (; ai.edges < kb.edges.size(); ai.edges++) {
+    const Edge& e = kb.edges[ai.edges];
+    ai.edge_at[ck(e.ctx, norm(e.subj))].push_back((uint32_t)ai.edges);
+    ai.edge_at[ck(e.ctx, norm(e.obj))].push_back((uint32_t)ai.edges);
+    ai.new_edges[e.ctx].push_back((uint32_t)ai.edges);
+  }
+  std::vector<uint32_t> fv, ev;
+  auto take = [&](std::unordered_map<std::string, std::vector<uint32_t>>& m, std::vector<uint32_t>& out) {
+    auto it = m.find(ctx);
+    if (it == m.end()) return;
+    out.insert(out.end(), it->second.begin(), it->second.end());
+    m.erase(it);
+  };
+  take(ai.new_facts, fv);
+  take(ai.new_edges, ev);
+  auto dk = ai.dirty.find(ctx);
+  if (dk != ai.dirty.end()) {
+    for (auto& k : dk->second) {
+      auto a = ai.fact_at.find(k);
+      if (a != ai.fact_at.end()) fv.insert(fv.end(), a->second.begin(), a->second.end());
+      auto b = ai.edge_at.find(k);
+      if (b != ai.edge_at.end()) ev.insert(ev.end(), b->second.begin(), b->second.end());
+    }
+    ai.dirty.erase(dk);
+  }
+  for (auto* v : {&fv, &ev}) { std::sort(v->begin(), v->end()); v->erase(std::unique(v->begin(), v->end()), v->end()); }
+  ai.passes++;
+  ai.visited += fv.size() + ev.size();
+  // A name made what canon maps it to (a new name is indexed); a name canon maps elsewhere after the pass (a chain, or an
+  // actor that is no entity) keeps its key for the next pass, which a full pass would change.
+  std::unordered_set<std::string> again;
+  auto fix = [&](std::string& e, bool apply, uint32_t i, bool fact) {
+    const std::string k = ck(ctx, norm(e));
+    auto it = kb.canon.find(k);
+    if (it == kb.canon.end() || it->second == e) return;
+    if (!apply) { again.insert(k); return; }
+    e = it->second;
+    const std::string k2 = ck(ctx, norm(e));
+    (fact ? ai.fact_at : ai.edge_at)[k2].push_back(i);
+    auto n = kb.canon.find(k2);
+    if (n != kb.canon.end() && n->second != e) again.insert(k2);
+  };
+  for (uint32_t i : fv) {
+    Fact& f = kb.facts[i];
+    for (auto& e : f.ents) fix(e, true, i, true);
     std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u;
-    for (auto& a : f.actors) if (kb.ent_ctx.count(a.name)) fix(a.name);
+    for (auto& a : f.actors) fix(a.name, kb.ent_ctx.count(a.name) > 0, i, true);
   }
-  for (auto& e : kb.edges) if (e.ctx == ctx) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
-  for (auto& a : merged) {  // a merged name's type and versions move to the canonical name
+  for (uint32_t i : ev) { Edge& e = kb.edges[i]; fix(e.subj, true, i, false); fix(e.obj, true, i, false); e.hop[0].clear(); e.hop[1].clear(); }
+  if (!again.empty()) ai.dirty[ctx].insert(again.begin(), again.end());
+  merged_names(kb, name, merged);
+}
+// A merged name's type and versions move to the canonical name, and it is no entity of its own.
+void merged_names(KB& kb, const std::string& name, const std::vector<std::string>& merged) {
+  for (auto& a : merged) {
     if (a == name) continue;
     auto t = kb.types.find(a);
     if (t != kb.types.end()) { if (!kb.types.count(name)) kb.types[name] = t->second; kb.types.erase(t); }

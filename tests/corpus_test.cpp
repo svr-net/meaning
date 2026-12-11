@@ -476,4 +476,64 @@ TEST("corpus: audit actions: every category's query selects exactly its records;
   EQ(map(at(at({"select", "{\"standard\":\"PCI DSS\"}"}), "facts"), [](const J& f) { return at(f, "text"); }), "['Security (Priya) flagged a PCI-DSS rule.']");
   EQ(map(at(at({"select", "{\"actor\":\"Priya\"}"}), "facts"), [](const J& f) { return at(f, "why.0"); }), "['actor Priya (flagged_by)', 'actor Priya (approver)']");
 }
+// add_alias visits only the statements and relations an alias can change; it must leave the knowledge exactly as the pass over
+// every one of the context (and every alias) did. Both are built from the same records, then given the same explicit aliases:
+// merges, merges of merged entities (chains), and new names.
+TEST("corpus: an alias pass visits only what the alias changes, and leaves the knowledge a pass over the whole context leaves") {
+  std::vector<std::pair<std::string, std::string>> ds;  // (ref, text)
+  for (auto& e : ENG) ds.push_back({e[0], e[3]});
+  for (auto& d : docs::all()) ds.push_back(d);
+  for (auto& f : read_fineweb_large()) ds.push_back({f.second, f.first});
+  ds.push_back({"alias-1", "Date: 2025-01-10\nCheckout is slow. Ledger depends on Redis. Priya approved the Ledger plan."});
+  ds.push_back({"alias-2", "Date: 2025-01-11\nCheckout Service depends on Ledger DB. Ledger DB is the bottleneck. Checkout Svc must not exceed 300 ms."});
+  ds.push_back({"alias-3", "Workspace: other\nDate: 2025-01-12\nLedger depends on Checkout. Ledger Service is owned by Priya."});
+  std::vector<std::string> recs;
+  for (auto& d : ds) recs.push_back(analyze_impl(d.second, d.first));
+  auto build = [&](KB& kb, bool full) {
+    alias_full_pass = full;
+    for (size_t i = 0; i < recs.size(); i++) { Parser p(recs[i]); const J j = p.all(); add_record(kb, j, "c" + std::to_string(i), 1736500000L + (long)i * 3600); }
+    alias_full_pass = false;
+  };
+  auto same = [](const KB& a, const KB& b) {
+    bool ok = a.facts.size() == b.facts.size() && a.edges.size() == b.edges.size() && a.canon == b.canon && a.any == b.any && a.ent_ctx == b.ent_ctx &&
+              a.types == b.types && a.versions == b.versions;
+    for (size_t i = 0; ok && i < a.facts.size(); i++) {
+      ok = a.facts[i].ents == b.facts[i].ents && a.facts[i].actors.size() == b.facts[i].actors.size();
+      for (size_t k = 0; ok && k < a.facts[i].actors.size(); k++) ok = a.facts[i].actors[k].name == b.facts[i].actors[k].name;
+    }
+    for (size_t i = 0; ok && i < a.edges.size(); i++) ok = a.edges[i].subj == b.edges[i].subj && a.edges[i].obj == b.edges[i].obj;
+    return ok;
+  };
+  KB a, b;
+  build(a, false);
+  build(b, true);
+  OK(same(a, b), "after ingesting " + std::to_string(recs.size()) + " records (" + std::to_string(a.ai.passes) + " alias passes)");
+  // Each context's entities in name order, each made an alias of the next (a merge, and from the second on a merge of a
+  // merged entity), and every fifth also given a new name.
+  std::map<std::string, std::vector<std::string>> by;
+  for (auto& kv : a.ent_ctx) by[kv.second].push_back(kv.first);
+  const size_t entities = a.ent_ctx.size();
+  size_t steps = 0;
+  bool all = true;
+  for (auto& c : by) {
+    const auto& v = c.second;
+    for (size_t i = 0; i + 1 < v.size() && steps < 240; i++) {
+      const std::vector<std::vector<std::string>> calls = {{v[i + 1], v[i]}, {v[i + 1], "zz alias " + std::to_string(i)}};
+      for (auto& call : calls) {
+        if (i % 5 && call[1].compare(0, 3, "zz ") == 0) continue;
+        alias_full_pass = false; add_alias(a, call[0], {call[1]});
+        alias_full_pass = true; add_alias(b, call[0], {call[1]});
+        alias_full_pass = false;
+        steps++;
+        if (!same(a, b)) { all = false; OK(false, c.first + ": after " + call[1] + " -> " + call[0]); break; }
+      }
+      if (!all) break;
+    }
+    if (!all) break;
+  }
+  OK(steps >= 20 && a.ent_ctx.size() + 10 <= entities, std::to_string(steps) + " explicit aliases, " + std::to_string(entities - a.ent_ctx.size()) + " entities merged");
+  OK(all, "the same knowledge after each of " + std::to_string(steps) + " explicit aliases");
+  printf("  %zu records, %zu facts, %zu edges: %zu alias passes visited %zu statements and relations (a full pass: every one of the context)\n", recs.size(),
+         a.facts.size(), a.edges.size(), a.ai.passes, a.ai.visited);
+}
 }  // namespace corpus_test

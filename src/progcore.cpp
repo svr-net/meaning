@@ -98,7 +98,9 @@ void codes(const std::vector<uint8_t>& len, std::vector<uint16_t>& code) {
 }
 struct Tok { uint16_t len, dist; uint8_t lit; };
 
-std::string deflate_from(const std::string& s, size_t start) {
+// final false: no block is the last, and the stream ends on an empty stored block (a sync flush, byte-aligned), so another
+// stream's blocks may follow it.
+std::string deflate_from(const std::string& s, size_t start, bool final = true) {
   // LZ77 with hash chains (32 KiB window, lazy matching). The bytes before start are a preset dictionary: matches reach
   // back into them, and they are not emitted.
   const size_t n = s.size();
@@ -146,10 +148,15 @@ std::string deflate_from(const std::string& s, size_t start) {
   BitW w;
   const size_t kBlock = 16384;
   size_t byte_at = start;
-  if (toks.empty()) { w.put(1, 1); w.put(1, 2); w.put(0, 7); w.align(); return w.o; }  // one empty fixed block
+  auto sync = [&] { w.put(0, 1); w.put(0, 2); w.align(); w.put(0, 16); w.put(0xffff, 16); };
+  if (toks.empty()) {
+    if (final) { w.put(1, 1); w.put(1, 2); w.put(0, 7); w.align(); }  // one empty fixed block
+    else sync();
+    return w.o;
+  }
   for (size_t t0 = 0; t0 < toks.size(); t0 += kBlock) {
     const size_t t1 = std::min(toks.size(), t0 + kBlock);
-    const bool last = t1 == toks.size();
+    const bool last = t1 == toks.size() && final;
     std::vector<uint32_t> lf(286, 0), df(30, 0);
     size_t bytes = 0;
     for (size_t t = t0; t < t1; t++) {
@@ -240,14 +247,36 @@ std::string deflate_from(const std::string& s, size_t start) {
     }
     byte_at += bytes;
   }
+  if (!final) sync();
   w.align();
   return w.o;
 }
 std::string deflate(const std::string& s) { return deflate_from(s, 0); }
-// DEFLATE of body with dict (its last 32 KiB) as the preset window (synaptic segments: the previous bodies).
+// DEFLATE of body with dict (its last 32 KiB) as the preset window (synaptic segments: the previous bodies). A body over one
+// chunk is compressed a chunk at a time in one fused launch (pigz's way): each chunk has the 32 KiB before it as its window,
+// and every chunk but the last ends on a sync flush, so the chunks' bytes joined are one stream, read as any other. The
+// chunks are fixed, so the bytes are the same however many lanes ran them; a body of one chunk is compressed as before.
+const size_t kDeflateChunk = (size_t)1 << 20;
 std::string deflate_dict(const std::string& dict, const std::string& body) {
   const std::string d = dict.size() > 32768 ? dict.substr(dict.size() - 32768) : dict;
-  return deflate_from(d + body, d.size());
+  if (body.size() <= kDeflateChunk) return deflate_from(d + body, d.size());
+  const size_t n = (body.size() + kDeflateChunk - 1) / kDeflateChunk;
+  std::vector<std::string> out(n);
+  actor::parallel_for(n, 1, [&](size_t b, size_t e) {
+    for (size_t c = b; c < e; c++) {
+      const size_t at = c * kDeflateChunk, len = std::min(kDeflateChunk, body.size() - at);
+      std::string w = c ? body.substr(at - 32768, 32768) : d;  // its window: the 32 KiB before it (the first's: the dictionary)
+      const size_t from = w.size();
+      w.append(body, at, len);
+      out[c] = deflate_from(w, from, c + 1 == n);
+    }
+  });
+  size_t total = 0;
+  for (auto& o : out) total += o.size();
+  std::string r;
+  r.reserve(total);
+  for (auto& o : out) { r += o; std::string().swap(o); }
+  return r;
 }
 
 // Inflate (canonical decoding, as zlib's puff): stops at the final block; fails on a bad or truncated stream, or when the
