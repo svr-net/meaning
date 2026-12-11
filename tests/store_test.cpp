@@ -1532,7 +1532,7 @@ TEST("store: native images: a write resumes its shard from the compiler's image 
   OK(image_read("compiler/" + key, good));
   std::string bad = good;
   bad[bad.size() / 2] ^= 0x55;
-  OK(native_write(key, bad, live));
+  OK(native_write("compiler", key, bad, live));
   close();
   const std::string damaged = GIT(on, "rev-parse", "refs/meaning/native:compiler/" + key);
   size_t before = g_image_loads;
@@ -1804,7 +1804,7 @@ TEST("store: native images are sealed to the chain and to the repository: one wr
     close();
     return m;
   };
-  auto put_image = [&](const std::string& d, const Img& m) { OK(open(d), err()); OK(native_write(m.key, m.bytes, live_images())); close(); };
+  auto put_image = [&](const std::string& d, const Img& m) { OK(open(d), err()); OK(native_write("compiler", m.key, m.bytes, live_images())); close(); };
   // The same two puts into two repositories: the same program, each with its own key and image.
   for (const auto& d : {a, b}) for (size_t i = 0; i < 2; i++) OK(is_id(P(d, i)), d);
   EQS(GIT(a, "rev-parse", "HEAD"), GIT(b, "rev-parse", "HEAD"));
@@ -1879,6 +1879,101 @@ TEST("store: native images are sealed to the chain and to the repository: one wr
   EQS(GIT(a, "rev-parse", "HEAD:synprog/00000007.seg"), GIT(b, "rev-parse", "HEAD:synprog/00000007.seg"));
   GIT(a, "fsck", "--strict"); GIT(b, "fsck", "--strict");
   rm(a); rm(b);
+}
+// The knowledge images' names.
+std::vector<std::string> kb_images_of(const std::string& dir) { return nonempty(GIT(dir, "ls-tree", "--name-only", "refs/meaning/native:knowledge")); }
+TEST("store: knowledge images: reasonLoad begins from the image of the longest prefix of its branch's runs and adds only the runs after it, reading only the shards they added to; the knowledge is byte for byte a full load's; each head keeps the image of its longest prefix; a changed image, and a branch before the chain, load in full") {
+  const std::string d = tmp("meaning-kb-");
+  // What reasonLoad leaves: its stats, and the knowledge's image (the reasoner's state whole).
+  struct Known { std::string stats, kb, violations; };
+  auto load = [&](const std::string& branch = "") { Known k; k.stats = jstr(reason_load(branch)); k.kb = img::save_kb(g_kb); k.violations = jstr(R("violations")); return k; };
+  auto full = [&](const std::string& branch = "") { g_images = false; Known k = load(branch); g_images = true; return k; };
+  auto same = [&](const Known& a, const Known& b, const std::string& what) {
+    EQS(a.stats, b.stats, what); EQS(a.violations, b.violations, what); OK(a.kb == b.kb, what + ": the knowledge differs");
+  };
+  OK(open(d), err());
+  for (size_t i = 0; i < 4; i++) OK(is_id(put(DOCS()[i].first, DOCS()[i].second)), DOCS()[i].first);
+  size_t loads = g_kb_image_loads;
+  // The first load is a full one and writes the image of all four runs; the next begins from it and adds nothing.
+  const Known f4 = full();
+  same(load(), f4, "first");
+  EQN(g_kb_image_loads, loads);
+  auto im = kb_images_of(d);
+  EQN(im.size(), 1, joined(im));
+  OK(re(im[0], "^[0-9a-f]{16}-[0-9a-f]{64}$"), im[0]);
+  EQS(im[0].substr(17), crypto::hex(dir_runs().back().link));
+  same(load(), f4, "from the image");
+  EQN(g_kb_image_loads, loads + 1);
+  EQS(joined(kb_images_of(d)), joined(im));  // nothing new to write
+  // A put: the image of four runs, then the fifth's tables; the image of five replaces it (main is the only head).
+  OK(is_id(put(DOCS()[4].first, DOCS()[4].second)));
+  const Known f5 = full();
+  same(load(), f5, "four runs and one");
+  EQN(g_kb_image_loads, loads + 2);
+  auto im5 = kb_images_of(d);
+  EQN(im5.size(), 1, joined(im5));
+  OK(im5[0] != im[0]);
+  // A branch shares main's runs: it begins from main's image and keeps its own beside it; main's next load is unchanged.
+  EQS(branch("b"), version_in(d, "HEAD"));
+  OK(is_id(put("b-only", "Ledger DB depends on Branch Queue. Branch Queue uses Ledger DB.", "b")));
+  const Known fb = full("b");
+  same(load("b"), fb, "a branch from main's image");
+  EQN(g_kb_image_loads, loads + 3);
+  EQN(kb_images_of(d).size(), 2, joined(kb_images_of(d)));
+  same(load(), f5, "main after the branch");
+  EQN(g_kb_image_loads, loads + 4);
+  // A deleted branch's image is dropped at the next write.
+  OK(is_id(put(DOCS()[5].first, DOCS()[5].second)));
+  EQS(delete_branch("b"), "ok");
+  const Known f6 = full();
+  same(load(), f6, "main after the branch was deleted");
+  EQN(kb_images_of(d).size(), 1, joined(kb_images_of(d)));
+  // A changed image is passed over: a full load, the same knowledge, and a good image in its place.
+  im = kb_images_of(d);
+  std::string bytes;
+  OK(image_read("knowledge/" + im[0], bytes));
+  bytes[bytes.size() / 2] ^= 0x20;
+  OK(native_write("knowledge", im[0], bytes, {im[0]}));
+  loads = g_kb_image_loads;
+  same(load(), f6, "a changed image");
+  EQN(g_kb_image_loads, loads);
+  std::string again;
+  OK(image_read("knowledge/" + im[0], again) && again != bytes, "a good image in its place");
+  same(load(), f6, "again");
+  EQN(g_kb_image_loads, loads + 1);
+  // The compilers' images are kept beside the knowledge's.
+  OK(!images(d).empty(), joined(images(d)));
+  close();
+  // Shards: a source per shard; the runs after the image read only the shards they added to, in the order of the runs.
+  const std::string m = tmp("meaning-kb-shards-");
+  g_shard_bytes = 1;
+  OK(open(m), err());
+  for (size_t i = 0; i < 3; i++) OK(is_id(put(DOCS()[i].first, DOCS()[i].second)));
+  same(load(), full(), "three shards");
+  for (size_t i : {1, 3, 0}) OK(is_id(put(DOCS()[i].first, DOCS()[i].second + " Ledger DB depends on Shard Queue.")));
+  loads = g_kb_image_loads;
+  const Known fm = full();
+  same(load(), fm, "three shards, then runs in shards 1, 3 and 0");
+  EQN(g_kb_image_loads, loads + 1);
+  close();
+  g_shard_bytes = kShardBytes;
+  GIT(m, "fsck", "--strict");
+  rm(m);
+  // A branch whose directory began before the chain loads in full and writes no image.
+  OK(open(d), err());
+  auto runs = dir_runs();
+  close();
+  for (auto& r : runs) r.block = syn::DirBlock();
+  OK(retree(d, "index", dir_blobs(d, runs), "before the chain"));
+  GIT(d, "update-ref", "-d", "refs/meaning/native");
+  OK(open(d), err());
+  loads = g_kb_image_loads;
+  same(load(), f6, "before the chain");
+  EQN(g_kb_image_loads, loads);
+  OK(system(("git -C " + shq(d) + " rev-parse -q --verify refs/meaning/native:knowledge >/dev/null 2>&1").c_str()) != 0, "no knowledge image");
+  close();
+  GIT(d, "fsck");
+  rm(d);
 }
 TEST("store: meaning-cli ingest --store: parts compiled into the repository's program; the index names each part's version; again adds nothing") {
   const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", idx = d + "/index.jsonl";

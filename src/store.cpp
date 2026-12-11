@@ -858,6 +858,7 @@ Tip g_tip;
 const char* kNativeRef = "refs/meaning/native";
 bool g_images = true;
 size_t g_image_loads = 0;  // compilers loaded from an image (not replayed)
+size_t g_kb_image_loads = 0;  // reasonLoads that began from a knowledge image
 // The key of the image of a shard's compiler: its program's blobs, under this build's fingerprint.
 std::string image_key(const Blobs& b) {
   std::string s = std::to_string(img::fingerprint()) + "/" + hexof(&b.header);
@@ -1020,9 +1021,8 @@ bool raw_blob(git_oid* id, const std::string& bytes, bool& fresh) {
   fresh = ok;
   return ok;
 }
-// The keys of the images a branch's head can use: one per shard of each head (HEAD's too, when detached).
-std::set<std::string> live_images() {
-  std::set<std::string> live;
+// Each branch head's program layout (HEAD's too, when detached).
+std::vector<Layout> head_layouts() {
   std::vector<git_oid> heads;
   git_oid id;
   if (git_reference_name_to_id(&id, g_repo, "HEAD") == 0) heads.push_back(id);
@@ -1036,25 +1036,33 @@ std::set<std::string> live_images() {
     }
     git_branch_iterator_free(it);
   }
+  std::vector<Layout> out;
   for (auto& h : heads) {
     git_commit* c = nullptr;
     git_tree* t = nullptr;
     Layout L;
-    if (git_commit_lookup(&c, g_repo, &h) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, L))
-      for (auto& b : L.shards) if (b.has) live.insert(image_key(b));
+    if (git_commit_lookup(&c, g_repo, &h) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, L)) out.push_back(std::move(L));
     git_tree_free(t);
     git_commit_free(c);
   }
+  return out;
+}
+// The keys of the images a branch's head can use: one per shard of each head.
+std::set<std::string> live_images() {
+  std::set<std::string> live;
+  for (auto& L : head_layouts())
+    for (auto& b : L.shards) if (b.has) live.insert(image_key(b));
   return live;
 }
-// Stores `bytes` as compiler/<key> and drops the images no head can use any more: a new commit without parents, the ref
-// moved to it. What only the ref's last commit named (that commit, its trees, the dropped images) is deleted when loose:
-// nothing else names them, and an image is as large as its shard's compiler.
-bool native_write(const std::string& key, const std::string& bytes, const std::set<std::string>& live) {
+// Stores `bytes` as <dir>/<key> (dir: compiler or knowledge) and drops the images of that kind no head can use any more (those
+// not in `live`): a new commit without parents, the ref moved to it; the other kind's images are kept as they are. What only
+// the ref's last commit named (that commit, its trees, the dropped images) is deleted when loose: nothing else names them,
+// and an image is as large as the state it holds.
+bool native_write(const std::string& dir, const std::string& key, const std::string& bytes, const std::set<std::string>& live) {
   git_oid was{};
   git_tree* old = native_tree(&was);
   git_tree* oldc = nullptr;
-  if (old) if (const git_tree_entry* e = git_tree_entry_byname(old, "compiler")) git_tree_lookup(&oldc, g_repo, git_tree_entry_id(e));
+  if (old) if (const git_tree_entry* e = git_tree_entry_byname(old, dir.c_str())) git_tree_lookup(&oldc, g_repo, git_tree_entry_id(e));
   git_treebuilder *cb = nullptr, *rb = nullptr;
   std::vector<git_oid> dropped;
   git_oid blob, ctree, root, cid;
@@ -1070,7 +1078,7 @@ bool native_write(const std::string& key, const std::string& bytes, const std::s
   bool fresh = false;
   ok = ok && raw_blob(&blob, bytes, fresh) &&
        git_treebuilder_insert(nullptr, cb, key.c_str(), &blob, GIT_FILEMODE_BLOB) == 0 && git_treebuilder_write(&ctree, cb) == 0 &&
-       git_treebuilder_insert(nullptr, rb, "compiler", &ctree, GIT_FILEMODE_TREE) == 0 && git_treebuilder_write(&root, rb) == 0 &&
+       git_treebuilder_insert(nullptr, rb, dir.c_str(), &ctree, GIT_FILEMODE_TREE) == 0 && git_treebuilder_write(&root, rb) == 0 &&
        git_tree_lookup(&tree, g_repo, &root) == 0 && git_signature_new(&sig, "meaning", "meaning@localhost", 0, 0) == 0 &&
        git_commit_create(&cid, g_repo, nullptr, sig, sig, nullptr, "native images", tree, 0, nullptr) == 0 &&
        git_reference_create(&ref, g_repo, kNativeRef, &cid, 1, "native images") == 0;
@@ -1128,7 +1136,7 @@ void tip_save() {
     const std::set<std::string> live = live_images();
     std::string digest;
     if (live.count(key) && program_digest(L, g_tip.shard, digest) && img::save_grower(g_tip.g, bytes, why) && seal_image(bytes, key, digest))
-      native_write(key, bytes, live);
+      native_write("compiler", key, bytes, live);
   }
   g_err = err;
 }
@@ -1165,6 +1173,94 @@ void tip_moved(const std::string& commit) {
   g_tip.saved = false;
   if (commit.empty() || git_oid_fromstr(&g_tip.head, commit.c_str()) < 0) g_tip.valid = false;
   else g_tip.valid = true;
+}
+
+// ---- knowledge images ----
+// The reasoner's knowledge after the first n runs of a branch's directory, as reasonLoad builds it (src/image.cpp: the KB),
+// kept as knowledge/<build>-<link> beside the compilers' images: link is the chain's link of run n, which covers every run
+// before it and every shard as it then was, so the image names exactly the knowledge it holds whichever branch reads it.
+// reasonLoad loads the image of the longest prefix of its branch's runs there is and adds only the statement tables of the
+// runs after it, read from the shards those runs added to; then it writes the image of all its runs, and the images no
+// branch head would load are dropped (each head keeps the one of its longest prefix). Only a chained directory's runs name
+// their knowledge, so a branch before the chain loads in full. An image is sealed as a compiler's is, its digest the link.
+// The image: n (8 bytes), the version reasonLoad added last (4-byte length, then its bytes), then the KB's image.
+std::string kb_image_prefix() {
+  char b[24];
+  snprintf(b, sizeof b, "%016llx-", (unsigned long long)img::fingerprint());
+  return b;
+}
+std::string kb_image_name(const std::string& link) { return kb_image_prefix() + crypto::hex(link); }
+// The knowledge images' names (this build's).
+std::set<std::string> kb_images() {
+  std::set<std::string> names;
+  git_tree* t = native_tree();
+  git_tree* k = nullptr;
+  if (t) if (const git_tree_entry* e = git_tree_entry_byname(t, "knowledge")) git_tree_lookup(&k, g_repo, git_tree_entry_id(e));
+  const std::string pre = kb_image_prefix();
+  for (size_t i = 0; k && i < git_tree_entrycount(k); i++) {
+    const std::string n = git_tree_entry_name(git_tree_entry_byindex(k, i));
+    if (n.compare(0, pre.size(), pre) == 0) names.insert(n);
+  }
+  git_tree_free(k);
+  git_tree_free(t);
+  return names;
+}
+// The longest prefix of d's runs, a block's, that `names` has an image of: its run count (0: none).
+size_t kb_best(const Dir& d, const std::set<std::string>& names) {
+  for (size_t i = d.runs.size(); i-- > 0;)
+    if (d.runs[i].block.has && names.count(kb_image_name(d.runs[i].link))) return i + 1;
+  return 0;
+}
+// Loads the knowledge of the longest prefix of d's runs an image holds into g_kb: the runs it holds (0: none, g_kb as it
+// was) and the version added last.
+size_t kb_image_load(const Dir& d, std::string& last) {
+  if (!g_images || !d.chained) return 0;
+  const size_t n = kb_best(d, kb_images());
+  if (!n) return 0;
+  const std::string name = kb_image_name(d.runs[n - 1].link), err = g_err;
+  git_blob* b = image_blob("knowledge/" + name);
+  std::string_view v;
+  std::string why;
+  bool ok = b && unseal_image(blob_view(b), name, d.runs[n - 1].link, v, why) && v.size() >= 12;
+  uint64_t held = 0;
+  uint32_t len = 0;
+  if (ok) { memcpy(&held, v.data(), 8); memcpy(&len, v.data() + 8, 4); ok = held == n && v.size() >= 12 + (size_t)len; }
+  if (ok) {
+    KB kb;
+    ok = img::load_kb(v.substr(12 + len), kb, why);
+    if (ok) { g_kb = std::move(kb); last.assign(v.data() + 12, len); }
+  }
+  git_blob_free(b);
+  g_err = err;
+  return ok ? n : 0;
+}
+// Writes the image of g_kb as the knowledge of all of d's runs (the last a block's), and drops the images no head would load.
+// Quiet: an image not written is a fuller load later.
+void kb_image_save(const Dir& d, const std::string& last) {
+  if (!g_images || !d.chained || d.runs.empty() || !d.runs.back().block.has) return;
+  const std::string err = g_err, name = kb_image_name(d.runs.back().link);
+  std::set<std::string> names = kb_images(), live;
+  names.insert(name);
+  std::map<std::string, size_t> best;  // each head directory's tree -> its longest prefix with an image
+  for (auto& L : head_layouts()) {
+    if (!L.index.has) continue;
+    const std::string tree = hexof(&L.index.tree);
+    if (best.count(tree)) continue;
+    Dir h;
+    best[tree] = 0;
+    if (!dir_of(L, h)) continue;
+    if (const size_t n = kb_best(h, names)) live.insert(kb_image_name(h.runs[n - 1].link));
+  }
+  live.insert(name);
+  std::string bytes(12, '\0');
+  const uint64_t n = d.runs.size();
+  const uint32_t len = (uint32_t)last.size();
+  memcpy(&bytes[0], &n, 8);
+  memcpy(&bytes[8], &len, 4);
+  bytes += last;
+  bytes += img::save_kb(g_kb);
+  if (seal_image(bytes, name, d.runs.back().link)) native_write("knowledge", name, bytes, live);
+  g_err = err;
 }
 // The current branch's head commit, tree and program layout. 0, 1 for a branch with no commits, -1 on error. A 1.x branch is
 // refused unless v1_ok.
@@ -1592,7 +1688,9 @@ const char* store_get(const char* ref) {
 }
 
 // Replaces the reasoner's knowledge with the branch's: each register's statement table added in history order, as the
-// program's compiler added them, so the reasoner answers as the program does. Returns the reasoner's stats JSON.
+// program's compiler added them, so the reasoner answers as the program does. It begins from the knowledge image of the
+// longest prefix of the branch's runs there is (see knowledge images), adds the runs after it, and writes the image of them
+// all. Returns the reasoner's stats JSON.
 const char* store_reason_load() {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   reason_impl("reset", "");
@@ -1601,12 +1699,21 @@ const char* store_reason_load() {
   Layout L;
   Dir d;
   if (!layout_at("", L, commit) || !dir_of(L, d)) return nullptr;
+  // The knowledge of the runs an image holds; then the tables of the runs after it, from the shards they added to.
+  const size_t from = kb_image_load(d, g_last_commit);
+  std::unordered_set<std::string> later;
+  std::set<size_t> shards;
+  for (size_t i = from; from && i < d.runs.size(); i++) {
+    later.insert(d.runs[i].version);
+    for (auto& e : d.runs[i].entries) shards.insert(e.shard);
+  }
   syn::Recs recs;
   for (size_t k = 0; k < L.shards.size(); k++) {  // a shard at a time; then every table in the order its version was committed
+    if (from && !shards.count(k)) continue;
     std::string wire;
     syn::State st;
-    if (!read_shard(L, k, wire) || !sources_of(wire, st)) return nullptr;
-    if (!syn::knowledge_records(st, false, recs, why)) { g_err = why; return nullptr; }
+    if (!read_shard(L, k, wire) || !sources_of(wire, st)) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
+    if (!syn::knowledge_records(st, false, recs, why, from ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
   }
   if (L.shards.size() > 1)
     std::stable_sort(recs.begin(), recs.end(), [&](const auto& a, const auto& b) {
@@ -1617,6 +1724,8 @@ const char* store_reason_load() {
   actor::parallel_for(recs.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Parser p(recs[i].first); js[i] = p.all(); } });
   for (size_t i = 0; i < recs.size(); i++) if (js[i].t == 'o') add_record(g_kb, js[i], recs[i].second.first, (long)recs[i].second.second);
   if (!recs.empty()) g_last_commit = recs.back().second.first;
+  g_kb_image_loads += from > 0;
+  if (from < d.runs.size()) kb_image_save(d, g_last_commit);
   g_known_branch = g_branch;
   return ret(reason_impl("stats", ""));
 }

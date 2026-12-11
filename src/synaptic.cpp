@@ -5873,9 +5873,11 @@ std::string codecs_json(const std::vector<mm::Version>& vs, const Opt& base, boo
 // reasoner adds a record. A lossless-full program's tables are made from its records as they are rebuilt. A program whose
 // sources are capsules' heads (format 3 and before) has no tables.
 using Recs = std::vector<std::pair<std::string, std::pair<std::string, long long>>>;  // table, (commit, time)
-bool knowledge_records(const State& st, bool lossless, Recs& recs, std::string& why) {
+// With `only`, the registers of those versions alone.
+bool knowledge_records(const State& st, bool lossless, Recs& recs, std::string& why, const std::unordered_set<std::string>* only = nullptr) {
   for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
     if (!is_register(it->second.ops[0])) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    if (only && !only->count(it->second.ops[0].s[1])) continue;
     Rehydrated x;
     std::vector<Ins> body;
     if (!rehydrate(it->second, x, body, lossless, why)) return false;
