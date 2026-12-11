@@ -6,20 +6,20 @@
 
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad, qpu }.
 //   analyze(text, ref) -> record (sync)
-//   openStore({ persist: 'idb' | null, files }) -> async git store: put(ref, source), ingest(docs, opts), get(ref), source(ref), reanalyze(ref?), list(), log(ref),
-//     exportSnapshot(), importSnapshot(source), exportProgram(spec), importProgram(source, base), program(op, source, base),
-//     exportSynaptic(spec, base), synaptic(op, source), synapticCodecs(spec),
-//     exportFiles(), close(). The raw source is stored next to its analysis: put returns 'unchanged' when the source is unchanged
-//     (even if the analyzer has changed since), log lists versions of the source, and reanalyze() re-runs the current analyzer
-//     over stored sources in one commit that is not a version.
+//   openStore({ persist: 'idb' | null, files }) -> async git store, one synaptic program per branch (src/store.cpp): put(ref,
+//     source), ingest(docs, opts), get(ref), list(), log(ref), exportProgram(spec), importProgram(source), program(op,
+//     source), migrate(), exportFiles(), close(). put analyses the source, compiles it into the branch's program and drops the
+//     text: it returns the version's id, or 'unchanged' when the source's SHA-1 is its latest version's; log lists a
+//     source's versions; get and list give each source's register (where it is, its SHA-1, what read it, its statement table).
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
-//   reasonLoad(store) -> replays the store's version history into the reasoner (see below).
-// Counterfactuals are git branches: store.branch(name, from?) creates one (from HEAD, another branch or a commit) and
-//   store.on(name) is the same store API acting on that branch (put, get, source, reanalyze, list, log; reasonLoad(view)
-//   loads its history). store.whatIf(name) previews merging it into HEAD: the semantic diff, the violations it would add,
-//   the impact on what it touches and the sources both sides changed; the reasoner is left holding HEAD's knowledge with the
-//   counterfactual as its fork, so reason('fork.ask', ...) and the other fork ops explore it. store.merge(name, { force })
-//   merges only when that preview is clean (or forced). store.branches() lists them, store.deleteBranch(name) removes one.
+//   reasonLoad(store) -> the reasoner's knowledge from the branch's program (see below).
+// Counterfactuals are git branches: store.branch(name, from?) creates one (from HEAD, another branch, a version or a commit)
+//   and store.on(name) is the same store API acting on that branch (reasonLoad(view) loads its knowledge).
+//   store.whatIf(name) previews merging it into HEAD: the semantic diff, the violations it would add, the impact on what it
+//   touches and the sources both sides changed; the reasoner is left holding HEAD's knowledge with the counterfactual as its
+//   fork, so reason('fork.ask', ...) and the other fork ops explore it. store.merge(name, { force }) merges only when that
+//   preview is clean (or forced), compiling the branch's sources onto HEAD's program from their registers. store.branches()
+//   lists them, store.deleteBranch(name) removes one.
 // Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
 export async function loadMeaning(opts = {}) {
   const threads = typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
@@ -95,7 +95,7 @@ export async function loadMeaning(opts = {}) {
       }
       return n;
     };
-    // Feeds bytes to the engine (store_import_begin, then store_put_chunk per piece): a snapshot, or a program.
+    // Feeds a program's bytes to the engine (store_import_begin, then store_put_chunk per piece).
     const feed = async source => { check(M._store_import_begin()); await pump(source, M._store_put_chunk); };
 
     // Runs fn with the store acting on `branch` ("" = HEAD), under the lock.
@@ -115,13 +115,14 @@ export async function loadMeaning(opts = {}) {
         return out;
       }),
       // Streams documents into the branch part by part (src/stream.cpp cuts each at most maxSegment bytes, at the best
-      // boundary; src/store.cpp's StoreIngest commits them): each part is a version of its own ref (the document's, or
-      // ref#pNNNNN when it was cut), stored as a put of that part would store it, and the parts are committed together every
-      // commitBytes of text (64 MiB) and at the end, so a large file never sits whole in memory or makes a commit per part.
+      // boundary; src/store.cpp's StoreIngest compiles them): each part is a version of its own ref (the document's, or
+      // ref#pNNNNN when it was cut), compiled as a put of that part would be and then dropped, and the parts are committed
+      // together every commitBytes of text (64 MiB) and at the end, so a large file never sits whole in memory or makes a
+      // commit per part.
       // docs: { ref, source, meta } or an (async) iterable of them; source as put takes it. Returns { documents, parts,
-      // stored, unchanged, bytes, commits, head, peak_held, max_segment, commit_bytes, capsules: [{ part, ref, doc, index,
-      // base_offset, base_line, bytes, commit, capsule_id, record_id }] (the first 1000; listed), each part's capsule as
-      // capsules() gives it }. A source that fails part way leaves what came before it stored and committed, then throws.
+      // stored, unchanged, bytes, commits (version ids), head, peak_held, max_segment, commit_bytes, parts_list: [{ part, ref,
+      // doc, index, base_offset, base_line, bytes, sha1, commit }] (the first 1000; listed) }. A source that fails part way
+      // leaves what came before it stored and committed, then throws.
       ingest: (docs, { maxSegment, batch, commitBytes, onProgress } = {}) => on(branch, async () => {
         withStr(JSON.stringify({ max_segment: maxSegment, batch, commit_bytes: commitBytes }), p => check(M._store_ingest_begin(p)));
         let documents = 0, bytes = 0, failure = null;
@@ -138,48 +139,20 @@ export async function loadMeaning(opts = {}) {
         if (failure) throw failure;
         return json(out);
       }),
+      // A source's latest register (with its statement table), or null.
       get: ref => on(branch, () => { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); }),
-      // The raw source exactly as put, or null (also for records stored before sources were kept, until put again).
-      source: ref => on(branch, () => {
-        const p = withStr(ref, r => M._store_source(r));
-        return p ? new TextDecoder().decode(heap().slice(p, p + M._store_ret_len())) : null;
-      }),
-      // Re-analyzes stored sources (one ref, or all) with this analyzer; returns the commit id or 'unchanged'.
-      reanalyze: (ref = '') => on(branch, async () => {
-        const out = withStr(ref, p => text(M._store_reanalyze(p)));
-        if (out === null) throw new Error(text(M._store_error()));
-        await sync();
-        return out;
-      }),
-      // The branch as a snapshot: JSON Lines (a header, then every version of every source with its time), the format the
-      // native CLI (meaning-cli export / import) reads and writes. importSnapshot replays one onto the branch (string, bytes,
-      // stream or iterable, as put): {imported, unchanged, versions, commit, from}; a snapshot that does not parse is refused whole.
-      exportSnapshot: () => on(branch, () => { const o = text(M._store_export()); if (o === null) throw new Error(text(M._store_error())); return o; }),
-      // Every version on the branch as capsules (src/capsule.cpp): 'json' gives JSON Lines (a header, then one capsule per
-      // line), 'wire' the binary wire format (a packed list) as bytes. capsuleCheck() round-trips every version through both
-      // encodings and checks that a reasoner rehydrated from them answers exactly as one loaded from the store.
-      capsules: (format = 'json') => on(branch, () => {
-        const p = M._store_capsules(format === 'wire' ? 1 : 0);
-        if (!p) throw new Error(text(M._store_error()));
-        const bytes = heap().slice(p, p + M._store_ret_len());
-        return format === 'wire' ? bytes : new TextDecoder().decode(bytes);
-      }),
-      capsuleCheck: () => on(branch, () => json(text(M._store_capsule_check()))),
-      // Also takes a synaptic program (.synprog bytes, base64 or its JSON envelope), recognised by the engine.
-      importSnapshot: source => on(branch, async () => { await feed(source); const r = json(text(M._store_import_end())); await sync(); return r; }),
+      // The branch's program (src/synaptic.cpp) as git holds it: exportProgram({ at }) -> its envelope (at: a version or commit
+      // the branch reaches; its head by default). importProgram(source) takes a program (.synprog bytes, base64 or an
+      // envelope; string, bytes, stream or iterable, as put) onto the branch: an empty one, or one whose program it extends,
+      // each segment it lacks a commit -> { imported, unchanged, segments, commit, from }. program(op, source) reads one
+      // without storing it: 'inspect', 'run:<mode>', 'verify' (against the branch) or 'load' (the reasoner's resident program,
+      // for synprog.reason, .query, .cite and .fork).
+      exportProgram: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_synprog_export(p))))),
       importProgram: source => on(branch, async () => { await feed(source); const r = json(text(M._store_import_end())); await sync(); return r; }),
-      // Synaptic programs (src/synaptic.cpp): exportSynaptic(spec, base?) -> the envelope for the branch, spec as
-      // store_synprog_export takes it (base: a program the branch's new commits are appended to); importProgram takes one
-      // too; synaptic(op, source) reads one without storing it: 'inspect', 'run:<mode>', 'verify' (against the branch) or
-      // 'load' (the reasoner's resident program, for synprog.reason, .query, .cite and .fork).
-      exportSynaptic: (spec = {}, base) => on(branch, async () => {
-        if (base) { await feed(base); check(M._store_synprog_base()); }
-        return withStr(JSON.stringify(spec), p => json(text(M._store_synprog_export(p))));
-      }),
-      synaptic: (op, source) => on(branch, async () => { await feed(source); return withStr(op, p => json(text(M._store_synprog_read(p)))); }),
-      // synapticCodecs(spec) compiles the branch with every codec variant (spec as store_synprog_codecs takes it: variants,
-      // runs, at, ...) -> bytes, the ratio against the raw text, records, round trip and parity.
-      synapticCodecs: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_synprog_codecs(p))))),
+      program: (op, source) => on(branch, async () => { await feed(source); return withStr(op, p => json(text(M._store_synprog_read(p)))); }),
+      // A 1.x branch (its sources and records as files) compiled into a program, one commit per 1.x commit, whose versions
+      // keep the 1.x commits' ids -> { versions, commits, head, bytes, from }.
+      migrate: () => on(branch, async () => { const r = json(text(M._store_migrate())); await sync(); return r; }),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {
         const release = await lock();
@@ -257,9 +230,10 @@ export async function loadMeaning(opts = {}) {
     const r = call(op + '.compact', args);
     return r.hops ? expand(r) : r;  // an error object passes through as it is
   };
-  // Replace the reasoner's knowledge with a git store's history: every version of every source, oldest first, each with its
-  // commit and time (as the session that stored them would have added them), current knowledge being each source's latest
-  // record. So history, introduced and "what changed" survive a reload. Returns stats. The store must come from this module.
+  // Replace the reasoner's knowledge with a git store's: every version's statement table in the branch's program, oldest
+  // first, each with its version and time (as the session that stored them would have added them), current knowledge being
+  // each source's latest. So history, introduced and "what changed" survive a reload. Returns stats. The store must come
+  // from this module.
   async function reasonLoad(store) {
     const load = loaders.get(store);
     if (!load) throw new Error('reasonLoad: the store was not opened by this module');

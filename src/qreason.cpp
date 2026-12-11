@@ -329,7 +329,7 @@ std::string word_layout() {
          "{\"bits\":\"12-14\",\"field\":\"first bound's comparator (none = < <= > >= other)\"},{\"bits\":\"15\",\"field\":\"has a bound\"},"
          "{\"bits\":\"16\",\"field\":\"current (0: retired or invalidated)\"},{\"bits\":\"20-31\",\"field\":\"record version (mod 4096)\"}]";
 }
-// The capsules the citations come from: the last set the store packaged, and the demo's versions.
+// The capsules citations fall back to (no register states the statement): the last set packaged, and the demo's versions.
 const std::map<std::string, cap::Capsule>& capsule_index() {
   static std::map<std::string, cap::Capsule> idx;
   static std::string seen_last = "-";  // the ids of the set indexed: a new set (another branch, a new commit) is indexed again
@@ -345,12 +345,26 @@ const std::map<std::string, cap::Capsule>& capsule_index() {
   return idx;
 }
 struct Cited { std::string json; bool linked = false, rehydrated = false; };
+// Citations by register (2.0): the register of a statement's source at its version, in the program the knowledge came from
+// (the store's: src/store.cpp sets this while a store is open), as JSON, and whether that register's statement table states the
+// statement with the wording token given. False: no such register (the citation then falls back to a capsule, or to none).
+std::function<bool(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified)> register_citer;
 Cited cite(const Fact& f) {
   Cited out;
   char word[16];
   snprintf(word, sizeof word, "0x%08x", record_word(f));
   std::string o = "{\"statement_id\":" + q(f.id) + ",\"source_id\":" + q(f.source) + ",\"commit_sha\":" + q(f.commit) + ",\"text\":" + q(f.text) +
                   ",\"record_word\":\"" + word + "\",\"span\":" + (f.prov.set ? f.prov.json() : std::string("null"));
+  {
+    std::string rj;
+    bool verified = false;
+    if (register_citer && register_citer(f.source, f.commit, f.id, f.feat ? f.text : "#" + word_hash(f.text), rj, verified)) {
+      out.linked = true;
+      out.rehydrated = verified;  // the register states the statement as the knowledge holds it
+      out.json = o + ",\"register\":" + rj + ",\"capsule\":null}";
+      return out;
+    }
+  }
   const auto& idx = capsule_index();
   auto it = idx.find(f.source + "\x1f" + f.commit);
   const cap::Prov* p = nullptr;

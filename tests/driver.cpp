@@ -787,20 +787,8 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#rules", {"The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
   page.select("#wssel", "main");
   page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
-  // Snapshots: export every version (with history), import it back (nothing new), a newer version on top, a bad one refused.
-  page.click("#snap-export");
-  page.wait("window.__lastSnapshot && /Exported/.test(document.getElementById('snapnote').textContent)", 30000, "the snapshot export");
-  const std::string head_line = page.js("window.__lastSnapshot.slice(0, window.__lastSnapshot.indexOf('\\n'))").s;
-  Parser hp(head_line);  // Parser keeps a reference
-  const J head = hp.val();
-  if (head.at("format").s != "meaning-snapshot" || head.at("versions").d < 18 || head.at("without_source").d != 0) fail("snapshot header: " + page.js("window.__lastSnapshot.slice(0, 300)").s);
-  page.js("void __importSnapshot(window.__lastSnapshot, 'back')");
-  page.wait("/Imported back: 0 new version/.test(document.getElementById('snapnote').textContent)", 30000, "the snapshot re-import");
-  page.js("void __importSnapshot(window.__lastSnapshot + JSON.stringify({ref: 'notes/snap', time: Math.floor(Date.now() / 1000), source: 'Snap Service depends on Ledger DB.'}) + '\\n', 'more')");
-  page.wait("/Imported more: 1 new version/.test(document.getElementById('snapnote').textContent)", 30000, "the snapshot with a new version");
-  page.expect("#store", {"notes/snap"});
-  page.js("void __importSnapshot('{\"x\":1}\\n', 'bad')");
-  page.wait("/Import refused: not a meaning snapshot/.test(document.getElementById('snapnote').textContent)", 30000, "a bad snapshot refused");
+  // The store lists each source's register: its version, statements, size and SHA-1; its text is not kept.
+  page.expect("#store", {"Latest version", "Statements", "Its text (not kept)", "SHA-1", "one synaptic program per branch"});
   // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
   page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
   page.click("#stress");
@@ -814,85 +802,41 @@ void page_test(Browser& br, const std::string& url) {
     const J p = page.js("window.__perf");
     if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
   }
-  // Capsules: every stored version (the demo, the inference workspace, the e2e note and the snapshot's) round-trips through
-  // capsule JSON and the wire format with zero loss, each record id is the blob id git holds, and a reasoner rehydrated from
-  // the capsules answers every probe (every mode, every workspace, every proof chain) exactly as the store's does.
-  page.click("#cap-check");
-  page.wait("window.__capsuleCheck", 120000, "the capsule check");
-  {
-    const J cc = page.js("window.__capsuleCheck");
-    const double v = cc.at("versions").d;
-    if (v < 18 || cc.at("lossless").t != 'b' || !cc.at("lossless").d || cc.at("reasoning_identical").t != 'b' || !cc.at("reasoning_identical").d ||
-        cc.at("json_roundtrip").d != v || cc.at("wire_roundtrip").d != v || cc.at("git_blob_ids").d != v || cc.at("probes").d < 150 || cc.at("bounds").d < 20)
-      fail("capsule check: " + page.js("JSON.stringify(window.__capsuleCheck)").s);
-    printf("# capsules: %.0f versions lossless (JSON and wire), %.0f probes identical, wire %.0f%% of the records\n", v, cc.at("probes").d, cc.at("wire_ratio").d * 100);
-  }
-  page.expect("#capout", {"Lossless", "reasoning identical", "git blob ids"});
-  // Synaptic programs (src/synaptic.cpp): the branch in both profiles, run in every engine mode, verified against the store,
-  // imported back and appended to (nothing new either way), a damaged copy and a synaptic-compact import refused; the resident
-  // program reasoned over, queried with citations and branched. Then the Store panel's export and run, and tabs 3, 4 and 6.
+  // Synaptic programs (src/synaptic.cpp): the branch's program as git holds it, run in every engine mode, verified against the
+  // store; at its first version a prefix of it; imported back (nothing new); a damaged copy and a lossless-full program
+  // refused, and migrate (the branch is a program already); the resident program reasoned over, queried with citations and branched. Then the Store panel's export, run and
+  // verify, and tabs 3, 4 and 6.
   page.js("window.__synResult = null; __synCheck().then(r => window.__synResult = r, e => window.__synResult = {error: e.message})");
   page.wait("window.__synResult", 300000, "the synaptic program check");
   {
     const J m = page.js("window.__synResult");
-    const J& L = m.at("lossless");
+    const J& P = m.at("program");
     auto yes = [&](const char* k) { return m.at(k).t == 'b' && m.at(k).d; };
-    const bool good = m.at("error").t == 'n' && yes("run") && yes("runC") && yes("verified") && yes("verifiedC") && m.at("imported").d == 0 && m.at("unchanged").d >= 18 &&
-                      m.at("appended").d == 0 && yes("appendedSame") && m.at("refused").s.size() > 0 && m.at("compactRefused").s.find("synaptic-compact") != std::string::npos &&
-                      yes("reason") && m.at("query").d > 0 && m.at("cited").d > 0 && m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos &&
-                      m.at("forkParity").t == 'b' && m.at("forkParity").d && L.at("savings_vs_json_pct").d >= 80 && m.at("compact").at("verbatim_text").t == 'b' &&
-                      !m.at("compact").at("verbatim_text").d && L.at("raw_source_bytes").d >= (double)long_bytes;
-    if (!good) fail("synaptic programs: " + page.js("JSON.stringify(window.__synResult)").s.substr(0, 1500));
-    // The codec: synaptic-compact's defaults; every option named in the header, run alike and kept on append (another refused);
-    // lossless-full written in full (single-witness records) imports nothing new; the default smaller than format 2's.
-    const J& c = m.at("codec");
-    auto is = [](const J& j, const char* a, const char* b, const char* d, const char* t) {
-      return j.at("single_witness").s == a && j.at("frames").s == b && j.at("derived").s == d && j.at("tables").s == t;
-    };
-    const bool codec_good = is(c.at("compact"), "compact_single_witness", "intern_templates", "rebuild", "interned") && c.at("singles").d > 0 &&
-                            is(c.at("header"), "group_all", "drop_frames", "materialize", "inline") && is(c.at("drop"), "group_all", "drop_frames", "materialize", "inline") &&
-                            c.at("compare").at("raw_bytes").d > 0 && c.at("compare").at("ratio_vs_raw").d > 0 &&
-                            c.at("dropRun").t == 'b' && c.at("dropRun").d && c.at("dropAppended").d == 0 && c.at("dropSame").t == 'b' && c.at("dropSame").d &&
-                            c.at("mismatch").s.find("grows only with the options it was written with") != std::string::npos &&
-                            is(c.at("materialized"), "compact_single_witness", "keep_frames", "materialize", "interned") && c.at("materializedSingles").d > 0 &&
-                            c.at("materializedImported").d == 0 && c.at("codecsOk").t == 'b' && c.at("codecsOk").d && c.at("codecsSame").t == 'b' && c.at("codecsSame").d &&
-                            c.at("codecsBytes").a.size() == 2 && c.at("codecsBytes").a[0].d < c.at("codecsBytes").a[1].d;
-    if (!codec_good) fail("synaptic codec: " + page.js("JSON.stringify(window.__synResult.codec)").s.substr(0, 1500));
-    printf("# synaptic: %.0f commits, raw source %.0f B, lossless-full %.0f B, synaptic-compact %.0f B, %.1f%% smaller than capsule JSON; %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
-           L.at("delta_commits").d, L.at("raw_source_bytes").d, L.at("synaptic_bytes").d, m.at("compact").at("synaptic_bytes").d, L.at("savings_vs_json_pct").d, L.at("soma_count").d,
-           L.at("synapse_count").d, L.at("fused_hot_paths").d);
-    printf("# synaptic codec: synaptic-compact %.0f B (format 2's options: %.0f B), %.0f single-witness records; group_all + drop_frames + materialize + inline %.0f B (%.3f of the raw text); every option kept on append\n",
-           c.at("codecsBytes").a[0].d, c.at("codecsBytes").a[1].d, c.at("singles").d, c.at("compare").at("program_bytes").d, c.at("compare").at("ratio_vs_raw").d);
+    const std::vector<std::pair<const char*, bool>> checks = {
+        {"no error", m.at("error").t == 'n'}, {"run", yes("run")}, {"verified", yes("verified")}, {"isBranch", yes("isBranch")},
+        {"nothing imported", m.at("imported").d == 0}, {"all unchanged", m.at("unchanged").d >= 18 && m.at("unchanged").d == m.at("segments").d},
+        {"first", yes("first")}, {"prefix", yes("prefix")}, {"prefixVerified", yes("prefixVerified")}, {"damaged refused", m.at("refused").s.size() > 0},
+        {"lossless profile", m.at("losslessProfile").s == "lossless-full"}, {"lossless refused", m.at("losslessRefused").s.find("synaptic-compact") != std::string::npos},
+        {"migrate refused", m.at("migrateRefused").s.find("a program already") != std::string::npos}, {"reason", yes("reason")}, {"query", m.at("query").d > 0},
+        {"cited", m.at("cited").d > 0}, {"fork", m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos}, {"forkParity", m.at("forkParity").t == 'b' && m.at("forkParity").d},
+        {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no verbatim text", P.at("verbatim_text").t == 'b' && !P.at("verbatim_text").d},
+        {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("capsule_json_bytes").d}};
+    std::string bad;
+    for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
+    if (!bad.empty()) fail("synaptic programs (" + bad + "): " + page.js("JSON.stringify({...window.__synResult, program: undefined})").s.substr(0, 1500));
+    printf("# synaptic: the store's program, %.0f versions: raw source %.0f B, program %.0f B (its records as JSON %.0f B); %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
+           P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("capsule_json_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
   }
-  // The panel's codec options: lossless-full takes no frame mode and, rebuilt from its sources, no record or table options.
-  page.js("document.querySelector('#syn-store .syncodec').open = true");
-  if (!page.disabled("#syn-store-frames") || !page.disabled("#syn-store-single") || !page.disabled("#syn-store-tables")) fail("synaptic codec options enabled for lossless-full");
-  page.select("#syn-store-derived", "materialize");
-  if (!page.disabled("#syn-store-frames") || page.disabled("#syn-store-single") || page.disabled("#syn-store-tables")) fail("synaptic codec options for lossless-full written in full");
-  page.select("#syn-store-derived", "");
-  page.select("#syn-store-profile", "synaptic-compact");
-  if (page.disabled("#syn-store-frames") || page.disabled("#syn-store-single")) fail("synaptic codec options disabled for synaptic-compact");
-  page.select("#syn-store-frames", "keep_frames");
-  page.check("#syn-store-compare", true);
   page.click("#syn-store-export");
-  page.wait("/Exported [0-9]+ commit|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export with codec options");
-  page.expect("#syn-store-out", {"synaptic-compact", "Codec (format 4)", "keep_frames", "compact_single_witness", "single-witness record(s)", "B of raw source ("});
-  page.click("#syn-store-codecs");
-  page.wait("/Every variant round-trips|A variant DIFFERS|Compare failed/.test(document.getElementById('syn-store-out').textContent)", 600000, "the codec comparison");
-  page.expect("#syn-store-out", {"Every variant round-trips and reasons alike", "synaptic-compact format-2", "synaptic-compact drop_frames", "byte for byte", "identical"});
-  printf("# synaptic codecs in the page: %.0f variants, every one round-trips and reasons alike\n", page.js("window.__syn.store.codecs.variants").d);
-  // Back to lossless-full with the profile's defaults for the export the rest of the test runs.
-  page.select("#syn-store-profile", "lossless-full");
-  page.check("#syn-store-compare", false);
-  page.click("#syn-store-export");
-  page.wait("/Exported [0-9]+ commit/.test(document.getElementById('syn-store-out').textContent) && /lossless-full/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
+  page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
+  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 4)"});
   page.select("#syn-store-mode", "all");
   page.click("#syn-store-run");
   page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");
-  page.expect("#syn-store-out", {"lossless-full", "Ratio vs raw", "Somata", "Synapses", "Fused hot paths", "max_abs_err", "Every commit's passes match"});
+  page.expect("#syn-store-out", {"synaptic-compact", "Ratio vs raw", "Somata", "Synapses", "Fused hot paths", "max_abs_err", "Every commit's passes match"});
   page.click("#syn-store-verify");
   page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the synaptic program");
-  page.expect("#syn-store-out", {"Verified", "byte for byte"});
+  page.expect("#syn-store-out", {"Verified", "the branch's whole program", "parity identical"});
   page.js("window.__syn.reason = null");
   page.click("#syn-reason button");
   page.wait("window.__syn.reason", 60000, "the synaptic reasoning passes");
@@ -931,7 +875,8 @@ void page_test(Browser& br, const std::string& url) {
   }
   page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "capsule", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
   page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
-  // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings rehydrate from their capsules.
+  // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings are stated by the
+  // registers of the store's program.
   page.click("#qr-run");
   page.wait("window.__qreason", 180000, "QPU reasoning");
   {
@@ -941,7 +886,7 @@ void page_test(Browser& br, const std::string& url) {
         q.at("kernels").d != 9 || !q.at("provenance").at("all_rehydrated").d)
       fail("QPU reasoning: " + jstr(q));
   }
-  page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their capsules", "capsule "});
+  page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources", "register "});
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
   // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every capsule, findings rehydrated.
@@ -974,18 +919,8 @@ void page_test(Browser& br, const std::string& url) {
   engine_test(page);
   menu_test(page);
   // Ingest into the store: a document streamed part by part (parts of at most 512 bytes, a commit per KiB of text), each part
-  // a version of its own ref with its analysis and its capsule; the branch's capsule check counts every part and still holds;
-  // the same document again stores nothing.
+  // a version of its own ref compiled into the program and let go; the same document again stores nothing.
   {
-    auto check_caps = [&](const char* what) {
-      page.js("window.__capsuleCheck = null");
-      page.click("#cap-check");
-      page.wait("window.__capsuleCheck", 120000, what);
-      const J cc = page.js("window.__capsuleCheck");
-      if (!cc.at("lossless").d || !cc.at("reasoning_identical").d || cc.at("git_blob_ids").d != cc.at("versions").d) fail(std::string(what) + ": " + jstr(cc));
-      return cc.at("versions").d;
-    };
-    const double before = check_caps("the capsule check before the ingest");
     const std::string go = "window.__ingestDone = null; { let t = ''; for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Ingest Service depends on Ledger DB. "
                            "Latency of Ingest Service must not exceed 300 ms.\\n\\n'; __ingest([{ref: 'notes/ingest.txt', source: new Blob([t]).stream()}], "
                            "{maxSegment: 512, commitBytes: 1024}).then(r => window.__ingestDone = r || {error: document.getElementById('ingest-out').textContent}); }";
@@ -993,18 +928,17 @@ void page_test(Browser& br, const std::string& url) {
     page.wait("window.__ingestDone", 120000, "the ingest");
     const J r = page.js("window.__ingestDone");
     const double parts = r.at("parts").d;
-    if (parts < 5 || r.at("stored").d != parts || r.at("unchanged").d != 0 || r.at("commits").a.size() < 2 || r.at("commits").a.size() >= parts || r.at("capsules").a.size() != parts ||
-        r.at("capsules").a[0].at("part").s != "notes/ingest.txt#p00000" || r.at("capsules").a[0].at("commit").s != r.at("commits").a[0].s)
+    if (parts < 5 || r.at("stored").d != parts || r.at("unchanged").d != 0 || r.at("commits").a.size() < 2 || r.at("commits").a.size() >= parts || r.at("parts_list").a.size() != parts ||
+        r.at("parts_list").a[0].at("part").s != "notes/ingest.txt#p00000" || r.at("parts_list").a[0].at("commit").s != r.at("commits").a[0].s || r.at("parts_list").a[0].at("sha1").s.size() != 40)
       fail("ingest: " + jstr(r));
-    page.expect("#ingest-out", {"Ingested 1 document", "new version(s), 0 unchanged", "commit(s)", "notes/ingest.txt#p00000", "Capsule", "Record (git blob)"});
-    const double after = check_caps("the capsule check after the ingest");
-    if (after != before + parts) fail("ingest: the capsule check counts " + std::to_string(after) + " versions, not " + std::to_string(before) + " + " + std::to_string(parts));
+    page.expect("#ingest-out", {"Ingested 1 document", "new version(s), 0 unchanged", "commit(s)", "notes/ingest.txt#p00000", "Version", "SHA-1"});
+    page.expect("#store", {"notes/ingest.txt#p00000"});
     page.js(go);
     page.wait("window.__ingestDone", 120000, "the ingest again");
     const J again = page.js("window.__ingestDone");
     if (again.at("stored").d != 0 || again.at("unchanged").d != parts || !again.at("commits").a.empty()) fail("ingest again: " + jstr(again));
     page.expect("#ingest-out", {"0 new version(s)", "0 commit(s)"});
-    printf("# ingest: %.0f parts in %zu commits, each part's capsule in the branch's capsule check (%.0f versions)\n", parts, r.at("commits").a.size(), after);
+    printf("# ingest: %.0f parts in %zu commits, each a version of the program\n", parts, r.at("commits").a.size());
   }
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();

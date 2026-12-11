@@ -571,11 +571,17 @@ TEST("synaptic: reasoner ops: compile, inspect, load, reason, query with citatio
   EQ(at(f, "parity"), "true");
   OK(D(f, "introduced_count") + D(f, "resolved_count") > 0, js(f).substr(0, 600));
   OK(D(f, "telemetry.branches") > D(env, "telemetry.branches"), "the branch is appended");
-  // synaptic-compact: citations are spans and hashes; no branch without records.
-  parse(reason_impl("synprog.compile", R"({"source":"demo","profile":"synaptic-compact","branches":false})"));
+  // synaptic-compact: citations are spans and hashes; a branch is reasoned against the knowledge its statement tables give,
+  // without text, and finds what the lossless-full branch finds.
+  const J envc = parse(reason_impl("synprog.compile", R"({"source":"demo","profile":"synaptic-compact","branches":false})"));
   const J qc = parse(reason_impl("synprog.query", R"({"family":"conflicts","limit":1})"));
   EQ(at(qc, "findings.0.somata.0.citations.0.text"), "null");
-  OK(contains(S(parse(reason_impl("synprog.fork", R"({"preset":"cache-ttl-30m"})")), "error"), "lossless-full"));
+  const J fc = parse(reason_impl("synprog.fork", R"({"preset":"cache-ttl-30m","mode":"parity"})"));
+  OK(fc.at("error").t != 's', js(fc));
+  EQ(at(fc, "parity"), "true");
+  EQN(D(fc, "introduced_count"), D(f, "introduced_count")); EQN(D(fc, "resolved_count"), D(f, "resolved_count"));
+  EQJ(at(fc, "mergeable"), at(f, "mergeable"));
+  OK(D(fc, "telemetry.branches") > D(envc, "telemetry.branches"), "the branch is appended");
   OK(contains(S(parse(reason_impl("synprog.reason", "")), "mode"), "classical"));
   OK(contains(S(parse(reason_impl("synprog.query", R"({"family":"sideways"})")), "error"), "family"));
 }
@@ -967,5 +973,93 @@ TEST("synaptic: a synaptic-compact program grows without the text of the commits
   const syn::Grower drop = syn::compile(demo(), codec_opt(syn::COMPACT, {-1, syn::FR_DROP, -1, -1}));
   OK(!syn::grow(g, drop.wire.substr(0, drop.ends[1]), std::vector<mm::Version>(), codec_opt(syn::COMPACT, {-1, syn::FR_DROP, -1, -1}), added, why) && contains(why, "drop_frames"), why);
   OK(!syn::grow(g, grown(syn::LOSSLESS).wire, std::vector<mm::Version>(), codec_opt(syn::LOSSLESS, {}), added, why) && contains(why, "lossless-full"), why);
+}
+TEST("synaptic: a merge compiles another program's registers onto a program, without text: each statement keeps its span hash and the frame it was first compiled with; taking one commit's versions it is the program compiled from their text, but for the metadata that counts the text's bytes") {
+  const syn::Opt o = codec_opt(syn::COMPACT, {-1, -1, -1, -1});
+  std::vector<std::string> commits;
+  long long last = 0;
+  for (auto& v : demo()) { if (commits.empty() || commits.back() != v.commit) commits.push_back(v.commit); last = std::max(last, v.time); }
+  const syn::Grower branch = syn::compile(demo(), o);
+  std::string why;
+  syn::Replay R;
+  OK(syn::replay(branch.wire, R, why, [](const syn::Seg&, const syn::State&, const syn::View&, bool) { return true; }), why);
+  auto replayed = [&](const std::string& w, syn::Replay& X) { return syn::replay(w, X, why, [](const syn::Seg&, const syn::State&, const syn::View&, bool) { return true; }); };
+  for (size_t k : {commits.size() - 1, commits.size() / 2}) {
+    std::vector<mm::Version> head, rest;
+    for (auto& v : demo()) ((size_t)(std::find(commits.begin(), commits.end(), v.commit) - commits.begin()) < k ? head : rest).push_back(v);
+    const syn::Grower main = syn::compile(head, o);
+    // The branch's latest version of each source it changed since main, as a merge takes them.
+    std::map<std::string, std::string> latest;  // ref -> its register's key
+    for (auto it = R.st.lower_bound("4C\t"); it != R.st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it)
+      if ((size_t)atoll(it->first.substr(3, 8).c_str()) > k) latest[mm::unlex(it->second.ops[0].s[0])] = it->first;
+    std::set<std::string> take;
+    for (auto& kv : latest) take.insert(kv.second);
+    auto pick = [&](const std::string& key, const mm::Ins&) { return take.count(key) > 0; };
+    std::vector<syn::Grower::RegIn> regs;
+    OK(syn::registers_of(R.st, pick, regs, why), why);
+    EQN(regs.size(), latest.size());
+    syn::Grower g;
+    size_t added = 0;
+    OK(syn::grow(g, main.wire, std::vector<mm::Version>(), o, added, why), why);
+    bool merged = false;
+    {
+      mm::Classical classical;
+      g.open_commit("merge", last + 86400);
+      merged = g.add_registers(regs, why);
+      if (merged) g.close_commit();
+    }
+    OK(merged, why);
+    OK(g.wire.compare(0, main.wire.size(), main.wire) == 0, "main's segments unchanged");
+    syn::Container c;
+    OK(syn::unframe(g.wire, c, why), why);
+    syn::Replay A;
+    OK(replayed(g.wire, A), why);
+    // Each register taken holds the branch's statement table, and each statement the branch's span hash and frame.
+    size_t tables = 0;
+    for (auto it = A.st.lower_bound("4C\t"); it != A.st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+      if ((size_t)atoll(it->first.substr(3, 8).c_str()) != k + 1) continue;
+      const mm::Ins& h = it->second.ops[0];
+      const std::string ref = mm::unlex(h.s[0]);
+      OK(h.s[1] == "merge" && h.n[1] == last + 86400, ref + ": the merge commit's register");
+      const syn::Item& from = R.st.at(latest[ref]);
+      for (auto& x : it->second.ops) if (x.op == syn::STMTS) for (auto& y : from.ops) if (y.op == syn::STMTS) tables += x.b == y.b;
+    }
+    EQN(tables, latest.size());
+    if (k + 1 == commits.size()) {
+      // One commit's versions: the program its text compiles to, but for the metadata that counts the text's bytes.
+      std::vector<mm::Version> text = head;
+      for (auto& v : rest) { mm::Version m = v; m.commit = "merge"; m.time = last + 86400; text.push_back(m); }
+      const syn::Grower want = syn::compile(text, o);
+      syn::Replay B;
+      OK(replayed(want.wire, B), why);
+      std::vector<std::string> differ;
+      for (auto& kv : B.st) {
+        auto it = A.st.find(kv.first);
+        if (it == A.st.end() || syn::dig_of(it->second).a != syn::dig_of(kv.second).a || syn::dig_of(it->second).b != syn::dig_of(kv.second).b) differ.push_back(kv.first);
+      }
+      for (auto& kv : A.st) if (!B.st.count(kv.first)) differ.push_back("+" + kv.first);
+      const std::set<std::string> sizes = {"0M\trecord_bytes", "0M\tcapsule_json_bytes", "0M\tcapsule_wire_bytes"};
+      std::string ds;
+      bool only = true;
+      for (auto& d : differ) { ds += " [" + d + "]"; only = only && sizes.count(d) > 0; }
+      OK(only, "differ:" + ds);
+    }
+  }
+  // A statement not where its program says it is: refused.
+  std::set<std::string> any;
+  for (auto it = R.st.lower_bound("4C\t"); it != R.st.end() && it->first.compare(0, 3, "4C\t") == 0 && any.empty(); ++it) any.insert(it->first);
+  std::vector<syn::Grower::RegIn> bad;
+  OK(syn::registers_of(R.st, [&](const std::string& key, const mm::Ins&) { return any.count(key) > 0; }, bad, why), why);
+  for (auto& r : bad) r.stmts.clear();
+  syn::Grower h;
+  size_t added = 0;
+  OK(syn::grow(h, syn::compile(demo(), o).wire, std::vector<mm::Version>(), o, added, why), why);
+  bool refused = false;
+  {
+    mm::Classical classical;
+    h.open_commit("merge", last + 86400);
+    refused = !h.add_registers(bad, why) && contains(why, "no meaning's ledger");
+  }
+  OK(refused, why);
 }
 }  // namespace synaptic_test

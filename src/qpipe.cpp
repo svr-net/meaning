@@ -1136,7 +1136,7 @@ const size_t kMemoMax = 8192;
 void memo_clear() { std::lock_guard<std::mutex> lock(g_memo_mu); g_memo.clear(); }
 size_t memo_size() { std::lock_guard<std::mutex> lock(g_memo_mu); return g_memo.size(); }
 
-// The capsule a statement belongs to: its id and record id when the store holds it, and a hash of what identifies the statement.
+// The register (2.0) or capsule a statement belongs to: its id (and a capsule's record id), and a hash of what identifies the statement.
 uint64_t capsule_hash(const Fact* f) {
   if (!f) return 0;
   uint64_t h = 1469598103934665603ULL;
@@ -1146,6 +1146,12 @@ uint64_t capsule_hash(const Fact* f) {
 std::string prov_link(const Fact* f) {
   if (!f) return "null";
   std::string o = "{\"statement_id\":" + jquote(f->id) + ",\"source_id\":" + jquote(f->source) + ",\"commit_sha\":" + jquote(f->commit);
+  std::string rj;
+  bool verified = false;
+  if (qr::register_citer && qr::register_citer(f->source, f->commit, f->id, f->feat ? f->text : "#" + word_hash(f->text), rj, verified)) {
+    Parser p(rj);
+    return o + ",\"register_id\":" + jquote(p.all().at("register_id").s) + ",\"capsule_id\":null,\"record_id\":null}";
+  }
   const auto& idx = qr::capsule_index();
   auto it = idx.find(f->source + "\x1f" + f->commit);
   if (it != idx.end()) o += ",\"capsule_id\":" + jquote(it->second.id) + ",\"record_id\":" + jquote(it->second.record_id);

@@ -758,7 +758,7 @@ struct Writer {
     const Ins& w = *sg.wit;
     reg(SET_SCOPE, rg.scope, rg.has_scope, h.s[2]);
     reg(SET_PRED, rg.pred, rg.has_pred, h.s[3]);
-    const cap::Out keep = o;
+    const size_t keep = o.b.size();  // counting writes nothing: what it appends is cut off again (Out only appends)
     if (!counting) { o.b += (char)GROUP_INIT; o.u(G_MEANING_1); }
     size_t si = 0;
     str(h.s[0]); str(h.s[1]); str(h.s[4]); str(h.s[5]);
@@ -777,7 +777,7 @@ struct Writer {
     for (int k = 0; k < 4; k++) o.b += (char)((uint32_t)x.hash >> (8 * k) & 0xff);
     str(x.strength);
     if (codec.rebuild) o.u((uint64_t)(sg.lane + 1));
-    if (counting) o = keep;
+    if (counting) o.b.resize(keep);
     rg.after(h);
     rg.after(w);
   }
@@ -795,10 +795,10 @@ struct Writer {
     if (!counting) o.b += (char)x.op;
     size_t si = 0, ni = 0;
     if (counting) {  // only the strings matter
-      cap::Out keep = o;
+      const size_t keep = o.b.size();  // not a copy of the segment so far: that made a large segment quadratic
       operands(op, d->schema, si, ni);
       if (ks) operands(op, ks, si, ni);
-      o = keep;
+      o.b.resize(keep);
     } else if (imp) {
       operands(x, d->schema, si, ni);
       if (ks) operands(x, ks, si, ni);
@@ -3507,6 +3507,7 @@ struct Grower {
   State metas_st;      // its metadata items
   Shape counts;        // what its network holds (the sources aside: they are counted below)
   std::unordered_map<std::string, std::string> src_names;  // every source's name by its key
+  std::unordered_map<std::string, std::string> sha1_of;    // each source's latest register's SHA-1, by its ref (format 4)
   size_t caps_total = 0, srcs_total = 0, src_bytes_total = 0;
   Hebb hebb;
   int64_t ordinal = 0;
@@ -3623,6 +3624,7 @@ struct Grower {
       const Ins& h = it.ops[0];
       if (is_source(h)) {
         g.src_names[key] = h.s[0];
+        if (is_register(h)) g.sha1_of[mm::unlex(h.s[0])] = h.s[3];
         g.caps_total++;
         for (auto& y : it.ops) if (y.op == SRC) { g.srcs_total++; g.src_bytes_total += y.b.size(); }
       }
@@ -3702,16 +3704,39 @@ struct Grower {
     changed(k);  // the reasoner's caches (guardrails, the conflict scan, graphs) are rebuilt by the next commit's reasoning
     for (auto& it : metas()) { const std::string key = key_of(it.ops[0], ordinal, 0); out.put(key, std::move(it), true); }
   }
-  // One commit: its versions become capsules, the knowledge grows, the reasoning is redone on it, and the segment holds
-  // only what changed. consume: the caller drops the versions after this commit (a stream), so their sources and records
-  // are given back once they are in the knowledge and the ledger, before the reasoning.
-  void add(const std::vector<const mm::Version*>& group, bool consume = false) {
+  // A source version taken from another program (a merge, without text): its register item (the register, its blades
+  // and its statement table) and where that program has its statements and relations: each one's span hash (and a
+  // statement's frame) by its id and span.
+  struct RegIn {
+    using Span = std::tuple<std::string, int64_t, int64_t, int64_t>;  // id, line, offset, length
+    Item item;
+    std::map<Span, std::pair<int64_t, std::string>> stmts;  // span hash, frame
+    std::map<Span, int64_t> rels;                            // span hash
+  };
+  // One commit: its versions become source items, the knowledge grows, the reasoning is redone on it, and the segment holds
+  // only what changed. It is made a piece at a time: open_commit, then its versions as they come (add_versions) and the
+  // registers it takes from another program (add_registers), then close_commit. add() is the three for a whole commit.
+  std::shared_ptr<Stream> open_;  // (a grower is copied only between commits) the commit's network as it is made: the sources it adds (the earlier ones stay in st), then the rest
+  size_t open_f0 = 0, open_n = 0;  // the knowledge's facts before the commit; the versions it has
+  std::string open_id;
+  long long open_time = 0;
+  std::vector<std::string> open_keys;  // its statements' skeleton keys from their text (format 4), in the knowledge's order
+  void open_commit(const std::string& commit, long long time) {
     ordinal++;
-    versions += group.size();
     metas_st.clear();
-    Stream out(*this);  // the commit's network as it is made: the sources it adds (the earlier ones stay in st), then the rest
-    const size_t f0 = kb.facts.size();
-    std::vector<std::string> keys;
+    open_.reset(new Stream(*this));
+    open_f0 = kb.facts.size();
+    open_n = 0;
+    open_id = commit;
+    open_time = time;
+    open_keys.clear();
+  }
+  bool commit_open() const { return (bool)open_; }
+  // Versions into the open commit. consume: the caller drops them after this (a stream), so their sources and records are
+  // given back once they are in the knowledge and the ledger.
+  void add_versions(const std::vector<const mm::Version*>& group, bool consume = false) {
+    Stream& out = *open_;
+    versions += group.size();
     std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(group.size(), 1, [&](size_t i) { return capsule_in(*group[i], opt); });
     for (size_t i = 0; i < group.size(); i++) {
       const mm::Version& v = *group[i];
@@ -3721,12 +3746,13 @@ struct Grower {
       sz.json += cap::to_json(c).size() + 1;
       sz.wire += cap::to_wire(c).size();
       sz.statements += c.prov.size();
-      led.at[kb.seq + 1] = {ordinal, (int64_t)i, &v.source, v.has_source};
-      know(kb, ins[i], v.commit, (long)v.time, keys);
+      led.at[kb.seq + 1] = {ordinal, (int64_t)(open_n + i), &v.source, v.has_source};
+      know(kb, ins[i], v.commit, (long)v.time, open_keys);
       led.grow(kb);
-      const std::string key = key_of(ins[i].item.ops[0], ordinal, i);
+      const std::string key = key_of(ins[i].item.ops[0], ordinal, open_n + i);
       out.put(key, std::move(ins[i].item));
     }
+    open_n += group.size();
     ins.clear();
     if (consume)
       for (const mm::Version* v : group) {
@@ -3734,13 +3760,64 @@ struct Grower {
         std::string().swap(m.record);
         std::string().swap(m.source);
       }
-    fix_frames(kb, f0, keys);
+  }
+  // Registers into the open commit, each as of the commit (its commit and time). Their statements keep the span hashes and
+  // frames they have where they come from: a frame is fixed when its version is first compiled. False (why) when one of
+  // its statements or relations is not where it says it is.
+  bool add_registers(std::vector<RegIn>& rs, std::string& why) {
+    Stream& out = *open_;
+    for (size_t i = 0; i < rs.size(); i++) {
+      RegIn& r = rs[i];
+      Ins& h = r.item.ops[0];
+      const std::string* table = nullptr;
+      for (auto& x : r.item.ops) if (x.op == STMTS) table = &x.b;
+      if (!is_register(h) || !table) { why = "a merge takes format 4 registers with their statement tables"; return false; }
+      h.s[1] = open_id;
+      h.n[1] = open_time;
+      const size_t fa = kb.facts.size(), ea = kb.edges.size();
+      led.at[kb.seq + 1] = {ordinal, (int64_t)(open_n + i), nullptr, false};
+      {
+        Parser p(*table);
+        const J j = p.all();
+        if (j.t == 'o') add_record(kb, j, open_id, (long)open_time);
+        for (const char* sec : {"claims", "decisions", "caveats", "removed"}) sz.statements += j.at(sec).a.size();  // as a capsule counts them
+      }
+      led.grow(kb);
+      for (size_t k = fa; k < kb.facts.size(); k++) {
+        Fact& f = kb.facts[k];
+        const Ledger::Span& sp = led.facts[k];
+        auto o = r.stmts.find(RegIn::Span{f.id, sp.line, sp.off, sp.len});
+        if (o == r.stmts.end()) { why = "statement " + f.id + " of " + f.source + " is in no meaning's ledger of the program it comes from"; return false; }
+        led.facts[k].hash = o->second.first;
+        f.fr = o->second.second;
+      }
+      for (size_t k = ea; k < kb.edges.size(); k++) {
+        const Ledger::Span& sp = led.edges[k];
+        auto o = r.rels.find(RegIn::Span{kb.edges[k].id, sp.line, sp.off, sp.len});
+        if (o == r.rels.end()) { why = "relation " + kb.edges[k].id + " of " + kb.edges[k].source + " is in no ledger of the program it comes from"; return false; }
+        led.edges[k].hash = o->second;
+      }
+      open_keys.resize(open_keys.size() + (kb.facts.size() - fa));  // their frames are set: no keys are read for them
+      sz.raw += (uint64_t)std::max<int64_t>(h.n[6], 0);
+      sz.records += table->size();
+      versions++;
+      const std::string key = key_of(h, ordinal, open_n + i);
+      out.put(key, std::move(r.item));
+    }
+    open_n += rs.size();
+    return true;
+  }
+  // Reasons on the open commit and writes its segment.
+  void close_commit() {
+    Stream& out = *open_;
+    fix_frames(kb, open_f0, open_keys);
+    std::vector<std::string>().swap(open_keys);
     kb.facts.shrink_to_fit();  // the knowledge's spare room: it is kept through the reasoning
     release_memory();  // the analysis's scratch, before the reasoning grows
     reason_into(out, kb, led);
     release_memory();  // the reasoner's caches, before the segment is written
     out.consolidate(cf);
-    std::vector<Ins> ops = {mk(DIFF_BASE, {last_commit, group.front()->commit}, {group.front()->time, ordinal})};
+    std::vector<Ins> ops = {mk(DIFF_BASE, {last_commit, open_id}, {open_time, ordinal})};
     diff_into(ops, st, out.nb, out.keep, codec.tables);
     out.keep.clear();
     emit(SEG_COMMIT, std::move(ops));
@@ -3752,7 +3829,13 @@ struct Grower {
       if (!out.nb.has(st.key(i))) out.nb.put(st.key(i), st.dig(i), &st, (long)i);
     out.nb.sort();
     st = std::move(out.nb);
-    last_commit = group.front()->commit;
+    last_commit = open_id;
+    open_.reset();
+  }
+  void add(const std::vector<const mm::Version*>& group, bool consume = false) {
+    open_commit(group.front()->commit, group.front()->time);
+    add_versions(group, consume);
+    close_commit();
   }
   static Digests digests_of(const State& x) {
     Digests d;
@@ -3764,6 +3847,7 @@ struct Grower {
   void note_sources(const State& x) {
     for (auto it = x.lower_bound("4C\t"); it != x.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
       src_names[it->first] = it->second.ops[0].s[0];
+      if (is_register(it->second.ops[0])) sha1_of[mm::unlex(it->second.ops[0].s[0])] = it->second.ops[0].s[3];
       caps_total++;
       for (auto& y : it->second.ops) if (y.op == SRC) { srcs_total++; src_bytes_total += y.b.size(); }
     }
@@ -4114,6 +4198,37 @@ bool knowledge_from_tables(const State& st, Grower& g, std::string& why) {
       const Occ* o = find(rels, ord, idx, g.kb.edges[i].id, g.led.edges[i]);
       if (!o) { why = "relation " + g.kb.edges[i].id + " of " + g.kb.edges[i].source + " is in no ledger"; return false; }
       g.led.edges[i].hash = o->hash;
+    }
+  }
+  return true;
+}
+// The registers of a program's state that `pick` takes (by key and head), in key order, as a merge takes them: each with its
+// blades and statement table, and where the program has its statements and relations (span hashes, and frames).
+bool registers_of(const State& st, const std::function<bool(const std::string&, const Ins&)>& pick, std::vector<Grower::RegIn>& out, std::string& why) {
+  std::map<std::pair<int64_t, int64_t>, size_t> at;  // (commit ordinal, place in the commit) -> its place in out
+  for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+    const Ins& h = it->second.ops[0];
+    if (!pick(it->first, h)) continue;
+    if (!is_register(h)) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    at[{atoll(it->first.substr(3, 8).c_str()), atoll(it->first.substr(11, 6).c_str())}] = out.size();
+    Grower::RegIn r;
+    r.item = it->second;
+    out.push_back(std::move(r));
+  }
+  if (out.empty()) return true;
+  for (auto& kv : st) {
+    const Ins& h = kv.second.ops[0];
+    if (!has_ledger(h)) continue;
+    const bool meaning = is_meaning(h);
+    for (auto& x : kv.second.ops) {
+      if (x.op != WITNESS_APPEND) continue;
+      const Wit w = wit_of(x);
+      auto a = at.find({w.ordinal, w.index});
+      if (a == at.end()) continue;
+      Grower::RegIn& r = out[a->second];
+      const Grower::RegIn::Span sp{w.id, w.line, w.off, w.len};
+      if (meaning) r.stmts[sp] = {w.hash, h.s[3]};
+      else r.rels[sp] = w.hash;
     }
   }
   return true;
@@ -5209,6 +5324,25 @@ bool knowledge_records(const State& st, bool lossless, Recs& recs, std::string& 
   }
   return true;
 }
+// A register as the store lists it: where its source is (ref, commit, time, workspace), what read it, the source's SHA-1,
+// bytes and lines, the register's id, how many statements its table holds (claims, decisions and caveats) and, with
+// with_table, the table itself.
+std::string register_json(const Item& it, bool with_table) {
+  const Ins& h = it.ops[0];
+  const std::string* table = nullptr;
+  for (auto& x : it.ops) if (x.op == STMTS) table = &x.b;
+  size_t n = 0;
+  if (table) {
+    Parser p(*table);
+    const J j = p.all();
+    for (const char* sec : {"claims", "decisions", "caveats"}) n += j.at(sec).a.size();
+  }
+  const std::string ref = mm::unlex(h.s[0]);
+  return "{\"ref\":" + jquote(ref) + ",\"commit\":" + jquote(h.s[1]) + ",\"time\":" + std::to_string(h.n[1]) + ",\"workspace\":" + jquote(h.s[2]) +
+         ",\"analyzer\":" + jquote(h.s[4]) + ",\"schema\":" + jquote(h.s[5]) + ",\"sha1\":" + jquote(h.s[3]) + ",\"bytes\":" + std::to_string(h.n[6]) +
+         ",\"lines\":" + std::to_string(h.n[7]) + ",\"register\":" + jquote(register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3])) +
+         ",\"statements\":" + std::to_string(n) + (with_table ? ",\"table\":" + (table ? *table : std::string("null")) : std::string()) + "}";
+}
 // The reasoner's ops over the knowledge a program states, each answer's digest (and the answers, up to `show`): by default the
 // ops the program recorded its answers for.
 std::string knowledge_json(const State& st, int profile, const J& opts) {
@@ -5574,6 +5708,48 @@ std::string circuits_json(const State& st, const CircuitsOpt& o) {
   return out + "]}";
 }
 
+// ---------------------------------------------------------------- citations by register
+// A statement as the register of its source at a version states it, in a program (the store's branch, read once per `key`
+// through `load`): the register's id and its source's SHA-1, the statement's section, line and span and its figures, from the
+// register's statement table. `verified`: the table states the statement with the wording token `token`. False when the
+// program has no register of `ref` at `version`.
+bool register_cite(const std::string& key, const std::function<bool(std::string&)>& load, const std::string& ref, const std::string& version,
+                   const std::string& id, const std::string& token, std::string& json, bool& verified) {
+  struct Index { std::string key; std::map<std::string, Rehydrated> regs; };
+  static Index ix;
+  if (ix.key != key) {
+    ix = Index();
+    ix.key = key;
+    std::string wire, why;
+    Shape sh;
+    if (load(wire) && !wire.empty() && shape_of(wire, sh, why))
+      for (auto it = sh.st.lower_bound("4C\t"); it != sh.st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+        Rehydrated x;
+        std::vector<Ins> body;
+        if (rehydrate(it->second, x, body, false, why) && x.reg) ix.regs.emplace(x.ref + "\x1f" + x.commit, std::move(x));
+      }
+  }
+  auto it = ix.regs.find(ref + "\x1f" + version);
+  if (it == ix.regs.end()) return false;
+  const Rehydrated& x = it->second;
+  Parser p(x.table);
+  const J t = p.all();
+  const J* s = nullptr;
+  std::string section;
+  for (const char* sec : {"claims", "decisions", "caveats"})
+    for (auto& c : t.at(sec).a) if (!s && c.at("id").t == 's' && c.at("id").s == id) { s = &c; section = sec; }
+  verified = s && s->at("claim").t == 's' && s->at("claim").s == token;
+  std::string bounds = "[";
+  if (s)
+    for (auto& qy : s->at("quantities").a)
+      bounds += std::string(bounds.size() > 1 ? "," : "") + "{\"about\":" + jquote(qy.at("about").s) + ",\"comparator\":" + jquote(qy.at("comparator").s) + ",\"value\":" + jstr(qy.at("value")) +
+                ",\"unit\":" + jquote(qy.at("unit").s) + ",\"base\":" + jstr(qy.at("base_value")) + ",\"base_unit\":" + jquote(qy.at("base_unit").s) + "}";
+  const J& pv = s ? s->at("provenance") : t.at("none");
+  json = "{\"register_id\":" + jquote(x.capsule_id) + ",\"source_sha1\":" + jquote(x.sha1) + ",\"section\":" + (s ? jquote(section) : std::string("null")) +
+         ",\"line\":" + jstr(pv.at("line")) + ",\"offset\":" + jstr(pv.at("offset")) + ",\"length\":" + jstr(pv.at("length")) + ",\"bounds\":" + bounds + "],\"verified\":" + (verified ? "true" : "false") + "}";
+  return true;
+}
+
 // ---------------------------------------------------------------- the resident program (the page's Reasoning, Ask, What if)
 struct Resident {
   std::string wire;
@@ -5722,11 +5898,11 @@ std::string query_json(const J& j) {
          ",\"findings\":" + out + "],\"cut\":" + (lines.size() > limit ? "true" : "false") + ",\"parity\":" + (m.parity ? (m.identical ? "true" : "false") : "null") + "}";
 }
 // A what-if branch on the resident program: the hypothesis's segment appended (the history as it is), and what it changes
-// against the head, in the mode.
+// against the head, in the mode. The hypothesis is reasoned against the program's knowledge: rebuilt from its sources
+// (lossless-full) or from its statement tables (synaptic-compact, format 4), without text.
 std::string fork_json(const J& j) {
   Resident& r = resident();
   if (r.wire.empty()) return "{\"error\":\"no synaptic program is resident: compile, export or import one first\"}";
-  if (r.profile != LOSSLESS) return "{\"error\":\"a synaptic-compact program carries no records to reason a hypothesis against: use a lossless-full program for What if branches\"}";
   mm::Version h;
   std::string name = j.at("name").s;
   if (j.at("preset").t == 's') {
@@ -5738,13 +5914,15 @@ std::string fork_json(const J& j) {
   h.has_source = true;
   h.record = analyze_impl(h.source, h.ref);
   const std::string mode = j.at("mode").s.empty() ? "classical" : j.at("mode").s;
-  std::vector<mm::Version> vs;
   std::string why;
-  if (!versions_of(r.head, vs, why)) return "{\"error\":" + jquote(why) + "}";
   Grower g;
   size_t added = 0;
   mm::Classical classical;
-  if (!resume(g, r.wire, vs, Opt(), added, why)) return "{\"error\":" + jquote(why) + "}";
+  if (r.profile == LOSSLESS) {
+    std::vector<mm::Version> vs;
+    if (!versions_of(r.head, vs, why) || !resume(g, r.wire, vs, Opt(), added, why)) return "{\"error\":" + jquote(why) + "}";
+  } else if (!grow(g, r.wire, std::vector<mm::Version>(), Opt(), added, why))
+    return "{\"error\":" + jquote("a synaptic-compact program is branched from its statement tables: " + why) + "}";
   const size_t before = g.wire.size();
   g.branch(name, h);
   State b;

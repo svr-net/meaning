@@ -411,9 +411,9 @@ struct ProvRef {
 // A statement read without its text (2.0): what the reasoner reads off its words, worked out once from the text when its record
 // is made text-free (textless_record, below): its wording skeleton (the key as a hash: only compared), the words it
 // is about as hashes (each word's and its abbreviation's: entity names are taken out when it is read, as they resolve then),
-// whether it states a figure and whether it says it updates one. Its text is then its wording token, equal exactly when the
-// texts are.
-struct Feat { Skel sk; std::vector<std::pair<std::string, std::string>> about; bool quant = false, upd = false; };
+// whether it states a figure and whether it says it updates one, the conditions of cached state a change to it touches, and
+// the word that says it versions what it feeds. Its text is then its wording token, equal exactly when the texts are.
+struct Feat { Skel sk; std::vector<std::pair<std::string, std::string>> about; bool quant = false, upd = false; std::vector<std::string> touch; std::string gate; };
 struct Fact {
   std::string id;
   Atom kind;
@@ -844,6 +844,8 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
         auto fp = std::make_shared<Feat>();
         fp->sk.key = x.at("sk").s; fp->sk.nums = x.at("nums").s; fp->sk.neg = x.at("neg").t == 'b' && x.at("neg").d;
         fp->quant = x.at("quant").t == 'b' && x.at("quant").d; fp->upd = x.at("upd").t == 'b' && x.at("upd").d;
+        for (auto& t : x.at("touch").a) if (t.t == 's') fp->touch.push_back(t.s);
+        fp->gate = x.at("gate").s;
         for (auto& w : x.at("about").a) {
           if (w.t == 's') fp->about.push_back({w.s, w.s});
           else if (w.t == 'a' && w.a.size() == 2) fp->about.push_back({w.a[0].s, w.a[1].s});
@@ -1984,10 +1986,14 @@ std::set<std::string> about_words(const Fact& f) {
 // - its wording skeleton: the key hashed (it is only compared), its numbers and its negation as they are;
 // - the words it is about, each word's hash (with its abbreviation's, when it has one), when it names entities (a rule
 //   reaches a statement only through its entities);
-// - whether it states a figure, and whether it says it updates one.
+// - whether it states a figure, and whether it says it updates one;
+// - the conditions of cached state a change to it touches (touched_conditions), and the word that says it versions what it
+//   feeds (gate_word), when it has them.
 // The summary, questions and warnings are left out. The reasoner reasons over this record as it does over the text, except
 // for searches in the text itself.
 std::string jstr(const J& j);  // src/golden.cpp
+std::vector<std::string> touched_conditions(const std::string& text);  // below: cached and derived state
+std::string gate_word(const std::string& text);                        // below: loops
 std::string textless_record(const std::string& record) {
   Parser p(record);
   J r = p.all();
@@ -2032,6 +2038,15 @@ std::string textless_record(const std::string& record) {
       f.o.push_back({"about", std::move(about)});
       f.o.push_back({"quant", boo(std::any_of(text.begin(), text.end(), [](char ch) { return isdigit((unsigned char)ch) != 0; }))});
       f.o.push_back({"upd", boo(update_words(text))});
+      const std::vector<std::string> touch = touched_conditions(text);
+      if (!touch.empty()) {
+        J t;
+        t.t = 'a';
+        for (auto& x : touch) t.a.push_back(str(x));
+        f.o.push_back({"touch", std::move(t)});
+      }
+      const std::string gate = gate_word(text);
+      if (!gate.empty()) f.o.push_back({"gate", str(gate)});
       claim->s = "#" + word_hash(text);
       c.o.push_back({"features", std::move(f)});
     }
@@ -3026,13 +3041,30 @@ std::vector<std::string> touched_conditions(const std::string& text) {
   if (has_any({" hardware", " gpu", " engine", " h100", " a100", " b200", " runtime"})) m.push_back("hardware");
   return m;
 }
+// The conditions a change from statement a to statement b touches: those either names (read without its text, as its record
+// states them).
+std::vector<std::string> touched_by(const Fact& a, const Fact& b) {
+  if (!a.feat && !b.feat) return touched_conditions(a.text + " " + b.text);
+  const std::vector<std::string> x = a.feat ? a.feat->touch : touched_conditions(a.text), y = b.feat ? b.feat->touch : touched_conditions(b.text);
+  std::vector<std::string> m;
+  for (const char* k : {"model_version", "prefix", "hardware"})
+    if (std::find(x.begin(), x.end(), k) != x.end() || std::find(y.begin(), y.end(), k) != y.end()) m.push_back(k);
+  return m;
+}
+// The word that says a statement about a feedback edge versions what it feeds ("retrained nightly"), or "".
+std::string gate_word(const std::string& text) {
+  const std::string t = " " + lower(text) + " ";
+  for (const char* w : {"retrain", "fine-tun", "nightly", "weekly", "daily", "each release", "every release", "versioned", "next version", "new version", "offline"})
+    if (t.find(w) != std::string::npos) return w;
+  return "";
+}
 struct Change { const Fact* stmt; const Edge* edge; std::string entity, what; std::vector<std::string> touches; };
 // What changed about an entity after record version `after`: updates of its statements, supersessions of it.
 std::vector<Change> changes_after(KB& kb, const std::string& ent, long after) {
   std::vector<Change> out;
   for (auto& o : scan(kb).overrides)
     if (o.newer->seq > after && std::find(o.ents.begin(), o.ents.end(), ent) != o.ents.end())
-      out.push_back({o.newer, nullptr, ent, "\"" + o.older->text + "\" -> \"" + o.newer->text + "\"", touched_conditions(o.older->text + " " + o.newer->text)});
+      out.push_back({o.newer, nullptr, ent, "\"" + o.older->text + "\" -> \"" + o.newer->text + "\"", touched_by(*o.older, *o.newer)});
   for (auto& e : kb.edges)
     if (e.pred == "supersedes" && e.obj == ent && e.seq > after && walkable(kb, e))
       out.push_back({nullptr, &e, ent, e.subj + " supersedes " + e.obj, {"model_version", "prefix", "hardware"}});
@@ -3271,9 +3303,8 @@ std::vector<Loop> feedback_loops(KB& kb) {
     std::string gate;
     for (const Edge* e : l.feeds) {
       auto it = stmt.find(e->source + "\x1f" + e->id);
-      const std::string t = it == stmt.end() ? "" : " " + lower(it->second->text) + " ";
-      for (const char* w : {"retrain", "fine-tun", "nightly", "weekly", "daily", "each release", "every release", "versioned", "next version", "new version", "offline"})
-        if (t.find(w) != std::string::npos) { gate = "\"" + it->second->text + "\" versions the feedback (" + std::string(w) + ")"; break; }
+      const std::string w = it == stmt.end() ? "" : it->second->feat ? it->second->feat->gate : gate_word(it->second->text);
+      if (!w.empty()) gate = "\"" + it->second->text + "\" versions the feedback (" + w + ")";
       if (gate.empty()) { auto v = kb.versions.find(e->obj); if (v != kb.versions.end() && !v->second.empty()) gate = e->obj + " is versioned (" + join(v->second, ", ") + ")"; }
       if (!gate.empty()) break;
     }
@@ -3770,6 +3801,22 @@ std::string kb_diff(KB& kb, const std::string& from, const std::string& to) {
 // statement also carries effective_confidence, superseded_by and conflicts_with whatever the filters, and every relation
 // retracted_by, so no result is read without them. An unknown key is an error, so a typo never silently selects everything.
 bool fold_has(const std::string& hay, const std::string& needle) { return lower(hay).find(lower(needle)) != std::string::npos; }
+// A statement's text contains `needle` (any case). Read without its text (2.0), it has each of the needle's words that can say
+// what a statement is about, by hash (the words it is about, its entities' names among them, each also as its abbreviation's
+// expansion): whole words, not parts of words, and only in a statement that names entities. A needle with no such word
+// matches no statement read without its text.
+bool text_has(const Fact& f, const std::string& needle) {
+  if (!f.feat) return fold_has(f.text, needle);
+  bool any = false;
+  for (auto& w : words(needle)) {
+    if (!about_word(w)) continue;
+    any = true;
+    const std::string h = word_hash(w), a = word_hash(abbr(w));
+    if (!std::any_of(f.feat->about.begin(), f.feat->about.end(), [&](const std::pair<std::string, std::string>& p) { return p.first == h || p.second == h || p.first == a || p.second == a; }))
+      return false;
+  }
+  return any;
+}
 // The end of a time window: "2025-Q3" ends 2025-10-01, "2025-03" 2025-04-01, "2025" 2026-01-01, "a..b" when b ends, "a.." never.
 long window_end(const std::string& w) {
   size_t dots = w.find("..");
@@ -3963,7 +4010,7 @@ void select_out(KB& kb, const std::string& spec_arg, const JOut& sink, const JOu
       if (!pol.empty()) { if ((pol == "negative") != !f->negation.empty()) return 0; why.push_back("polarity " + pol + (f->negation.empty() ? "" : " (" + f->negation + ")")); }
       if (j.at("source").t == 's') { if (f->source != j.at("source").s) return 0; why.push_back("source " + f->source); }
       if (!ctxs.empty()) { if (!ctxs.count(f->ctx)) return 0; why.push_back("context " + f->ctx); }
-      if (j.at("text").t == 's') { if (!fold_has(f->text, j.at("text").s)) return 0; why.push_back("text contains \"" + j.at("text").s + "\""); }
+      if (j.at("text").t == 's') { if (!text_has(*f, j.at("text").s)) return 0; why.push_back(std::string(f->feat ? "words " : "text contains ") + "\"" + j.at("text").s + "\""); }
       if (j.at("min_confidence").t == 'd') { if (f->conf + 1e-9 < j.at("min_confidence").d) return 0; why.push_back("confidence " + num(f->conf) + " >= " + num(j.at("min_confidence").d)); }
       if (j.at("unscoped").t == 'b') { if ((scope_json(f->scope) == "{}") != (j.at("unscoped").d != 0)) return 0; why.push_back(j.at("unscoped").d != 0 ? "no scope" : "scope " + scope_json(f->scope)); }
       const J& sco = j.at("scope");
@@ -4615,7 +4662,7 @@ std::string ask(KB& kb, const std::string& question) {
       for (auto& f : kb.facts) {
         if (!f.current || f.kind != "caveat" || !in_ws(kb, f.ctx)) continue;
         bool named = terms.empty();
-        for (auto& t : terms) named = named || lower(f.text).find(t.substr(0, t.size() - 1)) != std::string::npos;  // "skewed" names "skew..."
+        for (auto& t : terms) named = named || (f.feat ? text_has(f, t) : lower(f.text).find(t.substr(0, t.size() - 1)) != std::string::npos);  // "skewed" names "skew..."
         if (!named) continue;
         for (auto& e : f.ents) if (upset.count(e)) cond[e]["caveat"].push_back("\"" + f.text + "\" [" + f.source + "]");
       }
@@ -5349,7 +5396,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"synprog\":" + std::to_string(kSynprogVersion) + "}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"synprog\":" + std::to_string(kSynprogVersion) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities
