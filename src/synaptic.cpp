@@ -458,8 +458,9 @@ class HashIndex {
     return true;
   }
   size_t size() const { return n_; }
- private:
   struct E { uint64_t k1 = 0, k2 = 0; uint32_t v = 0, used = 0; };
+  template <class A> void image(A& a) { a(t_, n_); }  // its native image (src/image.cpp)
+ private:
   std::vector<E> t_;
   size_t n_ = 0;
   static std::pair<uint64_t, uint64_t> hash(std::string_view k) { H128 h; h.num(k.size()); h.bytes(k.data(), k.size()); return h.get(); }
@@ -615,6 +616,7 @@ class StrPool {
   size_t bytes() const { return bytes_.capacity() + off_.capacity() * 4 + val_.capacity() * 4 + table_.capacity() * 4; }
   std::string_view key(size_t i) const { return str((uint32_t)i); }  // the i-th string set, and its value
   uint32_t value(size_t i) const { return val_[i]; }
+  template <class A> void image(A& a) { a(bytes_, off_, val_, table_); }  // its native image (src/image.cpp)
 
  private:
   static constexpr uint32_t kEmpty = UINT32_MAX;
@@ -2879,6 +2881,7 @@ class Counts {
     e.sig = sig; e.n = n;
   }
   size_t size() const { return n_; }
+  template <class A> void image(A& a) { a(t_, n_); }  // its native image (src/image.cpp)
  private:
   std::vector<E> t_;
   size_t n_ = 0;
@@ -3575,6 +3578,9 @@ class Digests {
     sorted_ = false;
   }
   size_t bytes() const { return keys_.capacity() + wits_.capacity() * sizeof(wits_[0]) + rows_.capacity() * sizeof(Row) + table_.capacity() * 4; }
+  // Its native image (src/image.cpp): a set whose keys are all its own (sorted, or never given a base), whole.
+  bool own_keys() const { for (const Row& r : rows_) if (r.koff & kInBase) return false; return true; }
+  template <class A> void image(A& a) { a(keys_, wits_, rows_, table_, sorted_); if constexpr (A::kReading) base_ = nullptr; }
 
  private:
   static constexpr uint32_t kEmpty = UINT32_MAX;

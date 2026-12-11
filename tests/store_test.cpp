@@ -1457,6 +1457,90 @@ TEST("store: shards: a store written before its directory reads its sources from
   rm(d);
 }
 
+// The native images' files: compiler/<key> per image.
+std::vector<std::string> images(const std::string& dir) { return nonempty(GIT(dir, "ls-tree", "-r", "--name-only", "refs/meaning/native")); }
+TEST("store: native images: a write resumes its shard from the compiler's image under refs/meaning/native and its program, not by replaying the program, and commits the same bytes; one image per shard a head holds, the replaced ones deleted; a damaged one is passed over") {
+  const std::string on = tmp("meaning-img-"), off = tmp("meaning-img-off-");
+  long long t = 0;
+  auto P = [&](const std::string& d, const std::string& ref, const std::string& text, const std::string& branch = "") {
+    OK(open(d), err());
+    g_time = ++t;
+    const std::string v = put(ref, text, branch);
+    g_time = 0;
+    close();
+    return v;
+  };
+  // The same puts, a session each, with images and without: the same commits.
+  const size_t loads = g_image_loads;
+  for (const bool use : {true, false}) {
+    g_images = use;
+    t = 1700000000;
+    for (size_t i = 0; i < 4; i++) OK(is_id(P(use ? on : off, DOCS()[i].first, DOCS()[i].second)), DOCS()[i].first);
+  }
+  g_images = true;
+  EQN(g_image_loads - loads, 3);  // each put after the first resumed from the image the last session left
+  EQS(GIT(on, "rev-parse", "HEAD"), GIT(off, "rev-parse", "HEAD"));
+  EQS(GIT(off, "for-each-ref", "refs/meaning"), "");
+  // One image: of the head's one shard; the images' commit has no parents, and the branch's tree holds only the program.
+  auto im = images(on);
+  EQN(im.size(), 1, joined(im));
+  OK(re(im[0], "^compiler/[0-9a-f]{40}$"), im[0]);
+  EQS(GIT(on, "rev-list", "--count", "refs/meaning/native"), "1");
+  for (auto& f : lines(GIT(on, "ls-tree", "-r", "--name-only", "HEAD"))) OK(re(f, "^synprog/"), f);
+  const std::string first = GIT(on, "rev-parse", "refs/meaning/native:" + im[0]), first_commit = GIT(on, "rev-parse", "refs/meaning/native");
+  GIT(on, "cat-file", "-e", first);
+  // Another put replaces it: the old image and the commit that named it are gone; the repository checks clean.
+  OK(is_id(P(on, DOCS()[4].first, DOCS()[4].second)));
+  im = images(on);
+  EQN(im.size(), 1, joined(im));
+  OK(GIT(on, "rev-parse", "refs/meaning/native:" + im[0]) != first);
+  OK(system(("git -C " + shq(on) + " cat-file -e " + first + " 2>/dev/null").c_str()) != 0, "the replaced image is deleted");
+  OK(system(("git -C " + shq(on) + " cat-file -e " + first_commit + " 2>/dev/null").c_str()) != 0, "the commit that named it too");
+  GIT(on, "fsck", "--strict");
+  // A branch's head holds another program: its image is kept beside main's; main's next put replaces only main's.
+  t = 1700000100;
+  OK(open(on), err());
+  OK(is_id(branch("alt")), err());
+  close();
+  OK(is_id(P(on, "alt-only", "Ledger DB depends on Branch Queue.", "alt")));
+  EQN(images(on).size(), 2, joined(images(on)));
+  OK(is_id(P(on, DOCS()[5].first, DOCS()[5].second)));
+  EQN(images(on).size(), 2, joined(images(on)));
+  // A damaged image is passed over: the program is replayed, the commit is the same, and a good image replaces it.
+  OK(open(on), err());
+  const std::set<std::string> live = live_images();
+  Layout L;
+  std::string head;
+  OK(layout_at("", L, head), err());
+  const std::string key = image_key(L.shards[0]);
+  OK(live.count(key) == 1);
+  std::string good;
+  OK(image_read("compiler/" + key, good));
+  std::string bad = good;
+  bad[bad.size() / 2] ^= 0x55;
+  OK(native_write(key, bad, live));
+  close();
+  const std::string damaged = GIT(on, "rev-parse", "refs/meaning/native:compiler/" + key);
+  size_t before = g_image_loads;
+  t = 1700000200;
+  OK(is_id(P(on, DOCS()[6].first, DOCS()[6].second)));
+  EQN(g_image_loads, before);
+  OK(system(("git -C " + shq(on) + " cat-file -e " + damaged + " 2>/dev/null").c_str()) != 0, "the damaged image is replaced");
+  before = g_image_loads;
+  OK(is_id(P(on, "late", "Checkout Service depends on Late Queue.")));
+  EQN(g_image_loads, before + 1);
+  // The same puts on main without images: the same head.
+  g_images = false;
+  for (const auto& [when, i] : std::vector<std::pair<long long, size_t>>{{1700000004, 4}, {1700000101, 5}, {1700000200, 6}}) {
+    t = when;
+    OK(is_id(P(off, DOCS()[i].first, DOCS()[i].second)), DOCS()[i].first);
+  }
+  OK(is_id(P(off, "late", "Checkout Service depends on Late Queue.")));
+  g_images = true;
+  EQS(GIT(on, "rev-parse", "HEAD"), GIT(off, "rev-parse", "HEAD"));
+  GIT(on, "fsck", "--strict");
+  close(); rm(on); rm(off);
+}
 TEST("store: meaning-cli ingest --store: parts compiled into the repository's program; the index names each part's version; again adds nothing") {
   const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", idx = d + "/index.jsonl";
   auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };

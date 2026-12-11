@@ -974,6 +974,58 @@ TEST("synaptic: a synaptic-compact program grows without the text of the commits
   OK(!syn::grow(g, drop.wire.substr(0, drop.ends[1]), std::vector<mm::Version>(), codec_opt(syn::COMPACT, {-1, syn::FR_DROP, -1, -1}), added, why) && contains(why, "drop_frames"), why);
   OK(!syn::grow(g, grown(syn::LOSSLESS).wire, std::vector<mm::Version>(), codec_opt(syn::LOSSLESS, {}), added, why) && contains(why, "lossless-full"), why);
 }
+TEST("synaptic: native images: a compiler read back from its image (src/image.cpp) and its program grows byte for byte as the one that wrote it, without the program replayed; its knowledge too; a damaged, foreign or open one, or one given another program, is refused") {
+  std::vector<std::string> commits;
+  for (auto& v : demo()) if (commits.empty() || commits.back() != v.commit) commits.push_back(v.commit);
+  std::string why;
+  for (const syn::CodecReq req : std::vector<syn::CodecReq>{{-1, -1, -1, -1}, {0, syn::FR_KEEP, 0, 0}}) {
+    const syn::Opt o = codec_opt(syn::COMPACT, req);
+    const syn::Grower whole = syn::compile(demo(), o);
+    for (size_t k : {(size_t)1, commits.size() / 2, commits.size() - 1}) {
+      std::vector<mm::Version> first, more;
+      for (auto& v : demo()) ((size_t)(std::find(commits.begin(), commits.end(), v.commit) - commits.begin()) < k ? first : more).push_back(v);
+      const syn::Grower g1 = syn::compile(first, o);
+      std::string image, again;
+      OK(img::save_grower(g1, image, why), why);
+      syn::Grower g2;
+      OK(img::load_grower(image, std::string(g1.wire), g2, why), why);
+      OK(img::save_grower(g2, again, why) && again == image, "read back, it writes the same image");
+      EQS(g2.wire, g1.wire);
+      { mm::Classical classical; for (auto& grp : syn::by_commit(more)) g2.add(grp); }
+      OK(g2.wire == whole.wire, "grown from its image at commit " + std::to_string(k) + " (" + syn::codec_json(syn::effective_codec(syn::COMPACT, req)) + "): " +
+                                  std::to_string(g2.wire.size()) + " B, compiled " + std::to_string(whole.wire.size()) + " B");
+      // The knowledge alone, as a load reads it: the same image again, and the same answers.
+      KB kb;
+      OK(img::load_kb(img::save_kb(g1.kb), kb, why), why);
+      EQN(kb.facts.size(), g1.kb.facts.size()); EQN(kb.edges.size(), g1.kb.edges.size());
+      OK(img::save_kb(kb) == img::save_kb(g1.kb), "its knowledge's image read back");
+      std::string a, b;
+      { KB x = g1.kb; mm::with_kb(x, [&] { a = reason_impl("stats", "") + reason_impl("violations", "") + reason_impl("audit", ""); }); }
+      mm::with_kb(kb, [&] { b = reason_impl("stats", "") + reason_impl("violations", "") + reason_impl("audit", ""); });
+      EQS(b, a);
+    }
+  }
+  // Refused: damaged, cut short, of another kind or another build, or with a commit open.
+  const syn::Grower g = syn::compile(demo(), codec_opt(syn::COMPACT, {-1, -1, -1, -1}));
+  std::string image;
+  OK(img::save_grower(g, image, why), why);
+  syn::Grower x;
+  std::string bad = image;
+  bad[bad.size() / 2] ^= 0x55;
+  OK(!img::load_grower(bad, std::string(g.wire), x, why) && contains(why, "damaged"), why);
+  OK(!img::load_grower(image.substr(0, image.size() / 2), std::string(g.wire), x, why), why);
+  OK(!img::load_grower(image, g.wire.substr(0, g.wire.size() - 1), x, why) && contains(why, "another program"), why);
+  OK(img::load_grower(image, std::string(g.wire), x, why) && x.wire == g.wire, why);
+  KB kb;
+  OK(!img::load_kb(image, kb, why) && contains(why, "another kind"), why);
+  bad = image;
+  bad[9] ^= 0x7f;  // the image's ABI
+  OK(!img::load_grower(bad, std::string(g.wire), x, why) && contains(why, "another build"), why);
+  OK(!img::load_grower("not an image at all", std::string(g.wire), x, why), why);
+  syn::Grower open = g;
+  open.open_commit("x", 1);
+  OK(!img::save_grower(open, image, why) && contains(why, "open"), why);
+}
 TEST("synaptic: a merge compiles another program's registers onto a program, without text: each statement keeps its span hash and the frame it was first compiled with; taking one commit's versions it is the program compiled from their text, but for the metadata that counts the text's bytes") {
   const syn::Opt o = codec_opt(syn::COMPACT, {-1, -1, -1, -1});
   std::vector<std::string> commits;

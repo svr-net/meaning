@@ -434,6 +434,8 @@ class ScopeRef {
     p_ = none ? nullptr : std::make_shared<const Scope>(s);
     return *this;
   }
+  const std::shared_ptr<const Scope>& ptr() const { return p_; }  // shared (null: none), as a native image holds it
+  void set_ptr(std::shared_ptr<const Scope> p) { p_ = std::move(p); }
   const Scope& get() const {
     if (p_) return *p_;
     static actor::Lazy<const Scope> none;

@@ -704,16 +704,215 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
 }
 
 // The grower of one shard at a branch's head: kept from the last growth while the head is the commit it made and the shard
-// is the same (puts one after another compile only their own commit), else read from git and grown (its knowledge rebuilt
-// from its statement tables), or begun for a new shard. One shard's grower is held at a time, so a write's memory is that
-// shard's, whatever the store's size.
+// is the same (puts one after another compile only their own commit), else loaded from the shard's native image (below) and
+// its program, or read from git and grown (its knowledge rebuilt from its statement tables), or begun for a new shard. One
+// shard's grower is held at a time, so a write's memory is that shard's, whatever the store's size.
 struct Tip {
   bool valid = false;
+  bool saved = false;  // its image is stored (it was loaded from one and has not grown since)
   git_oid head{};
   size_t shard = 0;
   syn::Grower g;
 };
 Tip g_tip;
+
+// ---- native images ----
+// Each shard's compiler as the engine lays it out in memory (src/image.cpp: its registers, dictionaries, knowledge, ledgers
+// and writer state), kept under a ref of its own beside the branches: refs/meaning/native names one commit without parents
+// (replaced at each update: no history) whose tree holds compiler/<key>, the image of a shard's program that some branch's
+// head holds, keyed by that program's blobs. A write that resumes a shard loads the image and the program and goes on
+// compiling: nothing is replayed. An image that is missing, damaged or from another build is passed over (the program is
+// replayed, as without images). Images are derived and build-specific; the branches hold only the .synprog. A clone gets
+// them by fetching the ref (git fetch origin 'refs/meaning/*:refs/meaning/*').
+const char* kNativeRef = "refs/meaning/native";
+bool g_images = true;
+size_t g_image_loads = 0;  // compilers loaded from an image (not replayed)
+// The key of the image of a shard's compiler: its program's blobs, under this build's fingerprint.
+std::string image_key(const Blobs& b) {
+  std::string s = std::to_string(img::fingerprint()) + "/" + hexof(&b.header);
+  for (auto& o : b.segs) s += "/" + hexof(&o);
+  return cap::sha1_hex(s);
+}
+// The images' tree (null: none yet), and its commit's id.
+git_tree* native_tree(git_oid* commit = nullptr) {
+  git_oid id;
+  git_commit* c = nullptr;
+  git_tree* t = nullptr;
+  if (git_reference_name_to_id(&id, g_repo, kNativeRef) == 0 && git_commit_lookup(&c, g_repo, &id) == 0 && git_commit_tree(&t, c) == 0 && commit) *commit = id;
+  git_commit_free(c);
+  return t;
+}
+// The blob at `path` in the images' tree (null: none), read without git's hash check (an image carries its own checksum,
+// over its words, which is many times faster than SHA-1 over hundreds of megabytes).
+git_blob* image_blob(const std::string& path) {
+  const std::string err = g_err;
+  git_tree* t = native_tree();
+  git_tree_entry* e = nullptr;
+  git_blob* b = nullptr;
+  if (t && git_tree_entry_bypath(&e, t, path.c_str()) == 0 && git_tree_entry_type(e) == GIT_OBJECT_BLOB) {
+    git_libgit2_opts(GIT_OPT_ENABLE_STRICT_HASH_VERIFICATION, 0);
+    if (git_blob_lookup(&b, g_repo, git_tree_entry_id(e)) < 0) b = nullptr;
+    git_libgit2_opts(GIT_OPT_ENABLE_STRICT_HASH_VERIFICATION, 1);
+  }
+  git_tree_entry_free(e);
+  git_tree_free(t);
+  g_err = err;
+  return b;
+}
+std::string_view blob_view(const git_blob* b) { return std::string_view((const char*)git_blob_rawcontent(b), (size_t)git_blob_rawsize(b)); }
+bool image_read(const std::string& path, std::string& bytes) {
+  git_blob* b = image_blob(path);
+  if (b) bytes = std::string(blob_view(b));
+  git_blob_free(b);
+  return b != nullptr;
+}
+// Adler-32, zlib's trailer.
+uint32_t adler32_of(const char* p, size_t n, uint32_t a = 1) {
+  uint32_t s1 = a & 0xffff, s2 = a >> 16;
+  while (n) {
+    size_t k = n < 5552 ? n : 5552;  // the most bytes before s2 can overflow
+    n -= k;
+    for (; k; k--) { s1 += (unsigned char)*p++; s2 += s1; }
+    s1 %= 65521;
+    s2 %= 65521;
+  }
+  return s2 << 16 | s1;
+}
+// Writes an image's blob as a loose object of zlib's stored blocks (uncompressed: deflating hundreds of megabytes would take
+// longer than the replay it saves; git compresses it like any object when it packs). `fresh`: the object was not there.
+bool raw_blob(git_oid* id, const std::string& bytes, bool& fresh) {
+  fresh = false;
+  if (git_odb_hash(id, bytes.data(), bytes.size(), GIT_OBJECT_BLOB) < 0) return false;
+  git_odb* odb = nullptr;
+  if (git_repository_odb(&odb, g_repo) < 0) return false;
+  const bool has = git_odb_exists(odb, id);
+  git_odb_free(odb);
+  if (has) return true;
+  const std::string h = hexof(id), dir = std::string(git_repository_path(g_repo)) + "objects/" + h.substr(0, 2), path = dir + "/" + h.substr(2),
+                    tmp = path + ".tmp" + std::to_string((long)getpid());
+  mkdir(dir.c_str(), 0755);
+  FILE* f = fopen(tmp.c_str(), "wb");
+  if (!f) return false;
+  const std::string head = "blob " + std::to_string(bytes.size()) + std::string(1, '\0');
+  bool ok = fwrite("\x78\x01", 1, 2, f) == 2;
+  auto block = [&](const char* p, size_t n, bool last) {
+    const unsigned char b[5] = {(unsigned char)last, (unsigned char)(n & 0xff), (unsigned char)(n >> 8), (unsigned char)(~n & 0xff), (unsigned char)((~n >> 8) & 0xff)};
+    ok = ok && fwrite(b, 1, 5, f) == 5 && fwrite(p, 1, n, f) == n;
+  };
+  block(head.data(), head.size(), bytes.empty());
+  for (size_t i = 0; i < bytes.size(); i += 65535) block(bytes.data() + i, std::min<size_t>(65535, bytes.size() - i), i + 65535 >= bytes.size());
+  const uint32_t a = adler32_of(bytes.data(), bytes.size(), adler32_of(head.data(), head.size()));
+  const unsigned char tail[4] = {(unsigned char)(a >> 24), (unsigned char)(a >> 16), (unsigned char)(a >> 8), (unsigned char)a};
+  ok = ok && fwrite(tail, 1, 4, f) == 4;
+  ok = fclose(f) == 0 && ok;
+  ok = ok && chmod(tmp.c_str(), 0444) == 0 && rename(tmp.c_str(), path.c_str()) == 0;
+  if (!ok) unlink(tmp.c_str());
+  fresh = ok;
+  return ok;
+}
+// The keys of the images a branch's head can use: one per shard of each head (HEAD's too, when detached).
+std::set<std::string> live_images() {
+  std::set<std::string> live;
+  std::vector<git_oid> heads;
+  git_oid id;
+  if (git_reference_name_to_id(&id, g_repo, "HEAD") == 0) heads.push_back(id);
+  git_branch_iterator* it = nullptr;
+  if (git_branch_iterator_new(&it, g_repo, GIT_BRANCH_LOCAL) == 0) {
+    git_reference* r = nullptr;
+    git_branch_t type;
+    while (git_branch_next(&r, &type, it) == 0) {
+      if (const git_oid* tip = git_reference_target(r)) heads.push_back(*tip);
+      git_reference_free(r);
+    }
+    git_branch_iterator_free(it);
+  }
+  for (auto& h : heads) {
+    git_commit* c = nullptr;
+    git_tree* t = nullptr;
+    Layout L;
+    if (git_commit_lookup(&c, g_repo, &h) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, L))
+      for (auto& b : L.shards) if (b.has) live.insert(image_key(b));
+    git_tree_free(t);
+    git_commit_free(c);
+  }
+  return live;
+}
+// Stores `bytes` as compiler/<key> and drops the images no head can use any more: a new commit without parents, the ref
+// moved to it. What only the ref's last commit named (that commit, its trees, the dropped images) is deleted when loose:
+// nothing else names them, and an image is as large as its shard's compiler.
+bool native_write(const std::string& key, const std::string& bytes, const std::set<std::string>& live) {
+  git_oid was{};
+  git_tree* old = native_tree(&was);
+  git_tree* oldc = nullptr;
+  if (old) if (const git_tree_entry* e = git_tree_entry_byname(old, "compiler")) git_tree_lookup(&oldc, g_repo, git_tree_entry_id(e));
+  git_treebuilder *cb = nullptr, *rb = nullptr;
+  std::vector<git_oid> dropped;
+  git_oid blob, ctree, root, cid;
+  git_tree* tree = nullptr;
+  git_signature* sig = nullptr;
+  git_reference* ref = nullptr;
+  bool ok = git_treebuilder_new(&cb, g_repo, oldc) == 0 && git_treebuilder_new(&rb, g_repo, old) == 0;
+  for (size_t i = 0; ok && oldc && i < git_tree_entrycount(oldc); i++) {
+    const git_tree_entry* e = git_tree_entry_byindex(oldc, i);
+    const std::string n = git_tree_entry_name(e);
+    if (n == key || !live.count(n)) { dropped.push_back(*git_tree_entry_id(e)); ok = git_treebuilder_remove(cb, n.c_str()) == 0; }
+  }
+  bool fresh = false;
+  ok = ok && raw_blob(&blob, bytes, fresh) &&
+       git_treebuilder_insert(nullptr, cb, key.c_str(), &blob, GIT_FILEMODE_BLOB) == 0 && git_treebuilder_write(&ctree, cb) == 0 &&
+       git_treebuilder_insert(nullptr, rb, "compiler", &ctree, GIT_FILEMODE_TREE) == 0 && git_treebuilder_write(&root, rb) == 0 &&
+       git_tree_lookup(&tree, g_repo, &root) == 0 && git_signature_new(&sig, "meaning", "meaning@localhost", 0, 0) == 0 &&
+       git_commit_create(&cid, g_repo, nullptr, sig, sig, nullptr, "native images", tree, 0, nullptr) == 0 &&
+       git_reference_create(&ref, g_repo, kNativeRef, &cid, 1, "native images") == 0;
+  if (!ok && fresh) {  // the image was written, not named: nothing else would delete it
+    const std::string h = hexof(&blob);
+    unlink((std::string(git_repository_path(g_repo)) + "objects/" + h.substr(0, 2) + "/" + h.substr(2)).c_str());
+  }
+  if (ok && old) {
+    dropped.push_back(was);
+    dropped.push_back(*git_tree_id(old));
+    if (oldc) dropped.push_back(*git_tree_id(oldc));
+    const git_oid now[] = {blob, ctree, root, cid};
+    git_tree* nc = nullptr;
+    git_tree_lookup(&nc, g_repo, &ctree);
+    for (auto& d : dropped) {
+      if (std::any_of(std::begin(now), std::end(now), [&](const git_oid& n) { return git_oid_equal(&d, &n); }) || (nc && git_tree_entry_byid(nc, &d))) continue;
+      const std::string h = hexof(&d);
+      unlink((std::string(git_repository_path(g_repo)) + "objects/" + h.substr(0, 2) + "/" + h.substr(2)).c_str());
+    }
+    git_tree_free(nc);
+  }
+  git_reference_free(ref);
+  git_signature_free(sig);
+  git_tree_free(tree);
+  git_treebuilder_free(rb);
+  git_treebuilder_free(cb);
+  git_tree_free(oldc);
+  git_tree_free(old);
+  return ok;
+}
+// Writes the image of the held compiler, when it holds the program of a shard some branch's head has and no image of it is
+// stored. Quiet: an image not written is a replay later, nothing else.
+void tip_save() {
+  if (!g_images || !g_repo || !g_tip.valid || g_tip.saved) return;
+  g_tip.saved = true;
+  const std::string err = g_err;
+  git_commit* c = nullptr;
+  git_tree* t = nullptr;
+  Layout L;
+  std::string key, bytes, why;
+  if (git_commit_lookup(&c, g_repo, &g_tip.head) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, L) && g_tip.shard < L.shards.size() &&
+      L.shards[g_tip.shard].has)
+    key = image_key(L.shards[g_tip.shard]);
+  git_tree_free(t);
+  git_commit_free(c);
+  if (!key.empty()) {
+    const std::set<std::string> live = live_images();
+    if (live.count(key) && img::save_grower(g_tip.g, bytes, why)) native_write(key, bytes, live);
+  }
+  g_err = err;
+}
+
 bool tip_at(const git_commit* head, const Layout& L, size_t shard) {
   if (g_tip.valid && head && g_tip.shard == shard && git_oid_equal(&g_tip.head, git_commit_id(head))) return true;
   g_tip = Tip();
@@ -723,8 +922,17 @@ bool tip_at(const git_commit* head, const Layout& L, size_t shard) {
   else {
     std::string wire, why;
     if (!read_program(L.shards[shard], wire)) return false;
-    size_t added = 0;
-    if (!syn::grow(g_tip.g, wire, std::vector<mm::Version>(), store_opt(), added, why)) { g_err = why; g_tip = Tip(); return false; }
+    git_blob* ib = g_images ? image_blob("compiler/" + image_key(L.shards[shard])) : nullptr;
+    const bool lg = ib && img::load_grower(blob_view(ib), std::move(wire), g_tip.g, why);
+    git_blob_free(ib);
+    if (lg) {
+      g_tip.saved = true;
+      g_image_loads++;
+    }
+    else {
+      size_t added = 0;
+      if (!syn::grow(g_tip.g, wire, std::vector<mm::Version>(), store_opt(), added, why)) { g_err = why; g_tip = Tip(); return false; }
+    }
   }
   g_tip.valid = head != nullptr;
   if (head) g_tip.head = *git_commit_id(head);
@@ -732,6 +940,7 @@ bool tip_at(const git_commit* head, const Layout& L, size_t shard) {
 }
 // The tip moved to `commit` (hex) by a growth the grower made.
 void tip_moved(const std::string& commit) {
+  g_tip.saved = false;
   if (commit.empty() || git_oid_fromstr(&g_tip.head, commit.c_str()) < 0) g_tip.valid = false;
   else g_tip.valid = true;
 }
@@ -1042,6 +1251,7 @@ int store_open(const char* path) {
 }
 
 void store_close() {
+  tip_save();
   iter_reset();
   v1::g_vi = v1::VersionIndex();
   g_tip = Tip();

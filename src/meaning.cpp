@@ -1880,6 +1880,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 #include "progcore.cpp"
 #include "synaptic.cpp"
 #include "stream.cpp"
+#include "image.cpp"
 
 extern "C" {
 static std::string g_out;
