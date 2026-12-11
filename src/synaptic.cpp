@@ -1591,6 +1591,20 @@ std::string statement_table(const std::string& record) {
   if (ps.all(root)) { cap::lwrite(root, lx, back); return back; }
   return t;
 }
+// The skeleton keys of a record's statements, in the order the knowledge adds them (what a diff removed, then the claims,
+// decisions and caveats): what a statement's wording frame is made of, read from its text before the text is let go.
+std::vector<std::string> text_keys(const std::string& record) {
+  std::vector<std::string> keys;
+  Parser p(record);
+  const J r = p.all();
+  for (auto sec : {"removed", "claims", "decisions", "caveats"})
+    for (auto& c : r.at(sec).a) {
+      const J& sc = c.at("scope");
+      keys.push_back(skeleton(c.at("claim").s, Scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s,
+                                                     sc.at("client").s, sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s}).key);
+    }
+  return keys;
+}
 struct Opt {
   int profile = LOSSLESS;
   bool deflate = true, answers = true, kernels = true, whatif = true;
@@ -1603,19 +1617,21 @@ struct Opt {
   std::string error;  // an option given a value it does not take
 };
 // One version as its source item (the stored form for the profile) and the record the knowledge base is built from.
-struct CapsuleIn { Item item; std::string record; };
+// From format 4 the knowledge is the records' statement tables (no text), as a program read back without its text states it.
+struct CapsuleIn { Item item; std::string record, table; };
 CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
   CapsuleIn k;
   const std::string again = x.has_source && (opt.profile == LOSSLESS || x.record.empty()) ? analyze_impl(x.source, x.ref) : "";
   k.record = x.record.empty() ? again : x.record;
   const cap::Analysis a = cap::analysis_of(k.record);
+  if (opt.version >= 4) k.table = statement_table(k.record);
   k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? cap::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
   if (opt.profile == LOSSLESS) {
     if (x.has_source) k.item.ops.push_back(mk(SRC, {}, {}, x.source));
     if (!x.has_source || again != k.record) k.item.ops.push_back(mk(REC, {}, {}, k.record));  // re-analysis would not give its bytes
   } else {
     for (auto& y : source_blades(a.mv, k.record)) k.item.ops.push_back(std::move(y));
-    if (opt.version >= 4) k.item.ops.push_back(mk(STMTS, {}, {}, statement_table(k.record)));
+    if (opt.version >= 4) k.item.ops.push_back(mk(STMTS, {}, {}, k.table));
   }
   return k;
 }
@@ -1732,28 +1748,26 @@ const std::string* entity_named(const KB& kb, const std::string& ctx, const std:
   if (t != kb.typed_bases.end() && t->second.size() == 1) return &*t->second.begin();
   return nullptr;
 }
-MeaningIR meaning_ir(const KB& kb, const Fact& f) {
-  MeaningIR m;
-  m.kind = f.kind;
-  m.scope = scope_keys(f.scope);
-  m.cs = f.ctx + "|" + join_with(m.scope, ";");
-  m.neg = f.negation;
-  m.modality = f.modality;
-  // The wording frame: the reasoner's same-wording skeleton (scope, time and negation words out, numbers masked), entity
-  // mentions as their canonical names, then modal, comparator, quantity and function words out and the rest stemmed.
+// The wording frame: the reasoner's same-wording skeleton (scope, time and negation words out, numbers masked), entity
+// mentions as their canonical names, then modal, comparator, quantity and function words out and the rest stemmed. It reads
+// the statement's words, so a program fixes it when it compiles the statement's version (Fact::fr): a later commit's
+// entities do not re-read an earlier statement, and a program grown from its own statement tables, without the text, is the
+// program compiled from the text.
+// key: the skeleton key of the statement's text, for a statement read without it.
+std::string wording_frame(const KB& kb, const Fact& f, const std::string* key = nullptr) {
   Skel own;  // the reasoner's, when its conflict scan has made it (the same words: a skeleton is its text's and scope's)
-  const Skel& sk = f.sk_ok ? f.sk : (own = skel_of(f));
+  const std::string& k = key ? *key : (f.sk_ok ? f.sk : (own = skel_of(f))).key;
   std::vector<std::string> w;
-  for (size_t a = 0, e; a < sk.key.size(); a = e + 1) { e = sk.key.find(' ', a); if (e == std::string::npos) e = sk.key.size(); if (e > a) w.push_back(sk.key.substr(a, e - a)); }
+  for (size_t a = 0, e; a < k.size(); a = e + 1) { e = k.find(' ', a); if (e == std::string::npos) e = k.size(); if (e > a) w.push_back(k.substr(a, e - a)); }
   std::set<std::string> qwords;
   for (auto& q : f.qty) for (auto& x : words(q.text)) qwords.insert(x);
   // Entity mentions become their places in the statement's sorted entities (@0, @1): the frame is a template that the
   // same wording about other entities shares; an entity it names that the statement does not list keeps its name.
-  std::set<std::string> es(f.ents.begin(), f.ents.end());
-  m.ents.assign(es.begin(), es.end());
+  const std::set<std::string> es(f.ents.begin(), f.ents.end());
+  const std::vector<std::string> ents(es.begin(), es.end());
   auto place = [&](const std::string& e) {
-    auto it = std::lower_bound(m.ents.begin(), m.ents.end(), e);
-    return it != m.ents.end() && *it == e ? "@" + std::to_string(it - m.ents.begin()) : "@" + e;
+    auto it = std::lower_bound(ents.begin(), ents.end(), e);
+    return it != ents.end() && *it == e ? "@" + std::to_string(it - ents.begin()) : "@" + e;
   };
   std::vector<std::string> toks;
   std::set<std::string> named;
@@ -1775,7 +1789,18 @@ MeaningIR meaning_ir(const KB& kb, const Fact& f) {
     toks.push_back(stem(x));
   }
   if (named.size() < 2) std::sort(toks.begin(), toks.end());  // roles only between two or more entities
-  m.frame = join_with(toks, " ");
+  return join_with(toks, " ");
+}
+MeaningIR meaning_ir(const KB& kb, const Fact& f) {
+  MeaningIR m;
+  m.kind = f.kind;
+  m.scope = scope_keys(f.scope);
+  m.cs = f.ctx + "|" + join_with(m.scope, ";");
+  m.neg = f.negation;
+  m.modality = f.modality;
+  const std::set<std::string> es(f.ents.begin(), f.ents.end());
+  m.ents.assign(es.begin(), es.end());
+  m.frame = f.fr.empty() ? wording_frame(kb, f) : f.fr;
   for (auto& q : f.qty) m.qty.push_back({q.about, q.cmp, q.stat, dbl(q.base), q.base_unit, std::to_string((q.approx ? 1 : 0) | (q.delta ? 2 : 0))});
   std::sort(m.qty.begin(), m.qty.end());
   if (f.budget) m.extras.push_back("budget:" + f.budget->kind + "," + f.budget->metric + "," + f.budget->stat + "," + (f.budget->margin >= 0 ? dbl(f.budget->margin) : ""));
@@ -3636,6 +3661,28 @@ struct Grower {
       counts.frames = frames_of(nb);
     }
   };
+  // The wording frames of the statements added since `from`, fixed as this commit reads them (Fact::fr): the words where the
+  // program keeps them, otherwise the form it writes (the words, or their token where that is shorter).
+  // keys: the statements' skeleton keys from their text, when the knowledge holds them without it (format 4).
+  void fix_frames(KB& k, size_t from, const std::vector<std::string>& keys = {}) const {
+    if (from >= k.facts.size()) return;
+    const bool words = codec.frames == FR_KEEP;
+    const std::vector<std::string> fr = actor::parallel_map<std::string>(k.facts.size() - from, 64, [&](size_t i) {
+      const Fact& f = k.facts[from + i];
+      if (!f.fr.empty()) return f.fr;
+      const std::string w = wording_frame(k, f, i < keys.size() ? &keys[i] : nullptr);
+      return words ? w : frame_compact(w);
+    });
+    for (size_t i = 0; i < fr.size(); i++) k.facts[from + i].fr = fr[i];
+  }
+  // A version into the knowledge: its statement table from format 4 (its statements' skeleton keys from the text into
+  // keys, in the knowledge's order), its record before.
+  void know(KB& k, const CapsuleIn& in, const std::string& commit, long time, std::vector<std::string>& keys) const {
+    Parser p(opt.version >= 4 ? in.table : in.record);
+    const J j = p.all();
+    if (j.t == 'o') add_record(k, j, commit, time);
+    if (opt.version >= 4) for (auto& x : text_keys(in.record)) keys.push_back(std::move(x));
+  }
   // The meaning network and reasoning items of the knowledge in kb, then the metadata, into out.
   void reason_into(Sink& out, KB& k, const Ledger& l) {
     mm::own_workspace(k);
@@ -3663,6 +3710,8 @@ struct Grower {
     versions += group.size();
     metas_st.clear();
     Stream out(*this);  // the commit's network as it is made: the sources it adds (the earlier ones stay in st), then the rest
+    const size_t f0 = kb.facts.size();
+    std::vector<std::string> keys;
     std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(group.size(), 1, [&](size_t i) { return capsule_in(*group[i], opt); });
     for (size_t i = 0; i < group.size(); i++) {
       const mm::Version& v = *group[i];
@@ -3672,10 +3721,8 @@ struct Grower {
       sz.json += cap::to_json(c).size() + 1;
       sz.wire += cap::to_wire(c).size();
       sz.statements += c.prov.size();
-      Parser p(ins[i].record);
-      const J j = p.all();
       led.at[kb.seq + 1] = {ordinal, (int64_t)i, &v.source, v.has_source};
-      if (j.t == 'o') add_record(kb, j, v.commit, (long)v.time);
+      know(kb, ins[i], v.commit, (long)v.time, keys);
       led.grow(kb);
       const std::string key = key_of(ins[i].item.ops[0], ordinal, i);
       out.put(key, std::move(ins[i].item));
@@ -3687,6 +3734,7 @@ struct Grower {
         std::string().swap(m.record);
         std::string().swap(m.source);
       }
+    fix_frames(kb, f0, keys);
     kb.facts.shrink_to_fit();  // the knowledge's spare room: it is kept through the reasoning
     release_memory();  // the analysis's scratch, before the reasoning grows
     reason_into(out, kb, led);
@@ -3746,11 +3794,12 @@ struct Grower {
     CapsuleIn ci = capsule_in(hyp, opt);
     KB fork = kb;
     Ledger fl = led;
-    Parser p(ci.record);
-    const J j = p.all();
     fl.at[fork.seq + 1] = {ordinal + 1, 0, &hyp.source, hyp.has_source};
-    if (j.t == 'o') add_record(fork, j, hyp.commit, (long)hyp.time);
+    const size_t f0 = fork.facts.size();
+    std::vector<std::string> keys;
+    know(fork, ci, hyp.commit, (long)hyp.time, keys);
     fl.grow(fork);
+    fix_frames(fork, f0, keys);
     next.emplace(key_of(ci.item.ops[0], ordinal + 1, 0), std::move(ci.item));
     reason_into(out, fork, fl);
     set_fuses(next, still_valid(view_of(next), fuses_of(cf)));
@@ -4017,10 +4066,63 @@ Opt opt_of(const State& st, Opt o) {
   if (!m("branch").empty()) o.branch = m("branch");
   return o;
 }
+// The knowledge a program states, rebuilt from its own statement tables into g (no text): its versions in history order,
+// each occurrence's span hash and each statement's wording frame as the program's ledgers and meanings hold them.
+bool knowledge_from_tables(const State& st, Grower& g, std::string& why) {
+  if (g.codec.frames == FR_DROP) { why = "the program was written with drop_frames: without its text, its statements' frames are not in it"; return false; }
+  // Every occurrence the program witnesses, by (commit ordinal, place in the commit, statement id, line, offset, length):
+  // a statement's in its meaning's ledger (its span hash and the meaning's frame), a relation's in its synapse's (a relation
+  // a sentence states has the sentence's id and span).
+  using OccKey = std::tuple<int64_t, int64_t, std::string, int64_t, int64_t, int64_t>;
+  struct Occ { int64_t hash = 0; const std::string* frame = nullptr; };
+  std::map<OccKey, Occ> stmts, rels;
+  for (auto& kv : st) {
+    const Ins& h = kv.second.ops[0];
+    if (!has_ledger(h)) continue;
+    auto& occ = is_meaning(h) ? stmts : rels;
+    for (auto& x : kv.second.ops)
+      if (x.op == WITNESS_APPEND) {
+        const Wit w = wit_of(x);
+        occ[OccKey{w.ordinal, w.index, w.id, w.line, w.off, w.len}] = {w.hash, is_meaning(h) ? &h.s[3] : nullptr};
+      }
+  }
+  auto find = [&](const std::map<OccKey, Occ>& occ, int64_t ord, int64_t idx, const std::string& id, const Ledger::Span& sp) -> const Occ* {
+    auto it = occ.find(OccKey{ord, idx, id, sp.line, sp.off, sp.len});
+    return it == occ.end() ? nullptr : &it->second;
+  };
+  for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+    const Ins& h = it->second.ops[0];
+    if (!is_register(h)) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    const std::string* table = nullptr;
+    for (auto& x : it->second.ops) if (x.op == STMTS) table = &x.b;
+    const int64_t ord = atoll(it->first.substr(3, 8).c_str()), idx = atoll(it->first.substr(11, 6).c_str());
+    if (!table) { why = "register " + register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]) + " (" + mm::unlex(h.s[0]) + "): no statement table"; return false; }
+    Parser p(*table);
+    const J j = p.all();
+    const size_t f0 = g.kb.facts.size(), e0 = g.kb.edges.size();
+    g.led.at[g.kb.seq + 1] = {ord, idx, nullptr, false};
+    if (j.t == 'o') add_record(g.kb, j, h.s[1], (long)h.n[1]);
+    g.led.grow(g.kb);
+    for (size_t i = f0; i < g.kb.facts.size(); i++) {
+      Fact& f = g.kb.facts[i];
+      const Occ* o = find(stmts, ord, idx, f.id, g.led.facts[i]);
+      if (!o) { why = "statement " + f.id + " of " + f.source + " is in no meaning's ledger"; return false; }
+      g.led.facts[i].hash = o->hash;
+      f.fr = *o->frame;
+    }
+    for (size_t i = e0; i < g.kb.edges.size(); i++) {
+      const Occ* o = find(rels, ord, idx, g.kb.edges[i].id, g.led.edges[i]);
+      if (!o) { why = "relation " + g.kb.edges[i].id + " of " + g.kb.edges[i].source + " is in no ledger"; return false; }
+      g.led.edges[i].hash = o->hash;
+    }
+  }
+  return true;
+}
 // Resumes growing an existing program: replays it (no reasoning is redone for its commits), checks that its commits are
 // the first of the branch's, rebuilds the knowledge from their records, then adds the rest with the options it was compiled
-// with. The branch's versions are streamed a commit at a time. Branch segments stay where they are.
-bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt& opt, size_t& added, std::string& why) {
+// with. The branch's versions are streamed a commit at a time. Branch segments stay where they are. With `tables`, the
+// knowledge is rebuilt from the program's own statement tables, without text, and every commit `each` gives is new.
+bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const Opt& opt, size_t& added, std::string& why, bool tables) {
   Replay R;
   if (!replay(wire, R, why, [](const Seg&, const State&, const View&, bool) { return true; })) return false;
   // It grows with the codec it was written with (a version 1 or 2 program's, its profile's): options asked for that
@@ -4051,6 +4153,10 @@ bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt&
   g.rebuilt_fuses = R.c.rebuilt_fuses;
   g.rebuilt_kernels = R.c.rebuilt_kernels;
   g.prev = R.c.segs.empty() ? fnv(wire.substr(0, 12)) : R.c.segs.back().digest;
+  if (tables) {
+    if (R.c.profile != COMPACT) { why = "a lossless-full program grows from its sources: give the branch's versions"; return false; }
+    if (!knowledge_from_tables(R.st, g, why)) return false;
+  }
   g.take(std::move(R.st));
   g.hebb = std::move(R.hebb);
   g.ordinal = R.ordinal;
@@ -4061,7 +4167,7 @@ bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt&
   g.sz.raw = num("raw_source_bytes"); g.sz.records = num("record_bytes"); g.sz.json = num("capsule_json_bytes"); g.sz.wire = num("capsule_wire_bytes"); g.sz.statements = num("statements");
   mm::Classical classical;
   added = 0;
-  size_t gi = 0;
+  size_t gi = tables ? R.commits.size() : 0;
   std::string other;  // the branch is not the program's history: how it differs
   const bool read = each([&](std::vector<mm::Version>& vs) {
     if (gi < R.commits.size()) {
@@ -4070,14 +4176,20 @@ bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt&
         return false;
       }
       // A commit the program has: only its records, into the knowledge (and where its statements are).
-      std::vector<std::string> records = actor::parallel_map<std::string>(vs.size(), 1, [&](size_t i) { return vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record; });
+      std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(vs.size(), 1, [&](size_t i) {
+        CapsuleIn c;
+        c.record = vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record;
+        if (g.opt.version >= 4) c.table = statement_table(c.record);
+        return c;
+      });
+      const size_t f0 = g.kb.facts.size();
+      std::vector<std::string> keys;
       for (size_t k = 0; k < vs.size(); k++) {
-        Parser p(records[k]);
-        const J j = p.all();
         g.led.at[g.kb.seq + 1] = {(int64_t)gi + 1, (int64_t)k, &vs[k].source, vs[k].has_source};
-        if (j.t == 'o') add_record(g.kb, j, vs[k].commit, (long)vs[k].time);
+        g.know(g.kb, ins[k], vs[k].commit, (long)vs[k].time, keys);
         g.led.grow(g.kb);
       }
+      g.fix_frames(g.kb, f0, keys);
     } else {
       std::vector<const mm::Version*> grp;
       for (auto& v : vs) grp.push_back(&v);
@@ -4094,8 +4206,19 @@ bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt&
   if (R.commits.size() > gi) { why = "the program has " + std::to_string(R.commits.size()) + " commits, the branch " + std::to_string(gi) + ": not the same history"; return false; }
   return true;
 }
+bool resume(Grower& g, const std::string& wire, const mm::Each& each, const Opt& opt, size_t& added, std::string& why) {
+  return resume_impl(g, wire, each, opt, added, why, false);
+}
 bool resume(Grower& g, const std::string& wire, const std::vector<mm::Version>& vs, const Opt& opt, size_t& added, std::string& why) {
   return resume(g, wire, mm::each_of(vs), opt, added, why);
+}
+// Grows a synaptic-compact program by the commits `more` gives, without the text of the commits it has: its knowledge is
+// rebuilt from its statement tables. The program grown is the one compiled from the text of every commit.
+bool grow(Grower& g, const std::string& wire, const mm::Each& more, const Opt& opt, size_t& added, std::string& why) {
+  return resume_impl(g, wire, more, opt, added, why, true);
+}
+bool grow(Grower& g, const std::string& wire, const std::vector<mm::Version>& more, const Opt& opt, size_t& added, std::string& why) {
+  return grow(g, wire, mm::each_of(more), opt, added, why);
 }
 
 // ---------------------------------------------------------------- running a program: every commit's passes, in a mode
@@ -4439,7 +4562,7 @@ std::string run_json(const std::string& mode, const std::string& text, const Cap
   if (lossless) {
     std::vector<CapsuleX> xs = expand(sh.st, true, why);
     if (!why.empty()) return "{\"error\":" + jquote(why) + "}";
-    for (auto& c : xs) { mm::Rehydrated r; r.ref = c.r.ref; r.commit = c.r.commit; r.time = c.r.time; r.record = c.r.record; r.has_record = true; x.caps.push_back(r); }
+    for (auto& c : xs) { mm::Rehydrated r; r.ref = c.r.ref; r.commit = c.r.commit; r.time = c.r.time; r.record = c.r.reg ? statement_table(c.r.record) : c.r.record; r.has_record = true; x.caps.push_back(r); }
     for (auto it = sh.st.lower_bound("DA\t"); it != sh.st.end() && it->first.compare(0, 3, "DA\t") == 0; ++it) answers.push_back(it->second.ops[0]);
   }
   bool all_ok = true;

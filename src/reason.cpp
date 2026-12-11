@@ -438,6 +438,7 @@ struct Fact {
   Skel sk;  // wording skeleton for the conflict scan, computed on first use (the text never changes)
   bool sk_ok = false;
   std::shared_ptr<const Feat> feat;  // a statement read without its text (its record's features): null when it has its text
+  std::string fr;  // its wording frame, fixed when a synaptic program compiled its version (src/synaptic.cpp); "" until then
 };
 // Its wording skeleton: its text's, or the one its record states (a statement read without its text).
 Skel skel_of(const Fact& f) { return f.feat ? f.feat->sk : skeleton(f.text, f.scope); }

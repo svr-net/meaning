@@ -940,4 +940,32 @@ TEST("synaptic codec: stress: synaptic-compact (single-witness records, template
   EQS(S(d, "telemetry.codec.frames"), "drop_frames");
   OK(D(c, "telemetry.records.single_witness") > 0 && D(c, "telemetry.implied_lanes") > 0, js(at(c, "telemetry.records")));
 }
+TEST("synaptic: a synaptic-compact program grows without the text of the commits it has: its knowledge from its statement tables, each statement's frame and span hash from its ledgers; the program grown is the one compiled from all the text") {
+  std::vector<std::string> commits;
+  for (auto& v : demo()) if (commits.empty() || commits.back() != v.commit) commits.push_back(v.commit);
+  OK(commits.size() > 3, "the demo's commits");
+  for (const syn::CodecReq req : std::vector<syn::CodecReq>{{-1, -1, -1, -1}, {0, syn::FR_KEEP, 0, 0}}) {
+    const syn::Opt o = codec_opt(syn::COMPACT, req);
+    const syn::Grower whole = syn::compile(demo(), o);
+    EQN(whole.ends.size(), commits.size());
+    for (size_t k : {(size_t)1, commits.size() / 2, commits.size() - 1}) {
+      std::vector<mm::Version> more;
+      for (auto& v : demo()) if ((size_t)(std::find(commits.begin(), commits.end(), v.commit) - commits.begin()) >= k) more.push_back(v);
+      syn::Grower g;
+      size_t added = 0;
+      std::string why;
+      const bool ok = syn::grow(g, whole.wire.substr(0, whole.ends[k - 1]), more, o, added, why);
+      OK(ok, why);
+      EQN(added, commits.size() - k);
+      OK(ok && g.wire == whole.wire, "grown from commit " + std::to_string(k) + " (" + syn::codec_json(syn::effective_codec(syn::COMPACT, req)) + "): " + std::to_string(g.wire.size()) + " B, compiled " + std::to_string(whole.wire.size()) + " B");
+    }
+  }
+  // Without its frames, or with its sources, a program does not grow this way.
+  syn::Grower g;
+  size_t added = 0;
+  std::string why;
+  const syn::Grower drop = syn::compile(demo(), codec_opt(syn::COMPACT, {-1, syn::FR_DROP, -1, -1}));
+  OK(!syn::grow(g, drop.wire.substr(0, drop.ends[1]), std::vector<mm::Version>(), codec_opt(syn::COMPACT, {-1, syn::FR_DROP, -1, -1}), added, why) && contains(why, "drop_frames"), why);
+  OK(!syn::grow(g, grown(syn::LOSSLESS).wire, std::vector<mm::Version>(), codec_opt(syn::LOSSLESS, {}), added, why) && contains(why, "lossless-full"), why);
+}
 }  // namespace synaptic_test
