@@ -103,18 +103,20 @@ Col classify(const std::string& header) {
   c.header = header;
   auto w = header_words(header);
   const std::string j = join(w, " ");
-  static const std::set<std::string> keys = {"name", "id", "key", "title", "entity", "subject", "item", "component", "service", "system",
+  static actor::Lazy<const std::set<std::string>> keys_;
+  const std::set<std::string>& keys = keys_([] { return std::set<std::string>{"name", "id", "key", "title", "entity", "subject", "item", "component", "service", "system",
                                              "app", "application", "host", "resource", "job", "api", "database", "db", "queue", "cache",
                                              "endpoint", "module", "package", "library", "product", "feature", "project", "metric", "node",
-                                             "service name", "component name", "system name", "name id"};
+                                             "service name", "component name", "system name", "name id"}; });
   static const std::pair<const char*, char> scopes[] = {
       {"region", 'r'}, {"country", 'r'}, {"geo", 'r'}, {"location", 'r'}, {"zone", 'r'}, {"area", 'r'}, {"env", 'e'}, {"environment", 'e'},
       {"stage", 'e'}, {"tier", 'e'}, {"client", 'c'}, {"platform", 'c'}, {"device", 'c'}, {"os", 'c'}, {"browser", 'c'},
       {"population", 'p'}, {"cohort", 'p'}, {"segment", 'p'}, {"audience", 'p'}, {"date", 't'}, {"day", 't'}, {"time", 't'},
       {"timestamp", 't'}, {"ts", 't'}, {"period", 't'}, {"quarter", 't'}, {"month", 't'}, {"year", 't'}, {"week", 't'}, {"as of", 't'},
       {"observed at", 't'}, {"updated at", 't'}, {"created at", 't'}, {"when", 't'}, {"valid from", 't'}, {"condition", 'k'}};
-  static const std::set<std::string> notes = {"note", "notes", "comment", "comments", "description", "desc", "summary", "remark", "remarks",
-                                              "details", "text", "message", "msg", "reason", "rationale", "statement", "claim"};
+  static actor::Lazy<const std::set<std::string>> notes_;
+  const std::set<std::string>& notes = notes_([] { return std::set<std::string>{"note", "notes", "comment", "comments", "description", "desc", "summary", "remark", "remarks",
+                                              "details", "text", "message", "msg", "reason", "rationale", "statement", "claim"}; });
   static const std::pair<const char*, const char*> rels[] = {
       {"depends on", " depends on "}, {"dependencies", " depends on "}, {"dependency", " depends on "}, {"deps", " depends on "},
       {"requires", " depends on "}, {"relies on", " depends on "}, {"uses", " uses "}, {"calls", " calls "}, {"blocks", " blocks "},
@@ -536,15 +538,18 @@ struct JWalk {
   Lowering& L;
   struct Ctx { std::string subj, subj_type, prefix, parent; Scope sc; int bound = 0; };
   static int bound_key(const std::string& key) {  // members of "limits", "max", "slo" ... are bounds
-    static const std::set<std::string> k = {"limits", "limit", "thresholds", "threshold", "max", "maximum", "maximums", "bounds", "quotas",
-                                            "quota", "slo", "slos", "sla", "budgets", "budget", "caps", "ceilings"};
-    static const std::set<std::string> m = {"min", "minimum", "minimums", "floors", "floor"};
+    static actor::Lazy<const std::set<std::string>> k_;
+    const std::set<std::string>& k = k_([] { return std::set<std::string>{"limits", "limit", "thresholds", "threshold", "max", "maximum", "maximums", "bounds", "quotas",
+                                            "quota", "slo", "slos", "sla", "budgets", "budget", "caps", "ceilings"}; });
+    static actor::Lazy<const std::set<std::string>> m_;
+    const std::set<std::string>& m = m_([] { return std::set<std::string>{"min", "minimum", "minimums", "floors", "floor"}; });
     const std::string j = join(header_words(key), " ");
     return k.count(j) ? -1 : m.count(j) ? 1 : 0;
   }
   static bool container(const std::string& key) {
-    static const std::set<std::string> k = {"items", "data", "entries", "records", "results", "nodes", "components", "entities",
-                                            "resources", "children", "members", "objects", "rows", "elements", "list"};
+    static actor::Lazy<const std::set<std::string>> k_;
+    const std::set<std::string>& k = k_([] { return std::set<std::string>{"items", "data", "entries", "records", "results", "nodes", "components", "entities",
+                                            "resources", "children", "members", "objects", "rows", "elements", "list"}; });
     auto w = header_words(key);
     if (w.empty()) return false;
     return k.count(join(w, " ")) || (w.size() == 1 && singular(w[0]) != w[0] && *type_of_head(expand_abbr(singular(w[0]))));
@@ -758,7 +763,8 @@ struct KV { std::string key, val; size_t a = 0, b = 0; };
 bool config_file(const std::string& file) {
   const size_t dot = file.rfind('.');
   if (dot == std::string::npos) return file.rfind(".env", 0) == 0;
-  static const std::set<std::string> ext = {"yaml", "yml", "json", "toml", "ini", "env", "conf", "cfg", "properties", "tfvars", "hcl"};
+  static actor::Lazy<const std::set<std::string>> ext_;
+  const std::set<std::string>& ext = ext_([] { return std::set<std::string>{"yaml", "yml", "json", "toml", "ini", "env", "conf", "cfg", "properties", "tfvars", "hcl"}; });
   return ext.count(lower(file.substr(dot + 1))) > 0;
 }
 bool parse_kv(const std::string& raw, size_t p, size_t e, bool config, KV& kv) {

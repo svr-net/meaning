@@ -100,7 +100,7 @@ TEST("qreason: products as amplitudes: confidences and path strengths match the 
   OK(qr::g_stats.guard.load() > 20); OK(qr::g_stats.guard_factors.load() > 20);
   OK(qr::g_stats.guard_err.load() <= 1e-12); EQN(qr::g_stats.guard_round_diff.load(), 0);
   OK(qr::g_stats.path.load() > 0); OK(qr::g_stats.path_err.load() <= 1e-12);
-  OK(contains(qr::g_stats.inherited_example, "2*asin(sqrt(1/5*exp(-"), qr::g_stats.inherited_example);
+  OK(contains(qr::g_stats.inherited(), "2*asin(sqrt(1/5*exp(-"), qr::g_stats.inherited());
   // Exact angles: decimals as ratios, the inherited discount 0.2·2^-h·s with h in the exponent.
   EQS(qr::sine_angle(1 - 0.85).exact(), "2*asin(sqrt(3/20))");
   EQS(qr::sine_angle(0.9).exact(), "2*asin(sqrt(9/10))");

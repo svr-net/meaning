@@ -220,10 +220,7 @@ TEST("engine: the GPU's readback of the plan is the one read when the page ran i
   EQS(S(s, "backend"), "webgpu");
   OK(at(s, "pipeline.gpu_vs_cpu").d);
   OK(at(s, "match").d, js(at(s, "mismatches")));
-  {
-    std::lock_guard<std::mutex> lock(qpipe::g_built_mu);
-    qpipe::g_gpu_runs.clear();
-  }
+  qpipe::g_gpu_runs.clear();
   eng::g_runs.clear();
 }
 
@@ -316,5 +313,94 @@ TEST("engine: errors: a mode it does not know, a spec that is not JSON, an op th
   for (auto& [op, arg] : many) eng::derive(o, op, arg);
   EQN(o.counterfactuals.size(), qpipe::kMaxBranches - 1);  // the batch's plan holds what fits; the rest run on the tables
   OK(at(parse(reason_impl("engine.end", "")), "mode").t == 'n');
+}
+// The actor runtime's shared state takes no lock: Once and the lane log publish by compare-exchange, a pipeline's caller
+// spins for the chunk it reads next, and Latest's writer spins until its readers are done.
+TEST("actors: Once runs its init exactly once and Lazy makes its value once while every lane races for them; Log keeps every entry pushed from every lane") {
+  const size_t n = 200000;
+  actor::Once once;
+  std::atomic<int> inits{0}, makes{0};
+  actor::Lazy<const std::vector<int>> lazy;
+  std::atomic<const std::vector<int>*> seen{nullptr};
+  std::atomic<int> others{0};
+  actor::Log<uint32_t> log;
+  actor::parallel_for(n, 64, [&](size_t b, size_t e) {
+    for (size_t i = b; i < e; i++) {
+      once.run([&] { inits++; });
+      const auto& v = lazy([&] { makes++; return std::vector<int>(1000, 7); });
+      const std::vector<int>* none = nullptr;
+      if (!seen.compare_exchange_strong(none, &v) && none != &v) others++;
+      if (v.size() != 1000 || v[999] != 7) others++;
+      log.push((uint32_t)i);
+    }
+  });
+  EQN(inits.load(), 1);
+  EQN(makes.load(), 1);
+  EQN(others.load(), 0);
+  std::vector<uint32_t> got;
+  log.into(got);
+  EQN(got.size(), n);
+  std::sort(got.begin(), got.end());
+  bool all = true;
+  for (size_t i = 0; i < n; i++) all = all && got[i] == i;
+  OK(all, "every index once");
+}
+
+TEST("actors: an ordered pipeline takes every index in order while its chunks run in parallel; a background kernel runs while the caller works") {
+  const size_t n = 5000;
+  std::vector<uint64_t> made(n, 0);
+  std::vector<size_t> order;
+  bool ready = true;
+  actor::ordered_for(n, 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) made[i] = i * i + 1; }, [&](size_t i) {
+    ready = ready && made[i] == i * i + 1;
+    order.push_back(i);
+  });
+  OK(ready, "each index made before it is taken");
+  EQN(order.size(), n);
+  bool in_order = true;
+  for (size_t i = 0; i < order.size(); i++) in_order = in_order && order[i] == i;
+  OK(in_order, "taken in index order");
+  std::vector<uint32_t> bg(n, 0);
+  uint64_t mine = 0;
+  {
+    actor::Background job(n, 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) bg[i] = (uint32_t)(3 * i + 1); });
+    for (size_t i = 0; i < 100000; i++) mine += i;  // the caller's own work meanwhile
+    job.join();
+    bool all = true;
+    for (size_t i = 0; i < n; i++) all = all && bg[i] == 3 * i + 1;
+    OK(all, "every chunk ran by join");
+  }
+  EQN(mine, 4999950000ULL);
+}
+
+TEST("actors: atoms interned from every lane are one value per string; Latest hands readers whole values while it is replaced") {
+  const size_t n = 100000, distinct = 3000;
+  std::vector<const std::string*> at(n);
+  actor::parallel_for(n, 32, [&](size_t b, size_t e) {
+    for (size_t i = b; i < e; i++) { const Atom a(std::string("actors-test-") + std::to_string(i % distinct)); at[i] = &a.str(); }
+  });
+  bool same = true;
+  for (size_t i = distinct; i < n; i++) same = same && at[i] == at[i % distinct];
+  OK(same, "one value per string");
+  std::set<const std::string*> values(at.begin(), at.end());
+  EQN(values.size(), distinct);
+  actor::Latest<std::vector<int>> latest;
+  latest.publish(new std::vector<int>(64, 0));
+  std::atomic<size_t> torn{0}, reads{0};
+  {
+    actor::Background readers((size_t)20000, 64, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++)
+        latest.read([&](const std::vector<int>* v) {
+          reads++;
+          for (int x : *v) if (x != (*v)[0]) { torn++; break; }
+          return 0;
+        });
+    });
+    for (int k = 1; k <= 200; k++) latest.publish(new std::vector<int>(64, k));
+    readers.join();
+  }
+  EQN(reads.load(), 20000);
+  EQN(torn.load(), 0);
+  EQN(latest.read([](const std::vector<int>* v) { return (*v)[0]; }), 200);
 }
 }  // namespace engine_test

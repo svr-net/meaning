@@ -340,12 +340,18 @@ struct Capsule {
 
 const char* kSections[] = {"removed", "claims", "decisions", "caveats", "relationships"};
 
-// Derives everything from the record's bytes (commit and time are where the store holds the version).
-Capsule build(const std::string& commit, long long time, const std::string& record) {
-  Capsule c;
-  c.commit = commit; c.time = time; c.record = record;
-  c.record_id = git_blob_id(record);
-  c.workspace = "main";
+// A record's analysis as a program holds it, with no ids of its own: where it is (its source ref and workspace), the
+// analyzer and schema that wrote it, every statement's provenance and bounds, and its exact sparse multivector (the basis
+// e0 and the entity ids it names; a statement's confidence on its entities, a rule's also on e0 ∧ e_i, a relation's weight
+// on e_s ∧ e_o, signed by polarity). A synaptic program's source register and its circuit are made from this.
+struct Analysis {
+  std::string workspace = "main", source, analyzer, schema;  // workspace, source: raw lexemes
+  std::vector<Prov> prov;
+  MV mv;
+  bool structured = false;  // the record parsed as compact JSON
+};
+Analysis analysis_of(const std::string& record) {
+  Analysis c;
   Lex lx;
   LNode root;
   LParser p(record, lx);
@@ -433,6 +439,16 @@ Capsule build(const std::string& commit, long long time, const std::string& reco
     if (says) add(0, Dec{1, 0});
     c.mv.terms = collect(acc);
   }
+  return c;
+}
+// Derives everything from the record's bytes (commit and time are where the store holds the version).
+Capsule build(const std::string& commit, long long time, const std::string& record) {
+  Analysis a = analysis_of(record);
+  Capsule c;
+  c.commit = commit; c.time = time; c.record = record;
+  c.record_id = git_blob_id(record);
+  c.workspace = std::move(a.workspace); c.source = std::move(a.source); c.analyzer = std::move(a.analyzer); c.schema = std::move(a.schema);
+  c.prov = std::move(a.prov); c.mv = std::move(a.mv); c.structured = a.structured;
   c.id = sha1_hex("capsule\n" + c.commit + "\n" + std::to_string(c.time) + "\n" + c.workspace + "\n" + c.source + "\n" + c.record_id).substr(0, 16);
   return c;
 }
@@ -861,7 +877,10 @@ std::vector<Version> demo_versions() {
 }
 
 // Capsule sets for the QPU's batched capsule circuits (src/qpu.cpp): the last set the store packaged, else the demo's.
-std::vector<Capsule>& last_set() { static std::vector<Capsule> v; return v; }
+std::vector<Capsule>& last_set() {
+  static actor::Lazy<std::vector<Capsule>> v;
+  return v([] { return std::vector<Capsule>(); });
+}
 std::vector<Capsule> working_set() {
   if (!last_set().empty()) return last_set();
   std::vector<Capsule> v;

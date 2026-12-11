@@ -1,6 +1,7 @@
 // Meaning pipeline core: inspect -> normalize -> extract -> JSON records with provenance.
 // Build to WebAssembly with build.sh (emcc); build natively with `g++ -DMEANING_MAIN` for tests.
 #include <algorithm>
+#include <array>
 #include <unordered_map>
 #include <cctype>
 #include <cstdint>
@@ -21,10 +22,8 @@ namespace {
 constexpr const char* kAnalyzerVersion = "11";
 // The release (semantic versioning): shown on the page, by `meaning-cli --version` and in the README. Bump it with a release.
 constexpr const char* kReleaseVersion = "1.5.0";
-// The micro-program format (.mmprog, src/mmprog.cpp): the version byte of its frame and of its JSON envelope.
-constexpr int kMmprogVersion = 1;
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
-constexpr int kSynprogVersion = 3;  // 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 2: lossless-full segments store their sources and rebuild their ops (SYN_DERIVED); 1 and 2 are still read
+constexpr int kSynprogVersion = 4;  // 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 2: lossless-full segments store their sources and rebuild their ops (SYN_DERIVED); 1 to 3 are still read
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -139,8 +138,9 @@ bool abbreviation(const std::string& t, size_t dot) {
   const std::string w = t.substr(a, dot - a);
   if (w.empty()) return false;
   // (Not "ms", "no" or a lone capital: "200 ms.", "the answer is no." and "Plan B." end sentences more often than not.)
-  static const std::set<std::string> k = {"mr", "mrs", "dr", "prof", "st", "jr", "sr", "mt", "gen", "col", "sgt", "capt", "rev",
-                                          "hon", "vs", "approx", "fig", "inc", "ltd", "corp", "dept", "vol", "cf"};
+  static actor::Lazy<const std::set<std::string>> k_;
+  const std::set<std::string>& k = k_([] { return std::set<std::string>{"mr", "mrs", "dr", "prof", "st", "jr", "sr", "mt", "gen", "col", "sgt", "capt", "rev",
+                                          "hon", "vs", "approx", "fig", "inc", "ltd", "corp", "dept", "vol", "cf"}; });
   std::string lw;
   for (char c : w) lw += (char)tolower((unsigned char)c);
   if (k.count(lw)) return true;
@@ -191,7 +191,8 @@ std::vector<Sentence> sentences(const std::vector<Line>& lines) {
 
 // Capitalized only because they start a sentence or clause: never the start of an entity name ("The API" -> "API").
 bool function_word(const std::string& w) {
-  static const std::set<std::string> k = {"a", "an", "the", "this", "that", "these", "those", "it", "its", "we", "our", "us",
+  static actor::Lazy<const std::set<std::string>> k_;
+  const std::set<std::string>& k = k_([] { return std::set<std::string>{"a", "an", "the", "this", "that", "these", "those", "it", "its", "we", "our", "us",
                                           "they", "their", "he", "she", "his", "her", "i", "you", "your", "however", "also",
                                           "but", "and", "or", "if", "when", "while", "then", "so", "thus", "there", "here",
                                           // prepositions, wh-words and quantifiers that open a sentence ("For more...", "In 2020...")
@@ -200,7 +201,7 @@ bool function_word(const std::string& w) {
                                           "every", "all", "some", "many", "most", "no", "not", "yes", "my", "me", "him", "them",
                                           "please", "do", "does", "did",
                                           // auxiliaries that open a question ("Is Redis Cache the bottleneck?")
-                                          "is", "are", "was", "were", "can", "could", "should", "would", "has", "have", "had", "must", "shall"};
+                                          "is", "are", "was", "were", "can", "could", "should", "would", "has", "have", "had", "must", "shall"}; });
   size_t ap = std::min(w.find('\''), w.find("\xE2\x80\x99"));  // a contraction of one: "I'll", "It’s", "We've"
   return k.count(lower(w.substr(0, ap))) > 0;
 }
@@ -343,9 +344,10 @@ bool time_words(const std::string& name) {
 
 // What a version is a version of when nothing names it: "the v2 release", "v3 rollout" name no entity.
 bool version_noun(const std::string& w) {
-  static const std::set<std::string> k = {"release", "releases", "version", "versions", "update", "updates", "upgrade", "rollout", "launch",
+  static actor::Lazy<const std::set<std::string>> k_;
+  const std::set<std::string>& k = k_([] { return std::set<std::string>{"release", "releases", "version", "versions", "update", "updates", "upgrade", "rollout", "launch",
                                           "build", "builds", "patch", "migration", "deploy", "deployment", "branch", "beta", "alpha", "rc",
-                                          "candidate", "draft", "spec", "schema", "format", "protocol", "milestone", "phase", "plan"};
+                                          "candidate", "draft", "spec", "schema", "format", "protocol", "milestone", "phase", "plan"}; });
   return k.count(lower(w)) > 0;
 }
 
@@ -580,8 +582,9 @@ bool is_iso_date(const std::string& w) {  // 2025-03 or 2025-03-01
   return (w.size() == 7 || w.size() == 10) && is_year(w.substr(0, 4)) && w[4] == '-' && all_digits(w.substr(5, 2)) && (w.size() == 7 || (w[7] == '-' && all_digits(w.substr(8, 2))));
 }
 bool is_unit_word(const std::string& w) {
-  static const std::set<std::string> u = {"ms", "s", "sec", "secs", "seconds", "min", "mins", "minutes", "hours", "days", "kb", "mb", "gb", "tb", "usd",
-                                          "eur", "users", "requests", "rps", "qps", "items", "rows", "nodes", "jobs", "errors", "%", "percent", "x"};
+  static actor::Lazy<const std::set<std::string>> u_;
+  const std::set<std::string>& u = u_([] { return std::set<std::string>{"ms", "s", "sec", "secs", "seconds", "min", "mins", "minutes", "hours", "days", "kb", "mb", "gb", "tb", "usd",
+                                          "eur", "users", "requests", "rps", "qps", "items", "rows", "nodes", "jobs", "errors", "%", "percent", "x"}; });
   return u.count(w) > 0;
 }
 
@@ -638,10 +641,12 @@ Scope scope_of(const std::string& text) {
   }
 
   // region: region codes, continents and countries as written, cloud regions (eu-west-1).
-  static const std::set<std::string> codes = {"EU", "US", "USA", "UK", "APAC", "EMEA", "LATAM", "AMER", "ANZ", "DACH", "MENA"};
-  static const std::set<std::string> places = {"Europe", "Asia", "Africa", "Oceania", "Germany", "France", "Spain", "Italy", "Netherlands", "Ireland",
+  static actor::Lazy<const std::set<std::string>> codes_;
+  const std::set<std::string>& codes = codes_([] { return std::set<std::string>{"EU", "US", "USA", "UK", "APAC", "EMEA", "LATAM", "AMER", "ANZ", "DACH", "MENA"}; });
+  static actor::Lazy<const std::set<std::string>> places_;
+  const std::set<std::string>& places = places_([] { return std::set<std::string>{"Europe", "Asia", "Africa", "Oceania", "Germany", "France", "Spain", "Italy", "Netherlands", "Ireland",
                                                "Poland", "Sweden", "Norway", "Denmark", "Finland", "Switzerland", "Austria", "Belgium", "Portugal",
-                                               "Japan", "China", "India", "Singapore", "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia"};
+                                               "Japan", "China", "India", "Singapore", "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia"}; });
   for (size_t k = 0; k < raw.size(); k++) {
     const std::string& x = raw[k];
     std::string un = x;  // dotted codes: "U.S." is US, "E.U." is EU
@@ -676,11 +681,15 @@ Scope scope_of(const std::string& text) {
   // client (device, OS or browser) and population (the cohort): "<up to two modifiers> users|customers|..." gives both,
   // "mobile Safari users" -> client "mobile Safari", "returning users" -> population; client words and segments also count alone
   // ("Guest checkout fails on iOS" -> population guest, client iOS).
-  static const std::set<std::string> who = {"users", "customers", "tenants", "accounts", "subscribers", "merchants", "clients", "visitors", "buyers", "shoppers"};
-  static const std::set<std::string> dev = {"ios", "android", "mobile", "desktop", "tablet", "safari", "chrome", "firefox", "macos"};
-  static const std::set<std::string> seg = {"guest", "guests", "anonymous", "logged-in", "enterprise", "premium", "free-tier", "trial"};
-  static const std::set<std::string> skip = {"the", "a", "an", "all", "some", "our", "their", "for", "of", "to", "most", "many", "new", "these", "those",
-                                             "with", "by", "in", "on", "and", "or"};
+  static actor::Lazy<const std::set<std::string>> who_;
+  const std::set<std::string>& who = who_([] { return std::set<std::string>{"users", "customers", "tenants", "accounts", "subscribers", "merchants", "clients", "visitors", "buyers", "shoppers"}; });
+  static actor::Lazy<const std::set<std::string>> dev_;
+  const std::set<std::string>& dev = dev_([] { return std::set<std::string>{"ios", "android", "mobile", "desktop", "tablet", "safari", "chrome", "firefox", "macos"}; });
+  static actor::Lazy<const std::set<std::string>> seg_;
+  const std::set<std::string>& seg = seg_([] { return std::set<std::string>{"guest", "guests", "anonymous", "logged-in", "enterprise", "premium", "free-tier", "trial"}; });
+  static actor::Lazy<const std::set<std::string>> skip_;
+  const std::set<std::string>& skip = skip_([] { return std::set<std::string>{"the", "a", "an", "all", "some", "our", "their", "for", "of", "to", "most", "many", "new", "these", "those",
+                                             "with", "by", "in", "on", "and", "or"}; });
   auto dev_name = [](const std::string& x) -> std::string {
     if (x == "ios") return "iOS";
     if (x == "macos") return "macOS";
@@ -765,12 +774,14 @@ Scope scope_of(const std::string& text) {
 // A unit or a measured attribute written in capitals ("4 TB", "the cache TTL", "p99 latency", "MTTR"): what a figure is in or
 // about, not an entity.
 bool unit_word(const std::string& name) {
-  static const std::set<std::string> k = {"KB", "MB", "GB", "TB", "PB", "KiB", "MiB", "GiB", "TiB", "TTL", "RPS", "QPS", "TPS", "P50", "P90",
+  static actor::Lazy<const std::set<std::string>> k_;
+  const std::set<std::string>& k = k_([] { return std::set<std::string>{"KB", "MB", "GB", "TB", "PB", "KiB", "MiB", "GiB", "TiB", "TTL", "RPS", "QPS", "TPS", "P50", "P90",
                                           "P95", "P99", "MTTR", "MTTD", "MTBF", "RTO", "RPO", "CPU", "RAM",
-                                          "TTFT", "ITL", "TPOT", "VRAM", "HBM", "KV", "GPU", "GPUs", "FP8", "FP16", "BF16", "FP4", "INT8", "INT4"};
+                                          "TTFT", "ITL", "TPOT", "VRAM", "HBM", "KV", "GPU", "GPUs", "FP8", "FP16", "BF16", "FP4", "INT8", "INT4"}; });
   if (k.count(name)) return true;
   // "Mean TTFT", "P99 TTFT", "Decode TPS": a statistic or phase word with a metric
-  static const std::set<std::string> lead = {"Mean", "Median", "Average", "Peak", "Max", "Min", "Decode", "Prefill", "Tail"};
+  static actor::Lazy<const std::set<std::string>> lead_;
+  const std::set<std::string>& lead = lead_([] { return std::set<std::string>{"Mean", "Median", "Average", "Peak", "Max", "Min", "Decode", "Prefill", "Tail"}; });
   const size_t sp = name.find(' ');
   if (sp != std::string::npos && name.find(' ', sp + 1) == std::string::npos && (lead.count(name.substr(0, sp)) || k.count(name.substr(0, sp))) && k.count(name.substr(sp + 1)))
     return true;
@@ -784,11 +795,12 @@ bool unit_word(const std::string& name) {
 
 // A name that is only a region or a platform ("EU", "Germany", "Safari"): scope, not an entity.
 bool scope_word(const std::string& name) {
-  static const std::set<std::string> k = {"EU", "US", "USA", "UK", "U.S", "U.S.A", "U.K", "E.U", "APAC", "EMEA", "LATAM", "AMER", "ANZ", "DACH", "MENA", "Europe", "Asia", "Africa",
+  static actor::Lazy<const std::set<std::string>> k_;
+  const std::set<std::string>& k = k_([] { return std::set<std::string>{"EU", "US", "USA", "UK", "U.S", "U.S.A", "U.K", "E.U", "APAC", "EMEA", "LATAM", "AMER", "ANZ", "DACH", "MENA", "Europe", "Asia", "Africa",
                                           "Oceania", "Germany", "France", "Spain", "Italy", "Netherlands", "Ireland", "Poland", "Sweden", "Norway",
                                           "Denmark", "Finland", "Switzerland", "Austria", "Belgium", "Portugal", "Japan", "China", "India", "Singapore",
                                           "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia", "North America", "South America",
-                                          "Latin America", "iOS", "Android", "Safari", "Chrome", "Firefox", "macOS", "QA", "UAT"};
+                                          "Latin America", "iOS", "Android", "Safari", "Chrome", "Firefox", "macOS", "QA", "UAT"}; });
   return k.count(name) > 0;
 }
 
@@ -817,7 +829,8 @@ struct Found { const Rel* rel = nullptr; std::string subj, obj; const char* nega
 Found find_rel(const std::string& text, const std::string& lo) {
   Found f;
   auto verb = [](const Rel& r) { return r.verb; };
-  static const PhraseIndex ix[2] = {{std::begin(RELS), std::end(RELS), verb}, {std::begin(NEG_RELS), std::end(NEG_RELS), verb}};
+  static actor::Lazy<const std::array<PhraseIndex, 2>> ix_;
+  const auto& ix = ix_([&] { return std::array<PhraseIndex, 2>{PhraseIndex{std::begin(RELS), std::end(RELS), verb}, PhraseIndex{std::begin(NEG_RELS), std::end(NEG_RELS), verb}}; });
   const int tables = has_negation_word(lo) ? 2 : 1;  // the denial verbs match only after a negation
   for (int table = 0; table < tables; table++) {
     size_t last = SIZE_MAX;
@@ -1347,9 +1360,10 @@ std::vector<std::string> standards_of(const std::string& text) {
 struct Actor { std::string name, role, team; };
 // A department named alone ("Security", "Legal") is a team; another actor without a type word is a person.
 bool department(const std::string& name) {
-  static const std::set<std::string> k = {"security", "legal", "finance", "ops", "operations", "engineering", "product", "marketing", "sales",
+  static actor::Lazy<const std::set<std::string>> k_;
+  const std::set<std::string>& k = k_([] { return std::set<std::string>{"security", "legal", "finance", "ops", "operations", "engineering", "product", "marketing", "sales",
                                           "compliance", "platform", "infra", "infrastructure", "sre", "support", "design", "data", "hr",
-                                          "leadership", "management", "procurement", "it", "devops", "secops", "privacy", "risk", "audit"};
+                                          "leadership", "management", "procurement", "it", "devops", "secops", "privacy", "risk", "audit"}; });
   return k.count(lower(name)) > 0;
 }
 std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
@@ -1372,7 +1386,8 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
       {" objected ", "flagged_by"}, {" decided ", "decided_by"}, {" chose ", "decided_by"}, {" proposed ", "proposed_by"},
       {" proposes ", "proposed_by"}, {" suggested ", "proposed_by"}, {" recommended ", "proposed_by"}, {" recommends ", "proposed_by"},
       {" wrote ", "author"}};
-  static const PhraseIndex after_ix(std::begin(after), std::end(after), [](auto& v) { return v.first; });
+  static actor::Lazy<const PhraseIndex> after_ix_;
+  const PhraseIndex& after_ix = after_ix_([] { return PhraseIndex(std::begin(after), std::end(after), [](auto& v) { return v.first; }); });
   for (auto& [vi, p] : after_ix.find(lo)) {
     const auto& v = after[vi];
     if (lo.compare(p + strlen(v.first), 3, "by ") == 0) continue;  // "approved by X": the name follows
@@ -1389,7 +1404,8 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
     const std::string head = lower(trim(before.substr(0, before.size() - m.text.size())));
     const size_t sp = head.find_last_of(' ');
     const std::string prev = sp == std::string::npos ? head : head.substr(sp + 1);
-    static const std::set<std::string> prep = {"at", "of", "in", "from", "with", "for", "by", "to", "on", "and", "or", "about", "than"};
+    static actor::Lazy<const std::set<std::string>> prep_;
+    const std::set<std::string>& prep = prep_([] { return std::set<std::string>{"at", "of", "in", "from", "with", "for", "by", "to", "on", "and", "or", "about", "than"}; });
     if (prep.count(prev)) continue;
     std::string team;
     const size_t open = before.size() - m.text.size();
@@ -1412,7 +1428,8 @@ std::vector<Actor> actors_of(const std::string& text, const std::string& lo) {
     auto ms = mentions_in("x " + rest);  // a leading word so that a lone name is not taken for a sentence start
     if (!ms.empty() && rest.compare(0, ms[0].text.size(), ms[0].text) == 0) add(ms[0].name, role, "");
   };
-  static const PhraseIndex by_ix(std::begin(by), std::end(by), [](auto& v) { return v.first; });
+  static actor::Lazy<const PhraseIndex> by_ix_;
+  const PhraseIndex& by_ix = by_ix_([] { return PhraseIndex(std::begin(by), std::end(by), [](auto& v) { return v.first; }); });
   for (auto& [vi, p] : by_ix.find(lo)) name_at(p + strlen(by[vi].first), by[vi].second);
   for (auto& v : key) if (lo.rfind(v.first, 0) == 0) name_at(strlen(v.first), v.second);
   return out;
@@ -1440,9 +1457,11 @@ void declared_context(std::string v, std::string& name, std::string& kind) {
 }
 // A statement written in the past tense: an auxiliary (was, were, had, did) or a regular past form ("founded", "signed").
 bool past_tense(const std::string& text) {
-  static const std::set<std::string> aux = {"was", "were", "had", "did", "became", "began", "fought", "built", "won", "lost", "led",
-                                            "fell", "took", "made", "wrote", "ruled", "died", "rose", "grew", "gave", "sent", "held"};
-  static const std::set<std::string> not_past = {"need", "needed", "speed", "indeed", "embed", "proceed", "exceed", "succeed", "breed", "seed", "feed"};
+  static actor::Lazy<const std::set<std::string>> aux_;
+  const std::set<std::string>& aux = aux_([] { return std::set<std::string>{"was", "were", "had", "did", "became", "began", "fought", "built", "won", "lost", "led",
+                                            "fell", "took", "made", "wrote", "ruled", "died", "rose", "grew", "gave", "sent", "held"}; });
+  static actor::Lazy<const std::set<std::string>> not_past_;
+  const std::set<std::string>& not_past = not_past_([] { return std::set<std::string>{"need", "needed", "speed", "indeed", "embed", "proceed", "exceed", "succeed", "breed", "seed", "feed"}; });
   std::string w;
   for (size_t i = 0; i <= text.size(); i++) {
     const char c = i < text.size() ? (char)tolower((unsigned char)text[i]) : ' ';
@@ -1456,7 +1475,8 @@ bool past_tense(const std::string& text) {
 // entity (a service, store, queue, job...), it dates what it says by bare years ("in 1871") and not by ISO dates or clock
 // times (as incident notes and logs do), and most of its statements are in the past tense. Anything else is operational.
 bool historical(const std::vector<std::string>& claims, const std::vector<std::string>& types, const std::string& text) {
-  static const std::set<std::string> eng = {"service", "api", "datastore", "cache", "queue", "job", "application", "infrastructure", "library", "model", "system", "policy"};
+  static actor::Lazy<const std::set<std::string>> eng_;
+  const std::set<std::string>& eng = eng_([] { return std::set<std::string>{"service", "api", "datastore", "cache", "queue", "job", "application", "infrastructure", "library", "model", "system", "policy"}; });
   for (auto& t : types) if (eng.count(t)) return false;
   if (claims.size() < 2 || extract_year(text).empty()) return false;
   for (size_t i = 0; i + 1 < text.size(); i++) {
@@ -1853,13 +1873,15 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 #include "reason.cpp"
 #include "golden.cpp"
 #include "capsule.cpp"
+#include "crypto.cpp"
 #include "qpu.cpp"
 #include "qreason.cpp"
 #include "qpipe.cpp"
 #include "engine.cpp"
-#include "mmprog.cpp"
+#include "progcore.cpp"
 #include "synaptic.cpp"
 #include "stream.cpp"
+#include "image.cpp"
 
 extern "C" {
 static std::string g_out;

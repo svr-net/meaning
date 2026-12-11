@@ -10,7 +10,6 @@
 #include <map>
 #include <set>
 #include <memory>
-#include <mutex>
 #include <atomic>
 #include <unordered_map>
 #include <unordered_set>
@@ -48,11 +47,9 @@ inline bool at(uint32_t x, int i) { return x >> i & 1; }
 // Lanes: the QPU pipeline (src/qpipe.cpp) records the decisions of one reasoning pass, each with the input bits, the classical
 // output and the two records (facts) it read, and replays them on the GPU in one batch. Off (null) except while it records.
 struct Lane { Kernel k; uint32_t bits, out, aux; const void *a, *b, *c; long lo = 0, hi = 0; };  // lo, hi: a pair's shared version span (history)
-std::vector<Lane>* lanes = nullptr;
-std::mutex lane_mu;
+actor::Log<Lane>* lanes = nullptr;  // lock-free: the kernels that reason append to it
 inline void lane(Kernel k, uint32_t bits, uint32_t out, const void* a, const void* b, uint32_t aux = 0, const void* c = nullptr, long lo = 0, long hi = 0) {
-  std::lock_guard<std::mutex> lock(lane_mu);
-  lanes->push_back({k, bits, out, aux, a, b, c, lo, hi});
+  lanes->push({k, bits, out, aux, a, b, c, lo, hi});
 }
 }  // namespace qr
 struct KB;
@@ -80,9 +77,9 @@ struct J {
   std::vector<J> a;
   std::vector<std::pair<std::string, J>> o;
   const J& at(const char* k) const {
-    static const J none;
     for (auto& p : o) if (p.first == k) return p.second;
-    return none;
+    static actor::Lazy<const J> none;
+    return none([] { return J(); });
   }
 };
 
@@ -227,7 +224,8 @@ std::vector<std::string> words(const std::string& s) {
 }
 
 std::string abbr(const std::string& w) {
-  static const std::map<std::string, std::string> m = {{"svc", "service"}, {"srv", "service"}, {"db", "database"}, {"config", "configuration"}};
+  static actor::Lazy<const std::map<std::string, std::string>> m_;
+  const std::map<std::string, std::string>& m = m_([] { return std::map<std::string, std::string>{{"svc", "service"}, {"srv", "service"}, {"db", "database"}, {"config", "configuration"}}; });
   auto it = m.find(w);
   return it == m.end() ? w : it->second;
 }
@@ -240,7 +238,8 @@ std::string norm(const std::string& s) {
 }
 
 bool is_neg(const std::string& w) {
-  static const std::set<std::string> n = {"not", "never", "no", "cannot", "can't", "isn't", "aren't", "won't", "doesn't", "don't", "without"};
+  static actor::Lazy<const std::set<std::string>> n_;
+  const std::set<std::string>& n = n_([] { return std::set<std::string>{"not", "never", "no", "cannot", "can't", "isn't", "aren't", "won't", "doesn't", "don't", "without"}; });
   return n.count(w) > 0;
 }
 
@@ -264,9 +263,12 @@ bool time_token(const std::vector<std::string>& w, size_t i) {
   return false;
 }
 Skel skeleton(const std::string& text, const Scope& sc = Scope()) {
-  static const std::set<std::string> filler = {"now", "currently", "still", "today", "presently", "anymore"};
-  static const std::set<std::string> envw = {"production", "prod", "staging", "preprod", "pre", "sandbox", "canary", "qa", "uat", "environment", "env"};
-  static const std::set<std::string> prep = {"in", "on", "for", "at", "during", "across", "within", "from", "since", "until", "between", "and", "to", "of"};
+  static actor::Lazy<const std::set<std::string>> filler_;
+  const std::set<std::string>& filler = filler_([] { return std::set<std::string>{"now", "currently", "still", "today", "presently", "anymore"}; });
+  static actor::Lazy<const std::set<std::string>> envw_;
+  const std::set<std::string>& envw = envw_([] { return std::set<std::string>{"production", "prod", "staging", "preprod", "pre", "sandbox", "canary", "qa", "uat", "environment", "env"}; });
+  static actor::Lazy<const std::set<std::string>> prep_;
+  const std::set<std::string>& prep = prep_([] { return std::set<std::string>{"in", "on", "for", "at", "during", "across", "within", "from", "since", "until", "between", "and", "to", "of"}; });
   std::vector<std::string> w = words(text);
   std::vector<bool> drop(w.size(), false);
   auto mark = [&](const std::string& phrase) {  // every occurrence of the phrase's word sequence
@@ -329,15 +331,53 @@ const long kForever = LONG_MAX;  // until: never retired (long is 32 bits in was
 // A short value many statements share (a kind, status, date, source, commit, context, modality or negation): each distinct
 // value is kept once, for the life of the process, and a statement holds a pointer to it (8 bytes, where a string is 32 and
 // its own copy). It reads as the string it holds; two atoms are equal when they point to the same value.
+// The values are interned without a lock: in insert-only tables whose slots each go once from empty to a value by
+// compare-exchange. A value probes its table's slots in a fixed order from its hash and, past kProbe slots holding other
+// values, goes on to the next table (twice the size, installed by compare-exchange the first time one is needed). A slot is
+// never emptied, so two threads interning one value walk the same slots, find the same ones taken, and meet at one: each
+// value is kept exactly once, whichever thread is first.
 class Atom {
   const std::string* p_;
+  struct Value { size_t h; std::string s; };
+  struct Table {
+    size_t cap;
+    std::atomic<const Value*>* slot;
+    std::atomic<Table*> next{nullptr};
+    explicit Table(size_t c) : cap(c), slot(new std::atomic<const Value*>[c]) { for (size_t i = 0; i < c; i++) slot[i].store(nullptr, std::memory_order_relaxed); }
+  };
+  static constexpr size_t kProbe = 64;
+  static inline const std::string kNone{};               // the empty value (made before main)
+  static inline std::atomic<Table*> first_{nullptr};     // the first table, installed by compare-exchange on first use
+  static Table* first() {
+    Table* t = first_.load(std::memory_order_acquire);
+    if (t) return t;
+    Table* fresh = new Table((size_t)1 << 16);
+    if (first_.compare_exchange_strong(t, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) return fresh;
+    delete[] fresh->slot;
+    delete fresh;
+    return t;
+  }
   static const std::string* intern(const std::string& s) {
-    static const std::string none;
-    if (s.empty()) return &none;
-    static std::mutex mu;
-    static auto* pool = new std::unordered_set<std::string>();
-    std::lock_guard<std::mutex> lock(mu);
-    return &*pool->insert(s).first;
+    if (s.empty()) return &kNone;
+    const size_t h = std::hash<std::string>()(s);
+    Value* mine = nullptr;
+    for (Table* t = first();;) {
+      for (size_t k = 0, i = h & (t->cap - 1); k < kProbe; k++, i = (i + 1) & (t->cap - 1)) {
+        const Value* v = t->slot[i].load(std::memory_order_acquire);
+        if (!v) {
+          if (!mine) mine = new Value{h, s};
+          if (t->slot[i].compare_exchange_strong(v, mine, std::memory_order_acq_rel, std::memory_order_acquire)) return &mine->s;
+        }
+        if (v->h == h && v->s == s) { delete mine; return &v->s; }  // v: the value in the slot (another thread's, if it won)
+      }
+      Table* n = t->next.load(std::memory_order_acquire);
+      if (!n) {
+        Table* fresh = new Table(t->cap * 2);
+        if (t->next.compare_exchange_strong(n, fresh, std::memory_order_acq_rel, std::memory_order_acquire)) n = fresh;
+        else { delete[] fresh->slot; delete fresh; }
+      }
+      t = n;
+    }
   }
  public:
   Atom() : p_(intern(std::string())) {}
@@ -394,7 +434,13 @@ class ScopeRef {
     p_ = none ? nullptr : std::make_shared<const Scope>(s);
     return *this;
   }
-  const Scope& get() const { static const Scope none; return p_ ? *p_ : none; }
+  const std::shared_ptr<const Scope>& ptr() const { return p_; }  // shared (null: none), as a native image holds it
+  void set_ptr(std::shared_ptr<const Scope> p) { p_ = std::move(p); }
+  const Scope& get() const {
+    if (p_) return *p_;
+    static actor::Lazy<const Scope> none;
+    return none([] { return Scope(); });
+  }
   operator const Scope&() const { return get(); }
   const Scope* operator->() const { return &get(); }
   const std::string& operator->*(std::string Scope::*d) const { return get().*d; }
@@ -408,6 +454,12 @@ struct ProvRef {
   bool set = false;
   std::string json() const;
 };
+// A statement read without its text (2.0): what the reasoner reads off its words, worked out once from the text when its record
+// is made text-free (textless_record, below): its wording skeleton (the key as a hash: only compared), the words it
+// is about as hashes (each word's and its abbreviation's: entity names are taken out when it is read, as they resolve then),
+// whether it states a figure and whether it says it updates one, the conditions of cached state a change to it touches, and
+// the word that says it versions what it feeds. Its text is then its wording token, equal exactly when the texts are.
+struct Feat { Skel sk; std::vector<std::pair<std::string, std::string>> about; bool quant = false, upd = false; std::vector<std::string> touch; std::string gate; };
 struct Fact {
   std::string id;
   Atom kind;
@@ -431,7 +483,19 @@ struct Fact {
   std::shared_ptr<const Evidence> evidence;  // null: not a quality or gain claim
   Skel sk;  // wording skeleton for the conflict scan, computed on first use (the text never changes)
   bool sk_ok = false;
+  std::shared_ptr<const Feat> feat;  // a statement read without its text (its record's features): null when it has its text
+  std::string fr;  // its wording frame, fixed when a synaptic program compiled its version (src/synaptic.cpp); "" until then
 };
+// Its wording skeleton: its text's, or the one its record states (a statement read without its text).
+Skel skel_of(const Fact& f) { return f.feat ? f.feat->sk : skeleton(f.text, f.scope); }
+// A word as the reasoner compares it without the text: the first 16 hex digits of FNV-1a 64 of its letters.
+std::string word_hash(const std::string& w) {
+  uint64_t h = 1469598103934665603ULL;
+  for (unsigned char c : w) h = (h ^ c) * 1099511628211ULL;
+  char b[20];
+  snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
+  return b;
+}
 struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
   std::string ctx = "default";
@@ -468,7 +532,7 @@ struct Scan;
 struct ScanState;
 struct EdgeJudgment;
 // Derived structures that hold pointers into a KB's own facts and edges. A copy of the KB (fork, merge) starts without them,
-// since its pointers would be the original's.
+// since its pointers would be the original's; a move keeps them (the same facts and edges in memory).
 struct Derived {
   std::shared_ptr<const Guards> guards;
   std::shared_ptr<const Scan> scan;       // the conflict scan of the current facts
@@ -479,6 +543,8 @@ struct Derived {
   Derived() = default;
   Derived(const Derived&) {}
   Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); return *this; }
+  Derived(Derived&&) = default;
+  Derived& operator=(Derived&&) = default;
 };
 // A knowledge base's instance: new for every KB made or copied (a reset, a fork), kept by a move (the same facts in memory).
 // Plans and readbacks that point into a KB's facts are keyed by it, so a KB rebuilt with the same content is never mistaken
@@ -494,6 +560,7 @@ struct Instance {
 };
 struct KB {
   Instance instance;
+  bool textless = false;  // its statements were read without their text (2.0): what it analyses later is made text-free too
   long seq = 0;  // record versions added so far: orders versions across sources, so the knowledge as of any commit can be rebuilt
   std::vector<Fact> facts;
   std::vector<Edge> edges;
@@ -519,11 +586,23 @@ struct KB {
   std::map<std::string, std::set<std::string>> typed_bases;  // normalized base ("checkout") -> typed names with it ("Checkout Service")
   std::map<std::string, Graph> graphs;           // derived: "<dir>|<pred>|..." -> adjacency; cleared by changed()
   Derived d;                                     // derived: caches that point into facts and edges; cleared by changed()
+  // What add_alias reads so that it touches only what an alias changes (it did a pass over every fact and edge of the
+  // context, and every alias, each time): the facts and edges by each name they hold (its context-qualified normalized key),
+  // those added since their context's last pass, the keys whose canon value changed since, and canon's and any's keys by value.
+  struct AliasIdx {
+    size_t facts = 0, edges = 0;  // the facts and edges indexed so far
+    size_t passes = 0, visited = 0;  // alias passes made, and the facts and edges they visited
+    std::unordered_map<std::string, std::vector<uint32_t>> fact_at, edge_at;     // ck(ctx, norm(name)) -> facts / edges
+    std::unordered_map<std::string, std::vector<uint32_t>> new_facts, new_edges;  // ctx -> indexed since its last pass
+    std::unordered_map<std::string, std::unordered_set<std::string>> dirty;      // ctx -> keys changed since its last pass
+    std::unordered_map<std::string, std::vector<std::string>> canon_by, any_by;  // value -> keys given it (some since changed)
+  } ai;
 };
 // Every change to facts, edges or names goes through here, so derived structures never outlive what they were built from.
 // (Copies, as fork and merge make, may keep them: they describe the same content.)
-// names: entity names may have changed (an alias), which every conflict depends on; otherwise only facts and edges were added
-// or retired, and the conflict scan re-evaluates just the buckets they touch.
+// names: entity names may have changed in facts no one listed (a bucket's conflicts read its facts' names): every bucket is
+// found again. Otherwise facts and edges were added or retired, or an alias pass listed the facts it renamed (renamed_fact),
+// and the conflict scan re-evaluates just the buckets they are in.
 void changed(KB& kb, bool names = true) {
   kb.graphs.clear(); kb.d.guards.reset(); kb.d.scan.reset(); kb.d.current_ids.reset(); kb.d.edges.reset(); kb.d.mentions.reset();
   if (names) kb.d.scan_state.reset();
@@ -639,18 +718,34 @@ std::string lookup_in(const KB& kb, const std::string& ctx, const std::string& n
   auto it = kb.canon.find(ck(ctx, norm(name)));
   return it == kb.canon.end() ? name : it->second;
 }
+// Every write to canon and any goes through these: the keys by value (a merge re-points them), and a changed key that an
+// indexed fact or edge names is one its context's next alias pass revisits.
+void set_canon(KB& kb, const std::string& key, const std::string& value) {
+  auto it = kb.canon.find(key);
+  if (it == kb.canon.end()) kb.canon.emplace(key, value);
+  else if (it->second == value) return;
+  else it->second = value;
+  kb.ai.canon_by[value].push_back(key);
+  if (kb.ai.fact_at.count(key) || kb.ai.edge_at.count(key)) kb.ai.dirty[key.substr(0, key.find('\x1f'))].insert(key);
+}
+void set_any(KB& kb, const std::string& key, const std::string& value) {
+  kb.any[key] = value;
+  kb.ai.any_by[value].push_back(key);
+}
 // Makes a context-qualified alias known to queries: an alias no entity has yet, or one a reference context holds and an
 // operational context now uses too.
 void note_any(KB& kb, const std::string& k, const std::string& name) {
   if (k.empty()) return;
   auto it = kb.any.find(k);
-  if (it == kb.any.end()) kb.any[k] = name;
+  if (it == kb.any.end()) set_any(kb, k, name);
   else if (it->second != name) {
     auto rank = [&](const std::string& e) { const std::string c = ctx_of(kb, e); return (ws_of(kb, c) != "main" ? 2 : 0) + (is_reference(kb, c) ? 1 : 0); };
-    if (rank(name) < rank(it->second)) it->second = name;
+    if (rank(name) < rank(it->second)) set_any(kb, k, name);
   }
 }
 void add_alias(KB& kb, const std::string& name, const std::vector<std::string>& alts);
+void merged_names(KB& kb, const std::string& name, const std::vector<std::string>& merged);
+void renamed_fact(KB& kb, uint32_t i);
 // The base of a typed name, normalized ("Checkout Service" -> "checkout"; "" for a name without a type word).
 std::string norm_base(const std::string& name) {
   std::string b = canon_base(name);
@@ -666,7 +761,7 @@ std::string display_name(KB& kb, const std::string& name) {
 }
 std::string new_entity(KB& kb, const std::string& k, const std::string& name) {
   const std::string d = display_name(kb, name);
-  kb.canon[ck(kb.cur, k)] = d;
+  set_canon(kb, ck(kb.cur, k), d);
   if (!kb.ent_ctx.count(d)) kb.ent_ctx[d] = kb.cur;
   note_any(kb, k, d);
   note_any(kb, norm(d), d);
@@ -684,7 +779,12 @@ std::string resolve(KB& kb, const std::string& name) {
   const std::string base = norm_base(name);
   if (base.empty()) {
     auto t = kb.typed_bases.find(ck(kb.cur, k));
-    if (t != kb.typed_bases.end() && t->second.size() == 1) { note_any(kb, k, *t->second.begin()); return kb.canon[ck(kb.cur, k)] = *t->second.begin(); }
+    if (t != kb.typed_bases.end() && t->second.size() == 1) {
+      const std::string d = *t->second.begin();
+      note_any(kb, k, d);
+      set_canon(kb, ck(kb.cur, k), d);
+      return d;
+    }
     return new_entity(kb, k, name);
   }
   const std::string d = new_entity(kb, k, name);
@@ -705,7 +805,7 @@ void add_entities(KB& kb, const J& r) {
       std::string k = norm(a.s);
       if (k.empty()) continue;
       auto it = kb.canon.find(ck(kb.cur, k));
-      if (it == kb.canon.end()) { kb.canon[ck(kb.cur, k)] = name; note_any(kb, k, name); }
+      if (it == kb.canon.end()) { set_canon(kb, ck(kb.cur, k), name); note_any(kb, k, name); }
       else if (it->second != name && norm_base(it->second).empty() && !norm_base(name).empty() && norm(it->second) == k) add_alias(kb, name, {it->second});
     }
     const std::string type = e.at("type").s;
@@ -717,6 +817,9 @@ void add_entities(KB& kb, const J& r) {
   }
 }
 
+// Tests: every alias pass made over the whole context and every alias, as add_alias did before it was indexed (the reference
+// the indexed pass must match).
+bool alias_full_pass = false;
 // Makes alts names of `name`, within name's context: statements and relations of that context that named them now name it.
 void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::string>& alts) {
   const std::string name = kb.ent_ctx.count(name_arg) ? name_arg : lookup(kb, name_arg);
@@ -730,22 +833,115 @@ void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::strin
     auto it = kb.canon.find(ck(ctx, norm(a)));
     if (it != kb.canon.end() && it->second != name) merged.push_back(it->second);
   }
-  kb.canon[ck(ctx, norm(name))] = name;
+  set_canon(kb, ck(ctx, norm(name)), name);
   note_any(kb, norm(name), name);
-  for (auto& a : alts) if (!a.empty()) { kb.canon[ck(ctx, norm(a))] = name; note_any(kb, norm(a), name); }
-  for (auto& m : merged) {  // every alias of a merged entity now names this one
-    for (auto& kv : kb.canon) if (kv.second == m && kv.first.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) kv.second = name;
-    for (auto& kv : kb.any) if (kv.second == m) kv.second = name;
+  for (auto& a : alts) if (!a.empty()) { set_canon(kb, ck(ctx, norm(a)), name); note_any(kb, norm(a), name); }
+  KB::AliasIdx& ai = kb.ai;
+  if (alias_full_pass) {
+    for (auto& m : merged) {
+      for (auto& kv : kb.canon) if (kv.second == m && kv.first.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) kv.second = name;
+      for (auto& kv : kb.any) if (kv.second == m) kv.second = name;
+    }
+    auto fix = [&](std::string& e) { auto it = kb.canon.find(ck(ctx, norm(e))); if (it != kb.canon.end()) e = it->second; };
+    for (auto& f : kb.facts) {
+      if (f.ctx != ctx) continue;
+      for (auto& e : f.ents) fix(e);
+      std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u;
+      for (auto& a : f.actors) if (kb.ent_ctx.count(a.name)) fix(a.name);
+    }
+    for (auto& e : kb.edges) if (e.ctx == ctx) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
+    kb.d.scan_state.reset();  // this pass does not say which facts it renamed: every bucket is found again
+    merged_names(kb, name, merged);
+    return;
   }
-  auto fix = [&](std::string& e) { auto it = kb.canon.find(ck(ctx, norm(e))); if (it != kb.canon.end()) e = it->second; };
-  for (auto& f : kb.facts) {
-    if (f.ctx != ctx) continue;
-    for (auto& e : f.ents) fix(e);
+  for (auto& m : merged) {  // every alias of a merged entity now names this one (its keys by value: some since changed)
+    auto cb = ai.canon_by.find(m);
+    if (cb != ai.canon_by.end()) {
+      std::vector<std::string> keys = std::move(cb->second), other;
+      ai.canon_by.erase(cb);
+      for (auto& k : keys) {
+        auto it = kb.canon.find(k);
+        if (it == kb.canon.end() || it->second != m) continue;
+        if (k.compare(0, ctx.size() + 1, ctx + "\x1f") == 0) set_canon(kb, k, name);
+        else other.push_back(k);  // another context's: still m
+      }
+      if (!other.empty()) { auto& v = ai.canon_by[m]; v.insert(v.end(), other.begin(), other.end()); }
+    }
+    auto ab = ai.any_by.find(m);
+    if (ab != ai.any_by.end()) {
+      std::vector<std::string> keys = std::move(ab->second);
+      ai.any_by.erase(ab);
+      for (auto& k : keys) {
+        auto it = kb.any.find(k);
+        if (it != kb.any.end() && it->second == m) set_any(kb, k, name);
+      }
+    }
+  }
+  // Statements and relations of the context that named an alias now name the entity. Only those that can change are
+  // visited: the ones added since the context's last pass, and the ones naming a key whose canon value changed since (every
+  // other one names what canon maps its names to already, or what it cannot map: a full pass would leave it as it is).
+  for (; ai.facts < kb.facts.size(); ai.facts++) {
+    const Fact& f = kb.facts[ai.facts];
+    for (auto& e : f.ents) ai.fact_at[ck(f.ctx, norm(e))].push_back((uint32_t)ai.facts);
+    for (auto& a : f.actors) ai.fact_at[ck(f.ctx, norm(a.name))].push_back((uint32_t)ai.facts);
+    ai.new_facts[f.ctx].push_back((uint32_t)ai.facts);
+  }
+  for (; ai.edges < kb.edges.size(); ai.edges++) {
+    const Edge& e = kb.edges[ai.edges];
+    ai.edge_at[ck(e.ctx, norm(e.subj))].push_back((uint32_t)ai.edges);
+    ai.edge_at[ck(e.ctx, norm(e.obj))].push_back((uint32_t)ai.edges);
+    ai.new_edges[e.ctx].push_back((uint32_t)ai.edges);
+  }
+  std::vector<uint32_t> fv, ev;
+  auto take = [&](std::unordered_map<std::string, std::vector<uint32_t>>& m, std::vector<uint32_t>& out) {
+    auto it = m.find(ctx);
+    if (it == m.end()) return;
+    out.insert(out.end(), it->second.begin(), it->second.end());
+    m.erase(it);
+  };
+  take(ai.new_facts, fv);
+  take(ai.new_edges, ev);
+  auto dk = ai.dirty.find(ctx);
+  if (dk != ai.dirty.end()) {
+    for (auto& k : dk->second) {
+      auto a = ai.fact_at.find(k);
+      if (a != ai.fact_at.end()) fv.insert(fv.end(), a->second.begin(), a->second.end());
+      auto b = ai.edge_at.find(k);
+      if (b != ai.edge_at.end()) ev.insert(ev.end(), b->second.begin(), b->second.end());
+    }
+    ai.dirty.erase(dk);
+  }
+  for (auto* v : {&fv, &ev}) { std::sort(v->begin(), v->end()); v->erase(std::unique(v->begin(), v->end()), v->end()); }
+  ai.passes++;
+  ai.visited += fv.size() + ev.size();
+  // A name made what canon maps it to (a new name is indexed); a name canon maps elsewhere after the pass (a chain, or an
+  // actor that is no entity) keeps its key for the next pass, which a full pass would change.
+  std::unordered_set<std::string> again;
+  auto fix = [&](std::string& e, bool apply, uint32_t i, bool fact) {
+    const std::string k = ck(ctx, norm(e));
+    auto it = kb.canon.find(k);
+    if (it == kb.canon.end() || it->second == e) return;
+    if (!apply) { again.insert(k); return; }
+    e = it->second;
+    if (fact) renamed_fact(kb, i);
+    const std::string k2 = ck(ctx, norm(e));
+    (fact ? ai.fact_at : ai.edge_at)[k2].push_back(i);
+    auto n = kb.canon.find(k2);
+    if (n != kb.canon.end() && n->second != e) again.insert(k2);
+  };
+  for (uint32_t i : fv) {
+    Fact& f = kb.facts[i];
+    for (auto& e : f.ents) fix(e, true, i, true);
     std::vector<std::string> u; for (auto& e : f.ents) if (std::find(u.begin(), u.end(), e) == u.end()) u.push_back(e); f.ents = u;
-    for (auto& a : f.actors) if (kb.ent_ctx.count(a.name)) fix(a.name);
+    for (auto& a : f.actors) fix(a.name, kb.ent_ctx.count(a.name) > 0, i, true);
   }
-  for (auto& e : kb.edges) if (e.ctx == ctx) { fix(e.subj); fix(e.obj); e.hop[0].clear(); e.hop[1].clear(); }
-  for (auto& a : merged) {  // a merged name's type and versions move to the canonical name
+  for (uint32_t i : ev) { Edge& e = kb.edges[i]; fix(e.subj, true, i, false); fix(e.obj, true, i, false); e.hop[0].clear(); e.hop[1].clear(); }
+  if (!again.empty()) ai.dirty[ctx].insert(again.begin(), again.end());
+  merged_names(kb, name, merged);
+}
+// A merged name's type and versions move to the canonical name, and it is no entity of its own.
+void merged_names(KB& kb, const std::string& name, const std::vector<std::string>& merged) {
+  for (auto& a : merged) {
     if (a == name) continue;
     auto t = kb.types.find(a);
     if (t != kb.types.end()) { if (!kb.types.count(name)) kb.types[name] = t->second; kb.types.erase(t); }
@@ -753,7 +949,7 @@ void add_alias(KB& kb, const std::string& name_arg, const std::vector<std::strin
     if (v != kb.versions.end()) { for (auto& x : v->second) { auto& vs = kb.versions[name]; if (std::find(vs.begin(), vs.end(), x) == vs.end()) vs.push_back(x); } kb.versions.erase(v); }
     kb.ent_ctx.erase(a);
   }
-  changed(kb);
+  changed(kb, false);  // a bucket's conflicts read only its facts' names: the passes list the facts they renamed (renamed_fact)
 }
 
 std::string q(const std::string& s) { return "\"" + esc(s) + "\""; }
@@ -820,6 +1016,21 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
     for (auto& c : r.at(sec[0]).a) {
       Fact f;
       f.id = c.at("id").s; f.kind = sec[1]; f.text = c.at("claim").s; f.conf = c.at("confidence").d; f.status = c.at("status").s;
+      if (c.at("features").t == 'o') {  // a text-free record (2.0): the claim is its wording token, its features say the rest
+        const J& x = c.at("features");
+        auto fp = std::make_shared<Feat>();
+        fp->sk.key = x.at("sk").s; fp->sk.nums = x.at("nums").s; fp->sk.neg = x.at("neg").t == 'b' && x.at("neg").d;
+        fp->quant = x.at("quant").t == 'b' && x.at("quant").d; fp->upd = x.at("upd").t == 'b' && x.at("upd").d;
+        for (auto& t : x.at("touch").a) if (t.t == 's') fp->touch.push_back(t.s);
+        fp->gate = x.at("gate").s;
+        for (auto& w : x.at("about").a) {
+          if (w.t == 's') fp->about.push_back({w.s, w.s});
+          else if (w.t == 'a' && w.a.size() == 2) fp->about.push_back({w.a[0].s, w.a[1].s});
+        }
+        f.sk = fp->sk; f.sk_ok = true;
+        f.feat = fp;
+        kb.textless = true;
+      }
       f.valid_from = c.at("valid_from").s.empty() ? applies : c.at("valid_from").s;
       f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_of(c.at("provenance"), ref);
       f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
@@ -973,7 +1184,10 @@ Sel query(KB& kb, const QueryArgs& a) {
 
 // Op timers for the page's performance diagnostics.
 struct OpStat { uint64_t calls = 0, ns = 0, msgs = 0, launches = 0; };  // msgs: helper actors scheduled
-std::map<std::string, OpStat>& opstats() { static std::map<std::string, OpStat> m; return m; }
+std::map<std::string, OpStat>& opstats() {
+  static actor::Lazy<std::map<std::string, OpStat>> m;
+  return m([] { return std::map<std::string, OpStat>(); });
+}
 struct Timer {
   const char* name;
   std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
@@ -1038,6 +1252,7 @@ bool update_words(const std::string& text) {
     if (t.find(w) != std::string::npos) return true;
   return false;
 }
+bool says_update(const Fact& f) { return f.feat ? f.feat->upd : update_words(f.text); }
 // Statements that assert how things are (observed, decided). Proposals, possibilities and rules do not contradict an observation.
 bool assertive(const Fact& f) { return f.modality == "observed" || f.modality == "decided"; }
 // b is newer than a: a later slice, else a later commit time, else later in the knowledge base.
@@ -1134,7 +1349,7 @@ uint32_t pair_bits(const Fact& a, const Fact& b, bool shared) {
   uint32_t x = bit(shared, 0) | bit(neg, 1) | bit(num, 2);
   if (!shared || (!neg && !num)) return x;
   const bool both = assertive(a) && assertive(b), regime = same_regime(a, b), sl = same_slice(slice(a), slice(b));
-  const bool upd = regime && sl && both && update_words((newer(a, b) ? b : a).text);
+  const bool upd = regime && sl && both && says_update(newer(a, b) ? b : a);
   return x | bit(both, 3) | bit(regime, 4) | bit(sl, 5) | bit(upd, 6) | bit(a.source == b.source, 7);
 }
 // Conflict scan as a hash join: two facts can only conflict when their wording skeletons are equal, so facts are bucketed by
@@ -1209,7 +1424,7 @@ Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   std::unordered_map<std::string, const Fact*> by_id;  // an edge's statement: same id and source
   for (Fact* f : cur) by_id.emplace(f->source + "\x1f" + f->id, f);
   cur.erase(std::remove_if(cur.begin(), cur.end(), [](Fact* f) { return f->kind == "caveat"; }), cur.end());
-  actor::parallel_for(cur.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) if (!cur[i]->sk_ok) { cur[i]->sk = skeleton(cur[i]->text, cur[i]->scope); cur[i]->sk_ok = true; } });
+  actor::parallel_for(cur.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) if (!cur[i]->sk_ok) { cur[i]->sk = skel_of(*cur[i]); cur[i]->sk_ok = true; } });
   std::unordered_map<std::string, int> slot;
   std::vector<std::vector<int>> buckets;  // fact indices, ascending
   for (size_t i = 0; i < cur.size(); i++) {
@@ -1260,7 +1475,11 @@ struct ScanState {
   std::unordered_map<Key128, Bucket, Key128Hash> buckets;
   size_t nfacts = 0;         // facts the buckets account for
   std::vector<int> retired;  // facts made non-current since
+  std::vector<int> renamed;  // facts it accounts for whose entity names an alias pass changed since: their buckets are found again
 };
+void renamed_fact(KB& kb, uint32_t i) {  // an alias pass changed a fact's entity names: its bucket's pairs are compared again
+  if (kb.d.scan_state && i < kb.d.scan_state->nfacts) kb.d.scan_state->renamed.push_back((int)i);
+}
 void retire(KB& kb, size_t i) {  // called by add_record before it numbers the new version (kb.seq + 1)
   kb.facts[i].current = false;
   kb.facts[i].until = kb.seq + 1;
@@ -1270,11 +1489,11 @@ const Scan& scan(KB& kb) {
   if (kb.d.scan) return *kb.d.scan;
   Timer timer("conflicts");
   auto& st = kb.d.scan_state;
-  auto skel = [](Fact& f) { if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; } return bucket_key(f); };
+  auto skel = [](Fact& f) { if (!f.sk_ok) { f.sk = skel_of(f); f.sk_ok = true; } return bucket_key(f); };
   std::set<Key128> dirty;
   if (!st) st = std::make_shared<ScanState>();
   actor::parallel_for(kb.facts.size() - std::min(st->nfacts, kb.facts.size()), 128, [&](size_t b, size_t e) {  // new facts' skeletons
-    for (size_t i = st->nfacts + b; i < st->nfacts + e; i++) { Fact& f = kb.facts[i]; if (f.current && f.kind != "caveat" && !f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; } }
+    for (size_t i = st->nfacts + b; i < st->nfacts + e; i++) { Fact& f = kb.facts[i]; if (f.current && f.kind != "caveat" && !f.sk_ok) { f.sk = skel_of(f); f.sk_ok = true; } }
   });
   for (int i : st->retired) {
     Fact& f = kb.facts[i];
@@ -1285,6 +1504,13 @@ const Scan& scan(KB& kb) {
     auto pos = std::lower_bound(m.begin(), m.end(), i);
     if (pos != m.end() && *pos == i) { m.erase(pos); dirty.insert(it->first); }
   }
+  for (int i : st->renamed) {  // still in the bucket its skeleton names (a name is no part of it), if any
+    const Fact& f = kb.facts[i];
+    if (!f.sk_ok) continue;
+    const Key128 k = key128(bucket_key(f));
+    if (st->buckets.count(k)) dirty.insert(k);
+  }
+  st->renamed.clear();
   for (size_t i = st->nfacts; i < kb.facts.size(); i++) {
     Fact& f = kb.facts[i];
     if (!f.current || f.kind == "caveat") continue;  // caveats are context, never compared
@@ -1341,8 +1567,8 @@ const Scan& scan(KB& kb) {
   for (auto& [oi, ni] : kb.diff_links) {
     Fact &o = kb.facts[oi], &n = kb.facts[ni];
     if (!n.current) continue;
-    if (!o.sk_ok) { o.sk = skeleton(o.text, o.scope); o.sk_ok = true; }
-    if (!n.sk_ok) { n.sk = skeleton(n.text, n.scope); n.sk_ok = true; }
+    if (!o.sk_ok) { o.sk = skel_of(o); o.sk_ok = true; }
+    if (!n.sk_ok) { n.sk = skel_of(n); n.sk_ok = true; }
     std::vector<std::string> ents;
     for (auto& t : n.ents) if (has_ent(o, t)) ents.push_back(t);
     out->overrides.push_back({ents, o.sk.neg != n.sk.neg ? "polarity" : "value", &o, &n});
@@ -1494,32 +1720,59 @@ void supersessions_out(KB& kb, const std::string& after_arg, const std::string& 
     if (blk.size() >= 65536) { out(blk); blk.clear(); }
   };
   auto hard = [&](const std::string& r) { if (hard_rows) hard_rows(r); row(r); };
-  // Only the active workspace's (see KB::active_ws), as in audit.
+  // A list's rows: those of the active workspace (see KB::active_ws, as in audit) are picked here, then made a block at a
+  // time in one fused launch (a row reads only its own statements) and taken in order.
+  auto rows = [&](size_t n, const std::function<bool(size_t)>& in, const std::function<std::string(size_t)>& make, const std::function<void(const std::string&)>& take) {
+    std::vector<size_t> at;
+    for (size_t i = 0; i < n; i++) if (in(i)) at.push_back(i);
+    const size_t block = 1024;
+    for (size_t a = 0; a < at.size(); a += block) {
+      const size_t z = std::min(at.size(), a + block);
+      const auto part = actor::parallel_map<std::string>(z - a, 64, [&](size_t k) { return make(at[a + k]); });
+      for (auto& r : part) take(r);
+    }
+  };
   list("{\"supersedes\":[");
-  for (auto e : s.edges)
-    if (in_ws(kb, e->ctx)) row("{\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"evidence\":" + ev(*e) + "}");
+  rows(s.edges.size(), [&](size_t i) { return in_ws(kb, s.edges[i]->ctx); }, [&](size_t i) {
+    const Edge* e = s.edges[i];
+    return "{\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"evidence\":" + ev(*e) + "}";
+  }, row);
   blk += "],\"stale\":" + strs(s.stale);
   list(",\"hard\":[");
-  for (auto e : s.edges)
-    if (in_ws(kb, e->ctx))
-      hard("{\"kind\":\"explicit\",\"entities\":" + strs({e->obj}) + ",\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"superseding_commit\":" + q(e->commit) + ",\"evidence\":" + ev(*e) + "}");
-  for (auto& x : sc.overrides)
-    if (in_ws(kb, x.newer->ctx)) hard("{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
-                   ",\"newer\":" + side(x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
-  for (auto& r : sc.retractions)
-    if (in_ws(kb, r.newer->ctx)) hard("{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
-                   ",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"older\":" + (r.older_fact ? side(r.older_fact) : ev(*r.older)) +
-                   ",\"newer\":" + (r.newer_fact ? side(r.newer_fact) : ev(*r.newer)) + ",\"superseding_commit\":" + q(r.newer->commit) + "}");
-  for (auto& x : owner_changes(kb))
-    if (in_ws(kb, x.newer->ctx)) hard("{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
-                   "},\"older\":" + ev(*x.older) + ",\"newer\":" + ev(*x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}");
+  rows(s.edges.size(), [&](size_t i) { return in_ws(kb, s.edges[i]->ctx); }, [&](size_t i) {
+    const Edge* e = s.edges[i];
+    return "{\"kind\":\"explicit\",\"entities\":" + strs({e->obj}) + ",\"newer\":" + q(e->subj) + ",\"older\":" + q(e->obj) + ",\"superseding_commit\":" + q(e->commit) + ",\"evidence\":" + ev(*e) + "}";
+  }, hard);
+  rows(sc.overrides.size(), [&](size_t i) { return in_ws(kb, sc.overrides[i].newer->ctx); }, [&](size_t i) {
+    const auto& x = sc.overrides[i];
+    return "{\"kind\":\"update\",\"entities\":" + strs(x.ents) + ",\"attribute\":" + q(x.newer->sk.key) + ",\"delta\":" + delta_json(x) + ",\"older\":" + side(x.older) +
+           ",\"newer\":" + side(x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}";
+  }, hard);
+  rows(sc.retractions.size(), [&](size_t i) { return in_ws(kb, sc.retractions[i].newer->ctx); }, [&](size_t i) {
+    const auto& r = sc.retractions[i];
+    return "{\"kind\":\"retraction\",\"entities\":" + strs({r.older->subj, r.older->obj}) + ",\"relation\":" + q(edge_text(*r.older)) +
+           ",\"delta\":{\"reason\":\"polarity\",\"from\":\"positive\",\"to\":\"negative\"},\"older\":" + (r.older_fact ? side(r.older_fact) : ev(*r.older)) +
+           ",\"newer\":" + (r.newer_fact ? side(r.newer_fact) : ev(*r.newer)) + ",\"superseding_commit\":" + q(r.newer->commit) + "}";
+  }, hard);
+  {
+    const auto owners = owner_changes(kb);
+    rows(owners.size(), [&](size_t i) { return in_ws(kb, owners[i].newer->ctx); }, [&](size_t i) {
+      const auto& x = owners[i];
+      return "{\"kind\":\"owner_change\",\"entities\":" + strs({x.newer->obj}) + ",\"delta\":{\"reason\":\"owner\",\"from\":" + q(x.older->subj) + ",\"to\":" + q(x.newer->subj) +
+             "},\"older\":" + ev(*x.older) + ",\"newer\":" + ev(*x.newer) + ",\"superseding_commit\":" + q(x.newer->commit) + "}";
+    }, hard);
+  }
   blk += "]";
   const long after = after_arg.empty() ? 365 : atol(after_arg.c_str());
   const long as_of = as_of_arg.empty() ? newest_day(kb) : day_of(as_of_arg);
   list(",\"soft\":[");
-  if (as_of >= 0)
-    for (auto& x : aging(kb, sc, AsOf(kb, as_of, !as_of_arg.empty()), after))
-      if (in_ws(kb, x.f->ctx)) row("{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}");
+  if (as_of >= 0) {
+    const auto aged = aging(kb, sc, AsOf(kb, as_of, !as_of_arg.empty()), after);
+    rows(aged.size(), [&](size_t i) { return in_ws(kb, aged[i].f->ctx); }, [&](size_t i) {
+      const auto& x = aged[i];
+      return "{\"kind\":\"aging\",\"entities\":" + strs(x.f->ents) + ",\"fact\":" + side(x.f) + ",\"age_days\":" + std::to_string(x.age) + "}";
+    }, row);
+  }
   blk += "],\"cache_invalidations\":" + cache_invalidations_json(kb) + ",\"as_of\":" + (as_of >= 0 ? q(civil_from_days(as_of)) : "null") +
          ",\"stale_after_days\":" + std::to_string(after) + "}";
   out(blk);
@@ -1850,7 +2103,11 @@ struct RStr {
   RStr(const std::string& x) : p(x.empty() ? nullptr : std::make_shared<const std::string>(x)) {}
   RStr(std::string&& x) : p(x.empty() ? nullptr : std::make_shared<const std::string>(std::move(x))) {}
   RStr(const char* x) : RStr(std::string(x)) {}
-  const std::string& str() const { static const std::string none; return p ? *p : none; }
+  const std::string& str() const {
+    if (p) return *p;
+    static actor::Lazy<const std::string> none;
+    return none([] { return std::string(); });
+  }
   operator const std::string&() const { return str(); }
   bool empty() const { return !p || p->empty(); }
 };
@@ -1921,20 +2178,109 @@ struct Guards {
 // What a statement is about beyond its entities: its words without entity names, numbers and the words rules are phrased in.
 // A rule qualifies a claim only when they share such a word ("must not exceed 300 ms" and "latency is 250 ms" share "ms";
 // "Team Beta owns Checkout Service" shares nothing with it).
-std::set<std::string> about_words(const Fact& f) {
-  static const std::set<std::string> stop = {"must", "not", "never", "no", "do", "does", "don't", "should", "shall", "may", "can", "cannot",
+// A word that can say what a statement is about: not a number, nor one of the words rules are phrased in.
+bool about_word(const std::string& w) {
+  static actor::Lazy<const std::set<std::string>> stop_;
+  const std::set<std::string>& stop = stop_([] { return std::set<std::string>{"must", "not", "never", "no", "do", "does", "don't", "should", "shall", "may", "can", "cannot",
                                              "always", "only", "exceed", "exceeds", "below", "above", "under", "over", "within", "at", "most",
                                              "least", "more", "less", "than", "be", "is", "are", "was", "were", "been", "the", "a", "an", "of",
-                                             "to", "in", "on", "for", "with", "by", "and", "or", "it", "its", "now", "keep", "stay", "remain"};
+                                             "to", "in", "on", "for", "with", "by", "and", "or", "it", "its", "now", "keep", "stay", "remain"}; });
+  return !(w.size() < 2 || isdigit((unsigned char)w[0]) || stop.count(w));
+}
+// Without its text: its about-words' hashes, less those of its entities' names.
+std::set<std::string> about_words(const Fact& f) {
   std::set<std::string> names;
-  for (auto& e : f.ents) for (auto& w : words(e)) names.insert(w);
+  for (auto& e : f.ents) for (auto& w : words(e)) names.insert(f.feat ? word_hash(w) : w);
   std::set<std::string> out;
+  if (f.feat) {
+    for (auto& p : f.feat->about) if (!names.count(p.first) && !names.count(p.second)) out.insert(p.second);
+    return out;
+  }
   for (auto& w : words(f.text)) {
+    if (!about_word(w)) continue;
     std::string a = abbr(w);
-    if (w.size() < 2 || isdigit((unsigned char)w[0]) || stop.count(w) || names.count(w) || names.count(a)) continue;
+    if (names.count(w) || names.count(a)) continue;
     out.insert(a);
   }
   return out;
+}
+// A record without its statements' text (2.0). Each statement's claim becomes its wording token ("#" and the FNV-1a 64 of its
+// text), and it gains "features": what the reasoner reads off the text, worked out from it here. They are:
+// - its wording skeleton: the key hashed (it is only compared), its numbers and its negation as they are;
+// - the words it is about, each word's hash (with its abbreviation's, when it has one), when it names entities (a rule
+//   reaches a statement only through its entities);
+// - whether it states a figure, and whether it says it updates one;
+// - the conditions of cached state a change to it touches (touched_conditions), and the word that says it versions what it
+//   feeds (gate_word), when it has them.
+// The summary, questions and warnings are left out. The reasoner reasons over this record as it does over the text, except
+// for searches in the text itself.
+std::string jstr(const J& j);  // src/golden.cpp
+std::vector<std::string> touched_conditions(const std::string& text);  // below: cached and derived state
+std::string gate_word(const std::string& text);                        // below: loops
+std::string textless_record(const std::string& record) {
+  Parser p(record);
+  J r = p.all();
+  if (!p.ok || r.t != 'o') return record;
+  // The summary, questions and warnings are the document's sentences; the reasoner reads none of them.
+  r.o.erase(std::remove_if(r.o.begin(), r.o.end(), [](const std::pair<std::string, J>& kv) { return kv.first == "summary" || kv.first == "questions" || kv.first == "warnings"; }), r.o.end());
+  for (auto& sec : r.o) {
+    if (sec.first != "claims" && sec.first != "decisions" && sec.first != "caveats" && sec.first != "removed") continue;
+    for (auto& c : sec.second.a) {
+      if (c.t != 'o') continue;
+      J* claim = nullptr;
+      for (auto& kv : c.o) if (kv.first == "claim") claim = &kv.second;
+      if (!claim || claim->t != 's' || c.at("features").t == 'o') continue;
+      const std::string text = claim->s;
+      const J& sc = c.at("scope");
+      const Scope scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
+                        sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s};
+      const Skel k = skeleton(text, scope);
+      J f;
+      f.t = 'o';
+      auto str = [](const std::string& v) { J j; j.t = 's'; j.s = v; return j; };
+      auto boo = [](bool v) { J j; j.t = 'b'; j.d = v ? 1 : 0; return j; };
+      f.o.push_back({"sk", str(word_hash(k.key))});
+      f.o.push_back({"nums", str(k.nums)});
+      f.o.push_back({"neg", boo(k.neg)});
+      J about;
+      about.t = 'a';
+      std::set<std::pair<std::string, std::string>> seen;
+      // Only a statement that names entities is ever about anything: a rule reaches a statement through its entities.
+      const bool named = !c.at("entity_ids").a.empty() || !c.at("tags").a.empty();
+      for (auto& w : named ? words(text) : std::vector<std::string>()) {
+        if (!about_word(w)) continue;
+        std::pair<std::string, std::string> h{word_hash(w), word_hash(abbr(w))};
+        if (!seen.insert(h).second) continue;
+        if (h.first == h.second) { about.a.push_back(str(h.first)); continue; }  // a word that is its own abbreviation: one hash
+        J pr;
+        pr.t = 'a';
+        pr.a.push_back(str(h.first));
+        pr.a.push_back(str(h.second));
+        about.a.push_back(std::move(pr));
+      }
+      f.o.push_back({"about", std::move(about)});
+      f.o.push_back({"quant", boo(std::any_of(text.begin(), text.end(), [](char ch) { return isdigit((unsigned char)ch) != 0; }))});
+      f.o.push_back({"upd", boo(update_words(text))});
+      const std::vector<std::string> touch = touched_conditions(text);
+      if (!touch.empty()) {
+        J t;
+        t.t = 'a';
+        for (auto& x : touch) t.a.push_back(str(x));
+        f.o.push_back({"touch", std::move(t)});
+      }
+      const std::string gate = gate_word(text);
+      if (!gate.empty()) f.o.push_back({"gate", str(gate)});
+      claim->s = "#" + word_hash(text);
+      c.o.push_back({"features", std::move(f)});
+    }
+  }
+  return jstr(r);
+}
+// A text as the knowledge reads it: its record, made text-free when the knowledge was (a hypothesis, a rule or a new version
+// meets the statements in the same form).
+std::string analyzed_for(const KB& kb, const std::string& text, const std::string& ref) {
+  const std::string raw = analyze_impl(text, ref);
+  return kb.textless ? textless_record(raw) : raw;
 }
 // (reuses_state_from: state derived from another's carries its problems along)
 bool flows_up(const std::string& p) { return p == "depends_on" || p == "uses" || p == "calls" || p == "reuses_state_from"; }       // problem flows object -> subject
@@ -2120,7 +2466,7 @@ bool shares_words(const Guards& g, const Fact& a, const Fact& b) {
   }
   return false;
 }
-bool quantitative(const Fact& f) { return std::any_of(f.text.begin(), f.text.end(), [](char c) { return isdigit((unsigned char)c); }); }
+bool quantitative(const Fact& f) { return f.feat ? f.feat->quant : std::any_of(f.text.begin(), f.text.end(), [](char c) { return isdigit((unsigned char)c); }); }
 // Whether a guardrail applies to statement f (not the statement itself; a rule only about what f is about) and is new for it:
 // a guardrail counts once per statement (stamped with the statement's generation).
 bool admit(const Guards& g, const Fact& f, char kind, const Fact* x, const Edge* e, int id, unsigned gen) {
@@ -2520,7 +2866,7 @@ std::string rule_build_json(KB& kb, const std::string& arg) {
   while (!slug.empty() && slug.back() == '-') slug.pop_back();
   const std::string ref = "rules/" + (slug.empty() ? std::string("rule") : slug);
   const std::string source = (ws == "main" ? "" : "Workspace: " + ws + "\n") + text + "\n";
-  const std::string rec_json = analyze_impl(source, ref);
+  const std::string rec_json = analyzed_for(kb, source, ref);
   Parser rp(rec_json);
   const J rec = rp.val();
   // How the analyzer read it: the rule statement and its bound.
@@ -2607,7 +2953,7 @@ std::string conflict_history(KB& kb, const std::string& ent_arg) {
   std::vector<std::string> order;  // bucket keys in first-fact order, for a deterministic result
   for (auto& f : kb.facts) {
     if (f.kind == "caveat") continue;
-    if (!f.sk_ok) { f.sk = skeleton(f.text, f.scope); f.sk_ok = true; }
+    if (!f.sk_ok) { f.sk = skel_of(f); f.sk_ok = true; }
     auto& b = buckets[bucket_key(f)];
     if (b.empty()) order.push_back(bucket_key(f));
     b.push_back(&f);
@@ -2918,13 +3264,30 @@ std::vector<std::string> touched_conditions(const std::string& text) {
   if (has_any({" hardware", " gpu", " engine", " h100", " a100", " b200", " runtime"})) m.push_back("hardware");
   return m;
 }
+// The conditions a change from statement a to statement b touches: those either names (read without its text, as its record
+// states them).
+std::vector<std::string> touched_by(const Fact& a, const Fact& b) {
+  if (!a.feat && !b.feat) return touched_conditions(a.text + " " + b.text);
+  const std::vector<std::string> x = a.feat ? a.feat->touch : touched_conditions(a.text), y = b.feat ? b.feat->touch : touched_conditions(b.text);
+  std::vector<std::string> m;
+  for (const char* k : {"model_version", "prefix", "hardware"})
+    if (std::find(x.begin(), x.end(), k) != x.end() || std::find(y.begin(), y.end(), k) != y.end()) m.push_back(k);
+  return m;
+}
+// The word that says a statement about a feedback edge versions what it feeds ("retrained nightly"), or "".
+std::string gate_word(const std::string& text) {
+  const std::string t = " " + lower(text) + " ";
+  for (const char* w : {"retrain", "fine-tun", "nightly", "weekly", "daily", "each release", "every release", "versioned", "next version", "new version", "offline"})
+    if (t.find(w) != std::string::npos) return w;
+  return "";
+}
 struct Change { const Fact* stmt; const Edge* edge; std::string entity, what; std::vector<std::string> touches; };
 // What changed about an entity after record version `after`: updates of its statements, supersessions of it.
 std::vector<Change> changes_after(KB& kb, const std::string& ent, long after) {
   std::vector<Change> out;
   for (auto& o : scan(kb).overrides)
     if (o.newer->seq > after && std::find(o.ents.begin(), o.ents.end(), ent) != o.ents.end())
-      out.push_back({o.newer, nullptr, ent, "\"" + o.older->text + "\" -> \"" + o.newer->text + "\"", touched_conditions(o.older->text + " " + o.newer->text)});
+      out.push_back({o.newer, nullptr, ent, "\"" + o.older->text + "\" -> \"" + o.newer->text + "\"", touched_by(*o.older, *o.newer)});
   for (auto& e : kb.edges)
     if (e.pred == "supersedes" && e.obj == ent && e.seq > after && walkable(kb, e))
       out.push_back({nullptr, &e, ent, e.subj + " supersedes " + e.obj, {"model_version", "prefix", "hardware"}});
@@ -3163,9 +3526,8 @@ std::vector<Loop> feedback_loops(KB& kb) {
     std::string gate;
     for (const Edge* e : l.feeds) {
       auto it = stmt.find(e->source + "\x1f" + e->id);
-      const std::string t = it == stmt.end() ? "" : " " + lower(it->second->text) + " ";
-      for (const char* w : {"retrain", "fine-tun", "nightly", "weekly", "daily", "each release", "every release", "versioned", "next version", "new version", "offline"})
-        if (t.find(w) != std::string::npos) { gate = "\"" + it->second->text + "\" versions the feedback (" + std::string(w) + ")"; break; }
+      const std::string w = it == stmt.end() ? "" : it->second->feat ? it->second->feat->gate : gate_word(it->second->text);
+      if (!w.empty()) gate = "\"" + it->second->text + "\" versions the feedback (" + w + ")";
       if (gate.empty()) { auto v = kb.versions.find(e->obj); if (v != kb.versions.end() && !v->second.empty()) gate = e->obj + " is versioned (" + join(v->second, ", ") + ")"; }
       if (!gate.empty()) break;
     }
@@ -3474,7 +3836,7 @@ std::string diff_conf_key(const Conf& c) {
 uint32_t delta_rule(uint32_t x) { return (x & 0x7f) != 0; }
 std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (auto* st : {&A, &B})
-    actor::parallel_for(st->facts.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Fact* f = st->facts[i]; if (!f->sk_ok) { f->sk = skeleton(f->text, f->scope); f->sk_ok = true; } } });
+    actor::parallel_for(st->facts.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Fact* f = st->facts[i]; if (!f->sk_ok) { f->sk = skel_of(*f); f->sk_ok = true; } } });
   auto id_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + f->text; };
   auto sk_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + bucket_key(*f); };
   std::map<std::string, std::vector<const Fact*>> in_b;
@@ -3662,6 +4024,22 @@ std::string kb_diff(KB& kb, const std::string& from, const std::string& to) {
 // statement also carries effective_confidence, superseded_by and conflicts_with whatever the filters, and every relation
 // retracted_by, so no result is read without them. An unknown key is an error, so a typo never silently selects everything.
 bool fold_has(const std::string& hay, const std::string& needle) { return lower(hay).find(lower(needle)) != std::string::npos; }
+// A statement's text contains `needle` (any case). Read without its text (2.0), it has each of the needle's words that can say
+// what a statement is about, by hash (the words it is about, its entities' names among them, each also as its abbreviation's
+// expansion): whole words, not parts of words, and only in a statement that names entities. A needle with no such word
+// matches no statement read without its text.
+bool text_has(const Fact& f, const std::string& needle) {
+  if (!f.feat) return fold_has(f.text, needle);
+  bool any = false;
+  for (auto& w : words(needle)) {
+    if (!about_word(w)) continue;
+    any = true;
+    const std::string h = word_hash(w), a = word_hash(abbr(w));
+    if (!std::any_of(f.feat->about.begin(), f.feat->about.end(), [&](const std::pair<std::string, std::string>& p) { return p.first == h || p.second == h || p.first == a || p.second == a; }))
+      return false;
+  }
+  return any;
+}
 // The end of a time window: "2025-Q3" ends 2025-10-01, "2025-03" 2025-04-01, "2025" 2026-01-01, "a..b" when b ends, "a.." never.
 long window_end(const std::string& w) {
   size_t dots = w.find("..");
@@ -3716,15 +4094,18 @@ void select_out(KB& kb, const std::string& spec_arg, const JOut& sink, const JOu
   Parser parser(spec);
   const J j = parser.all();
   if (j.t != 'o' || !parser.ok) return sink("{\"error\":\"bad filter\"}");
-  static const std::set<std::string> fact_only = {"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
+  static actor::Lazy<const std::set<std::string>> fact_only_;
+  const std::set<std::string>& fact_only = fact_only_([] { return std::set<std::string>{"scope", "unscoped", "min_effective_confidence", "effective_confidence_below", "qualified", "has_conflict",
                                                   "conflict_type", "conflict_status", "superseded", "outdated", "grounded", "standard",
-                                                  "violates_rule", "expired", "aging", "budget_risk", "evidence", "optimization"};
-  static const std::set<std::string> edge_only = {"stale_dependency", "stale_cache"};
-  static const std::set<std::string> keys = {"entity", "ids", "kind", "predicate", "modality", "polarity", "source", "text", "workspace", "min_confidence", "min_effective_confidence",
+                                                  "violates_rule", "expired", "aging", "budget_risk", "evidence", "optimization"}; });
+  static actor::Lazy<const std::set<std::string>> edge_only_;
+  const std::set<std::string>& edge_only = edge_only_([] { return std::set<std::string>{"stale_dependency", "stale_cache"}; });
+  static actor::Lazy<const std::set<std::string>> keys_;
+  const std::set<std::string>& keys = keys_([] { return std::set<std::string>{"entity", "ids", "kind", "predicate", "modality", "polarity", "source", "text", "workspace", "min_confidence", "min_effective_confidence",
                                              "effective_confidence_below", "qualified", "grounded", "actor", "actor_role", "standard", "has_conflict", "conflict_type",
                                              "conflict_status", "superseded", "outdated", "violates_rule", "expired", "aging", "stale_after_days", "date",
                                              "stale_dependency", "scope", "unscoped", "as_of", "added_between", "reachable_from", "limit", "context",
-                                             "budget_risk", "evidence", "optimization", "stale_cache"};
+                                             "budget_risk", "evidence", "optimization", "stale_cache"}; });
   bool want_facts = true, want_edges = true;
   for (auto& kv : j.o) {
     if (!keys.count(kv.first)) return sink("{\"error\":\"unknown filter\",\"key\":" + q(kv.first) + "}");
@@ -3855,7 +4236,7 @@ void select_out(KB& kb, const std::string& spec_arg, const JOut& sink, const JOu
       if (!pol.empty()) { if ((pol == "negative") != !f->negation.empty()) return 0; why.push_back("polarity " + pol + (f->negation.empty() ? "" : " (" + f->negation + ")")); }
       if (j.at("source").t == 's') { if (f->source != j.at("source").s) return 0; why.push_back("source " + f->source); }
       if (!ctxs.empty()) { if (!ctxs.count(f->ctx)) return 0; why.push_back("context " + f->ctx); }
-      if (j.at("text").t == 's') { if (!fold_has(f->text, j.at("text").s)) return 0; why.push_back("text contains \"" + j.at("text").s + "\""); }
+      if (j.at("text").t == 's') { if (!text_has(*f, j.at("text").s)) return 0; why.push_back(std::string(f->feat ? "words " : "text contains ") + "\"" + j.at("text").s + "\""); }
       if (j.at("min_confidence").t == 'd') { if (f->conf + 1e-9 < j.at("min_confidence").d) return 0; why.push_back("confidence " + num(f->conf) + " >= " + num(j.at("min_confidence").d)); }
       if (j.at("unscoped").t == 'b') { if ((scope_json(f->scope) == "{}") != (j.at("unscoped").d != 0)) return 0; why.push_back(j.at("unscoped").d != 0 ? "no scope" : "scope " + scope_json(f->scope)); }
       const J& sco = j.at("scope");
@@ -4356,7 +4737,7 @@ std::string rule_check(KB& kb, const std::string& statement) {
   KB k = kb;
   const std::string ref = "\x1fhypothesis";
   const std::string text = (kb.active_ws != "main" && kb.active_ws != "*" ? "Workspace: " + kb.active_ws + "\n" : "") + statement;
-  const std::string raw = analyze_impl(text, ref);
+  const std::string raw = analyzed_for(kb, text, ref);
   Parser p(raw);
   J rec = p.all();
   if (rec.t != 'o' || !p.ok) return "{\"error\":\"bad record\"}";
@@ -4497,9 +4878,10 @@ std::string ask(KB& kb, const std::string& question) {
         for (auto& e : c.ents) if (upset.count(e)) cond[e]["open conflict"].push_back(c.b ? "\"" + c.a->text + "\" vs \"" + c.b->text + "\"" : c.ents[0] + " contradicts " + c.ents.back());
     }
     if (c_cav) {
-      static const std::set<std::string> stop = {"which", "active", "decisions", "decision", "claims", "statements", "source", "sources", "rely", "relies", "relying",
+      static actor::Lazy<const std::set<std::string>> stop_;
+      const std::set<std::string>& stop = stop_([] { return std::set<std::string>{"which", "active", "decisions", "decision", "claims", "statements", "source", "sources", "rely", "relies", "relying",
                                                  "depend", "depends", "based", "built", "anything", "something", "caveat", "caveats", "conflict", "conflicts",
-                                                 "current", "standing", "there", "their", "about", "service", "without"};
+                                                 "current", "standing", "there", "their", "about", "service", "without"}; });
       std::vector<std::string> terms;
       const std::string en = " " + norm(ent) + " ";
       for (auto& w : words(lq)) if (w.size() >= 5 && !stop.count(w) && en.find(" " + w + " ") == std::string::npos) terms.push_back(w);
@@ -4507,7 +4889,7 @@ std::string ask(KB& kb, const std::string& question) {
       for (auto& f : kb.facts) {
         if (!f.current || f.kind != "caveat" || !in_ws(kb, f.ctx)) continue;
         bool named = terms.empty();
-        for (auto& t : terms) named = named || lower(f.text).find(t.substr(0, t.size() - 1)) != std::string::npos;  // "skewed" names "skew..."
+        for (auto& t : terms) named = named || (f.feat ? text_has(f, t) : lower(f.text).find(t.substr(0, t.size() - 1)) != std::string::npos);  // "skewed" names "skew..."
         if (!named) continue;
         for (auto& e : f.ents) if (upset.count(e)) cond[e]["caveat"].push_back("\"" + f.text + "\" [" + f.source + "]");
       }
@@ -4956,11 +5338,12 @@ std::vector<std::string> split(const std::string& s, size_t limit) {
 
 
 // ---- parallel ingest pipeline and performance diagnostics ----
-struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; };
+struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; bool textless = false; };
 void ingest_one(void* ctx, uintptr_t i, uintptr_t) {
   IngestJob& j = *(IngestJob*)ctx;
   const auto& d = (*j.docs)[i];
   (*j.json)[i] = analyze_impl(d[3], d[0]);
+  if (j.textless) (*j.json)[i] = textless_record((*j.json)[i]);
   Parser p((*j.json)[i]);
   (*j.parsed)[i] = p.val();
 }
@@ -4977,7 +5360,7 @@ std::string ingest_batch(KB& kb, const std::string& arg) {
   }
   std::vector<std::string> json(docs.size());
   std::vector<J> parsed(docs.size());
-  IngestJob job{&docs, &json, &parsed};
+  IngestJob job{&docs, &json, &parsed, kb.textless};
   {
     Timer t("ingest.analyze");
     actor::parallel_for(docs.size(), 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) ingest_one(&job, i, 0); });
@@ -5128,7 +5511,7 @@ std::string bench(int n) {
     auto& st = actor::stats();
     uint64_t m0 = st.sent, r0 = st.cas_retries, s0 = st.spins, h0 = st.helped, l0 = st.launches, c0 = st.chunks;
     changed(kb);
-    for (auto& f : kb.facts) f.sk_ok = false;  // both modes start cold
+    for (auto& f : kb.facts) f.sk_ok = f.feat != nullptr;  // both modes start cold
     auto t0 = std::chrono::steady_clock::now();
     size_t nc = conflicts(kb).size();
     auto reach = traverse(kb, "N0", "depends_on", "out", 1000000);
@@ -5157,8 +5540,6 @@ std::string bench(int n) {
 std::string demo_json();
 // Capsules (src/capsule.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
 std::string capsule_op(const std::string& op, const std::string& arg);
-// Micro-programs (src/mmprog.cpp, included after engine.cpp): mmprog.* ops.
-std::string mmprog_op(const std::string& op, const std::string& arg);
 std::string synprog_op(const std::string& op, const std::string& arg);  // src/synaptic.cpp
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
@@ -5226,7 +5607,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     // add: commit \t time \t record-json     ingest: ref \t commit \t time \t raw-text (analyzed here, then added)
     auto v = A(op == "add" ? 3 : 4, op == "add" ? 3 : 4);
     std::string rec;
-    { Timer t("ingest.analyze"); rec = op == "add" ? v[2] : analyze_impl(v[3], v[0]); }
+    { Timer t("ingest.analyze"); rec = op == "add" ? v[2] : analyzed_for(*kb, v[3], v[0]); }
     Timer t("ingest.add");
     Parser p(rec);
     J j = p.all();
@@ -5236,14 +5617,13 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
   if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
-  if (op.rfind("mmprog.", 0) == 0) return mmprog_op(op, arg);
   if (op.rfind("synprog.", 0) == 0) return synprog_op(op, arg);
   if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"snapshot\":1,\"mmprog\":" + std::to_string(kMmprogVersion) + ",\"synprog\":" + std::to_string(kSynprogVersion) + "}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"synprog\":" + std::to_string(kSynprogVersion) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities
@@ -5359,7 +5739,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
     g_fork = g_kb; g_has_fork = true;
     long t = 0;
     for (auto& kv : g_fork.vers) for (auto& ver : kv.second) t = std::max(t, ver.time);
-    const std::string raw = analyze_impl(text, ref);
+    const std::string raw = analyzed_for(g_fork, text, ref);
     Parser p(raw);
     J rec = p.all();
     std::string out;

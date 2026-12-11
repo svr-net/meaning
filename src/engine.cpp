@@ -28,10 +28,11 @@ const char* mode_name(Mode m) { return m == QPU ? "qpu" : m == PARITY ? "parity"
 
 // The ops a session runs in its mode: those that read the knowledge (on main, or under fork. on the fork).
 bool routable(const std::string& op) {
-  static const std::set<std::string> ops = {"stats", "contexts", "query", "entity", "history", "diff", "supersessions", "caveats", "qualify", "conflicts",
+  static actor::Lazy<const std::set<std::string>> ops_;
+  const std::set<std::string>& ops = ops_([] { return std::set<std::string>{"stats", "contexts", "query", "entity", "history", "diff", "supersessions", "caveats", "qualify", "conflicts",
                                             "conflicts.history", "rule_violations", "rule.build", "rule_check", "impact.invalidate", "traverse", "impact",
                                             "traverse.compact", "impact.compact", "impact.report", "budgets", "tradeoffs", "caches", "graph", "loops", "ask",
-                                            "explain", "select", "audit", "violations", "violations.resolved", "counterfactual"};
+                                            "explain", "select", "audit", "violations", "violations.resolved", "counterfactual"}; });
   return ops.count(op.rfind("fork.", 0) == 0 ? op.substr(5) : op) > 0;
 }
 
@@ -104,7 +105,7 @@ struct Session {
   std::string label;
 };
 Session S;
-std::string g_begin_arg;  // the last engine.begin, so a pause (src/mmprog.cpp) can open the same session again
+std::string g_begin_arg;  // the last engine.begin, so a pause can open the same session again
 
 // Plans by spec and knowledge, across sessions: re-rendering a panel reuses its plan and its readback.
 std::map<std::string, std::shared_ptr<PlanRun>> g_runs;
@@ -281,7 +282,8 @@ void diff_paths(const J& a, const J& b, const std::string& path, std::vector<std
   if (a.t == 'o') {
     std::map<std::string, const J*> bm;
     for (auto& [k, v] : b.o) bm.emplace(k, &v);
-    static const J none;
+    static actor::Lazy<const J> none_;
+    const J& none = none_([] { return J(); });
     for (auto& [k, v] : a.o) { auto it = bm.find(k); diff_paths(v, it == bm.end() ? none : *it->second, path + "." + k, out, limit); }
     for (auto& [k, v] : b.o) if (a.at(k.c_str()).t == 'n' && v.t != 'n') { bool has = false; for (auto& x : a.o) has = has || x.first == k; if (!has) diff_paths(none, v, path + "." + k, out, limit); }
     return;
@@ -295,7 +297,8 @@ void diff_paths(const J& a, const J& b, const std::string& path, std::vector<std
 }
 // Citations: every source, commit, span and capsule an answer names, as a sorted list.
 void citations(const J& j, std::vector<std::string>& out) {
-  static const std::set<std::string> keys = {"source_ref", "source", "source_id", "commit", "commit_sha", "span", "provenance", "capsule_id", "record_id"};
+  static actor::Lazy<const std::set<std::string>> keys_;
+  const std::set<std::string>& keys = keys_([] { return std::set<std::string>{"source_ref", "source", "source_id", "commit", "commit_sha", "span", "provenance", "capsule_id", "record_id"}; });
   if (j.t == 'a') for (auto& x : j.a) citations(x, out);
   if (j.t == 'o')
     for (auto& [k, v] : j.o) {

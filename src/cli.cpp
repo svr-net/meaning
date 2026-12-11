@@ -1,63 +1,54 @@
 // meaning-cli: the page's git store and reasoner from a shell, natively (the same C++ as the wasm build, linked with libgit2).
-// The repository is a plain git directory, so it can be inspected, pushed and pulled with git itself; a snapshot (export /
-// import) moves knowledge between it and the page. Build: make cli LIBGIT2=<native libgit2 prefix>.
+// The repository is a plain git directory that holds one synaptic program per branch (src/store.cpp), so it can be inspected,
+// pushed and pulled with git itself. Build: make cli LIBGIT2=<native libgit2 prefix>.
 //
-//   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] COMMAND [ARGS]
-//     --version                the release, analyzer, record schema and snapshot format
-//     put REF [FILE]           store a source (FILE, or stdin); prints the commit or "unchanged"
-//     get REF | source REF     the latest analysis (JSON) / the raw source
-//     list                     every source's latest analysis, one JSON per line
-//     log REF                  versions of a source, newest first: "<commit> <unix time>"
-//     reanalyze [REF]          re-run this analyzer over stored sources (one commit, not a version)
-//     export [FILE]            the branch as a snapshot (JSON Lines; stdout without FILE)
-//     import [FILE]            replay a snapshot's versions onto the branch (FILE, or stdin)
+//   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--key FILE] [--trust KEYS] COMMAND [ARGS]
+//     --key FILE               sign every directory run this command writes with the Ed25519 key in FILE (as keygen writes
+//                              it); default $MEANING_KEY, else runs are unsigned
+//     --trust KEYS             the public keys (hex, separated by commas; or a file of them) trusted to sign runs: chain
+//                              reports a run signed by any other key; default $MEANING_TRUST
+//     --version                the release, analyzer, record schema and program format
+//     keygen [FILE]            a new Ed25519 key: its secret seed written to FILE (mode 0600, never over a file), or printed
+//                              with the public key when no FILE is given
+//     chain [--require-signed] the branch's chain checked whole: every run's link, every signature, every shard's blobs
+//                              against what the runs recorded; who signed what (JSON); exit 1 unless it holds
+//     put REF [FILE]           compile a source (FILE, or stdin) into the branch's program; prints the version or "unchanged"
+//     get REF                  the source's latest register, with its statement table (JSON)
+//     list                     every source's latest register, one JSON per line
+//     log REF                  versions of a source, newest first: "<version> <unix time>"
+//     import [FILE]            a program (.synprog, base64 or envelope) onto the branch: an empty one, or one it extends
+//     migrate                  compile a 1.x branch (sources and records as files) into a program
 //     branches | branch NAME [FROM] | delete-branch NAME
 //     whatif NAME | merge NAME [--force]
-//     reason OP [ARG...]       any reasoner op (as reason(op, ...args) on the page) over the branch's history
+//     reason OP [ARG...]       any reasoner op (as reason(op, ...args) on the page) over the branch's knowledge
 //     ask QUESTION...          reason ask, with the words joined
-//     capsules [--wire] [FILE] every version on the branch as capsules: JSON Lines, or the binary wire format (a packed list)
-//     capsule-check            round-trip every version through both encodings and check the rehydrated reasoning
-//     rehydrate FILE           read capsules (JSON Lines, wire, or base64 wire lines), verify each, print each record exactly
-//     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON), or the benchmark suite; capsule
-//                              circuits run the branch's capsules
-//     mmprog SUB ...           meaning micro-programs (src/mmprog.cpp): .mmprog bytecode, or its JSON envelope with --json
-//       export [--profile lossless-full|micro-compact] [--at COMMIT] [--since COMMIT | --base FILE] [--no-deflate] [--json] [FILE]
-//                              the branch as a program (a delta with --since or --base); with FILE, prints its telemetry
-//       import [--base FILE] [FILE]   replay a lossless-full program's versions onto the branch (idempotent; rolled back on failure)
-//       inspect [--base FILE] FILE    header, telemetry, capsules and the first ops disassembled
-//       run MODE [--base FILE] FILE   re-execute in classical | qpu | parity | all; exit 1 unless every mode matches
-//       delta BASE TARGET [FILE] | apply BASE DELTA [FILE]   make or apply a delta program
-//       demo                   the self-check over the demo's versions (round trips, profiles, deltas, errors, parity)
-//     synprog SUB ...          synaptic micro-programs (src/synaptic.cpp): .synprog bytecode, or its JSON envelope with --json
-//       export [--profile lossless-full|synaptic-compact] [--at COMMIT] [--append FILE] [--no-deflate] [--json] [CODEC] [--compare] [FILE]
-//                              the branch as a program grown one segment per commit (with --append, FILE's program grown
-//                              by the commits it does not have: its bytes unchanged). CODEC (format 3; each the profile's
-//                              default when absent): --single-witness group_all|compact_single_witness, --frames
-//                              keep_frames|intern_templates|drop_frames, --derived materialize|rebuild, --tables inline|interned.
-//                              --compare adds the program's bytes against the raw text, .mmprog and micro-compact
-//       append FILE [OUT]      the same, written back to FILE (or OUT); nothing new is a no-op
-//       import [FILE]          replay a lossless-full program's versions onto the branch (idempotent; rolled back on failure)
-//       inspect FILE | verify FILE   header, segments, telemetry (meaning groups, witnesses) and ops | each source and
-//                              witness span against the branch, and parity
+//     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON; "program" runs the branch's program's
+//                              circuits), or the benchmark suite
+//     synprog SUB ...          synaptic programs (src/synaptic.cpp): .synprog bytecode, or its JSON envelope with --json
+//       export [--at VERSION] [--json] [FILE]   the branch's program as the store holds it
+//       import [FILE]          as import above
+//       inspect FILE | verify FILE   header, segments, telemetry (meaning groups, witnesses) and ops | its segments against
+//                              the branch's, and parity
 //       run MODE [--max-pipeline-bytes N] FILE   every commit's passes in classical | qpu | parity | all; exit 1 unless all match
 //       parity FILE            run parity FILE
 //       demo | stress [ENTITIES]   the self-check over the demo | bounded dispatch at scale
-//       codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]   every codec variant over the same versions:
-//                              bytes and ratios, records, round trip and parity; exit 1 unless all hold
-//     ingest --out FILE | --store [--commit-bytes N] [--out FILE]  [--index FILE] [--wire] [--rows] [--ref R] [--commit C]
-//            [--time T] [--max-segment N] [--batch N] [FILE...|-]
-//                              stream documents into capsules in bounded memory (src/stream.cpp): each FILE (or stdin) is
-//                              read 64 KiB at a time, cut into parts of at most N bytes (65536) at the best boundary, each
-//                              part analysed and made a capsule, written to --out as it is made (JSON Lines, or base64 wire
-//                              lines with --wire); --index gets a line per part (its place in its document) and per document
-//                              (bytes, lines, parts, SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's
-//                              /rows or /filter) and each row's text a document, R/<row_idx>. No store is opened, unless:
-//       --store [--commit-bytes N]   each part goes into the repository as a version of its own ref (its bytes and record,
-//                              the files a put writes), committed together every N bytes of text (64 MiB) and at the end;
-//                              --out (optional) then gets the parts' capsules made with their commits (those `capsules` gives,
-//                              in the parts' order), and --index each part's commit
+//       codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]   every codec variant over the same versions: bytes and
+//                              ratios, records, round trip and parity; exit 1 unless all hold
+//     ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]
+//            [--max-segment N] [--batch N] [FILE...|-]
+//                              stream documents in bounded memory (src/stream.cpp): each FILE (or stdin) is read 64 KiB at a
+//                              time, cut into parts of at most N bytes (65536) at the best boundary and each part analysed;
+//                              --index gets a line per part (its place in its document) and per document (bytes, lines,
+//                              parts, SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows or
+//                              /filter) and each row's text a document, R/<row_idx>.
+//       --store [--commit-bytes N] [--shard-bytes N]   each part is compiled into the branch's program as a version of its
+//                              own ref, a commit every N bytes of text (64 MiB) and at the end; a new source goes to the
+//                              newest shard until it has taken --shard-bytes of sources (32 MiB), then to a new shard, and a
+//                              commit adds to one shard; --index gets each part's version
+//       --out FILE             no store: each part made a capsule, written as it is made (JSON Lines, or base64 wire lines
+//                              with --wire)
 //     verify-capsules FILE     a capsule stream (JSON Lines or base64 wire lines) read a line at a time, each capsule verified
-//                              (its record against its record id, and the capsule against what the record encodes to)
+//     rehydrate FILE           read capsules (JSON Lines, wire, or base64 wire lines), verify each, print each record exactly
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -66,21 +57,16 @@
 
 namespace cli {
 const char* kUsage =
-    "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] COMMAND [ARGS]\n"
-    "commands: put REF [FILE] | get REF | source REF | list | log REF | reanalyze [REF] | export [FILE] | import [FILE]\n"
+    "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n"
+    "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate | keygen [FILE] | chain [--require-signed]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
-    "          reason OP [ARG...] | ask QUESTION...\n"
-    "          capsules [--wire] [FILE] | capsule-check | rehydrate FILE | qpu SPEC | qpu-bench\n"
-    "          mmprog export [--profile P] [--at C] [--since C | --base F] [--no-deflate] [--json] [FILE]\n"
-    "          mmprog import [--base F] [FILE] | mmprog inspect [--base F] FILE | mmprog run MODE [--base F] FILE\n"
-    "          mmprog delta BASE TARGET [FILE] | mmprog apply BASE DELTA [FILE] | mmprog demo\n"
-    "          synprog export [--profile P] [--at C] [--append F] [--no-deflate] [--json] [--single-witness S] [--frames F] [--derived D]\n"
-    "                         [--tables T] [--compare] [FILE] | synprog append FILE [OUT]\n"
-    "          synprog import [FILE] | synprog inspect FILE | synprog verify FILE | synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE\n"
-    "          synprog demo | synprog stress [ENTITIES] | synprog codecs [demo|stress [ENTITIES]|branch] [--no-runs] [--variants A,B]\n"
-    "          ingest --out FILE | --store [--commit-bytes N] [--out FILE] [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]\n"
+    "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
+    "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
+    "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
+    "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
+    "          ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]\n"
     "                 [--max-segment N] [--batch N] [FILE...|-]\n"
-    "          verify-capsules FILE\n";
+    "          verify-capsules FILE | rehydrate FILE\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -99,114 +85,17 @@ bool write_file(const std::string& path, const std::string& data) {
   return fclose(f) == 0 && ok;
 }
 
-// `meaning-cli mmprog ...` on the open store (see the header). Programs are read as .mmprog bytes, base64 or an envelope.
-int mmprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
-  const std::string sub = a[0];
-  std::vector<std::string> pos;
-  std::string profile, at, since, base_file;
-  bool as_json = false, deflate = true;
-  for (size_t i = 1; i < a.size(); i++) {
-    const std::string& x = a[i];
-    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--since" ? &since : x == "--base" ? &base_file : nullptr;
-    if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
-    else if (x == "--json") as_json = true;
-    else if (x == "--no-deflate") deflate = false;
-    else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
-    else pos.push_back(x);
-  }
-  std::string base;
-  if (!base_file.empty() && !read_file(base_file, base)) { err = "cannot read " + base_file; return 1; }
-  auto program = [&](const std::string& path, std::string& wire) {  // a program file as .mmprog bytes
-    std::string data, why;
-    if (path == "-") data = input();
-    else if (!read_file(path, data)) { err = "cannot read " + path; return false; }
-    if (!mm::read_any(data, wire, why)) { err = path + ": " + why; return false; }
-    return true;
-  };
-  auto feed_base = [&]() {  // the --base program, for the next export or import
-    if (base.empty()) return true;
-    store_import_begin();
-    store_put_chunk(base.data(), (int)base.size());
-    if (store_mmprog_base() < 0) { err = store_error(); return false; }
-    return true;
-  };
-  // An envelope as the program's bytes (the envelope itself with --json), to FILE (pos[file_at]) or stdout; with FILE, the
-  // telemetry is printed.
-  auto emit = [&](const std::string& env, size_t file_at) {
-    Parser p(env);
-    const J j = p.all();
-    if (!p.ok || j.t != 'o') { err = "not an envelope"; return 1; }
-    if (j.at("error").t == 's') { err = j.at("error").s; return 1; }
-    std::string bytes = env + "\n";
-    if (!as_json && !cap::unb64(j.at("program").s, bytes)) { err = "the envelope's program is not base64"; return 1; }
-    if (pos.size() <= file_at) { out = bytes; return 0; }
-    if (!write_file(pos[file_at], bytes)) { err = "cannot write " + pos[file_at]; return 1; }
-    const size_t t = env.find("\"telemetry\":"), e = env.find(",\"program\":\"");
-    out = "wrote " + std::to_string(bytes.size()) + " bytes to " + pos[file_at] + "\n" + (t != std::string::npos && e != std::string::npos && e > t ? env.substr(t + 12, e - t - 12) + "\n" : "");
-    return 0;
-  };
-  if (sub == "export" && pos.size() <= 1) {
-    if (!since.empty() && !base.empty()) { err = "give --since or --base, not both"; return 2; }
-    if (!profile.empty() && profile != "lossless-full" && profile != "micro-compact") { err = "--profile is lossless-full or micro-compact"; return 2; }
-    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false");
-    if (!profile.empty()) spec += ",\"profile\":" + q(profile);
-    if (!at.empty()) spec += ",\"at\":" + q(at);
-    if (!since.empty()) spec += ",\"since\":" + q(since);
-    if (!base.empty()) spec += ",\"delta\":true";
-    spec += "}";
-    if (!feed_base()) return 1;
-    const char* r = store_mmprog_export(spec.c_str());
-    if (!r) { err = store_error(); return 1; }
-    return emit(r, 0);
-  }
-  if (sub == "import" && pos.size() <= 1) {
-    std::string data;
-    if (pos.empty() || pos[0] == "-") data = input();
-    else if (!read_file(pos[0], data)) { err = "cannot read " + pos[0]; return 1; }
-    if (!feed_base()) return 1;
-    store_import_begin();
-    store_put_chunk(data.data(), (int)data.size());
-    const char* r = store_import_end();
-    if (!r) { err = store_error(); return 1; }
-    out = std::string(r) + "\n";
-    return 0;
-  }
-  if ((sub == "inspect" && pos.size() == 1) || (sub == "run" && pos.size() == 2)) {
-    std::string wire;
-    if (!program(pos.back(), wire)) return 1;
-    out = (sub == "run" ? mm::run_json(pos[0], wire, base) : mm::inspect_json(wire, base, 64)) + "\n";
-    if (out.compare(0, 9, "{\"error\":") == 0) { err = out.substr(0, out.size() - 1); out.clear(); return 1; }
-    const std::string ok_end = "\"match\":true}\n";
-    return sub == "run" && (out.size() < ok_end.size() || out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) != 0) ? 1 : 0;
-  }
-  if ((sub == "delta" || sub == "apply") && (pos.size() == 2 || pos.size() == 3)) {
-    std::string b, t;
-    if (!program(pos[0], b) || !program(pos[1], t)) return 1;
-    return emit(reason_impl("mmprog." + sub, cap::b64(b) + "\t" + cap::b64(t)), 2);
-  }
-  if (sub == "demo" && pos.empty()) {
-    out = reason_impl("mmprog.demo", "") + "\n";
-    return out.size() > 11 && out.compare(out.size() - 11, 11, "\"ok\":true}\n") == 0 ? 0 : 1;
-  }
-  err = "bad mmprog command or arguments: " + sub + "\n" + kUsage;
-  return 2;
-}
-
 // `meaning-cli synprog ...` on the open store (see the header). Programs are read as .synprog bytes, base64 or an envelope.
 int synprog(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const std::string sub = a[0];
   std::vector<std::string> pos;
-  std::string profile, at, append_file, pipe_cap, single, frames, derived, tables, variants;
-  bool as_json = false, deflate = true, compare = false, runs = true;
+  std::string profile, at, pipe_cap, variants, shard;
+  bool as_json = false, runs = true;
   for (size_t i = 1; i < a.size(); i++) {
     const std::string& x = a[i];
-    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--append" ? &append_file : x == "--max-pipeline-bytes" ? &pipe_cap :
-                       x == "--single-witness" ? &single : x == "--frames" ? &frames : x == "--derived" ? &derived : x == "--tables" ? &tables :
-                       x == "--variants" ? &variants : nullptr;
+    std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--max-pipeline-bytes" ? &pipe_cap : x == "--variants" ? &variants : x == "--shard" ? &shard : nullptr;
     if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
     else if (x == "--json") as_json = true;
-    else if (x == "--no-deflate") deflate = false;
-    else if (x == "--compare") compare = true;
     else if (x == "--no-runs") runs = false;
     else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
     else pos.push_back(x);
@@ -227,9 +116,7 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     if (file.empty()) { out = bytes; return 0; }
     if (!write_file(file, bytes)) { err = "cannot write " + file; return 1; }
     const size_t t = env.find("\"telemetry\":"), e = env.find(",\"program\":\"");
-    std::string extra;
-    for (const char* k : {"appended_commits", "appended_bytes"}) if (j.at(k).t == 'd') extra += std::string(extra.empty() ? "" : ", ") + k + " " + jstr(j.at(k));
-    out = "wrote " + std::to_string(bytes.size()) + " bytes to " + file + (extra.empty() ? "" : " (" + extra + ")") + "\n" +
+    out = "wrote " + std::to_string(bytes.size()) + " bytes to " + file + " (version " + j.at("head").s + ")\n" +
           (t != std::string::npos && e != std::string::npos && e > t ? env.substr(t + 12, e - t - 12) + "\n" : "");
     return 0;
   };
@@ -242,52 +129,30 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     const std::string ok_end = (op == "verify" ? "\"ok\":true}\n" : "\"match\":true}\n");
     return op == "inspect" || (out.size() >= ok_end.size() && out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) == 0) ? 0 : 1;
   };
-  // The codec options as spec fields (the engine checks their values).
-  std::string codec_spec;
-  for (auto& kv : std::vector<std::pair<const char*, const std::string*>>{{"single_witness", &single}, {"frames", &frames}, {"derived", &derived}, {"tables", &tables}})
-    if (!kv.second->empty()) codec_spec += std::string(",\"") + kv.first + "\":" + q(*kv.second);
   if (sub == "codecs" && pos.size() <= 2) {
     const std::string src = pos.empty() ? "demo" : pos[0];
-    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false") + ",\"runs\":" + (runs ? "true" : "false");
+    std::string spec = std::string("{\"runs\":") + (runs ? "true" : "false");
     if (!variants.empty()) {
       spec += ",\"variants\":[";
       size_t n = 0;
       for (size_t b = 0, e; b <= variants.size(); b = e + 1) { e = variants.find(',', b); if (e == std::string::npos) e = variants.size(); if (e > b) spec += (n++ ? "," : "") + q(variants.substr(b, e - b)); }
       spec += "]";
     }
-    if (src == "branch") {
-      if (pos.size() > 1) { err = "bad synprog command or arguments: codecs branch takes no count\n" + std::string(kUsage); return 2; }
-      if (!at.empty()) spec += ",\"at\":" + q(at);
-      const char* r = store_synprog_codecs((spec + "}").c_str());
-      if (!r) { err = store_error(); return 1; }
-      out = std::string(r) + "\n";
-    } else if (src == "demo" || src == "stress") {
+    if (src == "demo" || src == "stress") {
       if (src == "stress") spec += ",\"source\":\"stress\"" + (pos.size() > 1 ? ",\"entities\":" + std::to_string(atoi(pos[1].c_str())) : std::string());
       else if (pos.size() > 1) { err = "bad synprog command or arguments: codecs demo takes no count\n" + std::string(kUsage); return 2; }
       out = reason_impl("synprog.codecs", spec + "}") + "\n";
       if (out.compare(0, 9, "{\"error\":") == 0) { err = out.substr(0, out.size() - 1); out.clear(); return 1; }
-    } else { err = "synprog codecs takes demo, stress [ENTITIES] or branch\n" + std::string(kUsage); return 2; }
+    } else { err = "synprog codecs takes demo or stress [ENTITIES] (the store holds no text to compile variants from)\n" + std::string(kUsage); return 2; }
     return out.size() > 11 && out.compare(out.size() - 11, 11, "\"ok\":true}\n") == 0 ? 0 : 1;
   }
-  if ((sub == "export" && pos.size() <= 1) || (sub == "append" && (pos.size() == 1 || pos.size() == 2))) {
-    if (!profile.empty() && profile != "lossless-full" && profile != "synaptic-compact") { err = "--profile is lossless-full or synaptic-compact"; return 2; }
-    const std::string base_file = sub == "append" ? pos[0] : append_file;
-    std::string spec = "{\"deflate\":" + std::string(deflate ? "true" : "false") + codec_spec;
-    if (!profile.empty()) spec += ",\"profile\":" + q(profile);
-    if (!at.empty()) spec += ",\"at\":" + q(at);
-    if (compare) spec += ",\"compare\":true";
-    spec += "}";
-    if (!base_file.empty()) {
-      std::string base;
-      if (!read_program(base_file, base)) return 1;
-      store_import_begin();
-      store_put_chunk(base.data(), (int)base.size());
-      if (store_synprog_base() < 0) { err = store_error(); return 1; }
-    }
+  if (sub == "export" && pos.size() <= 1) {
+    if (!profile.empty() && profile != "synaptic-compact") { err = "--profile: the store holds its program as synaptic-compact"; return 2; }
+    if (!shard.empty() && (shard.find_first_not_of("0123456789") != std::string::npos || shard.size() > 9)) { err = "--shard takes a shard number"; return 2; }
+    const std::string spec = "{\"at\":" + q(at) + (shard.empty() ? "" : ",\"shard\":" + shard) + "}";
     const char* r = store_synprog_export(spec.c_str());
     if (!r) { err = store_error(); return 1; }
-    // append FILE [OUT]: grown in place unless OUT is given
-    return emit(r, sub == "append" ? (pos.size() == 2 ? pos[1] : pos[0]) : pos.empty() ? "" : pos[0]);
+    return emit(r, pos.empty() ? "" : pos[0]);
   }
   if (sub == "import" && pos.size() <= 1) {
     std::string data;
@@ -329,13 +194,12 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
 }
 
 // `meaning-cli ingest ...` (see the header): inputs and outputs are streamed, so nothing is held whole. Without --store no
-// store is opened and the capsules go to --out; with --store the parts are committed into the repository (StoreIngest) and
-// their capsules, made with their commits, also go to --out when given.
+// store is opened and the capsules go to --out; with --store the parts are compiled into the branch's program (StoreIngest).
 int ingest(const std::vector<std::string>& a, const std::string& repo, const std::string& branch, std::string& out, std::string& err) {
   stream::Options o;
   std::string out_path, index_path, ref;
   bool wire = false, rows = false, to_store = false;
-  uint64_t commit_bytes = 64ull << 20;
+  uint64_t commit_bytes = 64ull << 20, shard_bytes = g_shard_bytes;
   std::vector<std::string> inputs;
   for (size_t i = 0; i < a.size(); i++) {
     const std::string& f = a[i];
@@ -351,11 +215,13 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     else if (f == "--max-segment" && more) o.max_segment = (size_t)atoll(a[++i].c_str());
     else if (f == "--batch" && more) o.batch = (size_t)atoll(a[++i].c_str());
     else if (f == "--commit-bytes" && more) commit_bytes = (uint64_t)atoll(a[++i].c_str());
+    else if (f == "--shard-bytes" && more) shard_bytes = (uint64_t)atoll(a[++i].c_str());
     else if (f.size() > 1 && f[0] == '-' && f != "-") { err = "bad ingest option " + f + "\n" + kUsage; return 2; }
     else inputs.push_back(f);
   }
-  if (out_path.empty() && !to_store) { err = "ingest needs --out FILE (or --store)\n" + std::string(kUsage); return 2; }
-  if (to_store && (o.commit != "stream" || o.time)) { err = "ingest --store: the capsules' commit and time are the store's (no --commit or --time)"; return 2; }
+  if (out_path.empty() && !to_store) { err = "ingest needs --store (or --out FILE)\n" + std::string(kUsage); return 2; }
+  if (to_store && (o.commit != "stream" || o.time)) { err = "ingest --store: the versions' ids and times are the store's (no --commit or --time)"; return 2; }
+  if (to_store && !out_path.empty()) { err = "ingest --store: the store keeps only its program, no capsules (no --out)"; return 2; }
   if (inputs.empty()) inputs.push_back("-");
   if (!rows && !ref.empty() && inputs.size() > 1) { err = "ingest: --ref names one document; give one FILE (or --rows)"; return 2; }
   if (to_store) {
@@ -381,7 +247,7 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     put(fi, "{\"part\":" + jquote(part_ref) + ",\"ref\":" + jquote(doc_ref) + ",\"doc\":" + std::to_string(doc) + ",\"index\":" + std::to_string(index) +
                 ",\"base_offset\":" + std::to_string(base_offset) + ",\"base_line\":" + std::to_string(base_line) + ",\"bytes\":" + std::to_string(bytes) +
                 ",\"last\":" + (last ? "true" : "false") + (to_store ? ",\"commit\":" + (commit.empty() ? std::string("null") : jquote(commit)) : std::string()) +
-                ",\"record_id\":" + (c ? jquote(c->record_id) : "null") + ",\"capsule_id\":" + (c ? jquote(c->id) : "null") + "}\n");
+                (to_store ? std::string() : ",\"record_id\":" + (c ? jquote(c->record_id) : std::string("null")) + ",\"capsule_id\":" + (c ? jquote(c->id) : std::string("null"))) + "}\n");
   };
   auto on_doc = [&](const stream::Doc& d) {
     put(fi, "{\"document\":" + jquote(d.ref) + ",\"doc\":" + std::to_string(d.doc) + ",\"bytes\":" + std::to_string(d.bytes) + ",\"lines\":" + std::to_string(d.lines) +
@@ -391,9 +257,8 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
   std::unique_ptr<StoreIngest> stored;
   size_t capsules = 0;
   if (to_store) {
-    stored.reset(new StoreIngest(o, commit_bytes, [&](const Ingested& x) {
-      capsules += !x.commit.empty();
-      on_part(x.part_ref, x.ref, x.doc, x.index, x.base_offset, x.base_line, x.bytes, x.last, x.commit, x.commit.empty() ? nullptr : &x.capsule);
+    stored.reset(new StoreIngest(o, commit_bytes, shard_bytes, [&](const Ingested& x) {
+      on_part(x.part_ref, x.ref, x.doc, x.index, x.base_offset, x.base_line, x.bytes, x.last, x.commit, nullptr);
     }, on_doc));
     if (!stored->begin()) { if (fo) fclose(fo); if (fi) fclose(fi); err = store_error(); return 1; }
   } else
@@ -444,11 +309,11 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     for (auto& c : stored->commits()) commits += (commits.empty() ? "" : ",") + jquote(c);
     store_json = ",\"store\":{\"repo\":" + jquote(repo) + ",\"commits\":[" + commits + "],\"head\":" + (stored->head().empty() ? "null" : jquote(stored->head())) +
                  ",\"stored\":" + std::to_string(parts - stored->unchanged()) + ",\"unchanged\":" + std::to_string(stored->unchanged()) +
-                 ",\"commit_bytes\":" + std::to_string(commit_bytes) + "}";
+                 ",\"commit_bytes\":" + std::to_string(commit_bytes) + ",\"shard_bytes\":" + std::to_string(shard_bytes) + ",\"shards\":" + std::to_string(stored->shards()) + "}";
   }
   out = "{\"documents\":" + std::to_string(documents) + ",\"parts\":" + std::to_string(parts) + ",\"bytes\":" + std::to_string(bytes) +
-        (rows ? ",\"answers\":" + std::to_string(answers) : "") + ",\"capsules\":" + std::to_string(capsules) + ",\"encoding\":\"" + (wire ? "wire-base64" : "json") +
-        "\",\"out\":" + (out_path.empty() ? "null" : jquote(out_path)) + ",\"out_bytes\":" + std::to_string(out_bytes) +
+        (rows ? ",\"answers\":" + std::to_string(answers) : "") + (to_store ? std::string() : ",\"capsules\":" + std::to_string(capsules) + ",\"encoding\":\"" + (wire ? "wire-base64" : "json") +
+        "\",\"out\":" + jquote(out_path) + ",\"out_bytes\":" + std::to_string(out_bytes)) +
         ",\"max_segment\":" + std::to_string(std::max<size_t>(o.max_segment, 64)) + ",\"peak_held\":" + std::to_string(stored ? stored->peak_held() : plain->peak_held()) +
         store_json + "}\n";
   return 0;
@@ -484,24 +349,61 @@ int verify_capsules(const std::string& path, std::string& out, std::string& err)
   return 0;
 }
 
+// `keygen [FILE]`: a new Ed25519 key. With FILE its seed (64 hex digits) is written there, readable by its owner only, and
+// never over a file that exists; the public key is printed. Without, both are printed.
+int keygen(const std::string& path, std::string& out, std::string& err) {
+  const char* r = store_keygen();
+  if (!r) { err = store_error(); return 1; }
+  const std::string js = r;
+  Parser pj(js);
+  const J k = pj.all();
+  if (path.empty()) { out = js + "\n"; return 0; }
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (fd < 0) { err = "cannot create " + path + (errno == EEXIST ? ": it exists (a key is never overwritten)" : ""); return 1; }
+  const std::string line = k.at("seed").s + "\n";
+  const bool ok = ::write(fd, line.data(), line.size()) == (ssize_t)line.size();
+  if (::close(fd) != 0 || !ok) { err = "cannot write " + path; return 1; }
+  out = "{\"public\":" + jquote(k.at("public").s) + ",\"key\":" + jquote(path) + "}\n";
+  return 0;
+}
+// The writer's key (a file holding the seed, as keygen writes it) and the trusted keys (hex, or a file of them), for one
+// command; empty clears each.
+bool keys(const std::string& key, const std::string& trust, std::string& err) {
+  std::string seed, list = trust;
+  if (!key.empty() && !read_file(key, seed)) { err = "cannot read the key " + key; return false; }
+  if (store_sign_with(seed.c_str()) < 0) { err = key + ": " + store_error(); return false; }
+  if (!trust.empty() && trust.find_first_not_of("0123456789abcdefABCDEF, \t\n") != std::string::npos && !read_file(trust, list)) {
+    err = "cannot read the trusted keys " + trust;
+    return false;
+  }
+  if (store_trust(list.c_str()) < 0) { err = store_error(); return false; }
+  return true;
+}
+
 // Runs one command. `input` reads stdin (only called by commands that take it). Output goes to `out`, a message to `err`;
 // returns the exit status. The store is closed again before returning, so calls can follow each other in one process.
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const char* env = getenv("MEANING_REPO");
   std::string repo = env && *env ? env : ".meaning", branch, workspace;
   if (!args.empty() && (args[0] == "--version" || args[0] == "version")) {
-    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot " + std::to_string(kSnapshotVersion) + ", mmprog " + std::to_string(kMmprogVersion) + ", synprog " + std::to_string(kSynprogVersion) + ")\n";
+    out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", synprog " + std::to_string(kSynprogVersion) + ")\n";
     return 0;
   }
+  const char* key_env = getenv("MEANING_KEY");
+  const char* trust_env = getenv("MEANING_TRUST");
+  std::string key = key_env ? key_env : "", trust = trust_env ? trust_env : "";
   while (!args.empty() && args[0].size() > 2 && args[0].compare(0, 2, "--") == 0) {
     const std::string flag = args[0];
-    if (args.size() < 2 || (flag != "--repo" && flag != "--branch" && flag != "--workspace")) { err = "unknown option " + flag + "\n" + kUsage; return 2; }
-    (flag == "--repo" ? repo : flag == "--branch" ? branch : workspace) = args[1];
+    std::string* dst = flag == "--repo" ? &repo : flag == "--branch" ? &branch : flag == "--workspace" ? &workspace : flag == "--key" ? &key : flag == "--trust" ? &trust : nullptr;
+    if (args.size() < 2 || !dst) { err = "unknown option " + flag + "\n" + kUsage; return 2; }
+    *dst = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
   if (args.empty() || args[0] == "help" || args[0] == "--help") { out = kUsage; return args.empty() ? 2 : 0; }
   const std::string cmd = args[0];
   const std::vector<std::string> a(args.begin() + 1, args.end());
+  if (cmd == "keygen" && a.size() <= 1) return keygen(a.empty() ? "" : a[0], out, err);
+  if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
   if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself, with --store
   if (cmd == "verify-capsules") { if (a.size() != 1) { err = "usage: verify-capsules FILE"; return 2; } return verify_capsules(a[0], out, err); }
   auto need = [&](size_t lo, size_t hi) { return a.size() >= lo && a.size() <= hi; };
@@ -540,19 +442,9 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     return give(store_put_end());
   }
   if (cmd == "get" && need(1, 1)) return give(store_get(a[0].c_str()));
-  if (cmd == "source" && need(1, 1)) { const char* r = store_source(a[0].c_str()); if (!r) { err = store_error(); return 1; } out.assign(r, (size_t)store_ret_len()); return 0; }
   if ((cmd == "list" && need(0, 0)) || (cmd == "log" && need(1, 1))) {
     if ((cmd == "list" ? store_list_begin() : store_log_begin(a[0].c_str())) < 0) { err = store_error(); return 1; }
     for (const char* o; (o = store_next());) out += std::string(o) + "\n";
-    return 0;
-  }
-  if (cmd == "reanalyze" && need(0, 1)) return give(store_reanalyze(a.empty() ? "" : a[0].c_str()));
-  if (cmd == "export" && need(0, 1)) {
-    const char* r = store_export();
-    if (!r) { err = store_error(); return 1; }
-    if (a.empty()) { out = r; return 0; }
-    if (!write_file(a[0], r)) { err = "cannot write " + a[0]; return 1; }
-    out = std::string(r).substr(0, std::string(r).find('\n') + 1);  // the header says what was written
     return 0;
   }
   if (cmd == "import" && need(0, 1)) {
@@ -562,33 +454,16 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     store_put_chunk(data.data(), (int)data.size());
     return give(store_import_end());
   }
+  if (cmd == "migrate" && need(0, 0)) return give(store_migrate());
+  if (cmd == "chain" && need(0, 1) && (a.empty() || a[0] == "--require-signed")) {
+    if (give(store_chain_verify(a.empty() ? "" : "{\"require_signed\":true}"))) return 1;
+    return out.compare(0, 10, "{\"ok\":true") == 0 ? 0 : 1;
+  }
   if (cmd == "branches" && need(0, 0)) return give(store_branches());
   if (cmd == "branch" && need(1, 2)) return give(store_branch_create(a[0].c_str(), a.size() > 1 ? a[1].c_str() : ""));
   if (cmd == "delete-branch" && need(1, 1)) { if (store_branch_delete(a[0].c_str()) < 0) { err = store_error(); return 1; } out = "deleted " + a[0] + "\n"; return 0; }
   if (cmd == "whatif" && need(1, 1)) return give(store_whatif(a[0].c_str()));
   if (cmd == "merge" && need(1, 2) && (a.size() == 1 || a[1] == "--force")) return give(store_merge(a[0].c_str(), a.size() > 1));
-  if (cmd == "capsules" && need(0, 2)) {
-    std::vector<std::string> b(a);
-    const bool wire = !b.empty() && b[0] == "--wire";
-    if (wire) b.erase(b.begin());
-    if (b.size() > 1) { err = "usage: capsules [--wire] [FILE]"; return 2; }
-    // Written as they are made, a block at a time (capsules_write): the same bytes as store_capsules, never all held.
-    FILE* f = b.empty() ? nullptr : fopen(b[0].c_str(), "wb");
-    if (!b.empty() && !f) { err = "cannot write " + b[0]; return 1; }
-    uint64_t bytes = 0;
-    bool wrote = true;
-    const bool ok = capsules_write(wire ? 1 : 0, [&](const std::string& x) {
-      bytes += x.size();
-      if (!f) { out += x; return true; }
-      return wrote = fwrite(x.data(), 1, x.size(), f) == x.size();
-    });
-    if (f && fclose(f) != 0) wrote = false;
-    if (!ok && wrote) { err = store_error(); return 1; }
-    if (!wrote) { err = "cannot write " + b[0]; return 1; }
-    if (f) out = "wrote " + std::to_string(bytes) + " bytes to " + b[0] + "\n";
-    return 0;
-  }
-  if (cmd == "capsule-check" && need(0, 0)) return give(store_capsule_check());
   if (cmd == "rehydrate" && need(0, 1)) {
     std::string data;
     if (!source_arg(0, data)) return 1;
@@ -602,11 +477,13 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     return 0;
   }
   if ((cmd == "qpu" && need(1, 1)) || (cmd == "qpu-bench" && need(0, 0))) {
-    if (store_capsules(0) == nullptr) { err = store_error(); return 1; }  // the branch's capsules are the capsule circuits' batch
+    // The branch's program is the resident one, so {"circuit": "program"} runs its circuits.
+    std::string wire, commit;
+    if (!program_at("", wire, commit)) { err = store_error(); return 1; }
+    if (!wire.empty() && synprog_op("synprog.load", wire).compare(0, 9, "{\"error\":") == 0) { err = "the branch's program could not be loaded"; return 1; }
     out = reason_impl(cmd == "qpu" ? "qpu.run" : "qpu.bench", cmd == "qpu" ? a[0] : "") + "\n";
     return out.compare(0, 9, "{\"error\":") == 0 ? 1 : 0;
   }
-  if (cmd == "mmprog" && !a.empty()) return mmprog(a, input, out, err);
   if (cmd == "synprog" && !a.empty()) return synprog(a, input, out, err);
   if ((cmd == "reason" && !a.empty()) || (cmd == "ask" && !a.empty())) {
     if (!load()) return 1;

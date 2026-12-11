@@ -10,7 +10,6 @@
 #include "qreason_test.cpp"
 #include "qpipe_test.cpp"
 #include "engine_test.cpp"
-#include "mmprog_test.cpp"
 #include "synaptic_test.cpp"
 #include "large_test.cpp"
 #include "stream_test.cpp"

@@ -1,7 +1,7 @@
 // Long FineWeb-Edu documents (tests/data/fineweb-edu-large: the first 8 of sample-10BT with 8,000 tokens or more, 30-110 KB
-// each; make fineweb-cache fetches them once): the analyzer's exactness anchors on long text, capsules, micro-programs in both
-// profiles over all eight (every source and record back byte for byte, re-execution in Classical, QPU Space and Parity, deltas),
-// and the reasoner and the engine over the knowledge they make (selects past the default limit, Parity byte for byte). Without
+// each; make fineweb-cache fetches them once): the analyzer's exactness anchors on long text, capsules, the synaptic program in
+// both profiles over all eight (every source and record back byte for byte, every codec variant, runs in Classical, QPU Space and
+// Parity), and the reasoner and the engine over the knowledge they make (selects past the default limit, Parity byte for byte). Without
 // the documents each test says so and passes, unless MEANING_REQUIRE_FINEWEB=1. The "# fineweb-large ... digest" lines are
 // compared across native and wasm (tests/driver). Included by tests/run.cpp.
 #include <map>
@@ -29,18 +29,6 @@ const std::vector<mm::Version>& versions() {
   });
   return vs;
 }
-// The programs over the first n versions (all with n = 0), compiled once.
-const mm::Compiled& program(int profile, size_t n = 0) {
-  static std::map<std::pair<int, size_t>, mm::Compiled> done;
-  auto it = done.find({profile, n});
-  if (it != done.end()) return it->second;
-  mm::Options o;
-  o.profile = profile;
-  auto vs = versions();
-  if (n) vs.resize(n);
-  return done[{profile, n}] = mm::compile(vs, o);
-}
-size_t count_op(const mm::Program& p, uint8_t op) { size_t k = 0; for (auto& x : p.ins) k += x.op == op; return k; }
 size_t raw_bytes() { size_t b = 0; for (auto& d : docs()) b += d.first.size(); return b; }
 bool all_true(const J& o) { if (o.t != 'o' || o.o.empty()) return false; for (auto& m : o.o) if (m.second.t != 'b' || !m.second.d) return false; return true; }
 
@@ -107,47 +95,7 @@ TEST("large: capsules: every long record round-trips through JSON and the wire b
   printf("  %zu record bytes as %zu capsule wire bytes (%.1f%%)\n", rec, wire, 100.0 * wire / rec);
 }
 
-TEST("large: one lossless-full program holds all eight: every source and record back byte for byte, in fewer bytes than the raw text") {
-  if (!present()) return;
-  const mm::Compiled& L = program(mm::LOSSLESS);
-  mm::Program p;
-  mm::Frame f;
-  std::string why;
-  OK(mm::decode(L.wire, p, why, &f), why);
-  EQS(mm::encode(p, true), L.wire, "decoded, it encodes to the same bytes");
-  mm::Expanded x;
-  OK(mm::expand(p, x, why), why);
-  OK(x.records, "every record came back and matched its record id");
-  EQN(x.caps.size(), docs().size());
-  EQN(count_op(p, mm::SRC), docs().size());
-  for (size_t i = 0; i < x.caps.size() && i < versions().size(); i++) {
-    const mm::Version& v = versions()[i];
-    OK(x.caps[i].source == v.source, v.ref + ": the source byte for byte");
-    OK(x.caps[i].record == v.record, v.ref + ": the record byte for byte");
-    EQS(x.caps[i].ref, v.ref); EQS(x.caps[i].commit, v.commit); EQN(x.caps[i].time, v.time);
-    EQS(x.caps[i].record_id, cap::git_blob_id(v.record));
-  }
-  const J t = parse(L.tel);
-  EQN(D(t, "raw_source_bytes"), raw_bytes());
-  EQN(D(t, "micro_program_bytes"), L.wire.size());
-  OK(L.wire.size() < raw_bytes(), std::to_string(L.wire.size()) + " program bytes for " + std::to_string(raw_bytes()) + " bytes of text");
-  OK(D(t, "savings_vs_json_pct") > 90, js(t));
-  OK(D(t, "op_count") > 1000 && D(t, "dictionary_entries") > 100 && D(t, "lanes") > 1000, js(t));
-  // Compiling is deterministic: on one thread, the same bytes (over the first four, to keep the suite quick).
-  actor::inline_only() = true;
-  mm::Options o;
-  auto four = versions();
-  four.resize(4);
-  const std::string one = mm::compile(four, o).wire;
-  actor::inline_only() = false;
-  OK(one == program(mm::LOSSLESS, 4).wire, "one thread compiles the same bytes");
-  const mm::Compiled& C = program(mm::COMPACT);
-  printf("  %zu bytes of text: lossless-full %zu bytes (%.3f), micro-compact %zu (%.3f); capsule JSON %.0f\n", raw_bytes(), L.wire.size(), (double)L.wire.size() / raw_bytes(),
-         C.wire.size(), (double)C.wire.size() / raw_bytes(), D(t, "capsule_json_bytes"));
-  printf("# fineweb-large program digest: lossless-full %s, micro-compact %s\n", mm::hex16(mm::digest_of(L.p)).c_str(), mm::hex16(mm::digest_of(C.p)).c_str());
-}
-
-TEST("large: the synaptic program over all eight stores only their sources (each segment rebuilt from them) in fewer bytes than the micro-program; every source and record back") {
+TEST("large: the synaptic program over all eight stores only their sources (each segment rebuilt from them) in under half the text; every source and record back") {
   if (!present()) return;
   const std::string w = syn::compile(versions(), syn::Opt()).wire;
   syn::Shape sh;
@@ -155,8 +103,6 @@ TEST("large: the synaptic program over all eight stores only their sources (each
   OK(syn::shape_of(w, sh, why), why);
   EQN(sh.c.segs.size(), docs().size());
   EQN(sh.c.derived_segments, docs().size());
-  const mm::Compiled& L = program(mm::LOSSLESS);
-  OK(w.size() <= L.wire.size(), std::to_string(w.size()) + " synaptic bytes, " + std::to_string(L.wire.size()) + " micro-program bytes");
   OK(w.size() < raw_bytes() / 2, std::to_string(w.size()) + " bytes for " + std::to_string(raw_bytes()) + " bytes of text");
   std::vector<mm::Version> back;
   OK(syn::versions_of(sh.st, back, why), why);
@@ -170,29 +116,28 @@ TEST("large: the synaptic program over all eight stores only their sources (each
   OK(syn::unframe(cw, c, why), why);
   OK(c.singles > 1000 && c.implied_lanes > 1000 && c.implied_blades > 1000 && c.list_refs > 100,
      std::to_string(c.singles) + " single-witness records, " + std::to_string(c.implied_lanes) + " implied lanes, " + std::to_string(c.implied_blades) + " implied blades, " + std::to_string(c.list_refs) + " interned entity lists named again");
-  const mm::Compiled& C = program(mm::COMPACT);
-  printf("  synaptic: lossless-full %zu bytes (%.3f of the text, %.3f of the micro-program); synaptic-compact %zu (%.3f of micro-compact)\n", w.size(), (double)w.size() / raw_bytes(),
-         (double)w.size() / L.wire.size(), cw.size(), (double)cw.size() / C.wire.size());
+  printf("  synaptic: lossless-full %zu bytes (%.3f of the text); synaptic-compact %zu (%.3f)\n", w.size(), (double)w.size() / raw_bytes(), cw.size(), (double)cw.size() / raw_bytes());
   printf("# fineweb-large synaptic digest: lossless-full %s, synaptic-compact %s\n", mm::hex16(mm::fnv(w)).c_str(), mm::hex16(mm::fnv(cw)).c_str());
 }
 
-// Every codec variant over the same versions: its bytes against the text, .mmprog and micro-compact; each round-trips, keeps the
+// Every codec variant over the same versions: its bytes against the text; each round-trips, keeps the
 // same meaning_ids, citations and bounds, and reasons alike in Classical, QPU Space and under a 64 KiB cap.
 void codec_matrix(const std::string& name, const std::vector<mm::Version>& vs) {
   const auto t0 = std::chrono::steady_clock::now();
   const J r = parse(syn::codecs_json(vs, syn::Opt(), false, true, {}));
   EQ(at(r, "ok"), "true", name + ": " + js(r).substr(0, 1500));
-  printf("  %s: %.0f bytes of text, .mmprog %.0f, micro-compact %.0f (%.0f ms)\n", name.c_str(), D(r, "raw_bytes"), D(r, "mmprog_bytes"), D(r, "micro_compact_bytes"),
+  printf("  %s: %.0f bytes of text (%.0f ms)\n", name.c_str(), D(r, "raw_bytes"),
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
   for (auto& v : at(r, "variants").a) {
     EQ(at(v, "ok"), "true", name + " " + S(v, "variant") + ": " + js(v).substr(0, 600));
-    printf("    %-44s %8.0f B  %.3f of the text, %.3f of .mmprog, %.3f of micro-compact; %5.0f single-witness records, %5.0f groups, %5.0f implied lanes\n", S(v, "variant").c_str(),
-           D(v, "program_bytes"), D(v, "ratio_vs_raw"), D(v, "ratio_vs_mmprog"), D(v, "ratio_vs_micro_compact"), D(v, "records.single_witness"), D(v, "records.meaning_groups"), D(v, "implied_lanes"));
+    printf("    %-44s %8.0f B  %.3f of the text; %5.0f single-witness records, %5.0f groups, %5.0f implied lanes\n", S(v, "variant").c_str(),
+           D(v, "program_bytes"), D(v, "ratio_vs_raw"), D(v, "records.single_witness"), D(v, "records.meaning_groups"), D(v, "implied_lanes"));
   }
   const J* f2 = nullptr;
   const J* def = nullptr;
   for (auto& v : at(r, "variants").a) { if (S(v, "variant") == "synaptic-compact format-2") f2 = &v; if (S(v, "variant") == "synaptic-compact") def = &v; }
-  OK(f2 && def && D(*def, "program_bytes") < 0.85 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 15% under format 2's");
+  // Format 4 also holds the statement tables format 2 lacks (the reasoner's knowledge without text): 0.836 and 0.851 measured.
+  OK(f2 && def && D(*def, "program_bytes") < 0.86 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 14% under format 2's");
 }
 
 TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long ones: smaller synaptic-compact, every variant round-trips and reasons alike") {
@@ -210,83 +155,23 @@ TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long one
   codec_matrix("fineweb-edu-large (8)", versions());
 }
 
-TEST("large: micro-compact carries none of the documents' text, keeps every capsule's anchors, and is smaller than lossless-full") {
+TEST("large: the synaptic program in both profiles over the long documents runs alike in Classical, QPU Space and Parity") {
   if (!present()) return;
-  const mm::Compiled& C = program(mm::COMPACT);
-  OK(C.wire.size() < program(mm::LOSSLESS).wire.size());
-  mm::Program p;
-  mm::Frame f;
-  std::string why;
-  OK(mm::decode(C.wire, p, why, &f), why);
-  EQN(count_op(p, mm::SRC), 0); EQN(count_op(p, mm::REC), 0);
-  OK(count_op(p, mm::STMT) > 1000);
-  size_t checked = 0, found = 0;
-  for (auto& v : versions()) {
-    const J r = parse(v.record);
-    size_t k = 0;
-    for (auto& c : at(r, "claims").a)
-      if (c.at("claim").s.size() >= 60 && k++ < 40) { checked++; found += f.body.find(c.at("claim").s) != std::string::npos; }
-  }
-  OK(checked >= 100, std::to_string(checked) + " sentences looked for");
-  EQN(found, 0, "no sentence of any document is in the program's body");
-  std::vector<const mm::Ins*> caps;
-  for (auto& x : p.ins) if (x.op == mm::CAPSULE) caps.push_back(&x);
-  EQN(caps.size(), versions().size());
-  for (size_t i = 0; i < caps.size() && i < versions().size(); i++) {
-    const mm::Version& v = versions()[i];
-    EQS(mm::unlex(caps[i]->s[0]), v.ref); EQS(caps[i]->s[1], v.commit); EQN(caps[i]->n[0], v.time);
-    EQS(caps[i]->s[3], cap::git_blob_id(v.record), "the record id of the record it was compiled from");
-  }
-  const J t = parse(C.tel);
-  EQ(at(t, "verbatim_text"), "false");
-  EQN(D(t, "sources"), 0);
-}
-
-TEST("large: re-execution of both profiles over the long documents matches in Classical, QPU Space and Parity, past select's 200") {
-  if (!present()) return;
-  for (int profile : {mm::LOSSLESS, mm::COMPACT}) {
-    const std::string name = mm::profile_name(profile);
-    const J r = parse(mm::run_json("all", program(profile).wire, ""));
-    EQ(at(r, "match"), "true", name);
+  for (int profile : {syn::LOSSLESS, syn::COMPACT}) {
+    syn::Opt o;
+    o.profile = profile;
+    const std::string name = syn::profile_name(profile);
+    const J r = parse(syn::run_json("all", syn::compile(versions(), o).wire, syn::Caps()));
+    EQ(at(r, "match"), "true", name + ": " + js(r).substr(0, 1200));
     EQN(at(r, "modes").a.size(), 3, name);
     for (auto& m : at(r, "modes").a) {
-      OK(all_true(at(m, "vm.families")), name + " " + S(m, "mode") + ": " + js(at(m, "vm.families")));
-      OK(has(m, "vm.families.guardrails") && has(m, "vm.families.conflicts") && has(m, "vm.families.rule_bounds"), js(at(m, "vm.families")));
-      EQN(at(m, "vm.problems").a.size(), 0, name + " " + js(at(m, "vm.problems")));
-      if (profile == mm::LOSSLESS) EQN(D(m, "reasoner.identical"), D(m, "reasoner.answers"), name + " " + S(m, "mode"));
+      EQ(at(m, "ok"), "true", name + " " + S(m, "mode") + ": " + js(at(m, "problems")));
+      EQN(D(m, "identical"), D(m, "answers"), name + " " + S(m, "mode"));
+      if (profile == syn::LOSSLESS) EQN(D(m, "reasoner.identical"), D(m, "reasoner.answers"), name + " " + S(m, "mode"));
     }
-    EQ(at(r, "modes.2.vm.parity.identical"), "true", name);
-    EQN(D(r, "modes.2.vm.parity.mask_diff"), 0); EQN(D(r, "modes.2.vm.parity.kernel_rows_diff"), 0);
-    // More statements under the threshold than select returns by default: the answer asks for all of them.
-    OK(D(r, "modes.0.vm.below") > 200, name + ": " + std::to_string(D(r, "modes.0.vm.below")) + " statements below the threshold");
+    EQ(at(r, "modes.2.parity.identical"), "true", name);
+    EQ(at(r, "fusion.same_without"), "true", name);
   }
-  mm::Program p;
-  std::string why;
-  OK(mm::decode(program(mm::LOSSLESS).wire, p, why), why);
-  size_t asked = 0;
-  for (auto& x : p.ins)
-    if (x.op == mm::ANSWER && x.s[0] == "guardrails" && x.s[1] == "select") { asked++; OK(x.s[2].find("\"limit\":") != std::string::npos, x.s[2]); }
-  EQN(asked, 1);
-}
-
-TEST("large: a delta from four long documents to eight applies to its base and gives the target byte for byte; a wrong base is refused") {
-  if (!present()) return;
-  const mm::Compiled &A = program(mm::LOSSLESS, 4), &B = program(mm::LOSSLESS);
-  const std::string d = mm::make_delta(A.p, B.p, true);
-  // The delta carries what is new (the four documents are 57% of the text), not the four it already had: under two thirds of
-  // the program. (A diff that gives up past a bounded number of edits re-sends nearly all of it.)
-  OK(d.size() * 3 < B.wire.size() * 2, std::to_string(d.size()) + " delta bytes, " + std::to_string(B.wire.size()) + " for the program");
-  mm::Program out;
-  std::string why;
-  OK(mm::apply(A.p, d, out, why), why);
-  OK(mm::encode(out, true) == B.wire, "applied, it encodes to the target's bytes");
-  OK(!mm::apply(B.p, d, out, why));
-  OK(starts(why, "delta base mismatch"), why);
-  const std::string none = mm::make_delta(B.p, B.p, true);
-  OK(none.size() * 50 < B.wire.size(), std::to_string(none.size()) + " bytes for no change");
-  OK(mm::apply(B.p, none, out, why) && mm::encode(out, true) == B.wire, why);
-  EQ(at(parse(mm::run_json("parity", d, A.wire)), "match"), "true");
-  printf("  delta of four documents: %zu bytes (target %zu, base %zu); no change: %zu bytes\n", d.size(), B.wire.size(), A.wire.size(), none.size());
 }
 
 TEST("large: the reasoner over all eight: select past its default 200 says it is cut, with a limit gives every statement; the engine's Parity byte for byte") {

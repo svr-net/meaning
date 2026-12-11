@@ -209,10 +209,7 @@ TEST("qpipe: telemetry: sweep points give a crossover; an empty knowledge base s
   }
   const J t = parse(reason_impl("qpu.telemetry", ""));
   EQN(D(t, "crossover"), 65536);
-  {
-    std::lock_guard<std::mutex> lock(qpipe::g_tel_mu);
-    qpipe::g_points.clear();
-  }
+  qpipe::g_points.clear();
   reason_impl("reset", "");
   const J e = pipe("{\"timings\":false}");
   OK(at(e, "parity.all").d);

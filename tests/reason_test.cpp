@@ -1145,12 +1145,53 @@ TEST("reason: rule builder: templates, worded so the analyzer reads a bound, pre
   EQN(D(o[11], "count"), 0);
 }
 
+TEST("reason: read without its text, a statement is found by the whole words it is about, by their hashes") {
+  const std::string text = doc("2025-02-10", {"Latency of Checkout Svc is 450 ms.", "Ledger DB blocks Archive Job."});
+  auto o = run({{"add", "c1", "5", textless_record(analyze_impl(text, "ops"))},
+                {"select", "{\"text\":\"latency\"}"}, {"select", "{\"text\":\"LATENCY of checkout svc\"}"}, {"select", "{\"text\":\"Checkout Service\"}"},
+                {"select", "{\"text\":\"Ledger\"}"}, {"select", "{\"text\":\"laten\"}"}, {"select", "{\"text\":\"is 450\"}"}, {"select", "{\"text\":\"latency archive\"}"}});
+  const std::string lat = "#" + word_hash("Latency of Checkout Svc is 450 ms."), led = "#" + word_hash("Ledger DB blocks Archive Job.");
+  auto texts = [](const J& r) { return field(at(r, "facts"), "text"); };
+  for (int i : {1, 2, 3}) EQJ(texts(o[i]), arr({str(lat)}), std::to_string(i));  // a word, any case; an abbreviation as its expansion
+  EQJ(texts(o[4]), arr({str(led)}));
+  EQS(S(o[1], "facts.0.why.0"), "words \"latency\"");
+  for (int i : {5, 6, 7}) EQN(at(o[i], "facts").a.size(), 0, std::to_string(i));  // part of a word; no word it could be about; not both words
+  // with its text, the same filter is a search in the text
+  auto t = run({ing("ops", "c1", 5, text), {"select", "{\"text\":\"laten\"}"}});
+  EQ(texts(t[1]), "['Latency of Checkout Svc is 450 ms.']");
+}
+
+TEST("reason: read without its text, the demo's inference stack gives the cached state, loops and audit its text gives") {
+  const J demo = parse(reason_impl("demo", ""));
+  Steps text, free;
+  long t = 1;
+  for (auto& d : demo.a) {  // each source as its text, and as its record made text-free (as a program's statement table is)
+    const std::string c = "c" + std::to_string(t);
+    text.push_back(ing(S(d, "ref"), c, t, S(d, "text")));
+    free.push_back({"add", c, std::to_string(t), textless_record(analyze_impl(S(d, "text"), S(d, "ref")))});
+    t++;
+  }
+  const Steps ops = {{"workspace", "inference"}, {"caches"}, {"loops"}, {"audit"}, {"ask", "Is the cached state of Chat API still valid?"}};
+  const auto a = tail(run(text + ops), demo.a.size()), b = tail(run(free + ops), demo.a.size());
+  auto caches = [](const J& r) { return map(at(r, "caches"), [](const J& c) { return str(S(c, "consumer") + " <- " + S(c, "source") + ": " + S(c, "status") + " (" + S(c, "why") + ") " + js(map(at(c, "changes"), [](const J& x) { return at(x, "touches"); }))); }); };
+  auto loops = [](const J& r) { return map(at(r, "loops"), [](const J& l) { return str(S(l, "kind") + " " + S(l, "status") + ": " + js(at(l, "entities"))); }); };
+  EQJ(caches(b[1]), caches(a[1]));
+  OK(contains(js(caches(a[1])), ": miss"), js(caches(a[1])));  // the stack has stale cached state, found without the text too
+  EQJ(loops(b[2]), loops(a[2]));
+  EQN(D(b[2], "unhealthy"), D(a[2], "unhealthy"));
+  size_t lists = 0;
+  for (auto& kv : a[3].o) if (kv.second.t == 'a') { lists++; EQN(at(b[3], kv.first).a.size(), kv.second.a.size(), "audit " + kv.first); }
+  OK(lists > 5, std::to_string(lists) + " audit lists");
+  EQS(S(b[4], "intent"), S(a[4], "intent")); EQN(at(b[4], "items").a.size(), at(a[4], "items").a.size());
+}
+
 TEST("reason: version: the release (semantic versioning) and the formats this build reads and writes") {
   auto o = run({{"version"}});
   EQS(S(o[0], "release"), kReleaseVersion);
   OK(re(S(o[0], "release"), "^[0-9]+\\.[0-9]+\\.[0-9]+$"), S(o[0], "release"));
-  EQS(S(o[0], "analyzer"), kAnalyzerVersion); EQS(S(o[0], "schema"), kSchemaVersion); EQN(D(o[0], "snapshot"), 1);
-  EQN(D(o[0], "mmprog"), kMmprogVersion);
+  EQS(S(o[0], "analyzer"), kAnalyzerVersion); EQS(S(o[0], "schema"), kSchemaVersion);
+  OK(!has(o[0], "snapshot"), "the store keeps only its program: no snapshots");
+  OK(!has(o[0], "mmprog"), "one program format");
   EQN(D(o[0], "synprog"), kSynprogVersion);
 }
 

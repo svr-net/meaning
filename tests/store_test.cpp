@@ -1,6 +1,8 @@
 // The git store suite: stream documents into the libgit2 store (src/store.cpp, called through its C API exactly as the wasm
-// wrapper calls it), read them back, and cross-check every repository with the real `git` CLI. Uses the FineWeb-Edu documents
-// in tests/data/fineweb-edu plus built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
+// wrapper calls it), read them back, and cross-check every repository with the real `git` CLI. A branch holds one synaptic
+// program and nothing else: the tests check that it is the program the compiler makes from the same versions, that no text
+// reaches git, and that programs move between stores with the same commits. Uses the FineWeb-Edu documents in
+// tests/data/fineweb-edu plus built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
 #define MEANING_CLI_NO_MAIN
 #include "../src/cli.cpp"
 #include "check.hpp"
@@ -20,7 +22,7 @@ bool open(const std::string& path) { close(); opened = store_open(path.c_str()) 
 // Selects a branch for one call ("" = HEAD), as store.on(name) does.
 struct On { int rc; explicit On(const std::string& b) : rc(store_use(b.c_str())) {} ~On() { store_use(""); } };
 
-// Puts a source in chunks of `chunk` bytes (0: one chunk); returns the commit, "unchanged" or "error: <message>".
+// Puts a source in chunks of `chunk` bytes (0: one chunk); returns the version, "unchanged" or "error: <message>".
 std::string put(const std::string& ref, const std::string& text, const std::string& branch = "", size_t chunk = 0) {
   On on(branch);
   if (on.rc < 0 || store_put_begin(ref.c_str()) < 0) return "error: " + err();
@@ -30,8 +32,6 @@ std::string put(const std::string& ref, const std::string& text, const std::stri
   return out(store_put_end());
 }
 J get(const std::string& ref, const std::string& branch = "") { On on(branch); const char* p = store_get(ref.c_str()); return p ? parse(p) : J(); }
-J source(const std::string& ref, const std::string& branch = "") { On on(branch); const char* p = store_source(ref.c_str()); return p ? str(std::string(p, (size_t)store_ret_len())) : J(); }
-std::string reanalyze(const std::string& ref = "") { return out(store_reanalyze(ref.c_str())); }
 std::vector<J> list(const std::string& branch = "") {
   On on(branch);
   std::vector<J> v;
@@ -54,6 +54,40 @@ std::string delete_branch(const std::string& name) { return store_branch_delete(
 J branches() { return parse(out(store_branches())); }
 J whatif(const std::string& name) { const char* p = store_whatif(name.c_str()); return p ? parse(p) : J(); }
 J merge(const std::string& name, bool force = false) { const char* p = store_merge(name.c_str(), force ? 1 : 0); return p ? parse(p) : J(); }
+// The branch's program as the store exports it (spec: {"at": ...}); its .synprog bytes.
+std::string syn_export(const std::string& spec = "{}", const std::string& branch = "") { On on(branch); const char* p = store_synprog_export(spec.c_str()); return p ? std::string(p) : "error: " + err(); }
+std::string program_bytes(const std::string& env) { std::string w; cap::unb64(S(parse(env), "program"), w); return w; }
+std::string program(const std::string& branch = "") { return program_bytes(syn_export("{}", branch)); }
+// A read loads the compiled program's sources (syn::load_sources: only each segment's sources part inflated and decoded,
+// nothing rebuilt or replayed): they must be exactly the registers a full replay leaves.
+void same_sources(const std::string& wire, const std::string& what) {
+  syn::State full, srcs;
+  std::string why;
+  OK(state_of(wire, full), what + ": " + store_error());
+  OK(syn::load_sources(wire, srcs, why), what + ": " + why);
+  size_t n = 0;
+  bool same = true;
+  for (auto it = full.lower_bound("4C\t"); it != full.end() && it->first.compare(0, 3, "4C\t") == 0; ++it, n++) {
+    auto o = srcs.find(it->first);
+    same = same && o != srcs.end() && o->second.ops == it->second.ops;
+  }
+  EQN(srcs.size(), n, what);
+  OK(same, what + ": the sources a load reads are the registers a replay leaves");
+}
+void feed(const std::string& data) { store_import_begin(); store_put_chunk(data.data(), (int)data.size()); }
+J import_(const std::string& data, const std::string& branch = "") {
+  On on(branch);
+  if (store_import_begin() < 0) return str("error: " + err());
+  store_put_chunk(data.data(), (int)data.size());
+  const char* p = store_import_end();
+  return p ? parse(p) : str("error: " + err());
+}
+J syn_read(const std::string& op, const std::string& prog) {
+  feed(prog);
+  const char* p = store_synprog_read(op.c_str());
+  return p ? parse(p) : str("error: " + err());
+}
+J migrate() { const char* p = store_migrate(); return p ? parse(p) : str("error: " + err()); }
 
 // ---- the reasoner, as meaning.reason(op, ...args) calls it ----
 J R(const std::string& op, std::initializer_list<std::string> args = {}) { return parse(reason_impl(op, join(std::vector<std::string>(args), "\t"))); }
@@ -68,9 +102,9 @@ std::string tmp(const char* name) {
 std::string shq(const std::string& s) { std::string o = "'"; for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c); return o + "'"; }
 void rm(const std::string& dir) { if (system(("rm -rf " + shq(dir)).c_str()) != 0) printf("  (could not remove %s)\n", dir.c_str()); }
 void write_file(const std::string& path, const std::string& data) { FILE* f = fopen(path.c_str(), "wb"); if (f) { fwrite(data.data(), 1, data.size(), f); fclose(f); } }
-// git -C dir ...: its trimmed stdout; a failing command is a failed check.
-std::string git_at(int line, const std::string& dir, std::initializer_list<std::string> args) {
-  std::string cmd = "git -C " + shq(dir) + " -c user.name=e2e -c user.email=e2e@localhost";
+// `env` git -C dir ...: its trimmed stdout; a failing command is a failed check.
+std::string git_at(int line, const std::string& dir, std::initializer_list<std::string> args, const std::string& env = "") {
+  std::string cmd = env + "git -C " + shq(dir) + " -c user.name=e2e -c user.email=e2e@localhost";
   for (auto& a : args) cmd += " " + shq(a);
   FILE* p = popen((cmd + " 2>&1").c_str(), "r");
   std::string o;
@@ -82,24 +116,32 @@ std::string git_at(int line, const std::string& dir, std::initializer_list<std::
 }
 #define GIT(dir, ...) git_at(__LINE__, dir, {__VA_ARGS__})
 std::vector<std::string> lines(const std::string& s) { std::vector<std::string> v; size_t a = 0; for (size_t b; (b = s.find('\n', a)) != std::string::npos; a = b + 1) v.push_back(s.substr(a, b - a)); v.push_back(s.substr(a)); return v; }
-bool is_commit(const std::string& s) { if (s.size() != 40) return false; for (char c : s) if (!isxdigit((unsigned char)c) || isupper((unsigned char)c)) return false; return true; }
+std::vector<std::string> nonempty(const std::string& s) { std::vector<std::string> o; for (auto& l : lines(s)) if (!l.empty()) o.push_back(l); return o; }
+bool is_id(const std::string& s) { if (s.size() != 40) return false; for (char c : s) if (!isxdigit((unsigned char)c) || isupper((unsigned char)c)) return false; return true; }
 bool re(const std::string& s, const char* pat) { return std::regex_search(s, std::regex(pat, std::regex::ECMAScript)); }
-std::vector<std::string> refs_of(const std::vector<J>& v) { std::vector<std::string> o; for (auto& r : v) o.push_back(S(r, "source.ref")); return o; }
+std::vector<std::string> refs_of(const std::vector<J>& v) { std::vector<std::string> o; for (auto& r : v) o.push_back(S(r, "ref")); return o; }
 std::vector<std::string> sorted(std::vector<std::string> v) { std::sort(v.begin(), v.end()); return v; }
 std::string analyzer() { return S(parse(analyze_impl("x", "")), "source.analyzer"); }
-J& mut(J& j, const std::string& k) { for (auto& m : j.o) if (m.first == k) return m.second; j.t = 'o'; j.o.push_back({k, J()}); return j.o.back().second; }
-void drop(J& j, const std::string& k) { j.o.erase(std::remove_if(j.o.begin(), j.o.end(), [&](const std::pair<std::string, J>& m) { return m.first == k; }), j.o.end()); }
 std::string edge3(const J& e) { return S(e, "subject") + " " + S(e, "predicate") + " " + S(e, "object"); }
+// The version a git commit's message names.
+std::string version_in(const std::string& dir, const std::string& rev) {
+  const std::string m = GIT(dir, "log", "-1", "--format=%B", rev);
+  const size_t p = m.find("version: ");
+  return p == std::string::npos ? "" : m.substr(p + 9, 40);
+}
+// Every object in a repository's database, as git reads it (decompressed).
+std::string all_objects(const std::string& dir) { return GIT(dir, "cat-file", "--batch-all-objects", "--batch"); }
 
 // One repository the first tests share, as e2e.mjs did.
 const std::string& repo() { static const std::string r = tmp("meaning-e2e-"); return r; }
 const docs::Docs& DOCS() { return docs::all(); }
 std::string revised() { return DOCS()[docs::A()].second + " Policy X supersedes Policy Y."; }
+size_t statements_of(const std::string& record) { const J r = parse(record); return at(r, "claims").a.size() + at(r, "decisions").a.size() + at(r, "caveats").a.size(); }
 
 TEST("store: put every document, then identical re-put is unchanged") {
   printf("# store: %zu documents (%zu fineweb-edu)\n", DOCS().size(), DOCS().size() - 7);
   OK(open(repo()), err());
-  for (auto& d : DOCS()) OK(is_commit(put(d.first, d.second)), d.first);
+  for (auto& d : DOCS()) OK(is_id(put(d.first, d.second)), d.first);
   for (auto& d : DOCS()) EQS(put(d.first, d.second), "unchanged", d.first);
 }
 TEST("store: chunked put (split multi-byte chars) equals one put") {
@@ -108,19 +150,43 @@ TEST("store: chunked put (split multi-byte chars) equals one put") {
   EQS(put("builtin-utf8", text, "", 5), "unchanged");
   EQS(put("builtin-utf8", text, "", 1), "unchanged");
 }
-TEST("store: second version of a source is a new commit and shows in log") {
-  OK(is_commit(put("builtin-a", revised())));
+TEST("store: second version of a source is a new version and shows in log") {
+  const std::string v = put("builtin-a", revised());
+  OK(is_id(v), v);
   EQN(log("builtin-a").size(), 2);
-  OK(some(at(get("builtin-a"), "relationships"), [](const J& x) { return S(x, "predicate") == "supersedes"; }));
+  EQS(log("builtin-a")[0].commit, v);
+  EQS(S(get("builtin-a"), "sha1"), cap::sha1_hex(revised()));
+  OK(some(at(get("builtin-a"), "table.relationships"), [](const J& x) { return S(x, "predicate") == "supersedes"; }));
   OK(get("missing").t == 'n');
+  EQS(err(), "not found");
 }
-TEST("store: list streams the latest record per source") {
+TEST("store: list streams the latest register per source") {
   auto items = list();
   EQN(items.size(), DOCS().size());
   std::vector<std::string> want; for (auto& d : DOCS()) want.push_back(d.first);
-  EQJ(jstrs(sorted(refs_of(items))), jstrs(sorted(want)));
+  EQJ(jstrs(refs_of(items)), jstrs(sorted(want)));
+  OK(every(arr(items), [](const J& r) { return !has(r, "table"); }), "list leaves the tables out");
 }
-
+TEST("store: each register names its source and what read it: SHA-1, bytes, lines, analyzer, schema, version and time; its statement table is the record without its text") {
+  const std::string an = analyzer();
+  size_t tables = 0;
+  for (auto& d : DOCS()) {
+    const std::string text = d.first == "builtin-a" ? revised() : d.second, rec = analyze_impl(text, d.first);
+    const J r = get(d.first), src = at(parse(rec), "source");
+    EQS(S(r, "ref"), d.first); EQS(S(r, "sha1"), cap::sha1_hex(text), d.first);
+    EQN(D(r, "bytes"), D(src, "bytes"), d.first); EQN(D(r, "lines"), D(src, "lines"), d.first);
+    EQS(S(r, "analyzer"), an, d.first); EQS(S(r, "schema"), "3", d.first);
+    EQS(S(r, "commit"), log(d.first)[0].commit, d.first); EQN(D(r, "time"), log(d.first)[0].time, d.first);
+    EQN(S(r, "register").size(), 16);
+    EQN(D(r, "statements"), statements_of(rec), d.first);
+    EQJ(at(r, "table"), parse(syn::statement_table(rec)), d.first);
+    const J pr = parse(rec);
+    for (auto& c : at(pr, "claims").a)
+      if (S(c, "claim").size() > 40) OK(!contains(js(at(r, "table")), S(c, "claim")), d.first + ": " + S(c, "claim"));
+    tables++;
+  }
+  EQN(tables, DOCS().size());
+}
 // Entity ids: letters and digits in parts joined by "." and "-" (non-ASCII bytes are letters of UTF-8 text).
 bool id_ok(const std::string& id) {
   if (id.empty()) return false;
@@ -138,7 +204,7 @@ std::string squash(const std::string& s) {
   for (unsigned char c : s) { if (isspace(c)) { if (!sp) o += ' '; sp = true; } else { o += (char)c; sp = false; } }
   return o;
 }
-TEST("store: every stored record follows schema 3: canonical entities, modality, polarity, scope, quantities, actors, standards, typed relations, exact provenance") {
+TEST("store: every analysis a register is made from follows schema 3: canonical entities, modality, polarity, scope, quantities, actors, standards, typed relations, exact provenance") {
   const std::string an = analyzer();
   const std::vector<std::string> TYPES = {"service", "api", "datastore", "cache", "queue", "job", "application", "team", "policy", "infrastructure", "system", "model", "process", "library", "person", "standard", "organization", "unknown"};
   const std::vector<std::string> MODALITY = {"observed", "decided", "proposal", "hypothetical", "rule", "caveat"}, SCOPE = {"time_window", "region", "environment", "client", "population", "condition"};
@@ -151,8 +217,10 @@ TEST("store: every stored record follows schema 3: canonical entities, modality,
     OK(S(x, "polarity") == "positive" || S(x, "polarity") == "negative", ref + ": polarity " + S(x, "polarity"));
     EQN(S(x, "polarity") == "negative", at(x, "negation").t == 's' && !S(x, "negation").empty(), ref + ": negation of " + js(x));
   };
-  for (const J& r : list()) {
-    const std::string ref = S(r, "source.ref"), src = source(ref).s;
+  for (auto& d : DOCS()) {  // the store keeps no record: each is the analysis put compiled, made again from the same text
+    const std::string ref = d.first, src = ref == "builtin-a" ? revised() : d.second;
+    const J r = parse(analyze_impl(src, ref));
+    EQS(S(r, "source.ref"), ref);
     EQS(S(r, "source.analyzer"), an, ref); EQS(S(r, "source.schema_version"), "3", ref);
     std::vector<std::string> ids; for (auto& e : at(r, "entities").a) ids.push_back(S(e, "id"));
     std::vector<std::string> uniq = sorted(ids); uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
@@ -209,7 +277,7 @@ TEST("store: every stored record follows schema 3: canonical entities, modality,
   OK(negative > 0 && quantities > 0 && actors > 0, "negative " + std::to_string(negative) + ", quantities " + std::to_string(quantities) + ", actors " + std::to_string(actors));
 }
 TEST("store: puts one after another each make a commit") {
-  for (const char* r : {"c1", "c2", "c3", "c4"}) OK(is_commit(put(r, std::string("Service ") + r + " depends on Service Z.")), r);
+  for (const char* r : {"c1", "c2", "c3", "c4"}) OK(is_id(put(r, std::string("Service ") + r + " depends on Service Z.")), r);
   EQN(list().size(), DOCS().size() + 4);
 }
 TEST("store: an iterator left early does not hold the store") {
@@ -217,19 +285,46 @@ TEST("store: an iterator left early does not hold the store") {
   OK(get("builtin-a").t == 'o');
   close();
 }
-TEST("store: the real git CLI reads the repository libgit2 wrote") {
+TEST("store: the real git CLI reads the repository: each commit holds the program so far and names its version; no text is in it") {
   const std::string& r = repo();
   GIT(r, "fsck", "--strict");
-  EQN(atol(GIT(r, "rev-list", "--count", "HEAD").c_str()), DOCS().size() + 1 + 4);
+  const size_t n = DOCS().size() + 1 + 4;
+  EQN(atol(GIT(r, "rev-list", "--count", "HEAD").c_str()), n);
   EQS(GIT(r, "log", "--format=%s", "-1", "--grep", "^meaning: builtin-a$"), "meaning: builtin-a");
-  EQN(lines(GIT(r, "ls-tree", "--name-only", "HEAD")).size(), 2 * (DOCS().size() + 4));  // <h>.json + <h>.src per source
-  EQS(GIT(r, "show", "HEAD:" + hash("builtin-a") + ".src"), revised());             // the raw source, readable with git
+  const auto files = lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD"));
+  EQN(files.size(), 2 * n + 2);  // synprog/header and one segment per commit; its directory (synprog/index/): a header and a run per commit
+  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(n), "synprog/header");
+  EQS(files.at(n + 1), "synprog/index/00000001.seg"); EQS(files.back(), "synprog/index/header");
+  EQS(GIT(r, "ls-tree", "--name-only", "HEAD"), "synprog");
+  EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), 2 * n);  // the commit before: one segment and one run less, the same blobs
+  EQS(GIT(r, "rev-parse", "HEAD:synprog/00000003.seg"), GIT(r, "rev-parse", "HEAD~1:synprog/00000003.seg"));
+  // Every commit names its version.
+  EQN(nonempty(GIT(r, "rev-list", "HEAD", "--grep", "^version: [0-9a-f]\\{40\\}$")).size(), n);
+  // The bytes git holds are the program export gives: header, then the segments in order.
+  std::string wire = GIT(r, "show", "HEAD:synprog/header");
+  OK(starts(wire, "SYNP"), wire.substr(0, 4));
+  const std::string all = all_objects(r);
+  size_t checked = 0;
+  for (auto& d : DOCS()) {
+    if (d.second.size() < 100) continue;
+    const std::string slice = d.second.substr(d.second.size() / 2 - 16, 32);
+    OK(!contains(all, slice), d.first + ": its text is in the repository: " + slice);
+    checked++;
+  }
+  OK(checked > 0, std::to_string(checked));
 }
-TEST("store: a reopened store reads the repository it wrote") {
+TEST("store: a reopened store reads the repository it wrote and grows its program from git") {
   OK(open(repo()), err());
+  EQS(S(get("c4"), "commit"), version_in(repo(), "HEAD"));  // the version log gives is the one the commit names
   EQN(log("builtin-a").size(), 2);
   EQS(put("builtin-a", revised()), "unchanged");
+  const std::string before = program();
+  OK(is_id(put("c5", "Service C5 depends on Service Z.")));
+  const std::string after = program();
+  EQS(after.substr(0, before.size()), before);
+  EQ(at(syn_read("verify", after), "ok"), "true");
   close();
+  GIT(repo(), "fsck", "--strict");
   rm(repo());
 }
 TEST("store: log lists versions of refs with trailing whitespace or newlines") {
@@ -238,31 +333,77 @@ TEST("store: log lists versions of refs with trailing whitespace or newlines") {
   for (const char* ref : {"note ", "two\nlines", "tab\t"}) {
     put(ref, "Alpha Service depends on Beta Service."); put(ref, "Alpha Service depends on Gamma Service.");
     EQN(log(ref).size(), 2, quote(ref));
+    EQS(S(get(ref), "ref"), ref);
   }
   EQN(log("note").size(), 0);  // a different ref
   close(); rm(d);
 }
-TEST("store: large and binary sources keep every byte") {
+TEST("store: large and binary sources: their SHA-1 and size are kept, not their bytes") {
   const std::string d = tmp("meaning-big-");
   OK(open(d), err());
   const std::string big = std::string(65535, 'a') + "\xF0\x9F\x98\x80 Zed Service is ready.";  // a 4-byte character straddles the 64K boundary
   put("big", big, "", 65536);
-  EQS(S(get("big"), "source.hash"), S(parse(analyze_impl(big, "big")), "source.hash"));
-  EQS(source("big").s, big);
-  const std::string cafe = "Caf\xC3\xA9 Service uses Z\xC3\xBCrich DB.";
+  EQS(S(get("big"), "sha1"), cap::sha1_hex(big));
+  EQN(D(get("big"), "bytes"), D(parse(analyze_impl(big, "big")), "source.bytes"));
+  const std::string cafe = "Caf\xC3\xA9 Service uses Z\xC3\xBCrich DB.", nul("A uses B.\0C uses D.", 20);
   put("ab", cafe, "", 3);
   EQS(put("ab", cafe), "unchanged");
-  EQS(S(get("ab"), "source.hash"), S(parse(analyze_impl(cafe, "ab")), "source.hash"));
-  close(); rm(d);
+  EQS(S(get("ab"), "sha1"), cap::sha1_hex(cafe));
+  OK(is_id(put("nul", nul)));
+  EQS(put("nul", nul, "", 1), "unchanged");
+  EQS(S(get("nul"), "sha1"), cap::sha1_hex(nul));
+  close();
+  OK(!contains(all_objects(d), "Zed Service is ready"));
+  rm(d);
 }
 TEST("store: store and reasoner share one engine: reasonLoad after store calls (as the page does)") {
   const std::string d = tmp("meaning-share-");
   OK(open(d), err());
   put("a", "Checkout Service depends on Payment Gateway."); put("b", "Payment Gateway depends on Ledger DB.");
-  reanalyze(); source("a");
+  get("a"); list();
   EQN(D(reason_load(), "sources"), 2);
   EQ(map(R("impact", {"Ledger DB", "5"}), [](const J& x) { return at(x, "entity"); }), "['Payment Gateway', 'Checkout Service']");
   close(); rm(d);
+}
+TEST("store: QPU reasoning cites the registers of the store's program: every cited statement is linked and its table states it") {
+  const std::string d = tmp("meaning-cite-");
+  OK(open(d), err());
+  std::map<std::string, std::string> text;  // each source's latest version
+  for (auto& s : demo_ingest()) { put(s[1], s[4]); text[s[1]] = s[4]; }
+  reason_load();
+  const J r = R("qpu.reason", {"{\"timings\":false}"});
+  EQJ(at(r, "parity.all"), boolean(true));
+  OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
+  EQN(D(r, "provenance.linked"), D(r, "provenance.cited")); EQN(D(r, "provenance.rehydrated"), D(r, "provenance.cited"));
+  EQJ(at(r, "provenance.all_rehydrated"), boolean(true));
+  bool bound = false;
+  size_t n = 0;
+  for (auto& c : at(r, "citations").a)
+    for (auto& x : at(c, "cites").a) {
+      n++;
+      EQJ(at(x, "capsule"), J(), js(x));  // the store packages no capsules
+      OK(!S(x, "register.register_id").empty(), js(x));
+      EQS(S(x, "register.source_sha1"), cap::sha1_hex(text[S(x, "source_id")]), S(x, "source_id"));
+      EQJ(at(x, "register.verified"), boolean(true), js(x));
+      OK(S(x, "register.section") == "claims" || S(x, "register.section") == "decisions" || S(x, "register.section") == "caveats", js(x));
+      OK(D(x, "register.length") > 0, js(x));
+      for (auto& b : at(x, "register.bounds").a) bound = bound || (S(b, "comparator") == "<=" && js(at(b, "value")).find("300") != std::string::npos && S(b, "unit") == "ms");
+    }
+  OK(n >= 6);
+  OK(bound, "the rule's bound travels with its register's citation");
+  // The pipeline's findings and adaptive traces name the same registers.
+  const J p = R("qpu.pipeline", {"{\"timings\":false,\"citations\":6,\"adaptive\":{\"traces\":24}}"});
+  OK(D(p, "provenance.cited") > 0, js(at(p, "provenance")));
+  EQN(D(p, "provenance.linked"), D(p, "provenance.cited")); EQN(D(p, "provenance.rehydrated"), D(p, "provenance.cited"));
+  for (auto& f : at(p, "findings").a) OK(!S(f, "cite.register.register_id").empty(), js(f));
+  size_t traced = 0;
+  for (auto& t : at(p, "adaptive.traces").a)
+    if (at(t, "provenance").t == 'o') { traced++; OK(!S(t, "provenance.register_id").empty(), js(t)); }
+  OK(traced > 0, js(at(p, "adaptive")));
+  close();
+  // Closed, the reasoner's citations fall back to capsules (none here): nothing links.
+  EQN(D(R("qpu.reason", {"{\"timings\":false}"}), "provenance.linked"), 0);
+  rm(d);
 }
 TEST("store: contexts survive the store: a historical article and engineering notes stay apart after a reload") {
   const std::string d = tmp("meaning-cx-");
@@ -275,11 +416,61 @@ TEST("store: contexts survive the store: a historical article and engineering no
      "[['default', 'operational', ['eng']], ['roman history', 'reference', ['hist']]]");
   EQN(R("conflicts").a.size(), 0);
   EQ(map(R("impact", {"Mint", "5"}), [](const J& x) { return at(x, "entity"); }), "['Ledger (roman history)']");
-  EQS(S(get("hist"), "source.context.basis"), "declared");
+  EQS(S(get("hist"), "table.source.context.basis"), "declared");
   close(); rm(d);
 }
 
-struct Stored { std::string ref, commit; J rec; };
+// A statement as the store's knowledge holds it: its wording token, not its text.
+std::string token(const std::string& text) { return "#" + word_hash(text); }
+// A version as the compiler takes it, for comparing the store's program with syn::compile's.
+mm::Version version(const std::string& ref, const std::string& text, const std::string& id, long long time) {
+  mm::Version x;
+  x.ref = ref; x.commit = id; x.time = time; x.source = text; x.has_source = true; x.record = analyze_impl(text, ref);
+  return x;
+}
+TEST("store: a branch's program is the one the compiler makes from the same versions: each put compiles only its own segment; a reopened store resumes from git, without text") {
+  const std::string d = tmp("meaning-same-");
+  OK(open(d), err());
+  std::vector<mm::Version> vs;
+  std::string last;
+  long long t = 1700000000;
+  auto P = [&](const std::string& ref, const std::string& text) {
+    g_time = ++t;
+    const std::string v = put(ref, text);
+    g_time = 0;
+    if (v == "unchanged") return;
+    EQS(v, version_id(last, t, ref, cap::sha1_hex(text)), ref);
+    vs.push_back(version(ref, text, v, t));
+    last = v;
+  };
+  for (size_t i = 0; i < 6; i++) P(DOCS()[i].first, DOCS()[i].second);
+  P(DOCS()[0].first, DOCS()[0].second);  // unchanged: no version
+  P(DOCS()[1].first, DOCS()[1].second + " Ledger DB blocks Archive Job.");
+  EQN(vs.size(), 7);
+  close();
+  OK(open(d), err());  // reopened: the next put grows the program read back from git
+  P("late", "Checkout Service depends on Late Queue.");
+  P(DOCS()[2].first, "Checkout Service uses Redis Cache.");
+  const std::string got = program(), want = syn::compile(vs, store_opt()).wire;
+  EQN(got.size(), want.size());
+  OK(got == want, "the store's program is the compiled one");
+  same_sources(got, "puts and a reopen");
+  const J env = parse(syn_export());
+  EQN(D(env, "telemetry.delta_commits"), vs.size());
+  EQS(S(env, "head"), last); EQS(S(env, "git"), GIT(d, "rev-parse", "HEAD"));
+  // log gives each ref's versions, newest first, with their times
+  auto lg = log(DOCS()[1].first);
+  EQN(lg.size(), 2); EQS(lg[0].commit, vs[6].commit); EQN(lg[0].time, vs[6].time); EQS(lg[1].commit, vs[1].commit); EQN(lg[1].time, vs[1].time);
+  EQN(atoll(GIT(d, "log", "-1", "--format=%ct").c_str()), t);
+  // the program at any version is the prefix up to its segment
+  const std::string at3 = program_bytes(syn_export("{\"at\":\"" + vs[2].commit + "\"}"));
+  EQS(at3, syn::compile(std::vector<mm::Version>(vs.begin(), vs.begin() + 3), store_opt()).wire);
+  EQS(program_bytes(syn_export("{\"at\":\"" + GIT(d, "rev-parse", "HEAD~6") + "\"}")), at3);  // a git revision too
+  OK(re(syn_export("{\"at\":\"nope\"}"), "no such version or commit: nope"));
+  close(); rm(d);
+}
+
+struct Stored { std::string ref, commit; };
 J snapshot(const std::vector<Stored>& stored, const std::vector<std::string>& refs) {
   J history = arr(); for (auto& r : refs) history.a.push_back(R("history", {r}));
   J diffs = arr(); for (size_t i = 0; i < stored.size(); i++) diffs.a.push_back(R("diff", {i ? stored[i - 1].commit : "", stored[i].commit}));
@@ -289,16 +480,7 @@ J snapshot(const std::vector<Stored>& stored, const std::vector<std::string>& re
               {"everything", R("query", {"", "", "", "", "", "", "1"})}, {"changed", R("ask", {"What changed in Checkout Service?"})},
               {"impact", R("impact", {"Ledger DB", "5"})}, {"report", R("impact.report", {"Ledger DB", "5"})}, {"diffs", diffs}, {"qualified", qualified}});
 }
-J brief_diff(const J& d) {
-  J rel = arr();
-  for (auto& r : at(d, "added_relations").a) rel.a.push_back(str("+" + edge3(r)));
-  for (auto& r : at(d, "removed_relations").a) rel.a.push_back(str("-" + edge3(r)));
-  return obj({{"added", map(at(d, "added_claims"), [](const J& c) { return at(c, "text"); })},
-              {"removed", map(at(d, "removed_claims"), [](const J& c) { return at(c, "text"); })},
-              {"modified", map(at(d, "modified_claims"), [](const J& x) { return arr({at(x, "before.text"), at(x, "after.text"), map(at(x, "changes"), [](const J& c) { return at(c, "field"); })}); })},
-              {"relations", rel}});
-}
-TEST("store: reasonLoad replays version history: a reload reasons exactly like the session that stored the sources") {
+TEST("store: reasonLoad replays version history: a reload reasons exactly like the session that added each stored version's statement table") {
   const std::string d = tmp("meaning-replay-");
   OK(open(d), err());
   R("reset");
@@ -306,10 +488,10 @@ TEST("store: reasonLoad replays version history: a reload reasons exactly like t
   auto commit = [&](const std::string& r, const std::string& text) {  // what the page does on Store
     const std::string c = put(r, text);
     if (c == "unchanged") return;
-    const long time = log(r).at(0).time;
-    J rec = get(r);
-    R("add", {c, std::to_string(time), js(rec)});
-    stored.push_back({r, c, rec});
+    const J reg = get(r);
+    EQS(S(reg, "commit"), c);
+    R("add", {c, std::to_string((long long)D(reg, "time")), js(at(reg, "table"))});
+    stored.push_back({r, c});
   };
   const std::vector<std::string> refs = {"arch", "ops", "plan"};
   commit("arch", "Checkout Svc depends on Payment Gateway. Latency of Checkout Svc is 200 ms.");
@@ -319,9 +501,11 @@ TEST("store: reasonLoad replays version history: a reload reasons exactly like t
   commit("ops", "Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.");  // unchanged: no version
   commit("ops", "Latency of Checkout Service is 300 ms.");
   commit("arch", "Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB.");
+  EQN(stored.size(), 6);
   const J session = snapshot(stored, refs);
   EQN(at(session, "history.0").a.size(), 3);
-  OK(re(S(session, "changed.answer"), "removed \\[Latency of Checkout Service is 200 ms\\.\\]"), S(session, "changed.answer"));
+  OK(contains(S(session, "changed.answer"), token("Latency of Checkout Service is 200 ms.")), S(session, "changed.answer"));
+  OK(!contains(js(session), "Latency of Checkout"), "the knowledge has no text");
   EQN(D(reason_load(), "sources"), 3);
   EQJ(snapshot(stored, refs), session);  // reload in the same process
   for (size_t i = 0; i < refs.size(); i++) {  // versions are the store's versions
@@ -332,20 +516,11 @@ TEST("store: reasonLoad replays version history: a reload reasons exactly like t
   OK(open(d), err());  // and after reopening, as after a page reload
   reason_load();
   EQJ(snapshot(stored, refs), session);
-  // Each commit changed one source, so the knowledge diff across it is that source's record diff (semdiff of its versions).
+  // Each commit changed one source: the knowledge diff across it names that source.
   bool modified = false;
   for (size_t i = 0; i < stored.size(); i++) {
-    const Stored* prev = nullptr;
-    for (size_t k = 0; k < i; k++) if (stored[k].ref == stored[i].ref) prev = &stored[k];
-    J before = stored[i].rec;
-    if (!prev) { mut(mut(before, "source"), "hash") = str(""); for (const char* k : {"claims", "decisions", "caveats", "relationships", "entities"}) mut(before, k) = arr(); }
-    else before = prev->rec;
-    J sem = R("semdiff", {js(before), js(stored[i].rec)});
-    const std::string what = stored[i].ref + "@" + stored[i].commit;
     const J& diff = at(session, "diffs." + std::to_string(i));
-    EQS(S(sem, "cause"), "source_edit", what);
-    EQJ(at(diff, "sources_changed"), jstrs({stored[i].ref}));
-    EQJ(brief_diff(diff), brief_diff(sem), what);
+    EQJ(at(diff, "sources_changed"), jstrs({stored[i].ref}), stored[i].ref + "@" + stored[i].commit);
     if (at(diff, "modified_claims").a.size()) modified = true;
   }
   OK(modified, "a figure changed between versions");
@@ -353,74 +528,15 @@ TEST("store: reasonLoad replays version history: a reload reasons exactly like t
   const std::string e = tmp("meaning-empty-");
   OK(open(e), err());
   EQN(D(reason_load(), "facts"), 0);
+  OK(get("x").t == 'n'); EQN(list().size(), 0); EQN(log("x").size(), 0);
+  OK(re(syn_export(), "no program yet"));
   close(); rm(e);
-}
-TEST("store: raw sources are kept: unchanged source is unchanged, reanalyze makes no versions") {
-  const std::string d = tmp("meaning-raw-");
-  OK(open(d), err());
-  const std::string v1 = "Alpha Service depends on Beta Service.", v2 = "Alpha Service depends on Gamma Service.", nul("A uses B.\0C uses D.", 20);
-  put("doc", v1); put("doc", v2); put("nul", nul);
-  EQJ(source("doc"), str(v2)); EQJ(source("nul"), str(nul)); OK(source("missing").t == 'n');
-  EQS(reanalyze(), "unchanged"); EQS(reanalyze("doc"), "unchanged");
-  EQS(reanalyze("missing"), "error: no stored source");
-  EQN(log("doc").size(), 2);
-  EQN(list().size(), 2);  // .src files are not records
-  close(); rm(d);
-}
-TEST("store: a repository from before sources were kept: same source backfills, reanalyze upgrades, versions unchanged") {
-  const std::string old = tmp("meaning-old-");
-  // What an older analyzer stored: a record only (no .src), without source.analyzer and with different entities.
-  const std::string text = "Ledger DB blocks Archive Job.";
-  J rec = parse(analyze_impl(text, "old"));
-  drop(mut(rec, "source"), "analyzer");
-  J& ents = mut(rec, "entities"); ents.a.insert(ents.a.begin(), str("The Ledger"));
-  mut(mut(rec, "claims").a[0], "claim") = str("Claim worded by the old analyzer.");
-  GIT(old, "init", "-q");
-  write_file(old + "/" + hash("old") + ".json", js(rec));
-  GIT(old, "add", "-A"); GIT(old, "commit", "-q", "-m", "meaning: old");
-  OK(open(old), err());
-  EQN(log("old").size(), 1); OK(source("old").t == 'n');
-  EQS(put("old", text), "unchanged");  // same source: no new version...
-  EQJ(source("old"), str(text));         // ...but the source is now kept
-  EQJ(get("old"), rec);                  // and the old analysis is untouched
-  OK(is_commit(reanalyze()));
-  EQJ(get("old"), parse(analyze_impl(text, "old")));  // now from this analyzer
-  // What re-analysis changed is told apart from a source edit: same source hash, another analyzer.
-  J r = R("semdiff", {js(rec), js(get("old"))});
-  EQS(S(r, "cause"), "reanalysis");
-  EQJ(at(r, "analyzer"), obj({{"from", str("")}, {"to", str(analyzer())}}));
-  EQ(map(at(r, "removed_claims"), [](const J& c) { return at(c, "text"); }), "['Claim worded by the old analyzer.']");
-  EQJ(map(at(r, "added_claims"), [](const J& c) { return at(c, "text"); }), jstrs({text}));
-  EQ(at(r, "removed_entities"), "['the-ledger']");
-  EQN(at(r, "added_relations").a.size() + at(r, "removed_relations").a.size(), 0);
-  const J before = get("old");
-  EQN(log("old").size(), 1);  // re-analysis is not a version
-  OK(is_commit(put("old", text + " Archive Job uses Ledger DB.")));
-  EQN(log("old").size(), 2);
-  J edit = R("semdiff", {js(before), js(get("old"))});
-  EQS(S(edit, "cause"), "source_edit");
-  EQ(map(at(edit, "added_relations"), [](const J& x) { return str(edge3(x)); }), "['Archive Job uses Ledger DB']");
-  EQN(at(edit, "removed_claims").a.size(), 0);
-  // Replayed history: two versions; the first as last analyzed (re-analysis included), the current one as stored now.
-  reason_load();
-  J h = R("history", {"old"}), cur = R("query", {"", "", "", "", "", "", ""});
-  EQN(h.a.size(), 2);
-  OK(!contains(js(h), "old analyzer"));
-  std::vector<std::string> a, b;
-  for (auto& f : at(cur, "facts").a) a.push_back(S(f, "id"));
-  const J now = get("old");
-  for (auto& c : at(now, "claims").a) b.push_back(S(c, "id"));
-  EQJ(jstrs(sorted(a)), jstrs(sorted(b)));
-  close();
-  GIT(old, "fsck", "--strict");
-  EQS(GIT(old, "log", "--format=%s"), "meaning: old\nmeaning: reanalyze all sources\nmeaning: old (stored source)\nmeaning: old");
-  rm(old);
 }
 
 // ---- counterfactual branches: each test on a fresh repository ----
 const std::string ARCH = "Date: 2025-01-01\nCheckout Service depends on Ledger DB. Latency of Checkout Service must not exceed 300 ms.";
 J names(const J& bs) { return map(bs, [](const J& x) { return arr({at(x, "name"), at(x, "head"), at(x, "ahead"), at(x, "behind")}); }); }
-TEST("store: branches: a counterfactual is a git branch; puts on it leave main truth alone") {
+TEST("store: branches: a counterfactual is a git branch with its own program; puts on it leave main truth alone") {
   const std::string d = tmp("meaning-cf-");
   OK(open(d), err());
   OK(re(branch("what-if"), "empty store"));
@@ -429,16 +545,24 @@ TEST("store: branches: a counterfactual is a git branch; puts on it leave main t
   OK(re(branch("what-if"), "branch exists"));
   OK(re(branch("bad..name"), "bad branch name"));
   const std::string c2 = put("metrics", "service,latency_ms\nCheckout Service,450\n", "what-if");
-  OK(is_commit(c2), c2);
+  OK(is_id(c2), c2);
   OK(get("metrics").t == 'n');  // main does not see the branch's source
-  EQS(S(get("metrics", "what-if"), "source.format"), "table");
-  EQJ(source("metrics", "what-if"), str("service,latency_ms\nCheckout Service,450\n"));
-  EQ(jstrs(sorted(refs_of(list("what-if")))), "['arch', 'metrics']");
+  EQS(S(get("metrics", "what-if"), "commit"), c2);
+  EQ(jstrs(refs_of(list("what-if"))), "['arch', 'metrics']");
   EQ(jstrs(refs_of(list())), "['arch']");
   EQJ(jstrs(commits(log("metrics", "what-if"))), jstrs({c2}));
   EQN(log("metrics").size(), 0);
   EQ(names(branches()), "[['master', true, 0, 0], ['what-if', false, 1, 0]]");
+  EQS(S(find(branches(), [](const J& b) { return S(b, "name") == "what-if"; }), "commit"), c2);
   OK(re(put("x", "X uses Y.", "missing"), "no such branch: missing"));
+  // the branch's program is main's with one segment more
+  const std::string pm = program(), pb = program("what-if");
+  OK(pb.size() > pm.size() && pb.compare(0, pm.size(), pm) == 0, "the branch's program extends main's");
+  EQS(GIT(d, "rev-parse", "master:synprog/00000001.seg"), GIT(d, "rev-parse", "what-if:synprog/00000001.seg"));
+  // a branch made from a version
+  EQS(branch("old", c1), c1);
+  EQS(branch("old2", GIT(d, "rev-parse", "master")), c1);
+  OK(re(branch("old3", "nope"), "unknown start: nope"));
   // reasonLoad of a branch loads its history; of the store, main's
   reason_load("what-if");
   EQN(at(R("rule_violations"), "violations").a.size(), 1);
@@ -449,13 +573,14 @@ TEST("store: branches: a counterfactual is a git branch; puts on it leave main t
 TEST("store: what-if: the preview diffs meaning, finds the violations a merge would add, measures impact, and keeps the fork to explore") {
   const std::string d = tmp("meaning-cf-");
   OK(open(d), err());
-  put("arch", ARCH);
+  const std::string c1 = put("arch", ARCH);
   branch("slow");
   const std::string tip = put("metrics", "service,latency_ms\nCheckout Service,450\n", "slow");
   J w = whatif("slow");
-  EQS(S(w, "branch"), "slow"); EQS(S(w, "into"), "master"); EQS(S(w, "tip"), tip); EQN(D(w, "ahead"), 1); EQN(D(w, "behind"), 0);
+  EQS(S(w, "branch"), "slow"); EQS(S(w, "into"), "master"); EQS(S(w, "tip"), tip); EQS(S(w, "main"), c1); EQS(S(w, "base"), c1);
+  EQN(D(w, "base_segments"), 1); EQN(D(w, "ahead"), 1); EQN(D(w, "behind"), 0);
   EQ(at(w, "sources"), "['metrics']"); EQ(at(w, "conflicts"), "[]");
-  EQ(map(at(w, "diff.added_claims"), [](const J& c) { return at(c, "text"); }), "['Checkout Service latency is 450 ms.']");
+  EQJ(map(at(w, "diff.added_claims"), [](const J& c) { return at(c, "text"); }), jstrs({token("Checkout Service latency is 450 ms.")}));
   EQS(S(w, "diff.added_claims.0.commit"), tip);
   EQN(at(w, "violations").a.size(), 1); EQS(S(w, "violations.0.type"), "rule_violation"); EQS(S(w, "violations.0.certainty"), "definite");
   OK(includes(at(w, "touched"), "Checkout Service"), js(at(w, "touched")));
@@ -464,22 +589,22 @@ TEST("store: what-if: the preview diffs meaning, finds the violations a merge wo
   // The reasoner holds main truth and the counterfactual as its fork.
   EQN(at(R("rule_violations"), "violations").a.size(), 0);
   EQN(at(R("fork.rule_violations"), "violations").a.size(), 1);
-  OK(re(S(R("fork.ask", {"What violates a rule?"}), "answer"), "450 ms"));
   // A clean branch: a new dependency, nothing broken.
   branch("cache");
   put("cache", "Checkout Service uses Redis Cache.", "cache");
   J ok = whatif("cache");
   EQ(at(ok, "violations"), "[]"); EQ(at(ok, "mergeable"), "true");
   EQ(map(at(ok, "diff.added_relations"), [](const J& r) { return str(edge3(r)); }), "['Checkout Service uses Redis Cache']");
+  OK(whatif("nope").t == 'n'); OK(re(err(), "no such branch: nope"));
   close(); rm(d);
 }
-TEST("store: merge: gated by the preview; a merge commit with two parents; history reads it as one version per source") {
+TEST("store: merge: gated by the preview; one segment compiled from the branch's registers, without text, in a merge commit with two parents") {
   const std::string d = tmp("meaning-cf-");
   OK(open(d), err());
   const std::string c1 = put("arch", ARCH);
-  branch("slow"); branch("cache"); branch("edit");
+  branch("slow"); branch("cache"); branch("edit"); branch("same");
   const std::string t1 = put("metrics", "service,latency_ms\nCheckout Service,450\n", "slow");
-  put("metrics", "service,latency_ms\nCheckout Service,460\n", "slow");  // two commits on the branch
+  const std::string t2 = put("metrics", "service,latency_ms\nCheckout Service,460\n", "slow");  // two versions on the branch
   put("cache", "Checkout Service uses Redis Cache.", "cache");
   // refused: violations (unless forced), nothing to merge, a source both sides changed
   J no = merge("slow");
@@ -487,20 +612,39 @@ TEST("store: merge: gated by the preview; a merge commit with two parents; histo
   OK(get("metrics").t == 'n');
   branch("empty");
   EQS(S(merge("empty"), "reason"), "nothing to merge");
+  const std::string before = program();
   J clean = merge("cache");
-  EQ(at(clean, "merged"), "true"); EQ(at(clean, "forced"), "false"); EQ(at(clean, "sources"), "['cache']");
-  EQS(S(get("cache"), "source.ref"), "cache");
+  EQ(at(clean, "merged"), "true"); EQ(at(clean, "forced"), "false"); EQ(at(clean, "sources"), "['cache']"); EQN(D(clean, "taken"), 1);
+  OK(is_id(S(clean, "commit")) && S(clean, "commit") != c1);
+  EQS(S(get("cache"), "commit"), S(clean, "commit"));  // the register taken is the merge's version
+  EQS(S(clean, "git"), GIT(d, "rev-parse", "HEAD"));
+  EQS(version_in(d, "HEAD"), S(clean, "commit"));
+  // the merged program is main's with one segment more, and holds the branch's table for the source
+  const std::string merged = program();
+  OK(merged.size() > before.size() && merged.compare(0, before.size(), before) == 0, "main's program grew by one segment");
+  EQ(at(syn_read("verify", merged), "ok"), "true");
+  EQJ(at(get("cache"), "table"), at(get("cache", "cache"), "table"));
+  EQS(S(get("cache"), "sha1"), S(get("cache", "cache"), "sha1"));
   J forced = merge("slow", true);
   EQ(at(forced, "merged"), "true"); EQ(at(forced, "forced"), "true"); EQN(at(forced, "violations").a.size(), 1);
-  OK(re(S(get("metrics"), "claims.0.claim"), "460 ms"));
-  // the merge is one version of each source, at the merge commit, on main's first-parent history
+  EQS(S(get("metrics"), "sha1"), cap::sha1_hex("service,latency_ms\nCheckout Service,460\n"));
+  // the merge is one version of each source, at the merge's version, on main's first-parent history
   EQJ(jstrs(commits(log("metrics"))), jstrs({S(forced, "commit")}));
   EQJ(jstrs(commits(log("arch"))), jstrs({c1}));
-  EQN(log("metrics", "slow").size(), 2);
-  OK(S(forced, "commit") != t1);
+  EQJ(jstrs(commits(log("metrics", "slow"))), jstrs({t2, t1}));
   // the reasoner was reloaded from main: the merged violation is now main truth
   EQN(at(R("rule_violations"), "violations").a.size(), 1);
   EQJ(map(R("commits"), [](const J& c) { return at(c, "commit"); }), jstrs({c1, S(clean, "commit"), S(forced, "commit")}));
+  // both sides made the same change: merged, nothing taken, no segment and no new version
+  put("same", "Ledger DB uses Disk A.", "same");
+  put("same", "Ledger DB uses Disk A.");
+  const std::string head_v = log("same")[0].commit, prog_before = program();
+  J sm = merge("same");
+  EQ(at(sm, "merged"), "true"); EQN(D(sm, "taken"), 0); EQS(S(sm, "commit"), head_v);
+  EQS(program(), prog_before);
+  OK(!contains(GIT(d, "log", "-1", "--format=%B"), "version: "), "a merge that took nothing names no version: it is its first parent's");
+  EQS(version_in(d, "HEAD^1"), head_v);
+  EQS(S(find(branches(), [](const J& b) { return S(b, "name") == "master"; }), "commit"), head_v);
   // a source edited differently on both sides is a conflict
   put("arch", "Checkout Service depends on Billing DB.", "edit");
   put("arch", "Checkout Service depends on Audit DB.");
@@ -513,76 +657,248 @@ TEST("store: merge: gated by the preview; a merge commit with two parents; histo
   // a deleted name is free again
   EQS(branch("cache"), S(find(branches(), [](const J& b) { return at(b, "head").d != 0; }), "commit"));
   EQS(delete_branch("cache"), "ok");
-  EQ(map(branches(), [](const J& b) { return at(b, "name"); }), "['edit', 'empty', 'master', 'slow']");
+  EQ(map(branches(), [](const J& b) { return at(b, "name"); }), "['edit', 'empty', 'master', 'same', 'slow']");
   close();
   GIT(d, "fsck", "--strict");
-  EQN(lines(GIT(d, "rev-list", "--parents", "-n", "1", S(forced, "commit"))).at(0).size(), 3 * 40 + 2);  // commit + two parents
-  OK(re(GIT(d, "log", "-1", "--format=%B", S(forced, "commit")), "merge slow[\\s\\S]*violations: 1\\nforced: yes"));
-  EQ(jstrs(sorted(lines(GIT(d, "branch", "--format=%(refname:short)")))), "['edit', 'empty', 'master', 'slow']");
+  EQN(lines(GIT(d, "rev-list", "--parents", "-n", "1", S(forced, "git"))).at(0).size(), 3 * 40 + 2);  // commit + two parents
+  OK(re(GIT(d, "log", "-1", "--format=%B", S(forced, "git")), "merge slow[\\s\\S]*violations: 1\\nforced: yes"));
+  EQS(GIT(d, "ls-tree", "--name-only", S(forced, "git")), "synprog");
+  EQ(jstrs(sorted(lines(GIT(d, "branch", "--format=%(refname:short)")))), "['edit', 'empty', 'master', 'same', 'slow']");
+  rm(d);
+}
+TEST("store: merge: a branch that changed a source back is not merged for it; merged programs merge again, and a branch merged before merges again") {
+  const std::string d = tmp("meaning-cf2-");
+  OK(open(d), err());
+  put("arch", ARCH);
+  put("ops", "Ledger DB uses Disk A.");
+  branch("b");
+  put("ops", "Ledger DB uses Disk B.", "b");
+  put("ops", "Ledger DB uses Disk A.", "b");  // back as it was
+  put("cache", "Checkout Service uses Redis Cache.", "b");
+  J w = whatif("b");
+  EQ(at(w, "sources"), "['cache']"); EQ(at(w, "conflicts"), "[]");
+  J m = merge("b");
+  EQ(at(m, "merged"), "true"); EQN(D(m, "taken"), 1);
+  EQN(log("ops").size(), 1);
+  // the branch goes on from main's merge, and merges again: its base is now the merge
+  branch("b2");
+  put("cache", "Checkout Service uses Memcached.", "b2");
+  J w2 = whatif("b2");
+  EQS(S(w2, "base"), S(m, "commit")); EQ(at(w2, "sources"), "['cache']");
+  EQ(at(merge("b2"), "merged"), "true");
+  EQN(log("cache").size(), 2);
+  // A branch merged before goes on, and main too: main's program holds the merge's segment, not the branch's, so the next
+  // preview compares each source's latest version at the base, on the branch and on main.
+  put("more", "Archive Job uses Disk C.", "b");
+  put("arch", ARCH + " Checkout Service uses Kafka Queue.");
+  J w3 = whatif("b");
+  OK(w3.t == 'o', err());
+  EQN(D(w3, "base_segments"), 5); EQ(at(w3, "sources"), "['more']"); EQ(at(w3, "conflicts"), "[]");
+  J m3 = merge("b");
+  EQ(at(m3, "merged"), "true"); EQN(D(m3, "taken"), 1);
+  EQS(S(get("more"), "sha1"), cap::sha1_hex("Archive Job uses Disk C."));
+  EQN(log("cache").size(), 2); EQN(log("arch").size(), 2);
+  // the branch changes a source main changed since (through b2): a conflict
+  put("cache", "Checkout Service uses Hazelcast.", "b");
+  J w4 = whatif("b");
+  EQ(at(w4, "sources"), "['cache']"); EQ(at(w4, "conflicts"), "['cache']");
+  EQS(S(merge("b"), "reason"), "conflict");
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 705");
+  close();
+  GIT(d, "fsck", "--strict");
   rm(d);
 }
 
-// ---- snapshots and the CLI ----
-std::string exported() { const char* p = store_export(); return p ? std::string(p) : "error: " + err(); }
-J import_(const std::string& snap) {
-  if (store_import_begin() < 0) return J();
-  store_put_chunk(snap.data(), (int)snap.size());
-  const char* p = store_import_end();
-  return p ? parse(p) : str("error: " + err());
-}
-std::vector<std::string> snap_lines(const std::string& s) { std::vector<std::string> o; for (auto& l : lines(s)) if (!l.empty()) o.push_back(l); return o; }
-TEST("store: snapshots: export every version with its time, import replays them byte for byte, with the same commits and the same reasoning") {
-  const std::string d = tmp("meaning-snap-"), e = tmp("meaning-snap2-");
-  const std::string bin("A uses B.\0C uses \xff\xfe D.", 23);
+// ---- programs in and out ----
+syn::Opt opt_of(const std::string& spec) { return syn::options_of(parse(spec)); }
+TEST("store: programs in and out: a new store imports a program with the same commits; a prefix grows by the rest; again is unchanged; a failed import leaves the branch as it was") {
+  const std::string d = tmp("meaning-io-"), e = tmp("meaning-io2-"), f = tmp("meaning-io3-");
   OK(open(d), err());
-  EQN(snap_lines(exported()).size(), 1);  // empty store: the header alone
-  put("arch", "Checkout Service depends on Payment Gateway. Latency of Checkout Service is 200 ms.");
-  put("ops", "Latency of Checkout Service is 450 ms. Ledger DB blocks Archive Job.");
-  put("arch", "Checkout Service depends on Payment Gateway. Payment Gateway depends on Ledger DB.");
-  put("blob", bin);
-  put("notes/été", "Café Service uses Redis Cache.\n\tIndented \"quoted\" line.\n");
-  branch("what");
-  put("cache", "Checkout Service uses Redis Cache.", "what");  // another branch: not in main's snapshot
-  const std::string snap = exported();
-  const auto ls = snap_lines(snap);
-  J h = parse(ls.at(0));
-  EQS(S(h, "format"), "meaning-snapshot"); EQN(D(h, "version"), 1); EQS(S(h, "branch"), "master");
-  EQN(D(h, "versions"), 5); EQN(D(h, "sources"), 4); EQN(D(h, "without_source"), 0);
-  EQ(jstrs({S(parse(ls[1]), "ref"), S(parse(ls[2]), "ref"), S(parse(ls[3]), "ref")}), "['arch', 'ops', 'arch']");  // history order
-  OK(at(parse(ls[4]), "source").t == 'n' && at(parse(ls[4]), "source_base64").t == 's', ls[4]);  // not UTF-8: base64
-  EQN(snap_lines(([&] { On on("what"); return exported(); })()).size(), 7);  // a branch exports its own history
-  J before = reason_load();
-  const J commits_before = R("commits"), changed_before = R("ask", {"What changed?"});
+  auto doc = [](size_t i) { return "Service S" + std::to_string(i) + " depends on Ledger DB. Latency of Service S" + std::to_string(i) + " is " + std::to_string(100 + i) + " ms."; };
+  for (size_t i = 0; i < 8; i++) OK(is_id(put("s" + std::to_string(i), doc(i))));
+  OK(is_id(put("s0", doc(0) + " Ledger DB blocks Archive Job.")));
+  const std::string full = program(), v4 = version_in(d, "HEAD~5"), first4 = program_bytes(syn_export("{\"at\":\"" + v4 + "\"}"));
+  OK(first4.size() < full.size() && full.compare(0, first4.size(), first4) == 0, "a version's program is a prefix of the head's");
+  const std::string head = version_in(d, "HEAD"), git_log = GIT(d, "log", "--format=%H %ct %B");
   close();
+  // A new store: every segment a commit, with its version and time: the same commits.
   OK(open(e), err());
-  J im = import_(snap);
-  EQN(D(im, "imported"), 5); EQN(D(im, "unchanged"), 0); EQS(S(im, "from.commit"), S(h, "commit"));
-  EQS(S(im, "commit"), S(h, "commit"));  // same sources, times and messages: the same commits
-  EQS(exported(), snap);
-  EQS(S(source("blob"), ""), bin);
-  EQJ(reason_load(), before);
-  EQJ(R("commits"), commits_before);
-  EQJ(R("ask", {"What changed?"}), changed_before);
-  // importing again (or into the store it came from) adds nothing
-  J again = import_(snap);
-  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 5); EQS(S(again, "commit"), "");
-  // a newer version in a snapshot goes on top
-  const std::string more = snap + "{\"ref\":\"ops\",\"time\":" + std::to_string(time(nullptr) + 5) + ",\"source\":\"Latency of Checkout Service is 300 ms.\"}\n";
-  EQN(D(import_(more), "imported"), 1);
-  OK(re(S(get("ops"), "claims.0.claim"), "300 ms"));
-  // a bad snapshot is refused whole: nothing is stored
-  const std::string head_before = S(branches(), "0.commit");
-  OK(re(S(import_("{\"ref\":\"x\",\"source\":\"y\"}\n"), ""), "not a meaning snapshot"));
-  OK(re(S(import_("{\"format\":\"meaning-snapshot\",\"version\":2}\n"), ""), "version 2 is not supported"));
-  OK(re(S(import_(ls[0] + "\n{\"ref\":\"a\",\"source\":\"A uses B.\"}\nnot json\n"), ""), "line 3: not a JSON object"));
-  OK(re(S(import_(ls[0] + "\n{\"ref\":\"a\"}\n"), ""), "line 2: no source"));
-  OK(re(S(import_(""), ""), "empty snapshot"));
-  EQS(S(branches(), "0.commit"), head_before);
+  J im = import_(full);
+  EQN(D(im, "imported"), 9); EQN(D(im, "unchanged"), 0); EQN(D(im, "segments"), 9);
+  EQS(S(im, "commit"), head);
+  EQS(S(im, "from.format"), "meaning-synprog"); EQN(D(im, "from.version"), 4); EQS(S(im, "from.profile"), "synaptic-compact"); EQN(D(im, "from.bytes"), full.size());
+  EQS(GIT(e, "log", "--format=%H %ct %B"), git_log);
+  EQS(program(), full);
+  J again = import_(full);
+  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 9);
+  EQN(D(import_(first4), "imported"), 0);  // a prefix of the branch: nothing to do
+  // A branch at the fourth version takes the rest: it is then master, commit for commit.
+  EQS(branch("old", v4), v4);
+  J ob = import_(full, "old");
+  EQN(D(ob, "imported"), 5); EQN(D(ob, "unchanged"), 4);
+  EQS(GIT(e, "rev-parse", "old"), GIT(e, "rev-parse", "master"));
+  // what a program verifies against: its segments the branch's first, and parity
+  J ve = syn_read("verify", full);
+  EQ(at(ve, "ok"), "true"); EQ(at(ve, "is_branch"), "true"); EQN(D(ve, "shared"), 9);
+  J vp = syn_read("verify", first4);
+  EQ(at(vp, "ok"), "true"); EQ(at(vp, "is_branch"), "false"); EQN(D(vp, "shared"), 4);
+  EQS(S(syn_read("inspect", full), "header.magic"), "SYNP");
+  EQ(at(syn_read("run:all", full), "match"), "true");
   close();
-  GIT(e, "fsck", "--strict");
+  // A prefix, then the whole program (as base64, then as an envelope): only the rest are new.
+  OK(open(f), err());
+  EQN(D(import_(first4), "imported"), 4);
+  J rest = import_(cap::b64(full));
+  EQN(D(rest, "imported"), 5); EQN(D(rest, "unchanged"), 4);
+  EQS(GIT(f, "log", "--format=%H"), GIT(e, "log", "--format=%H", "master"));
+  EQN(D(import_(syn_export()), "unchanged"), 9);
+  close();
+  GIT(e, "fsck", "--strict"); GIT(f, "fsck", "--strict");
+  rm(d); rm(e); rm(f);
+}
+TEST("store: programs in and out: only the store's own kind of program is imported or exported; damaged, foreign and failed imports change nothing") {
+  const std::string d = tmp("meaning-io4-"), g = tmp("meaning-io5-");
+  std::vector<mm::Version> vs;
+  for (size_t i = 0; i < 4; i++) vs.push_back(version(DOCS()[i].first, DOCS()[i].second, cap::sha1_hex("v" + std::to_string(i)), 1700000000 + i));
+  const std::string own = syn::compile(vs, store_opt()).wire;
+  OK(open(d), err());
+  // another profile, another codec, text that is not a program
+  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"lossless-full\"}")).wire)), "the store holds format 4 synaptic-compact programs"));
+  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\",\"frames\":\"drop_frames\"}")).wire)), "compiled in full"));
+  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\"}")).wire)), "compiled in full"));  // rebuilds its derived ops on load
+  OK(re(S(import_("{\"format\":\"meaning-snapshot\",\"version\":1}\n")), "not a synaptic program"));
+  // damaged: a byte flipped in a segment
+  std::string bad = own;
+  bad[bad.size() / 2] ^= 0x20;
+  OK(S(import_(bad)).compare(0, 7, "error: ") == 0, "a damaged program is refused");
+  EQS(GIT(d, "for-each-ref"), "");  // nothing was committed
+  // A commit that fails midway: the branch is moved back to where it was (nowhere, on an empty store).
+  g_import_fail_at = 2;
+  OK(re(S(import_(own)), "segment 3: failing as the test asked \\(nothing imported: the branch is as it was\\)"));
+  EQS(GIT(d, "for-each-ref"), "");
+  OK(get(DOCS()[0].first).t == 'n');
+  g_import_fail_at = -1;
+  EQN(D(import_(own), "imported"), 4);
+  EQN(list().size(), 4);
+  EQS(program(), own);
+  // ... and on a branch with commits: back to its head
+  OK(is_id(put("more", "Ledger DB uses Disk A.")));
+  const std::string grown = program(), grown_head = GIT(d, "rev-parse", "HEAD");
+  close();
+  OK(open(g), err());
+  EQN(D(import_(own), "imported"), 4);
+  const std::string gh = GIT(g, "rev-parse", "HEAD");
+  g_import_fail_at = 0;
+  OK(re(S(import_(grown)), "segment 5: failing as the test asked"));
+  g_import_fail_at = -1;
+  EQS(GIT(g, "rev-parse", "HEAD"), gh);
+  EQN(D(import_(grown), "imported"), 1);
+  EQS(GIT(g, "rev-parse", "HEAD"), grown_head);  // the put's commit, made again from its segment
+  // a program that is not the branch's is refused (merge it through a branch instead)
+  close();
+  OK(open(d), err());
+  OK(is_id(put("only-there", "Audit DB uses Disk D.")));
+  const std::string other = program();
+  close();
+  OK(open(g), err());
+  OK(is_id(put("only-here", "Billing DB uses Disk C.")));
+  OK(re(S(import_(other)), "the program is not the branch's"), S(import_(other)));
+  // export: the store's program as it is; another profile or codec option is refused
+  OK(re(syn_export("{\"profile\":\"lossless-full\"}"), "^error: .*synaptic-compact"));
+  OK(re(syn_export("{\"frames\":\"drop_frames\"}"), "^error: frames: the store's program is exported as it is stored"));
+  OK(re(syn_export("[1]"), "^error: store_synprog_export takes a JSON object"));
+  close();
+  GIT(d, "fsck", "--strict"); GIT(g, "fsck", "--strict");
+  rm(d); rm(g);
+}
+
+// ---- migration from 1.x ----
+// A 1.x repository as 1.5 wrote it: each source as <hash(ref)>.src and its record as <hash(ref)>.json, a commit per put (with
+// keep_source false, the record alone, as stores from before sources were kept).
+void v1_write(const std::string& dir, const std::string& ref, const std::string& text, bool keep_source = true) {
+  if (keep_source) write_file(dir + "/" + ::hash(ref) + ".src", text);
+  write_file(dir + "/" + ::hash(ref) + ".json", analyze_impl(text, ref));
+}
+void v1_commit(const std::string& dir, const std::string& msg, long long time) {
+  GIT(dir, "add", "-A");
+  const std::string t = shq("@" + std::to_string(time) + " +0000");
+  git_at(__LINE__, dir, {"commit", "-q", "-m", msg}, "GIT_AUTHOR_DATE=" + t + " GIT_COMMITTER_DATE=" + t + " ");
+}
+mm::Version v1_version(const std::string& ref, const std::string& text, const std::string& commit, long long time, bool keep_source = true) {
+  mm::Version x = version(ref, text, commit, time);
+  if (!keep_source) { x.source.clear(); x.has_source = false; }
+  return x;
+}
+TEST("store: migrate: a 1.x branch is compiled into a program, one commit per 1.x commit, its versions named by the 1.x commits; then it is a program like any other") {
+  const std::string d = tmp("meaning-v1-");
+  GIT(d, "init", "-q");
+  const std::string ops = "Latency of Checkout Service is 450 ms.", arch2 = ARCH + " Checkout Service uses Redis Cache.", plan = "We decided to use Ledger DB because it is reliable.";
+  v1_write(d, "arch", ARCH); v1_commit(d, "meaning: arch", 1600000001);
+  v1_write(d, "ops", ops); v1_commit(d, "meaning: ops", 1600000002);
+  GIT(d, "checkout", "-q", "-b", "b");
+  v1_write(d, "cache", "Checkout Service uses Memcached."); v1_commit(d, "meaning: cache", 1600000005);
+  GIT(d, "checkout", "-q", "master");
+  v1_write(d, "arch", arch2); v1_commit(d, "meaning: arch", 1600000003);
+  v1_write(d, "plan", plan, false); v1_write(d, "ops", ops + " Ledger DB blocks Archive Job."); v1_commit(d, "meaning: plan, ops", 1600000004);  // two sources, one without its text
+  const auto c = nonempty(GIT(d, "rev-list", "--reverse", "HEAD"));
+  EQN(c.size(), 4);
+  OK(open(d), err());
+  // a 1.x branch is read only by migrate
+  OK(re(put("x", "X uses Y."), "1.x store.*run migrate"));
+  OK(get("arch").t == 'n'); OK(re(err(), "migrate"));
+  OK(re(syn_export(), "migrate"));
+  J m = migrate();
+  EQN(D(m, "versions"), 5); EQN(D(m, "commits"), 4); EQS(S(m, "head"), c[3]); EQS(S(m, "from"), c[3]);
+  EQJ(jstrs(commits(log("arch"))), jstrs({c[2], c[0]}));
+  EQN(log("arch")[0].time, 1600000003);
+  EQS(S(get("ops"), "commit"), c[3]);
+  EQS(S(get("plan"), "sha1"), std::string(40, '0'));  // a version whose text 1.x did not keep: its record alone
+  // the program is the one the compiler makes from the 1.x versions (a commit's sources in tree order)
+  std::vector<mm::Version> vs = {v1_version("arch", ARCH, c[0], 1600000001), v1_version("ops", ops, c[1], 1600000002), v1_version("arch", arch2, c[2], 1600000003)};
+  const mm::Version vp = v1_version("plan", plan, c[3], 1600000004, false), vo = v1_version("ops", ops + " Ledger DB blocks Archive Job.", c[3], 1600000004);
+  if (::hash("ops") < ::hash("plan")) { vs.push_back(vo); vs.push_back(vp); } else { vs.push_back(vp); vs.push_back(vo); }
+  OK(program() == syn::compile(vs, store_opt()).wire, "the migrated program is the compiled one");
+  // the 1.x commits stay in history; the new head holds only the program
+  EQN(atol(GIT(d, "rev-list", "--count", "HEAD").c_str()), 8);
+  EQS(GIT(d, "rev-parse", "HEAD~4"), c[3]);
+  EQS(GIT(d, "ls-tree", "--name-only", "HEAD"), "synprog");
+  EQS(version_in(d, "HEAD"), c[3]);
+  // it reasons as the 1.x records' tables do
+  reason_load();
+  const J stats = R("stats");
+  R("reset");
+  for (auto& v : vs) R("add", {v.commit, std::to_string(v.time), syn::statement_table(v.record)});
+  EQJ(R("stats"), stats);
+  // again: refused; a what-if against a 1.x branch: refused until it is migrated too
+  OK(re(S(migrate()), "a program already"));
+  OK(whatif("b").t == 'n'); OK(re(err(), "1.x branch: run migrate on it first"));
+  {
+    On on("b");
+    J mb = migrate();
+    EQN(D(mb, "commits"), 3); EQS(S(mb, "head"), nonempty(GIT(d, "rev-list", "--reverse", "b~3")).back());
+  }
+  // Migrated one at a time, the two programs share their first two segments: the what-if base.
+  EQS(GIT(d, "rev-parse", "master~2:synprog/00000002.seg"), GIT(d, "rev-parse", "b:synprog/00000002.seg"));
+  J w = whatif("b");
+  EQN(D(w, "base_segments"), 2); EQ(at(w, "sources"), "['cache']"); EQ(at(w, "conflicts"), "[]");
+  EQ(at(merge("b"), "merged"), "true");
+  EQS(S(get("cache"), "sha1"), cap::sha1_hex("Checkout Service uses Memcached."));
+  // puts go on
+  OK(is_id(put("late", "Late Queue depends on Ledger DB.")));
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 887");
+  close();
+  GIT(d, "fsck", "--strict");
+  // an empty store, a store that is a program: nothing to migrate
+  const std::string e = tmp("meaning-v1e-");
+  OK(open(e), err());
+  OK(re(S(migrate()), "no commits"));
+  put("a", "A uses B.");
+  OK(re(S(migrate()), "a program already"));
+  close();
   rm(d); rm(e);
 }
-// Runs the CLI in this process, as a shell would (stdin given as a string).
+
+// ---- the CLI ----
 struct Cli { int rc; std::string out, err; };
 Cli cli_(std::vector<std::string> args, const std::string& in = "") {
   close();
@@ -590,18 +906,17 @@ Cli cli_(std::vector<std::string> args, const std::string& in = "") {
   c.rc = cli::run(args, [&] { return in; }, c.out, c.err);
   return c;
 }
-TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if, merge and reasoner ops on a plain git directory") {
-  const std::string d = tmp("meaning-cli-"), e = tmp("meaning-cli2-"), file = d + "-snap.jsonl";
+TEST("store: meaning-cli: put, get, list, log, branches, what-if, merge, programs in and out, migrate, reasoner ops, qpu and qpu-bench on a plain git directory") {
+  const std::string d = tmp("meaning-cli-"), e = tmp("meaning-cli2-"), v = tmp("meaning-cli3-"), file = d + "-prog.synprog";
   auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", d}); return cli_(a, in); };
   Cli put1 = C({"put", "arch"}, ARCH);
-  EQN(put1.rc, 0); EQN(put1.out.size(), 41);  // a commit id and a newline
+  EQN(put1.rc, 0); EQN(put1.out.size(), 41);  // a version id and a newline
   EQS(C({"put", "arch"}, ARCH).out, "unchanged\n");
   write_file(d + "-ops.txt", "Latency of Checkout Service is 250 ms.");
   EQN(C({"put", "ops", d + "-ops.txt"}).rc, 0);
-  EQS(S(parse(C({"get", "arch"}).out), "source.ref"), "arch");
-  EQS(C({"source", "arch"}).out, ARCH);
-  EQN(snap_lines(C({"list"}).out).size(), 2);
-  EQN(snap_lines(C({"log", "arch"}).out).size(), 1);
+  EQS(S(parse(C({"get", "arch"}).out), "commit") + "\n", put1.out);
+  EQN(nonempty(C({"list"}).out).size(), 2);
+  EQS(C({"log", "arch"}).out.substr(0, 40) + "\n", put1.out);
   EQN(D(parse(C({"reason", "stats"}).out), "sources"), 2);
   OK(re(S(parse(C({"ask", "What", "depends", "on", "Ledger", "DB?"}).out), "answer"), "Checkout Service"));
   // a counterfactual branch: put on it, preview, merge (gated)
@@ -611,323 +926,78 @@ TEST("store: meaning-cli: put, get, list, log, export/import, branches, what-if,
   EQS(S(parse(C({"merge", "slow"}).out), "reason"), "violations");
   EQ(at(parse(C({"merge", "slow", "--force"}).out), "merged"), "true");
   EQN(at(parse(C({"reason", "rule_violations"}).out), "violations").a.size(), 1);
+  EQN(parse(C({"branches"}).out).a.size(), 2);
   // workspaces scope reasoner ops as the page's switcher does
   C({"put", "serve"}, "Workspace: inference\nLlama Server uses KV Cache.");
   OK(re(C({"--workspace", "nope", "reason", "stats"}).err, "no workspace nope \\(the store has: inference, main"));
   EQS(S(parse(C({"--workspace", "inference", "reason", "workspace"}).out), "active"), "inference");
   EQS(S(parse(C({"reason", "workspace"}).out), "active"), "main");
-  // export to a file, import it elsewhere: same snapshot, same answers
-  Cli ex = C({"export", file});
-  EQN(ex.rc, 0); EQS(S(parse(ex.out), "format"), "meaning-snapshot");
+  // the program out to a file, into another directory: the same versions, the same answers
+  Cli ex = C({"synprog", "export", file});
+  EQN(ex.rc, 0, ex.err);
+  OK(re(ex.out, "^wrote [0-9]+ bytes to .* \\(version [0-9a-f]{40}\\)\\n\\{"), ex.out.substr(0, 300));
   Cli im = cli_({"--repo", e, "import", file});
-  EQN(im.rc, 0);
-  std::string snap;
-  cli::read_file(file, snap);
-  // the same versions (the merge's version is a put of its own there, so the head commit differs)
-  const auto again = snap_lines(cli_({"--repo", e, "export"}).out), want = snap_lines(snap);
-  EQJ(jstrs(std::vector<std::string>(again.begin() + 1, again.end())), jstrs(std::vector<std::string>(want.begin() + 1, want.end())));
+  EQN(im.rc, 0, im.err);
+  const size_t segs = (size_t)D(parse(im.out), "segments");
+  EQN(segs, 4);
+  for (const char* r : {"arch", "ops", "metrics", "serve"}) EQS(cli_({"--repo", e, "log", r}).out, C({"log", r}).out, r);
   auto texts = [](const J& v) { return map(at(v, "violations"), [](const J& x) { return arr({at(x, "rule.text"), at(x, "statement.text"), at(x, "certainty")}); }); };
   EQJ(texts(parse(cli_({"--repo", e, "reason", "rule_violations"}).out)), texts(parse(C({"reason", "rule_violations"}).out)));
-  EQN(D(parse(cli_({"--repo", e, "import"}, snap).out), "unchanged"), D(parse(ex.out), "versions"));  // stdin
+  std::string prog;
+  cli::read_file(file, prog);
+  EQN(D(parse(cli_({"--repo", e, "import"}, prog).out), "unchanged"), segs);  // stdin
+  EQN(D(parse(cli_({"--repo", e, "synprog", "import", file}).out), "unchanged"), segs);
+  // export at a version, as JSON; inspect, verify, run
+  const std::string first = put1.out.substr(0, 40);
+  Cli at1 = C({"synprog", "export", "--at", first, "--json"});
+  EQN(at1.rc, 0, at1.err);
+  EQS(S(parse(at1.out), "head"), first); EQN(D(parse(at1.out), "telemetry.delta_commits"), 1);
+  EQN(C({"synprog", "export", "--at", "nope"}).rc, 1);
+  EQN(C({"synprog", "export", "--profile", "lossless-full"}).rc, 2);
+  EQS(S(parse(C({"synprog", "inspect", file}).out), "header.magic"), "SYNP");
+  EQN(C({"synprog", "verify", file}).rc, 0);
+  EQN(C({"synprog", "run", "all", file}).rc, 0);
+  // migrate a 1.x directory
+  GIT(v, "init", "-q");
+  v1_write(v, "arch", ARCH); v1_commit(v, "meaning: arch", 1600000001);
+  EQN(cli_({"--repo", v, "get", "arch"}).rc, 1);
+  Cli mg = cli_({"--repo", v, "migrate"});
+  EQN(mg.rc, 0, mg.err); EQN(D(parse(mg.out), "versions"), 1);
+  EQS(S(parse(cli_({"--repo", v, "get", "arch"}).out), "commit"), GIT(v, "rev-parse", "HEAD~1"));
+  EQN(cli_({"--repo", v, "migrate"}).rc, 1);
+  // the QPU from a shell
+  J p = parse(C({"qpu", "{\"circuit\":\"pow2_phase\",\"n\":8,\"alpha\":\"77\",\"timings\":false}"}).out);
+  EQN(D(p, "peak"), 77);
+  J q = parse(C({"qpu", "{\"circuit\":\"capsules\",\"n\":8,\"batch\":0,\"timings\":false}"}).out);
+  OK(D(q, "batch") > 0, js(q).substr(0, 300)); EQ(arr({at(q, "pass.f64"), at(q, "pass.f32")}), "[true, true]");
+  EQN(C({"qpu", "{\"n\":99}"}).rc, 1);
+  J b = parse(C({"qpu-bench"}).out);
+  EQS(S(b, "backend"), "cpu"); EQN(at(b, "runs").a.size(), 5);
+  OK(every(at(b, "runs"), [](const J& r) { return D(r, "pass.f64") && D(r, "pass.f32") && D(r, "fused_steps") < D(r, "unfused_steps"); }));
   // errors: exit status and message
   Cli bad = C({"frobnicate"});
   EQN(bad.rc, 2); OK(re(bad.err, "bad command"));
+  for (const char* gone : {"source", "reanalyze", "export", "capsules", "capsule-check"}) EQN(C({gone, "arch"}).rc, 2, gone);
   EQN(C({"get", "nope"}).rc, 1);
   EQN(C({"--color", "x", "list"}).rc, 2);
   EQN(C({"reason", "no-such-op"}).rc, 1);
   EQN(C({"help"}).rc, 0);
   std::string readme;  // the README states the same release and formats (the suite runs from the repository root)
   OK(cli::read_file("README.md", readme), "README.md");
-  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", snapshot format 1, micro-program format " + std::to_string(kMmprogVersion) +
-                        ", synaptic program format " + std::to_string(kSynprogVersion) + ")") != std::string::npos,
+  OK(readme.find(std::string("**Version ") + kReleaseVersion + "** (analyzer " + kAnalyzerVersion + ", record schema " + kSchemaVersion + ", synaptic program format " + std::to_string(kSynprogVersion) + ")") != std::string::npos,
      "README.md does not state version " + std::string(kReleaseVersion));
-  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", snapshot 1, mmprog " + std::to_string(kMmprogVersion) + ", synprog " + std::to_string(kSynprogVersion) + ")\n");
-  GIT(d, "fsck", "--strict");
+  EQS(cli_({"--version"}).out, std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", synprog " + std::to_string(kSynprogVersion) + ")\n");
+  GIT(d, "fsck", "--strict"); GIT(e, "fsck", "--strict"); GIT(v, "fsck", "--strict");
   OK(re(GIT(d, "log", "--format=%s"), "meaning: merge slow"));
-  rm(d); rm(e); rm(file); rm(d + "-ops.txt");
-}
-// ---- capsules: every stored version packaged losslessly, from the real repository ----
-std::vector<std::string> nonempty(const std::string& s) { std::vector<std::string> o; for (auto& l : lines(s)) if (!l.empty()) o.push_back(l); return o; }
-TEST("store: capsules: the demo and inference commits round-trip losslessly; record ids are git's blobs; reanalyze, new versions and branches keep it so") {
-  const std::string d = tmp("meaning-caps-");
-  OK(open(d), err());
-  for (auto& s : demo_ingest()) OK(is_commit(put(s[1], s[4])), s[1]);
-  J ck = parse(out(store_capsule_check()));
-  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQ(at(ck, "problems"), "[]");
-  EQN(D(ck, "versions"), 16); EQN(D(ck, "git_blob_ids"), 16); EQN(D(ck, "record_ids"), 16); OK(D(ck, "probes") > 200);
-  EQS(S(ck, "head"), GIT(d, "rev-parse", "HEAD"));
-  // JSON Lines: a header, then one capsule per version; each record id is a blob git holds with exactly the record's bytes,
-  // each base commit a commit that git knows, and the inference workspace travels with its records.
-  const std::string jl = out(store_capsules(0));
-  const auto ls = nonempty(jl);
-  EQN(ls.size(), 17);
-  EQS(S(parse(ls[0]), "format"), "meaning-capsules"); EQN(D(parse(ls[0]), "capsules"), 16);
-  std::set<std::string> workspaces;
-  for (size_t i = 1; i < ls.size(); i++) {
-    cap::Capsule c;
-    std::string why;
-    OK(cap::verify_json(ls[i], c, why), why);
-    EQS(GIT(d, "cat-file", "-t", c.record_id), "blob"); EQS(GIT(d, "cat-file", "-t", c.commit), "commit");
-    EQS(GIT(d, "cat-file", "-p", c.record_id), c.record);
-    EQS(S(get(S(parse(c.record), "source.ref")), "source.ref"), S(parse(c.record), "source.ref"));
-    workspaces.insert(c.workspace);
-  }
-  EQ(jstrs(std::vector<std::string>(workspaces.begin(), workspaces.end())), "['inference', 'main']");
-  // The wire form: a packed list, every capsule verified, the same records in the same order.
-  const std::string wire = out(store_capsules(1));
-  std::vector<std::string> wires;
-  OK(cap::unpack(wire, wires)); EQN(wires.size(), 16);
-  for (size_t i = 0; i < wires.size(); i++) {
-    cap::Capsule a, b;
-    std::string why;
-    OK(cap::verify_wire(wires[i], a, why), why); OK(cap::verify_json(ls[i + 1], b, why), why);
-    EQS(a.record, b.record); EQS(a.id, b.id); EQS(cap::to_json(a), ls[i + 1]);
-  }
-  OK(wire.size() < jl.size() / 2, std::to_string(wire.size()) + " wire bytes, " + std::to_string(jl.size()) + " JSON");
-  // Rehydrated from the capsules alone, the reasoner answers as the store's own history does.
-  J loaded = reason_load();
-  const std::string stats = reason_impl("stats", ""), audit = reason_impl("audit", ""), conflicts = reason_impl("conflicts.history", "");
-  EQN(D(parse(reason_impl("capsule.load", "main\t" + jl)), "loaded"), 16);
-  EQS(reason_impl("stats", ""), stats); EQS(reason_impl("audit", ""), audit); EQS(reason_impl("conflicts.history", ""), conflicts);
-  // Re-analysis with the same analyzer makes no versions and changes no capsule; a new version is one more capsule.
-  reanalyze();
-  EQS(out(store_capsules(0)), jl);
-  OK(is_commit(put("demo/arch", demo_ingest()[0][4] + "\nLedger DB depends on Archive Store.")));
-  ck = parse(out(store_capsule_check()));
-  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQN(D(ck, "versions"), 17); EQN(D(ck, "git_blob_ids"), 17);
-  // A counterfactual branch: its capsules (main's plus its own) rehydrate to the violations the what-if preview finds.
-  std::string ref, text;
-  OK(preset_source("cache-ttl-30m", ref, text));
-  branch("ttl-30m");
-  const std::string tip = put(ref, text, "ttl-30m");
-  OK(is_commit(tip), tip);
-  J w = whatif("ttl-30m");
-  EQN(at(w, "violations").a.size(), 1); EQJ(at(w, "mergeable"), boolean(false));
-  std::string mine, theirs;
-  { On on("ttl-30m"); theirs = out(store_capsules(0)); }
-  mine = out(store_capsules(0));
-  std::set<std::string> main_ids;
-  for (auto& l : nonempty(mine)) main_ids.insert(S(parse(l), "capsule_id"));
-  std::string extra;
-  for (auto& l : nonempty(theirs)) if (!main_ids.count(S(parse(l), "capsule_id")) && S(parse(l), "format").empty()) extra += l + "\n";
-  EQN(nonempty(extra).size(), 1);
-  EQS(S(parse(nonempty(extra)[0]), "base_commit_sha"), tip);
-  reason_impl("capsule.load", "main\t" + mine);
-  EQN(D(parse(reason_impl("capsule.load", "fork\t" + extra)), "loaded"), 1);
-  J v = parse(reason_impl("violations", ""));
-  auto kinds = [](const J& a) { return map(a, [](const J& x) { return arr({at(x, "type"), at(x, "certainty"), at(x, "rule.text")}); }); };
-  EQJ(kinds(v), kinds(at(w, "violations")));
-  EQS(S(v, "0.rule.text"), "Do not cache past 15 minutes.");
-  // The QPU's capsule circuits run the set the store packaged last (this branch's main: 17 versions).
-  J q = parse(reason_impl("qpu.run", "{\"circuit\":\"capsules\",\"n\":10,\"batch\":0,\"timings\":false}"));
-  EQN(D(q, "batch"), 17); EQ(arr({at(q, "pass.f64"), at(q, "pass.f32")}), "[true, true]"); EQJ(at(q, "exact_params_intact"), boolean(true));
-  GIT(d, "fsck", "--strict");
-  close(); rm(d);
-}
-TEST("store: meaning-cli: capsules (JSON Lines and wire), capsule-check, rehydrate to the exact records, qpu and qpu-bench") {
-  const std::string d = tmp("meaning-cli-caps-"), fj = d + "-caps.jsonl", fw = d + "-caps.bin";
-  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", d}); return cli_(a, in); };
-  for (auto& s : demo_ingest()) EQN(C({"put", s[1]}, s[4]).rc, 0);
-  Cli j = C({"capsules", fj});
-  EQN(j.rc, 0); OK(re(j.out, "^wrote [0-9]+ bytes to "), j.out);
-  EQN(C({"capsules", "--wire", fw}).rc, 0);
-  std::string jl, wb;
-  cli::read_file(fj, jl); cli::read_file(fw, wb);
-  EQS(C({"capsules"}).out, jl);
-  EQS(wb.substr(0, 4), "MCAL");
-  // rehydrate: each record, exactly, one per line: from JSON Lines, from the binary file, and from stdin.
-  std::string records;
-  for (size_t i = 1; i < nonempty(jl).size(); i++) { cap::Capsule c; std::string why; cap::verify_json(nonempty(jl)[i], c, why); records += c.record + "\n"; }
-  Cli r1 = C({"rehydrate", fj}), r2 = C({"rehydrate", fw}), r3 = C({"rehydrate"}, jl);
-  EQN(r1.rc, 0); EQS(r1.out, records); EQS(r2.out, records); EQS(r3.out, records);
-  EQN(nonempty(records).size(), 16);
-  // A damaged file is refused with the reason.
-  std::string bad = wb;
-  bad[bad.size() / 2] ^= 0x10;
-  write_file(fw, bad);
-  Cli rb = C({"rehydrate", fw});
-  EQN(rb.rc, 1); OK(re(rb.err, "checksum|record|capsule"), rb.err);
-  J ck = parse(C({"capsule-check"}).out);
-  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQN(D(ck, "git_blob_ids"), 16);
-  J q = parse(C({"qpu", "{\"circuit\":\"capsules\",\"n\":8,\"batch\":0,\"timings\":false}"}).out);
-  EQN(D(q, "batch"), 16); EQ(arr({at(q, "pass.f64"), at(q, "pass.f32")}), "[true, true]");
-  J p = parse(C({"qpu", "{\"circuit\":\"pow2_phase\",\"n\":8,\"alpha\":\"77\",\"timings\":false}"}).out);
-  EQN(D(p, "peak"), 77);
-  EQN(C({"qpu", "{\"n\":99}"}).rc, 1);
-  J b = parse(C({"qpu-bench"}).out);
-  EQS(S(b, "backend"), "cpu"); EQN(at(b, "runs").a.size(), 5);
-  OK(every(at(b, "runs"), [](const J& r) { return D(r, "pass.f64") && D(r, "pass.f32") && D(r, "fused_steps") < D(r, "unfused_steps"); }));
-  rm(d); rm(fj); rm(fw);
+  rm(d); rm(e); rm(v); rm(file); rm(d + "-ops.txt");
 }
 
-// ---- micro-programs (src/mmprog.cpp) through the store ----
-std::string mm_export(const std::string& spec) { const char* p = store_mmprog_export(spec.c_str()); return p ? std::string(p) : "error: " + err(); }
-std::string program_bytes(const std::string& env) { std::string w; cap::unb64(S(parse(env), "program"), w); return w; }
-void feed(const std::string& data) { store_import_begin(); store_put_chunk(data.data(), (int)data.size()); }
-J mm_import(const std::string& prog, const std::string& base = "") {
-  if (!base.empty()) { feed(base); store_mmprog_base(); }
-  return import_(prog);
-}
-J mm_read(const std::string& op, const std::string& prog, const std::string& base = "") {
-  if (!base.empty()) { feed(base); store_mmprog_base(); }
-  feed(prog);
-  const char* p = store_mmprog_read(op.c_str());
-  return p ? parse(p) : str("error: " + err());
-}
-std::string head_of(const std::string& repo) { return trim(GIT(repo, "rev-parse", "HEAD")); }
-TEST("store: micro-programs: a lossless-full program replays every version with the same commits; again adds nothing; micro-compact and damaged programs are refused; a failed import is rolled back") {
-  const std::string d = tmp("meaning-mm-"), e = tmp("meaning-mm2-"), f = tmp("meaning-mm3-"), g = tmp("meaning-mm4-");
-  OK(open(d), err());
-  for (auto& s : demo_ingest()) put(s[1], s[4]);
-  const std::string L = mm_export("{}"), C = mm_export(R"({"profile":"micro-compact"})"), Ljson = L;
-  const J lj = parse(L), cj = parse(C);
-  EQS(S(lj, "format"), "meaning-mmprog"); EQS(S(lj, "profile"), "lossless-full"); EQS(S(cj, "profile"), "micro-compact");
-  EQN(D(lj, "telemetry.capsules"), 16); EQN(D(lj, "telemetry.sources"), 16); EQN(D(cj, "telemetry.sources"), 0);
-  OK(D(lj, "telemetry.savings_vs_json_pct") >= 90 && D(cj, "telemetry.savings_vs_json_pct") >= 90, L.substr(0, 400));
-  const std::string lb = program_bytes(L), cb = program_bytes(C);
-  EQS(lb.substr(0, 4), "MMPG"); EQN(lb.size(), D(lj, "bytes"));
-  // Re-executed in every engine mode straight from the bytes (nothing stored).
-  EQ(at(mm_read("run:all", lb), "match"), "true");
-  EQ(at(mm_read("run:parity", cb), "match"), "true");
-  EQN(at(mm_read("inspect", L), "capsules").a.size(), 16);
-  close();
-  // Into an empty store: every version, with the same commits (same sources, times and messages).
-  OK(open(e), err());
-  J im = mm_import(lb);
-  EQN(D(im, "imported"), 16); EQN(D(im, "unchanged"), 0); EQN(D(im, "records_verified"), 16); EQN(D(im, "without_source"), 0);
-  EQS(S(im, "from.head"), head_of(d)); EQS(S(im, "commit"), head_of(d));
-  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
-  // Again, as the JSON envelope or as base64: nothing new.
-  J again = mm_import(Ljson), again64 = mm_import(cap::b64(lb));
-  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 16); EQN(D(again64, "unchanged"), 16);
-  // Refused whole, the branch as it was: micro-compact (no verbatim text), damaged, truncated, not a program.
-  const std::string before = head_of(e);
-  OK(re(S(mm_import(cb)), "micro-compact program cannot be imported"), S(mm_import(cb)));
-  std::string bad = lb; bad[bad.size() / 2] ^= 0x20;
-  OK(re(S(mm_import(bad)), "checksum mismatch"), S(mm_import(bad)));
-  OK(re(S(mm_import(lb.substr(0, lb.size() - 7))), "truncated micro-program"));
-  OK(re(S(mm_import("MMPG")), "truncated micro-program"));
-  OK(re(S(mm_import("not json at all\n")), "not a meaning snapshot or micro-program"));
-  EQS(head_of(e), before);
-  close();
-  GIT(e, "fsck", "--strict");
-  // A put that fails midway rolls the branch back: on a branch with history, and on an empty store (no ref left behind).
-  OK(open(f), err());
-  put("keep", "Checkout Service depends on Payment Gateway.");
-  const std::string keep = head_of(f);
-  g_import_fail_at = 5;
-  J failed = mm_import(lb);
-  g_import_fail_at = -1;
-  OK(re(S(failed), "failing as the test asked.*nothing imported: the branch is as it was"), S(failed));
-  EQS(head_of(f), keep);
-  EQN(nonempty(GIT(f, "log", "--format=%H")).size(), 1);
-  g_import_fail_at = 2;
-  J failed_snap = import_(([&] { close(); open(d); const std::string s = exported(); close(); open(f); return s; })());
-  g_import_fail_at = -1;
-  OK(re(S(failed_snap), "nothing imported"), S(failed_snap));
-  EQS(head_of(f), keep);
-  EQN(D(mm_import(lb), "imported"), 16);  // and then it imports
-  close();
-  OK(open(g), err());
-  g_import_fail_at = 3;
-  OK(re(S(mm_import(lb)), "nothing imported"));
-  g_import_fail_at = -1;
-  EQS(trim(GIT(g, "for-each-ref")), "");
-  EQN(D(mm_import(lb), "imported"), 16);
-  EQS(GIT(g, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
-  close();
-  GIT(f, "fsck", "--strict"); GIT(g, "fsck", "--strict");
-  rm(d); rm(e); rm(f); rm(g);
-}
-TEST("store: micro-programs: deltas across commits (since a commit, or from a base program) apply on import; a delta without its base is refused") {
-  const std::string d = tmp("meaning-mmd-"), e = tmp("meaning-mmd2-"), f = tmp("meaning-mmd3-");
-  OK(open(d), err());
-  const auto demo = demo_ingest();
-  for (size_t i = 0; i < 12; i++) put(demo[i][1], demo[i][4]);
-  const std::string c12 = head_of(d);
-  for (size_t i = 12; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
-  const std::string base = mm_export(R"({"at":")" + c12 + R"("})"), full = mm_export("{}"), delta = mm_export(R"({"since":")" + c12 + R"("})");
-  EQN(D(parse(base), "telemetry.capsules"), 12);
-  const J dj = parse(delta);
-  EQ(at(dj, "delta"), "true");
-  EQS(S(dj, "base_digest"), S(parse(base), "digest")); EQS(S(dj, "target_digest"), S(parse(full), "digest"));
-  OK(D(dj, "delta_bytes") * 5 < D(dj, "target_bytes"), delta.substr(0, 300));
-  feed(base); store_mmprog_base();
-  EQS(program_bytes(mm_export(R"({"delta":true})")), program_bytes(delta));  // the same delta from the base program
-  OK(re(mm_export(R"({"at":"0123456789012345678901234567890123456789"})"), "no such commit"));
-  EQ(at(mm_read("run:parity", program_bytes(delta), program_bytes(base)), "match"), "true");
-  close();
-  // The base first, then the delta: its base is the branch's own program, so no base needs giving.
-  OK(open(e), err());
-  EQN(D(mm_import(program_bytes(base)), "imported"), 12);
-  J dl = mm_import(program_bytes(delta));
-  EQN(D(dl, "imported"), 4); EQN(D(dl, "unchanged"), 12); EQ(at(dl, "from.delta"), "true");
-  EQS(GIT(e, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
-  close();
-  OK(open(f), err());
-  OK(re(S(mm_import(program_bytes(delta))), "this is a delta program, and the branch's own program is not its base"));
-  EQS(trim(GIT(f, "for-each-ref")), "");
-  EQN(D(mm_import(program_bytes(delta), program_bytes(base)), "imported"), 16);
-  EQS(GIT(f, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
-  close();
-  rm(d); rm(e); rm(f);
-}
-TEST("store: meaning-cli mmprog: export (binary, JSON, micro-compact, --at, --since, --base), import, inspect, run, delta, apply, demo, errors") {
-  const std::string d = tmp("meaning-cli-mm-"), e = tmp("meaning-cli-mm2-"), x = d + "-x";
-  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
-  const auto demo = demo_ingest();
-  for (size_t i = 0; i < demo.size(); i++) { EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0); if (i == 11) write_file(x + ".c12", trim(GIT(d, "rev-parse", "HEAD"))); }
-  std::string c12;
-  cli::read_file(x + ".c12", c12);
-  Cli ex = C(d, {"mmprog", "export", x + ".mmprog"});
-  EQN(ex.rc, 0); OK(re(ex.out, "^wrote [0-9]+ bytes to .*\n\\{\"profile\":\"lossless-full\""), ex.out);
-  EQN(C(d, {"mmprog", "export", "--json", x + ".json"}).rc, 0);
-  EQN(C(d, {"mmprog", "export", "--profile", "micro-compact", x + "-c.mmprog"}).rc, 0);
-  EQN(C(d, {"mmprog", "export", "--at", c12, x + "-12.mmprog"}).rc, 0);
-  EQN(C(d, {"mmprog", "export", "--since", c12, x + "-d.mmprog"}).rc, 0);
-  EQN(C(d, {"mmprog", "export", "--base", x + "-12.mmprog", x + "-d2.mmprog"}).rc, 0);
-  EQN(C(d, {"mmprog", "delta", x + "-12.mmprog", x + ".mmprog", x + "-d3.mmprog"}).rc, 0);
-  EQN(C(d, {"mmprog", "apply", x + "-12.mmprog", x + "-d.mmprog", x + "-applied.mmprog"}).rc, 0);
-  std::string full, dl, dl2, dl3, applied, js, stdout_bytes = C(d, {"mmprog", "export"}).out;
-  cli::read_file(x + ".mmprog", full); cli::read_file(x + "-d.mmprog", dl); cli::read_file(x + "-d2.mmprog", dl2); cli::read_file(x + "-d3.mmprog", dl3);
-  cli::read_file(x + "-applied.mmprog", applied); cli::read_file(x + ".json", js);
-  EQS(stdout_bytes, full);
-  OK(dl == dl2 && dl == dl3, "--since, --base and delta give the same delta");
-  OK(applied == full, "apply gives the full program byte for byte");
-  OK(dl.size() * 5 < full.size());
-  EQS(S(parse(js), "format"), "meaning-mmprog");
-  J ins = parse(C(d, {"mmprog", "inspect", x + ".json"}).out);
-  EQN(at(ins, "capsules").a.size(), 16); EQS(S(ins, "header.magic"), "MMPG");
-  for (auto file : {x + ".mmprog", x + "-c.mmprog"}) {
-    Cli run = C(d, {"mmprog", "run", "all", file});
-    EQN(run.rc, 0, file); EQ(at(parse(run.out), "match"), "true", file);
-  }
-  EQN(C(d, {"mmprog", "run", "parity", "--base", x + "-12.mmprog", x + "-d.mmprog"}).rc, 0);
-  // import: a new store gets the same history; again: unchanged; micro-compact and a delta without its base refused.
-  J im = parse(C(e, {"mmprog", "import", x + ".mmprog"}).out);
-  EQN(D(im, "imported"), 16);
-  EQS(GIT(e, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
-  EQN(D(parse(C(e, {"mmprog", "import"}, js).out), "unchanged"), 16);  // the envelope on stdin
-  Cli cc = C(e, {"mmprog", "import", x + "-c.mmprog"});
-  EQN(cc.rc, 1); OK(re(cc.err, "micro-compact program cannot be imported"), cc.err);
-  std::string bad = full; bad[bad.size() / 3] ^= 1;
-  write_file(x + "-bad.mmprog", bad);
-  Cli b = C(e, {"mmprog", "inspect", x + "-bad.mmprog"});
-  EQN(b.rc, 1); OK(re(b.err, "checksum mismatch"), b.err);
-  write_file(x + "-cut.mmprog", full.substr(0, full.size() / 2));
-  Cli t = C(e, {"mmprog", "import", x + "-cut.mmprog"});
-  EQN(t.rc, 1); OK(re(t.err, "truncated micro-program"), t.err);
-  EQN(C(e, {"mmprog", "export", "--profile", "tiny"}).rc, 2);
-  EQN(C(e, {"mmprog", "frobnicate"}).rc, 2);
-  Cli demo_run = C(e, {"mmprog", "demo"});
-  EQN(demo_run.rc, 0); EQ(at(parse(demo_run.out), "ok"), "true");
-  rm(d); rm(e);
-  for (auto sfx : {".c12", ".mmprog", ".json", "-c.mmprog", "-12.mmprog", "-d.mmprog", "-d2.mmprog", "-d3.mmprog", "-applied.mmprog", "-bad.mmprog", "-cut.mmprog"}) std::remove((x + sfx).c_str());
-}
-// The long FineWeb-Edu documents (tests/data/fineweb-edu-large, 30-110 KB each) end to end: stored one commit each, through the
-// store's API and through meaning-cli, exported as one lossless-full program, imported into new stores with the same commits,
-// again with nothing new; a delta of the last four onto a store of the first four; snapshots agree with the programs.
-TEST("store: long FineWeb-Edu documents: stored, exported as one program, imported into new stores with the same commits; a delta adds the rest; meaning-cli too") {
+// ---- long documents and the CLI's synprog ----
+// The long FineWeb-Edu documents (tests/data/fineweb-edu-large, 30-110 KB each) end to end: stored one version each, through the
+// store's API and through meaning-cli; the program, statement tables included, is smaller than what a 1.x store kept for them
+// (each text and its record, deflated); imported into new stores with the same commits, again with nothing new; the first
+// four's program grown by the rest.
+TEST("store: long FineWeb-Edu documents: stored as one program smaller than a 1.x store's texts and records, which a new store imports with the same commits; onto the first four's, the rest; meaning-cli too") {
   const auto L = check::read_fineweb_large();
   if (L.empty()) {
     const char* req = getenv("MEANING_REQUIRE_FINEWEB");
@@ -936,251 +1006,101 @@ TEST("store: long FineWeb-Edu documents: stored, exported as one program, import
     return;
   }
   const std::string d = tmp("meaning-lg-"), e = tmp("meaning-lg2-"), f = tmp("meaning-lg3-");
-  size_t raw = 0;
+  size_t raw = 0, v1 = 0;  // v1: a 1.x store's blobs for them, each text and its record deflated
   OK(open(d), err());
-  std::string c4;
+  std::string bb;  // the program of the first four
   for (size_t i = 0; i < L.size(); i++) {
-    put("fineweb-large/" + L[i].second, L[i].first);
+    OK(is_id(put("fineweb-large/" + L[i].second, L[i].first)), L[i].second);
     raw += L[i].first.size();
-    if (i == 3) c4 = head_of(d);
+    v1 += mm::z::deflate(L[i].first).size() + mm::z::deflate(analyze_impl(L[i].first, "fineweb-large/" + L[i].second)).size();
+    if (i == 3) bb = program();
   }
   EQN(nonempty(GIT(d, "log", "--format=%H")).size(), L.size());
-  const std::string full = mm_export("{}"), base = mm_export(R"({"at":")" + c4 + R"("})"), delta = mm_export(R"({"since":")" + c4 + R"("})");
-  const std::string snap = exported();
+  const std::string full = syn_export(), fb = program_bytes(full);
   const J t = at(parse(full), "telemetry");
-  EQN(D(t, "capsules"), L.size()); EQN(D(t, "sources"), L.size()); EQN(D(t, "raw_source_bytes"), raw);
-  const std::string fb = program_bytes(full), bb = program_bytes(base), db = program_bytes(delta);
-  OK(fb.size() < raw, std::to_string(fb.size()) + " program bytes for " + std::to_string(raw) + " bytes of text");
-  OK(D(t, "savings_vs_json_pct") > 90, js(t));
-  OK(db.size() * 3 < fb.size() * 2, std::to_string(db.size()) + " delta bytes for a " + std::to_string(fb.size()) + "-byte program");
-  EQ(at(mm_read("run:all", fb), "match"), "true");
-  EQ(at(mm_read("run:parity", db, bb), "match"), "true");
-  printf("  %zu documents, %zu bytes of text: program %zu bytes, delta of the last %zu %zu bytes, snapshot %zu bytes\n", L.size(), raw, fb.size(), L.size() - 4, db.size(), snap.size());
+  EQN(D(t, "delta_commits"), L.size()); EQN(D(t, "raw_source_bytes"), raw);
+  OK(fb.size() < v1, std::to_string(fb.size()) + " program bytes; a 1.x store's texts and records " + std::to_string(v1));
+  OK(fb.compare(0, bb.size(), bb) == 0, "the first four's program is the start of the whole");
+  EQ(at(syn_read("run:all", fb), "match"), "true");
+  EQ(at(syn_read("verify", fb), "ok"), "true");
+  printf("  %zu documents, %zu bytes of text: program %zu bytes (%.2fx the text; a 1.x store's texts and records deflated: %zu bytes), the last %zu in %zu bytes\n",
+         L.size(), raw, fb.size(), (double)fb.size() / raw, v1, L.size() - 4, fb.size() - bb.size());
   close();
+  OK(!contains(all_objects(d), L[0].first.substr(L[0].first.size() / 2, 64)), "no text in the repository");
   // A new store from the program: every version, the same commits; again, nothing new.
   OK(open(e), err());
-  J im = mm_import(fb);
-  EQN(D(im, "imported"), L.size()); EQN(D(im, "records_verified"), L.size());
+  J im = import_(fb);
+  EQN(D(im, "imported"), L.size());
   EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
-  EQN(D(mm_import(fb), "unchanged"), L.size());
-  EQS(GIT(e, "ls-tree", "-r", "HEAD"), GIT(d, "ls-tree", "-r", "HEAD"));  // every source and record blob, byte for byte
+  EQN(D(import_(fb), "unchanged"), L.size());
+  EQS(GIT(e, "ls-tree", "-r", "HEAD"), GIT(d, "ls-tree", "-r", "HEAD"));
   close();
   GIT(e, "fsck", "--strict");
-  // The first four from the base program, the rest from the delta (its base is the branch's own program).
+  // The first four from their program, then the whole program: only the rest are new.
   OK(open(f), err());
-  EQN(D(mm_import(bb), "imported"), 4);
-  J dl = mm_import(db);
-  EQN(D(dl, "imported"), L.size() - 4); EQN(D(dl, "unchanged"), 4); EQ(at(dl, "from.delta"), "true");
+  EQN(D(import_(bb), "imported"), 4);
+  J dl = import_(fb);
+  EQN(D(dl, "imported"), L.size() - 4); EQN(D(dl, "unchanged"), 4);
   EQS(GIT(f, "log", "--format=%H"), GIT(d, "log", "--format=%H"));
   close();
   // meaning-cli: put each document from stdin, export, import into a new directory: the same history; run every mode.
   const std::string g = tmp("meaning-lg-cli-"), h = tmp("meaning-lg-cli2-"), x = g + "-x";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
   for (auto& doc : L) EQN(C(g, {"put", "fineweb-large/" + doc.second}, doc.first).rc, 0, doc.second);
-  EQN(C(g, {"mmprog", "export", x + ".mmprog"}).rc, 0);
+  EQN(C(g, {"synprog", "export", x + ".synprog"}).rc, 0);
   std::string prog;
-  cli::read_file(x + ".mmprog", prog);
-  EQN(D(parse(C(g, {"mmprog", "inspect", x + ".mmprog"}).out), "telemetry.raw_source_bytes"), raw);
-  EQN(prog.size() / 1000, fb.size() / 1000, "the same program but for its commits and times");
-  Cli run = C(g, {"mmprog", "run", "all", x + ".mmprog"});
+  cli::read_file(x + ".synprog", prog);
+  EQN(D(parse(C(g, {"synprog", "inspect", x + ".synprog"}).out), "telemetry.raw_source_bytes"), raw);
+  EQN(prog.size() / 1000, fb.size() / 1000, "the same program but for its versions and times");
+  Cli run = C(g, {"synprog", "run", "all", x + ".synprog"});
   EQN(run.rc, 0); EQ(at(parse(run.out), "match"), "true");
-  J ci = parse(C(h, {"mmprog", "import", x + ".mmprog"}).out);
+  J ci = parse(C(h, {"synprog", "import", x + ".synprog"}).out);
   EQN(D(ci, "imported"), L.size());
   EQS(GIT(h, "log", "--format=%H"), GIT(g, "log", "--format=%H"));
-  EQN(D(parse(C(h, {"mmprog", "import", x + ".mmprog"}).out), "unchanged"), L.size());
+  EQN(D(parse(C(h, {"synprog", "import", x + ".synprog"}).out), "unchanged"), L.size());
   GIT(h, "fsck", "--strict");
   rm(d); rm(e); rm(f); rm(g); rm(h);
-  std::remove((x + ".mmprog").c_str());
+  std::remove((x + ".synprog").c_str());
 }
-// ---- synaptic micro-programs (src/synaptic.cpp) through the store ----
-std::string syn_export(const std::string& spec, const std::string& base = "") {
-  if (!base.empty()) { feed(base); store_synprog_base(); }
-  const char* p = store_synprog_export(spec.c_str());
-  return p ? std::string(p) : "error: " + err();
-}
-J syn_read(const std::string& op, const std::string& prog) {
-  feed(prog);
-  const char* p = store_synprog_read(op.c_str());
-  return p ? parse(p) : str("error: " + err());
-}
-TEST("store: synaptic programs: grown one segment per commit; appending keeps every earlier byte; nothing new is a no-op; both profiles verify against the branch") {
-  const std::string d = tmp("meaning-syn-");
-  OK(open(d), err());
-  const auto demo = demo_ingest();
-  for (size_t i = 0; i < 10; i++) put(demo[i][1], demo[i][4]);
-  const std::string first = syn_export("{}");
-  const J fj = parse(first);
-  EQS(S(fj, "format"), "meaning-synprog"); EQS(S(fj, "profile"), "lossless-full");
-  EQN(D(fj, "telemetry.delta_commits"), 10); EQN(D(fj, "appended_commits"), 10);
-  const std::string fb = program_bytes(first);
-  EQS(fb.substr(0, 4), "SYNP");
-  for (size_t i = 10; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
-  // Appended: the first program's bytes are the start of the grown one, and it is the program compiled whole.
-  const std::string grown = syn_export("{}", fb), whole = syn_export("{}");
-  const J gj = parse(grown);
-  EQN(D(gj, "appended_commits"), 6);
-  const std::string gb = program_bytes(grown);
-  EQS(gb.substr(0, fb.size()), fb);
-  EQN(D(gj, "appended_bytes"), gb.size() - fb.size());
-  EQS(gb, program_bytes(whole));
-  size_t raw6 = 0;  // lossless-full stores the six commits' sources and rebuilds the rest: less than their text
-  for (size_t i = 10; i < demo.size(); i++) raw6 += demo[i][4].size();
-  OK(D(gj, "appended_bytes") < raw6, "six commits appended cost less than their sources' " + std::to_string(raw6) + " bytes: " + grown.substr(0, 200));
-  // Nothing new: the same bytes.
-  const J same = parse(syn_export("{}", gb));
-  EQN(D(same, "appended_commits"), 0); EQS(program_bytes(js(same)), gb);
-  // Run in every mode and verified against the branch, in both profiles.
-  const std::string cb = program_bytes(syn_export(R"({"profile":"synaptic-compact"})"));
-  EQ(at(syn_read("run:all", gb), "match"), "true");
-  EQ(at(syn_read("run:parity", cb), "match"), "true");
-  const J vl = syn_read("verify", gb), vc = syn_read("verify", cb);
-  EQ(at(vl, "ok"), "true", js(vl)); EQ(at(vc, "ok"), "true", js(vc));
-  EQN(D(vl, "sources_identical"), 16); EQN(D(vl, "records_identical"), 16); EQN(D(vl, "same_commit"), 16);
-  EQ(at(vc, "sources_identical"), "null"); OK(D(vc, "spans") >= 80 && D(vc, "spans_verified") == D(vc, "spans"), js(vc));
-  EQN(at(syn_read("inspect", gb), "segments").a.size(), 16);
-  // A program from another history is not appended to.
-  const std::string other = tmp("meaning-syn-o-");
-  close();
-  OK(open(other), err());
-  put("x", "Checkout Service depends on Payment Gateway.");
-  OK(re(syn_export("{}", gb), "not the same history"), syn_export("{}", gb));
-  close();
-  rm(d); rm(other);
-}
-TEST("store: synaptic programs: a lossless-full import replays every version with the same commits; again stores nothing; synaptic-compact, damaged and forged programs are refused") {
-  const std::string d = tmp("meaning-syni-"), e = tmp("meaning-syni2-");
-  OK(open(d), err());
-  for (auto& s : demo_ingest()) put(s[1], s[4]);
-  const std::string L = syn_export("{}"), C = syn_export(R"({"profile":"synaptic-compact"})"), lb = program_bytes(L), cb = program_bytes(C);
-  close();
-  OK(open(e), err());
-  J im = import_(lb);
-  EQN(D(im, "imported"), 16); EQN(D(im, "unchanged"), 0); EQN(D(im, "records_verified"), 16);
-  EQS(S(im, "from.format"), "meaning-synprog"); EQN(D(im, "from.commits"), 16);
-  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
-  J again = import_(L), again64 = import_(cap::b64(lb));
-  EQN(D(again, "imported"), 0); EQN(D(again, "unchanged"), 16); EQN(D(again64, "unchanged"), 16);
-  // The importing store's own program is the same bytes (the same commits, sources and times).
-  EQS(program_bytes(syn_export("{}")), lb);
-  const std::string before = head_of(e);
-  OK(re(S(import_(cb)), "synaptic-compact program cannot be imported"), S(import_(cb)));
-  std::string bad = lb; bad[bad.size() / 2] ^= 0x20;
-  OK(re(S(import_(bad)), "checksum mismatch|chain digest|truncated|bad"), S(import_(bad)));
-  OK(re(S(import_(lb.substr(0, lb.size() - 5))), "truncated synaptic program"), S(import_(lb.substr(0, lb.size() - 5))));
-  OK(re(S(import_("SYNP")), "truncated synaptic program"));
-  EQS(head_of(e), before);
-  close();
-  GIT(e, "fsck", "--strict");
-  rm(d); rm(e);
-}
-TEST("store: synaptic programs: each codec option exports, verifies and grows with its own options (another is refused); lossless-full written in full imports; compare and codecs over the branch") {
-  const std::string d = tmp("meaning-synx-"), e = tmp("meaning-synx2-");
-  OK(open(d), err());
-  const auto demo = demo_ingest();
-  for (size_t i = 0; i < 10; i++) put(demo[i][1], demo[i][4]);
-  const std::vector<std::string> specs = {R"({"profile":"synaptic-compact"})", R"({"profile":"synaptic-compact","frames":"drop_frames"})",
-                                          R"({"profile":"synaptic-compact","frames":"keep_frames","single_witness":"group_all"})",
-                                          R"({"profile":"synaptic-compact","derived":"materialize","tables":"inline"})", R"({"derived":"materialize"})"};
-  const std::vector<std::string> frames = {"intern_templates", "drop_frames", "keep_frames", "intern_templates", "keep_frames"};
-  std::vector<std::string> firsts;
-  for (auto& sp : specs) { firsts.push_back(program_bytes(syn_export(sp))); OK(firsts.back().size() > 12, sp + ": " + syn_export(sp).substr(0, 200)); }
-  for (size_t i = 10; i < demo.size(); i++) put(demo[i][1], demo[i][4]);
-  for (size_t k = 0; k < specs.size(); k++) {
-    const std::string grown = program_bytes(syn_export(specs[k], firsts[k])), whole = program_bytes(syn_export(specs[k]));
-    EQS(grown.substr(0, firsts[k].size()), firsts[k], specs[k] + ": appended, its bytes kept");
-    EQS(grown, whole, specs[k] + ": appended is the program compiled whole");
-    const J v = syn_read("verify", whole);
-    EQ(at(v, "ok"), "true", specs[k] + ": " + js(v));
-    EQ(at(v, "parity"), "true", specs[k]);
-    EQS(S(syn_read("inspect", whole), "header.codec.frames"), frames[k], specs[k]);
-  }
-  OK(re(syn_export(R"({"profile":"synaptic-compact","frames":"drop_frames"})", firsts[0]), "grows only with the options it was written with"), "another option on append is refused");
-  OK(re(syn_export(R"({"tables":"sometimes"})"), "tables is one of"), syn_export(R"({"tables":"sometimes"})"));
-  OK(re(syn_export(R"({"frames":"drop_frames"})"), "keeps its wording frames"), syn_export(R"({"frames":"drop_frames"})"));
-  // The program against the branch's text and its micro-programs.
-  const J cj = parse(syn_export(R"({"profile":"synaptic-compact","compare":true})"));
-  OK(D(cj, "telemetry.compare.raw_bytes") > 0 && D(cj, "telemetry.compare.mmprog_bytes") > 0 && D(cj, "telemetry.compare.micro_compact_bytes") > 0, js(at(cj, "telemetry.compare")));
-  EQN(D(cj, "telemetry.compare.program_bytes"), D(cj, "bytes"));
-  OK(D(cj, "telemetry.records.single_witness") > 0 && D(cj, "telemetry.program_bytes") == D(cj, "bytes"), js(at(cj, "telemetry.records")));
-  // Every variant over the branch (sizes only here).
-  const char* r = store_synprog_codecs(R"({"runs":false,"variants":["synaptic-compact","synaptic-compact format-2"]})");
-  OK(r != nullptr, err());
-  const J cr = parse(r ? r : "{}");
-  EQ(at(cr, "ok"), "true", js(cr).substr(0, 600));
-  EQN(at(cr, "variants").a.size(), 2);
-  auto bytes_of = [&](const std::string& name) { for (auto& v : at(cr, "variants").a) if (v.at("variant").s == name) return v.at("program_bytes").d; return -1.0; };
-  OK(bytes_of("synaptic-compact") > 0 && bytes_of("synaptic-compact") < bytes_of("synaptic-compact format-2"), js(cr).substr(0, 600));
-  OK(store_synprog_codecs(R"({"variants":["nonsense"]})") == nullptr && re(err(), "unknown codec variant"), err());
-  // lossless-full written in full (single-witness records, interned tables) imports with the same commits.
-  const std::string lm = program_bytes(syn_export(R"({"derived":"materialize"})"));
-  close();
-  OK(open(e), err());
-  const J im = import_(lm);
-  EQN(D(im, "imported"), 16); EQN(D(im, "records_verified"), 16);
-  EQS(GIT(e, "log", "--format=%H %at %s"), GIT(d, "log", "--format=%H %at %s"));
-  close();
-  GIT(e, "fsck", "--strict");
-  rm(d); rm(e);
-}
-TEST("store: meaning-cli synprog: export, append in place (a no-op with nothing new), import, inspect, run, verify, demo") {
-  const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog";
+TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, demo, codecs") {
+  const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog", file2 = d + "-prog2.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
   const auto demo = demo_ingest();
   for (size_t i = 0; i < 12; i++) EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0);
   Cli ex = C(d, {"synprog", "export", file});
   EQN(ex.rc, 0, ex.err);
-  OK(re(ex.out, "^wrote [0-9]+ bytes to .*\\(appended_commits 12"), ex.out);
   std::string before;
   OK(cli::read_file(file, before));
   for (size_t i = 12; i < demo.size(); i++) EQN(C(d, {"put", demo[i][1]}, demo[i][4]).rc, 0);
-  Cli ap = C(d, {"synprog", "append", file});
-  EQN(ap.rc, 0, ap.err);
-  OK(re(ap.out, "appended_commits 4"), ap.out);
+  EQN(C(d, {"synprog", "export", file2}).rc, 0);
   std::string after;
-  OK(cli::read_file(file, after));
-  EQS(after.substr(0, before.size()), before);
-  Cli ap2 = C(d, {"synprog", "append", file});
-  OK(re(ap2.out, "appended_commits 0, appended_bytes 0"), ap2.out);
-  std::string again;
-  OK(cli::read_file(file, again));
-  EQS(again, after);
-  Cli in = C(d, {"synprog", "inspect", file});
+  OK(cli::read_file(file2, after));
+  OK(after.size() > before.size() && after.compare(0, before.size(), before) == 0, "the program grows at its end");
+  Cli in = C(d, {"synprog", "inspect", file2});
   EQN(in.rc, 0); EQS(S(parse(in.out), "header.magic"), "SYNP");
-  Cli ru = C(d, {"synprog", "run", "all", "--max-pipeline-bytes", "8192", file});
+  Cli ru = C(d, {"synprog", "run", "all", "--max-pipeline-bytes", "8192", file2});
   EQN(ru.rc, 0, ru.out.substr(0, 400) + ru.err);
   OK(D(parse(ru.out), "modes.1.dispatch.chunks") > 1, "a small cap: several chunks");
-  Cli ve = C(d, {"synprog", "verify", file});
-  EQN(ve.rc, 0, ve.out);
-  Cli im = C(e, {"synprog", "import", file});
-  EQN(im.rc, 0, im.err);
-  EQN(D(parse(im.out), "imported"), 16);
-  EQN(D(parse(C(e, {"synprog", "import", file}).out), "imported"), 0);
+  EQN(C(d, {"synprog", "verify", file2}).rc, 0);
+  EQN(C(d, {"synprog", "parity", file2}).rc, 0);
+  EQN(D(parse(C(e, {"synprog", "import", file}).out), "imported"), 12);
+  EQN(C(e, {"synprog", "verify", file2}).rc, 1);  // the branch lacks its last segments
+  EQN(D(parse(C(e, {"synprog", "import", file2}).out), "imported"), demo.size() - 12);
+  EQN(C(e, {"synprog", "verify", file2}).rc, 0);
   Cli js_ = C(e, {"synprog", "export", "--profile", "synaptic-compact", "--json"});
   EQS(S(parse(js_.out), "profile"), "synaptic-compact");
   EQN(C(e, {"synprog", "export", "--profile", "sideways"}).rc, 2);
+  EQN(C(e, {"synprog", "export", "--frames", "drop_frames"}).rc, 2);
+  EQN(C(e, {"synprog", "append", file}).rc, 2);
   Cli dm = C(e, {"synprog", "demo"});
   EQN(dm.rc, 0, dm.out.substr(0, 600));
-  // The codec options: exported with them, named in the header, kept on append (another is refused), compared.
-  const std::string cfile = d + "-compact.synprog";
-  Cli cx = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "drop_frames", "--tables", "inline", "--compare", cfile});
-  EQN(cx.rc, 0, cx.err);
-  OK(re(cx.out, "\"compare\":\\{\"raw_bytes\":[0-9]+") && re(cx.out, "\"frames\":\"drop_frames\""), cx.out.substr(0, 400));
-  Cli ci = C(d, {"synprog", "inspect", cfile});
-  EQN(ci.rc, 0); EQS(S(parse(ci.out), "header.codec.frames"), "drop_frames"); EQS(S(parse(ci.out), "header.codec.tables"), "inline");
-  EQN(C(d, {"synprog", "verify", cfile}).rc, 0);
-  Cli bad = C(d, {"synprog", "export", "--profile", "synaptic-compact", "--frames", "keep_frames", "--append", cfile});
-  EQN(bad.rc, 1); OK(re(bad.err, "grows only with the options it was written with"), bad.err);
-  EQN(C(d, {"synprog", "export", "--frames", "sideways"}).rc, 1);
   Cli cd = C(d, {"synprog", "codecs", "demo", "--no-runs", "--variants", "synaptic-compact,synaptic-compact format-2"});
   EQN(cd.rc, 0, cd.out.substr(0, 400) + cd.err);
   EQN(at(parse(cd.out), "variants").a.size(), 2);
-  Cli cbr = C(d, {"synprog", "codecs", "branch", "--variants", "synaptic-compact"});
-  EQN(cbr.rc, 0, cbr.out.substr(0, 400) + cbr.err);
-  EQ(at(parse(cbr.out), "variants.0.parity.classical_qpu_identical"), "true");
+  EQN(C(d, {"synprog", "codecs", "branch"}).rc, 2);  // the store has no text to compile variants from
   EQN(C(d, {"synprog", "codecs", "sideways"}).rc, 2);
   rm(d); rm(e);
-  std::remove(file.c_str());
-  std::remove(cfile.c_str());
+  std::remove(file.c_str()); std::remove(file2.c_str());
 }
 
 // meaning-cli ingest: no store, inputs and outputs streamed (src/stream.cpp); verify-capsules reads the stream a line at a time.
@@ -1204,7 +1124,7 @@ TEST("store: meaning-cli ingest: a document and datasets-server answers streamed
   std::string why;
   OK(cap::read_set(caps, cs, why), why);
   EQN(cs.size(), D(s, "parts"));
-  const auto il = snap_lines(ix);
+  const auto il = nonempty(ix);
   EQN(il.size(), cs.size() + 1);  // a line per part, then the document's
   std::string back;
   for (size_t i = 0; i + 1 < il.size() && i < cs.size(); i++) {
@@ -1298,7 +1218,7 @@ J ingest(const std::vector<std::pair<std::string, std::string>>& docs, const std
   return p ? parse(p) : J();
 }
 
-TEST("store: ingest: documents streamed into the branch part by part, each part a version, committed in batches; their capsules are the branch's; capsule-check holds; again is unchanged") {
+TEST("store: ingest: documents streamed into the branch's program part by part, each part a version of its own, compiled into commits in batches and dropped; again is unchanged") {
   const std::string d = tmp("meaning-ingest-");
   OK(open(d), err());
   std::string text;
@@ -1312,62 +1232,56 @@ TEST("store: ingest: documents streamed into the branch part by part, each part 
   EQN(D(s, "max_segment"), 512); EQN(D(s, "commit_bytes"), 1024); EQN(D(s, "listed"), parts);
   const J& commits = at(s, "commits");
   OK(commits.a.size() > 1 && commits.a.size() < parts, "parts are committed together, " + std::to_string(commits.a.size()) + " commits");
-  EQS(S(s, "head"), GIT(d, "rev-parse", "HEAD"));
+  EQS(S(s, "head"), version_in(d, "HEAD"));
   EQS(commits.a.back().s, S(s, "head"));
   EQN(std::stoul(GIT(d, "rev-list", "--count", "HEAD")), commits.a.size());
+  EQN(lines(GIT(d, "ls-tree", "-r", "--name-only", "HEAD")).size(), 2 * commits.a.size() + 2);  // a segment and a directory run per commit
   GIT(d, "fsck", "--strict");
-  // Each part is a version of its own ref with its bytes and its analysis, as a put of the part would store it.
-  std::string back;
+  OK(re(GIT(d, "log", "-1", "--format=%s", "HEAD~1"), "^meaning: [0-9]+ sources: arch#p[0-9]{5} \\.\\. arch#p[0-9]{5}$"));
+  // Each part is a version of its own ref: its register has the part's SHA-1 and bytes, at its commit's version.
+  uint64_t off = 0;
   for (size_t i = 0; i + 1 < parts; i++) {
     char k[32];
     snprintf(k, sizeof k, "arch#p%05zu", i);
-    const J& c = at(s, "capsules." + std::to_string(i));
-    EQS(S(c, "part"), k); EQS(S(c, "ref"), "arch"); EQN(D(c, "index"), i); EQN(D(c, "base_offset"), back.size());
-    const std::string part = S(source(k));
-    EQN(D(c, "bytes"), part.size());
-    EQS(jstr(get(k)), jstr(parse(analyze_impl(part, k))), k);
+    const J& c = at(s, "parts_list." + std::to_string(i));
+    EQS(S(c, "part"), k); EQS(S(c, "ref"), "arch"); EQN(D(c, "index"), i); EQN(D(c, "base_offset"), off);
+    const std::string part = text.substr(off, (size_t)D(c, "bytes"));
+    EQS(S(c, "sha1"), cap::sha1_hex(part), k);
+    const J reg = get(k);
+    EQS(S(reg, "sha1"), cap::sha1_hex(part), k); EQS(S(reg, "commit"), S(c, "commit"), k);
     EQN(log(k).size(), 1);
-    EQS(log(k)[0].commit, S(c, "commit"));
     OK(includes(commits, S(c, "commit")), S(c, "commit"));
-    back += part;
+    off += part.size();
   }
-  OK(back == text, "the parts are the document");
-  EQS(S(source("notes/a")), note);
-  EQS(S(s, "capsules." + std::to_string(parts - 1) + ".part"), "notes/a");
-  // The capsules made as the parts were committed are the branch's: the same capsules, commit by commit (within a commit
-  // the branch lists them in tree order), and the round trip holds.
-  const auto ls = nonempty(out(store_capsules(0)));
-  EQN(ls.size(), parts + 1);
-  std::vector<std::string> branch_caps, ingest_caps;
-  for (size_t i = 1; i < ls.size(); i++) {
-    cap::Capsule c;
-    std::string why;
-    OK(cap::verify_json(ls[i], c, why), why);
-    branch_caps.push_back(c.commit + " " + c.id + " " + c.record_id);
-    const J& x = at(s, "capsules." + std::to_string(i - 1));
-    ingest_caps.push_back(S(x, "commit") + " " + S(x, "capsule_id") + " " + S(x, "record_id"));
-  }
-  EQJ(jstrs(sorted(ingest_caps)), jstrs(sorted(branch_caps)));
-  J ck = parse(out(store_capsule_check()));
-  EQJ(at(ck, "lossless"), boolean(true)); EQJ(at(ck, "reasoning_identical"), boolean(true)); EQ(at(ck, "problems"), "[]");
-  EQN(D(ck, "versions"), parts); EQN(D(ck, "git_blob_ids"), parts);
-  // The reasoner loads the ingested parts like any other versions.
+  EQN(off, text.size());  // the parts are the document
+  EQS(S(get("notes/a"), "sha1"), cap::sha1_hex(note));
+  EQS(S(s, "parts_list." + std::to_string(parts - 1) + ".part"), "notes/a");
+  OK(!contains(all_objects(d), "Part 17. "), "no text in the repository");
+  // The program verifies; the reasoner loads the ingested parts like any other versions.
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 1260");
   EQN(D(reason_load(), "sources"), parts);
   // Again: nothing new, no commit. One part changed (same length, so the cuts stay): one version, one commit.
   J again = ingest({{"arch", text}, {"notes/a", note}}, "{\"max_segment\":512,\"commit_bytes\":1024}", 7);
   EQN(D(again, "stored"), 0); EQN(D(again, "unchanged"), parts); EQN(at(again, "commits").a.size(), 0);
-  EQS(S(again, "head"), S(s, "head")); OK(!has(again, "capsules.0.commit") || at(again, "capsules.0.commit").t == 'n', jstr(again));
+  OK(at(again, "head").t == 'n', jstr(again)); OK(at(again, "parts_list.0.commit").t == 'n', jstr(again));
   std::string edited = text;
   const size_t at3 = edited.find("Part 3.") + 5;
   edited[at3] = '4';
   J one = ingest({{"arch", edited}}, "{\"max_segment\":512}");
   EQN(D(one, "stored"), 1); EQN(D(one, "unchanged"), parts - 2); EQN(at(one, "commits").a.size(), 1);
-  EQN(nonempty(out(store_capsules(0))).size(), parts + 2);
+  OK(re(GIT(d, "log", "-1", "--format=%s"), "^meaning: arch#p00000$"));
   // A ref that comes twice before a commit: the earlier version is committed first, so both are versions.
   J dup = ingest({{"dup", "Ledger DB uses Disk A."}, {"dup", "Ledger DB uses Disk B."}}, "");
   EQN(D(dup, "stored"), 2); EQN(at(dup, "commits").a.size(), 2);
   EQN(log("dup").size(), 2);
-  EQS(S(source("dup")), "Ledger DB uses Disk B.");
+  EQS(S(get("dup"), "sha1"), cap::sha1_hex("Ledger DB uses Disk B."));
+  // A put after an ingest goes on from its commit; a reopened store too.
+  OK(is_id(put("after", "Ledger DB uses Disk C.")));
+  close();
+  OK(open(d), err());
+  J late = ingest({{"late", "Archive Store depends on Tape."}}, "");
+  EQN(D(late, "stored"), 1);
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 1283");
   // Errors: no store, calls out of order.
   close();
   EQN(store_ingest_begin(""), -1);
@@ -1376,66 +1290,734 @@ TEST("store: ingest: documents streamed into the branch part by part, each part 
   OK(store_ingest_end() == nullptr);
   EQN(store_ingest_begin("[1]"), -1);
   close();
+  GIT(d, "fsck", "--strict");
   rm(d);
 }
 
-TEST("store: meaning-cli ingest --store: parts committed into the repository; their capsules are `capsules`; capsule-check; again adds nothing") {
-  const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", out = d + "/caps.jsonl", idx = d + "/index.jsonl";
+// Each source's latest register as list gives it, without what names its version (two stores commit the same sources as
+// different versions): ref, SHA-1, bytes, lines and statements.
+std::vector<std::string> source_rows(const std::vector<J>& rows) {
+  std::vector<std::string> o;
+  for (auto& r : rows) o.push_back(S(r, "ref") + " " + S(r, "sha1") + " " + std::to_string((long)D(r, "bytes")) + " " + std::to_string((long)D(r, "lines")) + " " + std::to_string((long)D(r, "statements")));
+  return o;
+}
+// A git diff's paths between two revisions.
+std::vector<std::string> changed(const std::string& dir, const std::string& from, const std::string& to) { return nonempty(GIT(dir, "diff", "--name-only", from, to)); }
+// The shards paths are in ("" for shard 0, "s000k" for shard k), the directory's left out.
+std::set<std::string> shards_in(const std::vector<std::string>& paths) {
+  std::set<std::string> o;
+  for (auto& p : paths) {
+    if (p.compare(0, 14, "synprog/index/") == 0) continue;
+    const size_t a = p.find('/'), b = p.find('/', a + 1);
+    o.insert(b == std::string::npos ? "" : p.substr(a + 1, b - a - 1));
+  }
+  return o;
+}
+bool has_path(const std::vector<std::string>& v, const std::string& x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+std::string joined(const std::vector<std::string>& v) { return join(v, "\n"); }
+
+TEST("store: shards: past its budget a branch keeps its sources in shard programs of their own, routed by its directory; a write compiles one shard; reads, what-if, merge, programs out and a reopen answer as one shard does") {
+  const std::string one = tmp("meaning-shard-one-"), many = tmp("meaning-shard-many-");
+  std::vector<std::pair<std::string, std::string>> docs(DOCS().begin(), DOCS().end());
+  uint64_t total = 0;
+  for (auto& d : docs) total += d.second.size();
+  const uint64_t budget = total / 5 + 1;  // about five shards
+  // The same documents into one shard and into several.
+  OK(open(one), err());
+  J s1 = ingest(docs, "{\"max_segment\":2048}");
+  EQN(D(s1, "shards"), 1);
+  const auto rows1 = source_rows(list());
+  const std::string stats1 = jstr(reason_load()), viol1 = jstr(R("violations"));
+  close();
+  OK(open(many), err());
+  J sn = ingest(docs, "{\"max_segment\":2048,\"shard_bytes\":" + std::to_string(budget) + "}");
+  const size_t shards = (size_t)D(sn, "shards");
+  OK(shards >= 4 && shards <= 7, jstr(sn));
+  EQN(D(sn, "stored"), D(s1, "stored")); EQN(D(sn, "shard_bytes"), budget);
+  EQN(at(sn, "commits").a.size(), shards);  // a commit adds to one shard: the shard's switch closes it
+  GIT(many, "fsck", "--strict");
+  // The tree: shard 0 is synprog/ itself, shard k synprog/s000k/, the directory synprog/index/; each a header and its segments.
+  const auto files = lines(GIT(many, "ls-tree", "-r", "--name-only", "HEAD"));
+  for (size_t k = 1; k < shards; k++) {
+    char sh[32];
+    snprintf(sh, sizeof sh, "synprog/s%04zu/", k);
+    OK(has_path(files, std::string(sh) + "header") && has_path(files, std::string(sh) + "00000001.seg"), sh);
+  }
+  OK(has_path(files, "synprog/header") && has_path(files, "synprog/00000001.seg") && has_path(files, "synprog/index/header"), GIT(many, "ls-tree", "-r", "--name-only", "HEAD"));
+  EQN(files.size(), 3 * shards + 1);  // each shard's header and segment; the directory's header and a run per commit
+  // Reads: the same sources, the same knowledge, the same violations.
+  EQS(joined(source_rows(list())), joined(rows1));
+  for (auto& r : list()) EQS(S(get(S(r, "ref")), "sha1"), S(r, "sha1"), S(r, "ref"));
+  EQS(jstr(reason_load()), stats1);
+  EQS(jstr(R("violations")), viol1);
+  // A source's new version goes to its shard, a new source to the newest shard: each write adds one segment and one run.
+  const std::string first = S(list().front(), "ref"), last = S(list().back(), "ref");
+  OK(is_id(put(first, "Ledger DB depends on Archive Store. Archive Store uses Tape Library.")));
+  auto c1 = changed(many, "HEAD~1", "HEAD");
+  EQN(c1.size(), 2, join(c1, " "));  // a segment of its shard and a run of the directory
+  EQN(shards_in(c1).size(), 1, join(c1, " "));
+  for (auto& f : c1) OK(re(f, "^synprog/(s[0-9]{4}/|index/)?0000000[0-9]\\.seg$"), f);
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API.")));
+  auto c2 = changed(many, "HEAD~1", "HEAD");
+  EQN(shards_in(c2).size(), 1, join(c2, " "));  // the newest shard (or a new one past the budget)
+  OK(!shards_in(c2).count(""), join(c2, " "));
+  EQS(put("zz-new", "Ledger DB depends on Billing API."), "unchanged");
+  EQN(log(first).size(), 2); EQN(log("zz-new").size(), 1);
+  // The same writes on one shard: the same sources and knowledge.
+  OK(open(one), err());
+  OK(is_id(put(first, "Ledger DB depends on Archive Store. Archive Store uses Tape Library.")));
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API.")));
+  const auto rows2 = source_rows(list());
+  const std::string stats2 = jstr(reason_load());
+  // What-if and merge: a branch that changes sources in two shards and adds one.
+  EQS(branch("b"), version_in(one, "HEAD"));
+  OK(is_id(put(last, "Archive Store depends on Ledger DB.", "b")));
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API v2.", "b")));
+  OK(is_id(put("zz-branch", "Billing API uses Ledger DB.", "b")));
+  const J w1 = whatif("b");
+  const J m1 = merge("b", true);
+  EQ(at(m1, "merged"), "true");
+  const auto rows3 = source_rows(list());
+  const std::string stats3 = jstr(reason_load());
+  close();
+  OK(open(many), err());
+  EQS(joined(source_rows(list())), joined(rows2));
+  EQS(jstr(reason_load()), stats2);
+  EQS(branch("b"), version_in(many, "HEAD"));
+  OK(is_id(put(last, "Archive Store depends on Ledger DB.", "b")));
+  OK(is_id(put("zz-new", "Ledger DB depends on Billing API v2.", "b")));
+  OK(is_id(put("zz-branch", "Billing API uses Ledger DB.", "b")));
+  const J wn = whatif("b");
+  for (const char* k : {"sources", "conflicts", "ahead", "behind", "violations", "touched", "impact", "mergeable"}) EQS(jstr(at(wn, k)), jstr(at(w1, k)), k);
+  const J mn = merge("b", true);
+  EQ(at(mn, "merged"), "true"); EQN(D(mn, "taken"), D(m1, "taken"));
+  EQS(joined(source_rows(list())), joined(rows3));
+  EQS(jstr(reason_load()), stats3);
+  EQN(lines(GIT(many, "rev-list", "--parents", "-n", "1", "HEAD"))[0].size(), 3 * 40 + 2);  // two parents
+  GIT(many, "fsck", "--strict");
+  // Programs out: a shard at a time (named when there are several), each verified against the branch's shard.
+  OK(starts(syn_export(), "error: the branch has "), syn_export());
+  const size_t now = (size_t)D(parse(syn_export("{\"shard\":0}")), "shards");
+  OK(now >= shards, std::to_string(now));
+  for (size_t k = 0; k < now; k++) {
+    const std::string env = syn_export("{\"shard\":" + std::to_string(k) + "}");
+    EQN(D(parse(env), "shard"), k);
+    const J v = syn_read("verify", program_bytes(env));
+    EQ(at(v, "ok"), "true", jstr(v)); EQN(D(v, "shard"), k);
+  }
+  OK(starts(syn_export("{\"shard\":" + std::to_string(now) + "}"), "error: no shard"), "");
+  // A program is imported into a branch of one shard only.
+  const J imp = import_(program_bytes(syn_export("{\"shard\":0}")));
+  OK(starts(jstr(imp), "\"error: the branch has "), jstr(imp));
+  // Reopened: the same.
+  close();
+  OK(open(many), err());
+  EQS(joined(source_rows(list())), joined(rows3));
+  EQS(jstr(reason_load()), stats3);
+  EQS(put(last, "Archive Store depends on Ledger DB."), "unchanged");
+  close();
+  rm(one); rm(many);
+}
+
+// ---- the chain ----
+J chain(const std::string& opts = "") { const char* p = store_chain_verify(opts.c_str()); return p ? parse(p) : str("error: " + err()); }
+std::string problems(const J& v) { std::string o; for (auto& p : at(v, "problems").a) o += p.s + "\n"; return o; }
+// The branch's directory runs, as read (the store open).
+std::vector<syn::DirRun> dir_runs() {
+  Layout L;
+  std::string head;
+  Dir d;
+  if (!layout_at("", L, head) || !dir_of(L, d)) return {};
+  return d.runs;
+}
+TEST("store: shards: a store written before its directory reads its sources from shard 0, and its next commit writes the directory whole") {
+  const std::string d = tmp("meaning-no-dir-");
+  OK(open(d), err());
+  for (const char* r : {"a", "b", "c"}) OK(is_id(put(r, std::string("Service ") + r + " depends on Service Z.")), r);
+  const auto before = source_rows(list());
+  const std::string stats = jstr(reason_load());
+  close();
+  // The same program without synprog/index/, as a store before the directory wrote it.
+  const std::string sh = "cd " + shq(d) + " && t=$(git ls-tree HEAD:synprog | grep -v 'index$' | git mktree) && r=$(printf '040000 tree %s\\tsynprog\\n' $t | git mktree)"
+                         " && c=$(git -c user.name=e2e -c user.email=e2e@localhost commit-tree $r -p HEAD -m 'meaning: before the directory') && git update-ref HEAD $c";
+  EQN(system(sh.c_str()), 0);
+  EQS(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"), "00000001.seg\n00000002.seg\n00000003.seg\nheader");
+  OK(open(d), err());
+  EQS(joined(source_rows(list())), joined(before));
+  EQS(jstr(reason_load()), stats);
+  EQS(put("b", "Service b depends on Service Z."), "unchanged");
+  OK(is_id(put("d", "Service d depends on Service Z.")));
+  EQN(lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog/index")).size(), 5);  // the three versions before it, then its own
+  EQN(log("a").size(), 1); EQN(list().size(), 4);
+  // Its own run is the chain's genesis: it links to the three before it and records shard 0 whole.
+  const J v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "runs"), 4); EQN(D(v, "chain_from"), 4); EQN(D(v, "segments"), 4);
+  close();
+  GIT(d, "fsck", "--strict");
+  // The directory is a .synprog of its own profile: no program of meanings, so it is neither run nor imported.
+  syn::DirRun run;
+  run.version = std::string(40, 'a');
+  run.entries.push_back({"x", std::string(40, 'b'), 3, 7});
+  std::string w, why;
+  OK(syn::dir_append(w, run, why), why);
+  std::vector<syn::DirRun> back;
+  OK(syn::dir_read(w, back, why), why);
+  EQN(back.size(), 1); EQS(back[0].entries[0].ref, "x"); EQN(back[0].entries[0].shard, 3); EQN(back[0].entries[0].bytes, 7);
+  syn::Container c;
+  OK(!syn::unframe(w, c, why, false, false) && re(why, "directory"), why);
+  OK(open(d), err());
+  OK(re(jstr(import_(w)), "directory"), jstr(import_(w)));
+  close();
+  rm(d);
+}
+
+// The native images' files: compiler/<key> per image.
+std::vector<std::string> images(const std::string& dir) { return nonempty(GIT(dir, "ls-tree", "-r", "--name-only", "refs/meaning/native")); }
+TEST("store: native images: a write resumes its shard from the compiler's image under refs/meaning/native and its program, not by replaying the program, and commits the same bytes; one image per shard a head holds, the replaced ones deleted; a damaged one is passed over") {
+  const std::string on = tmp("meaning-img-"), off = tmp("meaning-img-off-");
+  long long t = 0;
+  auto P = [&](const std::string& d, const std::string& ref, const std::string& text, const std::string& branch = "") {
+    OK(open(d), err());
+    g_time = ++t;
+    const std::string v = put(ref, text, branch);
+    g_time = 0;
+    close();
+    return v;
+  };
+  // The same puts, a session each, with images and without: the same commits.
+  const size_t loads = g_image_loads;
+  for (const bool use : {true, false}) {
+    g_images = use;
+    t = 1700000000;
+    for (size_t i = 0; i < 4; i++) OK(is_id(P(use ? on : off, DOCS()[i].first, DOCS()[i].second)), DOCS()[i].first);
+  }
+  g_images = true;
+  EQN(g_image_loads - loads, 3);  // each put after the first resumed from the image the last session left
+  EQS(GIT(on, "rev-parse", "HEAD"), GIT(off, "rev-parse", "HEAD"));
+  EQS(GIT(off, "for-each-ref", "refs/meaning"), "");
+  // One image: of the head's one shard; the images' commit has no parents, and the branch's tree holds only the program.
+  auto im = images(on);
+  EQN(im.size(), 1, joined(im));
+  OK(re(im[0], "^compiler/[0-9a-f]{40}$"), im[0]);
+  EQS(GIT(on, "rev-list", "--count", "refs/meaning/native"), "1");
+  for (auto& f : lines(GIT(on, "ls-tree", "-r", "--name-only", "HEAD"))) OK(re(f, "^synprog/"), f);
+  const std::string first = GIT(on, "rev-parse", "refs/meaning/native:" + im[0]), first_commit = GIT(on, "rev-parse", "refs/meaning/native");
+  GIT(on, "cat-file", "-e", first);
+  // Another put replaces it: the old image and the commit that named it are gone; the repository checks clean.
+  OK(is_id(P(on, DOCS()[4].first, DOCS()[4].second)));
+  im = images(on);
+  EQN(im.size(), 1, joined(im));
+  OK(GIT(on, "rev-parse", "refs/meaning/native:" + im[0]) != first);
+  OK(system(("git -C " + shq(on) + " cat-file -e " + first + " 2>/dev/null").c_str()) != 0, "the replaced image is deleted");
+  OK(system(("git -C " + shq(on) + " cat-file -e " + first_commit + " 2>/dev/null").c_str()) != 0, "the commit that named it too");
+  GIT(on, "fsck", "--strict");
+  // A branch's head holds another program: its image is kept beside main's; main's next put replaces only main's.
+  t = 1700000100;
+  OK(open(on), err());
+  OK(is_id(branch("alt")), err());
+  close();
+  OK(is_id(P(on, "alt-only", "Ledger DB depends on Branch Queue.", "alt")));
+  EQN(images(on).size(), 2, joined(images(on)));
+  OK(is_id(P(on, DOCS()[5].first, DOCS()[5].second)));
+  EQN(images(on).size(), 2, joined(images(on)));
+  // A damaged image is passed over: the program is replayed, the commit is the same, and a good image replaces it.
+  OK(open(on), err());
+  const std::set<std::string> live = live_images();
+  Layout L;
+  std::string head;
+  OK(layout_at("", L, head), err());
+  const std::string key = image_key(L.shards[0]);
+  OK(live.count(key) == 1);
+  std::string good;
+  OK(image_read("compiler/" + key, good));
+  std::string bad = good;
+  bad[bad.size() / 2] ^= 0x55;
+  OK(native_write("compiler", key, bad, live));
+  close();
+  const std::string damaged = GIT(on, "rev-parse", "refs/meaning/native:compiler/" + key);
+  size_t before = g_image_loads;
+  t = 1700000200;
+  OK(is_id(P(on, DOCS()[6].first, DOCS()[6].second)));
+  EQN(g_image_loads, before);
+  OK(system(("git -C " + shq(on) + " cat-file -e " + damaged + " 2>/dev/null").c_str()) != 0, "the damaged image is replaced");
+  before = g_image_loads;
+  OK(is_id(P(on, "late", "Checkout Service depends on Late Queue.")));
+  EQN(g_image_loads, before + 1);
+  // The same puts on main without images: the same head.
+  g_images = false;
+  for (const auto& [when, i] : std::vector<std::pair<long long, size_t>>{{1700000004, 4}, {1700000101, 5}, {1700000200, 6}}) {
+    t = when;
+    OK(is_id(P(off, DOCS()[i].first, DOCS()[i].second)), DOCS()[i].first);
+  }
+  OK(is_id(P(off, "late", "Checkout Service depends on Late Queue.")));
+  g_images = true;
+  EQS(GIT(on, "rev-parse", "HEAD"), GIT(off, "rev-parse", "HEAD"));
+  GIT(on, "fsck", "--strict");
+  close(); rm(on); rm(off);
+}
+// A commit on HEAD whose synprog/<sub> holds `blobs` (name, blob id) in place of its blobs ("" for shard 0's own, beside the
+// other shards' trees); the store closed. false: a git command failed.
+bool retree(const std::string& dir, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& blobs, const std::string& msg) {
+  const std::string t = tmp("meaning-retree-");
+  std::string mk;
+  for (auto& [n, o] : blobs) mk += "100644 blob " + o + "\t" + n + "\n";
+  write_file(t + "/tree", mk);
+  std::string sh = "cd " + shq(dir) + " && ";
+  if (sub.empty()) sh += "p=$( (git ls-tree HEAD:synprog | grep '^040000'; cat " + shq(t + "/tree") + ") | git mktree)";
+  else
+    sh += "s=$(git mktree < " + shq(t + "/tree") + ") && p=$( (git ls-tree HEAD:synprog | awk -F'\\t' '$2 != \"" + sub + "\"'; printf '040000 tree %s\\t" + sub +
+          "\\n' $s) | git mktree)";
+  sh += " && r=$(printf '040000 tree %s\\tsynprog\\n' $p | git mktree) && c=$(git -c user.name=e2e -c user.email=e2e@localhost commit-tree $r -p HEAD -m " + shq(msg) +
+        ") && git update-ref HEAD $c";
+  const bool ok = system(sh.c_str()) == 0;
+  rm(t);
+  return ok;
+}
+// The blob id of `bytes`, written into dir's objects.
+std::string blob(const std::string& dir, const std::string& bytes) {
+  const std::string t = tmp("meaning-blob-");
+  write_file(t + "/b", bytes);
+  const std::string id = GIT(dir, "hash-object", "-w", t + "/b");
+  rm(t);
+  return id;
+}
+// A directory of `runs` as blobs (header, then a segment per run), each link as `runs` have it.
+std::vector<std::pair<std::string, std::string>> dir_blobs(const std::string& dir, const std::vector<syn::DirRun>& runs) {
+  std::string w, why;
+  std::vector<std::pair<std::string, std::string>> v;
+  for (auto& r : runs) {
+    const size_t before = w.size();
+    OK(syn::dir_append(w, r, why), why);
+    v.push_back({seg_name(v.size() + 1), blob(dir, w.substr(before == 0 ? 12 : before))});
+  }
+  v.push_back({"header", blob(dir, w.substr(0, 12))});
+  return v;
+}
+// Each block's prev made the link of the run before it (a genesis: of every run before it), as a writer that changed a run
+// and relinked the rest would.
+void relink(std::vector<syn::DirRun>& runs) {
+  std::vector<std::string> links;
+  for (auto& r : runs) {
+    if (r.block.has) r.block.prev = r.block.genesis ? syn::genesis_prev(links) : links.back();
+    links.push_back(crypto::sha256(syn::dir_body(r)));
+  }
+}
+TEST("store: chain: each directory run links to the run before it by SHA-256 and records the chain digest of every shard its commit added to, signed with the writer's Ed25519 key; a changed blob, run or signature, an untrusted signer, and a shard grown or cut past its record are found; an older store's next commit begins the chain; meaning-cli keygen, --key, --trust, chain") {
+  const std::string d = tmp("meaning-chain-");
+  g_shard_bytes = 1;  // each new source a shard of its own
+  OK(open(d), err());
+  for (const char* r : {"a", "b", "c"}) OK(is_id(put(r, std::string("Service ") + r + " depends on Ledger DB.")), r);
+  // Three runs, the first the genesis; three shards, each recorded by the run that began it.
+  J v = chain();
+  EQ(at(v, "ok"), "true", jstr(v));
+  EQN(D(v, "runs"), 3); EQN(D(v, "chain_from"), 1); EQN(D(v, "signed"), 0); EQN(D(v, "unsigned"), 3); EQN(D(v, "shards"), 3); EQN(D(v, "segments"), 3);
+  OK(re(S(v, "root"), "^[0-9a-f]{64}$"), S(v, "root"));
+  auto runs = dir_runs();
+  EQN(runs.size(), 3);
+  OK(runs[0].block.genesis && runs[0].block.prev == std::string(32, '\0'));
+  for (size_t i = 0; i < 3; i++) { EQN(runs[i].block.shards.size(), 1); EQN(runs[i].block.shards[0].shard, i); EQN(runs[i].block.shards[0].segs, 1); }
+  EQS(runs[1].block.prev, runs[0].link); EQS(runs[2].block.prev, runs[1].link);
+  EQS(S(v, "root"), crypto::hex(runs[2].link));
+  // Signed: the writer's key signs its runs; its own key is trusted.
+  const J k1 = parse(out(store_keygen())), k2 = parse(out(store_keygen()));
+  OK(re(S(k1, "seed"), "^[0-9a-f]{64}$") && re(S(k1, "public"), "^[0-9a-f]{64}$") && S(k1, "seed") != S(k2, "seed"), jstr(k1));
+  EQN(store_sign_with(S(k1, "seed").c_str()), 0);
+  EQS(std::string(store_signer()), S(k1, "public"));
+  OK(is_id(put("a", "Service a depends on Ledger DB. Service a uses Cache.")));
+  EQN(store_sign_with(""), 0); EQS(std::string(store_signer()), "");
+  v = chain();
+  EQ(at(v, "ok"), "true", jstr(v));
+  EQN(D(v, "signed"), 1); EQN(D(v, "unsigned"), 3); EQN(at(v, "signers").a.size(), 1);
+  EQS(S(at(v, "signers").a[0], "key"), S(k1, "public")); EQN(D(at(v, "signers").a[0], "runs"), 1); EQ(at(at(v, "signers").a[0], "trusted"), "null");
+  const std::string root4 = S(v, "root");
+  OK(root4 != crypto::hex(runs[2].link));
+  v = chain("{\"require_signed\":true}");
+  EQ(at(v, "ok"), "false"); EQN(at(v, "problems").a.size(), 3, problems(v));
+  OK(re(problems(v), "^run 1 \\(version [0-9a-f]{40}\\) is not signed"), problems(v));
+  // Trust: a run signed by another key is a problem; the signer's key trusted, none is.
+  EQN(store_trust(S(k2, "public").c_str()), 0);
+  v = chain();
+  EQ(at(v, "ok"), "false"); EQ(at(at(v, "signers").a[0], "trusted"), "false");
+  OK(re(problems(v), ("run 4 .* is signed by a key not trusted: " + S(k1, "public")).c_str()), problems(v));
+  EQN(store_trust((S(k2, "public") + ", " + S(k1, "public")).c_str()), 0);
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQ(at(at(v, "signers").a[0], "trusted"), "true");
+  EQN(store_trust("12ab"), -1); OK(re(err(), "64 hex digits"), err());
+  EQN(store_sign_with("not a key"), -1);
+  EQN(store_trust(""), 0);
+  runs = dir_runs();
+  EQN(runs.size(), 4);
+  OK(!runs[3].block.genesis && runs[3].block.shards.size() == 1 && runs[3].block.shards[0].shard == 0 && runs[3].block.shards[0].segs == 2);
+  EQN(runs[3].block.signer.size(), 32); EQN(runs[3].block.sig.size(), 64);
+  OK(crypto::ed25519_verify(runs[3].block.signer, syn::dir_signed(runs[3]), runs[3].block.sig));
+  const auto rows = source_rows(list());
+  close();
+  const std::string good = GIT(d, "rev-parse", "HEAD");
+  auto restore = [&]() { GIT(d, "update-ref", "HEAD", good); };
+  auto oid = [&](const std::string& path) { return GIT(d, "rev-parse", "HEAD:synprog/" + path); };
+  auto reads = [&]() { OK(open(d), err()); const int rc = store_list_begin(); while (rc == 0 && store_next()) {} return rc == 0 ? std::string("ok") : err(); };
+  // A shard's segment replaced by another shard's: each is a well-formed program (the same header, its own CRC and FNV
+  // chain), so only the SHA-256 chain tells them apart. Reads and writes refuse it; verify names the run it contradicts.
+  OK(retree(d, "s0001", {{"header", oid("s0001/header")}, {"00000001.seg", oid("s0002/00000001.seg")}}, "swap"));
+  OK(re(reads(), "shard 1 does not match the directory's chain: its program was changed"), err());
+  OK(starts(put("b", "Service b depends on Ledger DB v2."), "error: shard 1 does not match"), err());
+  v = chain();
+  EQ(at(v, "ok"), "false"); OK(re(problems(v), "^shard 1: its first 1 segments are not those run 2 recorded"), problems(v));
+  close(); restore();
+  EQS(reads(), "ok");
+  close();
+  // A segment more than the chain recorded, and one fewer (a shard rolled back).
+  OK(retree(d, "s0002", {{"header", oid("s0002/header")}, {"00000001.seg", oid("s0002/00000001.seg")}, {"00000002.seg", oid("s0001/00000001.seg")}}, "grow"));
+  OK(re(reads(), "shard 2 has 2 segments, the directory's chain vouches for 1"), err());
+  v = chain();
+  OK(re(problems(v), "shard 2 holds 1 segments after the chain's last record of it"), problems(v));
+  close(); restore();
+  OK(retree(d, "", {{"header", oid("header")}, {"00000001.seg", oid("00000001.seg")}}, "cut"));
+  OK(re(reads(), "shard 0 has 1 segments, the directory's chain vouches for 2"), err());
+  v = chain();
+  OK(re(problems(v), "shard 0: run 4 records 2 segments, the shard holds 1"), problems(v));
+  close(); restore();
+  // A run changed: the next run's link is broken, so nothing reads the branch.
+  OK(open(d), err());
+  runs = dir_runs();
+  close();
+  auto forged = runs;
+  forged[1].entries[0].sha1 = std::string(40, 'f');
+  OK(retree(d, "index", dir_blobs(d, forged), "changed run"));
+  OK(re(reads(), "directory run 3: its link to the run before it is broken \\(the directory was changed\\)"), err());
+  v = chain();
+  EQ(at(v, "ok"), "false"); OK(re(problems(v), "link to the run before it is broken"), problems(v));
+  close(); restore();
+  // Changed and relinked: the runs read, but the signed run after it signed the old link; the root differs too.
+  forged = runs;
+  forged[1].entries[0].sha1 = std::string(40, 'f');
+  relink(forged);
+  OK(retree(d, "index", dir_blobs(d, forged), "relinked"));
+  EQS(reads(), "ok");
+  v = chain();
+  EQ(at(v, "ok"), "false"); OK(re(problems(v), "^run 4 \\(version [0-9a-f]{40}\\): its signature does not verify"), problems(v));
+  OK(S(v, "root") != root4);
+  close(); restore();
+  // The signed run itself changed, its signature kept: forged.
+  forged = runs;
+  forged[3].entries[0].bytes += 1;
+  OK(retree(d, "index", dir_blobs(d, forged), "forged"));
+  EQS(reads(), "ok");
+  OK(re(problems(chain()), "^run 4 .*: its signature does not verify"), problems(chain()));
+  close(); restore();
+  // A run outside the chain after it began, a second genesis, a block before the genesis: refused when read.
+  for (const auto& [what, edit] : std::vector<std::pair<std::string, std::function<void(std::vector<syn::DirRun>&)>>>{
+           {"outside the chain, after it began", [](std::vector<syn::DirRun>& r) { r[2].block = syn::DirBlock(); }},
+           {"a second genesis", [](std::vector<syn::DirRun>& r) { r[2].block.genesis = true; }},
+           {"a block before the chain's genesis", [](std::vector<syn::DirRun>& r) { r[0].block = syn::DirBlock(); r[1].block.genesis = false; }}}) {
+    forged = runs;
+    edit(forged);
+    if (what != "a block before the chain's genesis") relink(forged);
+    OK(retree(d, "index", dir_blobs(d, forged), what));
+    OK(re(reads(), what.c_str()), what + ": " + err());
+    close(); restore();
+  }
+  EQS(reads(), "ok");
+  EQS(joined(source_rows(list())), joined(rows));
+  close();
+  // A store whose directory was written before the chain: it reads as it is (unchained); its next commit is the genesis,
+  // linked to every run before it, and records every shard.
+  forged = runs;
+  for (auto& r : forged) r.block = syn::DirBlock();
+  OK(retree(d, "index", dir_blobs(d, forged), "before the chain"));
+  EQS(reads(), "ok");
+  EQS(joined(source_rows(list())), joined(rows));
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "chain_from"), 0); EQS(S(v, "root"), ""); EQN(D(v, "unsigned"), 4);
+  EQN(at(chain("{\"require_signed\":true}"), "problems").a.size(), 4);
+  OK(is_id(put("c", "Service c depends on Ledger DB v3.")));
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "chain_from"), 5); EQN(D(v, "runs"), 5); EQN(D(v, "segments"), 5);
+  runs = dir_runs();
+  OK(runs[4].block.genesis); EQN(runs[4].block.shards.size(), 3);
+  std::vector<std::string> before;
+  for (size_t i = 0; i < 4; i++) before.push_back(runs[i].link);
+  EQS(runs[4].block.prev, syn::genesis_prev(before));
+  OK(is_id(put("d", "Service d depends on Ledger DB.")));
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "shards"), 4);
+  close();
+  GIT(d, "fsck", "--strict");
+  g_shard_bytes = kShardBytes;
+  // meaning-cli: keygen writes a key for its owner only, never over a file; --key signs, --trust and chain check.
+  const std::string c = tmp("meaning-chain-cli-"), kf = c + "/writer.key", repo = c + "/repo";
+  Cli kg = cli_({"keygen", kf});
+  EQN(kg.rc, 0, kg.err);
+  const std::string pub = S(parse(kg.out), "public");
+  OK(re(pub, "^[0-9a-f]{64}$"), kg.out);
+  struct stat st{};
+  OK(stat(kf.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, std::to_string(st.st_mode & 0777));
+  Cli again = cli_({"keygen", kf});
+  EQN(again.rc, 1); OK(re(again.err, "it exists"), again.err);
+  const J printed = parse(cli_({"keygen"}).out);
+  OK(re(S(printed, "seed"), "^[0-9a-f]{64}$") && re(S(printed, "public"), "^[0-9a-f]{64}$"), jstr(printed));
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  EQN(C({"--key", kf, "put", "x"}, "Service x depends on Ledger DB.").rc, 0);
+  Cli ch = C({"chain"});
+  EQN(ch.rc, 0, ch.out + ch.err);
+  v = parse(ch.out);
+  EQN(D(v, "signed"), 1); EQS(S(at(v, "signers").a[0], "key"), pub);
+  EQN(C({"put", "y"}, "Service y depends on Ledger DB.").rc, 0);  // a command without --key signs nothing
+  EQN(D(parse(C({"chain"}).out), "unsigned"), 1);
+  Cli rs = C({"chain", "--require-signed"});
+  EQN(rs.rc, 1); OK(re(rs.out, "is not signed"), rs.out);
+  setenv("MEANING_KEY", kf.c_str(), 1);
+  EQN(C({"put", "z"}, "Service z depends on Ledger DB.").rc, 0);
+  unsetenv("MEANING_KEY");
+  EQN(D(parse(C({"chain"}).out), "signed"), 2);
+  Cli un = C({"--trust", S(printed, "public"), "chain"});
+  EQN(un.rc, 1); OK(re(un.out, "signed by a key not trusted"), un.out);
+  write_file(c + "/trusted", S(printed, "public") + "\n" + pub + "\n");
+  EQN(C({"--trust", c + "/trusted", "chain"}).rc, 0);
+  Cli nokey = C({"--key", c + "/none", "put", "w"}, "Service w depends on Ledger DB.");
+  EQN(nokey.rc, 1); OK(re(nokey.err, "cannot read the key"), nokey.err);
+  EQS(C({"get", "w"}).rc == 0 ? "stored" : "not stored", "not stored");
+  rm(c);
+  rm(d);
+}
+TEST("store: native images are sealed to the chain and to the repository: one written elsewhere, changed, or of another program is passed over; one signed by a trusted key is loaded") {
+  const std::string a = tmp("meaning-seal-a-"), b = tmp("meaning-seal-b-");
+  auto P = [&](const std::string& d, size_t i) {
+    OK(open(d), err());
+    g_time = 1700000000 + (long long)i;
+    const std::string v = put(DOCS()[i].first, DOCS()[i].second);
+    g_time = 0;
+    close();
+    return v;
+  };
+  // The image of the head's program, its key and the program's chain digest (the store open).
+  struct Img { std::string key, bytes, digest; };
+  auto img_of = [&](const std::string& d) {
+    Img m;
+    OK(open(d), err());
+    Layout L;
+    std::string head;
+    OK(layout_at("", L, head), err());
+    m.key = image_key(L.shards[0]);
+    OK(image_read("compiler/" + m.key, m.bytes), "no image");
+    OK(program_digest(L, 0, m.digest), err());
+    close();
+    return m;
+  };
+  auto put_image = [&](const std::string& d, const Img& m) { OK(open(d), err()); OK(native_write("compiler", m.key, m.bytes, live_images())); close(); };
+  // The same two puts into two repositories: the same program, each with its own key and image.
+  for (const auto& d : {a, b}) for (size_t i = 0; i < 2; i++) OK(is_id(P(d, i)), d);
+  EQS(GIT(a, "rev-parse", "HEAD"), GIT(b, "rev-parse", "HEAD"));
+  const std::string key_file = GIT(a, "rev-parse", "--absolute-git-dir") + "/meaning/image.key";
+  struct stat st{};
+  OK(stat(key_file.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 65, key_file);
+  OK(GIT(a, "ls-files", "--others", "--exclude-standard").empty());  // nothing to commit: it is in the git directory
+  Img ia = img_of(a), ib = img_of(b);
+  EQS(ia.key, ib.key); EQS(ia.digest, ib.digest);
+  OK(ia.bytes.size() > 8 && ia.bytes.compare(ia.bytes.size() - 4, 4, "MSL1") == 0);
+  OK(ia.bytes != ib.bytes, "each sealed with its repository's key");
+  // Why each is passed over.
+  OK(open(a), err());
+  std::string_view view;
+  std::string why;
+  OK(unseal_image(ia.bytes, ia.key, ia.digest, view, why), why);
+  EQN(view.size(), ia.bytes.size() - 8 - 97);  // digest, tree, flags and MAC; its length and magic
+  OK(!unseal_image(ib.bytes, ib.key, ib.digest, view, why) && re(why, "written elsewhere"), why);
+  std::string other = ia.digest;
+  other[0] ^= 1;
+  OK(!unseal_image(ia.bytes, ia.key, other, view, why) && re(why, "a program the chain does not vouch for"), why);
+  std::string changed = ia.bytes;
+  changed[changed.size() / 3] ^= 0x10;
+  OK(!unseal_image(changed, ia.key, ia.digest, view, why) && re(why, "was changed"), why);
+  OK(!unseal_image(ia.bytes.substr(0, ia.bytes.size() - 120), ia.key, ia.digest, view, why) && re(why, "unsealed"), why);
+  OK(!unseal_image(ia.bytes, std::string(40, '0'), ia.digest, view, why) && re(why, "written elsewhere"), why);  // another key's
+  // Resealed by this repository for another program's digest: still refused.
+  OK(unseal_image(ia.bytes, ia.key, ia.digest, view, why), why);
+  std::string resealed(view.data(), view.size());
+  OK(seal_image(resealed, ia.key, other));
+  OK(!unseal_image(resealed, ia.key, ia.digest, view, why) && re(why, "does not vouch"), why);
+  close();
+  // End to end: a's image in b is passed over (replayed; the same commit), and b's next image is its own.
+  put_image(b, ia);
+  size_t loads = g_image_loads;
+  OK(is_id(P(b, 2)));
+  EQN(g_image_loads, loads);
+  OK(is_id(P(a, 2)));
+  EQN(g_image_loads, loads + 1);  // a's own
+  EQS(GIT(a, "rev-parse", "HEAD"), GIT(b, "rev-parse", "HEAD"));
+  // Signed: a's image signed with its writer's key is loaded in b when b trusts that key, else passed over.
+  const J k1 = parse(out(store_keygen()));
+  EQN(store_sign_with(S(k1, "seed").c_str()), 0);
+  OK(is_id(P(a, 3)));
+  EQN(store_sign_with(""), 0);
+  OK(is_id(P(b, 3)));
+  ia = img_of(a);
+  EQS(ia.digest, img_of(b).digest);  // the same shard: the signed run is in the directory, not in it
+  put_image(b, ia);
+  loads = g_image_loads;
+  EQN(store_trust(S(k1, "public").c_str()), 0);
+  OK(is_id(P(b, 4)));
+  EQN(store_trust(""), 0);
+  EQN(g_image_loads, loads + 1);
+  EQN(store_sign_with(S(k1, "seed").c_str()), 0);
+  OK(is_id(P(a, 4)));
+  EQN(store_sign_with(""), 0);
+  ia = img_of(a);
+  put_image(b, ia);
+  loads = g_image_loads;
+  OK(is_id(P(b, 5)));
+  EQN(g_image_loads, loads);  // signed, but by a key b does not trust; its MAC is a's
+  // Without its key, a repository loads none of its images: a new key is made and the next image sealed with it.
+  OK(unlink(key_file.c_str()) == 0);
+  loads = g_image_loads;
+  OK(is_id(P(a, 5)));
+  EQN(g_image_loads, loads);
+  OK(stat(key_file.c_str(), &st) == 0);
+  OK(is_id(P(a, 6)));
+  EQN(g_image_loads, loads + 1);
+  OK(is_id(P(b, 6)));
+  EQS(GIT(a, "rev-parse", "HEAD:synprog/00000007.seg"), GIT(b, "rev-parse", "HEAD:synprog/00000007.seg"));
+  GIT(a, "fsck", "--strict"); GIT(b, "fsck", "--strict");
+  rm(a); rm(b);
+}
+// The knowledge images' names.
+std::vector<std::string> kb_images_of(const std::string& dir) { return nonempty(GIT(dir, "ls-tree", "--name-only", "refs/meaning/native:knowledge")); }
+TEST("store: knowledge images: reasonLoad begins from the image of the longest prefix of its branch's runs and adds only the runs after it, reading only the shards they added to; the knowledge is byte for byte a full load's; each head keeps the image of its longest prefix; a changed image, and a branch before the chain, load in full") {
+  const std::string d = tmp("meaning-kb-");
+  // What reasonLoad leaves: its stats, and the knowledge's image (the reasoner's state whole).
+  struct Known { std::string stats, kb, violations; };
+  auto load = [&](const std::string& branch = "") { Known k; k.stats = jstr(reason_load(branch)); k.kb = img::save_kb(g_kb); k.violations = jstr(R("violations")); return k; };
+  auto full = [&](const std::string& branch = "") { g_images = false; Known k = load(branch); g_images = true; return k; };
+  auto same = [&](const Known& a, const Known& b, const std::string& what) {
+    EQS(a.stats, b.stats, what); EQS(a.violations, b.violations, what); OK(a.kb == b.kb, what + ": the knowledge differs");
+  };
+  OK(open(d), err());
+  for (size_t i = 0; i < 4; i++) OK(is_id(put(DOCS()[i].first, DOCS()[i].second)), DOCS()[i].first);
+  size_t loads = g_kb_image_loads;
+  // The first load is a full one and writes the image of all four runs; the next begins from it and adds nothing.
+  const Known f4 = full();
+  same(load(), f4, "first");
+  EQN(g_kb_image_loads, loads);
+  auto im = kb_images_of(d);
+  EQN(im.size(), 1, joined(im));
+  OK(re(im[0], "^[0-9a-f]{16}-[0-9a-f]{64}$"), im[0]);
+  EQS(im[0].substr(17), crypto::hex(dir_runs().back().link));
+  same(load(), f4, "from the image");
+  EQN(g_kb_image_loads, loads + 1);
+  EQS(joined(kb_images_of(d)), joined(im));  // nothing new to write
+  // A put: the image of four runs, then the fifth's tables; the image of five replaces it (main is the only head).
+  OK(is_id(put(DOCS()[4].first, DOCS()[4].second)));
+  const Known f5 = full();
+  same(load(), f5, "four runs and one");
+  EQN(g_kb_image_loads, loads + 2);
+  auto im5 = kb_images_of(d);
+  EQN(im5.size(), 1, joined(im5));
+  OK(im5[0] != im[0]);
+  // A branch shares main's runs: it begins from main's image and keeps its own beside it; main's next load is unchanged.
+  EQS(branch("b"), version_in(d, "HEAD"));
+  OK(is_id(put("b-only", "Ledger DB depends on Branch Queue. Branch Queue uses Ledger DB.", "b")));
+  const Known fb = full("b");
+  same(load("b"), fb, "a branch from main's image");
+  EQN(g_kb_image_loads, loads + 3);
+  EQN(kb_images_of(d).size(), 2, joined(kb_images_of(d)));
+  same(load(), f5, "main after the branch");
+  EQN(g_kb_image_loads, loads + 4);
+  // A deleted branch's image is dropped at the next write.
+  OK(is_id(put(DOCS()[5].first, DOCS()[5].second)));
+  EQS(delete_branch("b"), "ok");
+  const Known f6 = full();
+  same(load(), f6, "main after the branch was deleted");
+  EQN(kb_images_of(d).size(), 1, joined(kb_images_of(d)));
+  // A changed image is passed over: a full load, the same knowledge, and a good image in its place.
+  im = kb_images_of(d);
+  std::string bytes;
+  OK(image_read("knowledge/" + im[0], bytes));
+  bytes[bytes.size() / 2] ^= 0x20;
+  OK(native_write("knowledge", im[0], bytes, {im[0]}));
+  loads = g_kb_image_loads;
+  same(load(), f6, "a changed image");
+  EQN(g_kb_image_loads, loads);
+  std::string again;
+  OK(image_read("knowledge/" + im[0], again) && again != bytes, "a good image in its place");
+  same(load(), f6, "again");
+  EQN(g_kb_image_loads, loads + 1);
+  // The compilers' images are kept beside the knowledge's.
+  OK(!images(d).empty(), joined(images(d)));
+  close();
+  // Shards: a source per shard; the runs after the image read only the shards they added to, in the order of the runs.
+  const std::string m = tmp("meaning-kb-shards-");
+  g_shard_bytes = 1;
+  OK(open(m), err());
+  for (size_t i = 0; i < 3; i++) OK(is_id(put(DOCS()[i].first, DOCS()[i].second)));
+  same(load(), full(), "three shards");
+  for (size_t i : {1, 3, 0}) OK(is_id(put(DOCS()[i].first, DOCS()[i].second + " Ledger DB depends on Shard Queue.")));
+  loads = g_kb_image_loads;
+  const Known fm = full();
+  same(load(), fm, "three shards, then runs in shards 1, 3 and 0");
+  EQN(g_kb_image_loads, loads + 1);
+  close();
+  g_shard_bytes = kShardBytes;
+  GIT(m, "fsck", "--strict");
+  rm(m);
+  // A branch whose directory began before the chain loads in full and writes no image.
+  OK(open(d), err());
+  auto runs = dir_runs();
+  close();
+  for (auto& r : runs) r.block = syn::DirBlock();
+  OK(retree(d, "index", dir_blobs(d, runs), "before the chain"));
+  GIT(d, "update-ref", "-d", "refs/meaning/native");
+  OK(open(d), err());
+  loads = g_kb_image_loads;
+  same(load(), f6, "before the chain");
+  EQN(g_kb_image_loads, loads);
+  OK(system(("git -C " + shq(d) + " rev-parse -q --verify refs/meaning/native:knowledge >/dev/null 2>&1").c_str()) != 0, "no knowledge image");
+  close();
+  GIT(d, "fsck");
+  rm(d);
+}
+TEST("store: meaning-cli ingest --store: parts compiled into the repository's program; the index names each part's version; again adds nothing") {
+  const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", idx = d + "/index.jsonl";
   auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
   std::string text;
   for (int i = 0; i < 40; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
   write_file(doc, text);
-  Cli r = C({"ingest", "--store", "--commit-bytes", "1024", "--max-segment", "512", "--ref", "arch", "--out", out, "--index", idx, doc});
+  Cli r = C({"ingest", "--store", "--commit-bytes", "1024", "--max-segment", "512", "--ref", "arch", "--index", idx, doc});
   EQN(r.rc, 0, r.err);
   J s = parse(r.out);
   const size_t parts = (size_t)D(s, "parts");
   OK(parts > 4, r.out);
-  EQN(D(s, "capsules"), parts);
   EQN(D(s, "store.stored"), parts); EQN(D(s, "store.unchanged"), 0);
   OK(at(s, "store.commits").a.size() > 1, r.out);
-  EQS(S(s, "store.head"), GIT(repo, "rev-parse", "HEAD"));
-  std::string caps, ix;
-  cli::read_file(out, caps);
+  EQS(S(s, "store.head"), version_in(repo, "HEAD"));
+  std::string ix;
   cli::read_file(idx, ix);
-  const auto ls = nonempty(C({"capsules"}).out);
-  EQN(ls.size(), parts + 1);
-  std::vector<std::string> branch_caps(ls.begin() + (ls.empty() ? 0 : 1), ls.end());
-  EQJ(jstrs(sorted(nonempty(caps))), jstrs(sorted(branch_caps)), "--out gets the capsules `capsules` gives, in the parts' order");
-  const auto il = snap_lines(ix);
+  const auto il = nonempty(ix);
   EQN(il.size(), parts + 1);
   for (size_t i = 0; i < parts && i < il.size(); i++) OK(includes(at(s, "store.commits"), S(parse(il[i]), "commit")), il[i]);
-  J ck = parse(C({"capsule-check"}).out);
-  EQJ(at(ck, "lossless"), boolean(true)); EQN(D(ck, "versions"), parts);
-  EQN(cli_({"verify-capsules", out}).rc, 0);
-  // Again: nothing stored, no commit, no capsule (each part's index line says so).
+  EQN(nonempty(C({"list"}).out).size(), parts);
+  // Again: nothing stored, no commit (each part's index line says so).
   Cli a = C({"ingest", "--store", "--max-segment", "512", "--ref", "arch", "--index", idx, doc});
   EQN(a.rc, 0, a.err);
   J aj = parse(a.out);
-  EQN(D(aj, "store.stored"), 0); EQN(D(aj, "store.unchanged"), parts); EQN(at(aj, "store.commits").a.size(), 0); EQN(D(aj, "capsules"), 0);
+  EQN(D(aj, "store.stored"), 0); EQN(D(aj, "store.unchanged"), parts); EQN(at(aj, "store.commits").a.size(), 0);
   cli::read_file(idx, ix);
-  OK(contains(snap_lines(ix)[0], "\"commit\":null"), snap_lines(ix)[0]);
+  OK(contains(nonempty(ix)[0], "\"commit\":null"), nonempty(ix)[0]);
   // --rows into the store: each row a document of its own.
   write_file(d + "/rows.json", "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":" + jquote(ARCH) + "}},{\"row_idx\":5,\"row\":{\"text\":\"Ledger DB uses Disk A.\"}}]}");
   Cli rr = C({"ingest", "--store", "--rows", "--ref", "fw", d + "/rows.json"});
   EQN(rr.rc, 0, rr.err);
   EQN(D(parse(rr.out), "store.stored"), 2);
-  EQS(C({"source", "fw/5"}).out, "Ledger DB uses Disk A.");
-  // `capsules` writes the branch's capsules as they are made, a block of 16 at a time: over many blocks, the same bytes
-  // as the store's whole capsule set, as JSON Lines and as wire.
+  EQS(S(parse(C({"get", "fw/5"}).out), "sha1"), cap::sha1_hex("Ledger DB uses Disk A."));
+  // Many small parts: the program verifies and runs.
   Cli small = C({"ingest", "--store", "--max-segment", "64", "--ref", "small", doc});
   EQN(small.rc, 0, small.err);
   OK(D(parse(small.out), "parts") > 64, small.out);
-  const std::string jl = C({"capsules"}).out;
-  EQN(C({"capsules", "--wire", d + "/caps.bin"}).rc, 0);
-  std::string wb;
-  cli::read_file(d + "/caps.bin", wb);
-  OK(open(repo), err());
-  EQS(store_test::out(store_capsules(0)), jl);
-  EQS(store_test::out(store_capsules(1)), wb);
-  close();
-  OK(nonempty(jl).size() > 128, std::to_string(nonempty(jl).size()));
-  // Usage: the capsules' commit and time are the store's.
+  EQN(C({"synprog", "export", d + "/p.synprog"}).rc, 0);
+  EQN(C({"synprog", "verify", d + "/p.synprog"}).rc, 0);
+  // Usage: the store makes the versions; --out is for capsules without a store.
   EQN(C({"ingest", "--store", "--commit", "c1", doc}).rc, 2);
+  EQN(C({"ingest", "--store", "--out", d + "/caps.jsonl", doc}).rc, 2);
+  GIT(repo, "fsck", "--strict");
   rm(d);
 }
 
