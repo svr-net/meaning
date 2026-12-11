@@ -1030,7 +1030,7 @@ std::vector<Case> cases() {
      "first bytes of the sixteen; resuming them with the whole history gives the same program; a what-if branch leaves the commit segments as they are.",
      {C("[commits, prefix compiled alone, resumed from half, appended, re-import no-op, branch keeps history]",
         nums({"commits", "growth.prefix_compiled_alone", "growth.resumed_from_half", "growth.appended", "growth.reimport_noop", "growth.branch_keeps_history"}), "eq", "[16, true, true, 8, true, true]"),
-      C("both save at least 80% against capsule JSON", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 80 && at(r, "synaptic-compact.savings_vs_json_pct").d >= 80); }, "eq", "true"),
+      C("against capsule JSON, lossless-full saves at least 80% and synaptic-compact (its statement tables included) at least 70%", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 80 && at(r, "synaptic-compact.savings_vs_json_pct").d >= 70); }, "eq", "true"),
       C("synaptic-compact [prefix compiled alone, resumed from half, appended, single-witness records rewritten]",
         nums({"growth.compact.prefix_compiled_alone", "growth.compact.resumed_from_half", "growth.compact.appended", "growth.compact.records_rewritten"}), "eq", "[true, true, 8, 0]"),
       C("single-witness meanings promoted to groups by appended witnesses", [yes](const J& r) { return yes(at(r, "growth.compact.promoted").d > 0); }, "eq", "true")});

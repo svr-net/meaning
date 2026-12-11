@@ -182,6 +182,7 @@ enum : uint8_t {
   PATCH_OP = 0x0a, DROP_OP = 0x0b, SYN_RETRACT = 0x0c, SYN_ATTENUATE = 0x0d,    // references into the previous state
   GROUP_INIT = 0x10, SRC = 0x11, REC = 0x12, BASIS = 0x13, BLADE_ADD = 0x14, BOUND = 0x15, WITNESS_APPEND = 0x16,
   WITNESS_REF = 0x17, WITNESS_PAIR = 0x18,
+  STMTS = 0x19,  // format 4: a source's statement table, its text-free record (the reasoner's knowledge without the text)
   SYN_LINK = 0x20, SYN_SUPERSEDE = 0x21, CONFLICT_TAG = 0x22, SYN_RELATED = 0x23,
   CHK_BOUND = 0x28, LANE = 0x29, SYN_MODULATE = 0x2a, FUSE_ROT = 0x2b, SCALE_EXP2 = 0x2c, IMPACT_HOP = 0x2d,
   WHATIF = 0x30, WHATIF_TAG = 0x31, SYN_FUSE = 0x32,
@@ -217,7 +218,7 @@ const OpDef kOps[] = {
     {DIFF_BASE, "DIFF_BASE", "cctu"}, {SYN_BRANCH_FORK, "SYN_BRANCH_FORK", "scu"},
     {PATCH_OP, "PATCH_OP", "i"}, {DROP_OP, "DROP_OP", "i"}, {SYN_RETRACT, "SYN_RETRACT", "i"}, {SYN_ATTENUATE, "SYN_ATTENUATE", "iuu"},
     {GROUP_INIT, "GROUP_INIT", "u"}, {SRC, "SRC", "b"}, {REC, "REC", "R"}, {BASIS, "BASIS", "Luus"}, {BLADE_ADD, "BLADE_ADD", "mzz"},
-    {BOUND, "BOUND", "sssxsu"}, {WITNESS_APPEND, "WITNESS_APPEND", "u"}, {WITNESS_REF, "WITNESS_REF", "s"}, {WITNESS_PAIR, "WITNESS_PAIR", "ss"},
+    {BOUND, "BOUND", "sssxsu"}, {WITNESS_APPEND, "WITNESS_APPEND", "u"}, {WITNESS_REF, "WITNESS_REF", "s"}, {WITNESS_PAIR, "WITNESS_PAIR", "ss"}, {STMTS, "STMTS", "R"},
     {SYN_LINK, "SYN_LINK", "sPssCssL"}, {SYN_SUPERSEDE, "SYN_SUPERSEDE", "Gssc"}, {CONFLICT_TAG, "CONFLICT_TAG", "Gssss"}, {SYN_RELATED, "SYN_RELATED", "Gsuu"},
     {CHK_BOUND, "CHK_BOUND", "Gssssssss"}, {LANE, "LANE", "GDx"}, {SYN_MODULATE, "SYN_MODULATE", "sxxu"}, {FUSE_ROT, "FUSE_ROT", "uu"},
     {SCALE_EXP2, "SCALE_EXP2", "zuu"}, {IMPACT_HOP, "IMPACT_HOP", "ss"},
@@ -260,7 +261,7 @@ bool body_ok(const Ins& head, const Ins& x) {
   const uint8_t op = x.op;
   switch (head.op) {
     case GROUP_INIT:
-      if (is_source(head)) return op == SRC || op == REC || op == BASIS || op == BLADE_ADD;
+      if (is_source(head)) return op == SRC || op == REC || op == BASIS || op == BLADE_ADD || (op == STMTS && is_register(head));
       if (head.n[0] == G_MEANING) return op == BOUND || op == BLADE_ADD || (op == WITNESS_APPEND && x.n[0] == W_BODY);
       return false;
     case SYN_LINK: return op == WITNESS_APPEND && x.n[0] == W_BODY;
@@ -1564,6 +1565,32 @@ Ins source_head(const cap::Analysis& a, const std::string& commit, long long tim
 std::string register_id(const std::string& commit, long long time, const std::string& ws, const std::string& ref, const std::string& sha1) {
   return cap::sha1_hex("register\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + ref + "\n" + sha1).substr(0, 16);
 }
+// A source's statement table (format 4, synaptic-compact): its record without the statements' text (mm::textless_record),
+// written as the record codec writes it, so it goes on the wire as a tree of pool lexemes.
+std::string statement_table(const std::string& record) {
+  const std::string free = textless_record(record);
+  Parser p(free);
+  J r = p.all();
+  if (!p.ok || r.t != 'o') return free;
+  // What the knowledge base never reads of a statement: its review flag, its kind (its section's) and, once it names its
+  // entities by id, their display names.
+  for (auto& sec : r.o) {
+    if (sec.first != "claims" && sec.first != "decisions" && sec.first != "caveats" && sec.first != "removed") continue;
+    for (auto& c : sec.second.a) {
+      if (c.t != 'o') continue;
+      const bool ids = !c.at("entity_ids").a.empty();
+      c.o.erase(std::remove_if(c.o.begin(), c.o.end(), [&](const std::pair<std::string, J>& kv) {
+        return kv.first == "review_needed" || kv.first == "kind" || (kv.first == "tags" && (ids || kv.second.a.empty())); }), c.o.end());
+    }
+  }
+  const std::string t = jstr(r);
+  std::string back;
+  cap::Lex lx;
+  cap::LNode root;
+  cap::LParser ps(t, lx);
+  if (ps.all(root)) { cap::lwrite(root, lx, back); return back; }
+  return t;
+}
 struct Opt {
   int profile = LOSSLESS;
   bool deflate = true, answers = true, kernels = true, whatif = true;
@@ -1586,8 +1613,10 @@ CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
   if (opt.profile == LOSSLESS) {
     if (x.has_source) k.item.ops.push_back(mk(SRC, {}, {}, x.source));
     if (!x.has_source || again != k.record) k.item.ops.push_back(mk(REC, {}, {}, k.record));  // re-analysis would not give its bytes
-  } else
+  } else {
     for (auto& y : source_blades(a.mv, k.record)) k.item.ops.push_back(std::move(y));
+    if (opt.version >= 4) k.item.ops.push_back(mk(STMTS, {}, {}, statement_table(k.record)));
+  }
   return k;
 }
 // A stored source item back to its source, record and blades (lossless-full: re-analysed, checked and its statements
@@ -1595,6 +1624,7 @@ CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
 // record id.
 struct Rehydrated {
   std::string ref, commit, workspace, analyzer, record_id, sha1, capsule_id, source, record;  // capsule_id: the register's id (format 4)
+  std::string table;  // its statement table (format 4, synaptic-compact; lossless-full: made from its record)
   long long time = 0;
   int64_t bytes = -1, lines = -1;
   bool has_source = false, has_record = false, reg = false;
@@ -1613,6 +1643,7 @@ bool rehydrate(const Item& it, Rehydrated& r, std::vector<Ins>& body, bool lossl
     const Ins& x = it.ops[j];
     if (x.op == SRC) { r.source = x.b; r.has_source = true; }
     else if (x.op == REC) { r.record = x.b; r.has_record = stored_record = true; }
+    else if (x.op == STMTS) r.table = x.b;
     else body.push_back(x);
   }
   if (!lossless) return true;
@@ -1711,7 +1742,7 @@ MeaningIR meaning_ir(const KB& kb, const Fact& f) {
   // The wording frame: the reasoner's same-wording skeleton (scope, time and negation words out, numbers masked), entity
   // mentions as their canonical names, then modal, comparator, quantity and function words out and the rest stemmed.
   Skel own;  // the reasoner's, when its conflict scan has made it (the same words: a skeleton is its text's and scope's)
-  const Skel& sk = f.sk_ok ? f.sk : (own = skeleton(f.text, f.scope));
+  const Skel& sk = f.sk_ok ? f.sk : (own = skel_of(f));
   std::vector<std::string> w;
   for (size_t a = 0, e; a < sk.key.size(); a = e + 1) { e = sk.key.find(' ', a); if (e == std::string::npos) e = sk.key.size(); if (e > a) w.push_back(sk.key.substr(a, e - a)); }
   std::set<std::string> qwords;
@@ -5038,6 +5069,50 @@ std::string codecs_json(const std::vector<mm::Version>& vs, const Opt& base, boo
   return codecs_json(mm::each_of(vs), base, branches, runs, names);
 }
 
+// ---------------------------------------------------------------- the reasoner's knowledge from the program
+// The knowledge base a program states without any text: each source register's statement table in history order, added as the
+// reasoner adds a record. A lossless-full program's tables are made from its records as they are rebuilt. A program whose
+// sources are capsules' heads (format 3 and before) has no tables.
+using Recs = std::vector<std::pair<std::string, std::pair<std::string, long long>>>;  // table, (commit, time)
+bool knowledge_records(const State& st, bool lossless, Recs& recs, std::string& why) {
+  for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+    if (!is_register(it->second.ops[0])) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    Rehydrated x;
+    std::vector<Ins> body;
+    if (!rehydrate(it->second, x, body, lossless, why)) return false;
+    std::string t = !x.table.empty() ? x.table : x.has_record ? statement_table(x.record) : "";
+    if (t.empty()) { why = "register " + x.capsule_id + " (" + x.ref + "): no statement table"; return false; }
+    recs.push_back({std::move(t), {x.commit, x.time}});
+  }
+  return true;
+}
+// The reasoner's ops over the knowledge a program states, each answer's digest (and the answers, up to `show`): by default the
+// ops the program recorded its answers for.
+std::string knowledge_json(const State& st, int profile, const J& opts) {
+  Recs recs;
+  std::string why;
+  if (!knowledge_records(st, profile == LOSSLESS, recs, why)) return "{\"error\":" + jquote(why) + "}";
+  KB kb = mm::kb_of(recs);
+  size_t facts = kb.facts.size(), edges = kb.edges.size(), tokens = 0;
+  for (auto& f : kb.facts) tokens += f.feat != nullptr;
+  std::vector<std::pair<std::string, std::string>> ops;
+  for (auto& o : opts.at("ops").a) if (o.t == 'a' && o.a.size() == 2) ops.push_back({o.a[0].s, o.a[1].s});
+  if (opts.at("ops").t != 'a')
+    for (auto& kv : st) if (kv.second.ops[0].op == ANSWER) ops.push_back({kv.second.ops[0].s[1], kv.second.ops[0].s[2]});
+  const size_t show = opts.at("show").t == 'd' ? (size_t)std::max(0.0, opts.at("show").d) : 0;
+  std::string out = "{\"sources\":" + std::to_string(recs.size()) + ",\"statements\":" + std::to_string(facts) + ",\"relations\":" + std::to_string(edges) +
+                    ",\"text_free\":" + std::to_string(tokens) + ",\"answers\":[";
+  mm::Classical classical;
+  mm::with_kb(kb, [&] {
+    for (size_t i = 0; i < ops.size(); i++) {
+      const std::string a = reason_impl(ops[i].first, ops[i].second);
+      out += std::string(i ? "," : "") + "{\"op\":" + jquote(ops[i].first) + ",\"arg\":" + jquote(ops[i].second) + ",\"digest\":\"" + hex16(fnv(a)) + "\",\"bytes\":" +
+             std::to_string(a.size()) + (i < show ? ",\"answer\":" + (a.empty() || (a[0] != '{' && a[0] != '[') ? jquote(a) : a) : std::string()) + "}";
+    }
+  });
+  return out + "]}";
+}
+
 // ---------------------------------------------------------------- the program as circuits
 // Every item of a state that carries gates, as QPU circuits with the QPU's exact angles. Its ops are the gates; the H and X
 // layers around them are implied by the item's kind.
@@ -5739,6 +5814,22 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     return "{\"" + std::string(citations().count(arg) ? "statement" : "meaning_id") + "\":" + jquote(arg) + ",\"profile\":" + jquote(profile_name(resident().profile)) + ",\"citations\":" + c + "}";
   }
   if (op == "synprog.fork") { J j; if (!obj(j)) return "{\"error\":\"synprog.fork takes a JSON object\"}"; return fork_json(j); }
+  if (op == "synprog.knowledge") {  // options, then (after a tab) a program; without one, the resident program
+    auto v = split(arg, 2);
+    const std::string spec = v[0].empty() ? "{}" : v[0];  // named: a Parser keeps a reference to its input
+    Parser ps(spec);
+    const J j = ps.all();
+    if (!ps.ok || j.t != 'o') return "{\"error\":\"synprog.knowledge takes a JSON object, then a tab and a program\"}";
+    if (v.size() > 1 && !v[1].empty()) {
+      std::string wire, why;
+      Shape sh;
+      if (!read_any(v[1], wire, why) || !shape_of(wire, sh, why)) return "{\"error\":" + jquote(why) + "}";
+      return knowledge_json(sh.st, sh.c.profile, j);
+    }
+    const Resident& r = resident();
+    if (r.wire.empty()) return "{\"error\":\"no synaptic program is resident\"}";
+    return knowledge_json(r.head, r.profile, j);
+  }
   if (op == "synprog.circuits") {  // options, then (after a tab) a program; without one, the resident program
     auto v = split(arg, 2);
     const std::string spec = v[0].empty() ? "{}" : v[0];  // named: a Parser keeps a reference to its input

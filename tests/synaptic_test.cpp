@@ -73,7 +73,11 @@ TEST("synaptic: both profiles round-trip byte for byte; lossless-full gives back
   EQ(at(r, "lossless-full.verbatim_text"), "true"); EQ(at(r, "synaptic-compact.verbatim_text"), "false");
   EQN(D(r, "synaptic-compact.sources"), 0); EQN(D(r, "synaptic-compact.source_bytes"), 0);
   EQS(S(r, "synaptic-compact.mode_label"), "compact semantic mode: no verbatim text");
-  OK(D(r, "lossless-full.savings_vs_json_pct") >= 80 && D(r, "synaptic-compact.savings_vs_json_pct") >= 80, js(at(r, "lossless-full")));
+  // synaptic-compact states each statement without its text (its statement table): more than lossless-full, which keeps the
+  // text and rebuilds the rest from it.
+  OK(D(r, "lossless-full.savings_vs_json_pct") >= 80 && D(r, "synaptic-compact.savings_vs_json_pct") >= 70,
+     "lossless-full " + std::to_string(D(r, "lossless-full.synaptic_bytes")) + " B, synaptic-compact " + std::to_string(D(r, "synaptic-compact.synaptic_bytes")) + " B of " +
+     std::to_string(D(r, "synaptic-compact.capsule_json_bytes")) + " B of capsule JSON (" + std::to_string(D(r, "synaptic-compact.savings_vs_json_pct")) + "% saved)");
   OK(D(r, "history_bytes.lossless-full") < D(r, "history_bytes.lossless_without_deflate"), "DEFLATE helps");
   // Every statement and relation of every version is a witness; the meanings are fewer than the statements.
   EQN(D(r, "lossless-full.witness_count"), D(r, "lossless-full.grouping.statements"));
@@ -275,6 +279,101 @@ TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel
   EQN((size_t)b.at("items").at("source").d, demo().size(), "synprog.circuits over a program given");
   EQN(b.at("format").d, 4, "its format");
   OK(contains(parse(reason_impl("synprog.circuits", "{\"kind\":\"bound\"}")).at("error").s, "kind is all"), "an unknown kind is refused");
+}
+TEST("synaptic: format 4 states the reasoner's knowledge without text: each register's statement table is its record with every statement's text a wording token and its features; the knowledge rebuilt from the program answers as the records made text-free do, and as the text does with each text its token") {
+  std::map<std::string, const mm::Version*> by;
+  for (auto& v : demo()) by[v.ref + "\t" + v.commit] = &v;
+  std::map<int, std::vector<std::string>> digests;
+  for (int profile : {syn::COMPACT, syn::LOSSLESS}) {
+    const std::string pn = syn::profile_name(profile);
+    syn::Shape sh;
+    std::string why;
+    OK(syn::shape_of(grown(profile).wire, sh, why), why);
+    syn::Recs recs;
+    OK(syn::knowledge_records(sh.st, profile == syn::LOSSLESS, recs, why), pn + ": " + why);
+    EQN(recs.size(), demo().size(), pn + ": a table per source version");
+    syn::Recs text, made;
+    for (auto& r : recs) {
+      Parser p(r.first);
+      const J t = p.all();
+      auto v = by.find(t.at("source").at("ref").s + "\t" + r.second.first);
+      if (v == by.end()) { OK(false, pn + ": a table for a version the demo does not have"); continue; }
+      EQS(r.first, syn::statement_table(v->second->record), pn + ": " + v->second->ref + "'s table is its analysis made text-free");
+      Parser pa(v->second->record);
+      const J a = pa.all();
+      for (auto sec : {"claims", "decisions", "caveats"})
+        for (auto& c : a.at(sec).a) {
+          const std::string& x = c.at("claim").s;
+          if (x.size() > 12) OK(r.first.find(x) == std::string::npos, pn + ": no statement's text in the table: " + x);
+        }
+      for (auto sec : {"claims", "decisions", "caveats"})
+        for (auto& c : t.at(sec).a) OK(c.at("claim").s.size() == 17 && c.at("claim").s[0] == '#' && c.at("features").t == 'o', pn + ": a wording token and features");
+      text.push_back({v->second->record, r.second});
+      made.push_back({syn::statement_table(v->second->record), r.second});
+    }
+    // The program's knowledge and the analysed records made text-free answer alike; the text's answers are the same once each
+    // statement's text is its token, but for the answers that search the text itself.
+    KB kp = mm::kb_of(recs), km = mm::kb_of(made), kt = mm::kb_of(text);
+    std::vector<std::pair<std::string, std::string>> ops;
+    for (auto& kv : sh.st) if (kv.second.ops[0].op == syn::ANSWER) ops.push_back({kv.second.ops[0].s[1], kv.second.ops[0].s[2]});
+    OK(ops.size() > 5, pn + ": the ops the program recorded");
+    // Each statement's text (the demo's, and the what-if presets' hypotheses), escaped as answers write it, and its token; and
+    // a conflict's attribute, which is the statement's wording skeleton (its words, the numbers masked), and its hash.
+    std::vector<std::pair<std::string, std::string>> masks;
+    auto mask_record = [&](const std::string& record) {
+      Parser pa(record);
+      const J a = pa.all();
+      for (auto sec : {"claims", "decisions", "caveats", "removed"})
+        for (auto& c : a.at(sec).a) {
+          const std::string& x = c.at("claim").s;
+          masks.push_back({esc(x), "#" + word_hash(x)});
+          const J& sc = c.at("scope");
+          const Skel k = skeleton(x, Scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s,
+                                          sc.at("client").s, sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s});
+          masks.push_back({"\"attribute\":\"" + esc(k.key) + "\"", "\"attribute\":\"" + word_hash(k.key) + "\""});
+        }
+    };
+    for (auto& v : demo()) mask_record(v.record);
+    for (auto& pr : kPresets) { std::string ref, text; if (preset_source(pr.id, ref, text)) mask_record(analyze_impl(text, ref)); }
+    std::sort(masks.begin(), masks.end(), [](auto& x, auto& y) { return x.first.size() > y.first.size(); });
+    auto masked = [&](std::string s) {
+      for (auto& m : masks) for (size_t at = 0; !m.first.empty() && (at = s.find(m.first, at)) != std::string::npos; at += m.second.size()) s.replace(at, m.first.size(), m.second);
+      return s;
+    };
+    std::vector<std::string> ap(ops.size()), am(ops.size()), at(ops.size());
+    mm::Classical classical;
+    mm::with_kb(kp, [&] { for (size_t i = 0; i < ops.size(); i++) ap[i] = reason_impl(ops[i].first, ops[i].second); });
+    mm::with_kb(km, [&] { for (size_t i = 0; i < ops.size(); i++) am[i] = reason_impl(ops[i].first, ops[i].second); });
+    mm::with_kb(kt, [&] { for (size_t i = 0; i < ops.size(); i++) at[i] = masked(reason_impl(ops[i].first, ops[i].second)); });
+    size_t same_text = 0;
+    std::vector<std::string> differ;
+    for (size_t i = 0; i < ops.size(); i++) {
+      EQS(ap[i], am[i], pn + ": " + ops[i].first + " " + ops[i].second + " over the program's knowledge");
+      if (ap[i] == at[i]) same_text++;
+      else if (differ.size() < 8) {
+        differ.push_back(ops[i].first + " " + ops[i].second);
+        size_t d = 0;
+        while (d < ap[i].size() && d < at[i].size() && ap[i][d] == at[i][d]) d++;
+        const size_t from = d > 160 ? d - 160 : 0;
+        printf("# DIFF %s %s\n#  program: %s\n#  text:    %s\n", ops[i].first.c_str(), ops[i].second.c_str(), ap[i].substr(from, 400).c_str(), at[i].substr(from, 400).c_str());
+      }
+      digests[profile].push_back(mm::hex16(mm::fnv(ap[i])));
+    }
+    printf("# %s: %zu ops over the program's knowledge; %zu answer as the text does (masked); differ: %s\n", pn.c_str(), ops.size(), same_text, syn::join_with(differ, "; ").c_str());
+    EQN(same_text, ops.size(), pn + ": every answer is the text's, its statements' text and skeletons masked");
+  }
+  OK(digests[syn::COMPACT] == digests[syn::LOSSLESS], "both profiles state the same knowledge");
+  // The op, over the resident program and over a program given.
+  std::string why;
+  OK(!syn::set_resident(grown(syn::COMPACT).wire, why).empty(), why);
+  const J k = parse(reason_impl("synprog.knowledge", "{\"show\":1}"));
+  EQN((size_t)k.at("sources").d, demo().size(), "synprog.knowledge over the resident program");
+  EQN(k.at("text_free").d, k.at("statements").d, "every statement read without its text");
+  OK(k.at("answers").a.size() > 5 && k.at("answers").a[0].at("answer").t != 'n', "its answers");
+  const J l = parse(reason_impl("synprog.knowledge", "{\"ops\":[[\"conflicts\",\"\"]]}\t" + syn::envelope(grown(syn::LOSSLESS).wire, "{}", syn::LOSSLESS)));
+  EQN(l.at("answers").a.size(), 1, "the ops asked for");
+  OK(contains(parse(reason_impl("synprog.knowledge", "{}\t" + syn::envelope(syn::compile(demo(), [] { syn::Opt o; o.version = 3; o.profile = syn::COMPACT; return o; }()).wire, "{}", syn::COMPACT))).at("error").s,
+              "no statement tables"), "a format 3 program has none");
 }
 TEST("synaptic: synaptic-compact writes each lane circuit once and no meaning's own blade; the reader puts them back; a lane naming a circuit not yet written is refused") {
   syn::Opt f2;  // the lanes written as format 2 wrote them (no record implies one)
@@ -735,7 +834,17 @@ TEST("synaptic codec: tamper, truncation and option mismatches are refused in ev
   for (const std::string* w : {&grown(syn::COMPACT).wire, &drop}) {
     EQS(refusal(*w), "");
     size_t cut_ok = 0, flip_ok = 0, cuts = 0, flips = 0;
-    for (size_t n = 13; n < w->size(); n += 1 + w->size() / 97, cuts++) cut_ok += contains(refusal(w->substr(0, n)), "truncated");
+    syn::Container whole;
+    std::string why;
+    OK(syn::unframe(*w, whole, why), why);
+    std::set<size_t> ends;  // a cut where a segment ends is the program of the commits before it (it is append-only)
+    for (auto& sg : whole.segs) ends.insert(sg.at + sg.bytes);
+    for (size_t n = 13; n < w->size(); n += 1 + w->size() / 97, cuts++) {
+      const std::string r = refusal(w->substr(0, n));
+      const bool ok = ends.count(n) ? r.empty() : contains(r, "truncated");
+      cut_ok += ok;
+      OK(ok, "cut at " + std::to_string(n) + " of " + std::to_string(w->size()) + (ends.count(n) ? " (a segment's end)" : "") + ": " + r);
+    }
     for (size_t i = 4; i < w->size(); i += 1 + w->size() / 89, flips++) { std::string d = *w; d[i] ^= 0x10; flip_ok += !refusal(d).empty(); }
     EQN(cut_ok, cuts);
     EQN(flip_ok, flips);
