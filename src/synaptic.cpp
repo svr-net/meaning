@@ -635,6 +635,7 @@ class StrPool {
 struct Writer {
   Codec codec;                                      // how the ops are written
   StrPool slot;                                     // the pool so far: string -> slot
+  size_t n = 0;                                     // its slots (a string adopted twice takes two: the first is used)
   size_t base = 0;                                  // slots before this segment
   std::vector<std::string> added;                   // the segment's own strings, in slot order
   StrPool uses;                                     // counting: each string's uses in the segment
@@ -659,7 +660,7 @@ struct Writer {
     // frame token's eight bytes, 5 a packed hex string, 2·(len+3)+1 the bytes).
     const long it = slot.find(x);
     if (it >= 0) { o.u(2 * (uint64_t)it); return; }
-    slot.set(x, (uint32_t)slot.size());
+    slot.set(x, (uint32_t)n++);
     added.push_back(x);
     if (derived.count(x)) { o.u(1); derived_entries++; }
     else if (packed_token(x)) { o.u(3); o.b += mm::unhex(x.substr(1)); }
@@ -871,6 +872,15 @@ struct Writer {
       for (size_t i = sp.first + 1; i < refs; i++) skip.insert(&v[i]);
     }
   }
+  // Format 4: the strings a segment's sources part added (its own writer's, from slot `from`), adopted in their order before
+  // the rest of the segment is written: they take the next slots, as the reader appends them (a string this pool already
+  // has keeps its slot, and the new one goes unused).
+  void adopt(const StrPool& s, size_t from) {
+    for (size_t i = from; i < s.size(); i++) {
+      if (!slot.count(s.key(i))) slot.set(s.key(i), (uint32_t)n);
+      n++;
+    }
+  }
   // A segment's body: the strings it adds to the pool (most used first), then its ops. With interned tables, its ops alone
   // (each string enters the pool where it is first used).
   std::string body(const std::vector<Ins>& v) {
@@ -898,7 +908,7 @@ struct Writer {
       if (h.op == LANE && lane_circuit(v, sp.first, sp.second) == h.s[1]) derivable.insert(&h);
     }
     if (codec.tables) {
-      base = slot.size();
+      base = n;
       added.clear();
       counting = false;
       o = cap::Out();
@@ -915,9 +925,9 @@ struct Writer {
     std::vector<std::pair<std::string_view, uint32_t>> own;  // the segment's new strings (views into uses)
     for (size_t i = 0; i < uses.size(); i++) if (!slot.count(uses.key(i))) own.push_back({uses.key(i), uses.value(i)});
     std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-    base = slot.size();
+    base = n;
     added.clear();
-    for (auto& kv : own) { slot.set(kv.first, (uint32_t)slot.size()); added.emplace_back(kv.first); }
+    for (auto& kv : own) { slot.set(kv.first, (uint32_t)n++); added.emplace_back(kv.first); }
     own = {};
     uses = StrPool();
     counting = false;
@@ -1215,12 +1225,11 @@ struct Reader {
     out.clear();
     Ins x;
     if (sources_only) {
-      // Every op is read (the pool and the interned lists learn every string in order, so later segments decode alike),
-      // and only the sources' are kept. Nothing is expanded: a source's ops are written in full. The meaning_ids this
+      // Formats 1 to 3 (format 4 frames its sources apart and reads only them). Every op is read (the pool and the
+      // interned lists learn every string in order, so later segments decode alike), and only the sources' are kept. Nothing is expanded: a source's ops are written in full. The meaning_ids this
       // segment derives stay placeholders in the pool; only meanings, lanes and synapses name them, and none is kept.
-      bool keep = false;
+      bool keep = false;  // the segment's head (DIFF_BASE: not an item's) is not kept
       while (ins(x)) {
-        if (out.empty()) { out.push_back(std::move(x)); continue; }  // the segment's head
         if (is_head(x) || is_ref(x)) keep = is_head(x) && is_source(x);
         if (keep) out.push_back(std::move(x));
       }
@@ -1353,9 +1362,60 @@ std::string segment(int kind, const std::string& body, uint64_t prev, bool defla
   put32(o.b, mm::crc32(o.b, o.b.size()));
   return o.b;
 }
+// Format 4's frame: the segment's sources in a part of their own, so a reader takes them without inflating or decoding the
+// rest. 'S', kind, the body's and its payload's sizes, splice (where the sources' ops stand among the others), the sources
+// body's and payload's sizes, the chain digest (of the body, then the sources body), the payload, the sources payload (its
+// own DEFLATE dictionary: the earlier sources bodies' tail; none when it is empty) and the CRC-32 of all of it.
+uint64_t chain4(uint64_t prev, const std::string& body, const std::string& sbody) { return chain(chain(prev, body), sbody); }
+std::string segment4(int kind, const std::string& body, const std::string& sbody, size_t splice, uint64_t prev, bool deflate, const std::string& dict,
+                     const std::string& sdict) {
+  const std::string payload = deflate ? mm::z::deflate_dict(dict, body) : body;
+  const std::string spayload = sbody.empty() ? std::string() : deflate ? mm::z::deflate_dict(sdict, sbody) : sbody;
+  cap::Out o;
+  o.b += (char)0x53;
+  o.b += (char)kind;
+  o.u(body.size());
+  o.u(payload.size());
+  o.u(splice);
+  o.u(sbody.size());
+  o.u(spayload.size());
+  put64(o.b, chain4(prev, body, sbody));
+  o.b += payload;
+  o.b += spayload;
+  put32(o.b, mm::crc32(o.b, o.b.size()));
+  return o.b;
+}
+// Format 4: a segment's sources apart from its other ops. They are one run of new items (their keys sort together); splice:
+// where they stood.
+void split_sources(std::vector<Ins>& v, std::vector<Ins>& src, size_t& splice) {
+  src.clear();
+  splice = 0;
+  size_t a = 1;
+  while (a < v.size() && !(is_head(v[a]) && is_source(v[a]))) a++;
+  if (a >= v.size()) return;
+  size_t b = a + 1;
+  while (b < v.size() && !is_ref(v[b]) && v[b].op != SYN_DERIVED && (!is_head(v[b]) || is_source(v[b]))) b++;
+  src.assign(std::make_move_iterator(v.begin() + (long)a), std::make_move_iterator(v.begin() + (long)b));
+  v.erase(v.begin() + (long)a, v.begin() + (long)b);
+  splice = a;
+}
+// A format 4 segment's sources part holds source items only, and its other part (net; null: not read) none.
+bool sources_apart(const std::vector<Ins>& src, const std::vector<Ins>* net, size_t splice, std::string& why) {
+  for (size_t i = 0; i < src.size(); i++)
+    if (is_ref(src[i]) || src[i].op == SYN_DERIVED || (i == 0 && !is_head(src[i])) || (is_head(src[i]) && !is_source(src[i]))) {
+      why = std::string("its sources part holds ") + def_of(src[i].op)->name + ", not a source's op";
+      return false;
+    }
+  if (net)
+    for (auto& x : *net) if (is_head(x) && is_source(x)) { why = "a source outside its sources part"; return false; }
+  if (!src.empty() && (splice < 1 || (net && splice > net->size()))) { why = "its sources stand outside its ops (splice " + std::to_string(splice) + ")"; return false; }
+  return true;
+}
 // A segment: its ops (a derived segment's as the reader rebuilt them) and, for a derived segment, the ops it stores (its head,
 // its sources and SYN_DERIVED).
-struct Seg { int kind = 0; std::string body; uint64_t digest = 0; size_t at = 0, bytes = 0; std::vector<Ins> ops, stored; bool derived = false; };
+// Format 4: sbody, the segment's sources part (its own pool and DEFLATE dictionary), and splice, where its ops stand among
+// the others'.
+struct Seg { int kind = 0; std::string body, sbody; uint64_t digest = 0; size_t at = 0, bytes = 0, splice = 0; std::vector<Ins> ops, stored; bool derived = false; };
 struct Container {
   int version = 0, profile = 0, flags = 0;
   Codec codec;
@@ -1363,6 +1423,9 @@ struct Container {
   std::vector<std::string> pool;
   Circuits circ;  // the circuits and entity lists the segments defined, in the order the writer learned them
   Lists lists;
+  std::vector<std::string> spool;  // format 4: the sources parts' own pool, circuits and lists
+  Circuits scirc;
+  Lists slists;
   size_t bytes = 0;
   size_t sets = 0, derived = 0, derived_segments = 0, circuit_refs = 0, implied_blades = 0;
   size_t singles = 0, groups = 0, implied_lanes = 0, list_refs = 0, inlined = 0, rebuilt_fuses = 0, rebuilt_kernels = 0;
@@ -1393,10 +1456,11 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   if (c.profile == LOSSLESS && c.codec.frames != FR_KEEP) { why = "bad synaptic header (a lossless-full program keeps its wording frames)"; return false; }
   if (c.profile == LOSSLESS && c.codec.rebuild && (c.codec.single || c.codec.tables)) { why = "bad synaptic header (a lossless-full program rebuilt from its sources stores no single-witness records or interned tables)"; return false; }
   uint64_t prev = fnv(w.substr(0, 12));
-  std::string dict;
-  Reader rd;
-  rd.codec = c.codec;
-  rd.version = c.version;
+  std::string dict, sdict;
+  const bool two = c.version >= 4;  // each segment's sources in a part of their own
+  Reader rd, rs;
+  rd.codec = rs.codec = c.codec;
+  rd.version = rs.version = c.version;
   rd.sources_only = sources_only;
   // Where SYN_DERIVED may stand (checked once every segment is read, or as each is read when its ops are not kept).
   auto derived_ok = [&](size_t k, Seg& s) {
@@ -1429,34 +1493,66 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     s.kind = (unsigned char)w[at + 1];
     cap::In in(w, at + 2);
     const uint64_t blen = in.u(), plen = in.u();
+    uint64_t splice = 0, sblen = 0, splen = 0;
+    if (two) { splice = in.u(); sblen = in.u(); splen = in.u(); }
     if (!in.ok) { why = n + ": truncated segment header"; return false; }
-    if (blen > (uint64_t)256 << 20 || plen > (uint64_t)256 << 20) { why = n + ": bad segment header (a body over 256 MiB)"; return false; }
-    const uint64_t end = in.i + 8 + plen + 4;
+    if (blen > (uint64_t)256 << 20 || plen > (uint64_t)256 << 20 || sblen > (uint64_t)256 << 20 || splen > (uint64_t)256 << 20) { why = n + ": bad segment header (a body over 256 MiB)"; return false; }
+    const uint64_t end = in.i + 8 + plen + splen + 4;
     if (end > w.size()) { why = "truncated synaptic program (" + n + " needs " + std::to_string(end - at) + " bytes, " + std::to_string(w.size() - at) + " remain)"; return false; }
     if (get32(w, (size_t)end - 4) != mm::crc32(w.substr(at, (size_t)end - 4 - at), (size_t)end - 4 - at)) { why = n + ": checksum mismatch (CRC-32): the program is damaged"; return false; }
     if (s.kind > SEG_BRANCH) { why = n + ": unknown segment kind " + std::to_string(s.kind); return false; }  // after the checksum: a damaged byte says so
     const uint64_t dg = get64(w, in.i);
-    const std::string payload = w.substr(in.i + 8, (size_t)plen);
-    if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(payload, dict, s.body, (size_t)blen, why)) { why = n + ": " + why; return false; } }
-    else s.body = payload;
-    if (s.body.size() != blen) { why = n + ": its body has " + std::to_string(s.body.size()) + " of the " + std::to_string(blen) + " bytes its header says"; return false; }
-    if (chain(prev, s.body) != dg) { why = n + ": chain digest mismatch (the segment is not the one after its predecessor)"; return false; }
-    if (!rd.body(s.body, s.ops)) { why = n + ": " + rd.why; return false; }
+    const size_t p0 = in.i + 8, s0 = p0 + (size_t)plen;
+    if (two && splen) {
+      const std::string spayload = w.substr(s0, (size_t)splen);
+      if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(spayload, sdict, s.sbody, (size_t)sblen, why)) { why = n + ": its sources part: " + why; return false; } }
+      else s.sbody = spayload;
+    }
+    if (s.sbody.size() != sblen) { why = n + ": its sources part has " + std::to_string(s.sbody.size()) + " of the " + std::to_string(sblen) + " bytes its header says"; return false; }
+    s.splice = (size_t)splice;
+    if (two && sources_only) {
+      // Only the sources part: the rest is neither inflated nor decoded (the CRC-32 covers the whole frame; the chain
+      // digest, which needs the rest, is checked by every full read).
+      if (!rs.body(s.sbody, s.ops)) { why = n + ": its sources part: " + rs.why; return false; }
+      if (!sources_apart(s.ops, nullptr, s.splice, why)) { why = n + ": " + why; return false; }
+    } else {
+      const std::string payload = w.substr(p0, (size_t)plen);
+      if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(payload, dict, s.body, (size_t)blen, why)) { why = n + ": " + why; return false; } }
+      else s.body = payload;
+      if (s.body.size() != blen) { why = n + ": its body has " + std::to_string(s.body.size()) + " of the " + std::to_string(blen) + " bytes its header says"; return false; }
+      if ((two ? chain4(prev, s.body, s.sbody) : chain(prev, s.body)) != dg) { why = n + ": chain digest mismatch (the segment is not the one after its predecessor)"; return false; }
+      std::vector<Ins> src;
+      if (two) {  // its sources part first: the rest names the strings it added (appended to its pool) by their slots
+        const size_t from = rs.pool.size();
+        if (!rs.body(s.sbody, src)) { why = n + ": its sources part: " + rs.why; return false; }
+        rd.pool.insert(rd.pool.end(), rs.pool.begin() + (long)from, rs.pool.end());
+      }
+      if (!rd.body(s.body, s.ops)) { why = n + ": " + rd.why; return false; }
+      if (two) {
+        if (!sources_apart(src, &s.ops, s.splice, why)) { why = n + ": " + why; return false; }
+        s.ops.insert(s.ops.begin() + (long)(src.empty() ? 0 : s.splice), std::make_move_iterator(src.begin()), std::make_move_iterator(src.end()));
+      }
+      dict = tail(dict + s.body, kDictBytes);
+    }
     s.digest = dg;
     s.bytes = (size_t)end - at;
     prev = dg;
-    dict = tail(dict + s.body, kDictBytes);
+    if (two) sdict = tail(sdict + s.sbody, kDictBytes);
     if (each && !(*each)(s)) return false;
     if (!keep) {
-      if (!derived_ok(k, s)) return false;
+      if (!sources_only && !derived_ok(k, s)) return false;
       s.ops = std::vector<Ins>();
       std::string().swap(s.body);  // freed (assigning an empty string would keep the buffer, and the segment would carry it)
+      std::string().swap(s.sbody);
     }
     c.segs.push_back(std::move(s));
     at = (size_t)end;
   }
   c.pool = rd.pool;
-  c.sets = rd.sets;
+  c.spool = std::move(rs.pool);
+  c.scirc = std::move(rs.circ);
+  c.slists = std::move(rs.lists);
+  c.sets = rd.sets + rs.sets;
   c.derived = rd.derived;
   c.circuit_refs = rd.circuit_refs;
   c.implied_blades = rd.implied_blades;
@@ -1464,7 +1560,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   c.groups = rd.groups;
   c.implied_lanes = rd.implied_lanes;
   c.list_refs = rd.list_refs;
-  c.inlined = rd.inlined;
+  c.inlined = rd.inlined + rs.inlined;
   c.circ = std::move(rd.circ);
   c.lists = std::move(rd.lists);
   c.bytes = w.size();
@@ -3518,7 +3614,9 @@ struct Grower {
   std::vector<Ins> last;
   std::string wire;    // the header and every segment so far
   Writer w;            // the pool so far
+  Writer ws;           // format 4: the sources parts' own pool
   std::string dict;    // the DEFLATE dictionary: the bodies' tail
+  std::string sdict;   // format 4: the sources parts' (their bodies' tail)
   uint64_t prev = 0;   // the last chain digest
   Digests st;          // the state after the last commit, as digests (every item's, the sources' included)
   State cf;            // its fuses, whole (the next commit's consolidation reads them)
@@ -3548,8 +3646,10 @@ struct Grower {
     st = Digests();
     cf.clear();
     w = Writer();
+    ws = Writer();
     hebb = Hebb();
     std::string().swap(dict);
+    std::string().swap(sdict);
     decltype(src_names)().swap(src_names);
     release_memory();
   }
@@ -3559,7 +3659,7 @@ struct Grower {
     codec = effective_codec(o.profile, o.codec);
     derive = o.profile == LOSSLESS && codec.rebuild;
     elide = o.profile == COMPACT && codec.rebuild;
-    w.codec = codec;
+    w.codec = ws.codec = codec;
     wire = header(o.profile, o.deflate ? F_DEFLATE : 0, o.version, codec.bits());
     prev = fnv(wire);
   }
@@ -3583,16 +3683,33 @@ struct Grower {
       op_counts[def_of(x.op)->name]++;
       if (elide) { rebuilt_fuses += x.op == SYN_FUSE; rebuilt_kernels += x.op == RM_KERNEL; }
     }
-    std::string body;
-    if (derive) body = w.body(stored_form(ops));
+    std::vector<Ins> v;  // what the segment stores
+    if (derive) v = stored_form(ops);
     else if (elide) {
       const uint64_t dg = ops_digest(ops);
       const size_t n = ops.size();
-      std::vector<Ins> v = elided_ops(st, std::move(ops));
+      v = elided_ops(st, std::move(ops));
       v.push_back(mk(SYN_DERIVED, {opts_text(opt), hex16(dg)}, {(int64_t)n}));
-      body = w.body(v);
-    } else body = w.body(ops);
-    std::vector<Ins>().swap(ops);  // written: only the body is read below
+    } else v = std::move(ops);
+    std::vector<Ins>().swap(ops);  // written: only the bodies are read below
+    if (opt.version >= 4) {  // its sources in a part of their own
+      std::vector<Ins> src;
+      size_t splice = 0;
+      split_sources(v, src, splice);
+      const size_t from = ws.n;
+      const std::string sbody = ws.body(src);
+      w.adopt(ws.slot, from);  // the rest of the segment names the sources' strings by their slots
+      const std::string body = w.body(v);
+      std::vector<Ins>().swap(v);
+      std::vector<Ins>().swap(src);
+      wire += segment4(kind, body, sbody, splice, prev, opt.deflate, dict, sdict);
+      prev = chain4(prev, body, sbody);
+      dict = body.size() >= kDictBytes ? body.substr(body.size() - kDictBytes) : tail(dict + body, kDictBytes);
+      sdict = sbody.size() >= kDictBytes ? sbody.substr(sbody.size() - kDictBytes) : tail(sdict + sbody, kDictBytes);
+      return;
+    }
+    const std::string body = w.body(v);
+    std::vector<Ins>().swap(v);
     wire += segment(kind, body, prev, opt.deflate, dict);
     prev = chain(prev, body);
     dict = body.size() >= kDictBytes ? body.substr(body.size() - kDictBytes) : tail(dict + body, kDictBytes);
@@ -4251,21 +4368,22 @@ bool registers_of(const State& st, const std::function<bool(const std::string&, 
   }
   return true;
 }
-// The sources (format 4: registers, with their statement tables) of a compiled program, loaded as they were compiled: each
-// segment is decoded in turn, its new sources kept, keyed as a replay keys them, and the rest let go. Nothing is rebuilt or
-// re-derived; the bytes are checked (each segment's CRC-32 and chain digest). A source, once added, is never replaced or
+// The sources (format 4: registers, with their statement tables) of a compiled program, loaded as they were compiled: format
+// 4 frames each segment's sources apart, and only those parts are inflated and decoded (formats 1 to 3: each segment is
+// decoded in turn and only its sources kept), keyed as a replay keys them. Nothing is rebuilt or re-derived; each segment's
+// CRC-32 is checked. A source, once added, is never replaced or
 // dropped (apply refuses both), so these are the sources a replay leaves. For the store's own programs, which a replay
 // checked when they were written or imported. False (why) for a program with branch segments: read it by replaying it.
 bool load_sources(const std::string& wire, State& srcs, std::string& why) {
   srcs.clear();
   Container c;
   int64_t ordinal = 0;
+  // Each segment's sources only (format 4: its sources part, the rest neither inflated nor decoded), in commit order.
   const std::function<bool(Seg&)> each = [&](Seg& s) {
     if (s.kind != SEG_COMMIT) { why = "a program with branch segments is read by replaying it"; return false; }
-    if (s.ops.empty() || s.ops[0].op != DIFF_BASE || s.ops[0].n[1] != ordinal + 1) { why = "segment " + std::to_string(ordinal + 1) + ": not the commit after commit " + std::to_string(ordinal); return false; }
-    ordinal = s.ops[0].n[1];
+    ordinal++;
     size_t sources = 0;
-    for (size_t i = 1; i < s.ops.size();) {
+    for (size_t i = 0; i < s.ops.size();) {
       const Ins& x = s.ops[i];
       size_t j = i + 1;
       if (x.op == PATCH_OP) j++;  // the item that replaces it (never a source)
@@ -4307,11 +4425,19 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
   g.derive = R.c.profile == LOSSLESS && had.rebuild;  // a version 1 program grows as it was written
   g.elide = R.c.profile == COMPACT && had.rebuild;
   g.wire = wire;
-  for (size_t i = 0; i < R.c.pool.size(); i++) g.w.slot.set(R.c.pool[i], (uint32_t)i);
+  for (size_t i = 0; i < R.c.pool.size(); i++)  // a string adopted twice: its first slot, as the writer kept it
+    if (!g.w.slot.count(R.c.pool[i])) g.w.slot.set(R.c.pool[i], (uint32_t)i);
+  g.w.n = R.c.pool.size();
   g.w.circ = WCircuits::of(R.c.circ);  // the circuits and entity lists its segments defined, in the order the writer learned them
   g.w.lists = WLists::of(R.c.lists);
+  g.ws.codec = had;  // format 4: its sources parts' own
+  for (size_t i = 0; i < R.c.spool.size(); i++) g.ws.slot.set(R.c.spool[i], (uint32_t)i);
+  g.ws.n = R.c.spool.size();
+  g.ws.circ = WCircuits::of(R.c.scirc);
+  g.ws.lists = WLists::of(R.c.slists);
   for (auto& s : R.c.segs) {
     g.dict = tail(g.dict + s.body, kDictBytes);
+    g.sdict = tail(g.sdict + s.sbody, kDictBytes);
     for (auto& x : s.ops) g.op_counts[def_of(x.op)->name]++;
   }
   g.rebuilt_fuses = R.c.rebuilt_fuses;
@@ -4689,8 +4815,9 @@ Grower framer(const Container& c, int flags, const Codec& codec) {
   Grower g;
   g.opt.profile = c.profile;
   g.opt.deflate = flags & F_DEFLATE;
+  g.opt.version = c.version;
   g.codec = codec;
-  g.w.codec = codec;
+  g.w.codec = g.ws.codec = codec;
   g.wire = header(c.profile, flags, c.version, codec.bits());
   g.prev = fnv(g.wire);
   return g;
@@ -4811,7 +4938,7 @@ std::string inspect_json(const std::string& text, size_t max_ops) {
     const Seg& s = sh.c.segs[i];
     const Ins& h = s.ops[0];
     segs += std::string(i ? "," : "") + "{\"kind\":" + jquote(s.kind == SEG_BRANCH ? "branch" : "commit") + ",\"commit\":" + jquote(h.op == DIFF_BASE ? h.s[1] : h.s[1]) +
-            (s.kind == SEG_BRANCH ? ",\"branch\":" + jquote(h.s[0]) : "") + ",\"bytes\":" + std::to_string(s.bytes) + ",\"body_bytes\":" + std::to_string(s.body.size()) +
+            (s.kind == SEG_BRANCH ? ",\"branch\":" + jquote(h.s[0]) : "") + ",\"bytes\":" + std::to_string(s.bytes) + ",\"body_bytes\":" + std::to_string(s.body.size() + s.sbody.size()) +
             ",\"ops\":" + std::to_string(s.ops.size()) + ",\"derived\":" + (s.derived ? "true" : "false") + ",\"stored_ops\":" + std::to_string(stored_ops(s).size()) + ",\"digest\":\"" + hex16(s.digest) + "\"}";
     for (auto& x : s.ops) if (shown < max_ops) ops += std::string(shown++ ? "," : "") + jquote(op_text(x));
   }
@@ -4987,12 +5114,61 @@ std::string rechained(const std::string& wire, const std::string& hdr) {
   Container c;
   std::string why;
   if (!unframe(wire, c, why, false)) return "";
-  std::string out = hdr, dict;
+  std::string out = hdr, dict, sdict;
   uint64_t prev = fnv(hdr);
+  const bool deflate = (unsigned char)hdr[6] & F_DEFLATE, two = (unsigned char)hdr[4] >= 4;
+  // Across the format 4 line (its sources in a part of their own) each segment's ops (as stored: not expanded) are written
+  // again, with the program's codec.
+  Writer one, ones;
+  one.codec = ones.codec = c.codec;
   for (auto& s : c.segs) {
-    out += segment(s.kind, s.body, prev, (unsigned char)hdr[6] & F_DEFLATE, dict);
-    prev = chain(prev, s.body);
-    dict = tail(dict + s.body, kDictBytes);
+    std::string body = s.body, sbody = s.sbody;
+    size_t splice = s.splice;
+    if (two != (c.version >= 4)) {
+      std::vector<Ins> v = s.ops, src;
+      if (two) {
+        split_sources(v, src, splice);
+        const size_t from = ones.n;
+        sbody = ones.body(src);
+        one.adopt(ones.slot, from);
+      } else sbody.clear();
+      body = one.body(v);
+    }
+    if (two) {
+      out += segment4(s.kind, body, sbody, splice, prev, deflate, dict, sdict);
+      prev = chain4(prev, body, sbody);
+      sdict = tail(sdict + sbody, kDictBytes);
+    } else {
+      out += segment(s.kind, body, prev, deflate, dict);
+      prev = chain(prev, body);
+    }
+    dict = tail(dict + body, kDictBytes);
+  }
+  return out;
+}
+// A format 4 program's segments framed again with their sources misplaced (tests): how 0, left among the other ops; 1, every
+// op in the sources part; 2, the sources spliced past the other ops' end.
+std::string reframed4(const std::string& wire, int how) {
+  Container c;
+  std::string why;
+  if (!unframe(wire, c, why, false) || c.version < 4) return "";
+  std::string out = wire.substr(0, 12), dict, sdict;
+  uint64_t prev = fnv(out);
+  Writer one, ones;
+  one.codec = ones.codec = c.codec;
+  for (auto& s : c.segs) {
+    std::vector<Ins> v = s.ops, src;
+    size_t splice = 0;
+    if (how == 1) { src.swap(v); splice = 1; }
+    else if (how == 2) { split_sources(v, src, splice); if (!src.empty()) splice = v.size() + 5; }
+    const size_t from = ones.n;
+    const std::string sbody = ones.body(src);
+    one.adopt(ones.slot, from);
+    const std::string body = one.body(v);
+    out += segment4(s.kind, body, sbody, splice, prev, c.flags & F_DEFLATE, dict, sdict);
+    prev = chain4(prev, body, sbody);
+    dict = tail(dict + body, kDictBytes);
+    sdict = tail(sdict + sbody, kDictBytes);
   }
   return out;
 }
@@ -5157,7 +5333,11 @@ std::string demo_json(bool rerun) {
                            refused(forge(Lh, [](std::vector<Seg>& ss) {
                                      for (auto& x : ss[0].ops) if (x.op == BOUND) { x.s[3] = x.s[3] + "1"; return; }
                                    }), "not the hash of its invariants", "a changed bound under the same meaning_id") + "," +
-                           refused(early, "fused hot paths", "a fuse before it is due") + "," + codec_refusals(Lh, Ch, refused) + "]";
+                           refused(early, "fused hot paths", "a fuse before it is due") + "," +
+                           refused(reframed4(Lh, 0), "a source outside its sources part", "format 4: a source among the other ops") + "," +
+                           refused(reframed4(Lh, 1), "not a source's op", "format 4: other ops in the sources part") + "," +
+                           refused(reframed4(Lh, 2), "its sources stand outside its ops", "format 4: sources spliced past the ops") + "," +
+                           codec_refusals(Lh, Ch, refused) + "]";
   const bool errs_ok = errs.find("\"ok\":false") == std::string::npos;
   // Adaptive parameters at their edges.
   const bool params_ok = n_eff_of(0) == 2 && n_eff_of(4) == 2 && n_eff_of(5) == 3 && n_eff_of(1 << 13) == 13 && n_eff_of(100000) == 14 && alpha_of(1) == 0 && alpha_of(0.75) == 0 &&

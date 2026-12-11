@@ -63,7 +63,7 @@ TEST("synaptic: the container says what it is; every truncation and every damage
   EQN(flip_ok, flips);
   const J& r = demo_check();
   for (auto& e : at(r, "errors").a) OK(at(e, "ok").t == 'b' && at(e, "ok").d, js(e));
-  EQN(at(r, "errors").a.size(), 25);
+  EQN(at(r, "errors").a.size(), 28);
 }
 
 TEST("synaptic: both profiles round-trip byte for byte; lossless-full gives back every source and record, synaptic-compact no text; the same blades and statements") {

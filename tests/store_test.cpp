@@ -58,8 +58,8 @@ J merge(const std::string& name, bool force = false) { const char* p = store_mer
 std::string syn_export(const std::string& spec = "{}", const std::string& branch = "") { On on(branch); const char* p = store_synprog_export(spec.c_str()); return p ? std::string(p) : "error: " + err(); }
 std::string program_bytes(const std::string& env) { std::string w; cap::unb64(S(parse(env), "program"), w); return w; }
 std::string program(const std::string& branch = "") { return program_bytes(syn_export("{}", branch)); }
-// A read loads the compiled program's sources (syn::load_sources: each segment decoded once, nothing rebuilt or replayed):
-// they must be exactly the registers a full replay leaves.
+// A read loads the compiled program's sources (syn::load_sources: only each segment's sources part inflated and decoded,
+// nothing rebuilt or replayed): they must be exactly the registers a full replay leaves.
 void same_sources(const std::string& wire, const std::string& what) {
   syn::State full, srcs;
   std::string why;

@@ -1037,14 +1037,17 @@ std::vector<Case> cases() {
   cy("syn-errors", "Is a damaged or forged synaptic program refused, saying what is wrong?", "norun",
      "The container checks its magic, version, flags, header and segment checksums, lengths and chain digests; the replay checks what a valid frame can still get "
      "wrong: commits out of order or with another parent, references past the state, attenuating or appending a witness to what has no ledger, a meaning_id "
-     "that is not the hash of its group's invariants (or a bound changed under it), a fuse before its commits made it due. The header's codec byte is "
+     "that is not the hash of its group's invariants (or a bound changed under it), a fuse before its commits made it due, and (format 4) a source "
+     "outside its segment's sources part, another op in it, or the part spliced past the segment's ops. The header's codec byte is "
      "checked too: unknown bits, a lossless-full program with templates, segments read under options they were not written with, a rebuilt "
      "segment's digest or stored fuses forged, a truncated synaptic-compact program.",
      {C("[case, refused with its reason]", [](const J& r) { return map(at(r, "errors"), [](const J& e) { return list({at(e, "case"), at(e, "ok")}); }); }, "eq",
         "[['bad magic', true], ['unsupported version', true], ['unknown flags', true], ['damaged header', true], ['truncated header', true], ['truncated segment', true], "
         "['trailing bytes', true], ['damaged byte', true], ['segments out of order', true], ['commit ordinal skipped', true], ['wrong parent commit', true], ['commit removed', true], "
         "['reference past the state', true], ['attenuating an item without a ledger', true], ['a witness onto an item without a ledger', true], "
-        "['a forged meaning_id', true], ['a changed bound under the same meaning_id', true], ['a fuse before it is due', true], ['unknown codec bits', true], "
+        "['a forged meaning_id', true], ['a changed bound under the same meaning_id', true], ['a fuse before it is due', true], "
+        "['format 4: a source among the other ops', true], ['format 4: other ops in the sources part', true], ['format 4: sources spliced past the ops', true], "
+        "['unknown codec bits', true], "
         "['a lossless-full header with templates', true], ['single-witness records under group_all', true], ['rebuilt segments under materialize', true], "
         "['a forged digest of rebuilt ops', true], ['a fuse stored where fuses are rebuilt', true], ['a truncated compact program', true]]"),
       C("adaptive parameters at their edges", field("params"), "eq", "true")});
