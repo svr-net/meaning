@@ -946,6 +946,7 @@ struct Reader {
   size_t sets = 0, derived = 0;
   Circuits circ;         // the program's circuits so far
   Lists lists;           // its interned entity lists (interned tables)
+  bool sources_only = false;  // keep only the segment's head and its sources' ops, unexpanded (load_sources)
   bool implied = false;  // the op just read is a meaning whose own blade is implied
   Single single;         // the op just read is a single-witness record: its witness (held until its item ends) and lane
   Ins single_wit;
@@ -1213,6 +1214,18 @@ struct Reader {
     }
     out.clear();
     Ins x;
+    if (sources_only) {
+      // Every op is read (the pool and the interned lists learn every string in order, so later segments decode alike),
+      // and only the sources' are kept. Nothing is expanded: a source's ops are written in full. The meaning_ids this
+      // segment derives stay placeholders in the pool; only meanings, lanes and synapses name them, and none is kept.
+      bool keep = false;
+      while (ins(x)) {
+        if (out.empty()) { out.push_back(std::move(x)); continue; }  // the segment's head
+        if (is_head(x) || is_ref(x)) keep = is_head(x) && is_source(x);
+        if (keep) out.push_back(std::move(x));
+      }
+      return why.empty();
+    }
     std::vector<char> imp;
     std::vector<Single> singles_at;  // per op: a single-witness record's lane (and witness, kept below)
     std::vector<Ins> wits;
@@ -1364,7 +1377,9 @@ std::string tail(const std::string& s, size_t n) { return s.size() <= n ? s : s.
 // (expand) rebuilds the ops of derived segments and checks them against the digests they store. keep false: each segment's
 // body and ops are dropped once read and checked (its digest, size and the reader's counts stay), so a program of any size
 // is checked in the memory of its largest segment and its pool; nothing is expanded.
-bool unframe(const std::string& w, Container& c, std::string& why, bool expand = true, bool keep = true) {
+// each: called with every segment as it is decoded (before it is let go when !keep); false stops the read.
+bool unframe(const std::string& w, Container& c, std::string& why, bool expand = true, bool keep = true,
+             const std::function<bool(Seg&)>* each = nullptr, bool sources_only = false) {
   c = Container();
   if (w.size() < 4 || w.compare(0, 4, "SYNP") != 0) { why = "not a synaptic micro-program (bad magic: want \"SYNP\")"; return false; }
   if (w.size() < 12) { why = "truncated synaptic program (" + std::to_string(w.size()) + " bytes, shorter than its header)"; return false; }
@@ -1382,6 +1397,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   Reader rd;
   rd.codec = c.codec;
   rd.version = c.version;
+  rd.sources_only = sources_only;
   // Where SYN_DERIVED may stand (checked once every segment is read, or as each is read when its ops are not kept).
   auto derived_ok = [&](size_t k, Seg& s) {
     for (size_t i = 0; i < s.ops.size(); i++) {
@@ -1430,6 +1446,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     s.bytes = (size_t)end - at;
     prev = dg;
     dict = tail(dict + s.body, kDictBytes);
+    if (each && !(*each)(s)) return false;
     if (!keep) {
       if (!derived_ok(k, s)) return false;
       s.ops = std::vector<Ins>();
@@ -2401,6 +2418,7 @@ bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal,
       Item& cur = cit->second;
       if (x.op == DROP_OP || x.op == SYN_RETRACT) {
         if ((x.op == SYN_RETRACT) != is_synapse(cur.ops[0])) { why = x.op == SYN_RETRACT ? "SYN_RETRACT of an item that is not a synapse" : "DROP_OP of a synapse"; return false; }
+        if (is_source(cur.ops[0])) { why = "DROP_OP of a source (a source, once added, stays: its later versions are new sources)"; return false; }
         touched[k] = 1;
         st.erase(cit);
         i++;
@@ -4233,6 +4251,37 @@ bool registers_of(const State& st, const std::function<bool(const std::string&, 
   }
   return true;
 }
+// The sources (format 4: registers, with their statement tables) of a compiled program, loaded as they were compiled: each
+// segment is decoded in turn, its new sources kept, keyed as a replay keys them, and the rest let go. Nothing is rebuilt or
+// re-derived; the bytes are checked (each segment's CRC-32 and chain digest). A source, once added, is never replaced or
+// dropped (apply refuses both), so these are the sources a replay leaves. For the store's own programs, which a replay
+// checked when they were written or imported. False (why) for a program with branch segments: read it by replaying it.
+bool load_sources(const std::string& wire, State& srcs, std::string& why) {
+  srcs.clear();
+  Container c;
+  int64_t ordinal = 0;
+  const std::function<bool(Seg&)> each = [&](Seg& s) {
+    if (s.kind != SEG_COMMIT) { why = "a program with branch segments is read by replaying it"; return false; }
+    if (s.ops.empty() || s.ops[0].op != DIFF_BASE || s.ops[0].n[1] != ordinal + 1) { why = "segment " + std::to_string(ordinal + 1) + ": not the commit after commit " + std::to_string(ordinal); return false; }
+    ordinal = s.ops[0].n[1];
+    size_t sources = 0;
+    for (size_t i = 1; i < s.ops.size();) {
+      const Ins& x = s.ops[i];
+      size_t j = i + 1;
+      if (x.op == PATCH_OP) j++;  // the item that replaces it (never a source)
+      while (j < s.ops.size() && !is_head(s.ops[j]) && !is_ref(s.ops[j])) j++;
+      if (is_head(x) && is_source(x)) {
+        Item it;
+        it.ops.assign(std::make_move_iterator(s.ops.begin() + (long)i), std::make_move_iterator(s.ops.begin() + (long)j));
+        const std::string k = key_of(it.ops[0], ordinal, sources++);
+        srcs.emplace(k, std::move(it));
+      }
+      i = j;
+    }
+    return true;
+  };
+  return unframe(wire, c, why, false, false, &each, true);
+}
 // Resumes growing an existing program: replays it (no reasoning is redone for its commits), checks that its commits are
 // the first of the branch's, rebuilds the knowledge from their records, then adds the rest with the options it was compiled
 // with. The branch's versions are streamed a commit at a time. Branch segments stay where they are. With `tables`, the
@@ -5721,9 +5770,9 @@ bool register_cite(const std::string& key, const std::function<bool(std::string&
     ix = Index();
     ix.key = key;
     std::string wire, why;
-    Shape sh;
-    if (load(wire) && !wire.empty() && shape_of(wire, sh, why))
-      for (auto it = sh.st.lower_bound("4C\t"); it != sh.st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+    State srcs;
+    if (load(wire) && !wire.empty() && load_sources(wire, srcs, why))
+      for (auto it = srcs.begin(); it != srcs.end(); ++it) {
         Rehydrated x;
         std::vector<Ins> body;
         if (rehydrate(it->second, x, body, false, why) && x.reg) ix.regs.emplace(x.ref + "\x1f" + x.commit, std::move(x));

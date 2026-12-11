@@ -58,6 +58,22 @@ J merge(const std::string& name, bool force = false) { const char* p = store_mer
 std::string syn_export(const std::string& spec = "{}", const std::string& branch = "") { On on(branch); const char* p = store_synprog_export(spec.c_str()); return p ? std::string(p) : "error: " + err(); }
 std::string program_bytes(const std::string& env) { std::string w; cap::unb64(S(parse(env), "program"), w); return w; }
 std::string program(const std::string& branch = "") { return program_bytes(syn_export("{}", branch)); }
+// A read loads the compiled program's sources (syn::load_sources: each segment decoded once, nothing rebuilt or replayed):
+// they must be exactly the registers a full replay leaves.
+void same_sources(const std::string& wire, const std::string& what) {
+  syn::State full, srcs;
+  std::string why;
+  OK(state_of(wire, full), what + ": " + store_error());
+  OK(syn::load_sources(wire, srcs, why), what + ": " + why);
+  size_t n = 0;
+  bool same = true;
+  for (auto it = full.lower_bound("4C\t"); it != full.end() && it->first.compare(0, 3, "4C\t") == 0; ++it, n++) {
+    auto o = srcs.find(it->first);
+    same = same && o != srcs.end() && o->second.ops == it->second.ops;
+  }
+  EQN(srcs.size(), n, what);
+  OK(same, what + ": the sources a load reads are the registers a replay leaves");
+}
 void feed(const std::string& data) { store_import_begin(); store_put_chunk(data.data(), (int)data.size()); }
 J import_(const std::string& data, const std::string& branch = "") {
   On on(branch);
@@ -437,6 +453,7 @@ TEST("store: a branch's program is the one the compiler makes from the same vers
   const std::string got = program(), want = syn::compile(vs, store_opt()).wire;
   EQN(got.size(), want.size());
   OK(got == want, "the store's program is the compiled one");
+  same_sources(got, "puts and a reopen");
   const J env = parse(syn_export());
   EQN(D(env, "telemetry.delta_commits"), vs.size());
   EQS(S(env, "head"), last); EQS(S(env, "git"), GIT(d, "rev-parse", "HEAD"));
@@ -685,7 +702,7 @@ TEST("store: merge: a branch that changed a source back is not merged for it; me
   J w4 = whatif("b");
   EQ(at(w4, "sources"), "['cache']"); EQ(at(w4, "conflicts"), "['cache']");
   EQS(S(merge("b"), "reason"), "conflict");
-  EQ(at(syn_read("verify", program()), "ok"), "true");
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 705");
   close();
   GIT(d, "fsck", "--strict");
   rm(d);
@@ -746,7 +763,8 @@ TEST("store: programs in and out: only the store's own kind of program is import
   OK(open(d), err());
   // another profile, another codec, text that is not a program
   OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"lossless-full\"}")).wire)), "the store holds format 4 synaptic-compact programs"));
-  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\",\"frames\":\"drop_frames\"}")).wire)), "default codec"));
+  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\",\"frames\":\"drop_frames\"}")).wire)), "compiled in full"));
+  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\"}")).wire)), "compiled in full"));  // rebuilds its derived ops on load
   OK(re(S(import_("{\"format\":\"meaning-snapshot\",\"version\":1}\n")), "not a synaptic program"));
   // damaged: a byte flipped in a segment
   std::string bad = own;
@@ -866,7 +884,7 @@ TEST("store: migrate: a 1.x branch is compiled into a program, one commit per 1.
   EQS(S(get("cache"), "sha1"), cap::sha1_hex("Checkout Service uses Memcached."));
   // puts go on
   OK(is_id(put("late", "Late Queue depends on Ledger DB.")));
-  EQ(at(syn_read("verify", program()), "ok"), "true");
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 887");
   close();
   GIT(d, "fsck", "--strict");
   // an empty store, a store that is a program: nothing to migrate
@@ -1239,7 +1257,7 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
   EQS(S(s, "parts_list." + std::to_string(parts - 1) + ".part"), "notes/a");
   OK(!contains(all_objects(d), "Part 17. "), "no text in the repository");
   // The program verifies; the reasoner loads the ingested parts like any other versions.
-  EQ(at(syn_read("verify", program()), "ok"), "true");
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 1260");
   EQN(D(reason_load(), "sources"), parts);
   // Again: nothing new, no commit. One part changed (same length, so the cuts stay): one version, one commit.
   J again = ingest({{"arch", text}, {"notes/a", note}}, "{\"max_segment\":512,\"commit_bytes\":1024}", 7);
@@ -1262,7 +1280,7 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
   OK(open(d), err());
   J late = ingest({{"late", "Archive Store depends on Tape."}}, "");
   EQN(D(late, "stored"), 1);
-  EQ(at(syn_read("verify", program()), "ok"), "true");
+  EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 1283");
   // Errors: no store, calls out of order.
   close();
   EQN(store_ingest_begin(""), -1);

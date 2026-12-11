@@ -2,7 +2,8 @@
 // one synaptic program and nothing else (docs/2.0.md): a commit's tree is synprog/header and one blob per segment,
 // synprog/<seq>.seg, the program being the header followed by the segments in order. Each commit adds one segment and shares
 // every earlier blob. Text given to put or ingest is analysed in memory, compiled into the commit's segment (format 4,
-// synaptic-compact, the default codec) and dropped: no source text and no record is stored.
+// synaptic-compact, compiled in full: its fused hot paths and kernels written, not left to be rebuilt) and dropped: no source
+// text and no record is stored. A read loads the compiled program and runs it; nothing is compiled again to read it.
 // A segment names its version's commit, and a git commit's id depends on its tree, so a version is named by an id fixed before
 // its segment is compiled (version_id), which the git commit's message carries ("version: <id>"). Every call names versions by
 // these ids; a git revision is taken wherever a version is.
@@ -389,10 +390,11 @@ bool read_program(const Layout& L, std::string& wire, size_t upto = (size_t)-1) 
   for (size_t k = 0; k < L.segs.size() && k < upto; k++) { if (!read_blob(&L.segs[k], b)) return false; wire += b; }
   return true;
 }
-// How the store writes programs: synaptic-compact, format 4, the default codec, no branch name (branches that share history
-// share their segments).
+// How the store writes programs: synaptic-compact, format 4, compiled in full (derived: materialize: the fused hot paths and
+// kernels are written, so loading the program rebuilds nothing), no branch name (branches that share history share their
+// segments).
 syn::Opt store_opt() {
-  const std::string spec = "{\"profile\":\"synaptic-compact\"}";
+  const std::string spec = "{\"profile\":\"synaptic-compact\",\"derived\":\"materialize\"}";
   Parser p(spec);
   syn::Opt o = syn::options_of(p.all());
   o.branch.clear();
@@ -549,7 +551,15 @@ bool program_at(const std::string& at, std::string& wire, std::string& commit_he
   git_tree_free(tree); git_commit_free(head);
   return ok;
 }
-// A program's final state (its registers, meanings and ledgers).
+// A branch's registers, loaded from its compiled program (each segment decoded once; nothing rebuilt or replayed): what
+// get, list, log, reasonLoad, citations and what-if read.
+bool sources_of(const std::string& wire, syn::State& st) {
+  std::string why;
+  if (wire.empty()) { st.clear(); return true; }
+  if (!syn::load_sources(wire, st, why)) { g_err = why; return false; }
+  return true;
+}
+// A program's final state (its registers, meanings and ledgers), replayed: what a merge reads.
 bool state_of(const std::string& wire, syn::State& st) {
   st.clear();
   if (wire.empty()) return true;
@@ -565,6 +575,17 @@ template <class F> void each_register(const syn::State& st, F fn) {
     if (syn::is_register(it->second.ops[0])) fn(it->first, it->second);
 }
 int64_t ordinal_of(const std::string& key) { return atoll(key.substr(3, 8).c_str()); }
+// Each ref's latest SHA-1 on the branch at `head` (layout L): the grower's, when it is at that head; else read from the
+// program's registers (loaded, not replayed), so a write that changes nothing never builds the grower.
+bool sha1s_at(const git_commit* head, const Layout& L, std::unordered_map<std::string, std::string>& out) {
+  out.clear();
+  if (g_tip.valid && head && git_oid_equal(&g_tip.head, git_commit_id(head))) { out = g_tip.g.sha1_of; return true; }
+  std::string wire;
+  syn::State st;
+  if (!read_program(L, wire) || !sources_of(wire, st)) return false;
+  each_register(st, [&](const std::string&, const syn::Item& it) { out[mm::unlex(it.ops[0].s[0])] = it.ops[0].s[3]; });
+  return true;
+}
 
 // Stores `raw` as the source of `ref` on the current branch: analysed in memory, compiled into one segment and committed; the
 // text is then dropped. Returns the version's id, "unchanged" when the ref's latest version has the same SHA-1, or NULL.
@@ -574,10 +595,11 @@ const char* put_source(const std::string& ref, const std::string& raw) {
   if (branch_at(&head, &tree, L) < 0) return nullptr;
   const char* result = nullptr;
   const std::string sha1 = cap::sha1_hex(raw);
-  if (tip_at(head, L)) {
-    auto have = g_tip.g.sha1_of.find(ref);
-    if (have != g_tip.g.sha1_of.end() && have->second == sha1) result = ret("unchanged");
-    else {
+  std::unordered_map<std::string, std::string> have;
+  if (!sha1s_at(head, L, have)) {}
+  else if (have.count(ref) && have[ref] == sha1) result = ret("unchanged");
+  else if (tip_at(head, L)) {
+    {
       mm::Version v;
       v.ref = ref; v.time = now_time(); v.source = raw; v.has_source = true; v.record = analyze_impl(raw, ref);
       v.commit = version_id(g_tip.g.last_commit, v.time, ref, sha1);
@@ -621,7 +643,7 @@ class StoreIngest {
   // Opens the current branch for writing; false (g_err set) on error.
   bool begin() {
     if (!g_repo) { g_err = "store not open"; return false; }
-    if (branch_at(&head_, &tree_, L_) < 0 || !tip_at(head_, L_)) return false;
+    if (branch_at(&head_, &tree_, L_) < 0 || !sha1s_at(head_, L_, have_)) return false;
     bounded_heap();
     return ok_ = true;
   }
@@ -653,9 +675,14 @@ class StoreIngest {
     q.x.ref = p.ref; q.x.part_ref = p.part_ref; q.x.doc = p.doc; q.x.index = p.index;
     q.x.base_offset = p.base_offset; q.x.base_line = p.base_line; q.x.bytes = p.text.size(); q.x.last = p.last;
     q.x.sha1 = cap::sha1_hex(p.text);
-    auto have = g_tip.g.sha1_of.find(p.part_ref);
-    if (have != g_tip.g.sha1_of.end() && have->second == q.x.sha1) unchanged_++;  // stored already: not a new version
+    auto have = have_.find(p.part_ref);
+    if (have != have_.end() && have->second == q.x.sha1) unchanged_++;  // stored already: not a new version
     else {
+      if (!grower_) {  // the first part that is new: only now is the grower built (an ingest of nothing new never builds it)
+        if (!tip_at(head_, L_)) { ok_ = false; return; }
+        grower_ = true;
+      }
+      have_[p.part_ref] = q.x.sha1;
       if (!g_tip.g.commit_open()) {
         time_ = now_time();
         id_ = version_id(g_tip.g.last_commit, time_, p.part_ref, q.x.sha1);
@@ -729,7 +756,8 @@ class StoreIngest {
   long long time_ = 0;
   std::string id_, first_, last_, version_;
   std::vector<std::string> commits_;
-  bool ok_ = false;
+  std::unordered_map<std::string, std::string> have_;  // each ref's latest SHA-1 (the parts this ingest stored included)
+  bool ok_ = false, grower_ = false;
 };
 
 // A statement's citation by register (qr::register_citer while the store is open): the register of `ref` at `version` in the
@@ -874,7 +902,7 @@ const char* store_get(const char* ref) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   std::string wire, commit;
   syn::State st;
-  if (!program_at("", wire, commit) || !state_of(wire, st)) return nullptr;
+  if (!program_at("", wire, commit) || !sources_of(wire, st)) return nullptr;
   const std::string r = ref ? ref : "";
   const syn::Item* last = nullptr;
   each_register(st, [&](const std::string&, const syn::Item& it) { if (mm::unlex(it.ops[0].s[0]) == r) last = &it; });
@@ -890,7 +918,7 @@ const char* store_reason_load() {
   g_last_commit.clear();
   std::string wire, commit, why;
   syn::State st;
-  if (!program_at("", wire, commit) || !state_of(wire, st)) return nullptr;
+  if (!program_at("", wire, commit) || !sources_of(wire, st)) return nullptr;
   syn::Recs recs;
   if (!syn::knowledge_records(st, false, recs, why)) { g_err = why; return nullptr; }
   st.clear();
@@ -908,7 +936,7 @@ int store_list_begin() {
   if (!g_repo) { g_err = "store not open"; return -1; }
   std::string wire, commit;
   syn::State st;
-  if (!program_at("", wire, commit) || !state_of(wire, st)) return -1;
+  if (!program_at("", wire, commit) || !sources_of(wire, st)) return -1;
   std::map<std::string, const syn::Item*> latest;
   each_register(st, [&](const std::string&, const syn::Item& it) { latest[mm::unlex(it.ops[0].s[0])] = &it; });
   for (auto& kv : latest) g_it_rows.push_back(syn::register_json(*kv.second, false));
@@ -921,7 +949,7 @@ int store_log_begin(const char* ref) {
   if (!g_repo) { g_err = "store not open"; return -1; }
   std::string wire, commit;
   syn::State st;
-  if (!program_at("", wire, commit) || !state_of(wire, st)) return -1;
+  if (!program_at("", wire, commit) || !sources_of(wire, st)) return -1;
   const std::string r = ref ? ref : "";
   each_register(st, [&](const std::string&, const syn::Item& it) {
     if (mm::unlex(it.ops[0].s[0]) == r) g_it_rows.push_back(it.ops[0].s[1] + " " + std::to_string(it.ops[0].n[1]));
@@ -1016,7 +1044,7 @@ bool whatif(const std::string& name, WhatIf& w) {
   // when the branch grew from it). When the base holds no program, the segments the two programs share stand for it.
   w.base_segs = pb.L.has ? shared(pb.L, w.pt.L) : shared(w.pm.L, w.pt.L);
   syn::State sm, sb;
-  if (!state_of(w.pt.wire, w.st) || !state_of(w.pm.wire, sm) || (pb.L.has && !state_of(pb.wire, sb))) return false;
+  if (!sources_of(w.pt.wire, w.st) || !sources_of(w.pm.wire, sm) || (pb.L.has && !sources_of(pb.wire, sb))) return false;
   const int64_t b = (int64_t)w.base_segs;
   // Each source's latest version (by SHA-1) at the base, on the branch and on main, compared three ways. Main's program need
   // not hold the base's segments: a merge adds its own segment, so a branch merged before is compared by what main holds.
@@ -1187,8 +1215,10 @@ const char* store_merge(const char* branch, int force) {
     std::set<std::string> take(w.take.begin(), w.take.end());
     std::vector<syn::Grower::RegIn> regs;
     std::vector<std::string> add;
-    bool ok = syn::registers_of(w.st, [&](const std::string& key, const mm::Ins&) { return take.count(key) > 0; }, regs, why);
-    if (!ok) g_err = why;
+    syn::State full;  // the branch replayed: its registers' statements are found in its meanings' ledgers
+    bool ok = state_of(w.pt.wire, full) && syn::registers_of(full, [&](const std::string& key, const mm::Ins&) { return take.count(key) > 0; }, regs, why);
+    full.clear();
+    if (!ok && !why.empty()) g_err = why;
     if (ok && !regs.empty()) {
       id = version_id(g_tip.g.last_commit, time, "merge " + name, version_at(&w.tip));
       const size_t before = g_tip.g.wire.size();
@@ -1256,9 +1286,9 @@ const char* syn_import(const std::string& data) {
   std::string wire, why;
   syn::Container c;
   if (!syn::read_any(data, wire, why) || !syn::unframe(wire, c, why, false, false)) { g_err = why; return nullptr; }
-  const syn::Codec want = syn::effective_codec(syn::COMPACT, syn::CodecReq());
+  const syn::Codec want = syn::effective_codec(syn::COMPACT, store_opt().codec);
   if (c.version != 4 || c.profile != syn::COMPACT || c.codec != want || !(c.flags & syn::F_DEFLATE))
-    { g_err = "the store holds format 4 synaptic-compact programs with the default codec (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
+    { g_err = "the store holds format 4 synaptic-compact programs compiled in full (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
               syn::profile_name(c.profile) + " " + syn::codec_json(c.codec); return nullptr; }
   for (auto& s : c.segs) if (s.kind != syn::SEG_COMMIT) { g_err = "a program with what-if branch segments is not stored (its later commits are chained to them)"; return nullptr; }
   syn::Replay R;
@@ -1364,7 +1394,7 @@ const char* store_synprog_export(const char* spec) {
   if (!ps.ok || j.t != 'o') { g_err = "store_synprog_export takes a JSON object"; return nullptr; }
   if (j.at("profile").t == 's' && j.at("profile").s != "synaptic-compact") { g_err = "the store holds its program as synaptic-compact: it has no text to export another profile from"; return nullptr; }
   for (const char* k : {"single_witness", "frames", "derived", "tables", "deflate", "compare"})
-    if (j.at(k).t != 'n' && j.at(k).t != 0) { g_err = std::string(k) + ": the store's program is exported as it is stored (the default codec); it has no text to compile another from"; return nullptr; }
+    if (j.at(k).t != 'n' && j.at(k).t != 0) { g_err = std::string(k) + ": the store's program is exported as it is stored (compiled in full); it has no text to compile another from"; return nullptr; }
   std::string wire, commit, why;
   if (!program_at(j.at("at").s, wire, commit)) return nullptr;
   if (wire.empty()) { g_err = "the branch has no program yet: put a source first"; return nullptr; }
