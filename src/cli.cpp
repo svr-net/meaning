@@ -62,7 +62,7 @@ const char* kUsage =
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
     "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
-    "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
+    "          synprog compile SOURCE.syn [OUT] [--profile P] [--json] | synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
     "          ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]\n"
     "                 [--max-segment N] [--batch N] [FILE...|-]\n"
@@ -180,6 +180,12 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     if (out.compare(0, 9, "{\"error\":") == 0) { err = out.substr(0, out.size() - 1); out.clear(); return 1; }
     const std::string ok_end = "\"match\":true}\n";
     return out.size() >= ok_end.size() && out.compare(out.size() - ok_end.size(), ok_end.size(), ok_end) == 0 ? 0 : 1;
+  }
+  if (sub == "compile" && pos.size() >= 1 && pos.size() <= 2) {  // compile SOURCE.syn [OUT]: Synlang text to a program, no store
+    std::string text;
+    if (!read_program(pos[0], text)) return 1;
+    const std::string spec = "{\"source\":\"synlang\",\"profile\":" + q(profile.empty() ? "lossless-full" : profile) + ",\"text\":" + q(text) + "}";
+    return emit(reason_impl("synprog.compile", spec), pos.size() > 1 ? pos[1] : "");
   }
   if (sub == "demo" && pos.empty()) {
     out = reason_impl("synprog.demo", "") + "\n";

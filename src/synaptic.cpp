@@ -6945,6 +6945,61 @@ std::vector<Item> program_items(const Spec& sp) {
 }
 }  // namespace qpu
 
+// ---------------------------------------------------------------- Synlang: the human-readable source of a program
+//   commit ID [time N]      opens a commit segment (versions up to the next `commit` belong to it)
+//   source REF              names the source the following lines belong to (REF defaults to "synlang")
+//   # text                  a comment; blank lines are ignored
+//   any other line          a statement of the current source (rules, relations, scopes and whatifs are written as sentences
+//                           and canonicalised into meaning_id groups by the analyzer; exact bounds stay exact decimals)
+// Each (commit, source) becomes one version, compiled by the Grower like any other.
+namespace synlang {
+bool parse(const std::string& text, std::vector<mm::Version>& out, std::string& why) {
+  std::string commit = "c1", ref = "synlang";
+  std::map<std::pair<std::string, std::string>, size_t> at;
+  std::map<std::string, long long> times;
+  std::vector<std::string> bodies;
+  std::vector<std::pair<std::string, std::string>> keys;
+  size_t ln = 0;
+  for (size_t b = 0; b <= text.size();) {
+    size_t e = text.find('\n', b);
+    if (e == std::string::npos) e = text.size();
+    std::string l = text.substr(b, e - b);
+    b = e + 1;
+    ln++;
+    while (!l.empty() && (l.back() == '\r' || l.back() == ' ' || l.back() == '\t')) l.pop_back();
+    size_t f = l.find_first_not_of(" \t");
+    if (f == std::string::npos || l[f] == '#') continue;
+    l = l.substr(f);
+    auto word = [&](const char* w) { const size_t n = strlen(w); return l.compare(0, n, w) == 0 && (l.size() == n || l[n] == ' ' || l[n] == '\t'); };
+    if (word("commit")) {
+      std::istringstream is(l.substr(6));
+      std::string id, kw, t;
+      is >> id >> kw >> t;
+      if (id.empty() || (!kw.empty() && (kw != "time" || t.empty() || t.find_first_not_of("0123456789") != std::string::npos))) { why = "line " + std::to_string(ln) + ": commit takes an id and optionally time N"; return false; }
+      commit = id; times[id] = kw.empty() ? 0 : atoll(t.c_str()); ref = "synlang";
+    } else if (word("source")) {
+      const size_t p = l.find_first_not_of(" \t", 6);
+      if (p == std::string::npos) { why = "line " + std::to_string(ln) + ": source takes a ref"; return false; }
+      ref = l.substr(p);
+    } else {
+      const auto k = std::make_pair(commit, ref);
+      auto it = at.find(k);
+      if (it == at.end()) { it = at.emplace(k, bodies.size()).first; bodies.emplace_back(); keys.push_back(k); }
+      bodies[it->second] += l + "\n";
+    }
+  }
+  if (bodies.empty()) { why = "the program has no statements"; return false; }
+  for (size_t i = 0; i < bodies.size(); i++) {
+    mm::Version v;
+    v.ref = keys[i].second; v.commit = keys[i].first; v.source = bodies[i]; v.has_source = true;
+    v.time = times.count(v.commit) ? times[v.commit] : 0;
+    v.record = analyze_impl(v.source, v.ref);
+    out.push_back(std::move(v));
+  }
+  return true;
+}
+}  // namespace synlang
+
 // ---------------------------------------------------------------- reasoner ops (synprog.*)
 //   synprog.compile  {"source":"demo"|"capsules"|"text"|"stress", "profile":"lossless-full"|"synaptic-compact", "deflate",
 //                    "answers", "kernels", "whatif", "branches", "max_dense_qubits", "max_pipeline_bytes", the codec:
@@ -6952,6 +7007,7 @@ std::vector<Item> program_items(const Spec& sp) {
 //                    "drop_frames", "derived":"materialize"|"rebuild", "tables":"inline"|"interned", "compare", ...}
 //                    -> the JSON envelope (the program as base64, with its telemetry; with compare, its bytes against the
 //                    raw text of the same versions); the program becomes resident
+//                    "source":"synlang" compiles the Synlang program in "text" (see namespace synlang)
 //   synprog.inspect  program            -> header, segments, telemetry, the first ops disassembled
 //   synprog.run      mode \t program [\t caps]  -> every commit's passes in classical | qpu | parity | all, checked
 //   synprog.append   program \t spec    -> the program grown by the commits of spec's source it does not have yet
@@ -6980,6 +7036,7 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     if (!compare.empty()) tel = tel.substr(0, tel.size() - 1) + ",\"compare\":" + compare + "}";
     return envelope(wire, tel, resident().profile);
   };
+  std::string synlang_error;
   auto versions_for = [&](const J& j) {
     const std::string src = j.at("source").s;
     std::vector<mm::Version> vs;
@@ -6988,6 +7045,9 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
       vs.push_back(v);
     } else if (src == "capsules") {
       for (auto& c : cap::working_set()) { mm::Version v; Parser pr(c.record); const J r = pr.all(); v.ref = r.at("source").at("ref").s; v.commit = c.commit; v.time = c.time; v.record = c.record; vs.push_back(v); }
+    } else if (src == "synlang") {
+      std::string why;
+      if (!synlang::parse(j.at("text").s, vs, why)) { vs.clear(); synlang_error = why; }
     } else if (src == "stress") vs = stress_versions(j.at("entities").t == 'd' ? (int)j.at("entities").d : 1000, j.at("commits").t == 'd' ? (int)j.at("commits").d : 4);
     else vs = mm::demo_versions();
     return vs;
@@ -6999,6 +7059,7 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     if (!o.error.empty()) return "{\"error\":" + jquote(o.error) + "}";
     const std::string src = j.at("source").s;
     const std::vector<mm::Version> vs = versions_for(j);
+    if (!synlang_error.empty()) return "{\"error\":" + jquote("synlang: " + synlang_error) + "}";
     mm::Classical classical;
     Grower g = compile(vs, o);
     if (j.at("branches").t == 'b' ? j.at("branches").d != 0 : src.empty() || src == "demo") add_preset_branches(g);

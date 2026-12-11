@@ -1233,4 +1233,24 @@ TEST("synaptic: a merge compiles another program's registers onto a program, wit
   }
   OK(refused, why);
 }
+
+TEST("synaptic: Synlang source compiles to a program that replays, with commits as segments and meanings merged across commits") {
+  const std::string src =
+      "# two commits\ncommit c1 time 100\nsource ops.md\nThe API must respond within 250 ms.\nThe service must not log passwords.\n"
+      "commit c2 time 200\nsource ops.md\nThe API must respond within 250 ms.\nThe service must not log passwords.\nThe API must respond within 0.5 s.\n";
+  const std::string spec = "{\"source\":\"synlang\",\"text\":" + jquote(src) + "}";
+  const J env = parse(synprog_op("synprog.compile", spec));
+  OK(env.at("error").t != 's', env.at("error").s);
+  std::string wire, why;
+  OK(syn::read_any(env.at("program").s.empty() ? "" : [&] { std::string b; cap::unb64(env.at("program").s, b); return b; }(), wire, why), why);
+  EQS(wire.substr(0, 4), "SYNP");
+  EQS(refusal(wire), "");
+  syn::Container c;
+  OK(syn::unframe(wire, c, why), why);
+  EQN(c.segs.size(), 2);
+  const J bad = parse(synprog_op("synprog.compile", "{\"source\":\"synlang\",\"text\":\"commit\\nx\"}"));
+  OK(bad.at("error").t == 's', "a commit without an id is refused");
+  const J none = parse(synprog_op("synprog.compile", "{\"source\":\"synlang\",\"text\":\"# nothing\"}"));
+  OK(none.at("error").t == 's', "an empty program is refused");
+}
 }  // namespace synaptic_test
