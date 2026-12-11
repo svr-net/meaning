@@ -974,6 +974,73 @@ TEST("synaptic: a synaptic-compact program grows without the text of the commits
   OK(!syn::grow(g, drop.wire.substr(0, drop.ends[1]), std::vector<mm::Version>(), codec_opt(syn::COMPACT, {-1, syn::FR_DROP, -1, -1}), added, why) && contains(why, "drop_frames"), why);
   OK(!syn::grow(g, grown(syn::LOSSLESS).wire, std::vector<mm::Version>(), codec_opt(syn::LOSSLESS, {}), added, why) && contains(why, "lossless-full"), why);
 }
+TEST("synaptic: chain: SHA-256, SHA-512 and HMAC-SHA256 give the reference digests; Ed25519 keys and signatures are RFC 8032's, and a changed message, signature or key, or a signature past the group order, is refused") {
+  struct H { size_t n; const char *s256, *s512; };
+  for (const H& h : std::vector<H>{
+      {0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"},
+      {3, "6ab0dba1f4f1dfbb37b4f9eeb092c09fca4900ad32bdcd147d8dde35d6c87c35", "8853167ab14c043919981a6409307ef68b5b726f4b80dcab259daa24b7cabcb8b4bbfd3e2e36ed98465059661f672e6529cdcc673e7eabfa78dd3186745b112a"},
+      {55, "e7313d333c272e639f790978283f9eb392e843d0f29b7016828bb1daa4aac70b", "14fd424b1fcadee624da946ab03f7e1def7c0d6e00f689594319881a26ff30b875ba4c622ac13100c8cc784c9c2eb23159aecbb4a02e3999062f551193e2b256"},
+      {56, "4324d65f3c103567f5589c710bc08f8523f929a9272e3af36fc968e52abc6c27", "480fa85be41ef55a41208ca28ffc8743c91cf7d24758defe6f95bfb16de614fc86b701034896b047dd571de4318853d80e0809df162f1752cb26da6ddb94a0dd"},
+      {63, "81c80242132f230c3bd41b3e63bbcff16107339549214a99614ff26664625055", "ecd42a703a4e93e163d60d55e3785b1a763838b0351bc2e6f7c94b4bfb24f9aa15da5d744ebcebe11f0fc4315d45ba3a047b6e60e07448357f2795bf34b73502"},
+      {64, "39e3d7b6b5d075d37d053ad89b24b41bef4f3c29760c84447cab3f3be1882241", "8f3cc30b3fb5bf963688a46488249248ac2c67f0f85a145233c6c1e3c16dcd1df634c07d1d31da02576f65b9cf64e1c3fdb318b689b8a14e2e9552bcf30fb133"},
+      {111, "67d9492e628fd376e0b2efec8ca2b99b123e202cf620deb270728df979b2f73e", "68cffa6d0d76f309c9ce0d35280939f8e25990c43b7b086ccdf709be35b07d4ddba599541ff2b1c19d34ea49aeafb9659adb7ac3c0b078bb30a22d57fc6687ef"},
+      {112, "96b928cff8528dbb99602c709a65b846cb6467acb8b722f0d758e4dc27bfc508", "d0865c524d1dddf7c23b799c413f5adcd7caefd3f66a9b49750ec81066012c25a8bcf94ddea6dc525691673097ca40e0101e897fc97218cfdb0704084e2bef4b"},
+      {127, "a8d23e75d936f303d248888d9b165ee543f4cbafcad3c9dd2a79bd84faa11d07", "e0b6a20f1c0c88970a9340152cd5a1c1ecf3d3b8de55102741879438079473540133b812706e5dbec322c8c9523b6fc8c6d16ee626e87ad5fe3d2916afedc369"},
+      {128, "d2742f1f4ac6bb7ca2b239ee18402ba8b3f9f8e652d2a72973c2b9ba11c08cf6", "99b16f17aa0b969a5b8f08f367719d516e330ccd2660b6f0688ec031dbc783de50a1cd185a2568dba75070a2403d17d4741d163578515dfd2ff756ddfe4d47b1"},
+      {1000, "1e9bc38cbf860b9ec31918b065f9b52476c549a782e0e7990bed8ce3868d2371", "00e36fccf193e59697a92b5ab24666ce6326d7fa16bf10832d0991ddc591112e9dfa6a636950ed9c4d67344a760654c2ff7785e1d60094d651038735b5dccabd"},
+      {100000, "d96bab6a55ee326ba206dd4a85a6e95e14360d7fabbf448f03e689c24382b7d0", "f1fb14527782d69f6cd1aa6129c5f1486e23c4fbf328139e4dc30d41f9d2ca2b1d874ee7a969f0f071b8ae46932f7c3e13458ce172800e15cae9b1a5b52c4cea"}}) {
+    std::string m(h.n, '\0');
+    for (size_t i = 0; i < h.n; i++) m[i] = (char)((i * 7 + 3) & 255);
+    EQS(crypto::hex(crypto::sha256(m)), h.s256, std::to_string(h.n));
+    EQS(crypto::hex(crypto::sha512(m)), h.s512, std::to_string(h.n));
+    crypto::Sha256 piecewise;  // fed in uneven pieces
+    for (size_t i = 0; i < h.n;) { const size_t k = std::min<size_t>(1 + i % 97, h.n - i); piecewise.add(m.data() + i, k); i += k; }
+    EQS(crypto::hex(piecewise.done()), h.s256, std::to_string(h.n) + " in pieces");
+  }
+  EQS(crypto::hex(crypto::hmac256("key", "The quick brown fox jumps over the lazy dog")), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+  std::string k100;
+  for (int i = 0; i < 100; i++) k100 += (char)i;
+  EQS(crypto::hex(crypto::hmac256(k100, std::string(300, 'x'))), "8459842d7b6e5db1d3b7d56facf1a960b1e3868900fd3575adf941e5d809770e");  // a key longer than a block
+  std::string all3;
+  for (int r = 0; r < 3; r++) for (int i = 0; i < 256; i++) all3 += (char)i;
+  struct E { const char *seed, *pk; std::string m; const char* sig; };
+  for (const E& e : std::vector<E>{
+      {"9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"},
+      {"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb", "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", crypto::unhex("72"), "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"},
+      {"c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7", "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", crypto::unhex("af82"), "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"},
+      {"0101010101010101010101010101010101010101010101010101010101010101", "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", all3, "a13f017ecf2e6073b989a45dc3733d106c6677d5e4863027a3bb55dc411fcc160f030876db0b86041072dc48cbeb085b5f80ec32c684799fba67e3b51252d605"}}) {
+    const std::string seed = crypto::unhex(e.seed), pk = crypto::ed25519_public(seed), sig = crypto::ed25519_sign(seed, e.m);
+    EQS(crypto::hex(pk), e.pk);
+    EQS(crypto::hex(sig), e.sig);
+    OK(crypto::ed25519_verify(pk, e.m, sig), e.seed);
+    OK(!crypto::ed25519_verify(pk, e.m + "x", sig), "another message");
+    std::string bad = sig;
+    bad[5] ^= 1;
+    OK(!crypto::ed25519_verify(pk, e.m, bad), "another R");
+    bad = sig;
+    bad[40] ^= 1;
+    OK(!crypto::ed25519_verify(pk, e.m, bad), "another S");
+    OK(!crypto::ed25519_verify(crypto::ed25519_public(crypto::unhex(std::string(64, 'a'))), e.m, sig), "another key");
+    // S + L verifies the same equation: refused, as RFC 8032 asks (no second signature from the first).
+    std::string sl = sig;
+    int carry = 0;
+    for (int i = 0; i < 32; i++) { const int v = (unsigned char)sl[32 + i] + (int)crypto::ed::Lq[i] + carry; sl[32 + i] = (char)(v & 255); carry = v >> 8; }
+    OK(!crypto::ed25519_verify(pk, e.m, sl), "S past the order");
+  }
+  // The tree hash: the same bytes the same digest at any chunk boundary; a byte changed anywhere, another.
+  std::string big((3 << 20) + 5, '\0');
+  for (size_t i = 0; i < big.size(); i++) big[i] = (char)(i * 131 + (i >> 20));
+  const std::string t1 = crypto::sha256_tree(big.data(), big.size());
+  EQS(crypto::hex(crypto::sha256_tree(big.data(), big.size())), crypto::hex(t1));
+  for (size_t at : {(size_t)0, (size_t)(1 << 20) - 1, (size_t)(1 << 20), big.size() - 1}) {
+    std::string b2 = big;
+    b2[at] ^= 1;
+    OK(crypto::sha256_tree(b2.data(), b2.size()) != t1, std::to_string(at));
+  }
+  OK(crypto::sha256_tree(big.data(), big.size() - 1) != t1, "a byte shorter");
+  EQN(crypto::random_bytes(32).size(), 32);
+  OK(crypto::random_bytes(32) != crypto::random_bytes(32));
+}
 TEST("synaptic: native images: a compiler read back from its image (src/image.cpp) and its program grows byte for byte as the one that wrote it, without the program replayed; its knowledge too; a damaged, foreign or open one, or one given another program, is refused") {
   std::vector<std::string> commits;
   for (auto& v : demo()) if (commits.empty() || commits.back() != v.commit) commits.push_back(v.commit);

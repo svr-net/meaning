@@ -2,8 +2,16 @@
 // The repository is a plain git directory that holds one synaptic program per branch (src/store.cpp), so it can be inspected,
 // pushed and pulled with git itself. Build: make cli LIBGIT2=<native libgit2 prefix>.
 //
-//   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] COMMAND [ARGS]
+//   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--key FILE] [--trust KEYS] COMMAND [ARGS]
+//     --key FILE               sign every directory run this command writes with the Ed25519 key in FILE (as keygen writes
+//                              it); default $MEANING_KEY, else runs are unsigned
+//     --trust KEYS             the public keys (hex, separated by commas; or a file of them) trusted to sign runs: chain
+//                              reports a run signed by any other key; default $MEANING_TRUST
 //     --version                the release, analyzer, record schema and program format
+//     keygen [FILE]            a new Ed25519 key: its secret seed written to FILE (mode 0600, never over a file), or printed
+//                              with the public key when no FILE is given
+//     chain [--require-signed] the branch's chain checked whole: every run's link, every signature, every shard's blobs
+//                              against what the runs recorded; who signed what (JSON); exit 1 unless it holds
 //     put REF [FILE]           compile a source (FILE, or stdin) into the branch's program; prints the version or "unchanged"
 //     get REF                  the source's latest register, with its statement table (JSON)
 //     list                     every source's latest register, one JSON per line
@@ -49,8 +57,8 @@
 
 namespace cli {
 const char* kUsage =
-    "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] COMMAND [ARGS]\n"
-    "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate\n"
+    "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n"
+    "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate | keygen [FILE] | chain [--require-signed]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
     "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
@@ -341,6 +349,37 @@ int verify_capsules(const std::string& path, std::string& out, std::string& err)
   return 0;
 }
 
+// `keygen [FILE]`: a new Ed25519 key. With FILE its seed (64 hex digits) is written there, readable by its owner only, and
+// never over a file that exists; the public key is printed. Without, both are printed.
+int keygen(const std::string& path, std::string& out, std::string& err) {
+  const char* r = store_keygen();
+  if (!r) { err = store_error(); return 1; }
+  const std::string js = r;
+  Parser pj(js);
+  const J k = pj.all();
+  if (path.empty()) { out = js + "\n"; return 0; }
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (fd < 0) { err = "cannot create " + path + (errno == EEXIST ? ": it exists (a key is never overwritten)" : ""); return 1; }
+  const std::string line = k.at("seed").s + "\n";
+  const bool ok = ::write(fd, line.data(), line.size()) == (ssize_t)line.size();
+  if (::close(fd) != 0 || !ok) { err = "cannot write " + path; return 1; }
+  out = "{\"public\":" + jquote(k.at("public").s) + ",\"key\":" + jquote(path) + "}\n";
+  return 0;
+}
+// The writer's key (a file holding the seed, as keygen writes it) and the trusted keys (hex, or a file of them), for one
+// command; empty clears each.
+bool keys(const std::string& key, const std::string& trust, std::string& err) {
+  std::string seed, list = trust;
+  if (!key.empty() && !read_file(key, seed)) { err = "cannot read the key " + key; return false; }
+  if (store_sign_with(seed.c_str()) < 0) { err = key + ": " + store_error(); return false; }
+  if (!trust.empty() && trust.find_first_not_of("0123456789abcdefABCDEF, \t\n") != std::string::npos && !read_file(trust, list)) {
+    err = "cannot read the trusted keys " + trust;
+    return false;
+  }
+  if (store_trust(list.c_str()) < 0) { err = store_error(); return false; }
+  return true;
+}
+
 // Runs one command. `input` reads stdin (only called by commands that take it). Output goes to `out`, a message to `err`;
 // returns the exit status. The store is closed again before returning, so calls can follow each other in one process.
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
@@ -350,15 +389,21 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", synprog " + std::to_string(kSynprogVersion) + ")\n";
     return 0;
   }
+  const char* key_env = getenv("MEANING_KEY");
+  const char* trust_env = getenv("MEANING_TRUST");
+  std::string key = key_env ? key_env : "", trust = trust_env ? trust_env : "";
   while (!args.empty() && args[0].size() > 2 && args[0].compare(0, 2, "--") == 0) {
     const std::string flag = args[0];
-    if (args.size() < 2 || (flag != "--repo" && flag != "--branch" && flag != "--workspace")) { err = "unknown option " + flag + "\n" + kUsage; return 2; }
-    (flag == "--repo" ? repo : flag == "--branch" ? branch : workspace) = args[1];
+    std::string* dst = flag == "--repo" ? &repo : flag == "--branch" ? &branch : flag == "--workspace" ? &workspace : flag == "--key" ? &key : flag == "--trust" ? &trust : nullptr;
+    if (args.size() < 2 || !dst) { err = "unknown option " + flag + "\n" + kUsage; return 2; }
+    *dst = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
   if (args.empty() || args[0] == "help" || args[0] == "--help") { out = kUsage; return args.empty() ? 2 : 0; }
   const std::string cmd = args[0];
   const std::vector<std::string> a(args.begin() + 1, args.end());
+  if (cmd == "keygen" && a.size() <= 1) return keygen(a.empty() ? "" : a[0], out, err);
+  if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
   if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself, with --store
   if (cmd == "verify-capsules") { if (a.size() != 1) { err = "usage: verify-capsules FILE"; return 2; } return verify_capsules(a[0], out, err); }
   auto need = [&](size_t lo, size_t hi) { return a.size() >= lo && a.size() <= hi; };
@@ -410,6 +455,10 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     return give(store_import_end());
   }
   if (cmd == "migrate" && need(0, 0)) return give(store_migrate());
+  if (cmd == "chain" && need(0, 1) && (a.empty() || a[0] == "--require-signed")) {
+    if (give(store_chain_verify(a.empty() ? "" : "{\"require_signed\":true}"))) return 1;
+    return out.compare(0, 10, "{\"ok\":true") == 0 ? 0 : 1;
+  }
   if (cmd == "branches" && need(0, 0)) return give(store_branches());
   if (cmd == "branch" && need(1, 2)) return give(store_branch_create(a[0].c_str(), a.size() > 1 ? a[1].c_str() : ""));
   if (cmd == "delete-branch" && need(1, 1)) { if (store_branch_delete(a[0].c_str()) < 0) { err = store_error(); return 1; } out = "deleted " + a[0] + "\n"; return 0; }

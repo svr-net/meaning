@@ -17,6 +17,7 @@
 #include <git2.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -24,8 +25,10 @@
 
 #include "meaning.cpp"
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
 // Emscripten's in-memory FS (3.1.64) leaves a file replaced by rename() in its name lookup table: once the new file is
 // unlinked, lookups find the old one again. libgit2 updates a ref by renaming its lock file over it, so deleting a branch
 // that had commits failed ("still present") and its name stayed taken. The link step wraps rename (-Wl,--wrap=rename):
@@ -511,9 +514,16 @@ struct Dir {
   std::unordered_map<std::string, size_t> pos;  // each version's run
   size_t shards = 0;                            // the branch's shards (those the next commit opens included)
   uint64_t budget = g_shard_bytes;
+  // The chain (DirBlock in src/synaptic.cpp): whether the last run is a block of it, each run's link, and each shard as the
+  // chain last recorded it (its segments and chain digest).
+  bool chained = false;
+  std::vector<std::string> links;
+  std::map<size_t, syn::DirShard> vouched;
   void learn(const syn::DirRun& r) {
     pos[r.version] = runs.size();
     for (auto& e : r.entries) stored(e.ref, e.shard, e.sha1, e.bytes);
+    if (r.block.has) { chained = true; for (auto& s : r.block.shards) vouched[s.shard] = s; }
+    if (!r.link.empty()) links.push_back(r.link);
     runs.push_back(r);
   }
   void stored(const std::string& ref, size_t shard, const std::string& sha1, uint64_t bytes) {
@@ -554,6 +564,84 @@ bool dir_of(const Layout& L, Dir& d) {
     for (auto& r : d.unwritten) d.learn(r);
   }
   d.shards = std::max(d.shards, L.shards.size());
+  return true;
+}
+
+// ---- the chain ----
+// The writer's Ed25519 key (each run it writes is signed; empty: unsigned) and the public keys trusted to sign runs and
+// native images (raw 32 bytes each). Both outlive store_close: they are the caller's, not the repository's.
+std::string g_sign_seed, g_sign_pub;
+std::set<std::string> g_trust;
+// A shard's chain digest: SHA-256 over its header's SHA-256, then each segment's in turn.
+std::string shard_start(const std::string& header) { return crypto::sha256("meaning shard\n" + crypto::sha256(header)); }
+std::string shard_next(const std::string& d, const std::string& seg) { return crypto::sha256(d + crypto::sha256(seg)); }
+// The chain digest of a shard's header and first n segments as git holds them (their SHA-256s taken in parallel); with
+// `wire`, the program they make too.
+bool shard_digest(const Blobs& b, size_t n, std::string& out, std::string* wire = nullptr) {
+  std::vector<std::string> blobs(n + 1), h(n + 1);
+  if (!read_blob(&b.header, blobs[0])) return false;
+  for (size_t k = 0; k < n; k++) if (!read_blob(&b.segs[k], blobs[k + 1])) return false;
+  actor::parallel_for(n + 1, 1, [&](size_t a, size_t e) { for (size_t i = a; i < e; i++) h[i] = crypto::sha256(blobs[i]); });
+  out = crypto::sha256("meaning shard\n" + h[0]);
+  for (size_t k = 1; k <= n; k++) out = crypto::sha256(out + h[k]);
+  if (wire) {
+    size_t total = 0;
+    for (auto& x : blobs) total += x.size();
+    wire->clear();
+    wire->reserve(total);
+    for (auto& x : blobs) { *wire += x; std::string().swap(x); }
+  }
+  return true;
+}
+// What the chain records for each shard of a layout: its directory's, cached by the directory's tree (unchained: a branch
+// whose directory began before the chain, or has none).
+struct Vouch { std::string tree; bool chained = false; std::map<size_t, syn::DirShard> shards; };
+Vouch g_vouch;
+std::set<std::string> g_vouched_ok;  // shards (their blobs and the digest recorded) already checked in this process
+bool vouch_of(const Layout& L, const Vouch*& out) {
+  static const Vouch none;
+  out = &none;
+  if (!L.index.has) return true;
+  const std::string tree = hexof(&L.index.tree);
+  if (g_vouch.tree != tree) {
+    Dir d;
+    if (!dir_of(L, d)) return false;
+    g_vouch = Vouch();
+    g_vouch.tree = tree;
+    g_vouch.chained = d.chained;
+    g_vouch.shards = d.vouched;
+  }
+  out = &g_vouch;
+  return true;
+}
+// A shard's program, checked against the directory's chain when the branch has one: its blobs must give the chain digest
+// the chain last recorded for it, with as many segments. A shard that was changed, or holds a segment the chain does not
+// vouch for, is refused before anything reads it.
+// With `digest`, the shard's chain digest too (as the chain records it; unchained: taken from its blobs).
+bool read_shard(const Layout& L, size_t k, std::string& wire, std::string* digest = nullptr) {
+  wire.clear();
+  if (digest) digest->clear();
+  if (k >= L.shards.size() || !L.shards[k].has) return true;
+  const Blobs& b = L.shards[k];
+  const Vouch* v = nullptr;
+  if (!vouch_of(L, v)) return false;
+  if (!v->chained) return digest ? shard_digest(b, b.segs.size(), *digest, &wire) : read_program(b, wire);
+  const std::string name = k ? "shard " + std::to_string(k) : "shard 0";
+  auto it = v->shards.find(k);
+  if (it == v->shards.end()) { g_err = name + " is not in the directory's chain (the branch was changed)"; return false; }
+  std::string key = hexof(&b.header);
+  for (auto& o : b.segs) key += hexof(&o);
+  key = cap::sha1_hex(key) + crypto::hex(it->second.digest);
+  if (digest) *digest = it->second.digest;
+  if (g_vouched_ok.count(key)) return read_program(b, wire);
+  if (it->second.segs != b.segs.size()) {
+    g_err = name + " has " + std::to_string(b.segs.size()) + " segments, the directory's chain vouches for " + std::to_string(it->second.segs) + " (the branch was changed)";
+    return false;
+  }
+  std::string dg;
+  if (!shard_digest(b, b.segs.size(), dg, &wire)) return false;
+  if (dg != it->second.digest) { wire.clear(); if (digest) digest->clear(); g_err = name + " does not match the directory's chain: its program was changed"; return false; }
+  g_vouched_ok.insert(key);
   return true;
 }
 
@@ -666,11 +754,48 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
     }
     if (ok && git_treebuilder_insert(nullptr, prog, shard_name(k).c_str(), &sub_id, GIT_FILEMODE_TREE) < 0) ok = false;
   }
-  // The directory: its runs so far, then those not written yet and this commit's.
+  // The directory: its runs so far, then those not written yet and this commit's, a block of the chain. The block records
+  // what each shard the commit adds to holds after it (a genesis: every shard), links to the run before it (a genesis: to
+  // every run before it) and is signed with the writer's key when one is given.
+  syn::DirRun br;
+  std::vector<std::string> links;
+  if (ok && run) {
+    links = d.links;
+    for (auto& r : d.unwritten) links.push_back(crypto::sha256(syn::dir_body(r)));
+    br = *run;
+    syn::DirBlock& b = br.block;
+    b = syn::DirBlock();
+    b.has = true;
+    b.genesis = !d.chained;
+    b.prev = b.genesis ? syn::genesis_prev(links) : links.back();
+    for (size_t k = 0; ok && k < shards; k++) {
+      const ShardAdd* add = added(k);
+      if (!add && !b.genesis) continue;
+      const Blobs* have = k < L.shards.size() && L.shards[k].has ? &L.shards[k] : nullptr;
+      syn::DirShard s;
+      if (have && !b.genesis) {
+        auto it = d.vouched.find(k);
+        if (it == d.vouched.end() || it->second.segs != have->segs.size()) {
+          g_err = "shard " + std::to_string(k) + " holds segments the directory's chain does not vouch for (the branch was changed)";
+          ok = false;
+          break;
+        }
+        s = it->second;
+      } else if (have) {
+        ok = shard_digest(*have, have->segs.size(), s.digest);
+        s.segs = have->segs.size();
+      } else if (add && !add->header.empty()) s.digest = shard_start(add->header);
+      else continue;  // no program in it yet
+      s.shard = (uint32_t)k;
+      if (add) for (auto& sg : add->segs) { s.digest = shard_next(s.digest, sg); s.segs++; }
+      b.shards.push_back(std::move(s));
+    }
+    if (ok && !g_sign_seed.empty()) { b.signer = g_sign_pub; b.sig = crypto::ed25519_sign(g_sign_seed, syn::dir_signed(br)); }
+  }
   if (ok) {
     std::vector<const syn::DirRun*> more;
     for (auto& r : d.unwritten) more.push_back(&r);
-    if (run) more.push_back(run);
+    if (run) more.push_back(&br);
     ShardAdd ix;
     if (!L.index.has) d.wire.clear();
     for (auto* r : more) {
@@ -697,6 +822,12 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
   if (ok && git_commit_create(&cid, g_repo, ref.c_str(), sig, sig, nullptr, msg.c_str(), tree, parents.size(), parents.empty() ? nullptr : const_cast<const git_commit**>(parents.data())) < 0)
     ok = fail("commit") == 0;
   if (ok) out = hexof(&cid);
+  if (ok && run) {  // the chain as committed
+    links.push_back(crypto::sha256(syn::dir_body(br)));
+    d.links = std::move(links);
+    d.chained = true;
+    for (auto& s : br.block.shards) d.vouched[s.shard] = s;
+  }
   git_signature_free(sig);
   git_tree_free(tree);
   for (auto* b : builders) git_treebuilder_free(b);
@@ -765,6 +896,85 @@ bool image_read(const std::string& path, std::string& bytes) {
   if (b) bytes = std::string(blob_view(b));
   git_blob_free(b);
   return b != nullptr;
+}
+// An image is sealed to the program it was compiled from and to this repository: after its bytes comes a seal holding the
+// program's chain digest (its shard's, as the chain records it), SHA-256 of the image's bytes (a tree of 1 MiB leaves, taken
+// in parallel), an HMAC-SHA256 of both and the image's key under this repository's own key (.git/meaning/image.key: random,
+// readable by its owner only, never committed or pushed), and, when the writer has a signing key, its Ed25519 signature of
+// the same. An image is loaded only when the seal's digest is the program's, its bytes hash to the seal's, and the MAC
+// checks under this repository's key or the signature is a trusted key's: an image written elsewhere, or changed, or of a
+// program the chain does not vouch for, is replayed instead (the images' ref can be fetched, so it is not trusted as such).
+// seal: digest(32) tree(32) flags(1: 1 MAC, 2 signed) [mac(32)] [signer(32) sig(64)] length(4, LE) "MSL1".
+const char kSealMagic[] = "MSL1";
+std::string image_message(const std::string& key, const std::string& digest, const std::string& tree) {
+  return "meaning native image\n" + key + "\n" + digest + tree;
+}
+// This repository's image key (32 bytes); created when missing and `create`. "" when there is none.
+std::string local_image_key(bool create) {
+  const std::string dir = std::string(git_repository_path(g_repo)) + "meaning", path = dir + "/image.key";
+  std::string hexk;
+  FILE* f = fopen(path.c_str(), "rb");
+  if (f) {
+    char b[128];
+    const size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    hexk.assign(b, n);
+    while (!hexk.empty() && (hexk.back() == '\n' || hexk.back() == '\r')) hexk.pop_back();
+    const std::string k = crypto::unhex(hexk);
+    return k.size() == 32 ? k : std::string();
+  }
+  if (!create) return "";
+  const std::string k = crypto::random_bytes(32);
+  if (k.size() != 32) return "";
+  mkdir(dir.c_str(), 0700);
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (fd < 0) return errno == EEXIST ? local_image_key(false) : std::string();
+  const std::string line = crypto::hex(k) + "\n";
+  const bool ok = ::write(fd, line.data(), line.size()) == (ssize_t)line.size();
+  if (::close(fd) != 0 || !ok) { unlink(path.c_str()); return ""; }
+  return k;
+}
+// Appends the seal of the image `bytes` of the program `digest`, stored as compiler/<key>. false: no key to seal it with.
+bool seal_image(std::string& bytes, const std::string& key, const std::string& digest) {
+  const std::string mk = local_image_key(true);
+  if (mk.empty() || digest.size() != 32) return false;
+  const std::string tree = crypto::sha256_tree(bytes.data(), bytes.size()), m = image_message(key, digest, tree);
+  std::string seal = digest + tree;
+  seal += (char)(1 | (g_sign_seed.empty() ? 0 : 2));
+  seal += crypto::hmac256(mk, m);
+  if (!g_sign_seed.empty()) seal += g_sign_pub + crypto::ed25519_sign(g_sign_seed, m);
+  const uint32_t n = (uint32_t)seal.size();
+  for (int i = 0; i < 4; i++) seal += (char)(n >> (8 * i));
+  bytes += seal + kSealMagic;
+  return true;
+}
+// The image a sealed blob holds, when its seal says it is of the program `digest` and checks (see above); else why not.
+bool unseal_image(std::string_view blob, const std::string& key, const std::string& digest, std::string_view& image, std::string& why) {
+  why = "an unsealed native image";
+  if (blob.size() < 8 || blob.compare(blob.size() - 4, 4, kSealMagic) != 0) return false;
+  uint32_t n = 0;
+  for (int i = 0; i < 4; i++) n |= (uint32_t)(unsigned char)blob[blob.size() - 8 + i] << (8 * i);
+  if (n < 65 || n > blob.size() - 8) return false;
+  const std::string seal(blob.substr(blob.size() - 8 - n, n));
+  const unsigned flags = (unsigned char)seal[64];
+  if (n != 65 + (flags & 1 ? 32 : 0) + (flags & 2 ? 96 : 0) || !(flags & 3) || (flags & ~3u)) { why = "a damaged native image seal"; return false; }
+  image = blob.substr(0, blob.size() - 8 - n);
+  if (seal.compare(0, 32, digest) != 0 || digest.size() != 32) { why = "a native image of a program the chain does not vouch for"; return false; }
+  const std::string tree = crypto::sha256_tree(image.data(), image.size());
+  if (seal.compare(32, 32, tree) != 0) { why = "a native image that was changed"; return false; }
+  const std::string m = image_message(key, digest, tree);
+  bool ok = false;
+  if (flags & 1) {
+    const std::string mk = local_image_key(false);
+    ok = !mk.empty() && crypto::hmac256(mk, m) == seal.substr(65, 32);
+  }
+  if (!ok && (flags & 2)) {
+    const size_t at = 65 + (flags & 1 ? 32 : 0);
+    const std::string signer = seal.substr(at, 32);
+    ok = (g_trust.count(signer) || signer == g_sign_pub) && crypto::ed25519_verify(signer, m, seal.substr(at + 32, 64));
+  }
+  if (!ok) { why = "a native image written elsewhere (not this repository's, nor signed by a trusted key)"; return false; }
+  return true;
 }
 // Adler-32, zlib's trailer.
 uint32_t adler32_of(const char* p, size_t n, uint32_t a = 1) {
@@ -891,6 +1101,14 @@ bool native_write(const std::string& key, const std::string& bytes, const std::s
   git_tree_free(old);
   return ok;
 }
+// A shard's chain digest: as the chain records it for as many segments as it holds, else taken from its blobs.
+bool program_digest(const Layout& L, size_t k, std::string& digest) {
+  const Vouch* v = nullptr;
+  if (!vouch_of(L, v)) return false;
+  auto it = v->shards.find(k);
+  if (v->chained && it != v->shards.end() && it->second.segs == L.shards[k].segs.size()) { digest = it->second.digest; return true; }
+  return shard_digest(L.shards[k], L.shards[k].segs.size(), digest);
+}
 // Writes the image of the held compiler, when it holds the program of a shard some branch's head has and no image of it is
 // stored. Quiet: an image not written is a replay later, nothing else.
 void tip_save() {
@@ -908,7 +1126,9 @@ void tip_save() {
   git_commit_free(c);
   if (!key.empty()) {
     const std::set<std::string> live = live_images();
-    if (live.count(key) && img::save_grower(g_tip.g, bytes, why)) native_write(key, bytes, live);
+    std::string digest;
+    if (live.count(key) && program_digest(L, g_tip.shard, digest) && img::save_grower(g_tip.g, bytes, why) && seal_image(bytes, key, digest))
+      native_write(key, bytes, live);
   }
   g_err = err;
 }
@@ -920,10 +1140,12 @@ bool tip_at(const git_commit* head, const Layout& L, size_t shard) {
   g_tip.shard = shard;
   if (shard >= L.shards.size() || !L.shards[shard].has) g_tip.g.begin(store_opt());
   else {
-    std::string wire, why;
-    if (!read_program(L.shards[shard], wire)) return false;
-    git_blob* ib = g_images ? image_blob("compiler/" + image_key(L.shards[shard])) : nullptr;
-    const bool lg = ib && img::load_grower(blob_view(ib), std::move(wire), g_tip.g, why);
+    std::string wire, why, digest;
+    if (!read_shard(L, shard, wire, g_images ? &digest : nullptr)) return false;
+    const std::string key = image_key(L.shards[shard]);
+    git_blob* ib = g_images ? image_blob("compiler/" + key) : nullptr;
+    std::string_view image;
+    const bool lg = ib && unseal_image(blob_view(ib), key, digest, image, why) && img::load_grower(image, std::move(wire), g_tip.g, why);
     git_blob_free(ib);
     if (lg) {
       g_tip.saved = true;
@@ -983,7 +1205,7 @@ bool program_at(const std::string& at, std::string& wire, std::string& commit_he
   if (shards) *shards = L.shards.size();
   if (!L.has) return true;
   if (shard >= L.shards.size()) { g_err = "no shard " + std::to_string(shard) + " (the branch has " + std::to_string(L.shards.size()) + ")"; return false; }
-  return read_program(L.shards[shard], wire);
+  return read_shard(L, shard, wire);
 }
 // The registers of the shard that holds `ref` at the branch's head (none when no shard does).
 bool shard_sources(const std::string& ref, syn::State& st) {
@@ -995,7 +1217,7 @@ bool shard_sources(const std::string& ref, syn::State& st) {
   const Dir::At* at = d.find(ref);
   if (!at || at->shard >= L.shards.size()) return true;
   std::string wire;
-  return read_program(L.shards[at->shard], wire) && sources_of(wire, st);
+  return read_shard(L, at->shard, wire) && sources_of(wire, st);
 }
 
 // Stores `raw` as the source of `ref` on the current branch: analysed in memory, compiled into one segment of the shard it
@@ -1228,7 +1450,7 @@ bool cite_register(const std::string& ref, const std::string& version, const std
     const Dir::At* at = g_cite_at.d.find(ref);
     if (!at || at->shard >= g_cite_at.L.shards.size()) continue;
     const Blobs& shard = g_cite_at.L.shards[at->shard];
-    auto load = [&](std::string& wire) { return read_program(shard, wire); };
+    auto load = [&](std::string& wire) { return read_shard(g_cite_at.L, at->shard, wire); };
     if (syn::register_cite(key + ":" + std::to_string(at->shard), load, ref, version, id, token, json, verified)) return true;
   }
   return false;
@@ -1252,6 +1474,8 @@ int store_open(const char* path) {
 
 void store_close() {
   tip_save();
+  g_vouch = Vouch();
+  g_vouched_ok.clear();
   iter_reset();
   v1::g_vi = v1::VersionIndex();
   g_tip = Tip();
@@ -1381,7 +1605,7 @@ const char* store_reason_load() {
   for (size_t k = 0; k < L.shards.size(); k++) {  // a shard at a time; then every table in the order its version was committed
     std::string wire;
     syn::State st;
-    if (!read_program(L.shards[k], wire) || !sources_of(wire, st)) return nullptr;
+    if (!read_shard(L, k, wire) || !sources_of(wire, st)) return nullptr;
     if (!syn::knowledge_records(st, false, recs, why)) { g_err = why; return nullptr; }
   }
   if (L.shards.size() > 1)
@@ -1408,7 +1632,7 @@ int store_list_begin() {
   for (size_t k = 0; k < L.shards.size(); k++) {
     std::string wire;
     syn::State st;
-    if (!read_program(L.shards[k], wire) || !sources_of(wire, st)) return -1;
+    if (!read_shard(L, k, wire) || !sources_of(wire, st)) return -1;
     std::map<std::string, const syn::Item*> latest;
     each_register(st, [&](const std::string&, const syn::Item& it) { latest[ref_of(it.ops[0])] = &it; });
     for (auto& kv : latest) rows[kv.first] = syn::register_json(*kv.second, false);
@@ -1550,7 +1774,7 @@ bool whatif(const std::string& name, WhatIf& w) {
       if (k >= w.pt.L.shards.size()) continue;
       std::string wire;
       syn::State st, picked;
-      if (!read_program(w.pt.L.shards[k], wire) || !sources_of(wire, st)) return false;
+      if (!read_shard(w.pt.L, k, wire) || !sources_of(wire, st)) return false;
       each_register(st, [&](const std::string& key, const syn::Item& it) {
         if (since.count(it.ops[0].s[1]) && changed.count(ref_of(it.ops[0]))) picked.emplace(key, it);
       });
@@ -1710,7 +1934,7 @@ const char* store_merge(const char* branch, int force) {
       syn::State full;
       std::map<std::string, std::string> last;  // ref -> the key of its latest register in the shard
       std::vector<syn::Grower::RegIn> regs;
-      ok = k < w.pt.L.shards.size() && read_program(w.pt.L.shards[k], wire) && state_of(wire, full);
+      ok = k < w.pt.L.shards.size() && read_shard(w.pt.L, k, wire) && state_of(wire, full);
       wire.clear();
       if (!ok) break;
       each_register(full, [&](const std::string& key, const syn::Item& it) { const std::string r = ref_of(it.ops[0]); if (refs.count(r)) last[r] = key; });
@@ -1831,7 +2055,7 @@ const char* syn_import(const std::string& data) {
   if (L.shards.size() > 1) { git_commit_free(head); g_err = "the branch has " + std::to_string(L.shards.size()) + " shards: a program is imported into a branch of one (merge it through a branch instead)"; return nullptr; }
   std::string have;
   Dir d;
-  const bool read = (L.shards.empty() || read_program(L.shards[0], have)) && dir_of(L, d);
+  const bool read = (L.shards.empty() || read_shard(L, 0, have)) && dir_of(L, d);
   if (!read) { git_commit_free(head); return nullptr; }
   size_t from = L.shards.empty() ? 0 : L.shards[0].segs.size();
   const bool extends = have.empty() || (wire.size() >= have.size() && wire.compare(0, have.size(), have) == 0);
@@ -1879,7 +2103,7 @@ std::string syn_verify(const std::string& data) {
   for (size_t k = 0; k < L.shards.size(); k++) {
     std::string have;
     syn::Container b;
-    if (!read_program(L.shards[k], have)) return "{\"error\":" + jquote(g_err) + "}";
+    if (!read_shard(L, k, have)) return "{\"error\":" + jquote(g_err) + "}";
     if (!have.empty() && !syn::unframe(have, b, why, false, false)) return "{\"error\":" + jquote(why) + "}";
     size_t n = 0;
     const bool same_header = !have.empty() && wire.compare(0, 12, have, 0, 12) == 0;
@@ -1935,7 +2159,7 @@ const char* store_synprog_export(const char* spec) {
   const double sd = js.t == 'd' ? js.d : 0;
   if (sd < 0 || sd != (double)(size_t)sd || (size_t)sd >= L.shards.size()) { g_err = "no shard " + num(sd) + " (the branch has " + std::to_string(L.shards.size()) + ")"; return nullptr; }
   const size_t shard = (size_t)sd;
-  if (!read_program(L.shards[shard], wire)) return nullptr;
+  if (!read_shard(L, shard, wire)) return nullptr;
   syn::Shape sh;
   if (!syn::shape_of(wire, sh, why)) { g_err = why; return nullptr; }
   const std::string tel = syn::telemetry(wire, sh, nullptr), env = syn::envelope(wire, tel, sh.c.profile);
@@ -2046,5 +2270,154 @@ const char* store_migrate() {
   return ret("{\"versions\":" + std::to_string(versions) + ",\"commits\":" + std::to_string(commits) + ",\"head\":" + q(last) + ",\"bytes\":" + std::to_string(total) +
              ",\"shards\":" + std::to_string(bytes.size()) +
              ",\"from\":" + q(from) + "}");
+}
+}  // extern "C"
+
+// ---- the chain: the writer's key, trust and verification ----
+namespace {
+std::string trimmed(const char* s) {
+  std::string x = s ? s : "";
+  const size_t a = x.find_first_not_of(" \t\r\n"), z = x.find_last_not_of(" \t\r\n");
+  return a == std::string::npos ? "" : x.substr(a, z - a + 1);
+}
+// The chain digests of a shard's header and every segment in turn, as git holds them (out[n]: after n segments).
+bool shard_chain(const Blobs& b, std::vector<std::string>& out) {
+  out.clear();
+  std::string blob;
+  if (!read_blob(&b.header, blob)) return false;
+  out.push_back(shard_start(blob));
+  for (auto& o : b.segs) {
+    if (!read_blob(&o, blob)) return false;
+    out.push_back(shard_next(out.back(), blob));
+  }
+  return true;
+}
+}  // namespace
+
+extern "C" {
+// Signs every directory run this process writes from now on with the Ed25519 key whose seed is `seed_hex` (64 hex digits);
+// "" or NULL: runs are unsigned. Returns 0, or -1 for a key that is not 64 hex digits.
+int store_sign_with(const char* seed_hex) {
+  const std::string h = trimmed(seed_hex);
+  if (h.empty()) { g_sign_seed.clear(); g_sign_pub.clear(); return 0; }
+  const std::string seed = crypto::unhex(h);
+  if (seed.size() != 32) { g_err = "a signing key is 64 hex digits (an Ed25519 seed)"; return -1; }
+  g_sign_seed = seed;
+  g_sign_pub = crypto::ed25519_public(seed);
+  return 0;
+}
+// The public key runs are signed with, in hex ("" when they are unsigned).
+const char* store_signer() { return ret(crypto::hex(g_sign_pub)); }
+// The public keys (hex, separated by commas, spaces or newlines) trusted to sign directory runs and native images; "" trusts
+// none but the writer's own. Returns 0, or -1 (and trusts none) for a key that is not 64 hex digits.
+int store_trust(const char* keys) {
+  g_trust.clear();
+  std::string k;
+  const std::string s = (keys ? keys : std::string()) + ",";
+  for (char c : s) {
+    if (c != ',' && c != ' ' && c != '\n' && c != '\t' && c != '\r') { k += c; continue; }
+    if (k.empty()) continue;
+    const std::string pk = crypto::unhex(k);
+    if (pk.size() != 32) { g_trust.clear(); g_err = "a trusted key is 64 hex digits (an Ed25519 public key): " + k; return -1; }
+    g_trust.insert(pk);
+    k.clear();
+  }
+  return 0;
+}
+// A new Ed25519 key: {"seed": its 64 hex digits (secret: what store_sign_with takes), "public": 64 hex digits}.
+const char* store_keygen() {
+  const std::string seed = crypto::random_bytes(32);
+  if (seed.size() != 32) { g_err = "no random source"; return nullptr; }
+  return ret("{\"seed\":" + q(crypto::hex(seed)) + ",\"public\":" + q(crypto::hex(crypto::ed25519_public(seed))) + "}");
+}
+// Checks the current branch's chain whole: each run's link to the one before it (the directory is read with them checked),
+// each signature, and every shard's blobs against every chain digest a run recorded for them, the last one with as many
+// segments as the shard holds. opts (JSON, optional): require_signed (every run signed: none before the chain began). With trusted keys (store_trust,
+// and the writer's own), a run signed by another key is a problem too. Returns {ok, root (the last run's link), runs,
+// chain_from (the genesis run, from 1; 0: no chain yet), signed, unsigned (runs: either), signers [{key, runs, trusted}], shards,
+// segments, problems}, or NULL (store_error) when the branch cannot be read.
+const char* store_chain_verify(const char* opts) {
+  if (!g_repo) { g_err = "store not open"; return nullptr; }
+  bool require_signed = false;
+  const std::string text = opts ? opts : "";
+  if (!trimmed(opts).empty()) {
+    Parser p(text);
+    const J o = p.all();
+    if (!p.ok || o.t != 'o') { g_err = "chain verify: options are a JSON object"; return nullptr; }
+    require_signed = o.at("require_signed").t == 'b' && o.at("require_signed").d;
+  }
+  git_commit* head = nullptr;
+  git_tree* tree = nullptr;
+  Layout L;
+  if (branch_at(&head, &tree, L) < 0) return nullptr;
+  git_tree_free(tree);
+  git_commit_free(head);
+  std::vector<std::string> problems;
+  Dir d;
+  const bool read = dir_of(L, d);
+  if (!read) problems.push_back(g_err);
+  std::set<std::string> trusted = g_trust;
+  if (!g_sign_pub.empty()) trusted.insert(g_sign_pub);
+  size_t chain_from = 0, nsigned = 0, nunsigned = 0, segments = 0;
+  std::map<std::string, std::pair<size_t, bool>> signers;  // key -> runs, trusted
+  std::map<size_t, std::vector<std::pair<size_t, syn::DirShard>>> records;  // shard -> (run, what it recorded), in order
+  for (size_t i = 0; read && i < d.runs.size(); i++) {
+    const syn::DirRun& r = d.runs[i];
+    const syn::DirBlock& b = r.block;
+    const std::string name = "run " + std::to_string(i + 1) + " (version " + r.version + ")";
+    if (!b.has) {
+      nunsigned++;
+      if (require_signed) problems.push_back(name + " is before the chain began: not signed");
+      continue;
+    }
+    if (b.genesis) chain_from = i + 1;
+    for (auto& s : b.shards) records[s.shard].push_back({i + 1, s});
+    if (b.sig.empty()) {
+      nunsigned++;
+      if (require_signed) problems.push_back(name + " is not signed");
+      continue;
+    }
+    if (!crypto::ed25519_verify(b.signer, syn::dir_signed(r), b.sig)) { problems.push_back(name + ": its signature does not verify (the run was changed, or forged)"); continue; }
+    nsigned++;
+    const bool ok = trusted.count(b.signer) > 0;
+    auto& sg = signers[b.signer];
+    sg.first++;
+    sg.second = ok;
+    if (!trusted.empty() && !ok) problems.push_back(name + " is signed by a key not trusted: " + crypto::hex(b.signer));
+  }
+  if (read && d.chained) {
+    for (size_t k = 0; k < L.shards.size(); k++) {
+      if (!L.shards[k].has) continue;
+      const std::string name = "shard " + std::to_string(k);
+      auto it = records.find(k);
+      if (it == records.end()) { problems.push_back(name + " is not in the chain"); continue; }
+      std::vector<std::string> chain;
+      if (!shard_chain(L.shards[k], chain)) { problems.push_back(name + ": " + g_err); continue; }
+      segments += chain.size() - 1;
+      for (auto& rec : it->second) {
+        if (rec.second.segs >= chain.size()) {
+          problems.push_back(name + ": run " + std::to_string(rec.first) + " records " + std::to_string(rec.second.segs) + " segments, the shard holds " + std::to_string(chain.size() - 1));
+          break;
+        }
+        if (chain[rec.second.segs] != rec.second.digest) {
+          problems.push_back(name + ": its first " + std::to_string(rec.second.segs) + " segments are not those run " + std::to_string(rec.first) + " recorded (the program was changed)");
+          break;
+        }
+      }
+      if (it->second.back().second.segs + 1 < chain.size())
+        problems.push_back(name + " holds " + std::to_string(chain.size() - 1 - it->second.back().second.segs) + " segments after the chain's last record of it");
+    }
+    for (auto& kv : records)
+      if (kv.first >= L.shards.size() || !L.shards[kv.first].has) problems.push_back("shard " + std::to_string(kv.first) + " is in the chain but not in the branch");
+  }
+  std::string sj = "[";
+  for (auto& kv : signers)
+    sj += std::string(sj.size() > 1 ? "," : "") + "{\"key\":" + q(crypto::hex(kv.first)) + ",\"runs\":" + std::to_string(kv.second.first) +
+          ",\"trusted\":" + (trusted.empty() ? "null" : kv.second.second ? "true" : "false") + "}";
+  sj += "]";
+  return ret("{\"ok\":" + std::string(problems.empty() ? "true" : "false") + ",\"root\":" + q(d.links.empty() || !d.chained ? "" : crypto::hex(d.links.back())) +
+             ",\"runs\":" + std::to_string(d.runs.size()) + ",\"chain_from\":" + std::to_string(chain_from) + ",\"signed\":" + std::to_string(nsigned) +
+             ",\"unsigned\":" + std::to_string(nunsigned) + ",\"signers\":" + sj + ",\"shards\":" + std::to_string(L.shards.size()) +
+             ",\"segments\":" + std::to_string(segments) + ",\"problems\":" + jarr(problems) + "}");
 }
 }  // extern "C"

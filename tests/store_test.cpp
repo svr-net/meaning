@@ -1419,6 +1419,17 @@ TEST("store: shards: past its budget a branch keeps its sources in shard program
   rm(one); rm(many);
 }
 
+// ---- the chain ----
+J chain(const std::string& opts = "") { const char* p = store_chain_verify(opts.c_str()); return p ? parse(p) : str("error: " + err()); }
+std::string problems(const J& v) { std::string o; for (auto& p : at(v, "problems").a) o += p.s + "\n"; return o; }
+// The branch's directory runs, as read (the store open).
+std::vector<syn::DirRun> dir_runs() {
+  Layout L;
+  std::string head;
+  Dir d;
+  if (!layout_at("", L, head) || !dir_of(L, d)) return {};
+  return d.runs;
+}
 TEST("store: shards: a store written before its directory reads its sources from shard 0, and its next commit writes the directory whole") {
   const std::string d = tmp("meaning-no-dir-");
   OK(open(d), err());
@@ -1438,6 +1449,9 @@ TEST("store: shards: a store written before its directory reads its sources from
   OK(is_id(put("d", "Service d depends on Service Z.")));
   EQN(lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog/index")).size(), 5);  // the three versions before it, then its own
   EQN(log("a").size(), 1); EQN(list().size(), 4);
+  // Its own run is the chain's genesis: it links to the three before it and records shard 0 whole.
+  const J v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "runs"), 4); EQN(D(v, "chain_from"), 4); EQN(D(v, "segments"), 4);
   close();
   GIT(d, "fsck", "--strict");
   // The directory is a .synprog of its own profile: no program of meanings, so it is neither run nor imported.
@@ -1540,6 +1554,331 @@ TEST("store: native images: a write resumes its shard from the compiler's image 
   EQS(GIT(on, "rev-parse", "HEAD"), GIT(off, "rev-parse", "HEAD"));
   GIT(on, "fsck", "--strict");
   close(); rm(on); rm(off);
+}
+// A commit on HEAD whose synprog/<sub> holds `blobs` (name, blob id) in place of its blobs ("" for shard 0's own, beside the
+// other shards' trees); the store closed. false: a git command failed.
+bool retree(const std::string& dir, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& blobs, const std::string& msg) {
+  const std::string t = tmp("meaning-retree-");
+  std::string mk;
+  for (auto& [n, o] : blobs) mk += "100644 blob " + o + "\t" + n + "\n";
+  write_file(t + "/tree", mk);
+  std::string sh = "cd " + shq(dir) + " && ";
+  if (sub.empty()) sh += "p=$( (git ls-tree HEAD:synprog | grep '^040000'; cat " + shq(t + "/tree") + ") | git mktree)";
+  else
+    sh += "s=$(git mktree < " + shq(t + "/tree") + ") && p=$( (git ls-tree HEAD:synprog | awk -F'\\t' '$2 != \"" + sub + "\"'; printf '040000 tree %s\\t" + sub +
+          "\\n' $s) | git mktree)";
+  sh += " && r=$(printf '040000 tree %s\\tsynprog\\n' $p | git mktree) && c=$(git -c user.name=e2e -c user.email=e2e@localhost commit-tree $r -p HEAD -m " + shq(msg) +
+        ") && git update-ref HEAD $c";
+  const bool ok = system(sh.c_str()) == 0;
+  rm(t);
+  return ok;
+}
+// The blob id of `bytes`, written into dir's objects.
+std::string blob(const std::string& dir, const std::string& bytes) {
+  const std::string t = tmp("meaning-blob-");
+  write_file(t + "/b", bytes);
+  const std::string id = GIT(dir, "hash-object", "-w", t + "/b");
+  rm(t);
+  return id;
+}
+// A directory of `runs` as blobs (header, then a segment per run), each link as `runs` have it.
+std::vector<std::pair<std::string, std::string>> dir_blobs(const std::string& dir, const std::vector<syn::DirRun>& runs) {
+  std::string w, why;
+  std::vector<std::pair<std::string, std::string>> v;
+  for (auto& r : runs) {
+    const size_t before = w.size();
+    OK(syn::dir_append(w, r, why), why);
+    v.push_back({seg_name(v.size() + 1), blob(dir, w.substr(before == 0 ? 12 : before))});
+  }
+  v.push_back({"header", blob(dir, w.substr(0, 12))});
+  return v;
+}
+// Each block's prev made the link of the run before it (a genesis: of every run before it), as a writer that changed a run
+// and relinked the rest would.
+void relink(std::vector<syn::DirRun>& runs) {
+  std::vector<std::string> links;
+  for (auto& r : runs) {
+    if (r.block.has) r.block.prev = r.block.genesis ? syn::genesis_prev(links) : links.back();
+    links.push_back(crypto::sha256(syn::dir_body(r)));
+  }
+}
+TEST("store: chain: each directory run links to the run before it by SHA-256 and records the chain digest of every shard its commit added to, signed with the writer's Ed25519 key; a changed blob, run or signature, an untrusted signer, and a shard grown or cut past its record are found; an older store's next commit begins the chain; meaning-cli keygen, --key, --trust, chain") {
+  const std::string d = tmp("meaning-chain-");
+  g_shard_bytes = 1;  // each new source a shard of its own
+  OK(open(d), err());
+  for (const char* r : {"a", "b", "c"}) OK(is_id(put(r, std::string("Service ") + r + " depends on Ledger DB.")), r);
+  // Three runs, the first the genesis; three shards, each recorded by the run that began it.
+  J v = chain();
+  EQ(at(v, "ok"), "true", jstr(v));
+  EQN(D(v, "runs"), 3); EQN(D(v, "chain_from"), 1); EQN(D(v, "signed"), 0); EQN(D(v, "unsigned"), 3); EQN(D(v, "shards"), 3); EQN(D(v, "segments"), 3);
+  OK(re(S(v, "root"), "^[0-9a-f]{64}$"), S(v, "root"));
+  auto runs = dir_runs();
+  EQN(runs.size(), 3);
+  OK(runs[0].block.genesis && runs[0].block.prev == std::string(32, '\0'));
+  for (size_t i = 0; i < 3; i++) { EQN(runs[i].block.shards.size(), 1); EQN(runs[i].block.shards[0].shard, i); EQN(runs[i].block.shards[0].segs, 1); }
+  EQS(runs[1].block.prev, runs[0].link); EQS(runs[2].block.prev, runs[1].link);
+  EQS(S(v, "root"), crypto::hex(runs[2].link));
+  // Signed: the writer's key signs its runs; its own key is trusted.
+  const J k1 = parse(out(store_keygen())), k2 = parse(out(store_keygen()));
+  OK(re(S(k1, "seed"), "^[0-9a-f]{64}$") && re(S(k1, "public"), "^[0-9a-f]{64}$") && S(k1, "seed") != S(k2, "seed"), jstr(k1));
+  EQN(store_sign_with(S(k1, "seed").c_str()), 0);
+  EQS(std::string(store_signer()), S(k1, "public"));
+  OK(is_id(put("a", "Service a depends on Ledger DB. Service a uses Cache.")));
+  EQN(store_sign_with(""), 0); EQS(std::string(store_signer()), "");
+  v = chain();
+  EQ(at(v, "ok"), "true", jstr(v));
+  EQN(D(v, "signed"), 1); EQN(D(v, "unsigned"), 3); EQN(at(v, "signers").a.size(), 1);
+  EQS(S(at(v, "signers").a[0], "key"), S(k1, "public")); EQN(D(at(v, "signers").a[0], "runs"), 1); EQ(at(at(v, "signers").a[0], "trusted"), "null");
+  const std::string root4 = S(v, "root");
+  OK(root4 != crypto::hex(runs[2].link));
+  v = chain("{\"require_signed\":true}");
+  EQ(at(v, "ok"), "false"); EQN(at(v, "problems").a.size(), 3, problems(v));
+  OK(re(problems(v), "^run 1 \\(version [0-9a-f]{40}\\) is not signed"), problems(v));
+  // Trust: a run signed by another key is a problem; the signer's key trusted, none is.
+  EQN(store_trust(S(k2, "public").c_str()), 0);
+  v = chain();
+  EQ(at(v, "ok"), "false"); EQ(at(at(v, "signers").a[0], "trusted"), "false");
+  OK(re(problems(v), ("run 4 .* is signed by a key not trusted: " + S(k1, "public")).c_str()), problems(v));
+  EQN(store_trust((S(k2, "public") + ", " + S(k1, "public")).c_str()), 0);
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQ(at(at(v, "signers").a[0], "trusted"), "true");
+  EQN(store_trust("12ab"), -1); OK(re(err(), "64 hex digits"), err());
+  EQN(store_sign_with("not a key"), -1);
+  EQN(store_trust(""), 0);
+  runs = dir_runs();
+  EQN(runs.size(), 4);
+  OK(!runs[3].block.genesis && runs[3].block.shards.size() == 1 && runs[3].block.shards[0].shard == 0 && runs[3].block.shards[0].segs == 2);
+  EQN(runs[3].block.signer.size(), 32); EQN(runs[3].block.sig.size(), 64);
+  OK(crypto::ed25519_verify(runs[3].block.signer, syn::dir_signed(runs[3]), runs[3].block.sig));
+  const auto rows = source_rows(list());
+  close();
+  const std::string good = GIT(d, "rev-parse", "HEAD");
+  auto restore = [&]() { GIT(d, "update-ref", "HEAD", good); };
+  auto oid = [&](const std::string& path) { return GIT(d, "rev-parse", "HEAD:synprog/" + path); };
+  auto reads = [&]() { OK(open(d), err()); const int rc = store_list_begin(); while (rc == 0 && store_next()) {} return rc == 0 ? std::string("ok") : err(); };
+  // A shard's segment replaced by another shard's: each is a well-formed program (the same header, its own CRC and FNV
+  // chain), so only the SHA-256 chain tells them apart. Reads and writes refuse it; verify names the run it contradicts.
+  OK(retree(d, "s0001", {{"header", oid("s0001/header")}, {"00000001.seg", oid("s0002/00000001.seg")}}, "swap"));
+  OK(re(reads(), "shard 1 does not match the directory's chain: its program was changed"), err());
+  OK(starts(put("b", "Service b depends on Ledger DB v2."), "error: shard 1 does not match"), err());
+  v = chain();
+  EQ(at(v, "ok"), "false"); OK(re(problems(v), "^shard 1: its first 1 segments are not those run 2 recorded"), problems(v));
+  close(); restore();
+  EQS(reads(), "ok");
+  close();
+  // A segment more than the chain recorded, and one fewer (a shard rolled back).
+  OK(retree(d, "s0002", {{"header", oid("s0002/header")}, {"00000001.seg", oid("s0002/00000001.seg")}, {"00000002.seg", oid("s0001/00000001.seg")}}, "grow"));
+  OK(re(reads(), "shard 2 has 2 segments, the directory's chain vouches for 1"), err());
+  v = chain();
+  OK(re(problems(v), "shard 2 holds 1 segments after the chain's last record of it"), problems(v));
+  close(); restore();
+  OK(retree(d, "", {{"header", oid("header")}, {"00000001.seg", oid("00000001.seg")}}, "cut"));
+  OK(re(reads(), "shard 0 has 1 segments, the directory's chain vouches for 2"), err());
+  v = chain();
+  OK(re(problems(v), "shard 0: run 4 records 2 segments, the shard holds 1"), problems(v));
+  close(); restore();
+  // A run changed: the next run's link is broken, so nothing reads the branch.
+  OK(open(d), err());
+  runs = dir_runs();
+  close();
+  auto forged = runs;
+  forged[1].entries[0].sha1 = std::string(40, 'f');
+  OK(retree(d, "index", dir_blobs(d, forged), "changed run"));
+  OK(re(reads(), "directory run 3: its link to the run before it is broken \\(the directory was changed\\)"), err());
+  v = chain();
+  EQ(at(v, "ok"), "false"); OK(re(problems(v), "link to the run before it is broken"), problems(v));
+  close(); restore();
+  // Changed and relinked: the runs read, but the signed run after it signed the old link; the root differs too.
+  forged = runs;
+  forged[1].entries[0].sha1 = std::string(40, 'f');
+  relink(forged);
+  OK(retree(d, "index", dir_blobs(d, forged), "relinked"));
+  EQS(reads(), "ok");
+  v = chain();
+  EQ(at(v, "ok"), "false"); OK(re(problems(v), "^run 4 \\(version [0-9a-f]{40}\\): its signature does not verify"), problems(v));
+  OK(S(v, "root") != root4);
+  close(); restore();
+  // The signed run itself changed, its signature kept: forged.
+  forged = runs;
+  forged[3].entries[0].bytes += 1;
+  OK(retree(d, "index", dir_blobs(d, forged), "forged"));
+  EQS(reads(), "ok");
+  OK(re(problems(chain()), "^run 4 .*: its signature does not verify"), problems(chain()));
+  close(); restore();
+  // A run outside the chain after it began, a second genesis, a block before the genesis: refused when read.
+  for (const auto& [what, edit] : std::vector<std::pair<std::string, std::function<void(std::vector<syn::DirRun>&)>>>{
+           {"outside the chain, after it began", [](std::vector<syn::DirRun>& r) { r[2].block = syn::DirBlock(); }},
+           {"a second genesis", [](std::vector<syn::DirRun>& r) { r[2].block.genesis = true; }},
+           {"a block before the chain's genesis", [](std::vector<syn::DirRun>& r) { r[0].block = syn::DirBlock(); r[1].block.genesis = false; }}}) {
+    forged = runs;
+    edit(forged);
+    if (what != "a block before the chain's genesis") relink(forged);
+    OK(retree(d, "index", dir_blobs(d, forged), what));
+    OK(re(reads(), what.c_str()), what + ": " + err());
+    close(); restore();
+  }
+  EQS(reads(), "ok");
+  EQS(joined(source_rows(list())), joined(rows));
+  close();
+  // A store whose directory was written before the chain: it reads as it is (unchained); its next commit is the genesis,
+  // linked to every run before it, and records every shard.
+  forged = runs;
+  for (auto& r : forged) r.block = syn::DirBlock();
+  OK(retree(d, "index", dir_blobs(d, forged), "before the chain"));
+  EQS(reads(), "ok");
+  EQS(joined(source_rows(list())), joined(rows));
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "chain_from"), 0); EQS(S(v, "root"), ""); EQN(D(v, "unsigned"), 4);
+  EQN(at(chain("{\"require_signed\":true}"), "problems").a.size(), 4);
+  OK(is_id(put("c", "Service c depends on Ledger DB v3.")));
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "chain_from"), 5); EQN(D(v, "runs"), 5); EQN(D(v, "segments"), 5);
+  runs = dir_runs();
+  OK(runs[4].block.genesis); EQN(runs[4].block.shards.size(), 3);
+  std::vector<std::string> before;
+  for (size_t i = 0; i < 4; i++) before.push_back(runs[i].link);
+  EQS(runs[4].block.prev, syn::genesis_prev(before));
+  OK(is_id(put("d", "Service d depends on Ledger DB.")));
+  v = chain();
+  EQ(at(v, "ok"), "true", problems(v)); EQN(D(v, "shards"), 4);
+  close();
+  GIT(d, "fsck", "--strict");
+  g_shard_bytes = kShardBytes;
+  // meaning-cli: keygen writes a key for its owner only, never over a file; --key signs, --trust and chain check.
+  const std::string c = tmp("meaning-chain-cli-"), kf = c + "/writer.key", repo = c + "/repo";
+  Cli kg = cli_({"keygen", kf});
+  EQN(kg.rc, 0, kg.err);
+  const std::string pub = S(parse(kg.out), "public");
+  OK(re(pub, "^[0-9a-f]{64}$"), kg.out);
+  struct stat st{};
+  OK(stat(kf.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600, std::to_string(st.st_mode & 0777));
+  Cli again = cli_({"keygen", kf});
+  EQN(again.rc, 1); OK(re(again.err, "it exists"), again.err);
+  const J printed = parse(cli_({"keygen"}).out);
+  OK(re(S(printed, "seed"), "^[0-9a-f]{64}$") && re(S(printed, "public"), "^[0-9a-f]{64}$"), jstr(printed));
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  EQN(C({"--key", kf, "put", "x"}, "Service x depends on Ledger DB.").rc, 0);
+  Cli ch = C({"chain"});
+  EQN(ch.rc, 0, ch.out + ch.err);
+  v = parse(ch.out);
+  EQN(D(v, "signed"), 1); EQS(S(at(v, "signers").a[0], "key"), pub);
+  EQN(C({"put", "y"}, "Service y depends on Ledger DB.").rc, 0);  // a command without --key signs nothing
+  EQN(D(parse(C({"chain"}).out), "unsigned"), 1);
+  Cli rs = C({"chain", "--require-signed"});
+  EQN(rs.rc, 1); OK(re(rs.out, "is not signed"), rs.out);
+  setenv("MEANING_KEY", kf.c_str(), 1);
+  EQN(C({"put", "z"}, "Service z depends on Ledger DB.").rc, 0);
+  unsetenv("MEANING_KEY");
+  EQN(D(parse(C({"chain"}).out), "signed"), 2);
+  Cli un = C({"--trust", S(printed, "public"), "chain"});
+  EQN(un.rc, 1); OK(re(un.out, "signed by a key not trusted"), un.out);
+  write_file(c + "/trusted", S(printed, "public") + "\n" + pub + "\n");
+  EQN(C({"--trust", c + "/trusted", "chain"}).rc, 0);
+  Cli nokey = C({"--key", c + "/none", "put", "w"}, "Service w depends on Ledger DB.");
+  EQN(nokey.rc, 1); OK(re(nokey.err, "cannot read the key"), nokey.err);
+  EQS(C({"get", "w"}).rc == 0 ? "stored" : "not stored", "not stored");
+  rm(c);
+  rm(d);
+}
+TEST("store: native images are sealed to the chain and to the repository: one written elsewhere, changed, or of another program is passed over; one signed by a trusted key is loaded") {
+  const std::string a = tmp("meaning-seal-a-"), b = tmp("meaning-seal-b-");
+  auto P = [&](const std::string& d, size_t i) {
+    OK(open(d), err());
+    g_time = 1700000000 + (long long)i;
+    const std::string v = put(DOCS()[i].first, DOCS()[i].second);
+    g_time = 0;
+    close();
+    return v;
+  };
+  // The image of the head's program, its key and the program's chain digest (the store open).
+  struct Img { std::string key, bytes, digest; };
+  auto img_of = [&](const std::string& d) {
+    Img m;
+    OK(open(d), err());
+    Layout L;
+    std::string head;
+    OK(layout_at("", L, head), err());
+    m.key = image_key(L.shards[0]);
+    OK(image_read("compiler/" + m.key, m.bytes), "no image");
+    OK(program_digest(L, 0, m.digest), err());
+    close();
+    return m;
+  };
+  auto put_image = [&](const std::string& d, const Img& m) { OK(open(d), err()); OK(native_write(m.key, m.bytes, live_images())); close(); };
+  // The same two puts into two repositories: the same program, each with its own key and image.
+  for (const auto& d : {a, b}) for (size_t i = 0; i < 2; i++) OK(is_id(P(d, i)), d);
+  EQS(GIT(a, "rev-parse", "HEAD"), GIT(b, "rev-parse", "HEAD"));
+  const std::string key_file = GIT(a, "rev-parse", "--absolute-git-dir") + "/meaning/image.key";
+  struct stat st{};
+  OK(stat(key_file.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600 && st.st_size == 65, key_file);
+  OK(GIT(a, "ls-files", "--others", "--exclude-standard").empty());  // nothing to commit: it is in the git directory
+  Img ia = img_of(a), ib = img_of(b);
+  EQS(ia.key, ib.key); EQS(ia.digest, ib.digest);
+  OK(ia.bytes.size() > 8 && ia.bytes.compare(ia.bytes.size() - 4, 4, "MSL1") == 0);
+  OK(ia.bytes != ib.bytes, "each sealed with its repository's key");
+  // Why each is passed over.
+  OK(open(a), err());
+  std::string_view view;
+  std::string why;
+  OK(unseal_image(ia.bytes, ia.key, ia.digest, view, why), why);
+  EQN(view.size(), ia.bytes.size() - 8 - 97);  // digest, tree, flags and MAC; its length and magic
+  OK(!unseal_image(ib.bytes, ib.key, ib.digest, view, why) && re(why, "written elsewhere"), why);
+  std::string other = ia.digest;
+  other[0] ^= 1;
+  OK(!unseal_image(ia.bytes, ia.key, other, view, why) && re(why, "a program the chain does not vouch for"), why);
+  std::string changed = ia.bytes;
+  changed[changed.size() / 3] ^= 0x10;
+  OK(!unseal_image(changed, ia.key, ia.digest, view, why) && re(why, "was changed"), why);
+  OK(!unseal_image(ia.bytes.substr(0, ia.bytes.size() - 120), ia.key, ia.digest, view, why) && re(why, "unsealed"), why);
+  OK(!unseal_image(ia.bytes, std::string(40, '0'), ia.digest, view, why) && re(why, "written elsewhere"), why);  // another key's
+  // Resealed by this repository for another program's digest: still refused.
+  OK(unseal_image(ia.bytes, ia.key, ia.digest, view, why), why);
+  std::string resealed(view.data(), view.size());
+  OK(seal_image(resealed, ia.key, other));
+  OK(!unseal_image(resealed, ia.key, ia.digest, view, why) && re(why, "does not vouch"), why);
+  close();
+  // End to end: a's image in b is passed over (replayed; the same commit), and b's next image is its own.
+  put_image(b, ia);
+  size_t loads = g_image_loads;
+  OK(is_id(P(b, 2)));
+  EQN(g_image_loads, loads);
+  OK(is_id(P(a, 2)));
+  EQN(g_image_loads, loads + 1);  // a's own
+  EQS(GIT(a, "rev-parse", "HEAD"), GIT(b, "rev-parse", "HEAD"));
+  // Signed: a's image signed with its writer's key is loaded in b when b trusts that key, else passed over.
+  const J k1 = parse(out(store_keygen()));
+  EQN(store_sign_with(S(k1, "seed").c_str()), 0);
+  OK(is_id(P(a, 3)));
+  EQN(store_sign_with(""), 0);
+  OK(is_id(P(b, 3)));
+  ia = img_of(a);
+  EQS(ia.digest, img_of(b).digest);  // the same shard: the signed run is in the directory, not in it
+  put_image(b, ia);
+  loads = g_image_loads;
+  EQN(store_trust(S(k1, "public").c_str()), 0);
+  OK(is_id(P(b, 4)));
+  EQN(store_trust(""), 0);
+  EQN(g_image_loads, loads + 1);
+  EQN(store_sign_with(S(k1, "seed").c_str()), 0);
+  OK(is_id(P(a, 4)));
+  EQN(store_sign_with(""), 0);
+  ia = img_of(a);
+  put_image(b, ia);
+  loads = g_image_loads;
+  OK(is_id(P(b, 5)));
+  EQN(g_image_loads, loads);  // signed, but by a key b does not trust; its MAC is a's
+  // Without its key, a repository loads none of its images: a new key is made and the next image sealed with it.
+  OK(unlink(key_file.c_str()) == 0);
+  loads = g_image_loads;
+  OK(is_id(P(a, 5)));
+  EQN(g_image_loads, loads);
+  OK(stat(key_file.c_str(), &st) == 0);
+  OK(is_id(P(a, 6)));
+  EQN(g_image_loads, loads + 1);
+  OK(is_id(P(b, 6)));
+  EQS(GIT(a, "rev-parse", "HEAD:synprog/00000007.seg"), GIT(b, "rev-parse", "HEAD:synprog/00000007.seg"));
+  GIT(a, "fsck", "--strict"); GIT(b, "fsck", "--strict");
+  rm(a); rm(b);
 }
 TEST("store: meaning-cli ingest --store: parts compiled into the repository's program; the index names each part's version; again adds nothing") {
   const std::string d = tmp("meaning-cli-ingest-store-"), repo = d + "/repo", doc = d + "/doc.txt", idx = d + "/index.jsonl";

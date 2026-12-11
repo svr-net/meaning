@@ -1470,8 +1470,26 @@ std::string segment4(int kind, const std::string& body, const std::string& sbody
 enum : uint8_t { KEYS = 2 };      // the directory's profile
 enum : uint8_t { SEG_KEYS = 2 };  // its segments' kind
 struct DirEntry { std::string ref, sha1; uint32_t shard = 0; uint64_t bytes = 0; };
-struct DirRun { std::string version; std::vector<DirEntry> entries; };
-std::string dir_body(const DirRun& r) {
+// The chain (a run's block): every run since the chain began links to the run before it by SHA-256 and records the chain
+// digest of each shard its commit added to, so the latest run's link covers every byte of every shard and every earlier run.
+// A shard's chain digest is SHA-256 over its blobs in order (shard_start, shard_next in src/store.cpp). The chain's first
+// block (genesis) records every shard, and links to every run written before the chain began.
+struct DirShard { uint32_t shard = 0; uint64_t segs = 0; std::string digest; };  // after the commit: its segments, its chain digest (32 bytes)
+struct DirBlock {
+  bool has = false;      // a block of the chain (runs written before it have none)
+  bool genesis = false;  // the chain's first block: it records every shard
+  std::string prev;      // 32 bytes: the run before's link (genesis: SHA-256 of every earlier run's link; zeros when there is none)
+  std::vector<DirShard> shards;
+  std::string signer, sig;  // Ed25519: the writer's public key and its signature of the run (empty: unsigned)
+};
+struct DirRun {
+  std::string version;
+  std::vector<DirEntry> entries;
+  DirBlock block;
+  std::string link;  // read: SHA-256 of the run's body (what the next block's prev is)
+};
+// The run's body without its signature: what the signature covers.
+std::string dir_content(const DirRun& r) {
   cap::Out o;
   o.bytes(r.version);
   o.u(r.entries.size());
@@ -1482,8 +1500,24 @@ std::string dir_body(const DirRun& r) {
     o.u(e.shard);
     o.u(e.bytes);
   }
+  if (r.block.has) {
+    o.u(r.block.genesis ? 2 : 1);
+    o.b += r.block.prev;
+    o.u(r.block.shards.size());
+    for (auto& s : r.block.shards) { o.u(s.shard); o.u(s.segs); o.b += s.digest; }
+  }
   return o.b;
 }
+std::string dir_body(const DirRun& r) {
+  std::string b = dir_content(r);
+  if (!r.block.has) return b;
+  cap::Out o;
+  o.u(r.block.sig.empty() ? 0 : 1);
+  if (!r.block.sig.empty()) o.b += r.block.signer + r.block.sig;
+  return b + o.b;
+}
+// What a run's signature signs.
+std::string dir_signed(const DirRun& r) { return "meaning directory run\n" + crypto::sha256(dir_content(r)); }
 bool dir_run_of(const std::string& body, DirRun& r) {
   cap::In in(body);
   r = DirRun();
@@ -1502,7 +1536,42 @@ bool dir_run_of(const std::string& body, DirRun& r) {
     e.bytes = in.u();
     r.entries.push_back(std::move(e));
   }
-  return in.ok && r.entries.size() == n && in.i == body.size();
+  if (!in.ok || r.entries.size() != n) return false;
+  if (in.i < body.size()) {
+    DirBlock& b = r.block;
+    const uint64_t kind = in.u();
+    if (!in.ok || (kind != 1 && kind != 2) || in.i + 32 > body.size()) return false;
+    b.has = true;
+    b.genesis = kind == 2;
+    b.prev = body.substr(in.i, 32);
+    in.i += 32;
+    const uint64_t m = in.u();
+    for (uint64_t k = 0; in.ok && k < m; k++) {
+      DirShard s;
+      s.shard = (uint32_t)in.u();
+      s.segs = in.u();
+      if (!in.ok || in.i + 32 > body.size()) return false;
+      s.digest = body.substr(in.i, 32);
+      in.i += 32;
+      b.shards.push_back(std::move(s));
+    }
+    const uint64_t signed_ = in.u();
+    if (!in.ok || signed_ > 1) return false;
+    if (signed_) {
+      if (in.i + 96 > body.size()) return false;
+      b.signer = body.substr(in.i, 32);
+      b.sig = body.substr(in.i + 32, 64);
+      in.i += 96;
+    }
+  }
+  return in.ok && in.i == body.size();
+}
+// A genesis block's prev: SHA-256 of the links of the runs before it (zeros when there are none).
+std::string genesis_prev(const std::vector<std::string>& links) {
+  if (links.empty()) return std::string(32, '\0');
+  std::string s;
+  for (auto& l : links) s += l;
+  return crypto::sha256("meaning directory genesis\n" + s);
 }
 // Walks a directory's frames: each run's payload (and its chain digest), checked by its CRC-32. false: not a directory.
 bool dir_frames(const std::string& w, std::string& why, const std::function<bool(const std::string& payload, uint64_t blen, uint64_t digest)>& each) {
@@ -1530,11 +1599,15 @@ bool dir_append(std::string& w, const DirRun& r, std::string& why) {
   w += segment4_of(SEG_KEYS, body, mm::z::deflate_dict(std::string(), body), std::string(), std::string(), 0, chain4(prev, body, std::string()));
   return true;
 }
-// Every run of a directory, in order, each inflated, its chain digest checked and decoded.
+// Every run of a directory, in order, each inflated, its chain digest checked and decoded; then the chain: each block links
+// to the run before it (a genesis to every run before it), no run after the chain began is outside it, and there is one
+// genesis. The signatures are checked by whoever asks who wrote the runs (store_chain_verify), not on every read.
 bool dir_read(const std::string& w, std::vector<DirRun>& runs, std::string& why) {
   runs.clear();
   if (w.empty()) return true;
   uint64_t prev = fnv(w.substr(0, 12));
+  std::vector<std::string> links;
+  bool chained = false;
   return dir_frames(w, why, [&](const std::string& payload, uint64_t blen, uint64_t d) {
     std::string body;
     const std::string n = "directory run " + std::to_string(runs.size() + 1);
@@ -1542,7 +1615,20 @@ bool dir_read(const std::string& w, std::vector<DirRun>& runs, std::string& why)
     if (body.size() != blen || chain4(prev, body, std::string()) != d) { why = n + ": chain digest mismatch"; return false; }
     prev = d;
     runs.emplace_back();
-    if (!dir_run_of(body, runs.back())) { why = n + ": bad entries"; return false; }
+    DirRun& r = runs.back();
+    if (!dir_run_of(body, r)) { why = n + ": bad entries"; return false; }
+    r.link = crypto::sha256(body);
+    if (!r.block.has) {
+      if (chained) { why = n + ": outside the chain, after it began (the directory was changed)"; return false; }
+    } else if (r.block.genesis) {
+      if (chained) { why = n + ": a second genesis (the directory was changed)"; return false; }
+      if (r.block.prev != genesis_prev(links)) { why = n + ": the chain's genesis does not link to the runs before it (the directory was changed)"; return false; }
+      chained = true;
+    } else {
+      if (!chained) { why = n + ": a block before the chain's genesis"; return false; }
+      if (r.block.prev != links.back()) { why = n + ": its link to the run before it is broken (the directory was changed)"; return false; }
+    }
+    links.push_back(r.link);
     return true;
   });
 }

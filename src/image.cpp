@@ -19,7 +19,7 @@
 // whole.
 namespace {
 namespace img {
-constexpr uint32_t kAbi = 1;
+constexpr uint32_t kAbi = 2;
 const char kMagic[8] = {'M', 'N', 'G', 'I', 'M', 'G', '\r', '\n'};
 
 // ---- the archives ----

@@ -153,6 +153,9 @@ export async function loadMeaning(opts = {}) {
       // A 1.x branch (its sources and records as files) compiled into a program, one commit per 1.x commit, whose versions
       // keep the 1.x commits' ids -> { versions, commits, head, bytes, from }.
       migrate: () => on(branch, async () => { const r = json(text(M._store_migrate())); await sync(); return r; }),
+      // The branch's chain checked whole (every run's link and signature, every shard's blobs against what the runs recorded):
+      // chain({ require_signed }) -> { ok, root, runs, chain_from, signed, unsigned, signers, shards, segments, problems }.
+      chain: (opts = {}) => on(branch, () => withStr(JSON.stringify(opts), p => json(text(M._store_chain_verify(p))))),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
       async *list() {
         const release = await lock();
@@ -182,6 +185,11 @@ export async function loadMeaning(opts = {}) {
       }),
       deleteBranch: name => on('', async () => { withStr(name, p => check(M._store_branch_delete(p))); await sync(); }),
       whatIf: name => on('', () => withStr(name, p => json(text(M._store_whatif(p))))),
+      // Signing: keygen() -> { seed, public } (the seed is secret); signWith(seed) signs the runs written from now on ('' stops);
+      // trust(keys) names the public keys (an array or a comma-separated string) whose signatures chain() and native images accept.
+      keygen: () => json(text(M._store_keygen())),
+      signWith: (seed = '') => withStr(seed, p => check(M._store_sign_with(p))),
+      trust: (keys = []) => withStr(Array.isArray(keys) ? keys.join(',') : keys, p => check(M._store_trust(p))),
       merge: (name, { force = false } = {}) => on('', async () => {
         const r = withStr(name, p => json(text(M._store_merge(p, force ? 1 : 0))));
         if (r.merged) await sync();
