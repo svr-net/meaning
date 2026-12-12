@@ -458,7 +458,7 @@ The lines compared are the program as a source, each bound, each what-if, each q
 | doc00 | 426 | 72,765 | 23.8 ms | 19.4 ms | 19.1 ms | 18.4 ms | 20.0 ms |
 | doc05 | 831 | 123,028 | 38.6 ms | 35.9 ms | 35.0 ms | 42.4 ms | 46.6 ms |
 
-The cost is the analyzer's reading of every line, so it grows with the text, about 0.3 ms per KB. That is fast enough to run on every keystroke for programs of this size. PAGE_NUMBERS
+The cost is the analyzer's reading of every line, so it grows with the text, about 0.3 ms per KB. That is fast enough to run on every keystroke for programs of this size. On the page (wasm, in the page test), `syn.edit` reads a 3-line program in 1.1 ms. Live parity checks its 4 lines under Classical and QPU in 4.4 and 3.8 ms on the first run, and in 0.8 to 0.85 ms each once warm, WebGPU included.
 
 **Tested.**
 - **Engine** (3 tests). `syn.edit` on a 14-line program with an emoji, a calls relation and two problems: the tiers, the problems' columns (equal to `syn.compile`'s problems), the symbols and their uses, a what-if's last line, and the summary. At cursors on the demo: hovers, definitions and completions (keywords in and out of a what-if, entities from the knowledge, comparators, units, scope keys and values, ops, what-ifs, statements to drop, sources to edit). `syn.check` under every strategy: classical and QPU agree on 7 lines, WebGPU lists its 9 specs, a named list with an unknown strategy, and the knowledge unchanged after.
