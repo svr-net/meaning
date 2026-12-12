@@ -305,7 +305,15 @@ Item unpack(std::string_view s) {
   }
   return it;
 }
-std::string pad(int64_t v, int w) { char b[32]; snprintf(b, sizeof b, "%0*lld", w, (long long)v); return b; }
+std::string pad(int64_t v, int w) {  // as %0*lld
+  if (v < 0) { char b[32]; snprintf(b, sizeof b, "%0*lld", w, (long long)v); return b; }
+  char d[20];
+  int n = 0;
+  do { d[n++] = (char)('0' + v % 10); v /= 10; } while (v);
+  std::string s(w > n ? (size_t)(w - n) : 0, '0');
+  while (n) s += d[--n];
+  return s;
+}
 // A meaning's semantic slot frame: (scope, predicate template, target entities) as 16 hex digits, the first 8 the scope's
 // and template's. Its groups' keys start with it: a frame's groups are adjacent (its corroborations, conflicts and
 // supersessions side by side), and so are the frames sharing a scope and template (they share the registers).
@@ -3773,7 +3781,8 @@ std::vector<Ins> diff(const State& a, const State& b, bool by_witness = false) {
 }
 // Applies a segment's ops (after its head) to st. ordinal: the segment's, for the keys of the sources it adds.
 // codec: the program's (its frames dropped, its new meanings in witness order).
-bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal, std::string& why, const Codec& codec = Codec()) {
+// mod: given, the keys of every item it touched (removed, replaced, its ledger grown) or added (in no order).
+bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal, std::string& why, const Codec& codec = Codec(), std::vector<std::string>* mod = nullptr) {
   const bool drop = codec.frames == FR_DROP, by_witness = codec.tables;
   std::vector<std::string> keys;
   keys.reserve(st.size());
@@ -3851,8 +3860,10 @@ bool apply(State& st, const std::vector<Ins>& ops, size_t from, int64_t ordinal,
     if (!last_add.empty() && ek <= last_add) { why = "new items out of order"; return false; }
     if (st.count(k)) { why = "a new item that the state already has (" + std::string(def_of(x.op)->name) + ")"; return false; }
     last_add = ek;
+    if (mod) mod->push_back(k);
     st.emplace(k, std::move(it));
   }
+  if (mod) for (auto& kv : touched) mod->push_back(kv.first);
   return true;
 }
 
@@ -3881,7 +3892,7 @@ struct View {
   std::vector<std::string> roots;                      // the impact answers' roots
   std::set<std::string> open_ids, whatif_ids;          // statements (and meanings) in an open conflict, in a what-if finding
   std::map<std::string, const Item*> fuses;            // SYN_FUSE items by key
-  std::unordered_map<std::string, std::string> mid_by_id;  // statement id -> the meaning of its latest occurrence
+  bool lanes_read = false;                             // made with its lanes (what-if statements map to their meanings)
 };
 bool categorical(double x) { return x == 0 || x == 1; }
 bool flagged(const View& v, const LaneV& l) {  // in an open conflict or a what-if finding: its meaning or any statement
@@ -3934,18 +3945,10 @@ void lane_tier(const View& v, LaneV& l) {
 // one at a time instead, see observe_state).
 View view_of(const State& st, bool lanes = true) {
   View v;
-  std::unordered_map<std::string, std::pair<int64_t, int64_t>> latest;
+  v.lanes_read = lanes;
+  std::vector<std::pair<const std::string*, const Item*>> lane_items;  // read in one fused launch once the rest is indexed
   for (auto& kv : st) {
     const Ins& h = kv.second.ops[0];
-    if (lanes && has_ledger(h))
-      for (auto& x : kv.second.ops) {
-        if (x.op != WITNESS_APPEND) continue;
-        const Wit w = wit_of(x);
-        auto it = latest.find(w.id);
-        if (it != latest.end() && it->second >= std::make_pair(w.ordinal, w.index)) continue;
-        latest[w.id] = {w.ordinal, w.index};
-        v.mid_by_id[w.id] = h.s[0];
-      }
     if (h.op == SIN2_AMP) { v.t = num_of(h.s[0]); v.bnd = num_of(h.s[1]); }
     else if (h.op == CONFLICT_TAG && h.s[3] == "open") {
       v.open_ids.insert(h.s[0]); v.open_ids.insert(h.s[1]);
@@ -3959,13 +3962,20 @@ View view_of(const State& st, bool lanes = true) {
     else if (h.op == IMPACT_HOP) v.adj[h.s[0]].push_back(h.s[1]);
     else if (h.op == ANSWER && h.s[0] == "impact") v.roots.push_back(h.s[2]);
     else if (h.op == SYN_FUSE) v.fuses[kv.first] = &kv.second;
-    else if (h.op == LANE && lanes) v.lanes.push_back(lane_view(kv.first, kv.second));
+    else if (h.op == LANE && lanes) lane_items.push_back({&kv.first, &kv.second});
   }
-  for (auto& l : v.lanes) {
-    lane_tier(v, l);
-    auto f = v.fuses.find("CF\t0\t" + l.mid + "\t" + l.circuit);
-    if (f != v.fuses.end()) l.fuse = f->second;
-  }
+  // Each lane read, tiered and given its fuse: it reads its own item and what the walk indexed (threshold, flags, fuses),
+  // and writes only its own place (the lanes in key order, as the walk met them).
+  v.lanes.resize(lane_items.size());
+  actor::parallel_for(lane_items.size(), 256, [&](size_t b, size_t e) {
+    for (size_t i = b; i < e; i++) {
+      LaneV& l = v.lanes[i];
+      l = lane_view(*lane_items[i].first, *lane_items[i].second);
+      lane_tier(v, l);
+      auto f = v.fuses.find("CF\t0\t" + l.mid + "\t" + l.circuit);
+      if (f != v.fuses.end()) l.fuse = f->second;
+    }
+  });
   for (auto& kv : v.adj) std::sort(kv.second.begin(), kv.second.end());
   return v;
 }
@@ -4432,7 +4442,22 @@ Pass passes(const State& st, const View& v, bool on_qpu, bool use_fuse) {
       }
     }
   }
-  for (auto& id : v.whatif_ids) { auto m = v.mid_by_id.find(id); if (m != v.mid_by_id.end()) p.mask[m->second] |= M_WHATIF; }
+  if (v.lanes_read && !v.whatif_ids.empty()) {  // each what-if statement's meaning: the one of its latest occurrence
+    std::unordered_map<std::string, std::pair<std::pair<int64_t, int64_t>, const std::string*>> latest;
+    for (auto& kv : st) {
+      const Ins& h = kv.second.ops[0];
+      if (!has_ledger(h)) continue;
+      for (auto& x : kv.second.ops) {
+        if (x.op != WITNESS_APPEND) continue;
+        const Wit w = wit_of(x);
+        if (!v.whatif_ids.count(w.id)) continue;
+        auto it = latest.find(w.id);
+        if (it != latest.end() && it->second.first >= std::make_pair(w.ordinal, w.index)) continue;
+        latest[w.id] = {{w.ordinal, w.index}, &h.s[0]};
+      }
+    }
+    for (auto& id : v.whatif_ids) { auto m = latest.find(id); if (m != latest.end()) p.mask[*m->second.second] |= M_WHATIF; }
+  }
   // Guardrails: each lane in its tier, one actor kernel over the lanes.
   p.lanes.resize(v.lanes.size());
   actor::parallel_for(v.lanes.size(), 4, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) p.lanes[i] = eval_lane(v.lanes[i], v, on_qpu, use_fuse); });
@@ -4685,16 +4710,26 @@ class Digests {
   void sort() {
     if (sorted_) return;
     std::vector<uint32_t>().swap(table_);
-    std::vector<uint32_t> ord(rows_.size());
-    for (size_t i = 0; i < ord.size(); i++) ord[i] = (uint32_t)i;
-    // Two keys named in a sorted base (laid out there in key order) compare as their offsets: most of a commit's rows are
-    // its last commit's.
+    // Each row with its key's first eight bytes as a big-endian number (zeros past a short key's end): most comparisons
+    // are one of those; equal ones compare the keys. Two keys named in a sorted base (laid out there in key order) compare
+    // as their offsets: most of a commit's rows are its last commit's.
+    std::vector<std::pair<uint64_t, uint32_t>> by(rows_.size());
+    for (size_t i = 0; i < by.size(); i++) {
+      const std::string_view k = key(i);
+      uint64_t p = 0;
+      for (size_t j = 0; j < 8; j++) p = p << 8 | (j < k.size() ? (unsigned char)k[j] : 0u);
+      by[i] = {p, (uint32_t)i};
+    }
     const bool in_order = base_ && base_->sorted_;
-    std::sort(ord.begin(), ord.end(), [&](uint32_t x, uint32_t y) {
-      const uint32_t a = rows_[x].koff, b = rows_[y].koff;
+    std::sort(by.begin(), by.end(), [&](const std::pair<uint64_t, uint32_t>& x, const std::pair<uint64_t, uint32_t>& y) {
+      if (x.first != y.first) return x.first < y.first;
+      const uint32_t a = rows_[x.second].koff, b = rows_[y.second].koff;
       if (in_order && (a & b & kInBase)) return a < b;
-      return key(x) < key(y);
+      return key(x.second) < key(y.second);
     });
+    std::vector<uint32_t> ord(by.size());
+    for (size_t i = 0; i < by.size(); i++) ord[i] = by[i].second;
+    std::vector<std::pair<uint64_t, uint32_t>>().swap(by);
     {
       std::string keys;
       std::vector<std::pair<uint64_t, int64_t>> wits;
@@ -4733,6 +4768,29 @@ class Digests {
     return lo;
   }
   bool sorted() const { return sorted_; }
+  // A row after every row there is, its key after theirs (a state's items as its map holds them): the set stays sorted,
+  // with no table and no sort.
+  void push_sorted(std::string_view k, const Dig& d) {
+    Row r;
+    r.klen = (uint32_t)k.size();
+    r.koff = (uint32_t)keys_.size();
+    keys_.append(k.data(), k.size());
+    r.a = d.a; r.b = d.b; r.rest = d.rest; r.kind = d.kind;
+    r.woff = (uint32_t)wits_.size(); r.nw = (uint32_t)d.wits.size();
+    wits_.insert(wits_.end(), d.wits.begin(), d.wits.end());
+    rows_.push_back(r);
+  }
+  // Row i of src, pushed as push_sorted pushes a row (its key and witnesses copied).
+  void push_from(const Digests& src, size_t i) {
+    const Row& s = src.rows_[i];
+    const std::string_view k = src.key(i);
+    Row r = s;
+    r.koff = (uint32_t)keys_.size();
+    keys_.append(k.data(), k.size());
+    r.woff = (uint32_t)wits_.size();
+    wits_.insert(wits_.end(), src.wits_.begin() + s.woff, src.wits_.begin() + s.woff + s.nw);
+    rows_.push_back(r);
+  }
   size_t key_bytes() const { return keys_.size(); }
   // Room for about n rows with kb bytes of keys (a commit's digests are about as many as the last commit's).
   void reserve(size_t n, size_t kb) {
@@ -5609,79 +5667,201 @@ Grower compile(const std::vector<mm::Version>& vs, const Opt& opt) {
 // no lock), so a reader takes its ops while another thread rebuilds another program.
 struct Rebuilt { std::string wire; std::vector<std::vector<Ins>> ops; size_t fuses = 0, kernels = 0, apart = 0; };
 actor::Latest<Rebuilt> g_last_compact;
-// A program's derived ops (rebuild): each segment's stored ops applied to the state before it, its kernels
-// set from the options and its fuses from the passes (observe at a commit, still_valid on a branch, as the compiler does);
-// its ops are then the diff, and must have the digest and count it stores, and the ops it stores must be exactly them
-// without the fuses and kernels. The last program rebuilt is kept.
-bool underive_compact(Container& c, const std::string& w, std::string& why) {
-  auto take = [&](const std::vector<std::vector<Ins>>& rebuilt) {
+// The last program rebuilt, when it is this one: its ops taken into c (nothing rebuilt).
+bool rebuilt_cached(Container& c, const std::string& w) {
+  return g_last_compact.read([&](const Rebuilt* l) {
+    if (!l || l->wire != w || l->ops.size() != c.segs.size() || l->apart != c.apart) return false;
     for (size_t k = 0; k < c.segs.size(); k++)
-      if (c.segs[k].derived) { c.segs[k].stored = std::move(c.segs[k].ops); c.segs[k].ops = rebuilt[k]; }
-  };
-  if (g_last_compact.read([&](const Rebuilt* l) {
-        if (!l || l->wire != w || l->ops.size() != c.segs.size() || l->apart != c.apart) return false;
-        take(l->ops);
-        c.rebuilt_fuses = l->fuses;
-        c.rebuilt_kernels = l->kernels;
-        return true;
-      }))
+      if (c.segs[k].derived) { c.segs[k].stored = std::move(c.segs[k].ops); c.segs[k].ops = l->ops[k]; }
+    c.rebuilt_fuses = l->fuses;
+    c.rebuilt_kernels = l->kernels;
     return true;
-  const std::string first = c.segs.empty() ? std::string() : c.segs[0].ops.back().s[0];
-  Opt o;
-  if (!opts_of(first, o)) { why = "a derived segment's options are not readable: " + first; return false; }
-  const std::vector<Item> kernels = o.kernels ? kernel_items() : std::vector<Item>();
+  });
+}
+// Whether ops without the items a reader rebuilds (on prev: its n items, the r-th one's key key_at(r)) are exactly the
+// first m of stored: the same as elided_ops(prev, ops) == stored[0, m), without copying them.
+template <class K> bool elided_equal(size_t n, K key_at, const std::vector<Ins>& ops, const std::vector<Ins>& stored, size_t m) {
+  size_t w = 0;
+  for (auto [a, b] : elided_runs(n, key_at, ops))
+    for (size_t k = a; k < b; k++, w++) if (w >= m || !(ops[k] == stored[w])) return false;
+  return w == m;
+}
+// The items with keys starting with p (a run of the map) erased.
+void erase_prefix(State& st, const char* p) {
+  const size_t n = strlen(p);
+  auto a = st.lower_bound(p), b = a;
+  while (b != st.end() && b->first.compare(0, n, p) == 0) ++b;
+  st.erase(a, b);
+}
+// Every item's digest (sorted), the items hashed in one fused launch (each reads only its own ops).
+Digests state_digests(const State& x) {
+  std::vector<const std::pair<const std::string, Item>*> items;
+  items.reserve(x.size());
+  for (auto& kv : x) items.push_back(&kv);
+  const std::vector<Dig> ds = actor::parallel_map<Dig>(items.size(), 256, [&](size_t i) { return dig_of(items[i]->second); });
+  Digests d;
+  for (size_t i = 0; i < items.size(); i++) d.push_sorted(items[i]->first, ds[i]);
+  return d;
+}
+// A segment's rebuilt ops' digest, computed by a helper actor while the next segment is rebuilt: its ops are only read
+// (by it and by the replay) until it is joined.
+struct DigestJob {
+  const std::vector<Ins>* ops = nullptr;
+  int version = 0;
+  uint64_t* out = nullptr;
+  void operator()(size_t, size_t) const { *out = ops_digest(*ops, version); }
+};
+// A program's derived ops rebuilt a segment at a time (rebuild): each segment's stored ops applied to the state before it,
+// its kernels set from the options and its fuses from the passes (observe at a commit, still_valid on a branch, as the
+// compiler does); its ops are then the diff, and must have the count and digest it stores, and the ops it stores must be
+// exactly them without the fuses and kernels. A step applies the segment in place and diffs as the compiler does, by the
+// items' digests (the state before it is not copied: only its digests and the items that changed are kept), and gives the
+// segment's view, so a replay applies and views every segment once (fused with the rebuild). The digests of the segments'
+// ops are checked by helper actors meanwhile, and joined by finish(), which keeps the program rebuilt (the last one).
+struct Underive {
+  Container& c;
+  const std::string& w;
+  std::string first;  // the program's options (every segment's)
+  std::vector<Item> kernels;
+  size_t fuses = 0, kerns = 0, done = 0;
+  std::vector<uint64_t> digests;
+  std::vector<std::unique_ptr<actor::Background<DigestJob>>> jobs;
+  Underive(Container& c_, const std::string& w_) : c(c_), w(w_) {}
+  ~Underive() { jobs.clear(); }  // joined before the segments they read go
+  static std::string bad(size_t k) { return "segment " + std::to_string(k + 1) + ": its ops rebuilt (its fused hot paths and kernels) are not the ones its digest names"; }
+  bool begin(std::string& why) {
+    first = c.segs.empty() ? std::string() : c.segs[0].ops.back().s[0];
+    Opt o;
+    if (!opts_of(first, o)) { why = "a derived segment's options are not readable: " + first; return false; }
+    if (o.kernels) kernels = kernel_items();
+    digests.assign(c.segs.size(), 0);
+    jobs.resize(c.segs.size());
+    return true;
+  }
+  bool opts_ok(size_t k, std::string& why) const {
+    if (c.segs[k].ops.back().s[0] == first) return true;
+    why = "segment " + std::to_string(k + 1) + ": its options differ from the program's";
+    return false;
+  }
+  // The digests of segments [0, k) joined: false (why: the first) when one is not the one its segment names.
+  bool joined(size_t k, std::string& why) {
+    for (size_t j = 0; j < k && j < jobs.size(); j++) {
+      if (!jobs[j]) continue;
+      jobs[j]->join();
+      if (hex16(digests[j]) != c.segs[j].stored.back().s[1]) { why = bad(j); return false; }
+    }
+    return true;
+  }
+  bool fail(size_t k, std::string& why) {  // a failure at segment k: an earlier segment's digest failure first
+    std::string first_bad;
+    if (!joined(k, first_bad)) why = first_bad;
+    return false;
+  }
+  // Segment k with ordinal ord on st, the state before it (a branch's: a copy of its base commit's), whose digests are a:
+  // st becomes its state, v its view and nb its digests. hebb: a commit's passes (null: a branch keeps its base's fuses
+  // that still hold). Its ops become the ones rebuilt, the ops it stores kept in stored.
+  bool step(size_t k, State& st, const Digests& a, int64_t ord, Hebb* hebb, View& v, Digests& nb, std::string& why) {
+    Seg& s = c.segs[k];
+    std::map<std::string, Item> had_items;  // the fuses before it (the passes compare with them)
+    for (auto it = st.lower_bound("CF\t"); it != st.end() && it->first.compare(0, 3, "CF\t") == 0; ++it) had_items.emplace_hint(had_items.end(), *it);
+    std::map<std::string, const Item*> had;
+    for (auto& kv : had_items) had.emplace_hint(had.end(), kv.first, &kv.second);
+    Ins d = std::move(s.ops.back());
+    s.ops.pop_back();
+    std::vector<std::string> mod;
+    const bool applied = apply(st, s.ops, 1, ord, why, c.codec, &mod);
+    s.ops.push_back(std::move(d));
+    if (!applied) { why = "segment " + std::to_string(k + 1) + ": " + why; return fail(k, why); }
+    erase_prefix(st, "2K\t");
+    erase_prefix(st, "CF\t");
+    for (auto& kr : kernels) st.emplace(key_of(kr.ops[0], 0, 0), kr);
+    v = view_of(st);
+    set_fuses(st, hebb ? observe(*hebb, v, had) : still_valid(v, had));
+    // The view with its fuses: the lanes' fused paths (nothing else in it reads a fuse).
+    v.fuses = fuses_of(st);
+    for (auto& l : v.lanes) { auto f = v.fuses.find("CF\t0\t" + l.mid + "\t" + l.circuit); l.fuse = f == v.fuses.end() ? nullptr : f->second; }
+    // Its digests, in one walk: the last ones' rows, but the items the segment touched or added, its fuses and its kernels
+    // hashed again; those that changed or are new (by their digests, as the compiler's diff tells them) copied for the diff.
+    std::sort(mod.begin(), mod.end());
+    State changed;
+    nb = Digests();
+    {
+      size_t i = 0, m = 0;
+      for (auto& kv : st) {
+        const std::string& key = kv.first;
+        while (i < a.size() && a.key(i) < key) i++;
+        while (m < mod.size() && mod[m] < key) m++;
+        const bool in_a = i < a.size() && a.key(i) == key;
+        // A row kept: an item the segment did not touch (a kernel too: the same item set again), or a fuse as it was.
+        bool kept = in_a && !(m < mod.size() && mod[m] == key);
+        if (kept && key.compare(0, 3, "CF\t") == 0) { auto h = had_items.find(key); kept = h != had_items.end() && h->second.ops == kv.second.ops; }
+        if (kept) { nb.push_from(a, i); continue; }
+        const Dig dg = dig_of(kv.second);
+        nb.push_sorted(key, dg);
+        if (!in_a || !a.same(i, dg)) changed.emplace_hint(changed.end(), key, kv.second);
+      }
+    }
+    std::vector<Ins> full = {s.ops[0]};
+    diff_into(full, a, nb, changed, c.codec.tables);
+    if ((int64_t)ops_count(full, c.version) != s.ops.back().n[0] ||
+        !elided_equal(a.size(), [&](size_t r) { return a.key(r); }, full, s.ops, s.ops.size() - 1)) { why = bad(k); return fail(k, why); }
+    for (auto& y : full) { fuses += y.op == SYN_FUSE; kerns += y.op == RM_KERNEL; }
+    s.stored = std::move(s.ops);
+    s.ops = std::move(full);
+    jobs[k] = std::make_unique<actor::Background<DigestJob>>(1, 1, DigestJob{&s.ops, c.version, &digests[k]});
+    done = k + 1;
+    return true;
+  }
+  // Every digest joined and checked; the program kept as the last one rebuilt.
+  bool finish(std::string& why) {
+    if (!joined(c.segs.size(), why)) return false;
+    jobs.clear();
+    std::vector<std::vector<Ins>> ops(c.segs.size());
+    for (size_t k = 0; k < c.segs.size(); k++) ops[k] = c.segs[k].ops;
+    g_last_compact.publish(new Rebuilt{w, std::move(ops), fuses, kerns, c.apart});
+    c.rebuilt_fuses = fuses;
+    c.rebuilt_kernels = kerns;
+    return true;
+  }
+  void undo() {  // a failure: the segments rebuilt so far hold their stored ops again
+    jobs.clear();
+    for (size_t k = 0; k < done; k++) if (!c.segs[k].stored.empty()) { c.segs[k].ops = std::move(c.segs[k].stored); c.segs[k].stored.clear(); }
+  }
+};
+// A whole program's derived ops rebuilt (the last program rebuilt is kept).
+bool underive_compact(Container& c, const std::string& w, std::string& why) {
+  if (rebuilt_cached(c, w)) return true;
+  Underive U(c, w);
+  if (!U.begin(why)) return false;
   std::set<int64_t> bases;
   for (auto& s : c.segs) if (s.kind == SEG_BRANCH && s.ops[0].op == SYN_BRANCH_FORK) bases.insert(s.ops[0].n[0]);
   std::map<int64_t, State> at;  // states that branches start from
   if (bases.count(0)) at[0] = State();
   State st;
+  Digests dg;  // st's
   Hebb hebb;
-  std::vector<std::vector<Ins>> rebuilt(c.segs.size());
-  size_t fuses = 0, kerns = 0;
   for (size_t k = 0; k < c.segs.size(); k++) {
     const Seg& s = c.segs[k];
     const std::string n = "segment " + std::to_string(k + 1);
+    if (!U.opts_ok(k, why)) { U.undo(); return false; }
     const Ins& h = s.ops[0];
-    const Ins& d = s.ops.back();
-    if (d.s[0] != first) { why = n + ": its options differ from the program's"; return false; }
-    const State* base = &st;
-    int64_t ord = 0;
+    View v;
+    Digests nb;
     if (s.kind == SEG_COMMIT) {
-      if (h.op != DIFF_BASE) { why = n + ": a commit segment starts with DIFF_BASE"; return false; }
-      ord = h.n[1];
+      if (h.op != DIFF_BASE) { why = n + ": a commit segment starts with DIFF_BASE"; U.undo(); return false; }
+      const int64_t ord = h.n[1];
+      if (!U.step(k, st, dg, ord, &hebb, v, nb, why)) { U.undo(); return false; }
+      dg = std::move(nb);
+      if (bases.count(ord)) at[ord] = st;
     } else {
-      if (h.op != SYN_BRANCH_FORK) { why = n + ": a branch segment starts with SYN_BRANCH_FORK"; return false; }
+      if (h.op != SYN_BRANCH_FORK) { why = n + ": a branch segment starts with SYN_BRANCH_FORK"; U.undo(); return false; }
       auto b = at.find(h.n[0]);
-      if (b == at.end()) { why = n + ": its base commit " + std::to_string(h.n[0]) + " is not one before it"; return false; }
-      base = &b->second;
-      ord = h.n[0] + 1;
-    }
-    const std::vector<Ins> stored(s.ops.begin(), s.ops.end() - 1);
-    State next = *base;
-    if (!apply(next, stored, 1, ord, why, c.codec)) { why = n + ": " + why; return false; }
-    for (auto it = next.begin(); it != next.end();) { if (rebuilt_key(it->first)) it = next.erase(it); else ++it; }
-    for (auto& kr : kernels) next.emplace(key_of(kr.ops[0], 0, 0), kr);
-    {
-      const View v = view_of(next);
-      set_fuses(next, s.kind == SEG_COMMIT ? observe(hebb, v, fuses_of(*base)) : still_valid(v, fuses_of(*base)));
-    }
-    std::vector<Ins> full = {h};
-    for (auto& y : diff(*base, next, c.codec.tables)) full.push_back(std::move(y));
-    if ((int64_t)ops_count(full, c.version) != d.n[0] || hex16(ops_digest(full, c.version)) != d.s[1] || !(elided_ops(*base, full) == stored)) {
-      why = n + ": its ops rebuilt (its fused hot paths and kernels) are not the ones its digest names";
-      return false;
-    }
-    for (auto& y : full) { fuses += y.op == SYN_FUSE; kerns += y.op == RM_KERNEL; }
-    rebuilt[k] = std::move(full);
-    if (s.kind == SEG_COMMIT) {
-      if (bases.count(ord)) at[ord] = next;
-      st = std::move(next);
+      if (b == at.end()) { why = n + ": its base commit " + std::to_string(h.n[0]) + " is not one before it"; U.undo(); return false; }
+      State fs = b->second;
+      if (!U.step(k, fs, state_digests(b->second), h.n[0] + 1, nullptr, v, nb, why)) { U.undo(); return false; }
     }
   }
-  g_last_compact.publish(new Rebuilt{w, rebuilt, fuses, kerns, c.apart});
-  take(rebuilt);
-  c.rebuilt_fuses = fuses;
-  c.rebuilt_kernels = kerns;
+  if (!U.finish(why)) { U.undo(); return false; }
   return true;
 }
 
@@ -5701,7 +5881,16 @@ struct Replay {
 template <class F>
 bool replay(const std::string& wire, Replay& R, std::string& why, F on_state, bool tables = true) {
   R = Replay();
-  if (!unframe(wire, R.c, why, true, true, nullptr, false, tables)) return false;
+  if (!unframe(wire, R.c, why, false, true, nullptr, false, tables)) return false;
+  // A program that rebuilds its derived ops is rebuilt here, fused with its replay: each segment applied and viewed once
+  // (its fuses are the passes' by construction, so the replay's check of them is the rebuild's), its digest checked by a
+  // helper actor meanwhile. The last program rebuilt is taken as it is.
+  std::unique_ptr<Underive> U;
+  Digests main_dg;  // R.st's, when it is rebuilt here
+  if (R.c.derived_segments && !rebuilt_cached(R.c, wire)) {
+    U = std::make_unique<Underive>(R.c, wire);
+    if (!U->begin(why)) return false;
+  }
   std::set<int64_t> bases;
   for (auto& s : R.c.segs) if (s.kind == SEG_BRANCH && !s.ops.empty() && s.ops[0].op == SYN_BRANCH_FORK) bases.insert(s.ops[0].n[0]);
   std::map<int64_t, State> at;  // states that branches start from
@@ -5710,11 +5899,27 @@ bool replay(const std::string& wire, Replay& R, std::string& why, F on_state, bo
     const Seg& s = R.c.segs[k];
     const std::string n = "segment " + std::to_string(k + 1);
     if (s.ops.empty()) { why = n + ": no head"; return false; }
+    if (U && !U->opts_ok(k, why)) return false;
     const Ins& h = s.ops[0];
     if (s.kind == SEG_COMMIT) {
       if (h.op != DIFF_BASE) { why = n + ": a commit segment starts with DIFF_BASE"; return false; }
       if (h.n[1] != R.ordinal + 1) { why = n + ": commit " + std::to_string(h.n[1]) + " follows commit " + std::to_string(R.ordinal); return false; }
       if (h.s[0] != R.last_commit) { why = n + ": its parent is " + (h.s[0].empty() ? "none" : h.s[0]) + ", not the previous commit " + (R.last_commit.empty() ? "(none)" : R.last_commit); return false; }
+      if (U) {
+        const int64_t ord = h.n[1];
+        const std::string commit = h.s[1];
+        View v;
+        Digests nb;
+        if (!U->step(k, R.st, main_dg, ord, &R.hebb, v, nb, why)) return false;
+        main_dg = std::move(nb);
+        R.ordinal = ord;
+        R.last_commit = commit;
+        R.commits.push_back(commit);
+        R.fuse_checks++;
+        if (bases.count(R.ordinal)) at[R.ordinal] = R.st;
+        if (!on_state(R.c.segs[k], R.st, v, false)) return false;
+        continue;
+      }
       const auto had_fuses = fuses_of(R.st);
       std::map<std::string, Item> had;
       for (auto& kv : had_fuses) had.emplace(kv.first, *kv.second);
@@ -5737,6 +5942,14 @@ bool replay(const std::string& wire, Replay& R, std::string& why, F on_state, bo
       if (h.op != SYN_BRANCH_FORK) { why = n + ": a branch segment starts with SYN_BRANCH_FORK"; return false; }
       auto b = at.find(h.n[0]);
       if (b == at.end() || h.n[0] > R.ordinal) { why = n + ": its base commit " + std::to_string(h.n[0]) + " is not one before it"; return false; }
+      if (U) {
+        State fs = b->second;
+        View v;
+        Digests nb;
+        if (!U->step(k, fs, state_digests(b->second), b->first + 1, nullptr, v, nb, why)) return false;
+        if (!on_state(R.c.segs[k], fs, v, true)) return false;
+        continue;
+      }
       State fs = b->second;
       if (!apply(fs, s.ops, 1, b->first + 1, why, R.c.codec)) { why = n + ": " + why; return false; }
       const View v = view_of(fs);
@@ -5748,7 +5961,7 @@ bool replay(const std::string& wire, Replay& R, std::string& why, F on_state, bo
       if (!on_state(s, fs, v, true)) return false;
     }
   }
-  return true;
+  return !U || U->finish(why);
 }
 // The options a program was compiled with (its metadata), over `base` (caps the caller gives stay the caller's).
 Opt opt_of(const State& st, Opt o) {
@@ -7799,8 +8012,9 @@ std::string set_resident(const std::string& wire, std::string& why) {
   r = Resident();
   r.wire = wire;
   r.profile = sh.c.profile;
-  r.head = sh.st;
-  return telemetry(wire, sh, nullptr);
+  std::string t = telemetry(wire, sh, nullptr);
+  r.head = std::move(sh.st);  // after the telemetry, which reads it (a state is not copied)
+  return t;
 }
 // Each witness of the head's ledgers as a citation: its meaning, witness id, source, register, commit, span and the span's
 // hash (the program keeps no text).

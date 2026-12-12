@@ -154,6 +154,22 @@ TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long one
   codec_matrix("fineweb-edu-large (8)", versions());
 }
 
+TEST("large: typed terms over FineWeb-Edu: its prose fits the predicate vocabulary almost nowhere, so its statements keep their text hashes") {
+  auto tiers = [](const std::vector<std::pair<std::string, std::string>>& docs, const std::string& tag) {
+    long n[5] = {0, 0, 0, 0, 0};
+    for (auto& d : docs) {
+      const J r = parse(reason_impl("syn.terms", "{\"text\":" + quote(d.first) + ",\"ref\":" + quote(tag + "/" + d.second) + "}"));
+      n[0] += (long)D(r, "summary.statements"); n[1] += (long)D(r, "summary.exact"); n[2] += (long)D(r, "summary.typed"); n[3] += (long)D(r, "summary.partial"); n[4] += (long)D(r, "summary.prose");
+    }
+    printf("# syn terms %s: %ld statements: %ld exact, %ld typed, %ld partial, %ld prose\n", tag.c_str(), n[0], n[1], n[2], n[3], n[4]);
+    return std::to_string(n[0]) + " " + std::to_string(n[1]) + " " + std::to_string(n[2]) + " " + std::to_string(n[3]) + " " + std::to_string(n[4]);
+  };
+  const auto twenty = read_fineweb();
+  if (!twenty.empty()) EQS(tiers(twenty, "fineweb"), "666 0 0 1 665");
+  if (!present()) return;
+  EQS(tiers(docs(), "fineweb-large"), "3957 0 0 15 3942");
+}
+
 TEST("large: the synaptic program over the long documents runs alike in Classical, QPU Space and Parity, written in full or with the codec's options") {
   if (!present()) return;
   for (const syn::CodecReq req : std::vector<syn::CodecReq>{{-1, -1, -1, -1}, {0, syn::FR_KEEP, 0, 0}}) {

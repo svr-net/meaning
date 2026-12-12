@@ -77,8 +77,9 @@ bool has_word(const std::string& lo, const char* w, bool number) {
 std::string hash(const std::string& s) {
   uint64_t h = 1469598103934665603ULL;
   for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
-  char b[20];
-  snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
+  static const char kHex[] = "0123456789abcdef";  // as %016llx
+  std::string b(16, '0');
+  for (int i = 15; i >= 0; i--, h >>= 4) b[i] = kHex[h & 15];
   return b;
 }
 

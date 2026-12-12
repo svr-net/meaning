@@ -24,7 +24,7 @@ uint32_t crc32(const std::string& s, size_t n) {
 }
 uint32_t fnv32(const std::string& s) { uint32_t h = 2166136261u; for (unsigned char c : s) { h ^= c; h *= 16777619u; } return h; }
 uint64_t fnv(const std::string& s) { return rec::fnv64(s.data(), s.size()); }
-std::string hex16(uint64_t x) { char b[20]; snprintf(b, sizeof b, "%016llx", (unsigned long long)x); return b; }
+std::string hex16(uint64_t x) { std::string s(16, '0'); rec::hex16_into(x, &s[0]); return s; }
 
 // ---------------------------------------------------------------- raw DEFLATE (RFC 1951)
 namespace z {

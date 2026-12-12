@@ -156,7 +156,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 2. **Split loading** (done). Format 5 writes each segment's statement tables in a frame of their own after it, and the store keeps that frame as a blob of its own (`synprog/<seq>.tab` beside `<seq>.seg`), so load and run reads only the circuits. Measured below.
 3. **Leaner tables** (done). Format 6 writes each tables frame as typed columns, reads each statement's id, span and confidence from its witness, and writes every hash 48 bits wide. The long documents' program is 0.77× the text (target: about 0.8×). Measured below.
 4. **`.syn` for what people already write** (done): rules, budgets, what-ifs and questions. The page's builder and the CLI emit, compile and check it. Described below.
-5. **Typed predicates and an entity schema.** Statements with structural identity; measure how much of the demo and the FineWeb corpora the analyzer can express this way, and the bytes it saves.
+5. **Typed predicates and an entity schema** (done). A statement's term: its predicate and arguments, and keys made of them. Measured on the demo and FineWeb-Edu, with the bytes it would save. Measured below.
 6. **The analyzer emits `.syn`.** Programs keep structural statements wherever they fit, and hashed prose only where they don't.
 7. **Tooling:** an editor panel on the page with live parity, and a language server.
 
@@ -282,10 +282,91 @@ A program is ok when it has no problem and every expect holds; the CLI exits 1 o
 - **Store and CLI.** A program stored with `put` and cited at its lines; its rule in `rule_violations`; `syn compile`, `syn check` before and after `put`, with and without `--source`, and `syn templates`.
 - **Page.** The builder's line, a problem at its line, and the seven hypotheses' expects.
 
-**Not yet.** A `.syn` statement is still stored as its reading's wording token. That makes it text-free only as prose is. Structural identity, where a statement *is* its predicate and arguments, is step 5.
+**Not yet.** A `.syn` statement is still stored as its reading's wording token. That makes it text-free only as prose is. Step 5 gives it a term, keys made of that term, and measures what storing those would save.
+
+### Typed terms, measured (step 5)
+
+**A term** is a statement typed by its structure. It is one of two shapes:
+- **A figure** is `value`, `decide`, `max`, `below`, `min`, `above`, `budget` or `floor`. Its parts are its attribute (the analyzer's `about`) and statistic (`p99`), the entity it is about, its value in base units and its comparator, its scope, and a budget's headroom.
+- **A relation** is its predicate and its two entities, with `not` if it is denied.
+
+The entity schema is the entities' types. The predicate schema is each attribute's base units: two units for one attribute is a clash.
+
+**Its keys** are made of its parts, not of its words:
+
+| Key | Made of | Two statements with one key |
+|---|---|---|
+| `id` | every part | say the same thing, however they are worded |
+| `slot` | the bound class, attribute, statistic, entity and scope (a relation: its predicate and ends) | disagree when they assert different values |
+| `about` | its entities, sorted | are about the same things |
+
+A part is hashed 8 bytes at a time, and a key mixes its parts' hashes. Both use only 64-bit multiplies, because wasm has no fast 128-bit one. A key is written 48 bits wide, the width the knowledge compares hashes at. The seed is the vocabulary's version: a change to the vocabulary changes every key, and a test pins one.
+
+**Its tier** says how much of the text the term covers:
+- **exact:** the text is the term's canonical sentence, the one the rule builder and `.syn` write. Its wording token, skeleton and about-words follow from the term.
+- **typed:** the term says every word the statement is about.
+- **partial:** a term, plus words it does not say (`rest`).
+- **prose:** no term.
+- **unknown:** the statement was read without its text, from a text-free table.
+
+`Latency of Checkout Service is 200 ms.` is exact. `Checkout Service latency is 200 ms.` is typed, with the same id. `... is 250 ms.` has another id in the same slot. `claim depends_on("Checkout Service", "Payment Gateway")` and the prose sentence it reads as share an id; the denial has another id in the same slot.
+
+**The ops.**
+- **`syn.terms {text, ref}`** (`meaning-cli syn terms FILE`, no store) types each statement of a text's analysis. It returns the statement's tier, term, keys and `rest`, and a summary.
+- **`syn.schema`** (`meaning-cli syn schema`) types the knowledge in the active workspace. It returns the entities by type, the attributes by unit (with clashes), the tiers, and the slots whose assertions disagree. Each disagreement says whether the conflict scan, which meets statements by their wording, finds it.
+
+**How much fits.** Every version of the demo, read as text, and the FineWeb-Edu documents:
+
+| | Statements | Exact | Typed | Partial | Prose |
+|---|---|---|---|---|---|
+| Demo, all 16 versions | 64 | 29 | 6 | 15 | 14 |
+| Demo, the knowledge at HEAD | 33 | 16 | 4 | 5 | 8 |
+| 20 short FineWeb-Edu | 666 | 0 | 0 | 1 | 665 |
+| 8 long FineWeb-Edu | 3,957 | 0 | 0 | 15 | 3,942 |
+
+Engineering text fits: 55% of the demo's statements are exact or typed, and 78% have a term. FineWeb-Edu does not fit: 16 of its 4,623 statements have a term, and none is exact or typed. Its prose keeps its text hashes.
+
+**What structure finds.** Four wordings of one figure, all with different values, are six disagreeing pairs. The conflict scan finds one of them, because it meets statements by their wording; the slot finds all six. On the demo, the one disagreeing figure is worded alike, so the scan finds it too. On the 3-line `.syn` file in the store test, a `.syn` cap and a prose figure for one latency disagree, and only the slot finds it (`found_by_structure_only: 1`).
+
+**Bytes.** An exact statement's wording token, skeleton and about-words follow from its term, so its table could drop them. On the demo's statement tables (deflated), that is 8,505 B down to 7,632 B, 10.3% less. On FineWeb-Edu it is 0%, since nothing is exact. So the format does not store implied hashes yet: that waits for step 6, when the analyzer emits `.syn` and structural statements are the common case.
+
+**Keys, timed** (the demo's 50 statements with a term, 47 bytes of text each):
+
+| Key | Per statement |
+|---|---|
+| FNV-1a 64 of the text (what a wording token costs) | 26–29 ns |
+| A key from the term's parts | 55–62 ns |
+| A key from interned parts (each part hashed once) | 15 ns |
+
+Tested: three engine tests (the tiers, ids, slots, scopes, relations, budgets, floors and `rest`; the schema on the demo, four wordings, and a unit clash; the bytes and key timings), the FineWeb-Edu tiers in the large suite, and `syn terms` and `syn schema` in the store suite.
+
+### Replaying a derived program, faster (with step 5)
+
+A store loads its program by replaying its segments. When a segment holds derived state (fuses and kernels the compiler writes as ops), the loader used to rebuild that state and then apply the whole op list again, to check that it matched. Now the loader applies each segment once, in place, and checks it by digests, as the compiler does:
+- **Incremental digests.** `apply` reports the keys it changed. The loader re-hashes only those items and reuses every other digest, including a fuse whose ops are unchanged.
+- **The digest check runs on a helper actor.** Each segment's ops digest is checked by a background actor, and the load joins them all at the end. The check is off the critical path.
+- **Lanes in parallel.** A view's lanes are built in a `parallel_for`. The what-if map is built only for the ids a what-if names.
+- **Actors.** An idle helper reads the ready list before it writes it. Stats counters are relaxed and each on its own cache line, as are a launch's shared counters. Spin counts are summed locally and added once.
+- **Hashing and formatting.** SHA-1 keeps its message schedule in a 16-word ring. Hex, padding and JSON integers are written without `snprintf`. Digests sort by an 8-byte key prefix first.
+
+A check build compared the fused path with the old one over every segment of the full engine suite: the state, view and digests were equal. The program's bytes are unchanged.
+
+**Measured** (a program of 3,000 entities over 8 commits; instruction counts on 1 thread):
+
+| | Before | After |
+|---|---|---|
+| Instructions, loading 1,000 entities | 5.22 G | 3.13 G (−40%) |
+| Instructions, compiling | 14.60 G | 13.68 G (−6%) |
+| Cold load | 3,356–4,025 ms | 1,576–1,781 ms |
+| 4 loads, one process | 1,946 ms | 1,429 ms |
+| 4 loads, materialized | 1,330 ms | 981 ms |
+| Load, 1 thread | 3,435 ms | 2,398 ms |
+| Compile | 5,912–6,184 ms | 4,799–4,956 ms (−19%) |
+
+The rest of compile's time goes to: building each statement table (18%, a JSON round trip), reason digests (14%), sorting digests (about 7%) and `snprintf` (5%).
 
 ### Open questions
-- How much prose fits a small predicate vocabulary? It's likely high for engineering text (the demo: services, metrics, budgets) and low for FineWeb-Edu. Step 5 measures it.
+- ~~How much prose fits a small predicate vocabulary?~~ Measured (step 5): 55% of the demo's statements are exact or typed, and 78% have a term. Of FineWeb-Edu's 4,623 statements, 16 have a term and none is exact or typed.
 - ~~Is a hand-written statement's provenance its `.syn` file and line?~~ Yes (step 4): a citation names the program's ref and the line that states it, with that line's offset and length.
-- Do we version the predicate vocabulary with the analyzer (the `analyzer` and `schema` metas), or per program?
+- Do we version the predicate vocabulary with the analyzer (the `analyzer` and `schema` metas), or per program? Today the key seed is its version (1).
 - How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?

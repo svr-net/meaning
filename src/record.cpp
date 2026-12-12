@@ -28,36 +28,58 @@ namespace {
 namespace rec {
 
 // ---------------------------------------------------------------- SHA-1 (git object ids) and FNV-1a
-std::string sha1_hex(const std::string& msg) {
+// Lowercase hex of n bytes into out (2n characters): a nibble table, no formatting calls (ids are made on every hot path).
+inline void hex_into(const unsigned char* p, size_t n, char* out) {
+  static const char kHex[] = "0123456789abcdef";
+  for (size_t i = 0; i < n; i++) { out[2 * i] = kHex[p[i] >> 4]; out[2 * i + 1] = kHex[p[i] & 15]; }
+}
+// The 64-bit value as 16 lowercase hex digits (the same as %016llx).
+inline void hex16_into(uint64_t x, char* out) {
+  static const char kHex[] = "0123456789abcdef";
+  for (int i = 15; i >= 0; i--, x >>= 4) out[i] = kHex[x & 15];
+}
+std::string sha1_hex(const char* data, size_t size) {
   uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
-  const uint64_t bits = (uint64_t)msg.size() * 8;
-  std::string tail = msg.substr(msg.size() - msg.size() % 64);
-  tail += (char)0x80;
-  while (tail.size() % 64 != 56) tail += (char)0;
-  for (int i = 7; i >= 0; i--) tail += (char)((bits >> (i * 8)) & 0xff);
   auto rol = [](uint32_t x, int n) { return (x << n) | (x >> (32 - n)); };
+  // One block: the schedule in a 16-word ring, each round's function and constant fixed per twenty rounds.
   auto block = [&](const unsigned char* p) {
-    uint32_t w[80];
+    uint32_t w[16];
     for (int i = 0; i < 16; i++) w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | (uint32_t)p[4 * i + 3];
-    for (int i = 16; i < 80; i++) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-    for (int i = 0; i < 80; i++) {
-      uint32_t f, k;
-      if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
-      else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
-      else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
-      else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
-      const uint32_t t = rol(a, 5) + f + e + k + w[i];
+    auto W = [&](int i) -> uint32_t {
+      if (i < 16) return w[i];
+      const uint32_t x = rol(w[(i - 3) & 15] ^ w[(i - 8) & 15] ^ w[(i - 14) & 15] ^ w[i & 15], 1);
+      w[i & 15] = x;
+      return x;
+    };
+    auto step = [&](uint32_t f, uint32_t k, uint32_t wi) {
+      const uint32_t t = rol(a, 5) + f + e + k + wi;
       e = d; d = c; c = rol(b, 30); b = a; a = t;
-    }
+    };
+    for (int i = 0; i < 20; i++) step((b & c) | (~b & d), 0x5A827999u, W(i));
+    for (int i = 20; i < 40; i++) step(b ^ c ^ d, 0x6ED9EBA1u, W(i));
+    for (int i = 40; i < 60; i++) step((b & c) | (b & d) | (c & d), 0x8F1BBCDCu, W(i));
+    for (int i = 60; i < 80; i++) step(b ^ c ^ d, 0xCA62C1D6u, W(i));
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
   };
-  for (size_t off = 0; off + 64 <= msg.size(); off += 64) block((const unsigned char*)msg.data() + off);
-  for (size_t off = 0; off < tail.size(); off += 64) block((const unsigned char*)tail.data() + off);
-  char out[41];
-  for (int i = 0; i < 5; i++) snprintf(out + 8 * i, 9, "%08x", h[i]);
-  return std::string(out, 40);
+  size_t off = 0;
+  for (; off + 64 <= size; off += 64) block((const unsigned char*)data + off);
+  // The tail: the rest, 0x80, zeros to 56 mod 64, the length in bits (big-endian), in one or two blocks on the stack.
+  unsigned char tail[128] = {0};
+  const size_t rest = size - off;
+  if (rest) memcpy(tail, data + off, rest);
+  tail[rest] = 0x80;
+  const size_t tn = rest + 1 + 8 <= 64 ? 64 : 128;
+  const uint64_t bits = (uint64_t)size * 8;
+  for (int i = 0; i < 8; i++) tail[tn - 1 - i] = (unsigned char)(bits >> (8 * i));
+  for (size_t t = 0; t < tn; t += 64) block(tail + t);
+  unsigned char be[20];
+  for (int i = 0; i < 5; i++) for (int j = 0; j < 4; j++) be[4 * i + j] = (unsigned char)(h[i] >> (24 - 8 * j));
+  std::string out(40, '\0');
+  hex_into(be, 20, &out[0]);
+  return out;
 }
+std::string sha1_hex(const std::string& msg) { return sha1_hex(msg.data(), msg.size()); }
 // The id git gives a blob with these bytes (the store's record files are such blobs).
 std::string git_blob_id(const std::string& data) { return sha1_hex("blob " + std::to_string(data.size()) + std::string(1, '\0') + data); }
 uint64_t fnv64(const char* p, size_t n) {
@@ -272,7 +294,13 @@ std::vector<Term> collect(const std::map<uint64_t, Dec>& m) {
   return v;
 }
 
-std::string hex64(uint64_t x) { char b[20]; snprintf(b, sizeof b, "%llx", (unsigned long long)x); return b; }
+std::string hex64(uint64_t x) {  // as %llx: no leading zeros
+  char b[16];
+  hex16_into(x, b);
+  size_t z = 0;
+  while (z < 15 && b[z] == '0') z++;
+  return std::string(b + z, 16 - z);
+}
 
 // ---------------------------------------------------------------- a record's analysis
 struct Bound { std::string about, cmp, value, unit, base, base_unit, stat; };  // value, base: number lexemes

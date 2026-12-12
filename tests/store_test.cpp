@@ -1082,7 +1082,7 @@ TEST("store: long FineWeb-Edu documents: stored as one program smaller than a 1.
   rm(d); rm(e); rm(f); rm(g); rm(h);
   std::remove((x + ".synprog").c_str());
 }
-TEST("store: .syn: a program of rules stored as any source, read line by line and cited at its lines; meaning-cli syn compile, check and templates") {
+TEST("store: .syn: a program of rules stored as any source, read line by line and cited at its lines; meaning-cli syn compile, check, templates, terms and schema") {
   const std::string d = tmp("meaning-syn-"), file = d + "-checkout.syn", bad = d + "-bad.syn", cache = d + "-cache.txt";
   OK(open(d), err());
   std::map<std::string, std::string> text;
@@ -1135,8 +1135,25 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
   EQN(t.rc, 0);
   OK(contains(t.out, "# ttft-budget: p99 TTFT budget (Inference)\nworkspace inference\nbudget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%\n"), t.out);
   OK(contains(t.out, "# throughput-floor: Decode throughput floor (Inference)\nworkspace inference\nrule decode_throughput(\"Llama Server\") > 1,000 tokens/s where phase = decode\n"), t.out);
+  // terms: each statement typed by its structure; two wordings of one figure share its slot (no store is opened)
+  const std::string terms = d + "-terms.txt";
+  write_file(terms, "Latency of Checkout Service is 200 ms.\nCheckout Service latency is 250 ms.\nReport Tool is deprecated.\n");
+  Cli tm = cli_({"syn", "terms", terms});
+  EQN(tm.rc, 0, tm.err);
+  EQS(tm.out, "1\texact\tvalue(Checkout Service) latency\tid=483c5fb8ba9e\tLatency of Checkout Service is 200 ms.\n"
+              "2\ttyped\tvalue(Checkout Service) latency\tid=676d5364073d\tCheckout Service latency is 250 ms.\n"
+              "3\tprose\t-\t-\tReport Tool is deprecated.\n3 statements: 1 exact, 1 typed, 0 partial, 1 prose\n");
+  EQN(cli_({"syn", "terms"}).rc, 2);
+  // schema: the branch's knowledge by its structure. The store keeps no text, so no statement is exact or typed by its
+  // wording; its entities, units and the figures that disagree come from the tables.
+  Cli sc = C({"syn", "schema"});
+  EQN(sc.rc, 0, sc.err);
+  const J sj = parse(sc.out);
+  EQ(arr({at(sj, "tiers.exact"), at(sj, "tiers.typed")}), "[0, 0]");
+  OK(contains(sc.out, "{\"name\":\"Checkout Service\",\"type\":\"service\","), sc.out.substr(0, 400));
+  EQ(map(filter(at(sj, "disagreements"), [](const J& x) { return S(x, "attribute") == "latency"; }), [](const J& x) { return at(x, "entity"); }), "['Checkout Service']");
   rm(d);
-  for (auto& f : {file, bad, cache, d + "-marcus.syn"}) remove(f.c_str());
+  for (auto& f : {file, bad, cache, d + "-marcus.syn", terms}) remove(f.c_str());
 }
 
 TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm and asm, demo, codecs") {

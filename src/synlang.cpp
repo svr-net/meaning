@@ -332,9 +332,290 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
          ",\"expects\":" + arr(ex) + "},\"passed\":" + std::to_string(passed) + ",\"failed\":" + std::to_string(failed) + ",\"summary\":" + q(summary) + "}";
 }
 
+// ---------------------------------------------------------------- typed terms and structural identity (step 5)
+// A statement typed by its structure: a predicate and its arguments.
+//   a figure      value, decide, max, below, min, above or budget: its attribute (the analyzer's `about`) and statistic
+//                 (p99), the entity it is about, its value in base units and its comparator, its scope
+//   a relation    its predicate and its two entities (the relation the statement states)
+// The entity schema is the entities' types; the predicate schema is each attribute's base units.
+// Its keys are made of these parts, not of its words:
+//   id     every part: two statements with one id say the same thing, however they are worded
+//   slot   what it states a figure of (bound class, attribute, statistic, entity, scope), or a relation's predicate and ends:
+//          two assertions in one slot with different values disagree, whatever their wording
+//   about  its entities, sorted
+// A part is hashed 8 bytes at a time and a key mixes its parts' hashes, all with 64-bit multiplies (wasm has no fast 128-bit
+// one); a key is written 48 bits wide (12 hex digits), the width the knowledge compares hashes at.
+// A statement read with its text has a tier: exact (its text is the canonical sentence of its term: the rule builder's and
+// .syn's wording, so its wording token, skeleton and about-words follow from the term), typed (its term says every word it
+// is about), partial (a term, and words it does not say: `rest`) or prose (no term). Read without its text: unknown.
+namespace term {
+uint64_t mix(uint64_t x) { x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL; x ^= x >> 27; x *= 0x94d049bb133111ebULL; return x ^ (x >> 31); }
+uint64_t in(uint64_t h, uint64_t v) { return mix(h ^ (v * 0x9e3779b97f4a7c15ULL)); }
+constexpr uint64_t kSeed = 0x243f6a8885a308d3ULL;  // the vocabulary's version 1
+uint64_t part(const std::string& s) {
+  uint64_t h = kSeed;
+  size_t i = 0;
+  for (; i + 8 <= s.size(); i += 8) {
+    uint64_t w = 0;
+    for (int k = 7; k >= 0; k--) w = w << 8 | (unsigned char)s[i + (size_t)k];
+    h = in(h, w);
+  }
+  uint64_t w = 0;
+  for (size_t k = s.size(); k > i; k--) w = w << 8 | (unsigned char)s[k - 1];
+  return in(in(h, w), s.size());
+}
+uint64_t key(std::initializer_list<const std::string*> parts, const std::vector<std::string>& more = {}) {
+  uint64_t h = kSeed;
+  for (const std::string* p : parts) h = in(h, part(*p));
+  for (auto& p : more) h = in(h, part(p));
+  return h;
+}
+std::string hex48(uint64_t h) { char b[20]; snprintf(b, sizeof b, "%012llx", (unsigned long long)(h >> 16)); return b; }
+std::string exact_num(double d) { char b[40]; snprintf(b, sizeof b, "%.17g", d); return b; }
+
+struct Term {
+  bool rel = false;
+  std::string kind, attr, stat, metric, value, unit, cmp, neg, modality, scope, headroom;
+  std::vector<std::string> args;
+  const Qty* q = nullptr;  // a figure's quantity
+  uint64_t id = 0, slot = 0, about = 0;
+};
+const char* bound_class(const std::string& kind) {
+  return kind == "max" || kind == "below" || kind == "budget" ? "cap" : kind == "min" || kind == "above" || kind == "floor" ? "floor" : "value";
+}
+std::string scope_of(const Scope& s) {
+  std::string o;
+  const std::pair<const char*, const std::string*> dims[] = {{"time", &s.time}, {"region", &s.region}, {"env", &s.env}, {"population", &s.pop}, {"condition", &s.cond},
+                                                             {"client", &s.client}, {"phase", &s.phase}, {"regime", &s.regime}, {"bottleneck", &s.bottleneck}};
+  for (auto& [k, v] : dims) if (!v->empty()) o += (o.empty() ? "" : ";") + std::string(k) + "=" + *v;
+  return o;
+}
+void keys(Term& t) {
+  t.id = key({&t.kind, &t.attr, &t.stat, &t.value, &t.unit, &t.cmp, &t.scope, &t.neg, &t.modality, &t.headroom}, t.args);
+  std::vector<std::string> sorted = t.args;
+  std::sort(sorted.begin(), sorted.end());
+  const std::string cls = t.rel ? "rel" : bound_class(t.kind);
+  t.slot = t.rel ? key({&cls, &t.kind}, t.args) : key({&cls, &t.attr, &t.stat, &t.scope}, std::vector<std::string>(t.args.begin(), t.args.begin() + 1));
+  t.about = key({}, sorted);
+}
+// The relations a statement states, by the statement's id and source (a relation's id is its statement's).
+using EdgesOf = std::unordered_map<std::string, std::vector<const Edge*>>;
+EdgesOf edges_of(const KB& kb) {
+  EdgesOf m;
+  for (auto& e : kb.edges) if (e.current) m[e.source + "\x1f" + e.id].push_back(&e);
+  return m;
+}
+// Its term, when it has one (false: prose). `many`: it states more than one relation or figure.
+bool term_of(const Fact& f, const EdgesOf& eo, Term& t, bool& many) {
+  many = false;
+  auto it = eo.find(f.source + "\x1f" + f.id);
+  t.modality = f.modality;
+  t.neg = f.negation;
+  t.scope = scope_of(f.scope);
+  if (it != eo.end() && !it->second.empty()) {
+    const Edge& e = *it->second[0];
+    many = it->second.size() > 1;
+    t.rel = true;
+    t.kind = e.pred;
+    t.neg = e.negation;
+    t.args = {e.subj, e.obj};
+    keys(t);
+    return true;
+  }
+  const Qty* q = nullptr;
+  for (auto& x : f.qty) {
+    if (x.about.empty() || (f.budget && x.about == "headroom" && f.budget->metric != "headroom")) continue;  // a budget's headroom is its own part
+    if (q) many = true; else q = &x;
+  }
+  if (!q || f.ents.empty()) return false;
+  t.q = q;
+  t.attr = q->about;
+  t.stat = q->stat;
+  t.value = exact_num(q->base);
+  t.unit = q->base_unit;
+  t.cmp = q->cmp;
+  if (f.budget) { t.kind = f.budget->kind == "floor" ? "floor" : "budget"; if (f.budget->margin >= 0) t.headroom = num(f.budget->margin); }
+  else if (f.modality == "rule") t.kind = q->cmp == "<" ? "below" : q->cmp == ">=" ? "min" : q->cmp == ">" ? "above" : "max";
+  else if (f.modality == "decided") t.kind = "decide";
+  else t.kind = "value";
+  t.args = {f.ents[0]};
+  keys(t);
+  return true;
+}
+// The canonical sentence test: is the text the term's sentence, as the rule builder and .syn word it? Then `metric` is the
+// metric as the sentence words it.
+bool exact_text(const Fact& f, const Edge* e, Term& t) {
+  const std::string& x = f.text;
+  if (e) {
+    const SynRel* r = syn_rel(e->pred);
+    return r && x == e->subj + " " + (e->neg() ? r->denied : r->verb) + " " + e->obj + ".";
+  }
+  const Scope& s = f.scope;
+  if (!s.time.empty() || !s.pop.empty() || !s.cond.empty() || !s.regime.empty() || !s.bottleneck.empty()) return false;
+  const Qty* q = t.q;
+  if (!q) return false;
+  const std::string Q = q->text, sc = scope_words(s.region, s.env, s.phase, s.client), E = f.ents[0];
+  auto ends = [&](const std::string& tail) { return x.size() > tail.size() && x.compare(x.size() - tail.size(), tail.size(), tail) == 0; };
+  auto subject = [&](const std::string& subj) {  // "Latency" -> latency, "The p99 TTFT" -> p99 TTFT
+    std::vector<std::string> cands;
+    if (subj.rfind("The ", 0) == 0) cands.push_back(subj.substr(4));
+    if (!subj.empty()) { std::string m = subj; m[0] = (char)tolower((unsigned char)m[0]); cands.push_back(m); }
+    for (auto& m : cands) if (!m.empty() && metric_subject(m) == subj) { t.metric = m; return true; }
+    return false;
+  };
+  const char* verb = t.kind == "value" ? " is " : t.kind == "max" ? " must not exceed " : t.kind == "min" ? " must be at least " : t.kind == "below" ? " must stay below "
+                   : t.kind == "above" ? " must stay above " : nullptr;
+  if (verb) {
+    const std::string tail = " of " + E + verb + Q + sc + ".";
+    if (ends(tail) && subject(x.substr(0, x.size() - tail.size()))) return true;
+    return t.kind != "value" && x == E + verb + Q + sc + ".";
+  }
+  auto between = [&](const std::string& pre, const std::string& post) {
+    if (x.rfind(pre, 0) != 0 || !ends(post) || x.size() <= pre.size() + post.size()) return false;
+    t.metric = x.substr(pre.size(), x.size() - pre.size() - post.size());
+    return true;
+  };
+  if (t.kind == "decide") return between("We decided to set the ", " of " + E + " to " + Q + sc + ".");
+  if (t.kind == "budget") return between("The ", " budget for " + E + " is " + Q + (t.headroom.empty() ? "" : " with " + t.headroom + "% headroom") + sc + ".");
+  if (t.kind == "floor") return between("The minimum ", " for " + E + " is " + Q + sc + ".");
+  return false;
+}
+// The words it is about that its term does not say (its entities' names, its figure, attribute, metric, scope and relation
+// say theirs); empty: typed.
+std::vector<std::string> rest_of(const Fact& f, const Term& t) {
+  std::set<std::string> said;
+  auto say = [&](const std::string& s) { for (auto& w : words(s)) said.insert(abbr(w)); };
+  for (auto& q : f.qty) { say(q.text); say(q.about); say(q.stat); }
+  say(t.metric); say(t.scope); say(t.kind);
+  if (t.rel) { const SynRel* r = syn_rel(t.kind); if (r) { say(r->verb); say(r->denied); } }
+  for (const char* w : {"we", "decided", "set", "budget", "minimum", "headroom", "clients", "during"}) said.insert(w);
+  // A figure's metric as worded: the words just before its attribute.
+  const std::vector<std::string> ws = words(f.text);
+  for (size_t i = 0; i < ws.size(); i++)
+    if (!t.attr.empty() && ws[i] == t.attr) for (size_t k = i; k > 0 && k + 2 >= i && about_word(ws[k - 1]); k--) said.insert(abbr(ws[k - 1]));
+  std::vector<std::string> out;
+  for (auto& w : about_words(f)) if (!said.count(w)) out.push_back(w);
+  return out;
+}
+const char* tier_of(const Fact& f, const EdgesOf& eo, Term& t, std::vector<std::string>& rest) {
+  bool many = false;
+  if (!term_of(f, eo, t, many)) return f.feat ? "unknown" : "prose";
+  if (f.feat) return "unknown";  // read without its text
+  auto it = eo.find(f.source + "\x1f" + f.id);
+  if (!many && exact_text(f, t.rel ? it->second[0] : nullptr, t)) return "exact";
+  rest = rest_of(f, t);
+  return rest.empty() && !many ? "typed" : "partial";
+}
+std::string term_json(const Term& t) {
+  std::string o = "{\"predicate\":" + q(t.kind) + ",\"args\":" + strs(t.args);
+  if (!t.rel) o += ",\"attribute\":" + q(t.attr) + ",\"stat\":" + q(t.stat) + ",\"value\":" + t.value + ",\"unit\":" + q(t.unit) + ",\"comparator\":" + q(t.cmp);
+  if (!t.metric.empty()) o += ",\"metric\":" + q(t.metric);
+  return o + ",\"scope\":" + q(t.scope) + ",\"negation\":" + q(t.neg) + ",\"modality\":" + q(t.modality) + ",\"keys\":{\"id\":" + q(hex48(t.id)) +
+         ",\"slot\":" + q(hex48(t.slot)) + ",\"about\":" + q(hex48(t.about)) + "}}";
+}
+struct Tally { long statements = 0, exact = 0, typed = 0, partial = 0, prose = 0, unknown = 0; };
+void count(Tally& c, const std::string& tier) {
+  c.statements++;
+  (tier == "exact" ? c.exact : tier == "typed" ? c.typed : tier == "partial" ? c.partial : tier == "prose" ? c.prose : c.unknown)++;
+}
+std::string tally_json(const Tally& c) {
+  return "{\"statements\":" + std::to_string(c.statements) + ",\"exact\":" + std::to_string(c.exact) + ",\"typed\":" + std::to_string(c.typed) +
+         ",\"partial\":" + std::to_string(c.partial) + ",\"prose\":" + std::to_string(c.prose) + ",\"unknown\":" + std::to_string(c.unknown) + "}";
+}
+}  // namespace term
+
+// syn.terms {text, ref} (or the text): each statement of the text's analysis typed by its structure, with its tier and keys.
+std::string syn_terms_json(const std::string& arg) {
+  Timer timer("syn.terms");
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  const std::string ref = in.ref.empty() ? "terms" : in.ref;
+  KB k;
+  const std::string raw = analyze_impl(in.text, ref);
+  Parser p(raw);
+  const J rec = p.all();
+  if (!p.ok || rec.t != 'o') return "{\"error\":\"the text was not analyzed\"}";
+  add_record(k, rec, "terms", 0);
+  const term::EdgesOf eo = term::edges_of(k);
+  term::Tally c;
+  std::vector<std::string> out;
+  for (auto& f : k.facts) {
+    if (!f.current) continue;
+    term::Term t;
+    std::vector<std::string> rest;
+    const std::string tier = term::tier_of(f, eo, t, rest);
+    term::count(c, tier);
+    out.push_back("{\"line\":" + num(f.prov.line) + ",\"text\":" + q(f.text) + ",\"tier\":" + q(tier) + (t.kind.empty() ? "" : ",\"term\":" + term::term_json(t)) +
+                  ",\"rest\":" + strs(rest) + "}");
+  }
+  return "{\"ref\":" + q(ref) + ",\"statements\":" + arr(out) + ",\"summary\":" + term::tally_json(c) + "}";
+}
+
+// syn.schema: the knowledge's statements typed by their structure (in the active workspace): the entity schema (entities by
+// type), the predicate schema (each attribute's base units: more than one is a unit clash), the tiers, and the slots whose
+// assertions disagree: figures of one attribute of one entity in one scope with different values, wherever their wording
+// differs. Each says whether the conflict scan (which meets statements by their wording) finds it.
+std::string syn_schema_json(KB& kb) {
+  Timer timer("syn.schema");
+  const term::EdgesOf eo = term::edges_of(kb);
+  term::Tally c;
+  std::map<std::string, std::pair<std::string, long>> ents;  // name -> type, statements
+  std::map<std::string, std::map<std::string, long>> attrs;  // attribute (stat) -> base unit -> statements
+  std::map<uint64_t, std::vector<std::pair<const Fact*, term::Term>>> slots;
+  for (auto& f : kb.facts) {
+    if (!f.current || !in_ws(kb, f.ctx)) continue;
+    term::Term t;
+    std::vector<std::string> rest;
+    term::count(c, term::tier_of(f, eo, t, rest));
+    for (auto& e : f.ents) { auto ty = kb.types.find(e); auto& x = ents[e]; x.first = ty == kb.types.end() ? "" : ty->second; x.second++; }
+    if (t.kind.empty() || t.rel) continue;
+    attrs[t.attr + (t.stat.empty() ? "" : " (" + t.stat + ")")][t.unit]++;
+    if ((t.kind == "value" || t.kind == "decide") && t.cmp == "=" && (f.modality == "observed" || f.modality == "decided") && t.neg.empty())
+      slots[t.slot].push_back({&f, t});
+  }
+  // What the conflict scan pairs: its conflicts' and updates' statements.
+  std::set<std::pair<const Fact*, const Fact*>> met;
+  const Scan& sc = scan(kb);
+  auto meet = [&](const Fact* a, const Fact* b) { if (a && b) { met.insert({a, b}); met.insert({b, a}); } };
+  for (auto& x : sc.conflicts) meet(x.a, x.b);
+  for (auto& o : sc.overrides) meet(o.older, o.newer);
+  std::vector<std::string> dis;
+  long pairs = 0, found = 0;
+  for (auto& [slot, v] : slots) {
+    std::set<std::string> values;
+    for (auto& [f, t] : v) values.insert(t.value + " " + t.unit);
+    if (values.size() < 2) continue;
+    std::vector<std::string> st;
+    long p = 0, fnd = 0;
+    for (size_t i = 0; i < v.size(); i++) {
+      st.push_back("{\"value\":" + v[i].second.value + ",\"unit\":" + q(v[i].second.unit) + ",\"statement\":" + side(v[i].first) + "}");
+      for (size_t j = i + 1; j < v.size(); j++)
+        if (v[i].second.value != v[j].second.value || v[i].second.unit != v[j].second.unit) { p++; fnd += met.count({v[i].first, v[j].first}) > 0; }
+    }
+    pairs += p; found += fnd;
+    const term::Term& t = v[0].second;
+    dis.push_back("{\"slot\":" + q(term::hex48(slot)) + ",\"attribute\":" + q(t.attr) + ",\"stat\":" + q(t.stat) + ",\"entity\":" + q(t.args[0]) + ",\"scope\":" + q(t.scope) +
+                  ",\"pairs\":" + std::to_string(p) + ",\"found\":" + std::to_string(fnd) + ",\"statements\":" + arr(st) + "}");
+  }
+  std::vector<std::string> ej, aj;
+  for (auto& [n, x] : ents) ej.push_back("{\"name\":" + q(n) + ",\"type\":" + q(x.first) + ",\"statements\":" + std::to_string(x.second) + "}");
+  for (auto& [a, u] : attrs) {
+    std::vector<std::string> uj;
+    long n = 0;
+    for (auto& [unit, k] : u) { uj.push_back("{\"unit\":" + q(unit) + ",\"statements\":" + std::to_string(k) + "}"); n += k; }
+    aj.push_back("{\"attribute\":" + q(a) + ",\"units\":" + arr(uj) + ",\"statements\":" + std::to_string(n) + ",\"clash\":" + (u.size() > 1 ? "true" : "false") + "}");
+  }
+  return "{\"workspace\":" + q(kb.active_ws) + ",\"tiers\":" + term::tally_json(c) + ",\"entities\":" + arr(ej) + ",\"attributes\":" + arr(aj) +
+         ",\"disagreements\":" + arr(dis) + ",\"pairs\":" + std::to_string(pairs) + ",\"found_by_wording\":" + std::to_string(found) +
+         ",\"found_by_structure_only\":" + std::to_string(pairs - found) + "}";
+}
+
 std::string syn_op(KB& kb, const std::string& op, const std::string& arg) {
   if (op == "syn.compile") return syn_compile_json(arg);
   if (op == "syn.check") return syn_check_json(kb, arg);
+  if (op == "syn.terms") return syn_terms_json(arg);
+  if (op == "syn.schema") return syn_schema_json(kb);
   return "{\"error\":\"unknown op\"}";
 }
 

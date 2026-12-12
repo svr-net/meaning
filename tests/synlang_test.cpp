@@ -303,4 +303,132 @@ TEST("syn: a program's questions run in its workspace, on its own copy, outside 
   reason_impl("engine.end", "");
 }
 
+// ---- typed terms and structural identity (step 5) ----
+J terms_of(const std::string& text, const std::string& ref = "t") { return parse(reason_impl("syn.terms", arg(text, ref))); }
+J term_where(const J& r, const std::string& text) { for (auto& s : at(r, "statements").a) if (S(s, "text") == text) return s; return J(); }
+
+TEST("syn: typed terms: a statement's predicate and arguments, its tier, and keys made of its parts: one id however it is worded, one slot per figure") {
+  // Every version of the demo: half its statements are the canonical sentences of their terms.
+  long tiers[4] = {0, 0, 0, 0};
+  for (auto& s : demo_ingest()) {
+    const J r = terms_of(s[4], s[1]);
+    tiers[0] += (long)D(r, "summary.exact"); tiers[1] += (long)D(r, "summary.typed"); tiers[2] += (long)D(r, "summary.partial"); tiers[3] += (long)D(r, "summary.prose");
+  }
+  EQS(std::to_string(tiers[0]) + " " + std::to_string(tiers[1]) + " " + std::to_string(tiers[2]) + " " + std::to_string(tiers[3]), "29 6 15 14");
+  // A figure: exact, its metric as worded; another wording of it is the same statement (one id), another value the same slot.
+  const J a = term_where(terms_of("Latency of Checkout Service is 200 ms."), "Latency of Checkout Service is 200 ms.");
+  EQ(arr({at(a, "tier"), at(a, "term.predicate"), at(a, "term.args"), at(a, "term.attribute"), at(a, "term.metric"), at(a, "term.value"), at(a, "term.unit"), at(a, "term.comparator")}),
+     "['exact', 'value', ['Checkout Service'], 'latency', 'latency', 0.2, 's', '=']");
+  OK(re(S(a, "term.keys.id"), "^[0-9a-f]{12}$"), S(a, "term.keys.id"));
+  EQS(S(a, "term.keys.id"), "483c5fb8ba9e");  // the key function and the vocabulary's version: a change shows here
+  const J b = term_where(terms_of("Checkout Service latency is 200 ms."), "Checkout Service latency is 200 ms.");
+  const J c = term_where(terms_of("Checkout Service latency is 250 ms."), "Checkout Service latency is 250 ms.");
+  EQS(S(b, "tier"), "typed");
+  EQS(S(b, "term.keys.id"), S(a, "term.keys.id"));
+  OK(S(c, "term.keys.id") != S(a, "term.keys.id"));
+  EQS(S(c, "term.keys.slot"), S(a, "term.keys.slot"));
+  // A scope is part of the slot: a figure in US is not one in EU.
+  EQ(at(term_where(terms_of("Error rate of Payment Gateway is 5% in US."), "Error rate of Payment Gateway is 5% in US."), "term.scope"), "'region=US'");
+  OK(S(term_where(terms_of("Error rate of Payment Gateway is 5% in US."), "Error rate of Payment Gateway is 5% in US."), "term.keys.slot") !=
+     S(term_where(terms_of("Error rate of Payment Gateway is 5% in EU."), "Error rate of Payment Gateway is 5% in EU."), "term.keys.slot"));
+  // A relation: a .syn line and the same sentence in prose are one statement; its denial is another in the same slot.
+  const J r1 = term_where(terms_of("Checkout Service depends on Payment Gateway."), "Checkout Service depends on Payment Gateway.");
+  const J r2 = at(terms_of("claim depends_on(\"Checkout Service\", \"Payment Gateway\")\n", "x.syn"), "statements.0");
+  const J r3 = term_where(terms_of("Checkout Service does not depend on Payment Gateway."), "Checkout Service does not depend on Payment Gateway.");
+  EQ(arr({at(r1, "tier"), at(r1, "term.predicate"), at(r1, "term.args"), at(r2, "tier")}), "['exact', 'depends_on', ['Checkout Service', 'Payment Gateway'], 'exact']");
+  EQS(S(r2, "term.keys.id"), S(r1, "term.keys.id"));
+  EQ(arr({at(r3, "tier"), at(r3, "term.negation")}), "['exact', 'not']");
+  OK(S(r3, "term.keys.id") != S(r1, "term.keys.id"));
+  EQS(S(r3, "term.keys.slot"), S(r1, "term.keys.slot"));
+  // Budgets and floors as the rule builder words them; a budget's headroom is a part of it.
+  const J bu = term_where(terms_of("The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."), "The p99 TTFT budget for Llama Server is 200 ms with 10% headroom.");
+  EQ(arr({at(bu, "term.predicate"), at(bu, "term.attribute"), at(bu, "term.stat"), at(bu, "term.value")}), "['budget', 'ttft', 'p99', 0.2]");
+  OK(S(bu, "term.keys.id") != S(term_where(terms_of("The p99 TTFT budget for Llama Server is 200 ms with 20% headroom."), "The p99 TTFT budget for Llama Server is 200 ms with 20% headroom."), "term.keys.id"));
+  const J fl = term_where(terms_of("The minimum eval score for Llama Server is 0.92."), "The minimum eval score for Llama Server is 0.92.");
+  EQ(arr({at(fl, "tier"), at(fl, "term.predicate"), at(fl, "term.metric")}), "['exact', 'floor', 'eval score']");
+  // What a term does not say stays as words: partial, with them; a sentence with no figure or relation is prose.
+  const J p = term_where(terms_of("Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service."), "Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.");
+  EQ(arr({at(p, "tier"), at(p, "term.predicate"), at(p, "rest")}), "['partial', 'decide', ['cache', 'decision', 'shipping']]");
+  EQ(at(term_where(terms_of("Report Tool is deprecated."), "Report Tool is deprecated."), "tier"), "'prose'");
+}
+
+TEST("syn: schema: the knowledge's entities by type and attributes by unit, its tiers, and the figures that disagree whatever their wording") {
+  const J s = run(demo_ingest() + Steps{{"syn.schema"}}).back();
+  EQ(at(s, "tiers"), "{ statements: 33, exact: 16, typed: 4, partial: 5, prose: 8, unknown: 0 }");
+  EQ(map(filter(at(s, "entities"), [](const J& e) { return !S(e, "type").empty(); }), [](const J& e) { return arr({at(e, "name"), at(e, "type")}); }),
+     "[['Archive Job', 'job'], ['Checkout Service', 'service'], ['Ledger DB', 'datastore'], ['Marcus', 'person'], ['Metrics Pipeline', 'job'], ['PCI-DSS', 'standard'], "
+     "['Payment Gateway', 'service'], ['Priya', 'person'], ['Report Tool', 'application'], ['Retention Policy', 'policy'], ['Security', 'team'], ['Team Alpha', 'team'], "
+     "['Team Beta', 'team']]");
+  EQ(map(at(s, "attributes"), [](const J& a) { return arr({at(a, "attribute"), field(at(a, "units"), "unit"), at(a, "clash")}); }),
+     "[['availability', ['%'], false], ['error_rate', ['%'], false], ['latency', ['s'], false], ['ttl', ['s'], false]]");
+  // The demo's one disagreeing figure is worded alike, so the conflict scan meets it too.
+  EQ(map(at(s, "disagreements"), [](const J& d) { return arr({at(d, "attribute"), at(d, "entity"), at(d, "pairs"), at(d, "found"), field(at(d, "statements"), "statement.text")}); }),
+     "[['latency', 'Checkout Service', 1, 1, ['Latency of Checkout Svc is 450 ms.', 'Latency of Checkout Service is now 250 ms.']]]");
+  // Four wordings of one figure: every pair disagrees; the scan, which meets statements by their wording, finds one of six.
+  Steps four;
+  const char* w[] = {"Latency of Checkout Service is 200 ms.", "Checkout Service latency is 250 ms.", "The latency of Checkout Service is 300 ms.", "Latency of Checkout Service is 450 ms."};
+  for (int i = 0; i < 4; i++) four.push_back({"ingest", std::string(1, (char)('a' + i)), "c" + std::to_string(i + 1), std::to_string(1736467200 + i * 86400), w[i]});
+  const J f = run(four + Steps{{"syn.schema"}}).back();
+  EQ(arr({at(f, "pairs"), at(f, "found_by_wording"), at(f, "found_by_structure_only")}), "[6, 1, 5]");
+  // A unit clash: one attribute in two dimensions.
+  const J u = run(Steps{{"ingest", "u", "c1", "1736467200", "Latency of Checkout Service is 200 ms. Latency of Payment Gateway is 3%."}, {"syn.schema"}}).back();
+  EQ(map(at(u, "attributes"), [](const J& a) { return arr({at(a, "attribute"), field(at(a, "units"), "unit"), at(a, "clash")}); }), "[['latency', ['%', 's'], true]]");
+}
+
+TEST("syn: structural keys mix a few words where the text's hash takes a multiply per byte; exact statements' hashes measured") {
+  // The demo's typed statements: their texts and terms.
+  std::vector<std::string> texts;
+  std::vector<term::Term> terms;
+  std::string before, after;
+  for (auto& s : demo_ingest()) {
+    const std::string rec = analyze_impl(s[4], s[1]);
+    KB k;
+    add_record(k, parse(rec), "m", 0);
+    const term::EdgesOf eo = term::edges_of(k);
+    std::map<std::string, std::string> exact;  // statement id -> its metric as worded
+    for (auto& f : k.facts) {
+      term::Term t;
+      std::vector<std::string> rest;
+      const std::string tier = term::tier_of(f, eo, t, rest);
+      if (!t.kind.empty()) { texts.push_back(f.text); terms.push_back(t); }
+      if (tier == "exact") exact[f.id] = t.metric;
+    }
+    // Its statement table without the hashes an exact statement's term gives (its wording token, skeleton, about-words).
+    J tl = parse(textless_record(rec, 12));
+    before += jstr(tl);
+    for (auto& sec : tl.o)
+      for (auto& c : sec.second.a) {
+        if (c.t != 'o' || !exact.count(S(c, "id"))) continue;
+        const std::string m = exact[S(c, "id")];
+        c.o.erase(std::remove_if(c.o.begin(), c.o.end(), [](const std::pair<std::string, J>& kv) { return kv.first == "claim" || kv.first == "features"; }), c.o.end());
+        c.o.push_back({"term", str(m)});
+      }
+    after += jstr(tl);
+  }
+  EQN(terms.size(), 50);
+  const size_t b = mm::z::deflate(before).size(), a = mm::z::deflate(after).size();
+  OK(a < b);
+  printf("# syn tables: the demo's statement tables deflated %zu B; without the exact statements' hashes %zu B (%.1f%% less)\n", b, a, 100.0 * (double)(b - a) / (double)b);
+  // Timed: FNV-1a 64 over each text (what a wording token costs), a key from the term's parts, and a key from parts already
+  // interned (each part hashed once).
+  std::vector<std::array<uint64_t, 10>> interned;
+  for (auto& t : terms) interned.push_back({term::part(t.kind), term::part(t.attr), term::part(t.stat), term::part(t.value), term::part(t.unit), term::part(t.cmp),
+                                            term::part(t.scope), term::part(t.neg), term::part(t.args[0]), term::part(t.args.size() > 1 ? t.args[1] : "")});
+  const int N = 4000;
+  volatile uint64_t sink = 0;
+  auto ns = [&](auto f) {
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int r = 0; r < N; r++) f();
+    return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / ((double)N * (double)terms.size());
+  };
+  const double fnv = ns([&] { for (auto& x : texts) { uint64_t h = 1469598103934665603ULL; for (unsigned char ch : x) h = (h ^ ch) * 1099511628211ULL; sink = sink ^ h; } });
+  const double parts = ns([&] { for (auto& t : terms) sink = sink ^ term::key({&t.kind, &t.attr, &t.stat, &t.value, &t.unit, &t.cmp, &t.scope, &t.neg}, t.args); });
+  const double ids = ns([&] { for (auto& p : interned) { uint64_t h = term::kSeed; for (uint64_t v : p) h = term::in(h, v); sink = sink ^ h; } });
+  size_t chars = 0;
+  for (auto& x : texts) chars += x.size();
+  printf("# syn keys: %zu statements, %.0f bytes of text each: FNV-1a 64 of the text %.1f ns, a key from its parts %.1f ns, from interned parts %.1f ns\n", terms.size(),
+         (double)chars / (double)texts.size(), fnv, parts, ids);
+  OK(ids < fnv, "interned parts mix 10 words; the text takes a multiply per byte");
+}
+
 }  // namespace synlang_test

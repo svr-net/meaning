@@ -113,6 +113,7 @@ std::string jnum(double x) {
   if (std::isnan(x) || std::isinf(x)) return "null";
   if (x == 0) return "0";
   char b[40];
+  if (x == std::floor(x) && std::fabs(x) < 1e15) return std::to_string((long long)x);  // exact: the same digits as %.0f
   if (x == std::floor(x) && std::fabs(x) < 1e21) { snprintf(b, sizeof b, "%.0f", x); return b; }
   int p = 1;
   for (; p <= 17; p++) { snprintf(b, sizeof b, "%.*e", p - 1, x); if (strtod(b, nullptr) == x) break; }
