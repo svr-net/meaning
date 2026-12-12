@@ -1844,7 +1844,8 @@ TEST("synaptic format 7: a statement whose text is its term's canonical sentence
   const std::string fw = syn::t7::fold(wrong);
   OK(syn::t7::unfold(fw) == wrong, "folded, it unfolds back");
   size_t kept = 0;
-  for (auto& st : parse(fw).at("claims").a) if (st.at("term").t == 's' && !st.at("claim").s.empty()) kept++;
+  const J fj = parse(fw);  // named: a loop over a member of a temporary would read it after it is gone
+  for (auto& st : fj.at("claims").a) if (st.at("term").t == 's' && !st.at("claim").s.empty()) kept++;
   EQN(kept, 1, "the entry with the wrong term keeps its token and features");
   EQS(syn::t7::fold(termless(table)), termless(table), "a table without terms is not folded");
   EQS(syn::t7::unfold(termless(table)), termless(table), "nor unfolded");
