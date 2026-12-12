@@ -445,7 +445,8 @@ void fineweb_test(Page& page) {
 
 // The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
 // second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as a synaptic
-// program of its own, compiles from the whole text and runs in Classical, QPU Space and Parity with every mode matching;
+// program of its own, compiles from the whole text and runs in Classical, QPU Space and Parity with every mode matching, in
+// under a third of its record's JSON (its statement table makes it about the text's size);
 // both are stored in the fineweb workspace. (The branch's synaptic program check that follows then exports, runs and
 // imports a program that holds them.) A site without them must not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
 size_t fineweb_large_test(Page& page) {
@@ -490,12 +491,12 @@ size_t fineweb_large_test(Page& page) {
       page.wait("window.__synSourceResult", 300000, file + "'s synaptic program");
       const J r = page.js("window.__synSourceResult");
       const J& tel = r.at("telemetry");
-      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("synaptic_bytes").d;
-      if (r.at("error").t != 'n' || r.at("match").t != 'b' || !r.at("match").d || r.at("modes").d != 3 || raw != d.at("bytes").d + 19 || prog <= 0 || prog >= raw ||
+      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("synaptic_bytes").d, records = tel.at("record_bytes").d;
+      if (r.at("error").t != 'n' || r.at("match").t != 'b' || !r.at("match").d || r.at("modes").d != 3 || raw != d.at("bytes").d + 19 || prog <= 0 || prog * 3 >= records ||
           r.at("lanes").d < 100)
         fail(file + "'s synaptic program: " + page.js("JSON.stringify(window.__synSourceResult)").s.substr(0, 1500));
-      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its synaptic program %.0f bytes (%.3f of the text), %.0f lanes, every mode matches\n", file.c_str(),
-             d.at("bytes").d, ms, rows, prog, prog / raw, r.at("lanes").d);
+      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its synaptic program %.0f bytes (%.3f of the text, %.3f of its record's JSON), %.0f lanes, every mode matches\n",
+             file.c_str(), d.at("bytes").d, ms, rows, prog, prog / raw, prog / records, r.at("lanes").d);
     }
     page.click("#save");
     stored++;
