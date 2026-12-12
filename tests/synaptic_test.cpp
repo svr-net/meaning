@@ -1859,4 +1859,69 @@ TEST("synaptic format 7: a statement whose text is its term's canonical sentence
   OK(syn::disassemble(w7, text, why) && syn::assemble(text, back, why), why);
   OK(back == w7, "its assembly gives back its bytes");
 }
+TEST("synprog syn: the knowledge a program states as .syn: each statement that keeps its term its typed line, read back as the statement it states; each other statement a comment with its wording token; each source's last version, every version, or one source's") {
+  const std::string env = syn::envelope(grown().wire, "{}", syn::COMPACT);
+  const J d = parse(reason_impl("synprog.syn", "{}\t" + env));
+  std::set<std::string> refs;
+  for (auto& v : demo()) refs.insert(v.ref);
+  EQN(D(d, "summary.sources"), refs.size(), "each source's last version");
+  printf("  demo: %s\n", jstr(d.at("summary")).c_str());
+  EQN(D(d, "summary.verified"), D(d, "summary.typed") + D(d, "summary.text"), "every typed and text line read back");
+  EQ(arr({at(d, "summary.statements"), at(d, "summary.typed"), at(d, "summary.text"), at(d, "summary.without_words")}), "[58, 24, 1, 33]", "the demo's counts");
+  const J* arch = nullptr;
+  for (auto& s : d.at("sources").a) if (s.at("ref").s == "demo/arch") arch = &s;
+  OK(arch != nullptr, "demo/arch");
+  if (arch)
+    EQS(arch->at("syn").s,
+        "# demo/arch at c5 as .syn (synprog syn): 4 typed line(s), 0 text line(s), 0 question(s), 2 statement(s) without words\n"
+        "program arch\n"
+        "date 2025-04-01\n"
+        "entity checkout_service : service \"Checkout Service\"\n"
+        "entity ledger_db : datastore \"Ledger DB\"\n"
+        "entity metrics_pipeline : job \"Metrics Pipeline\"\n"
+        "entity payment_gateway : service \"Payment Gateway\"\n"
+        "entity retention_policy : policy \"Retention Policy\"\n"
+        "\n"
+        "claim depends_on(checkout_service, payment_gateway) conf 0.8  # line 2\n"
+        "# line 2: #7d42b0c3cd23, a claim, conf 0.55, about Payment Gateway, Ledger DB\n"
+        "claim depends_on(ledger_db, checkout_service) conf 0.8  # line 2\n"
+        "# line 2: #6e732ca4b6aa, a claim, conf 0.8, about Checkout Service; 250 ms\n"
+        "claim constrains(retention_policy, ledger_db) conf 0.8  # line 2\n"
+        "claim measures(metrics_pipeline, checkout_service) conf 0.8  # line 2\n",
+        "demo/arch's last version as .syn");
+  // Read back as a source: each typed or text line's statement has the wording token the program's table has for it.
+  syn::Shape sh;
+  std::string why;
+  syn::Recs recs;
+  OK(syn::shape_of(grown().wire, sh, why) && syn::knowledge_records(sh.st, recs, why), why);
+  size_t same = 0, termed = 0;
+  for (auto& s : d.at("sources").a) {
+    const std::string rec = analyze_impl(s.at("syn").s, s.at("ref").s + ".syn");
+    const J back = parse(syn::statement_table(rec, 12, true));
+    std::set<std::string> tokens;
+    for (const char* sec : {"claims", "decisions", "caveats"}) for (auto& c : back.at(sec).a) tokens.insert(c.at("claim").s);
+    for (auto& r : recs) {
+      if (r.second.first != s.at("commit").s) continue;
+      const J t = parse(r.first);
+      if (t.at("source").at("ref").s != s.at("ref").s) continue;
+      for (const char* sec : {"claims", "decisions", "caveats"})
+        for (auto& c : t.at(sec).a) if (c.at("term").t == 's') { termed++; same += tokens.count(c.at("claim").s); }
+    }
+  }
+  OK(termed > 0, "statements that keep their term");
+  EQN(same, termed, "each statement that keeps its term read back with its wording token");
+  // Every version; one source's; a source it does not have.
+  const J all = parse(reason_impl("synprog.syn", "{\"all\":true}\t" + env));
+  EQN(D(all, "summary.sources"), demo().size(), "every version");
+  const J one = parse(reason_impl("synprog.syn", "{\"ref\":\"demo/arch\"}\t" + env));
+  EQN(D(one, "summary.sources"), 1, "one source");
+  if (arch) EQS(one.at("sources").a[0].at("syn").s, arch->at("syn").s, "its last version");
+  OK(contains(parse(reason_impl("synprog.syn", "{\"ref\":\"nope\"}\t" + env)).at("error").s, "has no source nope"), "a source it does not have");
+  // Format 6 keeps no terms: each statement a comment.
+  syn::Opt o6;
+  o6.version = 6;
+  const J six = parse(reason_impl("synprog.syn", "{}\t" + syn::envelope(syn::compile(demo(), o6).wire, "{}", syn::COMPACT)));
+  EQN(D(six, "summary.typed") + D(six, "summary.text"), 0, "format 6: no typed or text lines");
+  EQN(D(six, "summary.without_words"), D(d, "summary.statements"), "each statement without words");
+}
 }  // namespace synaptic_test

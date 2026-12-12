@@ -659,6 +659,7 @@ struct Stmt {
   double offset = 0;
   int form = 0;  // 0 typed, 1 text, 2 text with its confidence
   int at = 0;    // its line in the program
+  std::string note;  // a comment in place of a statement (one whose words the program does not have)
 };
 // Its typed line, or "" when its term does not fit one. ents: entity name -> ID.
 std::string typed(const Stmt& s, const std::map<std::string, std::string>& ents) {
@@ -699,6 +700,102 @@ std::string typed(const Stmt& s, const std::map<std::string, std::string>& ents)
     if (!v->empty()) w += std::string(w.empty() ? " where " : ", ") + k + " = " + syn_word(*v);
   return o + w;
 }
+// The program's name for a ref: its last part without its extension.
+std::string program_name(const std::string& ref) {
+  std::string name = ref.substr(ref.find_last_of('/') == std::string::npos ? 0 : ref.find_last_of('/') + 1);
+  if (name.find('.') != std::string::npos && name.find('.') > 0) name = name.substr(0, name.rfind('.'));
+  return name.empty() ? "text" : name;
+}
+struct Written { std::string text; int passes = 0, typed = 0, prose = 0, asks = 0, notes = 0, verified = 0; };
+// A program of statements (st, in their text's order, out of KB k): a typed line where a statement's term fits one, a text
+// line where none does, a question's ask line, and a note's comment. Read back as syn_ref: a typed line must give the same
+// term and confidence (and, with exact_only, the same text), a text line the same text and confidence; a line that does not
+// is written as text, then with its confidence, at most 3 readings. header: what its first comment says it is.
+Written write(const std::string& header, const std::string& name, const std::string& applies, const KB& k, std::vector<Stmt>& st, const std::string& syn_ref,
+              bool exact_only = false) {
+  Written w;
+  std::string& text = w.text;
+  int &passes = w.passes, &typed = w.typed, &prose = w.prose, &asks = w.asks, &notes = w.notes, &verified = w.verified;
+  for (; passes < 3; passes++) {
+    // The entities the typed lines name, declared by ID.
+    std::map<std::string, std::string> ents;
+    std::set<std::string> used;
+    std::vector<std::string> lines;
+    for (auto& s : st)
+      if (s.f && s.form == 0 && !s.t.kind.empty())
+        for (auto& a : s.t.args) if (!ents.count(a)) ents[a] = "";
+    for (auto& [n, id] : ents) id = emit::entity_id(n, used);
+    typed = prose = asks = notes = 0;
+    std::string body;
+    std::vector<std::string> decl;
+    std::vector<std::pair<std::string, int>> out;  // a line and the text's line it states
+    for (auto& s : st) {
+      std::string l;
+      if (!s.note.empty()) { l = "# " + s.note; notes++; }
+      else if (!s.f) { l = "ask " + syn_quote(s.ask); asks++; }
+      else {
+        if (s.form == 0) l = emit::typed(s, ents);
+        if (l.empty() && s.form == 0) s.form = 1;
+        if (s.form >= 1) l = "text " + syn_quote(s.f->text);
+        const bool conf = s.form == 2 || (s.form == 0 && std::fabs(s.f->conf - 0.9) > 1e-9);
+        if (conf) l += " conf " + emit::shortest(s.f->conf);
+        (s.form == 0 ? typed : prose)++;
+      }
+      out.push_back({l, s.line});
+    }
+    std::set<std::string> named;
+    for (auto& s : st) if (s.f && s.form == 0) for (auto& a : s.t.args) named.insert(a);
+    for (auto& [n, id] : ents)
+      if (named.count(n)) {
+        auto ty = k.types.find(n);
+        decl.push_back("entity " + id + (ty == k.types.end() || ty->second.empty() ? "" : " : " + syn_word(ty->second)) + " " + syn_quote(n));
+      }
+    text = "# " + header + ": " + std::to_string(typed) + " typed line(s), " + std::to_string(prose) + " text line(s), " + std::to_string(asks) + " question(s)" +
+           (notes ? ", " + std::to_string(notes) + " statement(s) without words" : std::string()) + "\n";
+    text += "program " + syn_word(name) + "\n";
+    int no = 2;
+    if (!applies.empty() && applies.find_first_of("#\"\\\n") == std::string::npos) { text += "date " + applies + "\n"; no++; }
+    for (auto& d : decl) { text += d + "\n"; no++; }
+    if (!decl.empty()) { text += "\n"; no++; }
+    for (size_t i = 0; i < out.size(); i++) {
+      no++;
+      st[i].at = no;
+      text += out[i].first + (st[i].note.empty() ? "  # line " + std::to_string(out[i].second) : std::string()) + "\n";
+    }
+    // Read back: each line's statement against the one it states.
+    const std::string back = analyze_impl(text, syn_ref);
+    Parser bp(back);
+    const J brec = bp.all();
+    KB bk;
+    if (bp.ok && brec.t == 'o') add_record(bk, brec, "emit", 0);
+    const term::EdgesOf beo = term::edges_of(bk);
+    std::map<int, std::vector<const Fact*>> at;
+    for (auto& f : bk.facts) if (f.current) at[(int)f.prov.line].push_back(&f);
+    verified = 0;
+    bool again = false;
+    for (auto& s : st) {
+      if (!s.note.empty()) continue;
+      if (!s.f) { verified++; continue; }
+      bool ok = false;
+      auto it = at.find(s.at);
+      if (it != at.end() && it->second.size() == 1) {
+        const Fact& g = *it->second[0];
+        const bool conf = std::fabs(g.conf - s.f->conf) < 1e-9;
+        if (s.form == 0) {
+          term::Term t;
+          std::vector<std::string> rest;
+          term::tier_of(g, beo, t, rest);
+          ok = conf && !t.kind.empty() && t.id == s.t.id;
+          ok = ok && (!exact_only || g.text == s.f->text);
+        } else ok = conf && g.text == s.f->text;
+      }
+      if (ok) verified++;
+      else if (s.form < 2) { s.form = s.form == 0 ? 1 : 2; again = true; }
+    }
+    if (!again) { passes++; break; }
+  }
+  return w;
+}
 }  // namespace emit
 
 std::string syn_emit_json(const std::string& arg) {
@@ -733,88 +830,10 @@ std::string syn_emit_json(const std::string& arg) {
     st.push_back(s);
   }
   std::stable_sort(st.begin(), st.end(), [](const emit::Stmt& a, const emit::Stmt& b) { return a.line != b.line ? a.line < b.line : a.offset < b.offset; });
-  // The program's name: the ref's last part without its extension.
-  std::string name = ref.substr(ref.find_last_of('/') == std::string::npos ? 0 : ref.find_last_of('/') + 1);
-  if (name.find('.') != std::string::npos && name.find('.') > 0) name = name.substr(0, name.rfind('.'));
-  if (name.empty()) name = "text";
   const std::string syn_ref = (ref.size() > 4 && ref.compare(ref.size() - 4, 4, ".syn") == 0) ? ref : ref + ".syn";
-  std::string text;
-  int passes = 0, typed = 0, prose = 0, asks = 0, verified = 0;
-  for (; passes < 3; passes++) {
-    // The entities the typed lines name, declared by ID.
-    std::map<std::string, std::string> ents;
-    std::set<std::string> used;
-    std::vector<std::string> lines;
-    for (auto& s : st)
-      if (s.f && s.form == 0 && !s.t.kind.empty())
-        for (auto& a : s.t.args) if (!ents.count(a)) ents[a] = "";
-    for (auto& [n, id] : ents) id = emit::entity_id(n, used);
-    typed = prose = asks = 0;
-    std::string body;
-    std::vector<std::string> decl;
-    std::vector<std::pair<std::string, int>> out;  // a line and the text's line it states
-    for (auto& s : st) {
-      std::string l;
-      if (!s.f) { l = "ask " + syn_quote(s.ask); asks++; }
-      else {
-        if (s.form == 0) l = emit::typed(s, ents);
-        if (l.empty() && s.form == 0) s.form = 1;
-        if (s.form >= 1) l = "text " + syn_quote(s.f->text);
-        const bool conf = s.form == 2 || (s.form == 0 && std::fabs(s.f->conf - 0.9) > 1e-9);
-        if (conf) l += " conf " + emit::shortest(s.f->conf);
-        (s.form == 0 ? typed : prose)++;
-      }
-      out.push_back({l, s.line});
-    }
-    std::set<std::string> named;
-    for (auto& s : st) if (s.f && s.form == 0) for (auto& a : s.t.args) named.insert(a);
-    for (auto& [n, id] : ents)
-      if (named.count(n)) {
-        auto ty = k.types.find(n);
-        decl.push_back("entity " + id + (ty == k.types.end() || ty->second.empty() ? "" : " : " + syn_word(ty->second)) + " " + syn_quote(n));
-      }
-    text = "# " + ref + " as .syn (syn emit): " + std::to_string(typed) + " typed line(s), " + std::to_string(prose) + " text line(s), " + std::to_string(asks) + " question(s)\n";
-    text += "program " + syn_word(name) + "\n";
-    int no = 2;
-    const std::string applies = rec.at("source").at("applies").s;  // the date its statements apply from
-    if (!applies.empty() && applies.find_first_of("#\"\\\n") == std::string::npos) { text += "date " + applies + "\n"; no++; }
-    for (auto& d : decl) { text += d + "\n"; no++; }
-    if (!decl.empty()) { text += "\n"; no++; }
-    for (size_t i = 0; i < out.size(); i++) {
-      no++;
-      st[i].at = no;
-      text += out[i].first + "  # line " + std::to_string(out[i].second) + "\n";
-    }
-    // Read back: each line's statement against the one it states.
-    const std::string back = analyze_impl(text, syn_ref);
-    Parser bp(back);
-    const J brec = bp.all();
-    KB bk;
-    if (bp.ok && brec.t == 'o') add_record(bk, brec, "emit", 0);
-    const term::EdgesOf beo = term::edges_of(bk);
-    std::map<int, std::vector<const Fact*>> at;
-    for (auto& f : bk.facts) if (f.current) at[(int)f.prov.line].push_back(&f);
-    verified = 0;
-    bool again = false;
-    for (auto& s : st) {
-      if (!s.f) { verified++; continue; }
-      bool ok = false;
-      auto it = at.find(s.at);
-      if (it != at.end() && it->second.size() == 1) {
-        const Fact& g = *it->second[0];
-        const bool conf = std::fabs(g.conf - s.f->conf) < 1e-9;
-        if (s.form == 0) {
-          term::Term t;
-          std::vector<std::string> rest;
-          term::tier_of(g, beo, t, rest);
-          ok = conf && !t.kind.empty() && t.id == s.t.id;
-        } else ok = conf && g.text == s.f->text;
-      }
-      if (ok) verified++;
-      else if (s.form < 2) { s.form = s.form == 0 ? 1 : 2; again = true; }
-    }
-    if (!again) { passes++; break; }
-  }
+  const emit::Written w = emit::write(ref + " as .syn (syn emit)", emit::program_name(ref), rec.at("source").at("applies").s, k, st, syn_ref);
+  const std::string& text = w.text;
+  const int passes = w.passes, typed = w.typed, prose = w.prose, asks = w.asks, verified = w.verified;
   const int statements = (int)std::count_if(st.begin(), st.end(), [](const emit::Stmt& s) { return s.f != nullptr; });
   std::vector<std::string> lj;
   for (auto& s : st)

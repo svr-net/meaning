@@ -8019,6 +8019,107 @@ std::string knowledge_json(const State& st, const J& opts) {
   return out + "]}";
 }
 
+// ---------------------------------------------------------------- the program's knowledge as .syn
+// A source version's statement table as a .syn program (synprog syn): each statement that keeps its term (format 7) as its
+// typed line, or, when that line would not read back as the same statement, as its sentence on a text line; each other
+// statement as a comment with its wording token and what its table says of it (its kind, confidence, entities, figures and
+// scope), its words not being in the program. The program is read back: its typed and text lines give the same statements.
+struct Decompiled { std::string ref, commit, workspace, syn; long long time = 0; int statements = 0, typed = 0, text = 0, without = 0, verified = 0, readings = 0; };
+bool decompile(const std::string& table, const std::string& commit, long long time, Decompiled& d, std::string& why) {
+  Parser p(table);
+  J r = p.all();
+  if (!p.ok || r.t != 'o') { why = "a statement table that is not JSON"; return false; }
+  d.ref = r.at("source").at("ref").s;
+  d.workspace = r.at("source").at("workspace").s.empty() ? "main" : r.at("source").at("workspace").s;
+  d.commit = commit;
+  d.time = time;
+  // Each statement that keeps its term gets its sentence back as its claim, as the analyzer wrote it.
+  const t7::Ctx cx = t7::ctx_of(r);
+  for (auto& sec : r.o) {
+    if (!t7::statements(sec.first)) continue;
+    for (auto& c : sec.second.a) {
+      if (c.t != 'o' || c.at("term").t != 's') continue;
+      const std::string x = t7::sentence(c.at("term").s, c, cx);
+      if (x.empty()) continue;
+      for (auto& kv : c.o) if (kv.first == "claim") kv.second = t7::str(x);
+      c.o.erase(std::remove_if(c.o.begin(), c.o.end(), [](const std::pair<std::string, J>& kv) { return kv.first == "features"; }), c.o.end());
+    }
+  }
+  KB k;
+  add_record(k, r, commit, (long)time);
+  const ::term::EdgesOf eo = ::term::edges_of(k);
+  std::map<std::string, std::string> names;  // entity id -> name, for the comments
+  for (auto& e : r.at("entities").a) if (e.t == 'o') names[e.at("id").s] = e.at("name").s;
+  std::vector<::emit::Stmt> st;
+  for (auto& f : k.facts) {
+    if (!f.current) continue;
+    ::emit::Stmt s;
+    s.line = (int)f.prov.line;
+    s.offset = f.prov.offset;
+    if (!f.feat) {
+      s.f = &f;
+      std::vector<std::string> rest;
+      s.tier = ::term::tier_of(f, eo, s.t, rest);
+      if (s.tier != "exact") s.form = 1;  // its sentence, on a text line
+      st.push_back(s);
+      continue;
+    }
+    const std::string usual = f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";  // its kind's modality
+    std::string n = "line " + std::to_string(s.line) + ": " + f.text + ", a " + f.kind + (f.modality == usual ? std::string() : " (" + f.modality + ")") + ", conf " +
+                    ::emit::shortest(f.conf);
+    if (!f.ents.empty()) { n += ", about "; for (size_t i = 0; i < f.ents.size(); i++) n += (i ? ", " : "") + f.ents[i]; }
+    for (size_t i = 0; i < f.qty.size(); i++) n += (i ? ", " : "; ") + f.qty[i].text;
+    const std::string sc = ::term::scope_of(f.scope);
+    if (!sc.empty()) n += "; " + sc;
+    for (char& ch : n) if (ch == '\n' || ch == '\r') ch = ' ';
+    s.note = n;
+    st.push_back(s);
+  }
+  std::stable_sort(st.begin(), st.end(), [](const ::emit::Stmt& a, const ::emit::Stmt& b) { return a.line != b.line ? a.line < b.line : a.offset < b.offset; });
+  const std::string syn_ref = d.ref + ".syn";
+  const ::emit::Written w = ::emit::write(d.ref + " at " + commit + " as .syn (synprog syn)", ::emit::program_name(d.ref), r.at("source").at("applies").s, k, st, syn_ref, true);
+  d.syn = w.text;
+  d.typed = w.typed;
+  d.text = w.prose;
+  d.without = w.notes;
+  d.statements = w.typed + w.prose + w.notes;
+  d.verified = w.verified;
+  d.readings = w.passes;
+  return true;
+}
+// synprog.syn {ref, all}: the knowledge a program states as .syn, a program per source version: each ref's last version, or
+// with all every version; with ref only that ref's.
+std::string syn_json(const State& st, const J& opts) {
+  Recs recs;
+  std::string why;
+  if (!knowledge_records(st, recs, why)) return "{\"error\":" + jquote(why) + "}";
+  const std::string only = opts.at("ref").s;
+  const bool all = opts.at("all").t == 'b' && opts.at("all").d;
+  std::vector<Decompiled> ds;
+  std::map<std::string, size_t> last;  // workspace and ref -> its place in ds
+  for (auto& x : recs) {
+    Decompiled d;
+    if (!decompile(x.first, x.second.first, x.second.second, d, why)) return "{\"error\":" + jquote(why) + "}";
+    if (!only.empty() && d.ref != only) continue;
+    const std::string key = d.workspace + "\t" + d.ref;
+    auto it = last.find(key);
+    if (all || it == last.end()) { last[key] = ds.size(); ds.push_back(std::move(d)); }
+    else ds[it->second] = std::move(d);
+  }
+  if (!only.empty() && ds.empty()) return "{\"error\":" + jquote("the program has no source " + only) + "}";
+  std::string out = "{\"sources\":[";
+  int n[5] = {0, 0, 0, 0, 0};
+  for (size_t i = 0; i < ds.size(); i++) {
+    const Decompiled& d = ds[i];
+    n[0] += d.statements; n[1] += d.typed; n[2] += d.text; n[3] += d.without; n[4] += d.verified;
+    out += std::string(i ? "," : "") + "{\"ref\":" + jquote(d.ref) + ",\"commit\":" + jquote(d.commit) + ",\"time\":" + std::to_string(d.time) + ",\"workspace\":" + jquote(d.workspace) +
+           ",\"syn\":" + jquote(d.syn) + ",\"statements\":" + std::to_string(d.statements) + ",\"typed\":" + std::to_string(d.typed) + ",\"text\":" + std::to_string(d.text) +
+           ",\"without_words\":" + std::to_string(d.without) + ",\"verified\":" + std::to_string(d.verified) + ",\"readings\":" + std::to_string(d.readings) + "}";
+  }
+  return out + "],\"summary\":{\"sources\":" + std::to_string(ds.size()) + ",\"statements\":" + std::to_string(n[0]) + ",\"typed\":" + std::to_string(n[1]) +
+         ",\"text\":" + std::to_string(n[2]) + ",\"without_words\":" + std::to_string(n[3]) + ",\"verified\":" + std::to_string(n[4]) + "}}";
+}
+
 // ---------------------------------------------------------------- the program as circuits
 // Every item of a state that carries gates, as QPU circuits with the QPU's exact angles. Its ops are the gates; the H and X
 // layers around them are implied by the item's kind.
@@ -8947,6 +9048,22 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     const Resident& r = resident();
     if (r.wire.empty()) return "{\"error\":\"no synaptic program is resident\"}";
     return knowledge_json(r.head, j);
+  }
+  if (op == "synprog.syn") {  // options, then (after a tab) a program; without one, the resident program
+    auto v = split(arg, 2);
+    const std::string spec = v[0].empty() ? "{}" : v[0];
+    Parser ps(spec);
+    const J j = ps.all();
+    if (!ps.ok || j.t != 'o') return "{\"error\":\"synprog.syn takes a JSON object, then a tab and a program\"}";
+    if (v.size() > 1 && !v[1].empty()) {
+      std::string wire, why;
+      Shape sh;
+      if (!read_any(v[1], wire, why) || !shape_of(wire, sh, why)) return "{\"error\":" + jquote(why) + "}";
+      return syn_json(sh.st, j);
+    }
+    const Resident& r = resident();
+    if (r.wire.empty()) return "{\"error\":\"no synaptic program is resident\"}";
+    return syn_json(r.head, j);
   }
   if (op == "synprog.circuits") {  // options, then (after a tab) a program; without one, the resident program
     auto v = split(arg, 2);
