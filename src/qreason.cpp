@@ -741,4 +741,24 @@ std::string report(const std::string& arg) {
          ",\"all_verified\":" + (ncited && nverified == ncited ? "true" : "false") + "},\"citations\":[" + join(cj, ",") + "],\"golden\":" + golden + ",\"gpu_specs\":" + specs + "}";
 }
 }  // namespace qr
+
+// syn.check's strategies (src/synlang.cpp): the tables one run reads, put in place and put back after. Each strategy's run is
+// on a copy of the knowledge with no derived caches, so the main knowledge's own (and an engine session's) are left as they are.
+qr::Mode g_syn_was;
+std::string syn_strategy(const std::string& s) {
+  g_syn_was = qr::mode_now();
+  if (s == "classical") { for (auto& t : qr::table) t = nullptr; qr::amp = false; return ""; }
+  if (s != "qpu" && s != "webgpu") return "unknown strategy " + s + " (classical, qpu or webgpu)";
+  if (s == "webgpu" && !qr::gpu_all()) return "the GPU's decision tables are not installed: run Reasoning in the QPU space with WebGPU first";
+  for (auto& d : qr::defs()) qr::table[d.id] = s == "webgpu" ? qr::g_tab[d.id].gpu.data() : qr::cpu_table(d).data();
+  qr::amp = true;
+  return "";
+}
+void syn_strategy_end() { for (int k = 0; k < qr::NK; k++) qr::table[k] = g_syn_was.t[k]; qr::amp = g_syn_was.amp; }
+// The kernels' table specs the page runs on the GPU to install the webgpu strategy's tables (as qpu.reason's gpu_specs).
+std::string syn_gpu_specs() {
+  std::vector<std::string> v;
+  for (auto& d : qr::defs()) v.push_back(jquote("{\"circuit\":\"reason." + std::string(d.name) + "\"}"));
+  return "[" + join(v, ",") + "]";
+}
 }  // namespace

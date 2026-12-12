@@ -502,4 +502,151 @@ TEST("syn: a text line is a statement in prose: read as a document's sentence is
      "[[2, 'expected the statement\\'s \"words\" after text'], [3, 'a confidence is from 0 to 1'], [4, 'unexpected \"extra\"'], [5, 'expected the statement\\'s \"words\" after text']]");
 }
 
+// What an editor shows as a program is typed (syn.edit): the program the editor tests read, and one cursor's answers.
+const char* kEdited =
+    "program checkout\n"
+    "entity cs : service \"Checkout Service\"\n"
+    "entity ledger \"Ledger DB\"\n"
+    "rule latency(cs) <= 300 ms   # the SLO\n"
+    "claim depends_on(cs, ledger)\n"
+    "text \"Checkout Service calls Payment Gateway, we think.\"\n"
+    "rule latency(svc) <= 3 ms\n"
+    "claim uses(\"\xF0\x9F\x93\xA6 Store\", nope)\n"  // a character of 4 bytes is 2 UTF-16 columns
+    "whatif tighter \"a 200 ms cap\"\n"
+    "  rule latency(cs) <= 200 ms\n"
+    "  drop claim depends_on(cs, ledger)\n"
+    "ask impact(ledger).*.entity\n"
+    "expect whatif tighter blocked\n"
+    "expect impact(ledger).*.entity has [\"Checkout Service\"]\n";
+J edit_at(const std::string& text, int line, int ch) {
+  return at(parse(reason_impl("syn.edit", "{\"text\":" + quote(text) + ",\"at\":{\"line\":" + std::to_string(line) + ",\"character\":" + std::to_string(ch) + "}}")), "at");
+}
+J labels(const J& a) { return map(at(a, "completions.items"), [](const J& c) { return at(c, "label"); }); }
+
+TEST("syn: edit reads a program as it is typed: each line's reading, term and tier, every problem at its token, the symbols and where each is used") {
+  const J e = parse(reason_impl("syn.edit", arg(kEdited, "rules/checkout")));
+  EQ(arr({at(e, "ref"), at(e, "name"), at(e, "workspace"), at(e, "ok"), at(e, "at")}), "['rules/checkout.syn', 'checkout', 'main', false, null]");
+  EQ(map(at(e, "lines"), [](const J& l) { return arr({at(l, "line"), at(l, "kind"), at(l, "ok")}); }),
+     "[[1, 'program', true], [2, 'entity', true], [3, 'entity', true], [4, 'rule', true], [5, 'claim', true], [6, 'text', true], [7, 'rule', false], [8, 'claim', false],"
+     " [9, 'whatif', true], [10, 'rule', true], [11, 'drop', true], [12, 'ask', true], [13, 'expect', true], [14, 'expect', true]]");
+  // A statement of the program: its reading, and its term and tier as the program's analysis reads it.
+  const J& l4 = at(e, "lines").a[3];
+  EQ(arr({at(l4, "syn"), at(l4, "reading"), at(l4, "tier"), at(l4, "term.predicate"), at(l4, "term.args"), at(l4, "term.value"), at(l4, "term.unit")}),
+     "['rule latency(cs) <= 300 ms', 'Latency of Checkout Service must not exceed 300 ms.', 'exact', 'max', ['Checkout Service'], 0.3, 's']");
+  EQ(arr({at(at(e, "lines").a[4], "tier"), at(at(e, "lines").a[4], "term.predicate"), at(at(e, "lines").a[5], "tier"), at(at(e, "lines").a[5], "term.predicate")}),
+     "['exact', 'depends_on', 'partial', 'calls']");
+  // A what-if's line: its reading and its what-if; its term is the what-if's, not the program's.
+  const J& l10 = at(e, "lines").a[9];
+  EQ(arr({at(l10, "reading"), at(l10, "whatif"), at(l10, "tier")}), "['Latency of Checkout Service must not exceed 200 ms.', 'tighter', undefined]");
+  // Problems at their token, in UTF-16 columns.
+  EQ(map(at(e, "problems"), [](const J& p) { return arr({at(p, "line"), at(p, "from"), at(p, "to"), at(p, "message")}); }),
+     "[[7, 13, 16, 'unknown entity svc: declare it (entity svc \"Name\") or write its name in quotes'],"
+     " [8, 23, 27, 'unknown entity nope: declare it (entity nope \"Name\") or write its name in quotes']]");
+  // Symbols where they are defined; an entity used by its ID and by its quoted name, a what-if by `whatif NAME`.
+  EQ(map(at(e, "symbols"), [](const J& s) { return arr({at(s, "kind"), at(s, "name"), at(s, "at.line"), at(s, "at.from"), at(s, "at.to")}); }),
+     "[['program', 'checkout', 1, 8, 16], ['entity', 'cs', 2, 7, 9], ['entity', 'ledger', 3, 7, 13], ['whatif', 'tighter', 9, 7, 14],"
+     " ['rule', 'rule latency(cs) <= 300 ms', 4, 0, 26], ['claim', 'claim depends_on(cs, ledger)', 5, 0, 28],"
+     " ['text', 'text \"Checkout Service calls Payment Gateway, we think.\"', 6, 0, 56], ['rule', 'rule latency(cs) <= 200 ms', 10, 2, 28],"
+     " ['ask', 'ask impact(ledger).*.entity', 12, 0, 27], ['expect', 'expect whatif tighter blocked', 13, 0, 29],"
+     " ['expect', 'expect impact(ledger).*.entity has [\"Checkout Service\"]', 14, 0, 55]]");
+  auto uses = [&](const char* name) { for (auto& s : at(e, "symbols").a) if (S(s, "name") == name) return map(at(s, "uses"), [](const J& u) { return arr({at(u, "line"), at(u, "from"), at(u, "to")}); }); return J(); };
+  EQ(uses("cs"), "[[4, 13, 15], [5, 17, 19], [10, 15, 17], [11, 24, 26], [14, 36, 54]]");
+  EQ(uses("ledger"), "[[5, 21, 27], [11, 28, 34], [12, 11, 17], [14, 14, 20]]");
+  EQ(uses("tighter"), "[[13, 14, 21]]");
+  EQ(at(at(e, "symbols").a[3], "last_line"), "11");
+  EQ(at(e, "summary"), "{ lines: 15, statements: 3, whatifs: 1, asks: 1, expects: 2, tiers: { statements: 3, exact: 2, typed: 0, partial: 1, prose: 0, unknown: 0 }, problems: 2 }");
+  // Its problems are syn.compile's, with their columns: the same lines and messages.
+  const J c = parse(reason_impl("syn.compile", arg(kEdited)));
+  EQJ(map(at(c, "issues"), [](const J& i) { return arr({at(i, "line"), at(i, "message")}); }), map(at(e, "problems"), [](const J& p) { return arr({at(p, "line"), at(p, "message")}); }));
+  // A line the parser could not read to its end: its problem spans the line; a check the parser cannot make alone, its line.
+  const J b = parse(reason_impl("syn.edit", arg("  rule x <= 3 ms\nask frobnicate(1)\nfrob\n")));
+  EQ(map(at(b, "problems"), [](const J& p) { return arr({at(p, "line"), at(p, "from"), at(p, "to")}); }), "[[1, 2, 16], [2, 0, 17], [3, 0, 4]]");
+}
+
+TEST("syn: edit at a cursor: the word's hover, where it is defined, and the completions that fit there, the knowledge's entities and sources among them") {
+  run(demo_ingest());
+  // Hover and definition.
+  J a = edit_at(kEdited, 4, 13);
+  OK(re(S(a, "hover"), "^\\*\\*entity\\*\\* `cs` \"Checkout Service\" : service: used 5 time\\(s\\) here; [0-9]+ statement\\(s\\) of the knowledge name it$"), S(a, "hover"));
+  EQ(arr({at(a, "word"), at(a, "span"), at(a, "definition")}), "['cs', { line: 4, from: 13, to: 15 }, { line: 2, from: 7, to: 9 }]");
+  a = edit_at(kEdited, 14, 40);  // "Checkout Service" by its name
+  EQ(at(a, "definition"), "{ line: 2, from: 7, to: 9 }");
+  a = edit_at(kEdited, 13, 15);
+  EQ(arr({at(a, "hover"), at(a, "definition")}), "['**whatif** `tighter` \"a 200 ms cap\": 1 line(s) added, 1 dropped, 0 edit(s); used 1 time(s)', { line: 9, from: 7, to: 14 }]");
+  a = edit_at(kEdited, 11, 4);  // a drop: the program's line it drops
+  EQ(arr({at(a, "word"), at(a, "definition")}), "['drop', { line: 5, from: 0, to: 28 }]");
+  OK(re(S(a, "hover"), "^`drop STATEMENT`"), S(a, "hover"));
+  EQ(at(edit_at(kEdited, 10, 4), "definition"), "{ line: 4, from: 0, to: 26 }");  // a what-if's line: the program's line it replaces
+  EQS(S(edit_at(kEdited, 4, 7), "hover"), "**metric** `latency`: *Latency of Checkout Service must not exceed 300 ms.* · exact");
+  EQS(S(edit_at(kEdited, 5, 9), "hover"), "**relation** `depends_on`: A depends on B (denied: A does not depend on B)");
+  EQS(S(edit_at(kEdited, 12, 6), "hover"), "**op** `impact`: a reasoning op that reads the knowledge, answered on a copy of it");
+  EQS(S(edit_at(kEdited, 10, 22), "hover"), "*Latency of Checkout Service must not exceed 200 ms.* · replaces line 4");
+  EQ(at(edit_at(kEdited, 1, 0), "hover"), "'`program NAME [@ WORKSPACE]`: the program\\'s name (one per source), and the workspace its statements go to (main by default).'");
+  // Completions: what fits where the cursor is.
+  EQ(labels(edit_at("program p\n\n", 2, 0)), "['program', 'workspace', 'date', 'entity', 'rule', 'budget', 'floor', 'claim', 'decide', 'text', 'whatif', 'ask', 'expect']");
+  EQ(labels(edit_at("program p\nwhatif w\n  \n", 3, 2)), "['rule', 'budget', 'floor', 'claim', 'decide', 'drop', 'edit']");
+  a = edit_at("ru", 1, 2);
+  EQ(arr({labels(a), at(a, "completions.replace")}), "[['rule'], { line: 1, from: 0, to: 2 }]");
+  const J claim = labels(edit_at("claim ", 1, 6));
+  EQ(J(arr(std::vector<J>(claim.a.begin(), claim.a.begin() + 3))), "['depends_on', 'supersedes', 'part_of']");
+  OK(std::any_of(claim.a.begin(), claim.a.end(), [](const J& l) { return l.s == "latency"; }), js(claim));
+  const J ents = labels(edit_at("entity db \"Ledger DB\"\nrule latency(", 2, 13));
+  EQ(ents.a[0], "'db'");  // the program's entities first, then the knowledge's by their quoted names
+  for (const char* n : {"\"Ledger DB\"", "\"Checkout Service\"", "\"Payment Gateway\""}) OK(std::any_of(ents.a.begin(), ents.a.end(), [&](const J& l) { return l.s == n; }), n);
+  a = edit_at("rule latency(\"Chec", 1, 18);  // a quoted name being typed: what is typed of the name picks
+  EQ(arr({labels(a), at(a, "completions.replace")}), "[['\"Checkout Service\"'], { line: 1, from: 13, to: 18 }]");
+  EQ(labels(edit_at("rule latency(\"Checkout Service\") ", 1, 33)), "['<=', '>=', '<', '>']");
+  EQ(labels(edit_at("budget cost(\"A\") ", 1, 17)), "['<=']");
+  EQ(labels(edit_at("claim depends_on(\"A\", \"B\") ", 1, 27)), "['where', 'conf']");
+  const J units = labels(edit_at("rule latency(\"A\") <= 300 ", 1, 25));
+  for (const char* u : {"ms", "%", "minutes", "where", "conf"}) OK(std::any_of(units.a.begin(), units.a.end(), [&](const J& l) { return l.s == u; }), u);
+  EQ(labels(edit_at("rule latency(\"A\") <= 300 ms where ", 1, 34)), "['region', 'env', 'phase', 'client']");
+  const std::string wf = "program p\nwhatif slow\n  rule latency(\"A\") <= 1 ms\n";
+  EQ(labels(edit_at(wf + "expect whatif ", 4, 14)), "['slow']");
+  EQ(labels(edit_at(wf + "expect whatif slow ", 4, 19)), "['mergeable', 'blocked', '=', '!=', '<', '<=', '>', '>=', 'has', 'lacks']");
+  EQ(labels(edit_at("rule latency(\"A\") <= 1 ms\nwhatif w\n  drop ", 3, 7)), "['rule latency(\"A\") <= 1 ms']");
+  const J refs = labels(edit_at("whatif w\n  edit ", 2, 7));
+  OK(std::any_of(refs.a.begin(), refs.a.end(), [](const J& l) { return l.s == "demo/cache"; }), js(refs));
+  const J ops = labels(edit_at("ask ", 1, 4));
+  for (const char* o : {"impact", "rule_violations", "whatif", "program"}) OK(std::any_of(ops.a.begin(), ops.a.end(), [&](const J& l) { return l.s == o; }), o);
+  OK(!labels(edit_at("ask impact(", 1, 11)).a.empty(), "an op's arguments are entities");
+  // An insert is what the label writes: a metric opens its argument list, a keyword is followed by a space.
+  EQ(map(at(edit_at("rule lat", 1, 8), "completions.items"), [](const J& c) { return arr({at(c, "label"), at(c, "kind"), at(c, "insert")}); }), "[['latency', 'metric', 'latency(']]");
+}
+
+TEST("syn: check under every strategy: classical and QPU give each line the same results, line by line; WebGPU waits for the GPU's tables") {
+  run(demo_ingest());
+  const std::string src =
+      "program checkout\n"
+      "rule cache_TTL(\"Checkout Service\") <= 20 minutes\n"
+      "whatif no_cap\n"
+      "  drop rule cache_TTL(\"Checkout Service\") <= 20 minutes\n"
+      "ask impact(\"Ledger DB\").*.entity\n"
+      "expect program blocked\n"
+      "expect whatif no_cap mergeable\n"
+      "expect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n";
+  const std::string plain = reason_impl("syn.check", arg(src)), before = reason_impl("impact", "Ledger DB");
+  const J k = parse(reason_impl("syn.check", "{\"text\":" + quote(src) + ",\"strategies\":true}"));
+  const J& s = at(k, "strategies");
+  EQ(map(at(s, "ran"), [](const J& r) { return arr({at(r, "name"), at(r, "passed"), at(r, "failed")}); }), "[['classical', 3, 0], ['qpu', 3, 0]]");
+  EQ(arr({at(s, "agree"), at(s, "compared"), at(s, "differ"), at(s, "unavailable.0.name")}), "[true, 7, 0, 'webgpu']");
+  OK(re(S(s, "unavailable.0.why"), "^the GPU's decision tables are not installed"), S(s, "unavailable.0.why"));
+  EQN(at(s, "unavailable.0.specs").a.size(), 9);  // one table spec per kernel: run on the GPU, they install its tables
+  EQS(at(s, "unavailable.0.specs").a[0].s, "{\"circuit\":\"reason.pair\"}");
+  EQ(map(at(s, "lines"), [](const J& l) { return arr({at(l, "line"), at(l, "what"), at(l, "agree"), at(l, "results.qpu")}); }),
+     "[[1, 'program', true, 'blocked'], [2, 'bound', true, '1 definite, 0 possible'], [3, 'whatif', true, 'mergeable'], [5, 'ask', true, '" + S(s, "lines.3.results.classical") + "'],"
+     " [6, 'expect', true, 'pass'], [7, 'expect', true, 'pass'], [8, 'expect', true, 'pass']]");
+  // The check itself is the one without strategies: they are added beside it.
+  J without = k;
+  without.o.erase(std::remove_if(without.o.begin(), without.o.end(), [](const std::pair<std::string, J>& m) { return m.first == "strategies"; }), without.o.end());
+  EQJ(without, parse(plain));
+  // Named strategies: one alone compares nothing; an unknown one says so.
+  const J one = at(parse(reason_impl("syn.check", "{\"text\":" + quote(src) + ",\"strategies\":[\"qpu\",\"nope\"]}")), "strategies");
+  EQ(arr({map(at(one, "ran"), [](const J& r) { return at(r, "name"); }), at(one, "agree"), at(one, "differ"), at(one, "unavailable")}),
+     "[['qpu'], false, 0, [{ name: 'nope', why: 'unknown strategy nope (classical, qpu or webgpu)' }]]");
+  // The knowledge's own caches and the reasoner's mode are as they were: the next answers are those before.
+  EQS(reason_impl("impact", "Ledger DB"), before);
+  EQS(reason_impl("syn.check", arg(src)), plain);
+}
+
 }  // namespace synlang_test

@@ -86,6 +86,8 @@ ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:var(--bad);font-weight:bold}
 #graph .el{font-size:10px;fill:var(--muted)}#graph .legend span{margin-right:1em}
 footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);font-size:.85em;text-align:center}
 .engbar{display:flex;flex-wrap:wrap;gap:.3em .8em;align-items:baseline;background:var(--soft);border-radius:10px;padding:.45em .9em;margin:.4em 0 .9em}.engbar label{font-weight:600}.engbar select{width:auto}
+.synlines{font-size:.86em;margin:.4em 0;padding-left:3em}.synlines:empty,.synat:empty,#syn-parity:empty{display:none}.synlines li{margin:.1em 0}.synlines li.bad code u{text-decoration:underline wavy var(--bad)}
+.synat{font-size:.88em;background:var(--soft);border-radius:10px;padding:.35em .8em;margin:.3em 0}.t-exact,.t-typed{color:var(--good)}.t-partial{color:var(--warn)}.t-prose,.t-unknown{color:var(--muted)}
 .engstat{flex:1 1 20em;min-width:0}.engstat details summary{font-size:.9em}.engstat table{font-size:.85em}.engstat ul{margin:.2em 0;padding-left:1.2em}
 </style></head><body>
 <header class="top"><div class="bar">
@@ -209,9 +211,12 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="r-out"><small>Pick a template or fill in the fields.</small></div>
 <div class="actions"><button id="r-add" disabled>Add to store</button><button id="r-try" disabled>Try on a branch</button></div>
 <h3>As <code>.syn</code> <small>rules, budgets, figures, what-ifs and questions as source</small></h3>
-<p class="lead">The builder writes its rule as a <code>.syn</code> line, and stores it as one: each line is read as the sentence above and cited at its line. Edit it or write your own: <b>Check</b> runs it on the knowledge without storing it (what it would bring into the merge gate, what each bound breaks and holds, each <code>whatif</code>'s verdict, each <code>ask</code>'s answer, each <code>expect</code>); <b>Add to store</b> stores it as a source. The language: <code>docs/synaptic-language.md</code>.</p>
+<p class="lead">The builder writes its rule as a <code>.syn</code> line, and stores it as one: each line is read as the sentence above and cited at its line. Edit it or write your own: as you type, each line shows its reading, its term's tier and its problems, and the caret its word's meaning, where it is defined and what fits there (the language server, <code>meaning-cli syn lsp</code>, gives an editor the same). <b>Live parity</b> checks the program under each strategy (classical, QPU and WebGPU) once it reads cleanly and says, line by line, whether they agree. <b>Check</b> runs it on the knowledge without storing it (what it would bring into the merge gate, what each bound breaks and holds, each <code>whatif</code>'s verdict, each <code>ask</code>'s answer, each <code>expect</code>); <b>Add to store</b> stores it as a source. The language: <code>docs/synaptic-language.md</code>.</p>
 <textarea id="syn-src" spellcheck="false" style="height:9em" placeholder="rule latency(&quot;Checkout Service&quot;) &lt;= 300 ms&#10;whatif slower&#10;  claim latency(&quot;Checkout Service&quot;) = 450 ms&#10;expect whatif slower blocked"></textarea>
-<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses below, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button></div>
+<div id="syn-at" class="synat"></div>
+<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses below, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button><label><input type="checkbox" id="syn-live" checked> Live parity</label> <small id="syn-sum"></small></div>
+<ol id="syn-lines" class="synlines"></ol>
+<div id="syn-parity"></div>
 <div id="syn-out"></div>
 </section>
 <section class="card" id="s-cf">
@@ -1174,8 +1179,85 @@ $('r-try').onclick = async () => {
 };
 // ---- .syn: the builder's program, or one written by hand, checked on the knowledge (op syn.check) and stored as a source ----
 let synEdited = false, lastSyn = null;
-function synFollow(text) { if (synEdited) return; $('syn-src').value = text; $('syn-check').disabled = !text.trim(); $('syn-add').disabled = true; }
-$('syn-src').oninput = () => { synEdited = true; $('syn-check').disabled = !$('syn-src').value.trim(); $('syn-add').disabled = true; };
+function synFollow(text) { if (synEdited) return; $('syn-src').value = text; $('syn-check').disabled = !text.trim(); $('syn-add').disabled = true; synSoon(); }
+$('syn-src').oninput = () => { synEdited = true; $('syn-check').disabled = !$('syn-src').value.trim(); $('syn-add').disabled = true; synSoon(); };
+// As it is typed (op syn.edit, the language server's): each line's reading, its term's tier and its problems; at the caret its
+// word's hover, where it is defined and the completions that fit. Positions are UTF-16 columns, as a JS string indexes them.
+// Live parity: once the program reads cleanly it is checked under each strategy (op syn.check with strategies): classical,
+// QPU (the kernels' tables from the CPU's run of their circuits) and WebGPU (from the GPU's run, made here once when the
+// browser has one), each line's results compared.
+let synTimer = 0, synParTimer = 0, synGpuTried = false, lastEdit = null;
+const synRef = () => !synEdited && lastRule ? lastRule.ref : '';
+const synMd = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\*(.+?)\*/g, '<i>$1</i>');
+function synCaret() {
+  const t = $('syn-src'), before = t.value.slice(0, t.selectionStart);
+  return { line: before.split('\n').length, character: before.length - before.lastIndexOf('\n') - 1 };
+}
+const synOffset = (line, ch) => $('syn-src').value.split('\n').slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + ch;
+function synSoon() {
+  clearTimeout(synTimer);
+  synTimer = setTimeout(() => { synLive(); clearTimeout(synParTimer); synParTimer = setTimeout(synParity, 500); }, 120);
+}
+function synLive() {
+  const text = $('syn-src').value;
+  if (!reason || !text.trim()) { $('syn-lines').innerHTML = $('syn-at').innerHTML = $('syn-parity').innerHTML = $('syn-sum').textContent = ''; lastEdit = null; return; }
+  const t0 = performance.now(), e = lastEdit = reason('syn.edit', JSON.stringify({ text, ref: synRef(), at: synCaret() })), ms = performance.now() - t0;
+  if (e.error) return;
+  const src = text.split('\n'), probs = {};
+  for (const p of e.problems) (probs[p.line] = probs[p.line] || []).push(p);
+  $('syn-lines').innerHTML = e.lines.map(l => {
+    const raw = src[l.line - 1] || '', ps = probs[l.line] || [];
+    let code = esc(raw);
+    if (ps.length) { const a = Math.min(ps[0].from, raw.length), b = Math.max(a + 1, Math.min(ps[0].to, raw.length)); code = esc(raw.slice(0, a)) + `<u>${esc(raw.slice(a, b)) || '&nbsp;'}</u>` + esc(raw.slice(b)); }
+    return `<li value="${l.line}"${l.ok ? '' : ' class="bad"'}><code>${code}</code> ${l.tier ? tag(l.tier) : ''}${l.reading ? `<small>${esc(l.reading)}</small>` : ''}` +
+      ps.map(p => `<br><small class="warn">${esc(p.message)}</small>`).join('') + '</li>';
+  }).join('');
+  const t = e.summary.tiers;
+  $('syn-sum').textContent = `${e.summary.statements} statement(s): ${t.exact} exact, ${t.typed} typed, ${t.partial} partial, ${t.prose} prose · ${e.summary.whatifs} what-if(s), ${e.summary.asks} question(s), ${e.summary.expects} expect(s) · ${e.summary.problems} problem(s)`;
+  const at = e.at, items = at ? at.completions.items.slice(0, 14) : [];
+  $('syn-at').innerHTML = !at ? '' : (at.hover ? synMd(at.hover) : '') +
+    (at.definition && at.definition.line !== at.line ? ` <button class="chip" id="syn-def">→ line ${at.definition.line}</button>` : '') +
+    (items.length ? (at.hover ? '<br>' : '') + items.map((c, i) => `<button class="chip" data-comp="${i}" title="${esc(c.kind + (c.detail ? ': ' + c.detail : ''))}">${esc(c.label)}</button>`).join('') : '');
+  if ($('syn-def')) $('syn-def').onclick = () => synGo(synOffset(at.definition.line, at.definition.from));
+  for (const b of $('syn-at').querySelectorAll('[data-comp]')) b.onclick = () => {
+    const c = items[+b.dataset.comp], r = at.completions.replace, ta = $('syn-src'), a = synOffset(r.line, r.from), z = synOffset(r.line, r.to);
+    ta.value = ta.value.slice(0, a) + c.insert + ta.value.slice(z);
+    synGo(a + c.insert.length);
+    ta.oninput();
+  };
+  window.__synEdit = { ms, lines: e.lines.length, ok: e.ok, problems: e.problems.map(p => `${p.line}:${p.from}-${p.to} ${p.message}`), tiers: t, symbols: e.symbols.length,
+    hover: at && at.hover, definition: at && at.definition, completions: at ? at.completions.items.map(c => c.label) : [] };  // for the page test
+}
+function synGo(i) { const ta = $('syn-src'); ta.focus(); ta.setSelectionRange(i, i); synLive(); }
+for (const ev of ['click', 'keyup']) $('syn-src').addEventListener(ev, e => {
+  if (ev === 'keyup' && !/^(Arrow|Home|End|Page)/.test(e.key)) return;  // a key that types fires input
+  clearTimeout(synTimer); synTimer = setTimeout(synLive, 60);
+});
+async function synParity() {
+  if (!$('syn-live').checked || !lastEdit || !lastEdit.ok) { $('syn-parity').innerHTML = ''; return; }
+  const text = $('syn-src').value, arg = () => JSON.stringify({ text, ref: synRef(), sources: synSources(), strategies: true });
+  keepWs();
+  let r = reason('syn.check', arg());
+  const need = r.strategies && r.strategies.unavailable.find(u => u.name === 'webgpu' && u.specs);
+  if (need && gpuRun && core && !synGpuTried) {  // the kernels' tables on the GPU, checked and installed once: then WebGPU runs too
+    synGpuTried = true;
+    try { for (const s of need.specs) { const g = await gpuRun.run(core.qpu.plan(s)); core.qpu.check(s, g.out, g.ms); } r = reason('syn.check', arg()); }
+    catch (e) { /* WebGPU stays unavailable, with its reason */ }
+  }
+  if ($('syn-src').value !== text) return;  // typed on meanwhile: the next run shows
+  const s = r.strategies;
+  window.__synParity = s ? { ran: s.ran.map(x => x.name), ms: s.ran.map(x => x.ms), agree: s.agree, compared: s.compared, differ: s.differ, unavailable: s.unavailable.map(u => u.name), passed: r.passed, failed: r.failed }
+                         : { error: r.error || r.summary };  // for the page test
+  if (!s) { $('syn-parity').innerHTML = `<p><small>${esc(r.error || r.summary)}</small></p>`; return; }
+  const has = n => s.ran.some(x => x.name === n);
+  const cell = (l, n) => !has(n) ? '—' : l.what === 'ask' ? `<code>${esc(String(l.results[n]).slice(0, 8))}</code>` : esc(l.results[n]);
+  $('syn-parity').innerHTML = `<p><b>Parity</b> ${s.agree ? '<span class="ok">✓ the strategies agree</span>' : s.ran.length < 2 ? '' : `<span class="warn">✗ ${s.differ} of ${s.compared} line(s) differ</span>`} ` +
+    `<small>${s.compared} line(s) compared: ${s.ran.map(x => `${esc(x.name)} ${x.ms} ms`).join(', ')}${s.unavailable.length ? ' · ' + s.unavailable.map(u => `${esc(u.name)}: ${esc(u.why)}`).join('; ') : ''}. ` +
+    'A question shows its answer\'s digest.</small></p><table><tr><th>Line</th><th>What</th><th>Classical</th><th>QPU</th><th>WebGPU</th><th></th></tr>' +
+    s.lines.map(l => `<tr><td>${l.line}</td><td>${esc(l.what)}${l.name ? ' <code>' + esc(l.name) + '</code>' : ''}</td><td>${cell(l, 'classical')}</td><td>${cell(l, 'qpu')}</td><td>${cell(l, 'webgpu')}</td>` +
+      `<td>${l.agree ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>'}</td></tr>`).join('') + '</table>';
+}
+$('syn-live').onchange = synParity;
 // What a whatif's edit lines need: the text of the sources they edit (the store keeps none). The page has the demo's.
 function synSources() { const o = {}; for (const d of reason('demo')) o[d.ref] = d.text; return o; }
 function synCheck() {
@@ -1206,6 +1288,7 @@ $('syn-hyp').onclick = () => {
   synEdited = true;
   $('syn-src').value = 'program hypotheses\n# The one-click hypotheses: each a whatif that edits a demo source, and the verdict of the merge gate it expects.\n' + reason('presets').map(p => p.syn).join('');
   $('syn-check').disabled = false;
+  synSoon();
   synCheck();
   reveal($('syn-out'), { block: 'start' });
 };
