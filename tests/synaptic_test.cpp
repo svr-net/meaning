@@ -1595,7 +1595,7 @@ TEST("synaptic formats 5 and 6: each segment's statement tables in a frame of th
   // The assembler keeps one table per register, as its last op.
   std::string t5;
   OK(syn::disassemble(syn::compile(demo(), codec_opt({-1, -1, 0, -1})).wire, t5, why), why);
-  const size_t s0 = t5.find("\n  STMTS ");
+  const size_t s0 = t5.find("\n    STMTS ");
   OK(s0 != std::string::npos);
   const size_t s1 = t5.find('\n', s0 + 1);
   std::string none = t5;
