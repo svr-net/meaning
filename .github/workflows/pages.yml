@@ -32,7 +32,7 @@ jobs:
       # and only a good download of both is saved, so a failed one is retried on the next run instead of being kept.
       - name: Restore the FineWeb-Edu samples
         id: fineweb
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .cache/fineweb
           key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2  # change with FINEWEB_URL or FINEWEB_LARGE_URL in the Makefile
