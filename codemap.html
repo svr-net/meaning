@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synprog code map</title>
+<meta name="claude:search" content="A map of the C++ code behind the .synprog synaptic program format: how a commit is compiled into a segment and how a program is read back and run. It shows a flow diagram, the sections of the compiler source with line ranges, the opcode set, the byte layout on the wire and every source file in the unity build. Also called an architecture overview, code walkthrough or source guide.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--hero:light-dark(#06222e,#03161e);--ice:#dff1f7;--pink:#ff2e7e;--soft:light-dark(#c9e6f0,#0c3443);--mute:light-dark(#36596a,#9cc3d1);--line:light-dark(#a9d3e2,#164556)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.05;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3.4vw,36px);margin-bottom:10px}
+h3{font-size:19px;margin:22px 0 8px}
+a{color:inherit;text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+pre{overflow-x:auto;margin:0;padding:14px 16px;background:var(--soft);border-radius:6px;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+p{margin:0 0 12px;max-width:70ch}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+.hero{background:var(--hero);color:var(--ice);padding-top:clamp(24px,3vw,44px)}
+.hero p{color:#b9dbe7;font-size:17px;margin-top:12px}
+.hero svg{display:block;width:100%;min-width:760px;height:auto;margin-top:18px;color:var(--ice)}
+.hero figcaption{color:#b9dbe7;font-size:14px;margin-top:10px;max-width:80ch}
+nav{display:flex;gap:18px;white-space:nowrap;margin-top:18px;font-size:15px}
+nav a{flex:none;color:var(--ice);padding:10px 0}
+svg text{fill:currentColor;font-family:Inter,sans-serif}
+.t{font-size:15px;font-weight:600}.s{font-size:12px;opacity:.78}.l{font-size:11px;opacity:.85}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.steps li{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.steps li:first-child{border-top:0}
+.steps b{font-family:"Space Grotesk",sans-serif;font-size:22px;font-weight:700;color:var(--pink);line-height:1.1}
+.steps a{font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(20px,4vw,56px)}
+.sec{display:grid;grid-template-columns:minmax(0,1fr) 6.5em minmax(60px,26%);gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.sec span{color:var(--mute);font-size:13px;text-align:end;font-variant-numeric:tabular-nums}
+.bar{height:10px;background:var(--line);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ink)}
+.bar i.hot{background:var(--pink)}
+.grp{margin-top:20px;font-family:"Space Grotesk",sans-serif;font-size:17px;font-weight:700}
+.grp small{display:block;font:14px/1.4 Inter,sans-serif;color:var(--mute);font-weight:400;margin:2px 0 4px}
+.ops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px 36px}
+.fam h3{margin-top:0}
+.fam p{font-size:14px;color:var(--mute);margin-bottom:8px}
+.op{display:grid;grid-template-columns:2.6em minmax(0,1fr) auto;gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:14px;align-items:baseline}
+.op code{font-size:13px}
+.op em{font-style:normal;color:var(--pink);font-weight:600;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.op span{color:var(--mute);font-family:ui-monospace,Menlo,monospace;font-size:13px}
+.legend{font-size:14px;color:var(--mute);margin-top:18px;max-width:none}
+.strip{display:flex;gap:3px;margin:6px 0 4px;min-width:560px}
+.strip div{background:var(--bg);border-radius:4px;padding:8px 8px 6px;font-size:13px;line-height:1.25;flex-basis:0}
+.strip div small{display:block;color:var(--mute);font-size:13px}
+.strip div.hot{background:var(--pink);color:#06222e}
+.strip div.hot small{color:#3a0d1d}
+.file{display:grid;grid-template-columns:8.5em 4.2em minmax(60px,22%) minmax(0,1fr);gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.file span{text-align:end;color:var(--mute);font-variant-numeric:tabular-nums;font-size:14px}
+.file p{margin:0;font-size:14px;color:var(--mute)}
+.file a{font-weight:600}
+@media(max-width:640px){.file{grid-template-columns:8em 4em minmax(0,1fr)}.file p{grid-column:1/-1}.sec{grid-template-columns:minmax(0,1fr) 5.8em}.sec .bar{display:none}}
+footer{font-size:14px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band hero" id="top">
+ <div class="wrap">
+  <h1>Synprog code map</h1>
+  <p>A .synprog is compiled, written, read and run by one C++ unity build of 27,292 lines. Its heart is <code>src/synaptic.cpp</code>, 6,890 lines that hold the compiler, the wire codec, the reader and the VM.</p>
+  <nav class="scroll" aria-label="Sections"><a href="#commit">One commit</a><a href="#read">Reading it back</a><a href="#inside">Inside synaptic.cpp</a><a href="#ops">Opcodes</a><a href="#wire">On the wire</a><a href="#files">Every file</a></nav>
+  <figure style="margin:0">
+   <div class="scroll">
+   <svg viewBox="0 0 1000 404" role="img" aria-label="A commit flows from text through the analyzer, the knowledge base and the Grower to the Writer, which appends a segment to the program. Reads flow back from the program through the Reader, replay, the state and the VM to answers. The Grower is saved as a native image and resumed from it.">
+    <defs>
+     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+    </defs>
+    <g fill="none" stroke="currentColor" stroke-width="1.5">
+     <rect x="10" y="30" width="118" height="64" rx="6"/>
+     <rect x="178" y="30" width="128" height="64" rx="6"/>
+     <rect x="356" y="30" width="128" height="64" rx="6"/>
+     <rect x="734" y="30" width="104" height="64" rx="6"/>
+     <rect x="10" y="326" width="118" height="64" rx="6"/>
+     <rect x="178" y="326" width="128" height="64" rx="6"/>
+     <rect x="356" y="326" width="128" height="64" rx="6"/>
+     <rect x="534" y="326" width="150" height="64" rx="6"/>
+     <rect x="734" y="326" width="104" height="64" rx="6"/>
+     <rect x="178" y="186" width="306" height="74" rx="6" stroke-dasharray="5 4"/>
+     <rect x="534" y="186" width="304" height="74" rx="6"/>
+    </g>
+    <rect x="534" y="30" width="150" height="64" rx="6" fill="#ff2e7e"/>
+    <g fill="none" stroke="currentColor" stroke-width="1.5">
+     <rect x="888" y="30" width="102" height="36" rx="4"/>
+     <rect x="888" y="72" width="102" height="54" rx="4"/>
+     <rect x="888" y="132" width="102" height="54" rx="4"/>
+     <rect x="888" y="192" width="102" height="40" rx="4" stroke-dasharray="4 4"/>
+    </g>
+    <rect x="888" y="238" width="102" height="54" rx="4" fill="#ff2e7e"/>
+    <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)">
+     <path d="M128 62H176"/><path d="M306 62H354"/><path d="M484 62H532"/><path d="M684 62H732"/><path d="M838 62H886"/>
+     <path d="M939 292V358H840"/><path d="M734 358H686"/><path d="M534 358H486"/><path d="M356 358H308"/><path d="M178 358H130"/>
+     <path d="M888 223H840"/><path d="M534 223H486"/>
+    </g>
+    <path d="M609 94V146H331V184" stroke="currentColor" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-start="url(#ar)" marker-end="url(#ar)"/>
+    <g text-anchor="middle">
+     <text x="69" y="58" class="t">Text in</text><text x="69" y="78" class="s">put · ingest</text>
+     <text x="242" y="58" class="t">Analyzer</text><text x="242" y="78" class="s">meaning.cpp</text>
+     <text x="420" y="58" class="t">Knowledge</text><text x="420" y="78" class="s">reason.cpp</text>
+     <text x="609" y="58" class="t" style="fill:#06222e">Grower</text><text x="609" y="78" class="s" style="fill:#06222e;opacity:1">synaptic.cpp:4093</text>
+     <text x="786" y="58" class="t">Writer</text><text x="786" y="78" class="s">:630</text>
+     <text x="939" y="20" class="s">the program</text>
+     <text x="939" y="53" class="t">header</text>
+     <text x="939" y="104" class="s">segment 1</text>
+     <text x="939" y="164" class="s">segment 2</text>
+     <text x="939" y="217" class="s">…</text>
+     <text x="939" y="262" class="s" style="fill:#06222e;opacity:1">segment n</text><text x="939" y="278" class="s" style="fill:#06222e;opacity:1">this commit</text>
+     <text x="153" y="54" class="l">bytes</text><text x="331" y="54" class="l">records</text><text x="509" y="54" class="l">facts</text><text x="709" y="54" class="l">ops</text><text x="863" y="54" class="l">append</text>
+     <text x="889" y="350" class="l">bytes</text><text x="709" y="350" class="l">ops</text><text x="509" y="350" class="l">apply</text><text x="331" y="350" class="l">passes</text><text x="153" y="350" class="l">masks</text>
+     <text x="863" y="215" class="l">commit</text><text x="509" y="215" class="l">holds</text>
+     <text x="470" y="138" class="l">saved when a command ends · resumed without replay</text>
+     <text x="786" y="354" class="t">Reader</text><text x="786" y="374" class="s">:999</text>
+     <text x="609" y="354" class="t">Replay</text><text x="609" y="374" class="s">apply each segment</text>
+     <text x="420" y="354" class="t">State</text><text x="420" y="374" class="s">key → item</text>
+     <text x="242" y="354" class="t">Run</text><text x="242" y="374" class="s">VM · qpu.cpp</text>
+     <text x="69" y="354" class="t">Answers</text><text x="69" y="374" class="s">Resident</text>
+     <text x="686" y="216" class="t">Git store</text><text x="686" y="236" class="s">store.cpp · a branch per program,</text><text x="686" y="251" class="s">one blob per segment</text>
+     <text x="331" y="216" class="t">Native image</text><text x="331" y="236" class="s">image.cpp · the Grower as laid</text><text x="331" y="251" class="s">out in memory</text>
+    </g>
+   </svg>
+   </div>
+   <figcaption>A write runs along the top: the Grower compiles the commit and the Writer appends one segment to the program. A read runs along the bottom: the Reader decodes the segments, replay rebuilds the state, and the VM runs its passes. A write that resumes a shard loads the Grower from its native image instead of replaying.</figcaption>
+  </figure>
+ </div>
+</header>
+
+<section class="band" id="commit">
+ <div class="wrap cols">
+  <div>
+   <h2>One commit becomes one segment</h2>
+   <p>The <code>Grower</code> keeps the last commit's state as digests and diffs each new commit against it, so a segment holds only what changed. Earlier segments are never rewritten.</p>
+   <ol class="steps" id="wsteps"></ol>
+  </div>
+  <div id="read">
+   <h2>Reading it back</h2>
+   <p>A read loads the compiled program and runs it; nothing is compiled again. The state after commit k is a map from item keys to items, and segment k turns state k−1 into state k.</p>
+   <ol class="steps" id="rsteps"></ol>
+   <h3>The two types everything is made of</h3>
+   <pre><code>struct Ins {                      // progcore.cpp:440
+  uint8_t op;                     // the opcode
+  std::vector&lt;std::string&gt; s;     // pool strings
+  std::vector&lt;int64_t&gt; n;         // integers
+  std::string b;                  // raw bytes
+};
+// synaptic.cpp:257. ops[0] is the head.
+struct Item { std::vector&lt;Ins&gt; ops; };
+using State = std::map&lt;std::string, Item&gt;;</code></pre>
+  </div>
+ </div>
+</section>
+
+<section class="band" id="inside" style="background:var(--soft)">
+ <div class="wrap">
+  <h2>Inside synaptic.cpp: 38 sections in five parts</h2>
+  <p>Each row links to its first line on GitHub. Bars are the section's length in lines; the compiler is in pink.</p>
+  <div id="secs"></div>
+ </div>
+</section>
+
+<section class="band" id="ops">
+ <div class="wrap">
+  <h2>The instruction set: 36 opcodes</h2>
+  <p>An item is a head op and its body ops. <code>kOps</code> (synaptic.cpp:196) gives each opcode its operand schema; <code>body_ok</code> says which body ops a head takes.</p>
+  <div class="ops" id="opgrid"></div>
+  <p class="legend">Schema letters: s pool slot · u LEB128 · z zigzag · x exact decimal (a pool slot) · t time delta · o offset delta · m blade-mask delta · i index into the previous state · c commit · h 20 raw bytes · 8 eight raw bytes · 4 four raw bytes · D derived digest · R record tree · L slot list · E entity list · G, C, P the group, scope and predicate registers. GROUP_INIT, WITNESS_APPEND and SYN_FUSE take a kind first, and their schema follows it.</p>
+ </div>
+</section>
+
+<section class="band" id="wire" style="background:var(--soft)">
+ <div class="wrap">
+  <h2>On the wire</h2>
+  <p>Little endian, format 4 (versions 1 to 3 still read). The header and every segment carry a CRC-32, and each segment's chain digest covers the one before it.</p>
+  <h3>Header · <a href="https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/synaptic.cpp#L1394">header()</a></h3>
+  <div class="scroll"><div class="strip" id="hdr"></div></div>
+  <h3>Segment · <a href="https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/synaptic.cpp#L1437">segment4()</a></h3>
+  <div class="scroll"><div class="strip" id="seg"></div></div>
+  <h3>Body · <a href="https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/synaptic.cpp#L630">Writer</a></h3>
+  <div class="scroll"><div class="strip" id="body"></div></div>
+  <p style="margin-top:14px">In the git store (<code>store.cpp</code>) a branch's commit tree is <code>synprog/header</code> plus one blob per segment, <code>synprog/&lt;seq&gt;.seg</code>, so each commit adds one blob and shares the rest. Shards are programs of their own, indexed by a directory program (<code>synprog/index</code>, profile KEYS, synaptic.cpp:1449) whose runs form a SHA-256 chain. Native images live under <code>refs/meaning/native</code>.</p>
+ </div>
+</section>
+
+<section class="band" id="files">
+ <div class="wrap">
+  <h2>Every file, in the order the build includes them</h2>
+  <p><code>meaning.cpp</code> includes the engine files into one translation unit, which also builds to WebAssembly. <code>store.cpp</code> includes it, and <code>cli.cpp</code> includes the store. The files the program format lives in are in pink.</p>
+  <div id="flist"></div>
+ </div>
+</section>
+
+<footer class="band" style="padding-block:20px 36px">
+ <div class="wrap">Line numbers are at commit 538a194 on branch ccr-775d47c4-dq9w4i of svr-net/meaning. <a href="./">Back to Meaning</a></div>
+</footer>
+
+<script>
+{
+const G = 'https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const link = (f, l, t) => `<a href="${G}${f}#L${l}">${esc(t)}</a>`;
+
+const W = [
+ ['synaptic.cpp', 4464, 'open_commit', 'Starts the segment: the commit\'s id and time, as its DIFF_BASE head.'],
+ ['synaptic.cpp', 4477, 'add_versions', 'Each version\'s record joins the knowledge base, and its source becomes a register item with its text-free statement table (STMTS); the text and the record are then dropped.'],
+ ['synaptic.cpp', 4564, 'close_commit', 'Swaps the knowledge in as the reasoner\'s (with_kb) and calls reason_into (4386).'],
+ ['synaptic.cpp', 2338, 'meaning_items', 'Each statement\'s canonical invariants (meaning_ir, 2090) hash to a meaning_id: one GROUP_INIT per meaning, with BOUND, BLADE_ADD and a WITNESS_APPEND per occurrence. A group whose fingerprint is unchanged is copied from the last digests.'],
+ ['synaptic.cpp', 2607, 'reasoning_items', 'Supersessions, conflicts, rule checks, guardrail LANEs, impact hops, what-ifs, decision kernels and the digests of the reasoner\'s answers.'],
+ ['synaptic.cpp', 4341, 'consolidate', 'Hebbian pass (3107): a lane or path traversed unchanged for 3 commits becomes a SYN_FUSE, and one that changes is unfused.'],
+ ['synaptic.cpp', 3981, 'diff_into', 'Against the last commit\'s digests: PATCH_OP, DROP_OP, SYN_RETRACT, SYN_ATTENUATE and WITNESS_APPEND by index, then the new items in key order.'],
+ ['synaptic.cpp', 630, 'Writer', 'Strings into the symbol pool, registers for repeated operands, LEB128 and zigzag deltas; then segment4() (1437) deflates the body and the sources part, each against its own last 32 KiB, and adds the chain digest and CRC-32.'],
+];
+const R = [
+ ['synaptic.cpp', 999, 'Reader', 'Checks the header and each segment\'s CRC and chain digest, inflates the payload and decodes its ops. A lossless-full header (profile 0) is refused.'],
+ ['synaptic.cpp', 4789, 'replay', 'Applies each segment to the state (apply, 2910) and checks every item\'s invariants as it goes.'],
+ ['synaptic.cpp', 5171, 'run', 'Runs every commit\'s passes in Classical or the QPU space. The VM recounts the fuses and checks the witness ledgers.'],
+ ['synaptic.cpp', 6146, 'circuit_of', 'Turns an item into the QPU circuit it stands for, which qpu.cpp simulates on the CPU or WebGPU.'],
+ ['synaptic.cpp', 6488, 'Resident', 'The program kept loaded for the page\'s Reasoning, Ask and What if, served through the synprog.* ops (6730).'],
+];
+const steps = a => a.map(([f, l, n, d], i) => `<li><b>${i + 1}</b><div>${link(f, l, n)} <span style="color:var(--mute);font-size:14px">:${l}</span><br>${esc(d)}</div></li>`).join('');
+document.getElementById('wsteps').innerHTML = steps(W);
+document.getElementById('rsteps').innerHTML = steps(R);
+
+const P = {
+ format: ['Format and codec', 'The format in prose, the opcodes, items, the body codec and the container.'],
+ compile: ['Compiler', 'From knowledge to a commit\'s network, its diff and the Grower that writes it.'],
+ read: ['Reader and VM', 'Replaying, running and re-encoding a program.'],
+ check: ['Self-checks', 'Workloads and forged programs the program must handle or refuse.'],
+ serve: ['Serving reads', 'The program as knowledge, as circuits and as the page\'s resident program.'],
+};
+const S = [
+ [1, 'File header: the format in prose', 'format'],
+ [101, 'Options, codec choices and limits', 'format'],
+ [157, 'Ops: opcodes and operand schemas', 'format'],
+ [256, 'Items and states', 'format'],
+ [362, 'The codec: one segment\'s body (Writer, Reader)', 'format'],
+ [1387, 'The container: header and segments', 'format'],
+ [1443, 'A store\'s directory: a key index program', 'format'],
+ [1804, 'Adaptive parameters', 'compile'],
+ [1846, 'Sources: the stored item and its derived body', 'compile'],
+ [1985, 'Meaning first: canonical invariants and meaning_ids', 'compile'],
+ [2177, 'Witnesses: where each occurrence is', 'compile'],
+ [2228, 'The network at one commit', 'compile'],
+ [2272, 'Reasoning that follows the commit', 'compile'],
+ [2830, 'States: diff and apply', 'compile'],
+ [2993, 'A state, indexed for the passes', 'compile'],
+ [3107, 'Hebbian consolidation', 'compile'],
+ [3279, 'Evaluating lanes, classically or by tier', 'compile'],
+ [3344, 'Impact: breadth first or as bitset frontiers', 'compile'],
+ [3396, 'Somata in the QPU space, dense or sparse', 'compile'],
+ [3512, 'The passes at one state', 'compile'],
+ [3612, 'Growing a program, one commit at a time', 'compile'],
+ [3696, 'What a grower keeps of the network it wrote', 'compile'],
+ [4020, 'Derived ops, then the Grower itself', 'compile'],
+ [4776, 'Replaying a program', 'read'],
+ [5076, 'Running a program: every commit\'s passes', 'read'],
+ [5214, 'Telemetry, envelopes, reading any form', 'read'],
+ [5337, 'Re-encoding (round trips)', 'read'],
+ [5361, 'Run, inspect and the self-check as JSON', 'read'],
+ [5459, 'Hypotheses and the stress workload', 'check'],
+ [5572, 'Forged programs the self-check refuses', 'check'],
+ [5680, 'The self-check over the demo', 'check'],
+ [5850, 'Bounded dispatch at scale', 'check'],
+ [5886, 'The codec variants side by side', 'check'],
+ [6011, 'The reasoner\'s knowledge from the program', 'serve'],
+ [6074, 'The program as circuits', 'serve'],
+ [6409, 'Citations by register', 'serve'],
+ [6487, 'The resident program', 'serve'],
+ [6710, 'Reasoner ops: synprog.*', 'serve'],
+];
+const END = 6890;
+const len = i => (i + 1 < S.length ? S[i + 1][0] : END + 1) - S[i][0];
+const maxLen = Math.max(...S.map((_, i) => len(i)));
+let html = '', last = '';
+S.forEach(([l, name, p], i) => {
+ if (p !== last) { html += `<div class="grp">${esc(P[p][0])}<small>${esc(P[p][1])}</small></div>`; last = p; }
+ const e = l + len(i) - 1, w = (100 * len(i) / maxLen).toFixed(1);
+ html += `<div class="sec">${link('synaptic.cpp', l, name)}<span>${l}–${e}</span><div class="bar"><i class="${p === 'compile' ? 'hot' : ''}" style="width:${w}%"></i></div></div>`;
+});
+document.getElementById('secs').innerHTML = html;
+
+const O = [
+ ['Registers', 'Wire only: set the group, scope or predicate that the next ops then leave out.', [['01','SET_GROUP','s'],['02','SET_SCOPE','s'],['03','SET_PRED','s']]],
+ ['Segment heads', 'A commit\'s segment, or a what-if branch at its base commit.', [['08','DIFF_BASE','cctu'],['09','SYN_BRANCH_FORK','scu']]],
+ ['References', 'Edit the previous state by index: replace, drop, retract a synapse, age a witness.', [['0a','PATCH_OP','i'],['0b','DROP_OP','i'],['0c','SYN_RETRACT','i'],['0d','SYN_ATTENUATE','iuu']]],
+ ['Somata', 'Source, entity and meaning groups and their bodies: basis, blades, bounds, witnesses and statement tables.', [['10','GROUP_INIT','u…'],['13','BASIS','Luus'],['14','BLADE_ADD','mzz'],['15','BOUND','sssxsu'],['16','WITNESS_APPEND','u…'],['17','WITNESS_REF','s'],['18','WITNESS_PAIR','ss'],['19','STMTS','R']]],
+ ['Synapses', 'Relations, supersessions, conflicts and weighted related_to links between meanings.', [['20','SYN_LINK','sPssCssL'],['21','SYN_SUPERSEDE','Gssc'],['22','CONFLICT_TAG','Gssss'],['23','SYN_RELATED','Gsuu']]],
+ ['Reasoning', 'Rule checks in exact decimals, guardrail lanes as circuits, impact hops.', [['28','CHK_BOUND','Gssssssss'],['29','LANE','GDx'],['2a','SYN_MODULATE','sxxu'],['2b','FUSE_ROT','uu'],['2c','SCALE_EXP2','zuu'],['2d','IMPACT_HOP','ss']]],
+ ['What-if and fused', 'What-if findings, and hot lanes and paths consolidated into one op.', [['30','WHATIF','suu'],['31','WHATIF_TAG','sss'],['32','SYN_FUSE','u…']]],
+ ['Decision kernels', 'The reasoner\'s decisions as Reed–Muller terms, and amplitudes.', [['38','RM_KERNEL','suuu'],['39','RM_TERM','ur'],['3a','SIN2_AMP','xx']]],
+ ['Answers', 'Metadata, the digests of the reasoner\'s answers, and a derived segment\'s check.', [['40','META','ss'],['41','ANSWER','sss88'],['42','SYN_DERIVED','s8u']]],
+];
+document.getElementById('opgrid').innerHTML = O.map(([t, d, ops]) =>
+ `<div class="fam"><h3>${esc(t)}</h3><p>${esc(d)}</p>${ops.map(([h, n, s]) => `<div class="op"><em>${h}</em><code>${n}</code><span>${esc(s)}</span></div>`).join('')}</div>`).join('');
+
+const strip = (id, cells) => {
+ document.getElementById(id).innerHTML = cells.map(([t, sub, g, hot]) => `<div class="${hot ? 'hot' : ''}" style="flex-grow:${g}">${esc(t)}<small>${esc(sub)}</small></div>`).join('');
+};
+strip('hdr', [['SYNP', '4 B', 4], ['version', '1 B', 1.6], ['profile', '1 B: 1 synaptic-compact, 2 a directory', 3.2], ['flags', '1 B', 1.6], ['codec', '1 B', 1.6], ['CRC-32', '4 B', 3]]);
+strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128', 2.4], ['payload length', 'LEB128', 2.6], ['splice', 'LEB128: where the sources\' ops stand', 2.6], ['sources body, payload', 'LEB128 each', 2.8], ['chain digest', '8 B: the body, then the sources body', 2.8], ['payload', 'DEFLATE of the body, the previous bodies\' last 32 KiB as dictionary', 7, true], ['sources payload', 'its own pool and dictionary', 4, true], ['CRC-32', '4 B', 1.8]]);
+strip('body', [['strings', 'added to the symbol pool, 40-hex ids packed to 20 B', 4], ['ops', 'one opcode byte and its operands, until the body ends', 7, true]]);
+
+const F = [
+ ['meaning.cpp', 1917, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
+ ['actor.cpp', 429, 'Lock-free virtual-actor runtime: every parallel pass is one fused, claim-based launch.'],
+ ['formats.cpp', 910, 'Tables, JSON, logs and diffs lowered to statements.'],
+ ['reason.cpp', 5776, 'The reasoner: knowledge base, conflicts, supersessions, guardrails, audit.'],
+ ['golden.cpp', 1188, 'The demo knowledge base the tests and the page reason over.'],
+ ['record.cpp', 451, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
+ ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
+ ['qpu.cpp', 936, 'State-vector QPU simulator with CPU and WebGPU backends and exact parameters.'],
+ ['qreason.cpp', 742, 'Every reasoner decision as a kernel on the QPU.'],
+ ['qpipe.cpp', 2367, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
+ ['engine.cpp', 539, 'Engine modes: Classical, QPU Space and Parity.'],
+ ['progcore.cpp', 851, 'Shared by the program: DEFLATE, CRC-32, FNV, the symbol pool, Ins, with_kb, exact decimals.', 1],
+ ['synaptic.cpp', 6890, 'The .synprog compiler, wire codec, reader, VM and serving.', 1],
+ ['stream.cpp', 429, 'Streaming ingest in bounded memory.'],
+ ['image.cpp', 500, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
+ ['store.cpp', 2531, 'Git store on libgit2: a program per branch, shards, the chain, images.', 1],
+ ['cli.cpp', 417, 'meaning-cli: the store and the reasoner from a shell.'],
+];
+const fmax = Math.max(...F.map(f => f[1]));
+document.getElementById('flist').innerHTML = F.map(([n, l, d, hot]) =>
+ `<div class="file">${link(n, 1, n)}<span>${l.toLocaleString('en-US')}</span><div class="bar"><i class="${hot ? 'hot' : ''}" style="width:${(100 * l / fmax).toFixed(1)}%"></i></div><p>${esc(d)}</p></div>`).join('');
+}
+</script>
+</body>
+</html>

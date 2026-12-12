@@ -445,7 +445,8 @@ void fineweb_test(Page& page) {
 
 // The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
 // second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as a synaptic
-// program of its own, compiles from the whole text and runs in Classical, QPU Space and Parity with every mode matching;
+// program of its own, compiles from the whole text and runs in Classical, QPU Space and Parity with every mode matching, in
+// under a third of its record's JSON (its statement table makes it about the text's size);
 // both are stored in the fineweb workspace. (The branch's synaptic program check that follows then exports, runs and
 // imports a program that holds them.) A site without them must not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
 size_t fineweb_large_test(Page& page) {
@@ -490,12 +491,12 @@ size_t fineweb_large_test(Page& page) {
       page.wait("window.__synSourceResult", 300000, file + "'s synaptic program");
       const J r = page.js("window.__synSourceResult");
       const J& tel = r.at("telemetry");
-      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("synaptic_bytes").d;
-      if (r.at("error").t != 'n' || r.at("match").t != 'b' || !r.at("match").d || r.at("modes").d != 3 || raw != d.at("bytes").d + 19 || prog <= 0 || prog >= raw ||
+      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("synaptic_bytes").d, records = tel.at("record_bytes").d;
+      if (r.at("error").t != 'n' || r.at("match").t != 'b' || !r.at("match").d || r.at("modes").d != 3 || raw != d.at("bytes").d + 19 || prog <= 0 || prog * 3 >= records ||
           r.at("lanes").d < 100)
         fail(file + "'s synaptic program: " + page.js("JSON.stringify(window.__synSourceResult)").s.substr(0, 1500));
-      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its synaptic program %.0f bytes (%.3f of the text), %.0f lanes, every mode matches\n", file.c_str(),
-             d.at("bytes").d, ms, rows, prog, prog / raw, r.at("lanes").d);
+      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its synaptic program %.0f bytes (%.3f of the text, %.3f of its record's JSON), %.0f lanes, every mode matches\n",
+             file.c_str(), d.at("bytes").d, ms, rows, prog, prog / raw, prog / records, r.at("lanes").d);
     }
     page.click("#save");
     stored++;
@@ -766,6 +767,13 @@ void page_test(Browser& br, const std::string& url) {
   // The release, from the engine, in the header and the footer.
   if (page.text("#version") != std::string("v") + kReleaseVersion) fail("#version: " + page.text("#version"));
   page.expect("footer", {std::string(kReleaseVersion) + " (analyzer " + kAnalyzerVersion});
+  // The synprog code map ships with the page: linked from the footer and the synaptic panel, served beside index.html.
+  page.expect("footer", {"Synprog code map"});
+  if (page.js("document.getElementById('codemap-link').getAttribute('href')").s != "codemap.html") fail("#codemap-link does not point at codemap.html");
+  {
+    const std::string got = page.js("fetch('codemap.html').then(r => r.ok ? r.text() : 'HTTP ' + r.status).then(t => /<title>[^<]*code map/i.test(t) && /synaptic\\.cpp/.test(t) ? 'ok' : t.slice(0, 120))").s;
+    if (got != "ok") fail("codemap.html: " + got);
+  }
   // The rule / budget builder: a template worded and read as a bound, previewed on the workspace, tried on a branch, stored.
   page.select("#r-tpl", "error-rate");
   page.wait("/must stay below 4%/.test(document.getElementById('r-out').textContent)", 30000, "the rule builder's preview");
@@ -803,7 +811,7 @@ void page_test(Browser& br, const std::string& url) {
     if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
   }
   // Synaptic programs (src/synaptic.cpp): the branch's program as git holds it, run in every engine mode, verified against the
-  // store; at its first version a prefix of it; imported back (nothing new); a damaged copy and a lossless-full program
+  // store; at its first version a prefix of it; imported back (nothing new); a damaged copy and the lossless-full profile
   // refused, and migrate (the branch is a program already); the resident program reasoned over, queried with citations and branched. Then the Store panel's export, run and
   // verify, and tabs 3, 4 and 6.
   page.js("window.__synResult = null; __synCheck().then(r => window.__synResult = r, e => window.__synResult = {error: e.message})");
@@ -816,16 +824,16 @@ void page_test(Browser& br, const std::string& url) {
         {"no error", m.at("error").t == 'n'}, {"run", yes("run")}, {"verified", yes("verified")}, {"isBranch", yes("isBranch")},
         {"nothing imported", m.at("imported").d == 0}, {"all unchanged", m.at("unchanged").d >= 18 && m.at("unchanged").d == m.at("segments").d},
         {"first", yes("first")}, {"prefix", yes("prefix")}, {"prefixVerified", yes("prefixVerified")}, {"damaged refused", m.at("refused").s.size() > 0},
-        {"lossless profile", m.at("losslessProfile").s == "lossless-full"}, {"lossless refused", m.at("losslessRefused").s.find("synaptic-compact") != std::string::npos},
+        {"lossless refused", m.at("losslessRefused").s.find("lossless-full profile was removed") != std::string::npos},
         {"migrate refused", m.at("migrateRefused").s.find("a program already") != std::string::npos}, {"reason", yes("reason")}, {"query", m.at("query").d > 0},
         {"cited", m.at("cited").d > 0}, {"fork", m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos}, {"forkParity", m.at("forkParity").t == 'b' && m.at("forkParity").d},
-        {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no verbatim text", P.at("verbatim_text").t == 'b' && !P.at("verbatim_text").d},
-        {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("capsule_json_bytes").d}};
+        {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no text fields", P.at("verbatim_text").t == 'n' && P.at("source_bytes").t == 'n'},
+        {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("record_bytes").d}};
     std::string bad;
     for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
     if (!bad.empty()) fail("synaptic programs (" + bad + "): " + page.js("JSON.stringify({...window.__synResult, program: undefined})").s.substr(0, 1500));
     printf("# synaptic: the store's program, %.0f versions: raw source %.0f B, program %.0f B (its records as JSON %.0f B); %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
-           P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("capsule_json_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
+           P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("record_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
   }
   page.click("#syn-store-export");
   page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
@@ -873,7 +881,7 @@ void page_test(Browser& br, const std::string& url) {
         fail("QPU run out of tolerance or unfused: " + jstr(c));
     }
   }
-  page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "capsule", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
+  page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "program", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
   page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
   // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings are stated by the
   // registers of the store's program.
@@ -883,27 +891,27 @@ void page_test(Browser& br, const std::string& url) {
     const J q = page.js("window.__qreason");
     if (q.at("error").t == 's') fail("QPU reasoning: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").at("all").d || !q.at("tables_exact").d || !q.at("batches_exact").d || !q.at("guard").d || !q.at("paths").d ||
-        q.at("kernels").d != 9 || !q.at("provenance").at("all_rehydrated").d)
+        q.at("kernels").d != 9 || !q.at("provenance").at("all_verified").d)
       fail("QPU reasoning: " + jstr(q));
   }
   page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources", "register "});
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
-  // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every capsule, findings rehydrated.
+  // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every statement, findings read back from the masks.
   page.click("#qp-run");
   page.wait("window.__qpipe", 180000, "QPU pipeline");
   {
     const J q = page.js("window.__qpipe");
     if (q.at("error").t == 's') fail("QPU pipeline: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").d || !q.at("classical").d || !q.at("decisions").d || !q.at("hash").d || q.at("plan").at("uploads").d != 1 ||
-        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_rehydrated").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
+        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_verified").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
       fail("QPU pipeline: " + jstr(q));
   }
-  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, rehydrated from the masks",
+  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, decoded from the masks",
                           "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
-  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its capsule.
+  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its register.
   page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
   page.click("#qp-run");
   page.wait("window.__qpipe", 180000, "QPU pipeline (adaptive)");
@@ -1110,7 +1118,7 @@ void gpu_test(Browser& br, const std::string& url) {
   page.expect("#qr-note", {"10 passes on webgpu", "same answers, within tolerance"});
   // The pipeline on the GPU: one upload, one submit, one readback; identical masks and work words to the CPU fallback's run of
   // the same bytes; a resident re-run uploads nothing; verify mode's amplitudes and the fusion check within 1e-5. Over the demo,
-  // so the plan carries the whole program: every capsule's lanes, the what-if and the conflict lifecycle across commits.
+  // so the plan carries the whole program: every statement's lanes, the what-if and the conflict lifecycle across commits.
   page.click("#demo");
   page.wait("document.getElementById('status').textContent === 'Demo sources stored.'", 60000, "the demo sources (WebGPU)");
   page.click("#qp-run");
@@ -1122,11 +1130,11 @@ void gpu_test(Browser& br, const std::string& url) {
     if (q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || !q.at("hash").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
         g.at("uploads").d != 1 || g.at("readbacks").d != 1 || g.at("submits").d != 1 || g.at("map_async").d != 1 || !g.at("resident").at("hit").d || g.at("resident").at("uploads").d != 0 ||
         g.at("resident").at("readbacks").d != 1 || !g.at("resident").at("identical").d || !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !g.at("verify").at("identical").d ||
-        q.at("plan").at("capsules").d < 40 || q.at("plan").at("compute_passes").d != 4 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d || !q.at("decisions").d)
+        q.at("plan").at("statements").d < 40 || q.at("plan").at("compute_passes").d != 4 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d || !q.at("decisions").d)
       fail("QPU pipeline on WebGPU: " + jstr(q));
     for (const J& x : g.at("sweep").a) if (!x.at("exact").d) fail("QPU pipeline sweep on WebGPU: " + jstr(x));
-    printf("#   pipeline: %.0f capsules, %.0f dispatches in %.0f compute passes, 1 upload, 1 readback; masks, rows and lifecycle identical to the CPU fallback; resident re-run uploads %.0f; GPU amplitudes vs CPU %.1e\n",
-           q.at("plan").at("capsules").d, q.at("plan").at("dispatches").d, g.at("compute_passes").d, g.at("resident").at("uploads").d, g.at("verify").at("amps").d);
+    printf("#   pipeline: %.0f statements, %.0f dispatches in %.0f compute passes, 1 upload, 1 readback; masks, rows and lifecycle identical to the CPU fallback; resident re-run uploads %.0f; GPU amplitudes vs CPU %.1e\n",
+           q.at("plan").at("statements").d, q.at("plan").at("dispatches").d, g.at("compute_passes").d, g.at("resident").at("uploads").d, g.at("verify").at("amps").d);
     for (const J& x : g.at("sweep").a) printf("#   sweep %7.0f amplitudes: CPU %.2f ms, GPU %.2f ms\n", x.at("amps").d, x.at("cpu").d, x.at("gpu").d);
   }
   page.expect("#qp-note", {"on webgpu", "identical masks, within tolerance"});

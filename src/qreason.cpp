@@ -1,9 +1,9 @@
-// The reasoning passes in the QPU capsule space: every decision the reasoner takes (src/reason.cpp, the *_rule functions it
+// The reasoning passes in the QPU space: every decision the reasoner takes (src/reason.cpp, the *_rule functions it
 // calls through qr::decide) is a kernel, a reversible circuit on the QPU simulator (src/qpu.cpp), and every product of
 // factors in [0, 1] (guardrail discounts, path strengths) is one amplitude of a product state. Included by meaning.cpp after
 // qpu.cpp; not compiled alone.
 //
-// Register. A kernel reads k bits off a pair of capsule records (or one record and a rule, or a finding of main and of a
+// Register. A kernel reads k bits off a pair of statements (or one statement and a rule, or a finding of main and of a
 // branch) and writes m bits: wires 0..k−1 hold the inputs in the order the kernel lists its fields, wires k..k+m−1 the
 // outputs. What each input bit is read from (entities, polarity, modality, scope, rule bounds, commit order, the
 // counterfactual masks) is listed with the kernel (qpu.reason's "register"); each record also has a 32-bit word (record_word)
@@ -30,8 +30,8 @@
 //
 // Parity. qpu.reason runs each pass's ops classically and in the QPU space on the same knowledge (caches dropped in between)
 // and compares the answers byte for byte; it reports the kernels' sizes, fusion, timings, batch sizes and errors, the
-// products' error against the classical products, and cites the findings back to their capsules (capsule id, commit, source,
-// record id, line, offset, length, the bounds' exact lexemes), rehydrating each from its wire form.
+// products' error against the classical products, and cites the findings back to their registers (register id, commit,
+// source, its SHA-1, line, offset, length, the bounds' exact lexemes), each checked against the register's statement table.
 namespace {
 namespace qr {
 
@@ -73,8 +73,8 @@ const std::vector<Def>& defs() {
         {"statement_denial", 1, "polarity"}, {"order", 2, "bounds.base: equal, below, above"}, {"unstated", 1, "bounds.about"}},
        {{"bounded", 1, ""}, {"holds", 1, ""}, {"definite", 1, ""}}},
       {CF, "cf", "counterfactuals", "a finding of main or a branch, judged in one space: introduced or resolved by the branch", cf_rule,
-       {{"kind", 3, "conflict | stale dependency | rule violation | cycle | loop"}, {"in_main", 1, "main capsules"}, {"blocks_in_main", 1, "open, definite"},
-        {"in_branch", 1, "branch capsules"}, {"blocks_in_branch", 1, "open, definite"}, {"grown", 1, "branch cycles"}},
+       {{"kind", 3, "conflict | stale dependency | rule violation | cycle | loop"}, {"in_main", 1, "main statements"}, {"blocks_in_main", 1, "open, definite"},
+        {"in_branch", 1, "branch statements"}, {"blocks_in_branch", 1, "open, definite"}, {"grown", 1, "branch cycles"}},
        {{"introduced", 1, ""}, {"resolved", 1, ""}}},
     };
     for (auto& x : v) { for (auto& f : x.in) x.k += f.bits; for (auto& f : x.out) x.m += f.bits; }
@@ -316,7 +316,7 @@ double qr_path_product(const std::vector<Hop>& path) {
 }
 
 namespace qr {
-// ---------------------------------------------------------------- provenance: capsules and citations
+// ---------------------------------------------------------------- provenance: registers and citations
 const char* const kModalities[] = {"observed", "decided", "proposal", "rule", "caveat", "hypothesis"};
 uint32_t record_word(const Fact& f) {
   uint32_t mod = 6;
@@ -333,70 +333,32 @@ std::string word_layout() {
          "{\"bits\":\"12-14\",\"field\":\"first bound's comparator (none = < <= > >= other)\"},{\"bits\":\"15\",\"field\":\"has a bound\"},"
          "{\"bits\":\"16\",\"field\":\"current (0: retired or invalidated)\"},{\"bits\":\"20-31\",\"field\":\"record version (mod 4096)\"}]";
 }
-// The capsules citations fall back to (no register states the statement): the last set packaged, and the demo's versions.
-const std::map<std::string, cap::Capsule>& capsule_index() {
-  struct Index { std::map<std::string, cap::Capsule> idx; std::string seen_last = "-"; };  // seen_last: the ids of the set indexed
-  static actor::Lazy<Index> index;
-  auto& [idx, seen_last] = index([] { return Index(); });  // a new set (another branch, a new commit) is indexed again
-  std::string ids;
-  for (auto& c : cap::last_set()) ids += c.id;
-  if (seen_last != ids || idx.empty()) {
-    idx.clear();
-    static actor::Lazy<const std::vector<cap::Capsule>> demo_;
-    const auto& demo = demo_([] { std::vector<cap::Capsule> v; for (auto& x : cap::demo_versions()) v.push_back(cap::build(x.commit, x.time, x.record)); return v; });
-    for (auto& c : demo) idx[c.source + "\x1f" + c.commit] = c;
-    for (auto& c : cap::last_set()) idx[c.source + "\x1f" + c.commit] = c;
-    seen_last = ids;
-  }
-  return idx;
-}
-struct Cited { std::string json; bool linked = false, rehydrated = false; };
+struct Cited { std::string json; bool linked = false, verified = false; };
 // Citations by register (2.0): the register of a statement's source at its version, in the program the knowledge came from
 // (the store's: src/store.cpp sets this while a store is open), as JSON, and whether that register's statement table states the
-// statement with the wording token given. False: no such register (the citation then falls back to a capsule, or to none).
+// statement with the wording token given. False: no such register (the citation then falls back to the demo's registers).
 std::function<bool(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified)> register_citer;
+// The registers of the demo's program (src/synaptic.cpp), compiled from the versions the demo's knowledge holds: what a citation
+// falls back to when no store is open or the store has no register for it (the golden set's reasoner, with a store open, cites
+// the demo's versions).
+bool demo_register_cite(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified);
+bool cite_register(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
+  if (register_citer && register_citer(ref, version, id, token, json, verified)) return true;
+  return demo_register_cite(ref, version, id, token, json, verified);
+}
 Cited cite(const Fact& f) {
   Cited out;
   char word[16];
   snprintf(word, sizeof word, "0x%08x", record_word(f));
-  std::string o = "{\"statement_id\":" + q(f.id) + ",\"source_id\":" + q(f.source) + ",\"commit_sha\":" + q(f.commit) + ",\"text\":" + q(f.text) +
-                  ",\"record_word\":\"" + word + "\",\"span\":" + (f.prov.set ? f.prov.json() : std::string("null"));
-  {
-    std::string rj;
-    bool verified = false;
-    if (register_citer && register_citer(f.source, f.commit, f.id, f.feat ? f.text : "#" + word_hash(f.text), rj, verified)) {
-      out.linked = true;
-      out.rehydrated = verified;  // the register states the statement as the knowledge holds it
-      out.json = o + ",\"register\":" + rj + ",\"capsule\":null}";
-      return out;
-    }
-  }
-  const auto& idx = capsule_index();
-  auto it = idx.find(f.source + "\x1f" + f.commit);
-  const cap::Prov* p = nullptr;
-  if (it != idx.end()) for (auto& x : it->second.prov) if (x.id == f.id) { p = &x; break; }
-  if (!p) { out.json = o + ",\"capsule\":null}"; return out; }
-  const cap::Capsule& c = it->second;
-  out.linked = true;
-  // Rehydrate: the wire capsule decodes to the record's exact bytes (its git blob id), and the record states the statement.
-  cap::Capsule back;
-  std::string why;
-  bool ok = cap::verify_wire(cap::to_wire(c), back, why) && back.record == c.record && cap::git_blob_id(back.record) == c.record_id;
-  bool text_ok = false;
-  if (ok) {
-    Parser pr(back.record);
-    J r = pr.all();
-    for (auto sec : {"claims", "decisions", "caveats"}) for (auto& s : r.at(sec).a) if (s.at("id").t == 's' && s.at("id").s == f.id) text_ok = s.at("claim").t == 's' && s.at("claim").s == f.text;  // every section states its text as "claim"
-  }
-  out.rehydrated = ok && text_ok;
-  std::string bounds = "[";
-  for (size_t i = 0; i < p->bounds.size(); i++) {
-    const cap::Bound& b = p->bounds[i];
-    bounds += std::string(i ? "," : "") + "{\"about\":" + jquote(b.about) + ",\"comparator\":" + jquote(b.cmp) + ",\"value\":" + jquote(b.value) + ",\"unit\":" + jquote(b.unit) +
-              ",\"base\":" + jquote(b.base) + ",\"base_unit\":" + jquote(b.base_unit) + "}";
-  }
-  out.json = o + ",\"capsule\":{\"capsule_id\":" + jquote(c.id) + ",\"record_id\":" + jquote(c.record_id) + ",\"section\":" + jquote(p->section) + ",\"line\":" + jquote(p->line) +
-             ",\"offset\":" + jquote(p->offset) + ",\"length\":" + jquote(p->length) + ",\"bounds\":" + bounds + "],\"rehydrated\":" + (out.rehydrated ? "true" : "false") + "}}";
+  const std::string o = "{\"statement_id\":" + q(f.id) + ",\"source_id\":" + q(f.source) + ",\"commit_sha\":" + q(f.commit) + ",\"text\":" + q(f.text) +
+                        ",\"record_word\":\"" + word + "\",\"span\":" + (f.prov.set ? f.prov.json() : std::string("null"));
+  std::string rj;
+  bool verified = false;
+  if (cite_register(f.source, f.commit, f.id, f.feat ? f.text : "#" + word_hash(f.text), rj, verified)) {
+    out.linked = true;
+    out.verified = verified;  // the register states the statement as the knowledge holds it
+    out.json = o + ",\"register\":" + rj + "}";
+  } else out.json = o + ",\"register\":null}";
   return out;
 }
 
@@ -702,16 +664,16 @@ std::string report(const std::string& arg) {
                  ",\"max_abs_err\":{\"f64\":" + err(e64) + ",\"f32\":" + (timings ? qpu::enum_(e32) : std::string(e32 <= qpu::kTolF32 ? "\"<=1e-5\"" : "\">1e-5\"")) + "},\"ms\":" + ms(run_ms) + "}");
   }
 
-  // Findings in the QPU space, cited to their capsules.
+  // Findings in the QPU space, cited to their registers.
   enter(want_gpu);
   // (enter keeps the backend label of the passes' runs)
   std::vector<std::string> cj;
-  size_t ncited = 0, nlinked = 0, nrehyd = 0;
+  size_t ncited = 0, nlinked = 0, nverified = 0;
   auto add = [&](const char* kind, const std::string& what, std::vector<const Fact*> sides, const std::string& extra) {
     std::string o = "{\"finding\":" + jquote(kind) + ",\"what\":" + q(what) + extra + ",\"cites\":[";
     for (size_t i = 0; i < sides.size(); i++) {
       Cited c = cite(*sides[i]);
-      ncited++; nlinked += c.linked; nrehyd += c.rehydrated;
+      ncited++; nlinked += c.linked; nverified += c.verified;
       o += (i ? "," : "") + c.json;
     }
     cj.push_back(o + "]}");
@@ -775,8 +737,8 @@ std::string report(const std::string& arg) {
          ",\"paths\":{\"products\":" + std::to_string(g_stats.path.load()) + ",\"hops\":" + std::to_string(g_stats.path_hops.load()) + ",\"max_abs_err\":" + err(perr) +
          ",\"within_tolerance\":" + (perr <= qpu::kTolF64 ? "true" : "false") + "}" +
          ",\"register\":{\"record_word\":" + word_layout() + ",\"kernel_inputs\":\"wires 0..k-1 the inputs in the order each kernel lists them, k..k+m-1 its outputs\"}" +
-         ",\"provenance\":{\"cited\":" + std::to_string(ncited) + ",\"linked\":" + std::to_string(nlinked) + ",\"rehydrated\":" + std::to_string(nrehyd) +
-         ",\"all_rehydrated\":" + (ncited && nrehyd == ncited ? "true" : "false") + "},\"citations\":[" + join(cj, ",") + "],\"golden\":" + golden + ",\"gpu_specs\":" + specs + "}";
+         ",\"provenance\":{\"cited\":" + std::to_string(ncited) + ",\"linked\":" + std::to_string(nlinked) + ",\"verified\":" + std::to_string(nverified) +
+         ",\"all_verified\":" + (ncited && nverified == ncited ? "true" : "false") + "},\"citations\":[" + join(cj, ",") + "],\"golden\":" + golden + ",\"gpu_specs\":" + specs + "}";
 }
 }  // namespace qr
 }  // namespace

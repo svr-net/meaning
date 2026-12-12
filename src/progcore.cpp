@@ -2,8 +2,8 @@
 // CRC-32 and FNV, the symbol pool's string coding, a decoded op (Ins), a branch's versions as a stream (Each), the reasoner's
 // answers read element by element and digested (Asked), the classical knowledge base swapped in for a compile (with_kb), the
 // guardrail lanes with their chunks and exact products (classical and as product states on the QPU simulator), exact decimal
-// comparison of rule bounds, and the reasoner re-run over records in every engine mode (reexec). Included by meaning.cpp
-// after engine.cpp and before synaptic.cpp; not compiled alone.
+// comparison of rule bounds, and the demo's versions. Included by meaning.cpp after engine.cpp and before synaptic.cpp; not
+// compiled alone.
 #include <queue>
 
 namespace {
@@ -23,7 +23,7 @@ uint32_t crc32(const std::string& s, size_t n) {
   return ~c;
 }
 uint32_t fnv32(const std::string& s) { uint32_t h = 2166136261u; for (unsigned char c : s) { h ^= c; h *= 16777619u; } return h; }
-uint64_t fnv(const std::string& s) { return cap::fnv64(s.data(), s.size()); }
+uint64_t fnv(const std::string& s) { return rec::fnv64(s.data(), s.size()); }
 std::string hex16(uint64_t x) { char b[20]; snprintf(b, sizeof b, "%016llx", (unsigned long long)x); return b; }
 
 // ---------------------------------------------------------------- raw DEFLATE (RFC 1951)
@@ -468,11 +468,11 @@ bool packable(const std::string& s) {
   for (char c : s) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
   return true;
 }
-void pool_put(cap::Out& o, const std::string& s) {
+void pool_put(rec::Out& o, const std::string& s) {
   if (packable(s)) { o.u((s.size() / 2) << 1 | 1); o.b += unhex(s); }
   else { o.u((uint64_t)s.size() << 1); o.b += s; }
 }
-bool pool_get(cap::In& in, std::string& s) {
+bool pool_get(rec::In& in, std::string& s) {
   const uint64_t l = in.u();
   if (!in.ok || (l >> 1) > in.b.size() - in.i) { in.ok = false; return false; }
   s = in.b.substr(in.i, l >> 1);
@@ -778,27 +778,21 @@ uint64_t hash(const Ins& x) {
 }
 }  // namespace dif
 
-struct Rehydrated { std::string ref, commit, source, record, record_id, capsule_id, workspace; long long time = 0; bool has_source = false, has_record = false; };
-struct Expanded {
-  std::vector<Ins> ins;  // the program's ops, every capsule's own ops in place (SRC and REC left out)
-  std::vector<Rehydrated> caps;
-  bool records = false;  // every capsule's record came back, checked against its record id
-  size_t source_bytes = 0, record_bytes = 0, with_source = 0;
-};
 std::string unlex(const std::string& lexeme) {
   const std::string quoted = "\"" + lexeme + "\"";  // named: a Parser keeps a reference to its input
   Parser p(quoted);
   const J j = p.all();
   return j.t == 's' ? j.s : lexeme;
 }
-std::string capsule_id(const std::string& commit, long long time, const std::string& ws, const std::string& source, const std::string& record_id) {
-  return cap::sha1_hex("capsule\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + source + "\n" + record_id).substr(0, 16);
+// A source's id in formats 1 to 3 (1.x's ids, so a program written then names its sources as it did).
+std::string v1_source_id(const std::string& commit, long long time, const std::string& ws, const std::string& source, const std::string& record_id) {
+  return rec::sha1_hex("capsule\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + source + "\n" + record_id).substr(0, 16);
 }
 
 struct Lane { std::string id; double base = 0; std::vector<Reason> rs; std::vector<Chunk> ch; int e2 = 0, neff = 0; };
 int dec_cmp(const std::string& a, const std::string& b, bool& ok) {
-  cap::Dec x, y, d;
-  ok = cap::dec_parse(a, x) && cap::dec_parse(b, y) && cap::dec_add(x, cap::dec_neg(y), d);
+  rec::Dec x, y, d;
+  ok = rec::dec_parse(a, x) && rec::dec_parse(b, y) && rec::dec_add(x, rec::dec_neg(y), d);
   return !ok ? 0 : d.m > 0 ? 1 : d.m < 0 ? -1 : 0;
 }
 bool holds(int c, const std::string& cmp, bool& known) {
@@ -844,41 +838,6 @@ void product_qpu(const Lane& l, double& m, int& e) {
   }
 }
 std::string fkey(const std::string& family, const std::string& arg) { return family + "\t" + arg; }
-
-// ---------------------------------------------------------------- re-running the reasoner on the records
-struct ModeRun { std::string mode, backend; size_t answers = 0, identical = 0, projections = 0, projections_identical = 0; std::vector<std::string> mismatches; J status; bool engine_match = true; };
-ModeRun reexec(const Expanded& x, const std::vector<Ins>& answers, const std::string& mode) {
-  ModeRun m;
-  m.mode = mode;
-  std::vector<std::pair<std::string, std::pair<std::string, long long>>> recs;
-  for (auto& c : x.caps) recs.push_back({c.record, {c.commit, c.time}});
-  KB kb = kb_of(recs);
-  with_kb(kb, [&] {
-    std::string ops;
-    for (auto& a : answers) ops += (ops.empty() ? "" : ",") + std::string("[") + jquote(a.s[1]) + "," + jquote(a.s[2]) + "]";
-    const std::string b = reason_impl("engine.begin", "{\"mode\":" + jquote(mode) + ",\"timings\":false,\"label\":\"program\",\"ops\":[" + ops + "]}");
-    if (b.rfind("{\"error\"", 0) == 0) { m.mismatches.push_back("engine.begin: " + b); m.engine_match = false; return; }
-    for (auto& a : answers) {
-      const std::string r = reason_impl(a.s[1], a.s[2]);
-      m.answers++;
-      const bool same = hex16(fnv(r)) == a.s[3];
-      if (same) m.identical++;
-      if (a.s[4] != hex16(0)) {
-        m.projections++;
-        const std::string arg = a.s[0] == "what_if" ? a.s[2].substr(7) : a.s[2];
-        if (hex16(lines_digest(project_text(a.s[0], arg, r))) == a.s[4]) m.projections_identical++;
-        else if (m.mismatches.size() < 8) m.mismatches.push_back("projection " + a.s[1] + " " + a.s[2]);
-      }
-      if (!same && m.mismatches.size() < 8) m.mismatches.push_back(a.s[1] + (a.s[2].empty() ? "" : " " + a.s[2]));
-    }
-    const std::string st = reason_impl("engine.end", "");
-    Parser ps(st);
-    m.status = ps.all();
-    m.backend = m.status.at("backend").s;
-    if (mode == "parity") m.engine_match = m.status.at("match").t == 'b' && m.status.at("match").d;
-  });
-  return m;
-}
 
 std::vector<Version> demo_versions() {
   const auto ds = demo_ingest();

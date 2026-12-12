@@ -8,7 +8,7 @@ using namespace check;
 
 using Ops = std::vector<std::pair<std::string, std::string>>;
 
-void ingest() { capsule_qpu_test::ingest_demo(); }
+void ingest() { record_qpu_test::ingest_demo(); }
 std::string spec(const std::string& mode, const Ops& ops, const std::string& extra = "") {
   std::string s = "{\"mode\":" + quote(mode) + ",\"timings\":false" + extra + ",\"ops\":[";
   for (size_t i = 0; i < ops.size(); i++) s += (i ? "," : "") + std::string("[") + quote(ops[i].first) + "," + quote(ops[i].second) + "]";

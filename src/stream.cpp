@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------- streaming ingest (src/stream.cpp)
-// Bytes in, capsules out, in bounded memory however large the input: nothing here ever holds a whole document or a whole input.
+// Bytes in, analysed parts out, in bounded memory however large the input: nothing here ever holds a whole document or a whole input.
 //   - stream::Ingest reads documents in pieces of any size (begin, feed, end), cuts each into segments of at most max_segment
 //     bytes at the best boundary (a blank line, else a line end, else a sentence end, else white space, else a UTF-8 character
-//     boundary), analyses each segment as a part (analyze_impl over its bytes, under the part's ref), makes it a capsule
-//     (cap::build) and hands it to the sink in input order; then the part is dropped. Parts are analysed batch at a time, in
-//     parallel, across documents. What it holds is at most batch segments, their records and capsules, and one segment's worth
+//     boundary), analyses each segment as a part (analyze_impl over its bytes, under the part's ref) and hands it to the sink
+//     in input order; then the part is dropped. Parts are analysed batch at a time, in parallel, across documents. What it
+//     holds is at most batch segments and their records, and one segment's worth
 //     of input still being read: held() and peak_held() say how many bytes of text that is.
 //   - A part says where it sits in its document: its first byte is the document's byte base_offset, its line 1 the document's
 //     line base_line. So every statement's span is exact in the document too: offset base_offset + offset, line
@@ -14,11 +14,12 @@
 //     each is analysed alone, so what would join two of them (a byline or date line for the parts after it, a relation between
 //     statements on either side of a cut) is not found.
 //   - The cuts depend only on the document's bytes, never on how they were fed, and a part's record only on its bytes and ref:
-//     any feeding, any batch, any number of workers gives the same parts, records and capsules.
+//     any feeding, any batch, any number of workers gives the same parts and records.
 //   - stream::Rows reads a datasets-server answer (FineWeb-Edu's /rows or /filter) in pieces of any size and hands each row's
 //     text over in pieces as it unescapes it, with the row's other fields when the row ends: a page of documents is never
 //     parsed whole.
-// Used by meaning-cli ingest (a file, stdin or datasets-server answers into a capsule stream), fineweb --check/--bytes, and the
+// Used by the store's ingest (src/store.cpp: each part compiled into the open commit's segment), meaning-cli ingest (a file,
+// stdin or datasets-server answers), fineweb --check/--bytes, and the
 // scale test (tests/xl.cpp, over 1 GiB of FineWeb-Edu).
 #include <functional>
 #include <map>
@@ -26,7 +27,7 @@
 namespace {
 namespace stream {
 
-// ---- SHA-1 over bytes given in pieces (cap::sha1_hex over the same bytes gives the same hex)
+// ---- SHA-1 over bytes given in pieces (rec::sha1_hex over the same bytes gives the same hex)
 struct Sha1 {
   uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
   unsigned char buf[64] = {};
@@ -92,9 +93,6 @@ inline size_t cut_at(const std::string& b, size_t max) {
 struct Options {
   size_t max_segment = 64 << 10;  // the most bytes a part holds (what the analyzer sees at once); at least 64
   size_t batch = 16;              // parts analysed together, in parallel, then handed over in order
-  std::string commit = "stream";  // the capsules' commit and time
-  long long time = 0;
-  bool capsules = true;           // make each part's capsule here (a store makes them once the part's commit is known)
 };
 // One part as the sink sees it (valid until the sink returns).
 struct Part {
@@ -103,7 +101,6 @@ struct Part {
   uint64_t base_offset = 0, base_line = 1;
   bool last = false;              // the document's last part
   std::string text, record;       // the part's bytes; analyze_impl(text, part_ref)
-  cap::Capsule capsule;           // cap::build(commit, time, record)
 };
 // A document once its last part was handed over.
 struct Doc {
@@ -184,21 +181,17 @@ class Ingest {
   }
   void flush() {
     if (q_.empty()) return;
-    // One fused kernel: each part is analysed and made a capsule by the same actor, in one pass over the batch.
+    // One kernel: the batch's parts analysed in parallel.
     std::vector<std::string> recs(q_.size());
-    std::vector<cap::Capsule> caps(q_.size());
     actor::parallel_for(q_.size(), 1, [&](size_t b, size_t e) {
-      for (size_t i = b; i < e; i++) {
-        recs[i] = analyze_impl(q_[i].text, q_[i].part_ref);
-        if (o_.capsules) caps[i] = cap::build(o_.commit, o_.time, recs[i]);
-      }
+      for (size_t i = b; i < e; i++) recs[i] = analyze_impl(q_[i].text, q_[i].part_ref);
     });
     for (size_t i = 0; i < q_.size(); i++) {
       Seg& s = q_[i];
       Part p;
       p.doc = s.doc; p.index = s.index; p.ref = std::move(s.ref); p.part_ref = std::move(s.part_ref);
       p.base_offset = s.off; p.base_line = s.line; p.last = s.last;
-      p.text = std::move(s.text); p.record = std::move(recs[i]); p.capsule = std::move(caps[i]);
+      p.text = std::move(s.text); p.record = std::move(recs[i]);
       parts_++;
       bytes_ += p.text.size();
       on_part_(p);

@@ -34,21 +34,16 @@
 //       demo | stress [ENTITIES]   the self-check over the demo | bounded dispatch at scale
 //       codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]   every codec variant over the same versions: bytes and
 //                              ratios, records, round trip and parity; exit 1 unless all hold
-//     ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]
-//            [--max-segment N] [--batch N] [FILE...|-]
-//                              stream documents in bounded memory (src/stream.cpp): each FILE (or stdin) is read 64 KiB at a
-//                              time, cut into parts of at most N bytes (65536) at the best boundary and each part analysed;
-//                              --index gets a line per part (its place in its document) and per document (bytes, lines,
-//                              parts, SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows or
-//                              /filter) and each row's text a document, R/<row_idx>.
-//       --store [--commit-bytes N] [--shard-bytes N]   each part is compiled into the branch's program as a version of its
-//                              own ref, a commit every N bytes of text (64 MiB) and at the end; a new source goes to the
-//                              newest shard until it has taken --shard-bytes of sources (32 MiB), then to a new shard, and a
-//                              commit adds to one shard; --index gets each part's version
-//       --out FILE             no store: each part made a capsule, written as it is made (JSON Lines, or base64 wire lines
-//                              with --wire)
-//     verify-capsules FILE     a capsule stream (JSON Lines or base64 wire lines) read a line at a time, each capsule verified
-//     rehydrate FILE           read capsules (JSON Lines, wire, or base64 wire lines), verify each, print each record exactly
+//     ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N]
+//            [FILE...|-]
+//                              stream documents into the branch's program in bounded memory (src/stream.cpp): each FILE (or
+//                              stdin) is read 64 KiB at a time, cut into parts of at most N bytes (65536) at the best boundary
+//                              and each part analysed and compiled as a version of its own ref, a commit every N bytes of text
+//                              (64 MiB) and at the end; a new source goes to the newest shard until it has taken --shard-bytes
+//                              of sources (32 MiB), then to a new shard, and a commit adds to one shard. --index gets a line
+//                              per part (its place in its document and its version) and per document (bytes, lines, parts,
+//                              SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows or /filter) and
+//                              each row's text a document, R/<row_idx>.
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
 #include "store.cpp"
@@ -64,9 +59,7 @@ const char* kUsage =
     "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
-    "          ingest --store [--commit-bytes N] [--shard-bytes N] | --out FILE  [--index FILE] [--wire] [--rows] [--ref R] [--commit C] [--time T]\n"
-    "                 [--max-segment N] [--batch N] [FILE...|-]\n"
-    "          verify-capsules FILE | rehydrate FILE\n";
+    "          ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N] [FILE...|-]\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -112,7 +105,7 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     if (!p.ok || j.t != 'o') { err = "not an envelope"; return 1; }
     if (j.at("error").t == 's') { err = j.at("error").s; return 1; }
     std::string bytes = env + "\n";
-    if (!as_json && !cap::unb64(j.at("program").s, bytes)) { err = "the envelope's program is not base64"; return 1; }
+    if (!as_json && !rec::unb64(j.at("program").s, bytes)) { err = "the envelope's program is not base64"; return 1; }
     if (file.empty()) { out = bytes; return 0; }
     if (!write_file(file, bytes)) { err = "cannot write " + file; return 1; }
     const size_t t = env.find("\"telemetry\":"), e = env.find(",\"program\":\"");
@@ -193,25 +186,21 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   return 2;
 }
 
-// `meaning-cli ingest ...` (see the header): inputs and outputs are streamed, so nothing is held whole. Without --store no
-// store is opened and the capsules go to --out; with --store the parts are compiled into the branch's program (StoreIngest).
+// `meaning-cli ingest ...` (see the header): inputs are streamed, so nothing is held whole, and each part is compiled into the
+// branch's program (StoreIngest).
 int ingest(const std::vector<std::string>& a, const std::string& repo, const std::string& branch, std::string& out, std::string& err) {
   stream::Options o;
-  std::string out_path, index_path, ref;
-  bool wire = false, rows = false, to_store = false;
+  std::string index_path, ref;
+  bool rows = false;
   uint64_t commit_bytes = 64ull << 20, shard_bytes = g_shard_bytes;
   std::vector<std::string> inputs;
   for (size_t i = 0; i < a.size(); i++) {
     const std::string& f = a[i];
     const bool more = i + 1 < a.size();
-    if (f == "--wire") wire = true;
-    else if (f == "--rows") rows = true;
-    else if (f == "--store") to_store = true;
-    else if (f == "--out" && more) out_path = a[++i];
+    if (f == "--rows") rows = true;
+    else if (f == "--store") {}  // the only place parts go
     else if (f == "--index" && more) index_path = a[++i];
     else if (f == "--ref" && more) ref = a[++i];
-    else if (f == "--commit" && more) o.commit = a[++i];
-    else if (f == "--time" && more) o.time = atoll(a[++i].c_str());
     else if (f == "--max-segment" && more) o.max_segment = (size_t)atoll(a[++i].c_str());
     else if (f == "--batch" && more) o.batch = (size_t)atoll(a[++i].c_str());
     else if (f == "--commit-bytes" && more) commit_bytes = (uint64_t)atoll(a[++i].c_str());
@@ -219,56 +208,24 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     else if (f.size() > 1 && f[0] == '-' && f != "-") { err = "bad ingest option " + f + "\n" + kUsage; return 2; }
     else inputs.push_back(f);
   }
-  if (out_path.empty() && !to_store) { err = "ingest needs --store (or --out FILE)\n" + std::string(kUsage); return 2; }
-  if (to_store && (o.commit != "stream" || o.time)) { err = "ingest --store: the versions' ids and times are the store's (no --commit or --time)"; return 2; }
-  if (to_store && !out_path.empty()) { err = "ingest --store: the store keeps only its program, no capsules (no --out)"; return 2; }
   if (inputs.empty()) inputs.push_back("-");
   if (!rows && !ref.empty() && inputs.size() > 1) { err = "ingest: --ref names one document; give one FILE (or --rows)"; return 2; }
-  if (to_store) {
-    if (store_open(repo.c_str()) < 0) { err = std::string("cannot open ") + repo + ": " + store_error(); return 1; }
-    if (store_use(branch.c_str()) < 0) { err = store_error(); store_close(); return 1; }
-  }
-  struct Close { bool on; ~Close() { if (on) store_close(); } } closer{to_store};
-  FILE* fo = out_path.empty() ? nullptr : fopen(out_path.c_str(), "wb");
-  if (!out_path.empty() && !fo) { err = "cannot write " + out_path; return 1; }
+  if (store_open(repo.c_str()) < 0) { err = std::string("cannot open ") + repo + ": " + store_error(); return 1; }
+  if (store_use(branch.c_str()) < 0) { err = store_error(); store_close(); return 1; }
+  struct Close { ~Close() { store_close(); } } closer;
   FILE* fi = index_path.empty() ? nullptr : fopen(index_path.c_str(), "wb");
-  if (!index_path.empty() && !fi) { if (fo) fclose(fo); err = "cannot write " + index_path; return 1; }
+  if (!index_path.empty() && !fi) { err = "cannot write " + index_path; return 1; }
   bool wrote = true;
-  uint64_t out_bytes = 0;
-  auto put = [&](FILE* f, const std::string& s) { if (f && fwrite(s.data(), 1, s.size(), f) != s.size()) wrote = false; };
-  // A part's capsule line and index line (commit: the store's, when the part went into it).
-  auto on_part = [&](const std::string& part_ref, const std::string& doc_ref, size_t doc, size_t index, uint64_t base_offset, uint64_t base_line, uint64_t bytes, bool last,
-                     const std::string& commit, const cap::Capsule* c) {
-    if (c && fo) {
-      const std::string line = (wire ? cap::b64(cap::to_wire(*c)) : cap::to_json(*c)) + "\n";
-      out_bytes += line.size();
-      put(fo, line);
-    }
-    put(fi, "{\"part\":" + jquote(part_ref) + ",\"ref\":" + jquote(doc_ref) + ",\"doc\":" + std::to_string(doc) + ",\"index\":" + std::to_string(index) +
-                ",\"base_offset\":" + std::to_string(base_offset) + ",\"base_line\":" + std::to_string(base_line) + ",\"bytes\":" + std::to_string(bytes) +
-                ",\"last\":" + (last ? "true" : "false") + (to_store ? ",\"commit\":" + (commit.empty() ? std::string("null") : jquote(commit)) : std::string()) +
-                (to_store ? std::string() : ",\"record_id\":" + (c ? jquote(c->record_id) : std::string("null")) + ",\"capsule_id\":" + (c ? jquote(c->id) : std::string("null"))) + "}\n");
-  };
-  auto on_doc = [&](const stream::Doc& d) {
-    put(fi, "{\"document\":" + jquote(d.ref) + ",\"doc\":" + std::to_string(d.doc) + ",\"bytes\":" + std::to_string(d.bytes) + ",\"lines\":" + std::to_string(d.lines) +
-                ",\"parts\":" + std::to_string(d.parts) + ",\"sha1\":\"" + d.sha1 + "\"" + (d.meta.empty() ? "" : ",\"meta\":" + d.meta) + "}\n");
-  };
-  std::unique_ptr<stream::Ingest> plain;
-  std::unique_ptr<StoreIngest> stored;
-  size_t capsules = 0;
-  if (to_store) {
-    stored.reset(new StoreIngest(o, commit_bytes, shard_bytes, [&](const Ingested& x) {
-      on_part(x.part_ref, x.ref, x.doc, x.index, x.base_offset, x.base_line, x.bytes, x.last, x.commit, nullptr);
-    }, on_doc));
-    if (!stored->begin()) { if (fo) fclose(fo); if (fi) fclose(fi); err = store_error(); return 1; }
-  } else
-    plain.reset(new stream::Ingest(o, [&](const stream::Part& p) {
-      capsules++;
-      on_part(p.part_ref, p.ref, p.doc, p.index, p.base_offset, p.base_line, p.text.size(), p.last, "", &p.capsule);
-    }, on_doc));
-  auto doc_begin = [&](const std::string& r) { if (stored) stored->doc_begin(r); else plain->begin(r); };
-  auto feed = [&](const char* p, size_t n) { if (stored) stored->feed(p, n); else plain->feed(p, n); };
-  auto doc_end = [&](const std::string& m) { if (stored) stored->doc_end(m); else plain->end(m); };
+  auto put = [&](const std::string& s) { if (fi && fwrite(s.data(), 1, s.size(), fi) != s.size()) wrote = false; };
+  StoreIngest stored(o, commit_bytes, shard_bytes, [&](const Ingested& x) {
+    put("{\"part\":" + jquote(x.part_ref) + ",\"ref\":" + jquote(x.ref) + ",\"doc\":" + std::to_string(x.doc) + ",\"index\":" + std::to_string(x.index) +
+        ",\"base_offset\":" + std::to_string(x.base_offset) + ",\"base_line\":" + std::to_string(x.base_line) + ",\"bytes\":" + std::to_string(x.bytes) +
+        ",\"last\":" + (x.last ? "true" : "false") + ",\"commit\":" + (x.commit.empty() ? std::string("null") : jquote(x.commit)) + "}\n");
+  }, [&](const stream::Doc& d) {
+    put("{\"document\":" + jquote(d.ref) + ",\"doc\":" + std::to_string(d.doc) + ",\"bytes\":" + std::to_string(d.bytes) + ",\"lines\":" + std::to_string(d.lines) +
+        ",\"parts\":" + std::to_string(d.parts) + ",\"sha1\":\"" + d.sha1 + "\"" + (d.meta.empty() ? "" : ",\"meta\":" + d.meta) + "}\n");
+  });
+  if (!stored.begin()) { if (fi) fclose(fi); err = store_error(); return 1; }
   std::string bad;
   size_t answers = 0;
   for (const std::string& path : inputs) {
@@ -277,14 +234,14 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     stream::Rows rd;
     const std::string prefix = !ref.empty() ? ref : rows ? "rows" : path == "-" ? "stdin" : path;
     if (rows) {
-      rd.on_begin = [&](long long i) { doc_begin(prefix + "/" + std::to_string(i)); };
-      rd.on_text = [&](const char* p, size_t n) { feed(p, n); };
-      rd.on_end = [&](long long, const std::string& m) { doc_end(m); };
-    } else doc_begin(prefix);
+      rd.on_begin = [&](long long i) { stored.doc_begin(prefix + "/" + std::to_string(i)); };
+      rd.on_text = [&](const char* p, size_t n) { stored.feed(p, n); };
+      rd.on_end = [&](long long, const std::string& m) { stored.doc_end(m); };
+    } else stored.doc_begin(prefix);
     char b[65536];
     size_t k;
     while ((k = fread(b, 1, sizeof b, f)) > 0) {
-      if (!rows) { feed(b, k); continue; }
+      if (!rows) { stored.feed(b, k); continue; }
       rd.feed(b, k);
       if (!rd.error().empty()) break;
     }
@@ -292,60 +249,22 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
     if (f != stdin) fclose(f);
     if (read_err) { bad = "cannot read " + path; break; }
     if (rows && !rd.finish()) { bad = path + ": " + rd.error(); break; }
-    if (rows) answers++; else doc_end("");
+    if (rows) answers++; else stored.doc_end("");
   }
-  // What was read before a bad input is still stored (and committed) or written.
-  const bool finished = stored ? stored->finish() : (plain->finish(), true);
-  const bool closed = (!fo || fclose(fo) == 0) && (!fi || fclose(fi) == 0);
-  const std::string where = to_store ? repo + (out_path.empty() ? "" : " and " + out_path) : out_path;
+  // What was read before a bad input is still stored (and committed).
+  const bool finished = stored.finish();
+  const bool closed = !fi || fclose(fi) == 0;
   if (!finished) { err = "ingest: cannot store into " + repo + ": " + store_error(); return 1; }
-  if (!bad.empty()) { err = "ingest: " + bad + " (what came before it is in " + where + ")"; return 1; }
-  if (!wrote || !closed) { err = "cannot write " + (out_path.empty() ? index_path : out_path + (fi ? " or " + index_path : "")); return 1; }
-  const size_t documents = stored ? stored->documents() : plain->documents(), parts = stored ? stored->parts() : plain->parts();
-  const uint64_t bytes = stored ? stored->bytes() : plain->bytes();
-  std::string store_json;
-  if (stored) {
-    std::string commits;
-    for (auto& c : stored->commits()) commits += (commits.empty() ? "" : ",") + jquote(c);
-    store_json = ",\"store\":{\"repo\":" + jquote(repo) + ",\"commits\":[" + commits + "],\"head\":" + (stored->head().empty() ? "null" : jquote(stored->head())) +
-                 ",\"stored\":" + std::to_string(parts - stored->unchanged()) + ",\"unchanged\":" + std::to_string(stored->unchanged()) +
-                 ",\"commit_bytes\":" + std::to_string(commit_bytes) + ",\"shard_bytes\":" + std::to_string(shard_bytes) + ",\"shards\":" + std::to_string(stored->shards()) + "}";
-  }
-  out = "{\"documents\":" + std::to_string(documents) + ",\"parts\":" + std::to_string(parts) + ",\"bytes\":" + std::to_string(bytes) +
-        (rows ? ",\"answers\":" + std::to_string(answers) : "") + (to_store ? std::string() : ",\"capsules\":" + std::to_string(capsules) + ",\"encoding\":\"" + (wire ? "wire-base64" : "json") +
-        "\",\"out\":" + jquote(out_path) + ",\"out_bytes\":" + std::to_string(out_bytes)) +
-        ",\"max_segment\":" + std::to_string(std::max<size_t>(o.max_segment, 64)) + ",\"peak_held\":" + std::to_string(stored ? stored->peak_held() : plain->peak_held()) +
-        store_json + "}\n";
-  return 0;
-}
-// `meaning-cli verify-capsules FILE`: a capsule stream verified a line at a time (cap::read_set's rules, never the file whole).
-int verify_capsules(const std::string& path, std::string& out, std::string& err) {
-  FILE* f = path == "-" ? stdin : fopen(path.c_str(), "rb");
-  if (!f) { err = "cannot read " + path; return 1; }
-  std::string line, why;
-  size_t capsules = 0, lineno = 0;
-  uint64_t record_bytes = 0;
-  stream::Sha1 records;  // over every record, in order
-  bool ok = true;
-  auto take = [&] {
-    lineno++;
-    std::vector<cap::Capsule> cs;
-    if (!cap::read_set(line, cs, why)) { err = path + ": line " + std::to_string(lineno) + ": " + why; ok = false; }
-    for (auto& c : cs) { capsules++; record_bytes += c.record.size(); records.update(c.record.data(), c.record.size()); }
-    line.clear();
-  };
-  char b[65536];
-  size_t k;
-  while (ok && (k = fread(b, 1, sizeof b, f)) > 0) {
-    for (size_t i = 0; i < k && ok; i++) {
-      if (b[i] != '\n') { line += b[i]; continue; }
-      take();
-    }
-  }
-  if (ok && !line.empty()) take();
-  if (f != stdin) fclose(f);
-  if (!ok) return 1;
-  out = "{\"capsules\":" + std::to_string(capsules) + ",\"record_bytes\":" + std::to_string(record_bytes) + ",\"records_sha1\":\"" + records.hex() + "\",\"verified\":true}\n";
+  if (!bad.empty()) { err = "ingest: " + bad + " (what came before it is in " + repo + ")"; return 1; }
+  if (!wrote || !closed) { err = "cannot write " + index_path; return 1; }
+  std::string commits;
+  for (auto& c : stored.commits()) commits += (commits.empty() ? "" : ",") + jquote(c);
+  const size_t parts = stored.parts();
+  out = "{\"documents\":" + std::to_string(stored.documents()) + ",\"parts\":" + std::to_string(parts) + ",\"bytes\":" + std::to_string(stored.bytes()) +
+        (rows ? ",\"answers\":" + std::to_string(answers) : "") + ",\"max_segment\":" + std::to_string(std::max<size_t>(o.max_segment, 64)) +
+        ",\"peak_held\":" + std::to_string(stored.peak_held()) + ",\"store\":{\"repo\":" + jquote(repo) + ",\"commits\":[" + commits + "],\"head\":" +
+        (stored.head().empty() ? "null" : jquote(stored.head())) + ",\"stored\":" + std::to_string(parts - stored.unchanged()) + ",\"unchanged\":" + std::to_string(stored.unchanged()) +
+        ",\"commit_bytes\":" + std::to_string(commit_bytes) + ",\"shard_bytes\":" + std::to_string(shard_bytes) + ",\"shards\":" + std::to_string(stored.shards()) + "}}\n";
   return 0;
 }
 
@@ -404,8 +323,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   const std::vector<std::string> a(args.begin() + 1, args.end());
   if (cmd == "keygen" && a.size() <= 1) return keygen(a.empty() ? "" : a[0], out, err);
   if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
-  if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself, with --store
-  if (cmd == "verify-capsules") { if (a.size() != 1) { err = "usage: verify-capsules FILE"; return 2; } return verify_capsules(a[0], out, err); }
+  if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself
   auto need = [&](size_t lo, size_t hi) { return a.size() >= lo && a.size() <= hi; };
   auto source_arg = [&](size_t i, std::string& data) {  // FILE at a[i], or stdin
     if (a.size() > i && a[i] != "-") { if (!read_file(a[i], data)) { err = "cannot read " + a[i]; return false; } return true; }
@@ -464,18 +382,6 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "delete-branch" && need(1, 1)) { if (store_branch_delete(a[0].c_str()) < 0) { err = store_error(); return 1; } out = "deleted " + a[0] + "\n"; return 0; }
   if (cmd == "whatif" && need(1, 1)) return give(store_whatif(a[0].c_str()));
   if (cmd == "merge" && need(1, 2) && (a.size() == 1 || a[1] == "--force")) return give(store_merge(a[0].c_str(), a.size() > 1));
-  if (cmd == "rehydrate" && need(0, 1)) {
-    std::string data;
-    if (!source_arg(0, data)) return 1;
-    std::vector<cap::Capsule> cs;
-    std::string why;
-    std::vector<std::string> wires;
-    if (cap::unpack(data, wires)) {
-      for (auto& w : wires) { cap::Capsule c; if (!cap::verify_wire(w, c, why)) { err = why; return 1; } cs.push_back(std::move(c)); }
-    } else if (!cap::read_set(data, cs, why)) { err = why; return 1; }
-    for (auto& c : cs) out += c.record + "\n";
-    return 0;
-  }
   if ((cmd == "qpu" && need(1, 1)) || (cmd == "qpu-bench" && need(0, 0))) {
     // The branch's program is the resident one, so {"circuit": "program"} runs its circuits.
     std::string wire, commit;

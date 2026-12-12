@@ -19,7 +19,7 @@
 // whole.
 namespace {
 namespace img {
-constexpr uint32_t kAbi = 4;
+constexpr uint32_t kAbi = 6;
 const char kMagic[8] = {'M', 'N', 'G', 'I', 'M', 'G', '\r', '\n'};
 
 // ---- the archives ----
@@ -369,12 +369,12 @@ template <class A> void fields(A& a, syn::Hebb& x) { a(x.lane, x.path); }
 template <class A> void fields(A& a, syn::Follow& x) { a(x.ok, x.groups, x.lanes); }
 // A grower's counts (its decoded container and state stay empty: only a reader's shape has them).
 template <class A> void fields(A& a, syn::Shape& x) {
-  a(x.commits, x.branches, x.capsules, x.entities, x.synapses, x.relations, x.attenuated, x.supersedes, x.contradicts, x.related, x.meanings,
+  a(x.commits, x.branches, x.sources, x.entities, x.synapses, x.relations, x.attenuated, x.supersedes, x.contradicts, x.related, x.meanings,
     x.witnesses, x.current, x.restated, x.corroborated, x.frames, x.statement_witnesses, x.max_witnesses, x.pairs, x.lane_witnesses,
-    x.single_witness, x.lanes, x.lane_fuses, x.path_fuses, x.hops, x.checks, x.kernels, x.answers, x.sources, x.source_bytes, x.ops,
+    x.single_witness, x.lanes, x.lane_fuses, x.path_fuses, x.hops, x.checks, x.kernels, x.answers, x.ops,
     x.segment_bytes);
 }
-template <class A> void fields(A& a, syn::Sizes& x) { a(x.raw, x.records, x.json, x.wire, x.statements); }
+template <class A> void fields(A& a, syn::Sizes& x) { a(x.raw, x.records, x.statements); }
 // A version's place (its source is only held while its commit is open: none between commits).
 template <class A> void fields(A& a, syn::Loc& x) {
   a(x.ordinal, x.index, x.has_source);
@@ -382,8 +382,8 @@ template <class A> void fields(A& a, syn::Loc& x) {
 }
 template <class A> void fields(A& a, syn::Ledger& x) { a(x.facts, x.edges, x.at); }
 template <class A> void fields(A& a, syn::Grower& x) {
-  a(x.opt, x.codec, x.derive, x.elide, x.wire, x.w, x.ws, x.dict, x.sdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
-    x.caps_total, x.srcs_total, x.src_bytes_total, x.hebb, x.follow, x.ordinal, x.last_commit, x.kb, x.led, x.sz, x.branches, x.ends, x.op_counts,
+  a(x.opt, x.codec, x.elide, x.wire, x.w, x.ws, x.dict, x.sdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
+    x.caps_total, x.hebb, x.follow, x.ordinal, x.last_commit, x.kb, x.led, x.sz, x.branches, x.ends, x.op_counts,
     x.rebuilt_fuses, x.rebuilt_kernels, x.read_ok, x.versions);
   scan_buckets(a, x.kb);
 }
@@ -398,7 +398,7 @@ uint64_t fingerprint() {
   s += '/';
   s += std::to_string(syn::kVersion);
   for (size_t x : w) { s += '/'; s += std::to_string(x); }
-  return cap::fnv64(s.data(), s.size());
+  return rec::fnv64(s.data(), s.size());
 }
 // An image's checksum: a 64-bit multiply-xorshift over its 8-byte words (an image is hundreds of megabytes: a byte-wise hash
 // would take longer than reading it).

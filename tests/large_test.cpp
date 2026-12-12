@@ -1,7 +1,6 @@
 // Long FineWeb-Edu documents (tests/data/fineweb-edu-large: the first 8 of sample-10BT with 8,000 tokens or more, 30-110 KB
-// each; make fineweb-cache fetches them once): the analyzer's exactness anchors on long text, capsules, the synaptic program in
-// both profiles over all eight (every source and record back byte for byte, every codec variant, runs in Classical, QPU Space and
-// Parity), and the reasoner and the engine over the knowledge they make (selects past the default limit, Parity byte for byte). Without
+// each; make fineweb-cache fetches them once): the analyzer's exactness anchors on long text, each record's analysis, the synaptic program
+// over all eight (no text: registers, blades and statement tables; every codec variant, runs in Classical, QPU Space and Parity), and the reasoner and the engine over the knowledge they make (selects past the default limit, Parity byte for byte). Without
 // the documents each test says so and passes, unless MEANING_REQUIRE_FINEWEB=1. The "# fineweb-large ... digest" lines are
 // compared across native and wasm (tests/driver). Included by tests/run.cpp.
 #include <map>
@@ -74,28 +73,28 @@ TEST("large: long FineWeb-Edu documents: the analyzer is deterministic; every cl
   printf("# fineweb-large digest: %zu documents, %zu bytes, %zu spans, %zu entities: %s\n", docs().size(), raw_bytes(), spans, ents, sha256(all).substr(0, 16).c_str());
 }
 
-TEST("large: capsules: every long record round-trips through JSON and the wire byte for byte; record ids are git's blob ids") {
+TEST("large: every long record's analysis: read lexeme for lexeme, every statement and relation with its provenance and bounds") {
   if (!present()) return;
-  size_t rec = 0, wire = 0;
+  size_t statements = 0, bounds = 0;
   for (auto& v : versions()) {
-    const cap::Capsule c = cap::build(v.commit, v.time, v.record);
-    const std::string js = cap::to_json(c), w = cap::to_wire(c);
-    cap::Capsule a, b;
-    std::string why;
-    OK(cap::verify_json(js, a, why), v.ref + ": " + why);
-    OK(cap::verify_wire(w, b, why), v.ref + ": " + why);
-    OK(a.record == v.record && b.record == v.record, v.ref + ": the record comes back byte for byte");
-    OK(cap::to_wire(b) == w && cap::to_json(a) == js, v.ref + ": and encodes to the same bytes");
-    EQS(b.record_id, cap::git_blob_id(v.record));
-    OK(c.structured, v.ref);
-    rec += v.record.size();
-    wire += w.size();
+    const rec::Analysis a = rec::analysis_of(v.record);
+    OK(a.structured, v.ref + ": the record reads back to its own bytes");
+    EQS(a.source, v.ref);
+    const J r = parse(v.record);
+    size_t want = 0;
+    for (const char* sec : {"removed", "claims", "decisions", "caveats", "relationships"}) want += at(r, sec).a.size();
+    EQN(a.prov.size(), want, v.ref + ": one provenance entry per statement and relation");
+    for (auto& p : a.prov) {
+      OK(!p.offset.empty() && !p.length.empty(), v.ref + ": " + p.id);
+      bounds += p.bounds.size();
+    }
+    OK(!a.mv.terms.empty() && a.mv.inexact == 0, v.ref + ": an exact multivector");
+    statements += a.prov.size();
   }
-  OK(wire < rec * 0.7, std::to_string(wire) + " wire bytes for " + std::to_string(rec) + " record bytes");
-  printf("  %zu record bytes as %zu capsule wire bytes (%.1f%%)\n", rec, wire, 100.0 * wire / rec);
+  printf("  %zu statements and relations, %zu bounds\n", statements, bounds);
 }
 
-TEST("large: the synaptic program over all eight stores only their sources (each segment rebuilt from them) in under half the text; every source and record back") {
+TEST("large: the synaptic program over all eight keeps no text, in under a third of its records' JSON: each source a register, its blades and its statement table") {
   if (!present()) return;
   const std::string w = syn::compile(versions(), syn::Opt()).wire;
   syn::Shape sh;
@@ -103,21 +102,16 @@ TEST("large: the synaptic program over all eight stores only their sources (each
   OK(syn::shape_of(w, sh, why), why);
   EQN(sh.c.segs.size(), docs().size());
   EQN(sh.c.derived_segments, docs().size());
-  OK(w.size() < raw_bytes() / 2, std::to_string(w.size()) + " bytes for " + std::to_string(raw_bytes()) + " bytes of text");
-  std::vector<mm::Version> back;
-  OK(syn::versions_of(sh.st, back, why), why);
-  EQN(back.size(), versions().size());
-  for (size_t i = 0; i < back.size() && i < versions().size(); i++)
-    OK(back[i].source == versions()[i].source && back[i].record == versions()[i].record, versions()[i].ref + ": its source and record byte for byte");
-  syn::Opt co;
-  co.profile = syn::COMPACT;
-  const std::string cw = syn::compile(versions(), co).wire;
-  syn::Container c;
-  OK(syn::unframe(cw, c, why), why);
-  OK(c.singles > 1000 && c.implied_lanes > 1000 && c.implied_blades > 1000 && c.list_refs > 100,
-     std::to_string(c.singles) + " single-witness records, " + std::to_string(c.implied_lanes) + " implied lanes, " + std::to_string(c.implied_blades) + " implied blades, " + std::to_string(c.list_refs) + " interned entity lists named again");
-  printf("  synaptic: lossless-full %zu bytes (%.3f of the text); synaptic-compact %zu (%.3f)\n", w.size(), (double)w.size() / raw_bytes(), cw.size(), (double)cw.size() / raw_bytes());
-  printf("# fineweb-large synaptic digest: lossless-full %s, synaptic-compact %s\n", mm::hex16(mm::fnv(w)).c_str(), mm::hex16(mm::fnv(cw)).c_str());
+  size_t records = 0;
+  for (auto& v : versions()) records += v.record.size();
+  OK(w.size() * 3 < records, std::to_string(w.size()) + " bytes for " + std::to_string(records) + " bytes of records");
+  const std::vector<syn::SourceX> xs = syn::expand(sh.st);
+  EQN(xs.size(), versions().size());
+  for (auto& x : xs) OK(x.r.reg && !x.r.table.empty() && !x.body.empty(), x.r.ref + ": a register, a statement table and blades");
+  OK(sh.c.singles > 1000 && sh.c.implied_lanes > 1000 && sh.c.implied_blades > 1000 && sh.c.list_refs > 100,
+     std::to_string(sh.c.singles) + " single-witness records, " + std::to_string(sh.c.implied_lanes) + " implied lanes, " + std::to_string(sh.c.implied_blades) + " implied blades, " + std::to_string(sh.c.list_refs) + " interned entity lists named again");
+  printf("  synaptic: %zu bytes (%.3f of the text, %.3f of the records' %zu bytes of JSON)\n", w.size(), (double)w.size() / raw_bytes(), (double)w.size() / records, records);
+  printf("# fineweb-large synaptic digest: %s\n", mm::hex16(mm::fnv(w)).c_str());
 }
 
 // Every codec variant over the same versions: its bytes against the text; each round-trips, keeps the
@@ -155,19 +149,18 @@ TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long one
   codec_matrix("fineweb-edu-large (8)", versions());
 }
 
-TEST("large: the synaptic program in both profiles over the long documents runs alike in Classical, QPU Space and Parity") {
+TEST("large: the synaptic program over the long documents runs alike in Classical, QPU Space and Parity, written in full or with the codec's options") {
   if (!present()) return;
-  for (int profile : {syn::LOSSLESS, syn::COMPACT}) {
+  for (const syn::CodecReq req : std::vector<syn::CodecReq>{{-1, -1, -1, -1}, {0, syn::FR_KEEP, 0, 0}}) {
     syn::Opt o;
-    o.profile = profile;
-    const std::string name = syn::profile_name(profile);
+    o.codec = req;
+    const std::string name = syn::codec_json(syn::effective_codec(req));
     const J r = parse(syn::run_json("all", syn::compile(versions(), o).wire, syn::Caps()));
     EQ(at(r, "match"), "true", name + ": " + js(r).substr(0, 1200));
     EQN(at(r, "modes").a.size(), 3, name);
     for (auto& m : at(r, "modes").a) {
       EQ(at(m, "ok"), "true", name + " " + S(m, "mode") + ": " + js(at(m, "problems")));
       EQN(D(m, "identical"), D(m, "answers"), name + " " + S(m, "mode"));
-      if (profile == syn::LOSSLESS) EQN(D(m, "reasoner.identical"), D(m, "reasoner.answers"), name + " " + S(m, "mode"));
     }
     EQ(at(r, "modes.2.parity.identical"), "true", name);
     EQ(at(r, "fusion.same_without"), "true", name);

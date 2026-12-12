@@ -120,11 +120,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-ingest">
 <h2>Add a source</h2>
-<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version with its analysis and its capsule, committed in batches.</p>
+<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version compiled into the branch's program, committed in batches.</p>
 <div class="split"><div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)" style="margin-bottom:.5em">
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
-<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version with its capsule, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
+<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version compiled into the program, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
 <div id="ingest-out"></div>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
@@ -229,7 +229,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-perf">
 <h2>Performance</h2>
-<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, capsules). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range (analyse and make a capsule, build and encode) run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
+<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, programs). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
 <div id="diag"></div>
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
@@ -237,16 +237,16 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-qpu">
 <h2>QPU simulator</h2>
-<p class="lead">A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and each capsule's multivector as multi-controlled phases, run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles) and run on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels). Every result is checked against an unfused f64 reference and the analytic answer; exact parameters (n, α, the ln 2 factors, capsule ids and rule bounds) stay apart from the floats.</p>
+<p class="lead">A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and the program's source circuits (each register's blades as multi-controlled phases), run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles) and run on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels). Every result is checked against an unfused f64 reference and the analytic answer; exact parameters (n, α, the ln 2 factors, register ids and rule bounds) stay apart from the floats.</p>
 <div id="qpu-diag"><small>Looking for WebGPU…</small></div>
 <div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
 <div id="qpu-out"></div>
 <div class="panel"><h3>Reasoning in the QPU space</h3>
-<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their capsules (capsule id, commit, source, record id, line, offset) and rehydrate from them. With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
+<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their registers (register id, commit, source, the source's SHA-1, line, offset, length). With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
 <div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
 <div id="qr-out"></div></div>
 <div class="panel"><h3>One pipeline: upload once, read back once</h3>
-<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per capsule; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and rehydrates the findings from their capsules.</small></p>
+<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per statement; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and decodes the findings, cited to their registers.</small></p>
 <div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
 <div id="qp-out"></div></div>
 <div class="panel" id="syn-qpu"></div>
@@ -282,7 +282,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
   route();
 }
 </script>
-<footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser</footer>
+<footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser · <a id="codemap-link" href="codemap.html" target="_blank" rel="noopener">Synprog code map</a></footer>
 <script type="module">
 import { loadMeaning } from './meaning.js';
 const BUILD_ID = 'dev';
@@ -296,14 +296,12 @@ const wording = new Map();
 const fnv = s => { let h = 1469598103934665603n; for (const b of new TextEncoder().encode(s)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16).padStart(16, '0'); };
 const learn = rec => { for (const k of ['claims', 'decisions', 'caveats', 'removed']) for (const c of rec[k] || []) if (c.claim) wording.set('#' + fnv(c.claim), c.claim); return rec; };
 const say = s => String(s).replace(/#[0-9a-f]{16}(?![0-9a-f])/g, t => wording.get(t) ?? t);
-// A finding's citation: the register of its source at its version (2.0; the store's program), else a 1.x capsule (the demo's).
+// A finding's citation: the register of its source at its version, in the store's program or the demo's.
 const citeHtml = x => {
-  const at = `@ ${esc(String(x.commit_sha).slice(0, 8))}`, r = x.register, c = x.capsule, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+  const at = `@ ${esc(String(x.commit_sha).slice(0, 8))}`, r = x.register, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
   if (r) return `register ${esc(r.register_id)} ${at}, ${esc(x.source_id)} line ${r.line}, offset ${r.offset}+${r.length}` +
     (r.bounds.length ? ', bound ' + r.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(r.verified)}`;
-  if (c) return `capsule ${esc(c.capsule_id)} ${at}, ${esc(x.source_id)} line ${c.line}, offset ${c.offset}+${c.length}` +
-    (c.bounds && c.bounds.length ? ', bound ' + c.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(c.rehydrated)}`;
-  return `${esc(x.source_id)} ${at} <small>(no register or capsule states it)</small>`;
+  return `${esc(x.source_id)} ${at} <small>(no register states it)</small>`;
 };
 const esc = s => say(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tag = t => `<span class="tag t-${esc(t)}">${esc(String(t).replace(/_/g, ' '))}</span>`;
@@ -558,7 +556,7 @@ function showGraph(name) {
   for (const n of $('graph').querySelectorAll('g.gn')) n.onclick = () => showGraph(n.dataset.name);
 }
 // ---- engine mode (src/engine.cpp): Classical, QPU Space or Parity for Reasoning, Ask & query and What if ----
-// A view's reasoner calls run in an engine session. QPU Space decides in the QPU capsule space and reads select's reach and
+// A view's reasoner calls run in an engine session. QPU Space decides in the QPU space and reads select's reach and
 // threshold filters off the pipeline's masks: one upload and one readback per plan (with WebGPU the page runs the plan's
 // bytes and hands the readback back; otherwise the engine's CPU fallback runs them). Parity also runs every call classically
 // and compares byte for byte. The engine does the work and the checks; the page shows the status.
@@ -616,9 +614,9 @@ function engineHtml(s) {
   const err = x => typeof x === 'string' ? esc(x) : Number(x).toExponential(1);
   const mm = (s.mismatches || []).map(m => `<li><code>${esc(m.op)}</code> ${esc(m.arg)}: ${m.paths.map(x => `<code>${esc(x.path)}</code> ${esc(x.classical)} → ${esc(x.qpu)}`).join('; ')}` +
     `${m.citations_identical ? '' : ' · <span class="warn">citations differ</span>'}</li>`).join('');
-  const br = (s.branches || []).map(b => `<tr><td>${esc(b.branch)}</td><td>${b.capsules}</td><td>${b.introduced} / ${b.classical_introduced}</td><td>${b.resolved} / ${b.classical_resolved}</td><td>${yes(b.agree)}</td><td>${b.preview.mergeable ? 'clean' : 'blocked'}</td></tr>`).join('');
+  const br = (s.branches || []).map(b => `<tr><td>${esc(b.branch)}</td><td>${b.statements}</td><td>${b.introduced} / ${b.classical_introduced}</td><td>${b.resolved} / ${b.classical_resolved}</td><td>${yes(b.agree)}</td><td>${b.preview.mergeable ? 'clean' : 'blocked'}</td></tr>`).join('');
   return `<details><summary>${head}</summary><small>` +
-    `<p>${p.plans} plan${p.plans === 1 ? '' : 's'} (${p.built} built, ${p.reused} reused) · ${p.dispatches} dispatches in ${p.compute_passes} compute passes · ${p.capsules} capsules${p.branches ? `, ${p.branches} branch${p.branches === 1 ? '' : 'es'}` : ''} · fusion ${p.fusion_ratio}× · ` +
+    `<p>${p.plans} plan${p.plans === 1 ? '' : 's'} (${p.built} built, ${p.reused} reused) · ${p.dispatches} dispatches in ${p.compute_passes} compute passes · ${p.statements} statements${p.branches ? `, ${p.branches} branch${p.branches === 1 ? '' : 'es'}` : ''} · fusion ${p.fusion_ratio}× · ` +
     `decisions ${yes(p.decisions_exact)} · lifecycle ${yes(p.lifecycle_identical)} · merge gates ${yes(p.gates_agree)} · WebGPU vs CPU ${yes(p.gpu_vs_cpu)}<br>` +
     `Kernel decisions: ${Object.entries(s.decisions).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'none'} · products off amplitudes: ${s.products.guard} guardrail, ${s.products.path} path · ` +
     `error vs f64: guardrails ${err(s.max_abs_err.guard)}, paths ${err(s.max_abs_err.path)}, pipeline ${err(s.max_abs_err.pipeline_rel)} (relative)<br>` +
@@ -626,7 +624,7 @@ function engineHtml(s) {
       `${s.adaptive.memo ? `, memo ${s.adaptive.memo.hits} hits` : ''}, ${s.adaptive.traces} traces <code>${esc(s.adaptive.trace_digest)}</code><br>` : '') +
     `Select on the device: ${s.masked.reach_walks} walk${s.masked.reach_walks === 1 ? '' : 's'}, ${s.masked.below_device} threshold decision${s.masked.below_device === 1 ? '' : 's'} (${s.masked.below_host} at the rounding boundary, decided on the host)` +
     `${s.mode === 'parity' ? ` · citations ${s.citations.classical} classical, ${s.citations.qpu} QPU` : ''}</p>` +
-    (br ? '<table><tr><th>Branch</th><th>Capsules</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
+    (br ? '<table><tr><th>Branch</th><th>Statements</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
     (mm ? `<p class="warn">Differences</p><ul>${mm}</ul>` : '') +
     `<p>${s.per_op.length} call${s.per_op.length === 1 ? '' : 's'}: ${s.per_op.map(o => `<code>${esc(o.op)}</code>${o.identical === false ? ' <span class="warn">✗</span>' : ''}${o.masked ? ' <small>(masks)</small>' : ''}`).join(' ')}</p></small></details>`;
 }
@@ -1059,7 +1057,7 @@ $('cf-all').onclick = async () => {
     const rs = await inEngine('cf', ps.map(p => ['counterfactual', 'preset:' + p.id]), () => ps.map(p => reason('counterfactual', 'preset:' + p.id)));
     const st = engineStatus.cf, dev = Object.fromEntries(((st && st.branches) || []).map(b => [b.branch, b]));
     const yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
-    $('cf-out').innerHTML = `<p><b>${ps.length} hypotheses</b> <small>${engineMode === 'classical' ? 'classically, one fork each' : `in one plan: ${st.pipeline.capsules} capsules, ${st.pipeline.uploads} upload, ${st.pipeline.readbacks} readback`}</small></p>` +
+    $('cf-out').innerHTML = `<p><b>${ps.length} hypotheses</b> <small>${engineMode === 'classical' ? 'classically, one fork each' : `in one plan: ${st.pipeline.statements} statements, ${st.pipeline.uploads} upload, ${st.pipeline.readbacks} readback`}</small></p>` +
       '<table><tr><th>Hypothesis</th><th>Merge gate</th><th>Introduced</th><th>Resolved</th><th>On the device (introduced, resolved)</th></tr>' + ps.map((p, i) => {
         const r = rs[i], d = dev['preset:' + p.id];
         return `<tr><td>${esc(p.label)}<br><small>${esc(p.expect)}</small></td><td>${r.error ? `<span class="warn">${esc(r.error)}</span>` : r.mergeable ? '<span class="ok">clean</span>' : '<span class="warn">blocked</span>'}</td>` +
@@ -1178,9 +1176,9 @@ function showVersion() {
 // query and What if reason over in the engine mode.
 const syn = { data: null, digest: '', profile: '', status: null }, synBytes = env => Uint8Array.from(atob(env.program), c => c.charCodeAt(0));
 const synHist = h => Object.entries(h || {}).map(([k, n]) => `${k}×${n}`).join(', ') || '—';
-const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs capsule JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
-  `<tr><td>${esc(t.profile)}${t.verbatim_text ? '' : '<br><span class="tag">compact semantic mode</span>'}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
-  `<td>${t.savings_vs_json_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
+const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs records as JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
+  `<tr><td>${esc(t.profile)}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
+  `<td>${t.savings_vs_records_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
   `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
   `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
   `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>` + synCodecTel(t);
@@ -1192,8 +1190,8 @@ const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_ver
   (t.compare ? `<p><small>${t.compare.program_bytes} B against ${t.compare.raw_bytes} B of raw source (<b>${t.compare.ratio_vs_raw}</b>)</small></p>` : '');
 const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
   r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
-    `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.capsules} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
-    `<td>${m.parity ? `<span class="${m.parity.identical ? 'ok' : 'warn'}">${m.parity.identical ? 'identical' : 'DIFFERS'}</span> <small>max_abs_err ${esc(m.parity.max_abs_err.lanes)} (lanes), ${esc(m.parity.max_abs_err.capsule_energies)} (somata) vs f64</small>` : '—'}</td></tr>`).join('') + '</table>' +
+    `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.sources} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
+    `<td>${m.parity ? `<span class="${m.parity.identical ? 'ok' : 'warn'}">${m.parity.identical ? 'identical' : 'DIFFERS'}</span> <small>max_abs_err ${esc(m.parity.max_abs_err.lanes)} (lanes), ${esc(m.parity.max_abs_err.source_energies)} (somata) vs f64</small>` : '—'}</td></tr>`).join('') + '</table>' +
   `<p><small>n_eff ${synHist(r.telemetry.n_eff)} · α_eff ${synHist(r.telemetry.alpha_eff)} · tiers ${synHist(r.telemetry.tiers)} · f64 escalations ${r.telemetry.f64_escalations} · ` +
   `fused ${r.fusion.lane_fuses} lane(s), ${r.fusion.path_fuses} path(s): ${r.fusion.same_without ? 'same masks without them' : 'NOT the same without them'}</small></p>` +
   `<p class="${r.match ? 'ok' : 'warn'}"><b>${r.match ? 'Every commit\'s passes match in every mode' : 'MISMATCH'}</b></p>`;
@@ -1209,7 +1207,7 @@ async function synResident(data) {
 }
 function synPanel(id, scope, what) {
   const el = $(id), q = k => $(id + '-' + k);
-  el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog)</small></h3><p><small>${what}</small></p><div class="actions">` +
+  el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog) · <a href="codemap.html" target="_blank" rel="noopener">code map</a></small></h3><p><small>${what}</small></p><div class="actions">` +
     `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
     `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button>` +
     `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
@@ -1273,9 +1271,9 @@ function synPanel(id, scope, what) {
 window.__syn = {};  // for the page test
 synPanel('syn-store', 'store', 'The program the branch is, as git holds it: grouped by meaning first and grown one segment per commit, one MeaningGroup soma per canonical meaning_id (equivalent phrasings across sources and commits share it; another bound, unit, scope, polarity or modality never does), each with its witness ledger (every occurrence: source, version, line, byte span and hash), source registers with their statement tables, entity somata, synapses between meanings (typed relations, supersessions, contradictions, weighted related_to), rule checks, guardrail lanes, impact hops and Hebbian fused hot paths. A new occurrence of a meaning the program has appends a witness; nothing else is emitted again. A commit adds a segment and never rewrites one; importing segments the store already has is a no-op. synaptic-compact, format 4: provenance ids, spans and their hashes, exact bounds and the executable program, no text. Same files from a shell: <code>meaning-cli synprog export|import|inspect|run|verify</code>.');
 synPanel('syn-qpu', 'qpu', 'Run the branch\'s synaptic program, or one opened here (never stored), in the QPU space: sources and meaning groups routed dense or to the sparse subspace kernel by n_eff and density, dispatched in chunks under max_pipeline_bytes (one upload and one reasoning-mask readback each); lanes in precision tiers (exact, coarse 12-bit tables, f32 with f64 escalation near a bound). Parity compares every commit\'s masks with Classical.');
-// Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations rehydrated on demand.
+// Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations read from its ledgers.
 const synCites = s => s.map(x => `<li><code>${esc(x.statement || x.meaning_id)}</code>: ` + x.citations.map(c => `meaning <code>${esc(c.meaning_id.slice(0, 10))}</code> witness <code>${esc(c.witness_id.slice(0, 10))}</code>${c.current ? '' : ' <small>(attenuated)</small>'}: ${esc(c.source_id)} @ <code>${esc(c.commit_sha.slice(0, 8))}</code> line ${c.line}, bytes ${c.byte_offset}+${c.byte_length}` +
-  (c.text !== null ? ` <q>${esc(c.text.slice(0, 160))}</q>${c.text_verified ? '' : ' <span class="warn">hash differs</span>'}` : ' <small>(compact: span and hash only)</small>')).join('; ') + '</li>').join('');
+  ` <small>register <code>${esc(c.register_id)}</code>, span hash <code>${esc(c.text_hash)}</code></small>`).join('; ') + '</li>').join('');
 function synStrips() {
   const strip = (id, controls) => { const el = $(id); el.classList.add('synstrip'); el.innerHTML = `<h3>Synaptic program</h3><p><small class="synres">No resident synaptic program: export or import one in Store or QPU.</small></p><div class="actions">${controls}</div><div class="synout"></div>`; return el; };
   const show = (el, html) => { el.querySelector('.synout').innerHTML = html; };
@@ -1314,7 +1312,7 @@ window.__synSource = () => {
   return r.error ? { error: r.error } : { telemetry: env.telemetry, match: r.match, lanes: r.modes[0].lanes.count, modes: r.modes.length };
 };
 // For the page test: the branch's program exported, run, verified; at its first version, a prefix of it; imported back
-// (nothing new); a damaged copy and a lossless-full program refused; migrate refused (the branch is a program already);
+// (nothing new); a damaged copy refused, and the lossless-full profile (removed); migrate refused (the branch is a program already);
 // the resident program reasoned, queried and branched.
 window.__synCheck = async () => {
   const L = await store.exportProgram({}), lb = synBytes(L), bad = synBytes(L);
@@ -1322,14 +1320,13 @@ window.__synCheck = async () => {
   const first = reason('commits')[0].commit, F = await store.exportProgram({ at: first }), fb = synBytes(F), pre = await store.program('verify', fb);
   bad[bad.length >> 1] ^= 64;
   const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
-  const lossless = reason('synprog.compile', JSON.stringify({ source: 'text', ref: 'x', text: 'Alpha Service depends on Beta Service.', profile: 'lossless-full', branches: false }));
+  const lossless = reason('synprog.compile', JSON.stringify({ source: 'text', ref: 'x', text: 'Alpha Service depends on Beta Service.', profile: 'lossless-full', branches: false }));  // refused
   await synResident(lb);
   const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
   const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
   return { program: L.telemetry, head: L.head, run: run.match, verified: ver.ok, isBranch: ver.is_branch, imported: imp.imported, unchanged: imp.unchanged, segments: imp.segments,
            first: F.head === first, prefix: fb.length < lb.length && fb.every((x, i) => x === lb[i]), prefixVerified: pre.ok && !pre.is_branch,
-           refused: await refusal(() => store.program('inspect', bad)), losslessProfile: lossless.telemetry && lossless.telemetry.profile,
-           losslessRefused: await refusal(() => store.importProgram(Uint8Array.from(atob(lossless.program), c => c.charCodeAt(0)))),
+           refused: await refusal(() => store.program('inspect', bad)), losslessRefused: lossless.error || '',
            migrateRefused: await refusal(() => store.migrate()),
            reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0, fork: fk.error || fk.branch, forkParity: fk.parity };
 };
@@ -1431,7 +1428,7 @@ $('qr-run').onclick = async () => {
       (gpuChecks.length ? `<p><small>WebGPU: ${gpuChecks.length} kernel runs checked, ${gpuChecks.filter(c => c.pass).length} within tolerance; ${gpuChecks.filter(c => c.reason && c.reason.installed).length} tables decoded and installed.</small></p>` : '') +
       '<h4>Findings cited to their sources</h4><ul>' + r.citations.map(c => `<li>${esc(say(c.finding))}: ${esc(say(c.what))}<br><small>` +
         c.cites.map(x => `${esc(say(x.text))} — ${citeHtml(x)}`).join('<br>') + '</small></li>').join('') + '</ul>' +
-      `<p><small>Provenance: ${r.provenance.rehydrated}/${r.provenance.cited} cited sides are stated by their registers (or rehydrate from their capsules). Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
+      `<p><small>Provenance: ${r.provenance.verified}/${r.provenance.cited} cited sides are stated by their registers. Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
     const ok = r.parity.all && r.tables_exact && r.batches_exact && r.guard.within_tolerance && r.paths.within_tolerance && gpuChecks.every(c => c.pass);
     $('qr-note').textContent = `${r.passes.length} passes on ${r.backend} · ${ok ? 'same answers, within tolerance' : 'MISMATCH'}`;
   } catch (e) {
@@ -1471,12 +1468,12 @@ $('qp-run').onclick = async () => {
     $('qp-out').innerHTML =
       `<p><b>${esc(r.backend)}</b> · plan ${esc(r.plan.hash)} (${r.plan.bytes} bytes) · ${r.plan.dispatches} dispatches in ${r.plan.compute_passes} compute passes, 1 command encoder · ` +
       `${g ? `${gt.uploads} upload (${gt.upload_bytes} B), ${gt.readbacks} readback (${gt.readback_bytes} B), ${gt.submits} submit; resident re-run: ${gt2.uploads} uploads ${yes(gt2.resident_hit && !gt2.uploads)}` : '1 upload, 1 readback (CPU fallback: the same plan bytes)'}</p>` +
-      '<table><tr><th>Capsules</th><th>Lanes (pair, conflict, rule, guard)</th><th>Decision rows</th><th>Raw gates → state passes</th><th>Tiles</th><th>Packed items</th><th>Amplitudes (budget)</th><th>Chunks</th></tr>' +
-      `<tr><td>${r.plan.capsules}</td><td>${r.plan.lanes.pair}, ${r.plan.lanes.conflict}, ${r.plan.lanes.rule}, ${r.plan.lanes.guard}</td><td>${r.decisions.rows} ${yes(r.decisions.exact)}</td>` +
+      '<table><tr><th>Statements</th><th>Lanes (pair, conflict, rule, guard)</th><th>Decision rows</th><th>Raw gates → state passes</th><th>Tiles</th><th>Packed items</th><th>Amplitudes (budget)</th><th>Chunks</th></tr>' +
+      `<tr><td>${r.plan.statements}</td><td>${r.plan.lanes.pair}, ${r.plan.lanes.conflict}, ${r.plan.lanes.rule}, ${r.plan.lanes.guard}</td><td>${r.decisions.rows} ${yes(r.decisions.exact)}</td>` +
       `<td>${r.fusion.raw_gates} → ${r.fusion.state_passes} (${r.fusion.fusion_ratio}×)</td><td>${r.fusion.tiles} <small>(${r.fusion.tiled_ops} ops)</small></td><td>${r.fusion.packed_items}</td><td>${r.plan.amp_peak} (${r.plan.amp_budget})</td><td>${r.plan.chunks}</td></tr></table>` +
-      '<table><tr><th>reasoning_mask</th>' + Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('') + '</tr><tr><td>capsules</td>' +
+      '<table><tr><th>reasoning_mask</th>' + Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('') + '</tr><tr><td>statements</td>' +
       Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<td>${r.masks[k]}</td>`).join('') + '</tr></table>' +
-      `<p>Parity: classical ${yes(r.parity.classical.identical)} (${r.parity.classical.mismatches} of ${r.parity.classical.capsules} capsules differ)` +
+      `<p>Parity: classical ${yes(r.parity.classical.identical)} (${r.parity.classical.mismatches} of ${r.parity.classical.statements} statements differ)` +
       (g ? ` · WebGPU vs CPU fallback ${yes(g.parity.cpu_fallback.identical)} (${g.parity.work_words_differ} work words differ)` : '') +
       ` · sparse executor ${yes(r.parity.sparse.decisions_identical)} (${r.parity.sparse.items} items, nnz ≤ ${r.parity.sparse.nnz_peak})` +
       (ver ? ` · fused vs unfused, f64 reference and exp(n ln 2): ${errCell(Math.max(ver.parity.fusion.max_abs_err.fused_vs_unfused, ver.parity.fusion.max_abs_err.fused_vs_reference, ver.parity.fusion.max_abs_err.fused_vs_analytic), 1e-5)}, GPU amplitudes vs CPU ${errCell(ver.parity.gpu_amplitudes_vs_cpu, 1e-5)}` : '') +
@@ -1490,7 +1487,7 @@ $('qp-run').onclick = async () => {
       (sweep.length ? '<table><tr><th>Sweep (pair table × items)</th>' + sweep.map(x => `<th>${x.amplitudes}</th>`).join('') + '</tr><tr><td>CPU ms</td>' + sweep.map(x => `<td>${ms(x.cpu_ms)}</td>`).join('') +
         '</tr><tr><td>WebGPU ms</td>' + sweep.map(x => `<td>${ms(x.gpu_ms)}</td>`).join('') + '</tr></table>' : '') +
       adaptHtml(r.adaptive) +
-      '<h4>Findings, rehydrated from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(say(f.cite.text))}` +
+      '<h4>Findings, decoded from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(say(f.cite.text))}` +
         `<br><small>${citeHtml(f.cite)}` +
         `${f.confidence !== null ? ` · confidence ${f.confidence}` : ''}${f.hops !== null ? ` · ${f.hops} hops` : ''}</small></li>`).join('') + '</ul>';
     const ok = r.parity.all && (!g || (g.parity.all && again.parity.all && (!ver || ver.parity.fusion.pass)));
@@ -1500,8 +1497,8 @@ $('qp-run').onclick = async () => {
     window.__qpipe = { error: e.message };
   } finally { $('qp-run').disabled = false; }
 };
-// The adaptive parameters: what they decided (pure functions of each capsule's factors, its classical flags and the thresholds),
-// against what the fixed layout runs, and the traces, each linked to its capsule.
+// The adaptive parameters: what they decided (pure functions of each statement's factors, its classical flags and the thresholds),
+// against what the fixed layout runs, and the traces, each linked to its statement.
 function adaptHtml(a) {
   if (!a || !a.enabled) return '';
   const w = Object.entries(a.n_eff).map(([n, c]) => `${c}×${n}`).join(', ');
@@ -1509,8 +1506,8 @@ function adaptHtml(a) {
     `${a.resolution.none} with no factor · register widths n_eff ${esc(w)} (fixed ${a.fixed_width}) · amplitudes ${a.amplitudes.fixed} → ${a.amplitudes.adaptive} (${a.amplitudes.saved_pct}% fewer) · ` +
     `chunks ${a.chunks.fixed} → ${a.chunks.adaptive} · α_eff splits ${a.alpha_splits} (min exponent ${a.alpha_eff_min}, floor 2^${a.min_log2})` +
     `${a.memo ? ` · memo ${a.memo.hits} hits, ${a.memo.misses} misses (${a.memo.entries} parameter sets)` : ''} · ${a.trace_count} traces, digest <code>${esc(a.trace_digest)}</code></p>` +
-    '<table><tr><th>Rule</th><th>Chosen</th><th>Capsule</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
-      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : t.provenance.capsule_id ? ' · capsule ' + esc(t.provenance.capsule_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
+    '<table><tr><th>Rule</th><th>Chosen</th><th>Register</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
+      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
       `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
