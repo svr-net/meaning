@@ -1,5 +1,5 @@
 // Long FineWeb-Edu documents (tests/data/fineweb-edu-large: the first 8 of sample-10BT with 8,000 tokens or more, 30-110 KB
-// each; make fineweb-cache fetches them once): the analyzer's exactness anchors on long text, capsules, the synaptic program in
+// each; make fineweb-cache fetches them once): the analyzer's exactness anchors on long text, each record's analysis, the synaptic program in
 // both profiles over all eight (every source and record back byte for byte, every codec variant, runs in Classical, QPU Space and
 // Parity), and the reasoner and the engine over the knowledge they make (selects past the default limit, Parity byte for byte). Without
 // the documents each test says so and passes, unless MEANING_REQUIRE_FINEWEB=1. The "# fineweb-large ... digest" lines are
@@ -74,25 +74,25 @@ TEST("large: long FineWeb-Edu documents: the analyzer is deterministic; every cl
   printf("# fineweb-large digest: %zu documents, %zu bytes, %zu spans, %zu entities: %s\n", docs().size(), raw_bytes(), spans, ents, sha256(all).substr(0, 16).c_str());
 }
 
-TEST("large: capsules: every long record round-trips through JSON and the wire byte for byte; record ids are git's blob ids") {
+TEST("large: every long record's analysis: read lexeme for lexeme, every statement and relation with its provenance and bounds") {
   if (!present()) return;
-  size_t rec = 0, wire = 0;
+  size_t statements = 0, bounds = 0;
   for (auto& v : versions()) {
-    const cap::Capsule c = cap::build(v.commit, v.time, v.record);
-    const std::string js = cap::to_json(c), w = cap::to_wire(c);
-    cap::Capsule a, b;
-    std::string why;
-    OK(cap::verify_json(js, a, why), v.ref + ": " + why);
-    OK(cap::verify_wire(w, b, why), v.ref + ": " + why);
-    OK(a.record == v.record && b.record == v.record, v.ref + ": the record comes back byte for byte");
-    OK(cap::to_wire(b) == w && cap::to_json(a) == js, v.ref + ": and encodes to the same bytes");
-    EQS(b.record_id, cap::git_blob_id(v.record));
-    OK(c.structured, v.ref);
-    rec += v.record.size();
-    wire += w.size();
+    const rec::Analysis a = rec::analysis_of(v.record);
+    OK(a.structured, v.ref + ": the record reads back to its own bytes");
+    EQS(a.source, v.ref);
+    const J r = parse(v.record);
+    size_t want = 0;
+    for (const char* sec : {"removed", "claims", "decisions", "caveats", "relationships"}) want += at(r, sec).a.size();
+    EQN(a.prov.size(), want, v.ref + ": one provenance entry per statement and relation");
+    for (auto& p : a.prov) {
+      OK(!p.offset.empty() && !p.length.empty(), v.ref + ": " + p.id);
+      bounds += p.bounds.size();
+    }
+    OK(!a.mv.terms.empty() && a.mv.inexact == 0, v.ref + ": an exact multivector");
+    statements += a.prov.size();
   }
-  OK(wire < rec * 0.7, std::to_string(wire) + " wire bytes for " + std::to_string(rec) + " record bytes");
-  printf("  %zu record bytes as %zu capsule wire bytes (%.1f%%)\n", rec, wire, 100.0 * wire / rec);
+  printf("  %zu statements and relations, %zu bounds\n", statements, bounds);
 }
 
 TEST("large: the synaptic program over all eight stores only their sources (each segment rebuilt from them) in under half the text; every source and record back") {

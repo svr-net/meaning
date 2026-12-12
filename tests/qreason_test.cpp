@@ -1,12 +1,74 @@
-// The reasoning passes in the QPU capsule space (src/qreason.cpp): each decision kernel's circuit computes its truth function
+// The reasoning passes in the QPU space (src/qreason.cpp): each decision kernel's circuit computes its truth function
 // (one table run decodes every pattern; basis states one each, from the plan's INIT start), the reasoner answers every probe
 // the same in the QPU space as classically and the golden set passes there, the tables it reads are load-bearing, products
-// read off amplitudes match the classical products with exact angles, findings cite capsules that rehydrate, and the GPU
+// read off amplitudes match the classical products with exact angles, findings cite the registers that state them, and the GPU
 // path (plans emulated as the GPU runs them, checked and installed) gives the same answers. Included by tests/run.cpp.
 namespace qreason_test {
 using namespace check;
 
-std::string ingest() { return capsule_qpu_test::ingest_demo(); }
+std::string ingest() { return record_qpu_test::ingest_demo(); }
+
+// ---------------------------------------------------------------- reasoning equivalence
+// What the reasoner answers from a knowledge base: every reasoning mode, in every workspace, plus each statement's proof
+// chain (explain) and qualification and each entity's impact report. Two knowledge bases reason identically when these
+// texts are equal. kb is probed in place of g_kb and put back.
+std::vector<std::pair<std::string, std::string>> probe(KB& kb) {
+  std::vector<std::pair<std::string, std::string>> out;
+  std::swap(g_kb, kb);
+  const std::string active = g_kb.active_ws;
+  auto run = [&](const std::string& op, const std::string& arg = "") { out.push_back({op + " " + arg, reason_impl(op, arg)}); };
+  std::vector<std::string> wss;
+  {
+    const std::string w = reason_impl("workspace", "");
+    Parser p(w);
+    J j = p.all();
+    for (auto& x : j.at("workspaces").a) wss.push_back(x.at("name").s);
+  }
+  run("commits");
+  run("contexts");
+  for (auto& ws : wss) {
+    reason_impl("workspace", ws);
+    run("stats");
+    run("supersessions"); run("conflicts"); run("conflicts.history"); run("rule_violations"); run("audit"); run("caveats");
+    run("budgets"); run("tradeoffs"); run("caches"); run("loops");
+    run("select", "{\"qualified\":true}");
+    run("ask", "What changed?"); run("ask", "What conflicts?"); run("ask", "What breaks a rule?");
+    const std::string st = reason_impl("stats", "");
+    Parser ps(st);
+    J sj = ps.all();
+    size_t k = 0;
+    for (auto& e : sj.at("entities").a) {
+      if (k++ == 40) break;
+      run("impact.report", e.s + "\t5");
+      run("graph", e.s + "\t2");
+    }
+  }
+  for (auto& kv : g_kb.vers) run("history", kv.first);  // each source's versions: what each one changed
+  reason_impl("workspace", "*");
+  const std::string all = reason_impl("query", "\t\t\t\t\t\t");
+  Parser pq(all);
+  J qj = pq.all();
+  size_t k = 0;
+  for (auto& f : qj.at("facts").a) {
+    if (k++ == 400) break;
+    run("explain", f.at("id").s);
+    run("qualify", f.at("id").s);
+  }
+  reason_impl("workspace", active);
+  std::swap(g_kb, kb);
+  return out;
+}
+struct ProbeDiff { size_t compared = 0; std::vector<std::string> mismatches; };
+ProbeDiff compare(KB& a, KB& b) {
+  ProbeDiff d;
+  const auto pa = probe(a), pb = probe(b);
+  d.compared = pa.size();
+  if (pa.size() != pb.size()) d.mismatches.push_back("different probe counts: " + std::to_string(pa.size()) + " vs " + std::to_string(pb.size()));
+  for (size_t i = 0; i < pa.size() && i < pb.size(); i++)
+    if (pa[i] != pb[i] && d.mismatches.size() < 5) d.mismatches.push_back(pa[i].first);
+  return d;
+}
+
 
 TEST("qreason: every kernel's circuit computes its truth function: one table run decodes every pattern (f64 fused and gate by gate, f32 plan); basis states one each") {
   for (auto& d : qr::defs()) {
@@ -49,14 +111,14 @@ TEST("qreason: every kernel's circuit computes its truth function: one table run
 
 TEST("qreason: in the QPU space the reasoner answers every probe (every mode, workspace and proof chain) as it does classically") {
   KB kb;
-  for (auto& v : cap::demo_versions()) { Parser p(v.record); J j = p.all(); add_record(kb, j, v.commit, (long)v.time); }
-  const auto classical = cap::probe(kb);
+  for (auto& v : mm::demo_versions()) { Parser p(v.record); J j = p.all(); add_record(kb, j, v.commit, (long)v.time); }
+  const auto classical = probe(kb);
   qr::enter(false);
   qr::clear_seen();
   qr::recording = true;
   qr::reset_stats();
   changed(kb, true);
-  const auto quantum = cap::probe(kb);
+  const auto quantum = probe(kb);
   qr::recording = false;
   for (auto k : {qr::PAIR, qr::CLASSIFY, qr::STATUS, qr::EDGE, qr::OWNER, qr::GATE, qr::BOUND}) OK(qr::calls[k].load() > 0, qr::defs()[k].name);
   OK(qr::g_stats.guard.load() > 0);
@@ -115,7 +177,7 @@ TEST("qreason: products as amplitudes: confidences and path strengths match the 
   reason_impl("reset", "");
 }
 
-TEST("qreason: qpu.reason: ten passes agree with the classical reasoner, exact tables and batches, findings cited to capsules that rehydrate") {
+TEST("qreason: qpu.reason: ten passes agree with the classical reasoner, exact tables and batches, findings cited to the registers that state them") {
   ingest();
   J r = parse(reason_impl("qpu.reason", "{\"timings\":false}"));
   EQS(S(r, "backend"), "cpu-fallback");
@@ -131,14 +193,15 @@ TEST("qreason: qpu.reason: ten passes agree with the classical reasoner, exact t
   OK(D(r, "passes.2.products.guard") > 0); OK(D(r, "passes.3.products.path") > 0);
   OK(!at(r, "batches").a.empty());
   for (auto& b : at(r, "batches").a) EQN(D(b, "mismatches"), 0, S(b, "kernel"));
-  // Citations: every cited statement is linked to its capsule and rehydrates from the wire form.
-  OK(D(r, "provenance.cited") >= 6); EQN(D(r, "provenance.linked"), D(r, "provenance.cited")); EQJ(at(r, "provenance.all_rehydrated"), boolean(true));
+  // Citations: every cited statement is linked to the register of its source at its version (the demo's program, with no
+  // store open), whose statement table states it.
+  OK(D(r, "provenance.cited") >= 6); EQN(D(r, "provenance.linked"), D(r, "provenance.cited")); EQJ(at(r, "provenance.all_verified"), boolean(true));
   bool bound = false;
   for (auto& c : at(r, "citations").a) {
     for (auto& x : at(c, "cites").a) {
-      EQN(S(x, "capsule.capsule_id").size(), 16); EQN(S(x, "capsule.record_id").size(), 40);
-      OK(has(x, "capsule.line") && has(x, "capsule.offset") && has(x, "capsule.length"));
-      for (auto& b : at(x, "capsule.bounds").a) bound = bound || (S(b, "comparator") == "<=" && S(b, "value") == "300" && S(b, "unit") == "ms");
+      EQN(S(x, "register.register_id").size(), 16); EQN(S(x, "register.source_sha1").size(), 40); EQJ(at(x, "register.verified"), boolean(true));
+      OK(has(x, "register.line") && has(x, "register.offset") && has(x, "register.length"));
+      for (auto& b : at(x, "register.bounds").a) bound = bound || (S(b, "comparator") == "<=" && js(at(b, "value")) == "300" && S(b, "unit") == "ms");
     }
   }
   OK(bound, "the rule's bound travels as its exact lexemes");
@@ -193,7 +256,7 @@ TEST("qreason: counterfactuals judged in one space: every preset's merge gate an
   reason_impl("reset", "");
 }
 
-TEST("qreason: record words pack a capsule record's fields; the register layout names each kernel's qubits") {
+TEST("qreason: record words pack a statement's fields; the register layout names each kernel's qubits") {
   ingest();
   const Fact* rule = nullptr;
   for (auto& f : g_kb.facts) if (f.text == "Checkout Service must not exceed 300 ms.") rule = &f;

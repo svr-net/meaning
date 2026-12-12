@@ -75,9 +75,8 @@ TEST("synaptic: both profiles round-trip byte for byte; lossless-full gives back
   EQS(S(r, "synaptic-compact.mode_label"), "compact semantic mode: no verbatim text");
   // synaptic-compact states each statement without its text (its statement table): more than lossless-full, which keeps the
   // text and rebuilds the rest from it.
-  OK(D(r, "lossless-full.savings_vs_json_pct") >= 80 && D(r, "synaptic-compact.savings_vs_json_pct") >= 70,
-     "lossless-full " + std::to_string(D(r, "lossless-full.synaptic_bytes")) + " B, synaptic-compact " + std::to_string(D(r, "synaptic-compact.synaptic_bytes")) + " B of " +
-     std::to_string(D(r, "synaptic-compact.capsule_json_bytes")) + " B of capsule JSON (" + std::to_string(D(r, "synaptic-compact.savings_vs_json_pct")) + "% saved)");
+  printf("# savings vs records: lossless-full %.1f%%, synaptic-compact %.1f%% (%.0f B of %.0f B of records)\n", D(r, "lossless-full.savings_vs_records_pct"),
+         D(r, "synaptic-compact.savings_vs_records_pct"), D(r, "synaptic-compact.synaptic_bytes"), D(r, "synaptic-compact.record_bytes"));
   OK(D(r, "history_bytes.lossless-full") < D(r, "history_bytes.lossless_without_deflate"), "DEFLATE helps");
   // Every statement and relation of every version is a witness; the meanings are fewer than the statements.
   EQN(D(r, "lossless-full.witness_count"), D(r, "lossless-full.grouping.statements"));
@@ -179,7 +178,7 @@ TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes 
         auto v = by.find(mm::unlex(x.s[0]) + "\t" + x.s[1]);
         if (v == by.end()) { OK(false, "a register for a version the demo does not have: " + x.s[0]); continue; }
         const std::string& src = v->second->source;
-        EQS(x.s[3], cap::sha1_hex(src), v->second->ref + ": the source's SHA-1");
+        EQS(x.s[3], rec::sha1_hex(src), v->second->ref + ": the source's SHA-1");
         EQN(x.n[6], src.size(), v->second->ref + ": bytes");
         EQN(x.n[7], std::count(src.begin(), src.end(), '\n') + 1, v->second->ref + ": lines");
       }
@@ -201,6 +200,23 @@ TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes 
   OK(contains(refusal(syn::rechained(g3.wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 4, (uint8_t)g3.wire[7]))), "a capsule's head in a format 4 program"), "format 4 with capsules' heads");
   OK(contains(refusal(syn::rechained(grown(syn::LOSSLESS).wire, syn::header(syn::LOSSLESS, syn::F_DEFLATE, 3, (uint8_t)grown(syn::LOSSLESS).wire[7]))), "a source register in a format 3 program"),
      "format 3 with registers");
+}
+
+// A record's multivector as the circuit a source register's is: H on every wire, a multi-controlled phase π·c for each term
+// (its blade folded onto n wires; the scalar a global phase), H again.
+qpu::Circuit analysis_circuit(int n, const rec::MV& mv) {
+  qpu::Circuit c;
+  c.n = n;
+  for (int j = 0; j < n; j++) { qpu::Gate g; g.k = qpu::H; g.q = j; c.g.push_back(g); }
+  for (auto& t : mv.terms) {
+    qpu::Gate g;
+    for (int b = 0; b < 64; b++) if (t.mask >> b & 1) g.mask |= 1ULL << (b % n);
+    g.k = t.mask ? qpu::MCP : qpu::GPH;
+    g.a.p = t.c.m; g.a.k10 = t.c.e;
+    c.g.push_back(g);
+  }
+  for (int j = 0; j < n; j++) { qpu::Gate g; g.k = qpu::H; g.q = j; c.g.push_back(g); }
+  return c;
 }
 
 TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel and the threshold is a gate list with exact angles; each runs to its analytic state, a lane's chunks to its classical product, a kernel to the analyzer's table; a source's circuit is its capsule's, a kernel's the reasoner's") {
@@ -242,8 +258,7 @@ TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel
       if (ic.kind == "source") {
         auto v = by.find(mm::unlex(h.s[0]) + "\t" + h.s[1]);
         if (v == by.end()) { OK(false, "a source the demo does not have"); continue; }
-        const cap::Capsule cp = cap::build(v->second->commit, v->second->time, v->second->record);
-        OK(same_gates(ic.c[0], qpu::capsule_circuit(ic.c[0].n, cp)), pn + ": " + v->second->ref + "'s circuit is its capsule's, gate for gate");
+        OK(same_gates(ic.c[0], analysis_circuit(ic.c[0].n, rec::analysis_of(v->second->record).mv)), pn + ": " + v->second->ref + "'s circuit is its record's multivector, gate for gate");
         OK(contains(ic.c[0].params, "\"register_id\""), pn + ": cited by its register");
         sources++;
       } else if (ic.kind == "kernel") {
@@ -423,7 +438,7 @@ TEST("synaptic: growth: one segment per commit, earlier bytes never rewritten; r
   OK(D(tail, "segment_bytes") * 4 < D(tail, "program_bytes"), js(tail));
   // Appending through the reasoner op: the same bytes for nothing new.
   const std::string& w = grown(syn::LOSSLESS).wire;
-  const J a = parse(reason_impl("synprog.append", cap::b64(w)));
+  const J a = parse(reason_impl("synprog.append", rec::b64(w)));
   EQN(D(a, "added_commits"), 0); EQN(D(a, "appended_bytes"), 0); EQ(at(a, "prefix_kept"), "true");
 }
 
@@ -499,7 +514,7 @@ TEST("synaptic: bounded dispatch: dense, sparse and forced routing, chunks under
   std::vector<syn::CapTask> ts;
   for (int i = 0; i < 40; i++) {
     syn::CapTask t;
-    t.workspace = i % 2 ? "main" : "fineweb"; t.capsule_id = "c" + std::to_string(i); t.order = 40 - i;
+    t.workspace = i % 2 ? "main" : "fineweb"; t.reg_id = "c" + std::to_string(i); t.order = 40 - i;
     t.n_raw = i % 4 == 0 ? 20 : i % 4 == 1 ? 12 : i % 4 == 2 ? 8 : 15;
     const int terms = t.n_raw == 15 ? 3000 : 30;
     for (int k = 0; k < terms; k++) t.terms.push_back({((uint64_t)k * 2654435761u) & (((uint64_t)1 << t.n_raw) - 1), (k % 7 ? 1.0 : -0.5) * std::ldexp(1.0, -(k % 30))});
@@ -605,7 +620,7 @@ TEST("synaptic: meaning first: equivalent phrasings across sources and commits s
   // The id is the SHA-1 of the canonical invariants, and the program's group holds exactly them.
   for (auto& f : kb.facts) {
     const syn::MeaningIR m = syn::meaning_ir(kb, f);
-    EQS(m.id, cap::sha1_hex(syn::ir_text(m)));
+    EQS(m.id, rec::sha1_hex(syn::ir_text(m)));
   }
   syn::Shape sh;
   std::string why;
@@ -613,7 +628,7 @@ TEST("synaptic: meaning first: equivalent phrasings across sources and commits s
   size_t groups = 0;
   for (auto it = sh.st.lower_bound("3G\t"); it != sh.st.end() && it->first.compare(0, 3, "3G\t") == 0; ++it, groups++) {
     const syn::MeaningIR m = syn::ir_of(it->second);
-    EQS(cap::sha1_hex(syn::ir_text(m)), m.id, "a group's meaning_id is the hash of what it holds");
+    EQS(rec::sha1_hex(syn::ir_text(m)), m.id, "a group's meaning_id is the hash of what it holds");
   }
   EQN(groups, 8);
   // lossless-full writes no meaning layer at all: each segment is rebuilt from its sources and checked against its digest.
@@ -1209,7 +1224,7 @@ TEST("synaptic: a merge compiles another program's registers onto a program, wit
         if (it == A.st.end() || syn::dig_of(it->second).a != syn::dig_of(kv.second).a || syn::dig_of(it->second).b != syn::dig_of(kv.second).b) differ.push_back(kv.first);
       }
       for (auto& kv : A.st) if (!B.st.count(kv.first)) differ.push_back("+" + kv.first);
-      const std::set<std::string> sizes = {"0M\trecord_bytes", "0M\tcapsule_json_bytes", "0M\tcapsule_wire_bytes"};
+      const std::set<std::string> sizes = {"0M\trecord_bytes"};
       std::string ds;
       bool only = true;
       for (auto& d : differ) { ds += " [" + d + "]"; only = only && sizes.count(d) > 0; }

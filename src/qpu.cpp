@@ -3,8 +3,8 @@
 // moves buffers (qpu.js).
 //
 // Exact and float stay apart. A circuit's classical parameters are exact: every angle is π·(p/q)·exp(k·ln 2)·10^d with
-// integers p, q, k, d (or 2·acos(exp(−(p/q)·ln 2)) for a block-encoded scaling), the circuit keeps them with its spec and,
-// for capsule circuits, the capsules' ids and rule bounds. Simulation derives floats from them (reduced into (−π, π] in
+// integers p, q, k, d (or 2·acos(exp(−(p/q)·ln 2)) for a block-encoded scaling), and the circuit keeps them with its spec
+// (a program's circuits also with the register or meaning they come from). Simulation derives floats from them (reduced into (−π, π] in
 // exact rational arithmetic where it fits) and never writes back: a run checks that the exact parameters it started from
 // are unchanged.
 //
@@ -14,9 +14,10 @@
 //                      α, else the Fejér/Dirichlet kernel (1/N)·Σ_z e^{2πi(α−y)z/N} with N = exp(n·ln 2): the analytic check.
 //   pow2_scale(n, α)   H on n data qubits and Ry(2·acos(exp(−α·ln 2))) on an ancilla: block-encodes 2^−α, so with the
 //                      ancilla at 0 every amplitude is exp(−(n/2 + α)·ln 2), and P(ancilla = 0) = exp(−2α·ln 2).
-//   capsules(n)        per capsule: H on every qubit, a multi-controlled phase π·c for each multivector term (blade mask
-//                      folded onto n qubits; the scalar is a global phase), H again; checked against a fast
-//                      Walsh–Hadamard transform. A batch is every capsule of the store (or of the demo) in one dispatch.
+//   program            a synaptic program's circuits (src/synaptic.cpp): per source register, H on every qubit, a
+//                      multi-controlled phase π·c for each multivector term (blade mask folded onto n qubits; the scalar is
+//                      a global phase), H again, checked against a fast Walsh–Hadamard transform; or its meanings', lanes'
+//                      or kernels' circuits. A batch is every circuit of a kind in one dispatch.
 //
 // Fusion (compile step): gates are lowered to single-qubit unitaries and diagonal phase terms (mask, angle); consecutive
 // single-qubit gates on a wire multiply into one 2×2; diagonal terms (P, Rz, Z, S, T, CP, CZ, MCP, the exp(k ln 2) phases)
@@ -60,8 +61,8 @@ bool rparse(const std::string& s, Rat& r) {
     r = rnorm({p, q});
     return true;
   }
-  cap::Dec d;
-  if (!cap::dec_parse(s, d) || d.e > 12 || d.e < -12) return false;
+  rec::Dec d;
+  if (!rec::dec_parse(s, d) || d.e > 12 || d.e < -12) return false;
   int64_t q = 1;
   for (int i = d.e; i < 0; i++) q *= 10;
   int64_t p = d.m;
@@ -169,32 +170,6 @@ Circuit pow2_scale(int n, Rat alpha) {
   c.params = "{\"n\":" + std::to_string(n) + ",\"ancilla\":" + std::to_string(n) + ",\"alpha\":\"" + rstr(alpha) + "\",\"scale\":\"exp(-alpha*ln2)\",\"ry\":\"2*acos(exp(-alpha*ln2))\"}";
   return c;
 }
-// A capsule's multivector as a circuit on n qubits: basis vector b is qubit b mod n.
-Circuit capsule_circuit(int n, const cap::Capsule& cp) {
-  Circuit c;
-  c.name = "capsule";
-  c.n = n;
-  for (int j = 0; j < n; j++) c.g.push_back(G1(H, j));
-  for (auto& t : cp.mv.terms) {
-    uint64_t m = 0;
-    for (int b = 0; b < 64; b++) if (t.mask >> b & 1) m |= 1ULL << (b % n);
-    Gate g;
-    g.k = t.mask ? MCP : GPH;
-    g.mask = m;
-    g.a.p = t.c.m; g.a.k10 = t.c.e;  // π·c, c exact
-    c.g.push_back(g);
-  }
-  for (int j = 0; j < n; j++) c.g.push_back(G1(H, j));
-  std::string bounds = "[";
-  int nb = 0;
-  for (auto& p : cp.prov)
-    for (auto& b : p.bounds)
-      bounds += std::string(nb++ ? "," : "") + "{\"about\":\"" + b.about + "\",\"comparator\":\"" + b.cmp + "\",\"value\":" + (b.value.empty() ? "null" : b.value) + ",\"unit\":\"" + b.unit + "\"}";
-  c.params = "{\"capsule_id\":\"" + cp.id + "\",\"base_commit_sha\":" + jquote(cp.commit) + ",\"record_id\":\"" + cp.record_id + "\",\"terms\":" + std::to_string(cp.mv.terms.size()) +
-             ",\"angle\":\"pi*coefficient\",\"bounds\":" + bounds + "]}";
-  return c;
-}
-
 // ---------------------------------------------------------------- reference executor (f64, gate by gate)
 typedef std::vector<cd> State;
 struct M2 { cd a, b, c, d; };  // [[a b] [c d]]
@@ -692,8 +667,9 @@ State analytic_scale(int n, Rat a) {
   for (size_t x = 0; x < M; x++) { s[x] = on; s[x + M] = off; }
   return s;
 }
-// capsules: H^n · diag(e^{iΦ(x)}) · H^n |0⟩ by a fast Walsh–Hadamard transform of e^{iΦ(x)}/√N.
-State analytic_capsule(const Circuit& c) {
+// A phase polynomial between Hadamard layers, H^n · diag(e^{iΦ(x)}) · H^n |0⟩ (a source's or a meaning's circuit), by a fast
+// Walsh–Hadamard transform of e^{iΦ(x)}/√N.
+State analytic_walsh(const Circuit& c) {
   const size_t N = (size_t)1 << c.n;
   State v(N);
   for (size_t x = 0; x < N; x++) {
@@ -721,13 +697,12 @@ double max_err32(const float* f, const State& b) {
 }
 
 // ---------------------------------------------------------------- specs and runs
-// A spec (JSON): {"circuit": "pow2_phase" | "pow2_phase_rz" | "pow2_scale" | "capsules" | "program", "n": qubits, "alpha":
-// "p/q" (or a decimal), "batch": items (pow2 circuits: α, α + 1, ...; capsules and program: the first that many, 0 = all),
-// "fuse": true, "capsules": "store" (the set the store last packaged, else the demo's) or "demo", "items": the resident
-// synaptic program's circuits to run ("source", "meaning", "lane", "kernel"; n folds a source's or meaning's blade onto
-// that many wires), "timings": true (false leaves out the timings and error magnitudes, which differ between runs and
+// A spec (JSON): {"circuit": "pow2_phase" | "pow2_phase_rz" | "pow2_scale" | "program", "n": qubits, "alpha": "p/q" (or a
+// decimal), "batch": items (pow2 circuits: α, α + 1, ...; program: the first that many, 0 = all), "fuse": true, "items": the
+// circuits to run ("source", "meaning", "lane", "kernel"; n folds a source's or meaning's blade onto that many wires),
+// "program": whose ("resident": the resident synaptic program, else the demo's; "demo"), "timings": true (false leaves out the timings and error magnitudes, which differ between runs and
 // builds, and keeps the counts, the peak and the pass flags)}.
-struct Spec { std::string circuit = "pow2_phase", capsules = "store", items = "source"; int n = 8, batch = 1; Rat alpha{5, 1}; bool fuse = true, timings = true; };
+struct Spec { std::string circuit = "pow2_phase", items = "source", program = "resident"; int n = 8, batch = 1; Rat alpha{5, 1}; bool fuse = true, timings = true; };
 bool parse_spec(const std::string& s, Spec& sp, std::string& why) {
   Parser p(s);
   J j = p.all();
@@ -737,17 +712,18 @@ bool parse_spec(const std::string& s, Spec& sp, std::string& why) {
   if (j.at("batch").t == 'd') sp.batch = (int)j.at("batch").d;
   if (j.at("fuse").t == 'b') sp.fuse = j.at("fuse").d != 0;
   if (j.at("timings").t == 'b') sp.timings = j.at("timings").d != 0;  // false: no timings or error magnitudes, only what every build agrees on
-  if (j.at("capsules").t == 's') sp.capsules = j.at("capsules").s;  // "store": the last set the store packaged (else the demo's); "demo"
   if (j.at("items").t == 's') sp.items = j.at("items").s;
+  if (j.at("program").t == 's') sp.program = j.at("program").s;  // "resident" (the resident program, else the demo's) or "demo"
+  if (sp.program != "resident" && sp.program != "demo") { why = "program is resident or demo"; return false; }
   if (sp.circuit == "program" && sp.items != "source" && sp.items != "meaning" && sp.items != "lane" && sp.items != "kernel") { why = "items is source, meaning, lane or kernel"; return false; }
   if (j.at("alpha").t == 's' && !rparse(j.at("alpha").s, sp.alpha)) { why = "alpha is not p/q or a decimal"; return false; }
   if (j.at("alpha").t == 'd') sp.alpha = rnorm({(int64_t)j.at("alpha").d, 1});
   if (sp.circuit.rfind("reason.", 0) == 0) return true;  // its qubits and batch come from the kernel and the knowledge (qreason.cpp)
-  if (sp.circuit != "pow2_phase" && sp.circuit != "pow2_phase_rz" && sp.circuit != "pow2_scale" && sp.circuit != "capsules" && sp.circuit != "program") { why = "unknown circuit"; return false; }
+  if (sp.circuit != "pow2_phase" && sp.circuit != "pow2_phase_rz" && sp.circuit != "pow2_scale" && sp.circuit != "program") { why = "unknown circuit"; return false; }
   const int qubits = sp.n + (sp.circuit == "pow2_scale" ? 1 : 0);
   if (sp.n < 1 || qubits > kMaxQubits) { why = "n must be 1 to " + std::to_string(kMaxQubits) + " qubits in all"; return false; }
   if (sp.batch < 0 || sp.batch > 4096) { why = "batch must be 0 to 4096"; return false; }
-  if (sp.circuit != "capsules" && sp.circuit != "program" && sp.batch < 1) sp.batch = 1;
+  if (sp.circuit != "program" && sp.batch < 1) sp.batch = 1;
   return true;
 }
 struct Item { Circuit c; State analytic; uint32_t start = 0; };
@@ -756,22 +732,14 @@ Plan plan_of(const Item& it, bool fuse) { Plan p = compile(it.c, fuse); p.start 
 // "reason.<kernel>.batch" (the live candidates' distinct patterns, one basis state each) and "reason.guard" (guardrail
 // discounts as amplitude products, one item per statement). reason_checked decodes a GPU result and keeps its tables.
 std::vector<Item> reason_items(const Spec& sp);
-// The resident synaptic program's circuits of one kind (src/synaptic.cpp), each with its analytic state, every one on the
-// widest one's wires (the rest idle at |0⟩).
+// The resident synaptic program's circuits of one kind (else the demo program's; src/synaptic.cpp), each with its analytic
+// state, every one on the widest one's wires (the rest idle at |0⟩).
 std::vector<Item> program_items(const Spec& sp);
 std::string reason_checked(const Spec& sp, const float* out, size_t nfloats, double ms, bool pass);
 std::vector<Item> items(const Spec& sp) {
   std::vector<Item> v;
   if (sp.circuit.rfind("reason.", 0) == 0) return reason_items(sp);
   if (sp.circuit == "program") return program_items(sp);
-  if (sp.circuit == "capsules") {
-    std::vector<cap::Capsule> set;
-    if (sp.capsules == "demo") for (auto& x : cap::demo_versions()) set.push_back(cap::build(x.commit, x.time, x.record));
-    else set = cap::working_set();
-    const size_t k = sp.batch ? std::min<size_t>(sp.batch, set.size()) : set.size();
-    for (size_t i = 0; i < k; i++) { Item it; it.c = capsule_circuit(sp.n, set[i]); it.analytic = analytic_capsule(it.c); v.push_back(std::move(it)); }
-    return v;
-  }
   for (int b = 0; b < sp.batch; b++) {
     Rat a = rnorm({sp.alpha.p + (int64_t)b * sp.alpha.q, sp.alpha.q});
     Item it;
@@ -790,7 +758,7 @@ std::string enum_(double x) { if (!std::isfinite(x)) return "null"; char b[40]; 
 // parameters, which must come out as they went in.
 std::string run_json(const Spec& sp) {
   auto its = items(sp);
-  if (its.empty()) return std::string("{\"error\":\"") + (sp.circuit == "program" ? "no circuits (no synaptic program is resident?)" : "no circuits (no capsules?)") + "\"}";
+  if (its.empty()) return "{\"error\":\"no circuits of that kind in the program\"}";
   std::vector<std::string> exact_before;
   for (auto& it : its) exact_before.push_back(exact_json(it.c));
   std::vector<Plan> fused, unfused;
@@ -861,7 +829,7 @@ std::string run_json(const Spec& sp) {
 std::vector<std::string> suite() {
   return {"{\"circuit\":\"pow2_phase\",\"n\":12,\"alpha\":\"1365\"}", "{\"circuit\":\"pow2_phase\",\"n\":12,\"alpha\":\"5461/4\",\"batch\":8}",
           "{\"circuit\":\"pow2_phase_rz\",\"n\":10,\"alpha\":\"683/2\"}", "{\"circuit\":\"pow2_scale\",\"n\":12,\"alpha\":\"3/2\"}",
-          "{\"circuit\":\"capsules\",\"n\":10,\"batch\":0}"};
+          "{\"circuit\":\"program\",\"n\":10,\"batch\":0}"};
 }
 
 // The GPU's result for a spec, checked here: against the f64 reference (and the analytic result) and the f32 emulation.
@@ -902,7 +870,7 @@ std::string g_out;  // backs the exported functions' results
 //   qpu.bench  ""       -> qpu.run of every spec in the suite, with the build's runtime
 //   qpu.gates  spec     -> the first circuit, gate by gate, with each angle's exact form and its reduced float
 //   qpu.wgsl   ""       -> {"wgsl": the kernel source}
-//   qpu.reason options  -> the reasoning passes in the QPU capsule space: parity with the classical reasoner, the kernels'
+//   qpu.reason options  -> the reasoning passes in the QPU space: parity with the classical reasoner, the kernels'
 //                          circuits (synthesis, fusion, tables, batches, errors), products, citations (src/qreason.cpp)
 namespace qr { std::string report(const std::string& arg); }  // src/qreason.cpp
 std::string qpipe_op(const std::string& op, const std::string& arg);  // src/qpipe.cpp: qpu.pipeline*, qpu.telemetry
@@ -929,7 +897,7 @@ std::string qpu_op(const std::string& op, const std::string& arg) {
     for (size_t i = 0; i < its[0].c.g.size(); i++) {
       const Gate& g = its[0].c.g[i];
       o += std::string(i ? "," : "") + "{\"gate\":\"" + kGateNames[g.k] + "\",\"q\":" + std::to_string(g.q) + (g.r >= 0 ? ",\"control\":" + std::to_string(g.r) : "") +
-           (g.k == MCP ? ",\"mask\":\"" + cap::hex64(g.mask) + "\"" : "");
+           (g.k == MCP ? ",\"mask\":\"" + rec::hex64(g.mask) + "\"" : "");
       if (g.k == RX || g.k == RY || g.k == RZ || g.k == P || g.k == CP || g.k == MCP || g.k == GPH)
         o += ",\"angle\":" + jquote(g.a.exact()) + ",\"value\":" + jnum(g.a.value()) + ",\"reduced\":" + jnum(g.a.reduced(g.k == RX || g.k == RY || g.k == RZ ? 2 : 1));
       o += "}";

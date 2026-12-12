@@ -18,12 +18,12 @@
 
 namespace {
 
-// ---- the QPU capsule space (src/qreason.cpp) ----
+// ---- the QPU space (src/qreason.cpp) ----
 // Every reasoning decision below (is a pair an update or a conflict, which type of conflict, is it open, is an edge a
 // retraction, did an owner change, was a claim modified, does a rule bind a statement, does the statement break the bound,
 // did a branch introduce or resolve a finding) is a function of a few bits read off the two records. Each is written once, as
 // a truth function over those bits (the *_rule functions), and called through qr::decide. Classically decide runs the
-// function. While the reasoner runs in the QPU capsule space (qr::table set), decide reads the output decoded from the
+// function. While the reasoner runs in the QPU space (qr::table set), decide reads the output decoded from the
 // kernel's circuit (a fixed-polarity Reed–Muller form fused into H · one diagonal pass · H), run on the fused CPU executor
 // or on the GPU. Guardrail discounts and path strengths are products of factors in [0, 1]: classically multiplied; in the
 // QPU space (qr::amp) read off one amplitude of a product state of Ry rotations with exact angles.
@@ -1785,7 +1785,7 @@ std::string supersessions_json(KB& kb, const std::string& after_arg, const std::
 
 struct Hop { const Edge* edge; std::string from, to; };
 // parent: index of the Reach this path extends; strength: product of the edge strengths along the path (1 when all are explicit).
-double qr_path_product(const std::vector<Hop>& path);  // the QPU capsule space: one qubit per hop (src/qreason.cpp)
+double qr_path_product(const std::vector<Hop>& path);  // the QPU space: one qubit per hop (src/qreason.cpp)
 struct Reach { std::string entity; int depth; std::vector<Hop> path; int parent = -1; double strength = 1; };
 // Level-synchronous BFS. Each level is one fused launch over the frontier, its chunks claimed by the caller and the helper actors;
 // they claim newly reached nodes by compare-exchange-min on an atomic key (frontier position << 32 | adjacency slot) in
@@ -2572,7 +2572,7 @@ void tradeoff_reasons(const Guards& g, const Fact& f, std::vector<Reason>& rs) {
     }
   }
 }
-// In the QPU capsule space: the confidence and every factor as one qubit each, read off one amplitude (src/qreason.cpp).
+// In the QPU space: the confidence and every factor as one qubit each, read off one amplitude (src/qreason.cpp).
 double qr_guard_product(double base, const std::vector<Reason>& rs);
 Qual qualify_now(const Guards& g, const Fact& f) {
   Qual r;
@@ -5538,8 +5538,7 @@ std::string bench(int n) {
 
 // The demo sources and the golden set (golden.cpp, included after this file).
 std::string demo_json();
-// Capsules (src/capsule.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
-std::string capsule_op(const std::string& op, const std::string& arg);
+// Synaptic programs (src/synaptic.cpp) and the QPU simulator (src/qpu.cpp), included after this file.
 std::string synprog_op(const std::string& op, const std::string& arg);  // src/synaptic.cpp
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
@@ -5616,7 +5615,6 @@ std::string reason_impl(std::string op, const std::string& arg) {
     return "{\"facts\":" + std::to_string(kb->facts.size()) + "}";
   }
   if (op == "ingest_batch") return ingest_batch(*kb, arg);
-  if (op.rfind("capsule.", 0) == 0) return capsule_op(op, arg);
   if (op.rfind("synprog.", 0) == 0) return synprog_op(op, arg);
   if (op.rfind("qpu.", 0) == 0) return qpu_op(op, arg);
   if (op == "perf") return perf_json();

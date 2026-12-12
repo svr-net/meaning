@@ -820,12 +820,12 @@ void page_test(Browser& br, const std::string& url) {
         {"migrate refused", m.at("migrateRefused").s.find("a program already") != std::string::npos}, {"reason", yes("reason")}, {"query", m.at("query").d > 0},
         {"cited", m.at("cited").d > 0}, {"fork", m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos}, {"forkParity", m.at("forkParity").t == 'b' && m.at("forkParity").d},
         {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no verbatim text", P.at("verbatim_text").t == 'b' && !P.at("verbatim_text").d},
-        {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("capsule_json_bytes").d}};
+        {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("record_bytes").d}};
     std::string bad;
     for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
     if (!bad.empty()) fail("synaptic programs (" + bad + "): " + page.js("JSON.stringify({...window.__synResult, program: undefined})").s.substr(0, 1500));
     printf("# synaptic: the store's program, %.0f versions: raw source %.0f B, program %.0f B (its records as JSON %.0f B); %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
-           P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("capsule_json_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
+           P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("record_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
   }
   page.click("#syn-store-export");
   page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
@@ -873,7 +873,7 @@ void page_test(Browser& br, const std::string& url) {
         fail("QPU run out of tolerance or unfused: " + jstr(c));
     }
   }
-  page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "capsule", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
+  page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "program", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
   page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
   // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings are stated by the
   // registers of the store's program.
@@ -883,27 +883,27 @@ void page_test(Browser& br, const std::string& url) {
     const J q = page.js("window.__qreason");
     if (q.at("error").t == 's') fail("QPU reasoning: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").at("all").d || !q.at("tables_exact").d || !q.at("batches_exact").d || !q.at("guard").d || !q.at("paths").d ||
-        q.at("kernels").d != 9 || !q.at("provenance").at("all_rehydrated").d)
+        q.at("kernels").d != 9 || !q.at("provenance").at("all_verified").d)
       fail("QPU reasoning: " + jstr(q));
   }
   page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources", "register "});
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
-  // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every capsule, findings rehydrated.
+  // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every statement, findings read back from the masks.
   page.click("#qp-run");
   page.wait("window.__qpipe", 180000, "QPU pipeline");
   {
     const J q = page.js("window.__qpipe");
     if (q.at("error").t == 's') fail("QPU pipeline: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").d || !q.at("classical").d || !q.at("decisions").d || !q.at("hash").d || q.at("plan").at("uploads").d != 1 ||
-        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_rehydrated").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
+        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_verified").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
       fail("QPU pipeline: " + jstr(q));
   }
   page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, rehydrated from the masks",
                           "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
-  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its capsule.
+  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its register.
   page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
   page.click("#qp-run");
   page.wait("window.__qpipe", 180000, "QPU pipeline (adaptive)");

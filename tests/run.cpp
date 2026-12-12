@@ -6,7 +6,7 @@
 #include "reason_test.cpp"
 #include "golden_test.cpp"
 #include "corpus_test.cpp"
-#include "capsule_qpu_test.cpp"
+#include "record_qpu_test.cpp"
 #include "qreason_test.cpp"
 #include "qpipe_test.cpp"
 #include "engine_test.cpp"

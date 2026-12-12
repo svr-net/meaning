@@ -40,7 +40,7 @@
 //
 // Exactness: the classical side stays exact and in C++: the kernels' truth functions, the rule bounds' lexemes and base values,
 // the angles (exp(k ln 2) forms), each capsule's provenance (capsule id, commit, source, record id, line, offset, length).
-// The GPU returns compact indices and flags; findings are rehydrated from them here and cited back to their capsules.
+// The GPU returns compact indices and flags; findings are decoded from them here and cited back to their registers.
 // Memory: amplitudes are capped (a budget, 2^22 by default); a segment larger than what is left reuses the region from the
 // start (its predecessors have been read by then) and a segment larger than the budget runs in chunks of items.
 //
@@ -1138,8 +1138,8 @@ const size_t kMemoMax = 8192;
 void memo_clear() { g_memo.clear(); }
 size_t memo_size() { return g_memo.size(); }
 
-// The register (2.0) or capsule a statement belongs to: its id (and a capsule's record id), and a hash of what identifies the statement.
-uint64_t capsule_hash(const Fact* f) {
+// A hash of what identifies a statement: its source, version, id and text.
+uint64_t statement_hash(const Fact* f) {
   if (!f) return 0;
   uint64_t h = 1469598103934665603ULL;
   for (const std::string* x : {&f->source.str(), &f->commit.str(), &f->id, &f->text}) h = fnv(h, *x);
@@ -1147,18 +1147,12 @@ uint64_t capsule_hash(const Fact* f) {
 }
 std::string prov_link(const Fact* f) {
   if (!f) return "null";
-  std::string o = "{\"statement_id\":" + jquote(f->id) + ",\"source_id\":" + jquote(f->source) + ",\"commit_sha\":" + jquote(f->commit);
+  const std::string o = "{\"statement_id\":" + jquote(f->id) + ",\"source_id\":" + jquote(f->source) + ",\"commit_sha\":" + jquote(f->commit);
   std::string rj;
   bool verified = false;
-  if (qr::register_citer && qr::register_citer(f->source, f->commit, f->id, f->feat ? f->text : "#" + word_hash(f->text), rj, verified)) {
-    Parser p(rj);
-    return o + ",\"register_id\":" + jquote(p.all().at("register_id").s) + ",\"capsule_id\":null,\"record_id\":null}";
-  }
-  const auto& idx = qr::capsule_index();
-  auto it = idx.find(f->source + "\x1f" + f->commit);
-  if (it != idx.end()) o += ",\"capsule_id\":" + jquote(it->second.id) + ",\"record_id\":" + jquote(it->second.record_id);
-  else o += ",\"capsule_id\":null,\"record_id\":null";
-  return o + "}";
+  if (!qr::cite_register(f->source, f->commit, f->id, f->feat ? f->text : "#" + word_hash(f->text), rj, verified)) return o + ",\"register_id\":null}";
+  Parser p(rj);
+  return o + ",\"register_id\":" + jquote(p.all().at("register_id").s) + "}";
 }
 void trace(Adapt& A, const std::string& rule, const std::string& json) {
   A.by_rule[rule]++;
@@ -1265,7 +1259,7 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
       }
     }
     const uint32_t pass_mask = (g.branch == 0 ? 1u : 2u) | (fused ? 4u : 0u);
-    const MemoKey key{capsule_hash(g.f), ph, L.n_eff, L.alpha_eff, pass_mask};
+    const MemoKey key{statement_hash(g.f), ph, L.n_eff, L.alpha_eff, pass_mask};
     std::shared_ptr<const LaneCircuit> lc;
     if (auto it = g_memo.find(key); it != g_memo.end()) lc = it->second;
     if (lc) A.hits++;
@@ -2191,7 +2185,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
             ",\"hops\":" + ((w[B.mask_off + drops[j].cap] & M_REACHED) ? std::to_string(w[B.mask_off + drops[j].cap] >> 16 & 15) : "null") + "}";
     out += ",\"lanes\":{\"updates\":" + u + "],\"conflicts\":" + c + "],\"breaches\":" + br + "],\"invalidated\":" + iv + "]}";
   }
-  // Findings, rehydrated from the masks and cited back to their capsules.
+  // Findings, decoded from the masks and cited back to their registers.
   const uint32_t order[] = {M_INTRODUCED, M_DEFINITE, M_OPEN, M_INVALIDATED, M_SUPERSEDED, M_POSSIBLE, M_RULE_BREACHED, M_CONTEXT, M_RESOLVES, M_DISCOUNTED, M_REACHED};
   std::vector<uint32_t> pick;
   std::set<uint32_t> seen;
@@ -2199,19 +2193,19 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
     for (uint32_t i = 0; i < B.caps.size() && (int)pick.size() < o.citations; i++)
       if ((w[B.mask_off + i] & bit) && seen.insert(i).second) pick.push_back(i);
   std::string fs = "[";
-  size_t linked = 0, rehyd = 0;
+  size_t linked = 0, verified = 0;
   for (size_t j = 0; j < pick.size(); j++) {
     const uint32_t i = pick[j], m = w[B.mask_off + i];
     const auto c = qr::cite(*B.caps[i].f);
-    linked += c.linked; rehyd += c.rehydrated;
+    linked += c.linked; verified += c.verified;
     std::string conf = "null";
     for (size_t g = 0; g < B.guards.size(); g++)
       if (B.guards[g].cap == i && B.guards[g].branch == 0) conf = qpu::fnum(qr::round3(std::ldexp((double)bitsf(w[B.obs_off + 2 * g]), (int)w[B.obs_off + 2 * g + 1])), 3);
     fs += std::string(j ? "," : "") + "{\"capsule\":" + std::to_string(i) + ",\"branch\":\"" + (B.caps[i].branch ? "branch" : "main") + "\",\"flags\":" + flag_list(m) +
           ",\"hops\":" + ((m & M_REACHED) ? std::to_string(m >> 16 & 15) : "null") + ",\"confidence\":" + conf + ",\"cite\":" + c.json + "}";
   }
-  out += ",\"findings\":" + fs + "],\"provenance\":{\"cited\":" + std::to_string(pick.size()) + ",\"linked\":" + std::to_string(linked) + ",\"rehydrated\":" + std::to_string(rehyd) +
-         ",\"all_rehydrated\":" + (linked == rehyd ? "true" : "false") + "}";
+  out += ",\"findings\":" + fs + "],\"provenance\":{\"cited\":" + std::to_string(pick.size()) + ",\"linked\":" + std::to_string(linked) + ",\"verified\":" + std::to_string(verified) +
+         ",\"all_verified\":" + (linked == verified ? "true" : "false") + "}";
   out += ",\"acceptance\":{\"zero_mid_pipeline_host_syncs\":true,\"single_upload_single_readback\":true,\"classical_parity\":" + std::string(!classical.mism && !dm ? "true" : "false") +
          (gpu_work ? ",\"webgpu_cpu_parity\":" + std::string(gpu_cpu ? "true" : "false") : std::string()) + "}";
   return out + "}";

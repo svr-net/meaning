@@ -1,7 +1,7 @@
 // Performance benchmark of the engine on deterministic synthetic corpora (not part of `make test`). Built natively by
 // `make bench` and to WebAssembly by build.sh (tests/bench.html, run in Chromium by tests/driver).
 //   bench [docs=400]
-// Two workloads, then the QPU and capsules:
+// Two workloads, then the QPU and the demo's program:
 //   notes: engineering notes (dependency chains, caveats, rules, figures, conflicting values) through ingest_batch, then the
 //          heavy ops once each; per-op times come from the reasoner's own perf counters.
 //   page:  the page's reasoning panels over a random corpus: analyze every document, ingest it, then ask every panel's question
@@ -138,9 +138,9 @@ void page(int n) {
 }
 // The QPU (src/qpu.cpp): the suite's circuits on 2^n = exp(n ln 2), unfused and fused/batched on the CPU: gates and passes,
 // times, throughput, and errors against the f64 reference and the analytic result (f64 and the GPU plan's f32 emulation).
-// Then the capsule codec (src/capsule.cpp) over the demo's versions. The digest covers only what every build must agree on
+// Then the demo's synaptic program, compiled and loaded. The digest covers only what every build must agree on
 // (counts, sizes, peaks and pass flags), not timings or error magnitudes.
-void qpu_capsules() {
+void qpu_program() {
   std::string det;
   J b = Parser(R("qpu.bench")).all();
   printf("qpu: backend %s, %s, simd %s, %s workers\n", b.at("backend").s.c_str(), b.at("build").s.c_str(), b.at("simd").s.c_str(), jnum(b.at("workers").d).c_str());
@@ -158,28 +158,24 @@ void qpu_capsules() {
       det += jstr(r.at(k)) + " ";
     det += "\n";
   }
-  // The capsule codec: every demo version encoded and decoded (verified) both ways, repeated.
-  const auto vs = cap::demo_versions();
-  const int reps = 20;
-  size_t rec = 0, jb = 0, wb = 0;
-  std::vector<std::string> js, ws;
+  // The demo's program: compiled (synaptic-compact) and loaded back, repeated.
+  const auto vs = mm::demo_versions();
+  const int reps = 5;
+  size_t rec = 0;
+  for (auto& v : vs) rec += v.record.size();
+  syn::Opt o;
+  o.profile = syn::COMPACT;
+  std::string wire;
   double t = now_ms();
-  for (int k = 0; k < reps; k++) { js.clear(); for (auto& v : vs) js.push_back(cap::to_json(cap::build(v.commit, v.time, v.record))); }
-  const double enc_json = (now_ms() - t) / reps;
-  t = now_ms();
-  for (int k = 0; k < reps; k++) { ws.clear(); for (auto& v : vs) ws.push_back(cap::to_wire(cap::build(v.commit, v.time, v.record))); }
-  const double enc_wire = (now_ms() - t) / reps;
+  for (int k = 0; k < reps; k++) wire = syn::compile(vs, o).wire;
+  const double compile_ms = (now_ms() - t) / reps;
   size_t ok = 0;
   t = now_ms();
-  for (int k = 0; k < reps; k++) for (auto& x : js) { cap::Capsule c; std::string why; ok += cap::verify_json(x, c, why); }
-  const double dec_json = (now_ms() - t) / reps;
-  t = now_ms();
-  for (int k = 0; k < reps; k++) for (auto& x : ws) { cap::Capsule c; std::string why; ok += cap::verify_wire(x, c, why); }
-  const double dec_wire = (now_ms() - t) / reps;
-  for (size_t i = 0; i < vs.size(); i++) { rec += vs[i].record.size(); jb += js[i].size(); wb += ws[i].size(); det += js[i].substr(0, 64) + " " + std::to_string(ws[i].size()) + "\n"; }
-  printf("capsules: %zu versions, %zu record bytes; JSON %zu bytes, wire %zu (%.0f%%); verified %zu/%zu\n", vs.size(), rec, jb, wb, 100.0 * wb / rec, ok, 2 * reps * vs.size());
-  printf("  encode  JSON %7.2f ms  wire %7.2f ms   (all versions)\n  decode  JSON %7.2f ms  wire %7.2f ms   (verified: rebuilt from the record and compared)\n",
-         enc_json, enc_wire, dec_json, dec_wire);
+  for (int k = 0; k < reps; k++) { syn::Shape sh; std::string why; ok += syn::shape_of(wire, sh, why); }
+  const double load_ms = (now_ms() - t) / reps;
+  det += std::to_string(wire.size()) + "\n";
+  printf("program: %zu versions, %zu record bytes as a %zu-byte program (%.0f%%); loaded %zu/%d\n", vs.size(), rec, wire.size(), 100.0 * wire.size() / rec, ok, reps);
+  printf("  compile %7.2f ms  load %7.2f ms   (all versions)\n", compile_ms, load_ms);
   printf("# qpu digest: %s\n", hash(det).c_str());
 }
 // Reasoning in the QPU space (src/qreason.cpp) over the bench corpus: each pass classically and with its decisions read off
@@ -190,11 +186,11 @@ void qreason() {
   Parser p(out);
   J r = p.all();
   std::string det;
-  printf("qpu reasoning: backend %s; parity %s/%s passes, %s/%s ops; tables %s, batches %s; guardrail products %s (max_abs_err %.1e), paths %s (%.1e); cited %s, linked to capsules %s, rehydrated %s\n",
+  printf("qpu reasoning: backend %s; parity %s/%s passes, %s/%s ops; tables %s, batches %s; guardrail products %s (max_abs_err %.1e), paths %s (%.1e); cited %s, linked to registers %s, verified %s\n",
          r.at("backend").s.c_str(), jnum(r.at("parity").at("passes_agree").d).c_str(), jnum(r.at("parity").at("passes").d).c_str(), jnum(r.at("parity").at("ops_agree").d).c_str(),
          jnum(r.at("parity").at("ops").d).c_str(), r.at("tables_exact").d ? "exact" : "MISMATCH", r.at("batches_exact").d ? "exact" : "MISMATCH", jnum(r.at("guard").at("products").d).c_str(),
          r.at("guard").at("max_abs_err").d, jnum(r.at("paths").at("products").d).c_str(), r.at("paths").at("max_abs_err").d, jnum(r.at("provenance").at("cited").d).c_str(),
-         jnum(r.at("provenance").at("linked").d).c_str(), jnum(r.at("provenance").at("rehydrated").d).c_str());
+         jnum(r.at("provenance").at("linked").d).c_str(), jnum(r.at("provenance").at("verified").d).c_str());
   printf("  %-16s %4s %6s %12s %9s\n", "pass", "ops", "agree", "classical ms", "qpu ms");
   for (auto& x : r.at("passes").a) {
     printf("  %-16s %4zu %6s %12.2f %9.2f\n", x.at("pass").s.c_str(), x.at("ops").a.size(), jnum(x.at("agree").d).c_str(), x.at("ms").at("classical").d, x.at("ms").at("qpu").d);
@@ -272,7 +268,7 @@ int main(int argc, char** argv) {
   if (n < 2) n = 2;
   notes(n);
   page(n);
-  qpu_capsules();
+  qpu_program();
   qreason();
   pipeline();
   return 0;

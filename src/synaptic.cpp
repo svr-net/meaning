@@ -332,12 +332,12 @@ bool is_frame_token(const std::string& f) {
   for (size_t i = 1; i < 17; i++) if (!((f[i] >= '0' && f[i] <= '9') || (f[i] >= 'a' && f[i] <= 'f'))) return false;
   return true;
 }
-std::string frame_key(const std::string& f) { return is_frame_token(f) ? f : "#" + cap::sha1_hex(f).substr(0, 16); }
+std::string frame_key(const std::string& f) { return is_frame_token(f) ? f : "#" + rec::sha1_hex(f).substr(0, 16); }
 std::string frame_compact(const std::string& f) { return f.size() <= 17 ? f : frame_key(f); }
 std::string frame_id(const Ins& h) {
   std::string k;
   for (size_t i = 0; i < (size_t)h.n[1]; i++) k += h.s[6 + i] + "\x1f";
-  return cap::sha1_hex(h.s[2] + "\x1f" + frame_key(h.s[3])).substr(0, 8) + cap::sha1_hex(k).substr(0, 8);
+  return rec::sha1_hex(h.s[2] + "\x1f" + frame_key(h.s[3])).substr(0, 8) + rec::sha1_hex(k).substr(0, 8);
 }
 // An item's key: what it is, so the same thing at the next commit has the same key. Sources are keyed by the commit that
 // added them (ordinal, then their place in it), so the state's order is the history's.
@@ -626,7 +626,7 @@ class StrPool {
     const size_t a = off_[i], b = i + 1 < off_.size() ? off_[i + 1] : bytes_.size();
     return std::string_view(bytes_.data() + a, b - a);
   }
-  static size_t hash(std::string_view x) { return (size_t)cap::fnv64(x.data(), x.size()); }
+  static size_t hash(std::string_view x) { return (size_t)rec::fnv64(x.data(), x.size()); }
   void insert(uint32_t i) {
     size_t h = hash(str(i)) & (table_.size() - 1);
     while (table_[h] != kEmpty) h = (h + 1) & (table_.size() - 1);
@@ -634,11 +634,11 @@ class StrPool {
   }
 };
 // A statement table as the writer writes it: its lex tree, when writing the tree back gives its bytes (else its bytes).
-struct ParsedTable { cap::Lex lx; cap::LNode root; bool ok = false; };
+struct ParsedTable { rec::Lex lx; rec::LNode root; bool ok = false; };
 void parse_table(const std::string& b, ParsedTable& q) {
-  cap::LParser ps(b, q.lx);
+  rec::LParser ps(b, q.lx);
   q.ok = ps.all(q.root);
-  if (q.ok) { std::string back; cap::lwrite(q.root, q.lx, back); q.ok = back == b; }
+  if (q.ok) { std::string back; rec::lwrite(q.root, q.lx, back); q.ok = back == b; }
 }
 bool tabled(const Ins& x) {  // an op with a statement table among its operands
   const OpDef* d = def_of(x.op);
@@ -655,7 +655,7 @@ struct Writer {
   StrPool uses;                                     // counting: each string's uses in the segment
   bool counting = true;
   Regs rg;
-  cap::Out o;
+  rec::Out o;
   size_t sets = 0;  // register ops written
   size_t derived_entries = 0;  // meaning_ids not written
   std::unordered_set<std::string> derived;   // the segment's derived meaning_ids
@@ -688,7 +688,7 @@ struct Writer {
     str(v);
     cur = v; has = true;
   }
-  void tree(const cap::LNode& n, const cap::Lex& lx) {
+  void tree(const rec::LNode& n, const rec::Lex& lx) {
     switch (n.t) {
       case 'n': o.b += (char)0; return;
       case 'T': o.b += (char)1; return;
@@ -749,11 +749,11 @@ struct Writer {
             else { o.b += (char)7; o.bytes(x.b); }
             break;
           }
-          cap::Lex lx;
-          cap::LNode root;
-          cap::LParser ps(x.b, lx);
+          rec::Lex lx;
+          rec::LNode root;
+          rec::LParser ps(x.b, lx);
           bool tree_ok = ps.all(root);
-          if (tree_ok) { std::string back; cap::lwrite(root, lx, back); tree_ok = back == x.b; }
+          if (tree_ok) { std::string back; rec::lwrite(root, lx, back); tree_ok = back == x.b; }
           if (tree_ok) tree(root, lx);
           else { o.b += (char)7; o.bytes(x.b); }
           break;
@@ -935,7 +935,7 @@ struct Writer {
   std::string body(const std::vector<Ins>& v) {
     std::string b = write_body(v);
     // The segment's scratch: none of it is read once its body is written, and a long branch would carry the largest one.
-    o = cap::Out();
+    o = rec::Out();
     rg = Regs();
     std::vector<std::string>().swap(added);
     uses = StrPool();
@@ -963,7 +963,7 @@ struct Writer {
       base = n;
       added.clear();
       counting = false;
-      o = cap::Out();
+      o = rec::Out();
       rg = Regs();
       sets = 0;
       ins_all(v);
@@ -972,7 +972,7 @@ struct Writer {
     counting = true;
     uses = StrPool();
     rg = Regs();
-    o = cap::Out();
+    o = rec::Out();
     ins_all(v);
     std::vector<std::pair<std::string_view, uint32_t>> own;  // the segment's new strings (views into uses)
     for (size_t i = 0; i < uses.size(); i++) if (!slot.count(uses.key(i))) own.push_back({uses.key(i), uses.value(i)});
@@ -983,10 +983,10 @@ struct Writer {
     own = {};
     uses = StrPool();
     counting = false;
-    o = cap::Out();
+    o = rec::Out();
     rg = Regs();
     sets = 0;
-    cap::Out h;
+    rec::Out h;
     h.u(added.size());
     for (auto& s : added) {
       if (derived.count(s)) { h.u(1); derived_entries++; }
@@ -1021,7 +1021,7 @@ struct Reader {
   int version = 0;                // the header's format: 4 heads a source with its register, 1 to 3 with a capsule's head
   std::vector<std::string> pool;  // every segment's strings so far
   Regs rg;
-  cap::In* in = nullptr;
+  rec::In* in = nullptr;
   std::string why;
   size_t sets = 0, derived = 0;
   Circuits circ;         // the program's circuits so far
@@ -1268,7 +1268,7 @@ struct Reader {
   }
   // A segment's body: its strings join the pool, then its ops.
   bool body(const std::string& b, std::vector<Ins>& out) {
-    cap::In i(b);
+    rec::In i(b);
     in = &i;
     rg = Regs();
     pend.clear();
@@ -1422,7 +1422,7 @@ uint64_t chain(uint64_t prev, const std::string& body) { std::string s; put64(s,
 // One segment's frame. dict: the previous bodies' tail (the DEFLATE dictionary).
 std::string segment(int kind, const std::string& body, uint64_t prev, bool deflate, const std::string& dict) {
   const std::string payload = deflate ? mm::z::deflate_dict(dict, body) : body;
-  cap::Out o;
+  rec::Out o;
   o.b += (char)0x53;
   o.b += (char)kind;
   o.u(body.size());
@@ -1440,7 +1440,7 @@ uint64_t chain4(uint64_t prev, const std::string& body, const std::string& sbody
 // A format 4 segment from its parts as stored (payload, spayload: the bodies, deflated or not) and its chain digest.
 std::string segment4_of(int kind, const std::string& body, const std::string& payload, const std::string& sbody, const std::string& spayload, size_t splice,
                         uint64_t digest) {
-  cap::Out o;
+  rec::Out o;
   o.b += (char)0x53;
   o.b += (char)kind;
   o.u(body.size());
@@ -1490,7 +1490,7 @@ struct DirRun {
 };
 // The run's body without its signature: what the signature covers.
 std::string dir_content(const DirRun& r) {
-  cap::Out o;
+  rec::Out o;
   o.bytes(r.version);
   o.u(r.entries.size());
   for (auto& e : r.entries) {
@@ -1511,7 +1511,7 @@ std::string dir_content(const DirRun& r) {
 std::string dir_body(const DirRun& r) {
   std::string b = dir_content(r);
   if (!r.block.has) return b;
-  cap::Out o;
+  rec::Out o;
   o.u(r.block.sig.empty() ? 0 : 1);
   if (!r.block.sig.empty()) o.b += r.block.signer + r.block.sig;
   return b + o.b;
@@ -1519,7 +1519,7 @@ std::string dir_body(const DirRun& r) {
 // What a run's signature signs.
 std::string dir_signed(const DirRun& r) { return "meaning directory run\n" + crypto::sha256(dir_content(r)); }
 bool dir_run_of(const std::string& body, DirRun& r) {
-  cap::In in(body);
+  rec::In in(body);
   r = DirRun();
   r.version = in.bytes();
   const uint64_t n = in.u();
@@ -1580,7 +1580,7 @@ bool dir_frames(const std::string& w, std::string& why, const std::function<bool
   for (size_t at = 12; at < w.size();) {
     const std::string n = "directory run " + std::to_string(at);
     if ((unsigned char)w[at] != 0x53 || at + 2 > w.size() || (unsigned char)w[at + 1] != SEG_KEYS) { why = n + ": bad run tag"; return false; }
-    cap::In in(w, at + 2);
+    rec::In in(w, at + 2);
     const uint64_t blen = in.u(), plen = in.u(), splice = in.u(), sblen = in.u(), splen = in.u();
     if (!in.ok || splice || sblen || splen || blen > (uint64_t)256 << 20 || in.i + 8 + plen + 4 > w.size()) { why = n + ": bad run header"; return false; }
     const size_t end = in.i + 8 + (size_t)plen + 4;
@@ -1739,7 +1739,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     Seg s;
     s.at = at;
     s.kind = (unsigned char)w[at + 1];
-    cap::In in(w, at + 2);
+    rec::In in(w, at + 2);
     const uint64_t blen = in.u(), plen = in.u();
     uint64_t splice = 0, sblen = 0, splen = 0;
     if (two) { splice = in.u(); sblen = in.u(); splen = in.u(); }
@@ -1847,14 +1847,14 @@ int routing_of(int n_raw, uint64_t active, const Caps& caps) {
 }
 // An exact decimal as the nearest double (IEEE division and multiplication by exact powers of ten round once, the same on
 // every platform).
-double dec_value(const cap::Dec& d) {
+double dec_value(const rec::Dec& d) {
   static const double p10[23] = {1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
   if (d.e >= 0 && d.e <= 22) return (double)d.m * p10[d.e];
   if (d.e < 0 && d.e >= -22) return (double)d.m / p10[-d.e];
   return strtod((std::to_string(d.m) + "e" + std::to_string(d.e)).c_str(), nullptr);
 }
 struct CapsuleParams { int n_raw = 0, n_eff = 2, alpha = 0, routing = R_DENSE; uint64_t active = 0; };
-CapsuleParams capsule_params(const cap::MV& mv, const Caps& caps) {
+CapsuleParams capsule_params(const rec::MV& mv, const Caps& caps) {
   CapsuleParams p;
   p.n_raw = (int)mv.basis.size();
   p.active = mv.terms.size();
@@ -1870,18 +1870,18 @@ CapsuleParams capsule_params(const cap::MV& mv, const Caps& caps) {
 // ---------------------------------------------------------------- sources: the stored item and its derived body
 // A source's sparse ECGA multivector (what synaptic-compact stores and lossless-full derives on load): BASIS, then each
 // BLADE_ADD (ascending masks).
-std::vector<Ins> source_blades(const cap::MV& mv, const std::string& record) {
+std::vector<Ins> source_blades(const rec::MV& mv, const std::string& record) {
   std::vector<Ins> v;
-  cap::Lex lx;
-  cap::LNode root;
-  cap::LParser p(record, lx);
+  rec::Lex lx;
+  rec::LNode root;
+  rec::LParser p(record, lx);
   const bool ok = p.all(root) && root.t == 'o';
   Ins basis = mk(BASIS);
   basis.n.push_back((int64_t)(mv.basis.empty() ? 0 : mv.basis.size() - 1));
   for (size_t i = 1; i < mv.basis.size(); i++) basis.s.push_back(mv.basis[i]);
   basis.n.push_back(mv.truncated);
   basis.n.push_back(mv.inexact);
-  basis.s.push_back(ok ? cap::lexeme(cap::member(cap::member(&root, lx, "source"), lx, "hash"), lx) : "");
+  basis.s.push_back(ok ? rec::lexeme(rec::member(rec::member(&root, lx, "source"), lx, "hash"), lx) : "");
   v.push_back(basis);
   for (auto& t : mv.terms) v.push_back(mk(BLADE_ADD, {}, {(int64_t)t.mask, t.c.m, t.c.e}));
   return v;
@@ -1898,7 +1898,7 @@ int64_t span_hash(const std::string& source, bool has_source, int64_t off, int64
   if (!has_source || off < 0 || len < 0 || (size_t)(off + len) > source.size()) return 0;
   return (int64_t)mm::fnv32(source.substr((size_t)off, (size_t)len));
 }
-std::vector<Stmt> source_statements(const std::vector<cap::Prov>& prov, const std::string& source, bool has_source) {
+std::vector<Stmt> source_statements(const std::vector<rec::Prov>& prov, const std::string& source, bool has_source) {
   std::vector<Stmt> v;
   for (auto& pv : prov) {
     Stmt s;
@@ -1913,9 +1913,9 @@ std::vector<Stmt> source_statements(const std::vector<cap::Prov>& prov, const st
 // when the program is compiled from a record alone), the analyzer and schema that read it, its circuit's parameters, and the
 // source's bytes and lines (the record's own count). Formats 1 to 3 wrote a capsule's head, with the record's git blob id.
 const std::string kNoSha1(40, '0');
-Ins source_head(const cap::Analysis& a, const std::string& commit, long long time, const std::string& sha1, const std::string& record, int version, const Caps& caps) {
+Ins source_head(const rec::Analysis& a, const std::string& commit, long long time, const std::string& sha1, const std::string& record, int version, const Caps& caps) {
   const CapsuleParams p = capsule_params(a.mv, caps);
-  if (version < 4) return mk(GROUP_INIT, {a.source, commit, a.workspace, cap::git_blob_id(record), a.analyzer, a.schema}, {G_SOURCE, time, p.n_raw, p.n_eff, p.alpha, p.routing});
+  if (version < 4) return mk(GROUP_INIT, {a.source, commit, a.workspace, rec::git_blob_id(record), a.analyzer, a.schema}, {G_SOURCE, time, p.n_raw, p.n_eff, p.alpha, p.routing});
   Parser pr(record);
   const J r = pr.all();
   const J& src = r.at("source");
@@ -1924,7 +1924,7 @@ Ins source_head(const cap::Analysis& a, const std::string& commit, long long tim
 }
 // A register's id: its place in the history and the source it read (a capsule's id was the record's).
 std::string register_id(const std::string& commit, long long time, const std::string& ws, const std::string& ref, const std::string& sha1) {
-  return cap::sha1_hex("register\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + ref + "\n" + sha1).substr(0, 16);
+  return rec::sha1_hex("register\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + ref + "\n" + sha1).substr(0, 16);
 }
 // A source's statement table (format 4, synaptic-compact): its record without the statements' text (mm::textless_record),
 // written as the record codec writes it, so it goes on the wire as a tree of pool lexemes.
@@ -1946,10 +1946,10 @@ std::string statement_table(const std::string& record) {
   }
   const std::string t = jstr(r);
   std::string back;
-  cap::Lex lx;
-  cap::LNode root;
-  cap::LParser ps(t, lx);
-  if (ps.all(root)) { cap::lwrite(root, lx, back); return back; }
+  rec::Lex lx;
+  rec::LNode root;
+  rec::LParser ps(t, lx);
+  if (ps.all(root)) { rec::lwrite(root, lx, back); return back; }
   return t;
 }
 // The skeleton keys of a record's statements, in the order the knowledge adds them (what a diff removed, then the claims,
@@ -1981,21 +1981,22 @@ struct Opt {
 // From format 4 the knowledge is the records' statement tables (no text), as a program read back without its text states it.
 // prepared: what the knowledge reads of it, parsed off the caller (its statement table or record, and from format 4 its
 // statements' skeleton keys), so adding it is all that runs in order.
-struct CapsuleIn {
+struct SourceIn {
   Item item;
   std::string record, table;
-  size_t json = 0, wire = 0, statements = 0;
+  size_t statements = 0;
   bool prepared = false;
   J known;
   std::vector<std::string> keys;
 };
-CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
-  CapsuleIn k;
+SourceIn source_in(const mm::Version& x, const Opt& opt) {
+  SourceIn k;
   const std::string again = x.has_source && (opt.profile == LOSSLESS || x.record.empty()) ? analyze_impl(x.source, x.ref) : "";
   k.record = x.record.empty() ? again : x.record;
-  const cap::Analysis a = cap::analysis_of(k.record);
+  const rec::Analysis a = rec::analysis_of(k.record);
+  k.statements = a.prov.size();
   if (opt.version >= 4) k.table = statement_table(k.record);
-  k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? cap::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
+  k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? rec::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
   if (opt.profile == LOSSLESS) {
     if (x.has_source) k.item.ops.push_back(mk(SRC, {}, {}, x.source));
     if (!x.has_source || again != k.record) k.item.ops.push_back(mk(REC, {}, {}, k.record));  // re-analysis would not give its bytes
@@ -2009,7 +2010,7 @@ CapsuleIn capsule_in(const mm::Version& x, const Opt& opt) {
 // derived). A register (format 4) is checked by its source's SHA-1, bytes and lines; a capsule's head (formats 1 to 3) by its
 // record id.
 struct Rehydrated {
-  std::string ref, commit, workspace, analyzer, record_id, sha1, capsule_id, source, record;  // capsule_id: the register's id (format 4)
+  std::string ref, commit, workspace, analyzer, record_id, sha1, reg_id, source, record;  // reg_id: the register's id (formats 1 to 3: the id 1.x gave the source)
   std::string table;  // its statement table (format 4, synaptic-compact; lossless-full: made from its record)
   long long time = 0;
   int64_t bytes = -1, lines = -1;
@@ -2021,8 +2022,8 @@ bool rehydrate(const Item& it, Rehydrated& r, std::vector<Ins>& body, bool lossl
   r = Rehydrated();
   r.reg = is_register(h);
   r.ref = mm::unlex(h.s[0]); r.commit = h.s[1]; r.workspace = h.s[2]; r.analyzer = h.s[4]; r.time = h.n[1];
-  if (r.reg) { r.sha1 = h.s[3]; r.bytes = h.n[6]; r.lines = h.n[7]; r.capsule_id = register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]); }
-  else { r.record_id = h.s[3]; r.capsule_id = mm::capsule_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]); }
+  if (r.reg) { r.sha1 = h.s[3]; r.bytes = h.n[6]; r.lines = h.n[7]; r.reg_id = register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]); }
+  else { r.record_id = h.s[3]; r.reg_id = mm::v1_source_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]); }
   bool stored_record = false;
   body.clear();
   for (size_t j = 1; j < it.ops.size(); j++) {
@@ -2033,16 +2034,16 @@ bool rehydrate(const Item& it, Rehydrated& r, std::vector<Ins>& body, bool lossl
     else body.push_back(x);
   }
   if (!lossless) return true;
-  const std::string what = (r.reg ? "register " : "capsule ") + r.capsule_id + " (" + r.ref + ")";
-  if (r.reg && r.has_source && cap::sha1_hex(r.source) != r.sha1) { why = what + ": its source does not match its SHA-1"; return false; }
+  const std::string what = "register " + r.reg_id + " (" + r.ref + ")";
+  if (r.reg && r.has_source && rec::sha1_hex(r.source) != r.sha1) { why = what + ": its source does not match its SHA-1"; return false; }
   if (!r.has_record && r.has_source) { r.record = analyze_impl(r.source, r.ref); r.has_record = true; }
   if (!r.has_record) { why = what + ": it has neither source nor record"; return false; }
-  if (!r.reg && cap::git_blob_id(r.record) != r.record_id) {
+  if (!r.reg && rec::git_blob_id(r.record) != r.record_id) {
     why = what + ": " + (stored_record ? "its record does not match its record_id" :
           "re-analysing its source does not give its record (record_id " + r.record_id + "); this build's analyzer is " + kAnalyzerVersion);
     return false;
   }
-  const cap::Analysis a = cap::analysis_of(r.record);
+  const rec::Analysis a = rec::analysis_of(r.record);
   if (r.reg && !stored_record && a.analyzer != h.s[4]) {
     why = what + ": re-analysing its source does not give its record (it was read by analyzer " + h.s[4] + "); this build's analyzer is " + kAnalyzerVersion;
     return false;
@@ -2188,7 +2189,7 @@ MeaningIR meaning_ir(const KB& kb, const Fact& f) {
   std::sort(m.extras.begin(), m.extras.end());
   m.extras.erase(std::unique(m.extras.begin(), m.extras.end()), m.extras.end());
   m.n_eff = n_eff_of(m.ents.size() + m.qty.size() + m.scope.size() + 1);
-  m.id = cap::sha1_hex(ir_text(m));
+  m.id = rec::sha1_hex(ir_text(m));
   return m;
 }
 // The same invariants read back from a GROUP_INIT (kind meaning) and its BOUNDs: what the VM rehashes.
@@ -2230,9 +2231,9 @@ std::string derived_id(const std::vector<Ins>& ops, size_t a, size_t b) {
     if (h.n.size() < 4 || h.s.size() != 6 + (size_t)h.n[1] + (size_t)h.n[2]) return "";
     Item it;
     it.ops.assign(ops.begin() + (long)a, ops.begin() + (long)b);
-    return cap::sha1_hex(ir_text(ir_of(it)));
+    return rec::sha1_hex(ir_text(ir_of(it)));
   }
-  if (h.op == SYN_LINK && !h.n.empty() && h.s.size() == 7 + (size_t)h.n[0]) return cap::sha1_hex(relation_ir(h));
+  if (h.op == SYN_LINK && !h.n.empty() && h.s.size() == 7 + (size_t)h.n[0]) return rec::sha1_hex(relation_ir(h));
   return "";
 }
 // Two different invariants with one SHA-1 meaning_id: never seen, and never merged. The engine is built without exceptions
@@ -2316,7 +2317,7 @@ struct Meanings {
   std::vector<std::pair<uint64_t, uint32_t>> fact_ids, edge_ids;  // (hash of the statement id, index), sorted
   const std::string& of_fact(size_t i) const { return ids[fact[i]]; }
 };
-uint64_t id_hash(const std::string& s) { return cap::fnv64(s.data(), s.size()); }
+uint64_t id_hash(const std::string& s) { return rec::fnv64(s.data(), s.size()); }
 std::string mid_of(const Meanings& m, const std::string& id) {
   const uint64_t h = id_hash(id);
   auto last = [&](const std::vector<std::pair<uint64_t, uint32_t>>& v, auto same) -> long {
@@ -2328,7 +2329,7 @@ std::string mid_of(const Meanings& m, const std::string& id) {
   if (e >= 0) return m.edge[(size_t)e];
   const long f = last(m.fact_ids, [&](uint32_t i) { return m.kb->facts[i].id == id; });
   if (f >= 0) return m.of_fact((size_t)f);
-  return cap::sha1_hex("unmapped/1\n" + id);
+  return rec::sha1_hex("unmapped/1\n" + id);
 }
 struct Reasoning {
   std::vector<std::string> roots;
@@ -2581,7 +2582,7 @@ Meanings meaning_items(const KB& kb, const Ledger& led, const Emit& v, FollowIn*
   std::map<std::string, std::pair<size_t, std::vector<size_t>>> rels;
   M.edge.resize(kb.edges.size());
   for (size_t i = 0; i < kb.edges.size(); i++) {
-    const std::string t = relation_ir(kb.edges[i]), id = cap::sha1_hex(t);
+    const std::string t = relation_ir(kb.edges[i]), id = rec::sha1_hex(t);
     M.edge[i] = id;
     auto& g = rels[id];
     if (g.second.empty()) g.first = i;
@@ -2918,10 +2919,10 @@ bool invariants_ok(const Item& it, std::string& why, bool drop = false) {
       if (!mm::is_hex40(h.s[0])) { why = "meaning " + h.s[0] + ": its stored meaning_id is not 40 hex digits"; return false; }
       return true;
     }
-    if (cap::sha1_hex(ir_text(ir_of(it))) != h.s[0]) { why = "meaning " + h.s[0] + ": its meaning_id is not the hash of its invariants"; return false; }
+    if (rec::sha1_hex(ir_text(ir_of(it))) != h.s[0]) { why = "meaning " + h.s[0] + ": its meaning_id is not the hash of its invariants"; return false; }
   } else if (h.op == SYN_LINK) {
     if (h.n.empty() || h.s.size() != 7 + (size_t)h.n[0]) { why = "a relation's head is malformed"; return false; }
-    if (cap::sha1_hex(relation_ir(h)) != h.s[0]) { why = "relation " + h.s[0] + ": its meaning_id is not the hash of its invariants"; return false; }
+    if (rec::sha1_hex(relation_ir(h)) != h.s[0]) { why = "relation " + h.s[0] + ": its meaning_id is not the hash of its invariants"; return false; }
   }
   return true;
 }
@@ -3477,7 +3478,7 @@ std::vector<std::string> impact_lines(const View& v, const std::string& root, bo
 // QPU space: the coefficients scaled by 2^alpha into f32 amplitudes, either a dense register of 2^n_raw amplitudes (complex
 // f32, every basis state visited) or the sparse subspace (compact index -> blade mask, amplitude) of its active blades.
 struct CapTask {
-  std::string workspace, capsule_id;  // a source's capsule id, or a meaning_id
+  std::string workspace, reg_id;  // a source's register id, or a meaning_id
   bool meaning = false;
   int n_eff = 0;  // a meaning's (its invariants'); a source's is its active blades'
   int64_t order = 0;
@@ -3500,7 +3501,7 @@ uint64_t task_bytes(int n_raw, size_t active, int routing) {
 Dispatch dispatch(std::vector<CapTask>& ts, const Caps& caps, bool on_qpu) {
   Dispatch D;
   D.cap_bytes = caps.max_pipeline_bytes;
-  std::sort(ts.begin(), ts.end(), [](const CapTask& a, const CapTask& b) { return std::tie(a.workspace, a.order, a.capsule_id) < std::tie(b.workspace, b.order, b.capsule_id); });
+  std::sort(ts.begin(), ts.end(), [](const CapTask& a, const CapTask& b) { return std::tie(a.workspace, a.order, a.reg_id) < std::tie(b.workspace, b.order, b.reg_id); });
   for (auto& t : ts) { t.routing = routing_of(t.n_raw, t.terms.size(), caps); t.bytes = task_bytes(t.n_raw, t.terms.size(), t.routing); }
   for (auto& t : ts) (t.meaning ? D.meanings : D.capsules)++;
   D.masks.assign(ts.size(), 0);
@@ -3581,7 +3582,7 @@ Dispatch dispatch(std::vector<CapTask>& ts, const Caps& caps, bool on_qpu) {
   }
   for (size_t i = 0; i < ts.size(); i++) { D.mask_diff += D.masks[i] != ref[i]; D.max_abs_err = std::max(D.max_abs_err, err[i]); D.f64 += esc[i]; }
   std::string s;
-  for (size_t i = 0; i < ts.size(); i++) s += ts[i].capsule_id + "\t" + std::to_string(D.masks[i]) + "\n";
+  for (size_t i = 0; i < ts.size(); i++) s += ts[i].reg_id + "\t" + std::to_string(D.masks[i]) + "\n";
   D.digest = fnv(s);
   return D;
 }
@@ -3687,7 +3688,7 @@ Checked check_answers(const State& st, const Pass& p) {
 }
 
 // ---------------------------------------------------------------- growing a program, one commit at a time
-struct Sizes { uint64_t raw = 0, records = 0, json = 0, wire = 0, statements = 0; };
+struct Sizes { uint64_t raw = 0, records = 0, statements = 0; };
 // The versions in history order, one group per commit.
 std::vector<std::vector<const mm::Version*>> by_commit(const std::vector<mm::Version>& vs) {
   std::vector<std::vector<const mm::Version*>> g;
@@ -3970,7 +3971,7 @@ class Digests {
   bool sorted_ = true;  // an empty set is in order
   static constexpr uint32_t kInBase = 0x80000000u;  // koff names a key in base_'s buffer
   const Digests* base_ = nullptr;
-  static size_t hash(std::string_view k) { return (size_t)cap::fnv64(k.data(), k.size()); }
+  static size_t hash(std::string_view k) { return (size_t)rec::fnv64(k.data(), k.size()); }
   void insert(uint32_t i) {
     size_t h = hash(key(i)) & (table_.size() - 1);
     while (table_[h] != kEmpty) h = (h + 1) & (table_.size() - 1);
@@ -4289,7 +4290,7 @@ struct Grower {
     std::vector<std::pair<std::string, std::string>> m = {
         {"release", kReleaseVersion}, {"analyzer", kAnalyzerVersion}, {"schema", kSchemaVersion}, {"profile", profile_name(opt.profile)},
         {"max_dense_qubits", std::to_string(opt.caps.max_dense_qubits)}, {"raw_source_bytes", std::to_string(sz.raw)}, {"record_bytes", std::to_string(sz.records)},
-        {"capsule_json_bytes", std::to_string(sz.json)}, {"capsule_wire_bytes", std::to_string(sz.wire)}, {"statements", std::to_string(sz.statements)},
+        {"statements", std::to_string(sz.statements)},
         {"threshold", dbl(opt.threshold)}, {"margin", dbl(opt.margin)}, {"roots", std::to_string(opt.roots)}, {"answers", opt.answers ? "1" : "0"},
         {"kernels", opt.kernels ? "1" : "0"}, {"whatif", opt.whatif ? "1" : "0"}};
     if (!opt.branch.empty()) m.push_back({"branch", opt.branch});
@@ -4456,7 +4457,7 @@ struct Grower {
   }
   // A version into the knowledge: its statement table from format 4 (its statements' skeleton keys from the text into
   // keys, in the knowledge's order), its record before.
-  void know(KB& k, const CapsuleIn& in, const std::string& commit, long time, std::vector<std::string>& keys) const {
+  void know(KB& k, const SourceIn& in, const std::string& commit, long time, std::vector<std::string>& keys) const {
     if (in.prepared) {
       if (in.known.t == 'o') add_record(k, in.known, commit, time);
       keys.insert(keys.end(), in.keys.begin(), in.keys.end());
@@ -4468,7 +4469,7 @@ struct Grower {
     if (opt.version >= 4) for (auto& x : text_keys(in.record)) keys.push_back(std::move(x));
   }
   // What know reads, parsed ahead (in a kernel: it reads only the version's own bytes).
-  void prepare(CapsuleIn& in) const {
+  void prepare(SourceIn& in) const {
     Parser p(opt.version >= 4 ? in.table : in.record);
     in.known = p.all();
     if (opt.version >= 4) in.keys = text_keys(in.record);
@@ -4575,16 +4576,12 @@ struct Grower {
     // they are done (the knowledge grows from one version while the next ones are analyzed).
     std::vector<std::string> keys(group.size());
     std::vector<Stream::Ready> rs(group.size());
-    std::vector<CapsuleIn> ins(group.size());
+    std::vector<SourceIn> ins(group.size());
     const size_t n0 = open_n;
     auto analyze = [&](size_t b, size_t e) {
       for (size_t i = b; i < e; i++) {
-        CapsuleIn k = capsule_in(*group[i], opt);
+        SourceIn k = source_in(*group[i], opt);
         prepare(k);
-        const cap::Capsule c = cap::build(group[i]->commit, group[i]->time, k.record);
-        k.json = cap::to_json(c).size() + 1;
-        k.wire = cap::to_wire(c).size();
-        k.statements = c.prov.size();
         keys[i] = key_of(k.item.ops[0], ordinal, n0 + i);
         rs[i] = out.ready(keys[i], k.item);
         ins[i] = std::move(k);
@@ -4594,14 +4591,12 @@ struct Grower {
       const mm::Version& v = *group[i];
       sz.raw += v.has_source ? v.source.size() : 0;
       sz.records += ins[i].record.size();
-      sz.json += ins[i].json;
-      sz.wire += ins[i].wire;
       sz.statements += ins[i].statements;
       led.at[kb.seq + 1] = {ordinal, (int64_t)(open_n + i), &v.source, v.has_source};
       know(kb, ins[i], v.commit, (long)v.time, open_keys);
       led.grow(kb);
       if (!out.nb.has(keys[i])) out.put_ready(keys[i], std::move(ins[i].item), std::move(rs[i]));
-      ins[i] = CapsuleIn();  // taken: its tables, record and item are dropped as the next ones are made
+      ins[i] = SourceIn();  // taken: its tables, record and item are dropped as the next ones are made
       rs[i] = Stream::Ready();
     });
     open_n += group.size();
@@ -4632,7 +4627,7 @@ struct Grower {
         Parser p(*table);
         const J j = p.all();
         if (j.t == 'o') add_record(kb, j, open_id, (long)open_time);
-        for (const char* sec : {"claims", "decisions", "caveats", "removed"}) sz.statements += j.at(sec).a.size();  // as a capsule counts them
+        for (const char* sec : {"claims", "decisions", "caveats", "removed"}) sz.statements += j.at(sec).a.size();
       }
       led.grow(kb);
       for (size_t k = fa; k < kb.facts.size(); k++) {
@@ -4752,7 +4747,7 @@ struct Grower {
     hyp.time = t + 86400;
     Collect out;  // the hypothesis's source and the network reasoned on the fork (the earlier sources stay in st)
     State& next = out.next;
-    CapsuleIn ci = capsule_in(hyp, opt);
+    SourceIn ci = source_in(hyp, opt);
     KB fork = kb;
     Ledger fl = led;
     fl.at[fork.seq + 1] = {ordinal + 1, 0, &hyp.source, hyp.has_source};
@@ -5184,7 +5179,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
   for (auto& s : R.c.segs) g.branches += s.kind == SEG_BRANCH;
   R.c = Container();
   auto num = [&](const std::string& k) { auto it = g.metas_st.find("0M\t" + k); return it == g.metas_st.end() ? 0ULL : (uint64_t)atoll(it->second.ops[0].s[1].c_str()); };
-  g.sz.raw = num("raw_source_bytes"); g.sz.records = num("record_bytes"); g.sz.json = num("capsule_json_bytes"); g.sz.wire = num("capsule_wire_bytes"); g.sz.statements = num("statements");
+  g.sz.raw = num("raw_source_bytes"); g.sz.records = num("record_bytes"); g.sz.statements = num("statements");
   mm::Classical classical;
   added = 0;
   size_t gi = tables ? R.commits.size() : 0;
@@ -5196,8 +5191,8 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
         return false;
       }
       // A commit the program has: only its records, into the knowledge (and where its statements are).
-      std::vector<CapsuleIn> ins = actor::parallel_map<CapsuleIn>(vs.size(), 1, [&](size_t i) {
-        CapsuleIn c;
+      std::vector<SourceIn> ins = actor::parallel_map<SourceIn>(vs.size(), 1, [&](size_t i) {
+        SourceIn c;
         c.record = vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record;
         if (g.opt.version >= 4) c.table = statement_table(c.record);
         g.prepare(c);
@@ -5298,7 +5293,7 @@ std::vector<GroupX> groups_of(const State& st, std::vector<std::string>& problem
     GroupX g;
     g.key = it->first; g.mid = h.s[0];
     const MeaningIR m = ir_of(item);
-    if (drop ? !(m.frame.empty() && mm::is_hex40(m.id)) : cap::sha1_hex(ir_text(m)) != m.id)
+    if (drop ? !(m.frame.empty() && mm::is_hex40(m.id)) : rec::sha1_hex(ir_text(m)) != m.id)
       if (problems.size() < 64) problems.push_back("meaning " + m.id + ": its meaning_id is not the hash of its invariants");
     if (n_eff_of(m.ents.size() + m.qty.size() + m.scope.size() + 1) != m.n_eff && problems.size() < 64) problems.push_back("meaning " + m.id + ": its n_eff is not the one its invariants give");
     int64_t sign = 0;
@@ -5332,22 +5327,22 @@ std::vector<CapTask> tasks_of(const std::vector<CapsuleX>& xs, const State& st, 
   for (auto& x : xs) {
     const Ins& h = st.at(x.key).ops[0];
     CapTask t;
-    t.workspace = x.r.workspace; t.capsule_id = x.r.capsule_id; t.order = atoll(x.key.substr(3, 8).c_str()) * 1000000 + atoll(x.key.substr(11, 6).c_str());
-    cap::MV mv;
+    t.workspace = x.r.workspace; t.reg_id = x.r.reg_id; t.order = atoll(x.key.substr(3, 8).c_str()) * 1000000 + atoll(x.key.substr(11, 6).c_str());
+    rec::MV mv;
     for (auto& b : x.body) {
       if (b.op == BASIS) { mv.basis.assign(1, "e0"); for (int64_t i = 0; i < b.n[0]; i++) mv.basis.push_back(b.s[(size_t)i]); }
-      else if (b.op == BLADE_ADD) { cap::Term tm; tm.mask = (uint64_t)b.n[0]; tm.c.m = b.n[1]; tm.c.e = (int32_t)b.n[2]; mv.terms.push_back(tm); t.terms.push_back({tm.mask, dec_value(tm.c)}); }
+      else if (b.op == BLADE_ADD) { rec::Term tm; tm.mask = (uint64_t)b.n[0]; tm.c.m = b.n[1]; tm.c.e = (int32_t)b.n[2]; mv.terms.push_back(tm); t.terms.push_back({tm.mask, dec_value(tm.c)}); }
     }
     const CapsuleParams p = capsule_params(mv, compiled);
     t.n_raw = p.n_raw; t.alpha = p.alpha;
-    if (h.n[2] != p.n_raw || h.n[3] != p.n_eff || h.n[4] != p.alpha || h.n[5] != p.routing) problems.push_back("capsule " + x.r.capsule_id + ": its parameters are not the ones its multivector gives");
+    if (h.n[2] != p.n_raw || h.n[3] != p.n_eff || h.n[4] != p.alpha || h.n[5] != p.routing) problems.push_back("register " + x.r.reg_id + ": its parameters are not the ones its multivector gives");
     ts.push_back(std::move(t));
   }
   // Meaning groups: one blade over e0 and the group's entities, its coefficient the group's corroboration.
   for (auto& g : groups_of(st, problems, drop)) {
     CapTask t;
     t.meaning = true;
-    t.workspace = g.workspace; t.capsule_id = g.mid; t.order = g.order;
+    t.workspace = g.workspace; t.reg_id = g.mid; t.order = g.order;
     t.n_raw = g.n_raw; t.n_eff = g.n_eff;
     t.terms.push_back({g.mask, g.coef});
     t.alpha = alpha_of(std::fabs(g.coef));
@@ -5447,7 +5442,7 @@ bool shape_from(const Grower& g, Shape& s, std::string& why) {
 }
 std::string meta_of(const State& st, const std::string& k) { auto it = st.find("0M\t" + k); return it == st.end() ? "" : it->second.ops[0].s[1]; }
 std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
-  const size_t raw = (size_t)atoll(meta_of(s.st, "raw_source_bytes").c_str()), js = (size_t)atoll(meta_of(s.st, "capsule_json_bytes").c_str());
+  const size_t raw = (size_t)atoll(meta_of(s.st, "raw_source_bytes").c_str()), recs = (size_t)atoll(meta_of(s.st, "record_bytes").c_str());
   const size_t somata = s.capsules + s.entities + s.meanings;
   const size_t stmts = (size_t)atoll(meta_of(s.st, "statements").c_str());
   std::string segs = "[";
@@ -5456,8 +5451,8 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
   for (auto& kv : s.ops) ops += (ops.size() > 1 ? "," : "") + jquote(kv.first) + ":" + std::to_string(kv.second);
   std::string o = "{\"profile\":" + jquote(profile_name(s.c.profile)) + ",\"mode_label\":" + jquote(s.c.profile == COMPACT ? "compact semantic mode: no verbatim text" : "lossless: every source and record byte for byte") +
                   ",\"verbatim_text\":" + (s.c.profile == LOSSLESS ? "true" : "false") + ",\"raw_source_bytes\":" + std::to_string(raw) + ",\"synaptic_bytes\":" + std::to_string(wire.size()) +
-                  ",\"ratio_vs_raw\":" + (raw ? ratio((double)wire.size() / raw) : "null") + ",\"capsule_json_bytes\":" + std::to_string(js) +
-                  ",\"savings_vs_json_pct\":" + (js ? pct(100.0 * (1.0 - (double)wire.size() / js)) : "null") + ",\"meaning_group_count\":" + std::to_string(s.meanings) +
+                  ",\"ratio_vs_raw\":" + (raw ? ratio((double)wire.size() / raw) : "null") + ",\"record_bytes\":" + std::to_string(recs) +
+                  ",\"savings_vs_records_pct\":" + (recs ? pct(100.0 * (1.0 - (double)wire.size() / recs)) : "null") + ",\"meaning_group_count\":" + std::to_string(s.meanings) +
                   ",\"witness_count\":" + std::to_string(s.witnesses) + ",\"soma_count\":" + std::to_string(somata) +
                   ",\"somata\":{\"sources\":" + std::to_string(s.capsules) + ",\"meanings\":" + std::to_string(s.meanings) + ",\"entities\":" + std::to_string(s.entities) + "}" +
                   ",\"grouping\":{\"statements\":" + std::to_string(stmts) + ",\"statement_witnesses\":" + std::to_string(s.statement_witnesses) +
@@ -5488,7 +5483,7 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
 }
 std::string envelope(const std::string& wire, const std::string& tel, int profile) {
   return "{\"format\":\"meaning-synprog\",\"version\":" + std::to_string(wire.size() > 4 ? (int)(unsigned char)wire[4] : kVersion) + ",\"profile\":" + jquote(profile_name(profile)) + ",\"encoding\":\"base64\",\"bytes\":" +
-         std::to_string(wire.size()) + ",\"digest\":\"" + hex16(program_digest(wire)) + "\",\"telemetry\":" + tel + ",\"program\":\"" + cap::b64(wire) + "\"}";
+         std::to_string(wire.size()) + ",\"digest\":\"" + hex16(program_digest(wire)) + "\",\"telemetry\":" + tel + ",\"program\":\"" + rec::b64(wire) + "\"}";
 }
 bool read_any(const std::string& in, std::string& wire, std::string& why) {
   if (in.compare(0, 4, "SYNP") == 0) { wire = in; return true; }
@@ -5499,13 +5494,13 @@ bool read_any(const std::string& in, std::string& wire, std::string& why) {
     const J j = p.all();
     if (!p.ok || j.t != 'o' || j.at("format").s != "meaning-synprog") { why = "not a synaptic micro-program (a JSON envelope has \"format\":\"meaning-synprog\")"; return false; }
     if (j.at("version").d < 1 || j.at("version").d > kVersion) { why = "synaptic envelope version " + jstr(j.at("version")) + " is not supported (this build reads 1 to " + std::to_string(kVersion) + ")"; return false; }
-    if (j.at("program").t != 's' || !cap::unb64(j.at("program").s, wire)) { why = "the envelope's program is not base64"; return false; }
+    if (j.at("program").t != 's' || !rec::unb64(j.at("program").s, wire)) { why = "the envelope's program is not base64"; return false; }
     if ((size_t)j.at("bytes").d != wire.size()) { why = "truncated synaptic program (the envelope says " + jstr(j.at("bytes")) + " bytes, its program has " + std::to_string(wire.size()) + ")"; return false; }
     return true;
   }
   std::string t;
   for (char c : in) if (!isspace((unsigned char)c)) t += c;
-  if (!t.empty() && cap::unb64(t, wire) && wire.compare(0, 4, "SYNP") == 0) return true;
+  if (!t.empty() && rec::unb64(t, wire) && wire.compare(0, 4, "SYNP") == 0) return true;
   why = "not a synaptic micro-program (want .synprog bytes, their base64, or a JSON envelope)";
   return false;
 }
@@ -5701,7 +5696,7 @@ std::vector<mm::Version> stress_versions(int entities, int commits) {
     const int k = (int)(i * (size_t)commits / texts.size());
     mm::Version v;
     v.ref = "stress/" + std::to_string(i);
-    v.commit = cap::sha1_hex("stress commit " + std::to_string(k));
+    v.commit = rec::sha1_hex("stress commit " + std::to_string(k));
     v.time = 1735689600LL + k * 86400LL;
     v.source = texts[i];
     v.has_source = true;
@@ -5726,7 +5721,7 @@ std::vector<mm::Version> phrasing_versions() {
     v.ref = docs[i][0];
     v.source = docs[i][1];
     v.has_source = true;
-    v.commit = cap::sha1_hex("phrasings " + std::to_string(i));
+    v.commit = rec::sha1_hex("phrasings " + std::to_string(i));
     v.time = 1767225600LL + (long long)i * 86400;
     v.record = analyze_impl(v.source, v.ref);
     vs.push_back(std::move(v));
@@ -6059,7 +6054,7 @@ std::string demo_json(bool rerun) {
                            refused(forge(Lh, [](std::vector<Seg>& ss) { ss[1].ops.insert(ss[1].ops.begin() + 1, mk(SYN_ATTENUATE, {}, {0, 0, 5})); }), "without a witness ledger", "attenuating an item without a ledger") + "," +
                            refused(forge(Lh, [](std::vector<Seg>& ss) { ss[1].ops.insert(ss[1].ops.begin() + 1, mk(WITNESS_APPEND, {"x", "1"}, {W_REF, 0, 1, 0, 1, 0, 1, 0, 0, 0})); }), "without a witness ledger", "a witness onto an item without a ledger") + "," +
                            refused(forge(Lh, [](std::vector<Seg>& ss) {
-                                     for (auto& x : ss[0].ops) if (is_meaning(x)) { x.s[0] = cap::sha1_hex("forged"); return; }
+                                     for (auto& x : ss[0].ops) if (is_meaning(x)) { x.s[0] = rec::sha1_hex("forged"); return; }
                                    }), "not the hash of its invariants", "a forged meaning_id") + "," +
                            refused(forge(Lh, [](std::vector<Seg>& ss) {
                                      for (auto& x : ss[0].ops) if (x.op == BOUND) { x.s[3] = x.s[3] + "1"; return; }
@@ -6281,7 +6276,7 @@ bool knowledge_records(const State& st, bool lossless, Recs& recs, std::string& 
     std::vector<Ins> body;
     if (!rehydrate(it->second, x, body, lossless, why)) return false;
     std::string t = !x.table.empty() ? x.table : x.has_record ? statement_table(x.record) : "";
-    if (t.empty()) { why = "register " + x.capsule_id + " (" + x.ref + "): no statement table"; return false; }
+    if (t.empty()) { why = "register " + x.reg_id + " (" + x.ref + "): no statement table"; return false; }
     recs.push_back({std::move(t), {x.commit, x.time}});
   }
   return true;
@@ -6354,7 +6349,7 @@ struct ItemCircuit {
   int natural = 0;                   // the item's own wires (a source's basis, a meaning's entities and e0), before folding
 };
 const int kCircuitWires = 20;  // qpu::kMaxQubits
-qpu::Circuit blade_circuit(const char* name, int n, const std::vector<std::pair<uint64_t, cap::Dec>>& terms, const std::string& params) {
+qpu::Circuit blade_circuit(const char* name, int n, const std::vector<std::pair<uint64_t, rec::Dec>>& terms, const std::string& params) {
   qpu::Circuit c;
   c.name = name;
   c.n = n;
@@ -6410,12 +6405,12 @@ bool circuit_of(const std::string& key, const Item& it, int fold, ItemCircuit& o
   out.key = key;
   if (fold <= 0 || fold > kCircuitWires) fold = kCircuitWires;
   if (is_source(h)) {
-    std::vector<std::pair<uint64_t, cap::Dec>> terms;
+    std::vector<std::pair<uint64_t, rec::Dec>> terms;
     int basis = 0;
     auto read = [&](const std::vector<Ins>& ops) {
       for (auto& x : ops) {
         if (x.op == BASIS) basis = (int)x.n[0] + 1;
-        else if (x.op == BLADE_ADD) { cap::Dec d; d.m = x.n[1]; d.e = (int32_t)x.n[2]; terms.push_back({(uint64_t)x.n[0], d}); }
+        else if (x.op == BLADE_ADD) { rec::Dec d; d.m = x.n[1]; d.e = (int32_t)x.n[2]; terms.push_back({(uint64_t)x.n[0], d}); }
       }
     };
     read(it.ops);
@@ -6434,33 +6429,33 @@ bool circuit_of(const std::string& key, const Item& it, int fold, ItemCircuit& o
     const std::string params = "{\"source_id\":" + jquote(h.s[0]) + ",\"commit_sha\":" + jquote(h.s[1]) + (is_register(h) ? ",\"register_id\":\"" + id + "\",\"source_sha1\":\"" + h.s[3] + "\"" : ",\"record_id\":\"" + h.s[3] + "\"") +
                                ",\"terms\":" + std::to_string(terms.size()) + ",\"wires\":" + std::to_string(out.natural) + ",\"angle\":\"pi*coefficient\"}";
     out.c.push_back(blade_circuit("source", n, terms, params));
-    if (analytic) out.analytic.push_back(qpu::analytic_capsule(out.c.back()));
+    if (analytic) out.analytic.push_back(qpu::analytic_walsh(out.c.back()));
     return true;
   }
   if (is_meaning(h)) {
     uint64_t mask = 0;
     int64_t sign = 1;
     bool blade = false;
-    cap::Dec coef;
+    rec::Dec coef;
     bool exact = true;
     for (auto& x : it.ops) {
       if (x.op == BLADE_ADD) { mask = (uint64_t)x.n[0]; sign = x.n[1]; blade = true; }
       if (x.op != WITNESS_APPEND) continue;
       const Wit w = wit_of(x);
-      cap::Dec d, s;
+      rec::Dec d, s;
       if (w.until != 0) continue;
-      if (!cap::dec_parse(w.strength, d) || !cap::dec_add(coef, d, s)) { exact = false; continue; }
+      if (!rec::dec_parse(w.strength, d) || !rec::dec_add(coef, d, s)) { exact = false; continue; }
       coef = s;
     }
     if (!blade || !exact) return false;
-    if (sign < 0) coef = cap::dec_neg(coef);
+    if (sign < 0) coef = rec::dec_neg(coef);
     out.kind = "meaning";
     out.natural = 64 - __builtin_clzll(mask | 1);
     const int n = std::min(out.natural, fold);
-    const std::string params = "{\"meaning_id\":" + jquote(h.s[0]) + ",\"kind\":" + jquote(h.s[1]) + ",\"corroboration\":" + jquote(cap::dec_str(coef)) + ",\"wires\":" + std::to_string(out.natural) +
+    const std::string params = "{\"meaning_id\":" + jquote(h.s[0]) + ",\"kind\":" + jquote(h.s[1]) + ",\"corroboration\":" + jquote(rec::dec_str(coef)) + ",\"wires\":" + std::to_string(out.natural) +
                                ",\"angle\":\"pi*corroboration\"}";
     out.c.push_back(blade_circuit("meaning", n, {{mask, coef}}, params));
-    if (analytic) out.analytic.push_back(qpu::analytic_capsule(out.c.back()));
+    if (analytic) out.analytic.push_back(qpu::analytic_walsh(out.c.back()));
     return true;
   }
   if (h.op == LANE) {
@@ -6679,9 +6674,12 @@ std::string circuits_json(const State& st, const CircuitsOpt& o) {
 // through `load`): the register's id and its source's SHA-1, the statement's section, line and span and its figures, from the
 // register's statement table. `verified`: the table states the statement with the wording token `token`. False when the
 // program has no register of `ref` at `version`.
+// Registers by ref and version, as citations read them.
+typedef std::map<std::string, Rehydrated> RegIndex;
+bool cite_in(const RegIndex& regs, const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified);
 bool register_cite(const std::string& key, const std::function<bool(std::string&)>& load, const std::string& ref, const std::string& version,
                    const std::string& id, const std::string& token, std::string& json, bool& verified) {
-  struct Index { std::string key; std::map<std::string, Rehydrated> regs; };
+  struct Index { std::string key; RegIndex regs; };
   static actor::Lazy<Index> ix_;
   Index& ix = ix_([] { return Index(); });
   if (ix.key != key) {
@@ -6696,8 +6694,28 @@ bool register_cite(const std::string& key, const std::function<bool(std::string&
         if (rehydrate(it->second, x, body, false, why) && x.reg) ix.regs.emplace(x.ref + "\x1f" + x.commit, std::move(x));
       }
   }
-  auto it = ix.regs.find(ref + "\x1f" + version);
-  if (it == ix.regs.end()) return false;
+  return cite_in(ix.regs, ref, version, id, token, json, verified);
+}
+// The demo's registers, as its program holds them (each version's source item, as the compiler writes it), made without
+// compiling: a citation can come in the middle of a pass over the knowledge, which a compile would disturb.
+const RegIndex& demo_registers() {
+  static actor::Lazy<const RegIndex> ix;
+  return ix([] {
+    RegIndex r;
+    Opt o;
+    o.profile = COMPACT;
+    for (auto& v : mm::demo_versions()) {
+      Rehydrated x;
+      std::vector<Ins> body;
+      std::string why;
+      if (rehydrate(source_in(v, o).item, x, body, false, why) && x.reg) r.emplace(x.ref + "\x1f" + x.commit, std::move(x));
+    }
+    return r;
+  });
+}
+bool cite_in(const RegIndex& regs, const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
+  auto it = regs.find(ref + "\x1f" + version);
+  if (it == regs.end()) return false;
   const Rehydrated& x = it->second;
   Parser p(x.table);
   const J t = p.all();
@@ -6712,9 +6730,19 @@ bool register_cite(const std::string& key, const std::function<bool(std::string&
       bounds += std::string(bounds.size() > 1 ? "," : "") + "{\"about\":" + jquote(qy.at("about").s) + ",\"comparator\":" + jquote(qy.at("comparator").s) + ",\"value\":" + jstr(qy.at("value")) +
                 ",\"unit\":" + jquote(qy.at("unit").s) + ",\"base\":" + jstr(qy.at("base_value")) + ",\"base_unit\":" + jquote(qy.at("base_unit").s) + "}";
   const J& pv = s ? s->at("provenance") : t.at("none");
-  json = "{\"register_id\":" + jquote(x.capsule_id) + ",\"source_sha1\":" + jquote(x.sha1) + ",\"section\":" + (s ? jquote(section) : std::string("null")) +
+  json = "{\"register_id\":" + jquote(x.reg_id) + ",\"source_sha1\":" + jquote(x.sha1) + ",\"section\":" + (s ? jquote(section) : std::string("null")) +
          ",\"line\":" + jstr(pv.at("line")) + ",\"offset\":" + jstr(pv.at("offset")) + ",\"length\":" + jstr(pv.at("length")) + ",\"bounds\":" + bounds + "],\"verified\":" + (verified ? "true" : "false") + "}";
   return true;
+}
+
+// The demo's program, compiled once: what the QPU's program circuits run when no program is resident.
+const std::string& demo_program() {
+  static actor::Lazy<const std::string> w;
+  return w([] { Opt o; o.profile = COMPACT; return compile(mm::demo_versions(), o).wire; });
+}
+const State& demo_head() {
+  static actor::Lazy<const State> h;
+  return h([] { Shape sh; std::string why; return shape_of(demo_program(), sh, why) ? sh.st : State(); });
 }
 
 // ---------------------------------------------------------------- the resident program (the page's Reasoning, Ask, What if)
@@ -6770,9 +6798,9 @@ const std::map<std::string, std::string>& citations() {
         verified = mm::fnv32(t) == (uint32_t)w.hash;
         text = jquote(t);
       }
-      const std::string c = "{\"meaning_id\":\"" + h.s[0] + "\",\"witness_id\":\"" + cap::sha1_hex(x.capsule_id + "\t" + w.id) + "\",\"statement\":" + jquote(w.id) +
+      const std::string c = "{\"meaning_id\":\"" + h.s[0] + "\",\"witness_id\":\"" + rec::sha1_hex(x.reg_id + "\t" + w.id) + "\",\"statement\":" + jquote(w.id) +
                             ",\"kind\":" + jquote(h.op == SYN_LINK ? "relation" : h.s[1]) + ",\"source_id\":" + jquote(x.ref) + (x.reg ? ",\"source_sha1\":\"" + x.sha1 : ",\"record_id\":\"" + x.record_id) + "\",\"commit_sha\":" + jquote(x.commit) +
-                            (x.reg ? ",\"register_id\":\"" : ",\"capsule_id\":\"") + x.capsule_id + "\",\"line\":" + std::to_string(w.line) + ",\"byte_offset\":" + std::to_string(w.off) + ",\"byte_length\":" + std::to_string(w.len) +
+                             ",\"register_id\":\"" + x.reg_id + "\",\"line\":" + std::to_string(w.line) + ",\"byte_offset\":" + std::to_string(w.off) + ",\"byte_length\":" + std::to_string(w.len) +
                             ",\"text_hash\":\"" + hex16((uint32_t)w.hash).substr(8) + "\",\"strength\":" + w.strength + ",\"current\":" + (w.until == 0 ? "true" : "false") +
                             ",\"text\":" + text + ",\"text_verified\":" + (verified ? "true" : "false") + "}";
       std::string& a = r.cites[w.id];
@@ -6924,14 +6952,21 @@ std::string fork_json(const J& j) {
 }
 }  // namespace syn
 
+namespace qr {
+bool demo_register_cite(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
+  return syn::cite_in(syn::demo_registers(), ref, version, id, token, json, verified);
+}
+}  // namespace qr
+
 namespace qpu {
 // The resident program's circuits of one kind, the first sp.batch of them (0: all, at most 4096), each on the widest one's
 // wires: a circuit's analytic state is placed at the same indices, the extra wires idle at |0⟩.
 std::vector<Item> program_items(const Spec& sp) {
   std::vector<Item> v;
   const syn::Resident& r = syn::resident();
+  const syn::State& head = r.wire.empty() || sp.program == "demo" ? syn::demo_head() : r.head;
   const size_t want = sp.batch ? (size_t)sp.batch : 4096;
-  for (auto& kv : r.head) {
+  for (auto& kv : head) {
     if (v.size() >= want) break;
     syn::ItemCircuit ic;
     if (!syn::circuit_of(kv.first, kv.second, sp.n, ic) || ic.kind != sp.items) continue;
@@ -6946,7 +6981,7 @@ std::vector<Item> program_items(const Spec& sp) {
 }  // namespace qpu
 
 // ---------------------------------------------------------------- reasoner ops (synprog.*)
-//   synprog.compile  {"source":"demo"|"capsules"|"text"|"stress", "profile":"lossless-full"|"synaptic-compact", "deflate",
+//   synprog.compile  {"source":"demo"|"text"|"stress", "profile":"lossless-full"|"synaptic-compact", "deflate",
 //                    "answers", "kernels", "whatif", "branches", "max_dense_qubits", "max_pipeline_bytes", the codec:
 //                    "single_witness":"group_all"|"compact_single_witness", "frames":"keep_frames"|"intern_templates"|
 //                    "drop_frames", "derived":"materialize"|"rebuild", "tables":"inline"|"interned", "compare", ...}
@@ -6986,8 +7021,6 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     if (src == "text") {
       mm::Version v; v.ref = j.at("ref").s; v.source = j.at("text").s; v.has_source = true; v.record = analyze_impl(v.source, v.ref);
       vs.push_back(v);
-    } else if (src == "capsules") {
-      for (auto& c : cap::working_set()) { mm::Version v; Parser pr(c.record); const J r = pr.all(); v.ref = r.at("source").at("ref").s; v.commit = c.commit; v.time = c.time; v.record = c.record; vs.push_back(v); }
     } else if (src == "stress") vs = stress_versions(j.at("entities").t == 'd' ? (int)j.at("entities").d : 1000, j.at("commits").t == 'd' ? (int)j.at("commits").d : 4);
     else vs = mm::demo_versions();
     return vs;
@@ -7036,9 +7069,7 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     Parser ps(spec);
     const J j = ps.all();
     std::vector<mm::Version> vs;
-    if (j.at("source").s == "capsules")
-      for (auto& c : cap::working_set()) { mm::Version x; Parser pr(c.record); const J r = pr.all(); x.ref = r.at("source").at("ref").s; x.commit = c.commit; x.time = c.time; x.record = c.record; vs.push_back(x); }
-    else if (j.at("source").s == "stress") vs = stress_versions(j.at("entities").t == 'd' ? (int)j.at("entities").d : 1000, j.at("commits").t == 'd' ? (int)j.at("commits").d : 4);
+    if (j.at("source").s == "stress") vs = stress_versions(j.at("entities").t == 'd' ? (int)j.at("entities").d : 1000, j.at("commits").t == 'd' ? (int)j.at("commits").d : 4);
     else vs = mm::demo_versions();
     Grower g;
     size_t added = 0;

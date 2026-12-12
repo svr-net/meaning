@@ -9,7 +9,7 @@
 // the session reads its masks from whichever ran.
 // Every reasoning op until engine.end then runs in the session's mode:
 // - classical: the reasoner as it always runs;
-// - qpu: in the QPU capsule space (src/qreason.cpp): every decision from the kernels' decoded tables, every guardrail and
+// - qpu: in the QPU space (src/qreason.cpp): every decision from the kernels' decoded tables, every guardrail and
 //   path product off an amplitude, and select's reach and below-threshold filters read off the plan's masks (the device's
 //   breadth-first levels and guardrail products), so the selection is the device's; the JSON plan, the answer's shape and
 //   its provenance (source, commit, span, capsule) stay the classical records', exact, never floats;

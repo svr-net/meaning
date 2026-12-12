@@ -1872,7 +1872,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
 #include "reason.cpp"
 #include "golden.cpp"
-#include "capsule.cpp"
+#include "record.cpp"
 #include "crypto.cpp"
 #include "qpu.cpp"
 #include "qreason.cpp"

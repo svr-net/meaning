@@ -631,7 +631,7 @@ bool read_shard(const Layout& L, size_t k, std::string& wire, std::string* diges
   if (it == v->shards.end()) { g_err = name + " is not in the directory's chain (the branch was changed)"; return false; }
   std::string key = hexof(&b.header);
   for (auto& o : b.segs) key += hexof(&o);
-  key = cap::sha1_hex(key) + crypto::hex(it->second.digest);
+  key = rec::sha1_hex(key) + crypto::hex(it->second.digest);
   if (digest) *digest = it->second.digest;
   if (g_vouched_ok.count(key)) return read_program(b, wire);
   if (it->second.segs != b.segs.size()) {
@@ -647,7 +647,7 @@ bool read_shard(const Layout& L, size_t k, std::string& wire, std::string* diges
 
 // A version's id: fixed before its segment is compiled, from the version before it, its time and its first source.
 std::string version_id(const std::string& prev, long long time, const std::string& ref, const std::string& sha1) {
-  return cap::sha1_hex("meaning version\n" + prev + "\n" + std::to_string(time) + "\n" + ref + "\n" + sha1);
+  return rec::sha1_hex("meaning version\n" + prev + "\n" + std::to_string(time) + "\n" + ref + "\n" + sha1);
 }
 long long now_time() { return g_time > 0 ? g_time : (long long)::time(nullptr); }
 // A version's commit message, from what its segment holds (its registers' count, first and last ref, and the one's SHA-1):
@@ -863,7 +863,7 @@ size_t g_kb_image_loads = 0;  // reasonLoads that began from a knowledge image
 std::string image_key(const Blobs& b) {
   std::string s = std::to_string(img::fingerprint()) + "/" + hexof(&b.header);
   for (auto& o : b.segs) s += "/" + hexof(&o);
-  return cap::sha1_hex(s);
+  return rec::sha1_hex(s);
 }
 // The images' tree (null: none yet), and its commit's id.
 git_tree* native_tree(git_oid* commit = nullptr) {
@@ -1324,7 +1324,7 @@ const char* put_source(const std::string& ref, const std::string& raw) {
   Layout L;
   if (branch_at(&head, &tree, L) < 0) return nullptr;
   const char* result = nullptr;
-  const std::string sha1 = cap::sha1_hex(raw);
+  const std::string sha1 = rec::sha1_hex(raw);
   Dir d;
   if (!dir_of(L, d)) {}
   else if (const Dir::At* at = d.find(ref); at && at->sha1 == sha1) result = ret("unchanged");
@@ -1370,7 +1370,7 @@ class StoreIngest {
   StoreIngest(const stream::Options& o, uint64_t commit_bytes, uint64_t shard_bytes, std::function<void(const Ingested&)> on_part,
               std::function<void(const stream::Doc&)> on_doc = {})
       : commit_bytes_(commit_bytes ? commit_bytes : 1), shard_bytes_(shard_bytes ? shard_bytes : 1), on_part_(std::move(on_part)), on_doc_(std::move(on_doc)),
-        in_(with_no_capsules(o), [this](const stream::Part& p) { part(p); }, [this](const stream::Doc& d) { doc(d); }) {}
+        in_(o, [this](const stream::Part& p) { part(p); }, [this](const stream::Doc& d) { doc(d); }) {}
   ~StoreIngest() {
     if (open_) g_tip.valid = false;  // an ingest left open: the grower holds a commit git never got
     git_tree_free(tree_); git_commit_free(head_);
@@ -1404,7 +1404,6 @@ class StoreIngest {
 
  private:
   struct Pending { Ingested x; std::unique_ptr<stream::Doc> doc; };
-  static stream::Options with_no_capsules(stream::Options o) { o.capsules = false; return o; }
   void part(const stream::Part& p) {
     if (!ok_) return;
     if (pending_refs_.count(p.part_ref)) commit();  // the same ref again: its earlier version is committed first
@@ -1412,7 +1411,7 @@ class StoreIngest {
     Pending q;
     q.x.ref = p.ref; q.x.part_ref = p.part_ref; q.x.doc = p.doc; q.x.index = p.index;
     q.x.base_offset = p.base_offset; q.x.base_line = p.base_line; q.x.bytes = p.text.size(); q.x.last = p.last;
-    q.x.sha1 = cap::sha1_hex(p.text);
+    q.x.sha1 = rec::sha1_hex(p.text);
     const Dir::At* have = d_.find(p.part_ref);
     if (have && have->sha1 == q.x.sha1) unchanged_++;  // stored already: not a new version
     else {
@@ -2321,7 +2320,7 @@ const char* store_migrate() {
   const bool read = v1::each(head, tree, [&](std::vector<mm::Version>& vs) {
     std::string id = vs.front().commit;
     const long long time = vs.front().time > 0 ? vs.front().time : now_time();
-    if (id.empty()) id = version_id(last, time, vs.front().ref, vs.front().has_source ? cap::sha1_hex(vs.front().source) : std::string(40, '0'));
+    if (id.empty()) id = version_id(last, time, vs.front().ref, vs.front().has_source ? rec::sha1_hex(vs.front().source) : std::string(40, '0'));
     std::map<size_t, std::vector<const mm::Version*>> grp;  // by shard
     std::vector<uint64_t> size(vs.size());
     for (size_t i = 0; i < vs.size(); i++) {

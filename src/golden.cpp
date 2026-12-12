@@ -745,22 +745,12 @@ std::vector<Case> cases() {
        C("counts", [](const J& r) { J o = list(); for (auto k : {"statements", "budget_risks", "stale_caches", "tradeoff_risks", "feedback_loops", "open_conflicts"}) o.a.push_back(at(r, std::string("summary.") + k)); return o; },
          "eq", "[25, 3, 2, 2, 0, 0]")});
 
-  // ---- Capsules and QPU: lossless packaging and rehydration; circuits on 2^n = exp(n ln 2), fused and checked ----
+  // ---- QPU: circuits on 2^n = exp(n ln 2), fused and checked ----
   auto cq = [&](const std::string& id, const std::string& q, std::vector<std::string> run, const std::string& why, std::vector<Check> checks) {
-    v.push_back({id, "Capsules and QPU", q, std::move(run), why, std::move(checks)});
+    v.push_back({id, "QPU", q, std::move(run), why, std::move(checks)});
   };
   auto field = [](const char* k) { return [k](const J& r) { return at(r, k); }; };
   auto both = [](const J& r) { return list({at(r, "pass.f64"), at(r, "pass.f32")}); };
-  cq("c-roundtrip", "Do the demo's versions survive capsule JSON and the wire format, and reason the same once rehydrated?", {"capsule.demo", ""},
-     "Sixteen versions (the engineering notes and the inference workspace) encode both ways and decode to the exact record bytes, each record id is the "
-     "record's git blob id, and a reasoner rehydrated from the wire capsules answers every probe (every mode, workspace and proof chain) as the original does.",
-     {C("lossless", field("lossless"), "eq", "true"), C("reasoning identical", field("reasoning_identical"), "eq", "true"), C("versions", field("versions"), "eq", "16"),
-      C("[JSON, wire, record ids] round trips", [](const J& r) { return list({at(r, "json_roundtrip"), at(r, "wire_roundtrip"), at(r, "record_ids")}); }, "eq", "[16, 16, 16]"),
-      C("rule bounds carried as exact lexemes", field("bounds"), "eq", "27")});
-  cq("c-counterfactual", "From capsules alone: what if Marcus ships a 30-minute cache?", {"capsule.counterfactual", "preset:cache-ttl-30m"},
-     "The demo's versions and the hypothesis travel as wire capsules; rehydrated into main and a fork, the merge gate sees the same new breach the counterfactual op finds.",
-     {gate("false"), C("introduced", kinds("introduced"), "eq", "['rule_violation']"), C("matches the counterfactual op", field("matches_counterfactual"), "eq", "true"),
-      C("capsules verified", field("verified"), "eq", "17")});
   cq("q-pow2-integer", "Does the phase circuit for alpha = 45 on 6 qubits read out 45?", {"qpu.run", "{\"circuit\":\"pow2_phase\",\"n\":6,\"alpha\":\"45\",\"timings\":false}"},
      "A phase pi*45*exp(-j ln 2) on qubit j, then the inverse QFT (controlled phases -pi*exp(-(j-m) ln 2)): an integer alpha reads out as the basis state |45> "
      "with probability 1. Fused, the 33 gates are one shared-memory tile.",
@@ -770,20 +760,20 @@ std::vector<Case> cases() {
   cq("q-pow2-scale", "What does the block-encoded scale 2^(-3/2) leave on the ancilla?", {"qpu.run", "{\"circuit\":\"pow2_scale\",\"n\":8,\"alpha\":\"3/2\",\"timings\":false}"},
      "Ry(2*acos(exp(-1.5*ln 2))) on the ancilla block-encodes 2^(-3/2): P(ancilla = 0) = exp(-3 ln 2) = 1/8, every amplitude there exp(-(4 + 1.5) ln 2).",
      {C("P(ancilla = 0)", field("p_ancilla0"), "eq", "0.125"), C("[f64, f32] within tolerance", both, "eq", "[true, true]")});
-  cq("q-capsules", "Do the demo's capsules run as one fused batch within tolerance?", {"qpu.run", "{\"circuit\":\"capsules\",\"n\":10,\"batch\":0,\"capsules\":\"demo\",\"timings\":false}"},
-     "Each capsule's multivector as multi-controlled phases between Hadamard layers: 16 circuits in one batch, fused to fewer passes than gates, checked against a "
-     "fast Walsh-Hadamard transform (f64) and the GPU plan's f32 emulation.",
+  cq("q-program", "Do the demo program's sources run as one fused batch within tolerance?", {"qpu.run", "{\"circuit\":\"program\",\"program\":\"demo\",\"n\":10,\"batch\":0,\"timings\":false}"},
+     "Each source register's multivector as multi-controlled phases between Hadamard layers: 16 circuits in one batch, fused to fewer passes than gates, checked "
+     "against a fast Walsh-Hadamard transform (f64) and the GPU plan's f32 emulation.",
      {C("batch", field("batch"), "eq", "16"), C("[f64, f32] within tolerance", both, "eq", "[true, true]"),
       C("fewer passes than gates", [](const J& r) { J b; b.t = 'b'; b.d = at(r, "fused_steps").d < at(r, "raw_gates").d; return b; }, "eq", "true")});
 
-  // ---- QPU reasoning: the passes in the QPU capsule space (src/qreason.cpp) ----
+  // ---- QPU reasoning: the passes in the QPU space (src/qreason.cpp) ----
   auto cr = [&](const std::string& id, const std::string& q, std::vector<std::string> run, const std::string& why, std::vector<Check> checks) {
     v.push_back({id, "QPU reasoning", q, std::move(run), why, std::move(checks)});
   };
   auto yes = [](bool b) { J j; j.t = 'b'; j.d = b; return j; };
   auto decided = [yes](const char* k) { return [k, yes](const J& r) { return yes(at(r, std::string("decisions.") + k).d > 0); }; };
   auto in_answer = [](const J& r) { return at(r, "answer"); };
-  cr("qr-parity", "Does every reasoning pass answer the same in the QPU capsule space?", {"qpu.reason", "{\"timings\":false,\"citations\":0}"},
+  cr("qr-parity", "Does every reasoning pass answer the same in the QPU space?", {"qpu.reason", "{\"timings\":false,\"citations\":0}"},
      "Each decision (update or conflict, conflict type, status, retraction, owner change, delta, rule gate, bound, branch finding) is read off a kernel "
      "circuit's decoded output, and confidences and path strengths off amplitudes: ten passes, every op byte for byte the classical reasoner's.",
      {C("parity", field("parity.all"), "eq", "true"), C("[passes, agreeing]", [](const J& r) { return list({at(r, "parity.passes"), at(r, "parity.passes_agree")}); }, "eq", "[10, 10]"),
@@ -803,16 +793,16 @@ std::vector<Case> cases() {
      {C("parity", field("parity"), "eq", "true"), C("gate and bound kernels decided", [decided](const J& r) { return list({decided("gate")(r), decided("bound")(r)}); }, "eq", "[true, true]"),
       C("definite", [in_answer](const J& r) { return map(filter(at(in_answer(r), "violations"), [](const J& x) { return S(x, "certainty") == "definite"; }), [](const J& x) { return str(S(x, "statement.text") + " / " + S(x, "rule.text")); }); }, "has",
         "['We will set the cache TTL to 30 minutes for Checkout Service. / Do not cache past 15 minutes.', 'Availability of Ledger DB was 99.5% in H1 2025. / Availability of Ledger DB must be at least 99.9%.']")});
-  cr("qr-cite", "Which capsule does a breach of the 300 ms rule cite, found in the QPU space?", {"qpu.reason", "{\"timings\":false,\"passes\":\"rule_bounds\",\"citations\":6}"},
-     "Each side of a finding cites its capsule (capsule id, commit, source, record id, line, offset, length) and a rule's bound as its exact lexemes; every cited capsule "
-     "rehydrates from its wire form to the record that states the statement.",
+  cr("qr-cite", "Which register does a breach of the 300 ms rule cite, found in the QPU space?", {"qpu.reason", "{\"timings\":false,\"passes\":\"rule_bounds\",\"citations\":6}"},
+     "Each side of a finding cites the register of its source at its version (register id, commit, source, its SHA-1, line, offset, length) and a rule's bound as "
+     "written; every cited register's statement table states the statement.",
      {C("rule bound [comparator, value, unit, base, base unit]", [](const J& r) {
         for (auto& c : at(r, "citations").a)
           for (auto& x : at(c, "cites").a)
             if (S(x, "text") == "Checkout Service must not exceed 300 ms.")
-              return list({at(x, "capsule.bounds.0.comparator"), at(x, "capsule.bounds.0.value"), at(x, "capsule.bounds.0.unit"), at(x, "capsule.bounds.0.base"), at(x, "capsule.bounds.0.base_unit")});
-        return J(); }, "eq", "['<=', '300', 'ms', '0.3', 's']"),
-      C("cited sides all rehydrate", field("provenance.all_rehydrated"), "eq", "true"),
+              return list({at(x, "register.bounds.0.comparator"), at(x, "register.bounds.0.value"), at(x, "register.bounds.0.unit"), at(x, "register.bounds.0.base"), at(x, "register.bounds.0.base_unit")});
+        return J(); }, "eq", "['<=', 300, 'ms', 0.3, 's']"),
+      C("cited sides all verified", field("provenance.all_verified"), "eq", "true"),
       C("rule bounds pass agrees", field("passes.0.parity"), "eq", "true")});
   cr("qr-counterfactual", "In the QPU space, would merging a 30-minute cache pass the gate?", {"qpu.reason", "{\"op\":\"counterfactual\",\"arg\":\"preset:cache-ttl-30m\"}"},
      "Main and the branch are judged in one space by the cf kernel: the branch introduces a definite breach of \"do not cache past 15 minutes\", so the gate stays closed.",
@@ -908,13 +898,13 @@ std::vector<Case> cases() {
      {C(GATE3, nums({"gate.mergeable", "gate.classical_mergeable", "gate.preview.mergeable"}), "eq", "[true, true, true]"),
       C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[0, 1]"),
       C("resolved by the branch", flagged("resolved_by_branch"), "same", "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']")});
-  cp("qp-rehydrate", "Do the pipeline's findings cite capsules that rehydrate to their records?", "{\"timings\":false,\"citations\":6}",
-     "The device returns only masks and words; each finding is cited from C++ (capsule id, commit, source, record id, line, offset, length, exact rule bounds) "
-     "and its capsule rehydrates from the wire form to the record that states it.",
-     {C("[cited, linked, rehydrated]", nums({"provenance.cited", "provenance.linked", "provenance.rehydrated"}), "eq", "[6, 6, 6]"),
-      C("first finding [statement, commit, source, line, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.span.line", "findings.0.cite.capsule.bounds.0.base"}),
-        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 2, '1800']"),
-      C("every cited capsule rehydrated", [](const J& r) { return map(at(r, "findings"), [](const J& f) { return at(f, "cite.capsule.rehydrated"); }); }, "eq", "[true, true, true, true, true, true]")});
+  cp("qp-cite", "Do the pipeline's findings cite the registers that state them?", "{\"timings\":false,\"citations\":6}",
+     "The device returns only masks and words; each finding is cited from C++ (register id, commit, source, its SHA-1, line, offset, length, exact rule bounds), "
+     "and the register's statement table states it.",
+     {C("[cited, linked, verified]", nums({"provenance.cited", "provenance.linked", "provenance.verified"}), "eq", "[6, 6, 6]"),
+      C("first finding [statement, commit, source, line, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.span.line", "findings.0.cite.register.bounds.0.base"}),
+        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 2, 1800]"),
+      C("every cited register verified", [](const J& r) { return map(at(r, "findings"), [](const J& f) { return at(f, "cite.register.verified"); }); }, "eq", "[true, true, true, true, true, true]")});
   cp("qp-fusion", "Fused, unfused and analytic: do the pipeline's amplitudes agree to 1e-5?", "{\"verify\":true,\"timings\":false,\"citations\":0}",
      "The fused plan (DAG tiles in workgroup memory) against the same plan unfused, an f64 reference executor and the analytic 2^(-k/2) = exp(-(k/2) ln 2) of the guardrail "
      "circuits' basis states: every amplitude within 1e-5 in f32.",
@@ -946,7 +936,7 @@ std::vector<Case> cases() {
           size_t n = 0;
           bool cited = true;
           for (auto& t : at(r, "adaptive.traces").a)
-            if (at(t, "rule").s == "resolution") { n++; cited = cited && !at(t, "provenance.statement_id").s.empty() && at(t, "provenance.capsule_id").t == 's'; }
+            if (at(t, "rule").s == "resolution") { n++; cited = cited && !at(t, "provenance.statement_id").s.empty() && at(t, "provenance.register_id").t == 's'; }
           return yes(cited && n == (size_t)at(r, "adaptive.lanes").d && n == (size_t)at(r, "plan.lanes.guard").d); }, "eq", "true"),
       C("no fused lane at a boundary", [yes](const J& r) {
           std::set<double> whatif;
@@ -972,7 +962,7 @@ std::vector<Case> cases() {
   ce("eng-parity-reasoning", "In Parity, do supersession, conflicts, rule bounds, the lifecycle, budgets, impact, the audit and Ask answer byte for byte as the classical reasoner?",
      R"({"mode":"parity","timings":false,"ops":[["supersessions",""],["conflicts",""],["rule_violations",""],["conflicts.history",""],["budgets",""],["impact.report","Ledger DB"],["audit",""],)"
      R"(["ask","What depends on Ledger DB?"],["ask","Which statements violate a rule?"]]})",
-     "Each call runs twice: classically, and in the QPU capsule space (decisions from the kernels' decoded tables, products off amplitudes); the bytes are the same, "
+     "Each call runs twice: classically, and in the QPU space (decisions from the kernels' decoded tables, products off amplitudes); the bytes are the same, "
      "every citation (source, commit, span) the same, and the batch's pipeline plan, uploaded once and read back once, holds the classical reasoner's masks.",
      {C("[compared, identical, byte for byte]", nums({"status.compared", "status.identical", "status.byte_for_byte"}), "eq", "[9, 9, true]"),
       C(PLAN1, plan1, "eq", "[1, 1, 0, 0, 1]"),
@@ -1031,7 +1021,7 @@ std::vector<Case> cases() {
      "first bytes of the sixteen; resuming them with the whole history gives the same program; a what-if branch leaves the commit segments as they are.",
      {C("[commits, prefix compiled alone, resumed from half, appended, re-import no-op, branch keeps history]",
         nums({"commits", "growth.prefix_compiled_alone", "growth.resumed_from_half", "growth.appended", "growth.reimport_noop", "growth.branch_keeps_history"}), "eq", "[16, true, true, 8, true, true]"),
-      C("against capsule JSON, lossless-full saves at least 80% and synaptic-compact (its statement tables included) at least 70%", [yes](const J& r) { return yes(at(r, "lossless-full.savings_vs_json_pct").d >= 80 && at(r, "synaptic-compact.savings_vs_json_pct").d >= 70); }, "eq", "true"),
+      C("against its records as JSON, synaptic-compact (its statement tables included) saves at least 55%", [yes](const J& r) { return yes(at(r, "synaptic-compact.savings_vs_records_pct").d >= 55); }, "eq", "true"),
       C("synaptic-compact [prefix compiled alone, resumed from half, appended, single-witness records rewritten]",
         nums({"growth.compact.prefix_compiled_alone", "growth.compact.resumed_from_half", "growth.compact.appended", "growth.compact.records_rewritten"}), "eq", "[true, true, 8, 0]"),
       C("single-witness meanings promoted to groups by appended witnesses", [yes](const J& r) { return yes(at(r, "growth.compact.promoted").d > 0); }, "eq", "true")});

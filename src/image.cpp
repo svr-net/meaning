@@ -19,7 +19,7 @@
 // whole.
 namespace {
 namespace img {
-constexpr uint32_t kAbi = 4;
+constexpr uint32_t kAbi = 5;
 const char kMagic[8] = {'M', 'N', 'G', 'I', 'M', 'G', '\r', '\n'};
 
 // ---- the archives ----
@@ -374,7 +374,7 @@ template <class A> void fields(A& a, syn::Shape& x) {
     x.single_witness, x.lanes, x.lane_fuses, x.path_fuses, x.hops, x.checks, x.kernels, x.answers, x.sources, x.source_bytes, x.ops,
     x.segment_bytes);
 }
-template <class A> void fields(A& a, syn::Sizes& x) { a(x.raw, x.records, x.json, x.wire, x.statements); }
+template <class A> void fields(A& a, syn::Sizes& x) { a(x.raw, x.records, x.statements); }
 // A version's place (its source is only held while its commit is open: none between commits).
 template <class A> void fields(A& a, syn::Loc& x) {
   a(x.ordinal, x.index, x.has_source);
@@ -398,7 +398,7 @@ uint64_t fingerprint() {
   s += '/';
   s += std::to_string(syn::kVersion);
   for (size_t x : w) { s += '/'; s += std::to_string(x); }
-  return cap::fnv64(s.data(), s.size());
+  return rec::fnv64(s.data(), s.size());
 }
 // An image's checksum: a 64-bit multiply-xorshift over its 8-byte words (an image is hundreds of megabytes: a byte-wise hash
 // would take longer than reading it).

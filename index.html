@@ -296,14 +296,12 @@ const wording = new Map();
 const fnv = s => { let h = 1469598103934665603n; for (const b of new TextEncoder().encode(s)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16).padStart(16, '0'); };
 const learn = rec => { for (const k of ['claims', 'decisions', 'caveats', 'removed']) for (const c of rec[k] || []) if (c.claim) wording.set('#' + fnv(c.claim), c.claim); return rec; };
 const say = s => String(s).replace(/#[0-9a-f]{16}(?![0-9a-f])/g, t => wording.get(t) ?? t);
-// A finding's citation: the register of its source at its version (2.0; the store's program), else a 1.x capsule (the demo's).
+// A finding's citation: the register of its source at its version, in the store's program or the demo's.
 const citeHtml = x => {
-  const at = `@ ${esc(String(x.commit_sha).slice(0, 8))}`, r = x.register, c = x.capsule, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+  const at = `@ ${esc(String(x.commit_sha).slice(0, 8))}`, r = x.register, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
   if (r) return `register ${esc(r.register_id)} ${at}, ${esc(x.source_id)} line ${r.line}, offset ${r.offset}+${r.length}` +
     (r.bounds.length ? ', bound ' + r.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(r.verified)}`;
-  if (c) return `capsule ${esc(c.capsule_id)} ${at}, ${esc(x.source_id)} line ${c.line}, offset ${c.offset}+${c.length}` +
-    (c.bounds && c.bounds.length ? ', bound ' + c.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(c.rehydrated)}`;
-  return `${esc(x.source_id)} ${at} <small>(no register or capsule states it)</small>`;
+  return `${esc(x.source_id)} ${at} <small>(no register states it)</small>`;
 };
 const esc = s => say(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tag = t => `<span class="tag t-${esc(t)}">${esc(String(t).replace(/_/g, ' '))}</span>`;
@@ -558,7 +556,7 @@ function showGraph(name) {
   for (const n of $('graph').querySelectorAll('g.gn')) n.onclick = () => showGraph(n.dataset.name);
 }
 // ---- engine mode (src/engine.cpp): Classical, QPU Space or Parity for Reasoning, Ask & query and What if ----
-// A view's reasoner calls run in an engine session. QPU Space decides in the QPU capsule space and reads select's reach and
+// A view's reasoner calls run in an engine session. QPU Space decides in the QPU space and reads select's reach and
 // threshold filters off the pipeline's masks: one upload and one readback per plan (with WebGPU the page runs the plan's
 // bytes and hands the readback back; otherwise the engine's CPU fallback runs them). Parity also runs every call classically
 // and compares byte for byte. The engine does the work and the checks; the page shows the status.
@@ -1178,9 +1176,9 @@ function showVersion() {
 // query and What if reason over in the engine mode.
 const syn = { data: null, digest: '', profile: '', status: null }, synBytes = env => Uint8Array.from(atob(env.program), c => c.charCodeAt(0));
 const synHist = h => Object.entries(h || {}).map(([k, n]) => `${k}×${n}`).join(', ') || '—';
-const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs capsule JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
+const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs records as JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
   `<tr><td>${esc(t.profile)}${t.verbatim_text ? '' : '<br><span class="tag">compact semantic mode</span>'}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
-  `<td>${t.savings_vs_json_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
+  `<td>${t.savings_vs_records_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
   `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
   `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
   `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>` + synCodecTel(t);
@@ -1431,7 +1429,7 @@ $('qr-run').onclick = async () => {
       (gpuChecks.length ? `<p><small>WebGPU: ${gpuChecks.length} kernel runs checked, ${gpuChecks.filter(c => c.pass).length} within tolerance; ${gpuChecks.filter(c => c.reason && c.reason.installed).length} tables decoded and installed.</small></p>` : '') +
       '<h4>Findings cited to their sources</h4><ul>' + r.citations.map(c => `<li>${esc(say(c.finding))}: ${esc(say(c.what))}<br><small>` +
         c.cites.map(x => `${esc(say(x.text))} — ${citeHtml(x)}`).join('<br>') + '</small></li>').join('') + '</ul>' +
-      `<p><small>Provenance: ${r.provenance.rehydrated}/${r.provenance.cited} cited sides are stated by their registers (or rehydrate from their capsules). Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
+      `<p><small>Provenance: ${r.provenance.verified}/${r.provenance.cited} cited sides are stated by their registers. Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
     const ok = r.parity.all && r.tables_exact && r.batches_exact && r.guard.within_tolerance && r.paths.within_tolerance && gpuChecks.every(c => c.pass);
     $('qr-note').textContent = `${r.passes.length} passes on ${r.backend} · ${ok ? 'same answers, within tolerance' : 'MISMATCH'}`;
   } catch (e) {
@@ -1509,8 +1507,8 @@ function adaptHtml(a) {
     `${a.resolution.none} with no factor · register widths n_eff ${esc(w)} (fixed ${a.fixed_width}) · amplitudes ${a.amplitudes.fixed} → ${a.amplitudes.adaptive} (${a.amplitudes.saved_pct}% fewer) · ` +
     `chunks ${a.chunks.fixed} → ${a.chunks.adaptive} · α_eff splits ${a.alpha_splits} (min exponent ${a.alpha_eff_min}, floor 2^${a.min_log2})` +
     `${a.memo ? ` · memo ${a.memo.hits} hits, ${a.memo.misses} misses (${a.memo.entries} parameter sets)` : ''} · ${a.trace_count} traces, digest <code>${esc(a.trace_digest)}</code></p>` +
-    '<table><tr><th>Rule</th><th>Chosen</th><th>Capsule</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
-      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : t.provenance.capsule_id ? ' · capsule ' + esc(t.provenance.capsule_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
+    '<table><tr><th>Rule</th><th>Chosen</th><th>Register</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
+      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
       `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };

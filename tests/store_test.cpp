@@ -56,7 +56,7 @@ J whatif(const std::string& name) { const char* p = store_whatif(name.c_str()); 
 J merge(const std::string& name, bool force = false) { const char* p = store_merge(name.c_str(), force ? 1 : 0); return p ? parse(p) : J(); }
 // The branch's program as the store exports it (spec: {"at": ...}); its .synprog bytes.
 std::string syn_export(const std::string& spec = "{}", const std::string& branch = "") { On on(branch); const char* p = store_synprog_export(spec.c_str()); return p ? std::string(p) : "error: " + err(); }
-std::string program_bytes(const std::string& env) { std::string w; cap::unb64(S(parse(env), "program"), w); return w; }
+std::string program_bytes(const std::string& env) { std::string w; rec::unb64(S(parse(env), "program"), w); return w; }
 std::string program(const std::string& branch = "") { return program_bytes(syn_export("{}", branch)); }
 // A read loads the compiled program's sources (syn::load_sources: only each segment's sources part inflated and decoded,
 // nothing rebuilt or replayed): they must be exactly the registers a full replay leaves.
@@ -155,7 +155,7 @@ TEST("store: second version of a source is a new version and shows in log") {
   OK(is_id(v), v);
   EQN(log("builtin-a").size(), 2);
   EQS(log("builtin-a")[0].commit, v);
-  EQS(S(get("builtin-a"), "sha1"), cap::sha1_hex(revised()));
+  EQS(S(get("builtin-a"), "sha1"), rec::sha1_hex(revised()));
   OK(some(at(get("builtin-a"), "table.relationships"), [](const J& x) { return S(x, "predicate") == "supersedes"; }));
   OK(get("missing").t == 'n');
   EQS(err(), "not found");
@@ -173,7 +173,7 @@ TEST("store: each register names its source and what read it: SHA-1, bytes, line
   for (auto& d : DOCS()) {
     const std::string text = d.first == "builtin-a" ? revised() : d.second, rec = analyze_impl(text, d.first);
     const J r = get(d.first), src = at(parse(rec), "source");
-    EQS(S(r, "ref"), d.first); EQS(S(r, "sha1"), cap::sha1_hex(text), d.first);
+    EQS(S(r, "ref"), d.first); EQS(S(r, "sha1"), rec::sha1_hex(text), d.first);
     EQN(D(r, "bytes"), D(src, "bytes"), d.first); EQN(D(r, "lines"), D(src, "lines"), d.first);
     EQS(S(r, "analyzer"), an, d.first); EQS(S(r, "schema"), "3", d.first);
     EQS(S(r, "commit"), log(d.first)[0].commit, d.first); EQN(D(r, "time"), log(d.first)[0].time, d.first);
@@ -343,15 +343,15 @@ TEST("store: large and binary sources: their SHA-1 and size are kept, not their 
   OK(open(d), err());
   const std::string big = std::string(65535, 'a') + "\xF0\x9F\x98\x80 Zed Service is ready.";  // a 4-byte character straddles the 64K boundary
   put("big", big, "", 65536);
-  EQS(S(get("big"), "sha1"), cap::sha1_hex(big));
+  EQS(S(get("big"), "sha1"), rec::sha1_hex(big));
   EQN(D(get("big"), "bytes"), D(parse(analyze_impl(big, "big")), "source.bytes"));
   const std::string cafe = "Caf\xC3\xA9 Service uses Z\xC3\xBCrich DB.", nul("A uses B.\0C uses D.", 20);
   put("ab", cafe, "", 3);
   EQS(put("ab", cafe), "unchanged");
-  EQS(S(get("ab"), "sha1"), cap::sha1_hex(cafe));
+  EQS(S(get("ab"), "sha1"), rec::sha1_hex(cafe));
   OK(is_id(put("nul", nul)));
   EQS(put("nul", nul, "", 1), "unchanged");
-  EQS(S(get("nul"), "sha1"), cap::sha1_hex(nul));
+  EQS(S(get("nul"), "sha1"), rec::sha1_hex(nul));
   close();
   OK(!contains(all_objects(d), "Zed Service is ready"));
   rm(d);
@@ -374,16 +374,16 @@ TEST("store: QPU reasoning cites the registers of the store's program: every cit
   const J r = R("qpu.reason", {"{\"timings\":false}"});
   EQJ(at(r, "parity.all"), boolean(true));
   OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
-  EQN(D(r, "provenance.linked"), D(r, "provenance.cited")); EQN(D(r, "provenance.rehydrated"), D(r, "provenance.cited"));
-  EQJ(at(r, "provenance.all_rehydrated"), boolean(true));
+  EQN(D(r, "provenance.linked"), D(r, "provenance.cited")); EQN(D(r, "provenance.verified"), D(r, "provenance.cited"));
+  EQJ(at(r, "provenance.all_verified"), boolean(true));
   bool bound = false;
   size_t n = 0;
   for (auto& c : at(r, "citations").a)
     for (auto& x : at(c, "cites").a) {
       n++;
-      EQJ(at(x, "capsule"), J(), js(x));  // the store packages no capsules
+      OK(!has(x, "capsule"), js(x));
       OK(!S(x, "register.register_id").empty(), js(x));
-      EQS(S(x, "register.source_sha1"), cap::sha1_hex(text[S(x, "source_id")]), S(x, "source_id"));
+      EQS(S(x, "register.source_sha1"), rec::sha1_hex(text[S(x, "source_id")]), S(x, "source_id"));
       EQJ(at(x, "register.verified"), boolean(true), js(x));
       OK(S(x, "register.section") == "claims" || S(x, "register.section") == "decisions" || S(x, "register.section") == "caveats", js(x));
       OK(D(x, "register.length") > 0, js(x));
@@ -394,14 +394,14 @@ TEST("store: QPU reasoning cites the registers of the store's program: every cit
   // The pipeline's findings and adaptive traces name the same registers.
   const J p = R("qpu.pipeline", {"{\"timings\":false,\"citations\":6,\"adaptive\":{\"traces\":24}}"});
   OK(D(p, "provenance.cited") > 0, js(at(p, "provenance")));
-  EQN(D(p, "provenance.linked"), D(p, "provenance.cited")); EQN(D(p, "provenance.rehydrated"), D(p, "provenance.cited"));
+  EQN(D(p, "provenance.linked"), D(p, "provenance.cited")); EQN(D(p, "provenance.verified"), D(p, "provenance.cited"));
   for (auto& f : at(p, "findings").a) OK(!S(f, "cite.register.register_id").empty(), js(f));
   size_t traced = 0;
   for (auto& t : at(p, "adaptive.traces").a)
     if (at(t, "provenance").t == 'o') { traced++; OK(!S(t, "provenance.register_id").empty(), js(t)); }
   OK(traced > 0, js(at(p, "adaptive")));
   close();
-  // Closed, the reasoner's citations fall back to capsules (none here): nothing links.
+  // Closed, citations name the demo program's registers, which hold none of these sources: nothing links.
   EQN(D(R("qpu.reason", {"{\"timings\":false}"}), "provenance.linked"), 0);
   rm(d);
 }
@@ -439,7 +439,7 @@ TEST("store: a branch's program is the one the compiler makes from the same vers
     const std::string v = put(ref, text);
     g_time = 0;
     if (v == "unchanged") return;
-    EQS(v, version_id(last, t, ref, cap::sha1_hex(text)), ref);
+    EQS(v, version_id(last, t, ref, rec::sha1_hex(text)), ref);
     vs.push_back(version(ref, text, v, t));
     last = v;
   };
@@ -627,7 +627,7 @@ TEST("store: merge: gated by the preview; one segment compiled from the branch's
   EQS(S(get("cache"), "sha1"), S(get("cache", "cache"), "sha1"));
   J forced = merge("slow", true);
   EQ(at(forced, "merged"), "true"); EQ(at(forced, "forced"), "true"); EQN(at(forced, "violations").a.size(), 1);
-  EQS(S(get("metrics"), "sha1"), cap::sha1_hex("service,latency_ms\nCheckout Service,460\n"));
+  EQS(S(get("metrics"), "sha1"), rec::sha1_hex("service,latency_ms\nCheckout Service,460\n"));
   // the merge is one version of each source, at the merge's version, on main's first-parent history
   EQJ(jstrs(commits(log("metrics"))), jstrs({S(forced, "commit")}));
   EQJ(jstrs(commits(log("arch"))), jstrs({c1}));
@@ -696,7 +696,7 @@ TEST("store: merge: a branch that changed a source back is not merged for it; me
   EQN(D(w3, "base_segments"), 5); EQ(at(w3, "sources"), "['more']"); EQ(at(w3, "conflicts"), "[]");
   J m3 = merge("b");
   EQ(at(m3, "merged"), "true"); EQN(D(m3, "taken"), 1);
-  EQS(S(get("more"), "sha1"), cap::sha1_hex("Archive Job uses Disk C."));
+  EQS(S(get("more"), "sha1"), rec::sha1_hex("Archive Job uses Disk C."));
   EQN(log("cache").size(), 2); EQN(log("arch").size(), 2);
   // the branch changes a source main changed since (through b2): a conflict
   put("cache", "Checkout Service uses Hazelcast.", "b");
@@ -748,7 +748,7 @@ TEST("store: programs in and out: a new store imports a program with the same co
   // A prefix, then the whole program (as base64, then as an envelope): only the rest are new.
   OK(open(f), err());
   EQN(D(import_(first4), "imported"), 4);
-  J rest = import_(cap::b64(full));
+  J rest = import_(rec::b64(full));
   EQN(D(rest, "imported"), 5); EQN(D(rest, "unchanged"), 4);
   EQS(GIT(f, "log", "--format=%H"), GIT(e, "log", "--format=%H", "master"));
   EQN(D(import_(syn_export()), "unchanged"), 9);
@@ -759,7 +759,7 @@ TEST("store: programs in and out: a new store imports a program with the same co
 TEST("store: programs in and out: only the store's own kind of program is imported or exported; damaged, foreign and failed imports change nothing") {
   const std::string d = tmp("meaning-io4-"), g = tmp("meaning-io5-");
   std::vector<mm::Version> vs;
-  for (size_t i = 0; i < 4; i++) vs.push_back(version(DOCS()[i].first, DOCS()[i].second, cap::sha1_hex("v" + std::to_string(i)), 1700000000 + i));
+  for (size_t i = 0; i < 4; i++) vs.push_back(version(DOCS()[i].first, DOCS()[i].second, rec::sha1_hex("v" + std::to_string(i)), 1700000000 + i));
   const std::string own = syn::compile(vs, store_opt()).wire;
   OK(open(d), err());
   // another profile, another codec, text that is not a program
@@ -882,7 +882,7 @@ TEST("store: migrate: a 1.x branch is compiled into a program, one commit per 1.
   J w = whatif("b");
   EQN(D(w, "base_segments"), 2); EQ(at(w, "sources"), "['cache']"); EQ(at(w, "conflicts"), "[]");
   EQ(at(merge("b"), "merged"), "true");
-  EQS(S(get("cache"), "sha1"), cap::sha1_hex("Checkout Service uses Memcached."));
+  EQS(S(get("cache"), "sha1"), rec::sha1_hex("Checkout Service uses Memcached."));
   // puts go on
   OK(is_id(put("late", "Late Queue depends on Ledger DB.")));
   EQ(at(syn_read("verify", program()), "ok"), "true"); same_sources(program(), "line 887");
@@ -968,7 +968,7 @@ TEST("store: meaning-cli: put, get, list, log, branches, what-if, merge, program
   // the QPU from a shell
   J p = parse(C({"qpu", "{\"circuit\":\"pow2_phase\",\"n\":8,\"alpha\":\"77\",\"timings\":false}"}).out);
   EQN(D(p, "peak"), 77);
-  J q = parse(C({"qpu", "{\"circuit\":\"capsules\",\"n\":8,\"batch\":0,\"timings\":false}"}).out);
+  J q = parse(C({"qpu", "{\"circuit\":\"program\",\"n\":8,\"batch\":0,\"timings\":false}"}).out);
   OK(D(q, "batch") > 0, js(q).substr(0, 300)); EQ(arr({at(q, "pass.f64"), at(q, "pass.f32")}), "[true, true]");
   EQN(C({"qpu", "{\"n\":99}"}).rc, 1);
   J b = parse(C({"qpu-bench"}).out);
@@ -977,7 +977,7 @@ TEST("store: meaning-cli: put, get, list, log, branches, what-if, merge, program
   // errors: exit status and message
   Cli bad = C({"frobnicate"});
   EQN(bad.rc, 2); OK(re(bad.err, "bad command"));
-  for (const char* gone : {"source", "reanalyze", "export", "capsules", "capsule-check"}) EQN(C({gone, "arch"}).rc, 2, gone);
+  for (const char* gone : {"source", "reanalyze", "export", "capsules", "capsule-check", "verify-capsules", "rehydrate"}) EQN(C({gone, "arch"}).rc, 2, gone);
   EQN(C({"get", "nope"}).rc, 1);
   EQN(C({"--color", "x", "list"}).rc, 2);
   EQN(C({"reason", "no-such-op"}).rc, 1);
@@ -1103,31 +1103,26 @@ TEST("store: meaning-cli synprog: export grows with the branch (the earlier file
   std::remove(file.c_str()); std::remove(file2.c_str());
 }
 
-// meaning-cli ingest: no store, inputs and outputs streamed (src/stream.cpp); verify-capsules reads the stream a line at a time.
-TEST("store: meaning-cli ingest: a document and datasets-server answers streamed into capsules; verify-capsules; tampering refused") {
-  const std::string d = tmp("meaning-cli-ingest-"), doc = d + "/doc.txt", out = d + "/caps.jsonl", wout = d + "/caps.b64", idx = d + "/index.jsonl", rows = d + "/rows.json";
+// meaning-cli ingest: inputs streamed (src/stream.cpp) into the branch's program; the index says where each part sits.
+TEST("store: meaning-cli ingest: a document and datasets-server answers streamed part by part into the program; the index places each part; bad input refused") {
+  const std::string d = tmp("meaning-cli-ingest-"), repo = d + "/repo", doc = d + "/doc.txt", idx = d + "/index.jsonl", rows = d + "/rows.json";
   std::string text;
   for (int i = 0; i < 12; i++) text += "Part " + std::to_string(i) + ". " + ARCH + "\n\n";
   write_file(doc, text);
-  Cli r = cli_({"ingest", "--out", out, "--index", idx, "--ref", "arch", "--max-segment", "512", "--commit", "c1", "--time", "7", doc});
+  Cli r = cli_({"--repo", repo, "ingest", "--index", idx, "--ref", "arch", "--max-segment", "512", doc});  // the store is where parts go
   EQN(r.rc, 0, r.err);
   J s = parse(r.out);
   EQN(D(s, "documents"), 1);
   OK(D(s, "parts") > 2, r.out);
   EQN(D(s, "bytes"), text.size());
-  EQS(S(s, "encoding"), "json");
+  EQN(D(s, "store.stored"), D(s, "parts"));
   OK(D(s, "peak_held") > 0 && D(s, "peak_held") <= (16 + 2) * 512, r.out);
-  std::string caps, ix;
-  cli::read_file(out, caps);
+  std::string ix;
   cli::read_file(idx, ix);
-  std::vector<cap::Capsule> cs;
-  std::string why;
-  OK(cap::read_set(caps, cs, why), why);
-  EQN(cs.size(), D(s, "parts"));
   const auto il = nonempty(ix);
-  EQN(il.size(), cs.size() + 1);  // a line per part, then the document's
+  EQN(il.size(), D(s, "parts") + 1);  // a line per part, then the document's
   std::string back;
-  for (size_t i = 0; i + 1 < il.size() && i < cs.size(); i++) {
+  for (size_t i = 0; i + 1 < il.size(); i++) {
     J p = parse(il[i]);
     char k[32];
     snprintf(k, sizeof k, "arch#p%05zu", i);
@@ -1135,73 +1130,35 @@ TEST("store: meaning-cli ingest: a document and datasets-server answers streamed
     EQN(D(p, "base_offset"), back.size());
     EQN(D(p, "base_line"), 1 + std::count(back.begin(), back.end(), '\n'));
     const std::string part = text.substr(back.size(), (size_t)D(p, "bytes"));
-    EQS(cs[i].record, analyze_impl(part, k), "each capsule carries its part's analysis");
-    EQS(S(p, "record_id"), cs[i].record_id);
-    EQS(cs[i].commit, "c1");
-    EQN(cs[i].time, 7);
+    const J g = parse(cli_({"--repo", repo, "get", k}).out);
+    EQS(S(g, "sha1"), rec::sha1_hex(part), std::string(k) + ": its register holds the part's SHA-1");
+    EQS(S(g, "commit"), S(p, "commit"), k);
     back += part;
   }
   OK(back == text, "the parts are the document");
   J dl = parse(il.back());
   EQS(S(dl, "document"), "arch");
-  EQS(S(dl, "sha1"), cap::sha1_hex(text));
-  EQN(D(dl, "parts"), cs.size());
-  // verify-capsules, and the same capsules as base64 wire lines (rehydrate gives every record back)
-  Cli v = cli_({"verify-capsules", out});
-  EQN(v.rc, 0, v.err);
-  J vj = parse(v.out);
-  EQN(D(vj, "capsules"), cs.size());
-  EQN(cli_({"ingest", "--wire", "--out", wout, "--ref", "arch", "--max-segment", "512", "--commit", "c1", "--time", "7", doc}).rc, 0);
-  Cli vw = cli_({"verify-capsules", wout});
-  EQN(vw.rc, 0, vw.err);
-  EQS(S(parse(vw.out), "records_sha1"), S(vj, "records_sha1"), "the same records either way");
-  std::string recs;
-  for (auto& c : cs) recs += c.record + "\n";
-  EQS(cli_({"--repo", d + "/repo", "rehydrate", wout}).out, recs);
-  // tampering: a record id, a record's bytes, a cut line
-  std::string bad = caps;
-  const size_t rid = bad.find("\"record_id\":\"") + 13;
-  bad[rid] = bad[rid] == '0' ? '1' : '0';
-  write_file(d + "/bad1.jsonl", bad);
-  Cli b1 = cli_({"verify-capsules", d + "/bad1.jsonl"});
-  EQN(b1.rc, 1);
-  OK(re(b1.err, "line 1: record does not match its record_id"), b1.err);
-  bad = caps;
-  const size_t dep = bad.find("depends on", bad.find("\n") + 1);  // in the second capsule
-  OK(dep != std::string::npos && dep < bad.find("\n", bad.find("\n") + 1));
-  if (dep != std::string::npos) bad[dep] = 'D';
-  write_file(d + "/bad2.jsonl", bad);
-  Cli b2 = cli_({"verify-capsules", d + "/bad2.jsonl"});
-  EQN(b2.rc, 1);
-  OK(re(b2.err, "line 2: "), b2.err);
-  write_file(d + "/bad3.jsonl", caps.substr(0, caps.size() - 40));
-  EQN(cli_({"verify-capsules", d + "/bad3.jsonl"}).rc, 1);
+  EQS(S(dl, "sha1"), rec::sha1_hex(text));
+  EQN(D(dl, "parts"), il.size() - 1);
   // datasets-server answers: each row's text a document R/<row_idx>, its other fields in the index
   write_file(rows, "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":" + jquote(ARCH) + ",\"id\":\"u0\",\"token_count\":30}},{\"row_idx\":5,\"row\":{\"text\":\"Ledger DB uses Disk\\u00e9.\",\"id\":\"u5\"}}]}");
-  Cli rr = cli_({"ingest", "--rows", "--ref", "fw", "--out", out, "--index", idx, rows});
+  Cli rr = cli_({"--repo", repo, "ingest", "--rows", "--ref", "fw", "--index", idx, rows});
   EQN(rr.rc, 0, rr.err);
   EQN(D(parse(rr.out), "documents"), 2);
   EQN(D(parse(rr.out), "answers"), 1);
-  cli::read_file(out, caps);
   cli::read_file(idx, ix);
-  cs.clear();
-  OK(cap::read_set(caps, cs, why), why);
-  EQN(cs.size(), 2);
-  if (cs.size() == 2) {
-    EQS(cs[0].record, analyze_impl(ARCH, "fw/0"));
-    EQS(cs[1].record, analyze_impl("Ledger DB uses Disk\xc3\xa9.", "fw/5"));
-  }
-  OK(contains(ix, "{\"document\":\"fw/5\",\"doc\":1,\"bytes\":22,\"lines\":1,\"parts\":1,\"sha1\":\"" + cap::sha1_hex("Ledger DB uses Disk\xc3\xa9.") + "\",\"meta\":{\"id\":\"u5\"}}"), ix);
+  OK(contains(ix, "{\"document\":\"fw/5\",\"doc\":1,\"bytes\":22,\"lines\":1,\"parts\":1,\"sha1\":\"" + rec::sha1_hex("Ledger DB uses Disk\xc3\xa9.") + "\",\"meta\":{\"id\":\"u5\"}}"), ix);
+  EQS(S(parse(cli_({"--repo", repo, "get", "fw/5"}).out), "sha1"), rec::sha1_hex("Ledger DB uses Disk\xc3\xa9."));
   write_file(rows, "{\"rows\":[{\"row_idx\":0,\"row\":{\"text\":\"Ledger DB uses Di");
-  Cli tr = cli_({"ingest", "--rows", "--out", out, rows});
+  Cli tr = cli_({"--repo", repo, "ingest", "--rows", rows});
   EQN(tr.rc, 1);
   OK(re(tr.err, "truncated"), tr.err);
-  // usage errors
-  EQN(cli_({"ingest", doc}).rc, 2);
-  EQN(cli_({"ingest", "--out", out, "--ref", "x", doc, doc}).rc, 2);
-  EQN(cli_({"ingest", "--out", out, "--frobnicate", doc}).rc, 2);
-  EQN(cli_({"ingest", "--out", out, d + "/nope.txt"}).rc, 1);
-  EQN(cli_({"verify-capsules"}).rc, 2);
+  // usage errors, and the capsule options and commands, which are gone
+  EQN(cli_({"--repo", repo, "ingest", "--ref", "x", doc, doc}).rc, 2);
+  EQN(cli_({"--repo", repo, "ingest", "--frobnicate", doc}).rc, 2);
+  for (const char* gone : {"--out", "--wire", "--commit", "--time"}) EQN(cli_({"--repo", repo, "ingest", gone, "x", doc}).rc, 2, gone);
+  EQN(cli_({"--repo", repo, "ingest", d + "/nope.txt"}).rc, 1);
+  for (const char* gone : {"verify-capsules", "rehydrate"}) EQN(cli_({"--repo", repo, gone, doc}).rc, 2, gone);
   rm(d);
 }
 
@@ -1246,15 +1203,15 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
     const J& c = at(s, "parts_list." + std::to_string(i));
     EQS(S(c, "part"), k); EQS(S(c, "ref"), "arch"); EQN(D(c, "index"), i); EQN(D(c, "base_offset"), off);
     const std::string part = text.substr(off, (size_t)D(c, "bytes"));
-    EQS(S(c, "sha1"), cap::sha1_hex(part), k);
+    EQS(S(c, "sha1"), rec::sha1_hex(part), k);
     const J reg = get(k);
-    EQS(S(reg, "sha1"), cap::sha1_hex(part), k); EQS(S(reg, "commit"), S(c, "commit"), k);
+    EQS(S(reg, "sha1"), rec::sha1_hex(part), k); EQS(S(reg, "commit"), S(c, "commit"), k);
     EQN(log(k).size(), 1);
     OK(includes(commits, S(c, "commit")), S(c, "commit"));
     off += part.size();
   }
   EQN(off, text.size());  // the parts are the document
-  EQS(S(get("notes/a"), "sha1"), cap::sha1_hex(note));
+  EQS(S(get("notes/a"), "sha1"), rec::sha1_hex(note));
   EQS(S(s, "parts_list." + std::to_string(parts - 1) + ".part"), "notes/a");
   OK(!contains(all_objects(d), "Part 17. "), "no text in the repository");
   // The program verifies; the reasoner loads the ingested parts like any other versions.
@@ -1274,7 +1231,7 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
   J dup = ingest({{"dup", "Ledger DB uses Disk A."}, {"dup", "Ledger DB uses Disk B."}}, "");
   EQN(D(dup, "stored"), 2); EQN(at(dup, "commits").a.size(), 2);
   EQN(log("dup").size(), 2);
-  EQS(S(get("dup"), "sha1"), cap::sha1_hex("Ledger DB uses Disk B."));
+  EQS(S(get("dup"), "sha1"), rec::sha1_hex("Ledger DB uses Disk B."));
   // A put after an ingest goes on from its commit; a reopened store too.
   OK(is_id(put("after", "Ledger DB uses Disk C.")));
   close();
@@ -2007,14 +1964,14 @@ TEST("store: meaning-cli ingest --store: parts compiled into the repository's pr
   Cli rr = C({"ingest", "--store", "--rows", "--ref", "fw", d + "/rows.json"});
   EQN(rr.rc, 0, rr.err);
   EQN(D(parse(rr.out), "store.stored"), 2);
-  EQS(S(parse(C({"get", "fw/5"}).out), "sha1"), cap::sha1_hex("Ledger DB uses Disk A."));
+  EQS(S(parse(C({"get", "fw/5"}).out), "sha1"), rec::sha1_hex("Ledger DB uses Disk A."));
   // Many small parts: the program verifies and runs.
   Cli small = C({"ingest", "--store", "--max-segment", "64", "--ref", "small", doc});
   EQN(small.rc, 0, small.err);
   OK(D(parse(small.out), "parts") > 64, small.out);
   EQN(C({"synprog", "export", d + "/p.synprog"}).rc, 0);
   EQN(C({"synprog", "verify", d + "/p.synprog"}).rc, 0);
-  // Usage: the store makes the versions; --out is for capsules without a store.
+  // Usage: the store makes the versions (no --commit), and parts go only into the store (no --out).
   EQN(C({"ingest", "--store", "--commit", "c1", doc}).rc, 2);
   EQN(C({"ingest", "--store", "--out", d + "/caps.jsonl", doc}).rc, 2);
   GIT(repo, "fsck", "--strict");

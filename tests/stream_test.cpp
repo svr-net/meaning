@@ -1,7 +1,7 @@
-// Streaming ingest (src/stream.cpp): documents read in pieces and capsuled part by part in bounded memory. The cuts and every
-// part's record and capsule are the same however the bytes are fed and with any batch or number of workers; the parts are the
-// document byte for byte; every statement's span and line are exact in the document; a document that fits in one part is
-// analysed exactly as whole; capsules verify in both encodings; datasets-server answers are read at any split, refused when
+// Streaming ingest (src/stream.cpp): documents read in pieces and analysed part by part in bounded memory. The cuts and every
+// part's record are the same however the bytes are fed and with any batch or number of workers; the parts are the document
+// byte for byte; every statement's span and line are exact in the document; a document that fits in one part is analysed
+// exactly as whole; datasets-server answers are read at any split, refused when
 // truncated or malformed; and what the ingest holds stays bounded by its options, not by the document. The "# stream digest"
 // line is compared across native and wasm (tests/driver). Included by tests/run.cpp.
 namespace {  // (its types hold the engine's, which are internal)
@@ -51,9 +51,9 @@ Got ingest(const std::vector<std::pair<std::string, std::string>>& docs, size_t 
   g.peak = in.peak_held();
   return g;
 }
-std::string sig(const Got& g) {  // every part's place, bytes, record and capsule
+std::string sig(const Got& g) {  // every part's place, bytes and record
   std::string s;
-  for (auto& p : g.parts) s += p.part_ref + "|" + std::to_string(p.base_offset) + "|" + std::to_string(p.base_line) + "|" + p.text + "|" + p.record + "|" + cap::to_json(p.capsule) + "\n";
+  for (auto& p : g.parts) s += p.part_ref + "|" + std::to_string(p.base_offset) + "|" + std::to_string(p.base_line) + "|" + p.text + "|" + p.record + "\n";
   for (auto& d : g.docs) s += d.ref + "|" + d.sha1 + "|" + d.meta + "|" + std::to_string(d.parts) + "|" + std::to_string(d.lines) + "\n";
   return s;
 }
@@ -66,15 +66,15 @@ TEST("stream: SHA-1 in pieces is the one-shot SHA-1") {
     for (size_t step : {1, 5, 63, 64, 65, 4096}) {
       stream::Sha1 h;
       for (size_t i = 0; i < n; i += step) h.update(m.data() + i, std::min(step, n - i));
-      EQS(h.hex(), cap::sha1_hex(m), std::to_string(n) + " bytes, " + std::to_string(step) + " at a time");
+      EQS(h.hex(), rec::sha1_hex(m), std::to_string(n) + " bytes, " + std::to_string(step) + " at a time");
     }
   }
   stream::Sha1 h;
   h.update("ab", 2);
   const std::string mid = h.hex();
   h.update("c", 1);
-  EQS(mid, cap::sha1_hex("ab"), "hex() leaves the hash going");
-  EQS(h.hex(), cap::sha1_hex("abc"));
+  EQS(mid, rec::sha1_hex("ab"), "hex() leaves the hash going");
+  EQS(h.hex(), rec::sha1_hex("abc"));
 }
 
 TEST("stream: cuts depend only on the bytes, and the parts are the document") {
@@ -108,7 +108,7 @@ TEST("stream: cuts depend only on the bytes, and the parts are the document") {
   OK(back == doc, "the parts concatenate to the document");
   OK(at_line > 0 && at_char > 0, "cut at line ends, and on a character boundary inside text without white space: " + std::to_string(at_line) + ", " + std::to_string(at_char));
   EQN(whole.docs.size(), 1);
-  EQS(whole.docs[0].sha1, cap::sha1_hex(doc), "the document's SHA-1, taken as it streamed");
+  EQS(whole.docs[0].sha1, rec::sha1_hex(doc), "the document's SHA-1, taken as it streamed");
   EQN(whole.docs[0].bytes, doc.size());
   EQN(whole.docs[0].lines, line);
   EQN(whole.docs[0].parts, whole.parts.size());
@@ -130,8 +130,6 @@ TEST("stream: every part's record, span and line is exact in its document") {
   for (auto& d : read_fineweb_large()) docs.push_back({d.first, "fineweb-large/" + d.second});
   stream::Options o;
   o.max_segment = 8192;
-  o.commit = "c0ffee";
-  o.time = 1760000000;
   const Got g = ingest(docs, 65536, o);
   EQN(g.docs.size(), docs.size());
   size_t statements = 0;
@@ -153,19 +151,10 @@ TEST("stream: every part's record, span and line is exact in its document") {
       EQN(p.base_line + ln - 1, 1 + std::count(doc.begin(), doc.begin() + at_doc, '\n'), p.part_ref + ": base_line + line - 1 is the document's line");
       if (check::S(r, "source.format") == "text" && check::has(c, "claim")) EQS(analyzer_test::squash(doc.substr(at_doc, len)), check::S(c, "claim"), p.part_ref);
     }
-    // The capsule: what the record, commit and time build, in both encodings, verified.
-    EQS(p.capsule.record, p.record);
-    EQS(p.capsule.record_id, cap::git_blob_id(p.record));
-    EQS(p.capsule.commit, "c0ffee");
-    cap::Capsule back;
-    std::string why;
-    const std::string j = cap::to_json(p.capsule), w = cap::to_wire(p.capsule);
-    OK(cap::verify_json(j, back, why) && back.record == p.record, p.part_ref + ": JSON capsule verifies: " + why);
-    OK(cap::verify_wire(w, back, why) && back.record == p.record, p.part_ref + ": wire capsule verifies: " + why);
-    all += j + "\n";
+    all += p.record + "\n";
   }
   OK(statements > 100, "statements checked: " + std::to_string(statements));
-  for (auto& d : g.docs) EQS(d.sha1, cap::sha1_hex(docs[d.doc].first), d.ref);
+  for (auto& d : g.docs) EQS(d.sha1, rec::sha1_hex(docs[d.doc].first), d.ref);
   printf("# stream digest: %zu documents, %zu parts, %zu statements %s\n", g.docs.size(), g.parts.size(), statements, sha256(all).substr(0, 16).c_str());
 }
 
@@ -276,8 +265,8 @@ TEST("stream: datasets-server answers at any split") {
   OK(ok.finish(), "an answer without rows is still an answer: " + ok.error());
 }
 
-// Rows into Ingest: a datasets-server answer read in pieces is capsuled without the answer or a document ever whole.
-TEST("stream: datasets-server answers into capsules") {
+// Rows into Ingest: a datasets-server answer read in pieces is analysed without the answer or a document ever whole.
+TEST("stream: datasets-server answers into parts") {
   std::string answer = "{\"rows\":[";
   const std::string doc = long_doc(40000);
   for (int i = 0; i < 3; i++) answer += std::string(i ? "," : "") + "{\"row_idx\":" + std::to_string(i) + ",\"row\":{\"text\":" + jquote(doc.substr(i * 1000)) + ",\"id\":\"d" + std::to_string(i) + "\"}}";
@@ -296,7 +285,7 @@ TEST("stream: datasets-server answers into capsules") {
   in.finish();
   EQN(docs.size(), 3);
   for (size_t i = 0; i < docs.size(); i++) {
-    EQS(docs[i].sha1, cap::sha1_hex(doc.substr(i * 1000)));
+    EQS(docs[i].sha1, rec::sha1_hex(doc.substr(i * 1000)));
     EQS(docs[i].meta, "{\"id\":\"d" + std::to_string(i) + "\"}");
   }
   std::string d0;

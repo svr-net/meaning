@@ -7,7 +7,7 @@
 namespace qpipe_test {
 using namespace check;
 
-std::string ingest() { return capsule_qpu_test::ingest_demo(); }
+std::string ingest() { return record_qpu_test::ingest_demo(); }
 J pipe(const std::string& opts) { return parse(reason_impl("qpu.pipeline", opts)); }
 
 // A circuit of random gates on n wires, gate by gate (f64) against the pipeline's fused, DAG-tiled plan run by the fallback (f32).
