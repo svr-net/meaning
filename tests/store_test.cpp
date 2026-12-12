@@ -762,8 +762,10 @@ TEST("store: programs in and out: only the store's own kind of program is import
   for (size_t i = 0; i < 4; i++) vs.push_back(version(DOCS()[i].first, DOCS()[i].second, rec::sha1_hex("v" + std::to_string(i)), 1700000000 + i));
   const std::string own = syn::compile(vs, store_opt()).wire;
   OK(open(d), err());
-  // another profile, another codec, text that is not a program
-  OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"lossless-full\"}")).wire)), "the store holds format 4 synaptic-compact programs"));
+  // a lossless-full program (the profile 2.x removed), another codec, text that is not a program
+  std::string lossless = own;
+  lossless[5] = 0;
+  OK(re(S(import_(syn::with_crc(lossless))), "a lossless-full program"));
   OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\",\"frames\":\"drop_frames\"}")).wire)), "compiled in full"));
   OK(re(S(import_(syn::compile(vs, opt_of("{\"profile\":\"synaptic-compact\"}")).wire)), "compiled in full"));  // rebuilds its derived ops on load
   OK(re(S(import_("{\"format\":\"meaning-snapshot\",\"version\":1}\n")), "not a synaptic program"));

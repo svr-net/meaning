@@ -803,7 +803,7 @@ void page_test(Browser& br, const std::string& url) {
     if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
   }
   // Synaptic programs (src/synaptic.cpp): the branch's program as git holds it, run in every engine mode, verified against the
-  // store; at its first version a prefix of it; imported back (nothing new); a damaged copy and a lossless-full program
+  // store; at its first version a prefix of it; imported back (nothing new); a damaged copy and the lossless-full profile
   // refused, and migrate (the branch is a program already); the resident program reasoned over, queried with citations and branched. Then the Store panel's export, run and
   // verify, and tabs 3, 4 and 6.
   page.js("window.__synResult = null; __synCheck().then(r => window.__synResult = r, e => window.__synResult = {error: e.message})");
@@ -816,10 +816,10 @@ void page_test(Browser& br, const std::string& url) {
         {"no error", m.at("error").t == 'n'}, {"run", yes("run")}, {"verified", yes("verified")}, {"isBranch", yes("isBranch")},
         {"nothing imported", m.at("imported").d == 0}, {"all unchanged", m.at("unchanged").d >= 18 && m.at("unchanged").d == m.at("segments").d},
         {"first", yes("first")}, {"prefix", yes("prefix")}, {"prefixVerified", yes("prefixVerified")}, {"damaged refused", m.at("refused").s.size() > 0},
-        {"lossless profile", m.at("losslessProfile").s == "lossless-full"}, {"lossless refused", m.at("losslessRefused").s.find("synaptic-compact") != std::string::npos},
+        {"lossless refused", m.at("losslessRefused").s.find("lossless-full profile was removed") != std::string::npos},
         {"migrate refused", m.at("migrateRefused").s.find("a program already") != std::string::npos}, {"reason", yes("reason")}, {"query", m.at("query").d > 0},
         {"cited", m.at("cited").d > 0}, {"fork", m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos}, {"forkParity", m.at("forkParity").t == 'b' && m.at("forkParity").d},
-        {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no verbatim text", P.at("verbatim_text").t == 'b' && !P.at("verbatim_text").d},
+        {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no text fields", P.at("verbatim_text").t == 'n' && P.at("source_bytes").t == 'n'},
         {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("record_bytes").d}};
     std::string bad;
     for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;

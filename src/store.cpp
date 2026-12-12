@@ -1712,7 +1712,7 @@ const char* store_reason_load() {
     std::string wire;
     syn::State st;
     if (!read_shard(L, k, wire) || !sources_of(wire, st)) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
-    if (!syn::knowledge_records(st, false, recs, why, from ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
+    if (!syn::knowledge_records(st, recs, why, from ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
   }
   if (L.shards.size() > 1)
     std::stable_sort(recs.begin(), recs.end(), [&](const auto& a, const auto& b) {
@@ -1887,7 +1887,7 @@ bool whatif(const std::string& name, WhatIf& w) {
         if (since.count(it.ops[0].s[1]) && changed.count(ref_of(it.ops[0]))) picked.emplace(key, it);
       });
       st.clear();
-      if (!syn::knowledge_records(picked, false, recs, why)) { g_err = why; return false; }
+      if (!syn::knowledge_records(picked, recs, why)) { g_err = why; return false; }
     }
     if (shards.size() > 1)
       std::stable_sort(recs.begin(), recs.end(), [&](const auto& x, const auto& y) {
@@ -2136,7 +2136,7 @@ const char* syn_import(const std::string& data) {
   std::string wire, why;
   syn::Container c;
   if (!syn::read_any(data, wire, why) || !syn::unframe(wire, c, why, false, false)) { g_err = why; return nullptr; }
-  const syn::Codec want = syn::effective_codec(syn::COMPACT, store_opt().codec);
+  const syn::Codec want = syn::effective_codec(store_opt().codec);
   if (c.version != 4 || c.profile != syn::COMPACT || c.codec != want || !(c.flags & syn::F_DEFLATE))
     { g_err = "the store holds format 4 synaptic-compact programs compiled in full (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
               syn::profile_name(c.profile) + " " + syn::codec_json(c.codec); return nullptr; }

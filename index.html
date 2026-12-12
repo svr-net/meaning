@@ -1177,7 +1177,7 @@ function showVersion() {
 const syn = { data: null, digest: '', profile: '', status: null }, synBytes = env => Uint8Array.from(atob(env.program), c => c.charCodeAt(0));
 const synHist = h => Object.entries(h || {}).map(([k, n]) => `${k}×${n}`).join(', ') || '—';
 const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs records as JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
-  `<tr><td>${esc(t.profile)}${t.verbatim_text ? '' : '<br><span class="tag">compact semantic mode</span>'}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
+  `<tr><td>${esc(t.profile)}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
   `<td>${t.savings_vs_records_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
   `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
   `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
@@ -1271,9 +1271,9 @@ function synPanel(id, scope, what) {
 window.__syn = {};  // for the page test
 synPanel('syn-store', 'store', 'The program the branch is, as git holds it: grouped by meaning first and grown one segment per commit, one MeaningGroup soma per canonical meaning_id (equivalent phrasings across sources and commits share it; another bound, unit, scope, polarity or modality never does), each with its witness ledger (every occurrence: source, version, line, byte span and hash), source registers with their statement tables, entity somata, synapses between meanings (typed relations, supersessions, contradictions, weighted related_to), rule checks, guardrail lanes, impact hops and Hebbian fused hot paths. A new occurrence of a meaning the program has appends a witness; nothing else is emitted again. A commit adds a segment and never rewrites one; importing segments the store already has is a no-op. synaptic-compact, format 4: provenance ids, spans and their hashes, exact bounds and the executable program, no text. Same files from a shell: <code>meaning-cli synprog export|import|inspect|run|verify</code>.');
 synPanel('syn-qpu', 'qpu', 'Run the branch\'s synaptic program, or one opened here (never stored), in the QPU space: sources and meaning groups routed dense or to the sparse subspace kernel by n_eff and density, dispatched in chunks under max_pipeline_bytes (one upload and one reasoning-mask readback each); lanes in precision tiers (exact, coarse 12-bit tables, f32 with f64 escalation near a bound). Parity compares every commit\'s masks with Classical.');
-// Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations rehydrated on demand.
+// Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations read from its ledgers.
 const synCites = s => s.map(x => `<li><code>${esc(x.statement || x.meaning_id)}</code>: ` + x.citations.map(c => `meaning <code>${esc(c.meaning_id.slice(0, 10))}</code> witness <code>${esc(c.witness_id.slice(0, 10))}</code>${c.current ? '' : ' <small>(attenuated)</small>'}: ${esc(c.source_id)} @ <code>${esc(c.commit_sha.slice(0, 8))}</code> line ${c.line}, bytes ${c.byte_offset}+${c.byte_length}` +
-  (c.text !== null ? ` <q>${esc(c.text.slice(0, 160))}</q>${c.text_verified ? '' : ' <span class="warn">hash differs</span>'}` : ' <small>(compact: span and hash only)</small>')).join('; ') + '</li>').join('');
+  ` <small>register <code>${esc(c.register_id)}</code>, span hash <code>${esc(c.text_hash)}</code></small>`).join('; ') + '</li>').join('');
 function synStrips() {
   const strip = (id, controls) => { const el = $(id); el.classList.add('synstrip'); el.innerHTML = `<h3>Synaptic program</h3><p><small class="synres">No resident synaptic program: export or import one in Store or QPU.</small></p><div class="actions">${controls}</div><div class="synout"></div>`; return el; };
   const show = (el, html) => { el.querySelector('.synout').innerHTML = html; };
@@ -1312,7 +1312,7 @@ window.__synSource = () => {
   return r.error ? { error: r.error } : { telemetry: env.telemetry, match: r.match, lanes: r.modes[0].lanes.count, modes: r.modes.length };
 };
 // For the page test: the branch's program exported, run, verified; at its first version, a prefix of it; imported back
-// (nothing new); a damaged copy and a lossless-full program refused; migrate refused (the branch is a program already);
+// (nothing new); a damaged copy refused, and the lossless-full profile (removed); migrate refused (the branch is a program already);
 // the resident program reasoned, queried and branched.
 window.__synCheck = async () => {
   const L = await store.exportProgram({}), lb = synBytes(L), bad = synBytes(L);
@@ -1320,14 +1320,13 @@ window.__synCheck = async () => {
   const first = reason('commits')[0].commit, F = await store.exportProgram({ at: first }), fb = synBytes(F), pre = await store.program('verify', fb);
   bad[bad.length >> 1] ^= 64;
   const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
-  const lossless = reason('synprog.compile', JSON.stringify({ source: 'text', ref: 'x', text: 'Alpha Service depends on Beta Service.', profile: 'lossless-full', branches: false }));
+  const lossless = reason('synprog.compile', JSON.stringify({ source: 'text', ref: 'x', text: 'Alpha Service depends on Beta Service.', profile: 'lossless-full', branches: false }));  // refused
   await synResident(lb);
   const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
   const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
   return { program: L.telemetry, head: L.head, run: run.match, verified: ver.ok, isBranch: ver.is_branch, imported: imp.imported, unchanged: imp.unchanged, segments: imp.segments,
            first: F.head === first, prefix: fb.length < lb.length && fb.every((x, i) => x === lb[i]), prefixVerified: pre.ok && !pre.is_branch,
-           refused: await refusal(() => store.program('inspect', bad)), losslessProfile: lossless.telemetry && lossless.telemetry.profile,
-           losslessRefused: await refusal(() => store.importProgram(Uint8Array.from(atob(lossless.program), c => c.charCodeAt(0)))),
+           refused: await refusal(() => store.program('inspect', bad)), losslessRefused: lossless.error || '',
            migrateRefused: await refusal(() => store.migrate()),
            reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0, fork: fk.error || fk.branch, forkParity: fk.parity };
 };

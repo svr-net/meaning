@@ -1010,28 +1010,26 @@ std::vector<Case> cases() {
   auto cy = [&](const std::string& id, const std::string& q, const std::string& arg, const std::string& why, std::vector<Check> checks) {
     v.push_back({id, "Synaptic programs", q, {"synprog.demo", arg}, why, std::move(checks)});
   };
-  cy("syn-lossless", "Does a lossless-full synaptic program give back every source and record of the demo byte for byte, with the same somata as synaptic-compact?", "norun",
-     "lossless-full keeps each capsule's raw source; on load it is re-analysed, checked against its record id, and its statements and blades derived again: they "
-     "equal the ones synaptic-compact stores. Re-encoding every segment's ops gives the program's bytes back.",
-     {C("[sources, records, statement and blade bodies] identical", nums({"sources_identical", "records_identical", "bodies_identical"}), "eq", "[16, 16, 16]"),
-      C("round trips [lossless-full, synaptic-compact]", nums({"round_trip.lossless-full", "round_trip.synaptic-compact"}), "eq", "[true, true]"),
-      C("[synaptic-compact sources, its verbatim text]", nums({"synaptic-compact.sources", "synaptic-compact.verbatim_text"}), "eq", "[0, false]")});
+  cy("syn-textless", "Does the demo's synaptic program keep no text, each source only its register, its blades and its statement table, and re-encode byte for byte?", "norun",
+     "A program keeps no source or record text: each source version is its register (where it is, its SHA-1, bytes and lines), its multivector's blades "
+     "and its statement table, the record with every statement's text a wording token. Re-encoding every segment's ops gives the program's bytes back.",
+     {C("[statement tables, sources with blades, round trip]", nums({"statement_tables", "sources_with_blades", "round_trip"}), "eq", "[16, 16, true]"),
+      C("profile", field("telemetry.profile"), "eq", "'synaptic-compact'")});
   cy("syn-growth", "Does the synaptic program grow one segment per commit without rewriting earlier bytes, and is appending commits it already has a no-op?", "norun",
      "Each commit's segment holds only what changed (references into the state before it, then new items); the first eight commits compiled alone are the "
      "first bytes of the sixteen; resuming them with the whole history gives the same program; a what-if branch leaves the commit segments as they are.",
      {C("[commits, prefix compiled alone, resumed from half, appended, re-import no-op, branch keeps history]",
         nums({"commits", "growth.prefix_compiled_alone", "growth.resumed_from_half", "growth.appended", "growth.reimport_noop", "growth.branch_keeps_history"}), "eq", "[16, true, true, 8, true, true]"),
-      C("against its records as JSON, synaptic-compact (its statement tables included) saves at least 55%", [yes](const J& r) { return yes(at(r, "synaptic-compact.savings_vs_records_pct").d >= 55); }, "eq", "true"),
-      C("synaptic-compact [prefix compiled alone, resumed from half, appended, single-witness records rewritten]",
-        nums({"growth.compact.prefix_compiled_alone", "growth.compact.resumed_from_half", "growth.compact.appended", "growth.compact.records_rewritten"}), "eq", "[true, true, 8, 0]"),
-      C("single-witness meanings promoted to groups by appended witnesses", [yes](const J& r) { return yes(at(r, "growth.compact.promoted").d > 0); }, "eq", "true")});
+      C("against its records as JSON, the program (its statement tables included) saves at least 55%", [yes](const J& r) { return yes(at(r, "telemetry.savings_vs_records_pct").d >= 55); }, "eq", "true"),
+      C("single-witness records rewritten", field("growth.records_rewritten"), "eq", "0"),
+      C("single-witness meanings promoted to groups by appended witnesses", [yes](const J& r) { return yes(at(r, "growth.promoted").d > 0); }, "eq", "true")});
   cy("syn-errors", "Is a damaged or forged synaptic program refused, saying what is wrong?", "norun",
      "The container checks its magic, version, flags, header and segment checksums, lengths and chain digests; the replay checks what a valid frame can still get "
      "wrong: commits out of order or with another parent, references past the state, attenuating or appending a witness to what has no ledger, a meaning_id "
      "that is not the hash of its group's invariants (or a bound changed under it), a fuse before its commits made it due, and (format 4) a source "
      "outside its segment's sources part, another op in it, or the part spliced past the segment's ops. The header's codec byte is "
-     "checked too: unknown bits, a lossless-full program with templates, segments read under options they were not written with, a rebuilt "
-     "segment's digest or stored fuses forged, a truncated synaptic-compact program.",
+     "checked too: unknown bits, a lossless-full program (the profile 2.x removed: it kept the text), segments read under options they were not "
+     "written with, a rebuilt segment's digest or stored fuses forged, a truncated program.",
      {C("[case, refused with its reason]", [](const J& r) { return map(at(r, "errors"), [](const J& e) { return list({at(e, "case"), at(e, "ok")}); }); }, "eq",
         "[['bad magic', true], ['unsupported version', true], ['unknown flags', true], ['damaged header', true], ['truncated header', true], ['truncated segment', true], "
         "['trailing bytes', true], ['damaged byte', true], ['segments out of order', true], ['commit ordinal skipped', true], ['wrong parent commit', true], ['commit removed', true], "
@@ -1039,26 +1037,26 @@ std::vector<Case> cases() {
         "['a forged meaning_id', true], ['a changed bound under the same meaning_id', true], ['a fuse before it is due', true], "
         "['format 4: a source among the other ops', true], ['format 4: other ops in the sources part', true], ['format 4: sources spliced past the ops', true], "
         "['unknown codec bits', true], "
-        "['a lossless-full header with templates', true], ['single-witness records under group_all', true], ['rebuilt segments under materialize', true], "
+        "['a lossless-full program', true], ['single-witness records under group_all', true], ['rebuilt segments under materialize', true], "
         "['a forged digest of rebuilt ops', true], ['a fuse stored where fuses are rebuilt', true], ['a truncated compact program', true]]"),
       C("adaptive parameters at their edges", field("params"), "eq", "true")});
-  cy("syn-parity", "Does every commit of a synaptic program reason to the same masks in Classical, QPU Space and Parity, with and without its fused hot paths, in both profiles?", "",
+  cy("syn-parity", "Does every commit of a synaptic program reason to the same masks in Classical, QPU Space and Parity, with and without its fused hot paths?", "",
      "Each commit's passes (supersession, conflicts, guardrail lanes in their precision tiers, impact with fused shortcuts, rule bounds in exact decimals, what-ifs) "
-     "are recomputed from the state and checked against the reasoner's answers compiled in; capsules are dispatched dense or sparse in chunks; Parity compares "
-     "the masks commit by commit; lossless-full also re-runs the reasoner over its records.",
-     {C("[lossless-full matches, synaptic-compact matches, profiles reason alike]", nums({"runs.lossless-full.match", "runs.synaptic-compact.match", "profiles_reason_alike"}), "eq", "[true, true, true]"),
-      C("parity [commits that differ, soma masks that differ, identical]", nums({"runs.lossless-full.modes.2.parity.commits_diff", "runs.lossless-full.modes.2.parity.soma_mask_diff",
-        "runs.lossless-full.modes.2.parity.identical"}), "eq", "[0, 0, true]"),
-      C("fused hot paths change nothing", field("runs.lossless-full.fusion.same_without"), "eq", "true"),
+     "are recomputed from the state and checked against the reasoner's answers compiled in; sources and meanings are dispatched dense or sparse in chunks; "
+     "Parity compares the masks commit by commit.",
+     {C("matches", field("runs.match"), "eq", "true"),
+      C("parity [commits that differ, soma masks that differ, identical]", nums({"runs.modes.2.parity.commits_diff", "runs.modes.2.parity.soma_mask_diff",
+        "runs.modes.2.parity.identical"}), "eq", "[0, 0, true]"),
+      C("fused hot paths change nothing", field("runs.fusion.same_without"), "eq", "true"),
       C("self-check", field("ok"), "eq", "true")});
   v.push_back({"syn-codecs", "Synaptic programs",
                "Does every codec option (single-witness records, wording frames kept, interned or dropped, derived ops rebuilt on load, interned tables) "
                "round-trip and reason exactly as the others, with the same meaning_ids, citations and bounds?",
                {"synprog.codecs", "{\"source\":\"demo\"}"},
                "Each variant compiles the demo with its options (named in the header's codec byte); the program is re-encoded byte for byte, and its "
-               "passes run in Classical, QPU Space and under a 64 KiB pipeline cap, compared with lossless-full's: masks at every commit and branch, "
+               "passes run in Classical, QPU Space and under a 64 KiB pipeline cap, compared with the first variant's: masks at every commit and branch, "
                "families, dispatch, every witness and every bound. synaptic-compact's default is smaller than format 2's.",
-               {C("[variants, all hold]", [](const J& r) { J n; n.t = 'd'; n.d = (double)at(r, "variants").a.size(); return list({n, at(r, "ok")}); }, "eq", "[10, true]"),
+               {C("[variants, all hold]", [](const J& r) { J n; n.t = 'd'; n.d = (double)at(r, "variants").a.size(); return list({n, at(r, "ok")}); }, "eq", "[7, true]"),
                 C("synaptic-compact [single-witness, frames, derived, tables]", [](const J& r) {
                     const J v = find(at(r, "variants"), [](const J& x) { return S(x, "variant") == "synaptic-compact"; });
                     return list({at(v, "codec.single_witness"), at(v, "codec.frames"), at(v, "codec.derived"), at(v, "codec.tables")}); }, "eq",

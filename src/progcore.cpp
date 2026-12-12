@@ -2,8 +2,8 @@
 // CRC-32 and FNV, the symbol pool's string coding, a decoded op (Ins), a branch's versions as a stream (Each), the reasoner's
 // answers read element by element and digested (Asked), the classical knowledge base swapped in for a compile (with_kb), the
 // guardrail lanes with their chunks and exact products (classical and as product states on the QPU simulator), exact decimal
-// comparison of rule bounds, and the reasoner re-run over records in every engine mode (reexec). Included by meaning.cpp
-// after engine.cpp and before synaptic.cpp; not compiled alone.
+// comparison of rule bounds, and the demo's versions. Included by meaning.cpp after engine.cpp and before synaptic.cpp; not
+// compiled alone.
 #include <queue>
 
 namespace {
@@ -778,13 +778,6 @@ uint64_t hash(const Ins& x) {
 }
 }  // namespace dif
 
-struct Rehydrated { std::string ref, commit, source, record, record_id, reg_id, workspace; long long time = 0; bool has_source = false, has_record = false; };
-struct Expanded {
-  std::vector<Ins> ins;  // the program's ops, every capsule's own ops in place (SRC and REC left out)
-  std::vector<Rehydrated> caps;
-  bool records = false;  // every capsule's record came back, checked against its record id
-  size_t source_bytes = 0, record_bytes = 0, with_source = 0;
-};
 std::string unlex(const std::string& lexeme) {
   const std::string quoted = "\"" + lexeme + "\"";  // named: a Parser keeps a reference to its input
   Parser p(quoted);
@@ -845,41 +838,6 @@ void product_qpu(const Lane& l, double& m, int& e) {
   }
 }
 std::string fkey(const std::string& family, const std::string& arg) { return family + "\t" + arg; }
-
-// ---------------------------------------------------------------- re-running the reasoner on the records
-struct ModeRun { std::string mode, backend; size_t answers = 0, identical = 0, projections = 0, projections_identical = 0; std::vector<std::string> mismatches; J status; bool engine_match = true; };
-ModeRun reexec(const Expanded& x, const std::vector<Ins>& answers, const std::string& mode) {
-  ModeRun m;
-  m.mode = mode;
-  std::vector<std::pair<std::string, std::pair<std::string, long long>>> recs;
-  for (auto& c : x.caps) recs.push_back({c.record, {c.commit, c.time}});
-  KB kb = kb_of(recs);
-  with_kb(kb, [&] {
-    std::string ops;
-    for (auto& a : answers) ops += (ops.empty() ? "" : ",") + std::string("[") + jquote(a.s[1]) + "," + jquote(a.s[2]) + "]";
-    const std::string b = reason_impl("engine.begin", "{\"mode\":" + jquote(mode) + ",\"timings\":false,\"label\":\"program\",\"ops\":[" + ops + "]}");
-    if (b.rfind("{\"error\"", 0) == 0) { m.mismatches.push_back("engine.begin: " + b); m.engine_match = false; return; }
-    for (auto& a : answers) {
-      const std::string r = reason_impl(a.s[1], a.s[2]);
-      m.answers++;
-      const bool same = hex16(fnv(r)) == a.s[3];
-      if (same) m.identical++;
-      if (a.s[4] != hex16(0)) {
-        m.projections++;
-        const std::string arg = a.s[0] == "what_if" ? a.s[2].substr(7) : a.s[2];
-        if (hex16(lines_digest(project_text(a.s[0], arg, r))) == a.s[4]) m.projections_identical++;
-        else if (m.mismatches.size() < 8) m.mismatches.push_back("projection " + a.s[1] + " " + a.s[2]);
-      }
-      if (!same && m.mismatches.size() < 8) m.mismatches.push_back(a.s[1] + (a.s[2].empty() ? "" : " " + a.s[2]));
-    }
-    const std::string st = reason_impl("engine.end", "");
-    Parser ps(st);
-    m.status = ps.all();
-    m.backend = m.status.at("backend").s;
-    if (mode == "parity") m.engine_match = m.status.at("match").t == 'b' && m.status.at("match").d;
-  });
-  return m;
-}
 
 std::vector<Version> demo_versions() {
   const auto ds = demo_ingest();
