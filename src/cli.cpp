@@ -29,10 +29,14 @@
 //                              would introduce (the merge gate), what its bounds break and hold, each what-if's verdict,
 //                              each question's answer, each expect; exit 1 unless it compiles and every expect holds. REF
 //                              is the source it would be (default FILE: check what put REF FILE would store); --source
-//                              gives the text of a source a what-if edits (the store keeps none)
+//                              gives the text of a source a what-if edits (the store keeps none); --strategies checks it
+//                              again under the classical and QPU strategies (line by line: exit 1 unless they agree)
 //       templates              the rule builder's templates, each as a .syn program. Reads no store
 //       emit FILE [OUT]        the file's statements as a .syn program: a typed line where a statement's term fits one, a
 //                              text line where it does not, each read back and checked. Reads no store
+//       lsp                    a language server for .syn over stdio: diagnostics as you type, hover, completion, go to
+//                              definition, references and symbols, from syn.edit (the page's editor's op). With a store it
+//                              completes from the knowledge and checks a document on save (classical and QPU)
 //     put REF FILE stores a .syn program as any source: a REF ending in .syn (or a first line `program NAME`) is read as .syn.
 //     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON; "program" runs the branch's program's
 //                              circuits), or the benchmark suite
@@ -64,6 +68,8 @@
 #include "store.cpp"
 
 #include <functional>
+#include <istream>
+#include <sstream>
 
 namespace cli {
 const char* kUsage =
@@ -71,7 +77,7 @@ const char* kUsage =
     "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate | keygen [FILE] | chain [--require-signed]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
-    "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema\n"
+    "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... [--strategies] FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema | syn lsp\n"
     "          synprog export [--at V] [--shard K] [--strip] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
     "          synprog disasm [--circuits] [--raw] FILE [OUT] | synprog asm [--check] FILE [OUT] | synprog strip FILE [OUT]\n"
     "          synprog syn [--ref REF] [--all] FILE [OUT]\n"
@@ -465,6 +471,213 @@ bool keys(const std::string& key, const std::string& trust, std::string& err) {
 
 // Runs one command. `input` reads stdin (only called by commands that take it). Output goes to `out`, a message to `err`;
 // returns the exit status. The store is closed again before returning, so calls can follow each other in one process.
+// ---------------------------------------------------------------- syn lsp (step 7)
+// A language server for .syn over stdio (the Language Server Protocol: JSON-RPC behind Content-Length headers). Every answer
+// comes from syn.edit, the op the page's editor uses: a document's problems as diagnostics as it is typed, hover, completion,
+// go to definition, references and its symbols. When the store exists (--repo, default ./.meaning; the server never creates
+// one) its knowledge is loaded once: completions name its entities, sources and scopes, and saving a document checks it on
+// that knowledge (syn.check under the classical and QPU strategies), so a failed expect, a bound's definite breach and a
+// strategy that answers otherwise are diagnostics too. A what-if's `edit REF` reads REF's text from the file REF, if there is
+// one. Positions are UTF-16 code units, the protocol's default.
+std::istream* lsp_in = nullptr;  // main's stdin and stdout: a session is answered as it arrives (a test passes stdin whole)
+std::ostream* lsp_out = nullptr;
+
+namespace lsp {
+std::string frame(const std::string& body) { return "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body; }
+bool read_msg(std::istream& in, std::string& body) {
+  size_t len = 0;
+  bool have = false;
+  std::string line;
+  for (;;) {
+    if (!std::getline(in, line)) return false;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) { if (have) break; continue; }
+    if (line.size() > 15 && lower(line.substr(0, 15)) == "content-length:") { len = strtoul(line.c_str() + 15, nullptr, 10); have = true; }
+  }
+  body.assign(len, '\0');
+  if (len) in.read(&body[0], (std::streamsize)len);
+  return (size_t)in.gcount() == len || len == 0;
+}
+std::string pos(int line, double ch) { return "{\"line\":" + std::to_string(std::max(0, line - 1)) + ",\"character\":" + std::to_string((long)ch) + "}"; }
+// A syn.edit span ({line, from, to}, lines from 1) as a protocol range (lines from 0).
+std::string range(const J& p) { const int l = (int)p.at("line").d; return "{\"start\":" + pos(l, p.at("from").d) + ",\"end\":" + pos(l, p.at("to").d) + "}"; }
+std::string line_range(int l) { return "{\"start\":" + pos(l, 0) + ",\"end\":" + pos(l, 100000) + "}"; }  // the protocol clamps to the line
+std::string id_json(const J& id) { return id.t == 's' ? jquote(id.s) : id.t == 'd' ? std::to_string((long long)id.d) : "null"; }
+std::string uri_path(const std::string& uri) {
+  const std::string p = uri.rfind("file://", 0) == 0 ? uri.substr(7) : uri;
+  std::string o;
+  for (size_t i = 0; i < p.size(); i++) {
+    if (p[i] == '%' && i + 2 < p.size() && isxdigit((unsigned char)p[i + 1]) && isxdigit((unsigned char)p[i + 2])) { o += (char)strtol(p.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; }
+    else o += p[i];
+  }
+  return o;
+}
+int item_kind(const std::string& k) {  // CompletionItemKind
+  return k == "keyword" ? 14 : k == "metric" ? 10 : k == "relation" ? 3 : k == "entity" ? 6 : k == "whatif" ? 3 : k == "op" ? 2 : k == "unit" ? 11 : k == "scope" ? 5
+       : k == "comparator" ? 24 : k == "source" ? 17 : k == "value" ? 12 : k == "type" ? 7 : 1;
+}
+int symbol_kind(const std::string& k) {  // SymbolKind
+  return k == "program" ? 2 : k == "entity" ? 14 : k == "whatif" ? 12 : k == "ask" ? 24 : k == "expect" ? 17 : 7;
+}
+std::string diag(const std::string& range, int severity, const std::string& message) {
+  return "{\"range\":" + range + ",\"severity\":" + std::to_string(severity) + ",\"source\":\"syn\",\"message\":" + jquote(message) + "}";
+}
+std::string clip(const std::string& s, size_t n = 160) { return s.size() <= n ? s : s.substr(0, n) + "…"; }
+
+struct Doc { std::string text, ref; };
+struct Server {
+  std::function<void(const std::string&)> send;
+  bool knowledge = false;  // the store's knowledge is loaded
+  std::string cwd;
+  std::map<std::string, Doc> docs;
+  void reply(const J& id, const std::string& result) { send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json(id) + ",\"result\":" + result + "}"); }
+  void fail(const J& id, int code, const std::string& m) { send("{\"jsonrpc\":\"2.0\",\"id\":" + id_json(id) + ",\"error\":{\"code\":" + std::to_string(code) + ",\"message\":" + jquote(m) + "}}"); }
+  void notify(const char* method, const std::string& params) { send("{\"jsonrpc\":\"2.0\",\"method\":\"" + std::string(method) + "\",\"params\":" + params + "}"); }
+  std::string ref_of(const std::string& uri) const {
+    const std::string p = uri_path(uri);
+    return !cwd.empty() && p.compare(0, cwd.size() + 1, cwd + "/") == 0 ? p.substr(cwd.size() + 1) : p;
+  }
+  J op(const char* name, const std::string& arg) {
+    const std::string r = reason_impl(name, arg);
+    Parser p(r);
+    return p.all();
+  }
+  J edit(const Doc& d, int line = 0, double ch = 0) {
+    return op("syn.edit", "{\"text\":" + jquote(d.text) + ",\"ref\":" + jquote(d.ref) +
+                              (line ? ",\"at\":{\"line\":" + std::to_string(line) + ",\"character\":" + std::to_string((long)ch) + "}" : std::string()) + "}");
+  }
+  // The document on the store's knowledge: classical and QPU, with the text of each source a what-if edits (from its file).
+  J check(const Doc& d) {
+    const J c = op("syn.compile", "{\"text\":" + jquote(d.text) + ",\"ref\":" + jquote(d.ref) + "}");
+    std::string sources;
+    for (const J& n : c.at("needs").a) {
+      std::string t;
+      if (read_file(n.s, t)) sources += std::string(sources.empty() ? "" : ",") + jquote(n.s) + ":" + jquote(t);
+    }
+    return op("syn.check", "{\"text\":" + jquote(d.text) + ",\"ref\":" + jquote(d.ref) + ",\"sources\":{" + sources + "},\"strategies\":[\"classical\",\"qpu\"]}");
+  }
+  void publish(const std::string& uri, const Doc& d, bool checked) {
+    const J e = edit(d);
+    std::vector<std::string> ds;
+    std::set<std::string> said;
+    for (const J& p : e.at("problems").a) { ds.push_back(diag(range(p), 1, p.at("message").s)); said.insert(std::to_string((int)p.at("line").d) + "\x1f" + p.at("message").s); }
+    if (checked && knowledge && e.at("ok").d) {
+      const J c = check(d);
+      for (const J& is : c.at("issues").a)
+        if (!said.count(std::to_string((int)is.at("line").d) + "\x1f" + is.at("message").s)) ds.push_back(diag(line_range((int)is.at("line").d), 2, is.at("message").s));
+      for (const J& x : c.at("results").at("expects").a)
+        if (!x.at("pass").d) ds.push_back(diag(line_range((int)x.at("line").d), 2, "expect fails on the store's knowledge: got " + clip(jstr(x.at("got"))) + ", want " + clip(jstr(x.at("want")))));
+      for (const J& r : c.at("rules").a) {
+        const int def = (int)r.at("definite").d, pos = (int)r.at("possible").d;
+        if (def || pos) ds.push_back(diag(line_range((int)r.at("line").d), def ? 2 : 3, "breaks " + std::to_string(def) + " definite and " + std::to_string(pos) + " possible on the store's knowledge"));
+      }
+      for (const J& l : c.at("strategies").at("lines").a) {
+        if (l.at("agree").d) continue;
+        std::string res;
+        for (auto& [k, v] : l.at("results").o) res += (res.empty() ? "" : ", ") + k + " " + (v.t == 's' ? v.s : jstr(v));
+        ds.push_back(diag(line_range((int)l.at("line").d), 1, "the strategies disagree: " + res));
+      }
+    }
+    notify("textDocument/publishDiagnostics", "{\"uri\":" + jquote(uri) + ",\"diagnostics\":" + arr(ds) + "}");
+  }
+  std::string symbols(const J& e) {
+    // A what-if holds its lines; the rest are the document's.
+    std::map<std::string, std::vector<std::string>> children;
+    for (const J& s : e.at("symbols").a)
+      if (s.at("whatif").t == 's')
+        children[s.at("whatif").s].push_back("{\"name\":" + jquote(s.at("name").s) + ",\"detail\":" + jquote(s.at("detail").s) + ",\"kind\":" + std::to_string(symbol_kind(s.at("kind").s)) +
+                                            ",\"range\":" + range(s.at("at")) + ",\"selectionRange\":" + range(s.at("at")) + "}");
+    std::vector<std::string> out;
+    for (const J& s : e.at("symbols").a) {
+      if (s.at("whatif").t == 's') continue;
+      const std::string& kind = s.at("kind").s;
+      std::string r = range(s.at("at"));
+      if (kind == "whatif") r = "{\"start\":" + pos((int)s.at("at").at("line").d, 0) + ",\"end\":" + pos((int)s.at("last_line").d, 100000) + "}";
+      const auto c = children.find(kind == "whatif" ? s.at("name").s : std::string("\x1f"));
+      out.push_back("{\"name\":" + jquote(s.at("name").s) + ",\"detail\":" + jquote(s.at("detail").s) + ",\"kind\":" + std::to_string(symbol_kind(kind)) + ",\"range\":" + r +
+                    ",\"selectionRange\":" + range(s.at("at")) + (c != children.end() ? ",\"children\":" + arr(c->second) : std::string()) + "}");
+    }
+    return arr(out);
+  }
+  // One message; false once the session is over (exit), with rc its exit code.
+  bool handle(const J& m, bool& down, int& rc) {
+    const std::string method = m.at("method").s;
+    const J& id = m.at("id");
+    const J& pr = m.at("params");
+    const std::string uri = pr.at("textDocument").at("uri").s;
+    auto doc = [&]() -> Doc* { auto it = docs.find(uri); return it == docs.end() ? nullptr : &it->second; };
+    if (method == "initialize") {
+      reply(id, std::string("{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":true}},") +
+                    "\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\"(\",\"\\\"\",\" \",\",\"]},\"definitionProvider\":true,\"referencesProvider\":true," +
+                    "\"documentSymbolProvider\":true},\"serverInfo\":{\"name\":\"meaning-cli syn lsp\",\"version\":\"" + kReleaseVersion + "\"}}");
+      return true;
+    }
+    if (method == "shutdown") { down = true; reply(id, "null"); return true; }
+    if (method == "exit") { rc = down ? 0 : 1; return false; }
+    if (method == "textDocument/didOpen" || method == "textDocument/didChange" || method == "textDocument/didSave") {
+      Doc& d = docs[uri];
+      d.ref = ref_of(uri);
+      if (method == "textDocument/didOpen") d.text = pr.at("textDocument").at("text").s;
+      else if (method == "textDocument/didChange") { const auto& ch = pr.at("contentChanges").a; if (!ch.empty()) d.text = ch.back().at("text").s; }
+      else if (pr.at("text").t == 's') d.text = pr.at("text").s;
+      publish(uri, d, method != "textDocument/didChange");
+      return true;
+    }
+    if (method == "textDocument/didClose") { docs.erase(uri); notify("textDocument/publishDiagnostics", "{\"uri\":" + jquote(uri) + ",\"diagnostics\":[]}"); return true; }
+    const bool request = id.t == 's' || id.t == 'd';
+    if (method == "textDocument/hover" || method == "textDocument/completion" || method == "textDocument/definition" || method == "textDocument/references" ||
+        method == "textDocument/documentSymbol") {
+      Doc* d = doc();
+      if (!d) { fail(id, -32602, "the document is not open: " + uri); return true; }
+      if (method == "textDocument/documentSymbol") { reply(id, symbols(edit(*d))); return true; }
+      const J e = edit(*d, (int)pr.at("position").at("line").d + 1, pr.at("position").at("character").d);
+      const J& at = e.at("at");
+      if (method == "textDocument/hover") {
+        reply(id, at.at("hover").t != 's' ? "null" : "{\"contents\":{\"kind\":\"markdown\",\"value\":" + jquote(at.at("hover").s) + "},\"range\":" + range(at.at("span")) + "}");
+      } else if (method == "textDocument/completion") {
+        std::vector<std::string> items;
+        const std::string r = range(at.at("completions").at("replace"));
+        for (const J& it : at.at("completions").at("items").a)
+          items.push_back("{\"label\":" + jquote(it.at("label").s) + ",\"kind\":" + std::to_string(item_kind(it.at("kind").s)) + ",\"detail\":" + jquote(it.at("detail").s) +
+                          ",\"textEdit\":{\"range\":" + r + ",\"newText\":" + jquote(it.at("insert").s) + "}}");
+        reply(id, "{\"isIncomplete\":false,\"items\":" + arr(items) + "}");
+      } else if (method == "textDocument/definition") {
+        reply(id, at.at("definition").t != 'o' ? "null" : "{\"uri\":" + jquote(uri) + ",\"range\":" + range(at.at("definition")) + "}");
+      } else {  // references: the entity's or the what-if's uses, and its definition when asked for
+        std::vector<std::string> locs;
+        const J& def = at.at("definition");
+        for (const J& s : e.at("symbols").a) {
+          if ((s.at("kind").s != "entity" && s.at("kind").s != "whatif") || def.t != 'o' || s.at("at").at("line").d != def.at("line").d || s.at("at").at("from").d != def.at("from").d) continue;
+          if (pr.at("context").at("includeDeclaration").d) locs.push_back("{\"uri\":" + jquote(uri) + ",\"range\":" + range(s.at("at")) + "}");
+          for (const J& u : s.at("uses").a) locs.push_back("{\"uri\":" + jquote(uri) + ",\"range\":" + range(u) + "}");
+        }
+        reply(id, arr(locs));
+      }
+      return true;
+    }
+    if (request) fail(id, -32601, "not handled: " + method);  // a notification nobody handles is ignored ($/cancelRequest, initialized, ...)
+    return true;
+  }
+};
+int serve(std::istream& in, const std::function<void(const std::string&)>& send, bool knowledge) {
+  Server s;
+  s.send = send;
+  s.knowledge = knowledge;
+  char buf[4096];
+  if (getcwd(buf, sizeof buf)) s.cwd = buf;
+  bool down = false;
+  int rc = 1;
+  std::string body;
+  while (read_msg(in, body)) {
+    Parser p(body);
+    const J m = p.all();
+    if (!p.ok || m.t != 'o') { s.send("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"not JSON\"}}"); continue; }
+    if (!s.handle(m, down, rc)) return rc;
+  }
+  return down ? 0 : 1;  // the input ended: a clean end only after shutdown
+}
+}  // namespace lsp
+
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const char* env = getenv("MEANING_REPO");
   std::string repo = env && *env ? env : ".meaning", branch, workspace;
@@ -489,6 +702,21 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
   if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself
   if (cmd == "syn" && !a.empty() && (a[0] == "compile" || a[0] == "templates" || a[0] == "terms" || a[0] == "emit")) return syn(a, input, out, err);  // no store
+  if (cmd == "syn" && a.size() == 1 && a[0] == "lsp") {  // the store's knowledge if the store exists: a language server never creates one
+    std::string head;
+    const bool exists = read_file(repo + "/.git/HEAD", head) || read_file(repo + "/HEAD", head);
+    const bool opened = exists && store_open(repo.c_str()) == 0;
+    const bool knowledge = opened && store_use(branch.c_str()) == 0 && store_reason_load();
+    if (knowledge && !workspace.empty()) reason_impl("workspace", workspace);
+    int rc;
+    if (lsp_in) rc = lsp::serve(*lsp_in, [&](const std::string& b) { *lsp_out << lsp::frame(b) << std::flush; }, knowledge);
+    else {
+      std::istringstream is(input());
+      rc = lsp::serve(is, [&](const std::string& b) { out += lsp::frame(b); }, knowledge);
+    }
+    if (opened) store_close();
+    return rc;
+  }
   auto need = [&](size_t lo, size_t hi) { return a.size() >= lo && a.size() <= hi; };
   auto source_arg = [&](size_t i, std::string& data) {  // FILE at a[i], or stdin
     if (a.size() > i && a[i] != "-") { if (!read_file(a[i], data)) { err = "cannot read " + a[i]; return false; } return true; }
@@ -559,8 +787,10 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "syn" && !a.empty() && a[0] == "check") {
     std::string text, ref, file;
     std::string sources = "{";
+    bool strategies = false;
     for (size_t i = 1; i < a.size(); i++) {
       if (a[i] == "--ref" && i + 1 < a.size()) { ref = a[++i]; continue; }
+      if (a[i] == "--strategies") { strategies = true; continue; }
       if (a[i] == "--source" && i + 1 < a.size()) {
         const std::string s = a[++i];
         const size_t eq = s.find('=');
@@ -570,7 +800,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
         sources += std::string(sources.size() > 1 ? "," : "") + jquote(s.substr(0, eq)) + ":" + jquote(t);
         continue;
       }
-      if (!file.empty() || (a[i].size() > 2 && a[i].compare(0, 2, "--") == 0)) { err = "bad arguments: syn check [--ref REF] [--source REF=FILE]... FILE\n" + std::string(kUsage); return 2; }
+      if (!file.empty() || (a[i].size() > 2 && a[i].compare(0, 2, "--") == 0)) { err = "bad arguments: syn check [--ref REF] [--source REF=FILE]... [--strategies] FILE\n" + std::string(kUsage); return 2; }
       file = a[i];
     }
     if (file.empty()) { err = "syn check takes a FILE (- for stdin)"; return 2; }
@@ -578,8 +808,10 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     else if (!read_file(file, text)) { err = "cannot read " + file; return 1; }
     if (ref.empty() && file != "-") ref = file.compare(0, 2, "./") == 0 ? file.substr(2) : file;
     if (!load()) return 1;
-    out = reason_impl("syn.check", "{\"text\":" + jquote(text) + ",\"ref\":" + jquote(ref) + ",\"sources\":" + sources + "}}") + "\n";
-    return out.compare(0, 9, "{\"error\":") == 0 || out.find(",\"ok\":true,") == std::string::npos ? 1 : 0;
+    out = reason_impl("syn.check", "{\"text\":" + jquote(text) + ",\"ref\":" + jquote(ref) + ",\"sources\":" + sources + "}" + (strategies ? ",\"strategies\":true" : "") + "}") + "\n";
+    // With --strategies, the classical and QPU strategies must agree too (WebGPU needs the page's GPU).
+    const bool split = strategies && out.find("\"strategies\":{") != std::string::npos && out.find("\"agree\":true,\"compared\"") == std::string::npos;
+    return out.compare(0, 9, "{\"error\":") == 0 || out.find(",\"ok\":true,") == std::string::npos || split ? 1 : 0;
   }
   if (cmd == "syn" && a.size() == 1 && a[0] == "schema") {  // the branch's knowledge typed by its structure
     if (!load()) return 1;
@@ -604,6 +836,8 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
 #include <sstream>
 int main(int argc, char** argv) {
   std::string out, err;
+  cli::lsp_in = &std::cin;  // syn lsp answers each message as it arrives
+  cli::lsp_out = &std::cout;
   const int rc = cli::run(std::vector<std::string>(argv + 1, argv + argc), [] { std::stringstream ss; ss << std::cin.rdbuf(); return ss.str(); }, out, err);
   fwrite(out.data(), 1, out.size(), stdout);
   if (!err.empty()) fprintf(stderr, "meaning-cli: %s\n", err.c_str());

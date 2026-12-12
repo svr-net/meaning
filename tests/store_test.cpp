@@ -1190,6 +1190,94 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
   for (auto& f : {file, bad, cache, d + "-marcus.syn", terms, emitted, exported, decompiled}) remove(f.c_str());
 }
 
+// A language server session: its messages framed as the protocol frames them, and the answers read back in order.
+std::string lsp_msg(const std::string& body) { return "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body; }
+std::vector<J> lsp_read(const std::string& out) {
+  std::vector<J> v;
+  for (size_t i = 0; i < out.size();) {
+    const size_t h = out.find("\r\n\r\n", i);
+    if (h == std::string::npos || out.compare(i, 16, "Content-Length: ") != 0) break;
+    const size_t n = strtoul(out.c_str() + i + 16, nullptr, 10);
+    v.push_back(parse(out.substr(h + 4, n)));
+    i = h + 4 + n;
+  }
+  return v;
+}
+TEST("store: meaning-cli syn lsp: a language server over stdio, from syn.edit: diagnostics as typed, hover, completion from the knowledge, definition, references, symbols; a save checks on the store's knowledge") {
+  const std::string d = tmp("meaning-lsp-"), none = tmp("meaning-lsp-none-");
+  EQN(cli_({"--repo", d, "put", "arch", "-"}, ARCH).rc, 0);
+  const std::string uri = "file://" + d + "/prog.syn", td = "{\"textDocument\":{\"uri\":" + quote(uri) + "}";
+  const std::string prog =
+      "program checkout\n"
+      "entity cs : service \"Checkout Service\"\n"
+      "entity ledger \"Ledger DB\"\n"
+      "rule latency(cs) <= 300 ms\n"
+      "claim depends_on(cs, ledger)\n"
+      "whatif tighter \"a 200 ms cap\"\n"
+      "  rule latency(cs) <= 200 ms\n"
+      "expect impact(ledger).*.entity has [\"Checkout Service\"]\n";
+  auto req = [&](int id, const std::string& method, const std::string& params) { return lsp_msg("{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(id) + ",\"method\":\"" + method + "\",\"params\":" + params + "}"); };
+  auto note = [&](const std::string& method, const std::string& params) { return lsp_msg("{\"jsonrpc\":\"2.0\",\"method\":\"" + method + "\",\"params\":" + params + "}"); };
+  auto pos = [&](int line, int ch, const std::string& more = "") { return td + ",\"position\":{\"line\":" + std::to_string(line) + ",\"character\":" + std::to_string(ch) + "}" + more + "}"; };
+  const std::string session = req(1, "initialize", "{\"capabilities\":{}}") + note("initialized", "{}") +
+      note("textDocument/didOpen", "{\"textDocument\":{\"uri\":" + quote(uri) + ",\"languageId\":\"syn\",\"version\":1,\"text\":" + quote(prog) + "}}") +
+      req(2, "textDocument/hover", pos(3, 14)) + req(3, "textDocument/completion", pos(3, 13)) + req(4, "textDocument/definition", pos(6, 16)) +
+      req(5, "textDocument/references", pos(1, 8, ",\"context\":{\"includeDeclaration\":true}")) + req(6, "textDocument/documentSymbol", td + "}") +
+      note("textDocument/didChange", "{\"textDocument\":{\"uri\":" + quote(uri) + ",\"version\":2},\"contentChanges\":[{\"text\":" + quote(prog + "rule latency(svc) <= 3 ms\n") + "}]}") +
+      note("textDocument/didSave", td + ",\"text\":" + quote(prog + "expect impact(ledger).*.entity has [\"Nope\"]\n") + "}") +
+      req(7, "textDocument/formatting", td + "}") + req(8, "shutdown", "null") + note("exit", "{}");
+  Cli s = cli_({"--repo", d, "syn", "lsp"}, session);
+  EQN(s.rc, 0, s.err);
+  const std::vector<J> r = lsp_read(s.out);
+  EQN(r.size(), 11);
+  EQ(arr({at(r[0], "id"), at(r[0], "result.capabilities.positionEncoding"), at(r[0], "result.capabilities.textDocumentSync.change"), at(r[0], "result.capabilities.hoverProvider"),
+          at(r[0], "result.capabilities.definitionProvider"), at(r[0], "result.capabilities.referencesProvider"), at(r[0], "result.capabilities.documentSymbolProvider"), at(r[0], "result.serverInfo.name")}),
+     "[1, 'utf-16', 1, true, true, true, true, 'meaning-cli syn lsp']");
+  // Opened: checked on the store's knowledge too, and clean.
+  EQ(arr({at(r[1], "method"), at(r[1], "params.diagnostics")}), "['textDocument/publishDiagnostics', []]");
+  EQS(S(r[1], "params.uri"), uri);
+  EQ(arr({at(r[2], "id"), at(r[2], "result.contents.kind"), at(r[2], "result.range")}), "[2, 'markdown', { start: { line: 3, character: 13 }, end: { line: 3, character: 15 } }]");
+  OK(re(S(r[2], "result.contents.value"), "^\\*\\*entity\\*\\* `cs` \"Checkout Service\" : service: used 4 time\\(s\\) here; 2 statement\\(s\\) of the knowledge name it$"), S(r[2], "result.contents.value"));
+  const J& items = at(r[3], "result.items");
+  EQ(arr({at(r[3], "result.isIncomplete"), at(items.a[0], "label"), at(items.a[0], "kind"), at(items.a[0], "textEdit")}),
+     "[false, 'cs', 6, { range: { start: { line: 3, character: 13 }, end: { line: 3, character: 13 } }, newText: 'cs' }]");
+  OK(std::any_of(items.a.begin(), items.a.end(), [](const J& i) { return S(i, "label") == "\"Ledger DB\"" && S(i, "detail").find("in the knowledge") != std::string::npos; }), js(items));
+  EQ(at(r[4], "result.range"), "{ start: { line: 1, character: 7 }, end: { line: 1, character: 9 } }");
+  EQS(S(r[4], "result.uri"), uri);
+  EQ(map(at(r[5], "result"), [](const J& l) { return arr({at(l, "range.start.line"), at(l, "range.start.character"), at(l, "range.end.character")}); }),
+     "[[1, 7, 9], [3, 13, 15], [4, 17, 19], [6, 15, 17], [7, 36, 54]]");
+  EQ(map(at(r[6], "result"), [](const J& x) { return arr({at(x, "name"), at(x, "kind"), map(at(x, "children"), [](const J& c) { return at(c, "name"); })}); }),
+     "[['checkout', 2, []], ['cs', 14, []], ['ledger', 14, []], ['tighter', 12, ['rule latency(cs) <= 200 ms']], ['rule latency(cs) <= 300 ms', 7, []],"
+     " ['claim depends_on(cs, ledger)', 7, []], ['expect impact(ledger).*.entity has [\"Checkout Service\"]', 17, []]]");
+  EQ(at(at(r[6], "result").a[3], "range"), "{ start: { line: 5, character: 0 }, end: { line: 6, character: 100000 } }");
+  // Typed: the problem at its token. Saved: the check on the store's knowledge, its failed expect at its line.
+  EQ(map(at(r[7], "params.diagnostics"), [](const J& x) { return arr({at(x, "range"), at(x, "severity"), at(x, "message")}); }),
+     "[[{ start: { line: 8, character: 13 }, end: { line: 8, character: 16 } }, 1, 'unknown entity svc: declare it (entity svc \"Name\") or write its name in quotes']]");
+  EQ(map(at(r[8], "params.diagnostics"), [](const J& x) { return arr({at(x, "range.start.line"), at(x, "severity"), at(x, "message")}); }),
+     "[[8, 2, 'expect fails on the store\\'s knowledge: got [\"Checkout Service\"], want [\"Nope\"]']]");
+  EQ(arr({at(r[9], "id"), at(r[9], "error.code")}), "[7, -32601]");
+  EQ(arr({at(r[10], "id"), at(r[10], "result")}), "[8, null]");
+  // An exit before shutdown is exit code 1. Without a store there is no knowledge, and none is created: the completions are
+  // the program's own entities, by ID and by name.
+  EQN(cli_({"--repo", d, "syn", "lsp"}, req(1, "initialize", "{}") + note("exit", "{}")).rc, 1);
+  Cli n = cli_({"--repo", none, "syn", "lsp"}, note("textDocument/didOpen", "{\"textDocument\":{\"uri\":" + quote(uri) + ",\"text\":" + quote(prog) + "}}") +
+                                                 req(2, "textDocument/completion", pos(3, 13)) + req(3, "shutdown", "null") + note("exit", "{}"));
+  EQN(n.rc, 0, n.err);
+  const std::vector<J> rn = lsp_read(n.out);
+  EQN(rn.size(), 3);
+  EQ(map(at(rn[1], "result.items"), [](const J& i) { return at(i, "label"); }), "['cs', 'ledger', '\"Checkout Service\"', '\"Ledger DB\"']");
+  std::string head;
+  OK(!cli::read_file(none + "/.git/HEAD", head), "the language server created a store");
+  // syn check --strategies: the classical and QPU strategies agree, line by line.
+  write_file(d + "-prog.syn", prog);
+  Cli ck = cli_({"--repo", d, "syn", "check", "--strategies", d + "-prog.syn"});
+  EQN(ck.rc, 0, ck.err + ck.out.substr(0, 400));
+  const J kj = parse(ck.out);
+  EQ(arr({at(kj, "strategies.agree"), map(at(kj, "strategies.ran"), [](const J& x) { return at(x, "name"); }), at(kj, "strategies.compared")}), "[true, ['classical', 'qpu'], 4]");
+  rm(d); rm(none);
+  remove((d + "-prog.syn").c_str());
+}
+
 TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm (named blades, --circuits, --raw) and asm (--check), demo, codecs") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog", file2 = d + "-prog2.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };

@@ -4,10 +4,15 @@
 // statement at its line. Here, the ops over a program as a whole:
 //   syn.compile {text, ref}             each line's reading, the entities, what-ifs, questions and checks, and every problem at
 //                                       its line; nothing is reasoned
+//   syn.edit {text, ref, at}            what an editor shows as it is typed (the page's .syn editor, meaning-cli syn lsp): each
+//                                       line's reading, term and tier, the problems with their columns, the symbols and where
+//                                       they are used, and at a cursor its hover, definition and completions
 //   syn.check {text, ref, sources}      the program added to a copy of the knowledge (nothing is stored): what it would
 //                                       introduce and resolve (the merge gate), what each of its bounds breaks and holds, each
 //                                       what-if's verdict, each question's answer and each expect's result. `sources` holds
-//                                       the text of each source a what-if edits (the store keeps no text: the caller has it)
+//                                       the text of each source a what-if edits (the store keeps no text: the caller has it).
+//                                       `strategies` (true, or names) checks it again under classical, qpu and webgpu and
+//                                       says, line by line, whether they agree
 // Either takes the program's text alone instead of the object. A ref is the program's (default syn/<program name>.syn); it
 // always ends in .syn, so the analyzer reads it as .syn. Included by meaning.cpp after golden.cpp, inside its namespace.
 namespace {
@@ -199,19 +204,25 @@ std::string syn_run(KB& kb, const std::string& op, const std::string& arg) {
   return r;
 }
 
-std::string syn_check_json(KB& kb, const std::string& arg) {
-  Timer timer("syn.check");
-  SynIn in;
-  std::string err;
-  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
-  const SynProgram P = syn_parse(in.text);
-  const std::string ref = syn_ref(in, P);
-  std::vector<SynIssue> issues = P.issues;
-  syn_validate(P, issues);
-  for (auto& w : P.whatifs)
-    for (auto& e : w.edits) if (!in.sources.count(e.ref)) issues.push_back({e.line, 0, 0, "edit " + e.ref + ": its text was not given (the store keeps no text: pass it in sources)"});
-  if (!issues.empty()) return "{" + syn_compiled(P, ref, issues, false) + ",\"checked\":false,\"summary\":" + q(std::to_string(issues.size()) + " problem(s): nothing was checked.") + "}";
+// The strategies a program's questions can be answered under (src/qreason.cpp, included after this file): classical; qpu,
+// every decision from the kernels' tables as the CPU's run of their circuits decodes them and every guardrail and path product
+// off an amplitude; webgpu, the same from the tables the GPU's run decoded, once the page has run the kernels on it (qpu.reason
+// with WebGPU). syn_strategy puts one in place ("" when it could, else why not); syn_strategy_end puts back what was.
+std::string syn_strategy(const std::string& s);
+void syn_strategy_end();
+std::string syn_gpu_specs();  // the kernels' table specs: run on the GPU (qpu.plan, then qpu.check), they install webgpu's tables
 
+// One run of a checked program on a knowledge: what syn.check reports of it.
+struct SynRun {
+  std::string program;
+  std::vector<std::string> rules, whatifs, asks, expects;
+  std::map<std::string, std::string> whatif;  // name -> its report
+  std::vector<SynIssue> issues;               // what the what-ifs' edits could not do
+  size_t introduced = 0;
+  int definite = 0, possible = 0, passed = 0, failed = 0;
+};
+SynRun syn_check_run(KB& kb, const SynProgram& P, const SynIn& in, const std::string& ref) {
+  SynRun R;
   // The program on a copy of the knowledge, a day after its latest version, in the program's workspace.
   const std::string ws = P.workspace.empty() ? "main" : P.workspace;
   long t = 0;
@@ -226,6 +237,7 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
   };
   add(base, in.text, ref, "syn", t + 86400);
   const Preview gate = preview(kb, base);
+  R.introduced = gate.introduced.size();
 
   // Each bound the program states: what it breaks (definite or possible) and the figures it holds.
   std::vector<const Fact*> cur;
@@ -233,8 +245,6 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
   for (auto& f : base.facts) if (f.current) { cur.push_back(&f); if (f.source == ref) mine[f.id] = &f; }
   std::vector<Violation> held;
   const std::vector<Violation> vs = rule_violations(cur, scan(base), &held);
-  std::vector<std::string> rules;
-  int definite_all = 0, possible_all = 0;
   for (auto& s : P.stmts) {
     if (s.kind != "rule" && s.kind != "budget" && s.kind != "floor") continue;
     const std::string id = hash(ref + "|" + s.reading);
@@ -246,29 +256,26 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
     for (auto& v : held)
       if (v.rule->id == id && v.rule->source == ref && in_ws(base, v.stmt->ctx) && seen.insert(v.stmt->source + "|" + v.stmt->id + "|" + v.sq->text).second) ho.push_back(js(v));
     const int possible = (int)br.size() - definite;
-    definite_all += definite; possible_all += possible;
-    rules.push_back("{\"line\":" + std::to_string(s.line) + ",\"syn\":" + q(s.text) + ",\"reading\":" + q(s.reading) + ",\"id\":" + q(id) +
-                    ",\"bound\":" + (f != mine.end() && f->second->modality == "rule" ? "true" : "false") + ",\"definite\":" + std::to_string(definite) +
-                    ",\"possible\":" + std::to_string(possible) + ",\"breaks\":" + arr(br) + ",\"holds\":" + arr(ho) + "}");
+    R.definite += definite; R.possible += possible;
+    R.rules.push_back("{\"line\":" + std::to_string(s.line) + ",\"syn\":" + q(s.text) + ",\"reading\":" + q(s.reading) + ",\"id\":" + q(id) +
+                      ",\"bound\":" + (f != mine.end() && f->second->modality == "rule" ? "true" : "false") + ",\"definite\":" + std::to_string(definite) +
+                      ",\"possible\":" + std::to_string(possible) + ",\"breaks\":" + arr(br) + ",\"holds\":" + arr(ho) + "}");
   }
-  const std::string program = "{\"mergeable\":" + std::string(gate.introduced.empty() ? "true" : "false") + ",\"introduced\":" + arr(gate.introduced) +
-                              ",\"resolved\":" + arr(gate.resolved) + ",\"statements\":" + std::to_string(mine.size()) + ",\"definite\":" + std::to_string(definite_all) +
-                              ",\"possible\":" + std::to_string(possible_all) + "}";
+  R.program = "{\"mergeable\":" + std::string(gate.introduced.empty() ? "true" : "false") + ",\"introduced\":" + arr(gate.introduced) +
+              ",\"resolved\":" + arr(gate.resolved) + ",\"statements\":" + std::to_string(mine.size()) + ",\"definite\":" + std::to_string(R.definite) +
+              ",\"possible\":" + std::to_string(R.possible) + "}";
 
   // Each what-if: the program as it would leave it, and the sources it edits, on a fork of the checked knowledge.
-  std::map<std::string, std::string> whatif;  // name -> its report
-  std::vector<std::string> wi;
   for (auto& w : P.whatifs) {
     KB fork = base;
     fork.active_ws = ws;
     std::vector<std::pair<std::string, std::string>> changed;  // ref, the text it would have
-    std::vector<SynIssue> wissues;
     if (!w.adds.empty() || !w.drops.empty()) changed.push_back({ref, syn_whatif_text(P, w)});
     std::map<std::string, std::string> edited;
     for (auto& e : w.edits) {
       std::string& text = edited.count(e.ref) ? edited[e.ref] : (edited[e.ref] = in.sources.at(e.ref));
       const size_t at = text.find(e.from);
-      if (at == std::string::npos) { wissues.push_back({e.line, 0, 0, "edit " + e.ref + ": \"" + e.from + "\" is not in its text"}); continue; }
+      if (at == std::string::npos) { R.issues.push_back({e.line, 0, 0, "edit " + e.ref + ": \"" + e.from + "\" is not in its text"}); continue; }
       text.replace(at, e.from.size(), e.to);
     }
     for (auto& kv : edited) changed.push_back(kv);
@@ -281,12 +288,11 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
       changes.push_back("{\"ref\":" + q(r) + ",\"change\":" + q(change) + "}");
     }
     const Preview pv = preview(base, fork);
-    for (auto& x : wissues) issues.push_back(x);
     const std::string rep = "{\"name\":" + q(w.name) + ",\"label\":" + q(w.label) + ",\"line\":" + std::to_string(w.line) +
                             ",\"mergeable\":" + (pv.introduced.empty() ? "true" : "false") + ",\"introduced\":" + arr(pv.introduced) + ",\"resolved\":" + arr(pv.resolved) +
                             ",\"changes\":" + arr(changes) + "}";
-    whatif[w.name] = rep;
-    wi.push_back(rep);
+    R.whatif[w.name] = rep;
+    R.whatifs.push_back(rep);
   }
 
   // The questions, on the checked knowledge in the program's workspace; each answer once.
@@ -299,37 +305,138 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
   };
   auto value = [&](const SynTarget& tg) {
     J j;
-    if (tg.kind == 'w') { Parser p(whatif[tg.name]); j = p.all(); }
-    else if (tg.kind == 'p') { Parser p(program); j = p.all(); }
+    if (tg.kind == 'w') { Parser p(R.whatif[tg.name]); j = p.all(); }
+    else if (tg.kind == 'p') { Parser p(R.program); j = p.all(); }
     else { Parser p(answer(tg)); j = p.all(); }
     std::vector<std::string> path = tg.path;
     if (path.empty() && tg.kind == 'q') path = {"answer"};  // a question's answer is its words
     return syn_pick(j, path);
   };
-  std::vector<std::string> as, ex;
   for (auto& a : P.asks) {
     const J v = value(a.t);
-    as.push_back("{\"line\":" + std::to_string(a.line) + ",\"syn\":" + q(a.text) + "," + syn_target_json(a.t) + ",\"answer\":" + jstr(v) + "}");
+    R.asks.push_back("{\"line\":" + std::to_string(a.line) + ",\"syn\":" + q(a.text) + "," + syn_target_json(a.t) + ",\"answer\":" + jstr(v) + "}");
   }
-  int passed = 0, failed = 0;
   for (auto& x : P.expects) {
     J want;
     syn_literal(x.want, want);
     const J got = value(x.t);
     const bool ok = syn_compare(got, x.cmp, want);
-    (ok ? passed : failed)++;
-    ex.push_back("{\"line\":" + std::to_string(x.line) + ",\"syn\":" + q(x.text) + ",\"pass\":" + (ok ? "true" : "false") + ",\"got\":" + jstr(got) + ",\"want\":" + jstr(want) + "}");
+    (ok ? R.passed : R.failed)++;
+    R.expects.push_back("{\"line\":" + std::to_string(x.line) + ",\"syn\":" + q(x.text) + ",\"pass\":" + (ok ? "true" : "false") + ",\"got\":" + jstr(got) + ",\"want\":" + jstr(want) + "}");
   }
-  const bool ok = issues.empty() && failed == 0;
+  return R;
+}
+
+// The program checked under each strategy, each on a copy of the knowledge with no derived caches (they are each mode's own),
+// compared with the first: the program's verdict, each bound, what-if, question and check. A line's results are short (a
+// check's pass, a question's answer digest, a what-if's verdict, a bound's breaches); where a strategy differs from the first,
+// its whole result is kept.
+std::string syn_strategies_json(KB& kb, const SynProgram& P, const SynIn& in, const std::string& ref, const std::vector<std::string>& names) {
+  struct Ran { std::string name; SynRun r; double ms; };
+  std::vector<Ran> ran;
+  std::vector<std::string> unavailable;
+  for (auto& n : names) {
+    const std::string why = syn_strategy(n);
+    if (!why.empty()) {
+      syn_strategy_end();
+      unavailable.push_back("{\"name\":" + q(n) + ",\"why\":" + q(why) + (n == "webgpu" ? ",\"specs\":" + syn_gpu_specs() : std::string()) + "}");
+      continue;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    KB k = kb;
+    changed(k, true);
+    SynRun r = syn_check_run(k, P, in, ref);
+    syn_strategy_end();
+    ran.push_back({n, std::move(r), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count()});
+  }
+  auto fnv = [](const std::string& s) { uint64_t h = 1469598103934665603ULL; for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; } char b[20]; snprintf(b, sizeof b, "%016llx", (unsigned long long)h); return std::string(b); };
+  auto field = [](const std::string& j, const char* k) { Parser p(j); const J x = p.all(); return x.at(k); };
+  bool all = true;
+  std::vector<std::string> lines;
+  // One line's results under each strategy: short, with the whole result of each one that differs from the first.
+  auto line = [&](int no, const char* what, const std::string& name, const std::function<const std::string&(const SynRun&)>& get, const std::function<std::string(const std::string&)>& brief) {
+    if (ran.empty()) return;
+    const std::string& first = get(ran[0].r);
+    bool agree = true;
+    std::string res, differ;
+    for (auto& x : ran) {
+      const std::string& v = get(x.r);
+      res += std::string(res.empty() ? "" : ",") + q(x.name) + ":" + brief(v);
+      if (v != first) { agree = false; differ += std::string(differ.empty() ? "" : ",") + q(x.name) + ":" + v; }
+    }
+    all &= agree;
+    lines.push_back("{\"line\":" + std::to_string(no) + ",\"what\":" + q(what) + (name.empty() ? "" : ",\"name\":" + q(name)) + ",\"agree\":" + (agree ? "true" : "false") +
+                    ",\"results\":{" + res + "}" + (agree ? "" : ",\"differ\":{\"" + ran[0].name + "\":" + first + "," + differ + "}") + "}");
+  };
+  int program_line = 0, no = 0;
+  for (size_t p = 0; p <= in.text.size() && !program_line; p++) {
+    const size_t e = std::min(in.text.find('\n', p), in.text.size());
+    no++;
+    size_t a = p;
+    while (a < e && isspace((unsigned char)in.text[a])) a++;
+    if (in.text.compare(a, 8, "program ") == 0) program_line = no;
+    p = e;
+  }
+  line(program_line, "program", P.name, [](const SynRun& r) -> const std::string& { return r.program; },
+       [&](const std::string& v) { return std::string(field(v, "mergeable").d != 0 ? "\"mergeable\"" : "\"blocked\""); });
+  size_t ri = 0;
+  for (auto& s : P.stmts) {
+    if (s.kind != "rule" && s.kind != "budget" && s.kind != "floor") continue;
+    const size_t i = ri++;
+    line(s.line, "bound", "", [i](const SynRun& r) -> const std::string& { return r.rules[i]; },
+         [&](const std::string& v) { return q(num(field(v, "definite").d) + " definite, " + num(field(v, "possible").d) + " possible"); });
+  }
+  for (size_t i = 0; i < P.whatifs.size(); i++)
+    line(P.whatifs[i].line, "whatif", P.whatifs[i].name, [i](const SynRun& r) -> const std::string& { return r.whatifs[i]; },
+         [&](const std::string& v) { return std::string(field(v, "mergeable").d != 0 ? "\"mergeable\"" : "\"blocked\""); });
+  for (size_t i = 0; i < P.asks.size(); i++)
+    line(P.asks[i].line, "ask", "", [i](const SynRun& r) -> const std::string& { return r.asks[i]; }, [&](const std::string& v) { return q(fnv(v)); });
+  for (size_t i = 0; i < P.expects.size(); i++)
+    line(P.expects[i].line, "expect", "", [i](const SynRun& r) -> const std::string& { return r.expects[i]; },
+         [&](const std::string& v) { return std::string(field(v, "pass").d != 0 ? "\"pass\"" : "\"fail\""); });
+  std::vector<std::string> rj;
+  for (auto& x : ran) rj.push_back("{\"name\":" + q(x.name) + ",\"ms\":" + num(std::round(x.ms * 100) / 100) + ",\"passed\":" + std::to_string(x.r.passed) + ",\"failed\":" + std::to_string(x.r.failed) + "}");
+  const bool agree = all && ran.size() >= 2;
+  return "{\"ran\":" + arr(rj) + ",\"unavailable\":" + arr(unavailable) + ",\"agree\":" + (agree ? "true" : "false") + ",\"compared\":" + std::to_string(lines.size()) +
+         ",\"differ\":" + std::to_string(std::count_if(lines.begin(), lines.end(), [](const std::string& l) { return l.find("\"agree\":false") != std::string::npos; })) +
+         ",\"lines\":" + arr(lines) + "}";
+}
+
+std::string syn_check_json(KB& kb, const std::string& arg) {
+  Timer timer("syn.check");
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  const SynProgram P = syn_parse(in.text);
+  const std::string ref = syn_ref(in, P);
+  std::vector<SynIssue> issues = P.issues;
+  syn_validate(P, issues);
+  for (auto& w : P.whatifs)
+    for (auto& e : w.edits) if (!in.sources.count(e.ref)) issues.push_back({e.line, 0, 0, "edit " + e.ref + ": its text was not given (the store keeps no text: pass it in sources)"});
+  if (!issues.empty()) return "{" + syn_compiled(P, ref, issues, false) + ",\"checked\":false,\"summary\":" + q(std::to_string(issues.size()) + " problem(s): nothing was checked.") + "}";
+  // strategies: true (classical, qpu and webgpu) or the names of those to run, besides the check itself.
+  std::vector<std::string> strategies;
+  if (trim(arg).rfind('{', 0) == 0) {
+    Parser p(arg);
+    const J j = p.all();
+    const J& s = j.at("strategies");
+    if (s.t == 'b' && s.d != 0) strategies = {"classical", "qpu", "webgpu"};
+    if (s.t == 'a') for (auto& x : s.a) if (x.t == 's') strategies.push_back(x.s);
+  }
+
+  const SynRun R = syn_check_run(kb, P, in, ref);
+  for (auto& x : R.issues) issues.push_back(x);
+  const bool ok = issues.empty() && R.failed == 0;
   int blocked = 0;
-  for (auto& [n, r] : whatif) blocked += r.find("\"mergeable\":false") != std::string::npos;
-  const std::string summary = std::string(gate.introduced.empty() ? "Mergeable" : "Blocked: introduces " + std::to_string(gate.introduced.size())) +
-                              "; " + std::to_string(rules.size()) + " bound(s), " + std::to_string(definite_all) + " definite breach(es), " + std::to_string(possible_all) +
+  for (auto& [n, r] : R.whatif) blocked += r.find("\"mergeable\":false") != std::string::npos;
+  const std::string summary = std::string(R.introduced == 0 ? "Mergeable" : "Blocked: introduces " + std::to_string(R.introduced)) +
+                              "; " + std::to_string(R.rules.size()) + " bound(s), " + std::to_string(R.definite) + " definite breach(es), " + std::to_string(R.possible) +
                               " possible; " + std::to_string(P.whatifs.size()) + " what-if(s), " + std::to_string(blocked) + " blocked; " + std::to_string(P.asks.size()) +
-                              " question(s); expects " + std::to_string(passed) + " passed, " + std::to_string(failed) + " failed" +
+                              " question(s); expects " + std::to_string(R.passed) + " passed, " + std::to_string(R.failed) + " failed" +
                               (issues.empty() ? "" : "; " + std::to_string(issues.size()) + " problem(s)") + ".";
-  return "{" + syn_compiled(P, ref, issues, ok) + ",\"checked\":true,\"program\":" + program + ",\"rules\":" + arr(rules) + ",\"results\":{\"whatifs\":" + arr(wi) + ",\"asks\":" + arr(as) +
-         ",\"expects\":" + arr(ex) + "},\"passed\":" + std::to_string(passed) + ",\"failed\":" + std::to_string(failed) + ",\"summary\":" + q(summary) + "}";
+  return "{" + syn_compiled(P, ref, issues, ok) + ",\"checked\":true,\"program\":" + R.program + ",\"rules\":" + arr(R.rules) + ",\"results\":{\"whatifs\":" + arr(R.whatifs) +
+         ",\"asks\":" + arr(R.asks) + ",\"expects\":" + arr(R.expects) + "},\"passed\":" + std::to_string(R.passed) + ",\"failed\":" + std::to_string(R.failed) +
+         ",\"summary\":" + q(summary) + (strategies.empty() ? "" : ",\"strategies\":" + syn_strategies_json(kb, P, in, ref, strategies)) + "}";
 }
 
 // ---------------------------------------------------------------- typed terms and structural identity (step 5)
@@ -844,7 +951,516 @@ std::string syn_emit_json(const std::string& arg) {
          ",\"verified\":" + std::to_string(verified) + ",\"lines\":" + std::to_string(st.size()) + ",\"readings\":" + std::to_string(passes) + "}}";
 }
 
+// ---------------------------------------------------------------- the editor's op (step 7)
+// syn.edit {text, ref, at: {line, character}} (or the text): what an editor shows while a program is typed, from one read of
+// it and none of the knowledge's reasoning. The page's .syn editor and the language server (meaning-cli syn lsp) both use it.
+//   lines      each line that states, declares, asks or checks something: its kind, its reading, and for a statement of the
+//              program its term and tier (exact, typed, partial or prose) from the program's analysis, as syn.terms gives them
+//   problems   every problem at its line, with the columns it spans: the token at fault where the parser knows it, else
+//              the line (indent and comment left out)
+//   symbols    the program, its entities, what-ifs, statements, questions and checks, each where it is defined; an entity
+//              and a what-if with every place it is used (an entity by its ID or by its "quoted name")
+//   at         at a cursor: the word under it, its hover text, where it is defined, and the completions that fit there
+// Lines count from 1; a column is a UTF-16 code unit from 0, as an editor's and the language server protocol's are. Completions
+// draw on the program and on the knowledge: its entities' names and types, its sources' refs, its scopes and attributes.
+namespace synedit {
+struct EdText {
+  const std::string& s;
+  std::vector<size_t> starts;  // each line's first byte
+  explicit EdText(const std::string& t) : s(t) {
+    starts.push_back(0);
+    for (size_t i = 0; i < t.size(); i++) if (t[i] == '\n') starts.push_back(i + 1);
+  }
+  int lines() const { return (int)starts.size(); }
+  size_t start(int line) const { return starts[(size_t)std::clamp(line, 1, lines()) - 1]; }
+  size_t end(int line) const {  // its last byte + 1, without the line break
+    size_t e = line < lines() ? starts[(size_t)line] - 1 : s.size();
+    if (e > start(line) && s[e - 1] == '\r') e--;
+    return e;
+  }
+  static size_t seq(unsigned char c) { return c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1; }
+  // A byte of a line as its column (UTF-16 code units), and back (clamped to the line).
+  size_t col(int line, size_t b) const {
+    size_t c = 0;
+    for (size_t i = start(line), e = std::min(b, s.size()); i < e;) { const size_t n = seq((unsigned char)s[i]); c += n == 4 ? 2 : 1; i += n; }
+    return c;
+  }
+  size_t byte(int line, size_t col) const {
+    size_t i = start(line), c = 0;
+    const size_t e = end(line);
+    while (i < e && c < col) { const size_t n = seq((unsigned char)s[i]); c += n == 4 ? 2 : 1; i = std::min(e, i + n); }
+    return i;
+  }
+};
+
+// A line as the editor sees it: its tokens (as far as they lex), its keyword, and the what-if block it is in.
+struct EdLine {
+  int no = 0;
+  size_t a = 0, e = 0, first = 0;  // its bytes, and its first non-blank one
+  bool indented = false, lexed = true;
+  std::vector<SynTok> t;
+  std::string kw, block;
+};
+std::vector<EdLine> lines_of(const EdText& T) {
+  std::vector<EdLine> out;
+  std::string block;
+  for (int no = 1; no <= T.lines(); no++) {
+    EdLine L;
+    L.no = no; L.a = T.start(no); L.e = T.end(no);
+    L.first = L.a;
+    while (L.first < L.e && isspace((unsigned char)T.s[L.first])) L.first++;
+    std::string err;
+    size_t end;
+    L.lexed = syn_lex(T.s, L.a, L.e, L.t, err, end);
+    L.indented = L.first > L.a;
+    if (!L.t.empty()) {
+      if (!L.indented) block.clear();
+      L.kw = L.t[0].k == 'w' ? L.t[0].s : "";
+      if (L.indented) L.block = block;
+      else if (L.kw == "whatif" && L.t.size() > 1 && L.t[1].k == 'w') block = L.t[1].s;
+    } else if (L.indented) L.block = block;  // a blank line keeps the block (as the parser does): one being written in it
+    out.push_back(std::move(L));
+  }
+  return out;
+}
+bool stmt_kw(const std::string& k) { return k == "rule" || k == "budget" || k == "floor" || k == "claim" || k == "decide"; }
+
+// What each keyword starts, for hover.
+const char* kw_doc(const std::string& k) {
+  static const std::pair<const char*, const char*> docs[] = {
+      {"program", "`program NAME [@ WORKSPACE]`: the program's name (one per source), and the workspace its statements go to (main by default)."},
+      {"workspace", "`workspace WS`: the workspace the program's statements go to."},
+      {"date", "`date D`: the date the program's statements apply from."},
+      {"entity", "`entity ID [: TYPE] \"Name\"`: a name later lines can use by its ID, with its type."},
+      {"rule", "`rule METRIC(ENTITY) <= | >= | < | > QTY [where k = v, ...] [conf C]`: a cap or a floor. `rule ENTITY <= QTY` bounds any figure in its unit."},
+      {"budget", "`budget METRIC(ENTITY) <= QTY [headroom H%]`: a budget, a cap worded as one, with optional headroom."},
+      {"floor", "`floor METRIC(ENTITY) >= QTY`: a minimum."},
+      {"claim", "`claim METRIC(ENTITY) = QTY` states a figure; `claim [not] PREDICATE(A, B)` a relation (depends_on, uses, calls, part_of, feeds, ...)."},
+      {"decide", "`decide METRIC(ENTITY) = QTY`: a decision that sets a figure."},
+      {"text", "`text \"A sentence.\" [conf C]`: a statement in prose, read as a document's sentence is."},
+      {"whatif", "`whatif NAME [\"label\"]` and its indented lines: a hypothesis. A line of the same kind, metric, entity and scope replaces the program's; `drop LINE` removes one; `edit REF \"FROM\" -> \"TO\"` edits a source."},
+      {"ask", "`ask TARGET`: a question: `\"...\"` (op ask), a reasoning op that reads (`impact(\"Ledger DB\")`), `whatif NAME` or `program`, each with a path."},
+      {"expect", "`expect [ask] TARGET CMP VALUE`: a check (`= != < <= > >= has lacks`); `expect whatif NAME mergeable | blocked`; `expect program mergeable | blocked`."},
+      {"drop", "`drop STATEMENT`: in a what-if, the program's line it removes, written as the program writes it."},
+      {"edit", "`edit REF \"FROM\" -> \"TO\"`: in a what-if, an edit to a source's text (the caller gives the text: the store keeps none)."},
+      {"where", "`where k = v, ...`: the statement's scope: region, env, phase or client."},
+      {"conf", "`conf C`: the statement's confidence, from 0 to 1 (0.9 when not given; a text line 0.8)."},
+      {"headroom", "`headroom H%`: a budget's headroom."}};
+  for (auto& [w, d] : docs) if (k == w) return d;
+  return nullptr;
+}
+
+struct EdPos { int line = 0; size_t a = 0, b = 0; };  // a span of bytes on a line
+struct EdSym {
+  std::string name, kind, detail, block;
+  EdPos at;              // where it is defined (its name)
+  int line_end = 0;    // a what-if's last line
+  std::vector<EdPos> uses;
+};
+
+// The whole op's state, shared by its parts.
+struct Ed {
+  const EdText& T;
+  const SynProgram& P;
+  const std::vector<EdLine>& L;
+  const KB& kb;
+  std::vector<EdSym> syms;
+  std::map<std::string, size_t> ent_sym, whatif_sym;  // ID or what-if name -> its symbol
+  std::map<std::string, std::string> ent_by_name;      // a declared entity's name -> its ID
+};
+
+void symbols(Ed& d) {
+  for (auto& L : d.L) {
+    if (L.t.size() < 2 || L.indented) continue;
+    const SynTok& n = L.t[1];
+    if (L.kw == "program" && (n.k == 'w' || n.k == 's')) d.syms.push_back({n.s, "program", "", "", {L.no, n.a, n.b}, 0, {}});
+    if (L.kw == "entity" && n.k == 'w' && !d.ent_sym.count(n.s)) {
+      auto it = d.P.ents.find(n.s);
+      if (it == d.P.ents.end()) continue;  // a line the parser refused
+      d.ent_sym[n.s] = d.syms.size();
+      d.ent_by_name.emplace(it->second.first, n.s);
+      d.syms.push_back({n.s, "entity", "\"" + it->second.first + "\"" + (it->second.second.empty() ? "" : " : " + it->second.second), "", {L.no, n.a, n.b}, 0, {}});
+    }
+    if (L.kw == "whatif" && n.k == 'w' && !d.whatif_sym.count(n.s)) {
+      auto w = std::find_if(d.P.whatifs.begin(), d.P.whatifs.end(), [&](const SynWhatif& x) { return x.name == n.s; });
+      if (w == d.P.whatifs.end()) continue;
+      d.whatif_sym[n.s] = d.syms.size();
+      int last = L.no;
+      for (auto& M : d.L) if (M.block == n.s && M.no > L.no) last = M.no;
+      d.syms.push_back({n.s, "whatif", w->label, "", {L.no, n.a, n.b}, last, {}});
+    }
+  }
+  // The statements, questions and checks: by their line (a what-if's lines inside it).
+  auto line_sym = [&](const SynStmt& s, const std::string& block) {
+    d.syms.push_back({s.text, s.kind, s.reading, block, {s.line, s.a, s.b}, 0, {}});
+  };
+  for (auto& s : d.P.stmts) line_sym(s, "");
+  for (auto& w : d.P.whatifs) for (auto& s : w.adds) line_sym(s, w.name);
+  for (auto& a : d.P.asks) { const EdLine& L = d.L[(size_t)a.line - 1]; d.syms.push_back({a.text, "ask", "", "", {a.line, L.first, L.first + a.text.size()}, 0, {}}); }
+  for (auto& x : d.P.expects) { const EdLine& L = d.L[(size_t)x.line - 1]; d.syms.push_back({x.text, "expect", "", "", {x.line, L.first, L.first + x.text.size()}, 0, {}}); }
+  // Uses: an entity by its ID (not a metric's or an op's name: those are followed by "("), or by its quoted name; a what-if by
+  // `whatif NAME` in a question or a check.
+  for (auto& L : d.L) {
+    if (L.kw == "entity" || L.kw == "program" || L.kw == "whatif" || L.kw == "text" || L.kw == "edit" || L.kw.empty()) continue;
+    for (size_t i = 1; i < L.t.size(); i++) {
+      const SynTok& k = L.t[i];
+      const bool call = i + 1 < L.t.size() && L.t[i + 1].k == 'p' && L.t[i + 1].s == "(";
+      if (k.k == 'w' && !call && d.ent_sym.count(k.s) && !(i > 0 && L.t[i - 1].k == 'w' && L.t[i - 1].s == "whatif")) d.syms[d.ent_sym[k.s]].uses.push_back({L.no, k.a, k.b});
+      if (k.k == 's' && i > 1) {
+        auto it = d.ent_by_name.find(trim(k.s));
+        if (it != d.ent_by_name.end()) d.syms[d.ent_sym[it->second]].uses.push_back({L.no, k.a, k.b});
+      }
+      if (k.k == 'w' && k.s == "whatif" && (L.kw == "ask" || L.kw == "expect") && i + 1 < L.t.size() && L.t[i + 1].k == 'w') {
+        const SynTok& n = L.t[i + 1];
+        const std::string head = n.s.substr(0, n.s.find('.'));
+        auto it = d.whatif_sym.find(head);
+        if (it != d.whatif_sym.end()) d.syms[it->second].uses.push_back({L.no, n.a, n.a + head.size()});
+      }
+    }
+  }
+}
+
+// A statement line's program line of the same key: what a drop removes, or what a what-if's line replaces.
+const SynStmt* program_line(const SynProgram& P, int line) {
+  for (auto& w : P.whatifs)
+    for (auto* v : {&w.adds, &w.drops})
+      for (auto& s : *v)
+        if (s.line == line) for (auto& p : P.stmts) if (p.key == s.key) return &p;
+  return nullptr;
+}
+
+struct EdItem { std::string label, kind, detail, insert; };
+// The completions at a cursor's byte on a line, and the bytes they replace.
+std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t& ra, size_t& rb) {
+  ra = rb = cur;
+  std::vector<SynTok> pre;  // the tokens before the cursor's word
+  std::string prefix;
+  bool in_string = false;
+  for (auto& k : L.t) {
+    if (k.b < cur || (k.b == cur && k.k != 'w' && k.k != 'n')) { pre.push_back(k); continue; }
+    if (k.a < cur && k.k == 'w') { prefix = k.s.substr(0, cur - k.a); ra = k.a; rb = k.b; }
+    break;
+  }
+  if (!L.lexed && (pre.empty() || pre.back().b <= cur)) {  // a string left open before the cursor: a "quoted name" being typed
+    size_t q = std::string::npos;
+    for (size_t i = pre.empty() ? L.first : pre.back().b; i < cur; i++) if (d.T.s[i] == '"') { q = i; break; }
+    if (q != std::string::npos) { in_string = true; prefix = d.T.s.substr(q + 1, cur - q - 1); ra = q; rb = cur; }
+  }
+  std::vector<EdItem> out;
+  std::set<std::string> seen;
+  auto add = [&](const std::string& label, const char* kind, const std::string& detail, const std::string& insert) {
+    if (out.size() >= 200 || !seen.insert(std::string(kind) + "\x1f" + label).second) return;
+    std::string l = lower(label);
+    if (!l.empty() && l[0] == '"') l = l.substr(1);  // a "quoted name" matches what is typed of the name
+    if (!prefix.empty() && l.compare(0, prefix.size(), lower(prefix)) != 0) return;
+    out.push_back({label, kind, detail, insert});
+  };
+  auto quoted = [](const std::string& s) { return "\"" + s + "\""; };
+  auto word = [](const std::string& s) { return !s.empty() && !isdigit((unsigned char)s[0]) && std::all_of(s.begin(), s.end(), [](char c) { return syn_word_char((unsigned char)c); }); };
+  auto entities = [&] {
+    for (auto& [id, e] : d.P.ents) add(id, "entity", "\"" + e.first + "\"" + (e.second.empty() ? "" : " : " + e.second), id);
+    for (auto& [name, type] : d.kb.types) add(quoted(name), "entity", type.empty() ? "in the knowledge" : type + ", in the knowledge", quoted(name));
+  };
+  auto metrics = [&] {
+    std::set<std::string> m;
+    for (auto& s : d.P.stmts) if (!s.metric.empty()) m.insert(s.metric);
+    for (auto& f : d.kb.facts) if (f.current) for (auto& x : f.qty) if (!x.about.empty() && x.about.size() < 40) m.insert(x.about);
+    for (const char* x : {"latency", "error rate", "availability", "cache TTL", "throughput", "cost"}) m.insert(x);
+    for (auto& x : m) {
+      std::string w = x;
+      for (auto& c : w) if (c == ' ') c = '_';
+      const std::string as = word(w) ? w : quoted(x);
+      add(as, "metric", x, as + "(");
+    }
+  };
+  auto keywords = [&](std::initializer_list<const char*> ks) { for (const char* k : ks) { const char* doc = kw_doc(k); add(k, "keyword", doc ? doc : "", std::string(k) + " "); } };
+  if (in_string) {
+    if (!pre.empty() && (pre[0].s == "ask" || pre[0].s == "expect") && pre.size() == 1) return out;  // a question's words
+    for (auto& [name, e] : d.ent_by_name) add(quoted(name), "entity", e, quoted(name));
+    for (auto& [name, type] : d.kb.types) add(quoted(name), "entity", type.empty() ? "in the knowledge" : type + ", in the knowledge", quoted(name));
+    return out;
+  }
+  if (pre.empty()) {
+    if (L.indented && !L.block.empty()) keywords({"rule", "budget", "floor", "claim", "decide", "drop", "edit"});
+    else keywords({"program", "workspace", "date", "entity", "rule", "budget", "floor", "claim", "decide", "text", "whatif", "ask", "expect"});
+    return out;
+  }
+  const std::string kw = pre[0].k == 'w' ? pre[0].s : "";
+  size_t i0 = 1;
+  std::string sk = kw;
+  if (kw == "drop") {
+    if (pre.size() == 1) {
+      for (auto& s : d.P.stmts) if (stmt_kw(s.kind)) add(s.text, "statement", "line " + std::to_string(s.line) + ": " + s.reading, s.text);
+      return out;
+    }
+    sk = pre[1].s; i0 = 2;
+  }
+  if (stmt_kw(sk)) {
+    std::vector<SynTok> s(pre.begin() + (long)i0, pre.end());
+    if (sk == "claim" && !s.empty() && s[0].k == 'w' && s[0].s == "not") s.erase(s.begin());
+    int depth = 0;
+    bool closed = false;
+    size_t args = 0;
+    for (auto& k : s) {
+      if (k.k == 'p' && k.s == "(") depth++;
+      if (k.k == 'p' && k.s == ")") { depth--; closed = true; }
+      if (k.k == 'p' && k.s == "," && depth > 0) args++;
+    }
+    const bool rel = !s.empty() && syn_rel(s[0].s) != nullptr;
+    if (s.empty()) {
+      if (sk == "claim") for (auto& r : kSynRels) add(r.pred, "relation", std::string("A ") + r.verb + " B", std::string(r.pred) + "(");
+      metrics();
+      if (sk == "rule") entities();
+      return out;
+    }
+    if (depth > 0) { entities(); return out; }
+    const SynTok& last = s.back();
+    const bool where_open = std::any_of(s.begin(), s.end(), [](const SynTok& k) { return k.k == 'w' && k.s == "where"; });
+    if (where_open && ((last.k == 'w' && last.s == "where") || (last.k == 'p' && last.s == ","))) {
+      for (const char* k : {"region", "env", "phase", "client"}) add(k, "scope", "a scope key", std::string(k) + " = ");
+      return out;
+    }
+    if (where_open && last.k == 'p' && (last.s == "=" || last.s == "==")) {
+      const std::string key = s.size() >= 2 ? s[s.size() - 2].s : "";
+      if (key != "region" && key != "env" && key != "phase" && key != "client") return out;
+      for (auto& f : d.kb.facts) {
+        if (!f.current) continue;
+        const Scope& sc = f.scope;
+        const std::string& v = key == "region" ? sc.region : key == "env" ? sc.env : key == "phase" ? sc.phase : sc.client;
+        if (!v.empty()) add(word(v) ? v : quoted(v), "value", key + ", in the knowledge", word(v) ? v : quoted(v));
+      }
+      return out;
+    }
+    if (closed || (sk == "rule" && s.size() == 1 && last.k != 'p')) {
+      const bool cmp_seen = std::any_of(s.begin(), s.end(), [](const SynTok& k) { return k.k == 'p' && (k.s == "<=" || k.s == ">=" || k.s == "<" || k.s == ">" || k.s == "=" || k.s == "=="); });
+      if (rel && args == 1) { keywords({"where", "conf"}); return out; }
+      if (!cmp_seen) {
+        if (sk == "rule") for (const char* c : {"<=", ">=", "<", ">"}) add(c, "comparator", c[0] == '<' ? "a cap" : "a floor", std::string(c) + " ");
+        else if (sk == "budget") add("<=", "comparator", "a budget is a cap", "<= ");
+        else if (sk == "floor") add(">=", "comparator", "a floor is a minimum", ">= ");
+        else add("=", "comparator", sk == "claim" ? "states a figure" : "sets a figure", "= ");
+        return out;
+      }
+      if ((last.k == 'p' && last.s != "%") || (last.k == 'w' && (last.s == "conf" || last.s == "headroom"))) return out;  // a number comes next
+      if (last.k == 'n') {
+        std::set<std::string> units;
+        for (auto& x : d.P.stmts) if (!x.unit.empty()) units.insert(x.unit);
+        for (const char* u : {"ms", "s", "minutes", "hours", "%", "GB", "MB", "requests/s", "tokens/s", "USD"}) units.insert(u);
+        for (auto& u : units) add(u, "unit", "", u == "%" || word(u) ? u : quoted(u));
+      }
+      if (sk == "budget") keywords({"headroom"});
+      keywords({"where", "conf"});
+    }
+    return out;
+  }
+  if (kw == "ask" || kw == "expect") {
+    std::vector<SynTok> s(pre.begin() + 1, pre.end());
+    if (kw == "expect" && !s.empty() && s[0].k == 'w' && s[0].s == "ask") s.erase(s.begin());
+    int depth = 0;
+    for (auto& k : s) { if (k.k == 'p' && k.s == "(") depth++; if (k.k == 'p' && k.s == ")") depth--; }
+    if (s.empty()) {
+      for (auto& op : syn_ask_ops()) add(op, "op", "a reasoning op that reads the knowledge", op + "(");
+      add("whatif", "keyword", "a what-if's report", "whatif ");
+      add("program", "keyword", "the program's own report: mergeable, introduced, resolved, statements, definite, possible", "program");
+      if (kw == "expect" && pre.size() == 1) add("ask", "keyword", "(optional) the check is on a question", "ask ");
+      return out;
+    }
+    if (depth > 0) { entities(); return out; }
+    if (s.back().k == 'w' && s.back().s == "whatif") {
+      for (auto& w : d.P.whatifs) add(w.name, "whatif", w.label, w.name);
+      return out;
+    }
+    if (kw == "expect") {
+      const bool cmp_seen = std::any_of(s.begin(), s.end(), [](const SynTok& k) {
+        return (k.k == 'p' && (k.s == "=" || k.s == "==" || k.s == "!=" || k.s == "<" || k.s == "<=" || k.s == ">" || k.s == ">=")) || (k.k == 'w' && (k.s == "has" || k.s == "lacks" || k.s == "mergeable" || k.s == "blocked"));
+      });
+      if (cmp_seen) return out;
+      const bool report = (s[0].s == "whatif" && s.size() == 2 && s[1].s.find('.') == std::string::npos) || (s[0].s == "program" && s.size() == 1);
+      if (report) { add("mergeable", "keyword", "the gate lets it merge", "mergeable"); add("blocked", "keyword", "the gate blocks it", "blocked"); }
+      for (const char* c : {"=", "!=", "<", "<=", ">", ">=", "has", "lacks"}) add(c, "comparator", "", std::string(c) + " ");
+    }
+    return out;
+  }
+  if (kw == "edit" && pre.size() == 1) {
+    for (auto& [ref, v] : d.kb.vers) add(word(ref) ? ref : quoted(ref), "source", std::to_string(v.size()) + " version(s)", word(ref) ? ref : quoted(ref));
+    return out;
+  }
+  if (kw == "entity" && !pre.empty() && pre.back().k == 'p' && pre.back().s == ":") {
+    std::set<std::string> types;
+    for (auto& [id, e] : d.P.ents) if (!e.second.empty()) types.insert(e.second);
+    for (auto& [name, type] : d.kb.types) if (!type.empty()) types.insert(type);
+    for (auto& t : types) add(t, "type", "", t + " ");
+    return out;
+  }
+  if (kw == "text" && pre.size() >= 2 && pre.back().k == 's') keywords({"conf"});
+  return out;
+}
+
+std::string pos_json(const EdText& T, const EdPos& p) {
+  return "{\"line\":" + std::to_string(p.line) + ",\"from\":" + std::to_string(T.col(p.line, p.a)) + ",\"to\":" + std::to_string(T.col(p.line, p.b)) + "}";
+}
+}  // namespace synedit
+
+std::string syn_edit_json(KB& kb, const std::string& arg) {
+  Timer timer("syn.edit");
+  using namespace synedit;
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  int at_line = 0;
+  size_t at_col = 0;
+  {
+    Parser p(arg);
+    const J j = trim(arg).rfind('{', 0) == 0 ? p.all() : J();
+    if (j.t == 'o' && j.at("at").t == 'o') { at_line = (int)j.at("at").at("line").d; at_col = (size_t)std::max(0.0, j.at("at").at("character").d); }
+  }
+  const SynProgram P = syn_parse(in.text);
+  const std::string ref = syn_ref(in, P);
+  std::vector<SynIssue> issues = P.issues;
+  syn_validate(P, issues);
+  const EdText T(in.text);
+  const std::vector<EdLine> L = lines_of(T);
+  Ed d{T, P, L, kb, {}, {}, {}, {}};
+  symbols(d);
+
+  // The program's statements as the analyzer reads them: each one's term and tier, by its line.
+  struct Typed { std::string tier, term; std::vector<std::string> rest; };
+  std::map<int, Typed> typed;
+  term::Tally tally;
+  if (!P.stmts.empty()) {
+    KB k;
+    const std::string raw = analyze_impl(in.text, ref);
+    Parser p(raw);
+    const J rec = p.all();
+    if (p.ok && rec.t == 'o') {
+      add_record(k, rec, "edit", 0);
+      const term::EdgesOf eo = term::edges_of(k);
+      for (auto& f : k.facts) {
+        if (!f.current || typed.count((int)f.prov.line)) continue;
+        term::Term t;
+        Typed x;
+        x.tier = term::tier_of(f, eo, t, x.rest);
+        if (!t.kind.empty()) x.term = term::term_json(t);
+        term::count(tally, x.tier);
+        typed[(int)f.prov.line] = x;
+      }
+    }
+  }
+  std::map<int, const SynStmt*> stmt_at;
+  for (auto& s : P.stmts) stmt_at[s.line] = &s;
+  for (auto& w : P.whatifs) { for (auto& s : w.adds) stmt_at[s.line] = &s; for (auto& s : w.drops) stmt_at[s.line] = &s; }
+  std::set<int> bad;
+  for (auto& is : issues) bad.insert(is.line);
+  std::vector<std::string> lj;
+  for (auto& l : L) {
+    if (l.t.empty() && l.lexed) continue;
+    std::string o = "{\"line\":" + std::to_string(l.no) + ",\"kind\":" + q(l.kw.empty() ? "?" : l.kw) +
+                    ",\"syn\":" + q(T.s.substr(l.first, (l.t.empty() ? l.first : l.t.back().b) - l.first));
+    auto s = stmt_at.find(l.no);
+    if (s != stmt_at.end()) o += ",\"reading\":" + q(s->second->reading);
+    auto t = typed.find(l.no);
+    if (t != typed.end() && !l.indented) { o += ",\"tier\":" + q(t->second.tier); if (!t->second.term.empty()) o += ",\"term\":" + t->second.term; if (!t->second.rest.empty()) o += ",\"rest\":" + strs(t->second.rest); }
+    if (!l.block.empty()) o += ",\"whatif\":" + q(l.block);
+    o += ",\"ok\":" + std::string(bad.count(l.no) ? "false" : "true") + "}";
+    lj.push_back(o);
+  }
+  // Problems with their columns: the token at fault, else the line (a check the parser could not make alone: its line).
+  std::vector<SynIssue> sorted = issues;
+  std::stable_sort(sorted.begin(), sorted.end(), [](const SynIssue& a, const SynIssue& b) { return a.line < b.line; });
+  std::vector<std::string> pj;
+  for (auto& is : sorted) {
+    const EdLine& l = L[(size_t)std::clamp(is.line, 1, (int)L.size()) - 1];
+    size_t a = is.tb ? is.ta : is.b > is.a ? is.a : l.first, b = is.tb ? is.tb : is.b > is.a ? is.b : (l.t.empty() ? l.e : l.t.back().b);
+    if (b < a) b = a;
+    pj.push_back("{\"line\":" + std::to_string(is.line) + ",\"from\":" + std::to_string(T.col(l.no, a)) + ",\"to\":" + std::to_string(T.col(l.no, b)) + ",\"message\":" + q(is.msg) + "}");
+  }
+  std::vector<std::string> sj;
+  for (auto& s : d.syms) {
+    std::vector<std::string> u;
+    for (auto& p : s.uses) u.push_back(pos_json(T, p));
+    sj.push_back("{\"name\":" + q(s.name) + ",\"kind\":" + q(s.kind) + ",\"detail\":" + q(s.detail) + ",\"at\":" + pos_json(T, s.at) + (s.block.empty() ? "" : ",\"whatif\":" + q(s.block)) +
+                 (s.line_end ? ",\"last_line\":" + std::to_string(s.line_end) : "") + (s.kind == "entity" || s.kind == "whatif" ? ",\"uses\":" + arr(u) : "") + "}");
+  }
+
+  // At the cursor: the word, its hover, its definition, the completions.
+  std::string at = "null";
+  if (at_line >= 1 && at_line <= T.lines()) {
+    const EdLine& l = L[(size_t)at_line - 1];
+    const size_t cur = T.byte(at_line, at_col);
+    const SynTok* k = nullptr;  // the token the cursor is in, else the one it is just after
+    size_t ki = 0;
+    for (size_t i = 0; i < l.t.size() && !k; i++) if (l.t[i].a <= cur && cur < l.t[i].b) { k = &l.t[i]; ki = i; }
+    for (size_t i = 0; i < l.t.size() && !k; i++) if (l.t[i].b == cur) { k = &l.t[i]; ki = i; }
+    std::string hover, def = "null";
+    EdPos span{at_line, cur, cur};
+    auto define = [&](const EdPos& p) { def = pos_json(T, p); };
+    if (k) {
+      span = {at_line, k->a, k->b};
+      const bool call = ki + 1 < l.t.size() && l.t[ki + 1].k == 'p' && l.t[ki + 1].s == "(";
+      auto ent = k->k == 'w' ? d.ent_sym.find(k->s) : d.ent_sym.end();
+      auto byname = k->k == 's' ? d.ent_by_name.find(trim(k->s)) : d.ent_by_name.end();
+      const bool after_whatif = ki > 0 && l.t[ki - 1].k == 'w' && l.t[ki - 1].s == "whatif" && (l.kw == "ask" || l.kw == "expect");
+      if (after_whatif || (l.kw == "whatif" && ki == 1 && !l.indented)) {
+        const std::string head = k->s.substr(0, k->s.find('.'));
+        auto w = d.whatif_sym.find(head);
+        if (w != d.whatif_sym.end()) {
+          const EdSym& s = d.syms[w->second];
+          auto x = std::find_if(P.whatifs.begin(), P.whatifs.end(), [&](const SynWhatif& y) { return y.name == head; });
+          hover = "**whatif** `" + head + "`" + (s.detail.empty() ? "" : " \"" + s.detail + "\"") + ": " + std::to_string(x->adds.size()) + " line(s) added, " +
+                  std::to_string(x->drops.size()) + " dropped, " + std::to_string(x->edits.size()) + " edit(s); used " + std::to_string(s.uses.size()) + " time(s)";
+          define(s.at);
+        } else if (after_whatif) hover = "no whatif " + head + " in this program";
+      } else if ((ent != d.ent_sym.end() && !call) || byname != d.ent_by_name.end()) {
+        const EdSym& s = d.syms[ent != d.ent_sym.end() ? ent->second : d.ent_sym.at(byname->second)];
+        const std::string name = P.ents.at(s.name).first;
+        size_t n = 0;
+        for (auto& f : kb.facts) if (f.current && std::find(f.ents.begin(), f.ents.end(), name) != f.ents.end()) n++;
+        hover = "**entity** `" + s.name + "` " + s.detail + ": used " + std::to_string(s.uses.size()) + " time(s) here; " + std::to_string(n) + " statement(s) of the knowledge name it";
+        define(s.at);
+      } else if (k->k == 's' && ki > 0 && l.kw != "text" && l.kw != "ask" && l.kw != "edit" && !(l.kw == "expect" && ki == 1)) {
+        const std::string name = trim(k->s);
+        size_t n = 0;
+        for (auto& f : kb.facts) if (f.current && std::find(f.ents.begin(), f.ents.end(), name) != f.ents.end()) n++;
+        auto ty = kb.types.find(name);
+        hover = "\"" + name + "\"" + (ty != kb.types.end() && !ty->second.empty() ? " (" + ty->second + ")" : "") + ": " + std::to_string(n) + " statement(s) of the knowledge name it";
+      } else if (ki == 0 || (l.kw == "drop" && ki == 1) || (k->k == 'w' && (k->s == "where" || k->s == "conf" || k->s == "headroom"))) {
+        if (const char* doc = kw_doc(k->s)) hover = doc;
+      } else if (k->k == 'w' && call && syn_rel(k->s) && l.kw == "claim") {
+        const SynRel* r = syn_rel(k->s);
+        hover = std::string("**relation** `") + r->pred + "`: A " + r->verb + " B (denied: A " + r->denied + " B)";
+      } else if (k->k == 'w' && call && (l.kw == "ask" || l.kw == "expect")) {
+        hover = syn_ask_ops().count(k->s) ? "**op** `" + k->s + "`: a reasoning op that reads the knowledge, answered on a copy of it" : k->s + " is not a question: ask runs a reasoning op that reads";
+      } else if (k->k == 'w' && (k->s == "region" || k->s == "env" || k->s == "phase" || k->s == "client")) {
+        hover = "**scope** `" + k->s + "`";
+      }
+      // On a statement line, wherever no word had its own: the line's reading, term and tier.
+      auto s = stmt_at.find(at_line);
+      if (s != stmt_at.end() && hover.empty()) {
+        std::string h = "*" + s->second->reading + "*";
+        if (call && !syn_rel(k->s)) h = "**metric** `" + (k->k == 's' ? trim(k->s) : synparse::metric_name(k->s)) + "`: " + h;
+        auto t = typed.find(at_line);
+        if (t != typed.end() && !l.indented) h += " · " + t->second.tier;
+        if (const SynStmt* p = program_line(P, at_line)) h += " · " + std::string(l.kw == "drop" ? "drops" : "replaces") + " line " + std::to_string(p->line);
+        hover = h;
+      }
+      if (def == "null") if (const SynStmt* p = program_line(P, at_line)) define({p->line, p->a, p->b});
+    }
+    size_t ra, rb;
+    const std::vector<EdItem> items = completions(d, l, cur, ra, rb);
+    std::vector<std::string> cj;
+    for (auto& it : items) cj.push_back("{\"label\":" + q(it.label) + ",\"kind\":" + q(it.kind) + ",\"detail\":" + q(it.detail) + ",\"insert\":" + q(it.insert) + "}");
+    at = "{\"line\":" + std::to_string(at_line) + ",\"character\":" + std::to_string(T.col(at_line, cur)) + ",\"word\":" + (k ? q(k->s) : "\"\"") + ",\"span\":" + pos_json(T, span) +
+         ",\"hover\":" + (hover.empty() ? "null" : q(hover)) + ",\"definition\":" + def + ",\"completions\":{\"replace\":" + pos_json(T, {at_line, ra, rb}) + ",\"items\":" + arr(cj) + "}}";
+  }
+  const int statements = (int)P.stmts.size();
+  return "{\"ref\":" + q(ref) + ",\"name\":" + q(P.name) + ",\"workspace\":" + q(P.workspace.empty() ? "main" : P.workspace) + ",\"ok\":" + (issues.empty() ? "true" : "false") +
+         ",\"lines\":" + arr(lj) + ",\"problems\":" + arr(pj) + ",\"symbols\":" + arr(sj) + ",\"at\":" + at + ",\"summary\":{\"lines\":" + std::to_string(T.lines()) +
+         ",\"statements\":" + std::to_string(statements) + ",\"whatifs\":" + std::to_string(P.whatifs.size()) + ",\"asks\":" + std::to_string(P.asks.size()) +
+         ",\"expects\":" + std::to_string(P.expects.size()) + ",\"tiers\":" + term::tally_json(tally) + ",\"problems\":" + std::to_string(issues.size()) + "}}";
+}
+
 std::string syn_op(KB& kb, const std::string& op, const std::string& arg) {
+  if (op == "syn.edit") return syn_edit_json(kb, arg);
   if (op == "syn.emit") return syn_emit_json(arg);
   if (op == "syn.compile") return syn_compile_json(arg);
   if (op == "syn.check") return syn_check_json(kb, arg);

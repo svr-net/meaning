@@ -957,7 +957,7 @@ struct SynWhatif { std::string name, label; int line = 0; std::vector<SynStmt> a
 struct SynTarget { char kind = 0; std::string op, arg, name; std::vector<std::string> path; };
 struct SynAsk { SynTarget t; int line = 0; std::string text; };
 struct SynExpect { SynTarget t; std::string cmp, want; int line = 0; std::string text; };
-struct SynIssue { int line = 0; size_t a = 0, b = 0; std::string msg; };
+struct SynIssue { int line = 0; size_t a = 0, b = 0; std::string msg; size_t ta = 0, tb = 0; };  // ta..tb: the token at fault (tb 0: the line)
 struct SynProgram {
   std::string name, workspace, date;
   std::map<std::string, std::pair<std::string, std::string>> ents;  // ID -> display name, type
@@ -1083,11 +1083,13 @@ struct Cur {
   const std::vector<SynTok>& t;
   size_t i = 0;
   std::string err;
+  size_t at = (size_t)-1;  // the token the first problem is at (t.size(): the end of the line)
   bool end() const { return i >= t.size(); }
   const SynTok* peek() const { return end() ? nullptr : &t[i]; }
   bool punct(const char* p) { if (!end() && t[i].k == 'p' && t[i].s == p) { i++; return true; } return false; }
   bool word(const char* w) { if (!end() && t[i].k == 'w' && t[i].s == w) { i++; return true; } return false; }
-  bool fail(const std::string& m) { if (err.empty()) err = m; return false; }
+  bool fail(const std::string& m) { return fail_at(i, m); }
+  bool fail_at(size_t k, const std::string& m) { if (err.empty()) { err = m; at = k; } return false; }
   std::string near() const { return end() ? "the end of the line" : "\"" + t[i].s + "\""; }
 };
 bool keyword(const std::string& w) { return w == "where" || w == "headroom" || w == "conf"; }
@@ -1097,9 +1099,9 @@ bool entity(Cur& c, const SynProgram& P, std::string& name, std::string& type) {
   const SynTok* k = c.peek();
   if (!k || (k->k != 'w' && k->k != 's')) return c.fail("expected an entity (a declared ID or a \"quoted name\") at " + c.near());
   c.i++;
-  if (k->k == 's') { name = trim(k->s); type = ""; if (name.empty()) return c.fail("an entity's name is empty"); return true; }
+  if (k->k == 's') { name = trim(k->s); type = ""; if (name.empty()) return c.fail_at(c.i - 1, "an entity's name is empty"); return true; }
   auto it = P.ents.find(k->s);
-  if (it == P.ents.end()) return c.fail("unknown entity " + k->s + ": declare it (entity " + k->s + " \"Name\") or write its name in quotes");
+  if (it == P.ents.end()) return c.fail_at(c.i - 1, "unknown entity " + k->s + ": declare it (entity " + k->s + " \"Name\") or write its name in quotes");
   name = it->second.first; type = it->second.second;
   return true;
 }
@@ -1307,7 +1309,13 @@ SynProgram syn_parse(const std::string& raw) {
     const bool lexed = syn_lex(raw, line_start, e, t, err, end);
     size_t first = line_start;
     while (first < e && isspace((unsigned char)raw[first])) first++;
-    auto issue = [&](const std::string& m) { P.issues.push_back({no, first, std::max(first, lexed ? end : e), m}); };
+    // A problem spans its line (indent and comment left out); `tok` names the token at fault, t.size() the line's end.
+    auto issue = [&](const std::string& m, size_t tok = (size_t)-1) {
+      SynIssue is{no, first, std::max(first, lexed ? end : e), m};
+      if (tok < t.size()) { is.ta = t[tok].a; is.tb = t[tok].b; }
+      else if (tok == t.size() && tok > 0) is.ta = is.tb = t.back().b;
+      P.issues.push_back(is);
+    };
     if (!lexed) { issue(err); continue; }
     if (t.empty()) continue;  // blank or a comment
     const bool indented = first > line_start && (raw[line_start] == ' ' || raw[line_start] == '\t');
@@ -1315,7 +1323,7 @@ SynProgram syn_parse(const std::string& raw) {
     const std::string text = raw.substr(first, end - first);
     const std::string kw = t[0].k == 'w' ? t[0].s : "";
     Cur c{t, 1, ""};
-    auto done = [&]() { if (c.err.empty() && !c.end()) c.fail("unexpected " + c.near()); if (!c.err.empty()) { issue(c.err); return false; } return true; };
+    auto done = [&]() { if (c.err.empty() && !c.end()) c.fail("unexpected " + c.near()); if (!c.err.empty()) { issue(c.err, c.at); return false; } return true; };
     if (indented && !block) { issue("an indented line belongs to a whatif block"); continue; }
     if (block) {
       if (kw == "edit") {
@@ -1385,7 +1393,7 @@ SynProgram syn_parse(const std::string& raw) {
       const SynTok* nm = c.peek();
       if (!nm || nm->k != 's' || trim(nm->s).empty()) { issue("expected the entity's \"Name\""); continue; }
       c.i++;
-      if (P.ents.count(id->s)) { issue("entity " + id->s + " is already declared"); continue; }
+      if (P.ents.count(id->s)) { issue("entity " + id->s + " is already declared", 1); continue; }
       if (done()) { P.ents[id->s] = {trim(nm->s), type}; P.head.push_back(text); }
     } else if (kw == "rule" || kw == "budget" || kw == "floor" || kw == "claim" || kw == "decide") {
       SynStmt s;
@@ -1419,7 +1427,7 @@ SynProgram syn_parse(const std::string& raw) {
       if (!c.end() && c.peek()->k == 's') { w.label = c.peek()->s; c.i++; }
       bool dup = false;
       for (auto& x : P.whatifs) dup |= x.name == w.name;
-      if (dup) { issue("whatif " + w.name + " is already defined"); continue; }
+      if (dup) { issue("whatif " + w.name + " is already defined", 1); continue; }
       if (!done()) continue;
       P.whatifs.push_back(w);
       block = &P.whatifs.back();
@@ -1441,7 +1449,7 @@ SynProgram syn_parse(const std::string& raw) {
       const SynTok* k = c.peek();
       if (!k || !((k->k == 'p' && (k->s == "=" || k->s == "==" || k->s == "!=" || k->s == "<" || k->s == "<=" || k->s == ">" || k->s == ">=")) ||
                   (k->k == 'w' && (k->s == "has" || k->s == "lacks")))) {
-        issue("expected a comparison (= != < <= > >= has lacks) at " + c.near());
+        issue("expected a comparison (= != < <= > >= has lacks) at " + c.near(), c.i);
         continue;
       }
       x.cmp = k->s == "==" ? "=" : k->s;
@@ -1449,7 +1457,7 @@ SynProgram syn_parse(const std::string& raw) {
       if (c.end()) { issue("expected the value to compare with"); continue; }
       x.want = trim(raw.substr(t[c.i].a, end - t[c.i].a));
       P.expects.push_back(x);
-    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect");
+    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect", 0);
   }
   return P;
 }

@@ -159,7 +159,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 4. **`.syn` for what people already write** (done): rules, budgets, what-ifs and questions. The page's builder and the CLI emit, compile and check it. Described below.
 5. **Typed predicates and an entity schema** (done). A statement's term: its predicate and arguments, and keys made of them. Measured on the demo and FineWeb-Edu, with the bytes it would save. Measured below.
 6. **The analyzer emits `.syn`** (done). `syn emit` writes a document as `.syn`: a typed line where a statement's term fits, a text line where none does. Format 7 stores an exact statement's term in place of its hashes, and `synprog syn` prints a program's knowledge as `.syn` without its text. Measured below.
-7. **Tooling:** an editor panel on the page with live parity, and a language server.
+7. **Tooling** (done). One op, `syn.edit`, gives an editor what it shows as a program is typed. The page's `.syn` editor uses it with live parity across Classical, QPU and WebGPU, and `meaning-cli syn lsp` is a language server over it. Described below.
 
 ### Named blades, built (step 1b)
 
@@ -419,6 +419,51 @@ The program is read back as `emit` reads back, and each typed and text line must
 - **Engine.** `syn emit` on the demo (the arch program exactly, each line's form and tier, the round trip by term id, relation scope, a rule, a budget, a floor, text and ask lines) and on the 20 short FineWeb-Edu documents; text lines (relations, confidence, problems at their lines); format 7 (its ops are format 6's but for the terms, the frame folded and unfolded table by table, a wrong term left whole, growth, assembly); `synprog.syn` (the demo's counts, demo/arch's program exactly, the wording tokens read back, every version, one source, format 6).
 - **Large.** `syn emit` over the 8 long documents.
 - **Store and CLI.** `syn emit` to stdout and to a file, compiled back; an emitted program stored, exported and printed back by `synprog syn`, with `--ref`, OUT and refusals.
+
+### Tooling, built (step 7)
+
+**One op for an editor.** `syn.edit {text, ref, at}` reads a program as it stands, mid-edit, and returns what an editor shows. It stores nothing and reasons nothing.
+- **Each line:** its kind, its reading, and, for a statement, its term and tier from the analyzer, with the words the term does not say (`rest`).
+- **The problems,** each at the token at fault: `rule latency(svc) <= 3 ms` marks `svc` (columns 13 to 16), not the whole line. These are the problems `syn.compile` reports, with columns added.
+- **The symbols:** every entity and what-if, where it is defined, and each place it is used (an entity by its ID or its quoted name; a what-if in `ask whatif NAME` and `expect whatif NAME`).
+- **At a cursor** (`at: {line, character}`): the word there, its hover, its definition, and the completions that fit, with the span they replace.
+  - **Hover:** an entity's type and name, its uses here, and how many of the knowledge's statements name it. A what-if's lines added, dropped and edited. A statement's reading and tier, and the program line a what-if's line replaces (or a `drop` drops), where the definition jumps. A relation's verb and its denial, an op, a scope key, a keyword's syntax.
+  - **Completions** follow the grammar. At the start of a line they are the keywords (inside a what-if, its own). Inside `M(`, the declared entities and the knowledge's entities by name. After the term, the comparators that kind takes, then units (the program's own first), `where`, `conf` and `headroom`. After `where`, the scope keys, then the knowledge's values for that key. After `ask` and `expect`, the read-only ops, `whatif` with the program's what-ifs, and `program`. After `drop`, the program's statements. After `edit`, the knowledge's sources.
+
+Lines count from 1, and columns are UTF-16 code units, as an editor's are. A line with an emoji before the error still marks the right token.
+
+**Parity, line by line.** `syn.check` takes `strategies` (`true` for all three, or their names). It checks the program again under each one, on a copy of the knowledge, and compares each line's result. A strategy is how the knowledge's decisions are computed:
+- **classical:** the CPU's own guardrail and path code.
+- **qpu:** every decision from the kernels' tables, as the CPU's run of their circuits decodes them, and every guardrail and path product read off an amplitude.
+- **webgpu:** the same, from the tables the GPU's run decoded.
+
+The lines compared are the program as a source, each bound, each what-if, each question (its answer's digest) and each expect. A strategy that cannot run says why. WebGPU cannot run until the GPU's tables are installed, and its entry lists the 9 kernel specs that install them. The result says whether all the strategies that ran agree, how many lines were compared and which differ. The check's own result is unchanged.
+
+**The page's editor.** As a program is typed (120 ms after the last key), the editor shows each line with its tier and reading, the problem's token underlined, and a summary (statements by tier, problems). A bar shows the caret's hover, a button that jumps to the definition, and completion chips that insert. With *Live parity* on, a program that reads cleanly is checked under every strategy half a second later. The table shows each line under Classical, QPU and WebGPU, with ✓ where they agree. If WebGPU is missing only its tables and the page has a GPU, the page runs the 9 kernels on it once, installs their tables and checks again, so the third column fills in.
+
+**The language server.** `meaning-cli syn lsp` speaks the Language Server Protocol over stdio (JSON-RPC, `Content-Length` frames), and every answer comes from `syn.edit`:
+- **Text sync:** the whole document on each change. Each change publishes the problems as diagnostics at their tokens.
+- **Features:** hover, completion (with the span it replaces), go to definition, find references, and document symbols, with a what-if's lines nested under it.
+- **On save or open,** when the store has knowledge, it checks the program as `syn check --strategies classical,qpu` would. A failed expect or a definite breach is an error. A possible breach is a warning. A line the strategies disagree on is also an error. The sources its what-ifs edit are read from the files at those paths, relative to the directory the server runs in, since the store keeps no text.
+- **The store:** it opens the store only if one exists, and never creates one. Without a store it has no knowledge, so it completes only the program's own entities.
+- **Lifecycle:** `shutdown`, then `exit`, exits 0; `exit` without `shutdown` exits 1. A request it does not serve gets −32601.
+
+**`syn check --strategies`** checks a program under the classical and QPU strategies too, and exits 1 if they disagree. WebGPU needs the page's GPU.
+
+**Measured.** The language server re-reads the whole program on every request. The 8 long FineWeb-Edu documents emitted as `.syn` (`syn emit`, text lines) take this long per request (median, no store):
+
+| Program | Lines | Bytes | Open | Change | Hover | Completion | Symbols |
+|---|---|---|---|---|---|---|---|
+| doc03 | 342 | 47,054 | 14.4 ms | 12.6 ms | 12.3 ms | 12.5 ms | 14.4 ms |
+| doc00 | 426 | 72,765 | 23.8 ms | 19.4 ms | 19.1 ms | 18.4 ms | 20.0 ms |
+| doc05 | 831 | 123,028 | 38.6 ms | 35.9 ms | 35.0 ms | 42.4 ms | 46.6 ms |
+
+The cost is the analyzer's reading of every line, so it grows with the text, about 0.3 ms per KB. That is fast enough to run on every keystroke for programs of this size. On the page (wasm, in the page test), `syn.edit` reads a 3-line program in 1.1 ms. Live parity checks its 4 lines under Classical and QPU in 4.4 and 3.8 ms on the first run, and in 0.8 to 0.85 ms each once warm, WebGPU included.
+
+**Tested.**
+- **Engine** (3 tests). `syn.edit` on a 14-line program with an emoji, a calls relation and two problems: the tiers, the problems' columns (equal to `syn.compile`'s problems), the symbols and their uses, a what-if's last line, and the summary. At cursors on the demo: hovers, definitions and completions (keywords in and out of a what-if, entities from the knowledge, comparators, units, scope keys and values, ops, what-ifs, statements to drop, sources to edit). `syn.check` under every strategy: classical and QPU agree on 7 lines, WebGPU lists its 9 specs, a named list with an unknown strategy, and the knowledge unchanged after.
+- **Store and CLI.** A scripted language-server session over a store with knowledge, checking every response: hover, completion, definition, references, symbols, a didChange diagnostic at its token, a didSave warning for an expect the store's knowledge fails, −32601, shutdown and exit codes. Also a session with no store, which completes only the program's entities and creates no store, and `syn check --strategies`.
+- **Page.** The live view (the problem at its token, the tier, the summary), the hover and definition at the caret, completions that insert, and live parity (classical and QPU agree; WebGPU unavailable without a GPU). On WebGPU, all three strategies agree.
 
 ### Replaying a derived program, faster (with step 5)
 

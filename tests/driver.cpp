@@ -806,6 +806,48 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/nothing was checked/.test(document.getElementById('syn-out').textContent)", 30000, "a .syn problem");
   page.expect("#syn-out", {"1 problem(s): nothing was checked.", "line 1: unknown entity svc"});
   if (!page.js("document.getElementById('syn-add').disabled").d) fail(".syn: Add to store is enabled for a program with a problem");
+  // As it is typed (syn.edit, the language server's op): each line's reading and tier, the problem at its token, the caret's
+  // hover and definition, completions (the knowledge's entities among them) that insert; live parity once it reads cleanly.
+  page.fill("#syn-src", "program edit\nentity cs : service \"Checkout Service\"\nrule latency(cs) <= 300 ms\nrule latency(svc) <= 3 ms\n");
+  page.wait("window.__synEdit && window.__synEdit.problems.length === 1 && window.__synEdit.lines === 4", 30000, "the live .syn view");
+  {
+    const J e = page.js("window.__synEdit");
+    if (e.at("problems").a[0].s != "4:13-16 unknown entity svc: declare it (entity svc \"Name\") or write its name in quotes" || e.at("tiers").at("exact").d != 1 || e.at("ok").d)
+      fail(".syn live view: " + jstr(e));
+  }
+  page.expect("#syn-lines", {"Latency of Checkout Service must not exceed 300 ms.", "exact", "unknown entity svc"});
+  page.expect("#syn-sum", {"1 statement(s): 1 exact, 0 typed", "1 problem(s)"});
+  if (page.count("#syn-lines li.bad u") != 1 || page.js("document.querySelector('#syn-lines li.bad u').textContent").s != "svc") fail(".syn live view: the problem's token is not marked");
+  page.js("(() => { const t = document.getElementById('syn-src'); t.focus(); const i = t.value.indexOf('(cs)') + 2; t.setSelectionRange(i, i); t.dispatchEvent(new MouseEvent('click')); })()");
+  page.wait("window.__synEdit && /entity/.test(window.__synEdit.hover || '')", 30000, "the hover at the caret");
+  {
+    const J e = page.js("window.__synEdit");
+    if (e.at("hover").s.find("**entity** `cs` \"Checkout Service\" : service") != 0 || e.at("definition").at("line").d != 2 || e.at("definition").at("from").d != 7) fail(".syn hover: " + jstr(e));
+  }
+  page.expect("#syn-at", {"entity cs \"Checkout Service\" : service", "→ line 2"});
+  page.click("#syn-def");
+  page.wait("document.getElementById('syn-src').selectionStart === document.getElementById('syn-src').value.indexOf('cs :')", 30000, "go to the definition");
+  page.fill("#syn-src", "program edit\nentity cs : service \"Checkout Service\"\nrule latency(");
+  page.wait("window.__synEdit && (window.__synEdit.completions || []).includes('cs')", 30000, "completions at the caret");
+  {
+    const J e = page.js("window.__synEdit");
+    bool ledger = false;
+    for (const J& c : e.at("completions").a) ledger |= c.s == "\"Ledger DB\"";
+    if (!ledger) fail(".syn completions name the knowledge's entities: " + jstr(e.at("completions")));
+  }
+  page.js("[...document.querySelectorAll('#syn-at [data-comp]')].find(b => b.textContent === 'cs').click()");
+  page.wait("document.getElementById('syn-src').value.endsWith('rule latency(cs')", 30000, "a completion inserted");
+  page.js("window.__synParity = null");
+  page.fill("#syn-src", "rule latency(\"Checkout Service\") <= 300 ms\nask impact(\"Ledger DB\").*.entity\nexpect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n");
+  page.wait("window.__synParity", 60000, "live parity");
+  {
+    const J s = page.js("window.__synParity");
+    if (s.at("error").t == 's' || !s.at("agree").d || s.at("differ").d != 0 || s.at("compared").d != 4 || s.at("ran").a.size() != 2 || s.at("ran").a[1].s != "qpu" ||
+        s.at("unavailable").a.size() != 1 || s.at("unavailable").a[0].s != "webgpu" || s.at("passed").d != 1)
+      fail(".syn live parity: " + jstr(s));
+  }
+  printf("# syn live: syn.edit %.1f ms; parity (classical, qpu) %s ms\n", page.js("window.__synEdit.ms").d, jstr(page.js("window.__synParity.ms")).c_str());
+  page.expect("#syn-parity", {"Parity", "the strategies agree", "4 line(s) compared", "webgpu: the GPU's decision tables are not installed", "Classical", "QPU", "WebGPU"});
   // Every one-click hypothesis as a whatif that edits a demo source, with the merge gate's verdict it expects: all hold.
   page.click("#syn-hyp");
   page.wait("/expects [0-9]+ passed/.test(document.getElementById('syn-out').textContent)", 60000, "the hypotheses as .syn");
@@ -1181,6 +1223,16 @@ void gpu_test(Browser& br, const std::string& url) {
            q.at("adaptive").at("amplitudes").at("fixed").d, q.at("adaptive").at("amplitudes").at("adaptive").d);
   }
   page.js("document.getElementById('qp-adaptive').checked = false");
+  // The .syn editor's live parity on WebGPU: the program's questions and checks answered under classical, QPU and the GPU's
+  // decision tables agree, line by line.
+  page.js("window.__synParity = null");
+  page.fill("#syn-src", "rule latency(\"Checkout Service\") <= 300 ms\nask impact(\"Ledger DB\").*.entity\nexpect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n");
+  page.wait("window.__synParity", 120000, "live parity on WebGPU");
+  {
+    const J s = page.js("window.__synParity");
+    if (s.at("error").t == 's' || !s.at("agree").d || s.at("ran").a.size() != 3 || s.at("ran").a[2].s != "webgpu" || !s.at("unavailable").a.empty()) fail(".syn live parity on WebGPU: " + jstr(s));
+    printf("#   .syn live parity: classical, qpu and webgpu agree on %.0f line(s), %s ms\n", s.at("compared").d, jstr(s.at("ms")).c_str());
+  }
   if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
   page.close();
   printf("webgpu parity passed\n");
