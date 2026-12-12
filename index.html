@@ -1187,6 +1187,7 @@ const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic<
 const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_version}): <b>${esc(t.codec.single_witness)}</b> · <b>${esc(t.codec.frames)}</b> · derived <b>${esc(t.codec.derived)}</b> · tables <b>${esc(t.codec.tables)}</b> — ` +
   `${t.records.meaning_groups} meaning group record(s), ${t.records.single_witness} single-witness record(s) (${t.meanings_by_witnesses.single} meaning(s) with one witness, ${t.meanings_by_witnesses.multi} with more); ` +
   `${t.implied_lanes} implied lane(s), ${t.interned_lists} interned list(s) (${t.list_refs} reference(s)); rebuilt on load: ${t.rebuilt.fuses} fuse(s), ${t.rebuilt.kernels} kernel(s)</small></p>` +
+  (t.tables ? `<p><small>Statement tables: ${t.tables.here ? `${t.tables.frames} frame(s), <b>${t.tables.bytes} B</b>, each in a blob of its own in the store` : `<b>not here</b>: its circuits alone, which load, run, reason, answer and cite as the whole program does (it does not grow)`} · circuits <b>${t.circuits_bytes} B</b></small></p>` : '') +
   (t.compare ? `<p><small>${t.compare.program_bytes} B against ${t.compare.raw_bytes} B of raw source (<b>${t.compare.ratio_vs_raw}</b>)</small></p>` : '');
 const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
   r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
@@ -1209,6 +1210,7 @@ function synPanel(id, scope, what) {
   const el = $(id), q = k => $(id + '-' + k);
   el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog) · <a href="codemap.html" target="_blank" rel="noopener">code map</a></small></h3><p><small>${what}</small></p><div class="actions">` +
     `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
+    `<select id="${id}-part" title="What to export"><option value="whole">Whole (with its statement tables)</option><option value="circuits">Circuits only (load and run)</option></select>` +
     `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button>` +
     `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
     `<input id="${id}-import" type="file" accept=".synprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
@@ -1224,10 +1226,10 @@ function synPanel(id, scope, what) {
   };
   q('export').onclick = async () => {
     try {
-      const env = await store.exportProgram({}), name = save(env);
+      const strip = q('part').value === 'circuits', env = await store.exportProgram(strip ? { strip: true } : {}), name = save(env);
       await synResident(synBytes(env)); ready();
-      Object.assign(state, { exported: env.telemetry, head: env.head });
-      out(`<p><small>Exported the branch's program as git holds it (${env.telemetry.delta_commits} version(s), at <code>${esc(env.head.slice(0, 8))}</code>) as ${esc(name)}; it is now the resident program of Reasoning, Ask &amp; query and What if. ` +
+      Object.assign(state, { exported: env.telemetry, head: env.head, strip });
+      out(`<p><small>Exported the branch's ${strip ? 'circuits (its statement tables\' blobs not read)' : 'program as git holds it'} (${env.telemetry.delta_commits} version(s), at <code>${esc(env.head.slice(0, 8))}</code>) as ${esc(name)}; it is now the resident program of Reasoning, Ask &amp; query and What if${strip ? ' (a what-if grows the program: export it whole for that)' : ''}. ` +
         `A later export is this one with the new segments after it.</small></p>` + synTel(env.telemetry));
     } catch (e) { out(`<p class="warn">Export failed: ${esc(e.message)}</p>`); }
   };
@@ -1269,7 +1271,7 @@ function synPanel(id, scope, what) {
   };
 }
 window.__syn = {};  // for the page test
-synPanel('syn-store', 'store', 'The program the branch is, as git holds it: grouped by meaning first and grown one segment per commit, one MeaningGroup soma per canonical meaning_id (equivalent phrasings across sources and commits share it; another bound, unit, scope, polarity or modality never does), each with its witness ledger (every occurrence: source, version, line, byte span and hash), source registers with their statement tables, entity somata, synapses between meanings (typed relations, supersessions, contradictions, weighted related_to), rule checks, guardrail lanes, impact hops and Hebbian fused hot paths. A new occurrence of a meaning the program has appends a witness; nothing else is emitted again. A commit adds a segment and never rewrites one; importing segments the store already has is a no-op. synaptic-compact, format 4: provenance ids, spans and their hashes, exact bounds and the executable program, no text. Same files from a shell: <code>meaning-cli synprog export|import|inspect|run|verify</code>.');
+synPanel('syn-store', 'store', 'The program the branch is, as git holds it: grouped by meaning first and grown one segment per commit, one MeaningGroup soma per canonical meaning_id (equivalent phrasings across sources and commits share it; another bound, unit, scope, polarity or modality never does), each with its witness ledger (every occurrence: source, version, line, byte span and hash), source registers with their statement tables, entity somata, synapses between meanings (typed relations, supersessions, contradictions, weighted related_to), rule checks, guardrail lanes, impact hops and Hebbian fused hot paths. A new occurrence of a meaning the program has appends a witness; nothing else is emitted again. A commit adds a segment and never rewrites one; importing segments the store already has is a no-op. synaptic-compact, format 5: provenance ids, spans and their hashes, exact bounds and the executable program, no text; each commit's statement tables are a blob of their own, so loading and running reads only the circuits. Same files from a shell: <code>meaning-cli synprog export|import|inspect|run|verify</code>.');
 synPanel('syn-qpu', 'qpu', 'Run the branch\'s synaptic program, or one opened here (never stored), in the QPU space: sources and meaning groups routed dense or to the sparse subspace kernel by n_eff and density, dispatched in chunks under max_pipeline_bytes (one upload and one reasoning-mask readback each); lanes in precision tiers (exact, coarse 12-bit tables, f32 with f64 escalation near a bound). Parity compares every commit\'s masks with Classical.');
 // Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations read from its ledgers.
 const synCites = s => s.map(x => `<li><code>${esc(x.statement || x.meaning_id)}</code>: ` + x.citations.map(c => `meaning <code>${esc(c.meaning_id.slice(0, 10))}</code> witness <code>${esc(c.witness_id.slice(0, 10))}</code>${c.current ? '' : ' <small>(attenuated)</small>'}: ${esc(c.source_id)} @ <code>${esc(c.commit_sha.slice(0, 8))}</code> line ${c.line}, bytes ${c.byte_offset}+${c.byte_length}` +
@@ -1318,6 +1320,7 @@ window.__synCheck = async () => {
   const L = await store.exportProgram({}), lb = synBytes(L), bad = synBytes(L);
   const run = await store.program('run:all', lb), ver = await store.program('verify', lb), imp = await store.importProgram(lb);
   const first = reason('commits')[0].commit, F = await store.exportProgram({ at: first }), fb = synBytes(F), pre = await store.program('verify', fb);
+  const C = await store.exportProgram({ strip: true }), cb = synBytes(C), cver = await store.program('verify', cb), crun = await store.program('run:parity', cb);  // its circuits alone
   bad[bad.length >> 1] ^= 64;
   const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
   const lossless = reason('synprog.compile', JSON.stringify({ source: 'text', ref: 'x', text: 'Alpha Service depends on Beta Service.', profile: 'lossless-full', branches: false }));  // refused
@@ -1326,6 +1329,7 @@ window.__synCheck = async () => {
   const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
   return { program: L.telemetry, head: L.head, run: run.match, verified: ver.ok, isBranch: ver.is_branch, imported: imp.imported, unchanged: imp.unchanged, segments: imp.segments,
            first: F.head === first, prefix: fb.length < lb.length && fb.every((x, i) => x === lb[i]), prefixVerified: pre.ok && !pre.is_branch,
+           circuits: { bytes: cb.length, whole: lb.length, verified: cver.ok && cver.is_branch, run: crun.match, here: C.telemetry.tables.here, digest: C.digest === L.digest },
            refused: await refusal(() => store.program('inspect', bad)), losslessRefused: lossless.error || '',
            migrateRefused: await refusal(() => store.migrate()),
            reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0, fork: fk.error || fk.branch, forkParity: fk.parity };

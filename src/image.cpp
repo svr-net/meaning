@@ -382,7 +382,7 @@ template <class A> void fields(A& a, syn::Loc& x) {
 }
 template <class A> void fields(A& a, syn::Ledger& x) { a(x.facts, x.edges, x.at); }
 template <class A> void fields(A& a, syn::Grower& x) {
-  a(x.opt, x.codec, x.elide, x.wire, x.w, x.ws, x.dict, x.sdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
+  a(x.opt, x.codec, x.elide, x.wire, x.w, x.ws, x.wt, x.dict, x.sdict, x.tdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
     x.caps_total, x.hebb, x.follow, x.ordinal, x.last_commit, x.kb, x.led, x.sz, x.branches, x.ends, x.op_counts,
     x.rebuilt_fuses, x.rebuilt_kernels, x.read_ok, x.versions);
   scan_buckets(a, x.kb);

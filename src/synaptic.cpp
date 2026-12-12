@@ -68,11 +68,14 @@
 // buffer stays under max_pipeline_bytes (128 MiB by default); each chunk is one upload buffer and one reasoning-mask readback.
 //
 // Wire format (little endian)
-//   header   "SYNP", version (4; 1 to 3 are still read), profile (1 synaptic-compact; 0 was lossless-full, removed in 2.x: it
+//   header   "SYNP", version (5; 1 to 4 are still read), profile (1 synaptic-compact; 0 was lossless-full, removed in 2.x: it
 //            kept its sources' text, and is refused), flags (1 deflate), the codec (format 3; 0 before), CRC-32 of those 8
 //   segment  0x53 'S', kind (0 commit, 1 branch), the body's length and the payload's (LEB128), the chain digest (FNV-1a 64
 //            of the previous segment's digest, or the header's, then the body), the payload (raw DEFLATE of the body with
 //            the previous bodies' last 32 KiB as its dictionary, when flag 1), CRC-32 of the segment's bytes before it.
+//            Format 4 adds its sources part (its registers, blades and statement tables: own pool and dictionary); format 5
+//            keeps its statement tables in a frame of their own after it ('T', checked by the SHA-256 the segment carries:
+//            see segment5), so the circuits are read without them.
 //   body     the strings the segment adds to the symbol pool (count, then each: LEB128 length·2, +1 when hex packed to half;
 //            1 a derived meaning_id; 3 a frame token's eight bytes; 40-hex ids packed to 20 bytes), then ops
 //            until the body ends: one opcode byte and its operands (pool slots and integers as LEB128, signed ones zigzag;
@@ -99,6 +102,7 @@ using mm::hex16;
 using mm::fnv;
 
 constexpr int kVersion = kSynprogVersion;
+constexpr int kDirVersion = 4;  // a store's directory's header (its frames are format 4's; it does not follow the programs' format)
 enum : uint8_t { COMPACT = 1 };  // the header's profile byte (0 was lossless-full: refused; 2 is a store's directory)
 enum : uint8_t { F_DEFLATE = 1 };
 enum : uint8_t { SEG_COMMIT = 0, SEG_BRANCH = 1 };
@@ -649,6 +653,8 @@ struct Writer {
   std::unordered_set<const Ins*> skip;       // ops not written: those circuits' bodies, those blades, those witnesses and lanes
   std::unordered_map<const Ins*, const ParsedTable*> parsed;  // the statement tables of the ops about to be written, parsed ahead
   size_t singles = 0, implied_lanes = 0;
+  bool log = false;                // format 5 (the circuits' writer): each slot it takes is logged in fresh
+  std::vector<std::string> fresh;  // this segment's slots, in order, for the tables' writer
   void str(const std::string& x) {
     if (counting) { const long c = uses.find(x); uses.set(x, c < 0 ? 1u : (uint32_t)c + 1); return; }
     if (!codec.tables) { o.u(slot.at(x)); return; }
@@ -657,6 +663,7 @@ struct Writer {
     const long it = slot.find(x);
     if (it >= 0) { o.u(2 * (uint64_t)it); return; }
     slot.set(x, (uint32_t)n++);
+    if (log) fresh.push_back(x);
     added.push_back(x);
     if (derived.count(x)) { o.u(1); derived_entries++; }
     else if (packed_token(x)) { o.u(3); o.b += mm::unhex(x.substr(1)); }
@@ -906,7 +913,18 @@ struct Writer {
   // has keeps its slot, and the new one goes unused).
   void adopt(const StrPool& s, size_t from) {
     for (size_t i = from; i < s.size(); i++) {
-      if (!slot.count(s.key(i))) slot.set(s.key(i), (uint32_t)n);
+      const bool set = !slot.count(s.key(i));
+      if (set) slot.set(s.key(i), (uint32_t)n);
+      if (log) fresh.emplace_back(s.key(i));
+      n++;
+    }
+  }
+  // Format 5: the strings another writer's pool took this segment (its `fresh`, every slot in order, a string it already had
+  // included), adopted in that order: the tables frame names the circuits' strings by their slots, as the reader appends
+  // them (a string this pool already has keeps its slot, as a program read back to grow gives it).
+  void adopt_fresh(const std::vector<std::string>& f) {
+    for (auto& x : f) {
+      if (!slot.count(x)) slot.set(x, (uint32_t)n);
       n++;
     }
   }
@@ -959,7 +977,7 @@ struct Writer {
     std::sort(own.begin(), own.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
     base = n;
     added.clear();
-    for (auto& kv : own) { slot.set(kv.first, (uint32_t)n++); added.emplace_back(kv.first); }
+    for (auto& kv : own) { slot.set(kv.first, (uint32_t)n++); added.emplace_back(kv.first); if (log) fresh.emplace_back(kv.first); }
     own = {};
     uses = StrPool();
     counting = false;
@@ -1440,6 +1458,79 @@ std::string segment4(int kind, const std::string& body, const std::string& sbody
   const std::string spayload = sbody.empty() ? std::string() : deflate ? mm::z::deflate_dict(sdict, sbody) : sbody;
   return segment4_of(kind, body, payload, sbody, spayload, splice, chain4(prev, body, sbody));
 }
+// Format 5's frames: each segment's statement tables (its registers' STMTS) in a frame of their own after it, so a reader
+// loads the circuits and the registers without them. The segment's frame ('S') is format 4's with, after its sources part's
+// sizes, the number of tables it has (0: no tables frame follows) and, after its chain digest, the SHA-256 of its tables
+// frame (when it has one); the chain digest covers that SHA-256 after both bodies, so the circuits name the tables they go
+// with. The tables frame: 'T', its body's and payload's sizes, then the payload, with its own DEFLATE dictionary (the
+// earlier tables bodies' tail). Its pool is the circuits' (each segment's new strings, adopted in their slots' order) and
+// its own after them: the tables name a statement id or an entity the circuits hold by its slot, and the circuits name
+// nothing of the tables, so the circuits are read alone and the tables only with them. It has no CRC: the SHA-256 its
+// segment carries checks it. A program read without its tables frames is its circuits: it runs, reasons, answers and
+// cites; growing it, or reading a source's table, needs them.
+uint64_t chain5(uint64_t prev, const std::string& body, const std::string& sbody, const std::string& tsha) {
+  const uint64_t d = chain4(prev, body, sbody);
+  return tsha.empty() ? d : chain(d, tsha);
+}
+std::string tables_frame(const std::string& tbody, const std::string& tpayload) {
+  rec::Out o;
+  o.b += (char)0x54;
+  o.u(tbody.size());
+  o.u(tpayload.size());
+  o.b += tpayload;
+  return o.b;
+}
+// A format 5 segment's frame from its parts as stored; tsha: its tables frame's SHA-256 (empty: it has no tables).
+std::string segment5_of(int kind, const std::string& body, const std::string& payload, const std::string& sbody, const std::string& spayload, size_t splice,
+                        size_t tables, const std::string& tsha, uint64_t digest) {
+  rec::Out o;
+  o.b += (char)0x53;
+  o.b += (char)kind;
+  o.u(body.size());
+  o.u(payload.size());
+  o.u(splice);
+  o.u(sbody.size());
+  o.u(spayload.size());
+  o.u(tables);
+  put64(o.b, digest);
+  if (tables) o.b += tsha;
+  o.b.reserve(o.b.size() + payload.size() + spayload.size() + 4);
+  o.b += payload;
+  o.b += spayload;
+  put32(o.b, mm::crc32(o.b, o.b.size()));
+  return o.b;
+}
+// A format 5 segment and its tables frame, from their bodies; digest: its chain digest.
+std::string segment5(int kind, const std::string& body, const std::string& sbody, const std::string& tbody, size_t tables, size_t splice, uint64_t prev,
+                     bool deflate, const std::string& dict, const std::string& sdict, const std::string& tdict, uint64_t& digest) {
+  const std::string payload = deflate ? mm::z::deflate_dict(dict, body) : body;
+  const std::string spayload = sbody.empty() ? std::string() : deflate ? mm::z::deflate_dict(sdict, sbody) : sbody;
+  const std::string tframe = tables ? tables_frame(tbody, deflate ? mm::z::deflate_dict(tdict, tbody) : tbody) : std::string();
+  const std::string tsha = tables ? crypto::sha256(tframe) : std::string();
+  digest = chain5(prev, body, sbody, tsha);
+  return segment5_of(kind, body, payload, sbody, spayload, splice, tables, tsha, digest) + tframe;
+}
+// Where a format 4 or 5 segment's frames end, from its header alone (nothing inflated, nothing checked): its frame's end, and
+// for format 5 its tables frame's end (the frame's own end when it has no tables, or when they are not here).
+bool frame_ends(const std::string& w, size_t at, int version, size_t& send, size_t& tend, std::string& why) {
+  const std::string n = "the frame at byte " + std::to_string(at);
+  if (at + 2 > w.size() || (unsigned char)w[at] != 0x53) { why = n + ": bad segment tag"; return false; }
+  rec::In in(w, at + 2);
+  const uint64_t blen = in.u(), plen = in.u(), splice = in.u(), sblen = in.u(), splen = in.u(), tables = version >= 5 ? in.u() : 0;
+  (void)blen; (void)splice; (void)sblen;
+  if (!in.ok || plen > (uint64_t)256 << 20 || splen > (uint64_t)256 << 20) { why = n + ": truncated segment header"; return false; }
+  const uint64_t end = in.i + 8 + (tables ? 32 : 0) + plen + splen + 4;
+  if (end > w.size()) { why = n + ": truncated segment"; return false; }
+  send = tend = (size_t)end;
+  if (tables && send < w.size() && (unsigned char)w[send] == 0x54) {
+    rec::In t(w, send + 1);
+    const uint64_t tblen = t.u(), tplen = t.u();
+    (void)tblen;
+    if (!t.ok || tplen > (uint64_t)256 << 20 || t.i + tplen > w.size()) { why = "truncated synaptic program (" + n + ": its tables frame)"; return false; }
+    tend = t.i + (size_t)tplen;
+  }
+  return true;
+}
 // ---------------------------------------------------------------- a store's directory: a key index program
 // A store keeps its knowledge in shards (each a program of its own) and a directory (synprog/index): a program of profile
 // KEYS whose segments are key runs. Each commit appends one run: the version it made, then each source it stored, with its
@@ -1555,7 +1646,7 @@ std::string genesis_prev(const std::vector<std::string>& links) {
 // Walks a directory's frames: each run's payload (and its chain digest), checked by its CRC-32. false: not a directory.
 bool dir_frames(const std::string& w, std::string& why, const std::function<bool(const std::string& payload, uint64_t blen, uint64_t digest)>& each) {
   if (w.size() < 12 || w.compare(0, 4, "SYNP") != 0 || get32(w, 8) != mm::crc32(w, 8)) { why = "not a store directory (bad header)"; return false; }
-  if ((unsigned char)w[5] != KEYS || (unsigned char)w[4] != kVersion) { why = "not a store directory (profile " + std::to_string((unsigned char)w[5]) + ")"; return false; }
+  if ((unsigned char)w[5] != KEYS || (unsigned char)w[4] != kDirVersion) { why = "not a store directory (profile " + std::to_string((unsigned char)w[5]) + ")"; return false; }
   for (size_t at = 12; at < w.size();) {
     const std::string n = "directory run " + std::to_string(at);
     if ((unsigned char)w[at] != 0x53 || at + 2 > w.size() || (unsigned char)w[at + 1] != SEG_KEYS) { why = n + ": bad run tag"; return false; }
@@ -1571,7 +1662,7 @@ bool dir_frames(const std::string& w, std::string& why, const std::function<bool
 }
 // Appends a run to a directory's bytes (an empty one is begun with its header).
 bool dir_append(std::string& w, const DirRun& r, std::string& why) {
-  if (w.empty()) w = header(KEYS, F_DEFLATE, kVersion, 0);
+  if (w.empty()) w = header(KEYS, F_DEFLATE, kDirVersion, 0);
   uint64_t prev = fnv(w.substr(0, 12));
   if (!dir_frames(w, why, [&](const std::string&, uint64_t, uint64_t d) { prev = d; return true; })) return false;
   const std::string body = dir_body(r);
@@ -1637,11 +1728,96 @@ bool sources_apart(const std::vector<Ins>& src, const std::vector<Ins>* net, siz
   if (!src.empty() && (splice < 1 || (net && splice > net->size()))) { why = "its sources stand outside its ops (splice " + std::to_string(splice) + ")"; return false; }
   return true;
 }
+// Format 5: a segment's statement tables apart from its sources part: each register's STMTS, in register order. Each
+// register has one, as its last op (tables_placed checks it before a program is written: the reader puts each back there).
+void split_tables(std::vector<Ins>& src, std::vector<Ins>& tabs) {
+  tabs.clear();
+  size_t w = 0;
+  for (size_t i = 0; i < src.size(); i++) {
+    if (src[i].op == STMTS) tabs.push_back(std::move(src[i]));
+    else { if (w != i) src[w] = std::move(src[i]); w++; }
+  }
+  src.resize(w);
+}
+// Whether a format 5 segment's sources each hold their statement table where the reader puts it back: one per register, as
+// its last op. Else why, and (at) the op's index in src.
+bool tables_placed(const std::vector<Ins>& src, std::string& why, size_t& at) {
+  size_t head = 0, have = 0;
+  bool reg = false;
+  auto close = [&](size_t i) {
+    if (!reg || have == 1) return true;
+    at = head;
+    why = have ? "a register with " + std::to_string(have) + " statement tables (format 5 keeps one per register)" : "a register without its statement table (format 5 keeps one per register)";
+    (void)i;
+    return false;
+  };
+  for (size_t i = 0; i < src.size(); i++) {
+    const Ins& x = src[i];
+    if (is_head(x)) { if (!close(i)) return false; head = i; have = 0; reg = is_register(x); continue; }
+    if (x.op != STMTS) continue;
+    size_t j = i + 1, more = 1;  // the item's ops after it, and its tables
+    for (; j < src.size() && !is_head(src[j]); j++) more += src[j].op == STMTS;
+    if (more > 1) { at = head; why = "a register with " + std::to_string(have + more) + " statement tables (format 5 keeps one per register)"; return false; }
+    if (j != i + 1) { at = i; why = "a statement table that is not its register's last op (format 5 puts it back there)"; return false; }
+    have++;
+  }
+  return close(src.size());
+}
+// Format 5: a segment's sources, their tables put back (read: its tables frame was read; else they are not here). ntab: the
+// tables its frame names, one per register.
+bool attach_tables(std::vector<Ins>& src, std::vector<Ins>& tabs, std::string& why);
+bool tables_back(std::vector<Ins>& src, size_t ntab, std::vector<Ins>& tabs, bool read, std::string& why) {
+  size_t regs = 0;
+  for (auto& x : src) {
+    if (x.op == STMTS) { why = "a statement table in its sources part (format 5 keeps them in its tables frame)"; return false; }
+    regs += is_register(x);
+  }
+  if (regs != ntab) { why = "its frame names " + std::to_string(ntab) + " statement tables for its " + std::to_string(regs) + " registers"; return false; }
+  if (!read) return true;
+  if (tabs.size() != ntab) { why = "its tables frame holds " + std::to_string(tabs.size()) + " statement tables, its frame names " + std::to_string(ntab); return false; }
+  return attach_tables(src, tabs, why);
+}
+// Format 5: each register's statement table put back as its last op (tabs in register order, as split_tables took them).
+bool attach_tables(std::vector<Ins>& src, std::vector<Ins>& tabs, std::string& why) {
+  size_t regs = 0;
+  for (auto& x : src) {
+    if (x.op == STMTS) { why = "a statement table in its sources part (format 5 keeps them in its tables frame)"; return false; }
+    regs += is_register(x);
+  }
+  for (auto& t : tabs) if (t.op != STMTS) { why = std::string("its tables frame holds ") + def_of(t.op)->name + ", not a statement table"; return false; }
+  if (regs != tabs.size()) { why = "its tables frame holds " + std::to_string(tabs.size()) + " statement tables for its " + std::to_string(regs) + " registers"; return false; }
+  if (tabs.empty()) return true;
+  std::vector<Ins> out;
+  out.reserve(src.size() + tabs.size());
+  size_t j = 0;
+  bool reg = false;
+  for (size_t i = 0; i < src.size(); i++) {
+    if (is_head(src[i])) {
+      if (reg) out.push_back(std::move(tabs[j++]));
+      reg = is_register(src[i]);
+    }
+    out.push_back(std::move(src[i]));
+  }
+  if (reg) out.push_back(std::move(tabs[j++]));
+  src = std::move(out);
+  tabs.clear();
+  return true;
+}
 // A segment: its ops (a derived segment's as the reader rebuilt them) and, for a derived segment, the ops it stores (its head,
 // its sources and SYN_DERIVED).
 // Format 4: sbody, the segment's sources part (its own pool and DEFLATE dictionary), and splice, where its ops stand among
 // the others'.
-struct Seg { int kind = 0; std::string body, sbody; uint64_t digest = 0; size_t at = 0, bytes = 0, splice = 0; std::vector<Ins> ops, stored; bool derived = false; };
+// Format 5: tbody, its tables frame's body (each register's statement table; its own pool and DEFLATE dictionary), tables
+// their count and tsha the frame's SHA-256, as its segment carries them; tbytes, the frame's bytes (0: not here).
+struct Seg {
+  int kind = 0;
+  std::string body, sbody, tbody, tsha;
+  uint64_t digest = 0;
+  size_t at = 0, bytes = 0, splice = 0, tables = 0, tbytes = 0;
+  size_t tframe = 0;  // format 5: its tables frame's bytes when it is here, read or passed over (bytes - tframe: its own frame's)
+  std::vector<Ins> ops, stored;
+  bool derived = false;
+};
 struct Container {
   int version = 0, profile = 0, flags = 0;
   Codec codec;
@@ -1652,6 +1828,9 @@ struct Container {
   std::vector<std::string> spool;  // format 4: the sources parts' own pool, circuits and lists
   Circuits scirc;
   Lists slists;
+  std::vector<std::string> tpool;  // format 5: the tables frames' own pool
+  size_t tables_frames = 0, tables_bytes = 0;  // format 5: the tables frames read, and their bytes
+  size_t apart = 0;  // format 5: the segments whose tables were not read (a program's circuits, or read without them)
   size_t bytes = 0;
   size_t sets = 0, derived = 0, derived_segments = 0, circuit_refs = 0, implied_blades = 0;
   size_t singles = 0, groups = 0, implied_lanes = 0, list_refs = 0, inlined = 0, rebuilt_fuses = 0, rebuilt_kernels = 0;
@@ -1666,8 +1845,12 @@ std::string tail(const std::string& s, size_t n) { return s.size() <= n ? s : s.
 // body and ops are dropped once read and checked (its digest, size and the reader's counts stay), so a program of any size
 // is checked in the memory of its largest segment and its pool; nothing is expanded.
 // each: called with every segment as it is decoded (before it is let go when !keep); false stops the read.
+// tables (format 5): its tables frames read, each checked by the SHA-256 its segment carries and its tables put back in
+// their registers; false: passed over (not hashed, not inflated). A program without them (its circuits) reads either way:
+// its registers have no tables, and c.apart counts the segments whose tables were not read. Some segments' tables here and
+// others' not is refused.
 bool unframe(const std::string& w, Container& c, std::string& why, bool expand = true, bool keep = true,
-             const std::function<bool(Seg&)>* each = nullptr, bool sources_only = false) {
+             const std::function<bool(Seg&)>* each = nullptr, bool sources_only = false, bool tables = true) {
   c = Container();
   if (w.size() < 4 || w.compare(0, 4, "SYNP") != 0) { why = "not a synaptic micro-program (bad magic: want \"SYNP\")"; return false; }
   if (w.size() < 12) { why = "truncated synaptic program (" + std::to_string(w.size()) + " bytes, shorter than its header)"; return false; }
@@ -1681,12 +1864,17 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   if (c.version < 3) c.codec = implied_codec();
   else if (!Codec::of((uint8_t)w[7], c.codec)) { why = "bad synaptic header (unknown codec bits 0x" + hex16((uint8_t)w[7]).substr(14) + ")"; return false; }
   uint64_t prev = fnv(w.substr(0, 12));
-  std::string dict, sdict;
+  std::string dict, sdict, tdict;
   const bool two = c.version >= 4;  // each segment's sources in a part of their own
-  Reader rd, rs;
-  rd.codec = rs.codec = c.codec;
-  rd.version = rs.version = c.version;
-  rd.sources_only = sources_only;
+  const bool three = c.version >= 5;  // and its statement tables in a frame of their own
+  Reader rd, rs, rt;
+  rd.codec = rs.codec = rt.codec = c.codec;
+  rd.version = rs.version = rt.version = c.version;
+  size_t here = 0, missing = 0;  // format 5: segments with statement tables whose tables frame is here, and is not
+  rd.sources_only = sources_only && !two;
+  // Format 5's tables name the circuits' strings by their slots: reading them decodes every segment's body too (a
+  // sources-only read with its tables decodes the bodies, and keeps only the sources).
+  const bool bodies = !sources_only || (three && tables);
   // Where SYN_DERIVED may stand (checked once every segment is read, or as each is read when its ops are not kept).
   auto derived_ok = [&](size_t k, Seg& s) {
     for (size_t i = 0; i < s.ops.size(); i++) {
@@ -1717,16 +1905,51 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     s.kind = (unsigned char)w[at + 1];
     rec::In in(w, at + 2);
     const uint64_t blen = in.u(), plen = in.u();
-    uint64_t splice = 0, sblen = 0, splen = 0;
+    uint64_t splice = 0, sblen = 0, splen = 0, ntab = 0;
     if (two) { splice = in.u(); sblen = in.u(); splen = in.u(); }
+    if (three) ntab = in.u();
     if (!in.ok) { why = n + ": truncated segment header"; return false; }
-    if (blen > (uint64_t)256 << 20 || plen > (uint64_t)256 << 20 || sblen > (uint64_t)256 << 20 || splen > (uint64_t)256 << 20) { why = n + ": bad segment header (a body over 256 MiB)"; return false; }
-    const uint64_t end = in.i + 8 + plen + splen + 4;
+    if (blen > (uint64_t)256 << 20 || plen > (uint64_t)256 << 20 || sblen > (uint64_t)256 << 20 || splen > (uint64_t)256 << 20 || ntab > (uint64_t)1 << 32) { why = n + ": bad segment header (a body over 256 MiB)"; return false; }
+    const size_t shalen = ntab ? 32 : 0;
+    const uint64_t end = in.i + 8 + shalen + plen + splen + 4;
     if (end > w.size()) { why = "truncated synaptic program (" + n + " needs " + std::to_string(end - at) + " bytes, " + std::to_string(w.size() - at) + " remain)"; return false; }
     if (get32(w, (size_t)end - 4) != mm::crc32(w.substr(at, (size_t)end - 4 - at), (size_t)end - 4 - at)) { why = n + ": checksum mismatch (CRC-32): the program is damaged"; return false; }
     if (s.kind > SEG_BRANCH) { why = n + ": unknown segment kind " + std::to_string(s.kind); return false; }  // after the checksum: a damaged byte says so
     const uint64_t dg = get64(w, in.i);
-    const size_t p0 = in.i + 8, s0 = p0 + (size_t)plen;
+    const size_t p0 = in.i + 8 + shalen, s0 = p0 + (size_t)plen;
+    s.tables = (size_t)ntab;
+    if (ntab) s.tsha = w.substr(in.i + 8, 32);
+    // Format 5: its tables frame, when it is here (read, or passed over).
+    std::vector<Ins> tabs;
+    size_t tend = (size_t)end;
+    const bool present = ntab && end < w.size() && (unsigned char)w[(size_t)end] == 0x54;
+    if (ntab) (present ? here : missing)++;
+    if (here && missing) {
+      if (!present && end == w.size()) why = "truncated synaptic program (" + n + " ends without its tables frame, and the earlier segments have theirs)";
+      else why = n + ": its statement tables are " + (present ? "here and an earlier segment's are not" : "not here and an earlier segment's are") + ": a program has every segment's tables frame or none";
+      return false;
+    }
+    if (ntab && (!present || !tables)) c.apart++;  // loaded without them
+    if (present) {
+      rec::In t(w, (size_t)end + 1);
+      const uint64_t tblen = t.u(), tplen = t.u();
+      if (!t.ok) { why = "truncated synaptic program (" + n + "'s tables frame header)"; return false; }
+      if (tblen > (uint64_t)256 << 20 || tplen > (uint64_t)256 << 20) { why = n + ": bad tables frame header (a body over 256 MiB)"; return false; }
+      if (t.i + tplen > w.size()) { why = "truncated synaptic program (" + n + "'s tables frame needs " + std::to_string(t.i + tplen - (size_t)end) + " bytes, " + std::to_string(w.size() - (size_t)end) + " remain)"; return false; }
+      tend = t.i + (size_t)tplen;
+      s.tframe = tend - (size_t)end;
+      if (tables) {
+        if (crypto::sha256(w.data() + end, tend - (size_t)end) != s.tsha) { why = n + ": checksum mismatch (its tables frame is not the one its segment names by SHA-256): the program is damaged"; return false; }
+        const std::string tpayload = w.substr(t.i, (size_t)tplen);
+        if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(tpayload, tdict, s.tbody, (size_t)tblen, why)) { why = n + ": its tables frame: " + why; return false; } }
+        else s.tbody = tpayload;
+        if (s.tbody.size() != tblen) { why = n + ": its tables frame has " + std::to_string(s.tbody.size()) + " of the " + std::to_string(tblen) + " bytes its header says"; return false; }
+        s.tbytes = tend - (size_t)end;
+        c.tables_frames++;
+        c.tables_bytes += s.tbytes;
+        tdict = tail(tdict + s.tbody, kDictBytes);
+      }
+    }
     if (two && splen) {
       const std::string spayload = w.substr(s0, (size_t)splen);
       if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(spayload, sdict, s.sbody, (size_t)sblen, why)) { why = n + ": its sources part: " + why; return false; } }
@@ -1734,24 +1957,49 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     }
     if (s.sbody.size() != sblen) { why = n + ": its sources part has " + std::to_string(s.sbody.size()) + " of the " + std::to_string(sblen) + " bytes its header says"; return false; }
     s.splice = (size_t)splice;
-    if (two && sources_only) {
+    // Format 5: the strings this segment's circuits took (from rd.pool's slot dfrom), adopted by its tables' pool, then its
+    // tables decoded.
+    auto read_tables = [&](size_t dfrom) {
+      rt.pool.insert(rt.pool.end(), rd.pool.begin() + (long)dfrom, rd.pool.end());
+      if (s.tbytes && !rt.body(s.tbody, tabs)) { why = n + ": its tables frame: " + rt.why; return false; }
+      return true;
+    };
+    if (two && !bodies) {
       // Only the sources part: the rest is neither inflated nor decoded (the CRC-32 covers the whole frame; the chain
       // digest, which needs the rest, is checked by every full read).
       if (!rs.body(s.sbody, s.ops)) { why = n + ": its sources part: " + rs.why; return false; }
       if (!sources_apart(s.ops, nullptr, s.splice, why)) { why = n + ": " + why; return false; }
+      if (three && !tables_back(s.ops, s.tables, tabs, false, why)) { why = n + ": " + why; return false; }
+    } else if (two && sources_only) {
+      // Format 5, its sources with their tables: the body is decoded for the strings the tables name, and let go.
+      const std::string payload = w.substr(p0, (size_t)plen);
+      if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(payload, dict, s.body, (size_t)blen, why)) { why = n + ": " + why; return false; } }
+      else s.body = payload;
+      if (s.body.size() != blen) { why = n + ": its body has " + std::to_string(s.body.size()) + " of the " + std::to_string(blen) + " bytes its header says"; return false; }
+      const size_t from = rs.pool.size(), dfrom = rd.pool.size();
+      if (!rs.body(s.sbody, s.ops)) { why = n + ": its sources part: " + rs.why; return false; }
+      rd.pool.insert(rd.pool.end(), rs.pool.begin() + (long)from, rs.pool.end());
+      std::vector<Ins> rest;
+      if (!rd.body(s.body, rest)) { why = n + ": " + rd.why; return false; }
+      if (!sources_apart(s.ops, &rest, s.splice, why)) { why = n + ": " + why; return false; }
+      if (!read_tables(dfrom) || !tables_back(s.ops, s.tables, tabs, s.tbytes != 0, why)) { why = n + ": " + why; return false; }
+      dict = tail(dict + s.body, kDictBytes);
     } else {
       const std::string payload = w.substr(p0, (size_t)plen);
       if (c.flags & F_DEFLATE) { if (!mm::z::inflate_dict(payload, dict, s.body, (size_t)blen, why)) { why = n + ": " + why; return false; } }
       else s.body = payload;
       if (s.body.size() != blen) { why = n + ": its body has " + std::to_string(s.body.size()) + " of the " + std::to_string(blen) + " bytes its header says"; return false; }
-      if ((two ? chain4(prev, s.body, s.sbody) : chain(prev, s.body)) != dg) { why = n + ": chain digest mismatch (the segment is not the one after its predecessor)"; return false; }
+      if ((three ? chain5(prev, s.body, s.sbody, s.tsha) : two ? chain4(prev, s.body, s.sbody) : chain(prev, s.body)) != dg) { why = n + ": chain digest mismatch (the segment is not the one after its predecessor)"; return false; }
       std::vector<Ins> src;
+      const size_t dfrom = rd.pool.size();
       if (two) {  // its sources part first: the rest names the strings it added (appended to its pool) by their slots
         const size_t from = rs.pool.size();
         if (!rs.body(s.sbody, src)) { why = n + ": its sources part: " + rs.why; return false; }
         rd.pool.insert(rd.pool.end(), rs.pool.begin() + (long)from, rs.pool.end());
       }
       if (!rd.body(s.body, s.ops)) { why = n + ": " + rd.why; return false; }
+      if (three && tables && !read_tables(dfrom)) return false;
+      if (three && !tables_back(src, s.tables, tabs, s.tbytes != 0, why)) { why = n + ": " + why; return false; }
       if (two) {
         if (!sources_apart(src, &s.ops, s.splice, why)) { why = n + ": " + why; return false; }
         s.ops.insert(s.ops.begin() + (long)(src.empty() ? 0 : s.splice), std::make_move_iterator(src.begin()), std::make_move_iterator(src.end()));
@@ -1759,7 +2007,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
       dict = tail(dict + s.body, kDictBytes);
     }
     s.digest = dg;
-    s.bytes = (size_t)end - at;
+    s.bytes = tend - at;
     prev = dg;
     if (two) sdict = tail(sdict + s.sbody, kDictBytes);
     if (each && !(*each)(s)) return false;
@@ -1768,15 +2016,17 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
       s.ops = std::vector<Ins>();
       std::string().swap(s.body);  // freed (assigning an empty string would keep the buffer, and the segment would carry it)
       std::string().swap(s.sbody);
+      std::string().swap(s.tbody);
     }
     c.segs.push_back(std::move(s));
-    at = (size_t)end;
+    at = tend;
   }
   c.pool = rd.pool;
   c.spool = std::move(rs.pool);
   c.scirc = std::move(rs.circ);
   c.slists = std::move(rs.lists);
-  c.sets = rd.sets + rs.sets;
+  c.tpool = std::move(rt.pool);
+  c.sets = rd.sets + rs.sets + rt.sets;
   c.derived = rd.derived;
   c.circuit_refs = rd.circuit_refs;
   c.implied_blades = rd.implied_blades;
@@ -1784,7 +2034,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
   c.groups = rd.groups;
   c.implied_lanes = rd.implied_lanes;
   c.list_refs = rd.list_refs;
-  c.inlined = rd.inlined + rs.inlined;
+  c.inlined = rd.inlined + rs.inlined + rt.inlined;
   c.circ = std::move(rd.circ);
   c.lists = std::move(rd.lists);
   c.bytes = w.size();
@@ -1797,8 +2047,45 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
 uint64_t program_digest(const std::string& w) {  // the last segment's chain digest (the header's when there is none)
   Container c;
   std::string why;
-  if (!unframe(w, c, why, false, false)) return 0;
+  if (!unframe(w, c, why, false, false, nullptr, false, false)) return 0;
   return c.segs.empty() ? fnv(w.substr(0, 12)) : c.segs.back().digest;
+}
+// How a format 5 program's bytes divide, from its frames' headers (nothing inflated): its segments, those that name tables,
+// the tables frames here and their bytes. Formats 1 to 4 keep their tables in their sources parts: no frames.
+struct Split { int version = 0; size_t segs = 0, named = 0, frames = 0, tbytes = 0; };
+bool split_of(const std::string& w, Split& s, std::string& why) {
+  s = Split();
+  if (w.size() < 12 || w.compare(0, 4, "SYNP") != 0) { why = "not a synaptic micro-program (bad magic: want \"SYNP\")"; return false; }
+  s.version = (unsigned char)w[4];
+  if (s.version < 4) { s.segs = 0; return true; }
+  for (size_t at = 12; at < w.size();) {
+    size_t send = 0, tend = 0;
+    if (!frame_ends(w, at, s.version, send, tend, why)) return false;
+    rec::In in(w, at + 2);
+    for (int k = 0; k < 5; k++) in.u();
+    const uint64_t ntab = s.version >= 5 ? in.u() : 0;
+    s.segs++;
+    s.named += ntab != 0;
+    if (tend > send) { s.frames++; s.tbytes += tend - send; }
+    at = tend;
+  }
+  return true;
+}
+// A format 5 program's circuits: its header and segments without their tables frames, cut from its bytes (nothing written
+// again: every chain digest and CRC holds). It runs, reasons, answers and cites as the whole program does; growing it, or
+// reading a source's table, needs the whole program. Checked first, as the reader checks any program.
+bool circuits_of(const std::string& w, std::string& out, std::string& why) {
+  Container c;
+  if (!unframe(w, c, why, false, false, nullptr, false, true)) return false;
+  if (c.version < 5) { why = "a format " + std::to_string(c.version) + " program keeps its statement tables in its sources parts: only format 5 sets them apart"; return false; }
+  out = w.substr(0, 12);
+  for (size_t at = 12; at < w.size();) {
+    size_t send = 0, tend = 0;
+    if (!frame_ends(w, at, c.version, send, tend, why)) return false;
+    out.append(w, at, send - at);
+    at = tend;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- adaptive parameters
@@ -4043,7 +4330,22 @@ bool opts_of(const std::string& t, Opt& o) {
   return opts_text(o) == t;
 }
 // A segment's ops as one digest: their encoding from an empty pool (the same ops, the same bytes, wherever they are).
-uint64_t ops_digest(const std::vector<Ins>& ops) { Writer x; return fnv(x.body(ops)); }
+// Format 5 leaves the statement tables out (they are its tables frames', which the chain covers by their SHA-256), so a
+// program read without them checks its rebuilt ops alike.
+uint64_t ops_digest(const std::vector<Ins>& ops, int version) {
+  Writer x;
+  if (version < 5) return fnv(x.body(ops));
+  std::vector<Ins> v;
+  v.reserve(ops.size());
+  for (auto& o : ops) if (o.op != STMTS) v.push_back(o);
+  return fnv(x.body(v));
+}
+size_t ops_count(const std::vector<Ins>& ops, int version) {
+  if (version < 5) return ops.size();
+  size_t n = 0;
+  for (auto& o : ops) n += o.op != STMTS;
+  return n;
+}
 // The items a synaptic-compact program that rebuilds its derived ops does not store: its fused hot paths and its decision
 // kernels (rebuilt on load: the fuses from the commits' passes, as the replay checks them; the kernels from the options).
 bool rebuilt_key(std::string_view k) { return k.compare(0, 3, "CF\t") == 0 || k.compare(0, 3, "2K\t") == 0; }
@@ -4099,8 +4401,10 @@ struct Grower {
   std::string wire;    // the header and every segment so far
   Writer w;            // the pool so far
   Writer ws;           // format 4: the sources parts' own pool
+  Writer wt;           // format 5: the tables frames' own pool
   std::string dict;    // the DEFLATE dictionary: the bodies' tail
   std::string sdict;   // format 4: the sources parts' (their bodies' tail)
+  std::string tdict;   // format 5: the tables frames' (their bodies' tail)
   uint64_t prev = 0;   // the last chain digest
   Digests st;          // the state after the last commit, as digests (every item's, the sources' included)
   State cf;            // its fuses, whole (the next commit's consolidation reads them)
@@ -4134,9 +4438,11 @@ struct Grower {
     cf.clear();
     w = Writer();
     ws = Writer();
+    wt = Writer();
     hebb = Hebb();
     std::string().swap(dict);
     std::string().swap(sdict);
+    std::string().swap(tdict);
     decltype(src_names)().swap(src_names);
     release_memory();
   }
@@ -4145,7 +4451,7 @@ struct Grower {
     opt = o;
     codec = effective_codec(o.codec);
     elide = codec.rebuild;
-    w.codec = ws.codec = codec;
+    w.codec = ws.codec = wt.codec = codec;
     wire = header(o.profile, o.deflate ? F_DEFLATE : 0, o.version, codec.bits());
     prev = fnv(wire);
   }
@@ -4159,30 +4465,54 @@ struct Grower {
     }
     std::vector<Ins> v;  // what the segment stores
     if (elide) {
-      const uint64_t dg = ops_digest(ops);
-      const size_t n = ops.size();
+      const uint64_t dg = ops_digest(ops, opt.version);
+      const size_t n = ops_count(ops, opt.version);
       v = elided_ops(st, std::move(ops));
       v.push_back(mk(SYN_DERIVED, {opts_text(opt), hex16(dg)}, {(int64_t)n}));
     } else v = std::move(ops);
     std::vector<Ins>().swap(ops);  // written: only the bodies are read below
-    if (opt.version >= 4) {  // its sources in a part of their own
-      std::vector<Ins> src;
+    if (opt.version >= 4) {  // its sources in a part of their own (format 5: their statement tables in a frame of their own)
+      std::vector<Ins> src, tabs;
       size_t splice = 0;
       split_sources(v, src, splice);
+      if (opt.version >= 5) split_tables(src, tabs);
+      const size_t ntab = tabs.size();
       const size_t from = ws.n;
       const std::string sbody = ws.body(src);
       std::vector<Ins>().swap(src);
       // The sources part is deflated by the helper actors while the rest of the segment is written on this thread.
       std::unique_ptr<mm::z::DeflateLater> sz_later(opt.deflate && !sbody.empty() ? new mm::z::DeflateLater(sdict, sbody) : nullptr);
+      w.log = opt.version >= 5;
       w.adopt(ws.slot, from);  // the rest of the segment names the sources' strings by their slots
       const std::string body = w.body(v);
       std::vector<Ins>().swap(v);
+      // Format 5: the tables name the circuits' strings (the sources part's and the rest's) by their slots, so they hold
+      // none of them again; the circuits name nothing of the tables. Deflated by the helper actors too.
+      std::string tbody;
+      if (opt.version >= 5) {
+        wt.adopt_fresh(w.fresh);
+        std::vector<std::string>().swap(w.fresh);
+        if (ntab) tbody = wt.body(tabs);
+        std::vector<Ins>().swap(tabs);
+      }
+      std::unique_ptr<mm::z::DeflateLater> tz_later(opt.deflate && ntab ? new mm::z::DeflateLater(tdict, tbody) : nullptr);
       const std::string payload = opt.deflate ? mm::z::deflate_dict(dict, body) : body;
       const std::string spayload = sz_later ? sz_later->take() : sbody;
       sz_later.reset();
-      const uint64_t digest = chain4(prev, body, sbody);
-      wire += segment4_of(kind, body, payload, sbody, spayload, splice, digest);
-      prev = digest;
+      if (opt.version >= 5) {
+        const std::string tframe = ntab ? tables_frame(tbody, tz_later ? tz_later->take() : tbody) : std::string();
+        tz_later.reset();
+        const std::string tsha = ntab ? crypto::sha256(tframe) : std::string();
+        const uint64_t digest = chain5(prev, body, sbody, tsha);
+        wire += segment5_of(kind, body, payload, sbody, spayload, splice, ntab, tsha, digest);
+        wire += tframe;
+        prev = digest;
+        if (ntab) tdict = tbody.size() >= kDictBytes ? tbody.substr(tbody.size() - kDictBytes) : tail(tdict + tbody, kDictBytes);
+      } else {
+        const uint64_t digest = chain4(prev, body, sbody);
+        wire += segment4_of(kind, body, payload, sbody, spayload, splice, digest);
+        prev = digest;
+      }
       dict = body.size() >= kDictBytes ? body.substr(body.size() - kDictBytes) : tail(dict + body, kDictBytes);
       sdict = sbody.size() >= kDictBytes ? sbody.substr(sbody.size() - kDictBytes) : tail(sdict + sbody, kDictBytes);
       return;
@@ -4695,7 +5025,7 @@ Grower compile(const std::vector<mm::Version>& vs, const Opt& opt) {
 }
 // The last program rebuilt: its bytes, its segments' ops, and the fuses and kernels rebuilt. Published whole (actor::Latest:
 // no lock), so a reader takes its ops while another thread rebuilds another program.
-struct Rebuilt { std::string wire; std::vector<std::vector<Ins>> ops; size_t fuses = 0, kernels = 0; };
+struct Rebuilt { std::string wire; std::vector<std::vector<Ins>> ops; size_t fuses = 0, kernels = 0, apart = 0; };
 actor::Latest<Rebuilt> g_last_compact;
 // A program's derived ops (rebuild): each segment's stored ops applied to the state before it, its kernels
 // set from the options and its fuses from the passes (observe at a commit, still_valid on a branch, as the compiler does);
@@ -4707,7 +5037,7 @@ bool underive_compact(Container& c, const std::string& w, std::string& why) {
       if (c.segs[k].derived) { c.segs[k].stored = std::move(c.segs[k].ops); c.segs[k].ops = rebuilt[k]; }
   };
   if (g_last_compact.read([&](const Rebuilt* l) {
-        if (!l || l->wire != w || l->ops.size() != c.segs.size()) return false;
+        if (!l || l->wire != w || l->ops.size() != c.segs.size() || l->apart != c.apart) return false;
         take(l->ops);
         c.rebuilt_fuses = l->fuses;
         c.rebuilt_kernels = l->kernels;
@@ -4755,7 +5085,7 @@ bool underive_compact(Container& c, const std::string& w, std::string& why) {
     }
     std::vector<Ins> full = {h};
     for (auto& y : diff(*base, next, c.codec.tables)) full.push_back(std::move(y));
-    if ((int64_t)full.size() != d.n[0] || hex16(ops_digest(full)) != d.s[1] || !(elided_ops(*base, full) == stored)) {
+    if ((int64_t)ops_count(full, c.version) != d.n[0] || hex16(ops_digest(full, c.version)) != d.s[1] || !(elided_ops(*base, full) == stored)) {
       why = n + ": its ops rebuilt (its fused hot paths and kernels) are not the ones its digest names";
       return false;
     }
@@ -4766,7 +5096,7 @@ bool underive_compact(Container& c, const std::string& w, std::string& why) {
       st = std::move(next);
     }
   }
-  g_last_compact.publish(new Rebuilt{w, rebuilt, fuses, kerns});
+  g_last_compact.publish(new Rebuilt{w, rebuilt, fuses, kerns, c.apart});
   take(rebuilt);
   c.rebuilt_fuses = fuses;
   c.rebuilt_kernels = kerns;
@@ -4785,10 +5115,11 @@ struct Replay {
   std::vector<std::string> commits;
   size_t fuse_checks = 0;
 };
+// tables (format 5): false passes its statement tables over (a run reads none of them).
 template <class F>
-bool replay(const std::string& wire, Replay& R, std::string& why, F on_state) {
+bool replay(const std::string& wire, Replay& R, std::string& why, F on_state, bool tables = true) {
   R = Replay();
-  if (!unframe(wire, R.c, why)) return false;
+  if (!unframe(wire, R.c, why, true, true, nullptr, false, tables)) return false;
   std::set<int64_t> bases;
   for (auto& s : R.c.segs) if (s.kind == SEG_BRANCH && !s.ops.empty() && s.ops[0].op == SYN_BRANCH_FORK) bases.insert(s.ops[0].n[0]);
   std::map<int64_t, State> at;  // states that branches start from
@@ -4939,7 +5270,7 @@ bool registers_of(const State& st, const std::function<bool(const std::string&, 
 // CRC-32 is checked. A source, once added, is never replaced or
 // dropped (apply refuses both), so these are the sources a replay leaves. For the store's own programs, which a replay
 // checked when they were written or imported. False (why) for a program with branch segments: read it by replaying it.
-bool load_sources(const std::string& wire, State& srcs, std::string& why) {
+bool load_sources(const std::string& wire, State& srcs, std::string& why, bool tables = true) {
   srcs.clear();
   Container c;
   int64_t ordinal = 0;
@@ -4963,7 +5294,7 @@ bool load_sources(const std::string& wire, State& srcs, std::string& why) {
     }
     return true;
   };
-  return unframe(wire, c, why, false, false, &each, true);
+  return unframe(wire, c, why, false, false, &each, true, tables);
 }
 // Resumes growing an existing program: replays it (no reasoning is redone for its commits), checks that its commits are
 // the first of the branch's, rebuilds the knowledge from their records, then adds the rest with the options it was compiled
@@ -4972,6 +5303,7 @@ bool load_sources(const std::string& wire, State& srcs, std::string& why) {
 bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const Opt& opt, size_t& added, std::string& why, bool tables) {
   Replay R;
   if (!replay(wire, R, why, [](const Seg&, const State&, const View&, bool) { return true; })) return false;
+  if (R.c.apart) { why = "the program is its circuits without its statement tables (format 5 keeps them in frames of their own): it grows only with them"; return false; }
   // It grows with the codec it was written with (a version 1 or 2 program's, its profile's): options asked for that
   // differ are refused.
   const Codec want = effective_codec(opt.codec), had = R.c.codec;
@@ -4999,9 +5331,14 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
   g.ws.n = R.c.spool.size();
   g.ws.circ = WCircuits::of(R.c.scirc);
   g.ws.lists = WLists::of(R.c.slists);
+  g.wt.codec = had;  // format 5: its tables frames' own
+  for (size_t i = 0; i < R.c.tpool.size(); i++)  // a string the circuits and the tables both took: its first slot, as the writer kept it
+    if (!g.wt.slot.count(R.c.tpool[i])) g.wt.slot.set(R.c.tpool[i], (uint32_t)i);
+  g.wt.n = R.c.tpool.size();
   for (auto& s : R.c.segs) {
     g.dict = tail(g.dict + s.body, kDictBytes);
     g.sdict = tail(g.sdict + s.sbody, kDictBytes);
+    g.tdict = tail(g.tdict + s.tbody, kDictBytes);
     for (auto& x : s.ops) g.op_counts[def_of(x.op)->name]++;
   }
   g.rebuilt_fuses = R.c.rebuilt_fuses;
@@ -5174,7 +5511,7 @@ Run run(const std::string& wire, bool on_qpu, bool use_fuse, const Caps& caps, s
   Replay P;
   State head;
   View hv;
-  const bool ok = replay(wire, P, why, [&](const Seg& s, const State& st, const View& v, bool branch) {
+  const bool ok = replay(wire, P, why, [&](const Seg& s, const State& st, const View& v, bool branch) {  // its passes read no statement table
     Pass p = passes(st, v, on_qpu, use_fuse);
     const Checked c = check_answers(st, p);
     R.answers += c.answers; R.answers_same += c.same;
@@ -5190,7 +5527,7 @@ Run run(const std::string& wire, bool on_qpu, bool use_fuse, const Caps& caps, s
     hv = v;
     head = st;
     return true;
-  });
+  }, false);
   if (!ok) return R;
   R.fuse_checks = P.fuse_checks;
   R.head_view = hv;
@@ -5218,9 +5555,9 @@ std::string sci(double x) { char b[32]; snprintf(b, sizeof b, "%.3g", x); return
 std::string key_str(const std::string& s) { return s; }
 template <class T> std::string key_str(T v) { return std::to_string(v); }
 template <class M> std::string hist(const M& m) { std::string o = "{"; for (auto& kv : m) o += (o.size() > 1 ? "," : "") + jquote(key_str(kv.first)) + ":" + std::to_string(kv.second); return o + "}"; }
-bool shape_of(const std::string& wire, Shape& s, std::string& why) {
+bool shape_of(const std::string& wire, Shape& s, std::string& why, bool tables = true) {
   Replay R;
-  if (!replay(wire, R, why, [&](const Seg& g, const State&, const View&, bool branch) { (branch ? s.branches : s.commits)++; s.segment_bytes.push_back(g.bytes); return true; })) return false;
+  if (!replay(wire, R, why, [&](const Seg& g, const State&, const View&, bool branch) { (branch ? s.branches : s.commits)++; s.segment_bytes.push_back(g.bytes); return true; }, tables)) return false;
   s.c = std::move(R.c);
   s.st = std::move(R.st);
   for (auto& g : s.c.segs) for (auto& x : g.ops) s.ops[def_of(x.op)->name]++;
@@ -5273,6 +5610,12 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
                   ",\"meanings_by_witnesses\":{\"single\":" + std::to_string(s.single_witness) + ",\"multi\":" + std::to_string(s.restated) + "}" +
                   ",\"implied_lanes\":" + std::to_string(s.c.implied_lanes) + ",\"interned_lists\":" + std::to_string(s.c.lists.v.size()) + ",\"list_refs\":" + std::to_string(s.c.list_refs) +
                   ",\"inline_strings\":" + std::to_string(s.c.inlined) + ",\"rebuilt\":{\"fuses\":" + std::to_string(s.c.rebuilt_fuses) + ",\"kernels\":" + std::to_string(s.c.rebuilt_kernels) + "}";
+  // Format 5: the statement tables' frames and the circuits' bytes (the program without them).
+  Split sp;
+  std::string spwhy;
+  if (split_of(wire, sp, spwhy) && sp.version >= 5)
+    o += ",\"tables\":{\"segments\":" + std::to_string(sp.named) + ",\"frames\":" + std::to_string(sp.frames) + ",\"bytes\":" + std::to_string(sp.tbytes) +
+         ",\"here\":" + (sp.frames == sp.named ? "true" : "false") + "},\"circuits_bytes\":" + std::to_string(wire.size() - sp.tbytes);
   if (r) {
     o += ",\"n_eff\":" + hist(r->neff) + ",\"alpha_eff\":" + hist(r->alpha) + ",\"tiers\":" + hist(r->tiers) + ",\"f64_escalations\":" + std::to_string(r->f64) +
          ",\"routing\":{\"dense\":" + std::to_string(r->dispatch.dense) + ",\"sparse\":" + std::to_string(r->dispatch.sparse) + ",\"forced\":" + std::to_string(r->dispatch.forced) + "}" +
@@ -5344,7 +5687,7 @@ Grower framer(const Container& c, int flags, const Codec& codec) {
   g.opt.deflate = flags & F_DEFLATE;
   g.opt.version = c.version;
   g.codec = codec;
-  g.w.codec = g.ws.codec = codec;
+  g.w.codec = g.ws.codec = g.wt.codec = codec;
   g.wire = header(c.profile, flags, c.version, codec.bits());
   g.prev = fnv(g.wire);
   return g;
@@ -5352,6 +5695,7 @@ Grower framer(const Container& c, int flags, const Codec& codec) {
 bool reencode(const std::string& wire, std::string& out, std::string& why) {
   Container c;
   if (!unframe(wire, c, why)) return false;
+  if (c.apart) { why = "the program is its circuits without its statement tables: it is written again only whole"; return false; }
   Grower g = framer(c, c.flags, c.codec);
   for (auto& s : c.segs) g.emit(s.kind, stored_ops(s));
   out = g.wire;
@@ -5362,7 +5706,7 @@ bool reencode(const std::string& wire, std::string& out, std::string& why) {
 // A program's assembly is its header and each segment's ops as the segment stores them, one op per line, every operand in
 // full:
 //   ; comment
-//   .program format=4 profile=synaptic-compact deflate=true single_witness=… frames=… derived=… tables=…
+//   .program format=5 profile=synaptic-compact deflate=true single_witness=… frames=… derived=… tables=…
 //   .segment commit                     (or branch)
 //     DIFF_BASE "" "48626e4d…" 1797077289 1
 //     GROUP_INIT meaning "…" …           (a kinded op names its kind: source, entity, meaning, register; body, ref; lane, path)
@@ -5567,6 +5911,7 @@ const char* frames_names[] = {"intern_templates", "keep_frames", "drop_frames"};
 bool disassemble(const std::string& wire, std::string& text, std::string& why) {
   Container c;
   if (!unframe(wire, c, why)) return false;
+  if (c.apart) { why = "the program is its circuits without its statement tables: disasm reads a whole program (its tables frames name what it writes back)"; return false; }
   text = "; synaptic assembly: meaning-cli synprog asm writes it back to the same bytes\n";
   text += ".program format=" + std::to_string(c.version) + " profile=" + profile_name(c.profile) + " deflate=" + (c.flags & F_DEFLATE ? "true" : "false") +
           " single_witness=" + (c.codec.single ? "compact_single_witness" : "group_all") + " frames=" + asmx::frames_names[c.codec.frames] +
@@ -5624,7 +5969,7 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
         return false;
       };
       int version = 0, profile = 0, deflate = 0, single = 0, frames = 0, rebuild = 0, tables = 0;
-      if (!take("format", {"1", "2", "3", "4"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
+      if (!take("format", {"1", "2", "3", "4", "5"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
           !take("single_witness", {"group_all", "compact_single_witness"}, single) || !take("frames", {"intern_templates", "keep_frames", "drop_frames"}, frames) ||
           !take("derived", {"materialize", "rebuild"}, rebuild) || !take("tables", {"inline", "interned"}, tables))
         return false;
@@ -5657,6 +6002,13 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
   if (segs.empty()) { why = "a program without segments"; return false; }
   for (size_t k = 0; k < segs.size(); k++)
     if (segs[k].second.empty()) { why = "segment " + std::to_string(k + 1) + " has no ops"; return false; }
+  if (c.version >= 5)  // each register's table where the reader puts it back (its tables frame keeps them in register order)
+    for (size_t k = 0; k < segs.size(); k++) {
+      std::vector<Ins> v = segs[k].second, src;
+      size_t splice = 0, at = 0;
+      split_sources(v, src, splice);
+      if (!tables_placed(src, why, at)) { why = "line " + std::to_string(lines[k][splice + at]) + ": " + why; return false; }
+    }
   Grower g = framer(c, flags, c.codec);
   for (auto& s : segs) g.emit(s.first, s.second);
   Container back;
@@ -5933,27 +6285,43 @@ std::string rechained(const std::string& wire, const std::string& hdr) {
   Container c;
   std::string why;
   if (!unframe(wire, c, why, false)) return "";
-  std::string out = hdr, dict, sdict;
+  std::string out = hdr, dict, sdict, tdict;
   uint64_t prev = fnv(hdr);
-  const bool deflate = (unsigned char)hdr[6] & F_DEFLATE, two = (unsigned char)hdr[4] >= 4;
-  // Across the format 4 line (its sources in a part of their own) each segment's ops (as stored: not expanded) are written
-  // again, with the program's codec.
-  Writer one, ones;
-  one.codec = ones.codec = c.codec;
+  const int to = (unsigned char)hdr[4];
+  const bool deflate = (unsigned char)hdr[6] & F_DEFLATE, two = to >= 4, three = to >= 5;
+  // Across the format 4 line (its sources in a part of their own) or the format 5 line (its tables in a frame of their own)
+  // each segment's ops (as stored: not expanded) are written again, with the program's codec.
+  const int parts = to >= 5 ? 3 : to >= 4 ? 2 : 1, had = c.version >= 5 ? 3 : c.version >= 4 ? 2 : 1;
+  Writer one, ones, onet;
+  one.codec = ones.codec = onet.codec = c.codec;
+  one.log = three;
   for (auto& s : c.segs) {
-    std::string body = s.body, sbody = s.sbody;
-    size_t splice = s.splice;
-    if (two != (c.version >= 4)) {
-      std::vector<Ins> v = s.ops, src;
+    std::string body = s.body, sbody = s.sbody, tbody = s.tbody;
+    size_t splice = s.splice, ntab = s.tables;
+    if (parts != had) {
+      std::vector<Ins> v = s.ops, src, tabs;
       if (two) {
         split_sources(v, src, splice);
+        if (three) split_tables(src, tabs);
+        ntab = tabs.size();
         const size_t from = ones.n;
         sbody = ones.body(src);
         one.adopt(ones.slot, from);
-      } else sbody.clear();
+      } else { sbody.clear(); tbody.clear(); ntab = 0; }
       body = one.body(v);
+      if (three) {
+        onet.adopt_fresh(one.fresh);
+        one.fresh.clear();
+        tbody = ntab ? onet.body(tabs) : std::string();
+      }
     }
-    if (two) {
+    if (three) {
+      uint64_t d = 0;
+      out += segment5(s.kind, body, sbody, tbody, ntab, splice, prev, deflate, dict, sdict, tdict, d);
+      prev = d;
+      sdict = tail(sdict + sbody, kDictBytes);
+      if (ntab) tdict = tail(tdict + tbody, kDictBytes);
+    } else if (two) {
       out += segment4(s.kind, body, sbody, splice, prev, deflate, dict, sdict);
       prev = chain4(prev, body, sbody);
       sdict = tail(sdict + sbody, kDictBytes);
@@ -5971,21 +6339,33 @@ std::string reframed4(const std::string& wire, int how) {
   Container c;
   std::string why;
   if (!unframe(wire, c, why, false) || c.version < 4) return "";
-  std::string out = wire.substr(0, 12), dict, sdict;
+  std::string out = wire.substr(0, 12), dict, sdict, tdict;
   uint64_t prev = fnv(out);
-  Writer one, ones;
-  one.codec = ones.codec = c.codec;
+  Writer one, ones, onet;
+  one.codec = ones.codec = onet.codec = c.codec;
+  one.log = c.version >= 5;
   for (auto& s : c.segs) {
-    std::vector<Ins> v = s.ops, src;
+    std::vector<Ins> v = s.ops, src, tabs;
     size_t splice = 0;
     if (how == 1) { src.swap(v); splice = 1; }
     else if (how == 2) { split_sources(v, src, splice); if (!src.empty()) splice = v.size() + 5; }
+    if (c.version >= 5) split_tables(src, tabs);  // format 5: the tables part of the sources part, framed apart
     const size_t from = ones.n;
     const std::string sbody = ones.body(src);
     one.adopt(ones.slot, from);
     const std::string body = one.body(v);
-    out += segment4(s.kind, body, sbody, splice, prev, c.flags & F_DEFLATE, dict, sdict);
-    prev = chain4(prev, body, sbody);
+    onet.adopt_fresh(one.fresh);
+    one.fresh.clear();
+    const std::string tbody = tabs.empty() ? std::string() : onet.body(tabs);
+    if (c.version >= 5) {
+      uint64_t d = 0;
+      out += segment5(s.kind, body, sbody, tbody, tabs.size(), splice, prev, c.flags & F_DEFLATE, dict, sdict, tdict, d);
+      prev = d;
+      if (!tabs.empty()) tdict = tail(tdict + tbody, kDictBytes);
+    } else {
+      out += segment4(s.kind, body, sbody, splice, prev, c.flags & F_DEFLATE, dict, sdict);
+      prev = chain4(prev, body, sbody);
+    }
     dict = tail(dict + body, kDictBytes);
     sdict = tail(sdict + sbody, kDictBytes);
   }
@@ -7039,6 +7419,8 @@ std::vector<Item> program_items(const Spec& sp) {
 //   synprog.disasm   program            -> its assembly (.syna): the header and every segment's stored ops, one per line
 //   synprog.asm      assembly           -> the program it states (its own bytes again for a program's assembly), checked
 //                                          as any program is read; the program becomes resident
+//   synprog.strip    program            -> (format 5) the program without its statement tables: its circuits, cut from
+//                                          its bytes; it runs, reasons, answers and cites alike, and becomes resident
 //   synprog.run      mode \t program [\t caps]  -> every commit's passes in classical | qpu | parity | all, checked
 //   synprog.append   program \t spec    -> the program grown by the commits of spec's source it does not have yet
 //   synprog.codecs   {"source", "variants":[names], "runs", "branches", ...} -> every codec variant over the same versions:
@@ -7114,6 +7496,13 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     std::string wire, why;
     if (!assemble(arg, wire, why)) return "{\"error\":" + jquote(why) + "}";
     return resident_env(wire);
+  }
+  if (op == "synprog.strip") {
+    std::string wire, why, out;
+    if (!read_any(arg, wire, why) || !circuits_of(wire, out, why)) return "{\"error\":" + jquote(why) + "}";
+    const std::string env = resident_env(out);
+    if (env.compare(0, 9, "{\"error\":") == 0) return env;
+    return env.substr(0, env.size() - 1) + ",\"whole_bytes\":" + std::to_string(wire.size()) + ",\"stripped_bytes\":" + std::to_string(wire.size() - out.size()) + "}";
   }
   if (op == "synprog.run") {
     auto v = split(arg, 3);

@@ -25,7 +25,10 @@
 //     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON; "program" runs the branch's program's
 //                              circuits), or the benchmark suite
 //     synprog SUB ...          synaptic programs (src/synaptic.cpp): .synprog bytecode, or its JSON envelope with --json
-//       export [--at VERSION] [--json] [FILE]   the branch's program as the store holds it
+//       export [--at VERSION] [--shard K] [--strip] [--json] [FILE]   the branch's program as the store holds it; with
+//                              --strip its circuits alone (format 5: its statement tables' blobs are not read)
+//       strip FILE [OUT]       a format 5 program's circuits, without its statement tables: it loads, runs, reasons,
+//                              answers and cites as the whole program does, and does not grow
 //       import [FILE]          as import above
 //       inspect FILE | verify FILE   header, segments, telemetry (meaning groups, witnesses) and ops | its segments against
 //                              the branch's, and parity
@@ -56,8 +59,8 @@ const char* kUsage =
     "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate | keygen [FILE] | chain [--require-signed]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
-    "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
-    "          synprog disasm FILE [OUT] | synprog asm FILE [OUT]\n"
+    "          synprog export [--at V] [--shard K] [--strip] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
+    "          synprog disasm FILE [OUT] | synprog asm FILE [OUT] | synprog strip FILE [OUT]\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
     "          ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N] [FILE...|-]\n";
@@ -84,12 +87,13 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   const std::string sub = a[0];
   std::vector<std::string> pos;
   std::string profile, at, pipe_cap, variants, shard;
-  bool as_json = false, runs = true;
+  bool as_json = false, runs = true, strip = false;
   for (size_t i = 1; i < a.size(); i++) {
     const std::string& x = a[i];
     std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--max-pipeline-bytes" ? &pipe_cap : x == "--variants" ? &variants : x == "--shard" ? &shard : nullptr;
     if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
     else if (x == "--json") as_json = true;
+    else if (x == "--strip") strip = true;
     else if (x == "--no-runs") runs = false;
     else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
     else pos.push_back(x);
@@ -143,7 +147,7 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   if (sub == "export" && pos.size() <= 1) {
     if (!profile.empty() && profile != "synaptic-compact") { err = "--profile: the store holds its program as synaptic-compact"; return 2; }
     if (!shard.empty() && (shard.find_first_not_of("0123456789") != std::string::npos || shard.size() > 9)) { err = "--shard takes a shard number"; return 2; }
-    const std::string spec = "{\"at\":" + q(at) + (shard.empty() ? "" : ",\"shard\":" + shard) + "}";
+    const std::string spec = "{\"at\":" + q(at) + (shard.empty() ? "" : ",\"shard\":" + shard) + (strip ? ",\"strip\":true" : "") + "}";
     const char* r = store_synprog_export(spec.c_str());
     if (!r) { err = store_error(); return 1; }
     return emit(r, pos.empty() ? "" : pos[0]);
@@ -170,6 +174,16 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     if (pos.size() == 1) { out = result; return 0; }
     if (!write_file(pos[1], result)) { err = "cannot write " + pos[1]; return 1; }
     out = "wrote " + std::to_string(result.size()) + " bytes to " + pos[1] + (sub == "asm" ? " (digest " + syn::hex16(syn::program_digest(result)) + ")" : std::string()) + "\n";
+    return 0;
+  }
+  // A format 5 program's circuits: its tables frames left out (OUT, or stdout).
+  if (sub == "strip" && (pos.size() == 1 || pos.size() == 2)) {
+    std::string data, wire, result, why;
+    if (!read_program(pos[0], data)) return 1;
+    if (!syn::read_any(data, wire, why) || !syn::circuits_of(wire, result, why)) { err = pos[0] + ": " + why; return 1; }
+    if (pos.size() == 1) { out = result; return 0; }
+    if (!write_file(pos[1], result)) { err = "cannot write " + pos[1]; return 1; }
+    out = "wrote " + std::to_string(result.size()) + " bytes to " + pos[1] + " (the circuits of " + std::to_string(wire.size()) + "; digest " + syn::hex16(syn::program_digest(result)) + ")\n";
     return 0;
   }
   if ((sub == "inspect" || sub == "verify") && pos.size() == 1) {
@@ -398,9 +412,9 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "whatif" && need(1, 1)) return give(store_whatif(a[0].c_str()));
   if (cmd == "merge" && need(1, 2) && (a.size() == 1 || a[1] == "--force")) return give(store_merge(a[0].c_str(), a.size() > 1));
   if ((cmd == "qpu" && need(1, 1)) || (cmd == "qpu-bench" && need(0, 0))) {
-    // The branch's program is the resident one, so {"circuit": "program"} runs its circuits.
+    // The branch's program is the resident one, so {"circuit": "program"} runs its circuits (its tables blobs not read).
     std::string wire, commit;
-    if (!program_at("", wire, commit)) { err = store_error(); return 1; }
+    if (!program_at("", wire, commit, 0, nullptr, false)) { err = store_error(); return 1; }
     if (!wire.empty() && synprog_op("synprog.load", wire).compare(0, 9, "{\"error\":") == 0) { err = "the branch's program could not be loaded"; return 1; }
     out = reason_impl(cmd == "qpu" ? "qpu.run" : "qpu.bench", cmd == "qpu" ? a[0] : "") + "\n";
     return out.compare(0, 9, "{\"error\":") == 0 ? 1 : 0;
