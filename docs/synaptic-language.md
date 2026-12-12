@@ -90,7 +90,7 @@ What's missing:
 | Layer | File | Exists | Role |
 |---|---|---|---|
 | Binary | `.synprog` | yes | what the store keeps and the runtime loads |
-| Assembly | `.syna` | yes (step 1) | one op per line; the assembler round-trips it byte for byte |
+| Assembly | `.syna` | yes (steps 1, 1b) | one op per line, items by indentation, blades named by their item's basis; the assembler round-trips it byte for byte and checks the geometry at each line |
 | Source | `.syn` | yes (step 4) | declarative: entities, statements, relations, rules, budgets, what-ifs, questions, expects |
 
 ### A sketch of `.syn`
@@ -153,12 +153,44 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 
 ### Steps, smallest first
 1. **Assembly** (done). `meaning-cli synprog disasm` prints a whole program as `.syna`, and `synprog asm` writes it back to the same bytes; the engine ops are `synprog.disasm` and `synprog.asm`. The assembled program is read and checked as any program is, and an operand the wire can't hold is refused at its line. Tested over the demo in every codec and with branches, formats 1 to 3, undeflated, stress, a store's own program and the 8 long FineWeb-Edu documents.
+1b. **Named blades** (done). The assembly writes each multivector in its own algebra: blades named by the item's basis, exact decimals, items indented, the geometry checked at its line, each item's circuit as comments (`disasm --circuits`) and the program run on assembly (`asm --check`). Described below.
 2. **Split loading** (done). Format 5 writes each segment's statement tables in a frame of their own after it, and the store keeps that frame as a blob of its own (`synprog/<seq>.tab` beside `<seq>.seg`), so load and run reads only the circuits. Measured below.
 3. **Leaner tables** (done). Format 6 writes each tables frame as typed columns, reads each statement's id, span and confidence from its witness, and writes every hash 48 bits wide. The long documents' program is 0.77× the text (target: about 0.8×). Measured below.
 4. **`.syn` for what people already write** (done): rules, budgets, what-ifs and questions. The page's builder and the CLI emit, compile and check it. Described below.
 5. **Typed predicates and an entity schema** (done). A statement's term: its predicate and arguments, and keys made of them. Measured on the demo and FineWeb-Edu, with the bytes it would save. Measured below.
 6. **The analyzer emits `.syn`.** Programs keep structural statements wherever they fit, and hashed prose only where they don't.
 7. **Tooling:** an editor panel on the page with live parity, and a language server.
+
+### Named blades, built (step 1b)
+
+Step 1's text held the multivectors as the wire does: `BLADE_ADD 24 -1 0` is a mask, a mantissa and an exponent. It was exact, but a reader had to decode the mask against the basis by hand, and the assembler accepted any mask. In ECGA terms a source's register is a sparse multivector in Cl(n,0) and a meaning is one blade, so the text now writes them in that algebra.
+
+**Blades by name.** A term is an exact decimal, then its blade: `BLADE_ADD -1 e[checkout-service]^e[metrics-pipeline]`, or `BLADE_ADD 1` for the scalar.
+- **Names.** A register's basis names its vectors (its `BASIS` ids, bit b for the id at b−1), a meaning's entities name wires 1 to k, and `e0` is the rule vector. A name is a plain word or JSON-quoted. A vector the basis can't name (past it, or an id it holds twice) is `eN`.
+- **Sign.** Factors come in any order: the sign is the permutation's parity, so `e[b]^e[a]` is `-1 e[a]^e[b]` and a relation's direction is its sign. A vector twice is refused (`e^e = 0`).
+- **Decimals.** The coefficient is the record's normalized decimal, written only if parsing it gives back the same mantissa and exponent. `2.4`, `24e-1` and `2.40` all read as `24 -1`. When no decimal does, the term stays raw (`MASK M E`), which reads anywhere; `disasm --raw` writes the whole text that way.
+
+**Items.** An item's body ops are indented under its head, so a register (`BASIS`, its blades, `STMTS`), a meaning (its blade and witnesses), a lane and a kernel each read as a block. Indentation is not read back; the op's position decides, as on the wire.
+
+**Geometry, checked at its line.** The VM already found a wrong blade or register parameter when it ran the program. The assembler now refuses it at the line that made it, with what the geometry wants:
+- **A source's terms:** a zero coefficient (the multivector leaves zero terms out), masks out of ascending order or twice, a vector past `e0` and the basis, a grade above 2.
+- **A meaning's blade:** exactly one, its k entities on wires 1 to k, negative when its polarity is set.
+- **A register against its statement table:** the table's analysis (`rec::analysis_of`) gives the basis and every term. A `BASIS` that disagrees is refused at its line, and each term that is missing, extra, out of place or another coefficient is refused at its own.
+
+So an edited relation's sign, a confidence that doesn't sum, or a dropped entity is refused before any byte is written.
+
+**Circuits as comments.** `disasm --circuits` compiles each item's circuit as the QPU does and writes it as comments: after the head, its kind, wires, gates and fused passes (a lane's chunks too); on each gate's op, its gate (`; mcp(-pi) on 1,3`, a meaning's `mcp(pi*0.8)`, a kernel monomial's `mcp(pi)`). The assembler passes over comments, so the commented text gives the same bytes.
+
+**Checked by running.** `asm --check` runs the assembled program in Classical, QPU Space and Parity. That applies the VM's own checks: every meaning_id, n_eff, blade and register parameter. It also runs every circuit to its analytic state, each lane to its classical product and each kernel to the analyzer's table. A register's n_eff edited by hand assembles, since it is a plain operand, and the check names it: "its parameters are not the ones its multivector gives".
+
+**Bytes and time** (default codec; the text is the assembly, not the program):
+
+| | Named text | Raw text (`--raw`) | Blades | Program |
+|---|---|---|---|---|
+| Demo (16 commits) | 163,670 B | 158,642 B (−3.1%) | 212 (184 led by a named vector, 24 scalar, 4 rule terms) | same bytes back |
+| 8 long FineWeb-Edu | 4,220,455 B in 37,724 lines | 4,109,895 B (−2.6%) | 4,383, checked against 8 statement tables | 358,305 B, same bytes back |
+
+The names cost about 3% of the text, because an id written once in `BASIS` is written again in each blade. Assembling the long documents' text, with every geometric check, takes 254 ms in the engine.
 
 ### Split loading, measured (step 2)
 

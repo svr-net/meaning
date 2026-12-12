@@ -71,7 +71,7 @@ const char* kUsage =
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
     "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... FILE | syn templates | syn terms FILE | syn schema\n"
     "          synprog export [--at V] [--shard K] [--strip] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
-    "          synprog disasm FILE [OUT] | synprog asm FILE [OUT] | synprog strip FILE [OUT]\n"
+    "          synprog disasm [--circuits] [--raw] FILE [OUT] | synprog asm [--check] FILE [OUT] | synprog strip FILE [OUT]\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
     "          ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N] [FILE...|-]\n";
@@ -158,13 +158,16 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
   const std::string sub = a[0];
   std::vector<std::string> pos;
   std::string profile, at, pipe_cap, variants, shard;
-  bool as_json = false, runs = true, strip = false;
+  bool as_json = false, runs = true, strip = false, circuits = false, raw = false, check = false;
   for (size_t i = 1; i < a.size(); i++) {
     const std::string& x = a[i];
     std::string* dst = x == "--profile" ? &profile : x == "--at" ? &at : x == "--max-pipeline-bytes" ? &pipe_cap : x == "--variants" ? &variants : x == "--shard" ? &shard : nullptr;
     if (dst) { if (i + 1 >= a.size()) { err = x + " wants a value\n" + kUsage; return 2; } *dst = a[++i]; }
     else if (x == "--json") as_json = true;
     else if (x == "--strip") strip = true;
+    else if (x == "--circuits") circuits = true;
+    else if (x == "--raw") raw = true;
+    else if (x == "--check") check = true;
     else if (x == "--no-runs") runs = false;
     else if (x.size() > 2 && x.compare(0, 2, "--") == 0) { err = "unknown option " + x + "\n" + kUsage; return 2; }
     else pos.push_back(x);
@@ -234,18 +237,30 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     return 0;
   }
   // The program as text (.syna) and back: disasm reads a program (bytes, base64 or an envelope), asm its assembly; each
-  // writes to OUT, or to stdout.
+  // writes to OUT, or to stdout. disasm --circuits adds each item's circuit as comments, --raw writes blades as MASK M E
+  // with every op flush; asm --check also runs the program and its circuits (asm_check_json) and prints that, writing the
+  // program only to OUT; exit 1 unless it holds.
   if ((sub == "disasm" || sub == "asm") && (pos.size() == 1 || pos.size() == 2)) {
+    if ((sub == "disasm" && check) || (sub == "asm" && (circuits || raw))) { err = "bad synprog command or arguments: --circuits and --raw are disasm's, --check is asm's\n" + std::string(kUsage); return 2; }
     std::string data, result, why;
     if (!read_program(pos[0], data)) return 1;
     if (sub == "disasm") {
       std::string wire;
-      if (!syn::read_any(data, wire, why) || !syn::disassemble(wire, result, why)) { err = pos[0] + ": " + why; return 1; }
+      syn::DisasmOpt o;
+      o.circuits = circuits;
+      o.raw = raw;
+      if (!syn::read_any(data, wire, why) || !syn::disassemble(wire, result, why, o)) { err = pos[0] + ": " + why; return 1; }
     } else if (!syn::assemble(data, result, why)) { err = pos[0] + ": " + why; return 1; }
-    if (pos.size() == 1) { out = result; return 0; }
+    std::string report;
+    bool held = true;
+    if (check) {
+      report = syn::asm_check_json(result) + "\n";
+      held = report.size() > 11 && report.compare(report.size() - 11, 11, "\"ok\":true}\n") == 0;
+    }
+    if (pos.size() == 1) { out = check ? report : result; return held ? 0 : 1; }
     if (!write_file(pos[1], result)) { err = "cannot write " + pos[1]; return 1; }
-    out = "wrote " + std::to_string(result.size()) + " bytes to " + pos[1] + (sub == "asm" ? " (digest " + syn::hex16(syn::program_digest(result)) + ")" : std::string()) + "\n";
-    return 0;
+    out = "wrote " + std::to_string(result.size()) + " bytes to " + pos[1] + (sub == "asm" ? " (digest " + syn::hex16(syn::program_digest(result)) + ")" : std::string()) + "\n" + report;
+    return held ? 0 : 1;
   }
   // A format 5 program's circuits: its tables frames left out (OUT, or stdout).
   if (sub == "strip" && (pos.size() == 1 || pos.size() == 2)) {

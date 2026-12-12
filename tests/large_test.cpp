@@ -111,10 +111,29 @@ TEST("large: the synaptic program over all eight keeps no text, in under a third
   OK(sh.c.singles > 1000 && sh.c.implied_lanes > 1000 && sh.c.implied_blades > 1000 && sh.c.list_refs > 100,
      std::to_string(sh.c.singles) + " single-witness records, " + std::to_string(sh.c.implied_lanes) + " implied lanes, " + std::to_string(sh.c.implied_blades) + " implied blades, " + std::to_string(sh.c.list_refs) + " interned entity lists named again");
   printf("  synaptic: %zu bytes (%.3f of the text, %.3f of the records' %zu bytes of JSON)\n", w.size(), (double)w.size() / raw_bytes(), (double)w.size() / records, records);
-  std::string text, back;
+  std::string text, back, raw;
   OK(syn::disassemble(w, text, why), why);
+  const auto t0 = std::chrono::steady_clock::now();
   OK(syn::assemble(text, back, why) && back == w, why.empty() ? std::to_string(back.size()) + " bytes back for " + std::to_string(w.size()) : why);
-  printf("  assembly: %zu bytes of text in %zu lines, assembled to the same %zu bytes\n", text.size(), (size_t)std::count(text.begin(), text.end(), '\n'), back.size());
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  syn::DisasmOpt ro;
+  ro.raw = true;
+  OK(syn::disassemble(w, raw, why, ro), why);
+  // Each blade line by its form: led by a vector its basis names, the scalar, a rule's e0 term, a vector by number, or MASK M E.
+  size_t blades = 0, named = 0, scalar = 0, rule = 0, numbered = 0, rawn = 0;
+  for (size_t a = 0; (a = text.find("\n    BLADE_ADD ", a)) != std::string::npos; a++) {
+    blades++;
+    const size_t b = a + 15, e = text.find('\n', b), sp = text.find(' ', b);
+    const std::string next = sp < e ? text.substr(sp + 1, e - sp - 1) : "";
+    if (next.empty()) scalar++;
+    else if (next.compare(0, 2, "e[") == 0) named++;
+    else if (next.compare(0, 2, "e0") == 0) rule++;
+    else if (next[0] == 'e') numbered++;
+    else rawn++;
+  }
+  OK(blades > 1000 && named > 1000, std::to_string(blades) + " blades, " + std::to_string(named) + " named");
+  printf("  assembly: %zu bytes of text in %zu lines (raw %zu bytes), %zu blades (%zu led by a vector named by its basis, %zu scalar, %zu rule terms e0^, %zu by number, %zu raw) checked against their %zu statement tables, assembled in %.0f ms to the same %zu bytes\n",
+         text.size(), (size_t)std::count(text.begin(), text.end(), '\n'), raw.size(), blades, named, scalar, rule, numbered, rawn, xs.size(), ms, back.size());
   printf("# fineweb-large synaptic digest: %s\n", mm::hex16(mm::fnv(w)).c_str());
 }
 

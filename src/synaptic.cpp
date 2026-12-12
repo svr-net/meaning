@@ -6510,11 +6510,14 @@ bool reencode(const std::string& wire, std::string& out, std::string& why) {
 //   .segment commit                     (or branch)
 //     DIFF_BASE "" "48626e4d…" 1797077289 1
 //     GROUP_INIT meaning "…" …           (a kinded op names its kind: source, entity, meaning, register; body, ref; lane, path)
-//     STMTS {"claims":[…],…}             (a statement table: its JSON to the end of the line, or a quoted string)
+//       BLADE_ADD 1 e["Checkout Service"]^e["Payment Gateway"]   (an item's body ops indented under its head)
+//       STMTS {"claims":[…],…}           (a statement table: its JSON to the end of the line, or a quoted string)
 // Operands follow the op's schema: a string quoted as JSON, a number in decimal, a list as ["…",…]. They are the ops' own
 // values, not the wire's deltas, pool slots or implied records: assembling the text writes them through the program's own
 // writer (the codec in .program), so a program's assembly gives back its bytes exactly, and the program assembled is read
 // and checked as any program is (a hand-edited op is refused for what the reader refuses).
+// Blades are named: a source's and a meaning's multivector (elliptic, Cl(n,0)) is written as its terms, each a decimal times
+// a blade of the item's basis vectors (below), and the assembler checks the multivector's geometry at each line.
 namespace asmx {
 // An operand's place in an Ins: 0 a string, 1 a number, 2 a list (its count among the numbers, its strings among the
 // strings), 3 the op's bytes.
@@ -6576,6 +6579,80 @@ bool line_of(const Ins& x, std::string& o, std::string& why) {
   if (!ok || si != x.s.size() || ni != x.n.size() || (!bytes && !x.b.empty())) { why = std::string(d->name) + ": its operands are not its schema's"; return false; }
   return true;
 }
+// ---- named blades
+// A blade in an item with a basis (a source: its BASIS; a meaning: its entities, on wires 1 to k) is written by its basis
+// vectors' names and its coefficient as an exact decimal: BLADE_ADD 2.4 e[checkout-service], BLADE_ADD -1 e[a]^e[b], and the
+// scalar term BLADE_ADD 1. Bit 0 is e0; bit b is the item's b-th name, e[name] (quoted as JSON unless it is a plain word), or
+// eB when it has none (past the basis, or a name the basis holds twice). The factors may come in any order: e_b^e_a is
+// -e_a^e_b, and a vector twice is refused (e^e = 0). A coefficient that no decimal gives back exactly (trailing zeros in its
+// mantissa) is written raw, BLADE_ADD MASK M E, which reads anywhere.
+struct BladeNames {
+  int kind = 0;                               // 0: not in an item with blades; 1: a source; 2: a meaning
+  std::vector<std::string> names;             // bit b's name: names[b - 1]
+  std::unordered_map<std::string, int> bit;   // a name the basis holds once: its bit
+  void reset(int k) { kind = k; names.clear(); bit.clear(); }
+  void set(std::vector<std::string> v) {
+    names = std::move(v);
+    bit.clear();
+    std::unordered_map<std::string, int> seen;
+    for (size_t i = 0; i < names.size() && i < 63; i++) seen[names[i]]++;
+    for (size_t i = 0; i < names.size() && i < 63; i++)
+      if (!names[i].empty() && seen[names[i]] == 1) bit[names[i]] = (int)i + 1;
+  }
+  const std::string* name_of(int b) const {
+    if (b < 1 || (size_t)b > names.size()) return nullptr;
+    auto it = bit.find(names[(size_t)b - 1]);
+    return it != bit.end() && it->second == b ? &names[(size_t)b - 1] : nullptr;
+  }
+  // The names an item's head or BASIS gives: a meaning's entities (its E list), a BASIS's ids.
+  static std::vector<std::string> of(const Ins& x) {
+    std::vector<std::string> v;
+    const size_t at = x.op == BASIS ? 0 : 6, k = x.op == BASIS ? (size_t)x.n[0] : (size_t)x.n[1];
+    for (size_t i = 0; i < k && at + i < x.s.size(); i++) v.push_back(x.s[at + i]);
+    return v;
+  }
+};
+bool plain_name(const std::string& s) {
+  if (s.empty()) return false;
+  for (unsigned char c : s)
+    if (!(isalnum(c) || c == '-' || c == '_' || c == '.' || c == ':' || c == '/' || c == '@' || c == '+')) return false;
+  return true;
+}
+std::string vector_text(int b, const BladeNames& nm) {
+  const std::string* n = b ? nm.name_of(b) : nullptr;
+  return n ? "e[" + (plain_name(*n) ? *n : jquote(*n)) + "]" : "e" + std::to_string(b);
+}
+std::string blade_text(uint64_t mask, const BladeNames& nm) {
+  std::string o;
+  for (int b = 0; b < 64; b++)
+    if (mask >> b & 1) { if (!o.empty()) o += '^'; o += vector_text(b, nm); }
+  return o.empty() ? "1" : o;
+}
+// The coefficient m·10^e as a decimal that reads back to the same m and e; false when none does.
+bool coef_text(int64_t m, int64_t e, std::string& out) {
+  if (e < INT32_MIN || e > INT32_MAX) return false;
+  const rec::Dec d{m, (int32_t)e};
+  if (!(rec::norm(d) == d)) return false;
+  rec::Dec back;
+  const std::string s = rec::dec_str(d);
+  if (!rec::dec_parse(s, back) || !(back == d)) return false;
+  out = s;
+  return true;
+}
+// A term as text: its decimal and its blade (none for the scalar), or "" when its coefficient has no exact decimal.
+std::string term_text(uint64_t mask, int64_t m, int64_t e, const BladeNames& nm) {
+  std::string c;
+  if (!coef_text(m, e, c)) return "";
+  return mask ? c + " " + blade_text(mask, nm) : c;
+}
+// A BLADE_ADD's named line (false: its coefficient has no exact decimal; it is written raw).
+bool blade_line(const Ins& x, const BladeNames& nm, std::string& o) {
+  if (x.n.size() != 3) return false;
+  const std::string t = term_text((uint64_t)x.n[0], x.n[1], x.n[2], nm);
+  if (t.empty()) return false;
+  o += "BLADE_ADD " + t;
+  return true;
+}
 // A JSON string at t[i] (i at its opening quote) into out; i past its closing quote.
 bool unquote(const std::string& t, size_t& i, std::string& out) {
   if (i >= t.size() || t[i] != '"') return false;
@@ -6625,13 +6702,75 @@ bool unquote(const std::string& t, size_t& i, std::string& out) {
   }
   return false;
 }
-// One op's line (its indentation skipped) into x.
-bool op_of(const std::string& t, Ins& x, std::string& why) {
+// A named BLADE_ADD's operands (t from i: a decimal, then its blade, none for the scalar) into x.
+bool named_blade(const std::string& t, size_t& i, Ins& x, std::string& why, const BladeNames* nm) {
+  auto at = [&] { return " at column " + std::to_string(i + 1); };
+  const size_t c0 = i;
+  while (i < t.size() && t[i] != ' ' && t[i] != '\t') i++;
+  const std::string cs = t.substr(c0, i - c0);
+  rec::Dec d;
+  if (!rec::dec_parse(cs, d)) { why = "BLADE_ADD: want its coefficient as an exact decimal (or MASK M E), not " + jquote(cs); return false; }
+  while (i < t.size() && (t[i] == ' ' || t[i] == '\t')) i++;
+  uint64_t mask = 0;
+  if (i < t.size() && t[i] != ';' && !(t[i] == '1' && (i + 1 == t.size() || t[i + 1] == ' ' || t[i + 1] == '\t'))) {
+    std::vector<int> bits;
+    for (;;) {
+      if (i >= t.size() || t[i] != 'e') { why = "BLADE_ADD: want a basis vector (e0, eN or e[name])" + at(); return false; }
+      i++;
+      int b = -1;
+      if (i < t.size() && t[i] == '[') {
+        i++;
+        std::string name;
+        if (i < t.size() && t[i] == '"') { if (!unquote(t, i, name)) { why = "BLADE_ADD: a bad quoted name" + at(); return false; } }
+        else { const size_t a = i; while (i < t.size() && t[i] != ']') i++; name = t.substr(a, i - a); }
+        if (i >= t.size() || t[i] != ']') { why = "BLADE_ADD: a basis vector's name without its ]" + at(); return false; }
+        i++;
+        if (!nm || nm->kind == 0) { why = "BLADE_ADD: e[" + name + "] names a basis vector outside a source's or a meaning's item"; return false; }
+        auto it = nm->bit.find(name);
+        if (it == nm->bit.end()) { why = "BLADE_ADD: no basis vector named " + jquote(name) + (nm->kind == 1 ? " in the item's BASIS" : " among the meaning's entities"); return false; }
+        b = it->second;
+      } else {
+        const size_t a = i;
+        while (i < t.size() && isdigit((unsigned char)t[i])) i++;
+        if (i > a && i - a <= 2 && !(i - a == 2 && t[a] == '0')) b = atoi(t.substr(a, i - a).c_str());
+        if (b < 0 || b > 63) { why = "BLADE_ADD: a basis vector is e0 to e63 or e[name], not e" + t.substr(a, i - a); return false; }
+      }
+      bits.push_back(b);
+      if (i < t.size() && t[i] == '^') { i++; continue; }
+      break;
+    }
+    // In ascending order: e_b^e_a = -e_a^e_b, so the sign is the permutation's; e^e = 0.
+    int swaps = 0;
+    for (size_t a = 0; a < bits.size(); a++) {
+      if (mask >> bits[a] & 1) { why = "BLADE_ADD: " + vector_text(bits[a], nm ? *nm : BladeNames()) + " twice in one blade (e^e = 0)"; return false; }
+      for (size_t b = 0; b < a; b++) swaps += bits[b] > bits[a];
+      mask |= 1ULL << bits[a];
+    }
+    if (swaps & 1) d = rec::dec_neg(d);
+  } else if (i < t.size() && t[i] == '1') i++;
+  x.n = {(int64_t)mask, d.m, d.e};
+  return true;
+}
+// Whether a BLADE_ADD's operands (t from i) are its raw form: three whole numbers (before a comment).
+bool raw_blade(const std::string& t, size_t i) {
+  int words = 0;
+  while (i < t.size() && t[i] != ';') {
+    if (t[i] == ' ' || t[i] == '\t') { i++; continue; }
+    const size_t a = i;
+    while (i < t.size() && t[i] != ' ' && t[i] != '\t' && t[i] != ';') i++;
+    const size_t d0 = t[a] == '-' ? a + 1 : a;
+    if (d0 >= i || t.find_first_not_of("0123456789", d0) < i) return false;
+    words++;
+  }
+  return words == 3;
+}
+// One op's line (its indentation skipped) into x. nm: the names of the item's basis, for a named BLADE_ADD.
+bool op_of(const std::string& t, Ins& x, std::string& why, const BladeNames* nm = nullptr) {
   static actor::Lazy<const std::unordered_map<std::string, uint8_t>> names_;
   const auto& names = names_([] { std::unordered_map<std::string, uint8_t> m; for (auto& d : kOps) m[d.name] = d.op; return m; });
   size_t i = 0;
   auto space = [&] { while (i < t.size() && (t[i] == ' ' || t[i] == '\t')) i++; };
-  auto word = [&] { const size_t a = i; while (i < t.size() && t[i] != ' ' && t[i] != '\t' && t[i] != '[' && t[i] != '"') i++; return t.substr(a, i - a); };
+  auto word = [&] { const size_t a = i; while (i < t.size() && t[i] != ' ' && t[i] != '\t' && t[i] != '[' && t[i] != '"' && t[i] != ';') i++; return t.substr(a, i - a); };
   space();
   const std::string name = word();
   auto it = names.find(name);
@@ -6639,6 +6778,12 @@ bool op_of(const std::string& t, Ins& x, std::string& why) {
   x = Ins();
   x.op = it->second;
   const OpDef* d = def_of(x.op);
+  auto end = [&] {  // the line's end, or a comment
+    space();
+    if (i < t.size() && t[i] != ';') { why = std::string(d->name) + ": more than its schema at column " + std::to_string(i + 1) + ": " + jquote(t.substr(i, 40)); return false; }
+    return true;
+  };
+  if (x.op == BLADE_ADD && !raw_blade(t, i)) { space(); return named_blade(t, i, x, why, nm) && end(); }
   auto operand = [&](char c) {
     space();
     switch (operand_class(c)) {
@@ -6700,15 +6845,21 @@ bool op_of(const std::string& t, Ins& x, std::string& why) {
     if (!p) { why = std::string(d->name) + ": unknown kind " + k; return false; }
   }
   for (; *p; p++) if (!operand(*p)) return false;
-  space();
-  if (i < t.size()) { why = std::string(d->name) + ": more than its schema at column " + std::to_string(i + 1) + ": " + jquote(t.substr(i, 40)); return false; }
-  return true;
+  return end();
 }
 const char* frames_names[] = {"intern_templates", "keep_frames", "drop_frames"};  // by FR_*
 }  // namespace asmx
 
-// A program's assembly: its header and every segment's stored ops (checked as the reader checks any program first).
-bool disassemble(const std::string& wire, std::string& text, std::string& why) {
+// The circuit of the item ops[a, b) as comments (defined with the program's circuits, below): a summary of its circuit after
+// its head (`head`: whole comment lines), and the gate a body op is (a blade's phase, a monomial's) on that op's line
+// (trailing[i - a]). False for an item that carries no gates.
+bool circuit_notes(const std::vector<Ins>& ops, size_t a, size_t b, std::string& head, std::vector<std::string>& trailing);
+// raw: the text before blades were named (every op flush at two spaces, blades as MASK M E); circuits: each item's circuit
+// as comments.
+struct DisasmOpt { bool raw = false, circuits = false; };
+// A program's assembly: its header and every segment's stored ops (checked as the reader checks any program first). An
+// item's body ops are indented under its head; a source's or a meaning's blades are named by its basis.
+bool disassemble(const std::string& wire, std::string& text, std::string& why, const DisasmOpt& o = DisasmOpt()) {
   Container c;
   if (!unframe(wire, c, why)) return false;
   if (c.apart) { why = "the program is its circuits without its statement tables: disasm reads a whole program (its tables frames name what it writes back)"; return false; }
@@ -6718,10 +6869,34 @@ bool disassemble(const std::string& wire, std::string& text, std::string& why) {
           " derived=" + (c.codec.rebuild ? "rebuild" : "materialize") + " tables=" + (c.codec.tables ? "interned" : "inline") + "\n";
   for (auto& s : c.segs) {
     text += s.kind == SEG_BRANCH ? ".segment branch\n" : ".segment commit\n";
-    for (auto& x : stored_ops(s)) {
-      text += "  ";
-      if (!asmx::line_of(x, text, why)) { why = "segment " + std::to_string(&s - c.segs.data() + 1) + ": " + why; return false; }
+    const std::vector<Ins>& ops = stored_ops(s);
+    asmx::BladeNames nm;
+    size_t head = SIZE_MAX, end = 0;
+    std::string notes;
+    std::vector<std::string> trailing;
+    for (size_t i = 0; i < ops.size(); i++) {
+      const Ins& x = ops[i];
+      const bool body = head != SIZE_MAX && i < end;
+      if (!body) {
+        head = SIZE_MAX;
+        nm.reset(0);
+        notes.clear();
+        trailing.clear();
+        if (is_head(x)) {
+          head = i;
+          for (end = i + 1; end < ops.size() && !is_head(ops[end]) && body_ok(x, ops[end]); end++) {}
+          nm.reset(is_source(x) ? 1 : is_meaning(x) ? 2 : 0);
+          if (nm.kind == 2) nm.set(asmx::BladeNames::of(x));
+          if (o.circuits && !circuit_notes(ops, i, end, notes, trailing)) { notes.clear(); trailing.clear(); }
+        }
+      }
+      if (body && x.op == BASIS && nm.kind == 1) nm.set(asmx::BladeNames::of(x));
+      text += o.raw || !body ? "  " : "    ";
+      if (o.raw || x.op != BLADE_ADD || !body || !nm.kind || !asmx::blade_line(x, nm, text))
+        if (!asmx::line_of(x, text, why)) { why = "segment " + std::to_string(&s - c.segs.data() + 1) + ": " + why; return false; }
+      if (head != SIZE_MAX && i - head < trailing.size() && !trailing[i - head].empty()) text += "  ; " + trailing[i - head];
       text += '\n';
+      if (i == head) text += notes;
     }
   }
   return true;
@@ -6734,6 +6909,86 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
   std::vector<std::pair<int, std::vector<Ins>>> segs;
   std::vector<std::vector<size_t>> lines;  // each op's line
   size_t ln = 0;
+  // The item an op line is in, for its named blades and its multivector's geometry, checked at each line:
+  //   a source's blades: no zero term, masks ascending, inside its basis, of grade 0 to 2 (1, e_i, e0^e_i, e_s^e_o)
+  //   a meaning's one blade: its entities on wires 1 to k, signed by its polarity
+  //   a register's BASIS and blades: the multivector its statement table states (rec::analysis_of), term for term
+  struct Geo {
+    bool on = false;
+    Ins head;
+    size_t head_line = 0, basis_line = 0;
+    int64_t basis = -1, last = -1;
+    std::vector<std::string> basis_names;
+    int64_t truncated = 0, inexact = 0;
+    std::vector<std::pair<Ins, size_t>> blades;  // each blade and its line
+  } geo;
+  asmx::BladeNames nm;
+  auto close = [&]() {  // the item ends: a meaning without its blade
+    if (geo.on && is_meaning(geo.head) && geo.blades.empty()) {
+      const Ins w = meaning_blade(geo.head);
+      why = "line " + std::to_string(geo.head_line) + ": GROUP_INIT: a meaning has its blade (its entities, signed by its polarity): want BLADE_ADD " + asmx::term_text((uint64_t)w.n[0], w.n[1], w.n[2], nm);
+      return false;
+    }
+    geo = Geo();
+    nm.reset(0);
+    return true;
+  };
+  auto geometry = [&](const Ins& x, size_t ln, const std::string& at) {
+    auto blade = [&](uint64_t m) { return asmx::blade_text(m, nm); };
+    if (x.op == BASIS && is_source(geo.head)) {
+      geo.basis = x.n[0]; geo.basis_line = ln; geo.basis_names = asmx::BladeNames::of(x); geo.truncated = x.n[1]; geo.inexact = x.n[2];
+      return true;
+    }
+    if (x.op == BLADE_ADD) {
+      const uint64_t m = (uint64_t)x.n[0];
+      if (is_meaning(geo.head)) {
+        const Ins w = meaning_blade(geo.head);
+        if (!geo.blades.empty()) { why = at + "BLADE_ADD: a meaning has one blade"; return false; }
+        if (!(x == w)) {
+          why = at + "BLADE_ADD: a meaning's blade is its " + std::to_string(geo.head.n[1]) + " entities on wires 1 to " + std::to_string(std::min<int64_t>(geo.head.n[1], 62)) +
+                ", signed by its polarity: want BLADE_ADD " + asmx::term_text((uint64_t)w.n[0], w.n[1], w.n[2], nm);
+          return false;
+        }
+      } else {
+        if (x.n[1] == 0) { why = at + "BLADE_ADD: a term's coefficient is not 0 (the multivector leaves out a zero term)"; return false; }
+        if (geo.last >= 0 && m <= (uint64_t)geo.last) { why = at + "BLADE_ADD: " + blade(m) + (m == (uint64_t)geo.last ? " twice in the item" : " after " + blade((uint64_t)geo.last) + ": an item's blades ascend"); return false; }
+        if (geo.basis >= 0 && geo.basis < 63 && (m >> (geo.basis + 1))) {
+          why = at + "BLADE_ADD: e" + std::to_string(63 - __builtin_clzll(m)) + " is past the item's basis (e0 and " + std::to_string(geo.basis) + " vectors)";
+          return false;
+        }
+        if (__builtin_popcountll(m) > 2) { why = at + "BLADE_ADD: a source's blades have grade 0 to 2 (1, e_i, e0^e_i, e_s^e_o); " + blade(m) + " has grade " + std::to_string(__builtin_popcountll(m)); return false; }
+        geo.last = (int64_t)m;
+      }
+      geo.blades.push_back({x, ln});
+      return true;
+    }
+    if (x.op == STMTS && is_register(geo.head)) {  // its last op: the multivector its statements state
+      rec::Lex lx;
+      rec::LNode root;
+      rec::LParser lp(x.b, lx);
+      if (!lp.all(root) || root.t != 'o') return true;  // not JSON: the reader says what it is
+      const rec::MV mv = rec::analysis_of(x.b).mv;
+      const std::vector<std::string> want(mv.basis.begin() + (mv.basis.empty() ? 0 : 1), mv.basis.end());
+      if (geo.basis < 0 || geo.basis_names != want || geo.truncated != mv.truncated || geo.inexact != mv.inexact) {
+        std::string l = "[";
+        for (size_t i = 0; i < want.size(); i++) l += (i ? "," : "") + jquote(want[i]);
+        why = "line " + std::to_string(geo.basis < 0 ? ln : geo.basis_line) + ": BASIS: its statement table names the basis " + l + "] " + std::to_string(mv.truncated) + " " + std::to_string(mv.inexact);
+        return false;
+      }
+      for (size_t k = 0; k < std::max(geo.blades.size(), mv.terms.size()); k++) {
+        const bool has_b = k < geo.blades.size(), has_t = k < mv.terms.size();
+        const uint64_t bm = has_b ? (uint64_t)geo.blades[k].first.n[0] : 0, tm = has_t ? mv.terms[k].mask : 0;
+        const std::string tt = has_t ? asmx::term_text(tm, mv.terms[k].c.m, mv.terms[k].c.e, nm) : "";
+        if (has_b && (!has_t || bm < tm)) { why = "line " + std::to_string(geo.blades[k].second) + ": BLADE_ADD: its statement table states no " + blade(bm) + " term"; return false; }
+        if (!has_b || tm < bm) { why = "line " + std::to_string(has_b ? geo.blades[k].second : ln) + ": BLADE_ADD: its statement table states " + tt + (has_b ? " before this term" : " after the last BLADE_ADD"); return false; }
+        if (geo.blades[k].first.n[1] != mv.terms[k].c.m || geo.blades[k].first.n[2] != mv.terms[k].c.e) {
+          why = "line " + std::to_string(geo.blades[k].second) + ": BLADE_ADD: its statement table states " + tt + " here";
+          return false;
+        }
+      }
+    }
+    return true;
+  };
   for (size_t a = 0; a <= text.size();) {
     size_t e = text.find('\n', a);
     if (e == std::string::npos) e = text.size();
@@ -6787,6 +7042,7 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
       std::string k = line.substr(f + 9);
       while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
       if (k != "commit" && k != "branch") { why = at + "a segment is a commit or a branch, not " + jquote(k); return false; }
+      if (!close()) return false;
       segs.push_back({k == "branch" ? SEG_BRANCH : SEG_COMMIT, {}});
       lines.emplace_back();
       continue;
@@ -6794,10 +7050,23 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
     if (line[f] == '.') { why = at + "unknown directive " + jquote(line.substr(f, line.find_first_of(" \t", f) - f)); return false; }
     if (segs.empty()) { why = at + "an op before the first .segment"; return false; }
     Ins x;
-    if (!asmx::op_of(line, x, why)) { why = at + why; return false; }
+    const bool blade = line.compare(f, 9, "BLADE_ADD") == 0 && (line.size() == f + 9 || line[f + 9] == ' ' || line[f + 9] == '\t');
+    if (!asmx::op_of(line, x, why, blade && geo.on && body_ok(geo.head, mk(BLADE_ADD)) ? &nm : nullptr)) { why = at + why; return false; }
+    if (is_head(x)) {
+      if (!close()) return false;
+      geo.on = true;
+      geo.head = x;
+      geo.head_line = ln;
+      nm.reset(is_source(x) ? 1 : is_meaning(x) ? 2 : 0);
+      if (nm.kind == 2) nm.set(asmx::BladeNames::of(x));
+    } else if (geo.on && body_ok(geo.head, x)) {
+      if (x.op == BASIS && nm.kind == 1) nm.set(asmx::BladeNames::of(x));
+      if (!geometry(x, ln, at)) return false;
+    } else if (!close()) return false;
     segs.back().second.push_back(std::move(x));
     lines.back().push_back(ln);
   }
+  if (!close()) return false;
   if (!program) { why = "no .program line"; return false; }
   if (segs.empty()) { why = "a program without segments"; return false; }
   for (size_t k = 0; k < segs.size(); k++)
@@ -7910,6 +8179,99 @@ std::string circuits_json(const State& st, const CircuitsOpt& o) {
   return out + "]}";
 }
 
+// An item's circuit as the assembly's comments (declared with the disassembler): a summary after its head (its kind, wires,
+// gates and the passes the QPU fuses them into, and the layers its kind implies), and each gate a body op is on its line: a
+// blade's phase (π times its coefficient; a meaning's, π times its corroboration) on the blade's wires, a monomial's MCP(π)
+// on its inputs and output. A lane's chunks, and a threshold's rotation, are listed after the head.
+bool circuit_notes(const std::vector<Ins>& ops, size_t a, size_t b, std::string& head, std::vector<std::string>& trailing) {
+  Item it;
+  it.ops.assign(ops.begin() + (std::ptrdiff_t)a, ops.begin() + (std::ptrdiff_t)b);
+  ItemCircuit ic;
+  if (!circuit_of(key_of(it.ops[0], 0, 0), it, 0, ic, false) || ic.c.empty()) return false;
+  trailing.assign(b - a, std::string());
+  auto wires = [](uint64_t m) {
+    std::string o;
+    for (int w = 0; w < 64; w++) if (m >> w & 1) o += (o.empty() ? "" : ",") + std::to_string(w);
+    return o;
+  };
+  auto gate = [&](const qpu::Gate& g) {
+    std::string o = qpu::kGateNames[g.k];
+    if (g.k == qpu::MCP || g.k == qpu::GPH) {
+      std::string ang = g.a.exact();
+      if (g.a.kind == 'p' && g.a.q == 1 && g.a.k2 == 0) {  // π times a decimal: pi, -pi, pi*2.4, -pi*0.8
+        const std::string c = rec::dec_str(rec::Dec{g.a.p, g.a.k10});
+        const bool neg = !c.empty() && c[0] == '-';
+        const std::string mag = neg ? c.substr(1) : c;
+        ang = (neg ? "-pi" : "pi") + (mag == "1" ? std::string() : "*" + mag);
+      }
+      o += "(" + ang + ")";
+      if (g.k == qpu::MCP) o += " on " + wires(g.mask);
+      return o;
+    }
+    if (g.k == qpu::RX || g.k == qpu::RY || g.k == qpu::RZ || g.k == qpu::P) o += "(" + g.a.exact() + ")";
+    return o + " on " + std::to_string(g.q);
+  };
+  size_t gates = 0, passes = 0;
+  int widest = 0;
+  for (auto& c : ic.c) { gates += c.g.size(); passes += qpu::compile(c, true).steps.size(); widest = std::max(widest, c.n); }
+  head = "    ; circuit: " + ic.kind + ", " + std::to_string(widest) + (widest == 1 ? " wire, " : " wires, ") + std::to_string(gates) + (gates == 1 ? " gate, " : " gates, ") + std::to_string(passes) +
+         (passes == 1 ? " fused pass" : " fused passes") + (ic.natural > widest ? ", folded from " + std::to_string(ic.natural) + " wires" : std::string());
+  const qpu::Circuit& c0 = ic.c[0];
+  if (ic.kind == "source" || ic.kind == "meaning") {
+    head += "; h on every wire before and after its phases";
+    if (ic.kind == "meaning") head += "; its angle pi times its corroboration";
+    size_t k = (size_t)c0.n;
+    for (size_t i = 0; i < it.ops.size(); i++)
+      if (it.ops[i].op == BLADE_ADD && k < c0.g.size() - (size_t)c0.n) trailing[i] = gate(c0.g[k++]);
+    if (ic.kind == "meaning")  // its one gate, on its last blade
+      for (size_t i = it.ops.size(); i-- > 0;) if (it.ops[i].op == BLADE_ADD) { trailing.assign(b - a, std::string()); trailing[i] = gate(c0.g[(size_t)c0.n]); break; }
+  } else if (ic.kind == "kernel") {
+    head += "; h on its inputs and outputs, x on the inputs its polarity complements";
+    std::vector<const qpu::Gate*> mcp;
+    for (auto& g : c0.g) if (g.k == qpu::MCP) mcp.push_back(&g);
+    size_t k = 0;
+    for (size_t i = 0; i < it.ops.size(); i++) if (it.ops[i].op == RM_TERM && k < mcp.size()) trailing[i] = gate(*mcp[k++]);
+  } else if (ic.kind == "threshold") {
+    head += ": " + gate(c0.g[0]);
+  }
+  head += '\n';
+  if (ic.kind == "lane")
+    for (size_t k = 0; k < ic.c.size(); k++) {
+      head += "    ;   chunk " + std::to_string(k) + ":";
+      for (size_t g = 0; g < ic.c[k].g.size(); g++) head += (g ? ", " : " ") + gate(ic.c[k].g[g]);
+      head += '\n';
+    }
+  return true;
+}
+// An assembled program checked for its meaning, not only its bytes (asm with check): run in Classical, QPU Space and Parity
+// (the VM's checks of every meaning_id, n_eff, blade and register's parameters, and the modes' agreement), and every circuit of
+// its head run to its analytic state, each lane's chunks to its classical product, each kernel to the analyzer's table.
+std::string asm_check_json(const std::string& wire) {
+  const std::string run = run_json("all", wire, Caps());
+  Parser pr(run);
+  const J r = pr.all();
+  const bool run_ok = pr.ok && r.at("match").t == 'b' && r.at("match").d != 0;
+  std::vector<std::string> problems;
+  for (auto& m : r.at("modes").a)
+    for (auto& x : m.at("problems").a)
+      if (x.t == 's' && std::find(problems.begin(), problems.end(), x.s) == problems.end()) problems.push_back(x.s);
+  if (r.at("error").t == 's') problems.push_back(r.at("error").s);
+  std::string why, circ = "null";
+  bool circ_ok = false;
+  Shape sh;
+  if (shape_of(wire, sh, why)) {
+    CircuitsOpt co;
+    co.list = 0;
+    circ = circuits_json(sh.st, co);
+    Parser pc(circ);
+    const J c = pc.all();
+    circ_ok = pc.ok && c.at("pass").t == 'b' && c.at("pass").d != 0;
+  } else problems.push_back(why);
+  std::string pl = "[";
+  for (size_t i = 0; i < problems.size(); i++) pl += (i ? "," : "") + jquote(problems[i]);
+  return "{\"run\":" + std::string(run_ok ? "true" : "false") + ",\"problems\":" + pl + "],\"circuits\":" + circ + ",\"ok\":" + (run_ok && circ_ok ? "true" : "false") + "}";
+}
+
 // ---------------------------------------------------------------- citations by register
 // A statement as the register of its source at a version states it, in a program (the store's branch, read once per `key`
 // through `load`): the register's id and its source's SHA-1, the statement's section, line and span and its figures, from the
@@ -8295,15 +8657,36 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     return codecs_json(versions_for(j), o, j.at("branches").t == 'b' ? j.at("branches").d != 0 : src.empty() || src == "demo", j.at("runs").t == 'b' ? j.at("runs").d != 0 : true, names);
   }
   if (op == "synprog.inspect") return inspect_json(arg, 64);
+  // Options first, as a JSON object and a tab, when given: {"raw", "circuits"} for disasm (a program is never such an
+  // object), {"check"} for asm.
+  std::string opt_text;  // named: a Parser keeps a reference to its input
+  auto options = [&](std::string& rest) {
+    J j;
+    const size_t tab = arg.find('\t');
+    if (arg.empty() || arg[0] != '{' || tab == std::string::npos) { rest = arg; return j; }
+    opt_text = arg.substr(0, tab);
+    Parser p(opt_text);
+    j = p.all();
+    if (!p.ok || j.t != 'o' || j.at("format").t == 's') { rest = arg; return J(); }
+    rest = arg.substr(tab + 1);
+    return j;
+  };
   if (op == "synprog.disasm") {
-    std::string wire, why, text;
-    if (!read_any(arg, wire, why) || !disassemble(wire, text, why)) return "{\"error\":" + jquote(why) + "}";
+    std::string wire, why, text, rest;
+    const J o = options(rest);
+    DisasmOpt d;
+    d.raw = o.at("raw").t == 'b' && o.at("raw").d != 0;
+    d.circuits = o.at("circuits").t == 'b' && o.at("circuits").d != 0;
+    if (!read_any(rest, wire, why) || !disassemble(wire, text, why, d)) return "{\"error\":" + jquote(why) + "}";
     return "{\"bytes\":" + std::to_string(wire.size()) + ",\"lines\":" + std::to_string(std::count(text.begin(), text.end(), '\n')) + ",\"assembly\":" + jquote(text) + "}";
   }
   if (op == "synprog.asm") {
-    std::string wire, why;
-    if (!assemble(arg, wire, why)) return "{\"error\":" + jquote(why) + "}";
-    return resident_env(wire);
+    std::string wire, why, rest;
+    const J o = options(rest);
+    if (!assemble(rest, wire, why)) return "{\"error\":" + jquote(why) + "}";
+    std::string env = resident_env(wire);
+    if (o.at("check").t != 'b' || o.at("check").d == 0 || env.compare(0, 9, "{\"error\":") == 0) return env;
+    return env.substr(0, env.size() - 1) + ",\"check\":" + asm_check_json(wire) + "}";
   }
   if (op == "synprog.strip") {
     std::string wire, why, out;

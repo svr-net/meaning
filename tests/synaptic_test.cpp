@@ -1271,7 +1271,7 @@ TEST("synaptic assembly: the text states the program; an edit is written and che
   const std::string rel = std::string("META \"release\" \"") + kReleaseVersion + "\"";
   for (const std::string& want : {"\n.program format=" + std::to_string(syn::kVersion) + " profile=synaptic-compact deflate=true single_witness=compact_single_witness frames=intern_templates derived=materialize tables=interned\n",
                                   std::string("\n.segment commit\n"), std::string("\n  DIFF_BASE "), std::string("\n  GROUP_INIT register "), std::string("\n  GROUP_INIT meaning "),
-                                  std::string("\n  STMTS {"), "\n  " + rel + "\n", std::string("\n  LANE ")})
+                                  std::string("\n    STMTS {"), "\n  " + rel + "\n", std::string("\n  LANE "), std::string("\n    BASIS ["), std::string("\n    WITNESS_APPEND body ")})
     OK(contains(text, want), want);
   const size_t lines = std::count(text.begin(), text.end(), '\n');
   auto with = [&](const std::string& from, const std::string& to) { std::string t = text; const size_t at = t.find(from); return at == std::string::npos ? std::string() : t.replace(at, from.size(), to); };
@@ -1326,11 +1326,11 @@ TEST("synaptic assembly: the text states the program; an edit is written and che
     size_t a = 0, n = 0;
     for (size_t e; !found && (e = t.find('\n', a)) != std::string::npos; a = e + 1, n++) {
       const std::string line = t.substr(a, e - a);
-      if (line.compare(0, 22, "  WITNESS_APPEND body ") != 0) continue;
+      if (line.compare(0, 24, "    WITNESS_APPEND body ") != 0) continue;
       syn::Ins x;
       OK(syn::asmx::op_of(line, x, y), y);
       x.n[6] += (int64_t)1 << 33;  // its span's FNV-1a 32: four bytes on the wire
-      std::string l2 = "  ";
+      std::string l2 = "    ";
       OK(syn::asmx::line_of(x, l2, y), y);
       t.replace(a, e - a, l2);
       refused(t, "line " + std::to_string(n + 1) + ": WITNESS_APPEND does not read back as written");
@@ -1354,6 +1354,116 @@ TEST("synaptic assembly: the text states the program; an edit is written and che
   OK(taken >= 100, std::to_string(taken) + " lines taken out");
   printf("  assembly: %zu lines; %zu op lines taken out, one at a time: %zu refused by the assembler, %zu assembled (%zu of them replay, %zu refused by the replay)\n", lines,
          taken, taken - assembled, assembled, replayed, assembled - replayed);
+}
+TEST("synaptic assembly: blades named by their item's basis, exact decimals, factors in any order; the multivector's geometry checked at its line") {
+  const std::string w = grown().wire;
+  std::string text, raw, back, why;
+  OK(syn::disassemble(w, text, why), why);
+  syn::DisasmOpt ro;
+  ro.raw = true;
+  OK(syn::disassemble(w, raw, why, ro), why);
+  // A register's multivector by its basis's names (its statement table's entity ids), a meaning's blade by its entities.
+  for (const std::string& want : {std::string("\n    BASIS [\"checkout-service\",\"ledger-database\",\"metrics-pipeline\",\"payment-gateway\",\"reporting-job\",\"retention-policy\"] 0 0 \"fc07e7b40c3c7fa0\"\n    BLADE_ADD 1\n    BLADE_ADD 2.4 e[checkout-service]\n"),
+                                  std::string("\n    BLADE_ADD -1 e[checkout-service]^e[metrics-pipeline]\n"), std::string("\n    BLADE_ADD -1 e[ledger-database]^e[payment-gateway]\n"),
+                                  std::string("[\"Checkout Service\",\"Payment Gateway\"] [] 2\n    BLADE_ADD 1 e[\"Checkout Service\"]^e[\"Payment Gateway\"]\n")})
+    OK(contains(text, want), want);
+  // The raw text is the assembly's before blades were named: every op flush at two spaces, blades as MASK M E. Both give
+  // back the bytes.
+  OK(contains(raw, "\n  BLADE_ADD 2 24 -1\n") && contains(raw, "\n  BLADE_ADD 10 -1 0\n") && !contains(raw, "\n    ") && !contains(raw, "e["), raw.substr(0, 200));
+  OK(syn::assemble(raw, back, why) && back == w, why);
+  OK(std::count(text.begin(), text.end(), '\n') == std::count(raw.begin(), raw.end(), '\n'), "one line per op in both");
+  auto with = [&](const std::string& from, const std::string& to) { std::string t = text; const size_t at = t.find(from); OK(at != std::string::npos, from); return at == std::string::npos ? t : t.replace(at, from.size(), to); };
+  auto line_at = [&](const std::string& from) { const size_t at = text.find(from); return std::to_string(std::count(text.begin(), text.begin() + (std::ptrdiff_t)at, '\n') + 1); };
+  // The same term written another way: factors reversed (e_b^e_a = -e_a^e_b), raw, the scalar named: the same bytes.
+  const std::string rel = "    BLADE_ADD -1 e[ledger-database]^e[payment-gateway]\n";
+  for (const std::string& same : {std::string("    BLADE_ADD 1 e[payment-gateway]^e[ledger-database]\n"), std::string("    BLADE_ADD 20 -1 0\n"), std::string("    BLADE_ADD -1 e2^e4\n"),
+                                  std::string("    BLADE_ADD -1.0 e[ledger-database]^e[payment-gateway]  ; a comment\n")})
+    OK(syn::assemble(with(rel, same), back, why) && back == w, same + ": " + why);
+  OK(syn::assemble(with("    BLADE_ADD 1\n    BLADE_ADD 2.4 e[checkout-service]\n", "    BLADE_ADD 1 1\n    BLADE_ADD 24e-1 e[checkout-service]\n"), back, why) && back == w, why);
+  // Refused at its line, with what the geometry wants.
+  auto refused = [&](const std::string& t, const std::string& want) {
+    std::string b, y;
+    const bool ok = syn::assemble(t, b, y);
+    OK(!ok && contains(y, want), want + ": " + (ok ? std::string("assembled") : y));
+  };
+  const std::string L = "line " + line_at(rel) + ": BLADE_ADD: ";
+  refused(with(rel, "    BLADE_ADD 1 e[ledger-database]^e[payment-gateway]\n"), L + "its statement table states -1 e[ledger-database]^e[payment-gateway] here");
+  refused(with(rel, "    BLADE_ADD -1.5 e[ledger-database]^e[payment-gateway]\n"), L + "its statement table states -1 e[ledger-database]^e[payment-gateway] here");
+  refused(with(rel, "    BLADE_ADD -1 e[ledger-database]^e[payment-gateway]^e0\n"), L + "a source's blades have grade 0 to 2 (1, e_i, e0^e_i, e_s^e_o); e0^e[ledger-database]^e[payment-gateway] has grade 3");
+  refused(with(rel, "    BLADE_ADD -1 e[ledger-database]^e9\n"), L + "e9 is past the item's basis (e0 and 6 vectors)");
+  refused(with(rel, "    BLADE_ADD -1 e[ledger-database]^e[archive-job]\n"), L + "no basis vector named \"archive-job\" in the item's BASIS");
+  refused(with(rel, "    BLADE_ADD -1 e[ledger-database]^e[ledger-database]\n"), L + "e[ledger-database] twice in one blade (e^e = 0)");
+  refused(with(rel, "    BLADE_ADD -1 e[ledger-database]^e[metrics-pipeline]\n"), L + "e[ledger-database]^e[metrics-pipeline] after e[checkout-service]^e[payment-gateway]: an item's blades ascend");
+  refused(with(rel, "    BLADE_ADD 0 e[ledger-database]^e[payment-gateway]\n"), L + "a term's coefficient is not 0");
+  refused(with(rel, ""), L + "its statement table states -1 e[ledger-database]^e[payment-gateway] before this term");
+  refused(with(rel, rel + "    BLADE_ADD 1 e[metrics-pipeline]^e[payment-gateway]\n"), "its statement table states no e[metrics-pipeline]^e[payment-gateway] term");
+  refused(with(rel, "    BLADE_ADD -1 e[ledger-database]^e[payment-gateway\n"), L + "a basis vector's name without its ]");
+  refused(with(rel, "    BLADE_ADD -1x e[ledger-database]^e[payment-gateway]\n"), L + "want its coefficient as an exact decimal (or MASK M E), not \"-1x\"");
+  refused(with(rel, "    BLADE_ADD -1 e64\n"), L + "a basis vector is e0 to e63 or e[name], not e64");
+  refused(with("\"retention-policy\"] 0 0 \"fc07e7b40c3c7fa0\"", "\"retention-policy\"] 1 0 \"fc07e7b40c3c7fa0\""), "BASIS: its statement table names the basis [\"checkout-service\",\"ledger-database\",");
+  const std::string mb = "    BLADE_ADD 1 e[\"Checkout Service\"]^e[\"Payment Gateway\"]\n";
+  refused(with(mb, "    BLADE_ADD -1 e[\"Checkout Service\"]^e[\"Payment Gateway\"]\n"),
+          "line " + line_at(mb) + ": BLADE_ADD: a meaning's blade is its 2 entities on wires 1 to 2, signed by its polarity: want BLADE_ADD 1 e[\"Checkout Service\"]^e[\"Payment Gateway\"]");
+  refused(with(mb, mb + mb), "BLADE_ADD: a meaning has one blade");
+  refused(with(mb, ""), "GROUP_INIT: a meaning has its blade (its entities, signed by its polarity): want BLADE_ADD 1 e[\"Checkout Service\"]^e[\"Payment Gateway\"]");
+  // Outside an item with a basis, a blade's vectors are numbered; a name is refused.
+  syn::Ins x;
+  OK(syn::asmx::op_of("BLADE_ADD -1 e1^e3", x, why) && x.n == std::vector<int64_t>({10, -1, 0}), why);
+  OK(syn::asmx::op_of("BLADE_ADD 2.4 e3^e1  ; reversed", x, why) && x.n == std::vector<int64_t>({10, -24, -1}), why);
+  OK(syn::asmx::op_of("BLADE_ADD 1", x, why) && x.n == std::vector<int64_t>({0, 1, 0}), why);
+  OK(!syn::asmx::op_of("BLADE_ADD 1 e[a]", x, why) && contains(why, "names a basis vector outside a source's or a meaning's item"), why);
+  // Names: a plain word bare, else quoted; a name the basis holds twice by its number. A decimal only when it reads back exactly.
+  syn::asmx::BladeNames nm;
+  nm.reset(1);
+  nm.set({"a-1", "two words", "dup", "dup", ""});
+  EQS(syn::asmx::blade_text(0x3f, nm), "e0^e[a-1]^e[\"two words\"]^e3^e4^e5");
+  std::string c;
+  OK(syn::asmx::coef_text(24, -1, c) && c == "2.4", c);
+  OK(syn::asmx::coef_text(-5, -30, c) && c == "-5e-30", c);
+  OK(syn::asmx::coef_text(1, 25, c) && c == "1e25", c);
+  OK(!syn::asmx::coef_text(240, -2, c), "trailing zeros: raw");
+  OK(!syn::asmx::coef_text(0, 3, c), "a zero with an exponent: raw");
+  std::string o;
+  OK(!syn::asmx::blade_line(syn::mk(syn::BLADE_ADD, {}, {2, 240, -2}), nm, o) && o.empty(), o);
+}
+TEST("synaptic assembly: each item's circuit as comments (disasm with circuits), and asm with check: the program run and its circuits checked, not only its bytes") {
+  const std::string w = syn::compile(demo(), codec_opt({-1, -1, 0, -1})).wire;  // ops in full: its kernels in the text
+  std::string text, back, why;
+  syn::DisasmOpt co;
+  co.circuits = true;
+  OK(syn::disassemble(w, text, why, co), why);
+  for (const std::string& want : {std::string("\n    ; circuit: source, 7 wires, 26 gates, 1 fused pass; h on every wire before and after its phases\n"),
+                                  std::string("\n    BLADE_ADD 1  ; gphase(pi)\n    BLADE_ADD 2.4 e[checkout-service]  ; mcp(pi*2.4) on 1\n"),
+                                  std::string("\n    BLADE_ADD -1 e[checkout-service]^e[metrics-pipeline]  ; mcp(-pi) on 1,3\n"),
+                                  std::string("; its angle pi times its corroboration\n"), std::string("\n    BLADE_ADD 1 e[\"Checkout Service\"]  ; mcp(pi*0.8) on 1\n"),
+                                  std::string("\n    ; circuit: threshold, 1 wire, 1 gate, 1 fused pass: ry(2*asin(sqrt(1/2))) on 0\n"),
+                                  std::string("\n    ;   chunk 0: ry(2*asin(sqrt(4/5))) on 0, "), std::string("\n    ; circuit: kernel, "), std::string("x on the inputs its polarity complements\n")})
+    OK(contains(text, want), want);
+  OK(contains(text, "\n    RM_TERM ") && contains(text, "  ; mcp(pi) on "), "a monomial's gate on its line");
+  OK(syn::assemble(text, back, why) && back == w, why);  // comments are not ops
+  // asm with check: the program as it runs (its VM's checks, the modes' agreement) and every circuit against its analytic state.
+  std::string plain;
+  OK(syn::disassemble(w, plain, why), why);
+  const J a = parse(reason_impl("synprog.asm", "{\"check\":true}\t" + plain));
+  EQ(arr({at(a, "check.ok"), at(a, "check.run"), at(a, "check.problems"), at(a, "check.circuits.pass")}), "[true, true, [], true]");
+  OK(D(a, "check.circuits.checks.source.runs") == 16 && D(a, "check.circuits.checks.kernel.mismatches") == 0, js(at(a, "check.circuits.checks")));
+  EQS(S(a, "program"), S(parse(reason_impl("synprog.asm", plain)), "program"));
+  // An edit the assembler holds but the program does not: a register's n_eff that its multivector does not give (ops in full,
+  // so no derived digest refuses it first).
+  OK(syn::disassemble(syn::compile(demo(), codec_opt({-1, -1, 0, -1})).wire, plain, why), why);
+  const std::string reg = "\"11\" \"3\" 7 4 0 0 258 3\n";
+  std::string t = plain;
+  const size_t at0 = t.find(reg);
+  OK(at0 != std::string::npos, reg);
+  t.replace(at0, reg.size(), "\"11\" \"3\" 7 5 0 0 258 3\n");
+  const J b = parse(reason_impl("synprog.asm", "{\"check\":true}\t" + t));
+  EQ(arr({at(b, "check.ok"), at(b, "check.run")}), "[false, false]");
+  OK(contains(js(at(b, "check.problems")), "its parameters are not the ones its multivector gives"), js(b).substr(0, 400));
+  // The ops' options: disasm's raw and circuits, through the engine.
+  const J d = parse(reason_impl("synprog.disasm", "{\"circuits\":true}\t" + std::string(syn::envelope(w, "{}", syn::COMPACT))));
+  OK(contains(S(d, "assembly"), "; circuit: source, 7 wires"), js(d).substr(0, 200));
+  const J r = parse(reason_impl("synprog.disasm", "{\"raw\":true}\t" + std::string(syn::envelope(w, "{}", syn::COMPACT))));
+  OK(contains(S(r, "assembly"), "\n  BLADE_ADD 2 24 -1\n"), js(r).substr(0, 200));
 }
 TEST("synaptic assembly: synprog.disasm and synprog.asm: the program's text and back, as the page and meaning.js call them") {
   const std::string env = reason_impl("synprog.compile", R"({"source":"demo","branches":false})");

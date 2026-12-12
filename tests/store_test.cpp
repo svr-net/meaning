@@ -1156,7 +1156,7 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
   for (auto& f : {file, bad, cache, d + "-marcus.syn", terms}) remove(f.c_str());
 }
 
-TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm and asm, demo, codecs") {
+TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm (named blades, --circuits, --raw) and asm (--check), demo, codecs") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog", file2 = d + "-prog2.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
   const auto demo = demo_ingest();
@@ -1195,6 +1195,20 @@ TEST("store: meaning-cli synprog: export grows with the branch (the earlier file
   EQN(bad.rc, 1);
   OK(contains(bad.err, "line 3: an op before the first .segment"), bad.err);
   EQN(C(d, {"synprog", "disasm"}).rc, 2);
+  // Named blades in the text; with --circuits each item's circuit as comments; asm --check runs the program and its circuits.
+  OK(contains(text, "\n    BASIS [") && contains(text, "\n    BLADE_ADD 1 e["), text.substr(0, 300));
+  Cli dc = C(d, {"synprog", "disasm", "--circuits", file2});
+  EQN(dc.rc, 0, dc.err);
+  OK(contains(dc.out, "\n    ; circuit: source, ") && contains(dc.out, "  ; mcp(pi"), dc.out.substr(0, 300));
+  OK(C(d, {"synprog", "asm", "-"}, dc.out).out == after, "the commented text gives back the same bytes");
+  Cli dr = C(d, {"synprog", "disasm", "--raw", file2});
+  EQN(dr.rc, 0, dr.err);
+  OK(!contains(dr.out, "e[") && C(d, {"synprog", "asm", "-"}, dr.out).out == after, "the raw text gives back the same bytes");
+  Cli ck = C(d, {"synprog", "asm", "--check", syna});
+  EQN(ck.rc, 0, ck.err + ck.out.substr(0, 300));
+  OK(starts(ck.out, "{\"run\":true,\"problems\":[],\"circuits\":{") && contains(ck.out, "\"ok\":true}"), ck.out.substr(0, 300));
+  EQN(C(d, {"synprog", "disasm", "--check", file2}).rc, 2);
+  EQN(C(d, {"synprog", "asm", "--raw", syna}).rc, 2);
   std::remove(syna.c_str()); std::remove(back.c_str());
   EQN(D(parse(C(e, {"synprog", "import", file}).out), "imported"), 12);
   EQN(C(e, {"synprog", "verify", file2}).rc, 1);  // the branch lacks its last segments
