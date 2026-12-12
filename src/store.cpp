@@ -502,7 +502,7 @@ bool seg_parts(const std::string& header, const std::string& seg, size_t& send) 
   if (tend != seg.size()) { g_err = "a commit adds one segment to a shard (" + std::to_string(seg.size() - tend) + " bytes follow its first)"; return false; }
   return true;
 }
-// How the store writes programs: synaptic-compact, format 5 (a shard begun in format 4 grows in it), compiled in full
+// How the store writes programs: synaptic-compact, the current format (a shard begun in an earlier one grows in it), compiled in full
 // (derived: materialize: the fused hot paths and kernels are written, so loading the program rebuilds nothing), no branch
 // name (branches that share history share their segments).
 syn::Opt store_opt() {
