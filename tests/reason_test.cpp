@@ -1118,7 +1118,9 @@ TEST("reason: rule builder: templates, worded so the analyzer reads a bound, pre
   for (auto& x : t.a) for (const char* k : {"id", "label", "entity", "metric", "bound", "value"}) OK(!S(x, k).empty(), js(x));
   const J& a = o[3];
   EQS(S(a, "text"), "Error rate of Payment Gateway must stay below 4%.");
-  EQS(S(a, "ref"), "rules/payment-gateway-error-rate");
+  EQS(S(a, "ref"), "rules/payment-gateway-error-rate.syn");
+  EQS(S(a, "syn"), "rule error_rate(\"Payment Gateway\") < 4%");
+  EQS(S(a, "source"), "rule error_rate(\"Payment Gateway\") < 4%\n");
   EQ(at(a, "recognized"), "true");
   EQS(S(a, "bound.attribute"), "error_rate"); EQS(S(a, "bound.comparator"), "<"); EQN(D(a, "bound.base_value"), 4);
   EQ(map(at(a, "breaks"), [](const J& v) { return str(S(v, "certainty") + ": " + S(v, "statement.text")); }), "['definite: Error rate of Payment Gateway is 5% in US.']");
@@ -1139,7 +1141,7 @@ TEST("reason: rule builder: templates, worded so the analyzer reads a bound, pre
   EQS(S(o[8], "text"), "The p99 latency budget for Probe Tool is 200 ms with 10% headroom.");
   EQN(at(o[8], "breaks").a.size(), 0);
   EQ(at(o[10], "bound.budget"), "true");
-  EQS(S(o[10], "workspace"), "lab"); OK(re(S(o[10], "source"), "^Workspace: lab\\n"));
+  EQS(S(o[10], "workspace"), "lab"); EQS(S(o[10], "source"), "workspace lab\nbudget p99_latency(\"Probe Tool\") <= 200 ms headroom 10%\n");
   EQ(map(at(o[10], "breaks"), [](const J& v) { return at(v, "statement.text"); }), "['The p99 latency of Probe Tool is 230 ms.']");
   // the preview stored nothing
   EQN(D(o[11], "count"), 0);

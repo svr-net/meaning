@@ -793,6 +793,24 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/Rule stored as rules\\/llama-server-p99-ttft/.test(document.getElementById('status').textContent)", 30000, "the rule stored");
   page.expect("#store", {"rules/llama-server-p99-ttft"});
   page.expect("#rules", {"The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
+  // The builder's rule as .syn: shown in its preview and followed in the .syn editor (the source it stores), checked on the knowledge.
+  page.expect("#r-out", {"As .syn:", "budget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%", "rules/llama-server-p99-ttft.syn"});
+  if (page.value("#syn-src") != "workspace inference\nbudget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%\n") fail(".syn editor: " + page.value("#syn-src"));
+  page.click("#syn-check");
+  page.wait("/bound\\(s\\)/.test(document.getElementById('syn-out').textContent)", 30000, "the builder's .syn checked");
+  page.expect("#syn-out", {"Mergeable; 1 bound(s), 1 definite breach(es), 0 possible; 0 what-if(s)", "rules/llama-server-p99-ttft.syn", "in workspace inference",
+                           "line 2 The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
+  // Written by hand: a line it cannot read is a problem at its line, and nothing is checked or stored.
+  page.fill("#syn-src", "rule latency(svc) <= 3 ms\n");
+  page.click("#syn-check");
+  page.wait("/nothing was checked/.test(document.getElementById('syn-out').textContent)", 30000, "a .syn problem");
+  page.expect("#syn-out", {"1 problem(s): nothing was checked.", "line 1: unknown entity svc"});
+  if (!page.js("document.getElementById('syn-add').disabled").d) fail(".syn: Add to store is enabled for a program with a problem");
+  // Every one-click hypothesis as a whatif that edits a demo source, with the merge gate's verdict it expects: all hold.
+  page.click("#syn-hyp");
+  page.wait("/expects [0-9]+ passed/.test(document.getElementById('syn-out').textContent)", 60000, "the hypotheses as .syn");
+  page.expect("#syn-out", {"7 what-if(s)", "expects 7 passed, 0 failed.", "cache-ttl-30m", "What-ifs", "Expects"});
+  if (page.value("#syn-src").rfind("program hypotheses\n", 0) != 0) fail(".syn hypotheses: " + page.value("#syn-src").substr(0, 200));
   page.select("#wssel", "main");
   page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
   // The store lists each source's register: its version, statements, size and SHA-1; its text is not kept.

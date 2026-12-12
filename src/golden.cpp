@@ -49,23 +49,24 @@ std::vector<std::vector<std::string>> demo_ingest() {
 
 // One-click hypotheses over the demo sources: each edits the latest version of one demo source (one replacement) and is tried
 // as a counterfactual (reason op "counterfactual" with "preset:<id>"; the page stores it on a branch and previews the merge).
-struct Preset { const char *id, *label, *ref, *from, *to, *expect; };
+// verdict: the merge gate's, which the preset's .syn expects (blocked or mergeable).
+struct Preset { const char *id, *label, *ref, *from, *to, *expect, *verdict; };
 const Preset kPresets[] = {
   {"cache-ttl-30m", "Test: raise cache TTL to 30m", "demo/cache", "a 10-minute Redis cache", "a 30-minute Redis cache",
-   "Marcus's cache would break \"Do not cache past 15 minutes\" too: a second definite breach, so the merge gate blocks it."},
+   "Marcus's cache would break \"Do not cache past 15 minutes\" too: a second definite breach, so the merge gate blocks it.", "blocked"},
   {"cache-ttl-10m", "Test: lower the reviewed TTL to 10m", "demo/review", "the cache TTL to 30 minutes", "the cache TTL to 10 minutes",
-   "The review's 30-minute TTL is the definite breach of the 15-minute rule; at 10 minutes it holds, so the gate clears."},
+   "The review's 30-minute TTL is the definite breach of the 15-minute rule; at 10 minutes it holds, so the gate clears.", "mergeable"},
   {"retract-skew", "Test: retract the skewed baseline caveat", "demo/ops", " However, the Metrics Pipeline baseline is skewed.", "",
-   "Only a caveat goes: Checkout Service's figures lose a discount, nothing is violated or resolved."},
+   "Only a caveat goes: Checkout Service's figures lose a discount, nothing is violated or resolved.", "mergeable"},
   {"billing-cycle", "Test: Legacy Billing depends on Report Tool", "demo/sre", "We decided to keep Legacy Billing", "Legacy Billing depends on Report Tool. We decided to keep Legacy Billing",
-   "Report Tool already depends on Legacy Billing, so this closes a cycle, and Report Tool is deprecated: a cycle and a stale dependency block the merge."},
+   "Report Tool already depends on Legacy Billing, so this closes a cycle, and Report Tool is deprecated: a cycle and a stale dependency block the merge.", "blocked"},
   {"ttft-breach", "Test: p99 TTFT of Llama Server at 270 ms", "infer/bench", "The p99 TTFT of Llama Server is 230 ms.", "The p99 TTFT of Llama Server is 270 ms.",
-   "270 ms is past the 250 ms p99 TTFT budget: a definite breach, so the merge gate blocks it (230 ms only ran short of headroom)."},
+   "270 ms is past the 250 ms p99 TTFT budget: a definite breach, so the merge gate blocks it (230 ms only ran short of headroom).", "blocked"},
   {"router-loop", "Test: Router Model trains on its own logs", "infer/loop", "Eval Pipeline retrains Llama Server nightly.",
    "Eval Pipeline retrains Llama Server nightly. Router Model feeds Router Logs. Router Logs feed Router Model.",
-   "Router Model's outputs feed back into it with no retraining cadence or version: an unbounded loop, which blocks the merge. The nightly Llama Server loop stays healthy."},
+   "Router Model's outputs feed back into it with no retraining cadence or version: an unbounded loop, which blocks the merge. The nightly Llama Server loop stays healthy.", "blocked"},
   {"scope-error-rate", "Test: scope sre's error rate to APAC", "demo/sre", "Error rate of Payment Gateway is 3%.", "Error rate of Payment Gateway is 3% in APAC.",
-   "sre's unscoped 3% may describe ops's EU traffic, an open conflict. Scoped to APAC it is a different region: a context difference, so the conflict resolves and the merge is clean."}};
+   "sre's unscoped 3% may describe ops's EU traffic, an open conflict. Scoped to APAC it is a different region: a context difference, so the conflict resolves and the merge is clean.", "mergeable"}};
 
 bool preset_source(const std::string& id, std::string& ref, std::string& text) {
   for (auto& p : kPresets) {
@@ -82,14 +83,17 @@ bool preset_source(const std::string& id, std::string& ref, std::string& text) {
   }
   return false;
 }
-// The presets as JSON, for the page: [{id, label, ref, text, expect}].
+// The presets as JSON, for the page: [{id, label, ref, text, expect, syn}]; syn is the preset as a .syn what-if (its edit).
 std::string presets_json() {
   std::string o = "[";
   for (size_t i = 0; i < sizeof kPresets / sizeof kPresets[0]; i++) {
     std::string ref, text;
     preset_source(kPresets[i].id, ref, text);
-    o += std::string(i ? "," : "") + "{\"id\":" + q(kPresets[i].id) + ",\"label\":" + q(kPresets[i].label) + ",\"ref\":" + q(ref) + ",\"text\":" + q(text) +
-         ",\"expect\":" + q(kPresets[i].expect) + "}";
+    const Preset& p = kPresets[i];
+    const std::string syn = "whatif " + syn_word(p.id) + " " + syn_quote(p.label) + "\n  edit " + syn_word(p.ref) + " " + syn_quote(p.from) + " -> " + syn_quote(p.to) +
+                            "\nexpect whatif " + syn_word(p.id) + " " + p.verdict + "\n";
+    o += std::string(i ? "," : "") + "{\"id\":" + q(p.id) + ",\"label\":" + q(p.label) + ",\"ref\":" + q(ref) + ",\"text\":" + q(text) +
+         ",\"expect\":" + q(p.expect) + ",\"syn\":" + q(syn) + "}";
   }
   return o + "]";
 }
@@ -645,6 +649,33 @@ std::vector<Case> cases() {
      "The nightly Llama Server loop was healthy and stays so.",
      {gate("false"), C("introduced", [](const J& r) { return map(at(r, "introduced"), [](const J& x) { return str(S(x, "type") + " " + S(x, "status")); }); }, "eq", "['feedback_loop unbounded']"),
       C("loop", [](const J& r) { return at(r, "introduced.0.entities"); }, "eq", "['Router Logs', 'Router Model']")});
+
+  // ---- Language: .syn programs checked on the demo, nothing stored (src/synlang.cpp) ----
+  auto sy = [&](const std::string& id, const std::string& question, const std::string& text, const std::string& why, std::vector<Check> checks) {
+    std::map<std::string, std::string> latest;  // what a what-if's edit edits: each demo source as it stands
+    for (size_t i = 0; i < kDemoCount; i++) latest[kDemoSources[i].ref] = kDemoSources[i].text;
+    std::string src = "{";
+    for (auto& kv : latest) src += (src.size() > 1 ? "," : "") + q(kv.first) + ":" + q(kv.second);
+    v.push_back({id, "Language", question, {"syn.check", "{\"text\":" + q(text) + ",\"sources\":" + src + "}}"}, why, std::move(checks)});
+  };
+  sy("syn-cap", "Written as .syn, what would a 20-minute cap on Checkout Service's cache TTL break?", "rule cache_TTL(\"Checkout Service\") <= 20 minutes\n",
+     "The line reads \"Cache TTL of Checkout Service must not exceed 20 minutes.\" (1200 s). The review's 30-minute TTL (1800 s) is past it: a definite "
+     "breach, so the merge gate would block the program. Marcus's 10-minute cache (600 s) is within it.",
+     {C("reading", [](const J& r) { return at(r, "statements.0.reading"); }, "eq", "'Cache TTL of Checkout Service must not exceed 20 minutes.'"),
+      C("merge gate", [](const J& r) { return at(r, "program.mergeable"); }, "eq", "false"),
+      C("breaks", [](const J& r) { return map(at(r, "rules.0.breaks"), [](const J& b) { return str(S(b, "certainty") + ": " + S(b, "statement.text")); }); }, "eq",
+        "['definite: We will set the cache TTL to 30 minutes for Checkout Service.']"),
+      C("holds", [](const J& r) { return map(at(r, "rules.0.holds"), [](const J& b) { return at(b, "statement.text"); }); }, "eq",
+        "['Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.']")});
+  {
+    std::string all = "program hypotheses\n";
+    for (auto& p : kPresets) all += "whatif " + syn_word(p.id) + " " + syn_quote(p.label) + "\n  edit " + syn_word(p.ref) + " " + syn_quote(p.from) + " -> " + syn_quote(p.to) + "\n";
+    sy("syn-hypotheses", "Written as .syn what-ifs, which of the one-click hypotheses would the merge gate block?", all,
+       "Each what-if edits its demo source on a fork of its own, as the counterfactual cases above do: the 30-minute cache, the billing cycle, the 270 ms "
+       "TTFT and the router's own-logs loop each bring in a blocking finding; the 10-minute TTL, the dropped caveat and the APAC scope bring in none.",
+       {C("verdicts", [](const J& r) { return map(at(r, "results.whatifs"), [](const J& w) { return str(S(w, "name") + (at(w, "mergeable").d ? " mergeable" : " blocked")); }); }, "eq",
+          "['cache-ttl-30m blocked', 'cache-ttl-10m mergeable', 'retract-skew mergeable', 'billing-cycle blocked', 'ttft-breach blocked', 'router-loop blocked', 'scope-error-rate mergeable']")});
+  }
 
   // ---- Inference: budgets, phases, trade-offs, cached state and loops, in the "inference" workspace ----
   ex("x-budget", "The p99 TTFT budget for Llama Server is 250 ms with 20% headroom.",

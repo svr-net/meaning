@@ -1082,6 +1082,63 @@ TEST("store: long FineWeb-Edu documents: stored as one program smaller than a 1.
   rm(d); rm(e); rm(f); rm(g); rm(h);
   std::remove((x + ".synprog").c_str());
 }
+TEST("store: .syn: a program of rules stored as any source, read line by line and cited at its lines; meaning-cli syn compile, check and templates") {
+  const std::string d = tmp("meaning-syn-"), file = d + "-checkout.syn", bad = d + "-bad.syn", cache = d + "-cache.txt";
+  OK(open(d), err());
+  std::map<std::string, std::string> text;
+  for (auto& s : demo_ingest()) { put(s[1], s[4]); text[s[1]] = s[4]; }
+  close();
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", d}); return cli_(a, in); };
+  const std::string prog = "program checkout\n# caps on the checkout path\nrule cache_TTL(\"Checkout Service\") <= 20 minutes\nrule latency(\"Checkout Service\") <= 300 ms\n"
+                           "whatif tighter\n  rule cache_TTL(\"Checkout Service\") <= 15 minutes\nexpect program mergeable\nexpect whatif tighter blocked\n";
+  write_file(file, prog);
+  // compile: each line as the analyzer reads it; no store is opened
+  Cli c = cli_({"syn", "compile", file});
+  EQN(c.rc, 0, c.err);
+  EQS(c.out, file + ": program checkout, workspace main\n3\trule\tCache TTL of Checkout Service must not exceed 20 minutes.\n"
+             "4\trule\tLatency of Checkout Service must not exceed 300 ms.\n5\twhatif tighter\n6\t  rule\tCache TTL of Checkout Service must not exceed 15 minutes.\n"
+             "7\texpect program mergeable\n8\texpect whatif tighter blocked\n");
+  EQS(cli_({"syn", "compile", "-"}, prog).out.substr(0, 40), "syn/checkout.syn: program checkout, work");
+  write_file(bad, "rule latency(svc) <= 3 ms\nbudget latency(\"X\") >= 3 ms\n");
+  Cli b = cli_({"syn", "compile", bad});
+  EQN(b.rc, 1);
+  OK(b.err.rfind(bad + ":1: unknown entity svc: declare it ", 0) == 0 && contains(b.err, "\n" + bad + ":2: a budget is a cap: write <="), b.err);
+  // check: before it is stored, the program would bring the reviewed 30-minute TTL's breach into the gate, so its expect fails
+  Cli k1 = C({"syn", "check", "--ref", "rules/checkout.syn", file});
+  EQN(k1.rc, 1);
+  const J j1 = parse(k1.out);
+  EQ(at(j1, "program.mergeable"), "false"); EQ(map(at(j1, "results.expects"), [](const J& x) { return at(x, "pass"); }), "[false, true]");
+  // stored as a source (its ref ends in .syn): its statements are the lines' readings, cited at their lines
+  EQN(C({"put", "rules/checkout.syn", file}).rc, 0);
+  const J g = parse(C({"get", "rules/checkout.syn"}).out);
+  EQ(map(at(g, "table.claims"), [](const J& s) { return arr({at(s, "provenance.line"), at(s, "provenance.offset"), at(s, "provenance.length")}); }), "[[3, 45, 48], [4, 94, 42]]");
+  EQS(prog.substr(45, 48), "rule cache_TTL(\"Checkout Service\") <= 20 minutes");
+  const J v = parse(C({"reason", "rule_violations"}).out);
+  EQ(map(filter(at(v, "violations"), [](const J& x) { return S(x, "rule.source_ref") == "rules/checkout.syn"; }), [](const J& x) { return arr({at(x, "certainty"), at(x, "rule.text"), at(x, "rule.provenance.line")}); }),
+     "[['definite', '" + token("Cache TTL of Checkout Service must not exceed 20 minutes.") + "', 3]]");  // the store holds its wording token
+  // checked again as what put would store (the ref it is stored at): nothing new comes in, so it passes
+  Cli k2 = C({"syn", "check", "--ref", "rules/checkout.syn", file});
+  EQN(k2.rc, 0, k2.out.substr(0, 400));
+  EQ(at(parse(k2.out), "program.introduced"), "[]");
+  // a what-if that edits a source needs its text (the store keeps none): --source REF=FILE
+  write_file(cache, text["demo/cache"]);
+  write_file(d + "-marcus.syn", "whatif marcus30\n  edit demo/cache \"a 10-minute Redis cache\" -> \"a 30-minute Redis cache\"\nexpect whatif marcus30 blocked\n");
+  Cli m0 = C({"syn", "check", d + "-marcus.syn"});
+  EQN(m0.rc, 1); OK(re(S(parse(m0.out), "issues.0.message"), "^edit demo/cache: its text was not given"), m0.out.substr(0, 300));
+  Cli m1 = C({"syn", "check", "--source", "demo/cache=" + cache, d + "-marcus.syn"});
+  EQN(m1.rc, 0, m1.out.substr(0, 400));
+  EQS(S(parse(m1.out), "ref"), d + "-marcus.syn");  // by default, the FILE's path
+  EQN(C({"syn", "check"}).rc, 2);
+  EQN(C({"syn", "check", "--source", "nofile", d + "-marcus.syn"}).rc, 2);
+  // templates: the rule builder's, as .syn programs
+  Cli t = cli_({"syn", "templates"});
+  EQN(t.rc, 0);
+  OK(contains(t.out, "# ttft-budget: p99 TTFT budget (Inference)\nworkspace inference\nbudget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%\n"), t.out);
+  OK(contains(t.out, "# throughput-floor: Decode throughput floor (Inference)\nworkspace inference\nrule decode_throughput(\"Llama Server\") > 1,000 tokens/s where phase = decode\n"), t.out);
+  rm(d);
+  for (auto& f : {file, bad, cache, d + "-marcus.syn"}) remove(f.c_str());
+}
+
 TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm and asm, demo, codecs") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog", file2 = d + "-prog2.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };

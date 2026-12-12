@@ -70,7 +70,7 @@ footer{font-size:14px;color:var(--mute)}
 <header class="band hero" id="top">
  <div class="wrap">
   <h1>Synprog code map</h1>
-  <p>A .synprog is compiled, written, read and run by one C++ unity build of 27,292 lines. Its heart is <code>src/synaptic.cpp</code>, 6,890 lines that hold the compiler, the wire codec, the reader and the VM.</p>
+  <p>A .synprog is compiled, written, read and run by one C++ unity build of 29,778 lines. Its heart is <code>src/synaptic.cpp</code>, 8,207 lines that hold the compiler, the wire codec, the reader and the VM.</p>
   <nav class="scroll" aria-label="Sections"><a href="#commit">One commit</a><a href="#read">Reading it back</a><a href="#inside">Inside synaptic.cpp</a><a href="#ops">Opcodes</a><a href="#wire">On the wire</a><a href="#files">Every file</a></nav>
   <figure style="margin:0">
    <div class="scroll">
@@ -311,23 +311,24 @@ strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128
 strip('body', [['strings', 'added to the symbol pool, 40-hex ids packed to 20 B', 4], ['ops', 'one opcode byte and its operands, until the body ends', 7, true]]);
 
 const F = [
- ['meaning.cpp', 1917, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
+ ['meaning.cpp', 1931, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
  ['actor.cpp', 429, 'Lock-free virtual-actor runtime: every parallel pass is one fused, claim-based launch.'],
- ['formats.cpp', 910, 'Tables, JSON, logs and diffs lowered to statements.'],
- ['reason.cpp', 5776, 'The reasoner: knowledge base, conflicts, supersessions, guardrails, audit.'],
- ['golden.cpp', 1188, 'The demo knowledge base the tests and the page reason over.'],
+ ['formats.cpp', 1511, 'Tables, JSON, logs and diffs lowered to statements.'],
+ ['reason.cpp', 5780, 'The reasoner: knowledge base, conflicts, supersessions, guardrails, audit.'],
+ ['golden.cpp', 1219, 'The demo knowledge base the tests and the page reason over.'],
+ ['synlang.cpp', 341, '.syn: rules, budgets, what-ifs and questions as source, compiled and checked on the knowledge (syn.compile, syn.check).'],
  ['record.cpp', 451, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
  ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
  ['qpu.cpp', 936, 'State-vector QPU simulator with CPU and WebGPU backends and exact parameters.'],
- ['qreason.cpp', 742, 'Every reasoner decision as a kernel on the QPU.'],
+ ['qreason.cpp', 744, 'Every reasoner decision as a kernel on the QPU.'],
  ['qpipe.cpp', 2367, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
  ['engine.cpp', 539, 'Engine modes: Classical, QPU Space and Parity.'],
  ['progcore.cpp', 851, 'Shared by the program: DEFLATE, CRC-32, FNV, the symbol pool, Ins, with_kb, exact decimals.', 1],
- ['synaptic.cpp', 6890, 'The .synprog compiler, wire codec, reader, VM and serving.', 1],
+ ['synaptic.cpp', 8207, 'The .synprog compiler, wire codec, reader, VM and serving.', 1],
  ['stream.cpp', 429, 'Streaming ingest in bounded memory.'],
- ['image.cpp', 500, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
- ['store.cpp', 2531, 'Git store on libgit2: a program per branch, shards, the chain, images.', 1],
- ['cli.cpp', 417, 'meaning-cli: the store and the reasoner from a shell.'],
+ ['image.cpp', 507, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
+ ['store.cpp', 2601, 'Git store on libgit2: a program per branch, shards, the chain, images.', 1],
+ ['cli.cpp', 516, 'meaning-cli: the store and the reasoner from a shell.'],
 ];
 const fmax = Math.max(...F.map(f => f[1]));
 document.getElementById('flist').innerHTML = F.map(([n, l, d, hot]) =>

@@ -91,9 +91,11 @@ What's missing:
 |---|---|---|---|
 | Binary | `.synprog` | yes | what the store keeps and the runtime loads |
 | Assembly | `.syna` | yes (step 1) | one op per line; the assembler round-trips it byte for byte |
-| Source | `.syn` | no | declarative: entities, statements, relations, rules, budgets, what-ifs, questions |
+| Source | `.syn` | yes (step 4) | declarative: entities, statements, relations, rules, budgets, what-ifs, questions, expects |
 
 ### A sketch of `.syn`
+
+The sketch that led to step 4. What was built is in [`.syn`, built](#syn-built-step-4); it has no `source … @ commit` blocks yet.
 
 ```
 program checkout @ main
@@ -143,7 +145,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 - **Prose stays a front end.** The analyzer compiles a document to `.syn` statements. Where a sentence fits a known predicate, it gets structural identity. Free prose that fits none keeps today's hashed skeleton, as a `text#hash` predicate.
 
 ### What it gives the product
-- **Rules, budgets and hypotheses as code.** The page's rule builder would emit `.syn`, and the CLI would compile it.
+- **Rules, budgets and hypotheses as code.** The page's rule builder emits `.syn`, and the CLI compiles and checks it (step 4).
 - **Readable diffs.** A branch's knowledge would show as text diffs in review, not as binary program diffs.
 - **A target for agents.** An LLM or a tool writes `.syn`, and the compiler checks it: the entities resolve, the units agree, the bounds parse, and the three strategies agree.
 - **Golden sets as programs.** `expect ask …` cases are checked when a program compiles.
@@ -153,7 +155,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 1. **Assembly** (done). `meaning-cli synprog disasm` prints a whole program as `.syna`, and `synprog asm` writes it back to the same bytes; the engine ops are `synprog.disasm` and `synprog.asm`. The assembled program is read and checked as any program is, and an operand the wire can't hold is refused at its line. Tested over the demo in every codec and with branches, formats 1 to 3, undeflated, stress, a store's own program and the 8 long FineWeb-Edu documents.
 2. **Split loading** (done). Format 5 writes each segment's statement tables in a frame of their own after it, and the store keeps that frame as a blob of its own (`synprog/<seq>.tab` beside `<seq>.seg`), so load and run reads only the circuits. Measured below.
 3. **Leaner tables** (done). Format 6 writes each tables frame as typed columns, reads each statement's id, span and confidence from its witness, and writes every hash 48 bits wide. The long documents' program is 0.77× the text (target: about 0.8×). Measured below.
-4. **`.syn` for what people already write:** rules, budgets, what-ifs and questions. The page's builder and the CLI emit and compile it.
+4. **`.syn` for what people already write** (done): rules, budgets, what-ifs and questions. The page's builder and the CLI emit, compile and check it. Described below.
 5. **Typed predicates and an entity schema.** Statements with structural identity; measure how much of the demo and the FineWeb corpora the analyzer can express this way, and the bytes it saves.
 6. **The analyzer emits `.syn`.** Programs keep structural statements wherever they fit, and hashed prose only where they don't.
 7. **Tooling:** an editor panel on the page with live parity, and a language server.
@@ -214,8 +216,76 @@ The tables frames are 41% smaller on the long documents and 37% on the short one
 
 Section 1 simulated ~352,400 B for the long documents with these changes; format 6 is 358,305 B, 1.7% more.
 
+### `.syn`, built (step 4)
+
+`.syn` is a source format the analyzer reads, as it reads Markdown, YAML or a CSV. A ref ending in `.syn`, or a first line `program NAME`, makes a source `.syn`. Each knowledge line becomes one statement:
+- **Its reading** is the sentence the rule builder would write: `rule latency("Checkout Service") <= 300 ms` reads *Latency of Checkout Service must not exceed 300 ms.*
+- **Its provenance** is the line: the source's ref, the line number, and the offset and length of its bytes (indent and comment left out).
+- **Its parts** come from the line, not from parsing the reading: entities, metric, bound, scope (`where`), relation, confidence (0.9 unless `conf` says otherwise) and an origin `{"syn": KIND}`.
+
+A line the compiler refuses states nothing. The record warns at that line (`syn_error`).
+
+```
+program checkout                   # @ WORKSPACE (or a `workspace` line) puts it in a workspace; main by default
+rule cache_TTL("Checkout Service") <= 20 minutes
+rule latency("Checkout Service") <= 300 ms
+
+whatif raise_ttl "Raise the reviewed TTL"
+  decide cache_TTL("Checkout Service") = 30 minutes
+whatif tighter "A 15-minute cap"
+  rule cache_TTL("Checkout Service") <= 15 minutes      # replaces the 20-minute cap: same kind, metric, entity, scope
+whatif no_cap
+  drop rule cache_TTL("Checkout Service") <= 20 minutes
+whatif marcus30
+  edit demo/cache "a 10-minute Redis cache" -> "a 30-minute Redis cache"
+
+ask "What depends on Ledger DB?"
+ask impact("Ledger DB").*.entity
+expect program blocked
+expect whatif raise_ttl blocked
+expect whatif no_cap mergeable
+expect whatif tighter.resolved.length = 1
+expect impact("Ledger DB").*.entity has ['Payment Gateway', "Checkout Service"]
+expect "What depends on Ledger DB?" has "Archive Job"
+expect rule_violations().count >= 4
+```
+
+**The lines.**
+
+| Line | States |
+|---|---|
+| `program NAME [@ WS]`, `workspace WS`, `date D` | the program's name, its workspace, the date its statements apply from |
+| `entity ID [: TYPE] "Name"` | a name later lines can use by its ID, with its type |
+| `rule M(E) <= \| >= \| < \| > QTY [where k = v, ...] [conf C]` | a cap or a floor (`rule E <= QTY` for no metric). The scope keys are region, env, phase and client |
+| `budget M(E) <= QTY [headroom H%]`, `floor M(E) >= QTY` | a budget, a minimum |
+| `claim M(E) = QTY`, `decide M(E) = QTY` | a figure, a decision |
+| `claim [not] PRED(A, B)` | a relation: depends_on, uses, calls, part_of, feeds and 9 more |
+| `whatif NAME ["label"]` and its indented lines | a hypothesis: lines added (a line with the same kind, metric, entity and scope replaces the program's), `drop LINE`, `edit REF "FROM" -> "TO"` |
+| `ask TARGET` | a question: `"..."` (op ask), an op `OP(args)` from a read-only allowlist, `whatif NAME` or `program`, each with a path (fields, `*`, indices, `length`) |
+| `expect [ask] TARGET CMP VALUE`, `expect whatif NAME mergeable\|blocked`, `expect program mergeable\|blocked` | a check: `= != < <= > >= has lacks` against a JSON or JS literal |
+
+**Checking a program** (op `syn.check`, `meaning-cli syn check`) runs it on a copy of the knowledge, in its workspace, and stores nothing:
+- **The program as a source.** It is added as a version of its ref, and the merge gate says what it would introduce or resolve.
+- **Each bound.** What it breaks (definite or possible) and what holds within it.
+- **Each what-if.** It runs on a fork of that copy, with the program's text rewritten by its lines and its edits made to the sources' texts. It gets the gate's verdict and the version's changes. The store keeps no text, so an `edit` needs its source's text from the caller (`--source REF=FILE`; the page passes the demo's).
+- **Each question** is answered, and each expect is compared.
+
+A program is ok when it has no problem and every expect holds; the CLI exits 1 otherwise. `syn.compile` (`meaning-cli syn compile FILE`) reads a program without the knowledge: each line's reading, and every problem as `FILE:LINE: message`.
+
+**Where it is written.**
+- **The rule builder** writes its rule as a `.syn` line (`rule.build` returns it as `syn`) and stores it at `rules/<slug>.syn`. Every template has its program (`rule.templates`, `meaning-cli syn templates`).
+- **The page** shows the line under the builder's preview and follows it in a `.syn` editor, where a program can also be written by hand, checked and stored.
+- **The hypotheses.** Each one-click hypothesis is a `whatif` that edits a demo source, with the verdict the gate gives (`presets`). *Hypotheses as .syn* checks all seven at once. The golden set's Language group checks a cap and the seven hypotheses.
+
+**Tested.**
+- **Engine** (7 tests). The lowering (readings, provenance, scope, relations, workspace, date); detection; 23 problems in a 26-line program, each at its line; every template and quoting case round-tripping through the builder; a check on the demo (10 expects pass, the one written to fail fails); the hypotheses against the counterfactual op; and questions answered in the program's workspace, outside an engine session's routing.
+- **Store and CLI.** A program stored with `put` and cited at its lines; its rule in `rule_violations`; `syn compile`, `syn check` before and after `put`, with and without `--source`, and `syn templates`.
+- **Page.** The builder's line, a problem at its line, and the seven hypotheses' expects.
+
+**Not yet.** A `.syn` statement is still stored as its reading's wording token. That makes it text-free only as prose is. Structural identity, where a statement *is* its predicate and arguments, is step 5.
+
 ### Open questions
 - How much prose fits a small predicate vocabulary? It's likely high for engineering text (the demo: services, metrics, budgets) and low for FineWeb-Edu. Step 5 measures it.
-- Is a hand-written statement's provenance its `.syn` file and line, with no source text at all? That changes what a citation means.
+- ~~Is a hand-written statement's provenance its `.syn` file and line?~~ Yes (step 4): a citation names the program's ref and the line that states it, with that line's offset and length.
 - Do we version the predicate vocabulary with the analyzer (the `analyzer` and `schema` metas), or per program?
 - How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?

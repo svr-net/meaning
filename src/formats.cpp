@@ -21,6 +21,7 @@ struct Piece {
   std::string section;  // "" a statement, "removed" a line a diff removes, "question" a question
   int supersedes = -1;  // a diff's update or retraction: the piece (a removed line) whose value it replaces
   const char* change = "";  // "override" or "retraction" when it supersedes one
+  double conf = -1;         // a .syn line's own confidence ("conf 0.7"); -1 the format's
 };
 
 // Byte offset -> 1-based line number.
@@ -180,6 +181,7 @@ void add_scope(Scope& sc, char dim, const std::string& value) {
 void merge_scope(Scope& into, const Scope& from) {
   auto m = [](std::string& f, const std::string& x) { if (!x.empty()) f = x; };
   m(into.time, from.time); m(into.region, from.region); m(into.env, from.env); m(into.client, from.client); m(into.pop, from.pop); m(into.cond, from.cond);
+  m(into.phase, from.phase);
 }
 
 // The statements of one structured value: a subject (the row's key; "" none), a column and its value (raw bytes [a, a + n),
@@ -908,3 +910,602 @@ void lower_diff(const std::string& raw, const LineIndex& li, std::vector<Piece>&
   }
   flush();
 }
+
+// ---- .syn: rules, budgets, figures, what-ifs and questions written as source (docs/synaptic-language.md, step 4) ----
+// A .syn source is read a line at a time. Each knowledge line is one statement: read as the sentence the rule builder would
+// word (its reading) and tied to the line's bytes (provenance: the .syn file and line), its entities named by the line (a
+// declared ID or a "quoted name"), its scope from its where clause. What-ifs, questions and checks state nothing: syn.check
+// runs them (src/synlang.cpp).
+//
+//   program NAME [@ WORKSPACE]         the program's name; @ puts its statements in a workspace, as `workspace` does
+//   workspace WORKSPACE
+//   date YYYY-MM-DD                     when its statements apply
+//   entity ID [: TYPE] "Name"           an entity the lines name by ID
+//   rule   METRIC(ENTITY) <= | >= | < | > QTY [where KEY = VALUE, ...] [conf C]    must not exceed, be at least, stay below, above
+//   rule   ENTITY <= QTY ...            a bound that names no metric ("Checkout Service must not exceed 300 ms.")
+//   budget METRIC(ENTITY) <= QTY [headroom H%] [where ...] [conf C]                 a cap worded as a budget
+//   floor  METRIC(ENTITY) >= QTY [where ...] [conf C]                               "The minimum METRIC for ENTITY is QTY."
+//   claim  METRIC(ENTITY) = QTY [where ...] [conf C]                                a figure
+//   claim  [not] PREDICATE(SUBJECT, OBJECT) [conf C]                                a relation: depends_on, uses, feeds, ...
+//   decide METRIC(ENTITY) = QTY [where ...] [conf C]                                a decision that sets a figure
+//   whatif NAME ["label"]               then indented lines: statements (one of the same kind, metric, entity and scope as
+//     ...                               a program line replaces it), drop STATEMENT, and edit REF "FROM" -> "TO"
+//   ask TARGET                          TARGET: "a question?", OP or OP(ARG, ...): a reasoning op that reads, never writes
+//   expect TARGET[.PATH] CMP VALUE      CMP: = != < <= > >= has lacks; VALUE a literal (3, "text", true, ["a", "b"])
+//   expect whatif NAME mergeable | blocked     expect program mergeable | blocked
+// METRIC is a word (cache_TTL reads "cache TTL") or "quoted"; QTY a number and its unit (300 ms, 99.9%, 1,000 tokens/s); KEY
+// region, env, phase or client. A TARGET's PATH picks a part of its answer (.answer, .introduced.length, .*.entity); whatif
+// NAME is that what-if's report, program the program's own. # starts a comment.
+struct SynTok { char k; std::string s; size_t a, b; };  // k: 'w' word, 's' "string", 'n' number, 'p' punctuation
+struct SynStmt {
+  std::string kind, metric, pred, ent, obj, op, value, unit, headroom;
+  Scope scope;
+  bool neg = false;
+  double conf = -1;
+  int line = 0;
+  size_t a = 0, b = 0;  // the statement's bytes: its line without indent or comment
+  std::string text, reading, key;
+  std::vector<std::pair<std::string, std::string>> names;  // display name, declared type
+};
+struct SynEdit { std::string ref, from, to; int line = 0; };
+struct SynWhatif { std::string name, label; int line = 0; std::vector<SynStmt> adds, drops; std::vector<SynEdit> edits; };
+// What an ask or an expect looks at: 'q' a question (op ask), 'o' a reasoning op and its tab-separated arguments, 'w' a what-if's
+// report, 'p' the program's own; path picks a part of the answer.
+struct SynTarget { char kind = 0; std::string op, arg, name; std::vector<std::string> path; };
+struct SynAsk { SynTarget t; int line = 0; std::string text; };
+struct SynExpect { SynTarget t; std::string cmp, want; int line = 0; std::string text; };
+struct SynIssue { int line = 0; size_t a = 0, b = 0; std::string msg; };
+struct SynProgram {
+  std::string name, workspace, date;
+  std::map<std::string, std::pair<std::string, std::string>> ents;  // ID -> display name, type
+  std::vector<std::string> head;  // the program, entity, workspace and date lines, as written
+  std::vector<SynStmt> stmts;
+  std::vector<SynWhatif> whatifs;
+  std::vector<SynAsk> asks;
+  std::vector<SynExpect> expects;
+  std::vector<SynIssue> issues;
+};
+
+// A bound in fields (the rule builder's), and the sentence the analyzer reads it from. bound: max (must not exceed), min (must be
+// at least), below (must stay below), above (must stay above), budget (a cap worded as a budget, with optional headroom) or
+// floor (a minimum, as "The minimum eval score for ... is ...").
+struct Bound { std::string entity, metric, bound, value, unit, region, env, phase, client, headroom; };
+std::string qty_words(const std::string& value, const std::string& unit) { return value + (unit.empty() ? "" : unit == "%" ? "%" : " " + unit); }
+std::string scope_words(const std::string& region, const std::string& env, const std::string& phase, const std::string& client) {
+  std::string s;
+  if (!region.empty()) s += " in " + region;
+  if (!env.empty()) s += " in " + env;
+  if (!phase.empty()) s += " during " + phase;
+  if (!client.empty()) s += " on " + client + " clients";
+  return s;
+}
+// A metric as a sentence's subject: "Latency", or "The p99 TTFT" when it leads with a statistic or an acronym (it keeps its case).
+std::string metric_subject(const std::string& metric) {
+  std::string m = metric.empty() ? "value" : metric, M = m;
+  if (!M.empty()) M[0] = (char)toupper((unsigned char)M[0]);
+  const bool lead = !metric.empty() && (islower((unsigned char)metric[0]) == 0 || (metric.size() > 1 && isdigit((unsigned char)metric[1])));
+  return lead ? "The " + m : M;
+}
+std::string bound_sentence(const Bound& b, std::vector<std::string>& issues) {
+  const std::string bound = b.bound.empty() ? "max" : b.bound;
+  if (b.entity.empty()) issues.push_back("Name the entity the rule bounds.");
+  if (b.metric.empty()) issues.push_back("Name the metric (latency, error rate, cache TTL, ...): without one the rule binds any figure in its unit, and only as a possible breach.");
+  if (b.value.empty() || b.value.find_first_of("0123456789") == std::string::npos) issues.push_back("Give the bound's value.");
+  const std::string qty = qty_words(b.value, b.unit), scope = scope_words(b.region, b.env, b.phase, b.client), m = b.metric.empty() ? "value" : b.metric;
+  if (bound == "budget") return "The " + m + " budget for " + b.entity + " is " + qty + (b.headroom.empty() ? "" : " with " + b.headroom + "% headroom") + scope + ".";
+  if (bound == "floor") return "The minimum " + m + " for " + b.entity + " is " + qty + scope + ".";
+  const char* verb = bound == "min" ? "must be at least" : bound == "below" ? "must stay below" : bound == "above" ? "must stay above" : "must not exceed";
+  if (bound != "max" && bound != "min" && bound != "below" && bound != "above") issues.push_back("Unknown bound \"" + bound + "\": using max (must not exceed).");
+  return (b.metric.empty() ? b.entity : metric_subject(b.metric) + " of " + b.entity) + " " + verb + " " + qty + scope + ".";
+}
+
+// The relations a .syn claim can state, with the words its reading uses (and their denial).
+struct SynRel { const char *pred, *verb, *denied; };
+const SynRel kSynRels[] = {
+    {"depends_on", "depends on", "does not depend on"}, {"supersedes", "supersedes", "does not supersede"}, {"part_of", "is part of", "is not part of"},
+    {"uses", "uses", "does not use"}, {"owns", "owns", "does not own"}, {"calls", "calls", "does not call"}, {"blocks", "blocks", "does not block"},
+    {"mitigates", "mitigates", "does not mitigate"}, {"constrains", "constrains", "does not constrain"}, {"contradicts", "contradicts", "does not contradict"},
+    {"measures", "measures", "does not measure"}, {"feeds", "feeds", "does not feed"},
+    {"reuses_state_from", "reuses state from", "does not reuse state from"}, {"invalidates_cache_of", "invalidates the cache of", "does not invalidate the cache of"}};
+const SynRel* syn_rel(const std::string& p) { for (auto& r : kSynRels) if (p == r.pred) return &r; return nullptr; }
+
+bool syn_word_char(unsigned char c) { return isalnum(c) || c == '_' || c == '-' || c == '.' || c == '/' || c >= 0x80; }
+// One line's tokens, up to a # outside a string. False (and err) on a string left open.
+bool syn_lex(const std::string& raw, size_t p, size_t e, std::vector<SynTok>& out, std::string& err, size_t& end) {
+  size_t i = p;
+  end = p;
+  while (i < e) {
+    const unsigned char c = (unsigned char)raw[i];
+    if (isspace(c)) { i++; continue; }
+    if (c == '#') break;
+    const size_t a = i;
+    if (c == '"' || c == '\'') {  // "a string", or 'one' as an expect's literal may write it
+      std::string s;
+      bool closed = false;
+      for (i++; i < e;) {
+        const char d = raw[i++];
+        if (d == '\\' && i < e) { const char x = raw[i++]; s += x == 'n' ? '\n' : x == 't' ? '\t' : x; continue; }
+        if (d == (char)c) { closed = true; break; }
+        s += d;
+      }
+      if (!closed) { err = "a string is not closed"; return false; }
+      out.push_back({'s', s, a, i});
+    } else if (isdigit(c) || (c == '-' && i + 1 < e && isdigit((unsigned char)raw[i + 1]))) {
+      for (i++; i < e; i++) {
+        if (isdigit((unsigned char)raw[i])) continue;
+        if (raw[i] == '.' && i + 1 < e && isdigit((unsigned char)raw[i + 1])) continue;
+        // a thousands separator: a comma and three digits ("1,000"), not an argument list's "3,4"
+        if (raw[i] == ',' && i + 3 < e && isdigit((unsigned char)raw[i + 1]) && isdigit((unsigned char)raw[i + 2]) && isdigit((unsigned char)raw[i + 3]) &&
+            (i + 4 >= e || !isdigit((unsigned char)raw[i + 4]))) { i += 3; continue; }
+        break;
+      }
+      out.push_back({'n', raw.substr(a, i - a), a, i});
+    } else if (isalpha(c) || c == '_' || c >= 0x80) {
+      while (i < e && syn_word_char((unsigned char)raw[i])) i++;
+      out.push_back({'w', raw.substr(a, i - a), a, i});
+    } else {
+      static const char* two[] = {"<=", ">=", "!=", "==", "->"};
+      std::string pu(1, (char)c);
+      for (const char* t : two) if (i + 1 < e && raw[i] == t[0] && raw[i + 1] == t[1]) pu = t;
+      if (pu.size() == 1 && !strchr("(),:=<>@%*.[]{}", c)) { err = std::string("unexpected \"") + (char)c + "\""; return false; }
+      i += pu.size();
+      out.push_back({'p', pu, a, i});
+    }
+    end = i;
+  }
+  return true;
+}
+
+// A .syn source: a ref ending in .syn, or text whose first line (past comments) is a `program` line.
+bool syn_source(const std::string& raw, const std::string& ref) {
+  if (ref.size() > 4 && ref.compare(ref.size() - 4, 4, ".syn") == 0) return true;
+  for (size_t p = 0; p < raw.size();) {
+    const size_t e = std::min(raw.find('\n', p), raw.size());
+    size_t i = p;
+    while (i < e && isspace((unsigned char)raw[i])) i++;
+    if (i < e && raw[i] != '#') {
+      std::vector<SynTok> t;
+      std::string err;
+      size_t end;
+      return raw.compare(i, 8, "program ") == 0 && syn_lex(raw, i, e, t, err, end) && t.size() >= 2 && (t[1].k == 'w' || t[1].k == 's') &&
+             (t.size() == 2 || (t.size() == 4 && t[2].s == "@" && (t[3].k == 'w' || t[3].k == 's')));
+    }
+    p = e + 1;
+  }
+  return false;
+}
+
+namespace synparse {
+struct Cur {
+  const std::vector<SynTok>& t;
+  size_t i = 0;
+  std::string err;
+  bool end() const { return i >= t.size(); }
+  const SynTok* peek() const { return end() ? nullptr : &t[i]; }
+  bool punct(const char* p) { if (!end() && t[i].k == 'p' && t[i].s == p) { i++; return true; } return false; }
+  bool word(const char* w) { if (!end() && t[i].k == 'w' && t[i].s == w) { i++; return true; } return false; }
+  bool fail(const std::string& m) { if (err.empty()) err = m; return false; }
+  std::string near() const { return end() ? "the end of the line" : "\"" + t[i].s + "\""; }
+};
+bool keyword(const std::string& w) { return w == "where" || w == "headroom" || w == "conf"; }
+std::string metric_name(const std::string& w) { std::string m = w; for (auto& c : m) if (c == '_') c = ' '; return m; }
+// An entity: a declared ID, or a "quoted name".
+bool entity(Cur& c, const SynProgram& P, std::string& name, std::string& type) {
+  const SynTok* k = c.peek();
+  if (!k || (k->k != 'w' && k->k != 's')) return c.fail("expected an entity (a declared ID or a \"quoted name\") at " + c.near());
+  c.i++;
+  if (k->k == 's') { name = trim(k->s); type = ""; if (name.empty()) return c.fail("an entity's name is empty"); return true; }
+  auto it = P.ents.find(k->s);
+  if (it == P.ents.end()) return c.fail("unknown entity " + k->s + ": declare it (entity " + k->s + " \"Name\") or write its name in quotes");
+  name = it->second.first; type = it->second.second;
+  return true;
+}
+std::string norm_ws(std::string v) { v = lower(trim(v)); for (auto& ch : v) if (isspace((unsigned char)ch) || ch == ':') ch = '-'; return v; }
+// A statement line (its keyword already read): rule, budget, floor, claim or decide.
+bool statement(Cur& c, const SynProgram& P, SynStmt& s) {
+  if (s.kind == "claim" && c.word("not")) s.neg = true;
+  const SynTok* n = c.peek();
+  if (!n || (n->k != 'w' && n->k != 's')) return c.fail("expected a metric and its entity, as latency(checkout_service), at " + c.near());
+  std::vector<std::pair<std::string, std::string>> args;
+  if (c.i + 1 < c.t.size() && c.t[c.i + 1].k == 'p' && c.t[c.i + 1].s == "(") {
+    c.i += 2;
+    const std::string name = n->k == 's' ? trim(n->s) : n->s;
+    for (;;) {
+      std::string en, ty;
+      if (!entity(c, P, en, ty)) return false;
+      args.push_back({en, ty});
+      if (c.punct(",")) continue;
+      if (c.punct(")")) break;
+      return c.fail("expected , or ) at " + c.near());
+    }
+    if (args.size() == 2) {
+      const SynRel* r = syn_rel(name);
+      if (s.kind != "claim") return c.fail("a relation is stated with claim, not " + s.kind);
+      if (!r) {
+        std::string known;
+        for (auto& x : kSynRels) known += std::string(known.empty() ? "" : ", ") + x.pred;
+        return c.fail("unknown relation " + name + " (" + known + ")");
+      }
+      s.pred = r->pred; s.ent = args[0].first; s.obj = args[1].first;
+      s.names = args;
+    } else if (args.size() == 1) {
+      if (s.neg) return c.fail("not denies a relation (claim not depends_on(a, b)); a figure is stated as it is");
+      s.metric = n->k == 's' ? name : metric_name(name);
+      if (s.metric.empty()) return c.fail("the metric is empty");
+      s.ent = args[0].first;
+      s.names = args;
+    } else return c.fail("a metric names one entity, a relation two");
+  } else {
+    // A rule with no metric: "rule checkout_service <= 300 ms".
+    if (s.kind != "rule") return c.fail("expected METRIC(ENTITY) after " + s.kind + " at " + c.near());
+    std::string en, ty;
+    if (!entity(c, P, en, ty)) return false;
+    s.ent = en;
+    s.names = {{en, ty}};
+  }
+  if (!s.pred.empty()) {
+    if (!c.end() && !(c.peek()->k == 'w' && c.peek()->s == "conf")) return c.fail("a relation takes no value: unexpected " + c.near());
+  } else {
+    const SynTok* o = c.peek();
+    if (!o || o->k != 'p' || (o->s != "<=" && o->s != ">=" && o->s != "<" && o->s != ">" && o->s != "=" && o->s != "=="))
+      return c.fail("expected a comparison (<=, >=, <, >, =) at " + c.near());
+    s.op = o->s == "==" ? "=" : o->s;
+    c.i++;
+    if (s.kind == "rule" && s.op == "=") return c.fail("a rule bounds a figure: write <=, >=, < or >");
+    if (s.kind == "budget" && s.op != "<=") return c.fail("a budget is a cap: write <=");
+    if (s.kind == "floor" && s.op != ">=") return c.fail("a floor is a minimum: write >=");
+    if ((s.kind == "claim" || s.kind == "decide") && s.op != "=") return c.fail(s.kind + " states a figure: write =, or state a bound with rule");
+    const SynTok* v = c.peek();
+    if (!v || v->k != 'n') return c.fail("expected a number at " + c.near());
+    s.value = v->s;
+    c.i++;
+    if (c.punct("%")) s.unit = "%";
+    else if (!c.end() && c.peek()->k == 's') { s.unit = trim(c.peek()->s); c.i++; }
+    else {
+      std::string u;
+      while (!c.end() && c.peek()->k == 'w' && !keyword(c.peek()->s)) { u += (u.empty() ? "" : " ") + c.peek()->s; c.i++; }
+      s.unit = u;
+    }
+  }
+  while (!c.end()) {
+    if (c.word("headroom")) {
+      if (s.kind != "budget") return c.fail("headroom belongs to a budget");
+      const SynTok* v = c.peek();
+      if (!v || v->k != 'n') return c.fail("expected the headroom's percent, as headroom 10%");
+      s.headroom = v->s;
+      c.i++;
+      c.punct("%");
+    } else if (c.word("where")) {
+      if (!s.pred.empty()) return c.fail("a relation takes no scope");
+      for (;;) {
+        const SynTok* k = c.peek();
+        if (!k || k->k != 'w') return c.fail("expected a scope key (region, env, phase or client) at " + c.near());
+        const std::string key = k->s;
+        c.i++;
+        if (!c.punct("=") && !c.punct("==")) return c.fail("expected = after " + key);
+        const SynTok* v = c.peek();
+        if (!v || (v->k != 'w' && v->k != 's' && v->k != 'n')) return c.fail("expected a value for " + key);
+        c.i++;
+        const std::string val = trim(v->s);
+        if (key == "region") s.scope.region = val;
+        else if (key == "env") s.scope.env = val;
+        else if (key == "phase") s.scope.phase = val;
+        else if (key == "client") s.scope.client = val;
+        else return c.fail("unknown scope key " + key + " (region, env, phase or client)");
+        if (!c.punct(",")) break;
+      }
+    } else if (c.word("conf")) {
+      const SynTok* v = c.peek();
+      if (!v || v->k != 'n') return c.fail("expected a confidence from 0 to 1");
+      s.conf = atof(v->s.c_str());
+      c.i++;
+      if (s.conf < 0 || s.conf > 1) return c.fail("a confidence is from 0 to 1");
+    } else return c.fail("unexpected " + c.near());
+  }
+  // The reading, worded as the rule builder words it, and the key a what-if's line replaces it by.
+  const std::string sc = scope_words(s.scope.region, s.scope.env, s.scope.phase, s.scope.client);
+  if (!s.pred.empty()) {
+    const SynRel* r = syn_rel(s.pred);
+    s.reading = s.ent + " " + (s.neg ? r->denied : r->verb) + " " + s.obj + ".";
+    s.key = "rel|" + s.pred + "|" + lower(s.ent) + "|" + lower(s.obj);
+  } else {
+    std::vector<std::string> ignored;
+    if (s.kind == "claim") s.reading = metric_subject(s.metric) + " of " + s.ent + " is " + qty_words(s.value, s.unit) + sc + ".";
+    else if (s.kind == "decide") s.reading = "We decided to set the " + s.metric + " of " + s.ent + " to " + qty_words(s.value, s.unit) + sc + ".";
+    else {
+      Bound b{s.ent, s.metric, s.kind == "budget" ? "budget" : s.kind == "floor" ? "floor" : s.op == "<=" ? "max" : s.op == ">=" ? "min" : s.op == "<" ? "below" : "above",
+              s.value, s.unit, s.scope.region, s.scope.env, s.scope.phase, s.scope.client, s.headroom};
+      s.reading = bound_sentence(b, ignored);
+    }
+    const char* cls = s.kind == "claim" || s.kind == "decide" ? "value" : s.kind == "floor" || s.op == ">=" || s.op == ">" ? "floor" : "cap";
+    s.key = std::string(cls) + "|" + lower(s.metric) + "|" + lower(s.ent) + "|" + lower(s.scope.region) + "|" + lower(s.scope.env) + "|" + lower(s.scope.phase) + "|" + lower(s.scope.client);
+  }
+  return true;
+}
+// An ask's or an expect's target, and the path into its answer.
+bool path(Cur& c, std::vector<std::string>& out) {
+  while (c.punct(".")) {
+    const SynTok* k = c.peek();
+    if (!k || (k->k != 'w' && k->k != 'n' && !(k->k == 'p' && k->s == "*"))) return c.fail("expected a field after .");
+    c.i++;
+    size_t a = 0;
+    const std::string w = k->s;
+    for (size_t b; (b = w.find('.', a)) != std::string::npos; a = b + 1) out.push_back(w.substr(a, b - a));
+    out.push_back(w.substr(a));
+  }
+  return true;
+}
+bool target(Cur& c, const SynProgram& P, SynTarget& t) {
+  const SynTok* k = c.peek();
+  if (!k) return c.fail("expected a question, an op or a what-if");
+  if (k->k == 's') {
+    c.i++;
+    t.kind = 'q'; t.op = "ask"; t.arg = k->s;
+    if (trim(k->s).empty()) return c.fail("the question is empty");
+    return path(c, t.path);
+  }
+  if (k->k != 'w') return c.fail("expected a question, an op or a what-if at " + c.near());
+  c.i++;
+  auto split_path = [&](const std::string& w, std::string& head) {
+    const size_t d = w.find('.');
+    head = w.substr(0, d);
+    for (size_t a = d; a != std::string::npos;) {
+      const size_t b = w.find('.', a + 1);
+      t.path.push_back(w.substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1));
+      a = b;
+    }
+  };
+  if (k->s == "whatif") {
+    const SynTok* n = c.peek();
+    if (!n || n->k != 'w') return c.fail("expected a what-if's name after whatif");
+    c.i++;
+    t.kind = 'w';
+    split_path(n->s, t.name);
+    return path(c, t.path);
+  }
+  if (k->s == "program" || k->s.rfind("program.", 0) == 0) {
+    std::string h;
+    t.kind = 'p';
+    split_path(k->s, h);
+    return path(c, t.path);
+  }
+  t.kind = 'o'; t.op = k->s;
+  if (!c.punct("(")) return true;  // a bare op: no arguments, no path
+  std::vector<std::string> args;
+  if (!c.punct(")"))
+    for (;;) {
+      const SynTok* a = c.peek();
+      if (!a) return c.fail("expected an argument or )");
+      if (a->k == 'w') { std::string en, ty; if (!entity(c, P, en, ty)) return false; args.push_back(en); }
+      else if (a->k == 's' || a->k == 'n') { args.push_back(a->s); c.i++; }
+      else return c.fail("expected an argument at " + c.near());
+      if (c.punct(",")) continue;
+      if (c.punct(")")) break;
+      return c.fail("expected , or ) at " + c.near());
+    }
+  for (size_t i = 0; i < args.size(); i++) t.arg += (i ? "\t" : "") + args[i];
+  return path(c, t.path);
+}
+}  // namespace synparse
+
+// The whole program: every line read, every problem kept with its line (a line with a problem states nothing).
+SynProgram syn_parse(const std::string& raw) {
+  using namespace synparse;
+  SynProgram P;
+  SynWhatif* block = nullptr;
+  int no = 0;
+  for (size_t p = 0; p <= raw.size(); p++) {
+    const size_t e = std::min(raw.find('\n', p), raw.size());
+    no++;
+    const size_t line_start = p;
+    p = e;
+    std::vector<SynTok> t;
+    std::string err;
+    size_t end = line_start;
+    const bool lexed = syn_lex(raw, line_start, e, t, err, end);
+    size_t first = line_start;
+    while (first < e && isspace((unsigned char)raw[first])) first++;
+    auto issue = [&](const std::string& m) { P.issues.push_back({no, first, std::max(first, lexed ? end : e), m}); };
+    if (!lexed) { issue(err); continue; }
+    if (t.empty()) continue;  // blank or a comment
+    const bool indented = first > line_start && (raw[line_start] == ' ' || raw[line_start] == '\t');
+    if (!indented) block = nullptr;
+    const std::string text = raw.substr(first, end - first);
+    const std::string kw = t[0].k == 'w' ? t[0].s : "";
+    Cur c{t, 1, ""};
+    auto done = [&]() { if (c.err.empty() && !c.end()) c.fail("unexpected " + c.near()); if (!c.err.empty()) { issue(c.err); return false; } return true; };
+    if (indented && !block) { issue("an indented line belongs to a whatif block"); continue; }
+    if (block) {
+      if (kw == "edit") {
+        SynEdit ed;
+        ed.line = no;
+        const SynTok* r = c.peek();
+        if (!r || (r->k != 'w' && r->k != 's')) { issue("expected a source ref after edit"); continue; }
+        ed.ref = r->s; c.i++;
+        const SynTok* f = c.peek();
+        if (!f || f->k != 's' || f->s.empty()) { issue("expected the \"text\" to replace"); continue; }
+        ed.from = f->s; c.i++;
+        if (!c.punct("->")) { issue("expected -> after the text to replace"); continue; }
+        const SynTok* to = c.peek();
+        if (!to || to->k != 's') { issue("expected the \"text\" to put in its place (\"\" removes it)"); continue; }
+        ed.to = to->s; c.i++;
+        if (done()) block->edits.push_back(ed);
+        continue;
+      }
+      const bool drop = kw == "drop";
+      std::string k = kw;
+      if (drop) { const SynTok* x = c.peek(); k = x && x->k == 'w' ? x->s : ""; c.i++; }
+      if (k != "rule" && k != "budget" && k != "floor" && k != "claim" && k != "decide") {
+        issue(drop ? "drop takes a statement, as written in the program" : "a whatif line is a statement, drop STATEMENT or edit REF \"FROM\" -> \"TO\"");
+        continue;
+      }
+      SynStmt s;
+      s.kind = k; s.line = no; s.a = first; s.b = end; s.text = drop ? trim(raw.substr(t[1].a, end - t[1].a)) : text;
+      statement(c, P, s);
+      if (done()) (drop ? block->drops : block->adds).push_back(s);
+      continue;
+    }
+    if (kw == "program") {
+      const SynTok* n = c.peek();
+      if (!n || (n->k != 'w' && n->k != 's')) { issue("expected the program's name"); continue; }
+      if (!P.name.empty()) { issue("a source has one program line"); continue; }
+      c.i++;
+      P.name = n->s;
+      if (c.punct("@")) {
+        const SynTok* w = c.peek();
+        if (!w || (w->k != 'w' && w->k != 's')) { issue("expected a workspace after @"); continue; }
+        c.i++;
+        P.workspace = norm_ws(w->s);
+      }
+      if (done()) P.head.push_back(text);
+    } else if (kw == "workspace") {
+      const SynTok* w = c.peek();
+      if (!w || (w->k != 'w' && w->k != 's')) { issue("expected a workspace name"); continue; }
+      c.i++;
+      P.workspace = norm_ws(w->s);
+      if (done()) P.head.push_back(text);
+    } else if (kw == "date") {
+      std::string d = trim(raw.substr(t[0].b, end - t[0].b));
+      if (d.size() >= 2 && d.front() == '"' && d.back() == '"') d = d.substr(1, d.size() - 2);
+      if (d.empty()) { issue("expected a date, as date 2025-03-01"); continue; }
+      P.date = d;
+      P.head.push_back(text);
+    } else if (kw == "entity") {
+      const SynTok* id = c.peek();
+      if (!id || id->k != 'w') { issue("expected an entity ID"); continue; }
+      c.i++;
+      std::string type;
+      if (c.punct(":")) {
+        const SynTok* ty = c.peek();
+        if (!ty || ty->k != 'w') { issue("expected a type after :"); continue; }
+        type = ty->s; c.i++;
+      }
+      const SynTok* nm = c.peek();
+      if (!nm || nm->k != 's' || trim(nm->s).empty()) { issue("expected the entity's \"Name\""); continue; }
+      c.i++;
+      if (P.ents.count(id->s)) { issue("entity " + id->s + " is already declared"); continue; }
+      if (done()) { P.ents[id->s] = {trim(nm->s), type}; P.head.push_back(text); }
+    } else if (kw == "rule" || kw == "budget" || kw == "floor" || kw == "claim" || kw == "decide") {
+      SynStmt s;
+      s.kind = kw; s.line = no; s.a = first; s.b = end; s.text = text;
+      statement(c, P, s);
+      if (done()) P.stmts.push_back(s);
+    } else if (kw == "whatif") {
+      const SynTok* n = c.peek();
+      if (!n || n->k != 'w') { issue("expected the what-if's name"); continue; }
+      c.i++;
+      SynWhatif w;
+      w.name = n->s; w.line = no;
+      if (w.name.find('.') != std::string::npos) { issue("a what-if's name has no ."); continue; }
+      if (!c.end() && c.peek()->k == 's') { w.label = c.peek()->s; c.i++; }
+      bool dup = false;
+      for (auto& x : P.whatifs) dup |= x.name == w.name;
+      if (dup) { issue("whatif " + w.name + " is already defined"); continue; }
+      if (!done()) continue;
+      P.whatifs.push_back(w);
+      block = &P.whatifs.back();
+    } else if (kw == "ask") {
+      SynAsk a;
+      a.line = no; a.text = text;
+      target(c, P, a.t);
+      if (done()) P.asks.push_back(a);
+    } else if (kw == "expect") {
+      SynExpect x;
+      x.line = no; x.text = text;
+      c.word("ask");
+      if (!target(c, P, x.t)) { done(); continue; }
+      if ((x.t.kind == 'w' || x.t.kind == 'p') && x.t.path.empty() && (c.word("mergeable") || c.word("blocked"))) {
+        x.t.path = {"mergeable"}; x.cmp = "="; x.want = t[c.i - 1].s == "mergeable" ? "true" : "false";
+        if (done()) P.expects.push_back(x);
+        continue;
+      }
+      const SynTok* k = c.peek();
+      if (!k || !((k->k == 'p' && (k->s == "=" || k->s == "==" || k->s == "!=" || k->s == "<" || k->s == "<=" || k->s == ">" || k->s == ">=")) ||
+                  (k->k == 'w' && (k->s == "has" || k->s == "lacks")))) {
+        issue("expected a comparison (= != < <= > >= has lacks) at " + c.near());
+        continue;
+      }
+      x.cmp = k->s == "==" ? "=" : k->s;
+      c.i++;
+      if (c.end()) { issue("expected the value to compare with"); continue; }
+      x.want = trim(raw.substr(t[c.i].a, end - t[c.i].a));
+      P.expects.push_back(x);
+    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, whatif, ask or expect");
+  }
+  return P;
+}
+
+// The program's statements, for the analyzer: each line's reading tied to its bytes, its entities and scope from the line.
+void lower_syn(const SynProgram& P, std::vector<Piece>& out) {
+  for (auto& s : P.stmts) {
+    Piece pc;
+    pc.s = Sentence{s.reading, s.line, s.a, s.b - s.a};
+    pc.names = s.names;
+    pc.structural = true;
+    pc.origin = "{\"syn\":" + jstr(s.kind) + "}";
+    if (!s.pred.empty()) {
+      for (auto& r : RELS) if (r.pred == s.pred && !r.passive) { pc.rel.rel = &r; break; }
+      if (!pc.rel.rel) for (auto& r : RELS) if (r.pred == s.pred) { pc.rel.rel = &r; break; }
+      pc.rel.subj = s.ent; pc.rel.obj = s.obj;
+      pc.rel.negation = s.neg ? negation_of(lower(s.reading)) : nullptr;
+      if (s.neg && !pc.rel.negation) pc.rel.negation = "not";
+    }
+    pc.scope = s.scope;
+    pc.has_scope = !s.scope.region.empty() || !s.scope.env.empty() || !s.scope.phase.empty() || !s.scope.client.empty();
+    pc.conf = s.conf;
+    out.push_back(pc);
+  }
+}
+
+// ---- .syn written from fields (the rule builder's, a preset's) ----
+std::string syn_quote(const std::string& s) {
+  std::string o = "\"";
+  for (char c : s) {
+    if (c == '\n') { o += "\\n"; continue; }
+    if (c == '\t') { o += "\\t"; continue; }
+    if (c == '"' || c == '\\') o += '\\';
+    o += c;
+  }
+  return o + "\"";
+}
+// A value as one word when it reads back as one (EU, decode, demo/cache), else "quoted".
+std::string syn_word(const std::string& s) {
+  bool ok = !s.empty() && (isalpha((unsigned char)s[0]) || s[0] == '_' || (unsigned char)s[0] >= 0x80);
+  for (unsigned char c : s) ok = ok && syn_word_char(c);
+  return ok && !synparse::keyword(s) ? s : syn_quote(s);
+}
+// A metric: its words joined by underscores ("cache TTL" is cache_TTL), "quoted" when that would not read back the same.
+std::string syn_metric(const std::string& m) {
+  std::string w = m;
+  for (auto& c : w) if (c == ' ') c = '_';
+  const bool plain = m.find('_') == std::string::npos && m.find("  ") == std::string::npos && !m.empty() && m.front() != ' ' && m.back() != ' ';
+  const std::string word = syn_word(w);
+  return plain && word == w ? w : syn_quote(m);
+}
+std::string syn_qty(const std::string& value, const std::string& unit) {
+  if (unit.empty()) return value;
+  if (unit == "%") return value + "%";
+  bool words = true;
+  size_t a = 0;
+  for (size_t b; a <= unit.size(); a = b + 1) {
+    b = std::min(unit.find(' ', a), unit.size());
+    const std::string w = unit.substr(a, b - a);
+    words = words && !w.empty() && syn_word(w) == w;
+  }
+  return value + " " + (words ? unit : syn_quote(unit));
+}
+// A bound's .syn line: rule, budget or floor, with its scope and headroom.
+std::string bound_syn(const Bound& b) {
+  const std::string bound = b.bound.empty() ? "max" : b.bound;
+  const std::string kind = bound == "budget" ? "budget" : bound == "floor" ? "floor" : "rule";
+  const char* op = bound == "min" || bound == "floor" ? ">=" : bound == "below" ? "<" : bound == "above" ? ">" : "<=";
+  const std::string metric = b.metric.empty() && kind != "rule" ? "value" : b.metric;
+  std::string o = kind + " " + (metric.empty() ? syn_quote(b.entity) : syn_metric(metric) + "(" + syn_quote(b.entity) + ")") + " " + op + " " + syn_qty(b.value, b.unit);
+  if (kind == "budget" && !b.headroom.empty()) o += " headroom " + b.headroom + "%";
+  std::string w;
+  for (auto [k, v] : {std::pair<const char*, const std::string*>{"region", &b.region}, {"env", &b.env}, {"phase", &b.phase}, {"client", &b.client}})
+    if (!v->empty()) w += std::string(w.empty() ? " where " : ", ") + k + " = " + syn_word(*v);
+  return o + w;
+}
+// A program of one bound: its workspace line (outside main), then the bound.
+std::string bound_program(const Bound& b, const std::string& ws) { return (ws.empty() || ws == "main" ? "" : "workspace " + syn_word(ws) + "\n") + bound_syn(b) + "\n"; }

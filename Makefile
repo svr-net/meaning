@@ -1,14 +1,14 @@
 # Native builds and tests (g++). The same C++ suites also build to WebAssembly (build.sh) and run in Chromium (tests/driver).
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
-ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp
+ENGINE = src/meaning.cpp src/formats.cpp src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp
 .PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites
 # The store suite links libgit2 built natively (the Dockerfile's options, without emscripten): LIBGIT2 is its install prefix.
 LIBGIT2 ?= /opt/libgit2
 native: build/meaning
 build/meaning: $(ENGINE)
 	mkdir -p build && $(CXX) $(CXXFLAGS) -DMEANING_MAIN src/meaning.cpp -o $@
-build/run: $(ENGINE) tests/run.cpp tests/check.hpp tests/analyzer_test.cpp tests/reason_test.cpp tests/golden_test.cpp tests/corpus_test.cpp tests/record_qpu_test.cpp tests/qreason_test.cpp tests/qpipe_test.cpp tests/engine_test.cpp tests/synaptic_test.cpp tests/large_test.cpp tests/stream_test.cpp tests/docs.hpp
+build/run: $(ENGINE) tests/run.cpp tests/check.hpp tests/analyzer_test.cpp tests/reason_test.cpp tests/golden_test.cpp tests/corpus_test.cpp tests/record_qpu_test.cpp tests/qreason_test.cpp tests/qpipe_test.cpp tests/engine_test.cpp tests/synaptic_test.cpp tests/large_test.cpp tests/stream_test.cpp tests/synlang_test.cpp tests/docs.hpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/run.cpp -o $@
 build/bench: $(ENGINE) tests/bench.cpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/bench.cpp -o $@

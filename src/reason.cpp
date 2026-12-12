@@ -697,6 +697,7 @@ std::string edge_text(const Edge& e) {
 
 KB g_kb, g_fork;
 bool g_has_fork = false;
+KB* g_on = nullptr;  // syn.check (src/synlang.cpp): the knowledge its questions run on, outside any engine session
 
 std::string ck(const std::string& ctx, const std::string& k) { return ctx + "\x1f" + k; }
 std::string ws_of(const KB& kb, const std::string& ctx) { auto it = kb.ctx_ws.find(ctx); return it == kb.ctx_ws.end() ? "main" : it->second; }
@@ -2813,15 +2814,16 @@ std::string rule_violations_json(KB& kb, const std::string& ent_arg) {
   return "{\"violations\":" + arr(o) + ",\"count\":" + std::to_string(o.size()) + ",\"definite\":" + std::to_string(definite) + "}";
 }
 
-// ---- rule / budget builder: a constraint from fields, worded so the analyzer reads it as a bound, previewed on the KB ----
-// rule.templates lists starting points (SLA latency, error rate, availability, cache TTL, retention cap, inference budgets).
-// rule.build takes the fields as a JSON object {entity, metric, bound, value, unit, region, env, phase, client, headroom} and
-// returns the sentence, how the analyzer reads it (attribute, comparator, base value and unit, scope, budget), whether that
+// ---- rule / budget builder: a constraint from fields, written as .syn, read as a bound, previewed on the KB ----
+// rule.templates lists starting points (SLA latency, error rate, availability, cache TTL, retention cap, inference budgets),
+// each with its .syn program. rule.build takes the fields as a JSON object {entity, metric, bound, value, unit, region, env,
+// phase, client, headroom} and returns its .syn line and program (`source`, stored as rules/<slug>.syn), the sentence the
+// analyzer reads the line as (`text`), how it reads it (attribute, comparator, base value and unit, scope, budget), whether that
 // is a bound the checker can hold figures to, and what the rule would do to the current statements of the active workspace:
 // which it breaks (definite or possible) and which it holds, plus the rules already bounding the same thing. Nothing is
 // stored: the preview runs on a copy of the KB. bound: max (must not exceed), min (must be at least), below (must stay
 // below), above (must stay above), budget (a cap worded as a budget, with optional headroom) or floor (a minimum, as
-// "The minimum eval score for ... is ...").
+// "The minimum eval score for ... is ..."); bound_sentence and bound_syn (src/formats.cpp) word them.
 struct RuleTemplate { const char *id, *label, *group, *ws, *entity, *metric, *bound, *value, *unit, *region, *phase, *headroom, *note; };
 const RuleTemplate kRuleTemplates[] = {
     {"sla-latency", "Latency SLA", "SLA", "main", "Checkout Service", "latency", "max", "200", "ms", "", "", "", "A ceiling on a measured latency: figures above it break the rule."},
@@ -2834,53 +2836,36 @@ const RuleTemplate kRuleTemplates[] = {
     {"throughput-floor", "Decode throughput floor", "Inference", "inference", "Llama Server", "decode throughput", "above", "1,000", "tokens/s", "", "decode", "", "Phase-scoped: binds decode figures only."},
     {"eval-floor", "Minimum eval score", "Inference", "inference", "Llama Server", "eval score", "floor", "0.95", "", "", "", "", "A quality gate for the retraining loop."},
 };
+Bound template_bound(const RuleTemplate& t) { return Bound{t.entity, t.metric, t.bound, t.value, t.unit, t.region, "", t.phase, "", t.headroom}; }
 std::string rule_templates_json() {
   std::vector<std::string> o;
   for (auto& t : kRuleTemplates)
     o.push_back("{\"id\":" + q(t.id) + ",\"label\":" + q(t.label) + ",\"group\":" + q(t.group) + ",\"workspace\":" + q(t.ws) + ",\"entity\":" + q(t.entity) +
                 ",\"metric\":" + q(t.metric) + ",\"bound\":" + q(t.bound) + ",\"value\":" + q(t.value) + ",\"unit\":" + q(t.unit) + ",\"region\":" + q(t.region) +
-                ",\"phase\":" + q(t.phase) + ",\"headroom\":" + q(t.headroom) + ",\"note\":" + q(t.note) + "}");
+                ",\"phase\":" + q(t.phase) + ",\"headroom\":" + q(t.headroom) + ",\"note\":" + q(t.note) + ",\"syn\":" + q(bound_program(template_bound(t), t.ws)) + "}");
   return arr(o);
 }
-std::string rule_sentence(const J& in, std::vector<std::string>& issues) {
+Bound rule_fields(const J& in) {
   auto f = [&](const char* k) { return trim(in.at(k).s); };
-  const std::string ent = f("entity"), metric = f("metric"), bound = f("bound").empty() ? "max" : f("bound"), value = f("value"), unit = f("unit");
-  if (ent.empty()) issues.push_back("Name the entity the rule bounds.");
-  if (metric.empty()) issues.push_back("Name the metric (latency, error rate, cache TTL, ...): without one the rule binds any figure in its unit, and only as a possible breach.");
-  if (value.empty() || value.find_first_of("0123456789") == std::string::npos) issues.push_back("Give the bound's value.");
-  const std::string qty = value + (unit.empty() ? "" : unit == "%" ? "%" : " " + unit);
-  std::string scope;
-  if (!f("region").empty()) scope += " in " + f("region");
-  if (!f("env").empty()) scope += " in " + f("env");
-  if (!f("phase").empty()) scope += " during " + f("phase");
-  if (!f("client").empty()) scope += " on " + f("client") + " clients";
-  std::string m = metric.empty() ? "value" : metric, M = m;
-  if (!M.empty()) M[0] = (char)toupper((unsigned char)M[0]);
-  // A metric that leads with a statistic or an acronym keeps its case ("p99 TTFT"); the sentence then starts with "The".
-  const bool lead = !metric.empty() && (islower((unsigned char)metric[0]) == 0 || (metric.size() > 1 && isdigit((unsigned char)metric[1])));
-  const std::string subj = lead ? "The " + m : M;
-  if (bound == "budget") {
-    const std::string h = f("headroom");
-    return "The " + m + " budget for " + ent + " is " + qty + (h.empty() ? "" : " with " + h + "% headroom") + scope + ".";
-  }
-  if (bound == "floor") return "The minimum " + m + " for " + ent + " is " + qty + scope + ".";
-  const char* verb = bound == "min" ? "must be at least" : bound == "below" ? "must stay below" : bound == "above" ? "must stay above" : "must not exceed";
-  if (bound != "max" && bound != "min" && bound != "below" && bound != "above") issues.push_back("Unknown bound \"" + bound + "\": using max (must not exceed).");
-  return (metric.empty() ? ent : subj + " of " + ent) + " " + verb + " " + qty + scope + ".";
+  return Bound{f("entity"), f("metric"), f("bound"), f("value"), f("unit"), f("region"), f("env"), f("phase"), f("client"), f("headroom")};
 }
+std::string rule_sentence(const J& in, std::vector<std::string>& issues) { return bound_sentence(rule_fields(in), issues); }
 std::string rule_build_json(KB& kb, const std::string& arg) {
   Timer timer("rule.build");
   Parser p(arg);
   const J in = p.all();
   if (!p.ok || in.t != 'o') return "{\"error\":\"rule.build takes a JSON object of fields\"}";
   std::vector<std::string> issues;
-  const std::string text = rule_sentence(in, issues);
+  const Bound fields = rule_fields(in);
+  const std::string text = bound_sentence(fields, issues);
   const std::string ws = kb.active_ws == "*" ? "main" : kb.active_ws;
   std::string slug;
   for (char c : lower(trim(in.at("entity").s) + "-" + trim(in.at("metric").s))) if (isalnum((unsigned char)c)) slug += c; else if (!slug.empty() && slug.back() != '-') slug += '-';
   while (!slug.empty() && slug.back() == '-') slug.pop_back();
-  const std::string ref = "rules/" + (slug.empty() ? std::string("rule") : slug);
-  const std::string source = (ws == "main" ? "" : "Workspace: " + ws + "\n") + text + "\n";
+  // The rule is stored as .syn: its line, read as the sentence above, cited at that line.
+  const std::string ref = "rules/" + (slug.empty() ? std::string("rule") : slug) + ".syn";
+  const std::string line = bound_syn(fields), source = bound_program(fields, ws);
+  for (auto& is : syn_parse(source).issues) issues.push_back(".syn line " + std::to_string(is.line) + ": " + is.msg);
   const std::string rec_json = analyzed_for(kb, source, ref);
   Parser rp(rec_json);
   const J rec = rp.val();
@@ -2942,7 +2927,7 @@ std::string rule_build_json(KB& kb, const std::string& arg) {
   std::string summary = !ok ? "Not a bound the checker can use yet." :
       breaks.empty() && holds.empty() ? "Binds no current statement yet: state a figure for it and the checker will hold it to this bound." :
       "Breaks " + std::to_string(definite) + " statement(s) definitely" + (possible ? ", may break " + std::to_string(possible) : "") + "; within the bound: " + std::to_string(holds.size()) + ".";
-  return "{\"text\":" + q(text) + ",\"ref\":" + q(ref) + ",\"workspace\":" + q(ws) + ",\"source\":" + q(source) + ",\"recognized\":" + (ok ? "true" : "false") +
+  return "{\"text\":" + q(text) + ",\"syn\":" + q(line) + ",\"ref\":" + q(ref) + ",\"workspace\":" + q(ws) + ",\"source\":" + q(source) + ",\"recognized\":" + (ok ? "true" : "false") +
          ",\"bound\":" + bound + ",\"issues\":" + strs(issues) + ",\"breaks\":" + arr(breaks) + ",\"definite\":" + std::to_string(definite) + ",\"possible\":" + std::to_string(possible) +
          ",\"holds\":" + arr(holds) + ",\"existing\":" + arr(existing) + ",\"summary\":" + q(summary) + "}";
 }
@@ -5560,6 +5545,7 @@ std::string synprog_op(const std::string& op, const std::string& arg);  // src/s
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
 std::string presets_json();
+std::string syn_op(KB& kb, const std::string& op, const std::string& arg);  // src/synlang.cpp: syn.compile, syn.check
 bool preset_source(const std::string& id, std::string& ref, std::string& text);
 
 // The engine mode (src/engine.cpp, included after this file): a session runs the reasoning ops in Classical, QPU Space or Parity.
@@ -5588,14 +5574,15 @@ uint64_t reason_digest(const std::string& op, const std::string& arg, const JOut
   return h;
 }
 std::string reason_impl(std::string op, const std::string& arg) {
-  {
+  if (!g_on) {
     bool routed = false;
     std::string r = engine_route(op, arg, routed);
     if (routed) return r;
   }
-  if (op.rfind("engine", 0) == 0 && (op.size() == 6 || op[6] == '.')) return engine_op(op, arg);
-  KB* kb = &g_kb;
-  if (op.rfind("fork.", 0) == 0) {
+  if (!g_on && op.rfind("engine", 0) == 0 && (op.size() == 6 || op[6] == '.')) return engine_op(op, arg);
+  KB* kb = g_on ? g_on : &g_kb;
+  if (op.rfind("syn.", 0) == 0) return syn_op(*kb, op, arg);  // .syn programs compiled and checked (src/synlang.cpp)
+  if (!g_on && op.rfind("fork.", 0) == 0) {
     if (!g_has_fork) return "{\"error\":\"no fork\"}";
     kb = &g_fork; op = op.substr(5);
     // These always act on the main store and the fork as a pair; under "fork." they would silently change the main store.

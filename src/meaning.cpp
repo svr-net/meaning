@@ -1496,6 +1496,10 @@ bool historical(const std::vector<std::string>& claims, const std::vector<std::s
 std::string analyze_impl(const std::string& raw, const std::string& source_ref) {
   std::string fmt = detect_format(raw);
   const std::string src = source_ref.empty() ? "source:" + hash(raw) : source_ref;
+  // A .syn source (formats.cpp) says its workspace and date on lines of its own, and states one statement per knowledge line.
+  const bool syn = syn_source(raw, source_ref);
+  SynProgram sp;
+  if (syn) { fmt = "syn"; sp = syn_parse(raw); }
 
   // Normalize: drop boilerplate/blank lines, collapse whitespace, remember original line numbers.
   std::vector<Line> lines;
@@ -1522,9 +1526,11 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
   std::string text_for_ctx;
   for (auto& l : lines) text_for_ctx += l.text + " ";
-  std::string author, applies;
+  const std::vector<Line> no_lines;
+  const std::vector<Line>& ctx_lines = syn ? no_lines : lines;  // the lines read for author, date, context and workspace
+  std::string author, applies = sp.date;
   int byline_no = 0;  // a "By Name" line is context, not a claim
-  for (auto& l : lines) {
+  for (auto& l : ctx_lines) {
     std::string lo = lower(l.text);
     if (author.empty() && (lo.rfind("author:", 0) == 0 || lo.rfind("from:", 0) == 0))
       author = trim(l.text.substr(l.text.find(':') + 1));
@@ -1532,12 +1538,12 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     if (applies.empty() && (lo.rfind("date:", 0) == 0 || lo.rfind("valid from", 0) == 0 || lo.rfind("effective", 0) == 0))
       applies = trim(l.text.substr(l.text.find_first_of(": ") + 1));
   }
-  if (applies.empty()) applies = extract_year(text_for_ctx);
+  if (applies.empty() && !syn) applies = extract_year(text_for_ctx);
   // The context a source belongs to: declared by a "Context:" or "Domain:" line (itself context, not a claim), else inferred
   // once the statements are read (see source_context).
   std::string ctx_name, ctx_kind;
   int ctx_no = 0;
-  for (auto& l : lines) {
+  for (auto& l : ctx_lines) {
     const std::string lo = lower(l.text);
     if (lo.rfind("context:", 0) != 0 && lo.rfind("domain:", 0) != 0) continue;
     std::string v = trim(l.text.substr(l.text.find(':') + 1));
@@ -1547,9 +1553,9 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     break;
   }
   // The workspace (namespace) a source belongs to: a "Workspace:", "Namespace:" or "Corpus:" line; "" the default (main).
-  std::string workspace;
+  std::string workspace = sp.workspace == "main" ? "" : sp.workspace;
   int ws_no = 0;
-  for (auto& l : lines) {
+  for (auto& l : ctx_lines) {
     const std::string lo = lower(l.text);
     if (lo.rfind("workspace:", 0) != 0 && lo.rfind("namespace:", 0) != 0 && lo.rfind("corpus:", 0) != 0) continue;
     std::string v = lower(trim(l.text.substr(l.text.find(':') + 1)));
@@ -1566,7 +1572,13 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   {
     const LineIndex li(raw);
     bool jsonl = false;
-    if (fmt == "empty") {}
+    if (syn) {
+      lower_syn(sp, pieces);
+      for (auto& is : sp.issues)  // a line the compiler refuses states nothing: the record warns at it
+        warn_pre += std::string(warn_pre.empty() ? "" : ",") + "{\"type\":\"syn_error\",\"values\":[\"" + esc(is.msg) + "\"],\"provenance\":{\"source_ref\":\"" + esc(src) +
+                    "\",\"line\":" + std::to_string(is.line) + ",\"offset\":" + std::to_string(is.a) + ",\"length\":" + std::to_string(is.b - is.a) + "}}";
+    }
+    else if (fmt == "empty") {}
     else if (is_diff(raw)) { fmt = "diff"; lower_diff(raw, li, pieces); }
     else if ((fmt == "json" || trim(raw)[0] == '{') && lower_json(raw, li, pieces, jsonl)) fmt = jsonl ? "jsonl" : "json";
     else if (fmt == "json" || trim(raw)[0] == '{') {
@@ -1799,11 +1811,12 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
     std::string kind = is_decision ? "decision" : (is_caveat ? "caveat" : "claim");
     double conf = 0.8;
-    if (fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log") conf = 0.9;
+    if (fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log" || fmt == "syn") conf = 0.9;
     if (hedge) conf -= 0.25;
     if (!missing.empty()) conf -= 0.1;
     if (s.text.size() < 15) conf -= 0.1;
     if (conf < 0.1) conf = 0.1;
+    if (pc.conf >= 0) conf = pc.conf;  // a .syn line that states its own
     char cb[16]; snprintf(cb, sizeof cb, "%.2f", conf);
     std::string rec = "{\"id\":\"" + id + "\",\"kind\":\"" + kind + "\",\"claim\":\"" + esc(s.text) +
                       "\",\"confidence\":" + cb + ",\"valid_from\":\"" + esc(applies) + "\",\"status\":\"" +
@@ -1872,6 +1885,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
 #include "reason.cpp"
 #include "golden.cpp"
+#include "synlang.cpp"
 #include "record.cpp"
 #include "crypto.cpp"
 #include "qpu.cpp"

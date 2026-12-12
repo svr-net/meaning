@@ -66,9 +66,9 @@ tbody tr:hover td,table tr:hover td{background:color-mix(in srgb,var(--accent-so
 .panel{border:1px solid var(--line);border-radius:10px;padding:.2em 1em .8em;margin:.9em 0;background:var(--card)}.panel>h3:first-child{margin-top:.7em}
 #concepts{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
 .tag{display:inline-block;font-size:.75em;font-weight:600;padding:.08em .6em;border-radius:99px;background:color-mix(in srgb,currentColor 12%,transparent);margin-right:.35em;white-space:nowrap;vertical-align:.05em}
-.t-direct,.t-scope_overlap,.t-asserted,.t-negative,.t-definite,.t-open,.t-tail_risk,.t-miss,.t-conflicting,.t-blocking{color:var(--bad)}
+.t-direct,.t-scope_overlap,.t-asserted,.t-negative,.t-definite,.t-open,.t-tail_risk,.t-miss,.t-conflicting,.t-blocking,.t-blocked,.t-fail{color:var(--bad)}
 .t-scope_conditional,.t-modality,.t-standard,.t-context_difference,.t-budget,.t-optimization,.t-evidence,.t-reinforces{color:var(--info)}
-.t-explicit,.t-update,.t-owner_change,.t-retraction,.t-resolved,.t-hit,.t-verified,.t-healthy,.t-kept,.t-holds{color:var(--good)}
+.t-explicit,.t-update,.t-owner_change,.t-retraction,.t-resolved,.t-hit,.t-verified,.t-healthy,.t-kept,.t-holds,.t-mergeable,.t-pass{color:var(--good)}
 .t-aging,.t-possible,.t-closed,.t-at_risk,.t-low_headroom,.t-unverified,.t-competes_with,.t-unbounded{color:var(--warn)}
 .add{color:var(--good)}.del{color:var(--bad)}.mod{color:var(--warn)}ul.diff{list-style:none;padding-left:.5em}ul.proof{padding-left:1.2em}ul.proof li{margin:.15em 0}.ok{color:var(--good)}
 ul.gl{margin:0;padding-left:1.1em}ul.gl li.gx{color:var(--bad);font-weight:bold}tr.gbad td{background:color-mix(in srgb,var(--bad) 9%,transparent)}details.gcase{border-top:1px solid var(--line);padding:.45em 0}
@@ -208,6 +208,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </div>
 <div id="r-out"><small>Pick a template or fill in the fields.</small></div>
 <div class="actions"><button id="r-add" disabled>Add to store</button><button id="r-try" disabled>Try on a branch</button></div>
+<h3>As <code>.syn</code> <small>rules, budgets, figures, what-ifs and questions as source</small></h3>
+<p class="lead">The builder writes its rule as a <code>.syn</code> line, and stores it as one: each line is read as the sentence above and cited at its line. Edit it or write your own: <b>Check</b> runs it on the knowledge without storing it (what it would bring into the merge gate, what each bound breaks and holds, each <code>whatif</code>'s verdict, each <code>ask</code>'s answer, each <code>expect</code>); <b>Add to store</b> stores it as a source. The language: <code>docs/synaptic-language.md</code>.</p>
+<textarea id="syn-src" spellcheck="false" style="height:9em" placeholder="rule latency(&quot;Checkout Service&quot;) &lt;= 300 ms&#10;whatif slower&#10;  claim latency(&quot;Checkout Service&quot;) = 450 ms&#10;expect whatif slower blocked"></textarea>
+<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses below, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button></div>
+<div id="syn-out"></div>
 </section>
 <section class="card" id="s-cf">
 <h2>What if: counterfactual branches</h2>
@@ -1015,7 +1020,7 @@ function enablePresets() {
   // A preset edits a demo source: offered once the demo sources are in the store.
   const on = reason('stats').facts > 0 && ['demo/cache', 'demo/review', 'demo/ops', 'demo/sre'].every(r => reason('history', r).length > 0);
   for (const b of $('presets').querySelectorAll('button')) b.disabled = !on;
-  $('cf-all').disabled = !on;
+  $('cf-all').disabled = $('syn-hyp').disabled = !on;
   return on;
 }
 $('cf-new').onclick = async () => {
@@ -1120,6 +1125,7 @@ function previewRule() {
   if (r.error) { $('r-out').innerHTML = `<p class="warn">${esc(r.error)}</p>`; return; }
   const b = r.bound, row = v => `<li>${tag(v.certainty)}${quote(v.statement)} <small>${esc(v.explanation)}</small></li>`;
   $('r-out').innerHTML = `<p><b>${esc(r.text)}</b> <small>→ <code>${esc(r.ref)}</code> in workspace <code>${esc(r.workspace)}</code></small></p>` +
+    `<p><small>As .syn:</small> <code class="synline">${esc(r.syn)}</code></p>` +
     (b ? `<p><small>Read as: ${esc(b.attribute || 'no attribute')} ${esc(b.comparator)} ${esc(b.quantity)} (= ${b.base_value} ${esc(b.base_unit)})` +
       `${Object.keys(b.scope).length ? ', scope ' + Object.entries(b.scope).map(([k, v]) => esc(k) + ' ' + esc(v)).join(', ') : ''}${b.budget ? ', a budget' : ''}.</small></p>` : '') +
     (r.issues.length ? `<ul class="warn">${r.issues.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '') +
@@ -1128,6 +1134,7 @@ function previewRule() {
     (r.holds.length ? `<h4>Within the bound</h4><ul>${r.holds.map(row).join('')}</ul>` : '') +
     (r.existing.length ? `<h4>Rules already on this</h4><ul>${r.existing.map(x => `<li>${esc(x.text)} <small>[${esc(x.source)}]</small></li>`).join('')}</ul>` : '');
   $('r-add').disabled = $('r-try').disabled = !r.recognized;
+  synFollow(r.source);
 }
 function showRuleBuilder() {
   ruleTemplates = reason('rule.templates');
@@ -1135,6 +1142,7 @@ function showRuleBuilder() {
   $('r-tpl').onchange = async e => {
     const t = ruleTemplates.find(x => x.id === e.target.value);
     if (!t) return;
+    synEdited = false;
     for (const k of ruleFields) $('r-' + k).value = t[k] || '';
     if (t.workspace !== reason('workspace').active && reason('workspace').workspaces.some(w => w.name === t.workspace)) await setWorkspace(t.workspace);
     previewRule();
@@ -1152,7 +1160,7 @@ $('r-add').onclick = async () => {
 };
 $('r-try').onclick = async () => {
   if (!lastRule || !lastRule.recognized) return;
-  const b = 'rule-' + lastRule.ref.slice(6).replace(/[^a-z0-9-]/g, '-').slice(0, 40);
+  const b = 'rule-' + lastRule.ref.slice(6).replace(/\.syn$/, '').replace(/[^a-z0-9-]/g, '-').slice(0, 40);
   try {
     if ((await store.branches()).some(x => x.name === b)) await store.deleteBranch(b);
     await store.branch(b);
@@ -1163,6 +1171,43 @@ $('r-try').onclick = async () => {
     await showBranches();
     reveal($('cf-out'), { block: 'start' });
   } catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
+};
+// ---- .syn: the builder's program, or one written by hand, checked on the knowledge (op syn.check) and stored as a source ----
+let synEdited = false, lastSyn = null;
+function synFollow(text) { if (synEdited) return; $('syn-src').value = text; $('syn-check').disabled = !text.trim(); $('syn-add').disabled = true; }
+$('syn-src').oninput = () => { synEdited = true; $('syn-check').disabled = !$('syn-src').value.trim(); $('syn-add').disabled = true; };
+// What a whatif's edit lines need: the text of the sources they edit (the store keeps none). The page has the demo's.
+function synSources() { const o = {}; for (const d of reason('demo')) o[d.ref] = d.text; return o; }
+function synCheck() {
+  keepWs();
+  const r = lastSyn = reason('syn.check', JSON.stringify({ text: $('syn-src').value, ref: !synEdited && lastRule ? lastRule.ref : '', sources: synSources() }));
+  if (r.error) { $('syn-out').innerHTML = `<p class="warn">${esc(r.error)}</p>`; return; }
+  const brief = a => esc(typeof a === 'string' ? a : JSON.stringify(a).slice(0, 240));
+  $('syn-out').innerHTML = `<p><b>${esc(r.summary)}</b> <small>→ <code>${esc(r.ref)}</code> in workspace <code>${esc(r.workspace)}</code></small></p>` +
+    (r.issues.length ? `<ul class="warn">${r.issues.map(i => `<li>line ${i.line}: ${esc(i.message)}</li>`).join('')}</ul>` : '') +
+    (r.statements.length ? `<h4>Reads as</h4><ul>${r.statements.map(s => `<li><small>line ${s.line}</small> ${esc(s.reading)}</li>`).join('')}</ul>` : '') +
+    (!r.checked ? '' :
+      (r.program.introduced.length ? `<h4>Would bring into the merge gate</h4><ul>${r.program.introduced.map(v => `<li>${tag(v.type)}${esc(v.explanation || v.reason || '')}</li>`).join('')}</ul>` : '') +
+      (r.rules.length ? `<h4>Bounds</h4><ul>${r.rules.map(x => `<li><small>line ${x.line}</small> ${esc(x.reading)} <small>${x.definite} definite and ${x.possible} possible breach(es), ${x.holds.length} within</small></li>`).join('')}</ul>` : '') +
+      (r.results.whatifs.length ? `<h4>What-ifs</h4><ul>${r.results.whatifs.map(w => `<li>${tag(w.mergeable ? 'mergeable' : 'blocked')}<b>${esc(w.name)}</b> ${esc(w.label)} <small>introduces ${w.introduced.length}, resolves ${w.resolved.length}</small></li>`).join('')}</ul>` : '') +
+      (r.results.asks.length ? `<h4>Questions</h4><ul>${r.results.asks.map(a => `<li><code>${esc(a.syn)}</code> <small>${brief(a.answer)}</small></li>`).join('')}</ul>` : '') +
+      (r.results.expects.length ? `<h4>Expects</h4><ul>${r.results.expects.map(x => `<li>${tag(x.pass ? 'pass' : 'fail')}<code>${esc(x.syn)}</code>${x.pass ? '' : ` <small>got ${brief(x.got)}</small>`}</li>`).join('')}</ul>` : ''));
+  $('syn-add').disabled = !r.checked || !r.statements.length;
+}
+$('syn-check').onclick = synCheck;
+$('syn-add').onclick = async () => {
+  if (!lastSyn || !lastSyn.checked) return;
+  const ref = lastSyn.ref, [c, d] = await commit(ref, $('syn-src').value);
+  $('status').textContent = c === 'unchanged' ? '.syn unchanged.' : `.syn stored as ${ref} in ${c.slice(0, 8)}`;
+  if (d) showChanges([[ref, d]]);
+  await showStore(); synCheck();
+};
+$('syn-hyp').onclick = () => {
+  synEdited = true;
+  $('syn-src').value = 'program hypotheses\n# The one-click hypotheses: each a whatif that edits a demo source, and the verdict of the merge gate it expects.\n' + reason('presets').map(p => p.syn).join('');
+  $('syn-check').disabled = false;
+  synCheck();
+  reveal($('syn-out'), { block: 'start' });
 };
 // The release and formats come from the engine (reason('version')).
 function showVersion() {
