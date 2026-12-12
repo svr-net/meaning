@@ -157,14 +157,14 @@ TEST("synaptic: rebuild stores each commit's ops but its fused hot paths and ker
   OK(contains(refusal(full), "a derived segment in a program that writes its ops in full"), refusal(full));
   syn::Opt f2 = mo;
   f2.codec = {0, syn::FR_INTERN, 0, 0};
-  f2.version = 2;  // capsules' heads, as format 2 wrote them
+  f2.version = 2;  // 1.x source heads, as format 2 wrote them
   const std::string v2 = syn::rechained(syn::compile(demo(), f2).wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 2));
   EQS(refusal(v2), "");
   const std::string v2d = reframed(v2, [](std::vector<syn::Seg>& ss) { ss[1].ops.push_back(syn::mk(syn::SYN_DERIVED, {"x", "0000000000000000"}, {1})); });
   OK(contains(refusal(v2d), "a derived segment in a version 2 program"), refusal(v2d));
 }
 
-TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes and lines; no record id); a capsule's head in format 4, or a register in format 3, is refused") {
+TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes and lines; no record id); a 1.x source head in format 4, or a register in format 3, is refused") {
   std::map<std::string, const mm::Version*> by;
   for (auto& v : demo()) by[v.ref + "\t" + v.commit] = &v;
   {
@@ -176,7 +176,7 @@ TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes 
     size_t regs = 0;
     for (auto& sg : c.segs)
       for (auto& x : sg.ops) {
-        OK(!(x.op == syn::GROUP_INIT && x.n[0] == syn::G_SOURCE), "no capsule's head in format 4");
+        OK(!(x.op == syn::GROUP_INIT && x.n[0] == syn::G_SOURCE), "no 1.x source head in format 4");
         if (!syn::is_register(x)) continue;
         regs++;
         auto v = by.find(mm::unlex(x.s[0]) + "\t" + x.s[1]);
@@ -192,7 +192,7 @@ TEST("synaptic: format 4 heads every source with its register (its SHA-1, bytes 
   syn::Opt f3;
   f3.version = 3;
   const syn::Grower g3 = syn::compile(demo(), f3);
-  OK(contains(refusal(syn::rechained(g3.wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 4, (uint8_t)g3.wire[7]))), "a capsule's head in a format 4 program"), "format 4 with capsules' heads");
+  OK(contains(refusal(syn::rechained(g3.wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 4, (uint8_t)g3.wire[7]))), "a 1.x source head in a format 4 program"), "format 4 with 1.x source heads");
   OK(contains(refusal(syn::rechained(grown().wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 3, (uint8_t)grown().wire[7]))), "a source register in a format 3 program"),
      "format 3 with registers");
 }
@@ -214,7 +214,7 @@ qpu::Circuit analysis_circuit(int n, const rec::MV& mv) {
   return c;
 }
 
-TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel and the threshold is a gate list with exact angles; each runs to its analytic state, a lane's chunks to its classical product, a kernel to the analyzer's table; a source's circuit is its capsule's, a kernel's the reasoner's") {
+TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel and the threshold is a gate list with exact angles; each runs to its analytic state, a lane's chunks to its classical product, a kernel to the analyzer's table; a source's circuit is its record's multivector, a kernel's the reasoner's") {
   auto same_gates = [](const qpu::Circuit& a, const qpu::Circuit& b) {
     if (a.n != b.n || a.g.size() != b.g.size()) return false;
     for (size_t i = 0; i < a.g.size(); i++) {
@@ -491,7 +491,7 @@ TEST("synaptic: Classical, QPU Space and Parity give the same reasoning masks at
     EQ(at(r, "modes.2.parity.identical"), "true", name);
     EQN(D(r, "modes.2.parity.commits_diff"), 0); EQN(D(r, "modes.2.parity.lane_mask_diff"), 0); EQN(D(r, "modes.2.parity.soma_mask_diff"), 0);
     EQ(at(r, "modes.2.parity.branches_identical"), "true");
-    OK(D(r, "modes.2.parity.max_abs_err.lanes") < 2e-4 && D(r, "modes.2.parity.max_abs_err.capsule_energies") < 1e-6, js(at(r, "modes.2.parity")));  // 12-bit tables far from the boundary; f32 near it
+    OK(D(r, "modes.2.parity.max_abs_err.lanes") < 2e-4 && D(r, "modes.2.parity.max_abs_err.source_energies") < 1e-6, js(at(r, "modes.2.parity")));  // 12-bit tables far from the boundary; f32 near it
     EQS(S(r, "modes.0.evolution_digest"), S(r, "modes.1.evolution_digest"));
     EQ(at(r, "fusion.same_without"), "true");
     OK(!has(at(r, "modes.2"), "reasoner"), "no re-run over records: the program has none");
@@ -502,9 +502,9 @@ TEST("synaptic: Classical, QPU Space and Parity give the same reasoning masks at
 }
 
 TEST("synaptic: bounded dispatch: dense, sparse and forced routing, chunks under the cap, the same masks as Classical") {
-  std::vector<syn::CapTask> ts;
+  std::vector<syn::SomaTask> ts;
   for (int i = 0; i < 40; i++) {
-    syn::CapTask t;
+    syn::SomaTask t;
     t.workspace = i % 2 ? "main" : "fineweb"; t.reg_id = "c" + std::to_string(i); t.order = 40 - i;
     t.n_raw = i % 4 == 0 ? 20 : i % 4 == 1 ? 12 : i % 4 == 2 ? 8 : 15;
     const int terms = t.n_raw == 15 ? 3000 : 30;
@@ -515,7 +515,7 @@ TEST("synaptic: bounded dispatch: dense, sparse and forced routing, chunks under
   }
   syn::Caps big, small;
   small.max_pipeline_bytes = 64 * 1024;
-  std::vector<syn::CapTask> t1 = ts, t2 = ts, t3 = ts;
+  std::vector<syn::SomaTask> t1 = ts, t2 = ts, t3 = ts;
   const syn::Dispatch c = syn::dispatch(t1, big, false), q = syn::dispatch(t2, big, true), s = syn::dispatch(t3, small, true);
   EQN(c.dense, 10); EQN(c.sparse, 20); EQN(c.forced, 10);  // 8 wires; 12 and 20 wires at 30 blades; 15 wires at 3000
   EQN(q.mask_diff, 0); EQN(s.mask_diff, 0);
@@ -527,14 +527,14 @@ TEST("synaptic: bounded dispatch: dense, sparse and forced routing, chunks under
   // A cap smaller than some somata alone: those run on the CPU fallback, the rest in chunks under the cap; the same masks.
   syn::Caps tiny;
   tiny.max_pipeline_bytes = 4096;
-  std::vector<syn::CapTask> t4 = ts;
+  std::vector<syn::SomaTask> t4 = ts;
   const syn::Dispatch f = syn::dispatch(t4, tiny, true);
   OK(f.fallback > 0 && f.peak_bytes <= tiny.max_pipeline_bytes && f.mask_diff == 0 && f.digest == c.digest, std::to_string(f.fallback) + " on the CPU, peak " + std::to_string(f.peak_bytes));
-  // Sorted by workspace, commit order, capsule id.
+  // Sorted by workspace, commit order, register id.
   for (size_t i = 1; i < t1.size(); i++) OK(std::tie(t1[i - 1].workspace, t1[i - 1].order) <= std::tie(t1[i].workspace, t1[i].order));
 }
 
-TEST("synaptic: stress: 1,000 entities, ~5,000 claims and high-n capsules stay under max_pipeline_bytes, in chunks under a small cap; Classical equals QPU Space") {
+TEST("synaptic: stress: 1,000 entities, ~5,000 claims and high-n sources stay under max_pipeline_bytes, in chunks under a small cap; Classical equals QPU Space") {
   const J r = parse(reason_impl("synprog.stress", R"({"entities":1000,"commits":4})"));
   EQ(at(r, "ok"), "true", js(r).substr(0, 1500));
   OK(D(r, "entities") >= 1000 && D(r, "statements") >= 5000, js(r).substr(0, 400));
@@ -696,7 +696,7 @@ TEST("synaptic codec: the header names every option; each variant round-trips an
     for (const char* k : {"classical_qpu_identical", "masks_identical", "families_identical", "dispatch_identical", "citations_identical", "bounds_identical", "ok"})
       EQ(at(v, std::string("parity.") + k), "true", n + ": " + k);
     EQN(D(v, "parity.answers_identical"), D(v, "parity.answers"), n);
-    OK(D(v, "parity.max_abs_err.lanes") < 2e-4 && D(v, "parity.max_abs_err.capsule_energies") < 1e-6, n + ": " + js(at(v, "parity.max_abs_err")));
+    OK(D(v, "parity.max_abs_err.lanes") < 2e-4 && D(v, "parity.max_abs_err.source_energies") < 1e-6, n + ": " + js(at(v, "parity.max_abs_err")));
   }
   // The header's codec byte: the defaults, and each option as it was asked for.
   const std::string& c = grown().wire;
@@ -886,7 +886,7 @@ TEST("synaptic codec: tamper, truncation and option mismatches are refused in ev
     OK(!refusal(syn::rechained(wire, syn::header(syn::COMPACT, syn::F_DEFLATE, kSynprogVersion, other))).empty(), "codec " + std::to_string(other) + " refused");
 }
 
-TEST("synaptic codec: format 3, 2 and 1 programs still read, reason and grow as they were written, their sources headed as capsules") {
+TEST("synaptic codec: format 3, 2 and 1 programs still read, reason and grow as they were written, their sources with 1.x heads") {
   // Format 2 synaptic-compact: its codec implied (group_all, templates, ops in full, an inline pool), its bytes the same.
   syn::Opt f2c = codec_opt({0, syn::FR_INTERN, 0, 0});
   f2c.version = 2;
@@ -895,7 +895,7 @@ TEST("synaptic codec: format 3, 2 and 1 programs still read, reason and grow as 
   syn::Opt f1 = f2c;
   f1.version = 1;
   const std::string v1 = syn::rechained(syn::compile(demo(), f1).wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 1));
-  // Format 3: the codec in its header, its sources headed as capsules (their records' git blob ids).
+  // Format 3: the codec in its header, its sources with 1.x heads (their records' git blob ids).
   syn::Opt f3 = codec_opt({});
   f3.version = 3;
   const syn::Grower g3 = syn::compile(demo(), f3);

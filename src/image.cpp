@@ -369,7 +369,7 @@ template <class A> void fields(A& a, syn::Hebb& x) { a(x.lane, x.path); }
 template <class A> void fields(A& a, syn::Follow& x) { a(x.ok, x.groups, x.lanes); }
 // A grower's counts (its decoded container and state stay empty: only a reader's shape has them).
 template <class A> void fields(A& a, syn::Shape& x) {
-  a(x.commits, x.branches, x.capsules, x.entities, x.synapses, x.relations, x.attenuated, x.supersedes, x.contradicts, x.related, x.meanings,
+  a(x.commits, x.branches, x.sources, x.entities, x.synapses, x.relations, x.attenuated, x.supersedes, x.contradicts, x.related, x.meanings,
     x.witnesses, x.current, x.restated, x.corroborated, x.frames, x.statement_witnesses, x.max_witnesses, x.pairs, x.lane_witnesses,
     x.single_witness, x.lanes, x.lane_fuses, x.path_fuses, x.hops, x.checks, x.kernels, x.answers, x.ops,
     x.segment_bytes);

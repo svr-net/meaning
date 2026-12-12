@@ -1,5 +1,5 @@
 // The QPU pipeline plan (src/qpipe.cpp): DAG-scheduled tiles on any wires match the gate-by-gate reference; small items pack
-// into one workgroup; the reasoning passes chained in one plan give the classical reasoner's flags on every capsule (supersession,
+// into one workgroup; the reasoning passes chained in one plan give the classical reasoner's flags on every statement (supersession,
 // conflicts and their status, guardrail discounts, rule breaches, impact reach and the what-if invalidation, the merge gate);
 // the fused plan matches the unfused plan, the f64 reference and the analytic exp(n ln 2) amplitudes within 1e-5 in f32; long
 // products keep their exponent; a capped amplitude budget runs in chunks with the same flags; the GPU check path catches a
@@ -68,7 +68,7 @@ TEST("qpipe: the scheduler only reorders steps that commute, and a tile never ho
   EQN(qpipe::schedule(st, 10, false).size(), st.size());  // unfused: one pass each
 }
 
-TEST("qpipe: the demo's reasoning in one plan: every capsule's flags as the classical reasoner's; one upload, one readback, no mid-pipeline sync") {
+TEST("qpipe: the demo's reasoning in one plan: every statement's flags as the classical reasoner's; one upload, one readback, no mid-pipeline sync") {
   ingest();
   const J r = pipe("{\"whatif\":\"Ledger DB\",\"timings\":false}");
   EQS(S(r, "backend"), "cpu-fallback");
@@ -78,7 +78,7 @@ TEST("qpipe: the demo's reasoning in one plan: every capsule's flags as the clas
   OK(at(r, "hash_match").d);
   EQN(D(r, "plan.uploads"), 1); EQN(D(r, "plan.readbacks"), 1); EQN(D(r, "plan.mid_pipeline_host_syncs"), 0); EQN(D(r, "plan.command_encoders"), 1);
   EQN(D(r, "plan.compute_passes"), 4);  // circuit, guardrails, rule bounds, impact and conflicts
-  OK(D(r, "plan.capsules") > 40);
+  OK(D(r, "plan.statements") > 40);
   OK(D(r, "masks.supersedes") >= 1 && D(r, "masks.conflict_open") >= 1 && D(r, "masks.breach_definite") >= 1 && D(r, "masks.discounted") >= 1);
   OK(D(r, "masks.reached") >= 1 && D(r, "masks.invalidated") >= 1);
   OK(at(r, "whatif.impact.levels_agree").d);
@@ -213,7 +213,7 @@ TEST("qpipe: telemetry: sweep points give a crossover; an empty knowledge base s
   reason_impl("reset", "");
   const J e = pipe("{\"timings\":false}");
   OK(at(e, "parity.all").d);
-  EQN(D(e, "plan.capsules"), 0);
+  EQN(D(e, "plan.statements"), 0);
 }
 TEST("qpipe: adaptive parameters: the classical masks on registers the data needs, fused far from every boundary, fewer amplitudes") {
   ingest();
@@ -230,12 +230,12 @@ TEST("qpipe: adaptive parameters: the classical masks on registers the data need
     size_t widths = 0;
     for (auto& [n, c] : at(ad, "n_eff").o) { OK(std::stoi(n) >= 1 && std::stoi(n) <= D(ad, "fixed_width")); widths += (size_t)c.d; }
     EQN(widths, D(ad, "lanes"));
-    // No fused lane at a boundary: not a capsule with a what-if lane, nor one in a conflict or a rule breach.
+    // No fused lane at a boundary: not a statement with a what-if lane, nor one in a conflict or a rule breach.
     std::set<double> whatif;
-    for (auto& t : at(ad, "traces").a) if (S(t, "pass") == "what-if") whatif.insert(D(t, "capsule"));
+    for (auto& t : at(ad, "traces").a) if (S(t, "pass") == "what-if") whatif.insert(D(t, "statement"));
     for (auto& t : at(ad, "traces").a)
       if (S(t, "rule") == "resolution" && S(t, "chosen") == "coarse") {
-        OK(!whatif.count(D(t, "capsule")), js(t));
+        OK(!whatif.count(D(t, "statement")), js(t));
         OK(starts(S(t, "why"), "far from every boundary"), js(t));
       } else if (S(t, "rule") == "resolution" && S(t, "chosen") == "full") OK(!starts(S(t, "why"), "far"), js(t));
   }
@@ -245,7 +245,7 @@ TEST("qpipe: adaptive parameters: the classical masks on registers the data need
   EQ(at(v, "precision.within_1e-5"), "true");
 }
 
-TEST("qpipe: adaptive traces are deterministic: the same digest from a fresh memo; every decision names its rule, inputs and capsule") {
+TEST("qpipe: adaptive traces are deterministic: the same digest from a fresh memo; every decision names its rule, inputs and statement") {
   ingest();
   const std::string spec = "{\"timings\":false,\"citations\":0,\"whatif\":\"Ledger DB\",\"adaptive\":{\"merge_below\":0,\"traces\":4096}}";
   qpipe::memo_clear();

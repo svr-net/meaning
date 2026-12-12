@@ -614,9 +614,9 @@ function engineHtml(s) {
   const err = x => typeof x === 'string' ? esc(x) : Number(x).toExponential(1);
   const mm = (s.mismatches || []).map(m => `<li><code>${esc(m.op)}</code> ${esc(m.arg)}: ${m.paths.map(x => `<code>${esc(x.path)}</code> ${esc(x.classical)} → ${esc(x.qpu)}`).join('; ')}` +
     `${m.citations_identical ? '' : ' · <span class="warn">citations differ</span>'}</li>`).join('');
-  const br = (s.branches || []).map(b => `<tr><td>${esc(b.branch)}</td><td>${b.capsules}</td><td>${b.introduced} / ${b.classical_introduced}</td><td>${b.resolved} / ${b.classical_resolved}</td><td>${yes(b.agree)}</td><td>${b.preview.mergeable ? 'clean' : 'blocked'}</td></tr>`).join('');
+  const br = (s.branches || []).map(b => `<tr><td>${esc(b.branch)}</td><td>${b.statements}</td><td>${b.introduced} / ${b.classical_introduced}</td><td>${b.resolved} / ${b.classical_resolved}</td><td>${yes(b.agree)}</td><td>${b.preview.mergeable ? 'clean' : 'blocked'}</td></tr>`).join('');
   return `<details><summary>${head}</summary><small>` +
-    `<p>${p.plans} plan${p.plans === 1 ? '' : 's'} (${p.built} built, ${p.reused} reused) · ${p.dispatches} dispatches in ${p.compute_passes} compute passes · ${p.capsules} capsules${p.branches ? `, ${p.branches} branch${p.branches === 1 ? '' : 'es'}` : ''} · fusion ${p.fusion_ratio}× · ` +
+    `<p>${p.plans} plan${p.plans === 1 ? '' : 's'} (${p.built} built, ${p.reused} reused) · ${p.dispatches} dispatches in ${p.compute_passes} compute passes · ${p.statements} statements${p.branches ? `, ${p.branches} branch${p.branches === 1 ? '' : 'es'}` : ''} · fusion ${p.fusion_ratio}× · ` +
     `decisions ${yes(p.decisions_exact)} · lifecycle ${yes(p.lifecycle_identical)} · merge gates ${yes(p.gates_agree)} · WebGPU vs CPU ${yes(p.gpu_vs_cpu)}<br>` +
     `Kernel decisions: ${Object.entries(s.decisions).map(([k, v]) => `${esc(k)} ${v}`).join(', ') || 'none'} · products off amplitudes: ${s.products.guard} guardrail, ${s.products.path} path · ` +
     `error vs f64: guardrails ${err(s.max_abs_err.guard)}, paths ${err(s.max_abs_err.path)}, pipeline ${err(s.max_abs_err.pipeline_rel)} (relative)<br>` +
@@ -624,7 +624,7 @@ function engineHtml(s) {
       `${s.adaptive.memo ? `, memo ${s.adaptive.memo.hits} hits` : ''}, ${s.adaptive.traces} traces <code>${esc(s.adaptive.trace_digest)}</code><br>` : '') +
     `Select on the device: ${s.masked.reach_walks} walk${s.masked.reach_walks === 1 ? '' : 's'}, ${s.masked.below_device} threshold decision${s.masked.below_device === 1 ? '' : 's'} (${s.masked.below_host} at the rounding boundary, decided on the host)` +
     `${s.mode === 'parity' ? ` · citations ${s.citations.classical} classical, ${s.citations.qpu} QPU` : ''}</p>` +
-    (br ? '<table><tr><th>Branch</th><th>Capsules</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
+    (br ? '<table><tr><th>Branch</th><th>Statements</th><th>Introduced (device / classical)</th><th>Resolved</th><th>Agree</th><th>Preview</th></tr>' + br + '</table>' : '') +
     (mm ? `<p class="warn">Differences</p><ul>${mm}</ul>` : '') +
     `<p>${s.per_op.length} call${s.per_op.length === 1 ? '' : 's'}: ${s.per_op.map(o => `<code>${esc(o.op)}</code>${o.identical === false ? ' <span class="warn">✗</span>' : ''}${o.masked ? ' <small>(masks)</small>' : ''}`).join(' ')}</p></small></details>`;
 }
@@ -1057,7 +1057,7 @@ $('cf-all').onclick = async () => {
     const rs = await inEngine('cf', ps.map(p => ['counterfactual', 'preset:' + p.id]), () => ps.map(p => reason('counterfactual', 'preset:' + p.id)));
     const st = engineStatus.cf, dev = Object.fromEntries(((st && st.branches) || []).map(b => [b.branch, b]));
     const yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
-    $('cf-out').innerHTML = `<p><b>${ps.length} hypotheses</b> <small>${engineMode === 'classical' ? 'classically, one fork each' : `in one plan: ${st.pipeline.capsules} capsules, ${st.pipeline.uploads} upload, ${st.pipeline.readbacks} readback`}</small></p>` +
+    $('cf-out').innerHTML = `<p><b>${ps.length} hypotheses</b> <small>${engineMode === 'classical' ? 'classically, one fork each' : `in one plan: ${st.pipeline.statements} statements, ${st.pipeline.uploads} upload, ${st.pipeline.readbacks} readback`}</small></p>` +
       '<table><tr><th>Hypothesis</th><th>Merge gate</th><th>Introduced</th><th>Resolved</th><th>On the device (introduced, resolved)</th></tr>' + ps.map((p, i) => {
         const r = rs[i], d = dev['preset:' + p.id];
         return `<tr><td>${esc(p.label)}<br><small>${esc(p.expect)}</small></td><td>${r.error ? `<span class="warn">${esc(r.error)}</span>` : r.mergeable ? '<span class="ok">clean</span>' : '<span class="warn">blocked</span>'}</td>` +
@@ -1190,8 +1190,8 @@ const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_ver
   (t.compare ? `<p><small>${t.compare.program_bytes} B against ${t.compare.raw_bytes} B of raw source (<b>${t.compare.ratio_vs_raw}</b>)</small></p>` : '');
 const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
   r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
-    `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.capsules} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
-    `<td>${m.parity ? `<span class="${m.parity.identical ? 'ok' : 'warn'}">${m.parity.identical ? 'identical' : 'DIFFERS'}</span> <small>max_abs_err ${esc(m.parity.max_abs_err.lanes)} (lanes), ${esc(m.parity.max_abs_err.capsule_energies)} (somata) vs f64</small>` : '—'}</td></tr>`).join('') + '</table>' +
+    `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.sources} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
+    `<td>${m.parity ? `<span class="${m.parity.identical ? 'ok' : 'warn'}">${m.parity.identical ? 'identical' : 'DIFFERS'}</span> <small>max_abs_err ${esc(m.parity.max_abs_err.lanes)} (lanes), ${esc(m.parity.max_abs_err.source_energies)} (somata) vs f64</small>` : '—'}</td></tr>`).join('') + '</table>' +
   `<p><small>n_eff ${synHist(r.telemetry.n_eff)} · α_eff ${synHist(r.telemetry.alpha_eff)} · tiers ${synHist(r.telemetry.tiers)} · f64 escalations ${r.telemetry.f64_escalations} · ` +
   `fused ${r.fusion.lane_fuses} lane(s), ${r.fusion.path_fuses} path(s): ${r.fusion.same_without ? 'same masks without them' : 'NOT the same without them'}</small></p>` +
   `<p class="${r.match ? 'ok' : 'warn'}"><b>${r.match ? 'Every commit\'s passes match in every mode' : 'MISMATCH'}</b></p>`;
@@ -1468,12 +1468,12 @@ $('qp-run').onclick = async () => {
     $('qp-out').innerHTML =
       `<p><b>${esc(r.backend)}</b> · plan ${esc(r.plan.hash)} (${r.plan.bytes} bytes) · ${r.plan.dispatches} dispatches in ${r.plan.compute_passes} compute passes, 1 command encoder · ` +
       `${g ? `${gt.uploads} upload (${gt.upload_bytes} B), ${gt.readbacks} readback (${gt.readback_bytes} B), ${gt.submits} submit; resident re-run: ${gt2.uploads} uploads ${yes(gt2.resident_hit && !gt2.uploads)}` : '1 upload, 1 readback (CPU fallback: the same plan bytes)'}</p>` +
-      '<table><tr><th>Capsules</th><th>Lanes (pair, conflict, rule, guard)</th><th>Decision rows</th><th>Raw gates → state passes</th><th>Tiles</th><th>Packed items</th><th>Amplitudes (budget)</th><th>Chunks</th></tr>' +
-      `<tr><td>${r.plan.capsules}</td><td>${r.plan.lanes.pair}, ${r.plan.lanes.conflict}, ${r.plan.lanes.rule}, ${r.plan.lanes.guard}</td><td>${r.decisions.rows} ${yes(r.decisions.exact)}</td>` +
+      '<table><tr><th>Statements</th><th>Lanes (pair, conflict, rule, guard)</th><th>Decision rows</th><th>Raw gates → state passes</th><th>Tiles</th><th>Packed items</th><th>Amplitudes (budget)</th><th>Chunks</th></tr>' +
+      `<tr><td>${r.plan.statements}</td><td>${r.plan.lanes.pair}, ${r.plan.lanes.conflict}, ${r.plan.lanes.rule}, ${r.plan.lanes.guard}</td><td>${r.decisions.rows} ${yes(r.decisions.exact)}</td>` +
       `<td>${r.fusion.raw_gates} → ${r.fusion.state_passes} (${r.fusion.fusion_ratio}×)</td><td>${r.fusion.tiles} <small>(${r.fusion.tiled_ops} ops)</small></td><td>${r.fusion.packed_items}</td><td>${r.plan.amp_peak} (${r.plan.amp_budget})</td><td>${r.plan.chunks}</td></tr></table>` +
-      '<table><tr><th>reasoning_mask</th>' + Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('') + '</tr><tr><td>capsules</td>' +
+      '<table><tr><th>reasoning_mask</th>' + Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<th>${esc(k.replace(/_/g, ' '))}</th>`).join('') + '</tr><tr><td>statements</td>' +
       Object.keys(r.masks).filter(k => r.masks[k]).map(k => `<td>${r.masks[k]}</td>`).join('') + '</tr></table>' +
-      `<p>Parity: classical ${yes(r.parity.classical.identical)} (${r.parity.classical.mismatches} of ${r.parity.classical.capsules} capsules differ)` +
+      `<p>Parity: classical ${yes(r.parity.classical.identical)} (${r.parity.classical.mismatches} of ${r.parity.classical.statements} statements differ)` +
       (g ? ` · WebGPU vs CPU fallback ${yes(g.parity.cpu_fallback.identical)} (${g.parity.work_words_differ} work words differ)` : '') +
       ` · sparse executor ${yes(r.parity.sparse.decisions_identical)} (${r.parity.sparse.items} items, nnz ≤ ${r.parity.sparse.nnz_peak})` +
       (ver ? ` · fused vs unfused, f64 reference and exp(n ln 2): ${errCell(Math.max(ver.parity.fusion.max_abs_err.fused_vs_unfused, ver.parity.fusion.max_abs_err.fused_vs_reference, ver.parity.fusion.max_abs_err.fused_vs_analytic), 1e-5)}, GPU amplitudes vs CPU ${errCell(ver.parity.gpu_amplitudes_vs_cpu, 1e-5)}` : '') +
@@ -1497,8 +1497,8 @@ $('qp-run').onclick = async () => {
     window.__qpipe = { error: e.message };
   } finally { $('qp-run').disabled = false; }
 };
-// The adaptive parameters: what they decided (pure functions of each capsule's factors, its classical flags and the thresholds),
-// against what the fixed layout runs, and the traces, each linked to its capsule.
+// The adaptive parameters: what they decided (pure functions of each statement's factors, its classical flags and the thresholds),
+// against what the fixed layout runs, and the traces, each linked to its statement.
 function adaptHtml(a) {
   if (!a || !a.enabled) return '';
   const w = Object.entries(a.n_eff).map(([n, c]) => `${c}×${n}`).join(', ');

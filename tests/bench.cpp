@@ -219,8 +219,8 @@ void pipeline() {
   J r = p.all();
   if (r.at("error").t == 's') { printf("qpu pipeline: %s\n", r.at("error").s.c_str()); return; }
   const J &pl = r.at("plan"), &fu = r.at("fusion"), &pa = r.at("parity"), &cpu = r.at("telemetry").at("cpu"), &lc = r.at("lifecycle");
-  printf("qpu pipeline: %s capsules, %s decision rows, %s dispatches in %s compute passes, %s upload, %s readback; %s gates -> %s state passes (%sx, %s tiles)\n",
-         jnum(pl.at("capsules").d).c_str(), jnum(pl.at("decision_rows").d).c_str(), jnum(pl.at("dispatches").d).c_str(), jnum(pl.at("compute_passes").d).c_str(),
+  printf("qpu pipeline: %s statements, %s decision rows, %s dispatches in %s compute passes, %s upload, %s readback; %s gates -> %s state passes (%sx, %s tiles)\n",
+         jnum(pl.at("statements").d).c_str(), jnum(pl.at("decision_rows").d).c_str(), jnum(pl.at("dispatches").d).c_str(), jnum(pl.at("compute_passes").d).c_str(),
          jnum(pl.at("uploads").d).c_str(), jnum(pl.at("readbacks").d).c_str(), jnum(fu.at("raw_gates").d).c_str(), jnum(fu.at("state_passes").d).c_str(),
          jnum(fu.at("fusion_ratio").d).c_str(), jnum(fu.at("tiles").d).c_str());
   printf("  parity: classical %s, decisions %s, sparse %s, lifecycle %s, fusion %s (fused vs unfused %.1e, vs analytic %.1e); all %s\n",
@@ -232,7 +232,7 @@ void pipeline() {
   for (auto& kv : cpu.at("stages_ms").o) printf(" %s %.2f", kv.first.c_str(), kv.second.d);
   printf("; record %.2f ms, build %.2f ms; amplitudes %s\n", r.at("telemetry").at("record_ms").d, r.at("telemetry").at("build_ms").d, jnum(pl.at("amp_peak").d).c_str());
   std::string det = jstr(pa.at("all")) + jstr(pa.at("classical").at("identical")) + jstr(r.at("decisions").at("exact")) + jstr(pa.at("fusion").at("pass")) + " " +
-                    jnum(pl.at("capsules").d) + " " + jnum(pl.at("decision_rows").d) + " " + jnum(pl.at("compute_passes").d) + " " + jstr(r.at("masks")) + " " +
+                    jnum(pl.at("statements").d) + " " + jnum(pl.at("decision_rows").d) + " " + jnum(pl.at("compute_passes").d) + " " + jstr(r.at("masks")) + " " +
                     (lc.t == 'o' ? jstr(lc.at("summary")) + jstr(lc.at("identical")) : std::string("null")) + "\n";
   printf("  %-6s %11s %10s %10s\n", "items", "amplitudes", "dispatches", "cpu ms");
   for (int items : {1, 16, 256, 1024}) {

@@ -1,6 +1,6 @@
 // Synaptic micro-programs (.synprog): a branch's knowledge grouped by meaning first, then compiled to compact bytecode as an
 // append-only, commit-anchored synaptic network, grown one segment per commit. Included by meaning.cpp after progcore.cpp (it
-// reuses that file's DEFLATE codec, CRC-32, symbol pool and the per-capsule derivation); not compiled alone.
+// reuses that file's DEFLATE codec, CRC-32, symbol pool and the per-source derivation); not compiled alone.
 //
 // Meaning first. A statement is never keyed on its surface (its record id hashes its source and text). Its meaning_id is
 // the SHA-1 of its canonical invariants (meaning_ir below): the statement's kind and context; its wording frame (the words
@@ -18,7 +18,7 @@
 // The network
 //   MeaningGroups  one soma per meaning_id (GROUP_INIT, kind meaning): its invariants, its quantity slots (BOUND), its
 //                  canonical blade (BLADE_ADD over e0 and its sorted entities, signed by polarity), n_eff, and its witness
-//                  ledger: one WITNESS_APPEND per occurrence (the capsule it is in, the statement's id, its line, byte span
+//                  ledger: one WITNESS_APPEND per occurrence (the source it is in, the statement's id, its line, byte span
 //                  and the span's hash, its confidence, the version that retired it). Groups sharing (context, entities,
 //                  frame, scope) form a semantic slot frame (their keys are adjacent); corroboration and source diversity
 //                  are read off the ledgers.
@@ -171,7 +171,7 @@ enum : uint8_t {
   SYN_DERIVED = 0x42,  // rebuild (format 3): the digest and count of the segment's full ops, its derived ops rebuilt on load
 };
 enum : int64_t { G_SOURCE = 0, G_ENTITY = 1, G_MEANING = 2 };   // GROUP_INIT kinds
-constexpr int64_t G_REGISTER = 5;       // format 4's source head: a source register (G_SOURCE, a capsule's head, before it)
+constexpr int64_t G_REGISTER = 5;       // format 4's source head: a source register (G_SOURCE, 1.x's source head, before it)
 constexpr int64_t G_MEANING_BLADE = 3;  // on the wire only: a meaning whose own blade (meaning_blade) is implied, not written
 constexpr int64_t G_MEANING_1 = 4;      // on the wire only: a single-witness record (its head and witness; blade and n_eff implied)
 enum : int64_t { W_BODY = 0, W_REF = 1 };                       // WITNESS_APPEND kinds: in an item, or onto an item of the state
@@ -998,7 +998,7 @@ struct Writer {
 
 struct Reader {
   Codec codec;                    // how the ops are written (the header's)
-  int version = 0;                // the header's format: 4 heads a source with its register, 1 to 3 with a capsule's head
+  int version = 0;                // the header's format: 4 heads a source with its register, 1 to 3 with 1.x's source head
   std::vector<std::string> pool;  // every segment's strings so far
   Regs rg;
   rec::In* in = nullptr;
@@ -1237,7 +1237,7 @@ struct Reader {
         const char* ks = kind_schema(x.op, x.n[0]);
         if (!ks) { why = std::string("unknown ") + d->name + " kind " + std::to_string(x.n[0]); return false; }
         if (x.op == GROUP_INIT && (x.n[0] == G_SOURCE || x.n[0] == G_REGISTER) && (x.n[0] == G_REGISTER) != (version >= 4))
-          { why = version >= 4 ? "a capsule's head in a format " + std::to_string(version) + " program (its sources are headed by registers)" : "a source register in a format " + std::to_string(version) + " program"; return false; }
+          { why = version >= 4 ? "a 1.x source head in a format " + std::to_string(version) + " program (its sources are headed by registers)" : "a source register in a format " + std::to_string(version) + " program"; return false; }
         if (!operands(x, ks)) return false;
       }
       if (is_ref(x) && ref_index(x) < rg.idx) { why = "state references out of order"; return false; }
@@ -1829,9 +1829,9 @@ double dec_value(const rec::Dec& d) {
   if (d.e < 0 && d.e >= -22) return (double)d.m / p10[-d.e];
   return strtod((std::to_string(d.m) + "e" + std::to_string(d.e)).c_str(), nullptr);
 }
-struct CapsuleParams { int n_raw = 0, n_eff = 2, alpha = 0, routing = R_DENSE; uint64_t active = 0; };
-CapsuleParams capsule_params(const rec::MV& mv, const Caps& caps) {
-  CapsuleParams p;
+struct SourceParams { int n_raw = 0, n_eff = 2, alpha = 0, routing = R_DENSE; uint64_t active = 0; };
+SourceParams source_params(const rec::MV& mv, const Caps& caps) {
+  SourceParams p;
   p.n_raw = (int)mv.basis.size();
   p.active = mv.terms.size();
   p.n_eff = n_eff_of(p.active);
@@ -1868,10 +1868,10 @@ int64_t span_hash(const std::string& source, bool has_source, int64_t off, int64
 }
 // A source version's head. Format 4 writes its register: where it is (ref, commit, time, workspace), the source's SHA-1 (zeros
 // when the program is compiled from a record alone), the analyzer and schema that read it, its circuit's parameters, and the
-// source's bytes and lines (the record's own count). Formats 1 to 3 wrote a capsule's head, with the record's git blob id.
+// source's bytes and lines (the record's own count). Formats 1 to 3 wrote 1.x's source head, with the record's git blob id.
 const std::string kNoSha1(40, '0');
 Ins source_head(const rec::Analysis& a, const std::string& commit, long long time, const std::string& sha1, const std::string& record, int version, const Caps& caps) {
-  const CapsuleParams p = capsule_params(a.mv, caps);
+  const SourceParams p = source_params(a.mv, caps);
   if (version < 4) return mk(GROUP_INIT, {a.source, commit, a.workspace, rec::git_blob_id(record), a.analyzer, a.schema}, {G_SOURCE, time, p.n_raw, p.n_eff, p.alpha, p.routing});
   Parser pr(record);
   const J r = pr.all();
@@ -1879,7 +1879,7 @@ Ins source_head(const rec::Analysis& a, const std::string& commit, long long tim
   return mk(GROUP_INIT, {a.source, commit, a.workspace, sha1, a.analyzer, a.schema},
             {G_REGISTER, time, p.n_raw, p.n_eff, p.alpha, p.routing, (int64_t)src.at("bytes").d, (int64_t)src.at("lines").d});
 }
-// A register's id: its place in the history and the source it read (a capsule's id was the record's).
+// A register's id: its place in the history and the source it read (1.x's source id was the record's).
 std::string register_id(const std::string& commit, long long time, const std::string& ws, const std::string& ref, const std::string& sha1) {
   return rec::sha1_hex("register\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + ref + "\n" + sha1).substr(0, 16);
 }
@@ -1959,7 +1959,7 @@ SourceIn source_in(const mm::Version& x, const Opt& opt) {
   return k;
 }
 // A stored source item's head and body: where it is, what read it and its id (a register, format 4: the source's SHA-1,
-// bytes and lines; a capsule's head, formats 1 to 3: its record id), its statement table, and its blades (body).
+// bytes and lines; 1.x's source head, formats 1 to 3: its record id), its statement table, and its blades (body).
 struct SourceHead {
   std::string ref, commit, workspace, analyzer, record_id, sha1, reg_id;  // reg_id: the register's id (formats 1 to 3: the id 1.x gave the source)
   std::string table;  // its statement table (format 4)
@@ -3399,7 +3399,7 @@ std::vector<std::string> impact_lines(const View& v, const std::string& root, bo
 // reasoning mask has bit i when E_i > 0. Classical: exact decimals (the OR of the nonzero blades' masks) and f64 energies.
 // QPU space: the coefficients scaled by 2^alpha into f32 amplitudes, either a dense register of 2^n_raw amplitudes (complex
 // f32, every basis state visited) or the sparse subspace (compact index -> blade mask, amplitude) of its active blades.
-struct CapTask {
+struct SomaTask {
   std::string workspace, reg_id;  // a source's register id, or a meaning_id
   bool meaning = false;
   int n_eff = 0;  // a meaning's (its invariants'); a source's is its active blades'
@@ -3409,7 +3409,7 @@ struct CapTask {
   uint64_t bytes = 0;
 };
 struct Dispatch {
-  size_t capsules = 0, meanings = 0, chunks = 0, dense = 0, sparse = 0, forced = 0, f64 = 0, mask_diff = 0;
+  size_t sources = 0, meanings = 0, chunks = 0, dense = 0, sparse = 0, forced = 0, f64 = 0, mask_diff = 0;
   size_t fallback = 0;  // somata larger than max_pipeline_bytes alone: run on the CPU (f64), outside the chunks
   int max_n_raw = 0;
   uint64_t peak_bytes = 0, total_bytes = 0, cap_bytes = 0;
@@ -3420,12 +3420,12 @@ struct Dispatch {
 uint64_t task_bytes(int n_raw, size_t active, int routing) {
   return (routing == R_DENSE ? ((uint64_t)1 << n_raw) * 8 : (uint64_t)active * 16) + 8;  // amplitudes or tuples, and the readback
 }
-Dispatch dispatch(std::vector<CapTask>& ts, const Caps& caps, bool on_qpu) {
+Dispatch dispatch(std::vector<SomaTask>& ts, const Caps& caps, bool on_qpu) {
   Dispatch D;
   D.cap_bytes = caps.max_pipeline_bytes;
-  std::sort(ts.begin(), ts.end(), [](const CapTask& a, const CapTask& b) { return std::tie(a.workspace, a.order, a.reg_id) < std::tie(b.workspace, b.order, b.reg_id); });
+  std::sort(ts.begin(), ts.end(), [](const SomaTask& a, const SomaTask& b) { return std::tie(a.workspace, a.order, a.reg_id) < std::tie(b.workspace, b.order, b.reg_id); });
   for (auto& t : ts) { t.routing = routing_of(t.n_raw, t.terms.size(), caps); t.bytes = task_bytes(t.n_raw, t.terms.size(), t.routing); }
-  for (auto& t : ts) (t.meaning ? D.meanings : D.capsules)++;
+  for (auto& t : ts) (t.meaning ? D.meanings : D.sources)++;
   D.masks.assign(ts.size(), 0);
   std::vector<double> err(ts.size(), 0);
   std::vector<char> esc(ts.size(), 0);
@@ -3460,7 +3460,7 @@ Dispatch dispatch(std::vector<CapTask>& ts, const Caps& caps, bool on_qpu) {
       std::vector<uint64_t> readback(ch.second - ch.first, 0);
       actor::parallel_for(ch.second - ch.first, 1, [&](size_t b, size_t e) {
         for (size_t k = b; k < e; k++) {
-          const CapTask& t = ts[ch.first + k];
+          const SomaTask& t = ts[ch.first + k];
           unsigned char* buf = upload.data() + off[k];
           const float scale = (float)std::ldexp(1.0, t.alpha);
           double norm64 = 0;
@@ -3622,7 +3622,7 @@ std::string source_key(int64_t ordinal, int64_t index) { return "4C\t" + pad(ord
 struct Shape {  // what a decoded program holds, without running it
   Container c;
   State st;
-  size_t commits = 0, branches = 0, capsules = 0, entities = 0, synapses = 0, relations = 0, attenuated = 0, supersedes = 0, contradicts = 0, related = 0;
+  size_t commits = 0, branches = 0, sources = 0, entities = 0, synapses = 0, relations = 0, attenuated = 0, supersedes = 0, contradicts = 0, related = 0;
   size_t meanings = 0, witnesses = 0, current = 0, restated = 0, corroborated = 0, frames = 0, statement_witnesses = 0, max_witnesses = 0, pairs = 0, lane_witnesses = 0, single_witness = 0;
   size_t lanes = 0, lane_fuses = 0, path_fuses = 0, hops = 0, checks = 0, kernels = 0, answers = 0;
   std::map<std::string, size_t> ops;
@@ -3647,7 +3647,7 @@ void count_item(const Item& it, Shape& s, const SrcName& src_name) {
   s.witnesses += w;
   switch (h.op) {
     case GROUP_INIT:
-      if (is_source(h)) s.capsules++;
+      if (is_source(h)) s.sources++;
       else if (h.n[0] == G_ENTITY) s.entities++;
       else {
         s.meanings++;
@@ -4477,7 +4477,7 @@ struct Grower {
   void add_versions(const std::vector<const mm::Version*>& group, bool consume = false) {
     Stream& out = *open_;
     versions += group.size();
-    // One pipelined launch: each version's source item and statement table, the sizes its 1.x capsule would have had, and
+    // One pipelined launch: each version's source item and statement table, the sizes its records would have had as JSON, and
     // what the stream makes of its item, made in parallel; the knowledge, the ledger and the stream take them in order as
     // they are done (the knowledge grows from one version while the next ones are analyzed).
     std::vector<std::string> keys(group.size());
@@ -4643,7 +4643,7 @@ struct Grower {
     follow = Follow();
   }
   // A branch (a what-if preview): the hypothesis `hyp` stored on a fork of the knowledge at the last commit, as a segment on
-  // that commit's state (its capsule keyed one past the commit). The history is left as it is. The hypothesis's time, as
+  // that commit's state (its source keyed one past the commit). The history is left as it is. The hypothesis's time, as
   // the reasoner's counterfactual gives it: a day after the latest version.
   void branch(const std::string& name, mm::Version hyp) {
     long t = 0;
@@ -4876,7 +4876,7 @@ bool knowledge_from_tables(const State& st, Grower& g, std::string& why) {
   };
   for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
     const Ins& h = it->second.ops[0];
-    if (!is_register(h)) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    if (!is_register(h)) { why = "its sources have 1.x heads, without registers (format 3 or before): it has no statement tables"; return false; }
     const std::string* table = nullptr;
     for (auto& x : it->second.ops) if (x.op == STMTS) table = &x.b;
     const int64_t ord = atoll(it->first.substr(3, 8).c_str()), idx = atoll(it->first.substr(11, 6).c_str());
@@ -4909,7 +4909,7 @@ bool registers_of(const State& st, const std::function<bool(const std::string&, 
   for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
     const Ins& h = it->second.ops[0];
     if (!pick(it->first, h)) continue;
-    if (!is_register(h)) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    if (!is_register(h)) { why = "its sources have 1.x heads, without registers (format 3 or before): it has no statement tables"; return false; }
     at[{atoll(it->first.substr(3, 8).c_str()), atoll(it->first.substr(11, 6).c_str())}] = out.size();
     Grower::RegIn r;
     r.item = it->second;
@@ -4983,7 +4983,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
   g = Grower();
   g.opt = opt_of(R.st, opt);
   g.opt.profile = R.c.profile;
-  g.opt.version = R.c.version;  // a format 3 program grows with capsules' heads
+  g.opt.version = R.c.version;  // a format 3 program grows with 1.x's source heads
   g.opt.deflate = R.c.flags & F_DEFLATE;
   g.codec = had;
   g.w.codec = had;
@@ -5126,25 +5126,25 @@ std::vector<GroupX> groups_of(const State& st, std::vector<std::string>& problem
   }
   return gs;
 }
-std::vector<CapTask> tasks_of(const std::vector<SourceX>& xs, const State& st, std::vector<std::string>& problems, const Caps& compiled, bool drop = false) {
-  std::vector<CapTask> ts;
+std::vector<SomaTask> tasks_of(const std::vector<SourceX>& xs, const State& st, std::vector<std::string>& problems, const Caps& compiled, bool drop = false) {
+  std::vector<SomaTask> ts;
   for (auto& x : xs) {
     const Ins& h = st.at(x.key).ops[0];
-    CapTask t;
+    SomaTask t;
     t.workspace = x.r.workspace; t.reg_id = x.r.reg_id; t.order = atoll(x.key.substr(3, 8).c_str()) * 1000000 + atoll(x.key.substr(11, 6).c_str());
     rec::MV mv;
     for (auto& b : x.body) {
       if (b.op == BASIS) { mv.basis.assign(1, "e0"); for (int64_t i = 0; i < b.n[0]; i++) mv.basis.push_back(b.s[(size_t)i]); }
       else if (b.op == BLADE_ADD) { rec::Term tm; tm.mask = (uint64_t)b.n[0]; tm.c.m = b.n[1]; tm.c.e = (int32_t)b.n[2]; mv.terms.push_back(tm); t.terms.push_back({tm.mask, dec_value(tm.c)}); }
     }
-    const CapsuleParams p = capsule_params(mv, compiled);
+    const SourceParams p = source_params(mv, compiled);
     t.n_raw = p.n_raw; t.alpha = p.alpha;
     if (h.n[2] != p.n_raw || h.n[3] != p.n_eff || h.n[4] != p.alpha || h.n[5] != p.routing) problems.push_back("register " + x.r.reg_id + ": its parameters are not the ones its multivector gives");
     ts.push_back(std::move(t));
   }
   // Meaning groups: one blade over e0 and the group's entities, its coefficient the group's corroboration.
   for (auto& g : groups_of(st, problems, drop)) {
-    CapTask t;
+    SomaTask t;
     t.meaning = true;
     t.workspace = g.workspace; t.reg_id = g.mid; t.order = g.order;
     t.n_raw = g.n_raw; t.n_eff = g.n_eff;
@@ -5194,12 +5194,12 @@ Run run(const std::string& wire, bool on_qpu, bool use_fuse, const Caps& caps, s
   if (!ok) return R;
   R.fuse_checks = P.fuse_checks;
   R.head_view = hv;
-  // The head's somata in the QPU space (or classically): capsules dispatched in chunks under the memory cap.
+  // The head's somata in the QPU space (or classically): sources and meanings dispatched in chunks under the memory cap.
   std::vector<SourceX> xs = expand(head);
   Caps compiled = caps;
   auto mq = head.find("0M\tmax_dense_qubits");
   if (mq != head.end()) compiled.max_dense_qubits = atoi(mq->second.ops[0].s[1].c_str());
-  std::vector<CapTask> ts = tasks_of(xs, head, R.problems, compiled, P.c.codec.frames == FR_DROP);
+  std::vector<SomaTask> ts = tasks_of(xs, head, R.problems, compiled, P.c.codec.frames == FR_DROP);
   for (auto& t : ts) { R.neff[t.meaning ? t.n_eff : n_eff_of(t.terms.size())]++; R.alpha[t.alpha]++; }
   R.dispatch = dispatch(ts, caps, on_qpu);
   for (auto& t : ts) R.routing[t.routing]++;
@@ -5232,7 +5232,7 @@ bool shape_of(const std::string& wire, Shape& s, std::string& why) {
 // Nothing is rebuilt, so it costs a read of the bytes, not a second compile. s.st holds the program's metadata only.
 bool shape_from(const Grower& g, Shape& s, std::string& why) {
   s = g.counts;
-  s.capsules = g.caps_total;
+  s.sources = g.caps_total;
   s.st = g.metas_st;
   if (!unframe(g.wire, s.c, why, false, false)) return false;
   for (auto& sg : s.c.segs) { (sg.kind == SEG_BRANCH ? s.branches : s.commits)++; s.segment_bytes.push_back(sg.bytes); }
@@ -5244,7 +5244,7 @@ bool shape_from(const Grower& g, Shape& s, std::string& why) {
 std::string meta_of(const State& st, const std::string& k) { auto it = st.find("0M\t" + k); return it == st.end() ? "" : it->second.ops[0].s[1]; }
 std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
   const size_t raw = (size_t)atoll(meta_of(s.st, "raw_source_bytes").c_str()), recs = (size_t)atoll(meta_of(s.st, "record_bytes").c_str());
-  const size_t somata = s.capsules + s.entities + s.meanings;
+  const size_t somata = s.sources + s.entities + s.meanings;
   const size_t stmts = (size_t)atoll(meta_of(s.st, "statements").c_str());
   std::string segs = "[";
   for (size_t i = 0; i < s.segment_bytes.size(); i++) segs += (i ? "," : "") + std::to_string(s.segment_bytes[i]);
@@ -5254,7 +5254,7 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
                   ",\"ratio_vs_raw\":" + (raw ? ratio((double)wire.size() / raw) : "null") + ",\"record_bytes\":" + std::to_string(recs) +
                   ",\"savings_vs_records_pct\":" + (recs ? pct(100.0 * (1.0 - (double)wire.size() / recs)) : "null") + ",\"meaning_group_count\":" + std::to_string(s.meanings) +
                   ",\"witness_count\":" + std::to_string(s.witnesses) + ",\"soma_count\":" + std::to_string(somata) +
-                  ",\"somata\":{\"sources\":" + std::to_string(s.capsules) + ",\"meanings\":" + std::to_string(s.meanings) + ",\"entities\":" + std::to_string(s.entities) + "}" +
+                  ",\"somata\":{\"sources\":" + std::to_string(s.sources) + ",\"meanings\":" + std::to_string(s.meanings) + ",\"entities\":" + std::to_string(s.entities) + "}" +
                   ",\"grouping\":{\"statements\":" + std::to_string(stmts) + ",\"statement_witnesses\":" + std::to_string(s.statement_witnesses) +
                   ",\"meaning_groups\":" + std::to_string(s.meanings) + ",\"witnesses_per_group\":" + (s.meanings ? ratio((double)s.statement_witnesses / s.meanings) : "null") +
                   ",\"restated\":" + std::to_string(s.restated) + ",\"corroborated\":" + std::to_string(s.corroborated) + ",\"max_witnesses\":" + std::to_string(s.max_witnesses) +
@@ -5276,7 +5276,7 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
   if (r) {
     o += ",\"n_eff\":" + hist(r->neff) + ",\"alpha_eff\":" + hist(r->alpha) + ",\"tiers\":" + hist(r->tiers) + ",\"f64_escalations\":" + std::to_string(r->f64) +
          ",\"routing\":{\"dense\":" + std::to_string(r->dispatch.dense) + ",\"sparse\":" + std::to_string(r->dispatch.sparse) + ",\"forced\":" + std::to_string(r->dispatch.forced) + "}" +
-         ",\"dispatched\":{\"sources\":" + std::to_string(r->dispatch.capsules) + ",\"meanings\":" + std::to_string(r->dispatch.meanings) + "}" +
+         ",\"dispatched\":{\"sources\":" + std::to_string(r->dispatch.sources) + ",\"meanings\":" + std::to_string(r->dispatch.meanings) + "}" +
          ",\"chunks\":" + std::to_string(r->dispatch.chunks) + ",\"cpu_fallback\":" + std::to_string(r->dispatch.fallback) + ",\"peak_bytes\":" + std::to_string(r->dispatch.peak_bytes) + ",\"max_pipeline_bytes\":" + std::to_string(r->dispatch.cap_bytes);
   }
   return o + "}";
@@ -5394,7 +5394,7 @@ std::string run_json(const std::string& mode, const std::string& text, const Cap
       ok = ok && c.ok() && same;
       pj = "{\"commits_compared\":" + std::to_string(c.evolution.size()) + ",\"commits_diff\":" + std::to_string(commits_diff) + ",\"lanes_compared\":" + std::to_string(c.head.lanes.size()) +
            ",\"lane_mask_diff\":" + std::to_string(lanes_diff) + ",\"families_identical\":" + (fam_same ? "true" : "false") + ",\"branches_identical\":" + (branch_same ? "true" : "false") +
-           ",\"soma_mask_diff\":" + std::to_string(caps_diff) + ",\"max_abs_err\":{\"lanes\":" + sci(r.max_abs_err) + ",\"capsule_energies\":" + sci(r.dispatch.max_abs_err) + "}" +
+           ",\"soma_mask_diff\":" + std::to_string(caps_diff) + ",\"max_abs_err\":{\"lanes\":" + sci(r.max_abs_err) + ",\"source_energies\":" + sci(r.dispatch.max_abs_err) + "}" +
            ",\"identical\":" + (same ? "true" : "false") + "}";
     }
     std::string mm_ = "[";
@@ -5409,7 +5409,7 @@ std::string run_json(const std::string& mode, const std::string& text, const Cap
            ",\"lanes\":{\"count\":" + std::to_string(r.head.lanes.size()) + ",\"tiers\":" + hist(r.tiers) + ",\"paths\":" + hist(r.paths) + ",\"f64\":" + std::to_string(r.f64) +
            ",\"fuses_used\":" + std::to_string(r.lane_fuses_used) + "},\"impact\":{\"roots\":" + std::to_string(r.head_view.roots.size()) + ",\"path_shortcuts\":" + std::to_string(r.shortcuts) + "}" +
            ",\"bounds\":{\"rechecked\":" + std::to_string(r.head.bounds_checked) + ",\"ranges\":" + std::to_string(r.head.bounds_range) + ",\"f64\":" + std::to_string(r.head.bounds_f64) + "}" +
-           ",\"dispatch\":{\"capsules\":" + std::to_string(d.capsules) + ",\"meanings\":" + std::to_string(d.meanings) + ",\"chunks\":" + std::to_string(d.chunks) + ",\"dense\":" + std::to_string(d.dense) + ",\"sparse\":" + std::to_string(d.sparse) +
+           ",\"dispatch\":{\"sources\":" + std::to_string(d.sources) + ",\"meanings\":" + std::to_string(d.meanings) + ",\"chunks\":" + std::to_string(d.chunks) + ",\"dense\":" + std::to_string(d.dense) + ",\"sparse\":" + std::to_string(d.sparse) +
            ",\"forced\":" + std::to_string(d.forced) + ",\"f64\":" + std::to_string(d.f64) + ",\"peak_bytes\":" + std::to_string(d.peak_bytes) + ",\"max_pipeline_bytes\":" + std::to_string(d.cap_bytes) +
            ",\"under_cap\":" + (d.peak_bytes <= d.cap_bytes ? "true" : "false") + ",\"cpu_fallback\":" + std::to_string(d.fallback) + ",\"mask_digest\":\"" + hex16(d.digest) + "\"}" +
            ",\"parity\":" + pj + ",\"mismatches\":" + mm_ + "],\"problems\":" + pr + "],\"ok\":" + (ok ? "true" : "false") + "}";
@@ -5424,7 +5424,7 @@ std::string run_json(const std::string& mode, const std::string& text, const Cap
   const bool fuse_same = ev1 == ev2 && with.head.fam == without.head.fam;
   all_ok = all_ok && fuse_same;
   return "{\"program\":{\"digest\":\"" + hex16(program_digest(wire)) + "\",\"profile\":" + jquote(profile_name(sh.c.profile)) + ",\"commits\":" + std::to_string(sh.commits) +
-         ",\"branches\":" + std::to_string(sh.branches) + ",\"capsules\":" + std::to_string(sh.capsules) + ",\"meaning_groups\":" + std::to_string(sh.meanings) + ",\"witnesses\":" + std::to_string(sh.witnesses) + "},\"modes\":" + out +
+         ",\"branches\":" + std::to_string(sh.branches) + ",\"sources\":" + std::to_string(sh.sources) + ",\"meaning_groups\":" + std::to_string(sh.meanings) + ",\"witnesses\":" + std::to_string(sh.witnesses) + "},\"modes\":" + out +
          ",\"fusion\":{\"lane_fuses\":" + std::to_string(with.lane_fuses) + ",\"path_fuses\":" + std::to_string(with.path_fuses) + ",\"same_without\":" + (fuse_same ? "true" : "false") + "}" +
          ",\"telemetry\":" + telemetry(wire, sh, &with) + ",\"match\":" + (all_ok ? "true" : "false") + "}";
 }
@@ -5869,7 +5869,7 @@ std::string stress_json(const J& j) {
   if (!why.empty()) return "{\"error\":" + jquote(why) + "}";
   auto ms = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) { return std::to_string((long long)std::chrono::duration<double, std::milli>(b - a).count()); };
   auto disp = [](const Dispatch& d) {
-    return "{\"capsules\":" + std::to_string(d.capsules) + ",\"chunks\":" + std::to_string(d.chunks) + ",\"dense\":" + std::to_string(d.dense) + ",\"sparse\":" + std::to_string(d.sparse) +
+    return "{\"sources\":" + std::to_string(d.sources) + ",\"chunks\":" + std::to_string(d.chunks) + ",\"dense\":" + std::to_string(d.dense) + ",\"sparse\":" + std::to_string(d.sparse) +
            ",\"forced\":" + std::to_string(d.forced) + ",\"peak_bytes\":" + std::to_string(d.peak_bytes) + ",\"total_bytes\":" + std::to_string(d.total_bytes) +
            ",\"max_pipeline_bytes\":" + std::to_string(d.cap_bytes) + ",\"under_cap\":" + (d.peak_bytes <= d.cap_bytes ? "true" : "false") + ",\"cpu_fallback\":" + std::to_string(d.fallback) + ",\"max_n_raw\":" + std::to_string(d.max_n_raw) +
            ",\"mask_digest\":\"" + hex16(d.digest) + "\"}";
@@ -5989,7 +5989,7 @@ std::string codecs_json(const mm::Each& each, const Opt& base, bool branches, bo
       pj = std::string("{\"classical_qpu_identical\":") + b(modes_same) + ",\"masks_identical\":" + b(masks) + ",\"families_identical\":" + b(fams) + ",\"dispatch_identical\":" + b(disp) +
            ",\"citations_identical\":" + b(cites) + ",\"bounds_identical\":" + b(bounds) + ",\"answers\":" + std::to_string(q.answers) + ",\"answers_identical\":" + std::to_string(q.answers_same) +
            ",\"tight_chunks\":" + std::to_string(qt.dispatch.chunks) + ",\"tight_peak_bytes\":" + std::to_string(qt.dispatch.peak_bytes) +
-           ",\"max_abs_err\":{\"lanes\":" + sci(q.max_abs_err) + ",\"capsule_energies\":" + sci(q.dispatch.max_abs_err) + "},\"ok\":" + b(runs_ok) + "}";
+           ",\"max_abs_err\":{\"lanes\":" + sci(q.max_abs_err) + ",\"source_energies\":" + sci(q.dispatch.max_abs_err) + "},\"ok\":" + b(runs_ok) + "}";
     }
     all_ok = all_ok && ok;
     const size_t w = wire.size();
@@ -6010,12 +6010,12 @@ std::string codecs_json(const std::vector<mm::Version>& vs, const Opt& base, boo
 
 // ---------------------------------------------------------------- the reasoner's knowledge from the program
 // The knowledge base a program states without any text: each source register's statement table in history order, added as the
-// reasoner adds a record. A program whose sources are capsules' heads (format 3 and before) has no tables.
+// reasoner adds a record. A program whose sources have 1.x heads (format 3 and before) has no tables.
 using Recs = std::vector<std::pair<std::string, std::pair<std::string, long long>>>;  // table, (commit, time)
 // With `only`, the registers of those versions alone.
 bool knowledge_records(const State& st, Recs& recs, std::string& why, const std::unordered_set<std::string>* only = nullptr) {
   for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
-    if (!is_register(it->second.ops[0])) { why = "its sources are headed by capsules (format 3 or before): it has no statement tables"; return false; }
+    if (!is_register(it->second.ops[0])) { why = "its sources have 1.x heads, without registers (format 3 or before): it has no statement tables"; return false; }
     if (only && !only->count(it->second.ops[0].s[1])) continue;
     SourceHead x;
     std::vector<Ins> body;
@@ -6074,7 +6074,7 @@ std::string knowledge_json(const State& st, const J& opts) {
 // ---------------------------------------------------------------- the program as circuits
 // Every item of a state that carries gates, as QPU circuits with the QPU's exact angles. Its ops are the gates; the H and X
 // layers around them are implied by the item's kind.
-//   source     a source register (a capsule's head before format 4): H on every wire, each BLADE_ADD (mask, m, e) an
+//   source     a source register (1.x's source head before format 4): H on every wire, each BLADE_ADD (mask, m, e) an
 //              MCP(π·m·10^e) on its blade's wires (basis vector b on wire b mod n; the empty blade a global phase), H again
 //   meaning    the same over its own blade (its entities on wires 1 to k, signed by its polarity), the angle π times its
 //              corroboration (the sum of its current witnesses' strengths, an exact decimal)
@@ -6142,7 +6142,7 @@ qpu::State kernel_state(int k, int m, const std::vector<uint32_t>& truth) {  // 
   return st;
 }
 // The circuits of one item (none for an item that carries no gates). fold: the most wires a source's or meaning's circuit
-// takes (0: kCircuitWires); a wider blade folds basis vector b onto wire b mod fold, as the capsule circuits did.
+// takes (0: kCircuitWires); a wider blade folds basis vector b onto wire b mod fold, as 1.x's circuits did.
 bool circuit_of(const std::string& key, const Item& it, int fold, ItemCircuit& out, bool analytic = true) {
   const Ins& h = it.ops[0];
   out = ItemCircuit();

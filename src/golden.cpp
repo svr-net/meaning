@@ -883,7 +883,7 @@ std::vector<Case> cases() {
       C("statements that do not lose confidence", [](const J& r) { return filter(at(r, "lanes.invalidated"), [](const J& x) { return !(at(x, "after").d < at(x, "before").d); }); }, "eq", "[]"),
       C("impact levels agree", field("whatif.impact.levels_agree"), "eq", "true")});
   cp("qp-gate-breach", "In the pipeline: would merging a 30-minute cache pass the gate?", "{\"counterfactual\":\"preset:cache-ttl-30m\",\"timings\":false,\"citations\":6}",
-     "Main and the hypothesis branch are capsules of one plan; the cf table, keyed by each violation and conflict, marks what the branch introduces: a new definite "
+     "Main and the hypothesis branch run in one plan; the cf table, keyed by each violation and conflict, marks what the branch introduces: a new definite "
      "breach, so the gate is closed, as the classical check and the preview say.",
      {C(GATE3, nums({"gate.mergeable", "gate.classical_mergeable", "gate.preview.mergeable"}), "eq", "[false, false, false]"),
       C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[1, 0]"),
@@ -925,10 +925,10 @@ std::vector<Case> cases() {
 
   cp("qp-adaptive", "With adaptive parameters, do the guardrail lanes run on the registers they need, fused only far from every boundary, and still give the classical masks?",
      "{\"timings\":false,\"citations\":0,\"adaptive\":{\"merge_below\":0,\"traces\":4096}}",
-     "Each lane's parameters are pure functions of its factors, its capsule's classical flags and the thresholds: a capsule in a conflict or a rule breach, or with a "
+     "Each lane's parameters are pure functions of its factors, its statement's classical flags and the thresholds: a statement in a conflict or a rule breach, or with a "
      "what-if lane (whose invalidation compares two lanes bit for bit), keeps every factor's own exact angle; one far from the threshold and the discount boundary has "
      "its factors fused into one rotation; each register is as wide as its lane's widest chunk. The masks are the classical reasoner's, on fewer amplitudes, and "
-     "every decision is traced to its capsule.",
+     "every decision is traced to its statement.",
      {C("parity", field("parity.all"), "eq", "true"),
       C("[conflict, open, definite, possible]", nums({"masks.conflict", "masks.conflict_open", "masks.breach_definite", "masks.breach_possible"}), "eq", "[7, 4, 2, 2]"),
       C("fewer amplitudes than the fixed layout", [yes](const J& r) { return yes(at(r, "adaptive.amplitudes.adaptive").d < at(r, "adaptive.amplitudes.fixed").d); }, "eq", "true"),
@@ -940,10 +940,10 @@ std::vector<Case> cases() {
           return yes(cited && n == (size_t)at(r, "adaptive.lanes").d && n == (size_t)at(r, "plan.lanes.guard").d); }, "eq", "true"),
       C("no fused lane at a boundary", [yes](const J& r) {
           std::set<double> whatif;
-          for (auto& t : at(r, "adaptive.traces").a) if (at(t, "pass").s == "what-if") whatif.insert(at(t, "capsule").d);
+          for (auto& t : at(r, "adaptive.traces").a) if (at(t, "pass").s == "what-if") whatif.insert(at(t, "statement").d);
           bool ok = !whatif.empty();
           for (auto& t : at(r, "adaptive.traces").a)
-            if (at(t, "rule").s == "resolution" && at(t, "chosen").s == "coarse") ok = ok && !whatif.count(at(t, "capsule").d) && at(t, "why").s.rfind("far from every boundary", 0) == 0;
+            if (at(t, "rule").s == "resolution" && at(t, "chosen").s == "coarse") ok = ok && !whatif.count(at(t, "statement").d) && at(t, "why").s.rfind("far from every boundary", 0) == 0;
           return yes(ok); }, "eq", "true")});
   v.push_back({"qp-adaptive-alpha", "QPU pipeline", "With adaptive parameters, does a product of 300 factors of 1e-6 keep its exponent in f32?",
      {"qpu.pipeline.scaled", "{\"factors\":300,\"factor\":1e-6,\"timings\":false,\"adaptive\":true}"},
@@ -987,12 +987,12 @@ std::vector<Case> cases() {
       C("ran on the masks", field("status.per_op.0.masked"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
   ce("eng-branches", "In Parity, three hypotheses at once: what would each introduce or resolve, and does the device's gate agree?",
      R"({"mode":"parity","timings":false,"ops":[["counterfactual","preset:cache-ttl-30m"],["counterfactual","preset:cache-ttl-10m"],["counterfactual","preset:scope-error-rate"]]})",
-     "Main and the three branches are capsules of one plan (main uploaded once): each branch's merge gate runs through the cf table with its own counters, and the "
+     "Main and the three branches run in one plan (main uploaded once): each branch's merge gate runs through the cf table with its own counters, and the "
      "counts are those the classical lanes imply; the hypotheses' answers are byte for byte the classical ones.",
      {C("[branch, introduced, resolved, agrees]", [](const J& r) { return map(at(r, "status.branches"), [](const J& b) { return list({at(b, "branch"), at(b, "introduced"), at(b, "resolved"), at(b, "agree")}); }); }, "eq",
         "[['preset:cache-ttl-30m', 1, 0, true], ['preset:cache-ttl-10m', 0, 1, true], ['preset:scope-error-rate', 0, 1, true]]"),
       C("mergeable (the reasoner's gate)", [](const J& r) { return map(at(r, "answers"), [](const J& a) { return at(a, "mergeable"); }); }, "eq", "[false, true, true]"),
-      C("[plans, capsules, branches]", nums({"status.pipeline.plans", "status.pipeline.capsules", "status.pipeline.branches"}), "eq", "[1, 228, 3]"),
+      C("[plans, statements, branches]", nums({"status.pipeline.plans", "status.pipeline.statements", "status.pipeline.branches"}), "eq", "[1, 228, 3]"),
       C("byte for byte", field("status.byte_for_byte"), "eq", "true"), C("verified", field("status.match"), "eq", "true")});
   ce("eng-adaptive", "In Parity with adaptive parameters, do the reasoning ops still answer byte for byte?",
      R"({"mode":"parity","timings":false,"adaptive":true,"ops":[["supersessions",""],["conflicts",""],["rule_violations",""],["impact.report","Ledger DB"],["ask","What depends on Ledger DB?"]]})",

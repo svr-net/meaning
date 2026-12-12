@@ -8,9 +8,9 @@
 //                     here, per segment, and each pass's parameter slot says which way it goes)
 //   prog              read-only words: fused ops, matrices, phase terms, basis starts, decision rows, lanes, the impact
 //                     graph (CSR), each statement's entities
-//   work              atomic words: decisions, reasoning_mask (one word per capsule), observables (confidence products as
+//   work              atomic words: decisions, reasoning_mask (one word per statement), observables (confidence products as
 //                     mantissa and exponent), BFS levels (ping-pong), per-lane outcomes, summary counters
-//   params            one 256-byte uniform slot per dispatch {pass_kind, n_qubits, capsule_count, state_stride, op_offset,
+//   params            one 256-byte uniform slot per dispatch {pass_kind, n_qubits, statement_count, state_stride, op_offset,
 //                     op_count, threshold_u32, flags, ...}, picked by a dynamic offset
 // The page uploads it once (one staging buffer, copied into prog, work and params on the GPU), records every dispatch in one
 // command encoder (one compute pass per stage: circuit, guardrails, rule bounds, impact and conflicts), and reads back the
@@ -39,7 +39,7 @@
 // back). Items smaller than a tile share a workgroup (1024 amplitudes each).
 //
 // Exactness: the classical side stays exact and in C++: the kernels' truth functions, the rule bounds' lexemes and base values,
-// the angles (exp(k ln 2) forms), each capsule's provenance (capsule id, commit, source, record id, line, offset, length).
+// the angles (exp(k ln 2) forms), each statement's provenance (statement id, commit, source, register id).
 // The GPU returns compact indices and flags; findings are decoded from them here and cited back to their registers.
 // Memory: amplitudes are capped (a budget, 2^22 by default); a segment larger than what is left reuses the region from the
 // start (its predecessors have been read by then) and a segment larger than the budget runs in chunks of items.
@@ -75,7 +75,7 @@ const char* const kPassNames[] = {"", "init", "u1", "diag", "tile", "read", "gua
 enum Stage : uint32_t { S_CIRCUIT, S_GUARD, S_RULE, S_IMPACT, NSTAGE };
 const char* const kStageNames[] = {"circuit", "guardrails", "rule_bounds", "impact_conflicts"};
 
-// reasoning_mask: one word per capsule (a current statement of main, or of the branch).
+// reasoning_mask: one word per statement (a current statement of main, or of the branch).
 enum : uint32_t {
   M_ACTIVE = 1u << 0, M_SUPERSEDES = 1u << 1, M_SUPERSEDED = 1u << 2, M_CONFLICT = 1u << 3, M_OPEN = 1u << 4, M_CONTEXT = 1u << 5,
   M_RESOLVED = 1u << 6, M_DISCOUNTED = 1u << 7, M_BELOW = 1u << 8, M_DEFINITE = 1u << 9, M_POSSIBLE = 1u << 10, M_RULE_BREACHED = 1u << 11,
@@ -86,7 +86,7 @@ const char* const kMaskNames[] = {"active", "supersedes", "superseded", "conflic
                                   "discounted", "below_threshold", "breach_definite", "breach_possible", "rule_breached", "reached",
                                   "invalidated", "retracted", "introduced", "", "", "", "", "fork", "resolved_by_branch"};
 const int kMaskBits = 22;
-const int kBranchShift = 24;          // bits 24-27: a branch capsule's branch (1-15; 0 on main)
+const int kBranchShift = 24;          // bits 24-27: a branch statement's branch (1-15; 0 on main)
 const uint32_t M_BRANCH = 0xfu << kBranchShift;
 const uint32_t kInputs = M_ACTIVE | M_RETRACTED | M_FORK | M_BRANCH;  // set by the plan; the passes set the rest
 // Work words.
@@ -868,7 +868,7 @@ struct Options {
   int ad_traces = 12;  // the traces a report shows (all are counted and digested)
   uint32_t ad_merge = 1024;  // a register width whose lanes would save fewer amplitudes than this runs at the next wider one
 };
-const size_t kMaxBranches = 15;  // a capsule's branch index is 4 bits of its mask
+const size_t kMaxBranches = 15;  // a statement's branch index is 4 bits of its mask
 bool parse_options(const std::string& s, Options& o, std::string& why) {
   const std::string in = s.empty() ? "{}" : s;
   Parser p(in);
@@ -922,7 +922,7 @@ bool parse_options(const std::string& s, Options& o, std::string& why) {
 struct Cap { const Fact* f; int branch; };
 struct GuardLane { uint32_t cap; int branch; double base, raw; size_t factors, chunks; };
 // What the adaptive parametrisation decided for a plan: per rule counts, the register widths, what the fixed layout would have
-// run, the memo's use, and the traces (each decision with the inputs it read and the capsule it is about).
+// run, the memo's use, and the traces (each decision with the inputs it read and the statement it is about).
 struct Adapt {
   size_t lanes = 0, coarse = 0, full = 0, none = 0, pruned = 0, splits = 0, chunks_fixed = 0, chunks = 0, segments = 0, hits = 0, misses = 0;
   uint64_t amps_fixed = 0, amps = 0;
@@ -985,7 +985,7 @@ uint64_t fnv(const void* p, size_t n, uint64_t h = 1469598103934665603ULL) {
 // Header (32 words): magic, version, hash (2), flags (bit 0 verify), dispatches, slots, prog words, work words, amplitudes per
 // state buffer, readback copies, readback bytes, stages, workgroup size, tile bits, then the byte offsets of the dispatch table
 // {slot, x, y, stage}, the copy table {source (0 work, 1 state_a, 2 state_b), source byte offset, staging byte offset, bytes},
-// prog, work (initial) and params, and the total size; capsules. prog, work and params are contiguous: one staging upload.
+// prog, work (initial) and params, and the total size; statements. prog, work and params are contiguous: one staging upload.
 void finish(Built& B) {
   Builder& b = B.b;
   if (b.prog.empty()) b.prog.push_back(0);
@@ -1086,7 +1086,7 @@ struct GuardSpec {
 // the logical circuit has (the confidence and one rotation per factor, fused or not).
 struct LaneCircuit { std::vector<std::vector<M2>> chunks; size_t gates = 0; };
 
-// Adaptive parameters: pure functions of the lane's factors, the capsule's classical flags, the pass context and the configured
+// Adaptive parameters: pure functions of the lane's factors, the statement's classical flags, the pass context and the configured
 // thresholds. No state is read but the arguments; the memo only saves recomputing what the same key gives.
 //  - n_eff: a factor of exactly 1 (no discount) is pruned; the register is 1 + the widest chunk, so lanes run on the width they need.
 //  - alpha_eff: a chunk is split before its product (the first with the confidence) would fall below 2^min_log2, so no chunk's
@@ -1125,12 +1125,12 @@ uint64_t fnv(uint64_t h, const void* p, size_t n) { const unsigned char* c = (co
 uint64_t fnv(uint64_t h, const std::string& s) { h = fnv(h, s.data(), s.size()); return fnv(h, "\x1f", 1); }
 uint64_t fnv(uint64_t h, double d) { return fnv(h, &d, sizeof d); }
 
-// Memoized parameter sets: (capsule hash, n_eff, alpha_eff, pass mask) and the digest of the parameters themselves (a guardrail
-// depends on more than its capsule: the statements around it), so a key always gives the same circuit. Reused across plans,
-// commits and branches: a capsule unchanged since the last plan reuses its compiled rotations.
+// Memoized parameter sets: (statement hash, n_eff, alpha_eff, pass mask) and the digest of the parameters themselves (a guardrail
+// depends on more than its statement: the statements around it), so a key always gives the same circuit. Reused across plans,
+// commits and branches: a statement unchanged since the last plan reuses its compiled rotations.
 struct MemoKey {
-  uint64_t capsule, params; int n_eff, alpha_eff; uint32_t pass_mask;
-  bool operator<(const MemoKey& o) const { return std::tie(capsule, params, n_eff, alpha_eff, pass_mask) < std::tie(o.capsule, o.params, o.n_eff, o.alpha_eff, o.pass_mask); }
+  uint64_t statement, params; int n_eff, alpha_eff; uint32_t pass_mask;
+  bool operator<(const MemoKey& o) const { return std::tie(statement, params, n_eff, alpha_eff, pass_mask) < std::tie(o.statement, o.params, o.n_eff, o.alpha_eff, o.pass_mask); }
 };
 // Built and read only by a plan's guard stage, which runs on the engine's calling thread (never in a kernel): no lock.
 std::map<MemoKey, std::shared_ptr<const LaneCircuit>> g_memo;
@@ -1248,7 +1248,7 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
     const bool fused = g.coarse && L.n_eff < 1 + (int)(g.rs.size() - L.pruned);
     const char* res = L.n_eff == 1 ? "none" : g.coarse ? "coarse" : "full";
     (L.n_eff == 1 ? A.none : g.coarse ? A.coarse : A.full)++;
-    // The key: the capsule, the parameters (confidence, each wire's angle or fused factor), n_eff, alpha_eff and the pass mask
+    // The key: the statement, the parameters (confidence, each wire's angle or fused factor), n_eff, alpha_eff and the pass mask
     // (bit 0: main's guardrail pass, bit 1: the what-if pass, bit 2: fused).
     uint64_t ph = fnv(1469598103934665603ULL, g.base);
     for (auto& c : L.chunks) {
@@ -1284,8 +1284,8 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
     }
     circ[l] = lc;
     by_width[L.n_eff].push_back(l);
-    // The traces: every decision, the inputs it read, the capsule it is about.
-    const std::string head = "{\"lane\":" + std::to_string(l) + ",\"capsule\":" + std::to_string(g.cap) + ",\"pass\":\"" + (g.branch == 0 ? "guardrails" : "what-if") + "\",\"provenance\":" + prov_link(g.f);
+    // The traces: every decision, the inputs it read, the statement it is about.
+    const std::string head = "{\"lane\":" + std::to_string(l) + ",\"statement\":" + std::to_string(g.cap) + ",\"pass\":\"" + (g.branch == 0 ? "guardrails" : "what-if") + "\",\"provenance\":" + prov_link(g.f);
     trace(A, "resolution", head + ",\"rule\":\"resolution\",\"chosen\":\"" + res + "\",\"why\":" + jquote(g.why) + ",\"inputs\":{\"factors\":" + std::to_string(g.rs.size()) +
                                ",\"margin\":" + jnum(B.opt.ad_margin) + ",\"threshold\":" + jnum(B.opt.threshold) + "}}");
     neffs.push_back(L.n_eff);
@@ -1321,12 +1321,12 @@ void guard_stage(Built& B, std::vector<GuardSpec>& gs) {
   }
 }
 
-// A guard lane's resolution (adaptive), from the capsule's classical flags, the pass context and the configured margin: coarse
+// A guard lane's resolution (adaptive), from the statement's classical flags, the pass context and the configured margin: coarse
 // only far from every boundary an amplitude decides (the threshold, the discount boundary) and outside every boundary the
 // classical reasoner decides (a conflict, a rule breach, a what-if lane, whose invalidation compares two lanes bit for bit).
 bool far_from_boundaries(const GuardSpec& g, uint32_t expect, bool whatif, const Options& o, std::string& why) {
-  if (whatif) { why = "what-if boundary: the capsule's main and what-if products are compared bit for bit"; return false; }
-  if (expect & (M_CONFLICT | M_DEFINITE | M_POSSIBLE | M_RULE_BREACHED)) { why = "conflict or rule boundary: the capsule is in a conflict or a rule breach"; return false; }
+  if (whatif) { why = "what-if boundary: the statement's main and what-if products are compared bit for bit"; return false; }
+  if (expect & (M_CONFLICT | M_DEFINITE | M_POSSIBLE | M_RULE_BREACHED)) { why = "conflict or rule boundary: the statement is in a conflict or a rule breach"; return false; }
   double prod = 1;
   for (auto& r : g.rs) prod *= r.factor;
   const double raw = g.base * prod, thr = o.threshold;
@@ -1344,8 +1344,8 @@ std::shared_ptr<Built> build(const Options& opt) {
   Builder& b = B.b;
   b.verify = opt.verify; b.fuse = opt.fuse; b.budget = opt.budget;
   B.main = &g_kb;
-  // The branches: hypotheses, each on a copy of main (as capsule.counterfactual does), then the store's fork. One plan holds
-  // main and every branch: main's capsules are uploaded once, whatever the number of branches.
+  // The branches: hypotheses, each on a copy of main (as the reasoner's counterfactual does), then the store's fork. One plan holds
+  // main and every branch: main's statements are uploaded once, whatever the number of branches.
   long tmax = 0;
   for (auto& kv : g_kb.vers) for (auto& ver : kv.second) tmax = std::max(tmax, ver.time);
   for (const std::string& cf : opt.counterfactuals) {
@@ -1706,7 +1706,7 @@ Cmp compare_masks(const Built& B, const uint32_t* got, const uint32_t* want) {
     c.mism++;
     for (int b = 0; b < 32; b++) if (d >> b & 1) c.by_bit[b]++;
     if (c.ex.size() < 4)
-      c.ex.push_back("{\"capsule\":" + std::to_string(i) + ",\"text\":" + jquote(B.caps[i].f->text) + ",\"got\":" + flag_list(got[i]) + ",\"want\":" + flag_list(want[i]) +
+      c.ex.push_back("{\"statement\":" + std::to_string(i) + ",\"text\":" + jquote(B.caps[i].f->text) + ",\"got\":" + flag_list(got[i]) + ",\"want\":" + flag_list(want[i]) +
                      ",\"hops\":[" + std::to_string(got[i] >> 16 & 15) + "," + std::to_string(want[i] >> 16 & 15) + "]}");
   }
   return c;
@@ -1717,7 +1717,7 @@ std::string cmp_json(const Cmp& c) {
   for (int b = 0; b < 32; b++) if (c.by_bit[b]) { by += std::string(first ? "" : ",") + "\"" + (b >= 16 && b < 20 ? "hops" : kMaskNames[b]) + "\":" + std::to_string(c.by_bit[b]); first = false; }
   std::string ex = "[";
   for (size_t i = 0; i < c.ex.size(); i++) ex += (i ? "," : "") + c.ex[i];
-  return "{\"capsules\":" + std::to_string(c.n) + ",\"identical\":" + (c.mism ? "false" : "true") + ",\"mismatches\":" + std::to_string(c.mism) + ",\"by_flag\":" + by + "},\"examples\":" + ex + "]}";
+  return "{\"statements\":" + std::to_string(c.n) + ",\"identical\":" + (c.mism ? "false" : "true") + ",\"mismatches\":" + std::to_string(c.mism) + ",\"by_flag\":" + by + "},\"examples\":" + ex + "]}";
 }
 size_t decision_mismatches(const Built& B, const uint32_t* work) {
   size_t m = 0;
@@ -2039,7 +2039,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
          ",\"compute_passes\":" + std::to_string(nstages) + ",\"command_encoders\":1,\"submits\":1,\"uploads\":1,\"readbacks\":1,\"mid_pipeline_host_syncs\":0" +
          ",\"prog_bytes\":" + std::to_string(b.prog.size() * 4) + ",\"work_bytes\":" + std::to_string(b.work.size() * 4) + ",\"state_bytes\":" + std::to_string((size_t)B.amps * 16) +
          ",\"amp_budget\":" + std::to_string(b.budget) + ",\"amp_peak\":" + std::to_string(B.amps) + ",\"chunks\":" + std::to_string(b.chunks) + ",\"segments\":" + std::to_string(b.segments) +
-         ",\"capsules\":" + std::to_string(B.caps.size()) + ",\"decision_rows\":" + std::to_string(B.rows) +
+         ",\"statements\":" + std::to_string(B.caps.size()) + ",\"decision_rows\":" + std::to_string(B.rows) +
          ",\"lanes\":{\"recorded\":" + std::to_string(B.lanes_recorded) + ",\"pair\":" + std::to_string(B.pair_lanes) + ",\"conflict\":" + std::to_string(B.confs.size()) +
          ",\"rule\":" + std::to_string(B.rules.size()) + ",\"guard\":" + std::to_string(B.guards.size()) + ",\"cf\":" + std::to_string(B.cf_lanes) + ",\"history\":" + std::to_string(B.hist.size()) + ",\"skipped\":" + std::to_string(B.skipped_lanes) + "}" +
          ",\"per_pass\":" + pp + "}";
@@ -2106,7 +2106,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
       const uint32_t di = w[B.gate_word[br]], dr = w[B.gate_word[br] + 1];
       size_t caps_br = 0;
       for (auto& c : B.caps) caps_br += c.branch == (int)br;
-      bj += std::string(br > 1 ? "," : "") + "{\"branch\":" + jquote(B.branch_labels[br - 1]) + ",\"index\":" + std::to_string(br) + ",\"capsules\":" + std::to_string(caps_br) +
+      bj += std::string(br > 1 ? "," : "") + "{\"branch\":" + jquote(B.branch_labels[br - 1]) + ",\"index\":" + std::to_string(br) + ",\"statements\":" + std::to_string(caps_br) +
             ",\"introduced\":" + std::to_string(di) + ",\"resolved\":" + std::to_string(dr) + ",\"classical_introduced\":" + std::to_string(B.branch_cintro[br]) +
             ",\"classical_resolved\":" + std::to_string(B.branch_cres[br]) + ",\"agree\":" + (di == B.branch_cintro[br] && dr == B.branch_cres[br] ? "true" : "false") +
             ",\"mergeable\":" + (di ? "false" : "true") + ",\"preview\":{\"introduced\":" + std::to_string(B.branch_intro[br]) + ",\"resolved\":" + std::to_string(B.branch_resolved[br]) +
@@ -2201,7 +2201,7 @@ std::string report(const Built& B, const Run& cpu, const uint32_t* gpu_work, con
     std::string conf = "null";
     for (size_t g = 0; g < B.guards.size(); g++)
       if (B.guards[g].cap == i && B.guards[g].branch == 0) conf = qpu::fnum(qr::round3(std::ldexp((double)bitsf(w[B.obs_off + 2 * g]), (int)w[B.obs_off + 2 * g + 1])), 3);
-    fs += std::string(j ? "," : "") + "{\"capsule\":" + std::to_string(i) + ",\"branch\":\"" + (B.caps[i].branch ? "branch" : "main") + "\",\"flags\":" + flag_list(m) +
+    fs += std::string(j ? "," : "") + "{\"statement\":" + std::to_string(i) + ",\"branch\":\"" + (B.caps[i].branch ? "branch" : "main") + "\",\"flags\":" + flag_list(m) +
           ",\"hops\":" + ((m & M_REACHED) ? std::to_string(m >> 16 & 15) : "null") + ",\"confidence\":" + conf + ",\"cite\":" + c.json + "}";
   }
   out += ",\"findings\":" + fs + "],\"provenance\":{\"cited\":" + std::to_string(pick.size()) + ",\"linked\":" + std::to_string(linked) + ",\"verified\":" + std::to_string(verified) +

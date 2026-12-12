@@ -12,7 +12,7 @@
 // - qpu: in the QPU space (src/qreason.cpp): every decision from the kernels' decoded tables, every guardrail and
 //   path product off an amplitude, and select's reach and below-threshold filters read off the plan's masks (the device's
 //   breadth-first levels and guardrail products), so the selection is the device's; the JSON plan, the answer's shape and
-//   its provenance (source, commit, span, capsule) stay the classical records', exact, never floats;
+//   its provenance (source, commit, span, register) stay the classical records', exact, never floats;
 // - parity: both, compared byte for byte; the classical answer is returned, and every difference is kept: the JSON paths
 //   that differ, whether the citations are the same, the products' error against f64.
 // The plan's own checks (its masks against the classical reasoner's, the decision rows, the conflict lifecycle, each
@@ -70,7 +70,7 @@ struct PlanRun {
   qpipe::Run cpu;
   qpipe::GpuRun gpu;
   bool on_gpu = false, reused = false;
-  std::vector<int> gmain;  // capsule -> its main guard lane (-1: none)
+  std::vector<int> gmain;  // statement -> its main guard lane (-1: none)
   std::string report;      // the plan's report (its own checks), made once
   J rep;
   const uint32_t* words() const { return on_gpu ? gpu.words.data() : cpu.work.data(); }
@@ -295,10 +295,10 @@ void diff_paths(const J& a, const J& b, const std::string& path, std::vector<std
   }
   if (jstr(a) != jstr(b)) out.push_back("{\"path\":" + jquote(path.empty() ? "$" : path) + ",\"classical\":" + jquote(jstr(a).substr(0, 120)) + ",\"qpu\":" + jquote(jstr(b).substr(0, 120)) + "}");
 }
-// Citations: every source, commit, span and capsule an answer names, as a sorted list.
+// Citations: every source, commit, span and register an answer names, as a sorted list.
 void citations(const J& j, std::vector<std::string>& out) {
   static actor::Lazy<const std::set<std::string>> keys_;
-  const std::set<std::string>& keys = keys_([] { return std::set<std::string>{"source_ref", "source", "source_id", "commit", "commit_sha", "span", "provenance", "capsule_id", "record_id"}; });
+  const std::set<std::string>& keys = keys_([] { return std::set<std::string>{"source_ref", "source", "source_id", "commit", "commit_sha", "span", "provenance", "register_id", "record_id"}; });
   if (j.t == 'a') for (auto& x : j.a) citations(x, out);
   if (j.t == 'o')
     for (auto& [k, v] : j.o) {
@@ -377,7 +377,7 @@ std::string status() {
     PlanRun& r = *S.plans[i];
     const J& rep = plan_report(r);
     const J &pl = rep.at("plan"), &fu = rep.at("fusion"), &pa = rep.at("parity");
-    dispatches += (size_t)pl.at("dispatches").d; passes = std::max(passes, (size_t)pl.at("compute_passes").d); caps += (size_t)pl.at("capsules").d;
+    dispatches += (size_t)pl.at("dispatches").d; passes = std::max(passes, (size_t)pl.at("compute_passes").d); caps += (size_t)pl.at("statements").d;
     raw += (size_t)fu.at("raw_gates").d; state += (size_t)fu.at("state_passes").d;
     masks = masks && pa.at("classical").at("identical").t == 'b' && pa.at("classical").at("identical").d;
     decisions = decisions && rep.at("decisions").at("exact").d;
@@ -410,7 +410,7 @@ std::string status() {
   else o += ",\"compared\":0,\"identical\":null,\"byte_for_byte\":null";
   o += ",\"pipeline\":{\"plans\":" + std::to_string(nplans) + ",\"built\":" + std::to_string(S.built) + ",\"reused\":" + std::to_string(S.reused) +
        ",\"uploads\":" + std::to_string(nplans) + ",\"readbacks\":" + std::to_string(nplans) + ",\"uploads_per_plan\":1,\"readbacks_per_plan\":1,\"per_pass_readbacks\":0,\"mid_pipeline_host_syncs\":0" +
-       ",\"hash\":" + hash + ",\"dispatches\":" + std::to_string(dispatches) + ",\"compute_passes\":" + std::to_string(passes) + ",\"capsules\":" + std::to_string(caps) +
+       ",\"hash\":" + hash + ",\"dispatches\":" + std::to_string(dispatches) + ",\"compute_passes\":" + std::to_string(passes) + ",\"statements\":" + std::to_string(caps) +
        ",\"branches\":" + std::to_string(branches) + ",\"raw_gates\":" + std::to_string(raw) + ",\"state_passes\":" + std::to_string(state) +
        ",\"fusion_ratio\":" + qpu::fnum(state ? (double)raw / state : 0, 2) + ",\"masks_identical\":" + (masks ? "true" : "false") + ",\"decisions_exact\":" + (decisions ? "true" : "false") +
        ",\"lifecycle_identical\":" + (lifecycle ? "true" : "false") + ",\"gates_agree\":" + (gate_ok ? "true" : "false") + ",\"gpu_vs_cpu\":" + (any_gpu ? (gpu_cpu ? "true" : "false") : "null") +
