@@ -314,7 +314,7 @@ TEST("syn: typed terms: a statement's predicate and arguments, its tier, and key
     const J r = terms_of(s[4], s[1]);
     tiers[0] += (long)D(r, "summary.exact"); tiers[1] += (long)D(r, "summary.typed"); tiers[2] += (long)D(r, "summary.partial"); tiers[3] += (long)D(r, "summary.prose");
   }
-  EQS(std::to_string(tiers[0]) + " " + std::to_string(tiers[1]) + " " + std::to_string(tiers[2]) + " " + std::to_string(tiers[3]), "29 6 15 14");
+  EQS(std::to_string(tiers[0]) + " " + std::to_string(tiers[1]) + " " + std::to_string(tiers[2]) + " " + std::to_string(tiers[3]), "30 5 15 14");
   // A figure: exact, its metric as worded; another wording of it is the same statement (one id), another value the same slot.
   const J a = term_where(terms_of("Latency of Checkout Service is 200 ms."), "Latency of Checkout Service is 200 ms.");
   EQ(arr({at(a, "tier"), at(a, "term.predicate"), at(a, "term.args"), at(a, "term.attribute"), at(a, "term.metric"), at(a, "term.value"), at(a, "term.unit"), at(a, "term.comparator")}),
@@ -354,7 +354,7 @@ TEST("syn: typed terms: a statement's predicate and arguments, its tier, and key
 
 TEST("syn: schema: the knowledge's entities by type and attributes by unit, its tiers, and the figures that disagree whatever their wording") {
   const J s = run(demo_ingest() + Steps{{"syn.schema"}}).back();
-  EQ(at(s, "tiers"), "{ statements: 33, exact: 16, typed: 4, partial: 5, prose: 8, unknown: 0 }");
+  EQ(at(s, "tiers"), "{ statements: 33, exact: 17, typed: 3, partial: 5, prose: 8, unknown: 0 }");
   EQ(map(filter(at(s, "entities"), [](const J& e) { return !S(e, "type").empty(); }), [](const J& e) { return arr({at(e, "name"), at(e, "type")}); }),
      "[['Archive Job', 'job'], ['Checkout Service', 'service'], ['Ledger DB', 'datastore'], ['Marcus', 'person'], ['Metrics Pipeline', 'job'], ['PCI-DSS', 'standard'], "
      "['Payment Gateway', 'service'], ['Priya', 'person'], ['Report Tool', 'application'], ['Retention Policy', 'policy'], ['Security', 'team'], ['Team Alpha', 'team'], "
@@ -429,6 +429,77 @@ TEST("syn: structural keys mix a few words where the text's hash takes a multipl
   printf("# syn keys: %zu statements, %.0f bytes of text each: FNV-1a 64 of the text %.1f ns, a key from its parts %.1f ns, from interned parts %.1f ns\n", terms.size(),
          (double)chars / (double)texts.size(), fnv, parts, ids);
   OK(ids < fnv, "interned parts mix 10 words; the text takes a multiply per byte");
+}
+
+// syn.emit over a text.
+J emit_of(const std::string& text, const std::string& ref = "t.md") { return parse(reason_impl("syn.emit", arg(text, ref))); }
+
+TEST("syn: emit writes a text's statements as .syn: a typed line where its term fits, a text line where none does, each read back as the statement it states") {
+  // Every version of the demo: each statement a line, and each line read back as the statement it states.
+  long statements = 0, typed = 0, text = 0, verified = 0, lines = 0;
+  for (auto& s : demo_ingest()) {
+    const J e = emit_of(s[4], s[1]);
+    statements += (long)D(e, "summary.statements"); typed += (long)D(e, "summary.typed"); text += (long)D(e, "summary.text");
+    verified += (long)D(e, "summary.verified"); lines += (long)D(e, "summary.lines");
+    const J c = parse(reason_impl("syn.compile", arg(S(e, "syn"), S(e, "ref"))));
+    EQ(at(c, "issues"), "[]");
+    OK(at(c, "ok").t == 'b' && at(c, "ok").d != 0, s[1]);
+  }
+  EQS(std::to_string(statements) + " " + std::to_string(typed) + " " + std::to_string(text) + " " + std::to_string(verified) + " " + std::to_string(lines), "64 34 30 64 64");
+  // Relations and a figure, their entities declared once with their types, each line naming the text's line it states.
+  const J a = emit_of("Date: 2025-01-10\nCheckout Service depends on Payment Gateway. Latency of Checkout Service is 200 ms.\nReport Tool is deprecated.", "demo/arch");
+  EQS(S(a, "syn"),
+      "# demo/arch as .syn (syn emit): 2 typed line(s), 1 text line(s), 0 question(s)\n"
+      "program arch\n"
+      "date 2025-01-10\n"
+      "entity checkout_service : service \"Checkout Service\"\n"
+      "entity payment_gateway : service \"Payment Gateway\"\n"
+      "\n"
+      "claim depends_on(checkout_service, payment_gateway) conf 0.8  # line 2\n"
+      "claim latency(checkout_service) = 200 ms conf 0.8  # line 2\n"
+      "text \"Report Tool is deprecated.\"  # line 3\n");
+  EQ(map(at(a, "lines"), [](const J& l) { return arr({at(l, "line"), at(l, "source_line"), at(l, "form"), at(l, "tier")}); }),
+     "[[7, 2, 'typed', 'exact'], [8, 2, 'typed', 'exact'], [9, 3, 'text', 'prose']]");
+  // A typed line states the statement the text does, worded or not as the rule builder words it: the same term id.
+  const J t = term_where(terms_of("Checkout Service latency is 200 ms."), "Checkout Service latency is 200 ms.");
+  const J te = emit_of("Checkout Service latency is 200 ms.");
+  OK(contains(S(te, "syn"), "\nclaim latency(checkout_service) = 200 ms conf 0.8  # line 1\n"), S(te, "syn"));
+  const J back = at(terms_of(S(te, "syn"), "t.syn"), "statements.0");
+  EQ(arr({at(back, "tier"), at(back, "text")}), "['exact', 'Latency of Checkout Service is 200 ms.']");
+  EQS(S(back, "term.keys.id"), S(t, "term.keys.id"));
+  // A relation keeps its scope; bounds, budgets and floors as their lines; the confidence the text gave.
+  const J r = emit_of("Checkout Service does not use Redis on iOS clients. Latency of Checkout Service must not exceed 300 ms in EU. "
+                      "The p99 TTFT budget for Llama Server is 200 ms with 10% headroom. The minimum eval score for Llama Server is 0.92.", "r.md");
+  for (const char* l : {"claim not uses(checkout_service, redis) where client = iOS conf 0.8", "rule latency(checkout_service) <= 300 ms where region = EU conf 0.8",
+                        "budget p99_ttft(llama_server) <= 200 ms headroom 10% where phase = prefill conf 0.8", "floor eval_score(llama_server) >= 0.92 conf 0.8"})
+    OK(contains(S(r, "syn"), std::string("\n") + l + "  # line 1\n"), S(r, "syn"));
+  EQ(arr({at(r, "summary.typed"), at(r, "summary.verified"), at(r, "summary.lines")}), "[4, 4, 4]");
+  // What fits no line: a scope .syn has no key for, a partial term, prose; a question is an ask.
+  const J p = emit_of("Availability of Ledger DB was 99.5% in H1 2025. Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service. What depends on Ledger DB?");
+  OK(contains(S(p, "syn"), "\ntext \"Availability of Ledger DB was 99.5% in H1 2025.\"  # line 1\n"), S(p, "syn"));
+  OK(contains(S(p, "syn"), "\ntext \"Decision: Marcus is shipping a 10-minute Redis cache for Checkout Service.\"  # line 1\n"), S(p, "syn"));
+  OK(contains(S(p, "syn"), "\nask \"What depends on Ledger DB?\"  # line 1\n"), S(p, "syn"));
+  EQ(arr({at(p, "summary.typed"), at(p, "summary.text"), at(p, "summary.asks"), at(p, "summary.verified"), at(p, "summary.lines")}), "[0, 2, 1, 3, 3]");
+  // The short FineWeb-Edu documents: prose, every statement a text line read back as its words.
+  long fs = 0, ft = 0, fv = 0, fl = 0;
+  for (auto& [body, name] : read_fineweb()) {
+    const J e = emit_of(body, "fineweb/" + name);
+    fs += (long)D(e, "summary.statements"); ft += (long)D(e, "summary.typed"); fv += (long)D(e, "summary.verified"); fl += (long)D(e, "summary.lines");
+  }
+  EQS(std::to_string(fs) + " " + std::to_string(ft) + " " + std::to_string(fv == fl), "666 0 1");
+}
+
+TEST("syn: a text line is a statement in prose: read as a document's sentence is, its entities and relation from its words, cited at its line") {
+  const J r = parse(analyze_impl("program p\ntext \"Checkout Service depends on Payment Gateway.\"\ntext \"Report Tool is deprecated, we think.\" conf 0.4\n", "p.syn"));
+  EQ(texts(r), "['Checkout Service depends on Payment Gateway.', 'Report Tool is deprecated, we think.']");
+  const J a = stmt(r, "Checkout Service depends on Payment Gateway.");
+  EQ(arr({at(a, "confidence"), at(a, "origin"), at(a, "provenance.line"), at(a, "entity_ids")}), "[0.8, { syn: 'text' }, 2, ['checkout-service', 'payment-gateway']]");
+  EQ(map(at(r, "relationships"), [](const J& x) { return arr({at(x, "subject"), at(x, "predicate"), at(x, "object")}); }), "[['Checkout Service', 'depends_on', 'Payment Gateway']]");
+  EQ(at(stmt(r, "Report Tool is deprecated, we think."), "confidence"), "0.4");
+  // What the parser refuses, at its line.
+  const J c = parse(reason_impl("syn.compile", arg("program p\ntext\ntext \"a.\" conf 2\ntext \"a.\" extra\ntext \"\"\n")));
+  EQ(map(at(c, "issues"), [](const J& i) { return arr({at(i, "line"), at(i, "message")}); }),
+     "[[2, 'expected the statement\\'s \"words\" after text'], [3, 'a confidence is from 0 to 1'], [4, 'unexpected \"extra\"'], [5, 'expected the statement\\'s \"words\" after text']]");
 }
 
 }  // namespace synlang_test

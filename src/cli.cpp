@@ -31,6 +31,8 @@
 //                              is the source it would be (default FILE: check what put REF FILE would store); --source
 //                              gives the text of a source a what-if edits (the store keeps none)
 //       templates              the rule builder's templates, each as a .syn program. Reads no store
+//       emit FILE [OUT]        the file's statements as a .syn program: a typed line where a statement's term fits one, a
+//                              text line where it does not, each read back and checked. Reads no store
 //     put REF FILE stores a .syn program as any source: a REF ending in .syn (or a first line `program NAME`) is read as .syn.
 //     qpu SPEC | qpu-bench     the QPU simulator on the CPU: one circuit spec (JSON; "program" runs the branch's program's
 //                              circuits), or the benchmark suite
@@ -69,7 +71,7 @@ const char* kUsage =
     "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate | keygen [FILE] | chain [--require-signed]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
-    "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... FILE | syn templates | syn terms FILE | syn schema\n"
+    "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema\n"
     "          synprog export [--at V] [--shard K] [--strip] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
     "          synprog disasm [--circuits] [--raw] FILE [OUT] | synprog asm [--check] FILE [OUT] | synprog strip FILE [OUT]\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
@@ -99,6 +101,27 @@ bool write_file(const std::string& path, const std::string& data) {
 // syn terms FILE: each statement of the file's analysis typed by its structure ("LINE<TAB>TIER<TAB>PREDICATE(ARGS)<TAB>
 // id=KEY<TAB>TEXT"; prose has no term), then the tiers' counts.
 int syn(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
+  // syn emit FILE [OUT]: the .syn program; with OUT, written there, and a line of what it holds.
+  if (a[0] == "emit" && (a.size() == 2 || a.size() == 3)) {
+    std::string text;
+    if (a[1] == "-") text = input();
+    else if (!read_file(a[1], text)) { err = "cannot read " + a[1]; return 1; }
+    const std::string ref = a[1] == "-" ? "" : a[1].compare(0, 2, "./") == 0 ? a[1].substr(2) : a[1];
+    const std::string res = reason_impl("syn.emit", "{\"text\":" + jquote(text) + ",\"ref\":" + jquote(ref) + "}");
+    Parser p(res);
+    const J r = p.all();
+    if (!p.ok || r.t != 'o' || r.at("error").t == 's') { err = r.at("error").t == 's' ? r.at("error").s : "syn.emit failed"; return 1; }
+    const J& m = r.at("summary");
+    auto n = [](const J& j) { return std::to_string((long)j.d); };
+    const bool all = m.at("verified").d == m.at("lines").d;
+    if (!all) err = n(m.at("lines")) + " line(s), " + n(m.at("verified")) + " read back as the statements they state";
+    if (a.size() == 3) {
+      if (!write_file(a[2], r.at("syn").s)) { err = "cannot write " + a[2]; return 1; }
+      out = "wrote " + a[2] + ": " + n(m.at("statements")) + " statement(s), " + n(m.at("typed")) + " typed line(s), " + n(m.at("text")) + " text line(s), " +
+            n(m.at("asks")) + " question(s); " + n(m.at("verified")) + " of " + n(m.at("lines")) + " line(s) read back\n";
+    } else out = r.at("syn").s;
+    return all ? 0 : 1;
+  }
   if (a[0] == "terms" && a.size() == 2) {
     std::string text;
     if (a[1] == "-") text = input();
@@ -130,7 +153,7 @@ int syn(const std::vector<std::string>& a, const std::function<std::string()>& i
     for (const J& t : lp.all().a) out += "# " + t.at("id").s + ": " + t.at("label").s + " (" + t.at("group").s + ")\n" + t.at("syn").s + "\n";
     return 0;
   }
-  if (a[0] != "compile" || a.size() != 2) { err = "bad arguments: syn compile FILE | syn templates | syn terms FILE\n" + std::string(kUsage); return 2; }
+  if (a[0] != "compile" || a.size() != 2) { err = "bad arguments: syn compile FILE | syn templates | syn terms FILE | syn emit FILE [OUT]\n" + std::string(kUsage); return 2; }
   std::string text;
   if (a[1] == "-") text = input();
   else if (!read_file(a[1], text)) { err = "cannot read " + a[1]; return 1; }
@@ -439,7 +462,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "keygen" && a.size() <= 1) return keygen(a.empty() ? "" : a[0], out, err);
   if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
   if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself
-  if (cmd == "syn" && !a.empty() && (a[0] == "compile" || a[0] == "templates" || a[0] == "terms")) return syn(a, input, out, err);  // no store
+  if (cmd == "syn" && !a.empty() && (a[0] == "compile" || a[0] == "templates" || a[0] == "terms" || a[0] == "emit")) return syn(a, input, out, err);  // no store
   auto need = [&](size_t lo, size_t hi) { return a.size() >= lo && a.size() <= hi; };
   auto source_arg = [&](size_t i, std::string& data) {  // FILE at a[i], or stdin
     if (a.size() > i && a[i] != "-") { if (!read_file(a[i], data)) { err = "cannot read " + a[i]; return false; } return true; }

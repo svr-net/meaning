@@ -446,12 +446,12 @@ bool term_of(const Fact& f, const EdgesOf& eo, Term& t, bool& many) {
 // metric as the sentence words it.
 bool exact_text(const Fact& f, const Edge* e, Term& t) {
   const std::string& x = f.text;
-  if (e) {
-    const SynRel* r = syn_rel(e->pred);
-    return r && x == e->subj + " " + (e->neg() ? r->denied : r->verb) + " " + e->obj + ".";
-  }
   const Scope& s = f.scope;
   if (!s.time.empty() || !s.pop.empty() || !s.cond.empty() || !s.regime.empty() || !s.bottleneck.empty()) return false;
+  if (e) {
+    const SynRel* r = syn_rel(e->pred);
+    return r && x == e->subj + " " + (e->neg() ? r->denied : r->verb) + " " + e->obj + scope_words(s.region, s.env, s.phase, s.client) + ".";
+  }
   const Qty* q = t.q;
   if (!q) return false;
   const std::string Q = q->text, sc = scope_words(s.region, s.env, s.phase, s.client), E = f.ents[0];
@@ -611,7 +611,222 @@ std::string syn_schema_json(KB& kb) {
          ",\"found_by_structure_only\":" + std::to_string(pairs - found) + "}";
 }
 
+// ---------------------------------------------------------------- the analyzer emits .syn (step 6)
+// syn.emit {text, ref} (or the text): a text's statements as a .syn program, in the text's order. A statement whose term
+// fits a line (exact or typed, a figure or a relation, a scope of region, env, phase and client) is written as that line:
+// claim, decide, rule, budget, floor or claim PRED(A, B), its entities declared once by ID with their types. Any other is
+// written as a text line, its words as they are. A question is an ask. Each line ends with the line of the text it states.
+// The program is then read back as .syn and each line checked: a typed line must state a statement with the same term id
+// (so the same slot and about), a text line the same words; both the same confidence. A line that does not is written
+// again in the next form (a typed line as text, then any line with its confidence), at most three readings.
+namespace emit {
+// The shortest decimal that reads back as d.
+std::string shortest(double d) {
+  char b[40];
+  for (int p = 1; p <= 17; p++) {
+    snprintf(b, sizeof b, "%.*g", p, d);
+    if (strtod(b, nullptr) == d) break;
+  }
+  std::string s = b;
+  if (s.find('e') != std::string::npos) {  // .syn numbers are plain digits
+    snprintf(b, sizeof b, "%.17f", d);
+    s = b;
+    while (s.size() > 1 && s.back() == '0') s.pop_back();
+    if (!s.empty() && s.back() == '.') s.pop_back();
+  }
+  return s;
+}
+// An entity's ID: its name's letters and digits joined by underscores, unique, never a keyword.
+std::string entity_id(const std::string& name, std::set<std::string>& used) {
+  std::string id;
+  for (unsigned char c : name) {
+    if (isalnum(c) || c >= 0x80) id += (char)(c >= 0x80 ? c : tolower(c));
+    else if (!id.empty() && id.back() != '_') id += '_';
+  }
+  while (!id.empty() && id.back() == '_') id.pop_back();
+  if (id.empty() || isdigit((unsigned char)id[0])) id = "e_" + id;
+  static const std::set<std::string> reserved = {"not", "where", "headroom", "conf"};
+  std::string out = id;
+  for (int k = 2; reserved.count(out) || used.count(out); k++) out = id + "_" + std::to_string(k);
+  used.insert(out);
+  return out;
+}
+struct Stmt {
+  const Fact* f = nullptr;
+  std::string tier, ask;  // ask: a question's words
+  term::Term t;
+  int line = 0;
+  double offset = 0;
+  int form = 0;  // 0 typed, 1 text, 2 text with its confidence
+  int at = 0;    // its line in the program
+};
+// Its typed line, or "" when its term does not fit one. ents: entity name -> ID.
+std::string typed(const Stmt& s, const std::map<std::string, std::string>& ents) {
+  const Fact& f = *s.f;
+  const term::Term& t = s.t;
+  if (t.kind.empty() || (s.tier != "exact" && s.tier != "typed")) return "";
+  auto ent = [&](const std::string& n) { auto it = ents.find(n); return it == ents.end() ? syn_quote(n) : it->second; };
+  const Scope& sc = f.scope;
+  if (!sc.time.empty() || !sc.pop.empty() || !sc.cond.empty() || !sc.regime.empty() || !sc.bottleneck.empty()) return "";  // no where key for these
+  std::string o;
+  if (t.rel) {
+    if (!syn_rel(t.kind) || t.args.size() != 2) return "";
+    o = std::string("claim ") + (t.neg.empty() ? "" : "not ") + t.kind + "(" + ent(t.args[0]) + ", " + ent(t.args[1]) + ")";
+  } else {
+    if (!t.q || t.args.empty()) return "";
+    const std::string metric = !t.metric.empty() ? t.metric : t.stat.empty() ? t.attr : t.stat + " " + t.attr;
+    if (metric.empty()) return "";
+    // Its quantity as the text wrote it when that is a .syn quantity (a number, then a % or unit words), else its value and unit.
+    std::string qty = syn_qty(shortest(t.q->value), t.q->unit);
+    {
+      std::vector<SynTok> tk;
+      std::string e;
+      size_t end = 0;
+      const std::string& w = t.q->text;
+      bool plain = syn_lex(w, 0, w.size(), tk, e, end) && end == w.size() && !tk.empty() && tk[0].k == 'n';
+      for (size_t i = 1; plain && i < tk.size(); i++) plain = tk[i].k == 'w' ? !synparse::keyword(tk[i].s) : (tk[i].k == 'p' && tk[i].s == "%" && i + 1 == tk.size() && i == 1);
+      if (plain) qty = w;
+    }
+    const std::string m = syn_metric(metric) + "(" + ent(t.args[0]) + ")";
+    if (t.kind == "value") o = "claim " + m + " = " + qty;
+    else if (t.kind == "decide") o = "decide " + m + " = " + qty;
+    else if (t.kind == "budget") o = "budget " + m + " <= " + qty + (t.headroom.empty() ? "" : " headroom " + t.headroom + "%");
+    else if (t.kind == "floor") o = "floor " + m + " >= " + qty;
+    else o = "rule " + m + " " + (t.kind == "min" ? ">=" : t.kind == "below" ? "<" : t.kind == "above" ? ">" : "<=") + " " + qty;
+  }
+  std::string w;
+  for (auto [k, v] : {std::pair<const char*, const std::string*>{"region", &sc.region}, {"env", &sc.env}, {"phase", &sc.phase}, {"client", &sc.client}})
+    if (!v->empty()) w += std::string(w.empty() ? " where " : ", ") + k + " = " + syn_word(*v);
+  return o + w;
+}
+}  // namespace emit
+
+std::string syn_emit_json(const std::string& arg) {
+  Timer timer("syn.emit");
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  const std::string ref = in.ref.empty() ? "text" : in.ref;
+  const std::string raw = analyze_impl(in.text, ref);
+  Parser p(raw);
+  const J rec = p.all();
+  if (!p.ok || rec.t != 'o') return "{\"error\":\"the text was not analyzed\"}";
+  KB k;
+  add_record(k, rec, "emit", 0);
+  const term::EdgesOf eo = term::edges_of(k);
+  std::vector<emit::Stmt> st;
+  for (auto& f : k.facts) {
+    if (!f.current) continue;
+    emit::Stmt s;
+    s.f = &f;
+    std::vector<std::string> rest;
+    s.tier = term::tier_of(f, eo, s.t, rest);
+    s.line = (int)f.prov.line;
+    s.offset = f.prov.offset;
+    st.push_back(s);
+  }
+  for (const J& x : rec.at("questions").a) {
+    emit::Stmt s;
+    s.ask = x.at("question").s;
+    s.line = (int)x.at("provenance").at("line").d;
+    s.offset = x.at("provenance").at("offset").d;
+    st.push_back(s);
+  }
+  std::stable_sort(st.begin(), st.end(), [](const emit::Stmt& a, const emit::Stmt& b) { return a.line != b.line ? a.line < b.line : a.offset < b.offset; });
+  // The program's name: the ref's last part without its extension.
+  std::string name = ref.substr(ref.find_last_of('/') == std::string::npos ? 0 : ref.find_last_of('/') + 1);
+  if (name.find('.') != std::string::npos && name.find('.') > 0) name = name.substr(0, name.rfind('.'));
+  if (name.empty()) name = "text";
+  const std::string syn_ref = (ref.size() > 4 && ref.compare(ref.size() - 4, 4, ".syn") == 0) ? ref : ref + ".syn";
+  std::string text;
+  int passes = 0, typed = 0, prose = 0, asks = 0, verified = 0;
+  for (; passes < 3; passes++) {
+    // The entities the typed lines name, declared by ID.
+    std::map<std::string, std::string> ents;
+    std::set<std::string> used;
+    std::vector<std::string> lines;
+    for (auto& s : st)
+      if (s.f && s.form == 0 && !s.t.kind.empty())
+        for (auto& a : s.t.args) if (!ents.count(a)) ents[a] = "";
+    for (auto& [n, id] : ents) id = emit::entity_id(n, used);
+    typed = prose = asks = 0;
+    std::string body;
+    std::vector<std::string> decl;
+    std::vector<std::pair<std::string, int>> out;  // a line and the text's line it states
+    for (auto& s : st) {
+      std::string l;
+      if (!s.f) { l = "ask " + syn_quote(s.ask); asks++; }
+      else {
+        if (s.form == 0) l = emit::typed(s, ents);
+        if (l.empty() && s.form == 0) s.form = 1;
+        if (s.form >= 1) l = "text " + syn_quote(s.f->text);
+        const bool conf = s.form == 2 || (s.form == 0 && std::fabs(s.f->conf - 0.9) > 1e-9);
+        if (conf) l += " conf " + emit::shortest(s.f->conf);
+        (s.form == 0 ? typed : prose)++;
+      }
+      out.push_back({l, s.line});
+    }
+    std::set<std::string> named;
+    for (auto& s : st) if (s.f && s.form == 0) for (auto& a : s.t.args) named.insert(a);
+    for (auto& [n, id] : ents)
+      if (named.count(n)) {
+        auto ty = k.types.find(n);
+        decl.push_back("entity " + id + (ty == k.types.end() || ty->second.empty() ? "" : " : " + syn_word(ty->second)) + " " + syn_quote(n));
+      }
+    text = "# " + ref + " as .syn (syn emit): " + std::to_string(typed) + " typed line(s), " + std::to_string(prose) + " text line(s), " + std::to_string(asks) + " question(s)\n";
+    text += "program " + syn_word(name) + "\n";
+    int no = 2;
+    const std::string applies = rec.at("source").at("applies").s;  // the date its statements apply from
+    if (!applies.empty() && applies.find_first_of("#\"\\\n") == std::string::npos) { text += "date " + applies + "\n"; no++; }
+    for (auto& d : decl) { text += d + "\n"; no++; }
+    if (!decl.empty()) { text += "\n"; no++; }
+    for (size_t i = 0; i < out.size(); i++) {
+      no++;
+      st[i].at = no;
+      text += out[i].first + "  # line " + std::to_string(out[i].second) + "\n";
+    }
+    // Read back: each line's statement against the one it states.
+    const std::string back = analyze_impl(text, syn_ref);
+    Parser bp(back);
+    const J brec = bp.all();
+    KB bk;
+    if (bp.ok && brec.t == 'o') add_record(bk, brec, "emit", 0);
+    const term::EdgesOf beo = term::edges_of(bk);
+    std::map<int, std::vector<const Fact*>> at;
+    for (auto& f : bk.facts) if (f.current) at[(int)f.prov.line].push_back(&f);
+    verified = 0;
+    bool again = false;
+    for (auto& s : st) {
+      if (!s.f) { verified++; continue; }
+      bool ok = false;
+      auto it = at.find(s.at);
+      if (it != at.end() && it->second.size() == 1) {
+        const Fact& g = *it->second[0];
+        const bool conf = std::fabs(g.conf - s.f->conf) < 1e-9;
+        if (s.form == 0) {
+          term::Term t;
+          std::vector<std::string> rest;
+          term::tier_of(g, beo, t, rest);
+          ok = conf && !t.kind.empty() && t.id == s.t.id;
+        } else ok = conf && g.text == s.f->text;
+      }
+      if (ok) verified++;
+      else if (s.form < 2) { s.form = s.form == 0 ? 1 : 2; again = true; }
+    }
+    if (!again) { passes++; break; }
+  }
+  const int statements = (int)std::count_if(st.begin(), st.end(), [](const emit::Stmt& s) { return s.f != nullptr; });
+  std::vector<std::string> lj;
+  for (auto& s : st)
+    lj.push_back("{\"line\":" + std::to_string(s.at) + ",\"source_line\":" + std::to_string(s.line) + ",\"form\":" + q(!s.f ? "ask" : s.form == 0 ? "typed" : "text") +
+                 (s.f ? ",\"tier\":" + q(s.tier) + ",\"text\":" + q(s.f->text) : ",\"text\":" + q(s.ask)) + "}");
+  return "{\"ref\":" + q(syn_ref) + ",\"syn\":" + q(text) + ",\"lines\":" + arr(lj) + ",\"summary\":{\"statements\":" + std::to_string(statements) +
+         ",\"typed\":" + std::to_string(typed) + ",\"text\":" + std::to_string(prose) + ",\"asks\":" + std::to_string(asks) +
+         ",\"verified\":" + std::to_string(verified) + ",\"lines\":" + std::to_string(st.size()) + ",\"readings\":" + std::to_string(passes) + "}}";
+}
+
 std::string syn_op(KB& kb, const std::string& op, const std::string& arg) {
+  if (op == "syn.emit") return syn_emit_json(arg);
   if (op == "syn.compile") return syn_compile_json(arg);
   if (op == "syn.check") return syn_check_json(kb, arg);
   if (op == "syn.terms") return syn_terms_json(arg);

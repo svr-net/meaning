@@ -1144,6 +1144,22 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
               "2\ttyped\tvalue(Checkout Service) latency\tid=676d5364073d\tCheckout Service latency is 250 ms.\n"
               "3\tprose\t-\t-\tReport Tool is deprecated.\n3 statements: 1 exact, 1 typed, 0 partial, 1 prose\n");
   EQN(cli_({"syn", "terms"}).rc, 2);
+  // emit: the file's statements as a .syn program, each line read back as the statement it states (no store is opened)
+  Cli em = cli_({"syn", "emit", terms});
+  EQN(em.rc, 0, em.err);
+  EQS(em.out, "# " + terms + " as .syn (syn emit): 2 typed line(s), 1 text line(s), 0 question(s)\nprogram " + terms.substr(terms.rfind('/') + 1, terms.size() - terms.rfind('/') - 5) +
+              "\nentity checkout_service : service \"Checkout Service\"\n\nclaim latency(checkout_service) = 200 ms conf 0.8  # line 1\n"
+              "claim latency(checkout_service) = 250 ms conf 0.8  # line 2\ntext \"Report Tool is deprecated.\"  # line 3\n");
+  const std::string emitted = d + "-terms.syn";
+  Cli ew = cli_({"syn", "emit", terms, emitted});
+  EQN(ew.rc, 0, ew.err);
+  EQS(ew.out, "wrote " + emitted + ": 3 statement(s), 2 typed line(s), 1 text line(s), 0 question(s); 3 of 3 line(s) read back\n");
+  std::string back;
+  OK(cli::read_file(emitted, back) && back == em.out);
+  Cli ec = cli_({"syn", "compile", emitted});
+  EQN(ec.rc, 0, ec.err);
+  OK(contains(ec.out, "\tclaim\tLatency of Checkout Service is 250 ms.\n") && contains(ec.out, "\ttext\tReport Tool is deprecated.\n"), ec.out);
+  EQN(cli_({"syn", "emit"}).rc, 2);
   // schema: the branch's knowledge by its structure. The store keeps no text, so no statement is exact or typed by its
   // wording; its entities, units and the figures that disagree come from the tables.
   Cli sc = C({"syn", "schema"});

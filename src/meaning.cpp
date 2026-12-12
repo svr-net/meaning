@@ -1812,7 +1812,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
     std::string kind = is_decision ? "decision" : (is_caveat ? "caveat" : "claim");
     double conf = 0.8;
-    if (fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log" || fmt == "syn") conf = 0.9;
+    if ((fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log" || fmt == "syn") && !pc.prose) conf = 0.9;
     if (hedge) conf -= 0.25;
     if (!missing.empty()) conf -= 0.1;
     if (s.text.size() < 15) conf -= 0.1;
