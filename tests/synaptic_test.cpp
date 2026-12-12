@@ -312,7 +312,7 @@ TEST("synaptic: format 4 and later state the reasoner's knowledge without text: 
       const J t = p.all();
       auto v = by.find(t.at("source").at("ref").s + "\t" + r.second.first);
       if (v == by.end()) { OK(false, pn + ": a table for a version the demo does not have"); continue; }
-      EQS(r.first, syn::statement_table(v->second->record, hex), pn + ": " + v->second->ref + "'s table is its analysis made text-free");
+      EQS(r.first, syn::statement_table(v->second->record, hex, syn::kVersion >= 7), pn + ": " + v->second->ref + "'s table is its analysis made text-free");
       Parser pa(v->second->record);
       const J a = pa.all();
       for (auto sec : {"claims", "decisions", "caveats"})
@@ -1642,9 +1642,10 @@ std::string cut48(const std::string& table) {
 }
 TEST("synaptic format 6: each tables frame as typed columns: its tables read back byte for byte, as format 5 holds them; each statement's id, span and confidence its witness's; a damaged column refused with its reason; format 5 still grown as format 5") {
   std::string why;
-  syn::Opt o5;
+  syn::Opt o5, o6;
   o5.version = 5;
-  const std::string& w6 = grown().wire;
+  o6.version = 6;
+  const std::string w6 = syn::compile(demo(), o6).wire;
   const std::string w5 = syn::compile(demo(), o5).wire;
   syn::Container c5, c6;
   OK(syn::unframe(w5, c5, why) && syn::unframe(w6, c6, why), why);
@@ -1757,13 +1758,105 @@ TEST("synaptic format 6: each tables frame as typed columns: its tables read bac
   size_t added = 0;
   OK(syn::grow(g5, head5.wire, std::vector<mm::Version>(demo().begin() + (long)cut, demo().end()), o5, added, why), why);
   OK(g5.wire == w5, "format 5 grown by the rest of the demo is format 5's whole program: " + std::to_string(g5.wire.size()) + " vs " + std::to_string(w5.size()));
-  const syn::Grower head6 = syn::compile(std::vector<mm::Version>(demo().begin(), demo().begin() + (long)cut), syn::Opt());
+  const syn::Grower head6 = syn::compile(std::vector<mm::Version>(demo().begin(), demo().begin() + (long)cut), o6);
   syn::Grower g6;
-  OK(syn::grow(g6, head6.wire, std::vector<mm::Version>(demo().begin() + (long)cut, demo().end()), syn::Opt(), added, why), why);
+  OK(syn::grow(g6, head6.wire, std::vector<mm::Version>(demo().begin() + (long)cut, demo().end()), o6, added, why), why);
   OK(g6.wire == w6, "and format 6's: " + std::to_string(g6.wire.size()) + " vs " + std::to_string(w6.size()));
   // Assembled back: the same bytes.
   std::string text, back;
   OK(syn::disassemble(w6, text, why) && syn::assemble(text, back, why), why);
   OK(back == w6, "its assembly gives back its bytes");
+}
+// A table without its terms: what format 6 holds of it.
+std::string termless(const std::string& table) {
+  Parser p(table);
+  J r = p.all();
+  for (auto& sec : r.o)
+    for (auto& c : sec.second.a)
+      if (c.t == 'o') c.o.erase(std::remove_if(c.o.begin(), c.o.end(), [](const std::pair<std::string, J>& kv) { return kv.first == "term"; }), c.o.end());
+  return jstr(r);
+}
+TEST("synaptic format 7: a statement whose text is its term's canonical sentence keeps its term, and the tables frame leaves out the wording token and features the sentence gives back; read back byte for byte; a term that does not give its text back is not folded; format 6 still grown as format 6") {
+  std::string why;
+  syn::Opt o6;
+  o6.version = 6;
+  const std::string& w7 = grown().wire;
+  const std::string w6 = syn::compile(demo(), o6).wire;
+  syn::Container c6, c7;
+  OK(syn::unframe(w6, c6, why) && syn::unframe(w7, c7, why), why);
+  EQN(c7.version, 7);
+  // The same program but for its tables' terms.
+  bool same = c6.segs.size() == c7.segs.size();
+  std::vector<std::string> terms;
+  size_t entries = 0;
+  for (size_t k = 0; same && k < c6.segs.size(); k++) {
+    const std::vector<syn::Ins>& a = c6.segs[k].ops;
+    const std::vector<syn::Ins>& b = c7.segs[k].ops;
+    same = a.size() == b.size();
+    for (size_t i = 0; same && i < a.size(); i++) {
+      if (a[i].op != syn::STMTS || b[i].op != syn::STMTS) { same = a[i] == b[i]; continue; }
+      same = termless(b[i].b) == a[i].b;
+      const J r = parse(b[i].b);
+      for (const char* sec : {"claims", "decisions", "caveats", "removed"})
+        for (auto& st : r.at(sec).a) { entries++; if (st.at("term").t == 's') terms.push_back(st.at("term").s); }
+    }
+  }
+  OK(same, "format 7's ops are format 6's, each table with its terms");
+  std::sort(terms.begin(), terms.end());
+  printf("  demo: %zu of %zu statements keep their term: %s\n", terms.size(), entries, syn::join_with(terms, ", ").c_str());
+  EQN(terms.size(), 31, "the demo's statements whose text is their term's sentence");
+  EQN(std::count(terms.begin(), terms.end(), "rel"), 21, "relations");
+  for (const char* t : {"floor|0|eval score", "max|0|", "min|0|availability", "value|0|vRAM headroom"})
+    OK(std::find(terms.begin(), terms.end(), t) != terms.end(), std::string("a term ") + t);
+  syn::Split s6, s7;
+  OK(syn::split_of(w6, s6, why) && syn::split_of(w7, s7, why), why);
+  OK(s7.tbytes < s6.tbytes, "format 7's tables frames are smaller: " + std::to_string(s7.tbytes) + " vs " + std::to_string(s6.tbytes));
+  printf("  demo: tables frames %zu B (format 6: %zu B, %.1f%% less); program %zu B (format 6: %zu B)\n", s7.tbytes, s6.tbytes, 100.0 * (double)(s6.tbytes - s7.tbytes) / (double)s6.tbytes, w7.size(), w6.size());
+  // Frame by frame: unfolded, the tables; as the frame holds them, each term's entry without its token and features.
+  syn::TabCols tc, raw;
+  bool again = true;
+  size_t folded = 0;
+  for (size_t k = 0; again && k < c7.segs.size(); k++) {
+    const syn::Seg& s = c7.segs[k];
+    if (!s.tables) continue;
+    std::vector<syn::Ins> tabs, held;
+    again = syn::t6::read(s.tbody, s.tables, s.ops, tc, c7.tpool, tabs, why, nullptr, true) && syn::t6::read(s.tbody, s.tables, s.ops, raw, c7.tpool, held, why);
+    std::vector<std::string> want;
+    for (auto& x : s.ops) if (x.op == syn::STMTS) want.push_back(x.b);
+    again = again && tabs.size() == want.size() && held.size() == want.size();
+    for (size_t i = 0; again && i < want.size(); i++) {
+      again = tabs[i].b == want[i] && syn::t7::fold(want[i]) == held[i].b && syn::t7::unfold(held[i].b) == want[i];
+      const J h = parse(held[i].b);
+      for (const char* sec : {"claims", "decisions", "caveats", "removed"})
+        for (auto& st : h.at(sec).a)
+          if (st.at("term").t == 's') { folded++; again = again && st.at("claim").s.empty() && st.at("features").t == 'n'; }
+    }
+  }
+  OK(again, "frame by frame, the same tables: " + why);
+  EQN(folded, terms.size(), "every term's entry folded");
+  // A term whose sentence is not the text keeps the entry whole; a table without terms is itself.
+  std::string table;
+  for (auto& sg : c7.segs) for (auto& x : sg.ops) if (x.op == syn::STMTS && table.empty() && contains(x.b, "\"term\":\"value|")) table = x.b;
+  OK(!table.empty(), "a table with a value's term");
+  const size_t at = table.find("\"term\":\"value|");
+  std::string wrong = table;
+  wrong.insert(wrong.find('"', at + 8), "x");  // its metric one letter longer
+  const std::string fw = syn::t7::fold(wrong);
+  OK(syn::t7::unfold(fw) == wrong, "folded, it unfolds back");
+  size_t kept = 0;
+  for (auto& st : parse(fw).at("claims").a) if (st.at("term").t == 's' && !st.at("claim").s.empty()) kept++;
+  EQN(kept, 1, "the entry with the wrong term keeps its token and features");
+  EQS(syn::t7::fold(termless(table)), termless(table), "a table without terms is not folded");
+  EQS(syn::t7::unfold(termless(table)), termless(table), "nor unfolded");
+  // Format 7 grows as it compiles; format 6 still grows as format 6.
+  size_t cut = demo().size() / 2, added = 0;
+  while (cut < demo().size() && demo()[cut].commit == demo()[cut - 1].commit) cut++;
+  const syn::Grower head7 = syn::compile(std::vector<mm::Version>(demo().begin(), demo().begin() + (long)cut), syn::Opt());
+  syn::Grower g7;
+  OK(syn::grow(g7, head7.wire, std::vector<mm::Version>(demo().begin() + (long)cut, demo().end()), syn::Opt(), added, why), why);
+  OK(g7.wire == w7, "format 7 grown is format 7 compiled whole: " + std::to_string(g7.wire.size()) + " vs " + std::to_string(w7.size()));
+  std::string text, back;
+  OK(syn::disassemble(w7, text, why) && syn::assemble(text, back, why), why);
+  OK(back == w7, "its assembly gives back its bytes");
 }
 }  // namespace synaptic_test

@@ -1874,6 +1874,169 @@ struct TabCols {
     return n;
   }
 };
+// Format 7: a statement whose text is its term's canonical sentence (the sentence the rule builder and .syn word it, read
+// off its own table: its entity's name, its quantity's words, its scope) keeps its term in its table entry ("term"), and the
+// tables frame leaves out the claim's wording token and the features that sentence gives back. The term is a code: "rel" (its
+// one relation: subject, verb or denial, object) or "<kind>|<quantity>|<metric as worded>", kind one of value, max, min, below,
+// above, decide, budget or floor. A code is kept only when its sentence is the text.
+namespace t7 {
+// What a table's canonical sentences read besides the statement: its entities' names by id, its relations by statement id.
+struct Ctx {
+  std::unordered_map<std::string, std::string> names;
+  std::unordered_map<std::string, std::vector<const J*>> rels;
+};
+Ctx ctx_of(const J& table) {
+  Ctx cx;
+  for (auto& e : table.at("entities").a) if (e.t == 'o') cx.names[e.at("id").s] = e.at("name").s;
+  for (auto& x : table.at("relationships").a) if (x.t == 'o') cx.rels[x.at("id").s].push_back(&x);
+  return cx;
+}
+// Its entity as its text names it: its first entity's name (schema 2) or its first tag (schema 1).
+std::string entity_of(const J& c, const Ctx& cx) {
+  const J& ids = c.at("entity_ids");
+  if (!ids.a.empty()) { auto it = cx.names.find(ids.a[0].s); return it != cx.names.end() ? it->second : ids.a[0].s; }
+  return c.at("tags").a.empty() ? std::string() : c.at("tags").a[0].s;
+}
+// Its scope as the canonical sentence words it; false: a dimension the sentence has no words for.
+bool scope_of(const J& c, std::string& sc) {
+  const J& s = c.at("scope");
+  for (const char* k : {"time_window", "population", "condition", "regime", "bottleneck"}) if (!s.at(k).s.empty()) return false;
+  sc = scope_words(s.at("region").s, s.at("environment").s, s.at("phase").s, s.at("client").s);
+  return true;
+}
+const char* verb_of(const std::string& kind) {
+  return kind == "value" ? " is " : kind == "max" ? " must not exceed " : kind == "min" ? " must be at least " : kind == "below" ? " must stay below "
+       : kind == "above" ? " must stay above " : nullptr;
+}
+std::string headroom_of(const J& c) {
+  const J& m = c.at("budget").at("margin_pct");
+  return m.t == 'd' && m.d >= 0 ? " with " + num(m.d) + "% headroom" : std::string();
+}
+// The sentence a code gives a statement entry; "" when it gives none.
+std::string sentence(const std::string& code, const J& c, const Ctx& cx) {
+  std::string sc;
+  if (!scope_of(c, sc)) return "";
+  if (code == "rel") {
+    auto it = cx.rels.find(c.at("id").s);
+    if (it == cx.rels.end() || it->second.size() != 1) return "";
+    const J& r = *it->second[0];
+    const SynRel* v = syn_rel(predicate_of(r.at("predicate").s));
+    if (!v) return "";
+    return r.at("subject").s + " " + (r.at("polarity").s == "negative" ? v->denied : v->verb) + " " + r.at("object").s + sc + ".";
+  }
+  const size_t a = code.find('|'), b = a == std::string::npos ? a : code.find('|', a + 1);
+  if (b == std::string::npos) return "";
+  const std::string kind = code.substr(0, a), qi = code.substr(a + 1, b - a - 1), m = code.substr(b + 1);
+  if (qi.empty() || qi.size() > 4 || qi.find_first_not_of("0123456789") != std::string::npos || (qi.size() > 1 && qi[0] == '0')) return "";
+  const J& qs = c.at("quantities");
+  const size_t i = (size_t)atoi(qi.c_str());
+  const std::string E = entity_of(c, cx);
+  if (i >= qs.a.size() || E.empty()) return "";
+  const std::string Q = qs.a[i].at("text").s;
+  if (const char* verb = verb_of(kind)) {
+    if (!m.empty()) return metric_subject(m) + " of " + E + verb + Q + sc + ".";
+    return kind == "value" ? std::string() : E + verb + Q + sc + ".";
+  }
+  if (m.empty()) return "";
+  if (kind == "decide") return "We decided to set the " + m + " of " + E + " to " + Q + sc + ".";
+  if (kind == "budget") return "The " + m + " budget for " + E + " is " + Q + headroom_of(c) + sc + ".";
+  if (kind == "floor") return "The minimum " + m + " for " + E + " is " + Q + sc + ".";
+  return "";
+}
+// The code whose sentence is the statement's text; "".
+std::string code_for(const std::string& x, const J& c, const Ctx& cx) {
+  std::string sc;
+  if (x.empty() || !scope_of(c, sc)) return "";
+  auto ok = [&](const std::string& code) { return sentence(code, c, cx) == x; };
+  auto ends = [&](const std::string& tail) { return x.size() > tail.size() && x.compare(x.size() - tail.size(), tail.size(), tail) == 0; };
+  if (!ends(sc + ".")) return "";
+  if (cx.rels.count(c.at("id").s) && ok("rel")) return "rel";
+  const std::string E = entity_of(c, cx);
+  const J& qs = c.at("quantities");
+  if (E.empty()) return "";
+  for (size_t i = 0; i < qs.a.size() && i < 10000; i++) {
+    const std::string Q = qs.a[i].at("text").s, I = std::to_string(i);
+    if (Q.empty() || !ends(Q + sc + ".")) continue;
+    for (const char* kind : {"value", "max", "min", "below", "above"}) {
+      const std::string tail = std::string(" of ") + E + verb_of(kind) + Q + sc + ".";
+      if (ends(tail)) {  // "Latency" -> latency, "The p99 TTFT" -> p99 TTFT
+        const std::string subj = x.substr(0, x.size() - tail.size());
+        std::vector<std::string> cands;
+        if (subj.rfind("The ", 0) == 0) cands.push_back(subj.substr(4));
+        if (!subj.empty()) { std::string m = subj; m[0] = (char)tolower((unsigned char)m[0]); cands.push_back(m); }
+        for (auto& m : cands) if (!m.empty() && m.find('|') == std::string::npos && ok(kind + ("|" + I + "|") + m)) return kind + ("|" + I + "|") + m;
+      }
+      if (std::string(kind) != "value" && ok(kind + ("|" + I + "|"))) return kind + ("|" + I + "|");
+    }
+    auto between = [&](const char* kind, const std::string& pre, const std::string& post) {
+      if (x.rfind(pre, 0) != 0 || !ends(post) || x.size() <= pre.size() + post.size()) return std::string();
+      const std::string code = kind + ("|" + I + "|") + x.substr(pre.size(), x.size() - pre.size() - post.size());
+      return ok(code) ? code : std::string();
+    };
+    for (const std::string& code : {between("decide", "We decided to set the ", " of " + E + " to " + Q + sc + "."),
+                                    between("budget", "The ", " budget for " + E + " is " + Q + headroom_of(c) + sc + "."),
+                                    between("floor", "The minimum ", " for " + E + " is " + Q + sc + ".")})
+      if (!code.empty()) return code;
+  }
+  return "";
+}
+bool statements(const std::string& k) { return k == "claims" || k == "decisions" || k == "caveats" || k == "removed"; }
+// Whether a statement names entities (what its features' about-words depend on).
+bool named(const J& c) { return !c.at("entity_ids").a.empty() || !c.at("tags").a.empty(); }
+J str(const std::string& v) { J j; j.t = 's'; j.s = v; return j; }
+// A table as the frame carries it: each entry whose term gives back its wording token and features (12 hex digits wide)
+// without them, its claim "". The table itself when nothing folds, or when unfolding would not give it back byte for byte.
+std::string unfold(const std::string& t);
+std::string fold(const std::string& t) {
+  if (t.find("\"term\":") == std::string::npos) return t;
+  Parser p(t);
+  J r = p.all();
+  if (!p.ok || r.t != 'o') return t;
+  const Ctx cx = ctx_of(r);
+  size_t n = 0;
+  for (auto& sec : r.o) {
+    if (!statements(sec.first)) continue;
+    for (auto& c : sec.second.a) {
+      if (c.t != 'o' || c.o.size() < 2 || c.o.back().first != "term" || c.o[c.o.size() - 2].first != "features") continue;
+      J* claim = nullptr;
+      for (auto& kv : c.o) if (kv.first == "claim") claim = &kv.second;
+      if (!claim || claim->t != 's' || c.o.back().second.t != 's') continue;
+      const std::string x = sentence(c.o.back().second.s, c, cx);
+      if (x.empty() || claim->s != wording_token(x, 12) || jstr(c.o[c.o.size() - 2].second) != jstr(statement_features(x, scope_of_json(c.at("scope")), named(c), 12))) continue;
+      claim->s.clear();
+      c.o.erase(c.o.end() - 2);
+      n++;
+    }
+  }
+  if (!n) return t;
+  std::string f = jstr(r);
+  return unfold(f) == t ? f : t;
+}
+// A table as it was before the frame folded it.
+std::string unfold(const std::string& t) {
+  if (t.find("\"claim\":\"\"") == std::string::npos) return t;
+  Parser p(t);
+  J r = p.all();
+  if (!p.ok || r.t != 'o') return t;
+  const Ctx cx = ctx_of(r);
+  size_t n = 0;
+  for (auto& sec : r.o) {
+    if (!statements(sec.first)) continue;
+    for (auto& c : sec.second.a) {
+      if (c.t != 'o' || c.o.empty() || c.o.back().first != "term" || c.o.back().second.t != 's' || c.at("features").t != 'n') continue;
+      J* claim = nullptr;
+      for (auto& kv : c.o) if (kv.first == "claim") claim = &kv.second;
+      if (!claim || claim->t != 's' || !claim->s.empty()) continue;
+      const std::string x = sentence(c.o.back().second.s, c, cx);
+      if (x.empty()) continue;
+      claim->s = wording_token(x, 12);
+      c.o.insert(c.o.end() - 1, {"features", statement_features(x, scope_of_json(c.at("scope")), named(c), 12)});
+      n++;
+    }
+  }
+  return n ? jstr(r) : t;
+}
+}  // namespace t7
 namespace t6 {
 enum : uint32_t { LAYOUT, LEN, KIND, WIT, HIT, TABLE, HASH, ENT, CLASS0 };
 // A canonical integer lexeme (an optional '-', at most 17 digits, no leading zero): written as a difference.
@@ -2068,16 +2231,19 @@ struct Writer6 {
 };
 // A segment's tables frame body (format 6): tabs, its registers' STMTS in order; wits, the witnesses of its ops; pool, the
 // circuits' strings by slot. tc runs on.
-std::string body(const std::vector<Ins>& tabs, const std::vector<Wit>& wits, TabCols& tc, const StrPool& pool) {
+// fold (format 7): each table as t7::fold carries it.
+std::string body(const std::vector<Ins>& tabs, const std::vector<Wit>& wits, TabCols& tc, const StrPool& pool, bool fold = false) {
   Writer6 W(tc, pool);
   const auto g = groups(wits);
-  for (auto& t : tabs) {
+  for (auto& tab : tabs) {
+    const std::string folded = fold ? t7::fold(tab.b) : std::string();
+    const std::string& tb = fold ? folded : tab.b;
     rec::Lex lx;
     rec::LNode root;
-    rec::LParser ps(t.b, lx);
+    rec::LParser ps(tb, lx);
     bool ok = ps.all(root);
-    if (ok) { std::string back; rec::lwrite(root, lx, back); ok = back == t.b && root.t == 'o'; }
-    if (!ok) { W.s(TABLE).u(0); W.s(TABLE).bytes(t.b); continue; }
+    if (ok) { std::string back; rec::lwrite(root, lx, back); ok = back == tb && root.t == 'o'; }
+    if (!ok) { W.s(TABLE).u(0); W.s(TABLE).bytes(tb); continue; }
     W.lx = &lx;
     W.has_src = false;
     W.ents = StrPool();
@@ -2312,8 +2478,9 @@ struct Reader6 {
 };
 // A segment's tables (format 6) from its tables frame's body: ntab STMTS, in register order. ops: the segment's (its
 // witnesses); pool: the circuits' strings by slot. tc runs on.
+// fold (format 7): each table unfolded (t7::unfold) as it is read.
 bool read(const std::string& b, size_t ntab, const std::vector<Ins>& ops, TabCols& tc, const std::vector<std::string>& pool, std::vector<Ins>& tabs, std::string& why,
-          Stats* stats = nullptr) {
+          Stats* stats = nullptr, bool fold = false) {
   Reader6 R(tc, pool);
   rec::In hd(b);
   const uint64_t n = hd.u();
@@ -2341,7 +2508,7 @@ bool read(const std::string& b, size_t ntab, const std::vector<Ins>& ops, TabCol
     if (form == 0) {
       std::string raw = R.s(TABLE).bytes();
       if (!R.s(TABLE).ok) { why = "its tables run out"; return false; }
-      tabs.push_back(mk(STMTS, {}, {}, std::move(raw)));
+      tabs.push_back(mk(STMTS, {}, {}, fold ? t7::unfold(raw) : std::move(raw)));
       continue;
     }
     if (form > 2) { why = "a table of an unknown form"; return false; }
@@ -2364,7 +2531,7 @@ bool read(const std::string& b, size_t ntab, const std::vector<Ins>& ops, TabCol
     if (!R.object(root, 0, 0, nullptr)) { why = R.why.empty() ? "a damaged table" : R.why; return false; }
     std::string out;
     rec::lwrite(root, lx, out);
-    tabs.push_back(mk(STMTS, {}, {}, std::move(out)));
+    tabs.push_back(mk(STMTS, {}, {}, fold ? t7::unfold(out) : std::move(out)));
   }
   if (stats) { stats->entries += R.st.entries; stats->witnessed += R.st.witnessed; stats->hits += R.st.hits; stats->misses += R.st.misses; }
   static const char* const names[] = {"layouts", "lengths", "kinds", "witnesses", "hits", "tables", "hashes", "entities"};
@@ -2539,7 +2706,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
       rt.pool.insert(rt.pool.end(), rd.pool.begin() + (long)dfrom, rd.pool.end());
       if (!s.tbytes) return true;
       if (c.version >= 6) {
-        if (!t6::read(s.tbody, s.tables, ops, c.tcols, rt.pool, tabs, why, &c.tstats)) { why = n + ": its tables frame: " + why; return false; }
+        if (!t6::read(s.tbody, s.tables, ops, c.tcols, rt.pool, tabs, why, &c.tstats, c.version >= 7)) { why = n + ": its tables frame: " + why; return false; }
         return true;
       }
       if (!rt.body(s.tbody, tabs)) { why = n + ": its tables frame: " + rt.why; return false; }
@@ -2758,12 +2925,16 @@ std::string register_id(const std::string& commit, long long time, const std::st
 size_t hash_hex(int version) { return version >= 6 ? 12 : 16; }
 // A source's statement table (format 4, synaptic-compact): its record without the statements' text (mm::textless_record),
 // written as the record codec writes it, so it goes on the wire as a tree of pool lexemes. Its hashes are `hex` digits wide:
-// 16 before format 6, 12 in format 6 (hash_hex).
-std::string statement_table(const std::string& record, size_t hex = 16) {
-  const std::string free = textless_record(record, hex);
+// 16 before format 6, 12 in format 6 (hash_hex). terms (format 7): each statement whose text is its term's canonical sentence
+// keeps the term (t7::code_for), last in its entry.
+std::string statement_table(const std::string& record, size_t hex = 16, bool terms = false) {
+  std::vector<std::string> texts;
+  const std::string free = textless_record(record, hex, terms ? &texts : nullptr);
   Parser p(free);
   J r = p.all();
   if (!p.ok || r.t != 'o') return free;
+  const t7::Ctx cx = terms ? t7::ctx_of(r) : t7::Ctx();
+  size_t ti = 0;
   // What the knowledge base never reads of a statement: its review flag, its kind (its section's) and, once it names its
   // entities by id, their display names.
   for (auto& sec : r.o) {
@@ -2773,6 +2944,10 @@ std::string statement_table(const std::string& record, size_t hex = 16) {
       const bool ids = !c.at("entity_ids").a.empty();
       c.o.erase(std::remove_if(c.o.begin(), c.o.end(), [&](const std::pair<std::string, J>& kv) {
         return kv.first == "review_needed" || kv.first == "kind" || (kv.first == "tags" && (ids || kv.second.a.empty())); }), c.o.end());
+      if (!terms || ti >= texts.size()) continue;
+      const std::string code = c.o.empty() || c.o.back().first != "features" ? std::string() : t7::code_for(texts[ti], c, cx);
+      ti++;
+      if (!code.empty()) c.o.push_back({"term", t7::str(code)});
     }
   }
   const std::string t = jstr(r);
@@ -2826,7 +3001,7 @@ SourceIn source_in(const mm::Version& x, const Opt& opt) {
   k.record = x.record.empty() && x.has_source ? analyze_impl(x.source, x.ref) : x.record;
   const rec::Analysis a = rec::analysis_of(k.record);
   k.statements = a.prov.size();
-  if (opt.version >= 4) k.table = statement_table(k.record, hash_hex(opt.version));
+  if (opt.version >= 4) k.table = statement_table(k.record, hash_hex(opt.version), opt.version >= 7);
   k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? rec::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
   for (auto& y : source_blades(a.mv, k.record)) k.item.ops.push_back(std::move(y));
   if (opt.version >= 4) k.item.ops.push_back(mk(STMTS, {}, {}, k.table));
@@ -5132,7 +5307,7 @@ struct Grower {
       if (opt.version >= 5) {
         wt.adopt_fresh(w.fresh);
         std::vector<std::string>().swap(w.fresh);
-        if (ntab) tbody = opt.version >= 6 ? t6::body(tabs, wits, wtc, wt.slot) : wt.body(tabs);
+        if (ntab) tbody = opt.version >= 6 ? t6::body(tabs, wits, wtc, wt.slot, opt.version >= 7) : wt.body(tabs);
         std::vector<Ins>().swap(tabs);
       }
       std::unique_ptr<mm::z::DeflateLater> tz_later(opt.deflate && ntab ? new mm::z::DeflateLater(tdict, tbody) : nullptr);
@@ -6163,7 +6338,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
       std::vector<SourceIn> ins = actor::parallel_map<SourceIn>(vs.size(), 1, [&](size_t i) {
         SourceIn c;
         c.record = vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record;
-        if (g.opt.version >= 4) c.table = statement_table(c.record, hash_hex(g.opt.version));
+        if (g.opt.version >= 4) c.table = statement_table(c.record, hash_hex(g.opt.version), g.opt.version >= 7);
         g.prepare(c);
         return c;
       });
@@ -7024,7 +7199,7 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
         return false;
       };
       int version = 0, profile = 0, deflate = 0, single = 0, frames = 0, rebuild = 0, tables = 0;
-      if (!take("format", {"1", "2", "3", "4", "5", "6"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
+      if (!take("format", {"1", "2", "3", "4", "5", "6", "7"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
           !take("single_witness", {"group_all", "compact_single_witness"}, single) || !take("frames", {"intern_templates", "keep_frames", "drop_frames"}, frames) ||
           !take("derived", {"materialize", "rebuild"}, rebuild) || !take("tables", {"inline", "interned"}, tables))
         return false;
@@ -7383,7 +7558,7 @@ std::string rechained(const std::string& wire, const std::string& hdr) {
       if (three) {
         onet.adopt_fresh(one.fresh);
         one.fresh.clear();
-        tbody = !ntab ? std::string() : to >= 6 ? t6::body(tabs, t6::witnesses(v), tcw, onet.slot) : onet.body(tabs);
+        tbody = !ntab ? std::string() : to >= 6 ? t6::body(tabs, t6::witnesses(v), tcw, onet.slot, to >= 7) : onet.body(tabs);
       }
     }
     if (three) {
@@ -7428,7 +7603,7 @@ std::string reframed4(const std::string& wire, int how) {
     const std::string body = one.body(v);
     onet.adopt_fresh(one.fresh);
     one.fresh.clear();
-    const std::string tbody = tabs.empty() ? std::string() : c.version >= 6 ? t6::body(tabs, t6::witnesses(v), tcw, onet.slot) : onet.body(tabs);
+    const std::string tbody = tabs.empty() ? std::string() : c.version >= 6 ? t6::body(tabs, t6::witnesses(v), tcw, onet.slot, c.version >= 7) : onet.body(tabs);
     if (c.version >= 5) {
       uint64_t d = 0;
       out += segment5(s.kind, body, sbody, tbody, tabs.size(), splice, prev, c.flags & F_DEFLATE, dict, sdict, tdict, d);
