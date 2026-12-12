@@ -120,11 +120,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-ingest">
 <h2>Add a source</h2>
-<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version with its analysis and its capsule, committed in batches.</p>
+<p class="lead">Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version compiled into the branch's program, committed in batches.</p>
 <div class="split"><div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)" style="margin-bottom:.5em">
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
-<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version with its capsule, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
+<div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version compiled into the program, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
 <div id="ingest-out"></div>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
@@ -229,7 +229,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-perf">
 <h2>Performance</h2>
-<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, capsules). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range (analyse and make a capsule, build and encode) run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
+<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, programs). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
 <div id="diag"></div>
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
@@ -237,16 +237,16 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-qpu">
 <h2>QPU simulator</h2>
-<p class="lead">A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and each capsule's multivector as multi-controlled phases, run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles) and run on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels). Every result is checked against an unfused f64 reference and the analytic answer; exact parameters (n, α, the ln 2 factors, capsule ids and rule bounds) stay apart from the floats.</p>
+<p class="lead">A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and the program's source circuits (each register's blades as multi-controlled phases), run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles) and run on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels). Every result is checked against an unfused f64 reference and the analytic answer; exact parameters (n, α, the ln 2 factors, register ids and rule bounds) stay apart from the floats.</p>
 <div id="qpu-diag"><small>Looking for WebGPU…</small></div>
 <div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
 <div id="qpu-out"></div>
 <div class="panel"><h3>Reasoning in the QPU space</h3>
-<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their capsules (capsule id, commit, source, record id, line, offset) and rehydrate from them. With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
+<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their registers (register id, commit, source, the source's SHA-1, line, offset, length). With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
 <div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
 <div id="qr-out"></div></div>
 <div class="panel"><h3>One pipeline: upload once, read back once</h3>
-<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per capsule; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and rehydrates the findings from their capsules.</small></p>
+<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per statement; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and decodes the findings, cited to their registers.</small></p>
 <div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
 <div id="qp-out"></div></div>
 <div class="panel" id="syn-qpu"></div>
@@ -282,7 +282,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
   route();
 }
 </script>
-<footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser</footer>
+<footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser · <a id="codemap-link" href="codemap.html" target="_blank" rel="noopener">Synprog code map</a></footer>
 <script type="module">
 import { loadMeaning } from './meaning.js';
 const BUILD_ID = 'dev';
@@ -1207,7 +1207,7 @@ async function synResident(data) {
 }
 function synPanel(id, scope, what) {
   const el = $(id), q = k => $(id + '-' + k);
-  el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog)</small></h3><p><small>${what}</small></p><div class="actions">` +
+  el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog) · <a href="codemap.html" target="_blank" rel="noopener">code map</a></small></h3><p><small>${what}</small></p><div class="actions">` +
     `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
     `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button>` +
     `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
@@ -1487,7 +1487,7 @@ $('qp-run').onclick = async () => {
       (sweep.length ? '<table><tr><th>Sweep (pair table × items)</th>' + sweep.map(x => `<th>${x.amplitudes}</th>`).join('') + '</tr><tr><td>CPU ms</td>' + sweep.map(x => `<td>${ms(x.cpu_ms)}</td>`).join('') +
         '</tr><tr><td>WebGPU ms</td>' + sweep.map(x => `<td>${ms(x.gpu_ms)}</td>`).join('') + '</tr></table>' : '') +
       adaptHtml(r.adaptive) +
-      '<h4>Findings, rehydrated from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(say(f.cite.text))}` +
+      '<h4>Findings, decoded from the masks</h4><ul>' + r.findings.map(f => `<li>${f.flags.filter(x => x !== 'active').map(x => tag(x)).join(' ')} ${esc(say(f.cite.text))}` +
         `<br><small>${citeHtml(f.cite)}` +
         `${f.confidence !== null ? ` · confidence ${f.confidence}` : ''}${f.hops !== null ? ` · ${f.hops} hops` : ''}</small></li>`).join('') + '</ul>';
     const ok = r.parity.all && (!g || (g.parity.all && again.parity.all && (!ver || ver.parity.fusion.pass)));

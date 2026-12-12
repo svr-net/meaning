@@ -94,7 +94,7 @@ TEST("large: every long record's analysis: read lexeme for lexeme, every stateme
   printf("  %zu statements and relations, %zu bounds\n", statements, bounds);
 }
 
-TEST("large: the synaptic program over all eight keeps no text, in under two thirds of the text's bytes: each source a register, its blades and its statement table") {
+TEST("large: the synaptic program over all eight keeps no text, in under a third of its records' JSON: each source a register, its blades and its statement table") {
   if (!present()) return;
   const std::string w = syn::compile(versions(), syn::Opt()).wire;
   syn::Shape sh;
@@ -102,13 +102,15 @@ TEST("large: the synaptic program over all eight keeps no text, in under two thi
   OK(syn::shape_of(w, sh, why), why);
   EQN(sh.c.segs.size(), docs().size());
   EQN(sh.c.derived_segments, docs().size());
-  OK(w.size() * 3 < raw_bytes() * 2, std::to_string(w.size()) + " bytes for " + std::to_string(raw_bytes()) + " bytes of text");
+  size_t records = 0;
+  for (auto& v : versions()) records += v.record.size();
+  OK(w.size() * 3 < records, std::to_string(w.size()) + " bytes for " + std::to_string(records) + " bytes of records");
   const std::vector<syn::SourceX> xs = syn::expand(sh.st);
   EQN(xs.size(), versions().size());
   for (auto& x : xs) OK(x.r.reg && !x.r.table.empty() && !x.body.empty(), x.r.ref + ": a register, a statement table and blades");
   OK(sh.c.singles > 1000 && sh.c.implied_lanes > 1000 && sh.c.implied_blades > 1000 && sh.c.list_refs > 100,
      std::to_string(sh.c.singles) + " single-witness records, " + std::to_string(sh.c.implied_lanes) + " implied lanes, " + std::to_string(sh.c.implied_blades) + " implied blades, " + std::to_string(sh.c.list_refs) + " interned entity lists named again");
-  printf("  synaptic: %zu bytes (%.3f of the text)\n", w.size(), (double)w.size() / raw_bytes());
+  printf("  synaptic: %zu bytes (%.3f of the text, %.3f of the records' %zu bytes of JSON)\n", w.size(), (double)w.size() / raw_bytes(), (double)w.size() / records, records);
   printf("# fineweb-large synaptic digest: %s\n", mm::hex16(mm::fnv(w)).c_str());
 }
 

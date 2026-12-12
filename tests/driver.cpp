@@ -766,6 +766,13 @@ void page_test(Browser& br, const std::string& url) {
   // The release, from the engine, in the header and the footer.
   if (page.text("#version") != std::string("v") + kReleaseVersion) fail("#version: " + page.text("#version"));
   page.expect("footer", {std::string(kReleaseVersion) + " (analyzer " + kAnalyzerVersion});
+  // The synprog code map ships with the page: linked from the footer and the synaptic panel, served beside index.html.
+  page.expect("footer", {"Synprog code map"});
+  if (page.js("document.getElementById('codemap-link').getAttribute('href')").s != "codemap.html") fail("#codemap-link does not point at codemap.html");
+  {
+    const std::string got = page.js("fetch('codemap.html').then(r => r.ok ? r.text() : 'HTTP ' + r.status).then(t => /<title>[^<]*code map/i.test(t) && /synaptic\\.cpp/.test(t) ? 'ok' : t.slice(0, 120))").s;
+    if (got != "ok") fail("codemap.html: " + got);
+  }
   // The rule / budget builder: a template worded and read as a bound, previewed on the workspace, tried on a branch, stored.
   page.select("#r-tpl", "error-rate");
   page.wait("/must stay below 4%/.test(document.getElementById('r-out').textContent)", 30000, "the rule builder's preview");
@@ -899,7 +906,7 @@ void page_test(Browser& br, const std::string& url) {
         q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_verified").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
       fail("QPU pipeline: " + jstr(q));
   }
-  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, rehydrated from the masks",
+  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, decoded from the masks",
                           "recommended backend"});
   if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
   page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
