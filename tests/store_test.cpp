@@ -179,7 +179,7 @@ TEST("store: each register names its source and what read it: SHA-1, bytes, line
     EQS(S(r, "commit"), log(d.first)[0].commit, d.first); EQN(D(r, "time"), log(d.first)[0].time, d.first);
     EQN(S(r, "register").size(), 16);
     EQN(D(r, "statements"), statements_of(rec), d.first);
-    EQJ(at(r, "table"), parse(syn::statement_table(rec, syn::hash_hex(syn::kVersion))), d.first);
+    EQJ(at(r, "table"), parse(syn::statement_table(rec, syn::hash_hex(syn::kVersion), syn::kVersion >= 7)), d.first);
     const J pr = parse(rec);
     for (auto& c : at(pr, "claims").a)
       if (S(c, "claim").size() > 40) OK(!contains(js(at(r, "table")), S(c, "claim")), d.first + ": " + S(c, "claim"));
@@ -1171,23 +1171,23 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
   // synprog syn: the branch's program as .syn, from its tables. The emitted program, put in the store, comes back: each
   // typed line (its statement keeps its term) as a typed line, its text line a comment with its wording token.
   EQN(C({"put", "emit/terms.syn", emitted}).rc, 0);
-  const std::string prog = d + "-prog.synprog", decompiled = d + "-prog.syn";
-  EQN(C({"synprog", "export", prog}).rc, 0);
-  Cli sy = C({"synprog", "syn", "--ref", "emit/terms.syn", prog});
+  const std::string exported = d + "-prog.synprog", decompiled = d + "-prog.syn";
+  EQN(C({"synprog", "export", exported}).rc, 0);
+  Cli sy = C({"synprog", "syn", "--ref", "emit/terms.syn", exported});
   EQN(sy.rc, 0, sy.err);
   OK(re(sy.out, "^# emit/terms.syn at [0-9a-f]{40} as .syn \\(synprog syn\\): 2 typed line\\(s\\), 0 text line\\(s\\), 0 question\\(s\\), 1 statement\\(s\\) without words\nprogram terms\n"), sy.out);
   OK(contains(sy.out, "\nentity checkout_service : service \"Checkout Service\"\n\nclaim latency(checkout_service) = 200 ms conf 0.8  # line 5\n"
                       "claim latency(checkout_service) = 250 ms conf 0.8  # line 6\n# line 7: #"), sy.out);
   OK(re(sy.out, "# line 7: #[0-9a-f]{12}, a claim, conf 0.8, about Report Tool\n$"), sy.out);
-  Cli sw = C({"synprog", "syn", prog, decompiled});
+  Cli sw = C({"synprog", "syn", exported, decompiled});
   EQN(sw.rc, 0, sw.err);
   OK(sw.out.rfind("wrote " + decompiled + ": ", 0) == 0 && re(sw.out, ": [0-9]+ source\\(s\\), [0-9]+ statement\\(s\\): [0-9]+ typed line\\(s\\), [0-9]+ text line\\(s\\), [0-9]+ without words; ([0-9]+) of \\1 line\\(s\\) read back\n$"), sw.out);
   std::string whole;
   OK(cli::read_file(decompiled, whole) && contains(whole, sy.out), "the file holds each source's program, emit/terms.syn's among them");
-  EQN(C({"synprog", "syn", "--ref", "nope", prog}).rc, 1);
+  EQN(C({"synprog", "syn", "--ref", "nope", exported}).rc, 1);
   EQN(C({"synprog", "syn"}).rc, 2);
   rm(d);
-  for (auto& f : {file, bad, cache, d + "-marcus.syn", terms, emitted, prog, decompiled}) remove(f.c_str());
+  for (auto& f : {file, bad, cache, d + "-marcus.syn", terms, emitted, exported, decompiled}) remove(f.c_str());
 }
 
 TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm (named blades, --circuits, --raw) and asm (--check), demo, codecs") {
