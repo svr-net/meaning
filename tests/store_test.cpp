@@ -179,7 +179,7 @@ TEST("store: each register names its source and what read it: SHA-1, bytes, line
     EQS(S(r, "commit"), log(d.first)[0].commit, d.first); EQN(D(r, "time"), log(d.first)[0].time, d.first);
     EQN(S(r, "register").size(), 16);
     EQN(D(r, "statements"), statements_of(rec), d.first);
-    EQJ(at(r, "table"), parse(syn::statement_table(rec)), d.first);
+    EQJ(at(r, "table"), parse(syn::statement_table(rec, syn::hash_hex(syn::kVersion))), d.first);
     const J pr = parse(rec);
     for (auto& c : at(pr, "claims").a)
       if (S(c, "claim").size() > 40) OK(!contains(js(at(r, "table")), S(c, "claim")), d.first + ": " + S(c, "claim"));
@@ -292,12 +292,15 @@ TEST("store: the real git CLI reads the repository: each commit holds the progra
   EQN(atol(GIT(r, "rev-list", "--count", "HEAD").c_str()), n);
   EQS(GIT(r, "log", "--format=%s", "-1", "--grep", "^meaning: builtin-a$"), "meaning: builtin-a");
   const auto files = lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD"));
-  EQN(files.size(), 2 * n + 2);  // synprog/header and one segment per commit; its directory (synprog/index/): a header and a run per commit
-  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(n), "synprog/header");
-  EQS(files.at(n + 1), "synprog/index/00000001.seg"); EQS(files.back(), "synprog/index/header");
+  // synprog/header, and per commit a segment and its statement tables (formats 5 and 6: a blob of their own); its directory
+  // (synprog/index/): a header and a run per commit.
+  EQN(files.size(), 3 * n + 2);
+  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(1), "synprog/00000001.tab"); EQS(files.at(2 * n), "synprog/header");
+  EQS(files.at(2 * n + 1), "synprog/index/00000001.seg"); EQS(files.back(), "synprog/index/header");
   EQS(GIT(r, "ls-tree", "--name-only", "HEAD"), "synprog");
-  EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), 2 * n);  // the commit before: one segment and one run less, the same blobs
+  EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), 3 * n - 1);  // the commit before: a segment, its tables and a run less, the same blobs
   EQS(GIT(r, "rev-parse", "HEAD:synprog/00000003.seg"), GIT(r, "rev-parse", "HEAD~1:synprog/00000003.seg"));
+  EQS(GIT(r, "rev-parse", "HEAD:synprog/00000003.tab"), GIT(r, "rev-parse", "HEAD~1:synprog/00000003.tab"));
   // Every commit names its version.
   EQN(nonempty(GIT(r, "rev-list", "HEAD", "--grep", "^version: [0-9a-f]\\{40\\}$")).size(), n);
   // The bytes git holds are the program export gives: header, then the segments in order.
@@ -435,7 +438,8 @@ TEST("store: contexts survive the store: a historical article and engineering no
 }
 
 // A statement as the store's knowledge holds it: its wording token, not its text.
-std::string token(const std::string& text) { return "#" + word_hash(text); }
+// A statement's wording token as the store's tables write it (format 6: 48 bits).
+std::string token(const std::string& text) { return "#" + word_hash(text).substr(0, syn::hash_hex(syn::kVersion)); }
 // A version as the compiler takes it, for comparing the store's program with syn::compile's.
 mm::Version version(const std::string& ref, const std::string& text, const std::string& id, long long time) {
   mm::Version x;
@@ -740,7 +744,7 @@ TEST("store: programs in and out: a new store imports a program with the same co
   J im = import_(full);
   EQN(D(im, "imported"), 9); EQN(D(im, "unchanged"), 0); EQN(D(im, "segments"), 9);
   EQS(S(im, "commit"), head);
-  EQS(S(im, "from.format"), "meaning-synprog"); EQN(D(im, "from.version"), 4); EQS(S(im, "from.profile"), "synaptic-compact"); EQN(D(im, "from.bytes"), full.size());
+  EQS(S(im, "from.format"), "meaning-synprog"); EQN(D(im, "from.version"), kSynprogVersion); EQS(S(im, "from.profile"), "synaptic-compact"); EQN(D(im, "from.bytes"), full.size());
   EQS(GIT(e, "log", "--format=%H %ct %B"), git_log);
   EQS(program(), full);
   J again = import_(full);
@@ -1078,7 +1082,81 @@ TEST("store: long FineWeb-Edu documents: stored as one program smaller than a 1.
   rm(d); rm(e); rm(f); rm(g); rm(h);
   std::remove((x + ".synprog").c_str());
 }
-TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, demo, codecs") {
+TEST("store: .syn: a program of rules stored as any source, read line by line and cited at its lines; meaning-cli syn compile, check, templates, terms and schema") {
+  const std::string d = tmp("meaning-syn-"), file = d + "-checkout.syn", bad = d + "-bad.syn", cache = d + "-cache.txt";
+  OK(open(d), err());
+  std::map<std::string, std::string> text;
+  for (auto& s : demo_ingest()) { put(s[1], s[4]); text[s[1]] = s[4]; }
+  close();
+  auto C = [&](std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", d}); return cli_(a, in); };
+  const std::string prog = "program checkout\n# caps on the checkout path\nrule cache_TTL(\"Checkout Service\") <= 20 minutes\nrule latency(\"Checkout Service\") <= 300 ms\n"
+                           "whatif tighter\n  rule cache_TTL(\"Checkout Service\") <= 15 minutes\nexpect program mergeable\nexpect whatif tighter blocked\n";
+  write_file(file, prog);
+  // compile: each line as the analyzer reads it; no store is opened
+  Cli c = cli_({"syn", "compile", file});
+  EQN(c.rc, 0, c.err);
+  EQS(c.out, file + ": program checkout, workspace main\n3\trule\tCache TTL of Checkout Service must not exceed 20 minutes.\n"
+             "4\trule\tLatency of Checkout Service must not exceed 300 ms.\n5\twhatif tighter\n6\t  rule\tCache TTL of Checkout Service must not exceed 15 minutes.\n"
+             "7\texpect program mergeable\n8\texpect whatif tighter blocked\n");
+  EQS(cli_({"syn", "compile", "-"}, prog).out.substr(0, 40), "syn/checkout.syn: program checkout, work");
+  write_file(bad, "rule latency(svc) <= 3 ms\nbudget latency(\"X\") >= 3 ms\n");
+  Cli b = cli_({"syn", "compile", bad});
+  EQN(b.rc, 1);
+  OK(b.err.rfind(bad + ":1: unknown entity svc: declare it ", 0) == 0 && contains(b.err, "\n" + bad + ":2: a budget is a cap: write <="), b.err);
+  // check: before it is stored, the program would bring the reviewed 30-minute TTL's breach into the gate, so its expect fails
+  Cli k1 = C({"syn", "check", "--ref", "rules/checkout.syn", file});
+  EQN(k1.rc, 1);
+  const J j1 = parse(k1.out);
+  EQ(at(j1, "program.mergeable"), "false"); EQ(map(at(j1, "results.expects"), [](const J& x) { return at(x, "pass"); }), "[false, true]");
+  // stored as a source (its ref ends in .syn): its statements are the lines' readings, cited at their lines
+  EQN(C({"put", "rules/checkout.syn", file}).rc, 0);
+  const J g = parse(C({"get", "rules/checkout.syn"}).out);
+  EQ(map(at(g, "table.claims"), [](const J& s) { return arr({at(s, "provenance.line"), at(s, "provenance.offset"), at(s, "provenance.length")}); }), "[[3, 45, 48], [4, 94, 42]]");
+  EQS(prog.substr(45, 48), "rule cache_TTL(\"Checkout Service\") <= 20 minutes");
+  const J v = parse(C({"reason", "rule_violations"}).out);
+  EQ(map(filter(at(v, "violations"), [](const J& x) { return S(x, "rule.source_ref") == "rules/checkout.syn"; }), [](const J& x) { return arr({at(x, "certainty"), at(x, "rule.text"), at(x, "rule.provenance.line")}); }),
+     "[['definite', '" + token("Cache TTL of Checkout Service must not exceed 20 minutes.") + "', 3]]");  // the store holds its wording token
+  // checked again as what put would store (the ref it is stored at): nothing new comes in, so it passes
+  Cli k2 = C({"syn", "check", "--ref", "rules/checkout.syn", file});
+  EQN(k2.rc, 0, k2.out.substr(0, 400));
+  EQ(at(parse(k2.out), "program.introduced"), "[]");
+  // a what-if that edits a source needs its text (the store keeps none): --source REF=FILE
+  write_file(cache, text["demo/cache"]);
+  write_file(d + "-marcus.syn", "whatif marcus30\n  edit demo/cache \"a 10-minute Redis cache\" -> \"a 30-minute Redis cache\"\nexpect whatif marcus30 blocked\n");
+  Cli m0 = C({"syn", "check", d + "-marcus.syn"});
+  EQN(m0.rc, 1); OK(re(S(parse(m0.out), "issues.0.message"), "^edit demo/cache: its text was not given"), m0.out.substr(0, 300));
+  Cli m1 = C({"syn", "check", "--source", "demo/cache=" + cache, d + "-marcus.syn"});
+  EQN(m1.rc, 0, m1.out.substr(0, 400));
+  EQS(S(parse(m1.out), "ref"), d + "-marcus.syn");  // by default, the FILE's path
+  EQN(C({"syn", "check"}).rc, 2);
+  EQN(C({"syn", "check", "--source", "nofile", d + "-marcus.syn"}).rc, 2);
+  // templates: the rule builder's, as .syn programs
+  Cli t = cli_({"syn", "templates"});
+  EQN(t.rc, 0);
+  OK(contains(t.out, "# ttft-budget: p99 TTFT budget (Inference)\nworkspace inference\nbudget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%\n"), t.out);
+  OK(contains(t.out, "# throughput-floor: Decode throughput floor (Inference)\nworkspace inference\nrule decode_throughput(\"Llama Server\") > 1,000 tokens/s where phase = decode\n"), t.out);
+  // terms: each statement typed by its structure; two wordings of one figure share its slot (no store is opened)
+  const std::string terms = d + "-terms.txt";
+  write_file(terms, "Latency of Checkout Service is 200 ms.\nCheckout Service latency is 250 ms.\nReport Tool is deprecated.\n");
+  Cli tm = cli_({"syn", "terms", terms});
+  EQN(tm.rc, 0, tm.err);
+  EQS(tm.out, "1\texact\tvalue(Checkout Service) latency\tid=483c5fb8ba9e\tLatency of Checkout Service is 200 ms.\n"
+              "2\ttyped\tvalue(Checkout Service) latency\tid=676d5364073d\tCheckout Service latency is 250 ms.\n"
+              "3\tprose\t-\t-\tReport Tool is deprecated.\n3 statements: 1 exact, 1 typed, 0 partial, 1 prose\n");
+  EQN(cli_({"syn", "terms"}).rc, 2);
+  // schema: the branch's knowledge by its structure. The store keeps no text, so no statement is exact or typed by its
+  // wording; its entities, units and the figures that disagree come from the tables.
+  Cli sc = C({"syn", "schema"});
+  EQN(sc.rc, 0, sc.err);
+  const J sj = parse(sc.out);
+  EQ(arr({at(sj, "tiers.exact"), at(sj, "tiers.typed")}), "[0, 0]");
+  OK(contains(sc.out, "{\"name\":\"Checkout Service\",\"type\":\"service\","), sc.out.substr(0, 400));
+  EQ(map(filter(at(sj, "disagreements"), [](const J& x) { return S(x, "attribute") == "latency"; }), [](const J& x) { return at(x, "entity"); }), "['Checkout Service']");
+  rm(d);
+  for (auto& f : {file, bad, cache, d + "-marcus.syn", terms}) remove(f.c_str());
+}
+
+TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm (named blades, --circuits, --raw) and asm (--check), demo, codecs") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog", file2 = d + "-prog2.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
   const auto demo = demo_ingest();
@@ -1099,6 +1177,39 @@ TEST("store: meaning-cli synprog: export grows with the branch (the earlier file
   OK(D(parse(ru.out), "modes.1.dispatch.chunks") > 1, "a small cap: several chunks");
   EQN(C(d, {"synprog", "verify", file2}).rc, 0);
   EQN(C(d, {"synprog", "parity", file2}).rc, 0);
+  // The store's program as text (.syna) and back: the exported bytes again, from a file or stdin; bad text refused at its line.
+  const std::string syna = d + "-prog.syna", back = d + "-back.synprog";
+  Cli da = C(d, {"synprog", "disasm", file2, syna});
+  EQN(da.rc, 0, da.err);
+  std::string text;
+  OK(cli::read_file(syna, text));
+  OK(starts(text, "; synaptic assembly") && contains(text, "\n.program format=" + std::to_string(syn::kVersion) + " profile=synaptic-compact deflate=true ") && contains(text, " derived=materialize "), text.substr(0, 300));
+  EQS(C(d, {"synprog", "disasm", file2}).out, text);
+  Cli as = C(d, {"synprog", "asm", syna, back});
+  EQN(as.rc, 0, as.err);
+  OK(contains(as.out, "wrote " + std::to_string(after.size()) + " bytes to " + back), as.out);
+  std::string rt;
+  OK(cli::read_file(back, rt) && rt == after, "asm gives back the exported bytes");
+  OK(C(d, {"synprog", "asm", "-"}, text).out == after, "asm from stdin to stdout");
+  Cli bad = C(d, {"synprog", "asm", "-"}, text.substr(0, text.find(".segment")) + "  META \"a\" \"b\"\n");
+  EQN(bad.rc, 1);
+  OK(contains(bad.err, "line 3: an op before the first .segment"), bad.err);
+  EQN(C(d, {"synprog", "disasm"}).rc, 2);
+  // Named blades in the text; with --circuits each item's circuit as comments; asm --check runs the program and its circuits.
+  OK(contains(text, "\n    BASIS [") && contains(text, "\n    BLADE_ADD 1 e["), text.substr(0, 300));
+  Cli dc = C(d, {"synprog", "disasm", "--circuits", file2});
+  EQN(dc.rc, 0, dc.err);
+  OK(contains(dc.out, "\n    ; circuit: source, ") && contains(dc.out, "  ; mcp(pi"), dc.out.substr(0, 300));
+  OK(C(d, {"synprog", "asm", "-"}, dc.out).out == after, "the commented text gives back the same bytes");
+  Cli dr = C(d, {"synprog", "disasm", "--raw", file2});
+  EQN(dr.rc, 0, dr.err);
+  OK(!contains(dr.out, "e[") && C(d, {"synprog", "asm", "-"}, dr.out).out == after, "the raw text gives back the same bytes");
+  Cli ck = C(d, {"synprog", "asm", "--check", syna});
+  EQN(ck.rc, 0, ck.err + ck.out.substr(0, 300));
+  OK(starts(ck.out, "{\"run\":true,\"problems\":[],\"circuits\":{") && contains(ck.out, "\"ok\":true}"), ck.out.substr(0, 300));
+  EQN(C(d, {"synprog", "disasm", "--check", file2}).rc, 2);
+  EQN(C(d, {"synprog", "asm", "--raw", syna}).rc, 2);
+  std::remove(syna.c_str()); std::remove(back.c_str());
   EQN(D(parse(C(e, {"synprog", "import", file}).out), "imported"), 12);
   EQN(C(e, {"synprog", "verify", file2}).rc, 1);  // the branch lacks its last segments
   EQN(D(parse(C(e, {"synprog", "import", file2}).out), "imported"), demo.size() - 12);
@@ -1208,7 +1319,7 @@ TEST("store: ingest: documents streamed into the branch's program part by part, 
   EQS(S(s, "head"), version_in(d, "HEAD"));
   EQS(commits.a.back().s, S(s, "head"));
   EQN(std::stoul(GIT(d, "rev-list", "--count", "HEAD")), commits.a.size());
-  EQN(lines(GIT(d, "ls-tree", "-r", "--name-only", "HEAD")).size(), 2 * commits.a.size() + 2);  // a segment and a directory run per commit
+  EQN(lines(GIT(d, "ls-tree", "-r", "--name-only", "HEAD")).size(), 3 * commits.a.size() + 2);  // a segment, its tables and a directory run per commit
   GIT(d, "fsck", "--strict");
   OK(re(GIT(d, "log", "-1", "--format=%s", "HEAD~1"), "^meaning: [0-9]+ sources: arch#p[0-9]{5} \\.\\. arch#p[0-9]{5}$"));
   // Each part is a version of its own ref: its register has the part's SHA-1 and bytes, at its commit's version.
@@ -1314,10 +1425,10 @@ TEST("store: shards: past its budget a branch keeps its sources in shard program
   for (size_t k = 1; k < shards; k++) {
     char sh[32];
     snprintf(sh, sizeof sh, "synprog/s%04zu/", k);
-    OK(has_path(files, std::string(sh) + "header") && has_path(files, std::string(sh) + "00000001.seg"), sh);
+    OK(has_path(files, std::string(sh) + "header") && has_path(files, std::string(sh) + "00000001.seg") && has_path(files, std::string(sh) + "00000001.tab"), sh);
   }
   OK(has_path(files, "synprog/header") && has_path(files, "synprog/00000001.seg") && has_path(files, "synprog/index/header"), GIT(many, "ls-tree", "-r", "--name-only", "HEAD"));
-  EQN(files.size(), 3 * shards + 1);  // each shard's header and segment; the directory's header and a run per commit
+  EQN(files.size(), 4 * shards + 1);  // each shard's header, segment and its tables; the directory's header and a run per commit
   // Reads: the same sources, the same knowledge, the same violations.
   EQS(joined(source_rows(list())), joined(rows1));
   for (auto& r : list()) EQS(S(get(S(r, "ref")), "sha1"), S(r, "sha1"), S(r, "ref"));
@@ -1327,9 +1438,9 @@ TEST("store: shards: past its budget a branch keeps its sources in shard program
   const std::string first = S(list().front(), "ref"), last = S(list().back(), "ref");
   OK(is_id(put(first, "Ledger DB depends on Archive Store. Archive Store uses Tape Library.")));
   auto c1 = changed(many, "HEAD~1", "HEAD");
-  EQN(c1.size(), 2, join(c1, " "));  // a segment of its shard and a run of the directory
+  EQN(c1.size(), 3, join(c1, " "));  // a segment of its shard, its tables and a run of the directory
   EQN(shards_in(c1).size(), 1, join(c1, " "));
-  for (auto& f : c1) OK(re(f, "^synprog/(s[0-9]{4}/|index/)?0000000[0-9]\\.seg$"), f);
+  for (auto& f : c1) OK(re(f, "^synprog/(s[0-9]{4}/)?0000000[0-9]\\.(seg|tab)$") || re(f, "^synprog/index/0000000[0-9]\\.seg$"), f);
   OK(is_id(put("zz-new", "Ledger DB depends on Billing API.")));
   auto c2 = changed(many, "HEAD~1", "HEAD");
   EQN(shards_in(c2).size(), 1, join(c2, " "));  // the newest shard (or a new one past the budget)
@@ -1414,7 +1525,7 @@ TEST("store: shards: a store written before its directory reads its sources from
   const std::string sh = "cd " + shq(d) + " && t=$(git ls-tree HEAD:synprog | grep -v 'index$' | git mktree) && r=$(printf '040000 tree %s\\tsynprog\\n' $t | git mktree)"
                          " && c=$(git -c user.name=e2e -c user.email=e2e@localhost commit-tree $r -p HEAD -m 'meaning: before the directory') && git update-ref HEAD $c";
   EQN(system(sh.c_str()), 0);
-  EQS(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"), "00000001.seg\n00000002.seg\n00000003.seg\nheader");
+  EQS(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"), "00000001.seg\n00000001.tab\n00000002.seg\n00000002.tab\n00000003.seg\n00000003.tab\nheader");
   OK(open(d), err());
   EQS(joined(source_rows(list())), joined(before));
   EQS(jstr(reason_load()), stats);
@@ -1992,6 +2103,137 @@ TEST("store: meaning-cli ingest --store: parts compiled into the repository's pr
   EQN(C({"ingest", "--store", "--out", d + "/caps.jsonl", doc}).rc, 2);
   GIT(repo, "fsck", "--strict");
   rm(d);
+}
+
+// Format 5 in the store: each commit's statement tables are a blob of their own, NNNNNNNN.tab beside its NNNNNNNN.seg.
+TEST("store: formats 5 and 6: each commit's statement tables are a blob of their own; the circuits export, run and verify without them (export --strip, synprog strip); what needs the tables reads them, and a lost or swapped tables blob says so; a format 4 store grows in format 4, a format 5 store in format 5") {
+  const std::string d = tmp("meaning-split-"), e = tmp("meaning-split4-"), whole = d + "-whole.synprog", circ = d + "-circ.synprog", circ2 = d + "-circ2.synprog",
+                    f4 = d + "-f4.synprog";
+  auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
+  const auto demo = demo_ingest();
+  for (auto& s : demo) EQN(C(d, {"put", s[1]}, s[4]).rc, 0);
+  const size_t commits = std::stoul(GIT(d, "rev-list", "--count", "HEAD"));
+  std::vector<std::pair<std::string, std::string>> blobs;  // synprog/'s own blobs (name, id)
+  size_t segs = 0, tabs = 0;
+  for (auto& f : lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"))) {
+    if (f == "index") continue;
+    segs += ends_with(f, ".seg");
+    tabs += ends_with(f, ".tab");
+    blobs.push_back({f, GIT(d, "rev-parse", "HEAD:synprog/" + f)});
+  }
+  EQN(segs, commits); EQN(tabs, commits);
+  // The circuits: the whole program with its tables frames left out, read from the segments' blobs alone.
+  EQN(C(d, {"synprog", "export", whole}).rc, 0);
+  Cli sx = C(d, {"synprog", "export", "--strip", circ});
+  EQN(sx.rc, 0, sx.err);
+  std::string w, c, c2;
+  OK(cli::read_file(whole, w) && cli::read_file(circ, c));
+  OK(c.size() < w.size() && c.compare(0, 12, w, 0, 12) == 0, std::to_string(c.size()) + " of " + std::to_string(w.size()));
+  Cli st = C(d, {"synprog", "strip", whole, circ2});
+  EQN(st.rc, 0, st.err);
+  OK(cli::read_file(circ2, c2) && c2 == c, "synprog strip gives what export --strip reads");
+  OK(contains(st.out, "wrote " + std::to_string(c.size()) + " bytes to " + circ2), st.out);
+  OK(C(d, {"synprog", "strip", whole}).out == c, "strip to stdout");
+  const J iw = parse(C(d, {"synprog", "inspect", whole}).out), ic = parse(C(d, {"synprog", "inspect", circ}).out);
+  EQ(at(iw, "telemetry.tables.here"), "true"); EQ(at(ic, "telemetry.tables.here"), "false");
+  EQN(D(iw, "telemetry.tables.frames"), commits); EQN(D(ic, "telemetry.tables.frames"), 0); EQN(D(ic, "telemetry.tables.segments"), commits);
+  EQN(D(iw, "telemetry.tables.bytes"), w.size() - c.size()); EQN(D(iw, "telemetry.circuits_bytes"), c.size()); EQN(D(ic, "telemetry.circuits_bytes"), c.size());
+  EQS(S(iw, "telemetry.digest"), S(ic, "telemetry.digest"));
+  printf("  demo store: %zu commits, the program %zu B, its circuits %zu B, its tables %zu B in %zu blobs\n", commits, w.size(), c.size(), w.size() - c.size(), tabs);
+  // They run and verify as the whole program does; what grows a program refuses them.
+  Cli rc = C(d, {"synprog", "run", "all", circ});
+  EQN(rc.rc, 0, rc.out.substr(0, 300) + rc.err);
+  Cli vc = C(d, {"synprog", "verify", circ});
+  EQN(vc.rc, 0, vc.out + vc.err);
+  EQ(at(parse(vc.out), "is_branch"), "true");
+  Cli ib = C(e, {"synprog", "import", circ});
+  EQN(ib.rc, 1);
+  OK(contains(ib.err, "without its statement tables"), ib.err);
+  Cli db = C(d, {"synprog", "disasm", circ});
+  EQN(db.rc, 1);
+  OK(contains(db.err, "without its statement tables"), db.err);
+  // A tables blob lost: list (it counts each source's statements) says so; the circuits still export.
+  std::vector<std::pair<std::string, std::string>> lost;
+  for (auto& b : blobs) if (b.first != "00000002.tab") lost.push_back(b);
+  OK(retree(d, "", lost, "lose a tables blob"));
+  Cli li = C(d, {"list"});
+  EQN(li.rc, 1);
+  OK(contains(li.err, "a program has every segment's tables frame or none"), li.err);
+  Cli sx2 = C(d, {"synprog", "export", "--strip", circ2});
+  EQN(sx2.rc, 0, sx2.err);
+  OK(cli::read_file(circ2, c2) && c2 == c, "the circuits as before");
+  Cli wx = C(d, {"synprog", "export", whole});
+  EQN(wx.rc, 1);
+  OK(contains(wx.err, "every segment's tables frame or none"), wx.err);
+  // Two tables blobs swapped: each segment names its own by SHA-256.
+  std::map<std::string, std::string> id(blobs.begin(), blobs.end());
+  std::vector<std::pair<std::string, std::string>> swapped = blobs;
+  for (auto& b : swapped) {
+    if (b.first == "00000002.tab") b.second = id["00000003.tab"];
+    else if (b.first == "00000003.tab") b.second = id["00000002.tab"];
+  }
+  OK(retree(d, "", swapped, "swap two tables blobs"));
+  Cli ls = C(d, {"list"});
+  EQN(ls.rc, 1);
+  OK(contains(ls.err, "its tables frame is not the one its segment names by SHA-256"), ls.err);
+  // A tables blob without its segment.
+  std::vector<std::pair<std::string, std::string>> extra = blobs;
+  extra.push_back({"00000999.tab", blobs[1].second});
+  OK(retree(d, "", extra, "a tables blob past the segments"));
+  Cli lx = C(d, {"list"});
+  EQN(lx.rc, 1);
+  OK(contains(lx.err, "holds 00000999.tab, the tables of a segment it does not have"), lx.err);
+  // A store whose program is format 4 keeps growing in format 4: no tables blobs, and nothing to strip.
+  syn::Opt o4 = store_opt();
+  o4.version = 4;
+  const std::string p4 = syn::compile(mm::demo_versions(), o4).wire;
+  write_file(f4, p4);
+  Cli i4 = C(e, {"synprog", "import", f4});
+  EQN(i4.rc, 0, i4.err);
+  EQN(C(e, {"put", "split-new"}, "Alpha Service depends on Beta Service.").rc, 0);
+  for (auto& f : lines(GIT(e, "ls-tree", "-r", "--name-only", "HEAD"))) OK(!ends_with(f, ".tab"), f);
+  std::string g4;
+  EQN(C(e, {"synprog", "export", f4}).rc, 0);
+  OK(cli::read_file(f4, g4) && g4.size() > p4.size() && g4.compare(0, p4.size(), p4) == 0, "grown at its end");
+  EQN((unsigned char)g4[4], 4);
+  Cli s4 = C(e, {"synprog", "export", "--strip"});
+  EQN(s4.rc, 1);
+  OK(contains(s4.err, "only format 5 and later set them apart"), s4.err);
+  Cli t4 = C(e, {"synprog", "strip", f4});
+  EQN(t4.rc, 1);
+  OK(contains(t4.err, "only format 5 and later set them apart"), t4.err);
+  GIT(e, "fsck", "--strict");
+  // A store whose program is format 5 keeps growing in format 5: its tables in blobs, a new table's hashes 64 bits wide.
+  const std::string g5d = tmp("meaning-split5-"), f5 = d + "-f5.synprog";
+  syn::Opt o5 = store_opt();
+  o5.version = 5;
+  const std::string p5 = syn::compile(mm::demo_versions(), o5).wire;
+  write_file(f5, p5);
+  Cli i5 = C(g5d, {"synprog", "import", f5});
+  EQN(i5.rc, 0, i5.err);
+  EQN(C(g5d, {"put", "split-new"}, "Latency of Checkout Svc is 450 ms.\nLedger DB blocks Archive Job.\n").rc, 0);
+  size_t segs5 = 0, tabs5 = 0;
+  for (auto& f : lines(GIT(g5d, "ls-tree", "--name-only", "HEAD:synprog"))) { segs5 += ends_with(f, ".seg"); tabs5 += ends_with(f, ".tab"); }
+  OK(segs5 > 1 && tabs5 == segs5, std::to_string(tabs5) + " tables blobs, " + std::to_string(segs5) + " segments");
+  std::string g5;
+  EQN(C(g5d, {"synprog", "export", f5}).rc, 0);
+  OK(cli::read_file(f5, g5) && g5.size() > p5.size() && g5.compare(0, p5.size(), p5) == 0, "grown at its end");
+  EQN((unsigned char)g5[4], 5);
+  syn::Container c5;
+  std::string why5;
+  OK(syn::unframe(g5, c5, why5), why5);
+  std::set<size_t> tok5;
+  std::string seen5;
+  for (auto& x : c5.segs.back().ops)
+    if (x.op == syn::STMTS) {
+      seen5 += x.b.substr(0, 400);
+      static const std::regex tok("\"#([0-9a-f]+)\"");
+      for (std::sregex_iterator it(x.b.begin(), x.b.end(), tok), end; it != end; ++it) tok5.insert((*it)[1].length());
+    }
+  OK(tok5 == std::set<size_t>{16}, "the new table's tokens: '#' and 16 hex digits: " + seen5);
+  GIT(g5d, "fsck", "--strict");
+  rm(d); rm(e); rm(g5d);
+  for (auto* f : {&whole, &circ, &circ2, &f4, &f5}) std::remove(f->c_str());
 }
 
 }  // namespace store_test

@@ -1,9 +1,11 @@
 // Git-repo store for meaning 2.0 on libgit2, compiled to WebAssembly together with the analyzer (see build.sh). A branch holds
 // one synaptic program and nothing else (docs/2.0.md): a commit's tree is synprog/header and one blob per segment,
-// synprog/<seq>.seg, the program being the header followed by the segments in order. Each commit adds one segment and shares
-// every earlier blob. Text given to put or ingest is analysed in memory, compiled into the commit's segment (format 4,
-// synaptic-compact, compiled in full: its fused hot paths and kernels written, not left to be rebuilt) and dropped: no source
-// text and no record is stored. A read loads the compiled program and runs it; nothing is compiled again to read it.
+// synprog/<seq>.seg, the program being the header followed by the segments in order; a format 5 segment's statement tables
+// are the blob next to it, synprog/<seq>.tab, read only by what needs them. Each commit adds one segment and shares every
+// earlier blob. Text given to put or ingest is analysed in memory, compiled into the commit's segment (format 5, or 4 in a
+// shard begun in it; synaptic-compact, compiled in full: its fused hot paths and kernels written, not left to be rebuilt) and
+// dropped: no source text and no record is stored. A read loads the compiled program and runs it; nothing is compiled again
+// to read it.
 // A segment names its version's commit, and a git commit's id depends on its tree, so a version is named by an id fixed before
 // its segment is compiled (version_id), which the git commit's message carries ("version: <id>"). Every call names versions by
 // these ids; a git revision is taken wherever a version is.
@@ -354,8 +356,8 @@ bool each(git_commit* head, git_tree* head_tree, const std::function<bool(std::v
 }  // namespace
 
 // ---- the branch's shards and directory in git ----
-// A branch's knowledge is a set of shards, each a program of its own (format 4, synaptic-compact: its own pool, circuits and
-// segments), and a directory (src/synaptic.cpp, dir_*): a key index whose runs say, per commit, which sources it stored, with
+// A branch's knowledge is a set of shards, each a program of its own (format 5 or 4, synaptic-compact: its own pool, circuits
+// and segments), and a directory (src/synaptic.cpp, dir_*): a key index whose runs say, per commit, which sources it stored, with
 // their SHA-1, shard and bytes. A write compiles only into the shards its sources go to: a new version of a source into its
 // source's shard, a new source into the open shard (the newest, until the sources it took reach the shard budget; then a new
 // one). A read loads only the shards it needs. Shard 0 is synprog/ itself, so a store of one shard is laid out as before;
@@ -368,9 +370,10 @@ constexpr const char* kIndexDir = "index";
 constexpr uint64_t kShardBytes = (uint64_t)32 << 20;
 uint64_t g_shard_bytes = kShardBytes;
 std::string seg_name(size_t k) { char b[32]; snprintf(b, sizeof b, "%08zu.seg", k); return b; }
+std::string tab_name(size_t k) { char b[32]; snprintf(b, sizeof b, "%08zu.tab", k); return b; }  // format 5: its tables frame
 std::string shard_name(size_t k) { char b[32]; snprintf(b, sizeof b, "s%04zu", k); return b; }
-bool seg_number(const char* n, size_t& k) {  // "00000003.seg" -> 3
-  if (strlen(n) != 12 || strcmp(n + 8, ".seg") != 0) return false;
+bool seg_number(const char* n, size_t& k, const char* ext = ".seg") {  // "00000003.seg" -> 3
+  if (strlen(n) != 12 || strcmp(n + 8, ext) != 0) return false;
   k = 0;
   for (int i = 0; i < 8; i++) { if (n[i] < '0' || n[i] > '9') return false; k = k * 10 + (size_t)(n[i] - '0'); }
   return k > 0;
@@ -383,8 +386,16 @@ bool shard_number(const char* n, size_t& k) {  // "s0003" -> 3
 }
 
 // One program's blobs: its header and segments (numbered from 1), and the subtree that holds them (a shard past 0, the
-// directory).
-struct Blobs { bool has = false; git_oid header{}; std::vector<git_oid> segs; git_oid tree{}; };
+// directory). Format 5: each segment's tables frame is a blob of its own (NNNNNNNN.tab, by its segment's), read only by what
+// needs the statement tables (growing, the reasoner's knowledge, registers, citations, merges); loading and running the
+// program reads the segments alone. tabs[k] is segment k+1's (zero: it has none, as a format 4 segment).
+struct Blobs {
+  bool has = false;
+  git_oid header{};
+  std::vector<git_oid> segs, tabs;
+  git_oid tree{};
+  bool tab(size_t k) const { return k < tabs.size() && !git_oid_is_zero(&tabs[k]); }
+};
 // The program in a commit's tree. A tree without synprog/ has none: an empty branch, or a 1.x branch (v1: its records are
 // there; store_migrate reads it).
 struct Layout {
@@ -396,7 +407,8 @@ struct Layout {
 bool blobs_of(const git_tree* t, Blobs& b, const std::string& what, const std::function<bool(const git_tree_entry*)>& other) {
   b.has = false;
   b.segs.clear();
-  std::map<size_t, git_oid> segs;
+  b.tabs.clear();
+  std::map<size_t, git_oid> segs, tabs;
   bool header = false;
   for (size_t i = 0; i < git_tree_entrycount(t); i++) {
     const git_tree_entry* e = git_tree_entry_byindex(t, i);
@@ -405,6 +417,7 @@ bool blobs_of(const git_tree* t, Blobs& b, const std::string& what, const std::f
     const bool blob = git_tree_entry_type(e) == GIT_OBJECT_BLOB;
     if (blob && strcmp(n, "header") == 0) { b.header = *git_tree_entry_id(e); header = true; }
     else if (blob && seg_number(n, k)) segs[k] = *git_tree_entry_id(e);
+    else if (blob && seg_number(n, k, ".tab")) tabs[k] = *git_tree_entry_id(e);
     else if (!other(e)) return false;
   }
   if (!header) { g_err = what + " has no header"; return false; }
@@ -412,6 +425,11 @@ bool blobs_of(const git_tree* t, Blobs& b, const std::string& what, const std::f
   for (auto& kv : segs) {
     if (kv.first != k++) { g_err = what + " holds files other than its header and segments numbered from 1"; return false; }
     b.segs.push_back(kv.second);
+  }
+  b.tabs.assign(b.segs.size(), git_oid{});
+  for (auto& kv : tabs) {
+    if (kv.first > b.segs.size()) { g_err = what + " holds " + tab_name(kv.first) + ", the tables of a segment it does not have"; return false; }
+    b.tabs[kv.first - 1] = kv.second;
   }
   b.has = true;
   return true;
@@ -459,18 +477,34 @@ bool layout_of(const git_tree* root, Layout& L) {
   L.has = ok;
   return ok;
 }
-// A program: its header and its first `upto` segments (all of them by default).
-bool read_program(const Blobs& b, std::string& wire, size_t upto = (size_t)-1) {
+// A program: its header and its first `upto` segments (all of them by default), each followed by its tables frame (format
+// 5) unless `tables` is false: then the program is its circuits, which load, run, reason, answer and cite alike.
+bool read_program(const Blobs& b, std::string& wire, size_t upto = (size_t)-1, bool tables = true) {
   wire.clear();
   if (!b.has) return true;
   std::string s;
   if (!read_blob(&b.header, wire)) return false;
-  for (size_t k = 0; k < b.segs.size() && k < upto; k++) { if (!read_blob(&b.segs[k], s)) return false; wire += s; }
+  for (size_t k = 0; k < b.segs.size() && k < upto; k++) {
+    if (!read_blob(&b.segs[k], s)) return false;
+    wire += s;
+    if (tables && b.tab(k)) { if (!read_blob(&b.tabs[k], s)) return false; wire += s; }
+  }
   return true;
 }
-// How the store writes programs: synaptic-compact, format 4, compiled in full (derived: materialize: the fused hot paths and
-// kernels are written, so loading the program rebuilds nothing), no branch name (branches that share history share their
-// segments).
+// Format 5: a segment's bytes as the grower wrote them, its frame then its tables frame (seg: they end at `send`); a format
+// 4 one is its frame alone. A commit adds one segment to a shard.
+bool seg_parts(const std::string& header, const std::string& seg, size_t& send) {
+  send = seg.size();
+  if (header.size() < 12 || (uint8_t)header[4] < 5) return true;
+  size_t tend = 0;
+  std::string why;
+  if (!syn::frame_ends(seg, 0, (uint8_t)header[4], send, tend, why)) { g_err = why; return false; }
+  if (tend != seg.size()) { g_err = "a commit adds one segment to a shard (" + std::to_string(seg.size() - tend) + " bytes follow its first)"; return false; }
+  return true;
+}
+// How the store writes programs: synaptic-compact, format 5 (a shard begun in format 4 grows in it), compiled in full
+// (derived: materialize: the fused hot paths and kernels are written, so loading the program rebuilds nothing), no branch
+// name (branches that share history share their segments).
 syn::Opt store_opt() {
   const std::string spec = "{\"profile\":\"synaptic-compact\",\"derived\":\"materialize\"}";
   Parser p(spec);
@@ -572,24 +606,31 @@ bool dir_of(const Layout& L, Dir& d) {
 // native images (raw 32 bytes each). Both outlive store_close: they are the caller's, not the repository's.
 std::string g_sign_seed, g_sign_pub;
 std::set<std::string> g_trust;
-// A shard's chain digest: SHA-256 over its header's SHA-256, then each segment's in turn.
+// A shard's chain digest: SHA-256 over its header's SHA-256, then each segment's in turn (format 5: its frame's, which names
+// its tables frame by SHA-256).
 std::string shard_start(const std::string& header) { return crypto::sha256("meaning shard\n" + crypto::sha256(header)); }
 std::string shard_next(const std::string& d, const std::string& seg) { return crypto::sha256(d + crypto::sha256(seg)); }
 // The chain digest of a shard's header and first n segments as git holds them (their SHA-256s taken in parallel); with
-// `wire`, the program they make too.
-bool shard_digest(const Blobs& b, size_t n, std::string& out, std::string* wire = nullptr) {
-  std::vector<std::string> blobs(n + 1), h(n + 1);
+// `wire`, the program they make too (with its tables frames unless `tables` is false).
+bool shard_digest(const Blobs& b, size_t n, std::string& out, std::string* wire = nullptr, bool tables = true) {
+  std::vector<std::string> blobs(n + 1), h(n + 1), tabs(wire && tables ? n : 0);
   if (!read_blob(&b.header, blobs[0])) return false;
   for (size_t k = 0; k < n; k++) if (!read_blob(&b.segs[k], blobs[k + 1])) return false;
+  for (size_t k = 0; k < tabs.size(); k++) if (b.tab(k) && !read_blob(&b.tabs[k], tabs[k])) return false;
   actor::parallel_for(n + 1, 1, [&](size_t a, size_t e) { for (size_t i = a; i < e; i++) h[i] = crypto::sha256(blobs[i]); });
   out = crypto::sha256("meaning shard\n" + h[0]);
   for (size_t k = 1; k <= n; k++) out = crypto::sha256(out + h[k]);
   if (wire) {
     size_t total = 0;
     for (auto& x : blobs) total += x.size();
+    for (auto& x : tabs) total += x.size();
     wire->clear();
     wire->reserve(total);
-    for (auto& x : blobs) { *wire += x; std::string().swap(x); }
+    for (size_t i = 0; i <= n; i++) {
+      *wire += blobs[i];
+      std::string().swap(blobs[i]);
+      if (i && i - 1 < tabs.size()) { *wire += tabs[i - 1]; std::string().swap(tabs[i - 1]); }
+    }
   }
   return true;
 }
@@ -617,15 +658,16 @@ bool vouch_of(const Layout& L, const Vouch*& out) {
 // A shard's program, checked against the directory's chain when the branch has one: its blobs must give the chain digest
 // the chain last recorded for it, with as many segments. A shard that was changed, or holds a segment the chain does not
 // vouch for, is refused before anything reads it.
-// With `digest`, the shard's chain digest too (as the chain records it; unchained: taken from its blobs).
-bool read_shard(const Layout& L, size_t k, std::string& wire, std::string* digest = nullptr) {
+// With `digest`, the shard's chain digest too (as the chain records it; unchained: taken from its blobs). Without `tables`,
+// the program is its circuits (format 5: its tables blobs are not read).
+bool read_shard(const Layout& L, size_t k, std::string& wire, std::string* digest = nullptr, bool tables = true) {
   wire.clear();
   if (digest) digest->clear();
   if (k >= L.shards.size() || !L.shards[k].has) return true;
   const Blobs& b = L.shards[k];
   const Vouch* v = nullptr;
   if (!vouch_of(L, v)) return false;
-  if (!v->chained) return digest ? shard_digest(b, b.segs.size(), *digest, &wire) : read_program(b, wire);
+  if (!v->chained) return digest ? shard_digest(b, b.segs.size(), *digest, &wire, tables) : read_program(b, wire, (size_t)-1, tables);
   const std::string name = k ? "shard " + std::to_string(k) : "shard 0";
   auto it = v->shards.find(k);
   if (it == v->shards.end()) { g_err = name + " is not in the directory's chain (the branch was changed)"; return false; }
@@ -633,13 +675,13 @@ bool read_shard(const Layout& L, size_t k, std::string& wire, std::string* diges
   for (auto& o : b.segs) key += hexof(&o);
   key = rec::sha1_hex(key) + crypto::hex(it->second.digest);
   if (digest) *digest = it->second.digest;
-  if (g_vouched_ok.count(key)) return read_program(b, wire);
+  if (g_vouched_ok.count(key)) return read_program(b, wire, (size_t)-1, tables);
   if (it->second.segs != b.segs.size()) {
     g_err = name + " has " + std::to_string(b.segs.size()) + " segments, the directory's chain vouches for " + std::to_string(it->second.segs) + " (the branch was changed)";
     return false;
   }
   std::string dg;
-  if (!shard_digest(b, b.segs.size(), dg, &wire)) return false;
+  if (!shard_digest(b, b.segs.size(), dg, &wire, tables)) return false;
   if (dg != it->second.digest) { wire.clear(); if (digest) digest->clear(); g_err = name + " does not match the directory's chain: its program was changed"; return false; }
   g_vouched_ok.insert(key);
   return true;
@@ -729,18 +771,38 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
   std::string out, why;
   size_t shards = L.shards.size();
   for (auto& a : adds) shards = std::max(shards, a.shard + 1);
+  // Each added segment's frame end (format 5: its tables frame follows, a blob of its own).
+  std::vector<std::vector<size_t>> ends(adds.size());
+  bool ok = true;
+  for (size_t a = 0; ok && a < adds.size(); a++)
+    for (auto& sg : adds[a].segs) { size_t e = 0; ok = seg_parts(adds[a].header, sg, e); ends[a].push_back(e); }
+  if (!ok) return "";
   // One program's blobs into a builder: what it had, then what is added.
   auto fill = [&](git_treebuilder* tb, const Blobs* have, const ShardAdd* add) {
     bool ok = have && have->has ? insert(tb, "header", &have->header) : add && !add->header.empty() && insert(tb, "header", add->header);
     const size_t n = have ? have->segs.size() : 0;
-    for (size_t k = 0; ok && k < n; k++) ok = insert(tb, seg_name(k + 1), &have->segs[k]);
-    for (size_t k = 0; ok && add && k < add->segs.size(); k++) ok = insert(tb, seg_name(n + k + 1), add->segs[k]);
+    for (size_t k = 0; ok && k < n; k++) {
+      ok = insert(tb, seg_name(k + 1), &have->segs[k]);
+      if (ok && have->tab(k)) ok = insert(tb, tab_name(k + 1), &have->tabs[k]);
+    }
+    const std::vector<size_t>* e = add && add >= adds.data() && add < adds.data() + adds.size() ? &ends[(size_t)(add - adds.data())] : nullptr;
+    for (size_t k = 0; ok && add && k < add->segs.size(); k++) {
+      const std::string& sg = add->segs[k];
+      const size_t se = e ? (*e)[k] : sg.size();
+      ok = insert(tb, seg_name(n + k + 1), se == sg.size() ? sg : sg.substr(0, se));
+      if (ok && se < sg.size()) ok = insert(tb, tab_name(n + k + 1), sg.substr(se));
+    }
     return ok;
   };
   auto added = [&](size_t k) -> const ShardAdd* { for (auto& a : adds) if (a.shard == k) return &a; return nullptr; };
+  auto frame = [&](const ShardAdd* add, size_t k) {  // an added segment's frame: what the chain takes
+    const std::string& sg = add->segs[k];
+    const size_t se = ends[(size_t)(add - adds.data())][k];
+    return se == sg.size() ? sg : sg.substr(0, se);
+  };
   git_treebuilder* prog = builder();
   git_treebuilder* root = builder();
-  bool ok = prog && root;
+  ok = prog && root;
   if (!ok) fail("treebuilder");
   if (ok) ok = fill(prog, L.shards.empty() ? nullptr : &L.shards[0], added(0));
   for (size_t k = 1; ok && k < shards; k++) {
@@ -787,7 +849,7 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
       } else if (add && !add->header.empty()) s.digest = shard_start(add->header);
       else continue;  // no program in it yet
       s.shard = (uint32_t)k;
-      if (add) for (auto& sg : add->segs) { s.digest = shard_next(s.digest, sg); s.segs++; }
+      if (add) for (size_t j = 0; j < add->segs.size(); j++) { s.digest = shard_next(s.digest, frame(add, j)); s.segs++; }
       b.shards.push_back(std::move(s));
     }
     if (ok && !g_sign_seed.empty()) { b.signer = g_sign_pub; b.sig = crypto::ed25519_sign(g_sign_seed, syn::dir_signed(br)); }
@@ -1293,15 +1355,16 @@ bool layout_at(const std::string& at, Layout& L, std::string& commit_hex) {
   git_tree_free(tree); git_commit_free(head);
   return rc >= 0;
 }
-// One shard's program at what `at` names (shard 0 by default), that commit's id and the branch's shard count.
-bool program_at(const std::string& at, std::string& wire, std::string& commit_hex, size_t shard = 0, size_t* shards = nullptr) {
+// One shard's program at what `at` names (shard 0 by default), that commit's id and the branch's shard count. Without
+// `tables`, its circuits (format 5: its tables blobs are not read).
+bool program_at(const std::string& at, std::string& wire, std::string& commit_hex, size_t shard = 0, size_t* shards = nullptr, bool tables = true) {
   Layout L;
   wire.clear();
   if (!layout_at(at, L, commit_hex)) return false;
   if (shards) *shards = L.shards.size();
   if (!L.has) return true;
   if (shard >= L.shards.size()) { g_err = "no shard " + std::to_string(shard) + " (the branch has " + std::to_string(L.shards.size()) + ")"; return false; }
-  return read_shard(L, shard, wire);
+  return read_shard(L, shard, wire, nullptr, tables);
 }
 // The registers of the shard that holds `ref` at the branch's head (none when no shard does).
 bool shard_sources(const std::string& ref, syn::State& st) {
@@ -2128,18 +2191,19 @@ bool is_synprog(const std::string& d) {
   const std::string first = trim(d.substr(0, d.find('\n')));
   return first.find("\"format\":\"meaning-synprog\"") != std::string::npos || (first == "{" && d.find("\"meaning-synprog\"") != std::string::npos);
 }
-// Imports a program onto the current branch: one the store could have written (format 4, synaptic-compact, the default
-// codec, commit segments only), onto an empty branch or one whose program it extends. It is read and checked whole (frame,
-// checksums, chain, every commit's state) first; then each segment the branch lacks is committed as its own commit, with its
-// version's id and time. If a commit fails the branch is moved back to where it was.
+// Imports a program onto the current branch: one the store could have written (format 4 to 6, synaptic-compact, the default
+// codec, commit segments only, whole: with its statement tables), onto an empty branch or one whose program it extends. It
+// is read and checked whole (frame, checksums, chain, every commit's state) first; then each segment the branch lacks is
+// committed as its own commit, with its version's id and time. If a commit fails the branch is moved back to where it was.
 const char* syn_import(const std::string& data) {
   std::string wire, why;
   syn::Container c;
   if (!syn::read_any(data, wire, why) || !syn::unframe(wire, c, why, false, false)) { g_err = why; return nullptr; }
   const syn::Codec want = syn::effective_codec(store_opt().codec);
-  if (c.version != 4 || c.profile != syn::COMPACT || c.codec != want || !(c.flags & syn::F_DEFLATE))
-    { g_err = "the store holds format 4 synaptic-compact programs compiled in full (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
+  if (c.version < 4 || c.profile != syn::COMPACT || c.codec != want || !(c.flags & syn::F_DEFLATE))
+    { g_err = "the store holds format 4 to 6 synaptic-compact programs compiled in full (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
               syn::profile_name(c.profile) + " " + syn::codec_json(c.codec); return nullptr; }
+  if (c.apart) { g_err = "the program is its circuits without its statement tables (formats 5 and 6 keep them in frames of their own): the store keeps a program whole, to grow it"; return nullptr; }
   for (auto& s : c.segs) if (s.kind != syn::SEG_COMMIT) { g_err = "a program with what-if branch segments is not stored (its later commits are chained to them)"; return nullptr; }
   syn::Replay R;
   struct Head { std::string id; long long time; std::string msg; syn::DirRun run; };
@@ -2200,7 +2264,9 @@ const char* syn_import(const std::string& data) {
              ",\"digest\":\"" + mm::hex16(syn::program_digest(wire)) + "\",\"bytes\":" + std::to_string(wire.size()) + ",\"commits\":" + std::to_string(c.segs.size()) + "}}");
 }
 // A program checked against the branch, nothing changed: how many of its segments are the first ones of the branch's shard
-// that shares the most with it (a shard at a time), and its passes in Classical and QPU Space compared (Parity).
+// that shares the most with it (a shard at a time), and its passes in Classical and QPU Space compared (Parity). A segment is
+// the branch's when its frame is (its chain digest names its tables frame by SHA-256): a program of circuits alone verifies
+// as the whole one does.
 std::string syn_verify(const std::string& data) {
   std::string wire, why, commit;
   syn::Container c;
@@ -2211,11 +2277,11 @@ std::string syn_verify(const std::string& data) {
   for (size_t k = 0; k < L.shards.size(); k++) {
     std::string have;
     syn::Container b;
-    if (!read_shard(L, k, have)) return "{\"error\":" + jquote(g_err) + "}";
+    if (!read_shard(L, k, have, nullptr, false)) return "{\"error\":" + jquote(g_err) + "}";  // its frames: the tables are not compared
     if (!have.empty() && !syn::unframe(have, b, why, false, false)) return "{\"error\":" + jquote(why) + "}";
     size_t n = 0;
     const bool same_header = !have.empty() && wire.compare(0, 12, have, 0, 12) == 0;
-    while (same_header && n < c.segs.size() && n < b.segs.size() && c.segs[n].digest == b.segs[n].digest && c.segs[n].bytes == b.segs[n].bytes) n++;
+    while (same_header && n < c.segs.size() && n < b.segs.size() && c.segs[n].digest == b.segs[n].digest && c.segs[n].bytes - c.segs[n].tframe == b.segs[n].bytes - b.segs[n].tframe) n++;
     if (k == 0 || n > shared) { shared = n; shard = k; branch_segs = b.segs.size(); }
   }
   const std::string run = syn::run_json("parity", wire, syn::Caps());
@@ -2248,7 +2314,8 @@ const char* store_import_end() {
 // The current branch's program (src/synaptic.cpp): a JSON envelope {"format":"meaning-synprog", ..., "telemetry", "program":
 // base64 of the .synprog bytes, "shard", "shards"}, read from git as it is (nothing is compiled), or NULL on error. spec (JSON,
 // every field optional): at (a version or commit the branch reaches; its head when absent); shard (which of the branch's
-// shard programs; needed when it has more than one); profile, if given, synaptic-compact.
+// shard programs; needed when it has more than one); strip (true: its circuits alone, its tables blobs not read: what loads
+// and runs; a format 5 program's); profile, if given, synaptic-compact.
 const char* store_synprog_export(const char* spec) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   const std::string text = spec && *spec ? spec : "{}";
@@ -2267,7 +2334,10 @@ const char* store_synprog_export(const char* spec) {
   const double sd = js.t == 'd' ? js.d : 0;
   if (sd < 0 || sd != (double)(size_t)sd || (size_t)sd >= L.shards.size()) { g_err = "no shard " + num(sd) + " (the branch has " + std::to_string(L.shards.size()) + ")"; return nullptr; }
   const size_t shard = (size_t)sd;
-  if (!read_shard(L, shard, wire)) return nullptr;
+  const bool strip = j.at("strip").t == 'b' && j.at("strip").d != 0;
+  if (j.at("strip").t != 'n' && j.at("strip").t != 'b') { g_err = "strip is true or false"; return nullptr; }
+  if (!read_shard(L, shard, wire, nullptr, !strip)) return nullptr;
+  if (strip && wire.size() > 4 && (uint8_t)wire[4] < 5) { g_err = "shard " + std::to_string(shard) + " is a format " + std::to_string((uint8_t)wire[4]) + " program: its statement tables are in its sources parts (only format 5 and later set them apart)"; return nullptr; }
   syn::Shape sh;
   if (!syn::shape_of(wire, sh, why)) { g_err = why; return nullptr; }
   const std::string tel = syn::telemetry(wire, sh, nullptr), env = syn::envelope(wire, tel, sh.c.profile);

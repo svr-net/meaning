@@ -38,9 +38,19 @@ struct Cell {
   void (*run)(Cell*) = nullptr;
 };
 
+// Diagnostics only (nothing orders by them): counted relaxed, and the counters every thread bumps in its loops (claims, ready
+// list traffic, waiting) each on a cache line of its own, so counting does not make the threads share a line.
+struct alignas(64) Counter {
+  std::atomic<uint64_t> v{0};
+  uint64_t load() const { return v.load(std::memory_order_relaxed); }
+  operator uint64_t() const { return load(); }
+  uint64_t operator++(int) { return v.fetch_add(1, std::memory_order_relaxed); }
+  uint64_t operator++() { return v.fetch_add(1, std::memory_order_relaxed) + 1; }
+  Counter& operator+=(uint64_t d) { v.fetch_add(d, std::memory_order_relaxed); return *this; }
+};
 struct Stats {
-  std::atomic<uint64_t> launches{0}, chunks{0}, caller_chunks{0};  // fused launches; chunks run, and of those by the launching thread
-  std::atomic<uint64_t> sent{0}, handled{0}, cas_retries{0}, spins{0}, helped{0};  // helpers scheduled and run; ready-list traffic
+  Counter launches, chunks, caller_chunks;  // fused launches; chunks run, and of those by the launching thread
+  Counter sent, handled, cas_retries, spins, helped;  // helpers scheduled and run; ready-list traffic
 };
 
 inline Stats& stats() { static Stats s; return s; }
@@ -62,7 +72,10 @@ inline void schedule(Cell* c) {
 }
 
 // Takes the whole ready list (exchange, so no ABA), runs one actor and pushes the rest back so other threads can share them.
+// An empty list is only read (test, then exchange): idle and waiting threads poll it without writing its cache line, so they
+// do not take it from the thread scheduling or completing work.
 inline bool help() {
+  if (!ready().load(std::memory_order_relaxed)) return false;
   Cell* h = ready().exchange(nullptr, std::memory_order_acquire);
   if (!h) return false;
   Cell* rest = h->next_ready;
@@ -158,8 +171,11 @@ template <class F> struct Launch {
   struct Helper : Cell { Launch* L; };
   F* f;
   size_t n, chunk, chunks;
-  std::atomic<size_t> next{0}, completed{0};
-  std::atomic<int> refs{1};
+  // Claimed (fetch_add by every lane) and completed (by every lane, polled by the caller): each on a line of its own, apart
+  // from the fields every claim reads, so claiming does not invalidate them.
+  alignas(64) std::atomic<size_t> next{0};
+  alignas(64) std::atomic<size_t> completed{0};
+  alignas(64) std::atomic<int> refs{1};
   std::atomic<uint8_t>* done = nullptr;  // each chunk's, when the caller reads the chunks in order (ordered_for)
   Helper helpers[kMaxLanes];
   ~Launch() { delete[] done; }
@@ -216,9 +232,11 @@ template <class F> void parallel_for(size_t n, size_t grain, F&& f) {
   const size_t mine = L->claim();
   stats().chunks += mine;
   stats().caller_chunks += mine;
+  uint64_t spins = 0;  // counted here, added once: waiting writes no shared line
   while (L->completed.load(std::memory_order_acquire) != L->chunks) {  // chunks still running on helpers: help meanwhile
-    if (!help()) { stats().spins++; relax(); }
+    if (!help()) { spins++; relax(); }
   }
+  if (spins) stats().spins += spins;
   L->release();
 }
 // A kernel the helper actors start on now, while the caller goes on with other work; join() (or the destructor) has the
@@ -254,8 +272,10 @@ template <class F> class Background {
     const size_t mine = L_->claim();
     stats().chunks += mine;
     stats().caller_chunks += mine;
+    uint64_t spins = 0;
     while (L_->completed.load(std::memory_order_acquire) != L_->chunks)
-      if (!help()) { stats().spins++; relax(); }
+      if (!help()) { spins++; relax(); }
+    if (spins) stats().spins += spins;
     L_->release();
     L_ = nullptr;
     n_ = 0;
@@ -296,14 +316,17 @@ template <class P, class C> void ordered_for(size_t n, size_t grain, P&& produce
     }
     wake();
   }
+  uint64_t spins = 0, ran = 0;
   for (size_t c = 0; c < L->chunks; c++) {
     while (!L->done[c].load(std::memory_order_acquire)) {  // not done: run the next chunk here, or help, meanwhile
-      if (L->claim_one()) { stats().chunks++; stats().caller_chunks++; continue; }
-      if (!help()) { stats().spins++; relax(); }
+      if (L->claim_one()) { ran++; continue; }
+      if (!help()) { spins++; relax(); }
     }
     const size_t b = c * L->chunk, e = b + L->chunk < n ? b + L->chunk : n;
     for (size_t i = b; i < e; i++) consume(i);
   }
+  if (ran) { stats().chunks += ran; stats().caller_chunks += ran; }
+  if (spins) stats().spins += spins;
   L->release();
 }
 // Fused stages over one range: each chunk runs every stage over its indices in turn, in one launch (one claim per chunk,
@@ -334,8 +357,10 @@ class Once {
       s_.store(2, std::memory_order_release);
       return;
     }
+    uint64_t spins = 0;
     while (s_.load(std::memory_order_acquire) != 2)
-      if (!help()) { stats().spins++; relax(); }
+      if (!help()) { spins++; relax(); }
+    if (spins) stats().spins += spins;
   }
 };
 // A value made on first use, in place of a function-local static (which the compiler guards with a lock): the thread that wins
@@ -401,8 +426,10 @@ template <class T> class Latest {
   }
   void publish(const T* x) {
     const T* old = cur_.exchange(x, std::memory_order_seq_cst);
+    uint64_t spins = 0;
     while (readers_.load(std::memory_order_seq_cst) != 0)
-      if (!help()) { stats().spins++; relax(); }
+      if (!help()) { spins++; relax(); }
+    if (spins) stats().spins += spins;
     delete old;
   }
 };

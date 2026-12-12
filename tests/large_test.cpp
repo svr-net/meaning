@@ -94,7 +94,7 @@ TEST("large: every long record's analysis: read lexeme for lexeme, every stateme
   printf("  %zu statements and relations, %zu bounds\n", statements, bounds);
 }
 
-TEST("large: the synaptic program over all eight keeps no text, in under a third of its records' JSON: each source a register, its blades and its statement table") {
+TEST("large: the synaptic program over all eight keeps no text, in under a third of its records' JSON: each source a register, its blades and its statement table; its assembly gives back its bytes") {
   if (!present()) return;
   const std::string w = syn::compile(versions(), syn::Opt()).wire;
   syn::Shape sh;
@@ -111,6 +111,29 @@ TEST("large: the synaptic program over all eight keeps no text, in under a third
   OK(sh.c.singles > 1000 && sh.c.implied_lanes > 1000 && sh.c.implied_blades > 1000 && sh.c.list_refs > 100,
      std::to_string(sh.c.singles) + " single-witness records, " + std::to_string(sh.c.implied_lanes) + " implied lanes, " + std::to_string(sh.c.implied_blades) + " implied blades, " + std::to_string(sh.c.list_refs) + " interned entity lists named again");
   printf("  synaptic: %zu bytes (%.3f of the text, %.3f of the records' %zu bytes of JSON)\n", w.size(), (double)w.size() / raw_bytes(), (double)w.size() / records, records);
+  std::string text, back, raw;
+  OK(syn::disassemble(w, text, why), why);
+  const auto t0 = std::chrono::steady_clock::now();
+  OK(syn::assemble(text, back, why) && back == w, why.empty() ? std::to_string(back.size()) + " bytes back for " + std::to_string(w.size()) : why);
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  syn::DisasmOpt ro;
+  ro.raw = true;
+  OK(syn::disassemble(w, raw, why, ro), why);
+  // Each blade line by its form: led by a vector its basis names, the scalar, a rule's e0 term, a vector by number, or MASK M E.
+  size_t blades = 0, named = 0, scalar = 0, rule = 0, numbered = 0, rawn = 0;
+  for (size_t a = 0; (a = text.find("\n    BLADE_ADD ", a)) != std::string::npos; a++) {
+    blades++;
+    const size_t b = a + 15, e = text.find('\n', b), sp = text.find(' ', b);
+    const std::string next = sp < e ? text.substr(sp + 1, e - sp - 1) : "";
+    if (next.empty()) scalar++;
+    else if (next.compare(0, 2, "e[") == 0) named++;
+    else if (next.compare(0, 2, "e0") == 0) rule++;
+    else if (next[0] == 'e') numbered++;
+    else rawn++;
+  }
+  OK(blades > 1000 && named > 1000, std::to_string(blades) + " blades, " + std::to_string(named) + " named");
+  printf("  assembly: %zu bytes of text in %zu lines (raw %zu bytes), %zu blades (%zu led by a vector named by its basis, %zu scalar, %zu rule terms e0^, %zu by number, %zu raw) checked against their %zu statement tables, assembled in %.0f ms to the same %zu bytes\n",
+         text.size(), (size_t)std::count(text.begin(), text.end(), '\n'), raw.size(), blades, named, scalar, rule, numbered, rawn, xs.size(), ms, back.size());
   printf("# fineweb-large synaptic digest: %s\n", mm::hex16(mm::fnv(w)).c_str());
 }
 
@@ -130,8 +153,9 @@ void codec_matrix(const std::string& name, const std::vector<mm::Version>& vs) {
   const J* f2 = nullptr;
   const J* def = nullptr;
   for (auto& v : at(r, "variants").a) { if (S(v, "variant") == "synaptic-compact format-2") f2 = &v; if (S(v, "variant") == "synaptic-compact") def = &v; }
-  // Format 4 also holds the statement tables format 2 lacks (the reasoner's knowledge without text): 0.836 and 0.851 measured.
-  OK(f2 && def && D(*def, "program_bytes") < 0.86 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 14% under format 2's");
+  // Every variant holds the same statement tables (format 6 writes them as typed columns whatever the codec), so the codec's
+  // saving is on the circuits alone: 0.860 and 0.842 of format 2's program measured.
+  OK(f2 && def && D(*def, "program_bytes") < 0.88 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 12% under format 2's");
 }
 
 TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long ones: smaller synaptic-compact, every variant round-trips and reasons alike") {
@@ -147,6 +171,22 @@ TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long one
   }
   if (!present()) return;
   codec_matrix("fineweb-edu-large (8)", versions());
+}
+
+TEST("large: typed terms over FineWeb-Edu: its prose fits the predicate vocabulary almost nowhere, so its statements keep their text hashes") {
+  auto tiers = [](const std::vector<std::pair<std::string, std::string>>& docs, const std::string& tag) {
+    long n[5] = {0, 0, 0, 0, 0};
+    for (auto& d : docs) {
+      const J r = parse(reason_impl("syn.terms", "{\"text\":" + quote(d.first) + ",\"ref\":" + quote(tag + "/" + d.second) + "}"));
+      n[0] += (long)D(r, "summary.statements"); n[1] += (long)D(r, "summary.exact"); n[2] += (long)D(r, "summary.typed"); n[3] += (long)D(r, "summary.partial"); n[4] += (long)D(r, "summary.prose");
+    }
+    printf("# syn terms %s: %ld statements: %ld exact, %ld typed, %ld partial, %ld prose\n", tag.c_str(), n[0], n[1], n[2], n[3], n[4]);
+    return std::to_string(n[0]) + " " + std::to_string(n[1]) + " " + std::to_string(n[2]) + " " + std::to_string(n[3]) + " " + std::to_string(n[4]);
+  };
+  const auto twenty = read_fineweb();
+  if (!twenty.empty()) EQS(tiers(twenty, "fineweb"), "666 0 0 1 665");
+  if (!present()) return;
+  EQS(tiers(docs(), "fineweb-large"), "3957 0 0 15 3942");
 }
 
 TEST("large: the synaptic program over the long documents runs alike in Classical, QPU Space and Parity, written in full or with the codec's options") {

@@ -661,7 +661,7 @@ Run execute(const std::string& bytes) {
     float* src = (flags & 1) ? R.B.data() : R.A.data();
     float* dst = (flags & 1) ? R.A.data() : R.B.data();
     const auto t0 = std::chrono::steady_clock::now();
-    auto each = [&](const std::function<void(uint32_t)>& f) {
+    auto each = [&](auto&& f) {  // inlined per kind (no std::function call per invocation)
       actor::parallel_for(threads, 2048, [&](size_t b, size_t e) { for (size_t g = b; g < e; g++) f((uint32_t)g); });
     };
     auto mat = [&](uint32_t i) { return (const float*)&prog[i]; };
@@ -1689,7 +1689,7 @@ std::shared_ptr<Built> build(const Options& opt) {
 }
 
 // ---------------------------------------------------------------- checks
-std::string hex64(uint64_t h) { char b[20]; snprintf(b, sizeof b, "%016llx", (unsigned long long)h); return b; }
+std::string hex64(uint64_t h) { std::string s(16, '0'); rec::hex16_into(h, &s[0]); return s; }
 std::string flag_list(uint32_t m) {
   std::string o = "[";
   bool first = true;

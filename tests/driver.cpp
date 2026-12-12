@@ -793,6 +793,24 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("/Rule stored as rules\\/llama-server-p99-ttft/.test(document.getElementById('status').textContent)", 30000, "the rule stored");
   page.expect("#store", {"rules/llama-server-p99-ttft"});
   page.expect("#rules", {"The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
+  // The builder's rule as .syn: shown in its preview and followed in the .syn editor (the source it stores), checked on the knowledge.
+  page.expect("#r-out", {"As .syn:", "budget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%", "rules/llama-server-p99-ttft.syn"});
+  if (page.value("#syn-src") != "workspace inference\nbudget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%\n") fail(".syn editor: " + page.value("#syn-src"));
+  page.click("#syn-check");
+  page.wait("/bound\\(s\\)/.test(document.getElementById('syn-out').textContent)", 30000, "the builder's .syn checked");
+  page.expect("#syn-out", {"Mergeable; 1 bound(s), 1 definite breach(es), 0 possible; 0 what-if(s)", "rules/llama-server-p99-ttft.syn", "in workspace inference",
+                           "line 2 The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
+  // Written by hand: a line it cannot read is a problem at its line, and nothing is checked or stored.
+  page.fill("#syn-src", "rule latency(svc) <= 3 ms\n");
+  page.click("#syn-check");
+  page.wait("/nothing was checked/.test(document.getElementById('syn-out').textContent)", 30000, "a .syn problem");
+  page.expect("#syn-out", {"1 problem(s): nothing was checked.", "line 1: unknown entity svc"});
+  if (!page.js("document.getElementById('syn-add').disabled").d) fail(".syn: Add to store is enabled for a program with a problem");
+  // Every one-click hypothesis as a whatif that edits a demo source, with the merge gate's verdict it expects: all hold.
+  page.click("#syn-hyp");
+  page.wait("/expects [0-9]+ passed/.test(document.getElementById('syn-out').textContent)", 60000, "the hypotheses as .syn");
+  page.expect("#syn-out", {"7 what-if(s)", "expects 7 passed, 0 failed.", "cache-ttl-30m", "What-ifs", "Expects"});
+  if (page.value("#syn-src").rfind("program hypotheses\n", 0) != 0) fail(".syn hypotheses: " + page.value("#syn-src").substr(0, 200));
   page.select("#wssel", "main");
   page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
   // The store lists each source's register: its version, statements, size and SHA-1; its text is not kept.
@@ -811,7 +829,7 @@ void page_test(Browser& br, const std::string& url) {
     if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
   }
   // Synaptic programs (src/synaptic.cpp): the branch's program as git holds it, run in every engine mode, verified against the
-  // store; at its first version a prefix of it; imported back (nothing new); a damaged copy and the lossless-full profile
+  // store; its circuits alone, verified and run alike; at its first version a prefix of it; imported back (nothing new); a damaged copy and the lossless-full profile
   // refused, and migrate (the branch is a program already); the resident program reasoned over, queried with citations and branched. Then the Store panel's export, run and
   // verify, and tabs 3, 4 and 6.
   page.js("window.__synResult = null; __synCheck().then(r => window.__synResult = r, e => window.__synResult = {error: e.message})");
@@ -819,11 +837,13 @@ void page_test(Browser& br, const std::string& url) {
   {
     const J m = page.js("window.__synResult");
     const J& P = m.at("program");
+    const J& C = m.at("circuits");  // its circuits alone: smaller, verified against the branch, the same parity and digest
     auto yes = [&](const char* k) { return m.at(k).t == 'b' && m.at(k).d; };
     const std::vector<std::pair<const char*, bool>> checks = {
         {"no error", m.at("error").t == 'n'}, {"run", yes("run")}, {"verified", yes("verified")}, {"isBranch", yes("isBranch")},
         {"nothing imported", m.at("imported").d == 0}, {"all unchanged", m.at("unchanged").d >= 18 && m.at("unchanged").d == m.at("segments").d},
         {"first", yes("first")}, {"prefix", yes("prefix")}, {"prefixVerified", yes("prefixVerified")}, {"damaged refused", m.at("refused").s.size() > 0},
+        {"circuits", C.at("bytes").d > 0 && C.at("bytes").d < C.at("whole").d && C.at("verified").d && C.at("run").d && C.at("here").t == 'b' && !C.at("here").d && C.at("digest").d},
         {"lossless refused", m.at("losslessRefused").s.find("lossless-full profile was removed") != std::string::npos},
         {"migrate refused", m.at("migrateRefused").s.find("a program already") != std::string::npos}, {"reason", yes("reason")}, {"query", m.at("query").d > 0},
         {"cited", m.at("cited").d > 0}, {"fork", m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos}, {"forkParity", m.at("forkParity").t == 'b' && m.at("forkParity").d},
@@ -835,9 +855,18 @@ void page_test(Browser& br, const std::string& url) {
     printf("# synaptic: the store's program, %.0f versions: raw source %.0f B, program %.0f B (its records as JSON %.0f B); %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
            P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("record_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
   }
+  // Its circuits alone (format 6: the statement tables' blobs not read): verified against the branch as the whole program is.
+  page.select("#syn-store-part", "circuits");
+  page.click("#syn-store-export");
+  page.wait("/Exported the branch's circuits|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export of the circuits");
+  page.expect("#syn-store-out", {"Exported the branch's circuits", "Codec (format 6)", "Statement tables: not here", "circuits"});
+  page.click("#syn-store-verify");
+  page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the circuits");
+  page.expect("#syn-store-out", {"Verified", "the branch's whole program", "parity identical"});
+  page.select("#syn-store-part", "whole");
   page.click("#syn-store-export");
   page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
-  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 4)"});
+  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 6)", "Statement tables:", "each in a blob of its own", "as typed columns:", "read their id, span and confidence from their witnesses", "written where one differs"});
   page.select("#syn-store-mode", "all");
   page.click("#syn-store-run");
   page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");

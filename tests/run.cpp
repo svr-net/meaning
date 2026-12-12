@@ -13,5 +13,6 @@
 #include "synaptic_test.cpp"
 #include "large_test.cpp"
 #include "stream_test.cpp"
+#include "synlang_test.cpp"
 
 int main(int argc, char** argv) { return check::main(argc, argv, "engine"); }

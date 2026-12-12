@@ -70,7 +70,7 @@ footer{font-size:14px;color:var(--mute)}
 <header class="band hero" id="top">
  <div class="wrap">
   <h1>Synprog code map</h1>
-  <p>A .synprog is compiled, written, read and run by one C++ unity build of 27,292 lines. Its heart is <code>src/synaptic.cpp</code>, 6,890 lines that hold the compiler, the wire codec, the reader and the VM.</p>
+  <p>A .synprog is compiled, written, read and run by one C++ unity build of 29,778 lines. Its heart is <code>src/synaptic.cpp</code>, 8,207 lines that hold the compiler, the wire codec, the reader and the VM.</p>
   <nav class="scroll" aria-label="Sections"><a href="#commit">One commit</a><a href="#read">Reading it back</a><a href="#inside">Inside synaptic.cpp</a><a href="#ops">Opcodes</a><a href="#wire">On the wire</a><a href="#files">Every file</a></nav>
   <figure style="margin:0">
    <div class="scroll">
@@ -181,14 +181,14 @@ using State = std::map&lt;std::string, Item&gt;;</code></pre>
 <section class="band" id="wire" style="background:var(--soft)">
  <div class="wrap">
   <h2>On the wire</h2>
-  <p>Little endian, format 4 (versions 1 to 3 still read). The header and every segment carry a CRC-32, and each segment's chain digest covers the one before it.</p>
+  <p>Little endian, format 6 (versions 1 to 5 still read). The header and every segment carry a CRC-32, and each segment's chain digest covers the one before it. From format 5 a segment's statement tables follow it in a frame of their own (<code>'T'</code>), which the segment names by SHA-256: a program read without them is its circuits, which run, reason, answer and cite, and do not grow. Format 6 writes that frame as typed columns (<code>t6::body</code>, <code>t6::read</code>): each table's values by member path in program-wide dictionaries, its hashes 48 bits wide as raw bytes, and each statement's id, span and confidence read from its witness in the segment's ledgers.</p>
   <h3>Header · <a href="https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/synaptic.cpp#L1394">header()</a></h3>
   <div class="scroll"><div class="strip" id="hdr"></div></div>
   <h3>Segment · <a href="https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/synaptic.cpp#L1437">segment4()</a></h3>
   <div class="scroll"><div class="strip" id="seg"></div></div>
   <h3>Body · <a href="https://github.com/svr-net/meaning/blob/538a194773e16c7cfa2001d636dd478e1a5ac5b2/src/synaptic.cpp#L630">Writer</a></h3>
   <div class="scroll"><div class="strip" id="body"></div></div>
-  <p style="margin-top:14px">In the git store (<code>store.cpp</code>) a branch's commit tree is <code>synprog/header</code> plus one blob per segment, <code>synprog/&lt;seq&gt;.seg</code>, so each commit adds one blob and shares the rest. Shards are programs of their own, indexed by a directory program (<code>synprog/index</code>, profile KEYS, synaptic.cpp:1449) whose runs form a SHA-256 chain. Native images live under <code>refs/meaning/native</code>.</p>
+  <p style="margin-top:14px">In the git store (<code>store.cpp</code>) a branch's commit tree is <code>synprog/header</code> plus one blob per segment, <code>synprog/&lt;seq&gt;.seg</code>, and its statement tables beside it, <code>synprog/&lt;seq&gt;.tab</code>, so each commit adds two blobs and shares the rest; loading and running reads the <code>.seg</code> blobs alone. Shards are programs of their own, indexed by a directory program (<code>synprog/index</code>, profile KEYS, synaptic.cpp:1449) whose runs form a SHA-256 chain. Native images live under <code>refs/meaning/native</code>.</p>
  </div>
 </section>
 
@@ -307,27 +307,28 @@ const strip = (id, cells) => {
  document.getElementById(id).innerHTML = cells.map(([t, sub, g, hot]) => `<div class="${hot ? 'hot' : ''}" style="flex-grow:${g}">${esc(t)}<small>${esc(sub)}</small></div>`).join('');
 };
 strip('hdr', [['SYNP', '4 B', 4], ['version', '1 B', 1.6], ['profile', '1 B: 1 synaptic-compact, 2 a directory', 3.2], ['flags', '1 B', 1.6], ['codec', '1 B', 1.6], ['CRC-32', '4 B', 3]]);
-strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128', 2.4], ['payload length', 'LEB128', 2.6], ['splice', 'LEB128: where the sources\' ops stand', 2.6], ['sources body, payload', 'LEB128 each', 2.8], ['chain digest', '8 B: the body, then the sources body', 2.8], ['payload', 'DEFLATE of the body, the previous bodies\' last 32 KiB as dictionary', 7, true], ['sources payload', 'its own pool and dictionary', 4, true], ['CRC-32', '4 B', 1.8]]);
+strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128', 2.4], ['payload length', 'LEB128', 2.6], ['splice', 'LEB128: where the sources\' ops stand', 2.6], ['sources body, payload', 'LEB128 each', 2.8], ['tables', 'LEB128: its registers\' statement tables (format 5 and later)', 2.4], ['chain digest', '8 B: the body, the sources body, then the tables frame\'s SHA-256', 2.8], ['tables SHA-256', '32 B, when it has tables', 2.4], ['payload', 'DEFLATE of the body, the previous bodies\' last 32 KiB as dictionary', 7, true], ['sources payload', 'its own pool and dictionary', 4, true], ['CRC-32', '4 B', 1.8], ['\'T\' frame', 'the statement tables: lengths, DEFLATE with their own dictionary; their pool adopts the circuits\' strings. A reader without it has the circuits', 6, true]]);
 strip('body', [['strings', 'added to the symbol pool, 40-hex ids packed to 20 B', 4], ['ops', 'one opcode byte and its operands, until the body ends', 7, true]]);
 
 const F = [
- ['meaning.cpp', 1917, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
+ ['meaning.cpp', 1931, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
  ['actor.cpp', 429, 'Lock-free virtual-actor runtime: every parallel pass is one fused, claim-based launch.'],
- ['formats.cpp', 910, 'Tables, JSON, logs and diffs lowered to statements.'],
- ['reason.cpp', 5776, 'The reasoner: knowledge base, conflicts, supersessions, guardrails, audit.'],
- ['golden.cpp', 1188, 'The demo knowledge base the tests and the page reason over.'],
+ ['formats.cpp', 1511, 'Tables, JSON, logs and diffs lowered to statements.'],
+ ['reason.cpp', 5780, 'The reasoner: knowledge base, conflicts, supersessions, guardrails, audit.'],
+ ['golden.cpp', 1219, 'The demo knowledge base the tests and the page reason over.'],
+ ['synlang.cpp', 341, '.syn: rules, budgets, what-ifs and questions as source, compiled and checked on the knowledge (syn.compile, syn.check).'],
  ['record.cpp', 451, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
  ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
  ['qpu.cpp', 936, 'State-vector QPU simulator with CPU and WebGPU backends and exact parameters.'],
- ['qreason.cpp', 742, 'Every reasoner decision as a kernel on the QPU.'],
+ ['qreason.cpp', 744, 'Every reasoner decision as a kernel on the QPU.'],
  ['qpipe.cpp', 2367, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
  ['engine.cpp', 539, 'Engine modes: Classical, QPU Space and Parity.'],
  ['progcore.cpp', 851, 'Shared by the program: DEFLATE, CRC-32, FNV, the symbol pool, Ins, with_kb, exact decimals.', 1],
- ['synaptic.cpp', 6890, 'The .synprog compiler, wire codec, reader, VM and serving.', 1],
+ ['synaptic.cpp', 8207, 'The .synprog compiler, wire codec, reader, VM and serving.', 1],
  ['stream.cpp', 429, 'Streaming ingest in bounded memory.'],
- ['image.cpp', 500, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
- ['store.cpp', 2531, 'Git store on libgit2: a program per branch, shards, the chain, images.', 1],
- ['cli.cpp', 417, 'meaning-cli: the store and the reasoner from a shell.'],
+ ['image.cpp', 507, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
+ ['store.cpp', 2601, 'Git store on libgit2: a program per branch, shards, the chain, images.', 1],
+ ['cli.cpp', 516, 'meaning-cli: the store and the reasoner from a shell.'],
 ];
 const fmax = Math.max(...F.map(f => f[1]));
 document.getElementById('flist').innerHTML = F.map(([n, l, d, hot]) =>
