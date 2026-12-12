@@ -859,14 +859,14 @@ void page_test(Browser& br, const std::string& url) {
   page.select("#syn-store-part", "circuits");
   page.click("#syn-store-export");
   page.wait("/Exported the branch's circuits|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export of the circuits");
-  page.expect("#syn-store-out", {"Exported the branch's circuits", "Codec (format 6)", "Statement tables: not here", "circuits"});
+  page.expect("#syn-store-out", {"Exported the branch's circuits", "Codec (format 7)", "Statement tables: not here", "circuits"});
   page.click("#syn-store-verify");
   page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the circuits");
   page.expect("#syn-store-out", {"Verified", "the branch's whole program", "parity identical"});
   page.select("#syn-store-part", "whole");
   page.click("#syn-store-export");
   page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
-  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 6)", "Statement tables:", "each in a blob of its own", "as typed columns:", "read their id, span and confidence from their witnesses", "written where one differs"});
+  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 7)", "Statement tables:", "each in a blob of its own", "as typed columns:", "read their id, span and confidence from their witnesses", "written where one differs"});
   page.select("#syn-store-mode", "all");
   page.click("#syn-store-run");
   page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");

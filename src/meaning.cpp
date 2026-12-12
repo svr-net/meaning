@@ -23,7 +23,7 @@ constexpr const char* kAnalyzerVersion = "11";
 // The release (semantic versioning): shown on the page, by `meaning-cli --version` and in the README. Bump it with a release.
 constexpr const char* kReleaseVersion = "2.0.0";
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
-constexpr int kSynprogVersion = 6;  // 6: the tables frames as typed columns (each statement's id, span and confidence its witness's); 5: each segment's statement tables in a frame of their own (a reader loads the circuits without them); 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 1 to 3 are still read (synaptic-compact: a lossless-full program, which kept the text, is refused)
+constexpr int kSynprogVersion = 7;  // 7: a statement whose text is its term's canonical sentence keeps its term, and the tables frame leaves out the wording token and features it gives back; 6: the tables frames as typed columns (each statement's id, span and confidence its witness's); 5: each segment's statement tables in a frame of their own (a reader loads the circuits without them); 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 1 to 3 are still read (synaptic-compact: a lossless-full program, which kept the text, is refused)
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -1812,7 +1812,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
     std::string kind = is_decision ? "decision" : (is_caveat ? "caveat" : "claim");
     double conf = 0.8;
-    if (fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log" || fmt == "syn") conf = 0.9;
+    if ((fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log" || fmt == "syn") && !pc.prose) conf = 0.9;
     if (hedge) conf -= 0.25;
     if (!missing.empty()) conf -= 0.1;
     if (s.text.size() < 15) conf -= 0.1;

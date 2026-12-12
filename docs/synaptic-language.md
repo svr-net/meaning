@@ -158,7 +158,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 3. **Leaner tables** (done). Format 6 writes each tables frame as typed columns, reads each statement's id, span and confidence from its witness, and writes every hash 48 bits wide. The long documents' program is 0.77× the text (target: about 0.8×). Measured below.
 4. **`.syn` for what people already write** (done): rules, budgets, what-ifs and questions. The page's builder and the CLI emit, compile and check it. Described below.
 5. **Typed predicates and an entity schema** (done). A statement's term: its predicate and arguments, and keys made of them. Measured on the demo and FineWeb-Edu, with the bytes it would save. Measured below.
-6. **The analyzer emits `.syn`.** Programs keep structural statements wherever they fit, and hashed prose only where they don't.
+6. **The analyzer emits `.syn`** (done). `syn emit` writes a document as `.syn`: a typed line where a statement's term fits, a text line where none does. Format 7 stores an exact statement's term in place of its hashes, and `synprog syn` prints a program's knowledge as `.syn` without its text. Measured below.
 7. **Tooling:** an editor panel on the page with live parity, and a language server.
 
 ### Named blades, built (step 1b)
@@ -253,7 +253,7 @@ Section 1 simulated ~352,400 B for the long documents with these changes; format
 `.syn` is a source format the analyzer reads, as it reads Markdown, YAML or a CSV. A ref ending in `.syn`, or a first line `program NAME`, makes a source `.syn`. Each knowledge line becomes one statement:
 - **Its reading** is the sentence the rule builder would write: `rule latency("Checkout Service") <= 300 ms` reads *Latency of Checkout Service must not exceed 300 ms.*
 - **Its provenance** is the line: the source's ref, the line number, and the offset and length of its bytes (indent and comment left out).
-- **Its parts** come from the line, not from parsing the reading: entities, metric, bound, scope (`where`), relation, confidence (0.9 unless `conf` says otherwise) and an origin `{"syn": KIND}`.
+- **Its parts** come from the line, not from parsing the reading: entities, metric, bound, scope (`where`), relation, confidence (0.9 unless `conf` says otherwise; a `text` line 0.8, as prose) and an origin `{"syn": KIND}`.
 
 A line the compiler refuses states nothing. The record warns at that line (`syn_error`).
 
@@ -291,7 +291,8 @@ expect rule_violations().count >= 4
 | `rule M(E) <= \| >= \| < \| > QTY [where k = v, ...] [conf C]` | a cap or a floor (`rule E <= QTY` for no metric). The scope keys are region, env, phase and client |
 | `budget M(E) <= QTY [headroom H%]`, `floor M(E) >= QTY` | a budget, a minimum |
 | `claim M(E) = QTY`, `decide M(E) = QTY` | a figure, a decision |
-| `claim [not] PRED(A, B)` | a relation: depends_on, uses, calls, part_of, feeds and 9 more |
+| `claim [not] PRED(A, B) [where k = v, ...]` | a relation: depends_on, uses, calls, part_of, feeds and 9 more |
+| `text "A sentence." [conf C]` | a statement in prose (step 6): read as a document's sentence is, its entities and relation from its words, cited at its line |
 | `whatif NAME ["label"]` and its indented lines | a hypothesis: lines added (a line with the same kind, metric, entity and scope replaces the program's), `drop LINE`, `edit REF "FROM" -> "TO"` |
 | `ask TARGET` | a question: `"..."` (op ask), an op `OP(args)` from a read-only allowlist, `whatif NAME` or `program`, each with a path (fields, `*`, indices, `length`) |
 | `expect [ask] TARGET CMP VALUE`, `expect whatif NAME mergeable\|blocked`, `expect program mergeable\|blocked` | a check: `= != < <= > >= has lacks` against a JSON or JS literal |
@@ -314,7 +315,7 @@ A program is ok when it has no problem and every expect holds; the CLI exits 1 o
 - **Store and CLI.** A program stored with `put` and cited at its lines; its rule in `rule_violations`; `syn compile`, `syn check` before and after `put`, with and without `--source`, and `syn templates`.
 - **Page.** The builder's line, a problem at its line, and the seven hypotheses' expects.
 
-**Not yet.** A `.syn` statement is still stored as its reading's wording token. That makes it text-free only as prose is. Step 5 gives it a term, keys made of that term, and measures what storing those would save.
+**Not yet** (in step 4). A `.syn` statement was stored as its reading's wording token, text-free only as prose is. Step 5 gave it a term and keys, and format 7 (step 6) stores the term in place of the hashes it gives back.
 
 ### Typed terms, measured (step 5)
 
@@ -351,8 +352,8 @@ A part is hashed 8 bytes at a time, and a key mixes its parts' hashes. Both use 
 
 | | Statements | Exact | Typed | Partial | Prose |
 |---|---|---|---|---|---|
-| Demo, all 16 versions | 64 | 29 | 6 | 15 | 14 |
-| Demo, the knowledge at HEAD | 33 | 16 | 4 | 5 | 8 |
+| Demo, all 16 versions | 64 | 30 | 5 | 15 | 14 |
+| Demo, the knowledge at HEAD | 33 | 17 | 3 | 5 | 8 |
 | 20 short FineWeb-Edu | 666 | 0 | 0 | 1 | 665 |
 | 8 long FineWeb-Edu | 3,957 | 0 | 0 | 15 | 3,942 |
 
@@ -360,7 +361,9 @@ Engineering text fits: 55% of the demo's statements are exact or typed, and 78% 
 
 **What structure finds.** Four wordings of one figure, all with different values, are six disagreeing pairs. The conflict scan finds one of them, because it meets statements by their wording; the slot finds all six. On the demo, the one disagreeing figure is worded alike, so the scan finds it too. On the 3-line `.syn` file in the store test, a `.syn` cap and a prose figure for one latency disagree, and only the slot finds it (`found_by_structure_only: 1`).
 
-**Bytes.** An exact statement's wording token, skeleton and about-words follow from its term, so its table could drop them. On the demo's statement tables (deflated), that is 8,505 B down to 7,632 B, 10.3% less. On FineWeb-Edu it is 0%, since nothing is exact. So the format does not store implied hashes yet: that waits for step 6, when the analyzer emits `.syn` and structural statements are the common case.
+(Since step 6 a relation may carry scope words, so one more demo statement is exact than step 5 measured: 29 and 16 then.)
+
+**Bytes.** An exact statement's wording token, skeleton and about-words follow from its term, so its table could drop them. On the demo's statement tables (deflated), that is 8,505 B down to 7,569 B, 11.0% less. On FineWeb-Edu it is 0%, since nothing is exact. Step 5 did not store implied hashes. Format 7 (step 6) does.
 
 **Keys, timed** (the demo's 50 statements with a term, 47 bytes of text each):
 
@@ -371,6 +374,51 @@ Engineering text fits: 55% of the demo's statements are exact or typed, and 78% 
 | A key from interned parts (each part hashed once) | 15 ns |
 
 Tested: three engine tests (the tiers, ids, slots, scopes, relations, budgets, floors and `rest`; the schema on the demo, four wordings, and a unit clash; the bytes and key timings), the FineWeb-Edu tiers in the large suite, and `syn terms` and `syn schema` in the store suite.
+
+### `.syn` from text, and back (step 6)
+
+**A text line** is a statement in prose: `text "Checkout Service depends on Payment Gateway."`. It is read as a document's sentence is: its entities and relations come from its words, its confidence is 0.8 as prose's is (unless `conf` says otherwise), and it is cited at its line. A relation line now takes `where` too: `claim depends_on(review_service, payment_gateway) where client = iOS` reads *Review Service depends on Payment Gateway on iOS clients.*
+
+**`syn emit FILE [OUT]`** (op `syn.emit {text, ref}`, no store) writes a document as `.syn`. Each statement of its analysis becomes one line, in the text's order:
+- **A typed line** when its term fits one (an exact or typed tier, and a scope `where` can say): `claim latency(checkout_service) = 200 ms conf 0.8`.
+- **A text line** otherwise, with the sentence in quotes.
+- **An ask line** for each of the document's questions.
+
+The program declares the entities its typed lines name (with their types) and the date its statements apply from. Then it is read back: each typed line must give the same term id and confidence, each text line the same text and confidence. A line that does not is written again as a text line, then with its confidence, in at most 3 readings. The CLI exits 1 unless every line was read back.
+
+| | Statements | Typed lines | Text lines | Read back |
+|---|---|---|---|---|
+| Demo, all 16 versions | 64 | 34 | 30 | 64 |
+| 20 short FineWeb-Edu | 666 | 0 | 666 | 666 |
+| 8 long FineWeb-Edu | 3,957 | 0 | 3,957 | 3,957, in one reading |
+
+On the demo, one exact or typed statement has no typed line: its scope is a time (*in H1 2025*), and `where` has no key for time, population, condition, regime or bottleneck. A long FineWeb-Edu document emits in 30–55 ms.
+
+**Format 7** stores an exact statement as its term. A statement whose text is its term's canonical sentence keeps a term code in its statement table, `"term"`: `rel` (its one relation) or `KIND|QUANTITY|METRIC` (for example `value|0|latency` or `floor|0|eval score`). The sentence is read off the table itself: the entity's name, the quantity's words, the scope. A code is kept only when its sentence is the text.
+
+The tables frame then leaves out what the sentence gives back: the claim's wording token and its features (skeleton, numbers, negation, about-words, figures, updates, touched conditions, gate). The reader computes them from the sentence and puts them back, so every table reads back byte for byte. A table is folded only when unfolding gives it back exactly, and a term whose sentence is not the text leaves its entry whole.
+
+| Demo (16 versions) | Format 6 | Format 7 |
+|---|---|---|
+| Statements that keep their term | – | 31 of 64 (21 relations) |
+| Tables frames | 6,484 B | 5,876 B (−9.4%) |
+| Program | 16,103 B | 15,495 B |
+
+Every answer is unchanged (346 of 346 in `synprog demo`, the same evolution and mask digests). FineWeb-Edu has no exact statement, so its programs are unchanged: the 8 long documents are still 358,305 B. Formats 4 to 6 are still read, and grow as they were written. A format 6 program re-encoded as format 7 keeps its hashes, since its text is gone.
+
+**`synprog syn [--ref REF] [--all] FILE [OUT]`** (op `synprog.syn {ref, all}`) prints the knowledge a program states as `.syn`, a program per source version: each source's last version, every version with `--all`, or one source's with `--ref`. Its lines:
+- **A typed line** for each statement that keeps its term.
+- **Its sentence on a text line**, when the typed line would not read back as the same statement: on the demo, *Checkout Service must not exceed 300 ms.*, a bound with no metric.
+- **A comment** for every other statement. Its words are not in the program, so the comment gives its wording token and what its table says of it: kind, confidence, entities, figures and scope (`# line 2: #6e732ca4b6aa, a claim, conf 0.8, about Checkout Service; 250 ms`).
+
+The program is read back as `emit` reads back, and each typed and text line must also give the same text, so it compiles to the same wording tokens. On the demo at HEAD: 15 sources, 58 statements, 24 typed lines, 1 text line, 33 comments, every line read back. A document emitted with `syn emit` and stored comes back from its tables with its typed lines as they were.
+
+**What fits.** Engineering text fits: about half the demo's statements become typed lines and keep their terms. FineWeb-Edu does not: all of its statements are prose, so its programs keep their hashes, and `synprog syn` prints them as comments.
+
+**Tested.**
+- **Engine.** `syn emit` on the demo (the arch program exactly, each line's form and tier, the round trip by term id, relation scope, a rule, a budget, a floor, text and ask lines) and on the 20 short FineWeb-Edu documents; text lines (relations, confidence, problems at their lines); format 7 (its ops are format 6's but for the terms, the frame folded and unfolded table by table, a wrong term left whole, growth, assembly); `synprog.syn` (the demo's counts, demo/arch's program exactly, the wording tokens read back, every version, one source, format 6).
+- **Large.** `syn emit` over the 8 long documents.
+- **Store and CLI.** `syn emit` to stdout and to a file, compiled back; an emitted program stored, exported and printed back by `synprog syn`, with `--ref`, OUT and refusals.
 
 ### Replaying a derived program, faster (with step 5)
 
@@ -401,4 +449,5 @@ The rest of compile's time goes to: building each statement table (18%, a JSON r
 - ~~How much prose fits a small predicate vocabulary?~~ Measured (step 5): 55% of the demo's statements are exact or typed, and 78% have a term. Of FineWeb-Edu's 4,623 statements, 16 have a term and none is exact or typed.
 - ~~Is a hand-written statement's provenance its `.syn` file and line?~~ Yes (step 4): a citation names the program's ref and the line that states it, with that line's offset and length.
 - Do we version the predicate vocabulary with the analyzer (the `analyzer` and `schema` metas), or per program? Today the key seed is its version (1).
+- Should a typed statement whose sentence is not its text keep its term too (a budget scoped to a phase, *Checkout Service latency is 200 ms.*)? It would need the words its sentence lacks beside the term. On the demo that is 5 statements; on FineWeb-Edu, none.
 - How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?

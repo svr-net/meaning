@@ -22,6 +22,7 @@ struct Piece {
   int supersedes = -1;  // a diff's update or retraction: the piece (a removed line) whose value it replaces
   const char* change = "";  // "override" or "retraction" when it supersedes one
   double conf = -1;         // a .syn line's own confidence ("conf 0.7"); -1 the format's
+  bool prose = false;       // a .syn text line: prose, whose confidence starts where a document's sentence's does
 };
 
 // Byte offset -> 1-based line number.
@@ -926,8 +927,10 @@ void lower_diff(const std::string& raw, const LineIndex& li, std::vector<Piece>&
 //   budget METRIC(ENTITY) <= QTY [headroom H%] [where ...] [conf C]                 a cap worded as a budget
 //   floor  METRIC(ENTITY) >= QTY [where ...] [conf C]                               "The minimum METRIC for ENTITY is QTY."
 //   claim  METRIC(ENTITY) = QTY [where ...] [conf C]                                a figure
-//   claim  [not] PREDICATE(SUBJECT, OBJECT) [conf C]                                a relation: depends_on, uses, feeds, ...
+//   claim  [not] PREDICATE(SUBJECT, OBJECT) [where ...] [conf C]                    a relation: depends_on, uses, feeds, ...
 //   decide METRIC(ENTITY) = QTY [where ...] [conf C]                                a decision that sets a figure
+//   text   "A sentence." [conf C]       a statement in prose: read as its words, as a document's sentence is (what syn emit
+//                                       writes where a statement fits no term)
 //   whatif NAME ["label"]               then indented lines: statements (one of the same kind, metric, entity and scope as
 //     ...                               a program line replaces it), drop STATEMENT, and edit REF "FROM" -> "TO"
 //   ask TARGET                          TARGET: "a question?", OP or OP(ARG, ...): a reasoning op that reads, never writes
@@ -1144,7 +1147,7 @@ bool statement(Cur& c, const SynProgram& P, SynStmt& s) {
     s.names = {{en, ty}};
   }
   if (!s.pred.empty()) {
-    if (!c.end() && !(c.peek()->k == 'w' && c.peek()->s == "conf")) return c.fail("a relation takes no value: unexpected " + c.near());
+    if (!c.end() && !(c.peek()->k == 'w' && (c.peek()->s == "conf" || c.peek()->s == "where"))) return c.fail("a relation takes no value: unexpected " + c.near());
   } else {
     const SynTok* o = c.peek();
     if (!o || o->k != 'p' || (o->s != "<=" && o->s != ">=" && o->s != "<" && o->s != ">" && o->s != "=" && o->s != "=="))
@@ -1176,7 +1179,6 @@ bool statement(Cur& c, const SynProgram& P, SynStmt& s) {
       c.i++;
       c.punct("%");
     } else if (c.word("where")) {
-      if (!s.pred.empty()) return c.fail("a relation takes no scope");
       for (;;) {
         const SynTok* k = c.peek();
         if (!k || k->k != 'w') return c.fail("expected a scope key (region, env, phase or client) at " + c.near());
@@ -1206,8 +1208,8 @@ bool statement(Cur& c, const SynProgram& P, SynStmt& s) {
   const std::string sc = scope_words(s.scope.region, s.scope.env, s.scope.phase, s.scope.client);
   if (!s.pred.empty()) {
     const SynRel* r = syn_rel(s.pred);
-    s.reading = s.ent + " " + (s.neg ? r->denied : r->verb) + " " + s.obj + ".";
-    s.key = "rel|" + s.pred + "|" + lower(s.ent) + "|" + lower(s.obj);
+    s.reading = s.ent + " " + (s.neg ? r->denied : r->verb) + " " + s.obj + sc + ".";
+    s.key = "rel|" + s.pred + "|" + lower(s.ent) + "|" + lower(s.obj) + "|" + lower(s.scope.region) + "|" + lower(s.scope.env) + "|" + lower(s.scope.phase) + "|" + lower(s.scope.client);
   } else {
     std::vector<std::string> ignored;
     if (s.kind == "claim") s.reading = metric_subject(s.metric) + " of " + s.ent + " is " + qty_words(s.value, s.unit) + sc + ".";
@@ -1390,6 +1392,23 @@ SynProgram syn_parse(const std::string& raw) {
       s.kind = kw; s.line = no; s.a = first; s.b = end; s.text = text;
       statement(c, P, s);
       if (done()) P.stmts.push_back(s);
+    } else if (kw == "text") {
+      SynStmt s;
+      s.kind = kw; s.line = no; s.a = first; s.b = end; s.text = text;
+      const SynTok* x = c.peek();
+      if (!x || x->k != 's' || trim(x->s).empty()) { issue("expected the statement's \"words\" after text"); continue; }
+      c.i++;
+      s.reading = trim(x->s);
+      if (s.reading.find('\n') != std::string::npos) { issue("a text line states one sentence: no line break in it"); continue; }
+      if (c.word("conf")) {
+        const SynTok* v = c.peek();
+        if (!v || v->k != 'n') { issue("expected a confidence from 0 to 1"); continue; }
+        s.conf = atof(v->s.c_str());
+        c.i++;
+        if (s.conf < 0 || s.conf > 1) { issue("a confidence is from 0 to 1"); continue; }
+      }
+      s.key = "text|" + lower(s.reading);
+      if (done()) P.stmts.push_back(s);
     } else if (kw == "whatif") {
       const SynTok* n = c.peek();
       if (!n || n->k != 'w') { issue("expected the what-if's name"); continue; }
@@ -1430,7 +1449,7 @@ SynProgram syn_parse(const std::string& raw) {
       if (c.end()) { issue("expected the value to compare with"); continue; }
       x.want = trim(raw.substr(t[c.i].a, end - t[c.i].a));
       P.expects.push_back(x);
-    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, whatif, ask or expect");
+    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect");
   }
   return P;
 }
@@ -1440,9 +1459,15 @@ void lower_syn(const SynProgram& P, std::vector<Piece>& out) {
   for (auto& s : P.stmts) {
     Piece pc;
     pc.s = Sentence{s.reading, s.line, s.a, s.b - s.a};
+    pc.origin = "{\"syn\":" + jstr(s.kind) + "}";
+    if (s.kind == "text") {  // prose: its entities, figures and relation are read from its words
+      pc.conf = s.conf;
+      pc.prose = true;
+      out.push_back(pc);
+      continue;
+    }
     pc.names = s.names;
     pc.structural = true;
-    pc.origin = "{\"syn\":" + jstr(s.kind) + "}";
     if (!s.pred.empty()) {
       for (auto& r : RELS) if (r.pred == s.pred && !r.passive) { pc.rel.rel = &r; break; }
       if (!pc.rel.rel) for (auto& r : RELS) if (r.pred == s.pred) { pc.rel.rel = &r; break; }

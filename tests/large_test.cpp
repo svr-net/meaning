@@ -187,6 +187,22 @@ TEST("large: typed terms over FineWeb-Edu: its prose fits the predicate vocabula
   if (!twenty.empty()) EQS(tiers(twenty, "fineweb"), "666 0 0 1 665");
   if (!present()) return;
   EQS(tiers(docs(), "fineweb-large"), "3957 0 0 15 3942");
+  // syn emit: the long documents as .syn programs. Each statement is a text line, read back as its words, and each question
+  // an ask; no line needs a third reading.
+  long st = 0, ty = 0, tx = 0, as = 0, ve = 0, li = 0, bytes = 0, text = 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  for (auto& d : docs()) {
+    const J e = parse(reason_impl("syn.emit", "{\"text\":" + quote(d.first) + ",\"ref\":" + quote("fineweb-large/" + d.second) + "}"));
+    st += (long)D(e, "summary.statements"); ty += (long)D(e, "summary.typed"); tx += (long)D(e, "summary.text"); as += (long)D(e, "summary.asks");
+    ve += (long)D(e, "summary.verified"); li += (long)D(e, "summary.lines");
+    OK(D(e, "summary.readings") <= 2, d.second);
+    bytes += (long)S(e, "syn").size();
+    text += (long)d.first.size();
+  }
+  const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  printf("# syn emit fineweb-large: %ld statements: %ld typed lines, %ld text lines, %ld questions; %ld of %ld lines read back; %ld bytes of .syn for %ld of text, in %.0f ms\n",
+         st, ty, tx, as, ve, li, bytes, text, ms);
+  EQS(std::to_string(st) + " " + std::to_string(ty) + " " + std::to_string(tx) + " " + std::to_string(ve == li), "3957 0 3957 1");
 }
 
 TEST("large: the synaptic program over the long documents runs alike in Classical, QPU Space and Parity, written in full or with the codec's options") {

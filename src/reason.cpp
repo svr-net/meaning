@@ -2233,7 +2233,55 @@ std::set<std::string> about_words(const Fact& f) {
 std::string jstr(const J& j);  // src/golden.cpp
 std::vector<std::string> touched_conditions(const std::string& text);  // below: cached and derived state
 std::string gate_word(const std::string& text);                        // below: loops
-std::string textless_record(const std::string& record, size_t hex = 16) {
+// A statement's features, from its text: what textless_record writes for it. named: it names entities.
+J statement_features(const std::string& text, const Scope& scope, bool named, size_t hex) {
+  const Skel k = skeleton(text, scope);
+  J f;
+  f.t = 'o';
+  auto str = [](const std::string& v) { J j; j.t = 's'; j.s = v; return j; };
+  auto boo = [](bool v) { J j; j.t = 'b'; j.d = v ? 1 : 0; return j; };
+  f.o.push_back({"sk", str(word_hash(k.key).substr(0, hex))});
+  f.o.push_back({"nums", str(k.nums)});
+  f.o.push_back({"neg", boo(k.neg)});
+  J about;
+  about.t = 'a';
+  std::set<std::pair<std::string, std::string>> seen;
+  // Only a statement that names entities is ever about anything: a rule reaches a statement through its entities.
+  for (auto& w : named ? words(text) : std::vector<std::string>()) {
+    if (!about_word(w)) continue;
+    std::pair<std::string, std::string> h{word_hash(w).substr(0, hex), word_hash(abbr(w)).substr(0, hex)};
+    if (!seen.insert(h).second) continue;
+    if (h.first == h.second) { about.a.push_back(str(h.first)); continue; }  // a word that is its own abbreviation: one hash
+    J pr;
+    pr.t = 'a';
+    pr.a.push_back(str(h.first));
+    pr.a.push_back(str(h.second));
+    about.a.push_back(std::move(pr));
+  }
+  f.o.push_back({"about", std::move(about)});
+  f.o.push_back({"quant", boo(std::any_of(text.begin(), text.end(), [](char ch) { return isdigit((unsigned char)ch) != 0; }))});
+  f.o.push_back({"upd", boo(update_words(text))});
+  const std::vector<std::string> touch = touched_conditions(text);
+  if (!touch.empty()) {
+    J t;
+    t.t = 'a';
+    for (auto& x : touch) t.a.push_back(str(x));
+    f.o.push_back({"touch", std::move(t)});
+  }
+  const std::string gate = gate_word(text);
+  if (!gate.empty()) f.o.push_back({"gate", str(gate)});
+  return f;
+}
+// A statement's wording token: '#' and its text's hash, hex digits wide.
+std::string wording_token(const std::string& text, size_t hex) { return "#" + word_hash(text).substr(0, hex); }
+// A statement's scope, from its record's scope object.
+Scope scope_of_json(const J& sc) {
+  return Scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
+               sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s};
+}
+// texts (optional): each statement entry's text, the sections in the record's order and each in its order; "" for an entry
+// that was already text-free.
+std::string textless_record(const std::string& record, size_t hex = 16, std::vector<std::string>* texts = nullptr) {
   Parser p(record);
   J r = p.all();
   if (!p.ok || r.t != 'o') return record;
@@ -2245,49 +2293,13 @@ std::string textless_record(const std::string& record, size_t hex = 16) {
       if (c.t != 'o') continue;
       J* claim = nullptr;
       for (auto& kv : c.o) if (kv.first == "claim") claim = &kv.second;
-      if (!claim || claim->t != 's' || c.at("features").t == 'o') continue;
+      if (!claim || claim->t != 's' || c.at("features").t == 'o') { if (texts) texts->push_back(""); continue; }
       const std::string text = claim->s;
-      const J& sc = c.at("scope");
-      const Scope scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
-                        sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s};
-      const Skel k = skeleton(text, scope);
-      J f;
-      f.t = 'o';
-      auto str = [](const std::string& v) { J j; j.t = 's'; j.s = v; return j; };
-      auto boo = [](bool v) { J j; j.t = 'b'; j.d = v ? 1 : 0; return j; };
-      f.o.push_back({"sk", str(word_hash(k.key).substr(0, hex))});
-      f.o.push_back({"nums", str(k.nums)});
-      f.o.push_back({"neg", boo(k.neg)});
-      J about;
-      about.t = 'a';
-      std::set<std::pair<std::string, std::string>> seen;
-      // Only a statement that names entities is ever about anything: a rule reaches a statement through its entities.
       const bool named = !c.at("entity_ids").a.empty() || !c.at("tags").a.empty();
-      for (auto& w : named ? words(text) : std::vector<std::string>()) {
-        if (!about_word(w)) continue;
-        std::pair<std::string, std::string> h{word_hash(w).substr(0, hex), word_hash(abbr(w)).substr(0, hex)};
-        if (!seen.insert(h).second) continue;
-        if (h.first == h.second) { about.a.push_back(str(h.first)); continue; }  // a word that is its own abbreviation: one hash
-        J pr;
-        pr.t = 'a';
-        pr.a.push_back(str(h.first));
-        pr.a.push_back(str(h.second));
-        about.a.push_back(std::move(pr));
-      }
-      f.o.push_back({"about", std::move(about)});
-      f.o.push_back({"quant", boo(std::any_of(text.begin(), text.end(), [](char ch) { return isdigit((unsigned char)ch) != 0; }))});
-      f.o.push_back({"upd", boo(update_words(text))});
-      const std::vector<std::string> touch = touched_conditions(text);
-      if (!touch.empty()) {
-        J t;
-        t.t = 'a';
-        for (auto& x : touch) t.a.push_back(str(x));
-        f.o.push_back({"touch", std::move(t)});
-      }
-      const std::string gate = gate_word(text);
-      if (!gate.empty()) f.o.push_back({"gate", str(gate)});
-      claim->s = "#" + word_hash(text).substr(0, hex);
+      J f = statement_features(text, scope_of_json(c.at("scope")), named, hex);
+      claim->s = wording_token(text, hex);
       c.o.push_back({"features", std::move(f)});
+      if (texts) texts->push_back(text);
     }
   }
   return jstr(r);
