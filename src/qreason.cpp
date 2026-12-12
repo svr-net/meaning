@@ -336,13 +336,15 @@ std::string word_layout() {
 struct Cited { std::string json; bool linked = false, verified = false; };
 // Citations by register (2.0): the register of a statement's source at its version, in the program the knowledge came from
 // (the store's: src/store.cpp sets this while a store is open), as JSON, and whether that register's statement table states the
-// statement with the wording token given. False: no such register.
+// statement with the wording token given. False: no such register (the citation then falls back to the demo's registers).
 std::function<bool(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified)> register_citer;
-// The same with no store open: the registers of the demo's program (src/synaptic.cpp), compiled from the versions the demo's
-// knowledge holds.
+// The registers of the demo's program (src/synaptic.cpp), compiled from the versions the demo's knowledge holds: what a citation
+// falls back to when no store is open or the store has no register for it (the golden set's reasoner, with a store open, cites
+// the demo's versions).
 bool demo_register_cite(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified);
 bool cite_register(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
-  return register_citer ? register_citer(ref, version, id, token, json, verified) : demo_register_cite(ref, version, id, token, json, verified);
+  if (register_citer && register_citer(ref, version, id, token, json, verified)) return true;
+  return demo_register_cite(ref, version, id, token, json, verified);
 }
 Cited cite(const Fact& f) {
   Cited out;

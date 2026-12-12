@@ -405,6 +405,20 @@ TEST("store: QPU reasoning cites the registers of the store's program: every cit
   EQN(D(R("qpu.reason", {"{\"timings\":false}"}), "provenance.linked"), 0);
   rm(d);
 }
+TEST("store: the golden set agrees with a store open: its citations, of the demo's versions, fall back to the demo program's registers") {
+  // As the page runs it: the store holds the demo's sources at versions of its own, and the golden set's reasoner cites the
+  // demo's versions, which no register of the store states.
+  const std::string d = tmp("meaning-gold-");
+  OK(open(d), err());
+  for (auto& s : demo_ingest()) put(s[1], s[4]);
+  reason_load();
+  const J g = R("golden");
+  std::string failed;
+  for (auto& c : at(g, "results").a) if (at(c, "ok").t != 'b' || !at(c, "ok").d) failed += " " + S(c, "id");
+  OK(D(g, "summary.cases") >= 50, js(at(g, "summary")));
+  EQN(D(g, "summary.passed"), D(g, "summary.cases"), "failed:" + failed);
+  close(); rm(d);
+}
 TEST("store: contexts survive the store: a historical article and engineering notes stay apart after a reload") {
   const std::string d = tmp("meaning-cx-");
   OK(open(d), err());
