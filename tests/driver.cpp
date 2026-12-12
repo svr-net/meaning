@@ -837,18 +837,18 @@ void page_test(Browser& br, const std::string& url) {
     printf("# synaptic: the store's program, %.0f versions: raw source %.0f B, program %.0f B (its records as JSON %.0f B); %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
            P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("record_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
   }
-  // Its circuits alone (format 5: the statement tables' blobs not read): verified against the branch as the whole program is.
+  // Its circuits alone (format 6: the statement tables' blobs not read): verified against the branch as the whole program is.
   page.select("#syn-store-part", "circuits");
   page.click("#syn-store-export");
   page.wait("/Exported the branch's circuits|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export of the circuits");
-  page.expect("#syn-store-out", {"Exported the branch's circuits", "Codec (format 5)", "Statement tables: not here", "circuits"});
+  page.expect("#syn-store-out", {"Exported the branch's circuits", "Codec (format 6)", "Statement tables: not here", "circuits"});
   page.click("#syn-store-verify");
   page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the circuits");
   page.expect("#syn-store-out", {"Verified", "the branch's whole program", "parity identical"});
   page.select("#syn-store-part", "whole");
   page.click("#syn-store-export");
   page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
-  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 5)", "Statement tables:", "each in a blob of its own"});
+  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 6)", "Statement tables:", "each in a blob of its own", "as typed columns:", "read their id, span and confidence from their witnesses", "written where one differs"});
   page.select("#syn-store-mode", "all");
   page.click("#syn-store-run");
   page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");

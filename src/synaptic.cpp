@@ -1510,7 +1510,7 @@ std::string segment5(int kind, const std::string& body, const std::string& sbody
   digest = chain5(prev, body, sbody, tsha);
   return segment5_of(kind, body, payload, sbody, spayload, splice, tables, tsha, digest) + tframe;
 }
-// Where a format 4 or 5 segment's frames end, from its header alone (nothing inflated, nothing checked): its frame's end, and
+// Where a format 4, 5 or 6 segment's frames end, from its header alone (nothing inflated, nothing checked): its frame's end, and
 // for format 5 its tables frame's end (the frame's own end when it has no tables, or when they are not here).
 bool frame_ends(const std::string& w, size_t at, int version, size_t& send, size_t& tend, std::string& why) {
   const std::string n = "the frame at byte " + std::to_string(at);
@@ -1803,6 +1803,571 @@ bool attach_tables(std::vector<Ins>& src, std::vector<Ins>& tabs, std::string& w
   tabs.clear();
   return true;
 }
+// ---------------------------------------------------------------- format 6: statement tables as typed columns
+// Format 6 writes a segment's tables frame as typed columns, not as format 5's tree of pool strings. A table is walked as
+// its lexemes stand (it reads back byte for byte), and each value goes to the column of its class: where it stands in a
+// table, by the names of the members above it (a section's statements share one class: claims, decisions, caveats and
+// removed). The frame's body is its columns, each a stream:
+//   layouts   each object's member names and the kinds of their values: the index of the same layout met before, or it
+//   lengths   each array's length; kinds: each of its items' kind
+//   classes   one stream per class: a value met before in its class by its index; an integer as its difference from the
+//             class's last one; else a string the circuits hold by its slot, a hash (16 or 12 hex digits, bare or after
+//             '#') as its bytes in the hashes stream, or its bytes
+//   witnesses each statement as one of the witnesses its segment gives its source, by its place among them in span order:
+//             its id, its span (provenance line, offset and length) and its confidence are its witness's, so the hits
+//             stream says only that they are (a value that is not is written in its class); its provenance's source_ref
+//             is its table's source
+//   entities  a statement's entity_ids as the places of their entities in its table (whose entities are read first)
+// The layouts, classes and values run on through the program, so each is written once: a grower keeps them (TabCols), as
+// the reader does. A table the lexeme parser does not read back exactly goes as its bytes.
+uint64_t zz64(int64_t v) { return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); }
+int64_t unzz64(uint64_t v) { return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
+struct TabCols {
+  struct Class { StrPool vals; int64_t prev = 0; uint32_t elem = 0; bool has_elem = false, ents = false; };
+  struct Layout { uint32_t cls = 0; std::vector<std::string> keys; std::string kinds; std::vector<uint32_t> kid; };
+  std::vector<Class> cls = std::vector<Class>(1);  // 0: a table
+  StrPool cls_ix;                                  // "<parent>\x1f<key>" -> class
+  std::vector<Layout> lays;
+  StrPool lay_ix;  // a layout's text -> its index
+  static bool statements(const std::string& k) { return k == "claims" || k == "decisions" || k == "caveats" || k == "removed"; }
+  uint32_t class_of(uint32_t parent, const std::string& key) {
+    const std::string k = std::to_string(parent) + '\x1f' + key;
+    const long at = cls_ix.find(k);
+    if (at >= 0) return (uint32_t)at;
+    const uint32_t c = (uint32_t)cls.size();
+    cls.emplace_back();
+    cls.back().ents = key == "entity_ids";
+    cls_ix.set(k, c);
+    return c;
+  }
+  uint32_t elem_of(uint32_t c) {
+    if (!cls[c].has_elem) { const uint32_t e = class_of(c, "[]"); cls[c].elem = e; cls[c].has_elem = true; }
+    return cls[c].elem;
+  }
+  static std::string layout_text(uint32_t c, const std::vector<std::string>& keys, const std::string& kinds) {
+    std::string t = std::to_string(c);
+    for (size_t i = 0; i < keys.size(); i++) { t += '\x1e'; t += keys[i]; t += '\x1f'; t += kinds[i]; }
+    return t;
+  }
+  size_t add_layout(uint32_t c, std::vector<std::string> keys, std::string kinds, const std::string& text) {
+    Layout l;
+    l.cls = c;
+    for (auto& k : keys) l.kid.push_back(class_of(c, c == 0 && statements(k) ? std::string("\x01statements") : k));
+    l.keys = std::move(keys);
+    l.kinds = std::move(kinds);
+    lays.push_back(std::move(l));
+    lay_ix.set(text, (uint32_t)lays.size() - 1);
+    return lays.size() - 1;
+  }
+  size_t bytes() const {
+    size_t n = cls_ix.bytes() + lay_ix.bytes();
+    for (auto& c : cls) n += c.vals.bytes() + sizeof c;
+    for (auto& l : lays) { n += sizeof l + l.kinds.capacity() + l.kid.capacity() * 4; for (auto& k : l.keys) n += k.capacity() + sizeof k; }
+    return n;
+  }
+};
+namespace t6 {
+enum : uint32_t { LAYOUT, LEN, KIND, WIT, HIT, TABLE, HASH, ENT, CLASS0 };
+// A canonical integer lexeme (an optional '-', at most 17 digits, no leading zero): written as a difference.
+bool int_lexeme(const std::string& s, int64_t& v) {
+  const size_t a = !s.empty() && s[0] == '-';
+  const size_t n = s.size() - a;
+  if (n == 0 || n > 17 || (s[a] == '0' && (n > 1 || a))) return false;
+  for (size_t i = a; i < s.size(); i++) if (s[i] < '0' || s[i] > '9') return false;
+  v = atoll(s.c_str());
+  return true;
+}
+// A hash: 16 or 12 lowercase hex digits, bare or after '#'. Its code (2: 16 bare, 3: 16 after '#', 4 and 5: 12), or 0.
+int hash_code(const std::string& s) {
+  const size_t a = !s.empty() && s[0] == '#', n = s.size() - a;
+  if (n != 16 && n != 12) return 0;
+  for (size_t i = a; i < s.size(); i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
+  return 2 + (int)a + (n == 12 ? 2 : 0);
+}
+// Members in the order they are walked: the table's source and entities first (its statements name them).
+std::vector<size_t> walk_order(const std::vector<std::string>& keys, bool top) {
+  std::vector<size_t> o(keys.size());
+  for (size_t i = 0; i < o.size(); i++) o[i] = i;
+  if (top)
+    std::stable_sort(o.begin(), o.end(), [&](size_t a, size_t b) {
+      auto r = [](const std::string& k) { return k == "source" ? 0 : k == "entities" ? 1 : 2; };
+      return r(keys[a]) < r(keys[b]);
+    });
+  return o;
+}
+bool section(const std::string& k) { return TabCols::statements(k) || k == "relationships"; }
+// A table's source (its source's ref), the source_ref its statements' provenance is predicted to name.
+bool source_ref(const rec::LNode& root, const rec::Lex& lx, std::string& out) {
+  const rec::LNode* r = rec::member(rec::member(&root, lx, "source"), lx, "ref");
+  if (!r || r->t != 's') return false;
+  out = lx.v[r->lex];
+  return true;
+}
+void local_entities(const rec::LNode& root, const rec::Lex& lx, StrPool& ix, std::vector<std::string>& v) {
+  const rec::LNode* e = rec::member(&root, lx, "entities");
+  if (!e || e->t != 'a') return;
+  for (auto& x : e->kids) {
+    const rec::LNode* id = rec::member(&x, lx, "id");
+    if (id && id->t == 's' && !ix.count(lx.v[id->lex])) { ix.set(lx.v[id->lex], (uint32_t)v.size()); v.push_back(lx.v[id->lex]); }
+  }
+}
+// A witness op whole (its fields all there).
+bool wit_ok(const Ins& x) { return x.op == WITNESS_APPEND && !x.n.empty() && x.s.size() >= 2 && x.n.size() >= (x.n[0] == W_REF ? 10u : 9u); }
+std::vector<Wit> witnesses(const std::vector<Ins>& ops) {
+  std::vector<Wit> w;
+  for (auto& x : ops) if (wit_ok(x)) w.push_back(wit_of(x));
+  return w;
+}
+// The witnesses a segment gives each source ((ordinal, index): its register), in span order.
+using Group = std::vector<const Wit*>;
+std::map<std::pair<int64_t, int64_t>, Group> groups(const std::vector<Wit>& wits) {
+  std::map<std::pair<int64_t, int64_t>, Group> g;
+  for (auto& w : wits) g[{w.ordinal, w.index}].push_back(&w);
+  for (auto& kv : g)
+    std::sort(kv.second.begin(), kv.second.end(), [](const Wit* a, const Wit* b) {
+      return std::tie(a->off, a->len, a->line, a->id, a->strength, a->flags, a->hash, a->until) < std::tie(b->off, b->len, b->line, b->id, b->strength, b->flags, b->hash, b->until);
+    });
+  return g;
+}
+// What a statement's member is predicted to be: role 1, the statement; 2, its provenance.
+const std::string* predicted(const std::string& key, char t, int role, const Wit* w, const std::string* src, std::string& tmp) {
+  if (role == 1 && w) {
+    if (key == "id" && t == 's') return &w->id;
+    if ((key == "confidence" || key == "weight") && t == 'd') return &w->strength;
+  }
+  if (role == 2) {
+    if (key == "source_ref" && t == 's') return src;
+    if (!w || t != 'd') return nullptr;
+    if (key == "line") tmp = std::to_string(w->line);
+    else if (key == "offset") tmp = std::to_string(w->off);
+    else if (key == "length") tmp = std::to_string(w->len);
+    else return nullptr;
+    return &tmp;
+  }
+  return nullptr;
+}
+struct Writer6 {
+  TabCols& tc;
+  const StrPool& pool;  // the circuits' strings, by slot
+  std::vector<rec::Out> st;
+  const rec::Lex* lx = nullptr;
+  StrPool ents;
+  std::vector<std::string> ent_ids;
+  std::string src;
+  bool has_src = false;
+  const Group* mine = nullptr;
+  std::unordered_map<std::string, std::vector<size_t>> by_id;
+  std::vector<bool> used;
+  int64_t prev_rank = -1;
+  Writer6(TabCols& t, const StrPool& p) : tc(t), pool(p) {}
+  rec::Out& s(uint32_t i) { if (st.size() <= i) st.resize(i + 1); return st[i]; }
+  void put(uint32_t c, char t, const std::string& v) {
+    rec::Out& o = s(CLASS0 + c);
+    if (t == 'd') {
+      int64_t x;
+      if (int_lexeme(v, x)) { o.u(zz64(x - tc.cls[c].prev) << 1); tc.cls[c].prev = x; return; }
+      const long i = tc.cls[c].vals.find(v);
+      if (i >= 0) { o.u(((uint64_t)i + 1) << 1 | 1); return; }
+      o.u(1);
+      o.bytes(v);
+    } else {
+      const long i = tc.cls[c].vals.find(v);
+      if (i >= 0) { o.u(6 + (uint64_t)i); return; }
+      const long sl = pool.find(v);
+      const int h = sl < 0 ? hash_code(v) : 0;
+      if (sl >= 0) { o.u(1); o.u((uint64_t)sl); }
+      else if (h) { o.u((uint64_t)h); s(HASH).b += mm::unhex(v.substr(h & 1)); }
+      else { o.u(0); o.bytes(v); }
+    }
+    tc.cls[c].vals.set(v, (uint32_t)tc.cls[c].vals.size());
+  }
+  void value(const rec::LNode& n, uint32_t c) {
+    if (n.t == 'd' || n.t == 's') put(c, n.t, lx->v[n.lex]);
+    else if (n.t == 'o') object(n, c, 0, nullptr);
+    else if (n.t == 'a') array(n, c, false);
+  }
+  // Which witness a statement is: the first unused one with its id and span, else with its id; its place written.
+  const Wit* witness(const rec::LNode& x) {
+    if (!mine) return nullptr;
+    const rec::LNode* id = rec::member(&x, *lx, "id");
+    long r = -1;
+    if (id && id->t == 's') {
+      auto it = by_id.find(lx->v[id->lex]);
+      if (it != by_id.end()) {
+        const rec::LNode* p = rec::member(&x, *lx, "provenance");
+        int64_t line = -1, off = -1, len = -1;
+        const rec::LNode *a = rec::member(p, *lx, "line"), *b = rec::member(p, *lx, "offset"), *c = rec::member(p, *lx, "length");
+        const bool span = a && b && c && a->t == 'd' && b->t == 'd' && c->t == 'd' && int_lexeme(lx->v[a->lex], line) && int_lexeme(lx->v[b->lex], off) && int_lexeme(lx->v[c->lex], len);
+        for (size_t j : it->second)
+          if (!used[j] && span && (*mine)[j]->line == line && (*mine)[j]->off == off && (*mine)[j]->len == len) { r = (long)j; break; }
+        if (r < 0) for (size_t j : it->second) if (!used[j]) { r = (long)j; break; }
+      }
+    }
+    if (r < 0) { s(WIT).u(0); return nullptr; }
+    used[(size_t)r] = true;
+    s(WIT).u(1 + zz64(r - (prev_rank + 1)));
+    prev_rank = r;
+    return (*mine)[(size_t)r];
+  }
+  void array(const rec::LNode& n, uint32_t c, bool sec) {
+    s(LEN).u(n.kids.size());
+    const uint32_t e = tc.elem_of(c);
+    const bool local = tc.cls[c].ents;
+    for (auto& k : n.kids) {
+      s(KIND).b += k.t;
+      if (sec && k.t == 'o') { const Wit* w = witness(k); object(k, e, 1, w); continue; }
+      if (local && k.t == 's') {
+        const long i = ents.find(lx->v[k.lex]);
+        s(ENT).u(i < 0 ? 0 : (uint64_t)i + 1);
+        if (i >= 0) continue;
+      }
+      value(k, e);
+    }
+  }
+  void object(const rec::LNode& n, uint32_t c, int role, const Wit* w) {
+    std::vector<std::string> keys;
+    std::string kinds;
+    for (size_t i = 0; i < n.keys.size(); i++) { keys.push_back(lx->v[n.keys[i]]); kinds += n.kids[i].t; }
+    const std::string text = TabCols::layout_text(c, keys, kinds);
+    const long at = tc.lay_ix.find(text);
+    size_t L = 0;
+    if (at >= 0) { L = (size_t)at; s(LAYOUT).u((uint64_t)L + 1); }
+    else {
+      rec::Out& o = s(LAYOUT);
+      o.u(0);
+      o.u(keys.size());
+      for (size_t i = 0; i < keys.size(); i++) { o.bytes(keys[i]); o.b += kinds[i]; }
+      L = tc.add_layout(c, keys, kinds, text);
+    }
+    const bool top = c == 0;
+    std::string tmp;
+    for (size_t i : walk_order(keys, top)) {
+      const rec::LNode& v = n.kids[i];
+      const uint32_t kc = tc.lays[L].kid[i];
+      if (v.t == 'd' || v.t == 's') {
+        const std::string& lexeme = lx->v[v.lex];
+        if (const std::string* p = predicted(keys[i], v.t, role, w, has_src ? &src : nullptr, tmp)) {
+          s(HIT).b += (char)(*p == lexeme);
+          if (*p == lexeme) continue;
+        }
+        put(kc, v.t, lexeme);
+      } else if (v.t == 'o') object(v, kc, role == 1 && keys[i] == "provenance" ? 2 : 0, role == 1 ? w : nullptr);
+      else if (v.t == 'a') array(v, kc, top && section(keys[i]));
+      if (top && keys[i] == "source") has_src = source_ref(n, *lx, src);
+      if (top && keys[i] == "entities") local_entities(n, *lx, ents, ent_ids);
+    }
+  }
+};
+// A segment's tables frame body (format 6): tabs, its registers' STMTS in order; wits, the witnesses of its ops; pool, the
+// circuits' strings by slot. tc runs on.
+std::string body(const std::vector<Ins>& tabs, const std::vector<Wit>& wits, TabCols& tc, const StrPool& pool) {
+  Writer6 W(tc, pool);
+  const auto g = groups(wits);
+  for (auto& t : tabs) {
+    rec::Lex lx;
+    rec::LNode root;
+    rec::LParser ps(t.b, lx);
+    bool ok = ps.all(root);
+    if (ok) { std::string back; rec::lwrite(root, lx, back); ok = back == t.b && root.t == 'o'; }
+    if (!ok) { W.s(TABLE).u(0); W.s(TABLE).bytes(t.b); continue; }
+    W.lx = &lx;
+    W.has_src = false;
+    W.ents = StrPool();
+    W.ent_ids.clear();
+    W.mine = nullptr;
+    W.by_id.clear();
+    W.prev_rank = -1;
+    // Its source's witnesses: the (ordinal, index) most of its statements' ids are witnessed under.
+    std::unordered_set<std::string> ids;
+    for (size_t i = 0; i < root.keys.size(); i++)
+      if (section(lx.v[root.keys[i]]) && root.kids[i].t == 'a')
+        for (auto& x : root.kids[i].kids) if (const rec::LNode* id = rec::member(&x, lx, "id")) if (id->t == 's') ids.insert(lx.v[id->lex]);
+    const std::pair<int64_t, int64_t>* best = nullptr;
+    size_t votes = 0;
+    for (auto& kv : g) {
+      size_t v = 0;
+      for (const Wit* w : kv.second) v += ids.count(w->id);
+      if (v > votes) { votes = v; best = &kv.first; }
+    }
+    if (best) {
+      W.s(TABLE).u(2);
+      W.s(TABLE).u((uint64_t)best->first);
+      W.s(TABLE).u((uint64_t)best->second);
+      W.mine = &g.at(*best);
+      W.used.assign(W.mine->size(), false);
+      for (size_t j = 0; j < W.mine->size(); j++) W.by_id[(*W.mine)[j]->id].push_back(j);
+    } else W.s(TABLE).u(1);
+    W.object(root, 0, 0, nullptr);
+  }
+  rec::Out o;
+  size_t n = 0;
+  for (auto& x : W.st) n += !x.b.empty();
+  o.u(n);
+  for (size_t i = 0; i < W.st.size(); i++) if (!W.st[i].b.empty()) { o.u(i); o.u(W.st[i].b.size()); }
+  for (auto& x : W.st) o.b += x.b;
+  return o.b;
+}
+// What a reader met: the sections' entries (statements and relations), those that are a witness, and their members
+// predicted from it (hits: as predicted; misses: written).
+struct Stats { size_t entries = 0, witnessed = 0, hits = 0, misses = 0; };
+struct Reader6 {
+  TabCols& tc;
+  Stats st;
+  const std::vector<std::string>& pool;
+  std::vector<std::unique_ptr<std::string>> bytes;  // each column's (held still: its reader names them)
+  std::vector<std::unique_ptr<rec::In>> in;
+  std::string why;
+  rec::Lex* lx = nullptr;
+  StrPool ents;
+  std::vector<std::string> ent_ids;
+  std::string src;
+  bool has_src = false;
+  const Group* mine = nullptr;
+  int64_t prev_rank = -1;
+  int depth = 0;
+  Reader6(TabCols& t, const std::vector<std::string>& p) : tc(t), pool(p) {}
+  rec::In& s(uint32_t i) {
+    if (bytes.size() <= i) bytes.resize(i + 1);
+    if (!bytes[i]) bytes[i].reset(new std::string());
+    if (in.size() <= i) in.resize(i + 1);
+    if (!in[i]) in[i].reset(new rec::In(*bytes[i]));
+    return *in[i];
+  }
+  bool fail(const std::string& w) { if (why.empty()) why = w; return false; }
+  uint64_t u(uint32_t i, const char* what) {
+    rec::In& x = s(i);
+    const uint64_t v = x.u();
+    if (!x.ok) fail(std::string("its ") + what + " run out");
+    return v;
+  }
+  bool get(uint32_t c, char t, std::string& v) {
+    const char* what = "values";
+    const uint64_t k = u(CLASS0 + c, what);
+    if (!why.empty()) return false;
+    rec::In& o = s(CLASS0 + c);
+    TabCols::Class& cl = tc.cls[c];
+    if (t == 'd') {
+      if (!(k & 1)) {
+        if ((k >> 1) > (uint64_t)1 << 60) return fail("an integer out of range");
+        const int64_t x = cl.prev + unzz64(k >> 1);
+        if (x <= -100000000000000000LL || x >= 100000000000000000LL) return fail("an integer out of range");
+        cl.prev = x;
+        v = std::to_string(x);
+        return true;
+      }
+      if (k > 1) {
+        if ((k >> 1) - 1 >= cl.vals.size()) return fail("a value it has not met");
+        v = std::string(cl.vals.key((size_t)(k >> 1) - 1));
+        return true;
+      }
+      v = o.bytes();
+      if (!o.ok) return fail("its values run out");
+      int64_t x;
+      if (int_lexeme(v, x)) return fail("an integer written as its bytes");
+    } else {
+      if (k >= 6) {
+        if (k - 6 >= cl.vals.size()) return fail("a value it has not met");
+        v = std::string(cl.vals.key((size_t)k - 6));
+        return true;
+      }
+      if (k == 1) {
+        const uint64_t sl = o.u();
+        if (!o.ok || sl >= pool.size()) return fail("a circuits' string it does not have");
+        v = pool[sl];
+      } else if (k >= 2) {
+        const size_t n = k >= 4 ? 6 : 8;
+        rec::In& h = s(HASH);
+        if (h.i + n > h.b.size()) return fail("its hashes run out");
+        v = (k & 1 ? "#" : "") + mm::tohex(h.b.substr(h.i, n));
+        h.i += n;
+      } else {
+        v = o.bytes();
+        if (!o.ok) return fail("its values run out");
+      }
+    }
+    if (cl.vals.count(v)) return fail("a value it has met written again");
+    cl.vals.set(v, (uint32_t)cl.vals.size());
+    return true;
+  }
+  bool leaf(rec::LNode& n, char t, uint32_t c) {
+    std::string v;
+    if (!get(c, t, v)) return false;
+    n.t = t;
+    n.lex = lx->id(v);
+    return true;
+  }
+  bool value(rec::LNode& n, char t, uint32_t c) {
+    n.t = t;
+    if (t == 'd' || t == 's') return leaf(n, t, c);
+    if (t == 'o') return object(n, c, 0, nullptr);
+    if (t == 'a') return array(n, c, false);
+    return true;
+  }
+  const Wit* witness() {
+    if (!mine) return nullptr;
+    const uint64_t k = u(WIT, "witnesses");
+    if (!why.empty() || k == 0) return nullptr;
+    const int64_t r = prev_rank + 1 + unzz64(k - 1);
+    if (r < 0 || r >= (int64_t)mine->size()) { fail("a witness its source does not have"); return nullptr; }
+    prev_rank = r;
+    return (*mine)[(size_t)r];
+  }
+  bool array(rec::LNode& n, uint32_t c, bool sec) {
+    if (++depth > 512) return fail("nested too deep");
+    n.t = 'a';
+    const uint64_t len = u(LEN, "lengths");
+    rec::In& kinds = s(KIND);
+    if (!why.empty() || len > kinds.b.size() - kinds.i) return fail("its kinds run out");
+    const uint32_t e = tc.elem_of(c);
+    const bool local = tc.cls[c].ents;
+    n.kids.resize((size_t)len);
+    for (auto& k : n.kids) {
+      const char t = (char)kinds.byte();
+      if (!strchr("nTFdsao", t) || !t) return fail("an item of an unknown kind");
+      if (sec && t == 'o') {
+        const Wit* w = witness();
+        st.entries++;
+        st.witnessed += w != nullptr;
+        if (!why.empty() || !object(k, e, 1, w)) return false;
+        continue;
+      }
+      if (local && t == 's') {
+        const uint64_t i = u(ENT, "entities");
+        if (!why.empty()) return false;
+        if (i) {
+          if (i > ent_ids.size()) return fail("an entity its table does not list");
+          k.t = 's';
+          k.lex = lx->id(ent_ids[(size_t)i - 1]);
+          continue;
+        }
+      }
+      if (!value(k, t, e)) return false;
+    }
+    depth--;
+    return true;
+  }
+  bool object(rec::LNode& n, uint32_t c, int role, const Wit* w) {
+    if (++depth > 512) return fail("nested too deep");
+    n.t = 'o';
+    const uint64_t k = u(LAYOUT, "layouts");
+    if (!why.empty()) return false;
+    size_t L = 0;
+    if (k) {
+      if (k - 1 >= tc.lays.size() || tc.lays[(size_t)k - 1].cls != c) return fail("a layout it has not met");
+      L = (size_t)k - 1;
+    } else {
+      rec::In& o = s(LAYOUT);
+      const uint64_t m = o.u();
+      if (!o.ok || m > o.b.size() - o.i) return fail("its layouts run out");
+      std::vector<std::string> keys;
+      std::string kinds;
+      for (uint64_t i = 0; i < m; i++) {
+        keys.push_back(o.bytes());
+        const char t = (char)o.byte();
+        if (!o.ok) return fail("its layouts run out");
+        if (!t || !strchr("nTFdsao", t)) return fail("a member of an unknown kind");
+        kinds += t;
+      }
+      const std::string text = TabCols::layout_text(c, keys, kinds);
+      if (tc.lay_ix.count(text)) return fail("a layout it has met written again");
+      L = tc.add_layout(c, keys, kinds, text);
+    }
+    // The layout is named by its index (a nested object may add layouts as it is read).
+    const size_t m = tc.lays[L].keys.size();
+    const bool top = c == 0;
+    n.keys.resize(m);
+    n.kids.resize(m);
+    for (size_t i = 0; i < m; i++) { n.keys[i] = lx->id(tc.lays[L].keys[i]); n.kids[i].t = tc.lays[L].kinds[i]; }
+    std::string tmp;
+    for (size_t i : walk_order(tc.lays[L].keys, top)) {
+      rec::LNode& v = n.kids[i];
+      const char t = tc.lays[L].kinds[i];
+      const std::string& key = tc.lays[L].keys[i];
+      const uint32_t kc = tc.lays[L].kid[i];
+      if (t == 'd' || t == 's') {
+        if (const std::string* p = predicted(key, t, role, w, has_src ? &src : nullptr, tmp)) {
+          rec::In& h = s(HIT);
+          const uint8_t b = h.byte();
+          if (!h.ok || b > 1) return fail("its hits run out");
+          (b ? st.hits : st.misses)++;
+          if (b) { v.t = t; v.lex = lx->id(*p); continue; }
+        }
+        if (!leaf(v, t, kc)) return false;
+      } else if (t == 'o') { if (!object(v, kc, role == 1 && key == "provenance" ? 2 : 0, role == 1 ? w : nullptr)) return false; }
+      else if (t == 'a') { if (!array(v, kc, top && section(key))) return false; }
+      if (top && key == "source") has_src = source_ref(n, *lx, src);
+      if (top && key == "entities") local_entities(n, *lx, ents, ent_ids);
+    }
+    depth--;
+    return true;
+  }
+};
+// A segment's tables (format 6) from its tables frame's body: ntab STMTS, in register order. ops: the segment's (its
+// witnesses); pool: the circuits' strings by slot. tc runs on.
+bool read(const std::string& b, size_t ntab, const std::vector<Ins>& ops, TabCols& tc, const std::vector<std::string>& pool, std::vector<Ins>& tabs, std::string& why,
+          Stats* stats = nullptr) {
+  Reader6 R(tc, pool);
+  rec::In hd(b);
+  const uint64_t n = hd.u();
+  if (!hd.ok || n > 4096) { why = "bad columns header"; return false; }
+  std::vector<std::pair<uint64_t, uint64_t>> cols;
+  uint64_t total = 0;
+  for (uint64_t i = 0; i < n; i++) {
+    const uint64_t id = hd.u(), len = hd.u();
+    if (!hd.ok || id >= (uint64_t)1 << 24 || (!cols.empty() && id <= cols.back().first) || len > b.size()) { why = "bad columns header"; return false; }
+    cols.push_back({id, len});
+    total += len;
+  }
+  if (total != b.size() - hd.i) { why = "its columns hold " + std::to_string(b.size() - hd.i) + " bytes, its header says " + std::to_string(total); return false; }
+  size_t at = hd.i;
+  for (auto& c : cols) {
+    if (R.bytes.size() <= c.first) R.bytes.resize((size_t)c.first + 1);
+    R.bytes[(size_t)c.first].reset(new std::string(b.substr(at, (size_t)c.second)));
+    at += (size_t)c.second;
+  }
+  const std::vector<Wit> wits = witnesses(ops);
+  const auto g = groups(wits);
+  for (size_t t = 0; t < ntab; t++) {
+    const uint64_t form = R.u(TABLE, "tables");
+    if (!R.why.empty()) { why = R.why; return false; }
+    if (form == 0) {
+      std::string raw = R.s(TABLE).bytes();
+      if (!R.s(TABLE).ok) { why = "its tables run out"; return false; }
+      tabs.push_back(mk(STMTS, {}, {}, std::move(raw)));
+      continue;
+    }
+    if (form > 2) { why = "a table of an unknown form"; return false; }
+    rec::Lex lx;
+    rec::LNode root;
+    R.lx = &lx;
+    R.has_src = false;
+    R.ents = StrPool();
+    R.ent_ids.clear();
+    R.mine = nullptr;
+    R.prev_rank = -1;
+    R.depth = 0;
+    if (form == 2) {
+      const uint64_t ord = R.u(TABLE, "tables"), idx = R.u(TABLE, "tables");
+      if (!R.why.empty()) { why = R.why; return false; }
+      auto it = g.find({(int64_t)ord, (int64_t)idx});
+      if (it == g.end()) { why = "a table whose source has no witnesses in its segment"; return false; }
+      R.mine = &it->second;
+    }
+    if (!R.object(root, 0, 0, nullptr)) { why = R.why.empty() ? "a damaged table" : R.why; return false; }
+    std::string out;
+    rec::lwrite(root, lx, out);
+    tabs.push_back(mk(STMTS, {}, {}, std::move(out)));
+  }
+  if (stats) { stats->entries += R.st.entries; stats->witnessed += R.st.witnessed; stats->hits += R.st.hits; stats->misses += R.st.misses; }
+  static const char* const names[] = {"layouts", "lengths", "kinds", "witnesses", "hits", "tables", "hashes", "entities"};
+  for (size_t i = 0; i < R.bytes.size(); i++) {
+    const size_t have = R.bytes[i] ? R.bytes[i]->size() : 0, used = i < R.in.size() && R.in[i] ? R.in[i]->i : 0;
+    if (used != have)
+      { why = std::to_string(have - used) + " bytes of its " + (i < CLASS0 ? std::string(names[i]) : "class " + std::to_string(i - CLASS0) + " values") + " column unread"; return false; }
+  }
+  return true;
+}
+}  // namespace t6
 // A segment: its ops (a derived segment's as the reader rebuilt them) and, for a derived segment, the ops it stores (its head,
 // its sources and SYN_DERIVED).
 // Format 4: sbody, the segment's sources part (its own pool and DEFLATE dictionary), and splice, where its ops stand among
@@ -1829,6 +2394,8 @@ struct Container {
   Circuits scirc;
   Lists slists;
   std::vector<std::string> tpool;  // format 5: the tables frames' own pool
+  TabCols tcols;                   // format 6: the tables' columns, as its tables frames met them
+  t6::Stats tstats;                // format 6: their entries, and what of them their witnesses gave
   size_t tables_frames = 0, tables_bytes = 0;  // format 5: the tables frames read, and their bytes
   size_t apart = 0;  // format 5: the segments whose tables were not read (a program's circuits, or read without them)
   size_t bytes = 0;
@@ -1959,9 +2526,15 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
     s.splice = (size_t)splice;
     // Format 5: the strings this segment's circuits took (from rd.pool's slot dfrom), adopted by its tables' pool, then its
     // tables decoded.
-    auto read_tables = [&](size_t dfrom) {
+    // Format 6: its tables as typed columns, read with the segment's witnesses (ops).
+    auto read_tables = [&](size_t dfrom, const std::vector<Ins>& ops) {
       rt.pool.insert(rt.pool.end(), rd.pool.begin() + (long)dfrom, rd.pool.end());
-      if (s.tbytes && !rt.body(s.tbody, tabs)) { why = n + ": its tables frame: " + rt.why; return false; }
+      if (!s.tbytes) return true;
+      if (c.version >= 6) {
+        if (!t6::read(s.tbody, s.tables, ops, c.tcols, rt.pool, tabs, why, &c.tstats)) { why = n + ": its tables frame: " + why; return false; }
+        return true;
+      }
+      if (!rt.body(s.tbody, tabs)) { why = n + ": its tables frame: " + rt.why; return false; }
       return true;
     };
     if (two && !bodies) {
@@ -1982,7 +2555,8 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
       std::vector<Ins> rest;
       if (!rd.body(s.body, rest)) { why = n + ": " + rd.why; return false; }
       if (!sources_apart(s.ops, &rest, s.splice, why)) { why = n + ": " + why; return false; }
-      if (!read_tables(dfrom) || !tables_back(s.ops, s.tables, tabs, s.tbytes != 0, why)) { why = n + ": " + why; return false; }
+      if (!read_tables(dfrom, rest)) return false;
+      if (!tables_back(s.ops, s.tables, tabs, s.tbytes != 0, why)) { why = n + ": " + why; return false; }
       dict = tail(dict + s.body, kDictBytes);
     } else {
       const std::string payload = w.substr(p0, (size_t)plen);
@@ -1998,7 +2572,7 @@ bool unframe(const std::string& w, Container& c, std::string& why, bool expand =
         rd.pool.insert(rd.pool.end(), rs.pool.begin() + (long)from, rs.pool.end());
       }
       if (!rd.body(s.body, s.ops)) { why = n + ": " + rd.why; return false; }
-      if (three && tables && !read_tables(dfrom)) return false;
+      if (three && tables && !read_tables(dfrom, s.ops)) return false;
       if (three && !tables_back(src, s.tables, tabs, s.tbytes != 0, why)) { why = n + ": " + why; return false; }
       if (two) {
         if (!sources_apart(src, &s.ops, s.splice, why)) { why = n + ": " + why; return false; }
@@ -2077,7 +2651,7 @@ bool split_of(const std::string& w, Split& s, std::string& why) {
 bool circuits_of(const std::string& w, std::string& out, std::string& why) {
   Container c;
   if (!unframe(w, c, why, false, false, nullptr, false, true)) return false;
-  if (c.version < 5) { why = "a format " + std::to_string(c.version) + " program keeps its statement tables in its sources parts: only format 5 sets them apart"; return false; }
+  if (c.version < 5) { why = "a format " + std::to_string(c.version) + " program keeps its statement tables in its sources parts: only format 5 and later set them apart"; return false; }
   out = w.substr(0, 12);
   for (size_t at = 12; at < w.size();) {
     size_t send = 0, tend = 0;
@@ -2170,10 +2744,15 @@ Ins source_head(const rec::Analysis& a, const std::string& commit, long long tim
 std::string register_id(const std::string& commit, long long time, const std::string& ws, const std::string& ref, const std::string& sha1) {
   return rec::sha1_hex("register\n" + commit + "\n" + std::to_string(time) + "\n" + ws + "\n" + ref + "\n" + sha1).substr(0, 16);
 }
+// The width of a statement table's hashes in a format: 48 bits (12 hex digits) from format 6, 64 before it. Over 1 GiB of
+// FineWeb-Edu text (10,273,310 statements) two of 48 bits are expected to collide about 0.19 times (at 40 bits, 48 times); the
+// knowledge compares hashes at 48 bits either way (mm::kHashHex).
+size_t hash_hex(int version) { return version >= 6 ? 12 : 16; }
 // A source's statement table (format 4, synaptic-compact): its record without the statements' text (mm::textless_record),
-// written as the record codec writes it, so it goes on the wire as a tree of pool lexemes.
-std::string statement_table(const std::string& record) {
-  const std::string free = textless_record(record);
+// written as the record codec writes it, so it goes on the wire as a tree of pool lexemes. Its hashes are `hex` digits wide:
+// 16 before format 6, 12 in format 6 (hash_hex).
+std::string statement_table(const std::string& record, size_t hex = 16) {
+  const std::string free = textless_record(record, hex);
   Parser p(free);
   J r = p.all();
   if (!p.ok || r.t != 'o') return free;
@@ -2239,7 +2818,7 @@ SourceIn source_in(const mm::Version& x, const Opt& opt) {
   k.record = x.record.empty() && x.has_source ? analyze_impl(x.source, x.ref) : x.record;
   const rec::Analysis a = rec::analysis_of(k.record);
   k.statements = a.prov.size();
-  if (opt.version >= 4) k.table = statement_table(k.record);
+  if (opt.version >= 4) k.table = statement_table(k.record, hash_hex(opt.version));
   k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? rec::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
   for (auto& y : source_blades(a.mv, k.record)) k.item.ops.push_back(std::move(y));
   if (opt.version >= 4) k.item.ops.push_back(mk(STMTS, {}, {}, k.table));
@@ -4402,6 +4981,7 @@ struct Grower {
   Writer w;            // the pool so far
   Writer ws;           // format 4: the sources parts' own pool
   Writer wt;           // format 5: the tables frames' own pool
+  TabCols wtc;         // format 6: the tables' columns so far
   std::string dict;    // the DEFLATE dictionary: the bodies' tail
   std::string sdict;   // format 4: the sources parts' (their bodies' tail)
   std::string tdict;   // format 5: the tables frames' (their bodies' tail)
@@ -4439,6 +5019,7 @@ struct Grower {
     w = Writer();
     ws = Writer();
     wt = Writer();
+    wtc = TabCols();
     hebb = Hebb();
     std::string().swap(dict);
     std::string().swap(sdict);
@@ -4484,6 +5065,7 @@ struct Grower {
       std::unique_ptr<mm::z::DeflateLater> sz_later(opt.deflate && !sbody.empty() ? new mm::z::DeflateLater(sdict, sbody) : nullptr);
       w.log = opt.version >= 5;
       w.adopt(ws.slot, from);  // the rest of the segment names the sources' strings by their slots
+      const std::vector<Wit> wits = opt.version >= 6 && ntab ? t6::witnesses(v) : std::vector<Wit>();  // format 6: the tables name them
       const std::string body = w.body(v);
       std::vector<Ins>().swap(v);
       // Format 5: the tables name the circuits' strings (the sources part's and the rest's) by their slots, so they hold
@@ -4492,7 +5074,7 @@ struct Grower {
       if (opt.version >= 5) {
         wt.adopt_fresh(w.fresh);
         std::vector<std::string>().swap(w.fresh);
-        if (ntab) tbody = wt.body(tabs);
+        if (ntab) tbody = opt.version >= 6 ? t6::body(tabs, wits, wtc, wt.slot) : wt.body(tabs);
         std::vector<Ins>().swap(tabs);
       }
       std::unique_ptr<mm::z::DeflateLater> tz_later(opt.deflate && ntab ? new mm::z::DeflateLater(tdict, tbody) : nullptr);
@@ -5335,6 +5917,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
   for (size_t i = 0; i < R.c.tpool.size(); i++)  // a string the circuits and the tables both took: its first slot, as the writer kept it
     if (!g.wt.slot.count(R.c.tpool[i])) g.wt.slot.set(R.c.tpool[i], (uint32_t)i);
   g.wt.n = R.c.tpool.size();
+  g.wtc = R.c.tcols;  // format 6: the tables' columns as its frames met them
   for (auto& s : R.c.segs) {
     g.dict = tail(g.dict + s.body, kDictBytes);
     g.sdict = tail(g.sdict + s.sbody, kDictBytes);
@@ -5367,7 +5950,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
       std::vector<SourceIn> ins = actor::parallel_map<SourceIn>(vs.size(), 1, [&](size_t i) {
         SourceIn c;
         c.record = vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record;
-        if (g.opt.version >= 4) c.table = statement_table(c.record);
+        if (g.opt.version >= 4) c.table = statement_table(c.record, hash_hex(g.opt.version));
         g.prepare(c);
         return c;
       });
@@ -5615,7 +6198,11 @@ std::string telemetry(const std::string& wire, const Shape& s, const Run* r) {
   std::string spwhy;
   if (split_of(wire, sp, spwhy) && sp.version >= 5)
     o += ",\"tables\":{\"segments\":" + std::to_string(sp.named) + ",\"frames\":" + std::to_string(sp.frames) + ",\"bytes\":" + std::to_string(sp.tbytes) +
-         ",\"here\":" + (sp.frames == sp.named ? "true" : "false") + "},\"circuits_bytes\":" + std::to_string(wire.size() - sp.tbytes);
+         ",\"here\":" + (sp.frames == sp.named ? "true" : "false") +
+         // Format 6: the entries its tables frames read, those that are a witness, and their members the witnesses gave or not.
+         (sp.version >= 6 && sp.frames == sp.named ? ",\"entries\":" + std::to_string(s.c.tstats.entries) + ",\"witnessed\":" + std::to_string(s.c.tstats.witnessed) +
+                                                         ",\"from_witnesses\":" + std::to_string(s.c.tstats.hits) + ",\"written\":" + std::to_string(s.c.tstats.misses) : std::string()) +
+         "},\"circuits_bytes\":" + std::to_string(wire.size() - sp.tbytes);
   if (r) {
     o += ",\"n_eff\":" + hist(r->neff) + ",\"alpha_eff\":" + hist(r->alpha) + ",\"tiers\":" + hist(r->tiers) + ",\"f64_escalations\":" + std::to_string(r->f64) +
          ",\"routing\":{\"dense\":" + std::to_string(r->dispatch.dense) + ",\"sparse\":" + std::to_string(r->dispatch.sparse) + ",\"forced\":" + std::to_string(r->dispatch.forced) + "}" +
@@ -5706,7 +6293,7 @@ bool reencode(const std::string& wire, std::string& out, std::string& why) {
 // A program's assembly is its header and each segment's ops as the segment stores them, one op per line, every operand in
 // full:
 //   ; comment
-//   .program format=5 profile=synaptic-compact deflate=true single_witness=… frames=… derived=… tables=…
+//   .program format=6 profile=synaptic-compact deflate=true single_witness=… frames=… derived=… tables=…
 //   .segment commit                     (or branch)
 //     DIFF_BASE "" "48626e4d…" 1797077289 1
 //     GROUP_INIT meaning "…" …           (a kinded op names its kind: source, entity, meaning, register; body, ref; lane, path)
@@ -5969,7 +6556,7 @@ bool assemble(const std::string& text, std::string& wire, std::string& why) {
         return false;
       };
       int version = 0, profile = 0, deflate = 0, single = 0, frames = 0, rebuild = 0, tables = 0;
-      if (!take("format", {"1", "2", "3", "4", "5"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
+      if (!take("format", {"1", "2", "3", "4", "5", "6"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
           !take("single_witness", {"group_all", "compact_single_witness"}, single) || !take("frames", {"intern_templates", "keep_frames", "drop_frames"}, frames) ||
           !take("derived", {"materialize", "rebuild"}, rebuild) || !take("tables", {"inline", "interned"}, tables))
         return false;
@@ -6291,8 +6878,10 @@ std::string rechained(const std::string& wire, const std::string& hdr) {
   const bool deflate = (unsigned char)hdr[6] & F_DEFLATE, two = to >= 4, three = to >= 5;
   // Across the format 4 line (its sources in a part of their own) or the format 5 line (its tables in a frame of their own)
   // each segment's ops (as stored: not expanded) are written again, with the program's codec.
-  const int parts = to >= 5 ? 3 : to >= 4 ? 2 : 1, had = c.version >= 5 ? 3 : c.version >= 4 ? 2 : 1;
+  // Format 6's tables frames are typed columns: across the format 6 line the tables are written again too.
+  const int parts = to >= 6 ? 4 : to >= 5 ? 3 : to >= 4 ? 2 : 1, had = c.version >= 6 ? 4 : c.version >= 5 ? 3 : c.version >= 4 ? 2 : 1;
   Writer one, ones, onet;
+  TabCols tcw;
   one.codec = ones.codec = onet.codec = c.codec;
   one.log = three;
   for (auto& s : c.segs) {
@@ -6312,7 +6901,7 @@ std::string rechained(const std::string& wire, const std::string& hdr) {
       if (three) {
         onet.adopt_fresh(one.fresh);
         one.fresh.clear();
-        tbody = ntab ? onet.body(tabs) : std::string();
+        tbody = !ntab ? std::string() : to >= 6 ? t6::body(tabs, t6::witnesses(v), tcw, onet.slot) : onet.body(tabs);
       }
     }
     if (three) {
@@ -6342,6 +6931,7 @@ std::string reframed4(const std::string& wire, int how) {
   std::string out = wire.substr(0, 12), dict, sdict, tdict;
   uint64_t prev = fnv(out);
   Writer one, ones, onet;
+  TabCols tcw;
   one.codec = ones.codec = onet.codec = c.codec;
   one.log = c.version >= 5;
   for (auto& s : c.segs) {
@@ -6356,7 +6946,7 @@ std::string reframed4(const std::string& wire, int how) {
     const std::string body = one.body(v);
     onet.adopt_fresh(one.fresh);
     one.fresh.clear();
-    const std::string tbody = tabs.empty() ? std::string() : onet.body(tabs);
+    const std::string tbody = tabs.empty() ? std::string() : c.version >= 6 ? t6::body(tabs, t6::witnesses(v), tcw, onet.slot) : onet.body(tabs);
     if (c.version >= 5) {
       uint64_t d = 0;
       out += segment5(s.kind, body, sbody, tbody, tabs.size(), splice, prev, c.flags & F_DEFLATE, dict, sdict, tdict, d);
@@ -7153,6 +7743,10 @@ const RegIndex& demo_registers() {
     return r;
   });
 }
+// The same wording token at either width ('#' and 16 or 12 hex digits): its first 48 bits.
+bool same_token(const std::string& a, const std::string& b) {
+  return a.size() > 1 && b.size() > 1 && a[0] == '#' && b[0] == '#' ? same_hash(a.substr(1), b.substr(1)) : a == b;
+}
 bool cite_in(const RegIndex& regs, const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
   auto it = regs.find(ref + "\x1f" + version);
   if (it == regs.end()) return false;
@@ -7163,7 +7757,7 @@ bool cite_in(const RegIndex& regs, const std::string& ref, const std::string& ve
   std::string section;
   for (const char* sec : {"claims", "decisions", "caveats"})
     for (auto& c : t.at(sec).a) if (!s && c.at("id").t == 's' && c.at("id").s == id) { s = &c; section = sec; }
-  verified = s && s->at("claim").t == 's' && s->at("claim").s == token;
+  verified = s && s->at("claim").t == 's' && same_token(s->at("claim").s, token);
   std::string bounds = "[";
   if (s)
     for (auto& qy : s->at("quantities").a)

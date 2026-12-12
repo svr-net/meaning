@@ -2191,7 +2191,7 @@ bool is_synprog(const std::string& d) {
   const std::string first = trim(d.substr(0, d.find('\n')));
   return first.find("\"format\":\"meaning-synprog\"") != std::string::npos || (first == "{" && d.find("\"meaning-synprog\"") != std::string::npos);
 }
-// Imports a program onto the current branch: one the store could have written (format 4 or 5, synaptic-compact, the default
+// Imports a program onto the current branch: one the store could have written (format 4 to 6, synaptic-compact, the default
 // codec, commit segments only, whole: with its statement tables), onto an empty branch or one whose program it extends. It
 // is read and checked whole (frame, checksums, chain, every commit's state) first; then each segment the branch lacks is
 // committed as its own commit, with its version's id and time. If a commit fails the branch is moved back to where it was.
@@ -2201,9 +2201,9 @@ const char* syn_import(const std::string& data) {
   if (!syn::read_any(data, wire, why) || !syn::unframe(wire, c, why, false, false)) { g_err = why; return nullptr; }
   const syn::Codec want = syn::effective_codec(store_opt().codec);
   if (c.version < 4 || c.profile != syn::COMPACT || c.codec != want || !(c.flags & syn::F_DEFLATE))
-    { g_err = "the store holds format 4 or 5 synaptic-compact programs compiled in full (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
+    { g_err = "the store holds format 4 to 6 synaptic-compact programs compiled in full (" + syn::codec_json(want) + "): this one is format " + std::to_string(c.version) + " " +
               syn::profile_name(c.profile) + " " + syn::codec_json(c.codec); return nullptr; }
-  if (c.apart) { g_err = "the program is its circuits without its statement tables (format 5 keeps them in frames of their own): the store keeps a program whole, to grow it"; return nullptr; }
+  if (c.apart) { g_err = "the program is its circuits without its statement tables (formats 5 and 6 keep them in frames of their own): the store keeps a program whole, to grow it"; return nullptr; }
   for (auto& s : c.segs) if (s.kind != syn::SEG_COMMIT) { g_err = "a program with what-if branch segments is not stored (its later commits are chained to them)"; return nullptr; }
   syn::Replay R;
   struct Head { std::string id; long long time; std::string msg; syn::DirRun run; };
@@ -2337,7 +2337,7 @@ const char* store_synprog_export(const char* spec) {
   const bool strip = j.at("strip").t == 'b' && j.at("strip").d != 0;
   if (j.at("strip").t != 'n' && j.at("strip").t != 'b') { g_err = "strip is true or false"; return nullptr; }
   if (!read_shard(L, shard, wire, nullptr, !strip)) return nullptr;
-  if (strip && wire.size() > 4 && (uint8_t)wire[4] < 5) { g_err = "shard " + std::to_string(shard) + " is a format " + std::to_string((uint8_t)wire[4]) + " program: its statement tables are in its sources parts (only format 5 sets them apart)"; return nullptr; }
+  if (strip && wire.size() > 4 && (uint8_t)wire[4] < 5) { g_err = "shard " + std::to_string(shard) + " is a format " + std::to_string((uint8_t)wire[4]) + " program: its statement tables are in its sources parts (only format 5 and later set them apart)"; return nullptr; }
   syn::Shape sh;
   if (!syn::shape_of(wire, sh, why)) { g_err = why; return nullptr; }
   const std::string tel = syn::telemetry(wire, sh, nullptr), env = syn::envelope(wire, tel, sh.c.profile);

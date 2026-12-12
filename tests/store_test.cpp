@@ -179,7 +179,7 @@ TEST("store: each register names its source and what read it: SHA-1, bytes, line
     EQS(S(r, "commit"), log(d.first)[0].commit, d.first); EQN(D(r, "time"), log(d.first)[0].time, d.first);
     EQN(S(r, "register").size(), 16);
     EQN(D(r, "statements"), statements_of(rec), d.first);
-    EQJ(at(r, "table"), parse(syn::statement_table(rec)), d.first);
+    EQJ(at(r, "table"), parse(syn::statement_table(rec, syn::hash_hex(syn::kVersion))), d.first);
     const J pr = parse(rec);
     for (auto& c : at(pr, "claims").a)
       if (S(c, "claim").size() > 40) OK(!contains(js(at(r, "table")), S(c, "claim")), d.first + ": " + S(c, "claim"));
@@ -292,7 +292,7 @@ TEST("store: the real git CLI reads the repository: each commit holds the progra
   EQN(atol(GIT(r, "rev-list", "--count", "HEAD").c_str()), n);
   EQS(GIT(r, "log", "--format=%s", "-1", "--grep", "^meaning: builtin-a$"), "meaning: builtin-a");
   const auto files = lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD"));
-  // synprog/header, and per commit a segment and its statement tables (format 5: a blob of their own); its directory
+  // synprog/header, and per commit a segment and its statement tables (formats 5 and 6: a blob of their own); its directory
   // (synprog/index/): a header and a run per commit.
   EQN(files.size(), 3 * n + 2);
   EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(1), "synprog/00000001.tab"); EQS(files.at(2 * n), "synprog/header");
@@ -438,7 +438,8 @@ TEST("store: contexts survive the store: a historical article and engineering no
 }
 
 // A statement as the store's knowledge holds it: its wording token, not its text.
-std::string token(const std::string& text) { return "#" + word_hash(text); }
+// A statement's wording token as the store's tables write it (format 6: 48 bits).
+std::string token(const std::string& text) { return "#" + word_hash(text).substr(0, syn::hash_hex(syn::kVersion)); }
 // A version as the compiler takes it, for comparing the store's program with syn::compile's.
 mm::Version version(const std::string& ref, const std::string& text, const std::string& id, long long time) {
   mm::Version x;
@@ -1108,7 +1109,7 @@ TEST("store: meaning-cli synprog: export grows with the branch (the earlier file
   EQN(da.rc, 0, da.err);
   std::string text;
   OK(cli::read_file(syna, text));
-  OK(starts(text, "; synaptic assembly") && contains(text, "\n.program format=5 profile=synaptic-compact deflate=true ") && contains(text, " derived=materialize "), text.substr(0, 300));
+  OK(starts(text, "; synaptic assembly") && contains(text, "\n.program format=" + std::to_string(syn::kVersion) + " profile=synaptic-compact deflate=true ") && contains(text, " derived=materialize "), text.substr(0, 300));
   EQS(C(d, {"synprog", "disasm", file2}).out, text);
   Cli as = C(d, {"synprog", "asm", syna, back});
   EQN(as.rc, 0, as.err);
@@ -2017,7 +2018,7 @@ TEST("store: meaning-cli ingest --store: parts compiled into the repository's pr
 }
 
 // Format 5 in the store: each commit's statement tables are a blob of their own, NNNNNNNN.tab beside its NNNNNNNN.seg.
-TEST("store: format 5: each commit's statement tables are a blob of their own; the circuits export, run and verify without them (export --strip, synprog strip); what needs the tables reads them, and a lost or swapped tables blob says so; a format 4 store grows in format 4") {
+TEST("store: formats 5 and 6: each commit's statement tables are a blob of their own; the circuits export, run and verify without them (export --strip, synprog strip); what needs the tables reads them, and a lost or swapped tables blob says so; a format 4 store grows in format 4, a format 5 store in format 5") {
   const std::string d = tmp("meaning-split-"), e = tmp("meaning-split4-"), whole = d + "-whole.synprog", circ = d + "-circ.synprog", circ2 = d + "-circ2.synprog",
                     f4 = d + "-f4.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
@@ -2109,13 +2110,42 @@ TEST("store: format 5: each commit's statement tables are a blob of their own; t
   EQN((unsigned char)g4[4], 4);
   Cli s4 = C(e, {"synprog", "export", "--strip"});
   EQN(s4.rc, 1);
-  OK(contains(s4.err, "only format 5 sets them apart"), s4.err);
+  OK(contains(s4.err, "only format 5 and later set them apart"), s4.err);
   Cli t4 = C(e, {"synprog", "strip", f4});
   EQN(t4.rc, 1);
-  OK(contains(t4.err, "only format 5 sets them apart"), t4.err);
+  OK(contains(t4.err, "only format 5 and later set them apart"), t4.err);
   GIT(e, "fsck", "--strict");
-  rm(d); rm(e);
-  for (auto* f : {&whole, &circ, &circ2, &f4}) std::remove(f->c_str());
+  // A store whose program is format 5 keeps growing in format 5: its tables in blobs, a new table's hashes 64 bits wide.
+  const std::string g5d = tmp("meaning-split5-"), f5 = d + "-f5.synprog";
+  syn::Opt o5 = store_opt();
+  o5.version = 5;
+  const std::string p5 = syn::compile(mm::demo_versions(), o5).wire;
+  write_file(f5, p5);
+  Cli i5 = C(g5d, {"synprog", "import", f5});
+  EQN(i5.rc, 0, i5.err);
+  EQN(C(g5d, {"put", "split-new"}, "Latency of Checkout Svc is 450 ms.\nLedger DB blocks Archive Job.\n").rc, 0);
+  size_t segs5 = 0, tabs5 = 0;
+  for (auto& f : lines(GIT(g5d, "ls-tree", "--name-only", "HEAD:synprog"))) { segs5 += ends_with(f, ".seg"); tabs5 += ends_with(f, ".tab"); }
+  OK(segs5 > 1 && tabs5 == segs5, std::to_string(tabs5) + " tables blobs, " + std::to_string(segs5) + " segments");
+  std::string g5;
+  EQN(C(g5d, {"synprog", "export", f5}).rc, 0);
+  OK(cli::read_file(f5, g5) && g5.size() > p5.size() && g5.compare(0, p5.size(), p5) == 0, "grown at its end");
+  EQN((unsigned char)g5[4], 5);
+  syn::Container c5;
+  std::string why5;
+  OK(syn::unframe(g5, c5, why5), why5);
+  std::set<size_t> tok5;
+  std::string seen5;
+  for (auto& x : c5.segs.back().ops)
+    if (x.op == syn::STMTS) {
+      seen5 += x.b.substr(0, 400);
+      static const std::regex tok("\"#([0-9a-f]+)\"");
+      for (std::sregex_iterator it(x.b.begin(), x.b.end(), tok), end; it != end; ++it) tok5.insert((*it)[1].length());
+    }
+  OK(tok5 == std::set<size_t>{16}, "the new table's tokens: '#' and 16 hex digits: " + seen5);
+  GIT(g5d, "fsck", "--strict");
+  rm(d); rm(e); rm(g5d);
+  for (auto* f : {&whole, &circ, &circ2, &f4, &f5}) std::remove(f->c_str());
 }
 
 }  // namespace store_test

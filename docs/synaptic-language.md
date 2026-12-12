@@ -1,6 +1,6 @@
 # Synaptic: smaller programs, and a language that compiles to them (exploration)
 
-Status: an exploration, not a plan of record. Steps 1 (assembly) and 2 (split loading, format 5) are built; nothing else here is. Section 1's numbers are measured on the 2.0 branch at 2ea0c8f, with the same 8 long and 20 shorter FineWeb-Edu documents the suites use; step 2's are measured on format 5 with the same documents.
+Status: an exploration, not a plan of record. Steps 1 (assembly), 2 (split loading, format 5) and 3 (leaner tables, format 6) are built; nothing else here is. Section 1's numbers are measured on the 2.0 branch at 2ea0c8f, with the same 8 long and 20 shorter FineWeb-Edu documents the suites use; step 2's are measured on format 5 and step 3's on format 6, with the same documents.
 
 ## 1. Why a program is about the size of its text
 
@@ -152,7 +152,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 ### Steps, smallest first
 1. **Assembly** (done). `meaning-cli synprog disasm` prints a whole program as `.syna`, and `synprog asm` writes it back to the same bytes; the engine ops are `synprog.disasm` and `synprog.asm`. The assembled program is read and checked as any program is, and an operand the wire can't hold is refused at its line. Tested over the demo in every codec and with branches, formats 1 to 3, undeflated, stress, a store's own program and the 8 long FineWeb-Edu documents.
 2. **Split loading** (done). Format 5 writes each segment's statement tables in a frame of their own after it, and the store keeps that frame as a blob of its own (`synprog/<seq>.tab` beside `<seq>.seg`), so load and run reads only the circuits. Measured below.
-3. **Leaner tables.** Drop what the witness ledgers hold, write the tables as typed columns, and decide the hash width (48 bits is the narrowest safe at the 1 GiB scale). Target from section 1: about 0.8× the text on long prose.
+3. **Leaner tables** (done). Format 6 writes each tables frame as typed columns, reads each statement's id, span and confidence from its witness, and writes every hash 48 bits wide. The long documents' program is 0.77× the text (target: about 0.8×). Measured below.
 4. **`.syn` for what people already write:** rules, budgets, what-ifs and questions. The page's builder and the CLI emit and compile it.
 5. **Typed predicates and an entity schema.** Statements with structural identity; measure how much of the demo and the FineWeb corpora the analyzer can express this way, and the bytes it saves.
 6. **The analyzer emits `.syn`.** Programs keep structural statements wherever they fit, and hashed prose only where they don't.
@@ -184,6 +184,35 @@ On a small program the frames cost more than they save: the demo's 16 commits ar
 | 8 long FineWeb-Edu | 463,109 | 519,095 (1.12× the text) | 189,059 (0.41× the text) | 194.9 ms | 178.4 ms | 774 / 791 ms |
 
 So the load path reads 2.4 to 2.7 times fewer bytes, as section 1 predicted. It is only 5 to 10% faster: loading replays every op of the circuits, and that replay, not reading or inflating the tables, is most of the time. The run is the same either way, since a run never decoded the tables. The exported envelope (base64) shrinks alike: 694,313 B to 254,250 B on the long documents. The bytes are what changes where the program travels: a page or a reader fetching a branch's program to run it fetches about 0.4× the text in place of 1.1×.
+
+### Leaner tables, measured (step 3)
+
+**The format.** A format 6 segment is format 5's; only its tables frame changes. Its body is a header (how many columns, each one's id and length) and then the columns:
+- **Layouts and kinds.** Each object's members, by a layout the program has met or one it adds; each value's kind (string, number, true, false, null, object, list).
+- **Values by class.** A value's class is its member path (`claims[].scope.region`; the four statement lists share one). Each class has a dictionary that runs program-wide: a string is a code into it, a literal the first time, a slot of the circuits' string pool, or a hash. An integer is a zigzag delta from the class's previous one.
+- **Hashes as bytes.** A wording token, skeleton or about-word is 6 raw bytes in a column of its own.
+- **Entities by index.** A statement names its entities by their index in its table's entities.
+- **What the witnesses give.** A table says whether the segment's witnesses give its statements' ledger fields (its form). Each statement and relation then names its witness by its rank among the segment's witnesses of the table's source (delta-coded; 0: none). Its id, confidence or weight, and its span's line, offset and length are its witness's, and its provenance's source is its table's. A hit column says, per member, whether the witness gave it or its value is written. The witnesses are those of the segment's ledgers, so reading a frame needs its segment, as format 5's does.
+
+A table that does not read back to its own bytes (its JSON not as the codec writes it) is written as its bytes. The reader refuses a column it does not use whole, a value or layout it has not met, a witness its source does not have, and every run-out, each with its reason.
+
+**The hash width.** 48 bits. Over 1 GiB of FineWeb-Edu text (10,273,310 statements) two 48-bit hashes are expected to collide about 0.19 times; at 40 bits, 48 times. A collision is not silent damage. Two wording tokens that collide name two statements alike in an answer. Two skeletons that collide share a conflict bucket, and are compared, only when they also share a context. The about-words' vocabulary is small. The knowledge compares every hash by its first 48 bits, whichever width a table wrote it in: a store whose older shards are format 4 or 5 (64 bits) and whose new ones are format 6 reasons as one width does, and what it is asked (a what-if's hypothesis) is made text-free at the width of its tables.
+
+**Bytes, in the engine** (default codec):
+
+| | Demo (16 commits) | 20 short FineWeb-Edu | 8 long FineWeb-Edu |
+|---|---|---|---|
+| Text | 3,518 | 72,973 | 463,109 |
+| Format 4 | 17,175 | 98,434 (1.35×) | 494,701 (1.07×) |
+| Format 5 | 17,667 | 99,338 (1.36×) | 493,070 (1.06×) |
+| its tables frames | 8,049 | 61,273 | 330,071 |
+| Format 6 | 16,104 | 76,950 (1.05×) | 358,305 (0.77×) |
+| its tables frames | 6,484 | 38,889 | 195,331 |
+| its circuits | 9,620 | 38,061 | 162,974 |
+
+The tables frames are 41% smaller on the long documents and 37% on the short ones; the circuits are unchanged. Typed columns with 64-bit hashes gave 389,707 B on the long documents (0.84×): the 48-bit width saves the last 8%. Every one of the 3,966 statements and relations is a witness of its segment; 23,794 values are read from the witnesses and 2 are written where the witness differs. Reading the columns costs about what format 5's tables did: reading the long documents' whole program (one run) took 241 ms in format 6 and 236 ms in format 5.
+
+Section 1 simulated ~352,400 B for the long documents with these changes; format 6 is 358,305 B, 1.7% more.
 
 ### Open questions
 - How much prose fits a small predicate vocabulary? It's likely high for engineering text (the demo: services, metrics, budgets) and low for FineWeb-Edu. Step 5 measures it.

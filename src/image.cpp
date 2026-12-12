@@ -19,7 +19,7 @@
 // whole.
 namespace {
 namespace img {
-constexpr uint32_t kAbi = 6;
+constexpr uint32_t kAbi = 7;
 const char kMagic[8] = {'M', 'N', 'G', 'I', 'M', 'G', '\r', '\n'};
 
 // ---- the archives ----
@@ -109,6 +109,9 @@ template <class A> void fields(A& a, syn::HashIndex& x);
 template <class A> void fields(A& a, syn::WCircuits& x);
 template <class A> void fields(A& a, syn::WLists& x);
 template <class A> void fields(A& a, syn::Writer& x);
+template <class A> void fields(A& a, syn::TabCols::Class& x);
+template <class A> void fields(A& a, syn::TabCols::Layout& x);
+template <class A> void fields(A& a, syn::TabCols& x);
 template <class A> void fields(A& a, syn::Digests& x);
 template <class A> void fields(A& a, syn::Counts& x);
 template <class A> void fields(A& a, syn::Hebb& x);
@@ -319,7 +322,7 @@ template <class A> void fields(A& a, KB::AliasIdx& x) {
 // Its graphs and derived caches point into its facts and edges: a KB read back builds them when first asked, as after
 // changed().
 template <class A> void fields(A& a, KB& x) {
-  a(x.textless, x.seq, x.facts, x.edges, x.diff_links, x.ctx_ws, x.active_ws, x.vers, x.canon, x.any, x.ent_ctx, x.ctx_kind, x.src_ctx, x.cur,
+  a(x.textless, x.hash_hex, x.seq, x.facts, x.edges, x.diff_links, x.ctx_ws, x.active_ws, x.vers, x.canon, x.any, x.ent_ctx, x.ctx_kind, x.src_ctx, x.cur,
     x.live_facts, x.live_edges, x.types, x.versions, x.typed_bases, x.ai);
   if constexpr (A::kReading) changed(x);
 }
@@ -363,6 +366,10 @@ template <class A> void fields(A& a, syn::WLists& x) { a(x.at); }
 template <class A> void fields(A& a, syn::Writer& x) {
   a(x.codec, x.slot, x.n, x.base, x.circ, x.lists, x.sets, x.derived_entries, x.singles, x.implied_lanes);
 }
+// Format 6: the tables' columns a grower has met (its classes and their values, its layouts).
+template <class A> void fields(A& a, syn::TabCols::Class& x) { a(x.vals, x.prev, x.elem, x.has_elem, x.ents); }
+template <class A> void fields(A& a, syn::TabCols::Layout& x) { a(x.cls, x.keys, x.kinds, x.kid); }
+template <class A> void fields(A& a, syn::TabCols& x) { a(x.cls, x.cls_ix, x.lays, x.lay_ix); }
 template <class A> void fields(A& a, syn::Digests& x) { x.image(a); }
 template <class A> void fields(A& a, syn::Counts& x) { x.image(a); }
 template <class A> void fields(A& a, syn::Hebb& x) { a(x.lane, x.path); }
@@ -382,7 +389,7 @@ template <class A> void fields(A& a, syn::Loc& x) {
 }
 template <class A> void fields(A& a, syn::Ledger& x) { a(x.facts, x.edges, x.at); }
 template <class A> void fields(A& a, syn::Grower& x) {
-  a(x.opt, x.codec, x.elide, x.wire, x.w, x.ws, x.wt, x.dict, x.sdict, x.tdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
+  a(x.opt, x.codec, x.elide, x.wire, x.w, x.ws, x.wt, x.wtc, x.dict, x.sdict, x.tdict, x.prev, x.st, x.cf, x.metas_st, x.counts, x.src_names, x.sha1_of,
     x.caps_total, x.hebb, x.follow, x.ordinal, x.last_commit, x.kb, x.led, x.sz, x.branches, x.ends, x.op_counts,
     x.rebuilt_fuses, x.rebuilt_kernels, x.read_ok, x.versions);
   scan_buckets(a, x.kb);

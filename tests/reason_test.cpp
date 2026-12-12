@@ -1185,6 +1185,47 @@ TEST("reason: read without its text, the demo's inference stack gives the cached
   EQS(S(b[4], "intent"), S(a[4], "intent")); EQN(at(b[4], "items").a.size(), at(a[4], "items").a.size());
 }
 
+// Its 16-hex-digit runs cut to 12: a wording token, skeleton or about-word hash as the knowledge compares it.
+std::string hex48(const std::string& s) {
+  std::string o;
+  auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  for (size_t i = 0; i < s.size();) {
+    size_t j = i;
+    while (j < s.size() && hex(s[j])) j++;
+    if (j == i) { o += s[i++]; continue; }
+    const bool alone = (i == 0 || !isalnum((unsigned char)s[i - 1])) && (j == s.size() || !isalnum((unsigned char)s[j]));
+    o += s.substr(i, alone && j - i == 16 ? 12 : j - i);
+    i = j;
+  }
+  return o;
+}
+TEST("reason: read without its text, a statement's hashes read alike 64 or 48 bits wide: knowledge holding both (format 6's tables beside older ones) reasons as either width does") {
+  const J demo = parse(reason_impl("demo", ""));
+  Steps w16, w12, mixed;
+  long t = 1;
+  for (auto& d : demo.a) {
+    const std::string c = "c" + std::to_string(t), raw = analyze_impl(S(d, "text"), S(d, "ref"));
+    w16.push_back({"add", c, std::to_string(t), textless_record(raw, 16)});
+    w12.push_back({"add", c, std::to_string(t), textless_record(raw, 12)});
+    mixed.push_back({"add", c, std::to_string(t), textless_record(raw, t % 2 ? 16 : 12)});
+    t++;
+  }
+  const std::string last = "c" + std::to_string(t - 1);
+  const Steps ops = {{"workspace", "*"}, {"conflicts"}, {"supersessions"}, {"diff", "c2", last}, {"select", "{\"added_between\":[\"c2\",\"" + last + "\"]}"},
+                     {"select", "{\"text\":\"latency\"}"}, {"impact", "Ledger DB", "5"}, {"caches"}, {"loops"}, {"rule_violations"}, {"audit"}};
+  const auto a = tail(run(w16 + ops), w16.size()), b = tail(run(w12 + ops), w12.size()), m = tail(run(mixed + ops), mixed.size());
+  EQN(a.size(), ops.size()); EQN(b.size(), ops.size()); EQN(m.size(), ops.size());
+  OK(re(js(a[1]) + js(a[2]), "\"#[0-9a-f]{16}\""), "the demo's conflicts or updates name statements by their tokens: " + js(a[2]).substr(0, 300));
+  OK(js(a[5]).find("#") != std::string::npos, "a statement found by its words: " + js(a[5]).substr(0, 200));
+  for (size_t i = 1; i < ops.size(); i++) {
+    EQS(hex48(js(b[i])), hex48(js(a[i])), ops[i][0] + ": 48 bits as 64");
+    EQS(hex48(js(m[i])), hex48(js(a[i])), ops[i][0] + ": both widths as 64");
+  }
+  // The tokens are as written: 64 bits in a format 5 table, 48 in format 6's.
+  OK(re(js(a[5]), "\"#[0-9a-f]{16}\""), js(a[5]).substr(0, 200));
+  OK(re(js(b[5]), "\"#[0-9a-f]{12}\""), js(b[5]).substr(0, 200));
+}
+
 TEST("reason: version: the release (semantic versioning) and the formats this build reads and writes") {
   auto o = run({{"version"}});
   EQS(S(o[0], "release"), kReleaseVersion);

@@ -134,8 +134,9 @@ void codec_matrix(const std::string& name, const std::vector<mm::Version>& vs) {
   const J* f2 = nullptr;
   const J* def = nullptr;
   for (auto& v : at(r, "variants").a) { if (S(v, "variant") == "synaptic-compact format-2") f2 = &v; if (S(v, "variant") == "synaptic-compact") def = &v; }
-  // Format 4 also holds the statement tables format 2 lacks (the reasoner's knowledge without text): 0.836 and 0.851 measured.
-  OK(f2 && def && D(*def, "program_bytes") < 0.86 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 14% under format 2's");
+  // Every variant holds the same statement tables (format 6 writes them as typed columns whatever the codec), so the codec's
+  // saving is on the circuits alone: 0.860 and 0.842 of format 2's program measured.
+  OK(f2 && def && D(*def, "program_bytes") < 0.88 * D(*f2, "program_bytes"), name + ": synaptic-compact at least 12% under format 2's");
 }
 
 TEST("large: codec variants over the 20 FineWeb-Edu documents and the 8 long ones: smaller synaptic-compact, every variant round-trips and reasons alike") {

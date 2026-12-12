@@ -496,6 +496,16 @@ std::string word_hash(const std::string& w) {
   snprintf(b, sizeof b, "%016llx", (unsigned long long)h);
   return b;
 }
+// The width the knowledge compares hashes at: 48 bits, 12 hex digits. Format 6 writes a text-free statement's hashes (its
+// wording token, skeleton and about-words) 12 digits wide, the formats before it 16; one store can hold both, so the knowledge
+// compares every hash by its first 12 digits and either width reads the same.
+constexpr size_t kHashHex = 12;
+// A hash cut to the width the knowledge compares at.
+std::string hash_cut(const std::string& h) { return h.size() > kHashHex ? h.substr(0, kHashHex) : h; }
+// The same hash at either width (a and b are hashes).
+bool same_hash(const std::string& a, const std::string& b) { return a.size() >= kHashHex && b.size() >= kHashHex ? a.compare(0, kHashHex, b, 0, kHashHex) == 0 : a == b; }
+// A statement's text as the knowledge keys it: a text-free statement's wording token ('#' and its hash) cut to 48 bits.
+std::string text_key(const Fact& f) { return f.feat && f.text.size() > kHashHex + 1 && f.text[0] == '#' ? f.text.substr(0, kHashHex + 1) : f.text; }
 struct Edge {
   std::string id, subj, pred, obj, source, commit, prov;
   std::string ctx = "default";
@@ -561,6 +571,7 @@ struct Instance {
 struct KB {
   Instance instance;
   bool textless = false;  // its statements were read without their text (2.0): what it analyses later is made text-free too
+  uint8_t hash_hex = 16;  // the hash width of what it makes text-free (a hypothesis, a rule): 12 once it holds a format 6 table
   long seq = 0;  // record versions added so far: orders versions across sources, so the knowledge as of any commit can be rebuilt
   std::vector<Fact> facts;
   std::vector<Edge> edges;
@@ -1030,6 +1041,7 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
         f.sk = fp->sk; f.sk_ok = true;
         f.feat = fp;
         kb.textless = true;
+        if (fp->sk.key.size() == kHashHex) kb.hash_hex = (uint8_t)kHashHex;  // a format 6 table: what it meets is made text-free alike
       }
       f.valid_from = c.at("valid_from").s.empty() ? applies : c.at("valid_from").s;
       f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_of(c.at("provenance"), ref);
@@ -1417,7 +1429,7 @@ void finish_scan(Scan& out, const std::vector<const Edge*>& edges, const EdgeJud
 }
 // A fact's conflict bucket: its wording skeleton within its context. Statements of different contexts never conflict or update
 // one another: a historical "the Ledger held 40 tonnes" does not contradict an engineering "the Ledger holds 2 TB".
-std::string bucket_key(const Fact& f) { return f.ctx + "\x1e" + f.sk.key; }
+std::string bucket_key(const Fact& f) { return f.ctx + "\x1e" + (f.feat ? hash_cut(f.sk.key) : f.sk.key); }
 // Scan of the given facts (and contradicts edges); scan(kb) scans the current ones. Caveats are context, never compared.
 Scan scan(std::vector<Fact*> cur, const std::vector<const Edge*>& edges) {
   Timer timer("conflicts");
@@ -2190,10 +2202,13 @@ bool about_word(const std::string& w) {
 // Without its text: its about-words' hashes, less those of its entities' names.
 std::set<std::string> about_words(const Fact& f) {
   std::set<std::string> names;
-  for (auto& e : f.ents) for (auto& w : words(e)) names.insert(f.feat ? word_hash(w) : w);
+  for (auto& e : f.ents) for (auto& w : words(e)) names.insert(f.feat ? hash_cut(word_hash(w)) : w);
   std::set<std::string> out;
   if (f.feat) {
-    for (auto& p : f.feat->about) if (!names.count(p.first) && !names.count(p.second)) out.insert(p.second);
+    for (auto& p : f.feat->about) {
+      std::string a = hash_cut(p.first), b = hash_cut(p.second);
+      if (!names.count(a) && !names.count(b)) out.insert(std::move(b));
+    }
     return out;
   }
   for (auto& w : words(f.text)) {
@@ -2213,11 +2228,11 @@ std::set<std::string> about_words(const Fact& f) {
 // - the conditions of cached state a change to it touches (touched_conditions), and the word that says it versions what it
 //   feeds (gate_word), when it has them.
 // The summary, questions and warnings are left out. The reasoner reasons over this record as it does over the text, except
-// for searches in the text itself.
+// for searches in the text itself. Its hashes are `hex` digits wide: 16 before format 6, 12 (48 bits) in format 6's tables.
 std::string jstr(const J& j);  // src/golden.cpp
 std::vector<std::string> touched_conditions(const std::string& text);  // below: cached and derived state
 std::string gate_word(const std::string& text);                        // below: loops
-std::string textless_record(const std::string& record) {
+std::string textless_record(const std::string& record, size_t hex = 16) {
   Parser p(record);
   J r = p.all();
   if (!p.ok || r.t != 'o') return record;
@@ -2239,7 +2254,7 @@ std::string textless_record(const std::string& record) {
       f.t = 'o';
       auto str = [](const std::string& v) { J j; j.t = 's'; j.s = v; return j; };
       auto boo = [](bool v) { J j; j.t = 'b'; j.d = v ? 1 : 0; return j; };
-      f.o.push_back({"sk", str(word_hash(k.key))});
+      f.o.push_back({"sk", str(word_hash(k.key).substr(0, hex))});
       f.o.push_back({"nums", str(k.nums)});
       f.o.push_back({"neg", boo(k.neg)});
       J about;
@@ -2249,7 +2264,7 @@ std::string textless_record(const std::string& record) {
       const bool named = !c.at("entity_ids").a.empty() || !c.at("tags").a.empty();
       for (auto& w : named ? words(text) : std::vector<std::string>()) {
         if (!about_word(w)) continue;
-        std::pair<std::string, std::string> h{word_hash(w), word_hash(abbr(w))};
+        std::pair<std::string, std::string> h{word_hash(w).substr(0, hex), word_hash(abbr(w)).substr(0, hex)};
         if (!seen.insert(h).second) continue;
         if (h.first == h.second) { about.a.push_back(str(h.first)); continue; }  // a word that is its own abbreviation: one hash
         J pr;
@@ -2270,7 +2285,7 @@ std::string textless_record(const std::string& record) {
       }
       const std::string gate = gate_word(text);
       if (!gate.empty()) f.o.push_back({"gate", str(gate)});
-      claim->s = "#" + word_hash(text);
+      claim->s = "#" + word_hash(text).substr(0, hex);
       c.o.push_back({"features", std::move(f)});
     }
   }
@@ -2280,7 +2295,7 @@ std::string textless_record(const std::string& record) {
 // meets the statements in the same form).
 std::string analyzed_for(const KB& kb, const std::string& text, const std::string& ref) {
   const std::string raw = analyze_impl(text, ref);
-  return kb.textless ? textless_record(raw) : raw;
+  return kb.textless ? textless_record(raw, kb.hash_hex) : raw;
 }
 // (reuses_state_from: state derived from another's carries its problems along)
 bool flows_up(const std::string& p) { return p == "depends_on" || p == "uses" || p == "calls" || p == "reuses_state_from"; }       // problem flows object -> subject
@@ -3827,7 +3842,7 @@ std::string edge_brief(const Edge& e) {
 }
 std::string diff_conf_key(const Conf& c) {
   if (c.edge) return "edge|" + c.edge->subj + "|" + c.edge->obj;
-  std::string x = c.a->source + "|" + c.a->text, y = c.b->source + "|" + c.b->text;
+  std::string x = c.a->source + "|" + text_key(*c.a), y = c.b->source + "|" + text_key(*c.b);
   if (y < x) std::swap(x, y);
   return c.reason + "|" + x + "|" + y;
 }
@@ -3837,7 +3852,7 @@ uint32_t delta_rule(uint32_t x) { return (x & 0x7f) != 0; }
 std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (auto* st : {&A, &B})
     actor::parallel_for(st->facts.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Fact* f = st->facts[i]; if (!f->sk_ok) { f->sk = skel_of(*f); f->sk_ok = true; } } });
-  auto id_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + f->text; };
+  auto id_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + text_key(*f); };
   auto sk_key = [&](const Fact* f) { return (by_source ? f->source : "") + "|" + f->kind + "|" + bucket_key(*f); };
   std::map<std::string, std::vector<const Fact*>> in_b;
   for (Fact* f : B.facts) in_b[id_key(f)].push_back(f);
@@ -3868,7 +3883,7 @@ std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (auto& [a, b] : same) {
     std::vector<std::string> ch;
     uint32_t d = 0;
-    if (a->text != b->text) { d |= 1; ch.push_back(change("text", q(a->text), q(b->text))); }
+    if (text_key(*a) != text_key(*b)) { d |= 1; ch.push_back(change("text", q(a->text), q(b->text))); }
     if (a->sk.nums != b->sk.nums) { d |= 2; ch.push_back(change("value", q(a->sk.nums), q(b->sk.nums))); }
     if (a->sk.neg != b->sk.neg) { d |= 4; ch.push_back(change("polarity", a->sk.neg ? "\"negative\"" : "\"positive\"", b->sk.neg ? "\"negative\"" : "\"positive\"")); }
     if (scope_json(a->scope) != scope_json(b->scope)) { d |= 8; ch.push_back(change("scope", scope_json(a->scope), scope_json(b->scope))); }
@@ -4035,7 +4050,9 @@ bool text_has(const Fact& f, const std::string& needle) {
     if (!about_word(w)) continue;
     any = true;
     const std::string h = word_hash(w), a = word_hash(abbr(w));
-    if (!std::any_of(f.feat->about.begin(), f.feat->about.end(), [&](const std::pair<std::string, std::string>& p) { return p.first == h || p.second == h || p.first == a || p.second == a; }))
+    if (!std::any_of(f.feat->about.begin(), f.feat->about.end(), [&](const std::pair<std::string, std::string>& p) {
+          return same_hash(p.first, h) || same_hash(p.second, h) || same_hash(p.first, a) || same_hash(p.second, a);
+        }))
       return false;
   }
   return any;
@@ -4153,10 +4170,10 @@ void select_out(KB& kb, const std::string& spec_arg, const JOut& sink, const JOu
     if (a < 0 || b < 0) return sink("{\"error\":\"unknown commit\",\"commit\":" + q(a < 0 ? range.a[0].s : range.a[1].s) + "}");
     State before = state_at(kb, a), after = state_at(kb, b);
     std::set<std::string> had;
-    for (Fact* f : before.facts) had.insert(f->source + "|" + f->kind + "|" + f->text);
+    for (Fact* f : before.facts) had.insert(f->source + "|" + f->kind + "|" + text_key(*f));
     for (const Edge* e : before.edges) had.insert(e->source + "|rel|" + e->subj + "|" + e->pred + "|" + e->obj + "|" + e->negation);
     State added;
-    for (Fact* f : after.facts) if (!had.count(f->source + "|" + f->kind + "|" + f->text)) added.facts.push_back(f);
+    for (Fact* f : after.facts) if (!had.count(f->source + "|" + f->kind + "|" + text_key(*f))) added.facts.push_back(f);
     for (const Edge* e : after.edges) if (!had.count(e->source + "|rel|" + e->subj + "|" + e->pred + "|" + e->obj + "|" + e->negation)) added.edges.push_back(e);
     if (j.at("as_of").t == 's') {  // both: what was added in the range and is still there as of the commit
       std::set<const void*> in;
@@ -5338,12 +5355,12 @@ std::vector<std::string> split(const std::string& s, size_t limit) {
 
 
 // ---- parallel ingest pipeline and performance diagnostics ----
-struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; bool textless = false; };
+struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; bool textless = false; size_t hex = 16; };
 void ingest_one(void* ctx, uintptr_t i, uintptr_t) {
   IngestJob& j = *(IngestJob*)ctx;
   const auto& d = (*j.docs)[i];
   (*j.json)[i] = analyze_impl(d[3], d[0]);
-  if (j.textless) (*j.json)[i] = textless_record((*j.json)[i]);
+  if (j.textless) (*j.json)[i] = textless_record((*j.json)[i], j.hex);
   Parser p((*j.json)[i]);
   (*j.parsed)[i] = p.val();
 }
@@ -5360,7 +5377,7 @@ std::string ingest_batch(KB& kb, const std::string& arg) {
   }
   std::vector<std::string> json(docs.size());
   std::vector<J> parsed(docs.size());
-  IngestJob job{&docs, &json, &parsed, kb.textless};
+  IngestJob job{&docs, &json, &parsed, kb.textless, kb.hash_hex};
   {
     Timer t("ingest.analyze");
     actor::parallel_for(docs.size(), 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) ingest_one(&job, i, 0); });

@@ -294,8 +294,9 @@ TEST("synaptic: the program as QPU circuits: every source, meaning, lane, kernel
   EQN(b.at("format").d, kSynprogVersion, "its format");
   OK(contains(parse(reason_impl("synprog.circuits", "{\"kind\":\"bound\"}")).at("error").s, "kind is all"), "an unknown kind is refused");
 }
-TEST("synaptic: format 4 states the reasoner's knowledge without text: each register's statement table is its record with every statement's text a wording token and its features; the knowledge rebuilt from the program answers as the records made text-free do, and as the text does with each text its token") {
+TEST("synaptic: format 4 and later state the reasoner's knowledge without text: each register's statement table is its record with every statement's text a wording token and its features (its hashes 48 bits wide from format 6); the knowledge rebuilt from the program answers as the records made text-free do, and as the text does with each text its token") {
   std::map<std::string, const mm::Version*> by;
+  const size_t hex = syn::hash_hex(syn::kVersion);
   for (auto& v : demo()) by[v.ref + "\t" + v.commit] = &v;
   {
     const std::string pn = "the demo's program";
@@ -311,7 +312,7 @@ TEST("synaptic: format 4 states the reasoner's knowledge without text: each regi
       const J t = p.all();
       auto v = by.find(t.at("source").at("ref").s + "\t" + r.second.first);
       if (v == by.end()) { OK(false, pn + ": a table for a version the demo does not have"); continue; }
-      EQS(r.first, syn::statement_table(v->second->record), pn + ": " + v->second->ref + "'s table is its analysis made text-free");
+      EQS(r.first, syn::statement_table(v->second->record, hex), pn + ": " + v->second->ref + "'s table is its analysis made text-free");
       Parser pa(v->second->record);
       const J a = pa.all();
       for (auto sec : {"claims", "decisions", "caveats"})
@@ -320,9 +321,9 @@ TEST("synaptic: format 4 states the reasoner's knowledge without text: each regi
           if (x.size() > 12) OK(r.first.find(x) == std::string::npos, pn + ": no statement's text in the table: " + x);
         }
       for (auto sec : {"claims", "decisions", "caveats"})
-        for (auto& c : t.at(sec).a) OK(c.at("claim").s.size() == 17 && c.at("claim").s[0] == '#' && c.at("features").t == 'o', pn + ": a wording token and features");
+        for (auto& c : t.at(sec).a) OK(c.at("claim").s.size() == 1 + hex && c.at("claim").s[0] == '#' && c.at("features").t == 'o', pn + ": a wording token and features");
       text.push_back({v->second->record, r.second});
-      made.push_back({syn::statement_table(v->second->record), r.second});
+      made.push_back({syn::statement_table(v->second->record, hex), r.second});
     }
     // The program's knowledge and the analysed records made text-free answer alike; the text's answers are the same once each
     // statement's text is its token, but for the answers that search the text itself.
@@ -339,11 +340,11 @@ TEST("synaptic: format 4 states the reasoner's knowledge without text: each regi
       for (auto sec : {"claims", "decisions", "caveats", "removed"})
         for (auto& c : a.at(sec).a) {
           const std::string& x = c.at("claim").s;
-          masks.push_back({esc(x), "#" + word_hash(x)});
+          masks.push_back({esc(x), "#" + word_hash(x).substr(0, hex)});
           const J& sc = c.at("scope");
           const Skel k = skeleton(x, Scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s,
                                           sc.at("client").s, sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s});
-          masks.push_back({"\"attribute\":\"" + esc(k.key) + "\"", "\"attribute\":\"" + word_hash(k.key) + "\""});
+          masks.push_back({"\"attribute\":\"" + esc(k.key) + "\"", "\"attribute\":\"" + word_hash(k.key).substr(0, hex) + "\""});
         }
     };
     for (auto& v : demo()) mask_record(v.record);
@@ -1268,7 +1269,7 @@ TEST("synaptic assembly: the text states the program; an edit is written and che
   OK(syn::disassemble(w, text, why), why);
   OK(starts(text, "; synaptic assembly"), text.substr(0, 80));
   const std::string rel = std::string("META \"release\" \"") + kReleaseVersion + "\"";
-  for (const std::string& want : {std::string("\n.program format=5 profile=synaptic-compact deflate=true single_witness=compact_single_witness frames=intern_templates derived=materialize tables=interned\n"),
+  for (const std::string& want : {"\n.program format=" + std::to_string(syn::kVersion) + " profile=synaptic-compact deflate=true single_witness=compact_single_witness frames=intern_templates derived=materialize tables=interned\n",
                                   std::string("\n.segment commit\n"), std::string("\n  DIFF_BASE "), std::string("\n  GROUP_INIT register "), std::string("\n  GROUP_INIT meaning "),
                                   std::string("\n  STMTS {"), "\n  " + rel + "\n", std::string("\n  LANE ")})
     OK(contains(text, want), want);
@@ -1305,7 +1306,7 @@ TEST("synaptic assembly: the text states the program; an edit is written and che
   refused(with(".segment commit\n", ".segments commit\n"), "unknown directive \".segments\"");
   refused(with("deflate=true", "deflate=maybe"), "deflate=maybe is not one of its values");
   refused(with(" tables=interned", ""), ".program without tables");
-  refused(with("format=5", "format=5 color=blue"), "unknown .program key color");
+  refused(with(" profile=synaptic-compact", " color=blue profile=synaptic-compact"), "unknown .program key color");
   {  // a number past 64 bits
     const size_t a = text.find("\n  DIFF_BASE ") + 1, e = text.find('\n', a);
     syn::Ins x;
@@ -1379,12 +1380,12 @@ std::vector<std::vector<syn::Ins>> untabled(const syn::Container& c) {
   }
   return out;
 }
-TEST("synaptic format 5: each segment's statement tables in a frame of their own; the program stripped of them runs, reasons, answers and cites alike, and refuses to grow") {
+TEST("synaptic formats 5 and 6: each segment's statement tables in a frame of their own; the program stripped of them runs, reasons, answers and cites alike, and refuses to grow") {
   const std::string& w = grown().wire;
   std::string why, cw;
   syn::Split sp;
   OK(syn::split_of(w, sp, why), why);
-  EQN(sp.version, 5);
+  EQN(sp.version, syn::kVersion);
   OK(sp.named > 0 && sp.frames == sp.named, "every segment that names tables has its frame here: " + std::to_string(sp.frames) + " of " + std::to_string(sp.named));
   OK(syn::circuits_of(w, cw, why), why);
   EQN(cw.size(), w.size() - sp.tbytes, "stripped: the program less its tables frames");
@@ -1412,23 +1413,25 @@ TEST("synaptic format 5: each segment's statement tables in a frame of their own
   for (auto& kv : b) for (auto& x : kv.second.ops) tb += x.op == syn::STMTS;
   for (auto& kv : c) for (auto& x : kv.second.ops) tc += x.op == syn::STMTS;
   EQN(ta, a.size(), "one table per register"); EQN(tb, 0); EQN(tc, 0);
-  // Format 4 holds the same ops and the same tables, in its sources parts.
-  syn::Opt o4;
+  // Format 4 holds format 5's ops and tables, in its sources parts.
+  syn::Opt o4, o5;
   o4.version = 4;
-  const std::string w4 = syn::compile(demo(), o4).wire;
-  syn::Container c4;
-  OK(syn::unframe(w4, c4, why), why);
+  o5.version = 5;
+  const std::string w4 = syn::compile(demo(), o4).wire, w5 = syn::compile(demo(), o5).wire;
+  syn::Container c4, c5;
+  OK(syn::unframe(w4, c4, why) && syn::unframe(w5, c5, why), why);
   EQN(c4.version, 4);
-  OK(c4.segs.size() == whole.segs.size(), "as many segments");
-  bool same = c4.segs.size() == whole.segs.size();
-  for (size_t k = 0; same && k < c4.segs.size(); k++) same = c4.segs[k].ops == whole.segs[k].ops;
+  EQN(c5.version, 5);
+  OK(c4.segs.size() == c5.segs.size() && c5.segs.size() == whole.segs.size(), "as many segments");
+  bool same = c4.segs.size() == c5.segs.size();
+  for (size_t k = 0; same && k < c4.segs.size(); k++) same = c4.segs[k].ops == c5.segs[k].ops;
   OK(same, "format 4 and 5 read to the same ops, tables included");
-  syn::State a4;
-  OK(syn::load_sources(w4, a4, why), why);
-  bool same_src = a4.size() == a.size();
-  for (auto i = a4.begin(), j = a.begin(); same_src && i != a4.end(); ++i, ++j) same_src = i->first == j->first && i->second.ops == j->second.ops;
+  syn::State a4, a5;
+  OK(syn::load_sources(w4, a4, why) && syn::load_sources(w5, a5, why), why);
+  bool same_src = a4.size() == a5.size() && a5.size() == a.size();
+  for (auto i = a4.begin(), j = a5.begin(); same_src && i != a4.end(); ++i, ++j) same_src = i->first == j->first && i->second.ops == j->second.ops;
   OK(same_src, "and the same sources, tables included");
-  printf("  demo: format 5 %zu B (circuits %zu, tables %zu in %zu frames); format 4 %zu B\n", w.size(), cw.size(), sp.tbytes, sp.frames, w4.size());
+  printf("  demo: format %d %zu B (circuits %zu, tables %zu in %zu frames); format 5 %zu B; format 4 %zu B\n", sp.version, w.size(), cw.size(), sp.tbytes, sp.frames, w5.size(), w4.size());
   // Run alike: every commit's passes and the head's, in each mode, stripped or whole, in every codec.
   for (auto& v : syn::variants()) {
     const std::string vw = syn::compile(demo(), codec_opt(v.req)).wire;
@@ -1464,10 +1467,10 @@ TEST("synaptic format 5: each segment's statement tables in a frame of their own
   std::string text, back;
   OK(!syn::disassemble(cw, text, why) && contains(why, "without its statement tables"), why);
   OK(!syn::reencode(cw, back, why) && contains(why, "without its statement tables"), why);
-  OK(!syn::circuits_of(w4, back, why) && contains(why, "only format 5 sets them apart"), why);
+  OK(!syn::circuits_of(w4, back, why) && contains(why, "only format 5 and later set them apart"), why);
   // A tables frame checked by the SHA-256 its segment carries; every segment's here or none.
   std::vector<std::pair<size_t, size_t>> fr;  // each segment's frame end and tables frame end
-  for (size_t at = 12; at < w.size();) { size_t se = 0, te = 0; OK(syn::frame_ends(w, at, 5, se, te, why), why); fr.push_back({se, te}); at = te; }
+  for (size_t at = 12; at < w.size();) { size_t se = 0, te = 0; OK(syn::frame_ends(w, at, sp.version, se, te, why), why); fr.push_back({se, te}); at = te; }
   size_t k = 0;
   while (k < fr.size() && fr[k].second == fr[k].first) k++;
   OK(k + 1 < fr.size(), "a middle segment with tables");
@@ -1491,5 +1494,166 @@ TEST("synaptic format 5: each segment's statement tables in a frame of their own
   std::string twice = t5;
   twice.insert(s1, t5.substr(s0, s1 - s0));
   OK(!syn::assemble(twice, back, why) && contains(why, "a register with 2 statement tables"), why);
+}
+
+// A table with its hashes cut to 48 bits (the claim's wording token, the skeleton's and the about-words'): what format 6
+// keeps of them. A statement's id (the analyzer's) is kept whole.
+// Its runs of 16 hex digits cut to 12 (a hash as the knowledge compares it).
+std::string hex48(const std::string& s) {
+  std::string o;
+  auto hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+  for (size_t i = 0; i < s.size();) {
+    size_t j = i;
+    while (j < s.size() && hex(s[j])) j++;
+    if (j == i) { o += s[i++]; continue; }
+    const bool alone = (i == 0 || !isalnum((unsigned char)s[i - 1])) && (j == s.size() || !isalnum((unsigned char)s[j]));
+    o += s.substr(i, alone && j - i == 16 ? 12 : j - i);
+    i = j;
+  }
+  return o;
+}
+std::string cut48(const std::string& table) {
+  Parser p(table);
+  J r = p.all();
+  auto cut = [](J& s, size_t n) { if (s.t == 's' && s.s.size() > n) s.s = s.s.substr(0, n); };
+  for (auto& sec : r.o) {
+    if (sec.first != "claims" && sec.first != "decisions" && sec.first != "caveats" && sec.first != "removed") continue;
+    for (auto& c : sec.second.a)
+      for (auto& kv : c.o) {
+        if (kv.first == "claim" && !kv.second.s.empty() && kv.second.s[0] == '#') cut(kv.second, 13);
+        if (kv.first != "features") continue;
+        for (auto& f : kv.second.o) {
+          if (f.first == "sk") cut(f.second, 12);
+          if (f.first == "about") for (auto& w : f.second.a) { cut(w, 12); for (auto& y : w.a) cut(y, 12); }
+        }
+      }
+  }
+  return jstr(r);
+}
+TEST("synaptic format 6: each tables frame as typed columns: its tables read back byte for byte, as format 5 holds them; each statement's id, span and confidence its witness's; a damaged column refused with its reason; format 5 still grown as format 5") {
+  std::string why;
+  syn::Opt o5;
+  o5.version = 5;
+  const std::string& w6 = grown().wire;
+  const std::string w5 = syn::compile(demo(), o5).wire;
+  syn::Container c5, c6;
+  OK(syn::unframe(w5, c5, why) && syn::unframe(w6, c6, why), why);
+  EQN(c6.version, 6);
+  OK(c5.segs.size() == c6.segs.size(), "as many segments");
+  size_t tables = 0;
+  bool same = c5.segs.size() == c6.segs.size();
+  for (size_t k = 0; same && k < c5.segs.size(); k++) {
+    const std::vector<syn::Ins>& a = c5.segs[k].ops;
+    const std::vector<syn::Ins>& b = c6.segs[k].ops;
+    same = a.size() == b.size();
+    for (size_t i = 0; same && i < a.size(); i++) {
+      if (a[i].op == syn::STMTS && b[i].op == syn::STMTS) { tables++; same = cut48(a[i].b) == cut48(b[i].b); }
+      else if (a[i].op == syn::ANSWER && b[i].op == syn::ANSWER) same = std::equal(a[i].s.begin(), a[i].s.begin() + 3, b[i].s.begin());  // a digest of what it answered, its tokens among it
+      else {
+        syn::Ins x = a[i], y = b[i];
+        for (syn::Ins* z : {&x, &y}) { for (auto& t : z->s) t = hex48(t); z->b = hex48(z->b); }
+        same = x == y;
+      }
+      if (!same) printf("# format 5 and 6 differ at segment %zu op %zu (%s): %s | %s\n", k, i, syn::def_of(a[i].op) ? syn::def_of(a[i].op)->name : "?", syn::join_with(a[i].s, " ").substr(0, 200).c_str(), syn::join_with(b[i].s, " ").substr(0, 200).c_str());
+    }
+  }
+  OK(same, "the same ops (the answers asked alike), every hash as format 5 holds it cut to 48 bits");
+  EQN(tables, demo().size(), "one table per register");
+  // Format 6 writes each wording token, skeleton and about-word 48 bits wide (12 hex digits), format 5 64 (16).
+  auto widths = [](const syn::Container& c) {
+    std::set<size_t> tok, hx;
+    for (auto& sg : c.segs)
+      for (auto& x : sg.ops) {
+        if (x.op != syn::STMTS) continue;
+        const J r = parse(x.b);
+        for (const char* sec : {"claims", "decisions", "caveats", "removed"})
+          for (auto& st : r.at(sec).a) {
+            tok.insert(st.at("claim").s.size());
+            hx.insert(st.at("features").at("sk").s.size());
+            for (auto& w : st.at("features").at("about").a) {
+              if (w.t == 's') hx.insert(w.s.size());
+              for (auto& y : w.a) hx.insert(y.s.size());
+            }
+          }
+      }
+    return std::make_pair(tok, hx);
+  };
+  OK(widths(c6) == std::make_pair(std::set<size_t>{13}, std::set<size_t>{12}), "format 6: tokens '#' and 12 hex digits, hashes 12");
+  OK(widths(c5) == std::make_pair(std::set<size_t>{17}, std::set<size_t>{16}), "format 5: tokens '#' and 16 hex digits, hashes 16");
+  syn::Split s5, s6;
+  OK(syn::split_of(w5, s5, why) && syn::split_of(w6, s6, why), why);
+  OK(s6.tbytes < s5.tbytes, "format 6's tables frames are smaller: " + std::to_string(s6.tbytes) + " vs " + std::to_string(s5.tbytes));
+  // Every statement and relation is a witness of its segment: its id, span and confidence are its witness's.
+  OK(c6.tstats.entries >= 64, std::to_string(c6.tstats.entries) + " entries");
+  EQN(c6.tstats.witnessed, c6.tstats.entries, "every entry a witness");
+  EQN(c6.tstats.misses, 0, "every id, span, confidence and source_ref as its witness and table give it");
+  OK(c6.tstats.hits >= 6 * c6.tstats.entries, std::to_string(c6.tstats.hits) + " members from the witnesses");
+  printf("  demo: tables frames %zu B (format 5: %zu B); %zu entries, all witnessed, %zu members from their witnesses\n", s6.tbytes, s5.tbytes, c6.tstats.entries, c6.tstats.hits);
+  const J lw = parse(reason_impl("synprog.load", syn::envelope(w6, "{}", syn::COMPACT)));
+  EQN(D(lw, "telemetry.tables.entries"), c6.tstats.entries);
+  EQN(D(lw, "telemetry.tables.witnessed"), c6.tstats.witnessed);
+  EQN(D(lw, "telemetry.tables.from_witnesses"), c6.tstats.hits);
+  EQN(D(lw, "telemetry.tables.written"), 0);
+  // Read again frame by frame: the same tables. A frame needs the columns its program met before it, its segment's
+  // witnesses, and every byte of its columns read.
+  std::vector<size_t> with;
+  for (size_t k = 0; k < c6.segs.size(); k++) if (c6.segs[k].tables) with.push_back(k);
+  OK(with.size() >= 2, "two segments with tables");
+  syn::TabCols tc, before;
+  bool again = true;
+  for (size_t j = 0; again && j < with.size(); j++) {
+    const syn::Seg& s = c6.segs[with[j]];
+    if (j == 1) before = tc;
+    std::vector<syn::Ins> tabs;
+    again = syn::t6::read(s.tbody, s.tables, s.ops, tc, c6.tpool, tabs, why);
+    std::vector<std::string> want;
+    for (auto& x : s.ops) if (x.op == syn::STMTS) want.push_back(x.b);
+    again = again && tabs.size() == want.size();
+    for (size_t i = 0; again && i < want.size(); i++) again = tabs[i].b == want[i];
+  }
+  OK(again, "frame by frame, the same tables: " + why);
+  const syn::Seg& s = c6.segs[with[1]];
+  auto refused = [&](const std::string& body, size_t ntab, const std::vector<syn::Ins>& ops, syn::TabCols t) {
+    std::vector<syn::Ins> tabs;
+    std::string w;
+    return syn::t6::read(body, ntab, ops, t, c6.tpool, tabs, w) ? std::string() : w;
+  };
+  EQS(refused(s.tbody, s.tables, s.ops, before), "", "with the columns before it");
+  const std::string alone = refused(s.tbody, s.tables, s.ops, syn::TabCols());
+  OK(contains(alone, "it has not met"), "without them: " + alone);
+  OK(contains(refused(s.tbody, s.tables + 1, s.ops, before), "its tables run out"), refused(s.tbody, s.tables + 1, s.ops, before));
+  OK(contains(refused(s.tbody + "x", s.tables, s.ops, before), "its header says"), refused(s.tbody + "x", s.tables, s.ops, before));
+  OK(contains(refused(s.tbody.substr(0, s.tbody.size() - 1), s.tables, s.ops, before), "its header says"), "cut");
+  std::vector<syn::Ins> bare;
+  for (auto& x : s.ops) if (x.op != syn::WITNESS_APPEND) bare.push_back(x);
+  OK(contains(refused(s.tbody, s.tables, bare, before), "no witnesses in its segment"), refused(s.tbody, s.tables, bare, before));
+  // A column with a byte too many: its last column one byte longer, and the header saying so.
+  {
+    rec::In hd(s.tbody);
+    const uint64_t n = hd.u();
+    std::vector<std::pair<uint64_t, uint64_t>> cols;
+    for (uint64_t i = 0; i < n; i++) { const uint64_t id = hd.u(), len = hd.u(); cols.push_back({id, len}); }
+    rec::Out o;
+    o.u(n);
+    for (size_t i = 0; i < cols.size(); i++) { o.u(cols[i].first); o.u(cols[i].second + (i + 1 == cols.size())); }
+    const std::string longer = o.b + s.tbody.substr(hd.i) + std::string(1, '\0');
+    OK(contains(refused(longer, s.tables, s.ops, before), "unread"), refused(longer, s.tables, s.ops, before));
+  }
+  // A format 5 program still reads, and grows in format 5: each commit appended is the bytes of format 5's whole program.
+  size_t cut = demo().size() / 2;  // a commit's first version
+  while (cut < demo().size() && demo()[cut].commit == demo()[cut - 1].commit) cut++;
+  const syn::Grower head5 = syn::compile(std::vector<mm::Version>(demo().begin(), demo().begin() + (long)cut), o5);
+  syn::Grower g5;
+  size_t added = 0;
+  OK(syn::grow(g5, head5.wire, std::vector<mm::Version>(demo().begin() + (long)cut, demo().end()), o5, added, why), why);
+  OK(g5.wire == w5, "format 5 grown by the rest of the demo is format 5's whole program: " + std::to_string(g5.wire.size()) + " vs " + std::to_string(w5.size()));
+  const syn::Grower head6 = syn::compile(std::vector<mm::Version>(demo().begin(), demo().begin() + (long)cut), syn::Opt());
+  syn::Grower g6;
+  OK(syn::grow(g6, head6.wire, std::vector<mm::Version>(demo().begin() + (long)cut, demo().end()), syn::Opt(), added, why), why);
+  OK(g6.wire == w6, "and format 6's: " + std::to_string(g6.wire.size()) + " vs " + std::to_string(w6.size()));
+  // Assembled back: the same bytes.
+  std::string text, back;
+  OK(syn::disassemble(w6, text, why) && syn::assemble(text, back, why), why);
+  OK(back == w6, "its assembly gives back its bytes");
 }
 }  // namespace synaptic_test
