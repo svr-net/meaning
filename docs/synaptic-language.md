@@ -188,9 +188,9 @@ So an edited relation's sign, a confidence that doesn't sum, or a dropped entity
 | | Named text | Raw text (`--raw`) | Blades | Program |
 |---|---|---|---|---|
 | Demo (16 commits) | 163,670 B | 158,642 B (−3.1%) | 212 (184 led by a named vector, 24 scalar, 4 rule terms) | same bytes back |
-| 8 long FineWeb-Edu | 4,220,455 B in 37,724 lines | 4,109,895 B (−2.6%) | 4,383, checked against 8 statement tables | 358,305 B, same bytes back |
+| 8 long FineWeb-Edu | 4,220,455 B in 37,724 lines | 4,109,895 B (−2.6%) | 4,383 (2,834 led by a named vector, 1,535 scalar, 14 rule terms), checked against 8 statement tables | 358,305 B, same bytes back |
 
-The names cost about 3% of the text, because an id written once in `BASIS` is written again in each blade. Assembling the long documents' text, with every geometric check, takes 254 ms in the engine.
+The names cost about 3% of the text, because an id written once in `BASIS` is written again in each blade. No term of either needed a vector by number or the raw form. Assembling the long documents' text, with every geometric check, takes 254 ms in the engine (313 ms in a run beside the store suite).
 
 ### Split loading, measured (step 2)
 
