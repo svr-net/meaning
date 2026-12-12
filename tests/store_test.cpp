@@ -1078,7 +1078,7 @@ TEST("store: long FineWeb-Edu documents: stored as one program smaller than a 1.
   rm(d); rm(e); rm(f); rm(g); rm(h);
   std::remove((x + ".synprog").c_str());
 }
-TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, demo, codecs") {
+TEST("store: meaning-cli synprog: export grows with the branch (the earlier file its start), import, inspect, run, verify, disasm and asm, demo, codecs") {
   const std::string d = tmp("meaning-sync-"), e = tmp("meaning-sync2-"), file = d + "-prog.synprog", file2 = d + "-prog2.synprog";
   auto C = [&](const std::string& repo, std::vector<std::string> a, const std::string& in = "") { a.insert(a.begin(), {"--repo", repo}); return cli_(a, in); };
   const auto demo = demo_ingest();
@@ -1099,6 +1099,25 @@ TEST("store: meaning-cli synprog: export grows with the branch (the earlier file
   OK(D(parse(ru.out), "modes.1.dispatch.chunks") > 1, "a small cap: several chunks");
   EQN(C(d, {"synprog", "verify", file2}).rc, 0);
   EQN(C(d, {"synprog", "parity", file2}).rc, 0);
+  // The store's program as text (.syna) and back: the exported bytes again, from a file or stdin; bad text refused at its line.
+  const std::string syna = d + "-prog.syna", back = d + "-back.synprog";
+  Cli da = C(d, {"synprog", "disasm", file2, syna});
+  EQN(da.rc, 0, da.err);
+  std::string text;
+  OK(cli::read_file(syna, text));
+  OK(starts(text, "; synaptic assembly") && contains(text, "\n.program format=4 profile=synaptic-compact deflate=true ") && contains(text, " derived=materialize "), text.substr(0, 300));
+  EQS(C(d, {"synprog", "disasm", file2}).out, text);
+  Cli as = C(d, {"synprog", "asm", syna, back});
+  EQN(as.rc, 0, as.err);
+  OK(contains(as.out, "wrote " + std::to_string(after.size()) + " bytes to " + back), as.out);
+  std::string rt;
+  OK(cli::read_file(back, rt) && rt == after, "asm gives back the exported bytes");
+  OK(C(d, {"synprog", "asm", "-"}, text).out == after, "asm from stdin to stdout");
+  Cli bad = C(d, {"synprog", "asm", "-"}, text.substr(0, text.find(".segment")) + "  META \"a\" \"b\"\n");
+  EQN(bad.rc, 1);
+  OK(contains(bad.err, "line 3: an op before the first .segment"), bad.err);
+  EQN(C(d, {"synprog", "disasm"}).rc, 2);
+  std::remove(syna.c_str()); std::remove(back.c_str());
   EQN(D(parse(C(e, {"synprog", "import", file}).out), "imported"), 12);
   EQN(C(e, {"synprog", "verify", file2}).rc, 1);  // the branch lacks its last segments
   EQN(D(parse(C(e, {"synprog", "import", file2}).out), "imported"), demo.size() - 12);

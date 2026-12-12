@@ -1,6 +1,6 @@
 # Synaptic: smaller programs, and a language that compiles to them (exploration)
 
-Status: an exploration, not a plan of record. Nothing here is built. Numbers are measured on the 2.0 branch at 2ea0c8f, with the same 8 long and 20 shorter FineWeb-Edu documents the suites use.
+Status: an exploration, not a plan of record. Step 1 (assembly) is built; nothing else here is. Numbers are measured on the 2.0 branch at 2ea0c8f, with the same 8 long and 20 shorter FineWeb-Edu documents the suites use.
 
 ## 1. Why a program is about the size of its text
 
@@ -90,7 +90,7 @@ What's missing:
 | Layer | File | Exists | Role |
 |---|---|---|---|
 | Binary | `.synprog` | yes | what the store keeps and the runtime loads |
-| Assembly | `.syna` | printed only | one op per line; the assembler round-trips it byte for byte |
+| Assembly | `.syna` | yes (step 1) | one op per line; the assembler round-trips it byte for byte |
 | Source | `.syn` | no | declarative: entities, statements, relations, rules, budgets, what-ifs, questions |
 
 ### A sketch of `.syn`
@@ -150,7 +150,7 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 - **Smaller programs** for structured knowledge (section 1, lever 2).
 
 ### Steps, smallest first
-1. **Assembly.** Print a whole program as `.syna` and read it back byte for byte (`synprog disasm` / `synprog asm`). Test: every program the suites compile round-trips. This makes the format debuggable and diffable at no risk.
+1. **Assembly** (done). `meaning-cli synprog disasm` prints a whole program as `.syna`, and `synprog asm` writes it back to the same bytes; the engine ops are `synprog.disasm` and `synprog.asm`. The assembled program is read and checked as any program is, and an operand the wire can't hold is refused at its line. Tested over the demo in every codec and with branches, formats 1 to 3, undeflated, stress, a store's own program and the 8 long FineWeb-Edu documents.
 2. **Split loading.** Store each commit's statement tables in their own blob, so load and run reads only the circuits. Measure the load path's bytes and time.
 3. **Leaner tables.** Drop what the witness ledgers hold, write the tables as typed columns, and decide the hash width (48 bits is the narrowest safe at the 1 GiB scale). Target from section 1: about 0.8× the text on long prose.
 4. **`.syn` for what people already write:** rules, budgets, what-ifs and questions. The page's builder and the CLI emit and compile it.

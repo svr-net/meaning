@@ -94,7 +94,7 @@ TEST("large: every long record's analysis: read lexeme for lexeme, every stateme
   printf("  %zu statements and relations, %zu bounds\n", statements, bounds);
 }
 
-TEST("large: the synaptic program over all eight keeps no text, in under a third of its records' JSON: each source a register, its blades and its statement table") {
+TEST("large: the synaptic program over all eight keeps no text, in under a third of its records' JSON: each source a register, its blades and its statement table; its assembly gives back its bytes") {
   if (!present()) return;
   const std::string w = syn::compile(versions(), syn::Opt()).wire;
   syn::Shape sh;
@@ -111,6 +111,10 @@ TEST("large: the synaptic program over all eight keeps no text, in under a third
   OK(sh.c.singles > 1000 && sh.c.implied_lanes > 1000 && sh.c.implied_blades > 1000 && sh.c.list_refs > 100,
      std::to_string(sh.c.singles) + " single-witness records, " + std::to_string(sh.c.implied_lanes) + " implied lanes, " + std::to_string(sh.c.implied_blades) + " implied blades, " + std::to_string(sh.c.list_refs) + " interned entity lists named again");
   printf("  synaptic: %zu bytes (%.3f of the text, %.3f of the records' %zu bytes of JSON)\n", w.size(), (double)w.size() / raw_bytes(), (double)w.size() / records, records);
+  std::string text, back;
+  OK(syn::disassemble(w, text, why), why);
+  OK(syn::assemble(text, back, why) && back == w, why.empty() ? std::to_string(back.size()) + " bytes back for " + std::to_string(w.size()) : why);
+  printf("  assembly: %zu bytes of text in %zu lines, assembled to the same %zu bytes\n", text.size(), (size_t)std::count(text.begin(), text.end(), '\n'), back.size());
   printf("# fineweb-large synaptic digest: %s\n", mm::hex16(mm::fnv(w)).c_str());
 }
 

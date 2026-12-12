@@ -57,6 +57,7 @@ const char* kUsage =
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
     "          synprog export [--at V] [--shard K] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
+    "          synprog disasm FILE [OUT] | synprog asm FILE [OUT]\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
     "          ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N] [FILE...|-]\n";
@@ -155,6 +156,20 @@ int synprog(const std::vector<std::string>& a, const std::function<std::string()
     const char* r = store_import_end();
     if (!r) { err = store_error(); return 1; }
     out = std::string(r) + "\n";
+    return 0;
+  }
+  // The program as text (.syna) and back: disasm reads a program (bytes, base64 or an envelope), asm its assembly; each
+  // writes to OUT, or to stdout.
+  if ((sub == "disasm" || sub == "asm") && (pos.size() == 1 || pos.size() == 2)) {
+    std::string data, result, why;
+    if (!read_program(pos[0], data)) return 1;
+    if (sub == "disasm") {
+      std::string wire;
+      if (!syn::read_any(data, wire, why) || !syn::disassemble(wire, result, why)) { err = pos[0] + ": " + why; return 1; }
+    } else if (!syn::assemble(data, result, why)) { err = pos[0] + ": " + why; return 1; }
+    if (pos.size() == 1) { out = result; return 0; }
+    if (!write_file(pos[1], result)) { err = "cannot write " + pos[1]; return 1; }
+    out = "wrote " + std::to_string(result.size()) + " bytes to " + pos[1] + (sub == "asm" ? " (digest " + syn::hex16(syn::program_digest(result)) + ")" : std::string()) + "\n";
     return 0;
   }
   if ((sub == "inspect" || sub == "verify") && pos.size() == 1) {

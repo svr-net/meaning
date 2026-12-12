@@ -8,10 +8,11 @@
 - **The store keeps only the program.** A branch's tree is its program, in shards, and the shards' directory, nothing else: `synprog/header` and one `synprog/NNNNNNNN.seg` per commit for shard 0, `synprog/s000k/` for shard k, `synprog/index/` for the directory. The directory's runs form a SHA-256 chain over every shard, optionally signed with Ed25519, and every shard read is checked against it. Beside the branches, `refs/meaning/native` keeps each shard's compiler as a native image, sealed to the chain and to the repository, so a write loads it instead of replaying the shard, and the reasoner's knowledge as of each branch head, so `reasonLoad` adds only the runs after it (derived from the programs, and passed over when missing). `put` and `ingest` analyse the text in memory, compile it into the commit's segment and drop it. A version is named by an id fixed before its segment is compiled, which the commit's message carries (`version: <id>`). `get` and `list` give each source's register with its statement table; `reasonLoad` builds the reasoner's knowledge from the tables. A merge compiles the branch's registers onto HEAD's program without text. A program moves between stores whole (`synprog export`, `import`): a new store gets the same git commits. `migrate` compiles a 1.x store's history into a program and keeps its commit ids as version ids. Snapshots, re-analysis, `source` and the store's capsules are gone. See [git repo store](#git-repo-store-libgit2-in-webassembly).
 - **Compiles that keep up with the store.** Versions compile in parallel batches on lock-free actor kernels (compare-exchange and spin-wait only), a write resumes its shard from the compiler's native image instead of replaying it, and a commit's reasoning goes on from the last commit's: meaning groups and lanes that did not change are carried over, and the conflict scan compares again only the buckets the commit touched. A put on FineWeb-Edu page 0 (405k statements in one shard) takes 16–18 s from the image; replaying the shard takes 54–134 s.
 
-Since 2.0.0, not yet released: capsules and the remaining text APIs are removed (phase 4 of [docs/2.0.md](docs/2.0.md)).
+Since 2.0.0, not yet released: capsules and the remaining text APIs are removed (phase 4 of [docs/2.0.md](docs/2.0.md)), and a program has an assembly (step 1 of [docs/synaptic-language.md](docs/synaptic-language.md)).
 - **No capsules.** `src/capsule.cpp` is now `src/record.cpp`: the record's analysis that a register and its circuit are made from (SHA-1, exact decimals, the sparse multivector). The `capsule.*` ops, `meaning-cli capsules`, `capsule-check`, `verify-capsules` and `rehydrate`, `ingest --out` and the `capsules` QPU circuit are gone, and `ingest` writes only into the store. JSON answers say `sources` and `statements` where they said capsules: `dispatch.sources`, `max_abs_err.source_energies`, a program's `sources`, `plan.statements`, a trace's `statement` and `status.pipeline.statements`.
 - **No lossless-full.** Every program is synaptic-compact. A lossless-full program (profile 0) is refused in every format, and so is `synprog.compile` with `"profile": "lossless-full"`. Its ops (`SRC`, `REC`) and its derived segments are removed. Formats 1 to 3 of synaptic-compact are still read.
 - **Citations by register.** Findings cite the statement's register: its source's SHA-1, its section, line, offset, length and span hash, and whether the register states the statement as the knowledge holds it (`verified`); without a store, the demo program's registers. A program's own citations (`synprog.cite`, the reasoner strip) carry no text. `synprog.demo` measures the program against its records as JSON (`savings_vs_records_pct`): 20,891 B against 53,793 B over the demo, 61.2% smaller.
+- **Assembly (`.syna`).** `meaning-cli synprog disasm` prints a program as text: its header, then every segment's ops one per line with every operand in full. `synprog asm` writes the text back to the same bytes, and checks the result as any program is read. An edit the wire can't hold is refused at its line. See [Assembly](#assembly-syna).
 
 1.5.0 made synaptic programs smaller, added streaming ingest into capsules and into the git store, and ran the engine's parallel passes as fused kernel launches:
 - **Synaptic program format 2.** A lossless-full program stores only each commit's sources and rebuilds everything else from them, so it is smaller than the `.mmprog` of the same branch.
@@ -190,6 +191,7 @@ meaning-cli branch slow && meaning-cli --branch slow put metrics m.csv && meanin
 meaning-cli reason rule_violations          # any reasoner op over the branch's knowledge (args as separate words)
 meaning-cli --workspace inference ask "Which cached state is still valid after the upgrade?"
 meaning-cli synprog inspect prog.synprog | synprog verify prog.synprog | synprog run all prog.synprog
+meaning-cli synprog disasm prog.synprog prog.syna && meaning-cli synprog asm prog.syna back.synprog   # the program as text, and back to the same bytes
 meaning-cli qpu '{"circuit":"pow2_phase","n":12,"alpha":"1365"}' && meaning-cli qpu-bench
 meaning-cli ingest --index index.jsonl big.txt   # a document streamed into the branch's program, part by part (see Streaming ingest)
 meaning-cli ingest --rows .cache/fineweb-xl/page-00000.json   # a datasets-server answer, each row a document
@@ -391,6 +393,29 @@ Earlier segments are never rewritten: appending a commit adds bytes at the end, 
 
 The reader refuses each failure with its reason: a bad magic or version, an unknown profile, flags or codec bits, a codec its profile does not take, a truncation, a damaged header or segment (a damaged byte is a checksum mismatch, whichever byte it is), a chain digest that does not match (it starts from the header's, so a header naming other options does not fit the bodies), an op it cannot parse, a record or op the codec does not allow (a single-witness record under `group_all`, a stored fuse where fuses are rebuilt, a frame under `drop_frames`), or a lane naming a circuit the program has not written.
 
+### Assembly (.syna)
+A program's assembly is its header and each segment's ops as the segment stores them, one op per line (`meaning-cli synprog disasm FILE [OUT]`, the engine op `synprog.disasm`):
+
+```
+; synaptic assembly: meaning-cli synprog asm writes it back to the same bytes
+.program format=4 profile=synaptic-compact deflate=true single_witness=compact_single_witness frames=intern_templates derived=materialize tables=interned
+.segment commit
+  DIFF_BASE "" "48626e4da7b6f82712c4f72dd415867ab3e1a9c6" 1797077289 1
+  META "release" "2.0.0"
+  GROUP_INIT register …
+  STMTS {"claims":[…],…}
+```
+
+- **Operands.** They follow the op's schema: a string is quoted as JSON, a number is decimal, a list is `["…", …]`. A kinded op names its kind (`GROUP_INIT source|entity|meaning|register`, `WITNESS_APPEND body|ref`, `SYN_FUSE lane|path`), and a statement table is its JSON to the end of the line.
+- **Values, not wire encodings.** The text holds the ops' own values. It has none of the wire's deltas, pool slots, registers or implied records: those are the codec's, which `.program` names.
+- **Assembling** (`synprog asm FILE [OUT]`, `synprog.asm`). The ops are written through the program's own writer, so a program's assembly gives back its bytes exactly. The result is then read as any program is: an edited op in a program that rebuilds its derived ops breaks its segment's digest and is refused. Each op must also read back as written, so a number past its field's width or an op the codec writes as another is refused at its line.
+- **Tested** over:
+  - the demo in every codec variant, with its branches;
+  - formats 1 to 3;
+  - undeflated programs and the stress preset;
+  - a store's own program, through the CLI;
+  - the 8 long FineWeb-Edu documents.
+
 ### Codec options (format 3)
 Four options, written in the header and kept for the life of the program: a program grows only with the options it was written with, and an append that asks for others is refused.
 - `single_witness`: `group_all` writes every meaning as a group (`GROUP_INIT` and its ledger). `compact_single_witness` writes a meaning with one witness as one record: its invariants, bounds and witness, with its blade, n_eff and (with rebuilt ops) its lane implied. A meaning with more witnesses, or one that a conflict, supersession, rule bound or lane fuse of the segment names, is written as a group. A later witness promotes the record to a group with an append-only delta: the next segment appends a `WITNESS_APPEND` to it, as to any group, and the record's bytes are never rewritten.
@@ -489,7 +514,7 @@ Growth on the demo is 220 to 1,513 B a commit after the first (2,427 B): 17,175 
 - **Store**: the program is the branch (see [git repo store](#git-repo-store-libgit2-in-webassembly)). `store_synprog_export(spec)` returns it as git holds it, at the head or `at` a version or commit, as the envelope `{"format":"meaning-synprog", "version", "head", "commit", "profile", "bytes", "digest", "telemetry", "program": base64}`; nothing is compiled.
 - **Import**: `store_import_begin`, `store_put_chunk`…, `store_import_end` take a program the store could have written (format 4, synaptic-compact, compiled in full, commit segments only) onto an empty branch or one whose program it extends. It is read and checked whole before anything is stored; each new segment becomes the commit a put or ingest of it writes, so the commits are the exporting store's. Importing again stores nothing, and a failure rolls the branch back. A lossless-full program, another codec, a 1.x snapshot and a program that is not the branch's are refused with their reasons.
 - **Reading without storing**: `store_synprog_read('inspect' | 'run:<mode>' | 'verify' | 'load')`. `verify` checks that the program's segments are the branch's first ones and runs parity.
-- **CLI**: `meaning-cli synprog export [--at V] [--json] [FILE]`, `import [FILE]`, `inspect FILE` (the header's codec too), `verify FILE`, `run MODE [--max-pipeline-bytes N] FILE`, `parity FILE`, `demo`, `stress [ENTITIES]` and `codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]` (every codec variant's bytes, ratios, records, round trip and parity, over text the reasoner compiles). Import is idempotent.
+- **CLI**: `meaning-cli synprog export [--at V] [--json] [FILE]`, `import [FILE]`, `inspect FILE` (the header's codec too), `verify FILE`, `run MODE [--max-pipeline-bytes N] FILE`, `parity FILE`, `disasm FILE [OUT]` and `asm FILE [OUT]` (the program as text and back, below), `demo`, `stress [ENTITIES]` and `codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]` (every codec variant's bytes, ratios, records, round trip and parity, over text the reasoner compiles). Import is idempotent.
 - **JS**: `store.exportProgram(spec)`, `store.importProgram(source)` and `store.program(op, source)` only move bytes.
 - **Page**:
   - *Store* and *QPU* have the synaptic panel: file choice (`.synprog`, base64 or the envelope), Export, Import or Open, Re-execute in any mode, Verify, and the telemetry with the meaning groups' details and the codec's records.

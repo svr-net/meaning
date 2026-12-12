@@ -1225,4 +1225,143 @@ TEST("synaptic: a merge compiles another program's registers onto a program, wit
   }
   OK(refused, why);
 }
+
+// ---------------------------------------------------------------- assembly (.syna)
+// A program's assembly, assembled: the same bytes; and the assembly of those bytes is the same text.
+void asm_round_trip(const std::string& w, const std::string& name) {
+  std::string text, back, again, why;
+  if (!syn::disassemble(w, text, why)) { OK(false, name + ": " + why); return; }
+  if (!syn::assemble(text, back, why)) { OK(false, name + ": " + why); return; }
+  OK(back == w, name + ": " + std::to_string(back.size()) + " bytes back for " + std::to_string(w.size()));
+  OK(syn::disassemble(back, again, why) && again == text, name + ": the same text again");
+}
+TEST("synaptic assembly: every program's text gives back its bytes: the demo's in every codec and with branches, formats 1 to 3, undeflated, stress") {
+  asm_round_trip(grown().wire, "the demo's program");
+  for (auto& vr : syn::variants()) {
+    syn::Grower g = syn::compile(demo(), codec_opt(vr.req));
+    syn::add_preset_branches(g);
+    asm_round_trip(g.wire, std::string(vr.name) + ", with the presets' branches");
+  }
+  syn::Opt f2c = codec_opt({0, syn::FR_INTERN, 0, 0});
+  f2c.version = 2;
+  asm_round_trip(syn::rechained(syn::compile(demo(), f2c).wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 2)), "format 2");
+  syn::Opt f1 = f2c;
+  f1.version = 1;
+  asm_round_trip(syn::rechained(syn::compile(demo(), f1).wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 1)), "format 1");
+  syn::Opt f3 = codec_opt({});
+  f3.version = 3;
+  const syn::Grower g3 = syn::compile(demo(), f3);
+  asm_round_trip(syn::rechained(g3.wire, syn::header(syn::COMPACT, syn::F_DEFLATE, 3, (uint8_t)g3.wire[7])), "format 3");
+  asm_round_trip(syn::undeflated(grown().wire), "undeflated");
+  syn::Opt so;
+  so.answers = false;
+  asm_round_trip(syn::compile(syn::stress_versions(300, 3), so).wire, "stress (300 entities, 3 commits)");
+}
+TEST("synaptic assembly: the text states the program; an edit is written and checked as any program is, and refused at its line when the wire cannot hold it") {
+  // Ops in full (materialize): an edited op is what the program holds.
+  const std::string w = syn::compile(demo(), codec_opt({-1, -1, 0, -1})).wire;
+  std::string text, why;
+  OK(syn::disassemble(w, text, why), why);
+  OK(starts(text, "; synaptic assembly"), text.substr(0, 80));
+  const std::string rel = std::string("META \"release\" \"") + kReleaseVersion + "\"";
+  for (const std::string& want : {std::string("\n.program format=4 profile=synaptic-compact deflate=true single_witness=compact_single_witness frames=intern_templates derived=materialize tables=interned\n"),
+                                  std::string("\n.segment commit\n"), std::string("\n  DIFF_BASE "), std::string("\n  GROUP_INIT register "), std::string("\n  GROUP_INIT meaning "),
+                                  std::string("\n  STMTS {"), "\n  " + rel + "\n", std::string("\n  LANE ")})
+    OK(contains(text, want), want);
+  const size_t lines = std::count(text.begin(), text.end(), '\n');
+  auto with = [&](const std::string& from, const std::string& to) { std::string t = text; const size_t at = t.find(from); return at == std::string::npos ? std::string() : t.replace(at, from.size(), to); };
+  // An edit: the program written holds it, reads and replays.
+  std::string edited, back;
+  edited = with(rel, "META \"release\" \"9.9.9\"");
+  OK(syn::assemble(edited, back, why), why);
+  OK(back != w && refusal(back).empty(), refusal(back));
+  syn::Shape sh;
+  OK(syn::shape_of(back, sh, why), why);
+  EQS(syn::meta_of(sh.st, "release"), "9.9.9");
+  // The same edit in a program that rebuilds its derived ops: its segment's digest of them no longer holds.
+  std::string rtext;
+  OK(syn::disassemble(grown().wire, rtext, why), why);
+  const size_t at = rtext.find(rel);
+  OK(at != std::string::npos);
+  rtext.replace(at, rel.size(), "META \"release\" \"9.9.9\"");
+  OK(!syn::assemble(rtext, back, why) && contains(why, "does not read"), why);
+  // Refused at their line, with what is wrong.
+  auto refused = [&](const std::string& t, const std::string& want) {
+    std::string b, y;
+    const bool ok = syn::assemble(t, b, y);
+    OK(!ok && contains(y, want), want + ": " + (ok ? std::string("assembled") : y));
+  };
+  refused(with("  META \"release\"", "  METAX \"release\""), "unknown op \"METAX\"");
+  refused(with(rel, "META \"release\""), "META: want a quoted string");
+  refused(with(rel, "META \"release\" \"x\" 1"), "META: more than its schema");
+  refused(with("GROUP_INIT register", "GROUP_INIT registry"), "GROUP_INIT: unknown kind \"registry\"");
+  refused(with("DIFF_BASE \"\"", "DIFF_BASE \"\\q\""), "DIFF_BASE: want a quoted string");
+  refused(with(".program ", ".segment commit\n.program "), "line 2: .segment before .program");
+  refused(with(".segment commit\n", ""), "line 3: an op before the first .segment");
+  refused(with(".segment commit\n", ".segments commit\n"), "unknown directive \".segments\"");
+  refused(with("deflate=true", "deflate=maybe"), "deflate=maybe is not one of its values");
+  refused(with(" tables=interned", ""), ".program without tables");
+  refused(with("format=4", "format=4 color=blue"), "unknown .program key color");
+  {  // a number past 64 bits
+    const size_t a = text.find("\n  DIFF_BASE ") + 1, e = text.find('\n', a);
+    syn::Ins x;
+    std::string y;
+    OK(syn::asmx::op_of(text.substr(a, e - a), x, y), y);
+    std::string line = text.substr(a, e - a);
+    const std::string t0 = " " + std::to_string(x.n[0]) + " ";
+    OK(line.find(t0) != std::string::npos, line);
+    line.replace(line.find(t0), t0.size(), " 99999999999999999999 ");
+    refused(text.substr(0, a) + line + text.substr(e), "DIFF_BASE: want a whole number, not \"99999999999999999999\"");
+  }
+  refused("; nothing\n", "no .program line");
+  // A number the wire holds in fewer bits than the text gives: refused at its line, not cut to fit.
+  {
+    std::string t = text, y;
+    bool found = false;
+    size_t a = 0, n = 0;
+    for (size_t e; !found && (e = t.find('\n', a)) != std::string::npos; a = e + 1, n++) {
+      const std::string line = t.substr(a, e - a);
+      if (line.compare(0, 22, "  WITNESS_APPEND body ") != 0) continue;
+      syn::Ins x;
+      OK(syn::asmx::op_of(line, x, y), y);
+      x.n[6] += (int64_t)1 << 33;  // its span's FNV-1a 32: four bytes on the wire
+      std::string l2 = "  ";
+      OK(syn::asmx::line_of(x, l2, y), y);
+      t.replace(a, e - a, l2);
+      refused(t, "line " + std::to_string(n + 1) + ": WITNESS_APPEND does not read back as written");
+      found = true;
+    }
+    OK(found, "a witness to edit");
+  }
+  // Any op line taken out: assembled and read, or refused; never anything else.
+  size_t taken = 0, assembled = 0, replayed = 0;
+  std::string t, b, y;
+  for (size_t a = 0, n = 0; n < lines && taken < 160; n++) {
+    const size_t e = text.find('\n', a);
+    if (e == std::string::npos) break;
+    if (text.compare(a, 2, "  ") == 0 && n % 3 == 0) {
+      t = text.substr(0, a) + text.substr(e + 1);
+      if (syn::assemble(t, b, y)) { assembled++; replayed += refusal(b).empty(); }
+      taken++;
+    }
+    a = e + 1;
+  }
+  OK(taken >= 100, std::to_string(taken) + " lines taken out");
+  printf("  assembly: %zu lines; %zu op lines taken out, one at a time: %zu refused by the assembler, %zu assembled (%zu of them replay, %zu refused by the replay)\n", lines,
+         taken, taken - assembled, assembled, replayed, assembled - replayed);
+}
+TEST("synaptic assembly: synprog.disasm and synprog.asm: the program's text and back, as the page and meaning.js call them") {
+  const std::string env = reason_impl("synprog.compile", R"({"source":"demo","branches":false})");
+  const J e = parse(env);
+  const J d = parse(reason_impl("synprog.disasm", env));
+  OK(at(d, "error").t != 's', js(d).substr(0, 300));
+  OK(D(d, "lines") > 1000 && D(d, "bytes") > 10000, js(at(d, "lines")));
+  const J a = parse(reason_impl("synprog.asm", S(d, "assembly")));
+  EQS(S(a, "format"), "meaning-synprog");
+  EQS(S(a, "program"), S(e, "program"));
+  const J bad = parse(reason_impl("synprog.asm", ".program format=4\n"));
+  OK(contains(S(bad, "error"), "line 1: .program without profile"), js(bad));
+  const J notprog = parse(reason_impl("synprog.disasm", "not a program"));
+  OK(at(notprog, "error").t == 's', js(notprog));
+}
 }  // namespace synaptic_test

@@ -5358,6 +5358,327 @@ bool reencode(const std::string& wire, std::string& out, std::string& why) {
   return true;
 }
 
+// ---------------------------------------------------------------- assembly (.syna): a program as text
+// A program's assembly is its header and each segment's ops as the segment stores them, one op per line, every operand in
+// full:
+//   ; comment
+//   .program format=4 profile=synaptic-compact deflate=true single_witness=… frames=… derived=… tables=…
+//   .segment commit                     (or branch)
+//     DIFF_BASE "" "48626e4d…" 1797077289 1
+//     GROUP_INIT meaning "…" …           (a kinded op names its kind: source, entity, meaning, register; body, ref; lane, path)
+//     STMTS {"claims":[…],…}             (a statement table: its JSON to the end of the line, or a quoted string)
+// Operands follow the op's schema: a string quoted as JSON, a number in decimal, a list as ["…",…]. They are the ops' own
+// values, not the wire's deltas, pool slots or implied records: assembling the text writes them through the program's own
+// writer (the codec in .program), so a program's assembly gives back its bytes exactly, and the program assembled is read
+// and checked as any program is (a hand-edited op is refused for what the reader refuses).
+namespace asmx {
+// An operand's place in an Ins: 0 a string, 1 a number, 2 a list (its count among the numbers, its strings among the
+// strings), 3 the op's bytes.
+int operand_class(char c) {
+  switch (c) {
+    case 's': case 'x': case 'G': case 'C': case 'P': case 'h': case '8': case 'D': case 'c': return 0;
+    case 'L': case 'E': return 2;
+    case 'R': return 3;
+    default: return 1;
+  }
+}
+const char* kind_name(uint8_t op, int64_t k) {
+  if (op == GROUP_INIT) return k == G_SOURCE ? "source" : k == G_ENTITY ? "entity" : k == G_MEANING ? "meaning" : k == G_REGISTER ? "register" : nullptr;
+  if (op == WITNESS_APPEND) return k == W_BODY ? "body" : k == W_REF ? "ref" : nullptr;
+  if (op == SYN_FUSE) return k == F_LANE ? "lane" : k == F_PATH ? "path" : nullptr;
+  return nullptr;
+}
+bool kind_of(uint8_t op, const std::string& name, int64_t& k) {
+  for (int64_t c : {0, 1, 2, 5})  // every kind's value (GROUP_INIT's; WITNESS_APPEND's and SYN_FUSE's are 0 and 1)
+    if (const char* n = kind_name(op, c)) if (name == n) { k = c; return true; }
+  return false;
+}
+// A statement table on its line: its JSON as it is when it is one line of JSON text, else quoted.
+std::string bytes_text(const std::string& b) {
+  const bool raw = !b.empty() && (b[0] == '{' || b[0] == '[') && b.find_first_of("\r\n") == std::string::npos;
+  return raw ? b : jquote(b);
+}
+bool line_of(const Ins& x, std::string& o, std::string& why) {
+  const OpDef* d = def_of(x.op);
+  if (!d) { why = "unknown op 0x" + hex16(x.op).substr(14); return false; }
+  o += d->name;
+  size_t si = 0, ni = 0;
+  bool bytes = false;
+  auto walk = [&](const char* p) {
+    for (; *p; p++) {
+      switch (operand_class(*p)) {
+        case 0: if (si >= x.s.size()) return false; o += ' '; o += jquote(x.s[si++]); break;
+        case 1: if (ni >= x.n.size()) return false; o += ' '; o += std::to_string(x.n[ni++]); break;
+        case 2: {
+          if (ni >= x.n.size()) return false;
+          const int64_t k = x.n[ni++];
+          if (k < 0 || si + (size_t)k > x.s.size()) return false;
+          o += " [";
+          for (int64_t j = 0; j < k; j++) { if (j) o += ','; o += jquote(x.s[si++]); }
+          o += ']';
+          break;
+        }
+        default: o += ' '; o += bytes_text(x.b); bytes = true;
+      }
+    }
+    return true;
+  };
+  bool ok;
+  if (kinded(x.op)) {
+    const char* ks = x.n.empty() ? nullptr : kind_schema(x.op, x.n[0]);
+    if (ks) { const char* kn = kind_name(x.op, x.n[0]); o += ' '; o += kn ? kn : std::to_string(x.n[0]); ni = 1; }
+    ok = ks && walk(ks);
+  } else ok = walk(d->schema);
+  if (!ok || si != x.s.size() || ni != x.n.size() || (!bytes && !x.b.empty())) { why = std::string(d->name) + ": its operands are not its schema's"; return false; }
+  return true;
+}
+// A JSON string at t[i] (i at its opening quote) into out; i past its closing quote.
+bool unquote(const std::string& t, size_t& i, std::string& out) {
+  if (i >= t.size() || t[i] != '"') return false;
+  out.clear();
+  for (i++; i < t.size(); i++) {
+    const char c = t[i];
+    if (c == '"') { i++; return true; }
+    if (c != '\\') { out += c; continue; }
+    if (++i >= t.size()) return false;
+    switch (t[i]) {
+      case '"': out += '"'; break;
+      case '\\': out += '\\'; break;
+      case '/': out += '/'; break;
+      case 'n': out += '\n'; break;
+      case 'r': out += '\r'; break;
+      case 't': out += '\t'; break;
+      case 'b': out += '\b'; break;
+      case 'f': out += '\f'; break;
+      case 'u': {
+        auto hex4 = [&](size_t at, uint32_t& v) {
+          if (at + 4 > t.size()) return false;
+          v = 0;
+          for (size_t k = at; k < at + 4; k++) {
+            const char h = t[k];
+            v = v * 16 + (uint32_t)(h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : 99);
+            if (v >= 0x10000) return false;
+          }
+          return true;
+        };
+        uint32_t cp;
+        if (!hex4(i + 1, cp)) return false;
+        i += 4;
+        if (cp >= 0xd800 && cp < 0xdc00) {  // a surrogate pair
+          uint32_t lo;
+          if (i + 2 >= t.size() || t[i + 1] != '\\' || t[i + 2] != 'u' || !hex4(i + 3, lo) || lo < 0xdc00 || lo >= 0xe000) return false;
+          i += 6;
+          cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+        }
+        if (cp < 0x80) out += (char)cp;
+        else if (cp < 0x800) { out += (char)(0xc0 | cp >> 6); out += (char)(0x80 | (cp & 0x3f)); }
+        else if (cp < 0x10000) { out += (char)(0xe0 | cp >> 12); out += (char)(0x80 | (cp >> 6 & 0x3f)); out += (char)(0x80 | (cp & 0x3f)); }
+        else { out += (char)(0xf0 | cp >> 18); out += (char)(0x80 | (cp >> 12 & 0x3f)); out += (char)(0x80 | (cp >> 6 & 0x3f)); out += (char)(0x80 | (cp & 0x3f)); }
+        break;
+      }
+      default: return false;
+    }
+  }
+  return false;
+}
+// One op's line (its indentation skipped) into x.
+bool op_of(const std::string& t, Ins& x, std::string& why) {
+  static actor::Lazy<const std::unordered_map<std::string, uint8_t>> names_;
+  const auto& names = names_([] { std::unordered_map<std::string, uint8_t> m; for (auto& d : kOps) m[d.name] = d.op; return m; });
+  size_t i = 0;
+  auto space = [&] { while (i < t.size() && (t[i] == ' ' || t[i] == '\t')) i++; };
+  auto word = [&] { const size_t a = i; while (i < t.size() && t[i] != ' ' && t[i] != '\t' && t[i] != '[' && t[i] != '"') i++; return t.substr(a, i - a); };
+  space();
+  const std::string name = word();
+  auto it = names.find(name);
+  if (it == names.end()) { why = "unknown op " + jquote(name); return false; }
+  x = Ins();
+  x.op = it->second;
+  const OpDef* d = def_of(x.op);
+  auto operand = [&](char c) {
+    space();
+    switch (operand_class(c)) {
+      case 0: {
+        std::string s;
+        if (!unquote(t, i, s)) { why = std::string(d->name) + ": want a quoted string at column " + std::to_string(i + 1); return false; }
+        x.s.push_back(std::move(s));
+        return true;
+      }
+      case 1: {
+        const std::string w = word();
+        // A whole number that fits 64 bits: digits after an optional sign, at most 19 of them, read without overflow.
+        const size_t d0 = !w.empty() && w[0] == '-' ? 1 : 0;
+        bool digits = w.size() > d0 && w.size() - d0 <= 19 && w.find_first_not_of("0123456789", d0) == std::string::npos;
+        const long long v = digits ? strtoll(w.c_str(), nullptr, 10) : 0;
+        digits = digits && std::to_string(v) == (w.size() > d0 + 1 && w[d0] == '0' ? std::string() : w);
+        if (!digits) { why = std::string(d->name) + ": want a whole number, not " + jquote(w); return false; }
+        x.n.push_back(v);
+        return true;
+      }
+      case 2: {
+        if (i >= t.size() || t[i] != '[') { why = std::string(d->name) + ": want a list [\"…\", …] at column " + std::to_string(i + 1); return false; }
+        i++;
+        int64_t k = 0;
+        for (space(); i < t.size() && t[i] != ']'; k++) {
+          if (k) { if (t[i] != ',') { why = std::string(d->name) + ": want , or ] in a list at column " + std::to_string(i + 1); return false; } i++; space(); }
+          std::string s;
+          if (!unquote(t, i, s)) { why = std::string(d->name) + ": want a quoted string in a list at column " + std::to_string(i + 1); return false; }
+          x.s.push_back(std::move(s));
+          space();
+        }
+        if (i >= t.size()) { why = std::string(d->name) + ": a list without its ]"; return false; }
+        i++;
+        x.n.push_back(k);
+        return true;
+      }
+      default:
+        if (i < t.size() && t[i] == '"') {
+          if (!unquote(t, i, x.b)) { why = std::string(d->name) + ": a bad quoted string at column " + std::to_string(i + 1); return false; }
+          return true;
+        }
+        x.b = t.substr(i);  // its JSON, to the end of the line
+        i = t.size();
+        return true;
+    }
+  };
+  const char* p = d->schema;
+  if (kinded(x.op)) {
+    space();
+    const std::string k = word();
+    int64_t kind = 0;
+    if (!kind_of(x.op, k, kind)) {
+      char* e = nullptr;
+      kind = k.empty() ? -1 : strtoll(k.c_str(), &e, 10);
+      if (k.empty() || *e) { why = std::string(d->name) + ": unknown kind " + jquote(k); return false; }
+    }
+    x.n.push_back(kind);
+    p = kind_schema(x.op, kind);
+    if (!p) { why = std::string(d->name) + ": unknown kind " + k; return false; }
+  }
+  for (; *p; p++) if (!operand(*p)) return false;
+  space();
+  if (i < t.size()) { why = std::string(d->name) + ": more than its schema at column " + std::to_string(i + 1) + ": " + jquote(t.substr(i, 40)); return false; }
+  return true;
+}
+const char* frames_names[] = {"intern_templates", "keep_frames", "drop_frames"};  // by FR_*
+}  // namespace asmx
+
+// A program's assembly: its header and every segment's stored ops (checked as the reader checks any program first).
+bool disassemble(const std::string& wire, std::string& text, std::string& why) {
+  Container c;
+  if (!unframe(wire, c, why)) return false;
+  text = "; synaptic assembly: meaning-cli synprog asm writes it back to the same bytes\n";
+  text += ".program format=" + std::to_string(c.version) + " profile=" + profile_name(c.profile) + " deflate=" + (c.flags & F_DEFLATE ? "true" : "false") +
+          " single_witness=" + (c.codec.single ? "compact_single_witness" : "group_all") + " frames=" + asmx::frames_names[c.codec.frames] +
+          " derived=" + (c.codec.rebuild ? "rebuild" : "materialize") + " tables=" + (c.codec.tables ? "interned" : "inline") + "\n";
+  for (auto& s : c.segs) {
+    text += s.kind == SEG_BRANCH ? ".segment branch\n" : ".segment commit\n";
+    for (auto& x : stored_ops(s)) {
+      text += "  ";
+      if (!asmx::line_of(x, text, why)) { why = "segment " + std::to_string(&s - c.segs.data() + 1) + ": " + why; return false; }
+      text += '\n';
+    }
+  }
+  return true;
+}
+// The program an assembly states: its ops written with its codec, then read and checked as any program is.
+bool assemble(const std::string& text, std::string& wire, std::string& why) {
+  Container c;
+  int flags = 0;
+  bool program = false;
+  std::vector<std::pair<int, std::vector<Ins>>> segs;
+  std::vector<std::vector<size_t>> lines;  // each op's line
+  size_t ln = 0;
+  for (size_t a = 0; a <= text.size();) {
+    size_t e = text.find('\n', a);
+    if (e == std::string::npos) e = text.size();
+    std::string line = text.substr(a, e - a);
+    a = e + 1;
+    ln++;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const size_t f = line.find_first_not_of(" \t");
+    if (f == std::string::npos || line[f] == ';') { if (e == text.size()) break; continue; }
+    const std::string at = "line " + std::to_string(ln) + ": ";
+    if (line.compare(f, 9, ".program ") == 0) {
+      if (program) { why = at + "a second .program"; return false; }
+      program = true;
+      std::map<std::string, std::string> kv;
+      std::vector<std::string> words;
+      for (size_t b = f + 9; b < line.size();) {
+        const size_t s = line.find_first_not_of(" \t", b);
+        if (s == std::string::npos) break;
+        const size_t t = std::min(line.find_first_of(" \t", s), line.size());
+        words.push_back(line.substr(s, t - s));
+        b = t;
+      }
+      for (const std::string& w : words) {
+        const size_t eq = w.find('=');
+        if (eq == std::string::npos || !kv.emplace(w.substr(0, eq), w.substr(eq + 1)).second) { why = at + "want key=value once each, not " + jquote(w); return false; }
+      }
+      auto take = [&](const std::string& k, std::initializer_list<const char*> vals, int& out) {
+        auto it = kv.find(k);
+        if (it == kv.end()) { why = at + ".program without " + k; return false; }
+        int i = 0;
+        for (const char* v : vals) { if (it->second == v) { out = i; kv.erase(it); return true; } i++; }
+        why = at + k + "=" + it->second + " is not one of its values";
+        return false;
+      };
+      int version = 0, profile = 0, deflate = 0, single = 0, frames = 0, rebuild = 0, tables = 0;
+      if (!take("format", {"1", "2", "3", "4"}, version) || !take("profile", {"synaptic-compact"}, profile) || !take("deflate", {"false", "true"}, deflate) ||
+          !take("single_witness", {"group_all", "compact_single_witness"}, single) || !take("frames", {"intern_templates", "keep_frames", "drop_frames"}, frames) ||
+          !take("derived", {"materialize", "rebuild"}, rebuild) || !take("tables", {"inline", "interned"}, tables))
+        return false;
+      if (!kv.empty()) { why = at + "unknown .program key " + kv.begin()->first; return false; }
+      if (version + 1 > kVersion) { why = at + "format " + std::to_string(version + 1) + " is newer than this build writes"; return false; }
+      c.version = version + 1;
+      c.profile = COMPACT;
+      flags = deflate ? F_DEFLATE : 0;
+      c.codec.single = single; c.codec.frames = frames; c.codec.rebuild = rebuild; c.codec.tables = tables;
+      if (c.version < 3 && c.codec != implied_codec()) { why = at + "a format " + std::to_string(c.version) + " program's codec is implied: " + codec_json(implied_codec()); return false; }
+      continue;
+    }
+    if (line.compare(f, 9, ".segment ") == 0) {
+      if (!program) { why = at + ".segment before .program"; return false; }
+      std::string k = line.substr(f + 9);
+      while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
+      if (k != "commit" && k != "branch") { why = at + "a segment is a commit or a branch, not " + jquote(k); return false; }
+      segs.push_back({k == "branch" ? SEG_BRANCH : SEG_COMMIT, {}});
+      lines.emplace_back();
+      continue;
+    }
+    if (line[f] == '.') { why = at + "unknown directive " + jquote(line.substr(f, line.find_first_of(" \t", f) - f)); return false; }
+    if (segs.empty()) { why = at + "an op before the first .segment"; return false; }
+    Ins x;
+    if (!asmx::op_of(line, x, why)) { why = at + why; return false; }
+    segs.back().second.push_back(std::move(x));
+    lines.back().push_back(ln);
+  }
+  if (!program) { why = "no .program line"; return false; }
+  if (segs.empty()) { why = "a program without segments"; return false; }
+  for (size_t k = 0; k < segs.size(); k++)
+    if (segs[k].second.empty()) { why = "segment " + std::to_string(k + 1) + " has no ops"; return false; }
+  Grower g = framer(c, flags, c.codec);
+  for (auto& s : segs) g.emit(s.first, s.second);
+  Container back;
+  if (!unframe(g.wire, back, why)) { why = "the program assembled does not read: " + why; return false; }
+  // Every op reads back as it was written: an operand the wire cannot hold (a number past its width, a digest that is not
+  // hex, an op the codec writes as another) is refused at its line, not changed.
+  for (size_t k = 0; k < segs.size(); k++) {
+    const std::vector<Ins>& got = stored_ops(back.segs[k]);
+    const std::vector<Ins>& want = segs[k].second;
+    for (size_t i = 0; i < want.size(); i++)
+      if (i >= got.size() || !(got[i] == want[i])) {
+        std::string was;
+        if (i < got.size()) asmx::line_of(got[i], was, why);
+        why = "line " + std::to_string(lines[k][i]) + ": " + def_of(want[i].op)->name + " does not read back as written" + (was.empty() ? "" : " (it reads as " + was.substr(0, 160) + ")");
+        return false;
+      }
+    if (got.size() != want.size()) { why = "segment " + std::to_string(k + 1) + ": reads back with " + std::to_string(got.size()) + " ops, not " + std::to_string(want.size()); return false; }
+  }
+  wire = std::move(g.wire);
+  return true;
+}
+
 // ---------------------------------------------------------------- run, inspect and the self-check as JSON
 std::string run_json(const std::string& mode, const std::string& text, const Caps& caps) {
   std::string wire, why;
@@ -6715,6 +7036,9 @@ std::vector<Item> program_items(const Spec& sp) {
 //                    -> the JSON envelope (the program as base64, with its telemetry; with compare, its bytes against the
 //                    raw text of the same versions); the program becomes resident
 //   synprog.inspect  program            -> header, segments, telemetry, the first ops disassembled
+//   synprog.disasm   program            -> its assembly (.syna): the header and every segment's stored ops, one per line
+//   synprog.asm      assembly           -> the program it states (its own bytes again for a program's assembly), checked
+//                                          as any program is read; the program becomes resident
 //   synprog.run      mode \t program [\t caps]  -> every commit's passes in classical | qpu | parity | all, checked
 //   synprog.append   program \t spec    -> the program grown by the commits of spec's source it does not have yet
 //   synprog.codecs   {"source", "variants":[names], "runs", "branches", ...} -> every codec variant over the same versions:
@@ -6781,6 +7105,16 @@ std::string synprog_op(const std::string& op, const std::string& arg) {
     return codecs_json(versions_for(j), o, j.at("branches").t == 'b' ? j.at("branches").d != 0 : src.empty() || src == "demo", j.at("runs").t == 'b' ? j.at("runs").d != 0 : true, names);
   }
   if (op == "synprog.inspect") return inspect_json(arg, 64);
+  if (op == "synprog.disasm") {
+    std::string wire, why, text;
+    if (!read_any(arg, wire, why) || !disassemble(wire, text, why)) return "{\"error\":" + jquote(why) + "}";
+    return "{\"bytes\":" + std::to_string(wire.size()) + ",\"lines\":" + std::to_string(std::count(text.begin(), text.end(), '\n')) + ",\"assembly\":" + jquote(text) + "}";
+  }
+  if (op == "synprog.asm") {
+    std::string wire, why;
+    if (!assemble(arg, wire, why)) return "{\"error\":" + jquote(why) + "}";
+    return resident_env(wire);
+  }
   if (op == "synprog.run") {
     auto v = split(arg, 3);
     if (v.size() < 2) return "{\"error\":\"want a mode, then a program\"}";
