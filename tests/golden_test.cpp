@@ -83,7 +83,7 @@ TEST("golden: a wrong golden answer is caught, with what is missing and what is 
 }
 TEST("golden: the page offers the set: it loads the demo sources and the results from the engine") {
   FILE* f = fopen("index.html", "rb");
-  if (!f) return;  // the Docker test stage has no page; there the page test checks the panel
+  if (!f) return;  // run where there is no page: the page test checks the panel
   std::string html; char b[65536]; size_t k;
   while ((k = fread(b, 1, sizeof b, f)) > 0) html.append(b, k);
   fclose(f);
