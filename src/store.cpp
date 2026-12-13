@@ -1792,7 +1792,8 @@ const char* store_reason_load() {
   return ret(reason_impl("stats", ""));
 }
 
-// Iterator over every source's latest register (register_json, without its table), by ref. Pull with store_next() until NULL.
+// Iterator over every source's latest register (register_json, without its table, with its number of versions), by ref. Pull
+// with store_next() until NULL.
 int store_list_begin() {
   iter_reset();
   if (!g_repo) { g_err = "store not open"; return -1; }
@@ -1805,8 +1806,13 @@ int store_list_begin() {
     syn::State st;
     if (!read_shard(L, k, wire) || !sources_of(wire, st)) return -1;
     std::map<std::string, const syn::Item*> latest;
-    each_register(st, [&](const std::string&, const syn::Item& it) { latest[ref_of(it.ops[0])] = &it; });
-    for (auto& kv : latest) rows[kv.first] = syn::register_json(*kv.second, false);
+    std::map<std::string, size_t> versions;  // each source's versions, counted on the same pass: log(ref) need not walk them again
+    each_register(st, [&](const std::string&, const syn::Item& it) { const std::string r = ref_of(it.ops[0]); latest[r] = &it; versions[r]++; });
+    for (auto& kv : latest) {
+      std::string j = syn::register_json(*kv.second, false);
+      j.insert(j.size() - 1, ",\"versions\":" + std::to_string(versions[kv.first]));
+      rows[kv.first] = std::move(j);
+    }
   }
   for (auto& kv : rows) g_it_rows.push_back(std::move(kv.second));
   return 0;

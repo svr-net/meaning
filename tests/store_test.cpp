@@ -166,6 +166,7 @@ TEST("store: list streams the latest register per source") {
   std::vector<std::string> want; for (auto& d : DOCS()) want.push_back(d.first);
   EQJ(jstrs(refs_of(items)), jstrs(sorted(want)));
   OK(every(arr(items), [](const J& r) { return !has(r, "table"); }), "list leaves the tables out");
+  for (auto& r : items) EQN(D(r, "versions"), log(S(r, "ref")).size(), S(r, "ref") + ": list counts the versions log gives");
 }
 TEST("store: each register names its source and what read it: SHA-1, bytes, lines, analyzer, schema, version and time; its statement table is the record without its text") {
   const std::string an = analyzer();

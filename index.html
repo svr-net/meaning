@@ -70,7 +70,7 @@ details.about ul{margin:.2em 0;padding-left:1.2em}details.about li{margin:.25em 
 details.more{border:1px solid var(--line,var(--soft));border-radius:10px;padding:.55em .9em;margin:1em 0}details.more>summary{font-weight:600}details.more[open]>summary{margin-bottom:.6em}
 nav.side .navgrp{font-size:.78em;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:.9em .75em .2em}
 @media(max-width:1000px){nav.side .navgrp{flex:none;white-space:nowrap;padding:.4em .2em .4em .9em}}
-#start-sum{margin-top:1em}#start-sum:empty{display:none}#start-sum a{white-space:nowrap}
+progress{flex:1;min-width:8em;height:.7em;accent-color:var(--accent)}#start-sum{margin-top:1em}#start-sum:empty{display:none}#start-sum a{white-space:nowrap}
 .split{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:1.2em}@media(max-width:820px){.split{grid-template-columns:1fr}}
 /* results: a table wider than its card scrolls sideways inside it (the row box fills the card when it fits) */
 table{display:block;overflow-x:auto;margin:.6em 0;font-size:.92em;border:1px solid var(--line);border-radius:10px}table>tbody{display:table;width:100%;border-collapse:separate;border-spacing:0}
@@ -131,6 +131,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <b>This browser still holds knowledge from an older version of Meaning (1.x).</b>
 <p>It must be converted once before you can store, reason over or ask about it. Converting compiles every stored version into the new format and keeps its history.</p>
 <div class="actions"><button id="oldstore-convert" class="primary">Convert it now</button><button id="oldstore-fresh" class="danger">Start fresh (delete it)</button><span id="oldstore-note"></span></div>
+</div>
+<div id="enginedown" class="notice" hidden>
+<b>The engine stopped.</b>
+<p id="enginedown-why"></p>
+<div class="actions"><button id="enginedown-reload" class="primary">Reload the page</button><button id="enginedown-fresh" class="danger">Start fresh (delete the store)</button></div>
 </div>
 <section class="card hero" id="s-start">
 <h1>Turn notes and documents into knowledge you can question</h1>
@@ -665,8 +670,10 @@ function invalidateHtml(x) {
     '<table><tr><th>Statement</th><th>Confidence</th><th>Via</th></tr>' + x.affected.slice(0, 40).map(a =>
       `<tr><td>${quote(a.fact)}</td><td>${a.before} → <b>${a.after}</b></td><td><small>${a.hops ? a.via.map(v => esc(v.edge)).join(', ') : 'is about ' + esc(a.entity)}</small></td></tr>`).join('') + '</table>';
 }
-function guardrailsHtml() {
-  const facts = reason('query', '', '', '', '', '', '', '').facts;
+function guardrailsHtml(big) {
+  // the 30 statements guardrails discount most; a large knowledge base has select find the discounted ones, not a check of each
+  const facts = big ? reason('select', JSON.stringify({ qualified: true, limit: 1e7 })).facts.sort((a, b) => a.effective_confidence - b.effective_confidence).slice(0, 30)
+    : reason('query', '', '', '', '', '', '', '').facts;
   const qs = facts.map(f => reason('qualify', f.id)).filter(q => q && q.qualified).sort((a, b) => a.effective_confidence - b.effective_confidence).slice(0, 30);
   if (!qs.length) return '<small>no caveats, rules or constraints apply</small>';
   const why = r => `${tag(r.type)}${esc(r.entity)}${r.text ? ` <small>“${esc(r.text)}”</small>` : ''}` +
@@ -674,10 +681,22 @@ function guardrailsHtml() {
   return '<table><tr><th>Statement</th><th>Confidence</th><th>Why</th></tr>' + qs.map(q =>
     `<tr><td>${quote(q.fact)}</td><td>${q.base_confidence} → <b>${q.effective_confidence}</b></td><td>${q.reasons.map(why).join('<br>')}${q.inherited_omitted ? `<br><small>+${q.inherited_omitted} weaker inherited, not counted</small>` : ''}</td></tr>`).join('') + '</table>';
 }
+// A large knowledge base (a big ingest has tens of thousands of entities): the panels walk and offer only the entities on a
+// relation impact walks, the only ones a change can reach from or to, and list the strongest; small ones show everything.
+const BIG_ENTITIES = 2000, BIG_FACTS = 5000, IMPACT_PREDS = ['depends_on', 'constrains', 'blocks', 'reuses_state_from', 'invalidates_cache_of'];
+function relatedEntities(ents) {
+  const inWs = new Set(ents), out = new Set();
+  for (const p of IMPACT_PREDS) for (const e of reason('select', JSON.stringify({ predicate: p, limit: 1e7 })).edges || []) {
+    if (inWs.has(e.subject)) out.add(e.subject);
+    if (inWs.has(e.object)) out.add(e.object);
+  }
+  return [...out].sort();
+}
 function impactHtml(ents) {
-  const reps = ents.map(e => reason('impact.report', e, 5)).filter(r => r.reached).sort((a, b) => b.blast_radius - a.blast_radius);
-  topImpact = reps.length ? reps[0].entity : '';
-  if (!reps.length) return '<small>no dependencies found</small>';
+  const all = ents.map(e => reason('impact.report', e, 5)).filter(r => r.reached).sort((a, b) => b.blast_radius - a.blast_radius);
+  topImpact = all.length ? all[0].entity : '';
+  if (!all.length) return '<small>no dependencies found</small>';
+  const reps = all.slice(0, 100);
   const edge = (r, h) => esc(h.edge);  // the relation as stated (a walk goes against depends_on, along constrains)
   return '<table><tr><th>Entity</th><th>Reached</th><th>Blast radius</th><th>Critical path</th><th>Weakest hop</th><th>Constraints on the way</th><th>Cycles</th></tr>' + reps.map(r => {
     const cp = r.critical_path, weakest = r.nodes.reduce((w, n) => !w || n.weakest_hop.weight < w.weight ? n.weakest_hop : w, null);
@@ -687,7 +706,7 @@ function impactHtml(ents) {
       `<td>${[r.entity, ...cp.path.map(h => h.to)].map(esc).join(' → ')} <small>(strength ${cp.strength})</small></td>` +
       `<td>${weakest.weight < 1 ? `${edge(r, weakest)} <small>(${weakest.weight})</small>` : '<small>all explicit</small>'}</td>` +
       `<td><small>${cons.join('<br>') || 'none'}</small></td><td><small>${r.cycles.map(c => c.map(esc).join(' → ')).join('<br>') || 'none'}</small></td></tr>`;
-  }).join('') + '</table>';
+  }).join('') + '</table>' + (all.length > reps.length ? `<small>${all.length - reps.length} more entities reach something; the ${reps.length} with the widest blast radius are listed.</small>` : '');
 }
 // Workspaces: corpora kept apart. One switcher for the store list, every reasoning panel, Query, Ask and the graph.
 function showWorkspaces() {
@@ -856,16 +875,18 @@ async function reasonView() {
      ...(st.entities.includes('Checkout Service') ? ['Which active decisions on Checkout Service rely on a source with an open conflict or skewed baseline?'] : [])].map(x => `<button class="chip">${x}</button>`).join('');
   for (const b of $('qs').children) b.onclick = () => { $('q').value = b.textContent; $('ask').onclick(); };
   const panel = (h, body) => `<div class="panel"><h3>${h}</h3>${body}</div>`;
+  const ents = st.entities.length > BIG_ENTITIES ? relatedEntities(st.entities) : st.entities;
   $('concepts').innerHTML = st.facts ? panel('Supersession', `<div id="sup">${supersessionHtml(sup)}</div>`) +
     panel('Conflicts', `<div id="conf">${conflictsHtml(conf)}</div>`) +
-    panel('Guardrails', `<div id="guard">${guardrailsHtml()}</div>`) +
-    panel('Impact (weighted, multi-hop)', `<div id="impact">${impactHtml(st.entities)}</div>`) +
+    panel('Guardrails', `<div id="guard">${guardrailsHtml(st.facts > BIG_FACTS)}</div>`) +
+    panel('Impact (weighted, multi-hop)', `<div id="impact">${impactHtml(ents)}</div>`) +
     `<div class="panel"><h3>Graph</h3><p><small>An entity's relations within a few hops, laid out by the engine: what a change to it reaches (and how strongly), the critical path, cycles, and the relations that are denied, retracted or superseded, so they are never walked. Hover for the statement and its source.</small></p>` +
-    `<label>Entity <select id="graph-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label> ` +
+    `<label>Entity <select id="graph-ent" style="width:auto"><option value="">(choose an entity)</option>${ents.map(e => `<option>${esc(e)}</option>`).join('')}</select></label> ` +
     `<label>Hops <select id="graph-hops" style="width:auto"><option>1</option><option selected>2</option><option>3</option></select></label><div id="graph"></div></div>` +
     panel('Rule violations', `<div id="rules">${violationsHtml(rv)}</div>`) +
     panel('Conflict lifecycle', `<div id="life">${lifecycleHtml(reason('conflicts.history'))}</div>`) +
-    panel('What if it is wrong?', `<label>Treat as invalid <select id="whatif-ent" style="width:auto"><option value="">(choose an entity)</option>${st.entities.map(e => `<option>${esc(e)}</option>`).join('')}</select></label><div id="whatif"></div>`)
+    panel('What if it is wrong?', `<label>Treat as invalid <select id="whatif-ent" style="width:auto"><option value="">(choose an entity)</option>${ents.map(e => `<option>${esc(e)}</option>`).join('')}</select></label>` +
+      `${ents !== st.entities ? ` <small>(${ents.length} of ${st.entities.length} entities: those on a dependency, constraint or block)</small>` : ''}<div id="whatif"></div>`)
     : '<small class="empty">Store some sources (or load the demo) to see reasoning.</small>';
   enablePresets();
   if (st.facts) $('whatif-ent').onchange = e => {
@@ -1028,16 +1049,18 @@ async function showStore() {
   $('migrate').hidden = true;
   const html = [];
   const active = reason('workspace').active;
-  let hidden = 0;
+  let hidden = 0, more = 0;
   for (const rec of recs) {
     const ws = rec.workspace || 'main';
     if (active !== '*' && ws !== active) { hidden++; continue; }
-    const versions = []; for await (const v of store.log(rec.ref)) versions.push(v);
-    html.push(`<tr><td>${esc(rec.ref)}</td><td>${esc(ws)}</td><td>${versions.length}</td><td>${esc(rec.analyzer)} <small>schema ${esc(rec.schema)}</small></td>` +
+    if (html.length >= 300) { more++; continue; }  // a large ingest: the first 300 sources are listed
+    let versions = rec.versions;  // the listing counts them; a store without the count is asked per source
+    if (versions === undefined) { versions = 0; for await (const v of store.log(rec.ref)) versions++; }
+    html.push(`<tr><td>${esc(rec.ref)}</td><td>${esc(ws)}</td><td>${versions}</td><td>${esc(rec.analyzer)} <small>schema ${esc(rec.schema)}</small></td>` +
       `<td><small><code>${esc(rec.commit.slice(0, 8))}</code> ${new Date(rec.time * 1000).toISOString()}</small></td><td>${rec.statements}</td><td>${rec.bytes} B, ${rec.lines} line(s)</td><td><code>${esc(rec.sha1.slice(0, 12))}</code></td></tr>`);
   }
   $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Workspace</th><th>Versions</th><th>Analyzer</th><th>Latest version</th><th>Statements</th><th>Its text (not kept)</th><th>SHA-1</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
-    `<p><small>${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, IndexedDB), one synaptic program per branch</small></p>`;
+    `<p><small>${more ? `${more} more source(s) not listed. ` : ''}${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, IndexedDB), one synaptic program per branch</small></p>`;
   await showReason();
   showEvolution();  // commits in the order the reasoner added them (git commit times have one-second resolution)
 }
@@ -1069,7 +1092,21 @@ $('migrate').onclick = $('oldstore-convert').onclick = async () => {
   finally { $('oldstore-convert').disabled = $('migrate').disabled = false; }
 };
 // A store call refused for a 1.x store has said so in the notice at the top: nothing more to report.
-addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.handled) ev.preventDefault(); });
+// The reasoner in a browser tab holds about 100 MB of memory per MB of text and the tab's engine has 2 GB: the page keeps the
+// store's text to about this much.
+const TAB_TEXT_MB = 8;
+addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.handled) ev.preventDefault(); else engineDown(ev.reason); });
+addEventListener('error', ev => engineDown(ev.error || ev.message));
+// The WebAssembly engine aborted (most often out of memory: a store with more text than a tab can reason over). It cannot go on,
+// so the page says so at the top, with a reload and a way out that does not need the engine.
+function engineDown(e) {
+  const m = String(e && (e.message || e) || '');
+  if (!/Aborted|RuntimeError|out of memory|memory access out of bounds|unreachable/i.test(m)) return;
+  $('enginedown-why').textContent = `It reported: ${m.slice(0, 200)}. This usually means the store holds more text than a browser tab can reason over ` +
+    `(about ${TAB_TEXT_MB} MB: the reasoner needs about 100 MB of memory per MB of text). Reload the page to try again; if it stops again, start fresh, or use meaning-cli for large stores.`;
+  $('enginedown').hidden = false; document.body.dataset.engine = document.body.dataset.engine === 'ready' ? 'stopped' : 'error';
+  reveal($('enginedown'), { block: 'start' });
+}
 // The reasoner gets the statement table and version time the store's program holds, so this session reasons over what a
 // reload would load. Returns the version and, for a new version of a known source, the semantic diff against the one before.
 const commit = async (r, text) => {
@@ -1308,15 +1345,31 @@ $('save').onclick = async () => {
 // Files of any size go into the store part by part (store.ingest: src/stream.cpp reads and cuts them, src/store.cpp compiles
 // them): never held whole, each part a version of its own ref (file#pNNNNN once cut) compiled into the program and let go,
 // committed together every 64 MiB of text and at the end. docs: [{ ref, source }] (source: a File's stream, a string, bytes).
+// Progress shows how much of the files' total is read, the rate and the time left; Stop ends it between pieces (what came before
+// is stored). docs may carry size (a File's) for the total.
 async function ingestDocs(docs, opts = {}) {
   const out = $('ingest-out'), t0 = performance.now(), mb = n => (n / 1048576).toFixed(n < 1048576 ? 3 : 1) + ' MB';
+  const total = docs.reduce((a, d) => a + (d.size || 0), 0), stop = new AbortController();
+  const time = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
   let shown = 0;
-  out.innerHTML = '<p><small>Ingesting…</small></p>';
+  out.innerHTML = `<p><small id="ingest-prog">Ingesting…</small></p><div class="row">${total ? '<progress id="ingest-bar" max="1" value="0"></progress>' : ''}<button id="ingest-stop">Stop</button></div>`;
+  $('ingest-stop').onclick = () => { stop.abort(); $('ingest-stop').disabled = true; $('ingest-stop').textContent = 'Stopping…'; };
   $('ingest-btn').disabled = true;
   try {
-    const r = await store.ingest(docs, { maxSegment: Math.max(64, +$('ingest-seg').value || 65536), ...opts, onProgress: p => {
+    const r = await store.ingest(docs, { maxSegment: Math.max(64, +$('ingest-seg').value || 65536), signal: stop.signal, ...opts, onProgress: p => {
       const now = performance.now();
-      if (now - shown > 250) { shown = now; out.innerHTML = `<p><small>Ingesting ${esc(p.ref)}: ${mb(p.bytes)} read, ${p.documents} of ${docs.length || '?'} document(s) done…</small></p>`; }
+      if (p.finishing && $('ingest-prog')) {
+        $('ingest-prog').textContent = `Read ${mb(p.bytes)}. Finishing: committing the last parts and reasoning over them (the page may pause for a while)…`;
+        if ($('ingest-bar')) $('ingest-bar').removeAttribute('value');
+        if ($('ingest-stop')) $('ingest-stop').hidden = true;
+        return;
+      }
+      if (now - shown < 250 || !$('ingest-prog')) return;
+      shown = now;
+      const secs = (now - t0) / 1000, rate = p.bytes / Math.max(secs, 0.001), left = total > p.bytes && rate ? (total - p.bytes) / rate : 0;
+      $('ingest-prog').textContent = `Ingesting ${p.ref}: ${mb(p.bytes)}${total ? ` of ${mb(total)} (${Math.min(100, Math.floor(p.bytes / total * 100))}%)` : ' read'}` +
+        ` · ${mb(rate)}/s${left >= 1 ? ` · about ${time(left)} left` : ''} · ${p.documents} of ${docs.length || '?'} file(s) done`;
+      if ($('ingest-bar')) $('ingest-bar').value = Math.min(1, p.bytes / total);
     } });
     const ms = Math.round(performance.now() - t0), parts = r.parts_list.filter(c => c.commit);
     window.__lastIngest = r;  // for the page test
@@ -1329,16 +1382,52 @@ async function ingestDocs(docs, opts = {}) {
     return r;
   } catch (e) {
     out.innerHTML = oldStore(e) ? '<p class="warn">Nothing was stored: this browser still holds a store from Meaning 1.x. Convert it first (the notice at the top).</p>'
+      : e.message === 'stopped' ? '<p class="warn">Stopped. What was read before you stopped is stored.</p>'
       : `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
     return null;
   } finally {
     $('ingest-btn').disabled = false;
+    // reasoning over everything stored can take a while after a large ingest: say so, and let the page paint first
+    const said = $('status').textContent;
+    $('status').textContent = 'Updating the reasoning over everything stored…';
+    await new Promise(r => setTimeout(r, 30));
     await loadStore(); await showStore();
+    if ($('status').textContent === 'Updating the reasoning over everything stored…') $('status').textContent = said;
   }
 }
 window.__ingest = ingestDocs;  // for the page test
 $('ingest-btn').onclick = () => $('ingest-files').click();
-$('ingest-files').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) await ingestDocs(fs.map(f => ({ ref: f.name, source: f.stream() }))); };
+// Past TAB_TEXT_MB of text in the store, Ingest files… offers to ingest the files' first part, cut at a line (meaning-cli takes any size).
+async function* upTo(stream, limit) {  // a file's bytes up to limit, cut after the last newline before it
+  const r = stream.getReader(); let n = 0;
+  try {
+    for (;;) {
+      const { done, value } = await r.read(); if (done) return;
+      if (n + value.length <= limit) { n += value.length; yield value; continue; }
+      const head = value.subarray(0, limit - n), nl = head.lastIndexOf(10);
+      if (nl >= 0) yield head.subarray(0, nl + 1);
+      return;
+    }
+  } finally { r.cancel().catch(() => {}); }
+}
+$('ingest-files').onchange = async e => {
+  const fs = [...e.target.files]; e.target.value = '';
+  if (!fs.length) return;
+  let stored = 0;
+  try { for await (const rec of store.list()) stored += rec.bytes || 0; } catch (err) { if (!oldStore(err)) throw err; }
+  const MB = 1048576, total = fs.reduce((a, f) => a + f.size, 0), room = Math.max(0, TAB_TEXT_MB * MB - stored), mb = n => (n / MB).toFixed(1) + ' MB';
+  let docs = fs.map(f => ({ ref: f.name, source: f.stream(), size: f.size }));
+  if (total > room) {
+    if (room < MB) { alert(`The store already holds ${mb(stored)} of text, about what a browser tab can reason over (${TAB_TEXT_MB} MB). Start fresh in Store, or use meaning-cli ingest for large files.`); return; }
+    if (!confirm(`${fs.length > 1 ? 'These files are' : 'This file is'} ${mb(total)}. A browser tab can reason over about ${TAB_TEXT_MB} MB of text in all ` +
+      `(it needs about 100 MB of memory per MB), and the store holds ${mb(stored)}.\n\nIngest the first ${mb(room)}, cut at a line? ` +
+      '(Cancel ingests nothing; meaning-cli ingest takes files of any size.)')) return;
+    let left = room;
+    docs = [];
+    for (const f of fs) { if (left <= 0) break; const n = Math.min(f.size, left); docs.push({ ref: f.name, source: n < f.size ? upTo(f.stream(), n) : f.stream(), size: n }); left -= n; }
+  }
+  await ingestDocs(docs);
+};
 // ---- rule / budget builder: the engine words, reads and previews the rule (op rule.build); the page only shows it ----
 const ruleFields = ['entity', 'metric', 'bound', 'value', 'unit', 'region', 'phase', 'headroom'];
 let ruleTemplates = [], lastRule = null;
@@ -1907,10 +1996,18 @@ function adaptHtml(a) {
       `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
       `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
 }
-const resetStore = async msg => { if (!confirm(msg)) return; if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
+// Deleting the database does not need the engine (it may have stopped): wait for it, then reload.
+const resetStore = async msg => {
+  if (!confirm(msg)) return;
+  try { if (store) await store.close(); } catch { /* a stopped engine */ }
+  await new Promise(res => { const r = indexedDB.deleteDatabase('/repo'); r.onsuccess = r.onerror = r.onblocked = res; setTimeout(res, 3000); });
+  location.reload();
+};
 $('clear').onclick = () => resetStore('Delete everything stored in this browser (every source, version and branch)?');
 $('oldstore-fresh').onclick = () => resetStore('Delete the knowledge this browser holds from Meaning 1.x and start with an empty store?');
+$('enginedown-fresh').onclick = () => resetStore('Delete everything stored in this browser and start with an empty store?');
+$('enginedown-reload').onclick = () => location.reload();
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
 loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
-  .catch(e => { $('status').textContent = 'Error: ' + e.message; document.body.dataset.engine = 'error'; });
+  .catch(e => { $('status').textContent = 'Error: ' + e.message; document.body.dataset.engine = 'error'; engineDown(e); });
 </script></body></html>
