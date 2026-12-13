@@ -48,12 +48,22 @@ prog() {  # $1 source, $2 output, then extra flags
     -s INITIAL_MEMORY=67108864 -s STACK_SIZE=1048576 "$@" -o "build/wasm/$out"
 }
 THREADS="-pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PROXY_TO_PTHREAD=1 -s PTHREAD_POOL_SIZE=Math.min(16,Math.max(2,(navigator.hardwareConcurrency||4)))"
-prog tests/run.cpp run.mjs $THREADS & P1=$!
-prog tests/run.cpp run-st.mjs -s ENVIRONMENT=web & P2=$!
-prog tests/bench.cpp bench.mjs $THREADS & P3=$!
-prog tests/bench.cpp bench-st.mjs -s ENVIRONMENT=web & P4=$!
-wait $P1
-wait $P2
-wait $P3
-wait $P4
-echo "built build/wasm: run, run-st, bench, bench-st (.mjs/.wasm) and run.html"
+# `build.sh tests run bench` builds only those (CI builds each in a job of its own); all four by default, side by side.
+shift
+SUITES=${*:-run run-st bench bench-st}
+PIDS=
+for s in $SUITES; do
+  case $s in
+    run) prog tests/run.cpp run.mjs $THREADS & ;;
+    run-st) prog tests/run.cpp run-st.mjs -s ENVIRONMENT=web & ;;
+    bench) prog tests/bench.cpp bench.mjs $THREADS & ;;
+    bench-st) prog tests/bench.cpp bench-st.mjs -s ENVIRONMENT=web & ;;
+    *) echo "build.sh tests: no suite $s (run, run-st, bench, bench-st)"; exit 2 ;;
+  esac
+  PIDS="$PIDS $!"
+done
+# One wait per line (see above): a failed build stops the script.
+for p in $PIDS; do
+  wait $p
+done
+echo "built build/wasm: $SUITES (.mjs/.wasm) and run.html"

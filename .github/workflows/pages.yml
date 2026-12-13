@@ -16,68 +16,172 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  build:
+  # The suites, the site and the browser runs are independent docker targets (see the Dockerfile), so each is a job of its
+  # own and they all start at once; each compiles what it needs side by side. The digests job then checks that the browser
+  # printed the native digests, deploy publishes only when everything passed, and a push tests the deployed site.
+  native:
+    # The engine suite and the workload, natively: their digests are what the browser runs must print.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+      - uses: ./.github/actions/fineweb
+        with:
+          hf-token: ${{ secrets.HF_TOKEN }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
-      # The FineWeb-Edu samples (20 documents, and 8 long ones) are downloaded once and kept in the Actions cache under a fixed key:
-      # every run restores them and passes them to both builds as the Dockerfile's fineweb stage, so nothing downloads them again.
-      # Only a cache miss downloads them (make fineweb-cache; HF_TOKEN goes only to huggingface.co, never into the docker build),
-      # and only a good download of both is saved, so a failed one is retried on the next run instead of being kept.
-      - name: Restore the FineWeb-Edu samples
-        id: fineweb
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
-        with:
-          path: .cache/fineweb
-          key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2  # change with FINEWEB_URL or FINEWEB_LARGE_URL in the Makefile
-      - name: Download the FineWeb-Edu samples (cache miss only)
-        if: steps.fineweb.outputs.cache-hit != 'true'
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: make fineweb-cache
-      - name: Keep the FineWeb-Edu samples in the cache
-        if: steps.fineweb.outputs.cache-hit != 'true' && hashFiles('.cache/fineweb/rows.json') != '' && hashFiles('.cache/fineweb/large.json') != ''
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
-        with:
-          path: .cache/fineweb
-          key: fineweb-edu-10BT-rows-offset0-length20-large-8000tok-offset0-length8-v2
-      - name: Build, test (wasm + native) and export site with cached layers
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
-          target: site
-          build-args: BUILD_ID=${{ github.sha }}
+          target: native-tests
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
-          outputs: type=local,dest=_site
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      # The same build's C++ suites in wasm, with the native digests they must reproduce (all layers come from the cache above).
-      - name: Export the wasm suites
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
-        with:
-          context: .
-          target: browser-tests
-          build-args: BUILD_ID=${{ github.sha }}
-          build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
-          outputs: type=local,dest=_suites
-          cache-from: type=gha
+          outputs: type=local,dest=_native
+          # Each job keeps its layers in a cache scope of its own; the older single scope (buildkit) still seeds the base layers.
+          cache-from: |
+            type=gha,scope=native
+            type=gha,scope=buildkit
+          cache-to: type=gha,scope=native,mode=max
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          name: browser-tests
-          path: _suites
+          name: native-digests
+          path: _native
+  store:
+    # The git store suite, meaning-cli and the analyzer's own main.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+      - uses: ./.github/actions/fineweb
+        with:
+          hf-token: ${{ secrets.HF_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          target: store-tests
+          build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
+          outputs: type=local,dest=_store
+          # Each job keeps its layers in a cache scope of its own; the older single scope (buildkit) still seeds the base layers.
+          cache-from: |
+            type=gha,scope=store
+            type=gha,scope=buildkit
+          cache-to: type=gha,scope=store,mode=max
+  site:
+    # The site and tests/driver. A PR runs the page test on its own build here; a push uploads the driver for the page test
+    # against the deployed site.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+      - uses: ./.github/actions/fineweb
+        with:
+          hf-token: ${{ secrets.HF_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          target: site-kit
+          build-args: BUILD_ID=${{ github.sha }}
+          build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
+          outputs: type=local,dest=_kit
+          cache-from: |
+            type=gha,scope=site
+            type=gha,scope=buildkit
+          cache-to: type=gha,scope=site,mode=max
       # (No configure-pages step: it reads Pages settings for static site generators, needs Pages access, and nothing here uses it.)
-      # Uploaded on PRs too: deploy never runs for a PR, but the e2e job tests the PR's own build from it.
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
-          path: _site
+          path: _kit/site
+      - name: Run the page test against this PR's build
+        if: github.event_name == 'pull_request'
+        run: _kit/driver page _kit/site
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: driver
+          path: _kit/driver
+  browser:
+    # This build's C++ suites as wasm in Chrome (all C++, no Node: tests/driver drives the runner's Chrome over the DevTools
+    # pipe), threaded and single-threaded, one job each (the workload's two runs share one); each prints its digests.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [run, run-st, bench]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+      - uses: ./.github/actions/fineweb
+        with:
+          hf-token: ${{ secrets.HF_TOKEN }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
+          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          target: browser-kit
+          build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
+          build-args: SUITES=${{ matrix.suite == 'bench' && 'bench bench-st' || matrix.suite }}
+          outputs: type=local,dest=_kit
+          # Each job keeps its layers in a cache scope of its own; the older single scope (buildkit) still seeds the base layers.
+          cache-from: |
+            type=gha,scope=browser-${{ matrix.suite }}
+            type=gha,scope=buildkit
+          cache-to: type=gha,scope=browser-${{ matrix.suite }},mode=max
+      - name: Run the suite in Chrome
+        shell: bash  # with pipefail: a failed run fails the step through tee
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          mkdir -p out
+          if [ "$SUITE" = bench ]; then
+            _kit/driver run _kit/suites 'm=bench&a=200' | tee out/bench.txt
+            _kit/driver run _kit/suites 'm=bench-st&a=200' | tee out/bench-st.txt
+          else
+            _kit/driver run _kit/suites "m=$SUITE" | tee "out/$SUITE.txt"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: browser-${{ matrix.suite }}
+          path: out
+  digests:
+    # Every digest the native runs printed must be printed the same by each browser run.
+    needs: [native, browser]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: native-digests
+          path: ${{ runner.temp }}/native
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: browser-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/browser
+      - name: Compare the browser runs' digests with the native runs'
+        run: |
+          n="$RUNNER_TEMP/native"; b="$RUNNER_TEMP/browser"
+          sh .github/digests.sh "$n/native-run.txt" "$b/run.txt" "$b/run-st.txt"
+          sh .github/digests.sh "$n/native-bench.txt" "$b/bench.txt" "$b/bench-st.txt"
   deploy:
-    needs: build
+    needs: [native, store, site, digests]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -91,56 +195,32 @@ jobs:
     steps:
       - id: d
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
-  e2e:
-    # All C++, no Node: tests/driver drives the runner's Chrome over the DevTools pipe. It runs this build's C++ suites in wasm
-    # (threaded and single-threaded; their digests must equal the native run's), then the page test: a PR tests its own build,
-    # served locally from the build job's artifact; a push tests the deployed site.
-    needs: [build, deploy]
-    if: ${{ !cancelled() && needs.build.result == 'success' && (github.event_name == 'pull_request' || needs.deploy.result == 'success') }}
+  page:
+    # A push tests the deployed site with the driver its site job built (a PR tests its own build in the site job).
+    needs: [site, deploy]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - run: make build/driver
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
-          name: browser-tests
-          path: ${{ runner.temp }}/suites
-      - name: Run the C++ suites in Chrome
-        run: |
-          d="$RUNNER_TEMP/suites"
-          build/driver run "$d" m=run --digests "$d/native-run.txt"
-          build/driver run "$d" m=run-st --digests "$d/native-run.txt"
-          build/driver run "$d" 'm=bench&a=200' --digests "$d/native-bench.txt"
-          build/driver run "$d" 'm=bench-st&a=200' --digests "$d/native-bench.txt"
-      - name: Fetch this PR's site build
-        if: github.event_name == 'pull_request'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
-        with:
-          name: github-pages
-          path: ${{ runner.temp }}/site
-      - name: Run the page test against this PR's build
-        if: github.event_name == 'pull_request'
-        run: |
-          mkdir "$RUNNER_TEMP/site/root"
-          tar -xf "$RUNNER_TEMP/site/artifact.tar" -C "$RUNNER_TEMP/site/root"
-          build/driver page "$RUNNER_TEMP/site/root"
+          name: driver
+          path: ${{ runner.temp }}/driver
       - name: Run the page test against the deployed site
-        if: github.event_name != 'pull_request'
         env:
           PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
-        run: build/driver page "$PAGE_URL"
+        run: |
+          chmod +x "$RUNNER_TEMP/driver/driver"
+          "$RUNNER_TEMP/driver/driver" page "$PAGE_URL"
   release:
-    # A release per version, made by the repository's own token: after a push to the default branch is built, deployed and
-    # passes e2e, the current version of the release constant (kReleaseVersion in src/meaning.cpp), if it has no GitHub release
+    # A release per version, made by the repository's own token: after a push to the default branch passes every suite, is
+    # deployed and passes the page test, the current version of the release constant (kReleaseVersion in src/meaning.cpp), if it has no GitHub release
     # yet, gets the tag v<version> on this green commit and a release with notes generated from the merged PRs
     # (.github/release.sh). Bump the version in a PR; once it is merged and green, it is released. An older version without a
     # release is released only on a tag a person pushed: the token may not tag older commits (their workflow files differ, which
     # needs the workflows permission GITHUB_TOKEN never has), so the job prints the commands instead. The only job that can write
     # to the repository.
-    needs: e2e
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.e2e.result == 'success' }}
+    needs: page
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.page.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write  # tags and releases
