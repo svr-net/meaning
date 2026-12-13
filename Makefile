@@ -2,7 +2,7 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
 ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp
-.PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites
+.PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites check
 # The store suite links libgit2 built natively (the Dockerfile's options, without emscripten): LIBGIT2 is its install prefix.
 LIBGIT2 ?= /opt/libgit2
 native: build/meaning
@@ -26,7 +26,7 @@ build/fineweb: $(ENGINE) tests/fineweb.cpp
 # and keeps a download only when it is a datasets-server answer with documents (fineweb --check): a failure leaves no file, so
 # it is never cached and is retried next time (builds meanwhile use the built-in documents, and skip the long-document checks).
 # HF_TOKEN, if set, is sent only to huggingface.co. To fetch them again, delete .cache/fineweb (and with a new FINEWEB_URL or
-# FINEWEB_LARGE_URL, change the key in .github/workflows/pages.yml too).
+# FINEWEB_LARGE_URL, change the key in .github/actions/fineweb/action.yml too).
 FINEWEB_URL = https://datasets-server.huggingface.co/rows?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&offset=0&length=20
 FINEWEB_LARGE_URL = https://datasets-server.huggingface.co/filter?dataset=HuggingFaceFW/fineweb-edu&config=sample-10BT&split=train&where=%22token_count%22%3E%3D8000&offset=0&length=8
 FINEWEB = .cache/fineweb/rows.json
@@ -78,6 +78,12 @@ site: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target site --build-arg BUILD_ID=local -o _site .
 suites: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target browser-tests --build-arg BUILD_ID=local -o _suites .
+# What CI's jobs build, here: the store suite, the native suites with every wasm suite (and their digests), and the site with
+# the driver. The site target alone runs no suite.
+check: fineweb-cache
+	docker build $(DOCKER_FINEWEB) --target store-tests -o _check/store .
+	docker build $(DOCKER_FINEWEB) --target browser-tests -o _check/suites .
+	docker build $(DOCKER_FINEWEB) --target site-kit --build-arg BUILD_ID=local -o _check/site-kit .
 test: native build/run
 	build/run
 bench: build/bench

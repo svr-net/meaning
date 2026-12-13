@@ -42,7 +42,7 @@ RUN cd /tmp/libgit2 && mkdir build && cd build \
 # directory in place of this stage (`make site` and `make suites` do; by hand, `docker build --build-context
 # fineweb=.cache/fineweb ...`; CI restores it from the Actions cache). Without them this stage is two empty answers: the suites
 # run on their built-in documents and skip the long-document checks, and the page says it has no sample. A directory holding
-# only rows.json (an older cache) works too: the test stage copies the whole stage and converts whichever answers it holds.
+# only rows.json (an older cache) works too: the fwdata stage copies the whole stage and converts whichever answers it holds.
 FROM scratch AS fineweb
 COPY <<EOF /rows.json
 {}
@@ -51,23 +51,70 @@ COPY <<EOF /large.json
 {}
 EOF
 
+# The FineWeb-Edu samples as files (tests/data/fineweb-edu and -large), for the suites and the page's document picker. The
+# converter (tests/fineweb.cpp) only reads JSON and writes files, so it is built without optimization: the fastest compile.
+FROM toolchain AS fwdata
+COPY --from=fineweb / /tmp/fineweb/
+COPY Makefile ./
+COPY src/ src/
+COPY tests/fineweb.cpp tests/
+RUN make build/fineweb CXXFLAGS="-std=c++17 -O0 -pthread" && \
+    (build/fineweb tests/data/fineweb-edu < /tmp/fineweb/rows.json || mkdir -p tests/data/fineweb-edu) && \
+    (build/fineweb tests/data/fineweb-edu-large < /tmp/fineweb/large.json || mkdir -p tests/data/fineweb-edu-large)
+
 # Wasm layer: only invalidated when the C++ core, store or build script change.
 FROM libgit2 AS wasm
 COPY build.sh ./
 COPY src/ src/
 RUN sh build.sh
 
-# Test layer, all C++ (no Node): the engine suites (analyzer, reasoner, golden set, corpus) and the git store suite natively,
-# then the same suites built to wasm for the browser (tests/driver runs those in Chromium: make browser-test, and the e2e job).
-FROM wasm AS test
-COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
-COPY --from=fineweb / /tmp/fineweb/
+# The stages below are independent, so BuildKit builds them side by side, and CI (.github/workflows/pages.yml) runs each
+# target in a job of its own: no stage waits for another's tests. All C++, no Node.
+
+# Native engine suite (analyzer, reasoner, golden set, corpus, ...) and the workload, compiled side by side, then run on the
+# samples. Their digests are what the wasm builds must print in the browser.
+FROM toolchain AS native-build
 COPY Makefile index.html README.md ./
+COPY src/ src/
 COPY tests/ tests/
-RUN make build/fineweb && (build/fineweb tests/data/fineweb-edu < /tmp/fineweb/rows.json || mkdir -p tests/data/fineweb-edu) && \
-    (build/fineweb tests/data/fineweb-edu-large < /tmp/fineweb/large.json || mkdir -p tests/data/fineweb-edu-large)
-RUN make test store-test cli LIBGIT2=/opt/libgit2
-RUN sh build.sh tests && make build/bench && build/run > build/wasm/native-run.txt && build/bench 200 > build/wasm/native-bench.txt
+RUN make -j2 build/run build/bench
+FROM native-build AS native-run
+COPY --from=fwdata /app/tests/data/ tests/data/
+RUN mkdir -p out && build/run > out/native-run.txt; s=$?; cat out/native-run.txt; [ $s -eq 0 ] && \
+    build/bench 200 > out/native-bench.txt && cat out/native-bench.txt
+FROM scratch AS native-tests
+COPY --from=native-run /app/out/ /
+
+# The git store suite (libgit2 built natively), meaning-cli and the analyzer's own main, compiled side by side.
+FROM toolchain AS store-build
+COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
+COPY Makefile index.html README.md ./
+COPY src/ src/
+COPY tests/ tests/
+RUN make -j3 build/store build/meaning-cli build/meaning LIBGIT2=/opt/libgit2
+FROM store-build AS store-run
+COPY --from=fwdata /app/tests/data/ tests/data/
+RUN build/store && mkdir -p out && echo "store suite passed" > out/store.txt
+FROM scratch AS store-tests
+COPY --from=store-run /app/out/ /
+
+# The C++ suites and the workload as wasm programs (build.sh tests), threaded and single-threaded, with the samples embedded.
+# SUITES picks some of run, run-st, bench and bench-st (all by default): CI builds each in its own job.
+FROM toolchain AS suite-build
+ARG SUITES="run run-st bench bench-st"
+COPY build.sh index.html ./
+COPY src/ src/
+COPY tests/ tests/
+COPY --from=fwdata /app/tests/data/ tests/data/
+RUN sh build.sh tests $SUITES
+
+# tests/driver: Chromium from C++, for the suites in the browser and the page test. This image is the CI runner's Ubuntu
+# release, so the binary runs there.
+FROM toolchain AS driver-build
+COPY Makefile ./
+COPY src/ src/
+COPY tests/driver.cpp tests/
+RUN make build/driver
 
 # Native tools for the very large sample, outside the suites and the site: fineweb (the streaming checker and converter: make
 # fineweb-xl-cache), xl (the scale test: make xl-test) and meaning-cli (ingest, verify-capsules), built in the same pinned image:
@@ -82,7 +129,8 @@ RUN make build/fineweb build/xl build/meaning-cli LIBGIT2=/opt/libgit2
 FROM scratch AS tools
 COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /
 
-# Site layer: static files for GitHub Pages / any web server. Depends on test so failures stop the build.
+# Site layer: static files for GitHub Pages / any web server. It does not run the suites itself: CI deploys it only once every
+# suite job has passed (and make check builds every suite target locally).
 # Built on the toolchain image (already pulled and pinned) rather than another base image.
 FROM toolchain AS pages
 COPY index.html codemap.html meaning.js coi.js qpu.js /pages/
@@ -90,11 +138,22 @@ ARG BUILD_ID=dev
 RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
 
 FROM scratch AS site
-COPY --from=test /app/meaning-core.mjs /app/meaning-core.wasm /app/meaning-core-st.mjs /app/meaning-core-st.wasm /
-COPY --from=test /app/tests/data/fineweb-edu/ /fineweb/
-COPY --from=test /app/tests/data/fineweb-edu-large/ /fineweb/large/
+COPY --from=wasm /app/meaning-core.mjs /app/meaning-core.wasm /app/meaning-core-st.mjs /app/meaning-core-st.wasm /
+COPY --from=fwdata /app/tests/data/fineweb-edu/ /fineweb/
+COPY --from=fwdata /app/tests/data/fineweb-edu-large/ /fineweb/large/
 COPY --from=pages /pages/ /
 
-# The wasm suites and the native digests they must reproduce, for tests/driver in the e2e job (not deployed).
+# The site and the driver that tests it (CI's site job: the page test on a PR's own build, and the driver for the deployed one).
+FROM scratch AS site-kit
+COPY --from=site / /site/
+COPY --from=driver-build /app/build/driver /driver
+
+# Some of the wasm suites and the driver that runs them in Chromium (CI's browser jobs; SUITES as above).
+FROM scratch AS browser-kit
+COPY --from=suite-build /app/build/wasm/ /suites/
+COPY --from=driver-build /app/build/driver /driver
+
+# Every wasm suite and the native digests they must reproduce, for tests/driver (make suites, make browser-test).
 FROM scratch AS browser-tests
-COPY --from=test /app/build/wasm/ /
+COPY --from=suite-build /app/build/wasm/ /
+COPY --from=native-run /app/out/ /
