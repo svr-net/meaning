@@ -1070,6 +1070,35 @@ void page_test(Browser& br, const std::string& url) {
     page.expect("#ingest-out", {"0 new version(s)", "0 commit(s)"});
     printf("# ingest: %.0f parts in %zu commits, each a version of the program\n", parts, r.at("commits").a.size());
   }
+  // The store outlives the page: reloaded, it opens the same repository (on disk in OPFS when the page is cross-origin isolated
+  // and so threaded, else in IndexedDB) and lists what was stored.
+  {
+    const bool iso = page.js("crossOriginIsolated").d != 0;
+    const std::string where = iso ? "on disk in this browser (OPFS)" : "IndexedDB";
+    page.go(url);
+    page.wait_engine("document.body.dataset.engine === 'ready'");
+    page.select("#wssel", "*");
+    page.wait("document.getElementById('store').textContent.includes('notes/ingest.txt#p00000')", 60000, "the stored sources after a reload");
+    page.expect("#store", {where});
+    page.expect("#diag", {"Storage", where});
+    if (!page.js("document.getElementById('storage').hidden").d) fail("the page shows a storage note: " + page.text("#storage"));
+    printf("# storage: %s; the store outlives a reload\n", where.c_str());
+  }
+  // The reasoner's window in wasm (where size_t is 32 bits): an engine of the test's own, in memory, holds a store of many
+  // commits through a one-byte window, so it reasons over the newest commit and the key index finds the rest for a question.
+  {
+    const J w = page.js("(async () => { const m = await __loadMeaning(), st = await m.openStore({}); let t = ''; "
+                        "for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Window Service ' + i + ' depends on Ledger DB.\\n\\n'; "
+                        "const r = await st.ingest([{ref: 'w/doc', source: t}], {maxSegment: 512, commitBytes: 1024}); st.window(1); "
+                        "const k = await m.reasonLoad(st), a = m.reason('ask', 'What depends on Ledger DB?'); await st.close(); "
+                        "return { commits: r.commits.length, window: k.window || null, reach: a.reach || null, answer: a.answer }; })()");
+    const J& win = w.at("window");
+    const J& reach = w.at("reach");
+    if (w.at("commits").d < 2 || win.t != 'o' || win.at("runs").d != 1 || win.at("of_runs").d != w.at("commits").d || reach.t != 'o' ||
+        reach.at("name").s != "ledger database" || !reach.at("complete").d || w.at("answer").s.find("Window Service 0") == std::string::npos)
+      fail("the reasoner's window: " + jstr(w));
+    printf("# window: %.0f of %.0f commits held; a question reaches %.0f of %.0f shards\n", win.at("runs").d, win.at("of_runs").d, reach.at("shards").d, reach.at("of_shards").d);
+  }
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
 

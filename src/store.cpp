@@ -1657,11 +1657,11 @@ bool record_names(const KRec& r, uint64_t key) {
   record_keys(r, ks);
   return std::find(ks.begin(), ks.end(), key) != ks.end();
 }
-// The spans of the index of n runs, oldest first.
+// The spans of the index of n runs, oldest first. (Bits of a size_t only: it is 32 bits in wasm, where a wider shift wraps.)
 std::vector<std::pair<size_t, size_t>> key_spans(size_t n) {
   std::vector<std::pair<size_t, size_t>> v;
   size_t a = 0;
-  for (int k = 63; k >= 0; k--) if (n >> k & 1) { v.push_back({a, a + ((size_t)1 << k)}); a += (size_t)1 << k; }
+  for (int k = (int)(sizeof(size_t) * 8) - 1; k >= 0; k--) if (n >> k & 1) { v.push_back({a, a + ((size_t)1 << k)}); a += (size_t)1 << k; }
   return v;
 }
 // h[i]: the hash of the directory's first i runs (each run's version and link).
@@ -3128,3 +3128,35 @@ const char* store_chain_verify(const char* opts) {
              ",\"segments\":" + std::to_string(segments) + ",\"problems\":" + jarr(problems) + "}");
 }
 }  // extern "C"
+
+#ifdef MEANING_OPFS
+// The browser's on-disk storage (the origin private file system) as a directory: the threaded build links WasmFS, whose OPFS
+// backend must be made off the browser's main thread (its proxy thread is spawned and waited for), so store_opfs_begin starts
+// a thread that makes it and mounts it at `path`, and the page polls store_opfs_state: 0 not begun, 1 mounting, 2 mounted,
+// -1 failed. Files under `path` then live on disk, not in memory; each file call from the main thread is carried out by that
+// proxy thread while the caller waits.
+#include <emscripten/wasmfs.h>
+#include <pthread.h>
+namespace {
+std::atomic<int> g_opfs_state{0};
+char g_opfs_path[256];
+void* opfs_mount(void*) {
+  backend_t b = wasmfs_create_opfs_backend();
+  int rc = b ? wasmfs_create_directory(g_opfs_path, 0777, b) : -1;
+  g_opfs_state.store(rc == 0 ? 2 : -1, std::memory_order_release);
+  return nullptr;
+}
+}  // namespace
+extern "C" {
+int store_opfs_begin(const char* path) {
+  int was = 0;
+  if (strlen(path) >= sizeof g_opfs_path || !g_opfs_state.compare_exchange_strong(was, 1)) return was ? was : -1;
+  strcpy(g_opfs_path, path);
+  pthread_t t;
+  if (pthread_create(&t, nullptr, opfs_mount, nullptr) != 0) { g_opfs_state.store(-1); return -1; }
+  pthread_detach(t);
+  return 1;
+}
+int store_opfs_state() { return g_opfs_state.load(std::memory_order_acquire); }
+}  // extern "C"
+#endif
