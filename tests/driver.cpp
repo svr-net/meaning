@@ -314,7 +314,8 @@ struct Page {
   // Waits for the engine to load (the status line says it is ready, or why not). On a timeout it says which document the
   // browser shows instead (its own error page after a failed navigation, a host's error page, or the page stuck loading) and
   // the first page error, as the condition alone cannot.
-  void wait_engine(const std::string& ready = "/^(WebAssembly ready|Error)/.test(document.getElementById('status').textContent)") {
+  // The page marks the body once the engine has loaded (data-engine: ready, or error with the error in #status).
+  void wait_engine(const std::string& ready = "/^(ready|error)$/.test(document.body.dataset.engine || '')") {
     try { wait(ready, 60000, "the engine to load"); }
     catch (const Failure& f) {
       std::string shown;
@@ -537,21 +538,22 @@ void page_test(Browser& br, const std::string& url) {
   page.go(url);
   page.wait_engine();
   const std::string status = page.text("#status");
-  if (status != "WebAssembly ready.") fail("page status: " + status);
+  if (page.js("document.body.dataset.engine").s != "ready") fail("the engine did not load: " + status);
+  if (!status.empty()) fail("the header shows a status once the engine is ready: " + status);  // no "WebAssembly ready."
   printf("# page: %s, %s\n", url.c_str(), page.js("crossOriginIsolated ? 'cross-origin isolated (threaded build)' : 'not isolated (single-threaded build)'").s.c_str());
-  // The footer names the commit the page was built from. MEANING_EXPECT_BUILD (CI: the commit it built or deployed) must be
-  // that commit, so a stale deployment fails here; without it a build link must still name a full commit.
+  // The header names the commit the page was built from, beside the version. MEANING_EXPECT_BUILD (CI: the commit it built or
+  // deployed) must be that commit, so a stale deployment fails here; without it a commit link must still name a full commit.
   {
-    const std::string href = page.js("(document.getElementById('build-link') || {}).href || ''").s, foot = page.text("footer");
+    const std::string href = page.js("document.getElementById('build').getAttribute('href') || ''").s, shown = page.text("#build");
     if (const char* want = getenv("MEANING_EXPECT_BUILD"); want && *want) {
       const std::string w = want;
       const std::string tail = "/commit/" + w;
       if (w.size() != 40 || href.size() < tail.size() || href.compare(href.size() - tail.size(), tail.size(), tail) != 0 ||
-          foot.find("build " + w.substr(0, 7)) == std::string::npos)
-        fail("the page shows build \"" + foot + "\" (" + href + "), expected commit " + w);
+          shown != "commit " + w.substr(0, 7) || page.js("document.getElementById('build').hidden ? 1 : 0").d != 0)
+        fail("the header shows \"" + shown + "\" (" + href + "), expected commit " + w);
       printf("# page build: %s\n", w.substr(0, 7).c_str());
     } else if (!href.empty() && !std::regex_search(href, std::regex("^https://github\\.com/svr-net/meaning/commit/[0-9a-f]{40}$"))) {
-      fail("#build-link does not name a commit: " + href);
+      fail("#build does not link a commit: " + href);
     }
   }
 
@@ -1105,7 +1107,7 @@ void page_test(Browser& br, const std::string& url) {
     if (prev) prev(m);
   };
   bad.go(url);
-  bad.wait_engine("document.getElementById('status').textContent === 'WebAssembly ready.'");
+  bad.wait_engine("document.body.dataset.engine === 'ready'");
   if (!faulted) fail("the page no longer calls reason('golden') once in a <head>ed document: the fault was not injected");
   bad.click("#goldrun");
   bad.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");

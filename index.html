@@ -15,7 +15,7 @@ small{color:var(--muted)}h1,h2,h3,h4{line-height:1.25;letter-spacing:-.01em}h3{m
 /* header */
 header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
 header.top .bar{max-width:1240px;margin:0 auto;padding:.55em 1.2em;display:flex;align-items:center;gap:1em;flex-wrap:wrap}
-.ver{font-size:.75em;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:.1em .55em;margin-left:-.4em}
+.ver{font-size:.75em;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:.1em .55em;margin-left:-.4em}a.ver{text-decoration:none;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}a.ver[href]:hover{color:var(--accent);border-color:var(--accent)}#status:empty{display:none}
 .brand{display:flex;align-items:center;gap:.5em;font-weight:700;font-size:1.15em;color:var(--fg);text-decoration:none}.brand svg{width:26px;height:26px}
 #status{font-size:.85em;font-weight:600;padding:.25em .8em;border-radius:99px;background:var(--accent-soft);color:var(--accent);max-width:46ch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #wsbar{margin-left:auto;font-size:.88em}#wsbar label{display:flex;align-items:center;gap:.4em;font-weight:600}#wsbar select{width:auto;min-width:14em}#wsbar small{display:none}
@@ -97,6 +97,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <header class="top"><div class="bar">
 <a class="brand" href="#s-start"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d5dfc"/><stop offset="1" stop-color="#22b8cf"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#lg)"/><circle cx="10" cy="11" r="3" fill="#fff"/><circle cx="22" cy="11" r="3" fill="#fff"/><circle cx="16" cy="22" r="3" fill="#fff"/><path d="M10 11L16 22L22 11M10 11H22" stroke="#fff" stroke-width="1.6" fill="none"/></svg>Meaning</a>
 <span id="version" class="ver" title="Release">v…</span>
+<a id="build" class="ver" hidden target="_blank" rel="noopener"></a>
 <div id="status">Loading WebAssembly…</div>
 <div id="wsbar"></div>
 </div></header>
@@ -1389,14 +1390,16 @@ $('rs-check').onclick = rsCheck;
 function showVersion() {
   const v = reason('version');
   $('version').textContent = 'v' + v.release;
-  // The commit this page was built from: BUILD_ID, which the Dockerfile's pages stage sets (CI: the commit it deploys; 'dev'
-  // when served from a checkout). The footer links it, so a reader can tell whether the page is the latest main.
-  const sha = /^[0-9a-f]{40}$/.test(BUILD_ID) ? BUILD_ID : '';
-  const build = sha ? ` · build <a id="build-link" href="https://github.com/svr-net/meaning/commit/${sha}" target="_blank" rel="noopener">${sha.slice(0, 7)}</a>`
-    : BUILD_ID !== 'dev' ? ` · build ${esc(BUILD_ID)}` : '';
-  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · synaptic program format ${v.synprog}` +
-    (BUILD_ID !== 'dev' ? ` · build ${sha ? sha.slice(0, 7) : BUILD_ID}` : '');
-  $('version-foot').innerHTML = `${esc(v.release)} (analyzer ${esc(v.analyzer)}, schema ${esc(v.schema)})${build}`;
+  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · synaptic program format ${v.synprog}`;
+  $('version-foot').textContent = `${v.release} (analyzer ${v.analyzer}, schema ${v.schema})`;
+  // The commit this page was built from, beside the version: BUILD_ID, which the Dockerfile's pages stage sets (CI: the commit
+  // it deploys; 'dev' when served from a checkout, then nothing shows). It links to the commit, so a reader can tell whether
+  // the page is the latest main.
+  const sha = /^[0-9a-f]{40}$/.test(BUILD_ID) ? BUILD_ID : '', b = $('build');
+  if (BUILD_ID === 'dev') return;
+  b.textContent = `commit ${sha ? sha.slice(0, 7) : BUILD_ID}`;
+  if (sha) { b.href = `https://github.com/svr-net/meaning/commit/${sha}`; b.title = `The commit this page was built from: ${sha}`; }
+  b.hidden = false;
 }
 // Synaptic micro-programs (src/synaptic.cpp): the branch as an append-only synaptic network, one segment per commit. The
 // engine compiles, appends, checks, imports, runs and cites them (store_synprog_*, synprog.*); the page picks options, moves
@@ -1744,6 +1747,6 @@ function adaptHtml(a) {
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
-  .catch(e => { $('status').textContent = 'Error: ' + e.message; });
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+  .catch(e => { $('status').textContent = 'Error: ' + e.message; document.body.dataset.engine = 'error'; });
 </script></body></html>
