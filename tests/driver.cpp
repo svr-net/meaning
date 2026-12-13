@@ -539,6 +539,21 @@ void page_test(Browser& br, const std::string& url) {
   const std::string status = page.text("#status");
   if (status != "WebAssembly ready.") fail("page status: " + status);
   printf("# page: %s, %s\n", url.c_str(), page.js("crossOriginIsolated ? 'cross-origin isolated (threaded build)' : 'not isolated (single-threaded build)'").s.c_str());
+  // The footer names the commit the page was built from. MEANING_EXPECT_BUILD (CI: the commit it built or deployed) must be
+  // that commit, so a stale deployment fails here; without it a build link must still name a full commit.
+  {
+    const std::string href = page.js("(document.getElementById('build-link') || {}).href || ''").s, foot = page.text("footer");
+    if (const char* want = getenv("MEANING_EXPECT_BUILD"); want && *want) {
+      const std::string w = want;
+      const std::string tail = "/commit/" + w;
+      if (w.size() != 40 || href.size() < tail.size() || href.compare(href.size() - tail.size(), tail.size(), tail) != 0 ||
+          foot.find("build " + w.substr(0, 7)) == std::string::npos)
+        fail("the page shows build \"" + foot + "\" (" + href + "), expected commit " + w);
+      printf("# page build: %s\n", w.substr(0, 7).c_str());
+    } else if (!href.empty() && !std::regex_search(href, std::regex("^https://github\\.com/svr-net/meaning/commit/[0-9a-f]{40}$"))) {
+      fail("#build-link does not name a commit: " + href);
+    }
+  }
 
   page.fill("#ref", "e2e-note");
   page.fill("#src", "We decided to use Postgres. However, this is unverified.");
