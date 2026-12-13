@@ -735,7 +735,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "keygen" && a.size() <= 1) return keygen(a.empty() ? "" : a[0], out, err);
   if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
   if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself
-  if (cmd == "syn" && !a.empty() && (a[0] == "compile" || a[0] == "templates" || a[0] == "terms" || a[0] == "emit")) return syn(a, input, out, err);  // no store
+  if (cmd == "syn" && !a.empty() && (a[0] == "compile" || a[0] == "templates" || a[0] == "terms" || a[0] == "emit" || a[0] == "run" || a[0] == "table")) return syn(a, input, out, err);  // no store
   if (cmd == "syn" && a.size() == 1 && a[0] == "lsp") {  // the store's knowledge if the store exists: a language server never creates one
     std::string head;
     const bool exists = read_file(repo + "/.git/HEAD", head) || read_file(repo + "/HEAD", head);

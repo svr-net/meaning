@@ -160,6 +160,9 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 5. **Typed predicates and an entity schema** (done). A statement's term: its predicate and arguments, and keys made of them. Measured on the demo and FineWeb-Edu, with the bytes it would save. Measured below.
 6. **The analyzer emits `.syn`** (done). `syn emit` writes a document as `.syn`: a typed line where a statement's term fits, a text line where none does. Format 7 stores an exact statement's term in place of its hashes, and `synprog syn` prints a program's knowledge as `.syn` without its text. Measured below.
 7. **Tooling** (done). One op, `syn.edit`, gives an editor what it shows as a program is typed. The page's `.syn` editor uses it with live parity across Classical, QPU and WebGPU, and `meaning-cli syn lsp` is a language server over it. Described below.
+8. **Code, and the reasoner's decisions written in it** (done). `.syn` declares enums, records, functions and kernels. A kernel compiles to the truth table the reasoner reads and the circuit the QPU runs. The reasoner's nine decisions are written in `src/reason.syn`, and the engine runs them. Described below.
+9. **Relations and rules** (next). Declared relations over the knowledge (statements, entities, figures, relations, scope) and rules that derive new ones: joins, comparisons, negation in strata, recursion to a fixed point, and calls to kernels. The reasoner's passes (rule violations, impact, cycles, conflicts and supersession) written as rules, each checked against the C++ pass on the demo, the golden set and FineWeb-Edu.
+10. **The engine runs the reasoner written in `.syn`**, with the C++ kept as the parity reference, and a program may add its own rules and redefine a decision for its own checks.
 
 ### Named blades, built (step 1b)
 
@@ -465,6 +468,50 @@ The cost is the analyzer's reading of every line, so it grows with the text, abo
 - **Store and CLI.** A scripted language-server session over a store with knowledge, checking every response: hover, completion, definition, references, symbols, a didChange diagnostic at its token, a didSave warning for an expect the store's knowledge fails, −32601, shutdown and exit codes. Also a session with no store, which completes only the program's entities and creates no store, and `syn check --strategies`.
 - **Page.** The live view (the problem at its token, the tier, the summary), the hover and definition at the caret, completions that insert, and live parity (classical and QPU agree; WebGPU unavailable without a GPU). On WebGPU, all three strategies agree.
 
+### Code, built (step 8)
+
+A `.syn` source may declare code beside its knowledge. A declaration starts a line with `enum`, `type`, `fn` or `kernel`. Its body is on the indented lines under it. Code states no knowledge: `lower_syn` never sees it, and a problem in it leaves the knowledge lines as they are.
+
+```
+enum Cmp = none | eq | lt | le | gt | ge | other else other
+type Interval = {lo: num = -inf, hi: num = inf, lo_open: bool = false, hi_open: bool = false}
+
+fn flip(c: Cmp) -> Cmp            # "not over 300 ms" is <= 300 ms
+  match c
+    gt => le
+    ge => lt
+    lt => ge
+    le => gt
+    _ => none
+
+kernel gate(same_statement, both_name_attribute, same_attribute, rule_names_entities, shares_entity, scopes_meet: bool) -> bool
+  if same_statement or (both_name_attribute and not same_attribute) then return false
+  if (rule_names_entities or not both_name_attribute) and not shares_entity then return false
+  scopes_meet
+```
+
+**The language** (`src/syncode.cpp`):
+- **Types:** `bool`, `int`, `num` (with `inf`), enums, records with defaults, tuples (named or not) and arrays `[T; N]`.
+- **Expressions:** `not`, `and` and `or`, comparisons and arithmetic (ints divide to an int), calls, fields, indexes, record and array literals, `Enum.value`, `if C then A else B`, `any`, `all` and `count X in XS: E`. `match` can be inline, `match E {P => V, ...}`, or a line ending in `match E` with its `P => V` arms on the lines under it. A pattern is values joined by `|`, or `_`.
+- **Bodies:** `let`, `return`, `if C then return V` or `if` / `else if` / `else` with blocks, and the result on the last line.
+- **Checking:** the checker is bidirectional, so a bare value (`nothing`, `conflict`) takes the enum the context expects. A value two enums share elsewhere must be written as `A.x`. A match must cover every value. Every path through a function returns, and no function recurses, so every function returns. There are no loops but `any`, `all` and `count` over arrays.
+- **Kernels:** a kernel's inputs and result are finite: bools, enums, and records, tuples and arrays of them. It reads at most 16 bits and writes at most 31.
+
+**A kernel is a table.** The input bits are the parameters' in order: a bool is 1 bit, an enum of n values is ceil(log2 n) bits, and a record or array is its parts in order. The output bits are the result's, laid out the same way. Compiling runs the body on every input pattern. An enum's spare codes read as its `else` value; without one, the pattern is outside the kernel's domain and decides 0. The table gives the circuit as every kernel's is given: a fixed-polarity Reed–Muller form, with the polarity chosen greedily.
+
+**The reasoner's decisions are written in it.** `src/reason.syn` (123 lines) holds the nine kernels: `pair`, `classify`, `status`, `edge`, `owner`, `delta`, `gate`, `bound` and `cf`. `bound` is written with the interval functions it needs (`flip`, `interval`, `below`, `disjoint`, `inside`). The build embeds the file as `src/reason_syn.h`, which make writes from it. On first use the engine compiles it and tables every kernel: 6,888 patterns in 5.7 ms.
+- **What reads the tables:** `qr::decide`, and the kernels' circuits (`qr::synth`).
+- **The C++ reference:** the `*_rule` functions stay as the reference. `qr::native` makes `decide` run them instead.
+- **The checks:** `tests/qreason_test.cpp` checks three things. Each kernel's fields are the register's, by name and width. Its table equals the reference's on every input pattern. And the whole reasoner answers every probe alike either way (every mode, workspace and proof chain), with the golden set passing both ways.
+- **Matching the reference's spare codes:** `Cmp` and `Order` read their spare codes by `else`, as the C++ does. `cf`'s kind has five values in three bits, so its 96 patterns with codes 5 to 7 decide 0, also as the C++ does. The circuits are the same as before.
+
+**Tooling.**
+- **`syn.compile`** lists a source's declarations (`code`: enums with their bits, records, functions, and each kernel's input and output fields with k and m).
+- **`syn.run`** `{text, expr}` runs an expression in the source's scope and gives its value and type. `bound(le, false, eq, false, above, false)` gives `{bounded: true, holds: false, definite: true}`.
+- **`syn.table`** `{text, kernel, rows}` gives a kernel's table, the patterns outside its domain, its circuit (qubits, polarity, monomials) and, with rows, each pattern decoded.
+- **The editor:** `syn.edit`, and so the language server and the page's editor, read code lines as the parser does. Each problem is at its token (`unknown name stop`, `the match does not cover amber, green`, `functions do not recurse, so each one returns: f -> g -> f`). Each declaration is a symbol with its uses. Hover shows a declaration's signature, a value's enum and a keyword's form. Completions offer the declared names, the enums' values and the keywords.
+- **The CLI:** `meaning-cli syn run FILE EXPR` and `syn table FILE KERNEL`.
+
 ### Replaying a derived program, faster (with step 5)
 
 A store loads its program by replaying its segments. When a segment holds derived state (fuses and kernels the compiler writes as ops), the loader used to rebuild that state and then apply the whole op list again, to check that it matched. Now the loader applies each segment once, in place, and checks it by digests, as the compiler does:
@@ -495,4 +542,4 @@ The rest of compile's time goes to: building each statement table (18%, a JSON r
 - ~~Is a hand-written statement's provenance its `.syn` file and line?~~ Yes (step 4): a citation names the program's ref and the line that states it, with that line's offset and length.
 - Do we version the predicate vocabulary with the analyzer (the `analyzer` and `schema` metas), or per program? Today the key seed is its version (1).
 - Should a typed statement whose sentence is not its text keep its term too (a budget scoped to a phase, *Checkout Service latency is 200 ms.*)? It would need the words its sentence lacks beside the term. On the demo that is 5 statements; on FineWeb-Edu, none.
-- How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?
+- ~~How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?~~ Step 8 makes kernels code (`kernel`), compiled to tables and circuits, and the reasoner's own nine are written that way. Steps 9 and 10 go on to relations, rules and the passes.

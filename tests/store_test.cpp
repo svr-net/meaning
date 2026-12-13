@@ -1144,6 +1144,23 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
               "2\ttyped\tvalue(Checkout Service) latency\tid=676d5364073d\tCheckout Service latency is 250 ms.\n"
               "3\tprose\t-\t-\tReport Tool is deprecated.\n3 statements: 1 exact, 1 typed, 0 partial, 1 prose\n");
   EQN(cli_({"syn", "terms"}).rc, 2);
+  // run and table: the code of a source (step 8): an expression's value and type, a kernel's rows and circuit
+  const std::string code = d + "-code.syn";
+  write_file(code, "enum Light = red | amber | green\nkernel go(light: Light, emergency: bool) -> bool\n  if emergency then return false\n  light == green\n");
+  Cli rn = cli_({"syn", "run", code, "go(green, false)"});
+  EQN(rn.rc, 0, rn.err);
+  EQS(rn.out, "true\tbool\n");
+  Cli tb = cli_({"syn", "table", code, "go"});
+  EQN(tb.rc, 0, tb.err);
+  EQS(tb.out, "0\tlight=\"red\", emergency=false\tfalse\n1\tlight=\"amber\", emergency=false\tfalse\n2\tlight=\"green\", emergency=false\ttrue\n"
+              "4\tlight=\"red\", emergency=true\tfalse\n5\tlight=\"amber\", emergency=true\tfalse\n6\tlight=\"green\", emergency=true\tfalse\n"
+              "kernel go: 3 bits in, 1 out; 8 patterns (2 outside its domain); 1 monomials at polarity 0x5 (4 with none complemented), 4 qubits\n");
+  Cli unk = cli_({"syn", "run", code, "go(blue, false)"});
+  EQN(unk.rc, 1);
+  EQS(unk.err, "unknown name blue");
+  Cli cc = cli_({"syn", "compile", code});
+  EQN(cc.rc, 0, cc.err);
+  OK(contains(cc.out, "1\tenum Light (2 bits)\n2\tkernel go(light: Light, emergency: bool) -> bool · 3 bits in, 1 out\n"), cc.out);
   // emit: the file's statements as a .syn program, each line read back as the statement it states (no store is opened)
   Cli em = cli_({"syn", "emit", terms});
   EQN(em.rc, 0, em.err);
