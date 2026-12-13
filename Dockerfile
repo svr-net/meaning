@@ -70,15 +70,20 @@ RUN sh build.sh
 
 # The stages below are independent, so BuildKit builds them side by side, and CI (.github/workflows/pages.yml) runs each
 # target in a job of its own: no stage waits for another's tests. All C++, no Node.
+# A compile step copies only what it compiles: index.html, README.md and the samples come in after it, where a suite reads or
+# embeds them, and the suites' copy of tests/ leaves out driver.cpp. So editing the page, the README or the page driver reruns
+# the suites but recompiles none of them (the driver itself is compiled in driver-build).
 
 # Native engine suite (analyzer, reasoner, golden set, corpus, ...) and the workload, compiled side by side, then run on the
 # samples. Their digests are what the wasm builds must print in the browser.
 FROM toolchain AS native-build
-COPY Makefile index.html README.md ./
+COPY Makefile ./
 COPY src/ src/
-COPY tests/ tests/
+COPY --exclude=driver.cpp tests/ tests/
 RUN make -j2 build/run build/bench
 FROM native-build AS native-run
+# The golden suite reads index.html (the page's demo sources and questions).
+COPY index.html ./
 COPY --from=fwdata /app/tests/data/ tests/data/
 RUN mkdir -p out && build/run > out/native-run.txt; s=$?; cat out/native-run.txt; [ $s -eq 0 ] && \
     build/bench 200 > out/native-bench.txt && cat out/native-bench.txt
@@ -88,25 +93,31 @@ COPY --from=native-run /app/out/ /
 # The git store suite (libgit2 built natively), meaning-cli and the analyzer's own main, compiled side by side.
 FROM toolchain AS store-build
 COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
-COPY Makefile index.html README.md ./
+COPY Makefile ./
 COPY src/ src/
-COPY tests/ tests/
+COPY --exclude=driver.cpp tests/ tests/
 RUN make -j3 build/store build/meaning-cli build/meaning LIBGIT2=/opt/libgit2
 FROM store-build AS store-run
+# The store suite checks that README.md states the release and formats.
+COPY README.md ./
 COPY --from=fwdata /app/tests/data/ tests/data/
 RUN build/store && mkdir -p out && echo "store suite passed" > out/store.txt
 FROM scratch AS store-tests
 COPY --from=store-run /app/out/ /
 
 # The C++ suites and the workload as wasm programs (build.sh tests), threaded and single-threaded, with the samples embedded.
-# SUITES picks some of run, run-st, bench and bench-st (all by default): CI builds each in its own job.
-FROM toolchain AS suite-build
+# SUITES picks some of run, run-st, bench and bench-st (all by default): CI builds each in its own job. They are compiled to
+# objects first, then linked with index.html and the samples embedded, so a page edit or a new sample only relinks.
+FROM toolchain AS suite-objects
 ARG SUITES="run run-st bench bench-st"
-COPY build.sh index.html ./
+COPY build.sh ./
 COPY src/ src/
-COPY tests/ tests/
+COPY --exclude=driver.cpp tests/ tests/
+RUN STEP=compile sh build.sh tests $SUITES
+FROM suite-objects AS suite-build
+COPY index.html ./
 COPY --from=fwdata /app/tests/data/ tests/data/
-RUN sh build.sh tests $SUITES
+RUN STEP=link sh build.sh tests $SUITES
 
 # tests/driver: Chromium from C++, for the suites in the browser and the page test. This image is the CI runner's Ubuntu
 # release, so the binary runs there.
@@ -124,7 +135,7 @@ FROM toolchain AS tools-build
 COPY --from=libgit2-native /opt/libgit2 /opt/libgit2
 COPY Makefile ./
 COPY src/ src/
-COPY tests/ tests/
+COPY --exclude=driver.cpp tests/ tests/
 RUN make build/fineweb build/xl build/meaning-cli LIBGIT2=/opt/libgit2
 FROM scratch AS tools
 COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /

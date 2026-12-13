@@ -42,22 +42,32 @@ cp tests/run.html build/wasm/
 DATA="--embed-file index.html@/index.html"
 [ -d tests/data/fineweb-edu ] && DATA="$DATA --embed-file tests/data/fineweb-edu@/tests/data/fineweb-edu"
 [ -d tests/data/fineweb-edu-large ] && DATA="$DATA --embed-file tests/data/fineweb-edu-large@/tests/data/fineweb-edu-large"
-prog() {  # $1 source, $2 output, then extra flags
-  src=$1; out=$2; shift 2
-  em++ "$src" -O3 -std=c++17 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
-    -s INITIAL_MEMORY=67108864 -s STACK_SIZE=1048576 "$@" -o "build/wasm/$out"
+# Each suite is compiled to an object in build/wasm-obj, then linked with the files above embedded. STEP=compile or STEP=link
+# runs one half (the Dockerfile compiles before it copies in index.html and the samples, so editing them only relinks);
+# the default runs both.
+STEP=${STEP:-all}
+mkdir -p build/wasm-obj
+prog() {  # $1 suite, $2 source, $3 compile flags, $4 link flags
+  if [ "$STEP" != link ]; then
+    em++ -c "$2" -O3 -std=c++17 -msimd128 $3 -o "build/wasm-obj/$1.o"
+  fi
+  if [ "$STEP" != compile ]; then
+    em++ "build/wasm-obj/$1.o" -O3 -msimd128 $DATA -s MODULARIZE=1 -s EXPORT_ES6=1 -s EXIT_RUNTIME=1 -s ALLOW_MEMORY_GROWTH=1 \
+      -s INITIAL_MEMORY=67108864 -s STACK_SIZE=1048576 $4 -o "build/wasm/$1.mjs"
+  fi
 }
-THREADS="-pthread -DMEANING_MAX_WORKERS=15 -s ENVIRONMENT=web,worker -s PROXY_TO_PTHREAD=1 -s PTHREAD_POOL_SIZE=Math.min(16,Math.max(2,(navigator.hardwareConcurrency||4)))"
+THREADS_CC="-pthread -DMEANING_MAX_WORKERS=15"
+THREADS_LD="-pthread -s ENVIRONMENT=web,worker -s PROXY_TO_PTHREAD=1 -s PTHREAD_POOL_SIZE=Math.min(16,Math.max(2,(navigator.hardwareConcurrency||4)))"
 # `build.sh tests run bench` builds only those (CI builds each in a job of its own); all four by default, side by side.
 shift
 SUITES=${*:-run run-st bench bench-st}
 PIDS=
 for s in $SUITES; do
   case $s in
-    run) prog tests/run.cpp run.mjs $THREADS & ;;
-    run-st) prog tests/run.cpp run-st.mjs -s ENVIRONMENT=web & ;;
-    bench) prog tests/bench.cpp bench.mjs $THREADS & ;;
-    bench-st) prog tests/bench.cpp bench-st.mjs -s ENVIRONMENT=web & ;;
+    run) prog run tests/run.cpp "$THREADS_CC" "$THREADS_LD" & ;;
+    run-st) prog run-st tests/run.cpp "" "-s ENVIRONMENT=web" & ;;
+    bench) prog bench tests/bench.cpp "$THREADS_CC" "$THREADS_LD" & ;;
+    bench-st) prog bench-st tests/bench.cpp "" "-s ENVIRONMENT=web" & ;;
     *) echo "build.sh tests: no suite $s (run, run-st, bench, bench-st)"; exit 2 ;;
   esac
   PIDS="$PIDS $!"
@@ -66,4 +76,4 @@ done
 for p in $PIDS; do
   wait $p
 done
-echo "built build/wasm: $SUITES (.mjs/.wasm) and run.html"
+[ "$STEP" = compile ] && echo "compiled build/wasm-obj: $SUITES" || echo "built build/wasm: $SUITES (.mjs/.wasm) and run.html"
