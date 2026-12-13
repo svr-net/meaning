@@ -123,11 +123,12 @@ kernel cf(kind: Finding, in_main, blocks_in_main, in_branch, blocks_in_branch, g
     stale_dependency | loop => (in_branch and not in_main, in_main and not in_branch)
     cycle => (in_branch and not in_main, in_main and not in_branch and not grown)   # gone, not grown into a larger cycle
 
-# ---- the passes, as rules (step 9)
+# ---- the passes, as rules (steps 9 to 11)
 # What the reasoner walks, written as relations over the knowledge the engine gives (input rel: relation, statement, names). An
-# edge and a statement are named by their place in the knowledge. The engine reads judged, supersession, stale_from and
-# stale_dependency (src/reason.cpp: judged, supersessions, stale_deps); the C++ passes there are the reference every relation
-# here is checked against (tests/synlang_test.cpp), and run instead under qr::native.
+# edge and a statement are named by their place in the knowledge. The engine reads judged, walkable, supersession, stale_from,
+# stale_dependency and cycle (src/reason.cpp: judged, walkable, supersessions, stale_deps, dep_cycles); the C++ passes there
+# are the reference every relation here is checked against (tests/synlang_test.cpp), and run instead under qr::native. A
+# program with use reason may replace any of these declarations for its own checks (override; docs/synaptic-language.md).
 
 input rel relation
 input rel statement
@@ -151,7 +152,7 @@ derive walkable(e) when relation(edge: e, negation: "", current: true), not retr
 # Supersession: a walkable supersedes makes its object stale, and so does a current deprecated statement whatever it names
 # (stale_from: how, 0 a supersession and 1 a statement, and its place, which orders the stale entities as the engine lists them).
 rel supersession(edge: int)
-derive supersession(s) when relation(edge: s, pred: "supersedes", negation: "", current: true), not retracted(s)
+derive supersession(s) when relation(edge: s, pred: "supersedes"), walkable(s)
 rel stale_from(entity: str, how: int, place: int)
 derive stale_from(e, 0, s) when supersession(s), relation(edge: s, obj: e)
 derive stale_from(e, 1, f) when statement(fact: f, status: "deprecated", current: true), names(f, e)
@@ -160,16 +161,12 @@ derive stale(e) when stale_from(e, _, _)
 
 # A walkable dependency on a stale entity.
 rel stale_dependency(edge: int)
-derive stale_dependency(d) when relation(edge: d, pred: "depends_on", obj: e, negation: "", current: true), stale(e), not retracted(d)
+derive stale_dependency(d) when relation(edge: d, pred: "depends_on", obj: e), walkable(d), stale(e)
 
-# Dependency cycles: a and b depend on each other through walkable depends_on edges (a on itself: a loop through a). The
-# engine finds the same components with Tarjan's algorithm, linear in the edges, where reaches holds a pair for every member a
-# member reaches.
+# Dependency cycles: the strongly connected parts of the walkable depends_on edges with two members or more, or one that
+# depends on itself, each member with the part's least member (components: Tarjan's algorithm, linear in the edges; a rule
+# that pairs every member with every one it reaches would hold a pair per member and member reached).
 rel depends(a: str, b: str)
 derive depends(a, b) when relation(edge: e, subj: a, pred: "depends_on", obj: b), walkable(e)
-rel reaches(a: str, b: str)
-derive reaches(a, b) when depends(a, b)
-derive reaches(a, c) when reaches(a, b), depends(b, c)
-rel cycle(member: str, other: str)
-derive cycle(a, b) when reaches(a, b), reaches(b, a)
+rel cycle(member: str, component: str) = components(depends)
 )SYN"

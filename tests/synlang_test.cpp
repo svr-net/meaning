@@ -846,6 +846,18 @@ TEST("syn rules: relations and rules: recursion to a fixed point, negation once 
   EQN(D(all, "rules"), 14);
   OK(D(all, "rounds") >= 7);
   EQN(D(all, "derived"), 28);
+  // A graph's cycles in time linear in its edges: components(R), each member with its part's least member; a part of one
+  // member only with an edge to itself. A rule may test it once it is complete (not c, in a later stratum).
+  const std::string cg = "rel e(a: int, b: int)\nderive e(1, 2)\nderive e(2, 1)\nderive e(3, 3)\nderive e(3, 4)\n"
+                         "rel c(member: int, component: int) = components(e)\nrel lone(n: int)\nderive lone(x) when e(_, x), not c(x, _)\n";
+  const J cc = code_op("syn.compile", cg);
+  EQ(at(cc, "issues"), "[]");
+  EQ(at(cc, "code.relations.1"), "{name: 'c', line: 6, input: false, fields: [{name: 'member', type: 'int'}, {name: 'component', type: 'int'}], rules: 0, components: 'e'}");
+  EQN(D(cc, "code.strata"), 3);
+  EQ(rows(query(cg, "c")), "[{member: 1, component: 1}, {member: 2, component: 1}, {member: 3, component: 3}]");
+  EQ(rows(query(cg, "lone")), "[{n: 4}]");
+  EQ(rows(query("rel g(a: str, b: str)\nderive g(\"b\", \"a\")\nderive g(\"a\", \"b\")\nrel ring(m: str, c: str) = components(g)\n", "ring")),
+     "[{m: 'a', c: 'a'}, {m: 'b', c: 'a'}]");  // a str part is named by its least text
   // Strings in functions; escapes; the query of a relation the source lacks; a source with none
   const std::string str = "fn same(a: str, b: str) -> bool\n  a == b\n";
   EQ(at(run_expr(str, "same(\"a\", \"a\")"), "value"), "true");
@@ -875,6 +887,14 @@ TEST("syn rules: every problem at its token: names a rule does not bind, a negat
   EQS(problem("rel r(a: str)\nfn f(x: str) -> bool\n  r"), "3: r is a relation: a rule's body names it with its fields, r(...) @r");
   EQS(problem("rel r(a: str)\nrel r(b: str)"), "2: relation r is already declared @r");
   EQS(problem("fn f(x: str) -> str\n  \"a\\q\""), "2: unknown escape \\q: a string escapes \\\" \\\\ \\n and \\t @\\");
+  // components
+  EQS(problem("rel g(a: str, b: str)\nrel c(m: str, k: int) = components(g)"), "2: a components relation has two fields of one type: (member: T, component: T) @c");
+  EQS(problem("rel g(a: str, b: int)\nrel c(m: str, k: str) = components(g)"), "2: components reads a graph's edges, a relation of two fields of one type: g has 2 field(s) of two types @g");
+  EQS(problem("rel c(m: str, k: str) = components(nope)"), "1: unknown relation nope: components reads a declared relation of two fields @nope");
+  EQS(problem("rel g(a: int, b: int)\nrel c(m: str, k: str) = components(g)"), "2: c's fields are str, and g's int: a component's members are its graph's nodes @g");
+  EQS(problem("rel g(a: str, b: str)\nrel c(m: str, k: str) = components(g)\nderive c(\"a\", \"a\")"), "3: c is components(g): no rule derives it @c");
+  EQS(problem("rel g(a: str, b: str)\nrel c(m: str, k: str) = components(g)\nderive g(a, b) when c(a, b)"), "2: c is components(g), and g depends on c: components needs g complete before it @g");
+  EQS(problem("rel c(m: str, k: str) = rules"), "1: expected components(RELATION) after =: a relation's tuples are its rules', or a graph's components @rules");
   // On a rule's later line, at the token
   EQS(problem("rel r(a: str)\nrel s(a: str)\nderive s(x) when\n    r(x)\n    y == \"a\""), "5: y is not bound: a rule's names are bound by the relations before it in its body, or by let @y");
   // The query reports them and runs nothing
@@ -908,15 +928,16 @@ Passes passes_syn(KB& kb) {
   for (auto& r : rows("walkable")) o.walkable.push_back(edge_at(kb, (size_t)r[0]));
   for (auto& r : rows("stale")) o.stale.push_back(db.pool[(size_t)r[0]]);
   for (auto& r : rows("stale_dependency")) { const Edge& e = kb.edges[(size_t)r[0]]; o.stale_deps.push_back("dep|" + e.id + "|" + e.source); }
-  std::map<std::string, std::set<std::string>> scc;  // a member and every one it is in a cycle with (itself included)
-  for (auto& r : rows("cycle")) scc[db.pool[(size_t)r[0]]].insert(db.pool[(size_t)r[1]]);
-  std::set<std::string> cycles;
-  for (auto& [m, s] : scc) cycles.insert(join(std::vector<std::string>(s.begin(), s.end()), ","));
-  o.cycles.assign(cycles.begin(), cycles.end());
+  std::map<std::string, std::set<std::string>> scc;  // a component (its least member) and its members
+  for (auto& r : rows("cycle")) scc[db.pool[(size_t)r[1]]].insert(db.pool[(size_t)r[0]]);
+  for (auto& [c, s] : scc) {
+    OK(*s.begin() == c, "a component is named by its least member: " + c);
+    o.cycles.push_back(join(std::vector<std::string>(s.begin(), s.end()), ","));
+  }
   sort_all(o);
   return o;
 }
-// The engine's passes: the C++ (native) or, as the engine runs them, from src/reason.syn's rules (cycles: Tarjan's, either way).
+// The engine's passes: the C++ (native) or, as the engine runs them, from src/reason.syn's rules.
 Passes passes_cpp(KB& kb, bool native = true) {
   Passes o;
   const bool was = qr::native;
@@ -933,7 +954,7 @@ Passes passes_cpp(KB& kb, bool native = true) {
   for (auto& c : dep_cycles(kb)) o.cycles.push_back(join(c, ","));
   o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   for (auto& r : j.retractions) o.order += edge_at(kb, (size_t)(r.older - base)) + " < " + edge_at(kb, (size_t)(r.newer - base)) + "\n";
-  o.order += join(o.clashes, "\n") + "\n" + join(o.stale, "|") + "\n" + join(o.stale_deps, "|");
+  o.order += join(o.clashes, "\n") + "\n" + join(o.stale, "|") + "\n" + join(o.stale_deps, "|") + "\n" + join(o.cycles, "|");
   qr::native = was;
   kb.d.edges.reset(); kb.d.passes.reset();
   sort_all(o);

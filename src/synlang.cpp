@@ -163,7 +163,7 @@ std::string code_json(const code::Module& M) {
     int n = 0;
     for (auto& x : M.rules) n += M.rels[x.rel].name == r.name;
     rl.push_back("{\"name\":" + q(r.name) + ",\"line\":" + std::to_string(r.line) + ",\"input\":" + (r.input ? "true" : "false") + ",\"fields\":" + arr(fs) +
-                 ",\"rules\":" + std::to_string(n) + "}");
+                 ",\"rules\":" + std::to_string(n) + (r.from_name.empty() ? std::string() : ",\"components\":" + q(r.from_name)) + "}");
   }
   for (auto& x : M.rules) {
     int stratum = -1;
@@ -1279,6 +1279,7 @@ std::string rel_signature(const code::Module& M, const code::Rel& r) {
   for (size_t i = 0; i < r.fields.size(); i++) fs.push_back(r.fields[i] + ": " + M.name(r.types[i]));
   int n = 0;
   for (auto& x : M.rules) n += x.rel == M.find_rel(r.name);
+  if (!r.from_name.empty()) return "(" + join(fs, ", ") + ") = components(" + r.from_name + ") · a cycle's members, each with its least member";
   return "(" + join(fs, ", ") + ")" + (r.input ? " · filled by the engine from the knowledge" : " · " + std::to_string(n) + (n == 1 ? " rule" : " rules"));
 }
 void symbols(Ed& d) {
@@ -1412,7 +1413,7 @@ std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t
       for (auto& r : M.rels) add(r.name, "rel", rel_signature(M, r), r.name + "(");
     }
     for (const char* k : {"let", "return", "if", "then", "else", "match", "and", "or", "not", "any", "all", "count", "in", "true", "false", "inf", "bool", "int", "num",
-                          "str", "when", "rel"})
+                          "str", "when", "rel", "components"})
       add(k, "keyword", "", k);
     return out;
   }
@@ -1675,7 +1676,8 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
             {"rel", "`rel NAME(FIELD: TYPE, ...)`: a relation, a set of tuples of bool, int, num, str or enum fields, derived by rules."},
             {"input", "`input rel NAME`: a relation the engine fills from the knowledge: relation (each edge), statement (each fact) or names (the entities a statement names)."},
             {"derive", "`derive NAME(ARGS) [when CLAUSE, ...]`: a rule. A clause is a relation (its new names bind), `not` a relation, `let NAME = E` or a condition; the lines under it continue it."},
-            {"when", "`when CLAUSE, ...`: a rule's body: relations, `not` relations, `let` and conditions, read in order."}};
+            {"when", "`when CLAUSE, ...`: a rule's body: relations, `not` relations, `let` and conditions, read in order."},
+            {"components", "`rel NAME(member: T, component: T) = components(R)`: the cycles of the graph R (a relation of two T fields): each member of a strongly connected part with two members or more, or with an edge to itself, and the part's least member. Linear in R (Tarjan); R complete first."}};
         if (hover.empty()) for (auto& [w, doc] : docs) if (k->s == w) hover = doc;
       }
     } else if (k) {

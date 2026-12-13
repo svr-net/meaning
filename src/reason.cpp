@@ -75,7 +75,8 @@ Library make_library() {
   }
   // The passes (src/reason.cpp: judged, supersessions, stale_deps) read these relations, by these fields.
   L.rules = L.m && L.m->ok();
-  const std::pair<const char*, const char*> reads[] = {{"judged", "positive,negative,judgment"}, {"supersession", "edge"}, {"stale_from", "entity,how,place"}, {"stale_dependency", "edge"}};
+  const std::pair<const char*, const char*> reads[] = {{"judged", "positive,negative,judgment"}, {"walkable", "edge"}, {"supersession", "edge"}, {"stale_from", "entity,how,place"},
+                                                       {"stale_dependency", "edge"}, {"cycle", "member,component"}};
   for (auto& [name, fields] : reads) {
     const int r = L.m ? L.m->find_rel(name) : -1;
     std::string have;
@@ -608,6 +609,7 @@ struct Guards;
 struct Scan;
 struct ScanState;
 struct EdgeJudgment;
+struct SynPasses;
 // Derived structures that hold pointers into a KB's own facts and edges. A copy of the KB (fork, merge) starts without them,
 // since its pointers would be the original's; a move keeps them (the same facts and edges in memory).
 struct Derived {
@@ -617,7 +619,7 @@ struct Derived {
   std::shared_ptr<const std::unordered_map<std::string, size_t>> current_ids;  // statement id -> its current fact
   std::shared_ptr<const EdgeJudgment> edges;  // retractions and polarity clashes among the current edges
   std::shared_ptr<const std::unordered_map<std::string, int>> mentions;  // entity -> current statements about it
-  std::shared_ptr<const code::Db> passes;  // src/reason.syn's rules on this knowledge (syn_passes): edges and statements by place
+  std::shared_ptr<const SynPasses> passes;  // src/reason.syn's rules on this knowledge (syn_passes): edges and statements by place
   Derived() = default;
   Derived(const Derived&) {}
   Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); passes.reset(); return *this; }
@@ -718,8 +720,8 @@ std::string triple(const Edge& e) { return e.subj + "\x1f" + e.pred + "\x1f" + e
 // and statements by their place, so it holds no pointers); under qr::native, or if the library's rules did not compile, the C++
 // passes run instead: the reference the rules are checked against (tests/synlang_test.cpp, and the native and .syn runs of
 // every probe in tests/qreason_test.cpp). A kernel the rules call decides through qr::decide, as the C++ passes' calls do (the
-// QPU's and the GPU's tables where they are in place). Cycles stay with the C++ (Tarjan, linear in the edges): src/reason.syn's
-// cycle relation finds the same components through reaches, which holds a pair for each member another reaches.
+// QPU's and the GPU's tables where they are in place). walkable and dep_cycles read walkable and cycle too (cycle: the
+// components of depends, found by Tarjan's algorithm in the rules' evaluator, linear in the edges).
 // The engine's input relations of a program's rules (src/syncode.cpp, input_rels) from a knowledge: each relation it holds
 // (an edge, by its place), each statement (a fact, by its place) and the entities each names. need: the relations a run
 // reads (null: all); a relation the program does not declare as an input is not filled. lean: a str field no rule reads is
@@ -757,22 +759,29 @@ const code::KernelHook kSynDecide = [](int fi, uint32_t x, uint32_t& o) {
     if (L.fn[k] == fi) { o = qr::decide((qr::Kernel)k, x, kernel_ref(k)); return true; }
   return false;
 };
-// The library's rules on a knowledge, run as far as the relations the engine reads need (not cycle: see above), once until the
-// knowledge changes; null under qr::native or when they cannot run.
-const code::Db* syn_passes(KB& kb) {
+// The library's rules on a knowledge, run as far as the relations the engine reads need, once until the knowledge changes (or
+// another library is in place: a program's, for its own checks); null under qr::native or when they cannot run. walk: the
+// walkable relation by edge, as walkable reads it.
+struct SynPasses { std::shared_ptr<code::Db> db; std::vector<char> walk; const qr::Library* of = nullptr; };
+const SynPasses* syn_passes(KB& kb) {
   if (qr::native) return nullptr;
   const qr::Library& L = qr::library();
   if (!L.rules) return nullptr;
-  if (!kb.d.passes) {
-    auto db = std::make_shared<code::Db>(*L.m);
-    db->kernel = &kSynDecide;
+  if (!kb.d.passes || kb.d.passes->of != &L) {
+    auto p = std::make_shared<SynPasses>();
+    p->of = &L;
+    p->db = std::make_shared<code::Db>(*L.m);
+    code::Db& db = *p->db;
+    db.kernel = &kSynDecide;
     std::vector<int> want;
-    for (const char* r : {"judged", "supersession", "stale_from", "stale_dependency"}) want.push_back(L.m->find_rel(r));
-    const std::vector<char> need = db->needed(want);
-    syn_fill(*db, kb, &need, true);
-    if (!db->run(want)) return nullptr;
-    db->keep_only(want);  // only the rows the passes read (and the strings they name)
-    kb.d.passes = db;
+    for (const char* r : {"judged", "walkable", "supersession", "stale_from", "stale_dependency", "cycle"}) want.push_back(L.m->find_rel(r));
+    const std::vector<char> need = db.needed(want);
+    syn_fill(db, kb, &need, true);
+    if (!db.run(want)) return nullptr;
+    db.keep_only(want);  // only the rows the passes read (and the strings they name)
+    p->walk.assign(kb.edges.size(), 0);
+    for (auto& row : db.t[(size_t)want[1]].rows) if (row[0] >= 0 && row[0] < (double)kb.edges.size()) p->walk[(size_t)row[0]] = 1;
+    kb.d.passes = p;
   }
   return kb.d.passes.get();
 }
@@ -819,7 +828,7 @@ EdgeJudgment judge_edges(const KB& kb, const code::Db& db) {
 }
 const EdgeJudgment& judged(KB& kb) {
   if (!kb.d.edges) {
-    if (const code::Db* db = syn_passes(kb)) kb.d.edges = std::make_shared<EdgeJudgment>(judge_edges(kb, *db));
+    if (const SynPasses* p = syn_passes(kb)) kb.d.edges = std::make_shared<EdgeJudgment>(judge_edges(kb, *p->db));
     else {
       std::vector<const Edge*> cur;
       for (auto& e : kb.edges) if (e.current) cur.push_back(&e);
@@ -839,7 +848,15 @@ int mentions(KB& kb, const std::string& ent) {
   return it == kb.d.mentions->end() ? 0 : it->second;
 }
 // Whether reasoning walks an edge: current, asserted, and not retracted by a later denial.
-bool walkable(KB& kb, const Edge& e) { return e.current && !e.neg() && !judged(kb).retracted.count(&e); }
+// A relation reasoning walks: src/reason.syn's walkable (by its place among the knowledge's edges), else the C++ reference.
+bool walkable(KB& kb, const Edge& e) {
+  if (const SynPasses* p = syn_passes(kb)) {
+    const std::less<const Edge*> lt;
+    const Edge* b = kb.edges.data();
+    if (!lt(&e, b) && lt(&e, b + kb.edges.size())) return p->walk[(size_t)(&e - b)] != 0;
+  }
+  return e.current && !e.neg() && !judged(kb).retracted.count(&e);
+}
 // The relation as words: "Checkout Service uses Redis", "Legacy API no longer depends_on Ledger DB".
 std::string edge_text(const Edge& e) {
   return e.subj + (e.negation.empty() ? " " : e.negation == "no_longer" ? " no longer " : e.negation == "never" ? " never " : " not ") + e.pred + " " + e.obj;
@@ -1780,7 +1797,8 @@ std::string conf_key(const Conf& c) {  // the pair, in either order (a later edi
 struct Supers { std::vector<const Edge*> edges; std::vector<std::string> stale; };
 Supers supersessions(KB& kb) {
   Supers s;
-  if (const code::Db* db = syn_passes(kb)) {  // src/reason.syn: supersession and stale_from, in the C++ pass's order
+  if (const SynPasses* p = syn_passes(kb)) {  // src/reason.syn: supersession and stale_from, in the C++ pass's order
+    const code::Db* db = p->db.get();
     std::vector<size_t> at;
     for (auto& row : syn_rows(*db, "supersession")) at.push_back((size_t)row[0]);
     std::sort(at.begin(), at.end());
@@ -3353,7 +3371,8 @@ std::vector<std::pair<std::string, std::string>> stale_deps(KB& kb, bool active_
   auto dep = [&](const Edge& e) {
     out.push_back({"dep|" + e.id + "|" + e.source, "{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}"});
   };
-  if (const code::Db* db = syn_passes(kb)) {  // src/reason.syn: stale_dependency, in the edges' order
+  if (const SynPasses* p = syn_passes(kb)) {  // src/reason.syn: stale_dependency, in the edges' order
+    const code::Db* db = p->db.get();
     std::vector<size_t> at;
     for (auto& row : syn_rows(*db, "stale_dependency")) at.push_back((size_t)row[0]);
     std::sort(at.begin(), at.end());
@@ -3635,7 +3654,20 @@ std::string tradeoffs_json(KB& kb, const std::string& ent_arg) {
 // Dependency cycles: the strongly connected parts of the depends_on graph (walkable edges) with more than one member, or one
 // that depends on itself; each as its members, sorted. Iterative Tarjan, so a long chain does not exhaust the stack.
 std::vector<std::vector<std::string>> sccs(KB& kb, const std::set<std::string>& preds);
-std::vector<std::vector<std::string>> dep_cycles(KB& kb) { return sccs(kb, {"depends_on"}); }
+// Dependency cycles, each a sorted list of its members, in order: src/reason.syn's cycle (components of the walkable
+// depends_on edges), else the C++ (Tarjan's, the reference).
+std::vector<std::vector<std::string>> dep_cycles(KB& kb) {
+  if (const SynPasses* p = syn_passes(kb)) {
+    const code::Db& db = *p->db;
+    std::map<std::string, std::vector<std::string>> by;  // a component's least member -> its members
+    for (auto& row : syn_rows(db, "cycle")) by[db.pool[(size_t)row[1]]].push_back(db.pool[(size_t)row[0]]);
+    std::vector<std::vector<std::string>> out;
+    for (auto& [c, ms] : by) { std::sort(ms.begin(), ms.end()); out.push_back(ms); }
+    std::sort(out.begin(), out.end());
+    return out;
+  }
+  return sccs(kb, {"depends_on"});
+}
 std::vector<std::vector<std::string>> sccs(KB& kb, const std::set<std::string>& preds) {
   std::unordered_map<std::string, int> id;
   std::vector<std::string> names;

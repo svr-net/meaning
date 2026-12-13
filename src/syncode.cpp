@@ -106,9 +106,20 @@ struct Expr {
 struct Arg { char k = 'w'; int slot = -1, e = -1; bool here = false; };
 struct Lit { int rel = -1; bool neg = false; std::vector<Arg> args; std::vector<int> pos; int line = 0; size_t ta = 0, tb = 0; };  // pos: per field, the arg as written (-1 none)
 struct Clause { char k = 0; Lit lit; int e = -1, slot = -1; std::string name; int line = 0; size_t ta = 0, tb = 0; };  // k: a a relation, c a condition, l let
-struct Rel { std::string name; std::vector<std::string> fields; std::vector<int> types; bool input = false; int line = 0; size_t ta = 0, tb = 0; };
+// A relation declared = components(R) has no rules: its tuples are R's strongly connected parts, found once R is complete.
+struct Rel {
+  std::string name;
+  std::vector<std::string> fields;
+  std::vector<int> types;
+  bool input = false;
+  int line = 0;
+  size_t ta = 0, tb = 0;
+  int from = -1;                    // components(R): R
+  std::string from_name;            // as written, until every relation is declared
+  size_t fa = 0, fb = 0;            // its token
+};
 struct Rule { int rel = -1; std::vector<int> head; std::vector<Clause> body; int slots = 0, line = 0; size_t ta = 0, tb = 0; bool ok = true; };  // head: per field, its expression
-struct Stratum { std::vector<int> rels, rules; bool recursive = false; };
+struct Stratum { std::vector<int> rels, rules; bool recursive = false; int built = -1; };  // built: a components relation, its stratum alone
 struct Stmt { char k = 0; int e = -1, slot = -1, line = 0; std::string name; std::vector<int> then_, else_; size_t ta = 0, tb = 0; };  // l let, r return, i if, x the result
 struct Fn {
   std::string name;
@@ -769,6 +780,16 @@ struct Parser {
       r.fields = f.pnames;
       r.types = f.ptypes;
     } else if (!input) { fail(c, "expected ( and the relation's fields: rel NAME(FIELD: TYPE, ...)"); return; }
+    if (!input && c.eat("=")) {  // = components(R): R's strongly connected parts
+      if (!c.eat("components")) { fail(c, "expected components(RELATION) after =: a relation's tuples are its rules', or a graph's components"); return; }
+      if (!c.eat("(")) { fail(c, "expected ( and the relation whose components it holds: components(RELATION)"); return; }
+      const Tok* g = c.peek();
+      if (!g || g->k != 'w') { fail(c, "expected the relation whose components it holds: components(RELATION)"); return; }
+      r.from_name = g->s; r.fa = g->a; r.fb = g->b;
+      c.i++;
+      if (!c.eat(")")) { fail(c, "expected ) after components(" + g->s); return; }
+      if (r.types.size() != 2 || r.types[0] != r.types[1]) { issue_at(n, nm->a, nm->b, "a components relation has two fields of one type: (member: T, component: T)"); return; }
+    }
     if (in) {
       std::vector<std::string> want;
       std::vector<int> wt;
@@ -896,6 +917,7 @@ struct Parser {
     if (!h || h->k != 'w') { fail(c, "expected the relation the rule derives: derive NAME(...)"); return; }
     const int ri = M.find_rel(h->s);
     if (ri < 0) { fail(c, M.fn_of.count(h->s) ? h->s + " is a function: a rule derives a relation (rel NAME(...))" : "unknown relation " + h->s + ": declare it with rel NAME(FIELD: TYPE, ...)"); return; }
+    if (!M.rels[(size_t)ri].from_name.empty()) { fail(c, h->s + " is components(" + M.rels[(size_t)ri].from_name + "): no rule derives it"); return; }
     r.rel = ri; r.ta = h->a; r.tb = h->b;
     c.i++;
     Lit head;
@@ -1504,10 +1526,20 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
   // Rules, once the functions they call are checked; then their strata: the relations' strongly connected parts by the rules (a
   // head on the relations of its body), those a stratum needs before it. A negation inside one has no single answer.
   for (auto& r : M.rules) C.rule(r);
+  for (auto& r : M.rels) {  // components(R): R a graph's edges, of the components' type
+    if (r.from_name.empty()) continue;
+    const int g = M.find_rel(r.from_name);
+    if (g < 0) { M.issues.push_back({r.line, 0, 0, r.fa, r.fb, "unknown relation " + r.from_name + ": components reads a declared relation of two fields"}); continue; }
+    const Rel& G = M.rels[(size_t)g];
+    if (G.types.size() != 2 || G.types[0] != G.types[1]) { M.issues.push_back({r.line, 0, 0, r.fa, r.fb, "components reads a graph's edges, a relation of two fields of one type: " + G.name + " has " + std::to_string(G.types.size()) + " field(s)" + (G.types.size() == 2 ? " of two types" : "")}); continue; }
+    if (G.types[0] != r.types[0]) { M.issues.push_back({r.line, 0, 0, r.fa, r.fb, r.name + "'s fields are " + M.name(r.types[0]) + ", and " + G.name + "'s " + M.name(G.types[0]) + ": a component's members are its graph's nodes"}); continue; }
+    r.from = g;
+  }
   {
     const int n = (int)M.rels.size();
     std::vector<std::vector<int>> dep(n);
     for (auto& r : M.rules) if (r.ok) for (auto& k : r.body) if (k.k == 'a') dep[r.rel].push_back(k.lit.rel);
+    for (int v = 0; v < n; v++) if (M.rels[(size_t)v].from >= 0) dep[v].push_back(M.rels[(size_t)v].from);
     std::vector<int> index(n, -1), low(n, 0), comp(n, -1), st;
     std::vector<char> on(n, 0);
     std::vector<std::vector<int>> comps;
@@ -1532,6 +1564,14 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
       Stratum s;
       s.rels = comps[ci];
       s.recursive = comps[ci].size() > 1;
+      for (int v : comps[ci]) {
+        Rel& R = M.rels[(size_t)v];
+        if (R.from < 0) continue;
+        if (comps[ci].size() > 1) {  // its graph depends on it: components needs the graph complete first
+          M.issues.push_back({R.line, 0, 0, R.fa, R.fb, R.name + " is components(" + R.from_name + "), and " + R.from_name + " depends on " + R.name + ": components needs " + R.from_name + " complete before it"});
+          R.from = -1;
+        } else s.built = v;
+      }
       for (size_t ri = 0; ri < M.rules.size(); ri++) {
         Rule& r = M.rules[ri];
         if (!r.ok || comp[r.rel] != (int)ci) continue;
@@ -1546,7 +1586,7 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
         }
         if (r.ok) s.rules.push_back((int)ri);
       }
-      if (!s.rules.empty()) M.strata.push_back(s);
+      if (!s.rules.empty() || s.built >= 0) M.strata.push_back(s);
     }
   }
   // Each problem spans its line (the code lines' bytes, without indent or comment).
@@ -1617,16 +1657,15 @@ struct Run {
       case 'B': {
         const double a = eval(x.a, sl).d, b = eval(x.b, sl).d;
         const std::string& o = x.s;
-        if (o == "==") v.d = a == b;
-        else if (o == "!=") v.d = a != b;
-        else if (o == "<") v.d = a < b;
-        else if (o == "<=") v.d = a <= b;
-        else if (o == ">") v.d = a > b;
-        else if (o == ">=") v.d = a >= b;
-        else if (o == "+") v.d = a + b;
-        else if (o == "-") v.d = a - b;
-        else if (o == "*") v.d = a * b;
-        else if (o == "/" || o == "%") {
+        const char o0 = o[0], o1 = o.size() > 1 ? o[1] : 0;  // the operator by its characters: no string compares per value
+        if (o0 == '=') v.d = a == b;
+        else if (o0 == '!') v.d = a != b;
+        else if (o0 == '<') v.d = o1 ? a <= b : a < b;
+        else if (o0 == '>') v.d = o1 ? a >= b : a > b;
+        else if (o0 == '+') v.d = a + b;
+        else if (o0 == '-') v.d = a - b;
+        else if (o0 == '*') v.d = a * b;
+        else if (o0 == '/' || o0 == '%') {
           const bool ints = M.types[x.ty].k == INT;
           if (ints && b == 0) { if (err.empty()) err = "division by zero (line " + std::to_string(x.line) + ")"; break; }
           v.d = o == "/" ? (ints ? std::trunc(a / b) : a / b) : std::fmod(a, b);
@@ -1830,26 +1869,79 @@ struct VHash {
   }
 };
 using Rows = std::vector<std::vector<double>>;
+// A run of row places: what a column's index gives for one value.
+struct Span {
+  const uint32_t *b = nullptr, *e = nullptr;
+  size_t size() const { return (size_t)(e - b); }
+  bool empty() const { return b == e; }
+  const uint32_t* begin() const { return b; }
+  const uint32_t* end() const { return e; }
+};
+// A column's rows by value: an open-addressed table of the values, each with the span of its rows' places in at. Built in two
+// passes over the rows, with no allocation per value; built again when its relation has grown since (rows: the rows it holds).
+struct Index {
+  std::vector<double> key;
+  std::vector<uint32_t> start, n, at;  // per slot: where its places start in at, and how many (0: an empty slot)
+  size_t rows = (size_t)-1, mask = 0;
+  static uint64_t hash(double v) {
+    if (v == 0) v = 0;  // -0 and 0 are one value
+    uint64_t x;
+    memcpy(&x, &v, 8);
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33;
+    return x;
+  }
+  size_t slot(double v) const {
+    size_t i = (size_t)hash(v) & mask;
+    while (n[i] && key[i] != v) i = (i + 1) & mask;
+    return i;
+  }
+  void build(const Rows& R, size_t c) {
+    size_t cap = 16;
+    while (cap < 2 * R.size()) cap <<= 1;
+    mask = cap - 1;
+    key.assign(cap, 0); start.assign(cap, 0); n.assign(cap, 0); at.resize(R.size());
+    for (auto& row : R) { const size_t i = slot(row[c]); key[i] = row[c]; n[i]++; }
+    uint32_t sum = 0;
+    for (size_t i = 0; i < cap; i++) { start[i] = sum; sum += n[i]; }
+    std::vector<uint32_t> fill(start);
+    for (uint32_t k = 0; k < R.size(); k++) at[fill[slot(R[k][c])]++] = k;
+    rows = R.size();
+  }
+  Span find(double v) const {
+    const size_t i = slot(v);
+    if (!n[i]) return {};
+    return {at.data() + start[i], at.data() + start[i] + n[i]};
+  }
+};
 struct Db {
   const Module& M;
   std::vector<std::string> pool;  // the program's own strings first, so a literal's index is the same here
   std::unordered_map<std::string, uint32_t> pid;
-  struct Table {
+  // A row's key in its relation's set: its place among the rows (p null), or a row not kept (p): the set holds no copies.
+  struct RowKey { uint32_t i; const std::vector<double>* p; };
+  struct RowHash { const Rows* rows; size_t operator()(const RowKey& k) const { return VHash()(k.p ? *k.p : (*rows)[k.i]); } };
+  struct RowEq {
+    const Rows* rows;
+    bool operator()(const RowKey& a, const RowKey& b) const { return (a.p ? *a.p : (*rows)[a.i]) == (b.p ? *b.p : (*rows)[b.i]); }
+  };
+  struct Table {  // made in place, once per relation, and never moved: its set reads its rows
     Rows rows;
-    std::unordered_set<std::vector<double>, VHash> set;
-    std::vector<std::unordered_map<double, std::vector<uint32_t>>> idx;  // per column, built on first use
-    std::vector<char> has_idx;
+    std::unordered_set<RowKey, RowHash, RowEq> set{0, RowHash{&rows}, RowEq{&rows}};  // a derived relation's rows, by value
+    std::vector<Index> idx;  // per column, built on first use
+    Table() = default;
+    Table(const Table&) = delete;
+    Table& operator=(const Table&) = delete;
   };
   std::vector<Table> t;
   size_t rounds = 0, derived = 0, limit = 5000000;
   std::string err;
   const KernelHook* kernel = nullptr;  // where the kernels the rules call decide (null: their bodies)
-  const std::vector<uint32_t> none;   // no tuple has the value looked up
   std::vector<std::vector<double>> wbuf;  // join's scratch, per body clause: the values a relation's fields must have
   std::vector<std::vector<char>> kbuf;    // and which fields those are
+  bool direct = false;                    // a rule outside a recursion: its rows go straight into its relation, which its body never reads
   explicit Db(const Module& m) : M(m), pool(m.strs), t(m.rels.size()) {
     for (size_t i = 0; i < pool.size(); i++) pid[pool[i]] = (uint32_t)i;
-    for (size_t r = 0; r < t.size(); r++) { t[r].idx.resize(M.rels[r].types.size()); t[r].has_idx.assign(M.rels[r].types.size(), 0); }
+    for (size_t r = 0; r < t.size(); r++) t[r].idx.resize(M.rels[r].types.size());
   }
   double str(const std::string& s) {
     auto it = pid.find(s);
@@ -1858,19 +1950,18 @@ struct Db {
     pid[s] = (uint32_t)pool.size() - 1;
     return (double)(pool.size() - 1);
   }
+  // A derived row, kept unless the relation holds it already.
   bool insert(int r, std::vector<double> row) {
-    if (!t[r].set.insert(row).second) return false;
-    add(r, std::move(row));
+    Table& T = t[(size_t)r];
+    T.rows.push_back(std::move(row));
+    const uint32_t k = (uint32_t)T.rows.size() - 1;
+    if (!T.set.insert({k, nullptr}).second) { T.rows.pop_back(); return false; }
     return true;
   }
+  bool has(int r, const std::vector<double>& row) const { return t[(size_t)r].set.count({0, &row}) != 0; }
   // A row the caller knows is not in the relation yet (an input's, unique by its place): kept without the set's check. Only a
   // derived relation's rows need the set (insert), since only rules add to it.
-  void add(int r, std::vector<double> row) {
-    Table& T = t[r];
-    const uint32_t k = (uint32_t)T.rows.size();
-    for (size_t c = 0; c < row.size(); c++) if (T.has_idx[c]) T.idx[c][row[c]].push_back(k);
-    T.rows.push_back(std::move(row));
-  }
+  void add(int r, std::vector<double> row) { t[(size_t)r].rows.push_back(std::move(row)); }
   // The fields of relation r a rule reads (an argument other than _ at it): a field none reads may be left out of its rows.
   std::vector<char> read(int r) const {
     std::vector<char> on(M.rels[(size_t)r].fields.size(), 0);
@@ -1885,30 +1976,30 @@ struct Db {
     for (size_t r = 0; r < t.size(); r++) {
       Table& T = t[r];
       if (std::find(rels.begin(), rels.end(), (int)r) == rels.end()) Rows().swap(T.rows);
-      std::unordered_set<std::vector<double>, VHash>().swap(T.set);
-      for (auto& m : T.idx) std::unordered_map<double, std::vector<uint32_t>>().swap(m);
-      std::fill(T.has_idx.begin(), T.has_idx.end(), 0);
+      decltype(T.set)(0, RowHash{&T.rows}, RowEq{&T.rows}).swap(T.set);
+      for (auto& x : T.idx) x = Index();
     }
   }
-  const std::vector<uint32_t>* lookup(int r, size_t c, double v) {
-    Table& T = t[r];
-    if (!T.has_idx[c]) {
-      T.has_idx[c] = 1;
-      for (uint32_t k = 0; k < T.rows.size(); k++) T.idx[c][T.rows[k][c]].push_back(k);
-    }
-    auto it = T.idx[c].find(v);
-    return it == T.idx[c].end() ? &none : &it->second;
+  // The places of relation r's rows whose column c is v. An index is built when first asked, and again once the relation has
+  // grown: never in a running join, since no relation a join reads grows under it (see join).
+  Span lookup(int r, size_t c, double v) {
+    Table& T = t[(size_t)r];
+    Index& x = T.idx[c];
+    if (x.rows != T.rows.size()) x.build(T.rows, c);
+    return x.find(v);
   }
-  // One rule from body clause ci on: each complete binding gives the head's tuple, kept in out (inserted when the rule is done,
-  // so no table grows under a running join). dclause: the clause read from delta, not its whole relation (-1: none).
-  void join(const Rule& r, size_t ci, std::vector<Val>& env, int dclause, const Rows* delta, Run& R, std::unordered_set<std::vector<double>, VHash>& out) {
+  // One rule from body clause ci on: each complete binding gives the head's tuple. In a recursion it is kept in out (inserted
+  // when the rule is done, so no table grows under a running join); outside one (direct), inserted at once. dclause: the clause
+  // read from delta (the places of the rows the last round added to its relation), not its whole relation (-1: none).
+  void join(const Rule& r, size_t ci, std::vector<Val>& env, int dclause, const std::vector<uint32_t>* delta, Run& R, std::unordered_set<std::vector<double>, VHash>& out) {
     if (!err.empty()) return;
     if (ci == r.body.size()) {
       std::vector<double> row;
       row.reserve(r.head.size());
       for (int e : r.head) row.push_back(R.eval(e, env).d);
       if (!R.err.empty()) { err = R.err; return; }
-      if (!t[r.rel].set.count(row)) out.insert(std::move(row));
+      if (direct) { if (insert(r.rel, std::move(row))) derived++; }
+      else if (!has(r.rel, row)) out.insert(std::move(row));
       if (out.size() + derived > limit) err = "more than " + std::to_string(limit) + " tuples: the rules derive too much";
       return;
     }
@@ -1944,25 +2035,87 @@ struct Db {
       return true;
     };
     if ((int)ci == dclause && !a.neg) {
-      for (auto& row : *delta) if (fits(row)) join(r, ci + 1, env, dclause, delta, R, out);
+      const Rows& rows = t[(size_t)a.rel].rows;  // no table grows in a recursion's join
+      for (uint32_t i : *delta) if (fits(rows[i])) join(r, ci + 1, env, dclause, delta, R, out);
       return;
     }
-    const std::vector<uint32_t>* cand = nullptr;  // the smallest index bucket of a known column
-    for (size_t c = 0; c < n && (!cand || !cand->empty()); c++) {
+    Span cand;  // the smallest index bucket of a known column
+    bool any = false;
+    for (size_t c = 0; c < n && (!any || !cand.empty()); c++) {
       if (!known[c]) continue;
-      const std::vector<uint32_t>* b = lookup(a.rel, c, want[c]);
-      if (!cand || b->size() < cand->size()) cand = b;
+      const Span b = lookup(a.rel, c, want[c]);
+      if (!any || b.size() < cand.size()) cand = b;
+      any = true;
     }
     const Rows& rows = t[a.rel].rows;
     if (a.neg) {
       bool found = false;
-      if (cand) { for (uint32_t i : *cand) if (fits(rows[i])) { found = true; break; } }
+      if (any) { for (uint32_t i : cand) if (fits(rows[i])) { found = true; break; } }
       else for (auto& row : rows) if (fits(row)) { found = true; break; }
       if (!found) join(r, ci + 1, env, dclause, delta, R, out);
       return;
     }
-    if (cand) { for (uint32_t i : *cand) if (fits(rows[i])) join(r, ci + 1, env, dclause, delta, R, out); }
+    if (any) { for (uint32_t i : cand) if (fits(rows[i])) join(r, ci + 1, env, dclause, delta, R, out); }
     else for (size_t i = 0; i < rows.size(); i++) if (fits(rows[i])) join(r, ci + 1, env, dclause, delta, R, out);
+  }
+  // A components relation's tuples (member, component): its graph's strongly connected parts that hold a cycle (two members or
+  // more, or one with an edge to itself), each named by its least member (a str by its text). Tarjan's algorithm, without
+  // recursion: linear in the graph's edges.
+  void components(int r) {
+    const Rel& R = M.rels[(size_t)r];
+    const Rows& E = t[(size_t)R.from].rows;
+    std::unordered_map<double, int> id;
+    id.reserve(2 * E.size());
+    std::vector<double> val;
+    auto node = [&](double v) {
+      auto it = id.emplace(v, (int)val.size());
+      if (it.second) val.push_back(v);
+      return it.first->second;
+    };
+    std::vector<std::pair<int, int>> ends;  // each edge's ends, in its rows' order
+    ends.reserve(E.size());
+    for (auto& e : E) { const int a = node(e[0]); ends.push_back({a, node(e[1])}); }
+    std::vector<uint32_t> off(val.size() + 1, 0), to(ends.size());  // the edges from each node, in order (flat)
+    for (auto& e : ends) off[(size_t)e.first + 1]++;
+    for (size_t i = 0; i < val.size(); i++) off[i + 1] += off[i];
+    {
+      std::vector<uint32_t> fill(off.begin(), off.end() - 1);
+      for (auto& e : ends) to[fill[(size_t)e.first]++] = (uint32_t)e.second;
+    }
+    const bool text = M.types[(size_t)R.types[0]].k == STR;
+    auto less = [&](double a, double b) { return text ? pool[(size_t)a] < pool[(size_t)b] : a < b; };
+    const int n = (int)val.size();
+    std::vector<int> index((size_t)n, -1), low((size_t)n, 0), st;
+    std::vector<char> on((size_t)n, 0);
+    int next = 0;
+    for (int s0 = 0; s0 < n; s0++) {
+      if (index[(size_t)s0] >= 0) continue;
+      std::vector<std::pair<int, size_t>> call{{s0, 0}};
+      index[(size_t)s0] = low[(size_t)s0] = next++; st.push_back(s0); on[(size_t)s0] = 1;
+      while (!call.empty()) {
+        const int v = call.back().first;
+        size_t& i = call.back().second;
+        if (i < off[(size_t)v + 1] - off[(size_t)v]) {
+          const int w = (int)to[off[(size_t)v] + i++];
+          if (index[(size_t)w] < 0) { index[(size_t)w] = low[(size_t)w] = next++; st.push_back(w); on[(size_t)w] = 1; call.push_back({w, 0}); }
+          else if (on[(size_t)w]) low[(size_t)v] = std::min(low[(size_t)v], index[(size_t)w]);
+          continue;
+        }
+        if (low[(size_t)v] == index[(size_t)v]) {
+          std::vector<double> comp;
+          int w;
+          do { w = st.back(); st.pop_back(); on[(size_t)w] = 0; comp.push_back(val[(size_t)w]); } while (w != v);
+          const uint32_t *a = to.data() + off[(size_t)v], *z = to.data() + off[(size_t)v + 1];
+          if (comp.size() > 1 || std::find(a, z, (uint32_t)v) != z) {
+            std::sort(comp.begin(), comp.end(), less);
+            for (double m : comp) insert(r, {m, comp[0]});
+          }
+        }
+        call.pop_back();
+        if (!call.empty()) low[(size_t)call.back().first] = std::min(low[(size_t)call.back().first], low[(size_t)v]);
+      }
+    }
+    derived += t[(size_t)r].rows.size();
   }
   // The relations the given ones are derived from, them included (all: every relation).
   std::vector<char> needed(const std::vector<int>& want) const {
@@ -1975,6 +2128,8 @@ struct Db {
       for (auto& r : M.rules)
         if (r.rel == h)
           for (auto& k : r.body) if (k.k == 'a' && !need[(size_t)k.lit.rel]) { need[(size_t)k.lit.rel] = 1; todo.push_back(k.lit.rel); }
+      const int g = M.rels[(size_t)h].from;
+      if (g >= 0 && !need[(size_t)g]) { need[(size_t)g] = 1; todo.push_back(g); }
     }
     return need;
   }
@@ -1987,28 +2142,27 @@ struct Db {
       bool any = false;
       for (int r : st.rels) any |= need[(size_t)r] != 0;
       if (!any) continue;
+      if (st.built >= 0) { components(st.built); rounds++; continue; }
       std::set<int> in(st.rels.begin(), st.rels.end());
-      std::map<int, Rows> delta;
-      auto fire = [&](const Rule& r, int dclause, const Rows* d, std::map<int, Rows>& added) {
+      std::map<int, std::vector<uint32_t>> delta;  // per relation, the places of the rows the last round added
+      auto fire = [&](const Rule& r, int dclause, const std::vector<uint32_t>* d, std::map<int, std::vector<uint32_t>>& added) {
         std::unordered_set<std::vector<double>, VHash> out;
         std::vector<Val> env(std::max(1, r.slots));
         if (wbuf.size() < r.body.size()) { wbuf.resize(r.body.size()); kbuf.resize(r.body.size()); }
+        direct = !st.recursive;
         join(r, 0, env, dclause, d, R, out);
+        direct = false;
         std::vector<std::vector<double>> sorted;
         sorted.reserve(out.size());
         while (!out.empty()) sorted.push_back(std::move(out.extract(out.begin()).value()));
         std::sort(sorted.begin(), sorted.end());  // the same order on every run
-        for (auto& row : sorted) {
-          if (!t[(size_t)r.rel].set.insert(row).second) continue;
-          derived++;
-          if (st.recursive) added[r.rel].push_back(row);  // the next round reads what this one added
-          add(r.rel, std::move(row));
-        }
+        for (auto& row : sorted)
+          if (insert(r.rel, std::move(row))) { derived++; added[r.rel].push_back((uint32_t)t[(size_t)r.rel].rows.size() - 1); }  // the next round reads these
       };
       for (int ri : st.rules) fire(M.rules[ri], -1, nullptr, delta);
       rounds++;
       while (st.recursive && !delta.empty() && err.empty()) {
-        std::map<int, Rows> next;
+        std::map<int, std::vector<uint32_t>> next;
         for (int ri : st.rules) {
           const Rule& r = M.rules[ri];
           for (size_t j = 0; j < r.body.size(); j++) {

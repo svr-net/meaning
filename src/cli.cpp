@@ -217,7 +217,7 @@ int syn(const std::vector<std::string>& a, const std::function<std::string()>& i
       std::string fs;
       for (const J& f : r.at("fields").a) fs += (fs.empty() ? "" : ", ") + f.at("name").s + ": " + f.at("type").s;
       out += n(r.at("line")) + "\t" + (r.at("input").d != 0 ? "input rel " : "rel ") + r.at("name").s + "(" + fs + ")" +
-             (r.at("input").d != 0 ? "" : " · " + n(r.at("rules")) + (r.at("rules").d == 1 ? " rule" : " rules")) + "\n";
+             (r.at("input").d != 0 ? "" : r.at("components").t == 's' ? " = components(" + r.at("components").s + ")" : " · " + n(r.at("rules")) + (r.at("rules").d == 1 ? " rule" : " rules")) + "\n";
     }
   }
   for (const J& i : c.at("issues").a) err += (err.empty() ? "" : "\n") + (a[1] == "-" ? std::string("-") : a[1]) + ":" + n(i.at("line")) + ": " + i.at("message").s;
