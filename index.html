@@ -1389,8 +1389,14 @@ $('rs-check').onclick = rsCheck;
 function showVersion() {
   const v = reason('version');
   $('version').textContent = 'v' + v.release;
-  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · synaptic program format ${v.synprog}`;
-  $('version-foot').textContent = `${v.release} (analyzer ${v.analyzer}, schema ${v.schema})`;
+  // The commit this page was built from: BUILD_ID, which the Dockerfile's pages stage sets (CI: the commit it deploys; 'dev'
+  // when served from a checkout). The footer links it, so a reader can tell whether the page is the latest main.
+  const sha = /^[0-9a-f]{40}$/.test(BUILD_ID) ? BUILD_ID : '';
+  const build = sha ? ` · build <a id="build-link" href="https://github.com/svr-net/meaning/commit/${sha}" target="_blank" rel="noopener">${sha.slice(0, 7)}</a>`
+    : BUILD_ID !== 'dev' ? ` · build ${esc(BUILD_ID)}` : '';
+  $('version').title = `Release ${v.release} · analyzer ${v.analyzer} · record schema ${v.schema} · synaptic program format ${v.synprog}` +
+    (BUILD_ID !== 'dev' ? ` · build ${sha ? sha.slice(0, 7) : BUILD_ID}` : '');
+  $('version-foot').innerHTML = `${esc(v.release)} (analyzer ${esc(v.analyzer)}, schema ${esc(v.schema)})${build}`;
 }
 // Synaptic micro-programs (src/synaptic.cpp): the branch as an append-only synaptic network, one segment per commit. The
 // engine compiles, appends, checks, imports, runs and cites them (store_synprog_*, synprog.*); the page picks options, moves

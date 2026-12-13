@@ -101,6 +101,8 @@ jobs:
           path: _kit/site
       - name: Run the page test against this PR's build
         if: github.event_name == 'pull_request'
+        env:
+          MEANING_EXPECT_BUILD: ${{ github.sha }}  # the footer must name the commit the site was built from
         run: _kit/driver page _kit/site
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
@@ -203,9 +205,11 @@ jobs:
       - name: Run the page test against the deployed site
         env:
           PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
+          MEANING_EXPECT_BUILD: ${{ github.sha }}  # the live footer must name the commit just deployed
+        # The query (the commit) makes the CDN and the browser fetch this deployment, not a copy cached for up to 10 minutes.
         run: |
           chmod +x "$RUNNER_TEMP/driver/driver"
-          "$RUNNER_TEMP/driver/driver" page "$PAGE_URL"
+          "$RUNNER_TEMP/driver/driver" page "${PAGE_URL}?build=${GITHUB_SHA}"
   release:
     # A release per version, made by the repository's own token: after a push to the default branch passes every suite, is
     # deployed and passes the page test, the current version of the release constant (kReleaseVersion in src/meaning.cpp), if it has no GitHub release
