@@ -1099,6 +1099,21 @@ void page_test(Browser& br, const std::string& url) {
       fail("the reasoner's window: " + jstr(w));
     printf("# window: %.0f of %.0f commits held; a question reaches %.0f of %.0f shards\n", win.at("runs").d, win.at("of_runs").d, reach.at("shards").d, reach.at("of_shards").d);
   }
+  // Space: the store's size shows under its listing (store.space), and an ingest stops, as Stop does, before the browser's storage
+  // runs out: with a reserve larger than any disk it stops after its first piece and says why; what came before is stored.
+  {
+    page.wait("window.__space && window.__space.usage > 0", 60000, "the store's size");
+    const J sp = page.js("window.__space");
+    if (sp.at("quota").d < sp.at("usage").d || sp.at("persisted").t == 'n') fail("space: " + jstr(sp));
+    page.expect("#space", {"Storage: the store takes", "more"});
+    page.js("window.__ingestDone = null; __ingest([{ref: 'notes/space.txt', source: ['Space Service depends on Ledger DB.\\n'.repeat(50), "
+            "'Space Service must not exceed 300 ms.\\n'.repeat(50), 'Space Service is owned by Team Ops.\\n'.repeat(50)]}], "
+            "{maxSegment: 512, commitBytes: 1024, reserve: 1e18}).then(r => window.__ingestDone = r || {stopped: document.getElementById('ingest-out').textContent})");
+    page.wait("window.__ingestDone", 120000, "the ingest stopped for space");
+    const J st = page.js("window.__ingestDone");
+    if (st.at("stopped").t != 's' || st.at("stopped").s.find("Stopped before this browser's storage ran out") == std::string::npos) fail("ingest stopped for space: " + jstr(st));
+    printf("# space: the store takes %.1f MB of %.0f MB allowed; an ingest stops before space runs out\n", sp.at("usage").d / 1e6, sp.at("quota").d / 1e6);
+  }
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
 

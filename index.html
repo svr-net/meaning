@@ -411,6 +411,7 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 </ol>
 <details class="about"><summary>How it works</summary><p>The repository is real git (libgit2, compiled to WebAssembly), kept in this browser’s own storage: as files on disk in its origin private file system (OPFS) when the page runs threaded, so none of it is held in memory, otherwise in IndexedDB. Each branch holds one compiled program. Each stored version of a source is analyzed, compiled into one segment of that program and committed, and its text is let go: the program keeps the source’s SHA-1, its statement table, fingerprints of the spans and its circuits, so it can reason, answer and merge without the text. A statement whose text was not read in this session shows a short token (<code>#</code> and a hash) instead of its wording.</p></details>
 <div id="store"></div>
+<p id="space" class="note" hidden></p>
 <div class="actions"><button id="migrate" hidden title="Compile this browser's 1.x store (its sources and analyses as files) into a program, one commit per 1.x commit">Migrate the 1.x store</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
 <small id="storenote">Move the program between browsers or to a shell with <b>Export</b> and <b>Import</b> below: a new store imports it with the same git commits. <code>meaning-cli synprog export</code>, <code>meaning-cli import</code> and <code>meaning-cli ask …</code> read and write the same files.</small>
 <div class="panel" id="syn-store"></div>
@@ -1065,6 +1066,7 @@ async function showStore() {
   }
   $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Workspace</th><th>Versions</th><th>Analyzer</th><th>Latest version</th><th>Statements</th><th>Its text (not kept)</th><th>SHA-1</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
     `<p><small>${more ? `${more} more source(s) not listed. ` : ''}${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, ${esc(keptIn())}), one synaptic program per branch</small></p>`;
+  showSpace();
   await showReason();
   showEvolution();  // commits in the order the reasoner added them (git commit times have one-second resolution)
 }
@@ -1100,6 +1102,23 @@ function showHeld() {
   $('held').hidden = !held;
   if (held) $('held').textContent = `The reasoner holds the newest ${mb(held.bytes)} of the ${mb(held.of_bytes)} stored (${held.runs} of ${held.of_runs} commits) in memory; ` +
     'a question about an entity also reads every part of the store that names it.';
+}
+// The store's size as the browser counts it, how much more it lets the page use, and whether it keeps the store when the disk
+// runs low (store.space, store.keep: navigator.storage).
+const gb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+let space = null, keepAsked = false;
+async function showSpace() {
+  space = store && store.saved ? await store.space().catch(() => null) : null;
+  window.__space = space;  // for the page test
+  const n = $('space');
+  n.hidden = !space;
+  if (!space) return;
+  n.innerHTML = `Storage: the store takes <b>${gb(space.usage)}</b> in this browser, which lets the page use ${gb(Math.max(0, space.quota - space.usage))} more. ` +
+    (space.persisted ? 'Kept permanently: the browser will not delete it when the disk runs low.'
+      : '<span class="warn">Not kept permanently: the browser may delete it when the disk runs low.</span> ' +
+        (keepAsked ? '<small>The browser declined to keep it (Chrome decides from how much you use the site: bookmarking or installing the page helps).</small>'
+          : '<button id="space-keep">Keep it</button>'));
+  if ($('space-keep')) $('space-keep').onclick = async () => { await store.keep(); keepAsked = true; await showSpace(); };
 }
 $('migrate').onclick = $('oldstore-convert').onclick = async () => {
   $('oldstore-convert').disabled = $('migrate').disabled = true; $('oldstore-note').textContent = 'Converting…';
@@ -1366,12 +1385,34 @@ $('save').onclick = async () => {
 // committed together every 64 MiB of text and at the end. docs: [{ ref, source }] (source: a File's stream, a string, bytes).
 // Progress shows how much of the files' total is read, the rate and the time left; Stop ends it between pieces (what came before
 // is stored). docs may carry size (a File's) for the total.
-async function ingestDocs(docs, opts = {}) {
+// Space: the page first asks the browser to keep the store (store.keep), then every few seconds reads how much it takes and how
+// much more the browser allows (store.space). It warns when the rest of the files would not fit (the stored meaning is about
+// 0.9 of the text on web text, README; more when this ingest has grown it faster), and stops, as Stop does, when less than
+// opts.reserve (512 MiB, room for the commit in progress) is left, so the store is never left by a failed write.
+const kMeaningPerText = 0.9, kSpaceReserve = 512 * 1048576;
+async function ingestDocs(docs, { reserve = kSpaceReserve, ...opts } = {}) {
   const out = $('ingest-out'), t0 = performance.now(), mb = n => (n / 1048576).toFixed(n < 1048576 ? 3 : 1) + ' MB';
   const total = docs.reduce((a, d) => a + (d.size || 0), 0), stop = new AbortController();
   const time = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
-  let shown = 0;
-  out.innerHTML = `<p><small id="ingest-prog">Ingesting…</small></p><div class="row">${total ? '<progress id="ingest-bar" max="1" value="0"></progress>' : ''}<button id="ingest-stop">Stop</button></div>`;
+  let shown = 0, lowStop = '';
+  out.innerHTML = `<p><small id="ingest-prog">Ingesting…</small></p><div class="row">${total ? '<progress id="ingest-bar" max="1" value="0"></progress>' : ''}<button id="ingest-stop">Stop</button></div><p id="ingest-warn" class="warn" hidden></p>`;
+  if (store.saved) store.keep().then(showSpace, () => {});  // not awaited: Firefox asks the user, and the ingest need not wait
+  const s0 = store.saved ? await store.space().catch(() => null) : null;
+  let sp = s0, spAt = performance.now(), spBusy = false;
+  const room = bytes => {  // the space part of the progress line; warns, or stops, as space runs low
+    if (!sp) return '';
+    const now = performance.now();
+    if (!spBusy && now - spAt > 5000) { spBusy = true; spAt = now; store.space().then(s => { if (s) sp = s; }, () => {}).finally(() => { spBusy = false; }); }
+    const left = Math.max(0, sp.quota - sp.usage), ratio = Math.max(kMeaningPerText, bytes ? (sp.usage - s0.usage) / bytes : 0);
+    const need = total > bytes ? (total - bytes) * ratio : 0, w = $('ingest-warn');
+    if (w) {
+      w.hidden = need <= left;
+      if (!w.hidden) w.textContent = `Space may run out: the rest needs about ${gb(need)} more and this browser lets the page use ${gb(left)} more. ` +
+        'Free some disk space, or stop now: what is stored stays.';
+    }
+    if (left < reserve && !stop.signal.aborted) { lowStop = gb(left); stop.abort(); }
+    return ` · store ${gb(sp.usage)}, ${gb(left)} more allowed`;
+  };
   $('ingest-stop').onclick = () => { stop.abort(); $('ingest-stop').disabled = true; $('ingest-stop').textContent = 'Stopping…'; };
   $('ingest-btn').disabled = true;
   try {
@@ -1387,7 +1428,7 @@ async function ingestDocs(docs, opts = {}) {
       shown = now;
       const secs = (now - t0) / 1000, rate = p.bytes / Math.max(secs, 0.001), left = total > p.bytes && rate ? (total - p.bytes) / rate : 0;
       $('ingest-prog').textContent = `Ingesting ${p.ref}: ${mb(p.bytes)}${total ? ` of ${mb(total)} (${Math.min(100, Math.floor(p.bytes / total * 100))}%)` : ' read'}` +
-        ` · ${mb(rate)}/s${left >= 1 ? ` · about ${time(left)} left` : ''} · ${p.documents} of ${docs.length || '?'} file(s) done`;
+        ` · ${mb(rate)}/s${left >= 1 ? ` · about ${time(left)} left` : ''} · ${p.documents} of ${docs.length || '?'} file(s) done` + room(p.bytes);
       if ($('ingest-bar')) $('ingest-bar').value = Math.min(1, p.bytes / total);
     } });
     const ms = Math.round(performance.now() - t0), parts = r.parts_list.filter(c => c.commit);
@@ -1401,6 +1442,8 @@ async function ingestDocs(docs, opts = {}) {
     return r;
   } catch (e) {
     out.innerHTML = oldStore(e) ? '<p class="warn">Nothing was stored: this browser still holds a store from Meaning 1.x. Convert it first (the notice at the top).</p>'
+      : e.message === 'stopped' && lowStop ? `<p class="warn">Stopped before this browser's storage ran out (${lowStop} left for the page). What was read before is stored. ` +
+        'Free some disk space and ingest the file again: the parts already stored are skipped.</p>'
       : e.message === 'stopped' ? '<p class="warn">Stopped. What was read before you stopped is stored.</p>'
       : `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
     return null;

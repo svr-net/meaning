@@ -8,7 +8,7 @@
 //   analyze(text, ref) -> record (sync)
 //   openStore({ persist: 'auto' | null, files }) -> async git store, one synaptic program per branch (src/store.cpp): put(ref,
 //     source), ingest(docs, opts), get(ref), list(), log(ref), exportProgram(spec), importProgram(source), program(op,
-//     source), migrate(), exportFiles(), close(). put analyses the source, compiles it into the branch's program and drops the
+//     source), migrate(), exportFiles(), space(), keep(), close(). put analyses the source, compiles it into the branch's program and drops the
 //     text: it returns the version's id, or 'unchanged' when the source's SHA-1 is its latest version's; log lists a
 //     source's versions; get and list give each source's register (where it is, its SHA-1, what read it, its statement table; list without
 //     the table, with its number of versions).
@@ -269,6 +269,20 @@ export async function loadMeaning(opts = {}) {
     const store = {
       ...view(''),
       saved, note, migrated,
+      // This page's storage as the browser counts it (OPFS and IndexedDB together): space() -> { usage, quota, persisted } in
+      // bytes (quota: what the browser lets the page use, usage included), or null where the browser does not say. keep() asks
+      // the browser to keep it (navigator.storage.persist: not deleted when the disk runs low) -> whether it will.
+      space: async () => {
+        const s = globalThis.navigator && navigator.storage;
+        if (!s || !s.estimate) return null;
+        const e = await s.estimate();
+        return { usage: e.usage || 0, quota: e.quota || 0, persisted: s.persisted ? await s.persisted() : false };
+      },
+      keep: async () => {
+        const s = globalThis.navigator && navigator.storage;
+        if (!saved || !s || !s.persist) return false;
+        try { return (s.persisted && await s.persisted()) || await s.persist(); } catch (e) { return false; }
+      },
       on: name => { const v = view(name); loaders.set(v, () => on(name, () => json(text(M._store_reason_load())))); return v; },
       branches: () => on('', () => json(text(M._store_branches()))),
       branch: (name, from = '') => on('', async () => {
