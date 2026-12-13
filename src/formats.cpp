@@ -960,6 +960,7 @@ struct SynExpect { SynTarget t; std::string cmp, want; int line = 0; std::string
 struct SynIssue { int line = 0; size_t a = 0, b = 0; std::string msg; size_t ta = 0, tb = 0; };  // ta..tb: the token at fault (tb 0: the line)
 struct SynProgram {
   std::string name, workspace, date;
+  std::shared_ptr<const code::Module> code;  // its enum, type, fn and kernel declarations (src/syncode.cpp), if any
   std::map<std::string, std::pair<std::string, std::string>> ents;  // ID -> display name, type
   std::vector<std::string> head;  // the program, entity, workspace and date lines, as written
   std::vector<SynStmt> stmts;
@@ -1298,11 +1299,26 @@ SynProgram syn_parse(const std::string& raw) {
   SynProgram P;
   SynWhatif* block = nullptr;
   int no = 0;
+  std::vector<code::Line> code_lines;  // a declaration (enum, type, fn, kernel) and the lines under it: the code layer reads them
+  bool in_code = false;
   for (size_t p = 0; p <= raw.size(); p++) {
     const size_t e = std::min(raw.find('\n', p), raw.size());
     no++;
     const size_t line_start = p;
     p = e;
+    {
+      size_t f = line_start;
+      while (f < e && isspace((unsigned char)raw[f])) f++;
+      if (f < e && raw[f] != '#') {
+        if (f == line_start) {
+          size_t w = f;
+          while (w < e && code::name_char((unsigned char)raw[w])) w++;
+          in_code = code::decl_word(raw.substr(f, w - f)) && (w == e || isspace((unsigned char)raw[w]));
+          if (in_code) block = nullptr;
+        }
+        if (in_code) { code_lines.push_back({no, line_start, e}); continue; }
+      } else if (in_code) continue;
+    }
     std::vector<SynTok> t;
     std::string err;
     size_t end = line_start;
@@ -1457,7 +1473,12 @@ SynProgram syn_parse(const std::string& raw) {
       if (c.end()) { issue("expected the value to compare with"); continue; }
       x.want = trim(raw.substr(t[c.i].a, end - t[c.i].a));
       P.expects.push_back(x);
-    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect", 0);
+    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect, or a declaration: enum, type, fn or kernel", 0);
+  }
+  if (!code_lines.empty()) {
+    auto m = std::make_shared<code::Module>(code::compile(raw, code_lines));
+    for (auto& i : m->issues) P.issues.push_back({i.line, i.a, i.b, i.msg, i.ta, i.tb});
+    P.code = m;
   }
   return P;
 }

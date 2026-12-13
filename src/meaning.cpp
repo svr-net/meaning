@@ -2,6 +2,9 @@
 // Build to WebAssembly with build.sh (emcc); build natively with `g++ -DMEANING_MAIN` for tests.
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <functional>
+#include <memory>
 #include <unordered_map>
 #include <cctype>
 #include <cstdint>
@@ -1490,6 +1493,7 @@ bool historical(const std::vector<std::string>& claims, const std::vector<std::s
   return past * 2 > claims.size();
 }
 
+#include "syncode.cpp"
 #include "formats.cpp"
 
 }  // namespace

@@ -649,4 +649,146 @@ TEST("syn: check under every strategy: classical and QPU give each line the same
   EQS(reason_impl("syn.check", arg(src)), plain);
 }
 
+// ---------------------------------------------------------------- the code layer (src/syncode.cpp, step 8)
+J code_op(const std::string& op, const std::string& text, const std::string& more = "") { return parse(reason_impl(op, "{\"text\":" + quote(text) + more + "}")); }
+J run_expr(const std::string& text, const std::string& expr) { return code_op("syn.run", text, ",\"expr\":" + quote(expr)); }
+// The first problem syn_parse reports, with the text of the token it is at.
+std::string problem(const std::string& text) {
+  const SynProgram P = syn_parse(text);
+  if (P.issues.empty()) return "";
+  const SynIssue& i = P.issues[0];
+  return std::to_string(i.line) + ": " + i.msg + (i.tb > i.ta ? " @" + text.substr(i.ta, i.tb - i.ta) : "");
+}
+
+TEST("syn code: enum, type, fn and kernel declarations sit beside the knowledge; a kernel compiles to a table over its input bits and a Reed–Muller circuit") {
+  const std::string src =
+      "program lights\n"
+      "entity cs \"Checkout Service\"\n"
+      "rule latency(cs) <= 300 ms\n"
+      "\n"
+      "enum Light = red | amber | green   # three values in two bits: code 3 is outside the domain\n"
+      "# a comment between declarations\n"
+      "kernel go(light: Light, emergency: bool) -> bool\n"
+      "  if emergency then return false\n"
+      "\n"
+      "  light == green\n";
+  const J c = code_op("syn.compile", src);
+  EQ(at(c, "ok"), "true");
+  EQ(at(c, "issues"), "[]");
+  EQN(at(c, "statements").a.size(), 1);  // the rule: code lines state no knowledge
+  EQ(at(c, "code.enums"), "[{name: 'Light', line: 5, values: ['red', 'amber', 'green'], bits: 2, else: null}]");
+  EQ(at(c, "code.functions.0"), "{name: 'go', kind: 'kernel', line: 7, params: [{name: 'light', type: 'Light'}, {name: 'emergency', type: 'bool'}], result: 'bool', ok: true,"
+                                " inputs: [{name: 'light', bits: 2, type: 'Light'}, {name: 'emergency', bits: 1, type: 'bool'}], outputs: [{name: '', bits: 1, type: 'bool'}], k: 3, m: 1}");
+  const J t = code_op("syn.table", src, ",\"kernel\":\"go\",\"rows\":true");
+  EQ(at(t, "table"), "[0, 0, 1, 0, 0, 0, 0, 0]");  // input bits: light in 0-1, emergency in 2; only green with no emergency goes
+  EQN(D(t, "patterns"), 8);
+  EQN(D(t, "outside"), 2);  // light code 3, with and without an emergency
+  EQN(at(t, "rows").a.size(), 6);
+  EQ(at(t, "rows.2"), "{input: 2, args: {light: 'green', emergency: false}, output: 1, result: true}");
+  EQ(at(t, "circuit"), "{qubits: 4, polarity: '0x5', monomials: 1, positive_monomials: 4}");  // light = green and not emergency: one monomial, x1·x0'·x2', once x0 and x2 are complemented
+  EQ(run_expr(src, "go(green, false)"), "{expr: 'go(green, false)', value: true, type: 'bool'}");
+  EQ(at(run_expr(src, "go(Light.green, true)"), "value"), "false");
+  // The knowledge still reads as before: the program's statement, its check, its what-ifs.
+  const J k = parse(reason_impl("syn.check", arg(src)));
+  EQ(at(k, "ok"), "true");
+}
+
+TEST("syn code: records with defaults, tuples, arrays, any, all and count, match by block and inline, if and else chains, ints and nums") {
+  const std::string src =
+      "enum Size = small | medium | large else large\n"
+      "type Box = {w: num = 1, h: num = 1, size: Size = small}\n"
+      "fn area(b: Box) -> num\n"
+      "  b.w * b.h\n"
+      "fn grade(n: int) -> Size\n"
+      "  if n < 10\n"
+      "    return small\n"
+      "  else if n < 100\n"
+      "    return medium\n"
+      "  else\n"
+      "    return large\n"
+      "fn tally(xs: [bool; 4]) -> (yes: int, no: int, all_yes: bool)\n"
+      "  (count x in xs: x, count x in xs: not x, all x in xs: x)\n"
+      "fn rank(s: Size) -> int\n"
+      "  match s\n"
+      "    small => 1\n"
+      "    medium | large => 2\n"
+      "fn rank2(s: Size) -> int\n"
+      "  let base = match s {small => 10, _ => 20}\n"
+      "  base + rank(s)\n";
+  EQS(problem(src), "");
+  EQN(D(run_expr(src, "area(Box{w: 2.5, h: 4})"), "value"), 10);
+  EQN(D(run_expr(src, "area(Box{})"), "value"), 1);
+  EQ(run_expr(src, "Box{size: large}"), "{expr: 'Box{size: large}', value: {w: 1, h: 1, size: 'large'}, type: 'Box'}");
+  EQ(arr({at(run_expr(src, "grade(5)"), "value"), at(run_expr(src, "grade(50)"), "value"), at(run_expr(src, "grade(500)"), "value")}), "['small', 'medium', 'large']");
+  EQ(run_expr(src, "tally([true, false, true, true])"), "{expr: 'tally([true, false, true, true])', value: {yes: 3, no: 1, all_yes: false}, type: '(yes: int, no: int, all_yes: bool)'}");
+  EQN(D(run_expr(src, "rank(Size.medium) + rank(small) * 10"), "value"), 12);
+  EQN(D(run_expr(src, "rank2(large)"), "value"), 22);
+  EQN(D(run_expr(src, "7 / 2"), "value"), 3);      // ints divide to an int
+  EQN(D(run_expr(src, "7.0 / 2"), "value"), 3.5);
+  EQ(at(run_expr(src, "-inf < -1 and 7 % 4 == 3"), "value"), "true");
+  EQ(at(run_expr(src, "(1, true, small)"), "value"), "[1, true, 'small']");
+  EQN(D(run_expr(src, "if any b in [Box{}, Box{w: 3}]: area(b) > 2 then 1 else 0"), "value"), 1);
+  EQS(S(run_expr(src, "'text'"), "error"), "unexpected \"'\"");  // no strings: the code reasons over finite values and numbers
+  EQS(S(run_expr(src, "[1, 2][5]"), "error"), "index 5 out of range (line 1)");
+  EQS(S(run_expr(src, "1 / 0"), "error"), "division by zero (line 1)");
+  EQS(S(run_expr(src, "rank(3)"), "error"), "rank's s is Size, not int");
+}
+
+TEST("syn code: every problem is reported at its token: unknown names, types that do not fit, a match that misses values, recursion, a body with no result, a kernel's inputs that are not finite") {
+  EQS(problem("kernel k(a: bool) -> bool\n  a and b\n"), "2: unknown name b @b");
+  EQS(problem("fn f(a: bool) -> int\n  a\n"), "2: f gives int, not bool @a");
+  EQS(problem("enum L = red | amber | green\nfn f(l: L) -> int\n  match l\n    red => 1\n"), "3: the match does not cover amber, green: add arms, or _ => V @match l");
+  EQS(problem("enum L = red | amber\nfn f(l: L) -> int\n  match l {red => 1, red => 2, _ => 3}\n"), "3: red is already matched by an arm above @red");
+  EQS(problem("fn f(n: int) -> int\n  g(n)\nfn g(n: int) -> int\n  f(n)\n"), "1: functions do not recurse, so each one returns: f -> g -> f @f");
+  EQS(problem("fn f(a: bool) -> bool\n  if a then return true\n"), "1: the body of f can end without a result: end it with return or a value @f");
+  EQS(problem("kernel k(n: int) -> bool\n  n > 3\n"), "1: a kernel's inputs are finite (bool, enums, and records and arrays of them): n is int @k");
+  EQS(problem("enum A = x | y\nenum B = x | z\nfn f() -> bool\n  let v = x\n  true\n"), "4: x is a value of A and B: write which, as A.x @x");
+  EQS(problem("fn f() -> int\n  1 $ 2\n"), "2: unexpected \"$\" @$");
+  EQS(problem("fn f() -> int\n  let a = 1\n    a\n"), "3: this line is indented under a line that opens no block @a");
+  EQS(problem("type T = {a: int}\nfn f() -> T\n  T{}\n"), "3: T.a has no default: give it @T{}");
+  EQS(problem("enum E = a | b\nenum E = c\n"), "2: type E is already declared @E");
+  EQS(problem("fn f() -> int\n  return 1\n  2\n"), "3: this line is never reached: the lines above always return @2");
+  EQS(problem("fn f(a: num, a: bool) -> num\n  a\n"), "1: parameter a is named twice @a");
+  EQS(problem("kernel k(a, b: bool) -> Missing\n  a\n"), "1: unknown type Missing: declare it with enum or type @Missing");
+  // A problem in the code leaves the knowledge lines as they are: the statement is still read, and the program is not ok.
+  const J c = code_op("syn.compile", "program p\nentity cs \"Checkout Service\"\nrule latency(cs) <= 300 ms\nfn f() -> int\n  nope\n");
+  EQN(at(c, "statements").a.size(), 1);
+  EQ(at(c, "ok"), "false");
+  EQ(at(c, "issues"), "[{line: 5, message: 'unknown name nope'}]");
+  // syn.edit (and the language server) give each at its columns, with the code's symbols and their uses.
+  const std::string src = "enum L = red | green\nkernel go(l: L) -> bool\n  l == green and stop\n";
+  const J e = parse(reason_impl("syn.edit", "{\"text\":" + quote(src) + ",\"at\":{\"line\":3,\"character\":3}}"));
+  EQ(at(e, "problems"), "[{line: 3, from: 17, to: 21, message: 'unknown name stop'}]");
+  EQ(map(at(e, "lines"), [](const J& l) { return at(l, "kind"); }), "['enum', 'kernel', 'code']");
+  EQ(map(at(e, "symbols"), [](const J& s) { return arr({at(s, "name"), at(s, "kind"), at(s, "detail"), number((double)at(s, "uses").a.size())}); }),
+     "[['L', 'enum', 'red | green', 1], ['go', 'kernel', '(l: L) -> bool', 0]]");  // go has a problem: no bits until it compiles
+  const J h = parse(reason_impl("syn.edit", "{\"text\":" + quote(src) + ",\"at\":{\"line\":3,\"character\":8}}"));
+  EQS(S(h, "at.hover"), "**value** `green` of L");
+  const J h2 = parse(reason_impl("syn.edit", "{\"text\":" + quote(src) + ",\"at\":{\"line\":2,\"character\":13}}"));
+  EQS(S(h2, "at.hover"), "**enum** `L = red | green`; used 1 time(s)");
+  EQ(at(h2, "at.definition"), "{line: 1, from: 5, to: 6}");
+}
+
+TEST("syn code: src/reason.syn, the reasoner's decisions, compiles through syn.compile; its kernels table and run as the reasoner reads them") {
+  const std::string src = qr::kReasonSyn;
+  const J c = code_op("syn.compile", src, ",\"ref\":\"src/reason.syn\"");
+  EQ(at(c, "issues"), "[]");
+  std::vector<std::string> kernels;
+  for (auto& f : at(c, "code.functions").a) if (S(f, "kind") == "kernel") kernels.push_back(S(f, "name") + "/" + jnum(D(f, "k")) + "/" + jnum(D(f, "m")));
+  EQS(join(kernels, " "), "pair/8/2 classify/12/3 status/4/2 edge/4/2 owner/3/2 delta/7/1 gate/6/1 bound/11/3 cf/8/2");
+  const J t = code_op("syn.table", src, ",\"kernel\":\"bound\"");
+  EQN(D(t, "patterns"), 2048);
+  EQN(D(t, "outside"), 0);
+  const qr::Synth& s = qr::synth(qr::defs()[qr::BOUND]);
+  EQN(D(t, "circuit.monomials"), s.terms);
+  EQN(D(t, "circuit.positive_monomials"), s.positive_terms);
+  // "must not exceed 0" against a figure above it: bounded, not held, a definite breach; a statement's denial "not over" holds
+  EQ(at(run_expr(src, "bound(le, false, eq, false, above, false)"), "value"), "{bounded: true, holds: false, definite: true}");
+  EQ(at(run_expr(src, "bound(gt, true, gt, true, equal, false)"), "value"), "{bounded: true, holds: true, definite: false}");
+  EQ(at(run_expr(src, "classify(true, true, Dim{differs: true, both_set: false}, Dim{differs: false, both_set: false}, Dim{differs: false, both_set: false},"
+                     " Dim{differs: false, both_set: false}, Dim{differs: false, both_set: false})"), "value"), "{type: 'scope_overlap', unresolved: true}");
+  EQS(S(run_expr(src, "flip(Cmp.ge)"), "value"), "lt");
+  EQ(at(run_expr(src, "interval(lt, 3)"), "value"), "{lo: '-inf', hi: 3, lo_open: false, hi_open: true}");
+}
+
 }  // namespace synlang_test

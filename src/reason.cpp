@@ -21,9 +21,11 @@ namespace {
 // ---- the QPU space (src/qreason.cpp) ----
 // Every reasoning decision below (is a pair an update or a conflict, which type of conflict, is it open, is an edge a
 // retraction, did an owner change, was a claim modified, does a rule bind a statement, does the statement break the bound,
-// did a branch introduce or resolve a finding) is a function of a few bits read off the two records. Each is written once, as
-// a truth function over those bits (the *_rule functions), and called through qr::decide. Classically decide runs the
-// function. While the reasoner runs in the QPU space (qr::table set), decide reads the output decoded from the
+// did a branch introduce or resolve a finding) is a function of a few bits read off the two records. Each is written in .syn,
+// as a kernel of src/reason.syn (compiled once, on first use, into its truth table), and called through qr::decide, which
+// reads that table. The C++ *_rule functions below are the reference each kernel is checked against on every input pattern
+// (tests/qreason_test.cpp); qr::native makes decide run them instead. While the reasoner runs in the QPU space (qr::table
+// set), decide reads the output decoded from the
 // kernel's circuit (a fixed-polarity Reed–Muller form fused into H · one diagonal pass · H), run on the fused CPU executor
 // or on the GPU. Guardrail discounts and path strengths are products of factors in [0, 1]: classically multiplied; in the
 // QPU space (qr::amp) read off one amplitude of a product state of Ry rotations with exact angles.
@@ -34,13 +36,59 @@ bool amp = false;                        // products as amplitudes
 bool recording = false;                  // diagnostics: count the candidates and the patterns they present
 std::atomic<uint64_t> calls[NK];
 std::atomic<uint64_t> seen[NK][64];      // patterns met, a bit each (a kernel reads at most 12 bits)
+bool native = false;                     // decide runs the C++ reference (the *_rule functions) instead of the .syn kernels
+// The kernels' source, built in from src/reason.syn (make writes the header), and the library compiled from it.
+const char* const kReasonSyn =
+#include "reason_syn.h"
+    ;
+const char* const kKernelNames[NK] = {"pair", "classify", "status", "edge", "owner", "delta", "gate", "bound", "cf"};
+const int kKernelIn[NK] = {8, 12, 4, 4, 3, 7, 6, 11, 8}, kKernelOut[NK] = {2, 3, 2, 2, 2, 1, 1, 3, 2};  // the bits each reads and writes
+struct Library {
+  std::shared_ptr<const code::Module> m;
+  int fn[NK];                      // each kernel's function in m (-1: missing)
+  std::vector<uint32_t> tab[NK];   // its truth table, by input pattern
+  const uint32_t* t[NK] = {};      // null where the kernel did not compile (decide then runs the reference)
+  size_t outside[NK] = {};         // patterns outside its domain (an enum's spare code with no else), which decide 0
+  std::vector<std::string> problems;
+  double ms = 0;                   // compiling and tabling, once
+};
+Library make_library() {
+  const auto t0 = std::chrono::steady_clock::now();
+  Library L;
+  const SynProgram P = syn_parse(kReasonSyn);
+  for (auto& i : P.issues) L.problems.push_back("src/reason.syn:" + std::to_string(i.line) + ": " + i.msg);
+  L.m = P.code;
+  for (int k = 0; k < NK; k++) {
+    L.fn[k] = L.m ? L.m->find_fn(kKernelNames[k]) : -1;
+    const code::Fn* f = L.fn[k] >= 0 ? &L.m->fns[L.fn[k]] : nullptr;
+    if (!f || !f->kernel) { L.problems.push_back(std::string("src/reason.syn: no kernel ") + kKernelNames[k]); continue; }
+    if (code::inputs(*L.m, *f) != kKernelIn[k] || L.m->width(f->ret) != kKernelOut[k]) {
+      L.problems.push_back(std::string("src/reason.syn: kernel ") + kKernelNames[k] + " reads " + std::to_string(code::inputs(*L.m, *f)) + " bits and writes " +
+                           std::to_string(L.m->width(f->ret)) + "; the reasoner gives it " + std::to_string(kKernelIn[k]) + " and reads " + std::to_string(kKernelOut[k]));
+      continue;
+    }
+    std::string err;
+    if (!code::table(*L.m, L.fn[k], L.tab[k], err, &L.outside[k])) { L.problems.push_back("src/reason.syn: " + err); continue; }
+    L.t[k] = L.tab[k].data();
+  }
+  L.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  return L;
+}
+const Library& library() {
+  static actor::Lazy<const Library> lib;
+  return lib(make_library);
+}
+// A kernel's table from the .syn library (null under native, or where it did not compile).
+inline const uint32_t* syn_table(Kernel k) { return native ? nullptr : library().t[k]; }
 inline uint32_t decide(Kernel k, uint32_t bits, uint32_t (*truth)(uint32_t)) {
   if (recording) {
     calls[k].fetch_add(1, std::memory_order_relaxed);
     seen[k][(bits >> 6) & 63].fetch_or(1ULL << (bits & 63), std::memory_order_relaxed);
   }
   const uint32_t* t = table[k];
-  return t ? t[bits] : truth(bits);
+  if (t) return t[bits];
+  const uint32_t* s = syn_table(k);
+  return s ? s[bits] : truth(bits);
 }
 inline uint32_t bit(bool b, int i) { return (uint32_t)b << i; }
 inline bool at(uint32_t x, int i) { return x >> i & 1; }

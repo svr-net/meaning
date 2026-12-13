@@ -101,6 +101,20 @@ size_t anf(const std::vector<uint32_t>& T, int k, int j, uint32_t pol, std::vect
   for (size_t y = 0; y < N; y++) if (a[y]) { n++; if (out) out->push_back((uint32_t)y); }
   return n;
 }
+// The polarity that needs the fewest monomials, chosen greedily: complement one input at a time while it saves monomials.
+uint32_t polarity(const std::vector<uint32_t>& T, int k, int m, size_t& positive, size_t& best) {
+  auto cost = [&](uint32_t pol) { size_t c = 0; for (int j = 0; j < m; j++) c += anf(T, k, j, pol, nullptr); return c; };
+  uint32_t pol = 0;
+  best = positive = cost(0);
+  for (bool better = true; better;) {
+    better = false;
+    for (int i = 0; i < k; i++) {
+      const size_t c = cost(pol ^ (1u << i));
+      if (c < best) { best = c; pol ^= 1u << i; better = true; }
+    }
+  }
+  return pol;
+}
 const Synth& synth(const Def& d) {
   static actor::Once once[NK];
   Synth* cache = g_synth;
@@ -108,19 +122,11 @@ const Synth& synth(const Def& d) {
     const auto t0 = std::chrono::steady_clock::now();
     Synth& s = cache[d.id];
     s.truth.resize((size_t)1 << d.k);
-    for (uint32_t x = 0; x < s.truth.size(); x++) s.truth[x] = d.truth(x);
-    auto cost = [&](uint32_t pol) { size_t c = 0; for (int j = 0; j < d.m; j++) c += anf(s.truth, d.k, j, pol, nullptr); return c; };
-    size_t best = s.positive_terms = cost(0);
-    for (bool better = true; better;) {  // greedy: complement one input at a time while it saves monomials
-      better = false;
-      for (int i = 0; i < d.k; i++) {
-        const size_t c = cost(s.pol ^ (1u << i));
-        if (c < best) { best = c; s.pol ^= 1u << i; better = true; }
-      }
-    }
+    const uint32_t* lib = syn_table(d.id);  // the kernel's .syn table (the C++ reference under native)
+    for (uint32_t x = 0; x < s.truth.size(); x++) s.truth[x] = lib ? lib[x] : d.truth(x);
+    s.pol = polarity(s.truth, d.k, d.m, s.positive_terms, s.terms);
     s.mono.assign(d.m, {});
     for (int j = 0; j < d.m; j++) anf(s.truth, d.k, j, s.pol, &s.mono[j]);
-    s.terms = best;
     s.ms = qpu::ms_since(t0);
   });
   return cache[d.id];
@@ -741,6 +747,15 @@ std::string report(const std::string& arg) {
          ",\"all_verified\":" + (ncited && nverified == ncited ? "true" : "false") + "},\"citations\":[" + join(cj, ",") + "],\"golden\":" + golden + ",\"gpu_specs\":" + specs + "}";
 }
 }  // namespace qr
+
+// A .syn kernel's table as a circuit (syn.table): its fixed-polarity Reed–Muller form, chosen as the reasoner's kernels' are.
+std::string syn_rm_json(const std::vector<uint32_t>& t, int k, int m) {
+  size_t positive = 0, best = 0;
+  const uint32_t pol = qr::polarity(t, k, m, positive, best);
+  char p[16];
+  snprintf(p, sizeof p, "0x%x", pol);
+  return "{\"qubits\":" + std::to_string(k + m) + ",\"polarity\":\"" + p + "\",\"monomials\":" + std::to_string(best) + ",\"positive_monomials\":" + std::to_string(positive) + "}";
+}
 
 // syn.check's strategies (src/synlang.cpp): the tables one run reads, put in place and put back after. Each strategy's run is
 // on a copy of the knowledge with no derived caches, so the main knowledge's own (and an engine session's) are left as they are.

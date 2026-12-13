@@ -78,6 +78,7 @@ const char* kUsage =
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
     "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... [--strategies] FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema | syn lsp\n"
+    "          syn run FILE EXPR | syn table FILE KERNEL\n"
     "          synprog export [--at V] [--shard K] [--strip] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
     "          synprog disasm [--circuits] [--raw] FILE [OUT] | synprog asm [--check] FILE [OUT] | synprog strip FILE [OUT]\n"
     "          synprog syn [--ref REF] [--all] FILE [OUT]\n"
@@ -107,7 +108,30 @@ bool write_file(const std::string& path, const std::string& data) {
 // what-ifs, questions and checks; every problem as FILE:LINE: message. syn templates: the rule templates as .syn programs.
 // syn terms FILE: each statement of the file's analysis typed by its structure ("LINE<TAB>TIER<TAB>PREDICATE(ARGS)<TAB>
 // id=KEY<TAB>TEXT"; prose has no term), then the tiers' counts.
+// syn run FILE EXPR: the expression run in the file's code (its functions, enums and records), its value and type. syn table
+// FILE KERNEL: the kernel's truth table, a row per input pattern ("INPUT<TAB>ARGS<TAB>RESULT"), then its circuit.
 int syn(const std::vector<std::string>& a, const std::function<std::string()>& input, std::string& out, std::string& err) {
+  if ((a[0] == "run" || a[0] == "table") && a.size() == 3) {
+    std::string text;
+    if (a[1] == "-") text = input();
+    else if (!read_file(a[1], text)) { err = "cannot read " + a[1]; return 1; }
+    const bool run = a[0] == "run";
+    const std::string res = reason_impl(run ? "syn.run" : "syn.table", "{\"text\":" + jquote(text) + (run ? ",\"expr\":" : ",\"rows\":true,\"kernel\":") + jquote(a[2]) + "}");
+    Parser p(res);
+    const J r = p.all();
+    if (!p.ok || r.t != 'o' || r.at("error").t == 's') { err = r.at("error").t == 's' ? r.at("error").s : "syn." + a[0] + " failed"; return 1; }
+    if (run) { out = jcanon(r.at("value")) + "\t" + r.at("type").s + "\n"; return 0; }
+    auto n = [](const J& j) { return std::to_string((long)j.d); };
+    for (const J& row : r.at("rows").a) {
+      std::string args;
+      for (auto& [k, v] : row.at("args").o) args += (args.empty() ? "" : ", ") + k + "=" + jcanon(v);
+      out += n(row.at("input")) + "\t" + args + "\t" + jcanon(row.at("result")) + "\n";
+    }
+    const J& c = r.at("circuit");
+    out += "kernel " + a[2] + ": " + n(r.at("k")) + " bits in, " + n(r.at("m")) + " out; " + n(r.at("patterns")) + " patterns (" + n(r.at("outside")) + " outside its domain); " +
+           n(c.at("monomials")) + " monomials at polarity " + c.at("polarity").s + " (" + n(c.at("positive_monomials")) + " with none complemented), " + n(c.at("qubits")) + " qubits\n";
+    return 0;
+  }
   // syn emit FILE [OUT]: the .syn program; with OUT, written there, and a line of what it holds.
   if (a[0] == "emit" && (a.size() == 2 || a.size() == 3)) {
     std::string text;
@@ -160,7 +184,7 @@ int syn(const std::vector<std::string>& a, const std::function<std::string()>& i
     for (const J& t : lp.all().a) out += "# " + t.at("id").s + ": " + t.at("label").s + " (" + t.at("group").s + ")\n" + t.at("syn").s + "\n";
     return 0;
   }
-  if (a[0] != "compile" || a.size() != 2) { err = "bad arguments: syn compile FILE | syn templates | syn terms FILE | syn emit FILE [OUT]\n" + std::string(kUsage); return 2; }
+  if (a[0] != "compile" || a.size() != 2) { err = "bad arguments: syn compile FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn run FILE EXPR | syn table FILE KERNEL\n" + std::string(kUsage); return 2; }
   std::string text;
   if (a[1] == "-") text = input();
   else if (!read_file(a[1], text)) { err = "cannot read " + a[1]; return 1; }
@@ -180,6 +204,16 @@ int syn(const std::vector<std::string>& a, const std::function<std::string()>& i
   }
   for (const char* k : {"asks", "expects"})
     for (const J& x : c.at(k).a) out += n(x.at("line")) + "\t" + x.at("syn").s + "\n";
+  if (c.at("code").t == 'o') {  // the declarations: each function with its signature, a kernel with its bits
+    for (const J& e : c.at("code").at("enums").a) out += n(e.at("line")) + "\tenum " + e.at("name").s + " (" + n(e.at("bits")) + " bits)\n";
+    for (const J& t : c.at("code").at("types").a) out += n(t.at("line")) + "\ttype " + t.at("name").s + "\n";
+    for (const J& f : c.at("code").at("functions").a) {
+      std::string ps;
+      for (const J& p : f.at("params").a) ps += (ps.empty() ? "" : ", ") + p.at("name").s + ": " + p.at("type").s;
+      out += n(f.at("line")) + "\t" + f.at("kind").s + " " + f.at("name").s + "(" + ps + ") -> " + f.at("result").s +
+             (f.at("k").t == 'd' ? " · " + n(f.at("k")) + " bits in, " + n(f.at("m")) + " out" : "") + "\n";
+    }
+  }
   for (const J& i : c.at("issues").a) err += (err.empty() ? "" : "\n") + (a[1] == "-" ? std::string("-") : a[1]) + ":" + n(i.at("line")) + ": " + i.at("message").s;
   return c.at("issues").a.empty() ? 0 : 1;
 }
@@ -514,10 +548,10 @@ std::string uri_path(const std::string& uri) {
 }
 int item_kind(const std::string& k) {  // CompletionItemKind
   return k == "keyword" ? 14 : k == "metric" ? 10 : k == "relation" ? 3 : k == "entity" ? 6 : k == "whatif" ? 3 : k == "op" ? 2 : k == "unit" ? 11 : k == "scope" ? 5
-       : k == "comparator" ? 24 : k == "source" ? 17 : k == "value" ? 12 : k == "type" ? 7 : 1;
+       : k == "comparator" ? 24 : k == "source" ? 17 : k == "value" ? 12 : k == "type" ? 7 : k == "fn" || k == "kernel" ? 3 : k == "enum" ? 13 : 1;
 }
 int symbol_kind(const std::string& k) {  // SymbolKind
-  return k == "program" ? 2 : k == "entity" ? 14 : k == "whatif" ? 12 : k == "ask" ? 24 : k == "expect" ? 17 : 7;
+  return k == "program" ? 2 : k == "entity" ? 14 : k == "whatif" ? 12 : k == "ask" ? 24 : k == "expect" ? 17 : k == "enum" ? 10 : k == "type" ? 23 : k == "fn" || k == "kernel" ? 12 : 7;
 }
 std::string diag(const std::string& range, int severity, const std::string& message) {
   return "{\"range\":" + range + ",\"severity\":" + std::to_string(severity) + ",\"source\":\"syn\",\"message\":" + jquote(message) + "}";

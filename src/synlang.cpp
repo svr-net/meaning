@@ -95,6 +95,7 @@ std::string syn_issues_json(const std::vector<SynIssue>& v) {
   for (auto& i : s) o.push_back("{\"line\":" + std::to_string(i.line) + ",\"message\":" + q(i.msg) + "}");
   return arr(o);
 }
+std::string code_json(const code::Module& M);  // below: a program's declarations
 // The program as compiled: everything but the reasoning (the fields syn.compile returns, without its braces).
 std::string syn_compiled(const SynProgram& P, const std::string& ref, const std::vector<SynIssue>& issues, bool ok) {
   std::vector<std::string> st, en, wi, as, ex;
@@ -117,7 +118,107 @@ std::string syn_compiled(const SynProgram& P, const std::string& ref, const std:
     ex.push_back("{\"line\":" + std::to_string(x.line) + ",\"syn\":" + q(x.text) + "," + syn_target_json(x.t) + ",\"cmp\":" + q(x.cmp) + ",\"want\":" + q(x.want) + "}");
   return "\"ref\":" + q(ref) + ",\"name\":" + q(P.name) + ",\"workspace\":" + q(P.workspace.empty() ? "main" : P.workspace) + ",\"ok\":" + (ok ? "true" : "false") +
          ",\"statements\":" + arr(st) + ",\"entities\":" + arr(en) + ",\"whatifs\":" + arr(wi) + ",\"asks\":" + arr(as) + ",\"expects\":" + arr(ex) +
-         ",\"needs\":" + strs(std::vector<std::string>(needs.begin(), needs.end())) + ",\"issues\":" + syn_issues_json(issues);
+         ",\"needs\":" + strs(std::vector<std::string>(needs.begin(), needs.end())) + ",\"issues\":" + syn_issues_json(issues) +
+         (P.code ? ",\"code\":" + code_json(*P.code) : std::string());
+}
+
+// ---- the code layer (src/syncode.cpp): a program's declarations, a kernel's table, an expression run
+std::string syn_rm_json(const std::vector<uint32_t>& table, int k, int m);  // the kernel's Reed–Muller form (src/qreason.cpp)
+std::string code_fields_json(const code::Module& M, const std::vector<code::Bits>& b) {
+  std::vector<std::string> o;
+  for (auto& x : b) o.push_back("{\"name\":" + q(x.name) + ",\"bits\":" + std::to_string(x.bits) + ",\"type\":" + q(x.type) + "}");
+  return arr(o);
+}
+std::string code_json(const code::Module& M) {
+  std::vector<std::string> en, ty, fn;
+  for (auto& e : M.enums) {
+    const int t = M.type_of.at(e.name);
+    en.push_back("{\"name\":" + q(e.name) + ",\"line\":" + std::to_string(e.line) + ",\"values\":" + strs(e.vals) + ",\"bits\":" + std::to_string(M.width(t)) +
+                 ",\"else\":" + (e.other < 0 ? "null" : q(e.vals[e.other])) + "}");
+  }
+  for (auto& r : M.recs) {
+    if (r.name.empty()) continue;
+    std::vector<std::string> f;
+    for (auto& x : r.fields) f.push_back("{\"name\":" + q(x.name) + ",\"type\":" + q(M.name(x.type)) + "}");
+    ty.push_back("{\"name\":" + q(r.name) + ",\"line\":" + std::to_string(r.line) + ",\"fields\":" + arr(f) + "}");
+  }
+  for (auto& f : M.fns) {
+    std::vector<std::string> ps;
+    for (size_t i = 0; i < f.pnames.size(); i++) ps.push_back("{\"name\":" + q(f.pnames[i]) + ",\"type\":" + q(M.name(f.ptypes[i])) + "}");
+    std::string k;
+    if (f.kernel && f.ok) {
+      std::vector<code::Bits> in, out;
+      for (size_t i = 0; i < f.ptypes.size(); i++) code::flatten(M, f.ptypes[i], f.pnames[i], in);
+      code::flatten(M, f.ret, "", out);
+      k = ",\"inputs\":" + code_fields_json(M, in) + ",\"outputs\":" + code_fields_json(M, out) + ",\"k\":" + std::to_string(code::inputs(M, f)) +
+          ",\"m\":" + std::to_string(M.width(f.ret));
+    }
+    fn.push_back("{\"name\":" + q(f.name) + ",\"kind\":" + q(f.kernel ? "kernel" : "fn") + ",\"line\":" + std::to_string(f.line) + ",\"params\":" + arr(ps) +
+                 ",\"result\":" + q(M.name(f.ret)) + ",\"ok\":" + (f.ok ? "true" : "false") + k + "}");
+  }
+  return "{\"enums\":" + arr(en) + ",\"types\":" + arr(ty) + ",\"functions\":" + arr(fn) + "}";
+}
+// syn.run: {"text": SOURCE, "expr": "bound(le, true, gt, false, above, false)"} -> the value, run in the program's scope.
+std::string syn_run_json(const std::string& arg) {
+  Timer timer("syn.run");
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  Parser ap(arg);
+  const J a = ap.all();
+  const std::string expr = a.at("expr").t == 's' ? a.at("expr").s : "";
+  if (expr.empty()) return "{\"error\":\"give expr: the expression to run\"}";
+  const SynProgram P = syn_parse(in.text);
+  static const code::Module none;
+  std::string json, type;
+  if (!code::run_expr(P.code ? *P.code : none, expr, json, type, err)) return "{\"error\":" + q(err) + "}";
+  return "{\"expr\":" + q(expr) + ",\"value\":" + json + ",\"type\":" + q(type) + "}";
+}
+// syn.table: {"text": SOURCE, "kernel": NAME[, "rows": true]} -> its fields, its truth table (output bits by input pattern), the
+// patterns outside its domain, its Reed–Muller form (the circuit the QPU would run) and, with rows, each pattern decoded.
+std::string syn_table_json(const std::string& arg) {
+  Timer timer("syn.table");
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  Parser ap(arg);
+  const J a = ap.all();
+  const std::string name = a.at("kernel").t == 's' ? a.at("kernel").s : "";
+  const SynProgram P = syn_parse(in.text);
+  if (!P.code) return "{\"error\":\"the source declares no kernel\"}";
+  const code::Module& M = *P.code;
+  const int fi = M.find_fn(name);
+  if (fi < 0 || !M.fns[fi].kernel) return "{\"error\":" + q("no kernel " + name + " in the source") + "}";
+  std::vector<uint32_t> t;
+  size_t outside = 0;
+  if (!code::table(M, fi, t, err, &outside)) {
+    for (auto& i : M.issues) if (err.find("compiles") != std::string::npos) { err = "line " + std::to_string(i.line) + ": " + i.msg; break; }
+    return "{\"error\":" + q(err) + "}";
+  }
+  const code::Fn& f = M.fns[fi];
+  std::vector<code::Bits> inb, outb;
+  for (size_t i = 0; i < f.ptypes.size(); i++) code::flatten(M, f.ptypes[i], f.pnames[i], inb);
+  code::flatten(M, f.ret, "", outb);
+  const int k = code::inputs(M, f), m = M.width(f.ret);
+  std::vector<std::string> tv, rows;
+  for (uint32_t v : t) tv.push_back(std::to_string(v));
+  if (a.at("rows").t == 'b' && a.at("rows").d != 0 && k <= 12) {
+    for (uint32_t x = 0; x < t.size(); x++) {
+      std::vector<code::Val> args(f.ptypes.size());
+      int pos = 0;
+      bool inside = true;
+      for (size_t i = 0; i < f.ptypes.size(); i++) inside &= code::decode(M, f.ptypes[i], x, pos, args[i]);
+      if (!inside) continue;
+      std::string o = "{";
+      pos = 0;
+      for (size_t i = 0; i < f.ptypes.size(); i++) o += (i ? "," : "") + q(f.pnames[i]) + ":" + code::bits_json(M, f.ptypes[i], x, pos);
+      int op = 0;
+      rows.push_back("{\"input\":" + std::to_string(x) + ",\"args\":" + o + "},\"output\":" + std::to_string(t[x]) + ",\"result\":" + code::bits_json(M, f.ret, t[x], op) + "}");
+    }
+  }
+  return "{\"kernel\":" + q(name) + ",\"line\":" + std::to_string(f.line) + ",\"inputs\":" + code_fields_json(M, inb) + ",\"outputs\":" + code_fields_json(M, outb) +
+         ",\"k\":" + std::to_string(k) + ",\"m\":" + std::to_string(m) + ",\"patterns\":" + std::to_string(t.size()) + ",\"outside\":" + std::to_string(outside) +
+         ",\"table\":[" + join(tv, ",") + "],\"circuit\":" + syn_rm_json(t, k, m) + (rows.empty() ? "" : ",\"rows\":" + arr(rows)) + "}";
 }
 
 std::string syn_compile_json(const std::string& arg) {
@@ -998,21 +1099,39 @@ struct EdLine {
   int no = 0;
   size_t a = 0, e = 0, first = 0;  // its bytes, and its first non-blank one
   bool indented = false, lexed = true;
+  bool code = false;  // a declaration's line (enum, type, fn, kernel) or a line under one: lexed as code (src/syncode.cpp)
   std::vector<SynTok> t;
   std::string kw, block;
 };
 std::vector<EdLine> lines_of(const EdText& T) {
   std::vector<EdLine> out;
   std::string block;
+  bool in_code = false;
   for (int no = 1; no <= T.lines(); no++) {
     EdLine L;
     L.no = no; L.a = T.start(no); L.e = T.end(no);
     L.first = L.a;
     while (L.first < L.e && isspace((unsigned char)T.s[L.first])) L.first++;
+    L.indented = L.first > L.a;
+    if (L.first < L.e && T.s[L.first] != '#' && !L.indented) {
+      size_t w = L.first;
+      while (w < L.e && code::name_char((unsigned char)T.s[w])) w++;
+      in_code = code::decl_word(T.s.substr(L.first, w - L.first)) && (w == L.e || isspace((unsigned char)T.s[w]));
+    }
+    if (in_code) {  // as the parser reads it
+      std::vector<code::Tok> ct;
+      std::string err;
+      size_t at = 0;
+      L.lexed = code::lex(T.s, L.a, L.e, ct, err, at);
+      for (auto& k : ct) L.t.push_back({k.k, k.s, k.a, k.b});
+      L.code = true;
+      if (!L.indented && !L.t.empty()) { L.kw = L.t[0].s; block.clear(); }
+      out.push_back(std::move(L));
+      continue;
+    }
     std::string err;
     size_t end;
     L.lexed = syn_lex(T.s, L.a, L.e, L.t, err, end);
-    L.indented = L.first > L.a;
     if (!L.t.empty()) {
       if (!L.indented) block.clear();
       L.kw = L.t[0].k == 'w' ? L.t[0].s : "";
@@ -1066,9 +1185,18 @@ struct Ed {
   const KB& kb;
   std::vector<EdSym> syms;
   std::map<std::string, size_t> ent_sym, whatif_sym;  // ID or what-if name -> its symbol
+  std::map<std::string, size_t> code_sym;             // a declared enum, type, fn or kernel -> its symbol
   std::map<std::string, std::string> ent_by_name;      // a declared entity's name -> its ID
 };
 
+// A function's signature, as hover and the symbols show it; a kernel's with its bits.
+std::string code_signature(const code::Module& M, const code::Fn& f) {
+  std::vector<std::string> ps;
+  for (size_t i = 0; i < f.pnames.size(); i++) ps.push_back(f.pnames[i] + ": " + M.name(f.ptypes[i]));
+  std::string s = "(" + join(ps, ", ") + ") -> " + M.name(f.ret);
+  if (f.kernel && f.ok) { const int k = code::inputs(M, f); s += " · " + std::to_string(k) + (k == 1 ? " bit in, " : " bits in, ") + std::to_string(M.width(f.ret)) + " out"; }
+  return s;
+}
 void symbols(Ed& d) {
   for (auto& L : d.L) {
     if (L.t.size() < 2 || L.indented) continue;
@@ -1090,6 +1218,34 @@ void symbols(Ed& d) {
       d.syms.push_back({n.s, "whatif", w->label, "", {L.no, n.a, n.b}, last, {}});
     }
   }
+  // The code's declarations, each at its name, used wherever a code line names it.
+  if (d.P.code) {
+    const code::Module& M = *d.P.code;
+    auto decl = [&](const std::string& name, const char* kind, const std::string& detail, int line) {
+      const EdLine& L = d.L[(size_t)line - 1];
+      if (L.t.size() < 2) return;
+      d.code_sym[name] = d.syms.size();
+      d.syms.push_back({name, kind, detail, "", {line, L.t[1].a, L.t[1].b}, 0, {}});
+    };
+    for (auto& e : M.enums) decl(e.name, "enum", join(e.vals, " | ") + (e.other < 0 ? "" : " else " + e.vals[e.other]), e.line);
+    for (auto& r : M.recs) if (!r.name.empty()) {
+      std::vector<std::string> f;
+      for (auto& x : r.fields) f.push_back(x.name + ": " + M.name(x.type));
+      decl(r.name, "type", "{" + join(f, ", ") + "}", r.line);
+    }
+    for (auto& f : M.fns) decl(f.name, f.kernel ? "kernel" : "fn", code_signature(M, f), f.line);
+    for (auto& L : d.L) {
+      if (!L.code) continue;
+      for (size_t i = 0; i < L.t.size(); i++) {
+        const SynTok& k = L.t[i];
+        auto it = k.k == 'w' ? d.code_sym.find(k.s) : d.code_sym.end();
+        if (it == d.code_sym.end()) continue;
+        const EdSym& s = d.syms[it->second];
+        if (s.at.line == L.no && s.at.a == k.a) continue;  // its own name
+        d.syms[it->second].uses.push_back({L.no, k.a, k.b});
+      }
+    }
+  }
   // The statements, questions and checks: by their line (a what-if's lines inside it).
   auto line_sym = [&](const SynStmt& s, const std::string& block) {
     d.syms.push_back({s.text, s.kind, s.reading, block, {s.line, s.a, s.b}, 0, {}});
@@ -1101,7 +1257,7 @@ void symbols(Ed& d) {
   // Uses: an entity by its ID (not a metric's or an op's name: those are followed by "("), or by its quoted name; a what-if by
   // `whatif NAME` in a question or a check.
   for (auto& L : d.L) {
-    if (L.kw == "entity" || L.kw == "program" || L.kw == "whatif" || L.kw == "text" || L.kw == "edit" || L.kw.empty()) continue;
+    if (L.code || L.kw == "entity" || L.kw == "program" || L.kw == "whatif" || L.kw == "text" || L.kw == "edit" || L.kw.empty()) continue;
     for (size_t i = 1; i < L.t.size(); i++) {
       const SynTok& k = L.t[i];
       const bool call = i + 1 < L.t.size() && L.t[i + 1].k == 'p' && L.t[i + 1].s == "(";
@@ -1157,6 +1313,21 @@ std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t
   };
   auto quoted = [](const std::string& s) { return "\"" + s + "\""; };
   auto word = [](const std::string& s) { return !s.empty() && !isdigit((unsigned char)s[0]) && std::all_of(s.begin(), s.end(), [](char c) { return syn_word_char((unsigned char)c); }); };
+  if (L.code) {  // a code line: the declarations' names, their enums' values, the keywords
+    if (pre.empty() && !L.indented) {
+      for (const char* k : {"enum", "type", "fn", "kernel"}) add(k, "keyword", "", std::string(k) + " ");
+      return out;
+    }
+    if (d.P.code) {
+      const code::Module& M = *d.P.code;
+      for (auto& f : M.fns) add(f.name, f.kernel ? "kernel" : "fn", code_signature(M, f), f.name + "(");
+      for (auto& e : M.enums) { add(e.name, "enum", join(e.vals, " | "), e.name); for (auto& v : e.vals) add(v, "value", e.name, v); }
+      for (auto& r : M.recs) if (!r.name.empty()) add(r.name, "type", "record", r.name + "{");
+    }
+    for (const char* k : {"let", "return", "if", "then", "else", "match", "and", "or", "not", "any", "all", "count", "in", "true", "false", "inf", "bool", "int", "num"})
+      add(k, "keyword", "", k);
+    return out;
+  }
   auto entities = [&] {
     for (auto& [id, e] : d.P.ents) add(id, "entity", "\"" + e.first + "\"" + (e.second.empty() ? "" : " : " + e.second), id);
     for (auto& [name, type] : d.kb.types) add(quoted(name), "entity", type.empty() ? "in the knowledge" : type + ", in the knowledge", quoted(name));
@@ -1354,7 +1525,7 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
   std::vector<std::string> lj;
   for (auto& l : L) {
     if (l.t.empty() && l.lexed) continue;
-    std::string o = "{\"line\":" + std::to_string(l.no) + ",\"kind\":" + q(l.kw.empty() ? "?" : l.kw) +
+    std::string o = "{\"line\":" + std::to_string(l.no) + ",\"kind\":" + q(l.code && l.indented ? "code" : l.kw.empty() ? "?" : l.kw) +
                     ",\"syn\":" + q(T.s.substr(l.first, (l.t.empty() ? l.first : l.t.back().b) - l.first));
     auto s = stmt_at.find(l.no);
     if (s != stmt_at.end()) o += ",\"reading\":" + q(s->second->reading);
@@ -1379,7 +1550,8 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
     std::vector<std::string> u;
     for (auto& p : s.uses) u.push_back(pos_json(T, p));
     sj.push_back("{\"name\":" + q(s.name) + ",\"kind\":" + q(s.kind) + ",\"detail\":" + q(s.detail) + ",\"at\":" + pos_json(T, s.at) + (s.block.empty() ? "" : ",\"whatif\":" + q(s.block)) +
-                 (s.line_end ? ",\"last_line\":" + std::to_string(s.line_end) : "") + (s.kind == "entity" || s.kind == "whatif" ? ",\"uses\":" + arr(u) : "") + "}");
+                 (s.line_end ? ",\"last_line\":" + std::to_string(s.line_end) : "") +
+                 (s.kind == "entity" || s.kind == "whatif" || d.code_sym.count(s.name) ? ",\"uses\":" + arr(u) : "") + "}");
   }
 
   // At the cursor: the word, its hover, its definition, the completions.
@@ -1394,7 +1566,27 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
     std::string hover, def = "null";
     EdPos span{at_line, cur, cur};
     auto define = [&](const EdPos& p) { def = pos_json(T, p); };
-    if (k) {
+    if (k && l.code) {  // a code line: a declared name's declaration, a value's enum, a keyword's form
+      span = {at_line, k->a, k->b};
+      auto it = k->k == 'w' ? d.code_sym.find(k->s) : d.code_sym.end();
+      if (it != d.code_sym.end()) {
+        const EdSym& s = d.syms[it->second];
+        hover = "**" + s.kind + "** `" + s.name + (s.kind == "fn" || s.kind == "kernel" ? "" : " = ") + s.detail + "`; used " + std::to_string(s.uses.size()) + " time(s)";
+        define(s.at);
+      } else if (k->k == 'w' && P.code) {
+        std::vector<std::string> of;
+        for (auto& e : P.code->enums) for (auto& v : e.vals) if (v == k->s) of.push_back(e.name);
+        if (!of.empty()) hover = "**value** `" + k->s + "` of " + join(of, ", ");
+        static const std::pair<const char*, const char*> docs[] = {
+            {"enum", "`enum NAME = A | B | C [else X]`: values coded 0, 1, 2, ... in ceil(log2 n) bits; a code past the last reads as X (without else, a kernel decides 0 there)."},
+            {"type", "`type NAME = {FIELD: TYPE [= CONST], ...}`: a record; a literal `NAME{FIELD: V}` leaves out the fields with defaults."},
+            {"fn", "`fn NAME(PARAMS) -> TYPE` and its body on the lines under it: let, if, return, and the result on its last line."},
+            {"kernel", "`kernel NAME(PARAMS) -> TYPE`: a decision over finite inputs; compiled, its truth table (the table the reasoner reads) and its Reed–Muller circuit."},
+            {"match", "`match E {P => V, ...}`, or `match E` with `P => V` lines under it; P is values joined by |, or _."},
+            {"any", "`any X in XS: COND`: whether some element meets COND (all: every one; count: how many)."}};
+        if (hover.empty()) for (auto& [w, doc] : docs) if (k->s == w) hover = doc;
+      }
+    } else if (k) {
       span = {at_line, k->a, k->b};
       const bool call = ki + 1 < l.t.size() && l.t[ki + 1].k == 'p' && l.t[ki + 1].s == "(";
       auto ent = k->k == 'w' ? d.ent_sym.find(k->s) : d.ent_sym.end();
@@ -1463,6 +1655,8 @@ std::string syn_op(KB& kb, const std::string& op, const std::string& arg) {
   if (op == "syn.edit") return syn_edit_json(kb, arg);
   if (op == "syn.emit") return syn_emit_json(arg);
   if (op == "syn.compile") return syn_compile_json(arg);
+  if (op == "syn.run") return syn_run_json(arg);
+  if (op == "syn.table") return syn_table_json(arg);
   if (op == "syn.check") return syn_check_json(kb, arg);
   if (op == "syn.terms") return syn_terms_json(arg);
   if (op == "syn.schema") return syn_schema_json(kb);

@@ -109,6 +109,71 @@ TEST("qreason: every kernel's circuit computes its truth function: one table run
   OK(contains(qpu::wgsl(), "t0 + k == st.a"));  // the kernel's INIT starts at the step's basis state
 }
 
+// ---------------------------------------------------------------- the decisions, written in .syn
+TEST("qreason: the decisions are written in .syn: src/reason.syn compiles, each kernel's fields are the register's, and its table is the C++ reference's on every input pattern") {
+  const qr::Library& L = qr::library();
+  for (auto& p : L.problems) OK(false, p);
+  EQN(L.problems.size(), 0);
+  size_t patterns = 0;
+  for (auto& d : qr::defs()) {
+    OK(L.t[d.id] != nullptr, d.name);
+    if (!L.t[d.id]) continue;
+    const code::Fn& f = L.m->fns[L.fn[d.id]];
+    EQN(code::inputs(*L.m, f), d.k, d.name);
+    EQN(L.m->width(f.ret), d.m, d.name);
+    std::vector<code::Bits> in;
+    for (size_t i = 0; i < f.ptypes.size(); i++) code::flatten(*L.m, f.ptypes[i], f.pnames[i], in);
+    EQN(in.size(), d.in.size(), d.name);
+    for (size_t i = 0; i < in.size() && i < d.in.size(); i++) {
+      std::string n = in[i].name;
+      for (auto& ch : n) if (ch == '.') ch = '_';
+      EQS(n, d.in[i].name, d.name);
+      EQN(in[i].bits, d.in[i].bits, d.in[i].name);
+    }
+    size_t bad = 0;
+    for (uint32_t x = 0; x < (1u << d.k); x++) bad += L.t[d.id][x] != d.truth(x);
+    EQN(bad, 0, d.name);
+    patterns += (size_t)1 << d.k;
+  }
+  EQN(patterns, 6888);
+  for (auto& d : qr::defs()) EQN(L.outside[d.id], d.id == qr::CF ? 96 : 0, d.name);  // cf's kind has 5 values in 3 bits; Cmp and Order read spare codes by else
+  // decide reads the .syn table, not the function it is handed (which is the reference); native runs the reference
+  EQN(qr::decide(qr::DELTA, 0, [](uint32_t) { return 7u; }), 0);
+  qr::native = true;
+  EQN(qr::decide(qr::DELTA, 0, [](uint32_t) { return 7u; }), 7);
+  qr::native = false;
+  // the build's copy (src/reason_syn.h) is the source's, where the source is at hand (not in the browser)
+  if (FILE* fh = fopen("src/reason.syn", "rb")) {
+    std::string src;
+    char buf[4096];
+    for (size_t n; (n = fread(buf, 1, sizeof buf, fh)) > 0;) src.append(buf, n);
+    fclose(fh);
+    OK(src == qr::kReasonSyn, "src/reason_syn.h is stale: make src/reason_syn.h");
+  }
+  printf("  src/reason.syn: %zu kernels, %zu patterns, compiled and tabled in %.2f ms\n", (size_t)qr::NK, patterns, L.ms);
+}
+
+TEST("qreason: the reasoner answers every probe (every mode, workspace and proof chain) alike with the .syn kernels and with the C++ reference") {
+  KB kb;
+  for (auto& v : mm::demo_versions()) { Parser p(v.record); J j = p.all(); add_record(kb, j, v.commit, (long)v.time); }
+  qr::native = true;
+  changed(kb, true);
+  const auto reference = probe(kb);
+  qr::native = false;
+  changed(kb, true);
+  const auto syn = probe(kb);
+  EQN(syn.size(), reference.size());
+  OK(reference.size() > 200);
+  for (size_t i = 0; i < reference.size() && i < syn.size(); i++) EQS(syn[i].second, reference[i].second, reference[i].first);
+  qr::native = true;
+  J g = parse(golden_json(""));
+  qr::native = false;
+  J h = parse(golden_json(""));
+  EQN(D(g, "summary.passed"), D(g, "summary.cases"));
+  EQN(D(h, "summary.passed"), D(h, "summary.cases"));
+  EQN(D(h, "summary.checks_passed"), D(g, "summary.checks_passed"));
+}
+
 TEST("qreason: in the QPU space the reasoner answers every probe (every mode, workspace and proof chain) as it does classically") {
   KB kb;
   for (auto& v : mm::demo_versions()) { Parser p(v.record); J j = p.all(); add_record(kb, j, v.commit, (long)v.time); }
