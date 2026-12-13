@@ -320,6 +320,9 @@ struct Analysis {
   std::vector<Prov> prov;
   MV mv;
   bool structured = false;  // the record parsed as compact JSON
+  bool parsed = false;      // the record parsed (an object): hash, bytes and lines are its source's
+  std::string hash;         // its source's hash (raw lexeme)
+  int64_t bytes = 0, lines = 0;  // its source's bytes and lines, as numbers (true reads 1, anything else not a number 0)
 };
 Analysis analysis_of(const std::string& record) {
   Analysis c;
@@ -336,6 +339,14 @@ Analysis analysis_of(const std::string& record) {
     if (!ws.empty()) c.workspace = ws;
     c.analyzer = lexeme(member(src, lx, "analyzer"), lx);
     c.schema = lexeme(member(src, lx, "schema_version"), lx);
+    c.parsed = true;
+    c.hash = lexeme(member(src, lx, "hash"), lx);
+    auto num = [&](const char* k) -> int64_t {
+      const LNode* n = member(src, lx, k);
+      return !n ? 0 : n->t == 'd' ? (int64_t)strtod(lx.v[n->lex].c_str(), nullptr) : n->t == 'T' ? 1 : 0;
+    };
+    c.bytes = num("bytes");
+    c.lines = num("lines");
     // Basis: e0, then every entity id the record names, sorted.
     std::set<std::string> ids;
     if (const LNode* es = member(&root, lx, "entities"))
