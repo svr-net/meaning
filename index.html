@@ -48,6 +48,7 @@ ol.flow li>a:first-child{display:flex;align-items:center;gap:.5em;font-weight:70
 pre.code,#example-src{font:.86em/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:.6em .8em;margin:.4em 0;overflow-x:auto}#example-src{white-space:pre-wrap;background:var(--card)}
 dl.gloss{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(17em,100%),1fr));gap:.7em 1.2em;margin:.4em 0}dl.gloss>div{border-left:3px solid var(--accent-soft);padding:.05em .7em}
 dl.gloss dt{font-weight:700}dl.gloss dd{margin:.1em 0 0;color:var(--muted);font-size:.92em}
+.notice{background:color-mix(in srgb,var(--warn) 10%,var(--card));border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:var(--radius);padding:.9em 1.3em;margin:0 0 1.2em}.notice p{margin:.3em 0}
 .kicker{font-size:.74em;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin:0 0 .2em}
 ol.howto{margin:.2em 0 1em;padding-left:1.4em}ol.howto li{margin:.35em 0}ol.howto .examples{display:block;margin:.35em 0 .1em}
 /* controls */
@@ -126,6 +127,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <a href="#s-perf"><span class="n">·</span>Performance</a>
 </nav>
 <main>
+<div id="oldstore" class="notice" hidden>
+<b>This browser still holds knowledge from an older version of Meaning (1.x).</b>
+<p>It must be converted once before you can store, reason over or ask about it. Converting compiles every stored version into the new format and keeps its history.</p>
+<div class="actions"><button id="oldstore-convert" class="primary">Convert it now</button><button id="oldstore-fresh" class="danger">Start fresh (delete it)</button><span id="oldstore-note"></span></div>
+</div>
 <section class="card hero" id="s-start">
 <h1>Turn notes and documents into knowledge you can question</h1>
 <p class="big">Meaning reads what your sources say (design notes, decisions, configs, logs, tables), keeps each statement together with the exact words it came from, remembers every version, and works out what follows: <b>what changed</b>, <b>what disagrees</b>, <b>what breaks a rule</b> and <b>what a change would affect</b>. Every answer shows its proof.</p>
@@ -1036,28 +1042,42 @@ async function showStore() {
   showEvolution();  // commits in the order the reasoner added them (git commit times have one-second resolution)
 }
 // A 1.x store (sources and analyses as files) is read only to migrate it: offered when the store says so.
+// The notice at the top says so on every section, with the two ways on: convert it, or start fresh.
 function showMigrate(e) {
   if (!/migrate/.test(e.message)) return false;
-  $('migrate').hidden = false;
-  $('store').innerHTML = `<p class="warn">${esc(e.message)}</p>`;
+  $('migrate').hidden = false; $('oldstore').hidden = false;
+  $('store').innerHTML = '<p class="warn">This browser holds a store from Meaning 1.x: convert it with the button at the top (or here), or start fresh.</p>';
+  return true;
+}
+// A store call refused because the store is 1.x: the notice is shown and scrolled to, and the caller is told nothing was stored.
+function oldStore(e) {
+  if (!showMigrate(e)) return false;
+  reveal($('oldstore'), { block: 'start' });
   return true;
 }
 async function loadStore() {
   try { await reasonLoad(store); return true; } catch (e) { if (!showMigrate(e)) throw e; return false; }
 }
-$('migrate').onclick = async () => {
+$('migrate').onclick = $('oldstore-convert').onclick = async () => {
+  $('oldstore-convert').disabled = $('migrate').disabled = true; $('oldstore-note').textContent = 'Converting…';
   try {
     const r = await store.migrate();
-    $('status').textContent = `Migrated ${r.versions} version(s) in ${r.commits} commit(s): the program is ${r.bytes} B.`;
+    $('status').textContent = `Converted the 1.x store: ${r.versions} version(s) in ${r.commits} commit(s), a program of ${r.bytes} B.`;
+    $('oldstore').hidden = true; $('oldstore-note').textContent = '';
     await loadStore(); await showStore(); await showBranches();
-  } catch (e) { $('status').textContent = 'Migrate: ' + e.message; }
+  } catch (e) { $('oldstore-note').innerHTML = `<span class="warn">Could not convert it: ${esc(e.message)}. You can start fresh instead.</span>`; }
+  finally { $('oldstore-convert').disabled = $('migrate').disabled = false; }
 };
+// A store call refused for a 1.x store has said so in the notice at the top: nothing more to report.
+addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.handled) ev.preventDefault(); });
 // The reasoner gets the statement table and version time the store's program holds, so this session reasons over what a
 // reload would load. Returns the version and, for a new version of a known source, the semantic diff against the one before.
 const commit = async (r, text) => {
   learn(analyze(text, r));
   const before = await store.get(r);
-  const c = await store.put(r, new Blob([text]).stream());
+  let c;
+  try { c = await store.put(r, new Blob([text]).stream()); }
+  catch (e) { if (oldStore(e)) { $('status').textContent = 'Nothing stored: convert the 1.x store first (the notice at the top).'; e.handled = true; } throw e; }
   let diff = null;
   if (c !== 'unchanged') {
     const reg = await store.get(r);
@@ -1067,12 +1087,15 @@ const commit = async (r, text) => {
   return [c, diff];
 };
 $('demo').onclick = async () => {
+  try { await loadDemo(); } catch (e) { if (!e.handled) throw e; }
+};
+async function loadDemo() {
   const diffs = [];
   // The demo sources are the golden set's (src/golden.cpp): the page's demo and the golden answers rest on the same notes.
   for (const { ref: r, text: t } of reason('demo')) { const [, d] = await commit(r, t); if (d) diffs.push([r, d]); }
   showChanges(diffs);
   $('status').textContent = 'Demo sources stored.'; await showStore();
-};
+}
 // How the question was compiled: the words that routed it, the entity it resolved to, the ops it ran (the reproducing query
 // first) and, for a walk, the traversal paths it took.
 function planHtml(a) {
@@ -1276,7 +1299,8 @@ $('cf-all').onclick = async () => {
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { lastText = $('src').value; last = analyze(lastText, $('ref').value.trim()); render(last); $('save').disabled = false; };
 $('save').onclick = async () => {
-  const [c, d] = await commit(last.source.ref, $('src').value);
+  let c, d;
+  try { [c, d] = await commit(last.source.ref, $('src').value); } catch (e) { if (e.handled) return; throw e; }
   $('status').textContent = c === 'unchanged' ? 'Source unchanged; no new version.' : 'Committed ' + c.slice(0, 8);
   if (d) showChanges([[last.source.ref, d]]);
   await showStore();
@@ -1304,7 +1328,8 @@ async function ingestDocs(docs, opts = {}) {
     $('status').textContent = r.stored ? `Ingested ${r.stored} part(s) in ${r.commits.length} commit(s).` : 'Every part was already stored; no new version.';
     return r;
   } catch (e) {
-    out.innerHTML = `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
+    out.innerHTML = oldStore(e) ? '<p class="warn">Nothing was stored: this browser still holds a store from Meaning 1.x. Convert it first (the notice at the top).</p>'
+      : `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
     return null;
   } finally {
     $('ingest-btn').disabled = false;
@@ -1882,7 +1907,9 @@ function adaptHtml(a) {
       `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
       `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
 }
-$('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
+const resetStore = async msg => { if (!confirm(msg)) return; if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
+$('clear').onclick = () => resetStore('Delete everything stored in this browser (every source, version and branch)?');
+$('oldstore-fresh').onclick = () => resetStore('Delete the knowledge this browser holds from Meaning 1.x and start with an empty store?');
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
 loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; document.body.dataset.engine = 'error'; });
