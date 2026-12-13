@@ -1048,16 +1048,16 @@ $('bench').onclick = () => {
 async function showStore() {
   keepWs();
   const recs = [];
-  try { for await (const rec of store.list()) recs.push(rec); }
+  let total = 0;  // a large ingest: the first 300 sources are listed (only the shards holding them are read)
+  try { for await (const rec of store.list({ limit: 300, onTotal: n => { total = n; } })) recs.push(rec); }
   catch (e) { if (!showMigrate(e)) throw e; return; }
   $('migrate').hidden = true;
   const html = [];
   const active = reason('workspace').active;
-  let hidden = 0, more = 0;
+  let hidden = 0, more = Math.max(0, total - recs.length);
   for (const rec of recs) {
     const ws = rec.workspace || 'main';
     if (active !== '*' && ws !== active) { hidden++; continue; }
-    if (html.length >= 300) { more++; continue; }  // a large ingest: the first 300 sources are listed
     let versions = rec.versions;  // the listing counts them; a store without the count is asked per source
     if (versions === undefined) { versions = 0; for await (const v of store.log(rec.ref)) versions++; }
     html.push(`<tr><td>${esc(rec.ref)}</td><td>${esc(ws)}</td><td>${versions}</td><td>${esc(rec.analyzer)} <small>schema ${esc(rec.schema)}</small></td>` +

@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -386,15 +387,108 @@ bool shard_number(const char* n, size_t& k) {  // "s0003" -> 3
   return k > 0;
 }
 
+// Fan-out. A listing of numbered entries (a program's segments with their tables frames, the shards in synprog/) keeps
+// entries 1-15 in its own tree and every other in a level tree: entry k of j+1 hex digits (j >= 1) is in
+// <tag>.<j>/<digit j>/.../<digit 1>/ (segment 0x1a3 = 419: seg.2/1/a/00000419.seg), so no tree holds more than 16 of a
+// listing's entries and a commit rewrites only the j+1 level trees on its new entries' paths: a few small trees, whatever
+// the count. (A flat listing grew by an entry each commit and was written whole each time: its bytes grew as the square of
+// the commits.) The level trees' ids are kept by path as read (Fan), so a commit builds only those on its own paths. A
+// flat listing, as a store written before reads, is laid out in levels by its next commit.
+using Fan = std::map<std::string, git_oid>;
+constexpr const char* kSegTag = "seg";
+constexpr const char* kShardTag = "shard";
+constexpr size_t kFanLevels = sizeof(size_t) * 2;  // hex digits of a size_t
+const char* const kHex = "0123456789abcdef";
+size_t fan_level(size_t k) { size_t j = 0; while (j + 1 < kFanLevels && k >> (4 * (j + 1))) j++; return j; }  // hex digits less one
+std::string fan_dir(const char* tag, size_t j) { return std::string(tag) + "." + std::to_string(j); }
+// The path of level j's tree p: p is its entries' top t digits (t = 0: the level tree itself).
+std::string fan_path(const char* tag, size_t j, size_t p, size_t t) {
+  std::string s = fan_dir(tag, j);
+  for (size_t i = t; i-- > 0;) { s += '/'; s += kHex[(p >> (4 * i)) & 15]; }
+  return s;
+}
+bool fan_level_of(const char* n, const char* tag, size_t& j) {  // "seg.3" -> 3
+  const size_t l = strlen(tag);
+  if (strncmp(n, tag, l) != 0 || n[l] != '.' || !n[l + 1]) return false;
+  j = 0;
+  for (const char* p = n + l + 1; *p; p++) { if (*p < '0' || *p > '9' || j > kFanLevels) return false; j = j * 10 + (size_t)(*p - '0'); }
+  return j >= 1 && j < kFanLevels;
+}
+// The level trees a new entry k is in, by path, into `dirty`.
+void fan_dirty(const char* tag, size_t k, std::set<std::string>& dirty) {
+  const size_t j = fan_level(k);
+  for (size_t t = 0; j && t <= j; t++) dirty.insert(fan_path(tag, j, k >> (4 * (j + 1 - t)), t));
+}
+// Reads level tree `id` (level j's tree p of t digits), keeping its id and its subtrees' in `fan` and giving each entry its
+// leaves hold to `leaf` with the numbers it may have there.
+bool fan_read(const git_oid& id, const char* tag, size_t j, size_t p, size_t t, Fan& fan, const std::string& what,
+              const std::function<bool(const git_tree_entry*, size_t, size_t)>& leaf) {
+  git_tree* tr = nullptr;
+  if (git_tree_lookup(&tr, g_repo, &id) < 0) return fail("synprog") == 0;
+  fan[fan_path(tag, j, p, t)] = id;
+  bool ok = true;
+  for (size_t i = 0; ok && i < git_tree_entrycount(tr); i++) {
+    const git_tree_entry* e = git_tree_entry_byindex(tr, i);
+    if (t == j) { ok = leaf(e, p << 4, p << 4 | 15); continue; }
+    const char* n = git_tree_entry_name(e);
+    const char* c = n[0] && !n[1] ? strchr(kHex, n[0]) : nullptr;
+    const size_t d = c ? (size_t)(c - kHex) : 0;
+    if (!c || git_tree_entry_type(e) != GIT_OBJECT_TREE || (t == 0 && d == 0)) {
+      g_err = what + fan_path(tag, j, p, t) + "/ holds " + n + ", not a level tree";
+      ok = false;
+      break;
+    }
+    ok = fan_read(*git_tree_entry_id(e), tag, j, p << 4 | d, t + 1, fan, what, leaf);
+  }
+  git_tree_free(tr);
+  return ok;
+}
+// Lays out entries 1..n of listing `tag` in pb: 1-15 there, the rest in level trees (each(k, tb) inserts entry k's tree
+// entries into tb). A level tree on a path in `dirty`, or not in fan, is built and kept in fan; any other is fan's.
+bool fan_write(git_treebuilder* pb, const char* tag, size_t n, const std::set<std::string>& dirty, Fan& fan,
+               const std::function<bool(size_t, git_treebuilder*)>& each) {
+  for (size_t k = 1; k <= n && k < 16; k++) if (!each(k, pb)) return false;
+  std::function<bool(size_t, size_t, size_t, git_oid&)> build = [&](size_t j, size_t p, size_t t, git_oid& out) {
+    const std::string path = fan_path(tag, j, p, t);
+    auto it = fan.find(path);
+    if (it != fan.end() && !dirty.count(path)) { out = it->second; return true; }
+    git_treebuilder* tb = nullptr;
+    if (git_treebuilder_new(&tb, g_repo, nullptr) < 0) return fail("treebuilder") == 0;
+    bool ok = true;
+    if (t == j) for (size_t d = 0; ok && d < 16; d++) { const size_t k = p << 4 | d; if (k <= n) ok = each(k, tb); }
+    else
+      for (size_t d = t ? 0 : 1; ok && d < 16; d++) {
+        const size_t q = p << 4 | d;  // a tree of t+1 digits: its first entry is q, then j-t zero digits
+        if ((q << (4 * (j - t))) > n) break;
+        git_oid sub;
+        const char nm[2] = {kHex[d], 0};
+        ok = build(j, q, t + 1, sub) && git_treebuilder_insert(nullptr, tb, nm, &sub, GIT_FILEMODE_TREE) == 0;
+      }
+    ok = ok && git_treebuilder_write(&out, tb) == 0;
+    git_treebuilder_free(tb);
+    if (ok) fan[path] = out;
+    else if (g_err.empty()) fail("tree");
+    return ok;
+  };
+  for (size_t j = 1; j < kFanLevels && ((size_t)1 << (4 * j)) <= n; j++) {
+    git_oid id;
+    if (!build(j, 0, 0, id)) return false;
+    if (git_treebuilder_insert(nullptr, pb, fan_dir(tag, j).c_str(), &id, GIT_FILEMODE_TREE) < 0) return fail("tree") == 0;
+  }
+  return true;
+}
+
 // One program's blobs: its header and segments (numbered from 1), and the subtree that holds them (a shard past 0, the
 // directory). Format 5: each segment's tables frame is a blob of its own (NNNNNNNN.tab, by its segment's), read only by what
 // needs the statement tables (growing, the reasoner's knowledge, registers, citations, merges); loading and running the
-// program reads the segments alone. tabs[k] is segment k+1's (zero: it has none, as a format 4 segment).
+// program reads the segments alone. tabs[k] is segment k+1's (zero: it has none, as a format 4 segment). fan: its segments'
+// level trees.
 struct Blobs {
   bool has = false;
   git_oid header{};
   std::vector<git_oid> segs, tabs;
   git_oid tree{};
+  Fan fan;
   bool tab(size_t k) const { return k < tabs.size() && !git_oid_is_zero(&tabs[k]); }
 };
 // The program in a commit's tree. A tree without synprog/ has none: an empty branch, or a 1.x branch (v1: its records are
@@ -403,23 +497,35 @@ struct Layout {
   bool has = false, v1 = false;
   std::vector<Blobs> shards;  // shard 0 first
   Blobs index;                // the directory (none in a store written before it: derived from shard 0, see dir_of)
+  Fan shard_fan;              // the shards' level trees
+  git_oid prog{};             // synprog/'s tree
 };
-// A tree's header and numbered segments; `other` is given every other entry (false: refused).
+// A tree's header and numbered segments (in it, or in its level trees); `other` is given every other entry (false: refused).
 bool blobs_of(const git_tree* t, Blobs& b, const std::string& what, const std::function<bool(const git_tree_entry*)>& other) {
   b.has = false;
   b.segs.clear();
   b.tabs.clear();
+  b.fan.clear();
   std::map<size_t, git_oid> segs, tabs;
   bool header = false;
+  auto seg = [&](const git_tree_entry* e, size_t lo, size_t hi) {  // a segment or its tables, numbered lo to hi
+    const char* n = git_tree_entry_name(e);
+    size_t k = 0;
+    const bool blob = git_tree_entry_type(e) == GIT_OBJECT_BLOB, s = blob && seg_number(n, k), tb = !s && blob && seg_number(n, k, ".tab");
+    if ((!s && !tb) || k < lo || k > hi) { g_err = what + " holds " + n + " where its segments are"; return false; }
+    if (!(s ? segs : tabs).emplace(k, *git_tree_entry_id(e)).second) { g_err = what + " holds " + n + " twice"; return false; }
+    return true;
+  };
   for (size_t i = 0; i < git_tree_entrycount(t); i++) {
     const git_tree_entry* e = git_tree_entry_byindex(t, i);
     const char* n = git_tree_entry_name(e);
-    size_t k = 0;
+    size_t k = 0, j = 0;
     const bool blob = git_tree_entry_type(e) == GIT_OBJECT_BLOB;
     if (blob && strcmp(n, "header") == 0) { b.header = *git_tree_entry_id(e); header = true; }
-    else if (blob && seg_number(n, k)) segs[k] = *git_tree_entry_id(e);
-    else if (blob && seg_number(n, k, ".tab")) tabs[k] = *git_tree_entry_id(e);
-    else if (!other(e)) return false;
+    else if (blob && (seg_number(n, k) || seg_number(n, k, ".tab"))) { if (!seg(e, 1, SIZE_MAX)) return false; }
+    else if (!blob && git_tree_entry_type(e) == GIT_OBJECT_TREE && fan_level_of(n, kSegTag, j)) {
+      if (!fan_read(*git_tree_entry_id(e), kSegTag, j, 0, 0, b.fan, what, seg)) return false;
+    } else if (!other(e)) return false;
   }
   if (!header) { g_err = what + " has no header"; return false; }
   size_t k = 1;
@@ -435,6 +541,15 @@ bool blobs_of(const git_tree* t, Blobs& b, const std::string& what, const std::f
   b.has = true;
   return true;
 }
+// The layout last read or committed, by synprog/'s tree: a store of many shards reads its layout once, not on every call.
+struct LayoutMemo { bool has = false; git_oid prog{}; Layout L; };
+LayoutMemo g_layout_memo;
+void layout_remember(const Layout& L) {
+  if (!L.has) return;
+  g_layout_memo.has = true;
+  g_layout_memo.prog = L.prog;
+  g_layout_memo.L = L;
+}
 bool layout_of(const git_tree* root, Layout& L) {
   L = Layout();
   if (!root) return true;
@@ -444,18 +559,28 @@ bool layout_of(const git_tree* root, Layout& L) {
     return true;
   }
   if (git_tree_entry_type(e) != GIT_OBJECT_TREE) { g_err = "synprog is not a directory"; return false; }
+  if (g_layout_memo.has && git_oid_equal(&g_layout_memo.prog, git_tree_entry_id(e))) { L = g_layout_memo.L; return true; }
   git_tree* t = nullptr;
   if (git_tree_lookup(&t, g_repo, git_tree_entry_id(e)) < 0) return fail("synprog") == 0;
+  L.prog = *git_tree_entry_id(e);
   std::map<size_t, git_oid> subs;  // shard k >= 1 -> its tree
   bool has_index = false;
   git_oid index_tree{};
+  auto shard = [&](const git_tree_entry* x, size_t lo, size_t hi) {  // a shard's tree, numbered lo to hi
+    size_t k = 0;
+    const char* n = git_tree_entry_name(x);
+    if (git_tree_entry_type(x) != GIT_OBJECT_TREE || !shard_number(n, k) || k < lo || k > hi) { g_err = std::string("synprog/ holds ") + n + " where its shards are"; return false; }
+    if (!subs.emplace(k, *git_tree_entry_id(x)).second) { g_err = "synprog/ holds shard " + std::to_string(k) + " twice"; return false; }
+    return true;
+  };
   L.shards.resize(1);
   bool ok = blobs_of(t, L.shards[0], "synprog/", [&](const git_tree_entry* x) {
-    size_t k = 0;
+    size_t k = 0, j = 0;
     const char* n = git_tree_entry_name(x);
     const bool tree = git_tree_entry_type(x) == GIT_OBJECT_TREE;
     if (tree && strcmp(n, kIndexDir) == 0) { index_tree = *git_tree_entry_id(x); has_index = true; return true; }
-    if (tree && shard_number(n, k)) { subs[k] = *git_tree_entry_id(x); return true; }
+    if (tree && shard_number(n, k)) return shard(x, 1, SIZE_MAX);
+    if (tree && fan_level_of(n, kShardTag, j)) return fan_read(*git_tree_entry_id(x), kShardTag, j, 0, 0, L.shard_fan, "synprog/", shard);
     g_err = "synprog/ holds files other than its header and segments numbered from 1, its shards and its directory";
     return false;
   });
@@ -476,6 +601,7 @@ bool layout_of(const git_tree* root, Layout& L) {
   }
   if (ok && has_index) ok = sub(index_tree, L.index, "synprog/index/");
   L.has = ok;
+  if (ok) layout_remember(L);
   return ok;
 }
 // A program: its header and its first `upto` segments (all of them by default), each followed by its tables frame (format
@@ -541,6 +667,7 @@ std::string ref_of(const mm::Ins& h) { return mm::unlex(h.s[0]); }
 // The directory as read, and where the branch's next sources go.
 struct Dir {
   std::string wire;                // its bytes (empty: none yet)
+  uint64_t tail = 0;               // the chain digest of its last run (0: not known yet; read from wire when needed)
   std::vector<syn::DirRun> runs;   // its runs, in commit order
   std::vector<syn::DirRun> unwritten;  // runs derived from shard 0 (a store written before its directory): written with the next commit
   struct At { uint32_t shard = 0; std::string sha1; };
@@ -600,6 +727,18 @@ bool dir_of(const Layout& L, Dir& d) {
   }
   d.shards = std::max(d.shards, L.shards.size());
   return true;
+}
+// The directory last read, by its tree: reading it reads a blob per commit, so a load, a question and a listing of a store
+// of many commits share one read while the branch stays at the same commit. Null on error (g_err).
+struct DirMemo { std::string tree; std::shared_ptr<const Dir> d; };
+DirMemo g_dir_memo;
+std::shared_ptr<const Dir> dir_shared(const Layout& L) {
+  const std::string tree = L.index.has ? hexof(&L.index.tree) : "";
+  if (!tree.empty() && g_dir_memo.d && g_dir_memo.tree == tree) return g_dir_memo.d;
+  auto d = std::make_shared<Dir>();
+  if (!dir_of(L, *d)) return nullptr;
+  if (!tree.empty()) { g_dir_memo.d.reset(); g_dir_memo.tree = tree; g_dir_memo.d = d; }
+  return d;
 }
 
 // ---- the chain ----
@@ -760,10 +899,12 @@ bool resolve(const std::string& at, git_oid* out) {
 struct ShardAdd { size_t shard = 0; std::string header; std::vector<std::string> segs; };
 // Commits a tree that holds only the program: L's shards with the segments `adds` appends (a shard past L's is new), and the
 // directory with `run` appended (and, first, the runs it derived and has not written), at `time` on `ref`, with `parents`
-// (the first is the ref's tip). Shards nothing is added to keep their trees. Returns the commit's id, or "" (g_err); d's bytes
-// are then the directory as committed (what its runs say, the caller keeps: Dir::stored).
+// (the first is the ref's tip). Shards nothing is added to keep their trees, and every listing keeps the level trees off
+// its new entries' paths (fan-out, above), so a commit writes a few small trees whatever the store's size. Returns the
+// commit's id, or "" (g_err); d's bytes are then the directory as committed (what its runs say, the caller keeps:
+// Dir::stored). With `next`, the layout committed is put there (next may be &L: it is then grown in place, not copied).
 std::string commit_layout(const std::string& ref, const std::vector<const git_commit*>& parents, const Layout& L, const std::vector<ShardAdd>& adds, Dir& d,
-                          const syn::DirRun* run, const std::string& msg, long long time) {
+                          const syn::DirRun* run, const std::string& msg, long long time, Layout* next = nullptr) {
   std::vector<git_treebuilder*> builders;
   auto builder = [&]() { git_treebuilder* b = nullptr; if (git_treebuilder_new(&b, g_repo, nullptr) < 0) return (git_treebuilder*)nullptr; builders.push_back(b); return b; };
   git_oid root_id, prog_id, cid;
@@ -778,92 +919,117 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
   for (size_t a = 0; ok && a < adds.size(); a++)
     for (auto& sg : adds[a].segs) { size_t e = 0; ok = seg_parts(adds[a].header, sg, e); ends[a].push_back(e); }
   if (!ok) return "";
-  // One program's blobs into a builder: what it had, then what is added.
-  auto fill = [&](git_treebuilder* tb, const Blobs* have, const ShardAdd* add) {
-    bool ok = have && have->has ? insert(tb, "header", &have->header) : add && !add->header.empty() && insert(tb, "header", add->header);
+  // A program as committed: its header, the blobs of the segments added (written now) and its level trees.
+  struct Grown { git_oid header{}; std::vector<git_oid> segs, tabs; Fan fan; git_oid tree{}; };
+  // One program's entries into tb: its header, then its segments, what `have` had and then what `add` adds, in levels.
+  auto program = [&](git_treebuilder* tb, const Blobs* have, const ShardAdd* add, const std::vector<size_t>* e, Grown& g) {
+    const bool had = have && have->has;
+    if (had) g.header = have->header;
+    else if (!add || add->header.empty()) return false;
+    else if (git_blob_create_from_buffer(&g.header, g_repo, add->header.data(), add->header.size()) < 0) return fail("blob") == 0;
     const size_t n = have ? have->segs.size() : 0;
-    for (size_t k = 0; ok && k < n; k++) {
-      ok = insert(tb, seg_name(k + 1), &have->segs[k]);
-      if (ok && have->tab(k)) ok = insert(tb, tab_name(k + 1), &have->tabs[k]);
-    }
-    const std::vector<size_t>* e = add && add >= adds.data() && add < adds.data() + adds.size() ? &ends[(size_t)(add - adds.data())] : nullptr;
-    for (size_t k = 0; ok && add && k < add->segs.size(); k++) {
+    std::set<std::string> dirty;
+    for (size_t k = 0; add && k < add->segs.size(); k++) {
       const std::string& sg = add->segs[k];
       const size_t se = e ? (*e)[k] : sg.size();
-      ok = insert(tb, seg_name(n + k + 1), se == sg.size() ? sg : sg.substr(0, se));
-      if (ok && se < sg.size()) ok = insert(tb, tab_name(n + k + 1), sg.substr(se));
+      git_oid so, to{};
+      if (git_blob_create_from_buffer(&so, g_repo, sg.data(), se) < 0 ||
+          (se < sg.size() && git_blob_create_from_buffer(&to, g_repo, sg.data() + se, sg.size() - se) < 0)) return fail("blob") == 0;
+      g.segs.push_back(so);
+      g.tabs.push_back(to);
+      fan_dirty(kSegTag, n + k + 1, dirty);
     }
-    return ok;
+    if (had) g.fan = have->fan;
+    return insert(tb, "header", &g.header) && fan_write(tb, kSegTag, n + g.segs.size(), dirty, g.fan, [&](size_t k, git_treebuilder* b) {
+      const git_oid* so = k <= n ? &have->segs[k - 1] : &g.segs[k - n - 1];
+      const git_oid* to = k <= n ? (have->tab(k - 1) ? &have->tabs[k - 1] : nullptr) : git_oid_is_zero(&g.tabs[k - n - 1]) ? nullptr : &g.tabs[k - n - 1];
+      return insert(b, seg_name(k), so) && (!to || insert(b, tab_name(k), to));
+    });
   };
   auto added = [&](size_t k) -> const ShardAdd* { for (auto& a : adds) if (a.shard == k) return &a; return nullptr; };
+  auto ends_of = [&](const ShardAdd* a) { return a ? &ends[(size_t)(a - adds.data())] : nullptr; };
   auto frame = [&](const ShardAdd* add, size_t k) {  // an added segment's frame: what the chain takes
     const std::string& sg = add->segs[k];
     const size_t se = ends[(size_t)(add - adds.data())][k];
     return se == sg.size() ? sg : sg.substr(0, se);
   };
+  std::vector<size_t> touched;  // the shards the commit adds to, in order
+  for (auto& a : adds) touched.push_back(a.shard);
+  std::sort(touched.begin(), touched.end());
+  touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
   git_treebuilder* prog = builder();
   git_treebuilder* root = builder();
   ok = prog && root;
   if (!ok) fail("treebuilder");
-  if (ok) ok = fill(prog, L.shards.empty() ? nullptr : &L.shards[0], added(0));
-  for (size_t k = 1; ok && k < shards; k++) {
-    const Blobs* have = k < L.shards.size() ? &L.shards[k] : nullptr;
-    const ShardAdd* add = added(k);
-    git_oid sub_id;
-    if (!add && have) sub_id = have->tree;
-    else {
-      git_treebuilder* sub = builder();
-      ok = sub && fill(sub, have, add) && git_treebuilder_write(&sub_id, sub) == 0;
-    }
-    if (ok && git_treebuilder_insert(nullptr, prog, shard_name(k).c_str(), &sub_id, GIT_FILEMODE_TREE) < 0) ok = false;
+  // Shard 0 is synprog/ itself; each shard added to is written as its subtree; the shards' listing keeps every other's.
+  std::map<size_t, Grown> grown;
+  if (ok) ok = program(prog, L.shards.empty() ? nullptr : &L.shards[0], added(0), ends_of(added(0)), grown[0]);
+  std::set<std::string> sdirty;
+  for (size_t k : touched) {
+    if (!ok || k == 0) continue;
+    git_treebuilder* sub = builder();
+    Grown& g = grown[k];
+    ok = sub && program(sub, k < L.shards.size() ? &L.shards[k] : nullptr, added(k), ends_of(added(k)), g) && git_treebuilder_write(&g.tree, sub) == 0;
+    fan_dirty(kShardTag, k, sdirty);
   }
+  Fan sfan = L.shard_fan;
+  if (ok && shards > 1)
+    ok = fan_write(prog, kShardTag, shards - 1, sdirty, sfan, [&](size_t k, git_treebuilder* b) {
+      auto g = grown.find(k);
+      const git_oid* id = g != grown.end() ? &g->second.tree : k < L.shards.size() && L.shards[k].has ? &L.shards[k].tree : nullptr;
+      if (!id) { g_err = "shard " + std::to_string(k) + " has no program"; return false; }
+      return git_treebuilder_insert(nullptr, b, shard_name(k).c_str(), id, GIT_FILEMODE_TREE) == 0 || fail("insert") != 0;
+    });
   // The directory: its runs so far, then those not written yet and this commit's, a block of the chain. The block records
   // what each shard the commit adds to holds after it (a genesis: every shard), links to the run before it (a genesis: to
   // every run before it) and is signed with the writer's key when one is given.
   syn::DirRun br;
-  std::vector<std::string> links;
+  std::vector<std::string> more;  // the links of the runs not written yet, then of this commit's run
   if (ok && run) {
-    links = d.links;
-    for (auto& r : d.unwritten) links.push_back(crypto::sha256(syn::dir_body(r)));
+    for (auto& r : d.unwritten) more.push_back(crypto::sha256(syn::dir_body(r)));
     br = *run;
     syn::DirBlock& b = br.block;
     b = syn::DirBlock();
     b.has = true;
     b.genesis = !d.chained;
-    b.prev = b.genesis ? syn::genesis_prev(links) : links.back();
-    for (size_t k = 0; ok && k < shards; k++) {
+    if (b.genesis) { std::vector<std::string> all = d.links; all.insert(all.end(), more.begin(), more.end()); b.prev = syn::genesis_prev(all); }
+    else b.prev = more.empty() ? d.links.back() : more.back();
+    auto record = [&](size_t k) {
       const ShardAdd* add = added(k);
-      if (!add && !b.genesis) continue;
       const Blobs* have = k < L.shards.size() && L.shards[k].has ? &L.shards[k] : nullptr;
       syn::DirShard s;
       if (have && !b.genesis) {
         auto it = d.vouched.find(k);
         if (it == d.vouched.end() || it->second.segs != have->segs.size()) {
           g_err = "shard " + std::to_string(k) + " holds segments the directory's chain does not vouch for (the branch was changed)";
-          ok = false;
-          break;
+          return false;
         }
         s = it->second;
       } else if (have) {
-        ok = shard_digest(*have, have->segs.size(), s.digest);
+        if (!shard_digest(*have, have->segs.size(), s.digest)) return false;
         s.segs = have->segs.size();
       } else if (add && !add->header.empty()) s.digest = shard_start(add->header);
-      else continue;  // no program in it yet
+      else return true;  // no program in it yet
       s.shard = (uint32_t)k;
       if (add) for (size_t j = 0; j < add->segs.size(); j++) { s.digest = shard_next(s.digest, frame(add, j)); s.segs++; }
       b.shards.push_back(std::move(s));
-    }
+      return true;
+    };
+    if (b.genesis) for (size_t k = 0; ok && k < shards; k++) ok = record(k);
+    else for (size_t k : touched) if (ok) ok = record(k);
     if (ok && !g_sign_seed.empty()) { b.signer = g_sign_pub; b.sig = crypto::ed25519_sign(g_sign_seed, syn::dir_signed(br)); }
   }
+  Grown gix;
+  bool ixw = false;
   if (ok) {
-    std::vector<const syn::DirRun*> more;
-    for (auto& r : d.unwritten) more.push_back(&r);
-    if (run) more.push_back(&br);
+    std::vector<const syn::DirRun*> runs;
+    for (auto& r : d.unwritten) runs.push_back(&r);
+    if (run) runs.push_back(&br);
     ShardAdd ix;
-    if (!L.index.has) d.wire.clear();
-    for (auto* r : more) {
+    if (!L.index.has) { d.wire.clear(); d.tail = 0; }
+    for (auto* r : runs) {
       const size_t before = d.wire.size();
-      if (!syn::dir_append(d.wire, *r, why)) { g_err = why; ok = false; break; }
+      if (!syn::dir_append(d.wire, *r, d.tail, why)) { g_err = why; ok = false; break; }
       ix.segs.push_back(d.wire.substr(before == 0 ? 12 : before));
     }
     ix.header = d.wire.substr(0, 12);
@@ -872,7 +1038,9 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
       if (ix.segs.empty()) sub_id = L.index.tree;
       else {
         git_treebuilder* sub = builder();
-        ok = sub && fill(sub, L.index.has ? &L.index : nullptr, &ix) && git_treebuilder_write(&sub_id, sub) == 0;
+        ok = sub && program(sub, L.index.has ? &L.index : nullptr, &ix, nullptr, gix) && git_treebuilder_write(&sub_id, sub) == 0;
+        gix.tree = sub_id;
+        ixw = true;
       }
       if (ok && git_treebuilder_insert(nullptr, prog, kIndexDir, &sub_id, GIT_FILEMODE_TREE) < 0) ok = false;
     }
@@ -886,10 +1054,29 @@ std::string commit_layout(const std::string& ref, const std::vector<const git_co
     ok = fail("commit") == 0;
   if (ok) out = hexof(&cid);
   if (ok && run) {  // the chain as committed
-    links.push_back(crypto::sha256(syn::dir_body(br)));
-    d.links = std::move(links);
+    d.links.insert(d.links.end(), more.begin(), more.end());
+    d.links.push_back(crypto::sha256(syn::dir_body(br)));
     d.chained = true;
     for (auto& s : br.block.shards) d.vouched[s.shard] = s;
+  }
+  if (ok && next) {  // the layout committed
+    if (next != &L) *next = L;
+    Layout& N = *next;
+    auto grow = [](Blobs& b, Grown& g) {
+      b.has = true;
+      b.header = g.header;
+      b.segs.insert(b.segs.end(), g.segs.begin(), g.segs.end());
+      b.tabs.insert(b.tabs.end(), g.tabs.begin(), g.tabs.end());
+      b.fan = std::move(g.fan);
+      b.tree = g.tree;
+    };
+    if (N.shards.size() < shards) N.shards.resize(shards);
+    for (auto& kv : grown) { git_oid t = N.shards[kv.first].tree; grow(N.shards[kv.first], kv.second); if (kv.first == 0) N.shards[0].tree = t; }
+    N.shard_fan = std::move(sfan);
+    if (ixw) grow(N.index, gix);
+    N.prog = prog_id;
+    N.has = true;
+    N.v1 = false;
   }
   git_signature_free(sig);
   git_tree_free(tree);
@@ -1424,197 +1611,6 @@ struct Ingested {
   uint64_t base_offset = 0, base_line = 1, bytes = 0;
   bool last = false;
 };
-// Documents streamed into the current branch (src/stream.cpp cuts and analyses them part by part). Each part becomes a version
-// of its own ref (the document's, or ref#pNNNNN when it was cut), compiled into the open commit as it comes and then dropped:
-// the parts' text is never held past its compilation. A commit adds to one shard: a part goes to the shard the directory
-// routes it to, and a commit is closed (its reasoning done, its segment and directory run committed) when the next part goes
-// to another shard, each time commit_bytes of text are in it, when a ref comes again, and when the ingest ends.
-class StoreIngest {
- public:
-  StoreIngest(const stream::Options& o, uint64_t commit_bytes, uint64_t shard_bytes, std::function<void(const Ingested&)> on_part,
-              std::function<void(const stream::Doc&)> on_doc = {})
-      : commit_bytes_(commit_bytes ? commit_bytes : 1), shard_bytes_(shard_bytes ? shard_bytes : 1), on_part_(std::move(on_part)), on_doc_(std::move(on_doc)),
-        in_(o, [this](const stream::Part& p) { part(p); }, [this](const stream::Doc& d) { doc(d); }) {}
-  ~StoreIngest() {
-    if (open_) g_tip.valid = false;  // an ingest left open: the grower holds a commit git never got
-    git_tree_free(tree_); git_commit_free(head_);
-  }
-  // Opens the current branch for writing; false (g_err set) on error.
-  bool begin() {
-    if (!g_repo) { g_err = "store not open"; return false; }
-    if (branch_at(&head_, &tree_, L_) < 0 || !dir_of(L_, d_)) return false;
-    d_.budget = shard_bytes_;
-    last_version_ = version_of(head_);
-    bounded_heap();
-    return ok_ = true;
-  }
-  void doc_begin(const std::string& ref) { in_.begin(ref); }
-  void feed(const char* p, size_t n) { in_.feed(p, n); }
-  void doc_end(const std::string& meta = "") { in_.end(meta); }
-  // Every part analysed, compiled and committed; false (g_err set) if a commit could not be made.
-  bool finish() {
-    in_.finish();
-    if (ok_) commit();
-    return ok_;
-  }
-  size_t documents() const { return in_.documents(); }
-  size_t parts() const { return in_.parts(); }
-  size_t unchanged() const { return unchanged_; }
-  uint64_t bytes() const { return in_.bytes(); }
-  size_t peak_held() const { return in_.peak_held(); }
-  const std::vector<std::string>& commits() const { return commits_; }
-  std::string head() const { return version_; }
-  size_t shards() const { return d_.shards; }
-
- private:
-  struct Pending { Ingested x; std::unique_ptr<stream::Doc> doc; };
-  void part(const stream::Part& p) {
-    if (!ok_) return;
-    if (pending_refs_.count(p.part_ref)) commit();  // the same ref again: its earlier version is committed first
-    if (!ok_) return;
-    Pending q;
-    q.x.ref = p.ref; q.x.part_ref = p.part_ref; q.x.doc = p.doc; q.x.index = p.index;
-    q.x.base_offset = p.base_offset; q.x.base_line = p.base_line; q.x.bytes = p.text.size(); q.x.last = p.last;
-    q.x.sha1 = rec::sha1_hex(p.text);
-    const Dir::At* have = d_.find(p.part_ref);
-    if (have && have->sha1 == q.x.sha1) unchanged_++;  // stored already: not a new version
-    else {
-      const size_t shard = d_.route(p.part_ref);
-      if (open_ && shard != shard_) commit();  // a commit adds to one shard
-      if (!ok_) return;
-      if (!open_) {  // only now is the shard's grower built (an ingest of nothing new builds none)
-        if (!tip_at(head_, L_, shard)) { ok_ = false; return; }
-        shard_ = shard;
-        time_ = now_time();
-        id_ = version_id(last_version_, time_, p.part_ref, q.x.sha1);
-        start_ = g_tip.g.wire.size();
-        first_ = p.part_ref;
-        run_ = syn::DirRun();
-        run_.version = id_;
-        mm::Classical classical;
-        g_tip.g.open_commit(id_, time_);
-        open_ = true;
-      }
-      d_.stored(p.part_ref, shard, q.x.sha1, p.text.size());
-      run_.entries.push_back({p.part_ref, q.x.sha1, (uint32_t)shard, (uint64_t)p.text.size()});
-      auto v = std::make_unique<mm::Version>();
-      v->ref = p.part_ref; v->commit = id_; v->time = time_; v->record = p.record; v->source = p.text; v->has_source = true;
-      batch_bytes_ += p.text.size() + p.record.size();
-      batch_.push_back(std::move(v));
-      if (batch_.size() >= kBatch || batch_bytes_ >= kBatchBytes) compile_batch();
-      q.x.commit = id_;
-      last_ = p.part_ref;
-      pending_bytes_ += p.text.size();
-      stored_++;
-      pending_refs_.insert(p.part_ref);
-    }
-    pending_.push_back(std::move(q));
-    if (pending_bytes_ >= commit_bytes_) commit();
-  }
-  // A document's line follows its last part's: with it while that part waits for its commit, else at once.
-  void doc(const stream::Doc& d) {
-    if (!pending_.empty()) pending_.back().doc.reset(new stream::Doc(d));
-    else if (on_doc_) on_doc_(d);
-  }
-  // The new parts waiting, compiled into the open commit in their order (each part's own work on every core).
-  void compile_batch() {
-    if (batch_.empty()) return;
-    std::vector<const mm::Version*> group;
-    for (auto& v : batch_) group.push_back(v.get());
-    { mm::Classical classical; g_tip.g.add_versions(group, true); }
-    batch_.clear();
-    batch_bytes_ = 0;
-  }
-  void commit() {
-    if (pending_.empty()) return;
-    compile_batch();
-    if (open_) {
-      open_ = false;
-      { mm::Classical classical; g_tip.g.close_commit(); }
-      const std::vector<const git_commit*> parents = head_ ? std::vector<const git_commit*>{head_} : std::vector<const git_commit*>{};
-      const std::string c = commit_layout(cur_ref(), parents, L_, {ShardAdd{shard_, g_tip.g.wire.substr(0, 12), {g_tip.g.wire.substr(start_)}}}, d_, &run_,
-                                          version_message(stored_, first_, last_, g_tip.g.sha1_of[first_], id_), time_);
-      tip_moved(c);
-      git_oid id;
-      git_commit* nc = nullptr;
-      git_tree* nt = nullptr;
-      if (c.empty() || git_oid_fromstr(&id, c.c_str()) < 0 || git_commit_lookup(&nc, g_repo, &id) < 0 || git_commit_tree(&nt, nc) < 0 || !layout_of(nt, L_)) {
-        git_commit_free(nc); git_tree_free(nt);
-        if (g_err.empty()) fail("commit");
-        g_tip.valid = false;
-        ok_ = false;
-        return;
-      }
-      git_commit_free(head_); git_tree_free(tree_);
-      head_ = nc; tree_ = nt;
-      commits_.push_back(id_);
-      version_ = id_;
-      last_version_ = id_;
-    }
-    for (auto& p : pending_) {
-      on_part_(p.x);
-      if (p.doc && on_doc_) on_doc_(*p.doc);
-    }
-    pending_.clear();
-    pending_refs_.clear();
-    pending_bytes_ = 0;
-    stored_ = 0;
-    release_memory();
-  }
-  uint64_t commit_bytes_, shard_bytes_;
-  std::function<void(const Ingested&)> on_part_;
-  std::function<void(const stream::Doc&)> on_doc_;
-  stream::Ingest in_;
-  git_commit* head_ = nullptr;
-  git_tree* tree_ = nullptr;
-  Layout L_;
-  std::vector<Pending> pending_;
-  std::unordered_set<std::string> pending_refs_;  // the refs the open commit has
-  static constexpr size_t kBatch = 16, kBatchBytes = (size_t)4 << 20;  // new parts compiled together: at most these many, or bytes
-  std::vector<std::unique_ptr<mm::Version>> batch_;
-  uint64_t batch_bytes_ = 0;
-  uint64_t pending_bytes_ = 0;
-  size_t stored_ = 0, unchanged_ = 0, start_ = 0;
-  long long time_ = 0;
-  std::string id_, first_, last_, version_, last_version_;  // last_version_: the branch's newest version (the next one's id is made from it)
-  std::vector<std::string> commits_;
-  Dir d_;                // the directory: each ref's latest SHA-1 and shard (the parts this ingest stored included)
-  syn::DirRun run_;      // the open commit's run
-  size_t shard_ = 0;     // the open commit's shard
-  bool ok_ = false, open_ = false;
-};
-
-// A statement's citation by register (qr::register_citer while the store is open): the register of `ref` at `version` in the
-// shard that holds it, in the program of the branch whose knowledge was loaded last, else of HEAD. Each head's layout and
-// directory are read once, and each shard's program read and indexed once.
-struct CiteAt { std::string head; Layout L; Dir d; };
-CiteAt g_cite_at;
-bool cite_register(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
-  if (!g_repo) return false;
-  std::string seen;
-  for (const std::string& b : {g_known_branch, std::string()}) {
-    git_oid head;
-    if (git_reference_name_to_id(&head, g_repo, b.empty() ? "HEAD" : ("refs/heads/" + b).c_str()) < 0) continue;
-    const std::string key = hexof(&head);
-    if (key == seen) continue;
-    seen = key;
-    if (g_cite_at.head != key) {
-      g_cite_at = CiteAt();
-      git_commit* c = nullptr; git_tree* t = nullptr;
-      const bool ok = git_commit_lookup(&c, g_repo, &head) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, g_cite_at.L) && dir_of(g_cite_at.L, g_cite_at.d);
-      git_tree_free(t); git_commit_free(c);
-      if (!ok) { g_cite_at = CiteAt(); continue; }
-      g_cite_at.head = key;
-    }
-    const Dir::At* at = g_cite_at.d.find(ref);
-    if (!at || at->shard >= g_cite_at.L.shards.size()) continue;
-    const Blobs& shard = g_cite_at.L.shards[at->shard];
-    auto load = [&](std::string& wire) { return read_shard(g_cite_at.L, at->shard, wire); };
-    if (syn::register_cite(key + ":" + std::to_string(at->shard), load, ref, version, id, token, json, verified)) return true;
-  }
-  return false;
-}
-
 // ---- the key index: where each name's statements are, kept in levels ----
 // The reasoner holds a window of the knowledge: the statement tables of the newest runs, up to g_window_bytes of their
 // sources (always the last run; every run when the store is within it). What lies before the window stays compressed in the
@@ -1657,11 +1653,17 @@ bool record_names(const KRec& r, uint64_t key) {
   record_keys(r, ks);
   return std::find(ks.begin(), ks.end(), key) != ks.end();
 }
-// The spans of the index of n runs, oldest first. (Bits of a size_t only: it is 32 bits in wasm, where a wider shift wraps.)
+// The spans of the index of n runs, oldest first: the binary digits of n, each a span of that many runs, up to spans of
+// g_keys_span runs (beyond, n is that many spans of g_keys_span and its binary digits below). A merge then reads and writes
+// at most g_keys_span runs' postings, so no commit waits on a merge of the whole index, and a lookup reads at most
+// n / g_keys_span + log2(g_keys_span) runs.
+size_t g_keys_span = 1024;  // a power of 2
 std::vector<std::pair<size_t, size_t>> key_spans(size_t n) {
   std::vector<std::pair<size_t, size_t>> v;
   size_t a = 0;
-  for (int k = (int)(sizeof(size_t) * 8) - 1; k >= 0; k--) if (n >> k & 1) { v.push_back({a, a + ((size_t)1 << k)}); a += (size_t)1 << k; }
+  for (; n - a >= g_keys_span; a += g_keys_span) v.push_back({a, a + g_keys_span});
+  const size_t r = n - a;
+  for (size_t s = g_keys_span >> 1; s; s >>= 1) if (r & s) { v.push_back({a, a + s}); a += s; }
   return v;
 }
 // h[i]: the hash of the directory's first i runs (each run's version and link).
@@ -1796,14 +1798,17 @@ struct KeyRun {
     return true;
   }
 };
-// The index of a branch as one load or focus reads it: its runs' trees by name, the runs made this time (to write) and those
-// made and merged away (to delete).
+// The index of a branch as one load, focus or ingest reads it: its runs' trees by name, the runs made this time (to write)
+// and those made and merged away (to delete).
 struct KeyIndex {
   std::map<std::string, git_oid> have, made;
   std::set<std::string> merged;
   std::vector<std::string> h;
   const Dir* d = nullptr;
   const Layout* L = nullptr;
+  bool trusted = false;  // shards read as git holds them (an ingest's own branch, which it wrote): not checked against the chain again
+  std::unordered_map<std::string, std::vector<git_oid>> entries;  // a run's blobs, by its tree (what keys_save keeps)
+  size_t runs() const { return h.size() - 1; }
   bool open(const Dir& dir, const Layout& lay) {
     d = &dir; L = &lay;
     h = key_history(dir);
@@ -1824,70 +1829,157 @@ struct KeyIndex {
     auto x = have.find(n);
     return x == have.end() ? nullptr : &x->second;
   }
+  // The postings of the tables `version` added to a shard, from the shard's program.
+  static bool postings_of(const std::string& wire, const std::string& version, uint32_t shard, std::vector<Posting>& ps) {
+    std::string why;
+    syn::State st;
+    std::vector<KRec> typed;
+    std::vector<syn::TRec> recs;
+    const std::unordered_set<std::string> only{version};
+    syn::g_typed_tables = &typed;
+    const bool read = sources_of(wire, st);
+    syn::g_typed_tables = nullptr;
+    if (!read || !syn::knowledge_typed(st, typed, recs, why, &only)) { if (g_err.empty()) g_err = why; return false; }
+    std::vector<uint64_t> ks;
+    for (auto& r : recs) { ks.clear(); record_keys(r.k, ks); for (auto x : ks) ps.push_back({x, shard}); }
+    return true;
+  }
+  // The run of directory run a from its postings.
+  bool write_one(size_t a, std::vector<Posting>& ps, git_oid& out) {
+    KeyRunWriter w;
+    std::sort(ps.begin(), ps.end());
+    for (auto& p : ps) w.add(p);
+    if (!w.finish(out)) return false;
+    made[key_run_name(a, a + 1, h)] = out;
+    return true;
+  }
+  // The run of directory run a, whose version added to `shard` the program `wire` (the commit an ingest just made).
+  bool add_one(size_t a, const std::string& wire, const std::string& version, uint32_t shard) {
+    std::vector<Posting> ps;
+    git_oid t;
+    return postings_of(wire, version, shard, ps) && write_one(a, ps, t);
+  }
   // The run of span [a, b), made if missing.
   bool ensure(size_t a, size_t b, git_oid& out) {
     const std::string name = key_run_name(a, b, h);
     if (const git_oid* t = tree_of(name)) { out = *t; return true; }
-    KeyRunWriter w;
     if (b - a == 1) {  // one directory run: its versions' tables, from the shards it added to
+      if (a >= d->runs.size()) { g_err = "directory run " + std::to_string(a) + " is not read"; return false; }
       std::vector<Posting> ps;
       std::set<size_t> shards;
       for (auto& e : d->runs[a].entries) shards.insert(e.shard);
-      const std::unordered_set<std::string> only{d->runs[a].version};
       for (size_t k : shards) {
         if (k >= L->shards.size()) continue;
-        std::string wire, why;
-        syn::State st;
-        std::vector<KRec> typed;
-        std::vector<syn::TRec> recs;
-        if (!read_shard(*L, k, wire)) return false;
-        syn::g_typed_tables = &typed;
-        const bool read = sources_of(wire, st);
-        syn::g_typed_tables = nullptr;
-        if (!read || !syn::knowledge_typed(st, typed, recs, why, &only)) return false;
-        std::vector<uint64_t> ks;
-        for (auto& r : recs) { ks.clear(); record_keys(r.k, ks); for (auto x : ks) ps.push_back({x, (uint32_t)k}); }
+        std::string wire;
+        if (!(trusted ? read_program(L->shards[k], wire) : read_shard(*L, k, wire)) || !postings_of(wire, d->runs[a].version, (uint32_t)k, ps)) return false;
       }
-      std::sort(ps.begin(), ps.end());
-      for (auto& p : ps) w.add(p);
-    } else {
-      const size_t m = a + (b - a) / 2;
-      git_oid lo, hi;
-      if (!ensure(a, m, lo) || !ensure(m, b, hi)) return false;
-      KeyRun x, y;
-      if (!x.open(lo) || !y.open(hi)) return false;
-      Posting p, q;
-      bool hp = x.next(p), hq = y.next(q);
-      while (hp || hq) {
-        if (hp && (!hq || p < q || p == q)) { if (hq && p == q) hq = y.next(q); w.add(p); hp = x.next(p); }
-        else { w.add(q); hq = y.next(q); }
-      }
-      if (!x.ok || !y.ok) return false;
-      for (auto& s : {key_run_name(a, m, h), key_run_name(m, b, h)}) if (made.count(s)) merged.insert(s);
+      return write_one(a, ps, out);
     }
+    KeyRunWriter w;
+    const size_t m = a + (b - a) / 2;
+    git_oid lo, hi;
+    if (!ensure(a, m, lo) || !ensure(m, b, hi)) return false;
+    KeyRun x, y;
+    if (!x.open(lo) || !y.open(hi)) return false;
+    Posting p, q;
+    bool hp = x.next(p), hq = y.next(q);
+    while (hp || hq) {
+      if (hp && (!hq || p < q || p == q)) { if (hq && p == q) hq = y.next(q); w.add(p); hp = x.next(p); }
+      else { w.add(q); hq = y.next(q); }
+    }
+    if (!x.ok || !y.ok) return false;
+    for (auto& s : {key_run_name(a, m, h), key_run_name(m, b, h)}) if (made.count(s)) merged.insert(s);
     if (!w.finish(out)) return false;
     made[name] = out;
     return true;
   }
+  // Makes what is missing of span [a, b), at most `budget` runs of one directory run (each read from its shards), merging
+  // halves as both are had: 1 when the span's run is had (out), 0 when the budget ran out first, -1 on error.
+  int advance(size_t a, size_t b, size_t& budget, git_oid& out) {
+    if (const git_oid* t = tree_of(key_run_name(a, b, h))) { out = *t; return 1; }
+    if (b - a == 1) {
+      if (!budget) return 0;
+      budget--;
+      return ensure(a, b, out) ? 1 : -1;
+    }
+    const size_t m = a + (b - a) / 2;
+    git_oid x;
+    int r = advance(a, m, budget, x);
+    if (r == 1) r = advance(m, b, budget, x);
+    if (r != 1) return r;
+    return ensure(a, b, out) ? 1 : -1;
+  }
+  // The runs had that cover span [a, b), oldest first; `whole` is cleared when a directory run in it has none yet.
+  void cover(size_t a, size_t b, std::vector<git_oid>& out, bool& whole) const {
+    if (const git_oid* t = tree_of(key_run_name(a, b, h))) { out.push_back(*t); return; }
+    if (b - a == 1) { whole = false; return; }
+    const size_t m = a + (b - a) / 2;
+    cover(a, m, out, whole);
+    cover(m, b, out, whole);
+  }
 };
-// Writes the runs made (those a head's spans name; the rest of what was made is deleted) and drops the runs no head's spans
-// name. Quiet: a run not written is made again later.
-void keys_save(KeyIndex& ix) {
+// The runs a history's index keeps (each span's, or where a span's is missing, its halves' as far as they are had: the
+// runs a budgeted build has made so far), by name, into `live`.
+void key_live(size_t n, const std::vector<std::string>& h, const std::function<bool(const std::string&)>& has, std::set<std::string>& live) {
+  std::function<void(size_t, size_t)> walk = [&](size_t a, size_t b) {
+    const std::string nm = key_run_name(a, b, h);
+    if (b - a == 1 || has(nm)) { live.insert(nm); return; }
+    const size_t m = a + (b - a) / 2;
+    walk(a, m);
+    walk(m, b);
+  };
+  for (auto& s : key_spans(n)) walk(s.first, s.second);
+}
+// Brings the index toward all of its history's runs, making at most `budget` runs of one directory run: the directory runs
+// it then covers, or -1 on error (g_err).
+long keys_progress(KeyIndex& ix, size_t budget) {
+  size_t covered = 0;
+  for (auto& s : key_spans(ix.runs())) {
+    git_oid t;
+    const int r = ix.advance(s.first, s.second, budget, t);
+    if (r < 0) return -1;
+    if (r == 0) break;
+    covered = s.second;
+  }
+  return (long)covered;
+}
+// Writes the runs made (those a head's index keeps; the rest of what was made is deleted) and drops the runs no head's index
+// keeps; ix then has what was written. `self`: the commit whose history ix indexes (its head is not read again). Quiet: a run
+// not written is made again later.
+void keys_save(KeyIndex& ix, const git_oid* self = nullptr) {
   if (ix.made.empty()) return;
   const std::string err = g_err;
   std::set<std::string> live;
-  std::map<std::string, bool> seen;
-  for (auto& L : head_layouts()) {
-    if (!L.index.has) continue;
-    const std::string tree = hexof(&L.index.tree);
-    if (seen.count(tree)) continue;
-    seen[tree] = true;
-    Dir hd;
-    if (!dir_of(L, hd)) continue;
-    const std::vector<std::string> hh = key_history(hd);
-    for (auto& s : key_spans(hd.runs.size())) live.insert(key_run_name(s.first, s.second, hh));
+  auto has = [&](const std::string& n) { return ix.tree_of(n) != nullptr; };
+  std::vector<git_oid> heads;
+  {
+    git_oid id;
+    if (git_reference_name_to_id(&id, g_repo, "HEAD") == 0) heads.push_back(id);
+    git_branch_iterator* it = nullptr;
+    if (git_branch_iterator_new(&it, g_repo, GIT_BRANCH_LOCAL) == 0) {
+      git_reference* r = nullptr;
+      git_branch_t type;
+      while (git_branch_next(&r, &type, it) == 0) {
+        if (const git_oid* tip = git_reference_target(r)) heads.push_back(*tip);
+        git_reference_free(r);
+      }
+      git_branch_iterator_free(it);
+    }
   }
-  for (auto& s : key_spans(ix.d->runs.size())) live.insert(key_run_name(s.first, s.second, ix.h));
+  std::set<std::string> seen;
+  for (auto& hd : heads) {
+    if ((self && git_oid_equal(&hd, self)) || !seen.insert(hexof(&hd)).second) continue;
+    git_commit* c = nullptr;
+    git_tree* t = nullptr;
+    Layout L;
+    const bool ok = git_commit_lookup(&c, g_repo, &hd) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, L);
+    git_tree_free(t);
+    git_commit_free(c);
+    if (!ok || !L.index.has || !seen.insert(hexof(&L.index.tree)).second) continue;
+    std::shared_ptr<const Dir> hdir = dir_shared(L);
+    if (hdir) key_live(hdir->runs.size(), key_history(*hdir), has, live);
+  }
+  key_live(ix.runs(), ix.h, has, live);
   git_oid was{};
   git_tree* old = native_tree(&was);
   git_tree* oldk = nullptr;
@@ -1915,17 +2007,28 @@ void keys_save(KeyIndex& ix) {
        git_reference_create(&ref, g_repo, kNativeRef, &cid, 1, "key index") == 0;
   if (ok) {
     // What only the old ref named, and the runs dropped or merged away, are deleted when loose (blocks a kept run shares stay).
-    std::set<std::string> keep;
+    // A run's blobs are read once (ix.entries keeps them by its tree), so saving again reads only the runs made since.
+    std::unordered_set<std::string> keep;
+    std::unordered_map<std::string, std::vector<git_oid>> now;
     git_tree* nk = nullptr;
     if (git_tree_lookup(&nk, g_repo, &ktree) == 0)
       for (size_t i = 0; i < git_tree_entrycount(nk); i++) {
-        git_tree* r = nullptr;
-        keep.insert(hexof(git_tree_entry_id(git_tree_entry_byindex(nk, i))));
-        if (git_tree_lookup(&r, g_repo, git_tree_entry_id(git_tree_entry_byindex(nk, i))) == 0)
-          for (size_t j = 0; j < git_tree_entrycount(r); j++) keep.insert(hexof(git_tree_entry_id(git_tree_entry_byindex(r, j))));
-        git_tree_free(r);
+        const git_oid* rid = git_tree_entry_id(git_tree_entry_byindex(nk, i));
+        const std::string rh = hexof(rid);
+        keep.insert(rh);
+        auto c = ix.entries.find(rh);
+        std::vector<git_oid> blobs;
+        if (c != ix.entries.end()) blobs = std::move(c->second);
+        else {
+          git_tree* r = nullptr;
+          if (git_tree_lookup(&r, g_repo, rid) == 0) for (size_t j = 0; j < git_tree_entrycount(r); j++) blobs.push_back(*git_tree_entry_id(git_tree_entry_byindex(r, j)));
+          git_tree_free(r);
+        }
+        for (auto& b : blobs) keep.insert(hexof(&b));
+        now[rh] = std::move(blobs);
       }
     git_tree_free(nk);
+    ix.entries = std::move(now);
     keep.insert(hexof(&ktree)); keep.insert(hexof(&root)); keep.insert(hexof(&cid));
     auto unlink_loose = [&](const git_oid* id) {
       const std::string hx = hexof(id);
@@ -1938,6 +2041,11 @@ void keys_save(KeyIndex& ix) {
       unlink_loose(&g);
     }
     if (old) { unlink_loose(&was); unlink_loose(git_tree_id(old)); if (oldk) unlink_loose(git_tree_id(oldk)); }
+    // ix has what was written.
+    for (auto& m : ix.made) if (live.count(m.first)) ix.have[m.first] = m.second;
+    for (auto it = ix.have.begin(); it != ix.have.end();) it = live.count(it->first) ? std::next(it) : ix.have.erase(it);
+    ix.made.clear();
+    ix.merged.clear();
   }
   git_reference_free(ref);
   git_signature_free(sig);
@@ -1948,8 +2056,228 @@ void keys_save(KeyIndex& ix) {
   git_tree_free(old);
   g_err = err;
 }
+// Documents streamed into the current branch (src/stream.cpp cuts and analyses them part by part). Each part becomes a version
+// of its own ref (the document's, or ref#pNNNNN when it was cut), compiled into the open commit as it comes and then dropped:
+// the parts' text is never held past its compilation. A commit adds to one shard: a part goes to the shard the directory
+// routes it to, and a commit is closed (its reasoning done, its segment and directory run committed) when the next part goes
+// to another shard, each time commit_bytes of text are in it, when a ref comes again, and when the ingest ends.
+class StoreIngest {
+ public:
+  StoreIngest(const stream::Options& o, uint64_t commit_bytes, uint64_t shard_bytes, std::function<void(const Ingested&)> on_part,
+              std::function<void(const stream::Doc&)> on_doc = {})
+      : commit_bytes_(commit_bytes ? commit_bytes : 1), shard_bytes_(shard_bytes ? shard_bytes : 1), on_part_(std::move(on_part)), on_doc_(std::move(on_doc)),
+        in_(skipping(o, this), [this](const stream::Part& p) { part(p); }, [this](const stream::Doc& d) { doc(d); }) {}
+  ~StoreIngest() {
+    if (open_) g_tip.valid = false;  // an ingest left open: the grower holds a commit git never got
+    git_tree_free(tree_); git_commit_free(head_);
+  }
+  // Opens the current branch for writing; false (g_err set) on error.
+  bool begin() {
+    if (!g_repo) { g_err = "store not open"; return false; }
+    if (branch_at(&head_, &tree_, L_) < 0 || !dir_of(L_, d_)) return false;
+    d_.budget = shard_bytes_;
+    // The key index follows the commits (a directory still to be derived from shard 0 is indexed by a later load instead).
+    keys_on_ = d_.unwritten.empty();
+    if (keys_on_) { keys_.open(d_, L_); keys_.trusted = true; }
+    last_version_ = version_of(head_);
+    bounded_heap();
+    return ok_ = true;
+  }
+  void doc_begin(const std::string& ref) { in_.begin(ref); }
+  void feed(const char* p, size_t n) { in_.feed(p, n); }
+  void doc_end(const std::string& meta = "") { in_.end(meta); }
+  // Every part analysed, compiled and committed; false (g_err set) if a commit could not be made.
+  bool finish() {
+    in_.finish();
+    if (ok_) commit();
+    if (ok_ && keys_on_ && keys_since_) { keys_save(keys_, head_ ? git_commit_id(head_) : nullptr); keys_since_ = 0; }
+    if (ok_) layout_remember(L_);
+    return ok_;
+  }
+  size_t documents() const { return in_.documents(); }
+  size_t parts() const { return in_.parts(); }
+  size_t unchanged() const { return unchanged_; }
+  uint64_t bytes() const { return in_.bytes(); }
+  size_t peak_held() const { return in_.peak_held(); }
+  const std::vector<std::string>& commits() const { return commits_; }
+  std::string head() const { return version_; }
+  size_t shards() const { return d_.shards; }
+
+ private:
+  struct Pending { Ingested x; std::unique_ptr<stream::Doc> doc; };
+  // A part whose ref's latest version has its SHA-1 is not analysed (it is counted unchanged): ingesting files again, or
+  // again after a stop, reads and hashes what is stored, nothing more. (The directory is only read while parts are analysed.)
+  static stream::Options skipping(stream::Options o, const StoreIngest* self) {
+    o.skip = [self](const std::string& ref, const std::string& text) { const Dir::At* a = self->d_.find(ref); return a && a->sha1 == rec::sha1_hex(text); };
+    return o;
+  }
+  void part(const stream::Part& p) {
+    if (!ok_) return;
+    if (pending_refs_.count(p.part_ref)) commit();  // the same ref again: its earlier version is committed first
+    if (!ok_) return;
+    Pending q;
+    q.x.ref = p.ref; q.x.part_ref = p.part_ref; q.x.doc = p.doc; q.x.index = p.index;
+    q.x.base_offset = p.base_offset; q.x.base_line = p.base_line; q.x.bytes = p.text.size(); q.x.last = p.last;
+    q.x.sha1 = rec::sha1_hex(p.text);
+    const Dir::At* have = d_.find(p.part_ref);
+    if (have && have->sha1 == q.x.sha1) unchanged_++;  // stored already: not a new version
+    else {
+      const size_t shard = d_.route(p.part_ref);
+      if (open_ && shard != shard_) commit();  // a commit adds to one shard
+      if (!ok_) return;
+      if (!open_) {  // only now is the shard's grower built (an ingest of nothing new builds none)
+        if (!tip_at(head_, L_, shard)) { ok_ = false; return; }
+        shard_ = shard;
+        time_ = now_time();
+        id_ = version_id(last_version_, time_, p.part_ref, q.x.sha1);
+        start_ = g_tip.g.wire.size();
+        first_ = p.part_ref;
+        run_ = syn::DirRun();
+        run_.version = id_;
+        mm::Classical classical;
+        g_tip.g.open_commit(id_, time_);
+        open_ = true;
+      }
+      d_.stored(p.part_ref, shard, q.x.sha1, p.text.size());
+      run_.entries.push_back({p.part_ref, q.x.sha1, (uint32_t)shard, (uint64_t)p.text.size()});
+      auto v = std::make_unique<mm::Version>();
+      v->ref = p.part_ref; v->commit = id_; v->time = time_; v->record = p.record; v->source = p.text; v->has_source = true;
+      batch_bytes_ += p.text.size() + p.record.size();
+      batch_.push_back(std::move(v));
+      if (batch_.size() >= kBatch || batch_bytes_ >= kBatchBytes) compile_batch();
+      q.x.commit = id_;
+      last_ = p.part_ref;
+      pending_bytes_ += p.text.size();
+      stored_++;
+      pending_refs_.insert(p.part_ref);
+    }
+    pending_.push_back(std::move(q));
+    if (pending_bytes_ >= commit_bytes_) commit();
+  }
+  // A document's line follows its last part's: with it while that part waits for its commit, else at once.
+  void doc(const stream::Doc& d) {
+    if (!pending_.empty()) pending_.back().doc.reset(new stream::Doc(d));
+    else if (on_doc_) on_doc_(d);
+  }
+  // The new parts waiting, compiled into the open commit in their order (each part's own work on every core).
+  void compile_batch() {
+    if (batch_.empty()) return;
+    std::vector<const mm::Version*> group;
+    for (auto& v : batch_) group.push_back(v.get());
+    { mm::Classical classical; g_tip.g.add_versions(group, true); }
+    batch_.clear();
+    batch_bytes_ = 0;
+  }
+  void commit() {
+    if (pending_.empty()) return;
+    compile_batch();
+    if (open_) {
+      open_ = false;
+      { mm::Classical classical; g_tip.g.close_commit(); }
+      const std::vector<const git_commit*> parents = head_ ? std::vector<const git_commit*>{head_} : std::vector<const git_commit*>{};
+      // L_ grows in place to the layout committed: nothing is read back, whatever the store's size.
+      const std::string c = commit_layout(cur_ref(), parents, L_, {ShardAdd{shard_, g_tip.g.wire.substr(0, 12), {g_tip.g.wire.substr(start_)}}}, d_, &run_,
+                                          version_message(stored_, first_, last_, g_tip.g.sha1_of[first_], id_), time_, &L_);
+      tip_moved(c);
+      git_oid id;
+      git_commit* nc = nullptr;
+      git_tree* nt = nullptr;
+      if (c.empty() || git_oid_fromstr(&id, c.c_str()) < 0 || git_commit_lookup(&nc, g_repo, &id) < 0 || git_commit_tree(&nt, nc) < 0) {
+        git_commit_free(nc); git_tree_free(nt);
+        if (g_err.empty()) fail("commit");
+        g_tip.valid = false;
+        ok_ = false;
+        return;
+      }
+      git_commit_free(head_); git_tree_free(tree_);
+      head_ = nc; tree_ = nt;
+      commits_.push_back(id_);
+      version_ = id_;
+      last_version_ = id_;
+      if (keys_on_) keys_commit();
+    }
+    for (auto& p : pending_) {
+      on_part_(p.x);
+      if (p.doc && on_doc_) on_doc_(*p.doc);
+    }
+    pending_.clear();
+    pending_refs_.clear();
+    pending_bytes_ = 0;
+    stored_ = 0;
+    release_memory();
+  }
+  // The key index's run of the commit just made, from the shard's program the grower holds (no shard is read back), then
+  // what the index is missing before it, kKeysCatchUp directory runs a commit (a store indexed before this ingest has
+  // nothing missing); written every kKeysEvery commits and at the end. Quiet: the index is derived, and what is missing is
+  // made by later loads.
+  static constexpr size_t kKeysCatchUp = 2, kKeysEvery = 32;
+  void keys_commit() {
+    const std::string err = g_err;
+    keys_.h.push_back(crypto::sha256(keys_.h.back() + run_.version + "\n" + d_.links.back()));
+    const bool ok = keys_.add_one(keys_.runs() - 1, g_tip.g.wire, run_.version, (uint32_t)shard_) && keys_progress(keys_, kKeysCatchUp) >= 0;
+    if (ok && ++keys_since_ >= kKeysEvery) { keys_save(keys_, git_commit_id(head_)); keys_since_ = 0; }
+    if (!ok) keys_on_ = false;
+    g_err = err;
+  }
+  uint64_t commit_bytes_, shard_bytes_;
+  std::function<void(const Ingested&)> on_part_;
+  std::function<void(const stream::Doc&)> on_doc_;
+  stream::Ingest in_;
+  git_commit* head_ = nullptr;
+  git_tree* tree_ = nullptr;
+  Layout L_;
+  std::vector<Pending> pending_;
+  std::unordered_set<std::string> pending_refs_;  // the refs the open commit has
+  static constexpr size_t kBatch = 16, kBatchBytes = (size_t)4 << 20;  // new parts compiled together: at most these many, or bytes
+  std::vector<std::unique_ptr<mm::Version>> batch_;
+  uint64_t batch_bytes_ = 0;
+  uint64_t pending_bytes_ = 0;
+  size_t stored_ = 0, unchanged_ = 0, start_ = 0;
+  long long time_ = 0;
+  std::string id_, first_, last_, version_, last_version_;  // last_version_: the branch's newest version (the next one's id is made from it)
+  std::vector<std::string> commits_;
+  Dir d_;                // the directory: each ref's latest SHA-1 and shard (the parts this ingest stored included)
+  syn::DirRun run_;      // the open commit's run
+  size_t shard_ = 0;     // the open commit's shard
+  bool ok_ = false, open_ = false;
+  KeyIndex keys_;        // the key index, following the commits
+  bool keys_on_ = false;
+  size_t keys_since_ = 0;
+};
+
+// A statement's citation by register (qr::register_citer while the store is open): the register of `ref` at `version` in the
+// shard that holds it, in the program of the branch whose knowledge was loaded last, else of HEAD. Each head's layout and
+// directory are read once, and each shard's program read and indexed once.
+struct CiteAt { std::string head; Layout L; Dir d; };
+CiteAt g_cite_at;
+bool cite_register(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
+  if (!g_repo) return false;
+  std::string seen;
+  for (const std::string& b : {g_known_branch, std::string()}) {
+    git_oid head;
+    if (git_reference_name_to_id(&head, g_repo, b.empty() ? "HEAD" : ("refs/heads/" + b).c_str()) < 0) continue;
+    const std::string key = hexof(&head);
+    if (key == seen) continue;
+    seen = key;
+    if (g_cite_at.head != key) {
+      g_cite_at = CiteAt();
+      git_commit* c = nullptr; git_tree* t = nullptr;
+      const bool ok = git_commit_lookup(&c, g_repo, &head) == 0 && git_commit_tree(&t, c) == 0 && layout_of(t, g_cite_at.L) && dir_of(g_cite_at.L, g_cite_at.d);
+      git_tree_free(t); git_commit_free(c);
+      if (!ok) { g_cite_at = CiteAt(); continue; }
+      g_cite_at.head = key;
+    }
+    const Dir::At* at = g_cite_at.d.find(ref);
+    if (!at || at->shard >= g_cite_at.L.shards.size()) continue;
+    const Blobs& shard = g_cite_at.L.shards[at->shard];
+    auto load = [&](std::string& wire) { return read_shard(g_cite_at.L, at->shard, wire); };
+    if (syn::register_cite(key + ":" + std::to_string(at->shard), load, ref, version, id, token, json, verified)) return true;
+  }
+  return false;
+}
+
 // The window the last load kept, for stats and store_focus.
-struct Window { bool on = false; size_t from = 0, runs = 0; uint64_t bytes = 0, total = 0; };
+struct Window { bool on = false; size_t from = 0, runs = 0, indexed = 0; uint64_t bytes = 0, total = 0; };
 Window g_window;
 uint64_t run_bytes(const syn::DirRun& r) { uint64_t s = 0; for (auto& e : r.entries) s += e.bytes; return s; }
 // The first run of the window over d (0: every run).
@@ -1965,18 +2293,19 @@ size_t window_start(const Dir& d) {
   }
   return w;
 }
-// Brings the index up to all of d's runs (making what is missing) and writes it. False: no index (what failed is in g_err).
-bool keys_update(const Dir& d, const Layout& L, KeyIndex& ix) {
-  ix.open(d, L);
-  for (auto& s : key_spans(d.runs.size())) { git_oid t; if (!ix.ensure(s.first, s.second, t)) return false; }
-  keys_save(ix);
-  return true;
-}
+// How much of a missing index a load makes (runs of one directory run, each read from the shards it added to; a question
+// makes a quarter as many): the rest is made by later loads and questions, so none waits on the whole store. An ingest makes
+// its own commits' runs as it commits them.
+#ifdef __EMSCRIPTEN__
+size_t g_keys_budget = 16;
+#else
+size_t g_keys_budget = 256;
+#endif
 // An entity question's knowledge, when the reasoner holds a window: the statement tables that name the longest name in the
 // question that the index has (as ask picks the longest name the knowledge has), read from the shards holding them, newest
 // first, up to g_focus_statements statements and g_focus_shards shards, and added in history order. Null: no window, or no
 // name of the question is in the index.
-struct Focus { std::string head, name; uint64_t key = 0; size_t shards = 0, of = 0, statements = 0; bool complete = true; KB kb; };
+struct Focus { std::string head, name, cover; uint64_t key = 0; size_t shards = 0, of = 0, statements = 0; bool complete = true; KB kb; };
 std::unique_ptr<Focus> g_focus_kb;
 KB* store_focus(const std::string& question) {
   if (!g_repo || !g_window.on) return nullptr;
@@ -1993,27 +2322,37 @@ KB* store_focus(const std::string& question) {
   if (cand.empty()) return nullptr;
   std::string commit;
   Layout L;
-  Dir d;
   const std::string err = g_err;
-  if (!layout_at("", L, commit) || !dir_of(L, d) || d.runs.empty()) { g_err = err; return nullptr; }
+  std::shared_ptr<const Dir> dp;
+  if (!layout_at("", L, commit) || !(dp = dir_shared(L)) || dp->runs.empty()) { g_err = err; return nullptr; }
+  const Dir& d = *dp;
   KeyIndex ix;
   ix.open(d, L);
   std::vector<uint64_t> keys;
   for (auto& c : cand) keys.push_back(c.first);
   std::map<uint64_t, std::set<uint32_t>> hit;
-  for (auto& s : key_spans(d.runs.size())) {  // a run committed since the load: its span is made now
-    git_oid t;
+  // The runs committed since the load (and what an earlier load left missing) are made first, within a question's budget;
+  // a directory run the index does not cover yet makes the reach incomplete.
+  if (keys_progress(ix, std::max<size_t>(1, g_keys_budget / 4)) < 0) { g_err = err; return nullptr; }
+  std::vector<git_oid> runs;
+  bool whole = true;
+  for (auto& s : key_spans(ix.runs())) ix.cover(s.first, s.second, runs, whole);
+  for (auto& t : runs) {
     KeyRun r;
-    if (!ix.ensure(s.first, s.second, t) || !r.open(t) || !r.find(keys, hit)) { g_err = err; return nullptr; }
+    if (!r.open(t) || !r.find(keys, hit)) { g_err = err; return nullptr; }
   }
-  keys_save(ix);
+  git_oid self;
+  keys_save(ix, git_oid_fromstr(&self, commit.c_str()) == 0 ? &self : nullptr);
   uint64_t key = 0;
   std::string name;
   for (auto& x : hit) if (cand[x.first].size() > name.size()) { name = cand[x.first]; key = x.first; }
   if (name.empty()) return nullptr;
-  if (g_focus_kb && g_focus_kb->head == commit && g_focus_kb->key == key) { g_focus_kb->kb.active_ws = g_kb.active_ws; return &g_focus_kb->kb; }
+  std::string cover = whole ? "" : "-";  // the index runs read: a focus is kept while they are the same
+  for (auto& t : runs) cover += hexof(&t).substr(0, 8);
+  if (g_focus_kb && g_focus_kb->head == commit && g_focus_kb->key == key && g_focus_kb->cover == cover) { g_focus_kb->kb.active_ws = g_kb.active_ws; return &g_focus_kb->kb; }
   std::unique_ptr<Focus> f(new Focus());
-  f->head = commit; f->name = name; f->key = key;
+  f->head = commit; f->name = name; f->key = key; f->cover = cover;
+  f->complete = whole;
   const std::set<uint32_t>& shards = hit[key];
   f->of = shards.size();
   auto pos_of = [&](const std::string& v) { auto p = d.pos.find(v); return p == d.pos.end() ? SIZE_MAX : p->second; };
@@ -2077,6 +2416,8 @@ void store_close() {
   g_focus_reach = nullptr;
   g_vouch = Vouch();
   g_vouched_ok.clear();
+  g_layout_memo = LayoutMemo();
+  g_dir_memo = DirMemo();
   iter_reset();
   v1::g_vi = v1::VersionIndex();
   g_tip = Tip();
@@ -2205,16 +2546,23 @@ const char* knowledge_load(bool collect) {
   g_last_commit.clear();
   std::string commit, why;
   Layout L;
-  Dir d;
-  if (!layout_at("", L, commit) || !dir_of(L, d)) return nullptr;
-  // Past the window, only the newest runs' tables are added, and the key index is brought up to every run (an index that
-  // cannot be had loads every run, as before the window).
+  std::shared_ptr<const Dir> dp;
+  if (!layout_at("", L, commit) || !(dp = dir_shared(L))) return nullptr;
+  const Dir& d = *dp;
+  // Past the window, only the newest runs' tables are added, and the key index is brought toward every run: what it is
+  // missing is made within the load's budget (an ingest makes its own commits' runs as it goes), the rest by later loads
+  // and questions.
   const size_t w = L.index.has ? window_start(d) : 0;
-  bool windowed = false;
+  const bool windowed = w > 0;
+  size_t indexed = 0;
   if (w) {
     const std::string err = g_err;
     KeyIndex ix;
-    windowed = keys_update(d, L, ix);
+    ix.open(d, L);
+    const long c = keys_progress(ix, g_keys_budget);
+    git_oid self;
+    keys_save(ix, git_oid_fromstr(&self, commit.c_str()) == 0 ? &self : nullptr);
+    if (c > 0) indexed = (size_t)c;
     g_err = err;
   }
   // The knowledge of the runs an image holds; then the tables of the runs after it, from the shards they added to.
@@ -2294,13 +2642,15 @@ const char* knowledge_load(bool collect) {
     g_window.on = true;
     g_window.from = w;
     g_window.runs = d.runs.size();
+    g_window.indexed = indexed;
     for (size_t i = 0; i < d.runs.size(); i++) (i >= w ? g_window.bytes : g_window.total) += run_bytes(d.runs[i]);
     g_window.total += g_window.bytes;
     g_focus = store_focus;
     g_focus_reach = focus_json;
     if (!stats.empty() && stats.back() == '}')
       stats.insert(stats.size() - 1, ",\"window\":{\"runs\":" + std::to_string(d.runs.size() - w) + ",\"of_runs\":" + std::to_string(d.runs.size()) +
-                                         ",\"bytes\":" + std::to_string(g_window.bytes) + ",\"of_bytes\":" + std::to_string(g_window.total) + "}");
+                                         ",\"bytes\":" + std::to_string(g_window.bytes) + ",\"of_bytes\":" + std::to_string(g_window.total) +
+                                         ",\"indexed\":" + std::to_string(g_window.indexed) + "}");
   }
   return ret(stats);
 }
@@ -2315,22 +2665,37 @@ void store_window(double bytes, int statements, int shards) {
   g_focus_kb.reset();  // a focus read within other bounds
 }
 
-// Iterator over every source's latest register (register_json, without its table, with its number of versions), by ref. Pull
-// with store_next() until NULL.
-int store_list_begin() {
+// Iterator over the first `limit` sources' latest registers by ref (register_json, without its table, with its number of
+// versions; limit 0: every source). The directory says which shard holds each source, so only the shards holding the
+// sources listed are read: a page lists the first few of a store of any size. Pull with store_next() until NULL. Returns
+// the branch's number of sources, or -1.
+int store_list_first(int limit) {
   iter_reset();
   if (!g_repo) { g_err = "store not open"; return -1; }
   std::string commit;
   Layout L;
   if (!layout_at("", L, commit)) return -1;
+  std::shared_ptr<const Dir> dp = dir_shared(L);
+  if (!dp) return -1;
+  std::vector<const std::string*> refs;
+  for (auto& kv : dp->latest) refs.push_back(&kv.first);
+  const size_t n = limit > 0 ? std::min(refs.size(), (size_t)limit) : refs.size();
+  auto by_ref = [](const std::string* a, const std::string* b) { return *a < *b; };
+  std::partial_sort(refs.begin(), refs.begin() + n, refs.end(), by_ref);
+  std::map<size_t, std::unordered_set<std::string>> want;  // shard -> the sources listed in it
+  for (size_t i = 0; i < n; i++) want[dp->latest.at(*refs[i]).shard].insert(*refs[i]);
   std::map<std::string, std::string> rows;  // a source is in one shard: each shard's latest registers, a shard at a time
-  for (size_t k = 0; k < L.shards.size(); k++) {
+  for (auto& w : want) {
+    if (w.first >= L.shards.size()) continue;
     std::string wire;
     syn::State st;
-    if (!read_shard(L, k, wire) || !sources_of(wire, st)) return -1;
+    if (!read_shard(L, w.first, wire) || !sources_of(wire, st)) return -1;
     std::map<std::string, const syn::Item*> latest;
     std::map<std::string, size_t> versions;  // each source's versions, counted on the same pass: log(ref) need not walk them again
-    each_register(st, [&](const std::string&, const syn::Item& it) { const std::string r = ref_of(it.ops[0]); latest[r] = &it; versions[r]++; });
+    each_register(st, [&](const std::string&, const syn::Item& it) {
+      const std::string r = ref_of(it.ops[0]);
+      if (w.second.count(r)) { latest[r] = &it; versions[r]++; }
+    });
     for (auto& kv : latest) {
       std::string j = syn::register_json(*kv.second, false);
       j.insert(j.size() - 1, ",\"versions\":" + std::to_string(versions[kv.first]));
@@ -2338,8 +2703,10 @@ int store_list_begin() {
     }
   }
   for (auto& kv : rows) g_it_rows.push_back(std::move(kv.second));
-  return 0;
+  return (int)std::min<size_t>(refs.size(), INT_MAX);
 }
+// Every source's latest register, by ref (store_list_first(0)).
+int store_list_begin() { return store_list_first(0) < 0 ? -1 : 0; }
 
 // Iterator over the versions of a ref, newest first, as "<version> <unix time>".
 int store_log_begin(const char* ref) {

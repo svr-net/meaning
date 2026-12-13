@@ -93,6 +93,9 @@ inline size_t cut_at(const std::string& b, size_t max) {
 struct Options {
   size_t max_segment = 64 << 10;  // the most bytes a part holds (what the analyzer sees at once); at least 64
   size_t batch = 16;              // parts analysed together, in parallel, then handed over in order
+  // A part the sink has already (skip(part_ref, text) true) is not analysed: it is handed over with an empty record. Called
+  // from several threads at once.
+  std::function<bool(const std::string&, const std::string&)> skip;
 };
 // One part as the sink sees it (valid until the sink returns).
 struct Part {
@@ -184,7 +187,7 @@ class Ingest {
     // One kernel: the batch's parts analysed in parallel.
     std::vector<std::string> recs(q_.size());
     actor::parallel_for(q_.size(), 1, [&](size_t b, size_t e) {
-      for (size_t i = b; i < e; i++) recs[i] = analyze_impl(q_[i].text, q_[i].part_ref);
+      for (size_t i = b; i < e; i++) if (!o_.skip || !o_.skip(q_[i].part_ref, q_[i].text)) recs[i] = analyze_impl(q_[i].text, q_[i].part_ref);
     });
     for (size_t i = 0; i < q_.size(); i++) {
       Seg& s = q_[i];
