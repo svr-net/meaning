@@ -99,26 +99,83 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="layout">
 <nav class="side" id="nav">
 <a href="#s-start"><span class="n">★</span>Start here</a>
-<a href="#s-ingest"><span class="n">1</span>Add a source</a>
-<a href="#s-store"><span class="n">2</span>Store</a>
-<a href="#s-reason"><span class="n">3</span>Reasoning</a>
-<a href="#s-ask"><span class="n">4</span>Ask &amp; query</a>
-<a href="#s-rules"><span class="n">5</span>Rule builder</a>
-<a href="#s-cf"><span class="n">6</span>What if</a>
-<a href="#s-golden"><span class="n">7</span>Golden set</a>
-<a href="#s-perf"><span class="n">8</span>Performance</a>
-<a href="#s-qpu"><span class="n">9</span>QPU</a>
+<a href="#s-qpu"><span class="n">1</span>QPU</a>
+<a href="#s-rules"><span class="n">2</span>.syn reasoner</a>
+<a href="#s-ingest"><span class="n">3</span>Add a source</a>
+<a href="#s-store"><span class="n">4</span>Store</a>
+<a href="#s-reason"><span class="n">5</span>Reasoning</a>
+<a href="#s-ask"><span class="n">6</span>Ask &amp; query</a>
+<a href="#s-cf"><span class="n">7</span>What if</a>
+<a href="#s-golden"><span class="n">8</span>Golden set</a>
+<a href="#s-perf"><span class="n">9</span>Performance</a>
 </nav>
 <main>
 <section class="card hero" id="s-start">
-<h1>Turn raw notes into knowledge you can question</h1>
-<p>Paste text, JSON, tables, logs or diffs. A C++ engine running in your browser (WebAssembly, no server, no LLM) extracts claims, decisions, caveats, entities and relations with provenance, versions every source in a git repository, and reasons over the result: what changed, what conflicts, what breaks a rule, and what a change would affect.</p>
+<h1>Knowledge you can question, reasoned over by a reasoner written in <code>.syn</code></h1>
+<p>Paste text, JSON, tables, logs or diffs. A C++ engine in your browser (WebAssembly, no server, no LLM) reads claims, decisions, caveats, entities and relations with provenance, versions every source in git, and reasons over them: what changed, what conflicts, what breaks a rule, what a change would affect. The reasoner's decisions and passes are written in <code>.syn</code> (<code>src/reason.syn</code>): each decision a kernel compiled to a truth table and to a Reed–Muller circuit, each pass a set of rules. Every pass runs classically and in the QPU space (on WebGPU when the browser has it) and must give the same answers; a program can replace a decision or a walk for its own checks.</p>
 <div class="steps">
 <div class="step"><span class="k">1</span><b>Load the demo</b><small>Engineering notes in nine commits, plus an inference stack in its own workspace.</small></div>
-<div class="step"><span class="k">2</span><b>Explore</b><small>Conflicts, impact graph, rule checks; ask questions and get cited answers.</small> <a href="#s-reason">Reasoning →</a></div>
-<div class="step"><span class="k">3</span><b>Test a change</b><small>Draft a rule, or try a hypothesis on a branch before merging it.</small> <a href="#s-cf">What if →</a></div>
+<div class="step"><span class="k">2</span><b>Run it on the QPU</b><small>The kernels as circuits, the passes in the QPU space, one GPU pipeline; parity with the classical run.</small> <a href="#s-qpu">QPU →</a></div>
+<div class="step"><span class="k">3</span><b>Read and change the reasoner</b><small>The kernels and rules of <code>src/reason.syn</code>; check a program that overrides one.</small> <a href="#s-rules">.syn reasoner →</a></div>
 </div>
-<div class="actions"><button id="demo" disabled>Load demo sources</button><a href="#s-ingest">or paste your own source</a></div>
+<div class="actions"><button id="demo" disabled>Load demo sources</button><a href="#s-ingest">or paste your own source</a> · <a href="#s-reason">Reasoning</a> · <a href="#s-cf">What if</a></div>
+</section>
+<section class="card" id="s-qpu">
+<h2>QPU</h2>
+<p class="lead">The reasoner's nine decisions are kernels of <code>src/reason.syn</code>; each compiles to a fixed-polarity Reed–Muller circuit whose one run over every input pattern decodes into the table the reasoner reads, and confidences and path strengths are amplitudes of product states. Below: reasoning in the QPU space, the whole pass as one GPU pipeline, and the simulator itself. Circuits run fused on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels); every result is checked against an unfused f64 reference, the analytic answer and the classical reasoner.</p>
+<div id="qpu-diag"><small>Looking for WebGPU…</small></div>
+<div class="panel"><h3>Reasoning in the QPU space</h3>
+<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their registers (register id, commit, source, the source's SHA-1, line, offset, length). With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
+<div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
+<div id="qr-out"></div></div>
+<div class="panel"><h3>One pipeline: upload once, read back once</h3>
+<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per statement; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and decodes the findings, cited to their registers.</small></p>
+<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
+<div id="qp-out"></div></div>
+<div class="panel"><h3>The simulator</h3>
+<p><small>A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and the program's source circuits (each register's blades as multi-controlled phases), run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles); exact parameters (n, α, the ln 2 factors, register ids and rule bounds) stay apart from the floats.</small></p>
+<div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
+<div id="qpu-out"></div></div>
+<div class="panel" id="syn-qpu"></div>
+</section>
+<section class="card" id="s-rules">
+<h2>The <code>.syn</code> reasoner</h2>
+<p class="lead">One language for knowledge, checks and the reasoner itself (<code>docs/synaptic-language.md</code>). <code>src/reason.syn</code> holds the reasoner's decisions as kernels and its passes as rules; your programs state rules, figures, what-ifs and questions, and may bring the reasoner's declarations into scope to replace one for their own checks.</p>
+<div class="panel" id="rs-panel"><h3><code>src/reason.syn</code></h3>
+<p><small>Its kernels: each decision, the bits it reads and writes, compiled to the table the reasoner reads and to the Reed–Muller circuit the QPU runs. Its relations: the passes the engine reads (retractions and clashes, walkable relations, stale entities and dependencies, dependency cycles as <code>components(depends)</code>, linear in the edges). A program that writes <code>use reason</code> has them in scope; <code>override kernel …</code> or <code>override rel …</code> replaces one for that program's checks, on a copy of the knowledge. The check says what changed: the kernel's input patterns whose output differs, the engine's relations counted under <code>src/reason.syn</code> and under the program, and parity across strategies (the QPU runs the program's own circuit; WebGPU's tables are the library's).</small></p>
+<div class="actions"><button id="rs-lib" disabled>Show its kernels and relations</button><small id="rs-sum"></small></div>
+<div id="rs-list"></div>
+<textarea id="rs-src" spellcheck="false" style="height:8em">program denials
+use reason
+override kernel edge(same_source, no_longer, denial_later, never_together: bool) -&gt; Judgment
+  if same_source or never_together then nothing else clash
+expect impact("Ledger DB").*.entity has ["Checkout Service"]
+</textarea>
+<div class="actions"><button id="rs-check" disabled>Check under every strategy</button><small>A denial that never retracts: the relation stays walked. Its <code>expect</code> reads the demo sources.</small></div>
+<div id="rs-out"></div></div>
+<h3>Rule / budget builder</h3>
+<p class="lead">Write a constraint from fields. The engine words it so the analyzer reads a bound, shows how it was read, and previews it on the current workspace: what it breaks (definitely or possibly), what is within it, which rules already bound the same thing. Nothing is stored until you add it or try it on a branch.</p>
+<div class="form" id="ruleform">
+<label>Template <select id="r-tpl"><option value="">(start from a template)</option></select></label>
+<label>Entity <input id="r-entity" list="r-ents" placeholder="e.g. Checkout Service"><datalist id="r-ents"></datalist></label>
+<label>Metric <input id="r-metric" placeholder="latency, error rate, cache TTL…"></label>
+<label>Bound <select id="r-bound"><option value="max">must not exceed</option><option value="below">must stay below</option><option value="min">must be at least</option><option value="above">must stay above</option><option value="budget">budget (cap)</option><option value="floor">minimum (floor)</option></select></label>
+<label>Value <input id="r-value" placeholder="300"></label>
+<label>Unit <input id="r-unit" list="r-units" placeholder="ms"><datalist id="r-units"><option>ms</option><option>s</option><option>minutes</option><option>hours</option><option>days</option><option>%</option><option>MB</option><option>GB</option><option>tokens/s</option><option>requests/s</option></datalist></label>
+<label>Region <input id="r-region" placeholder="e.g. EU"></label>
+<label>Phase <input id="r-phase" placeholder="e.g. decode"></label>
+<label>Headroom % (budget) <input id="r-headroom" placeholder="e.g. 20"></label>
+</div>
+<div id="r-out"><small>Pick a template or fill in the fields.</small></div>
+<div class="actions"><button id="r-add" disabled>Add to store</button><button id="r-try" disabled>Try on a branch</button></div>
+<h3>As <code>.syn</code> <small>rules, budgets, figures, what-ifs and questions as source</small></h3>
+<p class="lead">The builder writes its rule as a <code>.syn</code> line. Edit it or write your own: each line shows its reading, tier and problems as you type, and the caret its word's meaning, definition and completions (<code>meaning-cli syn lsp</code> gives an editor the same). <b>Live parity</b> checks the program under classical, QPU and WebGPU once it reads cleanly, line by line. <b>Check</b> runs it on the knowledge without storing it: the merge gate, each bound, <code>whatif</code>, <code>ask</code> and <code>expect</code>; <b>Add to store</b> stores it as a source.</p>
+<textarea id="syn-src" spellcheck="false" style="height:9em" placeholder="rule latency(&quot;Checkout Service&quot;) &lt;= 300 ms&#10;whatif slower&#10;  claim latency(&quot;Checkout Service&quot;) = 450 ms&#10;expect whatif slower blocked"></textarea>
+<div id="syn-at" class="synat"></div>
+<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses below, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button><label><input type="checkbox" id="syn-live" checked> Live parity</label> <small id="syn-sum"></small></div>
+<ol id="syn-lines" class="synlines"></ol>
+<div id="syn-parity"></div>
+<div id="syn-out"></div>
 </section>
 <section class="card" id="s-ingest">
 <h2>Add a source</h2>
@@ -136,7 +193,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-store">
 <h2>Store</h2>
-<p class="lead">A git repository (libgit2 in WebAssembly) kept in this browser's IndexedDB that holds one synaptic program per branch and nothing else: each version of a source is analysed here, compiled into one segment of the program and committed; its text is then let go. The program keeps each source's SHA-1, statement table, spans' hashes and circuits, so it reasons, answers and merges without the text. The page shows the wording of statements it read this session; any other statement is shown by its wording token (<code>#</code> and a hash).</p>
+<p class="lead">A git repository (libgit2 in WebAssembly, in this browser's IndexedDB) holding one synaptic program per branch: each version of a source is analysed, compiled into one segment and committed, and its text let go. The program keeps each source's SHA-1, statement table, spans' hashes and circuits, so it reasons, answers and merges without the text; a statement not read this session shows its wording token (<code>#</code> and a hash).</p>
 <div id="store"></div>
 <div class="actions"><button id="migrate" hidden title="Compile this browser's 1.x store (its sources and analyses as files) into a program, one commit per 1.x commit">Migrate the 1.x store</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
 <small id="storenote">Move the program between browsers or to a shell with <b>Export</b> and <b>Import</b> below: a new store imports it with the same git commits. <code>meaning-cli synprog export</code>, <code>meaning-cli import</code> and <code>meaning-cli ask …</code> read and write the same files.</small>
@@ -194,31 +251,6 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div id="selout"></div><div id="explain"></div>
 <div class="panel" id="syn-ask"></div>
 </section>
-<section class="card" id="s-rules">
-<h2>Rule / budget builder</h2>
-<p class="lead">Write a constraint from fields. The engine words it so the analyzer reads a bound, shows how it was read, and previews it on the current workspace: which statements it breaks (definitely or possibly), which are within it, and which rules already bound the same thing. Nothing is stored until you add it or try it on a branch.</p>
-<div class="form" id="ruleform">
-<label>Template <select id="r-tpl"><option value="">(start from a template)</option></select></label>
-<label>Entity <input id="r-entity" list="r-ents" placeholder="e.g. Checkout Service"><datalist id="r-ents"></datalist></label>
-<label>Metric <input id="r-metric" placeholder="latency, error rate, cache TTL…"></label>
-<label>Bound <select id="r-bound"><option value="max">must not exceed</option><option value="below">must stay below</option><option value="min">must be at least</option><option value="above">must stay above</option><option value="budget">budget (cap)</option><option value="floor">minimum (floor)</option></select></label>
-<label>Value <input id="r-value" placeholder="300"></label>
-<label>Unit <input id="r-unit" list="r-units" placeholder="ms"><datalist id="r-units"><option>ms</option><option>s</option><option>minutes</option><option>hours</option><option>days</option><option>%</option><option>MB</option><option>GB</option><option>tokens/s</option><option>requests/s</option></datalist></label>
-<label>Region <input id="r-region" placeholder="e.g. EU"></label>
-<label>Phase <input id="r-phase" placeholder="e.g. decode"></label>
-<label>Headroom % (budget) <input id="r-headroom" placeholder="e.g. 20"></label>
-</div>
-<div id="r-out"><small>Pick a template or fill in the fields.</small></div>
-<div class="actions"><button id="r-add" disabled>Add to store</button><button id="r-try" disabled>Try on a branch</button></div>
-<h3>As <code>.syn</code> <small>rules, budgets, figures, what-ifs and questions as source</small></h3>
-<p class="lead">The builder writes its rule as a <code>.syn</code> line, and stores it as one: each line is read as the sentence above and cited at its line. Edit it or write your own: as you type, each line shows its reading, its term's tier and its problems, and the caret its word's meaning, where it is defined and what fits there (the language server, <code>meaning-cli syn lsp</code>, gives an editor the same). <b>Live parity</b> checks the program under each strategy (classical, QPU and WebGPU) once it reads cleanly and says, line by line, whether they agree. <b>Check</b> runs it on the knowledge without storing it (what it would bring into the merge gate, what each bound breaks and holds, each <code>whatif</code>'s verdict, each <code>ask</code>'s answer, each <code>expect</code>); <b>Add to store</b> stores it as a source. The language: <code>docs/synaptic-language.md</code>.</p>
-<textarea id="syn-src" spellcheck="false" style="height:9em" placeholder="rule latency(&quot;Checkout Service&quot;) &lt;= 300 ms&#10;whatif slower&#10;  claim latency(&quot;Checkout Service&quot;) = 450 ms&#10;expect whatif slower blocked"></textarea>
-<div id="syn-at" class="synat"></div>
-<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses below, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button><label><input type="checkbox" id="syn-live" checked> Live parity</label> <small id="syn-sum"></small></div>
-<ol id="syn-lines" class="synlines"></ol>
-<div id="syn-parity"></div>
-<div id="syn-out"></div>
-</section>
 <section class="card" id="s-cf">
 <h2>What if: counterfactual branches</h2>
 <p class="lead">Try a hypothesis on a git branch: sources stored there leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in or resolve, its impact, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced.</p>
@@ -239,27 +271,11 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </section>
 <section class="card" id="s-perf">
 <h2>Performance</h2>
-<p class="lead">The engine runs on virtual actors in C++: every heavy pass is a parallel kernel (analysis, guardrail walks, conflict scan, rule checks, audit, select, multi-hop traversal, record parsing, programs). Each kernel is one fused launch: the calling thread and one helper actor per worker claim fine chunks of the index range from one counter, and stages over the same range run in the same launch. Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD); otherwise the single-threaded build runs the same kernels. Results are identical either way. <span id="threads"></span></p>
+<p class="lead">The engine runs on virtual actors in C++: every heavy pass is one fused parallel launch (the calling thread and a helper actor per worker claim chunks of the index range from one atomic counter, no locks). Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD), others the single-threaded one; results are identical. <span id="threads"></span></p>
 <div id="diag"></div>
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
 <div id="perf"></div>
-</section>
-<section class="card" id="s-qpu">
-<h2>QPU simulator</h2>
-<p class="lead">A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and the program's source circuits (each register's blades as multi-controlled phases), run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles) and run on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels). Every result is checked against an unfused f64 reference and the analytic answer; exact parameters (n, α, the ln 2 factors, register ids and rule bounds) stay apart from the floats.</p>
-<div id="qpu-diag"><small>Looking for WebGPU…</small></div>
-<div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
-<div id="qpu-out"></div>
-<div class="panel"><h3>Reasoning in the QPU space</h3>
-<p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their registers (register id, commit, source, the source's SHA-1, line, offset, length). With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p>
-<div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
-<div id="qr-out"></div></div>
-<div class="panel"><h3>One pipeline: upload once, read back once</h3>
-<p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per statement; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and decodes the findings, cited to their registers.</small></p>
-<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
-<div id="qp-out"></div></div>
-<div class="panel" id="syn-qpu"></div>
 </section>
 </main></div>
 <script>
@@ -1292,6 +1308,41 @@ $('syn-hyp').onclick = () => {
   synCheck();
   reveal($('syn-out'), { block: 'start' });
 };
+// src/reason.syn as the engine compiles it: a program of one line, use reason, has its declarations in scope (syn.compile marks
+// each with from: "src/reason.syn" and its line there). A program that overrides one is checked under every strategy.
+function rsLibrary() {
+  const r = reason('syn.compile', JSON.stringify({ text: 'use reason\n' }));
+  if (r.error || !r.code) { $('rs-list').innerHTML = `<p class="warn">${esc(r.error || (r.issues || []).map(i => i.message).join('; ') || 'no code')}</p>`; return; }
+  const lib = x => x.from === 'src/reason.syn';
+  const fns = r.code.functions.filter(lib), ks = fns.filter(f => f.kind === 'kernel'), rels = r.code.relations.filter(lib), rules = r.code.rules.filter(lib);
+  $('rs-sum').textContent = `${ks.length} kernels, ${fns.length - ks.length} functions, ${rels.length} relations, ${rules.length} rules in ${r.code.strata} strata`;
+  const derived = x => x.input ? 'the knowledge (input)' : x.components ? `components(${esc(x.components)})` : `${x.rules} rule${x.rules === 1 ? '' : 's'}`;
+  $('rs-list').innerHTML = '<table><tr><th>Kernel</th><th>Line</th><th>Bits in</th><th>Bits out</th><th>Result</th></tr>' +
+    ks.map(k => `<tr><td><code>${esc(k.name)}</code></td><td>${k.line}</td><td>${k.k}</td><td>${k.m}</td><td><code>${esc(k.result)}</code></td></tr>`).join('') + '</table>' +
+    '<table><tr><th>Relation</th><th>Line</th><th>Fields</th><th>Its tuples</th></tr>' +
+    rels.map(x => `<tr><td><code>${esc(x.name)}</code></td><td>${x.line}</td><td><small>${esc(x.fields.map(f => f.name + ': ' + f.type).join(', '))}</small></td><td>${derived(x)}</td></tr>`).join('') + '</table>';
+  window.__reasonSyn = { kernels: ks.map(k => `${k.name}/${k.k}/${k.m}`), relations: rels.map(x => x.name), rules: rules.length };  // for the page test
+}
+function rsCheck() {
+  keepWs();
+  const r = reason('syn.check', JSON.stringify({ text: $('rs-src').value, strategies: true }));
+  if (r.error) { $('rs-out').innerHTML = `<p class="warn">${esc(r.error)}</p>`; return; }
+  const L = r.library, s = r.strategies;
+  const brief = a => esc(typeof a === 'string' ? a : JSON.stringify(a).slice(0, 160));
+  $('rs-out').innerHTML = `<p><b>${esc(r.summary)}</b></p>` +
+    (r.issues.length ? `<ul class="warn">${r.issues.map(i => `<li>line ${i.line}: ${esc(i.message)}</li>`).join('')}</ul>` : '') +
+    (r.checked && r.results.expects.length ? `<ul>${r.results.expects.map(x => `<li>${tag(x.pass ? 'pass' : 'fail')}<code>${esc(x.syn)}</code>${x.pass ? '' : ` <small>got ${brief(x.got)}</small>`}</li>`).join('')}</ul>` : '') +
+    (L && L.overrides.length ? '<table><tr><th>Line</th><th>Overrides</th><th>What changes</th></tr>' + L.overrides.map(o => `<tr><td>${o.line}</td><td>${esc(o.kind)} <code>${esc(o.name)}</code></td>` +
+      `<td>${o.patterns != null ? `${o.patterns} of ${o.of} input patterns decide otherwise` : 'its tuples are the program\'s rules\''}</td></tr>`).join('') + '</table>' : '') +
+    (L ? '<table><tr><th>Relation the engine reads</th><th><code>src/reason.syn</code></th><th>The program</th></tr>' + L.engine.map(e => `<tr><td><code>${esc(e.relation)}</code></td><td>${e.reason_syn ?? '—'}</td>` +
+      `<td>${e.program ?? '—'}${e.program !== e.reason_syn ? ' <span class="warn">≠</span>' : ''}</td></tr>`).join('') + '</table>' : '') +
+    (s ? `<p><b>Parity</b> ${s.agree ? '<span class="ok">✓ the strategies agree</span>' : s.ran.length < 2 ? '' : `<span class="warn">✗ ${s.differ} of ${s.compared} line(s) differ</span>`} ` +
+      `<small>${s.ran.map(x => `${esc(x.name)} ${x.passed} passed, ${x.failed} failed, ${x.ms} ms`).join('; ')}${s.unavailable.length ? ' · ' + s.unavailable.map(u => `${esc(u.name)}: ${esc(u.why)}`).join('; ') : ''}</small></p>` : '');
+  window.__reasonSynCheck = { passed: r.passed, failed: r.failed, issues: r.issues.length, overrides: L ? L.overrides.map(o => o.kind + ' ' + o.name + (o.patterns != null ? ` ${o.patterns}/${o.of}` : '')) : [],
+    agree: s ? s.agree : null, ran: s ? s.ran.map(x => x.name) : [], unavailable: s ? s.unavailable.map(u => u.name) : [] };  // for the page test
+}
+$('rs-lib').onclick = rsLibrary;
+$('rs-check').onclick = rsCheck;
 // The release and formats come from the engine (reason('version')).
 function showVersion() {
   const v = reason('version');
@@ -1645,6 +1696,6 @@ function adaptHtml(a) {
 }
 $('clear').onclick = async () => { if (store) await store.close(); indexedDB.deleteDatabase('/repo'); location.reload(); };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = 'WebAssembly ready.'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; });
 </script></body></html>
