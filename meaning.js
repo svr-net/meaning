@@ -10,7 +10,8 @@
 //     source), ingest(docs, opts), get(ref), list(), log(ref), exportProgram(spec), importProgram(source), program(op,
 //     source), migrate(), exportFiles(), close(). put analyses the source, compiles it into the branch's program and drops the
 //     text: it returns the version's id, or 'unchanged' when the source's SHA-1 is its latest version's; log lists a
-//     source's versions; get and list give each source's register (where it is, its SHA-1, what read it, its statement table).
+//     source's versions; get and list give each source's register (where it is, its SHA-1, what read it, its statement table; list without
+//     the table, with its number of versions).
 //   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
 //   reasonLoad(store) -> the reasoner's knowledge from the branch's program (see below).
 // Counterfactuals are git branches: store.branch(name, from?) creates one (from HEAD, another branch, a version or a commit)
@@ -85,13 +86,24 @@ export async function loadMeaning(opts = {}) {
       }
       if (carry) yield encoder.encode(carry);
     }
-    // Copies each piece of `source` into the module's memory and hands it to send(ptr, len) (a store_*_chunk call).
-    const pump = async (source, send) => {
+    // Long work gives the page a turn every 50 ms: a file's pieces can all be ready at once, and a loop that only awaits
+    // resolved promises never lets the page paint or answer until it ends.
+    let turn = 0;
+    const breathe = async () => { if (performance.now() - turn > 50) { await new Promise(r => setTimeout(r, 0)); turn = performance.now(); } };
+    // Copies each piece of `source` into the module's memory and hands it to send(ptr, len) (a store_*_chunk call). An aborted
+    // signal stops it between pieces.
+    const pump = async (source, send, signal) => {
       let n = 0;
-      for await (const b of bytesOf(source)) {
-        const p = M._malloc(b.length + 1); heap().set(b, p);
-        try { check(send(p, b.length)); } finally { M._free(p); }
-        n += b.length;
+      for await (const whole of bytesOf(source)) {
+        // at most 256 KiB a call (a file's stream gives pieces of megabytes): the page gets its turn and Stop is taken soon
+        for (let o = 0; o < whole.length; o += 262144) {
+          if (signal && signal.aborted) throw new Error('stopped');
+          const b = whole.subarray(o, Math.min(whole.length, o + 262144));
+          const p = M._malloc(b.length + 1); heap().set(b, p);
+          try { check(send(p, b.length)); } finally { M._free(p); }
+          n += b.length;
+          await breathe();
+        }
       }
       return n;
     };
@@ -122,18 +134,20 @@ export async function loadMeaning(opts = {}) {
       // docs: { ref, source, meta } or an (async) iterable of them; source as put takes it. Returns { documents, parts,
       // stored, unchanged, bytes, commits (version ids), head, peak_held, max_segment, commit_bytes, parts_list: [{ part, ref,
       // doc, index, base_offset, base_line, bytes, sha1, commit }] (the first 1000; listed) }. A source that fails part way
-      // leaves what came before it stored and committed, then throws.
-      ingest: (docs, { maxSegment, batch, commitBytes, onProgress } = {}) => on(branch, async () => {
+      // leaves what came before it stored and committed, then throws; so does an aborted signal (opts.signal), with "stopped".
+      ingest: (docs, { maxSegment, batch, commitBytes, onProgress, signal } = {}) => on(branch, async () => {
         withStr(JSON.stringify({ max_segment: maxSegment, batch, commit_bytes: commitBytes }), p => check(M._store_ingest_begin(p)));
         let documents = 0, bytes = 0, failure = null;
         try {
           for await (const d of typeof docs.ref === 'string' ? [docs] : docs) {
             withStr(d.ref, p => check(M._store_ingest_doc(p)));
-            await pump(d.source, (p, n) => { const rc = M._store_ingest_chunk(p, n); bytes += n; if (onProgress) onProgress({ documents, bytes, ref: d.ref }); return rc; });
+            await pump(d.source, (p, n) => { const rc = M._store_ingest_chunk(p, n); bytes += n; if (onProgress) onProgress({ documents, bytes, ref: d.ref }); return rc; }, signal);
             withStr(d.meta === undefined ? '' : typeof d.meta === 'string' ? d.meta : JSON.stringify(d.meta), p => check(M._store_ingest_doc_end(p)));
             if (onProgress) onProgress({ documents: ++documents, bytes, ref: d.ref });
           }
         } catch (e) { failure = e; }
+        // closing the last commit runs its reasoning in one call: say so, and let the page paint first
+        if (onProgress) { onProgress({ documents, bytes, ref: '', finishing: true }); await new Promise(r => setTimeout(r, 30)); }
         const out = text(M._store_ingest_end());  // what came before a failure is stored and committed
         await sync();
         if (failure) throw failure;
