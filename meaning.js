@@ -201,6 +201,9 @@ export async function loadMeaning(opts = {}) {
       whatIf: name => on('', () => withStr(name, p => json(text(M._store_whatif(p))))),
       // Signing: keygen() -> { seed, public } (the seed is secret); signWith(seed) signs the runs written from now on ('' stops);
       // trust(keys) names the public keys (an array or a comma-separated string) whose signatures chain() and native images accept.
+      // The reasoner's window: reasonLoad holds the statement tables of the newest `bytes` of sources (0: all; 4 MiB in a tab);
+      // past it an entity question also reads the shards that name its entity, up to `statements` statements and `shards` shards.
+      window: (bytes, { statements = 0, shards = 0 } = {}) => M._store_window(bytes, statements, shards),
       keygen: () => json(text(M._store_keygen())),
       signWith: (seed = '') => withStr(seed, p => check(M._store_sign_with(p))),
       trust: (keys = []) => withStr(Array.isArray(keys) ? keys.join(',') : keys, p => check(M._store_trust(p))),

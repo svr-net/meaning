@@ -2411,6 +2411,73 @@ TEST("store: formats 5 and 6: each commit's statement tables are a blob of their
   for (auto* f : {&whole, &circ, &circ2, &f4, &f5}) std::remove(f->c_str());
 }
 
+// The key index's runs: their spans, oldest first ("a-b", from each run's name k1-<a>-<b>-<history>).
+std::vector<std::string> key_runs(const std::string& dir) {
+  std::vector<std::string> v;
+  for (auto& n : nonempty(GIT(dir, "ls-tree", "--name-only", "refs/meaning/native:keys"))) {
+    OK(re(n, "^k1-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}$"), n);
+    v.push_back(std::to_string(std::stoul(n.substr(3, 8), nullptr, 16)) + "-" + std::to_string(std::stoul(n.substr(12, 8), nullptr, 16)));
+  }
+  return v;
+}
+TEST("store: window: past the window reasonLoad holds the newest runs' tables; the key index, runs of postings over binary-counter spans of the directory's runs under refs/meaning/native/keys, says which shards name each entity, and an entity question reads those shards; each commit adds a run and equal spans merge; a missing run is made again; within the window every run is held as before") {
+  const std::string d = tmp("meaning-window-");
+  g_shard_bytes = 1;  // each new source a shard of its own, each commit a run
+  OK(open(d), err());
+  const std::vector<std::pair<std::string, std::string>> src = {
+      {"ledger", "Ledger DB depends on Raft Log."}, {"b", "Service B depends on Cache C."}, {"c", "Service C uses Queue Q."},
+      {"d", "Service D calls Gateway G."}, {"e", "Service E depends on Store S."}};
+  for (auto& x : src) OK(is_id(put(x.first, x.second)), x.first);
+  // Within the window: every run, no window in the stats.
+  store_window(0, 0, 0);
+  const J all = reason_load();
+  OK(at(all, "window").t == 'n', jstr(all));
+  const J ask_all = R("ask", {"What does Ledger DB depend on?"});
+  OK(S(ask_all, "answer").find("Raft Log") != std::string::npos, jstr(ask_all));
+  OK(at(ask_all, "reach").t == 'n');
+  // A window of one byte: the newest run alone; the index covers all five runs in two spans (0-4, 4-5).
+  store_window(1, 0, 0);
+  const J win = reason_load();
+  EQN(D(at(win, "window"), "runs"), 1); EQN(D(at(win, "window"), "of_runs"), 5);
+  OK(D(at(win, "window"), "bytes") > 0 && D(at(win, "window"), "bytes") < D(at(win, "window"), "of_bytes"), jstr(win));
+  OK(D(win, "facts") < D(all, "facts"), jstr(win));
+  for (auto& e : at(win, "entities").a) OK(e.s != "Ledger DB", "the window holds the newest run only");
+  EQS(join(key_runs(d), " "), "0-4 4-5");
+  // The question about Ledger DB reads the one shard that names it, and answers as the whole knowledge does.
+  const J ask1 = R("ask", {"What does Ledger DB depend on?"});
+  EQS(S(ask1, "answer"), S(ask_all, "answer"));
+  EQS(S(at(ask1, "reach"), "name"), "ledger database");  // the name's normal form (abbreviations spelled out) EQN(D(at(ask1, "reach"), "shards"), 1); EQN(D(at(ask1, "reach"), "of_shards"), 1);
+  EQ(at(at(ask1, "reach"), "complete"), "true");
+  // A question that names nothing the index has is answered from the window.
+  OK(at(R("ask", {"What does Nothing Known depend on?"}), "reach").t == 'n');
+  // Each commit adds a run; equal spans merge as a binary counter carries.
+  OK(is_id(put("f", "Service F depends on Ledger DB.")), "f");
+  reason_load();
+  EQS(join(key_runs(d), " "), "0-4 4-6");
+  OK(is_id(put("g", "Service G depends on Ledger DB.")), "g");
+  reason_load();
+  EQS(join(key_runs(d), " "), "0-4 4-6 6-7");
+  // Ledger DB is now named by three shards: the question reads them all, newest first, within its reach.
+  const J ask3 = R("ask", {"What depends on Ledger DB?"});
+  EQN(D(at(ask3, "reach"), "shards"), 3); EQN(D(at(ask3, "reach"), "of_shards"), 3);
+  OK(S(ask3, "answer").find("Service F") != std::string::npos && S(ask3, "answer").find("Service G") != std::string::npos, jstr(ask3));
+  // A reach of one shard: the newest shard that names it, marked incomplete.
+  store_window(1, 0, 1);
+  const J ask_one = R("ask", {"What depends on Ledger DB?"});
+  EQN(D(at(ask_one, "reach"), "shards"), 1); EQ(at(at(ask_one, "reach"), "complete"), "false");
+  store_window(1, 20000, 64);
+  // The index is derived: with the native ref gone, the next load makes every run again, the same spans and answers.
+  GIT(d, "update-ref", "-d", "refs/meaning/native");
+  reason_load();
+  EQS(join(key_runs(d), " "), "0-4 4-6 6-7");
+  EQS(S(R("ask", {"What depends on Ledger DB?"}), "answer"), S(ask3, "answer"));
+  GIT(d, "fsck", "--strict");
+  store_window((double)kWindowBytes, 20000, 64);
+  g_shard_bytes = kShardBytes;
+  close();
+  rm(d);
+}
+
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }

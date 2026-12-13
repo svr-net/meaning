@@ -5932,6 +5932,10 @@ uint64_t reason_digest(const std::string& op, const std::string& arg, const JOut
   } else add(reason_impl(op, arg));
   return h;
 }
+// A store that holds a window of its knowledge gives an entity question the knowledge it needs (store_focus in src/store.cpp),
+// and says where that came from (the answer's "reach"). Unset: the reasoner answers from what it holds.
+KB* (*g_focus)(const std::string& question) = nullptr;
+std::string (*g_focus_reach)() = nullptr;
 std::string reason_impl(std::string op, const std::string& arg) {
   if (!g_on) {
     bool routed = false;
@@ -5949,7 +5953,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   auto A = [&](size_t n, size_t limit = 99) { auto v = split(arg, limit); v.resize(std::max(v.size(), n)); return v; };
 
-  if (op == "reset") { g_kb = KB(); g_has_fork = false; return "{\"ok\":true}"; }
+  if (op == "reset") { g_kb = KB(); g_has_fork = false; g_focus = nullptr; g_focus_reach = nullptr; return "{\"ok\":true}"; }
   if (op == "demo") return demo_json();
   if (op == "golden") return golden_json(arg);
   if (op == "contexts") return contexts_json(*kb);
@@ -6079,7 +6083,15 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "caches") return caches_json(*kb, arg);        // optional entity: reused state, hit or miss, and what invalidated it
   if (op == "graph") { auto v = A(2); return graph_json(*kb, v[0], v[1]); }  // entity, hops (2; 1-4)
   if (op == "loops") return loops_json(*kb);               // dependency cycles and adaptation loops, classified
-  if (op == "ask") return ask(*kb, arg);
+  if (op == "ask") {
+    if (g_focus && kb == &g_kb)
+      if (KB* f = g_focus(arg)) {
+        std::string a = ask(*f, arg);
+        if (g_focus_reach && !a.empty() && a.back() == '}') a.insert(a.size() - 1, ",\"reach\":" + g_focus_reach());
+        return a;
+      }
+    return ask(*kb, arg);
+  }
   if (op == "rule_check") return rule_check(*kb, arg);  // a statement: which rules it would break or keep (the store is not touched)
   if (op == "explain") return explain(*kb, arg);  // a current statement's id: its effective confidence, proved
   if (op == "select") return select(*kb, arg);    // one JSON filter object (see select)
