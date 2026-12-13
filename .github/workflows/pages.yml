@@ -56,7 +56,7 @@ jobs:
             type=registry,ref=ghcr.io/svr-net/meaning-cache:native
             type=gha,scope=native
           cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:native,mode=max,ignore-error=true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: native-digests
           path: _native
@@ -139,7 +139,7 @@ jobs:
           MEANING_EXPECT_BUILD: ${{ github.sha }}  # the footer must name the commit the site was built from
         run: _kit/driver page _kit/site
       - if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: driver
           path: _kit/driver
@@ -196,7 +196,7 @@ jobs:
           else
             _kit/driver run _kit/suites "m=$SUITE" | tee "out/$SUITE.txt"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: browser-${{ matrix.suite }}
           path: out
