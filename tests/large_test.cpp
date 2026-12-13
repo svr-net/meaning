@@ -29,6 +29,20 @@ const std::vector<mm::Version>& versions() {
   return vs;
 }
 size_t raw_bytes() { size_t b = 0; for (auto& d : docs()) b += d.first.size(); return b; }
+// A span's bytes as the analyzer reads a line: carriage returns dropped, each run of white space one space, none at either end.
+std::string as_read(const std::string& t, size_t off, size_t len) {
+  std::string out;
+  bool gap = false;
+  for (size_t k = off; k < off + len; k++) {
+    const unsigned char c = (unsigned char)t[k];
+    if (c == '\r') continue;
+    if (isspace(c)) { gap = true; continue; }
+    if (gap && !out.empty()) out += ' ';
+    gap = false;
+    out += (char)c;
+  }
+  return out;
+}
 bool all_true(const J& o) { if (o.t != 'o' || o.o.empty()) return false; for (auto& m : o.o) if (m.second.t != 'b' || !m.second.d) return false; return true; }
 
 TEST("large: long FineWeb-Edu documents: the analyzer is deterministic; every claim is its source span, every span on its line") {
@@ -54,12 +68,12 @@ TEST("large: long FineWeb-Edu documents: the analyzer is deterministic; every cl
         cited += pv.at("source_ref").s == v.ref;
         if (off + len > text.size() || len == 0) continue;
         inside++;
-        same += x.at("claim").t != 's' || text.compare(off, len, x.at("claim").s) == 0;
+        same += x.at("claim").t != 's' || as_read(text, off, len) == x.at("claim").s;
         lines += (size_t)pv.at("line").d == 1 + (size_t)(std::lower_bound(nl.begin(), nl.end(), off) - nl.begin());
       }
     OK(n >= 100, name + ": " + std::to_string(n) + " statements and relations with spans");
     EQN(inside, n, name + ": every span inside the document");
-    EQN(same, n, name + ": every claim is the text of its span");
+    EQN(same, n, name + ": every claim is the text of its span, read as the analyzer reads a line (white space runs as one space)");
     EQN(lines, n, name + ": every span starts on the line it names");
     EQN(cited, n, name + ": every span cites the document");
     spans += n;
