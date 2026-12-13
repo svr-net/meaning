@@ -852,7 +852,8 @@ TEST("syn rules: relations and rules: recursion to a fixed point, negation once 
   EQ(run_expr(str, "\"say \\\"hi\\\"\\n\""), "{expr: '\"say \\\\\"hi\\\\\"\\\\n\"', value: 'say \"hi\"\\n', type: 'str'}");
   EQS(S(query(src, "nope"), "error"), "no relation nope in the source");
   EQS(S(query(str), "error"), "the source declares no relation: rel NAME(FIELD: TYPE, ...) and derive NAME(...) when ...");
-  // A rule may read the knowledge: the engine's relations (here, the program's own claim among them)
+  // A rule may read the knowledge: the engine's relations (here an empty knowledge, so the program's own claim is all of them)
+  reason_impl("reset", "");
   const J k = query("program deps\nentity a \"Alpha Service\"\nclaim depends_on(a, \"Beta DB\")\ninput rel relation\nrel dep(a: str, b: str)\n"
                     "derive dep(a, b) when relation(subj: a, pred: \"depends_on\", obj: b, negation: \"\", current: true)\n", "dep");
   EQ(rows(k), "[{a: 'Alpha Service', b: 'Beta DB'}]");
