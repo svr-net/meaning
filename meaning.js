@@ -156,7 +156,15 @@ export async function loadMeaning(opts = {}) {
     // Long work gives the page a turn every 50 ms: a file's pieces can all be ready at once, and a loop that only awaits
     // resolved promises never lets the page paint or answer until it ends.
     let turn = 0;
-    const breathe = async () => { if (performance.now() - turn > 50) { await new Promise(r => setTimeout(r, 0)); turn = performance.now(); } };
+    // A turn to the page every 50 ms. A message on a channel, not a timer: a hidden tab runs timers at most once a second
+    // (once a minute after five minutes hidden), which would stretch a long ingest in a background tab many times over.
+    const yieldTurn = (() => {
+      if (typeof MessageChannel === 'undefined' || typeof document === 'undefined') return () => new Promise(r => setTimeout(r, 0));  // (not a page: no throttling, and an open port would keep Node running)
+      const ch = new MessageChannel(), waiting = [];
+      ch.port1.onmessage = () => { const r = waiting.shift(); if (r) r(); };
+      return () => new Promise(r => { waiting.push(r); ch.port2.postMessage(0); });
+    })();
+    const breathe = async () => { if (performance.now() - turn > 50) { await yieldTurn(); turn = performance.now(); } };
     // Copies each piece of `source` into the module's memory and hands it to send(ptr, len) (a store_*_chunk call). An aborted
     // signal stops it between pieces.
     const pump = async (source, send, signal) => {
@@ -238,11 +246,14 @@ export async function loadMeaning(opts = {}) {
       // chain({ require_signed }) -> { ok, root, runs, chain_from, signed, unsigned, signers, shards, segments, problems }.
       chain: (opts = {}) => on(branch, () => withStr(JSON.stringify(opts), p => json(text(M._store_chain_verify(p))))),
       // Iterators hold the lock (and the branch) until they finish or are abandoned.
-      async *list() {
+      // list({ limit, onTotal }): the first `limit` sources by ref (0: all; only the shards holding them are read), and
+      // onTotal(n) is told how many the branch has.
+      async *list({ limit = 0, onTotal } = {}) {
         const release = await lock();
         try {
           withStr(branch, p => check(M._store_use(p)));
-          check(M._store_list_begin());
+          const total = check(M._store_list_first(limit));
+          if (onTotal) onTotal(total);
           for (let o; (o = text(M._store_next())) !== null;) { yield JSON.parse(o); await Promise.resolve(); }
         } finally { M._store_use(0); release(); }
       },

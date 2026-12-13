@@ -295,9 +295,23 @@ TEST("store: the real git CLI reads the repository: each commit holds the progra
   const auto files = lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD"));
   // synprog/header, and per commit a segment and its statement tables (formats 5 and 6: a blob of their own); its directory
   // (synprog/index/): a header and a run per commit.
-  EQN(files.size(), 3 * n + 2);
-  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(1), "synprog/00000001.tab"); EQS(files.at(2 * n), "synprog/header");
-  EQS(files.at(2 * n + 1), "synprog/index/00000001.seg"); EQS(files.back(), "synprog/index/header");
+  // Entries 1 to 15 lie flat; entry k from 16 on is in its level tree (seg.<digits less one>/<its top digits>/).
+  auto at = [](size_t k, const char* ext) {
+    char name[32];
+    snprintf(name, sizeof name, "%08zu.%s", k, ext);
+    const size_t j = fan_level(k);
+    return j ? fan_path(kSegTag, j, k >> 4, j) + "/" + name : std::string(name);
+  };
+  std::vector<std::string> want = {"synprog/header", "synprog/index/header"};
+  for (size_t k = 1; k <= n; k++) {
+    want.push_back("synprog/" + at(k, "seg")); want.push_back("synprog/" + at(k, "tab"));
+    want.push_back("synprog/index/" + at(k, "seg"));
+  }
+  EQN(files.size(), want.size());
+  std::vector<std::string> got = files;
+  std::sort(got.begin(), got.end()); std::sort(want.begin(), want.end());
+  for (size_t i = 0; i < got.size() && i < want.size(); i++) EQS(got[i], want[i]);
+  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(1), "synprog/00000001.tab");
   EQS(GIT(r, "ls-tree", "--name-only", "HEAD"), "synprog");
   EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), 3 * n - 1);  // the commit before: a segment, its tables and a run less, the same blobs
   EQS(GIT(r, "rev-parse", "HEAD:synprog/00000003.seg"), GIT(r, "rev-parse", "HEAD~1:synprog/00000003.seg"));
@@ -2288,14 +2302,17 @@ TEST("store: formats 5 and 6: each commit's statement tables are a blob of their
   const auto demo = demo_ingest();
   for (auto& s : demo) EQN(C(d, {"put", s[1]}, s[4]).rc, 0);
   const size_t commits = std::stoul(GIT(d, "rev-list", "--count", "HEAD"));
-  std::vector<std::pair<std::string, std::string>> blobs;  // synprog/'s own blobs (name, id)
+  std::vector<std::pair<std::string, std::string>> blobs;  // synprog/'s own blobs (name, id): its trees (the directory, level trees) stay as they are
   size_t segs = 0, tabs = 0;
-  for (auto& f : lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"))) {
-    if (f == "index") continue;
+  for (auto& l : lines(GIT(d, "ls-tree", "HEAD:synprog"))) {
+    const std::string f = l.substr(l.find('\t') + 1);
+    if (l.compare(0, 6, "040000") == 0) continue;
     segs += ends_with(f, ".seg");
     tabs += ends_with(f, ".tab");
     blobs.push_back({f, GIT(d, "rev-parse", "HEAD:synprog/" + f)});
   }
+  if (commits > 15)  // past 15, segments are in level trees (seg.1/...)
+    for (auto& f : lines(GIT(d, "ls-tree", "-r", "--name-only", "HEAD:synprog/seg.1"))) { segs += ends_with(f, ".seg"); tabs += ends_with(f, ".tab"); }
   EQN(segs, commits); EQN(tabs, commits);
   // The circuits: the whole program with its tables frames left out, read from the segments' blobs alone.
   EQN(C(d, {"synprog", "export", whole}).rc, 0);
@@ -2411,6 +2428,105 @@ TEST("store: formats 5 and 6: each commit's statement tables are a blob of their
   for (auto* f : {&whole, &circ, &circ2, &f4, &f5}) std::remove(f->c_str());
 }
 
+TEST("store: fan-out: a listing keeps entries 1-15 in its tree and the rest in level trees of at most 16 (seg.<j>/<digits>/), whatever the count; a commit builds only the level trees on its new entries' paths, the same trees a build from nothing gives; the reader gives back every entry in order") {
+  const std::string d = tmp("meaning-fanlevels-");
+  OK(open(d), err());
+  std::vector<git_oid> ids;
+  auto blob = [&](size_t k) { while (ids.size() < k) { git_oid id; const std::string s = std::to_string(ids.size() + 1); OK(git_blob_create_from_buffer(&id, g_repo, s.data(), s.size()) == 0); ids.push_back(id); } return &ids[k - 1]; };
+  git_oid header;
+  OK(git_blob_create_from_buffer(&header, g_repo, "hdr", 3) == 0);
+  // A program tree of n segments (each but every 7th with its tables blob), laid out from `fan` with `dirty`.
+  auto write = [&](size_t n, Fan& fan, const std::set<std::string>& dirty, git_oid& out) {
+    git_treebuilder* tb = nullptr;
+    OK(git_treebuilder_new(&tb, g_repo, nullptr) == 0 && insert(tb, "header", &header));
+    const bool ok = fan_write(tb, kSegTag, n, dirty, fan, [&](size_t k, git_treebuilder* b) {
+      return insert(b, seg_name(k), blob(2 * k)) && (k % 7 == 0 || insert(b, tab_name(k), blob(2 * k - 1)));
+    });
+    OK(ok && git_treebuilder_write(&out, tb) == 0, err());
+    git_treebuilder_free(tb);
+  };
+  // Every tree under t holds at most `most` entries.
+  std::function<size_t(const git_oid&)> widest = [&](const git_oid& t) {
+    git_tree* tr = nullptr;
+    OK(git_tree_lookup(&tr, g_repo, &t) == 0);
+    size_t w = git_tree_entrycount(tr);
+    for (size_t i = 0; i < git_tree_entrycount(tr); i++)
+      if (git_tree_entry_type(git_tree_entry_byindex(tr, i)) == GIT_OBJECT_TREE) w = std::max(w, widest(*git_tree_entry_id(git_tree_entry_byindex(tr, i))));
+    git_tree_free(tr);
+    return w;
+  };
+  for (size_t n : {1, 15, 16, 17, 255, 256, 257, 300, 4096, 4097}) {
+    Fan fan;
+    git_oid t;
+    write(n, fan, {}, t);
+    git_tree* tr = nullptr;
+    OK(git_tree_lookup(&tr, g_repo, &t) == 0);
+    Blobs b;
+    OK(blobs_of(tr, b, "test/", [](const git_tree_entry*) { return false; }), err());
+    git_tree_free(tr);
+    EQN(b.segs.size(), n, "segments read back");
+    bool same = true;
+    for (size_t k = 1; k <= n; k++) same = same && git_oid_equal(&b.segs[k - 1], blob(2 * k)) && (k % 7 == 0 ? !b.tab(k - 1) : git_oid_equal(&b.tabs[k - 1], blob(2 * k - 1)));
+    OK(same, "every segment and tables blob, in order, at " + std::to_string(n));
+    EQN(b.fan.size(), fan.size(), "the level trees read are those written");
+    OK(widest(t) <= 34, std::to_string(widest(t)) + " entries in a tree at " + std::to_string(n));  // 16 segments and their tables (the top: 15, the header, levels)
+    // Growing by one entry builds only the trees on its path, and gives the tree a build from nothing gives.
+    std::set<std::string> dirty;
+    fan_dirty(kSegTag, n + 1, dirty);
+    OK(dirty.size() == (fan_level(n + 1) ? fan_level(n + 1) + 1 : 0), "the trees on entry " + std::to_string(n + 1) + "'s path");
+    Fan grown = b.fan, scratch;
+    git_oid g, f;
+    write(n + 1, grown, dirty, g);
+    write(n + 1, scratch, {}, f);
+    EQS(hexof(&g), hexof(&f), "a commit's trees at " + std::to_string(n + 1));
+  }
+  EQS(fan_path(kSegTag, 2, 0x1a, 2), "seg.2/1/a");
+  EQN(fan_level(0x1a3), 2); EQN(fan_level(15), 0); EQN(fan_level(16), 1);
+  size_t j = 0;
+  OK(fan_level_of("seg.3", kSegTag, j) && j == 3); OK(!fan_level_of("seg.0", kSegTag, j)); OK(!fan_level_of("seg.x", kSegTag, j)); OK(!fan_level_of("shard.1", kSegTag, j));
+  close();
+  rm(d);
+}
+TEST("store: fan-out in a store: past 15 commits a shard's segments and the directory's runs go into level trees, past 15 shards the shards do; the next commit keeps the level trees off its path; the store reads back after a reopen and git fsck passes") {
+  const std::string d = tmp("meaning-fan-");
+  OK(open(d), err());
+  for (int i = 0; i < 40; i++) OK(is_id(put("f" + std::to_string(i), "Service F" + std::to_string(i) + " depends on Ledger DB.")), std::to_string(i));
+  const auto top = lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"));
+  size_t segs = 0;
+  for (auto& f : top) segs += ends_with(f, ".seg");
+  EQN(segs, 15, join(top, " "));
+  OK(std::find(top.begin(), top.end(), "seg.1") != top.end() && std::find(top.begin(), top.end(), "index") != top.end(), join(top, " "));
+  EQS(join(lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog/seg.1")), " "), "1 2");  // segments 16-31, then 32-40
+  EQN(lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog/seg.1/2")).size(), 18);          // 32-40 and their tables
+  OK(!GIT(d, "rev-parse", "HEAD:synprog/seg.1/2/00000040.seg").empty());
+  OK(!GIT(d, "rev-parse", "HEAD:synprog/index/seg.1/2/00000040.seg").empty());               // the directory's 40th run
+  EQS(GIT(d, "rev-parse", "HEAD:synprog/seg.1/1"), GIT(d, "rev-parse", "HEAD~1:synprog/seg.1/1"));  // off the 40th's path: kept
+  EQS(GIT(d, "rev-parse", "HEAD:synprog/index/seg.1/1"), GIT(d, "rev-parse", "HEAD~1:synprog/index/seg.1/1"));
+  // Past 15 shards: shard.1/1/s0016...
+  g_shard_bytes = 1;
+  for (int i = 0; i < 20; i++) OK(is_id(put("g" + std::to_string(i), "Service G" + std::to_string(i) + " depends on Queue Q.")), std::to_string(i));
+  const auto top2 = lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog"));
+  OK(std::find(top2.begin(), top2.end(), "shard.1") != top2.end() && std::find(top2.begin(), top2.end(), "s0015") != top2.end() &&
+     std::find(top2.begin(), top2.end(), "s0016") == top2.end(), join(top2, " "));
+  EQS(join(lines(GIT(d, "ls-tree", "--name-only", "HEAD:synprog/shard.1/1")), " "), "s0016 s0017 s0018 s0019 s0020");
+  GIT(d, "fsck", "--strict");
+  // Read back after a reopen: every source, its register, the knowledge.
+  close();
+  OK(open(d), err());
+  EQN(list().size(), 60);
+  OK(get("f39").t == 'o' && get("g19").t == 'o');
+  reason_load();
+  OK(S(R("ask", {"What does Service G19 depend on?"}), "answer").find("Queue Q") != std::string::npos);
+  OK(S(R("ask", {"What does Service F39 depend on?"}), "answer").find("Ledger") != std::string::npos);
+  // The listing of the first sources reads only the shards that hold them, and says how many there are.
+  EQN(store_list_first(3), 60);
+  std::vector<std::string> first;
+  for (const char* o; (o = store_next());) first.push_back(S(parse(o), "ref"));
+  EQS(join(first, " "), "f0 f1 f10");
+  g_shard_bytes = kShardBytes;
+  close();
+  rm(d);
+}
 // The key index's runs: their spans, oldest first ("a-b", from each run's name k1-<a>-<b>-<history>).
 std::vector<std::string> key_runs(const std::string& dir) {
   std::vector<std::string> v;

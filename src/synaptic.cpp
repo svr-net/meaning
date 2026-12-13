@@ -1668,15 +1668,21 @@ bool dir_frames(const std::string& w, std::string& why, const std::function<bool
   }
   return true;
 }
-// Appends a run to a directory's bytes (an empty one is begun with its header).
-bool dir_append(std::string& w, const DirRun& r, std::string& why) {
-  if (w.empty()) w = header(KEYS, F_DEFLATE, kDirVersion, 0);
-  uint64_t prev = fnv(w.substr(0, 12));
-  if (!dir_frames(w, why, [&](const std::string&, uint64_t, uint64_t d) { prev = d; return true; })) return false;
+// Appends a run to a directory's bytes (an empty one is begun with its header). `prev` is the chain digest of its last run,
+// kept for the next append (0: not known, read from the runs), so a writer that appends run after run reads none of them.
+bool dir_append(std::string& w, const DirRun& r, uint64_t& prev, std::string& why) {
+  if (w.empty()) { w = header(KEYS, F_DEFLATE, kDirVersion, 0); prev = 0; }
+  if (!prev) {
+    prev = fnv(w.substr(0, 12));
+    if (!dir_frames(w, why, [&](const std::string&, uint64_t, uint64_t d) { prev = d; return true; })) { prev = 0; return false; }
+  }
   const std::string body = dir_body(r);
-  w += segment4_of(SEG_KEYS, body, mm::z::deflate_dict(std::string(), body), std::string(), std::string(), 0, chain4(prev, body, std::string()));
+  const uint64_t d = chain4(prev, body, std::string());
+  w += segment4_of(SEG_KEYS, body, mm::z::deflate_dict(std::string(), body), std::string(), std::string(), 0, d);
+  prev = d;
   return true;
 }
+bool dir_append(std::string& w, const DirRun& r, std::string& why) { uint64_t prev = 0; return dir_append(w, r, prev, why); }
 // Every run of a directory, in order, each inflated, its chain digest checked and decoded; then the chain: each block links
 // to the run before it (a genesis to every run before it), no run after the chain began is outside it, and there is one
 // genesis. The signatures are checked by whoever asks who wrote the runs (store_chain_verify), not on every read.
