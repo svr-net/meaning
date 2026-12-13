@@ -4,8 +4,9 @@ on:
     branches: [main, master]
   pull_request:
   workflow_dispatch:
-# Least privilege: every job can only read the repository; only deploy can publish Pages (pages + OIDC token), and only release
-# (after a green push to the default branch) can write to the repository, to make tags and releases.
+# Least privilege: every job can only read the repository; the building jobs can also write their registry cache package
+# (ghcr.io/svr-net/meaning-cache), only deploy can publish Pages (pages + OIDC token), and only release (after a green push to
+# the default branch) can write to the repository, to make tags and releases.
 # Actions are pinned to commit SHAs (a tag can be moved; a commit cannot), with the release in a comment.
 # Dependabot (.github/dependabot.yml) proposes upgrades weekly; by hand, resolve the release's commit
 # (git ls-remote --tags <repo>) and change SHA and comment together.
@@ -18,10 +19,14 @@ concurrency:
 jobs:
   # The suites, the site and the browser runs are independent docker targets (see the Dockerfile), so each is a job of its
   # own and they all start at once; each compiles what it needs side by side. The digests job then checks that the browser
-  # printed the native digests, deploy publishes only when everything passed, and a push tests the deployed site.
+  # printed the native digests; deploy publishes once the native, store and site jobs pass, a push tests the deployed site, and
+  # the release waits for that test and the digests.
   native:
     # The engine suite and the workload, natively: their digests are what the browser runs must print.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # the registry cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -33,16 +38,24 @@ jobs:
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Log in to the registry cache
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           target: native-tests
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
           outputs: type=local,dest=_native
-          # Each job keeps its layers in a cache scope of its own (mode=max: every stage, not only the target). A pull request reads its
-          # own runs' scope and main's; main cannot read a pull request's.
-          cache-from: type=gha,scope=native
-          cache-to: type=gha,scope=native,mode=max
+          # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
+          # which pull requests and main share: once a pull request is merged, main finds every layer it built, its suites' results
+          # included, and reruns nothing whose inputs are the same. The Actions cache (read-only now) is the fallback.
+          cache-from: |
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:native
+            type=gha,scope=native
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:native,mode=max,ignore-error=true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: native-digests
@@ -50,6 +63,9 @@ jobs:
   store:
     # The git store suite, meaning-cli and the analyzer's own main.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # the registry cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -61,20 +77,31 @@ jobs:
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Log in to the registry cache
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           target: store-tests
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
           outputs: type=local,dest=_store
-          # Each job keeps its layers in a cache scope of its own (mode=max: every stage, not only the target). A pull request reads its
-          # own runs' scope and main's; main cannot read a pull request's.
-          cache-from: type=gha,scope=store
-          cache-to: type=gha,scope=store,mode=max
+          # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
+          # which pull requests and main share: once a pull request is merged, main finds every layer it built, its suites' results
+          # included, and reruns nothing whose inputs are the same. The Actions cache (read-only now) is the fallback.
+          cache-from: |
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:store
+            type=gha,scope=store
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:store,mode=max,ignore-error=true
   site:
     # The site and tests/driver. A PR runs the page test on its own build here; a push uploads the driver for the page test
     # against the deployed site.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # the registry cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -86,6 +113,11 @@ jobs:
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Log in to the registry cache
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -93,8 +125,10 @@ jobs:
           build-args: BUILD_ID=${{ github.sha }}
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
           outputs: type=local,dest=_kit
-          cache-from: type=gha,scope=site
-          cache-to: type=gha,scope=site,mode=max
+          cache-from: |
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:site
+            type=gha,scope=site
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:site,mode=max,ignore-error=true
       # (No configure-pages step: it reads Pages settings for static site generators, needs Pages access, and nothing here uses it.)
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
@@ -113,6 +147,9 @@ jobs:
     # This build's C++ suites as wasm in Chrome (all C++, no Node: tests/driver drives the runner's Chrome over the DevTools
     # pipe), threaded and single-threaded, one job each (the workload's two runs share one); each prints its digests.
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # the registry cache
     strategy:
       fail-fast: false
       matrix:
@@ -128,6 +165,11 @@ jobs:
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
           driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      - name: Log in to the registry cache
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
@@ -135,10 +177,13 @@ jobs:
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
           build-args: SUITES=${{ matrix.suite == 'bench' && 'bench bench-st' || matrix.suite }}
           outputs: type=local,dest=_kit
-          # Each job keeps its layers in a cache scope of its own (mode=max: every stage, not only the target). A pull request reads its
-          # own runs' scope and main's; main cannot read a pull request's.
-          cache-from: type=gha,scope=browser-${{ matrix.suite }}
-          cache-to: type=gha,scope=browser-${{ matrix.suite }},mode=max
+          # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
+          # which pull requests and main share: once a pull request is merged, main finds every layer it built, its suites' results
+          # included, and reruns nothing whose inputs are the same. The Actions cache (read-only now) is the fallback.
+          cache-from: |
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:browser-${{ matrix.suite }}
+            type=gha,scope=browser-${{ matrix.suite }}
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:browser-${{ matrix.suite }},mode=max,ignore-error=true
       - name: Run the suite in Chrome
         shell: bash  # with pipefail: a failed run fails the step through tee
         env:
@@ -178,7 +223,9 @@ jobs:
           sh .github/digests.sh "$n/native-run.txt" "$b/run.txt" "$b/run-st.txt"
           sh .github/digests.sh "$n/native-bench.txt" "$b/bench.txt" "$b/bench-st.txt"
   deploy:
-    needs: [native, store, site, digests]
+    # Publishes once the native suites, the store suite and the site (with its driver) pass. The browser suites and their digests
+    # do not hold it up (a pull request ran them on the same tree before it was merged); they still gate the release.
+    needs: [native, store, site]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -218,8 +265,8 @@ jobs:
     # release is released only on a tag a person pushed: the token may not tag older commits (their workflow files differ, which
     # needs the workflows permission GITHUB_TOKEN never has), so the job prints the commands instead. The only job that can write
     # to the repository.
-    needs: page
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.page.result == 'success' }}
+    needs: [page, digests]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.page.result == 'success' && needs.digests.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write  # tags and releases
