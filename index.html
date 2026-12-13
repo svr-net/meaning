@@ -7,7 +7,7 @@
   --good:#18794e;--bad:#c2312c;--warn:#a85b00;--info:#2463b0;--violet:#7c4dcc;--radius:12px;--shadow:0 1px 2px rgba(20,24,40,.06),0 4px 16px rgba(20,24,40,.05)}
 @media(prefers-color-scheme:dark){:root{--bg:#0f1117;--fg:#e6e8ef;--muted:#9aa1b5;--card:#171a23;--line:#2a2f3d;--soft:#1e2230;--accent:#8b84ff;--accent-fg:#0f1117;--accent-soft:#25234a;
   --good:#4cc38a;--bad:#ff6b63;--warn:#f0a542;--info:#6fa8ff;--violet:#b393ff;--shadow:0 1px 2px rgba(0,0,0,.4)}}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 html{scroll-behavior:smooth;scroll-padding-top:5.5em}
 body{margin:0;font:15px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
 a{color:var(--accent)}code{font:.88em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:.1em .35em;border-radius:5px}
@@ -38,10 +38,18 @@ section.card>h2{margin:0 0 .2em;font-size:1.35em;display:flex;align-items:center
 /* hero */
 .hero{background:linear-gradient(135deg,var(--accent-soft),var(--card) 60%)!important}
 .hero h1{font-size:1.9em;margin:.1em 0 .3em}.hero p{max-width:68ch}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:.8em;margin:1.2em 0 .6em}
-.step{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.8em 1em}.step b{display:block;margin-bottom:.2em}
-.step .k{display:inline-grid;place-items:center;width:1.6em;height:1.6em;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-weight:700;font-size:.85em;margin-right:.4em}
-.step a{font-size:.9em;display:block;margin-top:.35em}
+section.hero>h2{margin:1.7em 0 .6em;font-size:1.2em}.hero p.big{font-size:1.06em;max-width:72ch}.note{color:var(--muted);font-size:.92em}
+ol.flow{list-style:none;padding:0;margin:.4em 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:.8em}
+ol.flow li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.8em 1em}ol.flow p{margin:.45em 0 0;font-size:.92em;color:var(--muted)}
+ol.flow li>a:first-child{display:flex;align-items:center;gap:.5em;font-weight:700;font-size:1.06em;text-decoration:none;color:var(--fg)}ol.flow li>a:first-child:hover{color:var(--accent)}
+.k{display:inline-grid;place-items:center;width:1.6em;height:1.6em;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-weight:700;font-size:.85em}
+.example{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:1.2em;align-items:start}@media(max-width:820px){.example{grid-template-columns:1fr}}
+.example h4{margin-top:0}.example ul{margin:0;padding-left:1.2em}.example li{margin:.3em 0}.example button{margin-top:.6em}
+pre.code,#example-src{font:.86em/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:.6em .8em;margin:.4em 0;overflow-x:auto}#example-src{white-space:pre-wrap;background:var(--card)}
+dl.gloss{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(17em,100%),1fr));gap:.7em 1.2em;margin:.4em 0}dl.gloss>div{border-left:3px solid var(--accent-soft);padding:.05em .7em}
+dl.gloss dt{font-weight:700}dl.gloss dd{margin:.1em 0 0;color:var(--muted);font-size:.92em}
+.kicker{font-size:.74em;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin:0 0 .2em}
+ol.howto{margin:.2em 0 1em;padding-left:1.4em}ol.howto li{margin:.35em 0}ol.howto .examples{display:block;margin:.35em 0 .1em}
 /* controls */
 input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5em .65em;width:100%;max-width:100%;transition:border-color .15s,box-shadow .15s}
 input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
@@ -104,99 +112,84 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <div class="layout">
 <nav class="side" id="nav">
 <a href="#s-start"><span class="n">★</span>Start here</a>
-<a href="#s-qpu"><span class="n">1</span>QPU</a>
-<a href="#s-rules"><span class="n">2</span>.syn reasoner</a>
-<a href="#s-ingest"><span class="n">3</span>Add a source</a>
-<a href="#s-reason"><span class="n">4</span>Reasoning</a>
-<a href="#s-ask"><span class="n">5</span>Ask &amp; query</a>
-<a href="#s-cf"><span class="n">6</span>What if</a>
-<span class="navgrp">Under the hood</span>
+<span class="navgrp">Use it</span>
+<a href="#s-ingest"><span class="n">1</span>Add a source</a>
+<a href="#s-reason"><span class="n">2</span>Reasoning</a>
+<a href="#s-ask"><span class="n">3</span>Ask &amp; query</a>
+<a href="#s-cf"><span class="n">4</span>What if</a>
+<span class="navgrp">How it works inside</span>
+<a href="#s-rules"><span class="n">·</span>Rules in .syn</a>
+<a href="#s-qpu"><span class="n">·</span>QPU check</a>
+<span class="navgrp">Data &amp; self-tests</span>
 <a href="#s-store"><span class="n">·</span>Store</a>
 <a href="#s-golden"><span class="n">·</span>Golden set</a>
 <a href="#s-perf"><span class="n">·</span>Performance</a>
 </nav>
 <main>
 <section class="card hero" id="s-start">
-<h1>Knowledge you can question, reasoned over by a reasoner written in <code>.syn</code></h1>
-<p>Paste text, tables, logs or diffs, or load the demo. A C++ engine in your browser reads what they claim and reasons over it: no server, no LLM.</p>
-<details class="about"><summary>How it works</summary><p>Paste text, JSON, tables, logs or diffs. A C++ engine in your browser (WebAssembly, no server, no LLM) reads claims, decisions, caveats, entities and relations with provenance, versions every source in git, and reasons over them: what changed, what conflicts, what breaks a rule, what a change would affect. The reasoner's decisions and passes are written in <code>.syn</code> (<code>src/reason.syn</code>): each decision a kernel compiled to a truth table and to a Reed–Muller circuit, each pass a set of rules. Every pass runs classically and in the QPU space (on WebGPU when the browser has it) and must give the same answers; a program can replace a decision or a walk for its own checks.</p></details>
-<div class="steps">
-<div class="step"><span class="k">1</span><b>Load the demo</b><small>Engineering notes in nine commits, plus an inference stack in its own workspace.</small></div>
-<div class="step"><span class="k">2</span><b>Run it on the QPU</b><small>The kernels as circuits, the passes in the QPU space, one GPU pipeline; parity with the classical run.</small> <a href="#s-qpu">QPU →</a></div>
-<div class="step"><span class="k">3</span><b>Read and change the reasoner</b><small>The kernels and rules of <code>src/reason.syn</code>; check a program that overrides one.</small> <a href="#s-rules">.syn reasoner →</a></div>
-</div>
-<div class="actions"><button id="demo" disabled>Load demo sources</button><a href="#s-ingest">or paste your own source</a></div>
+<h1>Turn notes and documents into knowledge you can question</h1>
+<p class="big">Meaning reads what your sources say (design notes, decisions, configs, logs, tables), keeps each statement together with the exact words it came from, remembers every version, and works out what follows: <b>what changed</b>, <b>what disagrees</b>, <b>what breaks a rule</b> and <b>what a change would affect</b>. Every answer shows its proof.</p>
+<p class="note">Everything runs in this browser tab: no server, no account, no AI model. Nothing you paste leaves your computer.</p>
+<div class="actions"><button id="demo" disabled>Load the demo</button><span class="note">Engineering notes about a checkout system, stored as nine versions, plus an inference stack in a workspace of its own. Or <a href="#s-ingest">paste your own text</a>.</span></div>
 <div id="start-sum"></div>
 <div class="row" id="start-askrow" hidden><input id="start-q" placeholder="Ask a question, e.g. What depends on Ledger DB?"><button id="start-ask">Ask</button></div>
-</section>
-<section class="card" id="s-qpu">
-<h2>QPU</h2>
-<p class="lead">The reasoner's decisions as quantum circuits: run the reasoning in the QPU space and check it gives the classical answers.</p>
-<details class="about"><summary>How it works</summary><p>The reasoner's nine decisions are kernels of <code>src/reason.syn</code>; each compiles to a fixed-polarity Reed–Muller circuit whose one run over every input pattern decodes into the table the reasoner reads, and confidences and path strengths are amplitudes of product states. Below: reasoning in the QPU space, the whole pass as one GPU pipeline, and the simulator itself. Circuits run fused on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels); every result is checked against an unfused f64 reference, the analytic answer and the classical reasoner.</p></details>
-<div id="qpu-diag"><small>Looking for WebGPU…</small></div>
-<div class="panel"><h3>Reasoning in the QPU space</h3>
-<details class="about"><summary>How it works</summary><p><small>Each reasoning pass decides with kernel circuits: a decision's inputs are qubits, its truth table a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized), and one run over every input pattern is decoded into the table the reasoner reads. Confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Every pass runs classically and in the QPU space and must answer byte for byte the same; findings cite their registers (register id, commit, source, the source's SHA-1, line, offset, length). With WebGPU, the kernels' tables and the batches of live patterns run on the GPU and are checked before they are used.</small></p></details>
-<div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
-<div id="qr-out"></div></div>
-<details class="more"><summary>More: the GPU pipeline, the simulator and the program's circuits</summary>
-<div class="panel"><h3>One pipeline: upload once, read back once</h3>
-<details class="about"><summary>How it works</summary><p><small>The reasoning passes as one buffer-resident plan: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per statement; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and decodes the findings, cited to their registers.</small></p></details>
-<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
-<div id="qp-out"></div></div>
-<div class="panel"><h3>The simulator</h3>
-<details class="about"><summary>How it works</summary><p><small>A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and the program's source circuits (each register's blades as multi-controlled phases), run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles); exact parameters (n, α, the ln 2 factors, register ids and rule bounds) stay apart from the floats.</small></p></details>
-<div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
-<div id="qpu-out"></div></div>
-<div class="panel" id="syn-qpu"></div>
-</details>
-</section>
-<section class="card" id="s-rules">
-<h2>The <code>.syn</code> reasoner</h2>
-<p class="lead">The reasoner is written in <code>.syn</code>: read its kernels and rules, and check a program that changes one.</p>
-<details class="about"><summary>How it works</summary><p>One language for knowledge, checks and the reasoner itself (<code>docs/synaptic-language.md</code>). <code>src/reason.syn</code> holds the reasoner's decisions as kernels and its passes as rules; your programs state rules, figures, what-ifs and questions, and may bring the reasoner's declarations into scope to replace one for their own checks.</p></details>
-<div class="panel" id="rs-panel"><h3><code>src/reason.syn</code></h3>
-<details class="about"><summary>How it works</summary><p><small>Its kernels: each decision, the bits it reads and writes, compiled to the table the reasoner reads and to the Reed–Muller circuit the QPU runs. Its relations: the passes the engine reads (retractions and clashes, walkable relations, stale entities and dependencies, dependency cycles as <code>components(depends)</code>, linear in the edges). A program that writes <code>use reason</code> has them in scope; <code>override kernel …</code> or <code>override rel …</code> replaces one for that program's checks, on a copy of the knowledge. The check says what changed: the kernel's input patterns whose output differs, the engine's relations counted under <code>src/reason.syn</code> and under the program, and parity across strategies (the QPU runs the program's own circuit; WebGPU's tables are the library's).</small></p></details>
-<div class="actions"><button id="rs-lib" disabled>Show its kernels and relations</button><small id="rs-sum"></small></div>
-<div id="rs-list"></div>
-<textarea id="rs-src" spellcheck="false" style="height:8em">program denials
-use reason
-override kernel edge(same_source, no_longer, denial_later, never_together: bool) -&gt; Judgment
-  if same_source or never_together then nothing else clash
-expect impact("Ledger DB").*.entity has ["Checkout Service"]
-</textarea>
-<div class="actions"><button id="rs-check" disabled>Check under every strategy</button><small>A denial that never retracts: the relation stays walked. Its <code>expect</code> reads the demo sources.</small></div>
-<div id="rs-out"></div></div>
-<details class="more"><summary>Rule / budget builder</summary>
-<p class="lead">Write a constraint from fields and preview what it breaks before you store it.</p>
-<details class="about"><summary>How it works</summary><p>Write a constraint from fields. The engine words it so the analyzer reads a bound, shows how it was read, and previews it on the current workspace: what it breaks (definitely or possibly), what is within it, which rules already bound the same thing. Nothing is stored until you add it or try it on a branch.</p></details>
-<div class="form" id="ruleform">
-<label>Template <select id="r-tpl"><option value="">(start from a template)</option></select></label>
-<label>Entity <input id="r-entity" list="r-ents" placeholder="e.g. Checkout Service"><datalist id="r-ents"></datalist></label>
-<label>Metric <input id="r-metric" placeholder="latency, error rate, cache TTL…"></label>
-<label>Bound <select id="r-bound"><option value="max">must not exceed</option><option value="below">must stay below</option><option value="min">must be at least</option><option value="above">must stay above</option><option value="budget">budget (cap)</option><option value="floor">minimum (floor)</option></select></label>
-<label>Value <input id="r-value" placeholder="300"></label>
-<label>Unit <input id="r-unit" list="r-units" placeholder="ms"><datalist id="r-units"><option>ms</option><option>s</option><option>minutes</option><option>hours</option><option>days</option><option>%</option><option>MB</option><option>GB</option><option>tokens/s</option><option>requests/s</option></datalist></label>
-<label>Region <input id="r-region" placeholder="e.g. EU"></label>
-<label>Phase <input id="r-phase" placeholder="e.g. decode"></label>
-<label>Headroom % (budget) <input id="r-headroom" placeholder="e.g. 20"></label>
+
+<h2>How it works, in four steps</h2>
+<ol class="flow">
+<li><a href="#s-ingest"><span class="k">1</span>Read</a><p>You paste a source. The analyzer splits it into <i>statements</i>, such as “Checkout Service depends on Payment Gateway” or “latency must not exceed 300 ms”. Each records what it is about, how sure the source is, and where in the text it came from.</p></li>
+<li><a href="#s-store"><span class="k">2</span>Remember</a><p>Storing a source makes a <i>commit</i> in a git repository inside your browser. Storing it again with new text makes a new version; the old one is kept, so you can always see what changed and when.</p></li>
+<li><a href="#s-reason"><span class="k">3</span>Reason</a><p>The reasoner connects statements across all sources: a newer figure <i>overrides</i> an older one, sources that disagree become a <i>conflict</i>, a figure past a limit is a <i>rule break</i>, and dependencies are followed to find what a change would reach.</p></li>
+<li><a href="#s-ask"><span class="k">4</span>Ask</a><p>Ask in plain words, such as “What depends on Ledger DB?”. The answer lists the statements it rests on, with their source and commit. On a <a href="#s-cf">what-if branch</a> you can try a change and see what merging it would do first.</p></li>
+</ol>
+
+<h2>A small example</h2>
+<div class="example">
+<div><h4>You paste</h4>
+<pre id="example-src">Checkout Service depends on Payment Gateway.
+Latency of Checkout Service must not exceed 300 ms.
+Latency of Checkout Service is 450 ms.</pre>
+<button id="start-example" class="primary">Try this example</button></div>
+<div><h4>Meaning works out</h4><ul>
+<li><b>Three statements</b>: a relation (Checkout Service → Payment Gateway), a rule (at most 300 ms) and a measured figure (450 ms), each pointing back to its line.</li>
+<li><b>A rule break</b>: 450 ms is past the 300 ms limit. The proof cites both lines.</li>
+<li><b>Impact</b>: a change to Payment Gateway reaches Checkout Service, one hop away.</li>
+<li><b>Questions</b> such as “What does Checkout Service depend on?” answer from these statements and cite them.</li>
+</ul></div>
 </div>
-<div id="r-out"><small>Pick a template or fill in the fields.</small></div>
-<div class="actions"><button id="r-add" disabled>Add to store</button><button id="r-try" disabled>Try on a branch</button></div>
-</details>
-<h3>As <code>.syn</code> <small>rules, budgets, figures, what-ifs and questions as source</small></h3>
-<p class="lead">Rules, figures, what-ifs and questions as source, each line checked as you type.</p>
-<details class="about"><summary>How it works</summary><p>The builder writes its rule as a <code>.syn</code> line. Edit it or write your own: each line shows its reading, tier and problems as you type, and the caret its word's meaning, definition and completions (<code>meaning-cli syn lsp</code> gives an editor the same). <b>Live parity</b> checks the program under classical, QPU and WebGPU once it reads cleanly, line by line. <b>Check</b> runs it on the knowledge without storing it: the merge gate, each bound, <code>whatif</code>, <code>ask</code> and <code>expect</code>; <b>Add to store</b> stores it as a source.</p></details>
-<textarea id="syn-src" spellcheck="false" style="height:9em" placeholder="rule latency(&quot;Checkout Service&quot;) &lt;= 300 ms&#10;whatif slower&#10;  claim latency(&quot;Checkout Service&quot;) = 450 ms&#10;expect whatif slower blocked"></textarea>
-<div id="syn-at" class="synat"></div>
-<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses below, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button><label><input type="checkbox" id="syn-live" checked> Live parity</label> <small id="syn-sum"></small></div>
-<ol id="syn-lines" class="synlines"></ol>
-<div id="syn-parity"></div>
-<div id="syn-out"></div>
+
+<h2>Words used on this page</h2>
+<dl class="gloss">
+<div><dt>Source</dt><dd>A text you add: a note, a document, a table, a log or a diff, named by a reference such as a file name, a URL or a ticket.</dd></div>
+<div><dt>Statement</dt><dd>One thing a source says: a claim (“latency is 450 ms”), a decision (“we chose Postgres”), a caveat (“unless traffic doubles”) or a relation (“A depends on B”).</dd></div>
+<div><dt>Entity</dt><dd>A thing statements are about: a service, a database, a team, a policy, a model.</dd></div>
+<div><dt>Provenance</dt><dd>Where a statement came from: its source, commit, line and the exact words. Every answer cites it.</dd></div>
+<div><dt>Confidence</dt><dd>How firmly something is stated. Hedges (“probably”), caveats and rules lower it, and each reduction is listed.</dd></div>
+<div><dt>Override</dt><dd>A newer statement replaces an older one about the same thing (also called supersession). The old one stays in the history.</dd></div>
+<div><dt>Conflict</dt><dd>Two sources disagree about the same thing at the same time. A difference that is only context (EU vs US, a proposal vs a fact) is shown as context, not as a contradiction.</dd></div>
+<div><dt>Rule</dt><dd>A limit a source states (“must not exceed 300 ms”). A figure outside it is a rule break.</dd></div>
+<div><dt>Impact</dt><dd>What a change or failure would reach by following dependencies, and how strongly: a hedged link weakens the path.</dd></div>
+<div><dt>Commit, branch</dt><dd>The store is a git repository: each stored version is a commit on <i>main</i>. A branch holds a what-if without touching main.</dd></div>
+<div><dt>Workspace</dt><dd>A separate collection of sources, reasoned over on its own. Pick it in the header once there is more than one.</dd></div>
+<div><dt><code>.syn</code></dt><dd>A small language for rules, figures, what-ifs, questions and checks. The reasoner itself is written in it.</dd></div>
+<div><dt>QPU</dt><dd>A quantum processor, simulated in your browser (on the graphics card when it can). The reasoner’s decisions also run on it as circuits, as a check that the answers are exactly the same.</dd></div>
+</dl>
 </section>
+
 <section class="card" id="s-ingest">
+<p class="kicker">Step 1 of 4</p>
 <h2>Add a source</h2>
-<p class="lead">Paste a source, see what the analyzer reads in it, and store it.</p>
-<details class="about"><summary>How it works</summary><p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version compiled into the branch's program, committed in batches.</p></details>
+<p class="lead">Give Meaning something to read. It shows what it understood before you store anything.</p>
+<ol class="howto">
+<li>Name the source (a file name, URL or ticket) and paste its text. Or pick one of the FineWeb-Edu samples: real web pages to try it on.</li>
+<li>Press <b>Extract meaning</b>: you see each statement, its entities and the words it came from.</li>
+<li>Press <b>Store</b> to keep it. Storing the same name again with changed text adds a new version; nothing is overwritten.</li>
+<li>For large files use <b>Ingest files…</b>: they are read and stored part by part, so size does not matter.</li>
+</ol>
+<details class="about"><summary>How it works</summary>
+<p>The analyzer is deterministic (no AI model): the same text always gives the same statements. It reads plain text, JSON and JSON Lines, CSV, TSV and Markdown tables, logs and unified diffs. For each statement it records its kind (claim, decision, caveat or relation), the entities it is about, how firmly it is stated (hedges such as “probably” lower it), its scope (a region, a client, a phase…) and the exact span of text it came from.</p>
+<p>Storing makes a git commit in your browser. The text is compiled into the branch’s program and then let go: the store keeps the statements, the source’s fingerprint (SHA-1) and fingerprints of each span, which is enough to reason, answer and cite. FineWeb-Edu samples go into a workspace of their own, <i>fineweb</i>, so they do not mix with your notes.</p>
+<details class="about"><summary>Technical details</summary><p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version compiled into the branch's program, committed in batches.</p></details>
+</details>
 <div class="split"><div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)" style="margin-bottom:.5em">
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
@@ -208,22 +201,30 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 </div></div>
 <div id="out"></div>
 </section>
+
 <section class="card" id="s-reason">
+<p class="kicker">Step 2 of 4</p>
 <h2>Reasoning</h2>
-<p class="lead">What changed, what conflicts, what breaks a rule and what a change would affect, each citing its source.</p>
-<details class="about"><summary>How it works</summary><p>Records are typed, linked to provenance and versioned, so they are reasoned over deterministically. Every answer cites source, commit and provenance.</p></details>
+<p class="lead">Everything Meaning works out from the stored sources: overrides, conflicts, rule breaks and impact, each with the statements and sources it rests on.</p>
+<ol class="howto">
+<li>Load the demo or store a few sources first.</li>
+<li>Read the panels below. Each finding cites its source, commit and line; open a row to see its proof.</li>
+<li>Store a new version of a source: <b>Changes</b> shows what that edit did to the meaning.</li>
+<li>The <b>Engine</b> menu picks how the reasoning runs: <i>Classical</i>, <i>QPU Space</i> (as circuits, see <a href="#s-qpu">QPU check</a>) or <i>Parity</i> (both, compared). The answers are the same in every mode.</li>
+</ol>
+<details class="about"><summary>How it works: what the reasoner finds</summary><ul>
+<li><b>Overrides</b>: a newer statement replaces an older one when a source says so (“replaces”, “supersedes”), when a later figure is given for the same thing, or when something gets a new owner. The older one stays in the history, with the commit that replaced it. Old observations that nothing replaced slowly lose weight (aging).</li>
+<li><b>Conflicts</b>: sources that disagree about the same thing in the same period. A <i>direct</i> or <i>scope overlap</i> conflict is a real contradiction; a <i>scope conditional</i> one (EU vs US) or a <i>modality</i> one (a proposal vs a fact) is context, not a contradiction. Each conflict is followed across commits: when it opened, and whether it is still open, resolved by a later update or retraction, closed, or explained by context.</li>
+<li><b>Rule breaks</b>: figures are compared with the rules’ limits after converting to one unit, so a 30-minute cache TTL breaks “do not cache past 15 minutes”. <i>Definite</i> when the figure is outside the limit, <i>possible</i> when it only may be.</li>
+<li><b>Guardrails</b>: caveats, rules and constraints lower the confidence of the statements they apply to, also when inherited along dependencies. Each reduction is listed.</li>
+<li><b>Impact</b>: dependencies are followed over several hops, and a hedged link (“may depend on”) weakens the path. You see how far a change reaches (blast radius), the critical path, the weakest link, rules on the way and cycles.</li>
+<li><b>Denials</b>: “A does not depend on B” is kept but never followed. A later “no longer depends on” from another source retracts the relation; any other denial is a conflict on it.</li>
+<li><b>What if it is wrong</b>: treat one entity as invalid and see every statement whose confidence drops, by how much and along which links.</li>
+<li><b>Changes and evolution</b>: what each commit added, removed or changed in meaning (values, scope, confidence), which conflicts it opened or resolved, and whether a change came from editing the source or from a newer analyzer.</li>
+</ul>
+<details class="about"><summary>Technical details</summary><p>Records are typed, linked to provenance and versioned, so they are reasoned over deterministically. Every answer cites source, commit and provenance. The reasoner’s decisions and passes are written in <code>.syn</code> (<code>src/reason.syn</code>, see <a href="#s-rules">Rules in .syn</a>).</p></details>
+</details>
 <div class="engbar" data-view="reason"></div>
-<details class="about"><summary>What the reasoner does</summary><ul>
-<li><b>Supersession</b>: hard overrides (an explicit <i>supersedes</i>, a later figure for the same attribute, a new owner), each with the superseding commit and what changed; soft aging of old observations nothing has replaced.</li>
-<li><b>Conflicts</b>: sources disagreeing about an entity in the same period, typed: <i>direct</i> and <i>scope overlap</i> are contradictions; <i>scope conditional</i> (EU vs US) and <i>modality</i> (a proposal vs a fact) are context, not contradictions.</li>
-<li><b>Guardrails</b>: caveats, rules and constraints discount confidence, also when inherited along dependencies and measurements; each discount is listed.</li>
-<li><b>Impact</b>: weighted multi-hop walks (a hedged dependency weakens the path), with blast radius, critical path, weakest hop, constraints on the way and cycles.</li>
-<li><b>Polarity</b>: denials (<i>does not depend on</i>) are kept, never walked; a later <i>no longer</i> from another source retracts a relation, any other denial is a conflict on it.</li>
-<li><b>Rule bounds</b>: figures checked against the rules' bounds in one base unit (a 30-minute TTL against "do not cache past 15 minutes"): <i>definite</i> when outside, <i>possible</i> when they only may be.</li>
-<li><b>Conflict lifecycle</b>: each conflict across commits: when it opened, and whether it is open, resolved by a later update or retraction, closed when a side was retired, or explained by context.</li>
-<li><b>What if it is wrong</b>: treat an entity as invalid and see every statement whose confidence drops, how far and along which edges.</li>
-<li><b>Evolution</b>: semantic diffs: what a commit added, removed or modified (values, scope, confidence), and which conflicts it opened or resolved; after storing or re-analyzing, whether a change came from editing the source or from the analyzer.</li>
-</ul></details>
 <div class="panel"><h3>Changes</h3><div id="changes"><small>Store a new version of a source, or re-analyze, to see what changed in its meaning.</small></div></div>
 <div id="concepts"><small class="empty">Store some sources (or load the demo) to see reasoning.</small></div>
 <details class="more"><summary>More: evolution between commits, the store audit and the program</summary>
@@ -232,9 +233,19 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 <div class="panel" id="syn-reason"></div>
 </details>
 </section>
+
 <section class="card" id="s-ask">
+<p class="kicker">Step 3 of 4</p>
 <h2>Ask &amp; query</h2>
-<p class="lead">Ask in plain words: the question is compiled to a query plan you can see, and the answer cites its sources.</p>
+<p class="lead">Ask a question in plain words, or filter the knowledge field by field. Every answer lists the statements it rests on.</p>
+<ol class="howto">
+<li>Type a question and press <b>Ask</b>, or click one of these:
+<span class="examples"><button class="chip ex">What depends on Ledger DB?</button><button class="chip ex">What breaks if Ledger DB goes down?</button><button class="chip ex">What conflicts exist about Payment Gateway?</button><button class="chip ex">Can I trust Checkout Service?</button><button class="chip ex">Does a 30-minute cache TTL violate any rule?</button></span>
+<small>(they are about the demo, so load it first)</small></li>
+<li>Read the answer and its evidence: each statement with its source and commit. The <b>compiled query plan</b> shows how the question was understood.</li>
+<li>For an exact search open <b>Query</b> below: set filters (entity, kind, confidence, region, in a conflict, breaks a rule, as of a commit…). Every filter you set must hold.</li>
+</ol>
+<details class="about"><summary>How it works</summary><p>The question is not sent anywhere and no AI model reads it. Its words pick a kind of question (what depends on something, what conflicts, can it be trusted, does a figure break a rule, what changed, who owns what…) and name the entity it is about. That becomes a <i>query plan</i>: which entities, which relations to follow and which filters to apply. The plan runs on the reasoner’s results, so the answer is exactly the statements that satisfy it, with their provenance. You can open the same query in <b>Query</b> and change it.</p></details>
 <div class="engbar" data-view="ask"></div>
 <div class="row"><input id="q" placeholder="Ask a question about stored knowledge, e.g. What depends on Ledger DB?"><button id="ask" disabled>Ask</button></div>
 <div id="qs"></div><div id="ans"></div>
@@ -264,10 +275,20 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 </details>
 <div class="panel" id="syn-ask"></div>
 </section>
+
 <section class="card" id="s-cf">
-<h2>What if: counterfactual branches</h2>
-<p class="lead">Try a hypothesis on a branch and see what merging it would change.</p>
-<details class="about"><summary>How it works</summary><p>Try a hypothesis on a git branch: sources stored there leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in or resolve, its impact, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced.</p></details>
+<p class="kicker">Step 4 of 4</p>
+<h2>What if: try a change first</h2>
+<p class="lead">Try a change on a branch, without touching your real knowledge, and see what merging it would do.</p>
+<ol class="howto">
+<li>With the demo loaded, press one of the <b>one-click hypotheses</b>, or <b>Try every hypothesis at once</b>.</li>
+<li>Or make your own: name a branch and press <b>Branch from main</b>, write the changed source in <a href="#s-ingest">Add a source</a>, then press <b>Store the source … on</b> with your branch picked.</li>
+<li>Press <b>What if</b> on the branch: it shows what merging would change in meaning, which rule breaks it would add or fix, and what it would affect. Then ask questions of that future.</li>
+<li><b>Merge</b> when the preview is clean.</li>
+</ol>
+<details class="about"><summary>How it works</summary><p>Because the store is a git repository, a hypothesis is simply a branch: sources stored on it leave main alone. The preview replays the branch onto main in a separate copy of the reasoner and compares the two: statements that change, conflicts and rule breaks that appear or go away, the impact, and sources edited on both sides. Merge refuses when the preview is not clean, unless you force it.</p>
+<details class="about"><summary>Technical details</summary><p>Try a hypothesis on a git branch: sources stored there leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in or resolve, its impact, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced. Every hypothesis at once runs as branches of main in one pipeline plan: main is uploaded once.</p></details>
+</details>
 <div class="engbar" data-view="cf"></div>
 <h3>One-click hypotheses <small>(need the demo sources)</small></h3>
 <div id="presets"></div><div class="actions"><button id="cf-all" disabled title="Every hypothesis as a branch of main, all in one pipeline plan: main is uploaded once">Try every hypothesis at once</button></div>
@@ -277,26 +298,133 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 <div id="cf-list"></div><div id="cf-out"></div>
 <div class="panel" id="syn-cf"></div>
 </section>
+
+<section class="card" id="s-rules">
+<p class="kicker">How it works inside</p>
+<h2>Rules and checks in <code>.syn</code></h2>
+<p class="lead">Write your own rules, limits, what-ifs and questions in a small language, and check them against the knowledge. The reasoner itself is written in the same language.</p>
+<ol class="howto">
+<li>Easiest: open the <b>Rule builder</b>, pick a template or fill in entity, metric, bound and value. It previews what the rule would break before you store it.</li>
+<li>Or write <code>.syn</code> in the editor below; every line is checked as you type. <b>Check</b> runs it on the knowledge without storing it; <b>Add to store</b> keeps it as a source.</li>
+<li>To see how the reasoner decides, press <b>Show its kernels and relations</b>. The small program in the box changes one of its decisions for its own check: press <b>Check under every strategy</b> to see what that changes.</li>
+</ol>
+<details class="about"><summary>How it works</summary>
+<p>A <code>.syn</code> program is a list of lines, for example:</p>
+<pre class="code">rule latency("Checkout Service") &lt;= 300 ms     # a limit
+whatif slower                                  # a hypothetical change…
+  claim latency("Checkout Service") = 450 ms   # …that adds this figure
+expect whatif slower blocked                   # what you expect: the merge gate blocks it</pre>
+<p><code>rule</code> states a limit, <code>claim</code> a fact, <code>whatif</code> a change to try, <code>ask</code> a question and <code>expect</code> what should hold; <b>Check</b> says whether each one does.</p>
+<p>The reasoner’s own decisions live in <code>src/reason.syn</code>. Each is a <i>kernel</i>: a small yes/no function of a few inputs (for example, do two statements clash?), compiled to a truth table. Its passes are <i>rules</i> over relations (which links are followed, which entities are stale, which dependencies form cycles). A program that writes <code>use reason</code> can replace one kernel or relation with <code>override</code>, on a copy of the knowledge, and see exactly which answers would change.</p>
+<details class="about"><summary>Technical details</summary><p>One language for knowledge, checks and the reasoner itself (<code>docs/synaptic-language.md</code>). Kernels compile to the table the reasoner reads and to the Reed–Muller circuit the QPU runs. Relations are the passes the engine reads: retractions and clashes, walkable relations, stale entities and dependencies, dependency cycles as <code>components(depends)</code>, linear in the edges. <code>override kernel …</code> or <code>override rel …</code> replaces one for that program's checks. The check says what changed: the kernel's input patterns whose output differs, the engine's relations counted under <code>src/reason.syn</code> and under the program, and parity across strategies (the QPU runs the program's own circuit; WebGPU's tables are the library's). In the editor the caret shows its word's meaning, definition and completions (<code>meaning-cli syn lsp</code> gives an editor the same); <b>Live parity</b> checks the program under classical, QPU and WebGPU once it reads cleanly.</p></details>
+</details>
+<details class="more"><summary>Rule builder</summary>
+<p class="lead">Write a limit from fields and preview what it breaks before you store it.</p>
+<details class="about"><summary>How it works</summary><p>The engine words your fields as a sentence the analyzer reads as a limit, shows how it read it, and previews it on the current workspace: what it breaks (definitely or possibly), what is within it, and which rules already limit the same thing. Nothing is stored until you add it or try it on a branch.</p></details>
+<div class="form" id="ruleform">
+<label>Template <select id="r-tpl"><option value="">(start from a template)</option></select></label>
+<label>Entity <input id="r-entity" list="r-ents" placeholder="e.g. Checkout Service"><datalist id="r-ents"></datalist></label>
+<label>Metric <input id="r-metric" placeholder="latency, error rate, cache TTL…"></label>
+<label>Bound <select id="r-bound"><option value="max">must not exceed</option><option value="below">must stay below</option><option value="min">must be at least</option><option value="above">must stay above</option><option value="budget">budget (cap)</option><option value="floor">minimum (floor)</option></select></label>
+<label>Value <input id="r-value" placeholder="300"></label>
+<label>Unit <input id="r-unit" list="r-units" placeholder="ms"><datalist id="r-units"><option>ms</option><option>s</option><option>minutes</option><option>hours</option><option>days</option><option>%</option><option>MB</option><option>GB</option><option>tokens/s</option><option>requests/s</option></datalist></label>
+<label>Region <input id="r-region" placeholder="e.g. EU"></label>
+<label>Phase <input id="r-phase" placeholder="e.g. decode"></label>
+<label>Headroom % (budget) <input id="r-headroom" placeholder="e.g. 20"></label>
+</div>
+<div id="r-out"><small>Pick a template or fill in the fields.</small></div>
+<div class="actions"><button id="r-add" disabled>Add to store</button><button id="r-try" disabled>Try on a branch</button></div>
+</details>
+<h3>Write <code>.syn</code> <small>rules, limits, figures, what-ifs and questions, checked as you type</small></h3>
+<textarea id="syn-src" spellcheck="false" style="height:9em" placeholder="rule latency(&quot;Checkout Service&quot;) &lt;= 300 ms&#10;whatif slower&#10;  claim latency(&quot;Checkout Service&quot;) = 450 ms&#10;expect whatif slower blocked"></textarea>
+<div id="syn-at" class="synat"></div>
+<div class="actions"><button id="syn-check" disabled>Check</button><button id="syn-add" disabled>Add to store</button><button id="syn-hyp" disabled title="The one-click hypotheses of What if, each a whatif that edits a demo source, with the merge gate's verdict it expects">Hypotheses as .syn</button><label><input type="checkbox" id="syn-live" checked> Live parity</label> <small id="syn-sum"></small></div>
+<ol id="syn-lines" class="synlines"></ol>
+<div id="syn-parity"></div>
+<div id="syn-out"></div>
+<div class="panel" id="rs-panel"><h3>The reasoner itself: <code>src/reason.syn</code></h3>
+<p><small>Its kernels (each decision, the inputs it reads and what it decides) and its relations (the passes the engine runs). The program in the box below overrides one kernel: a denial that never retracts, so the relation stays followed. Its <code>expect</code> reads the demo sources.</small></p>
+<div class="actions"><button id="rs-lib" disabled>Show its kernels and relations</button><small id="rs-sum"></small></div>
+<div id="rs-list"></div>
+<textarea id="rs-src" spellcheck="false" style="height:8em">program denials
+use reason
+override kernel edge(same_source, no_longer, denial_later, never_together: bool) -&gt; Judgment
+  if same_source or never_together then nothing else clash
+expect impact("Ledger DB").*.entity has ["Checkout Service"]
+</textarea>
+<div class="actions"><button id="rs-check" disabled>Check under every strategy</button></div>
+<div id="rs-out"></div></div>
+</section>
+
+<section class="card" id="s-qpu">
+<p class="kicker">How it works inside</p>
+<h2>QPU check: the same reasoning as quantum circuits</h2>
+<p class="lead">The reasoner’s decisions, compiled into quantum circuits and run on a quantum processor simulated in your browser. The answers must match the normal run exactly.</p>
+<ol class="howto">
+<li>Load the demo first.</li>
+<li>Press <b>Run QPU reasoning</b>: every reasoning pass runs both ways, and the results are compared statement by statement.</li>
+<li>Under <b>More</b>: run the whole reasoning as one GPU pipeline, or benchmark the simulator itself.</li>
+</ol>
+<details class="about"><summary>How it works</summary>
+<p>Each decision the reasoner makes, such as “do these two statements clash?”, depends on a few yes/no inputs, so it can be written as a truth table. Any truth table can be built as a quantum circuit (a Reed–Muller circuit of flips, Hadamard gates and phase gates). The simulator runs that circuit over every input combination at once and reads the table back; numbers between 0 and 1, such as confidences and path strengths, are carried as amplitudes of qubits.</p>
+<p>No quantum hardware is needed: it is a state-vector simulator. It runs on the graphics card through WebGPU when the browser has it, otherwise on the CPU. The point is a check: classical, circuit and GPU runs must give byte-for-byte the same answers, and each finding still cites its source.</p>
+<details class="about"><summary>Technical details</summary><p>The reasoner's nine decisions are kernels of <code>src/reason.syn</code>; each compiles to a fixed-polarity Reed–Muller circuit (X, H and multi-controlled phases of π, phase angles exp(k ln 2)-parameterized) whose one run over every input pattern decodes into the table the reasoner reads; confidences and path strengths are amplitudes of product states (a qubit per factor, sin² of its angle the factor). Circuits run fused on WebGPU (WGSL, f32) when the browser has it, else on the CPU (f64, the engine's actor kernels); every result is checked against an unfused f64 reference, the analytic answer and the classical reasoner. Findings cite their registers (register id, commit, source, the source's SHA-1, line, offset, length).</p></details>
+</details>
+<div id="qpu-diag"><small>Looking for WebGPU…</small></div>
+<div class="panel"><h3>Reasoning in the QPU space</h3>
+<div class="actions"><button id="qr-run" disabled>Run QPU reasoning</button><span id="qr-note"></span></div>
+<div id="qr-out"></div></div>
+<details class="more"><summary>More: the GPU pipeline, the simulator and the program's circuits</summary>
+<div class="panel"><h3>One pipeline: upload once, read back once</h3>
+<details class="about"><summary>How it works</summary><p><small>All reasoning passes as one plan that stays on the graphics card: the kernels' fused circuits (live patterns folded per kernel, DAG-scheduled into shared-memory tiles on any wires, small items packed into one workgroup), the guardrail products (per-statement parameterized circuits, multiplied with exponent tracking), rule bounds, supersession, conflicts, impact reachability (BFS levels, ping-pong) and the what-if invalidation, chained in one command encoder over ping-pong statevector buffers. The GPU returns one reasoning mask per statement; the engine checks every flag against the CPU fallback's run of the same bytes and the classical reasoner, and decodes the findings, cited to their registers.</small></p></details>
+<div class="actions"><button id="qp-run" disabled>Run the pipeline</button><label><input type="checkbox" id="qp-adaptive"> Adaptive parameters</label><span id="qp-note"></span></div>
+<div id="qp-out"></div></div>
+<div class="panel"><h3>The simulator</h3>
+<details class="about"><summary>How it works</summary><p><small>A state-vector simulator for circuits built on 2<sup>n</sup> = exp(n ln 2): phase encoding with an inverse QFT (P or Rz), an ancilla that block-encodes the scale 2<sup>−α</sup>, and the program's source circuits (each register's blades as multi-controlled phases), run as one batch. Gates are fused (single-qubit runs into one 2×2, commuting phases into one pass, low-qubit runs into shared-memory tiles); exact parameters (n, α, the ln 2 factors, register ids and rule bounds) stay apart from the floats.</small></p></details>
+<div class="actions"><button id="qpu-run" disabled>Run QPU benchmark</button><span id="qpu-note"></span></div>
+<div id="qpu-out"></div></div>
+<div class="panel" id="syn-qpu"></div>
+</details>
+</section>
+
 <section class="card" id="s-store">
+<p class="kicker">Data &amp; self-tests</p>
 <h2>Store</h2>
-<p class="lead">This browser's git repository: one compiled program per branch.</p>
-<details class="about"><summary>How it works</summary><p>A git repository (libgit2 in WebAssembly, in this browser's IndexedDB) holding one synaptic program per branch: each version of a source is analysed, compiled into one segment and committed, and its text let go. The program keeps each source's SHA-1, statement table, spans' hashes and circuits, so it reasons, answers and merges without the text; a statement not read this session shows its wording token (<code>#</code> and a hash).</p></details>
+<p class="lead">Everything you store lives in this browser, in a git repository. Nothing is uploaded.</p>
+<ol class="howto">
+<li>See your sources, commits and branches below.</li>
+<li><b>Export</b> saves the store to a file; <b>Import</b> loads it in another browser or in the command-line tool.</li>
+<li><b>Reset store</b> deletes this browser’s repository.</li>
+</ol>
+<details class="about"><summary>How it works</summary><p>The repository is real git (libgit2, compiled to WebAssembly), kept in this browser’s IndexedDB. Each branch holds one compiled program. Each stored version of a source is analyzed, compiled into one segment of that program and committed, and its text is let go: the program keeps the source’s SHA-1, its statement table, fingerprints of the spans and its circuits, so it can reason, answer and merge without the text. A statement whose text was not read in this session shows a short token (<code>#</code> and a hash) instead of its wording.</p></details>
 <div id="store"></div>
 <div class="actions"><button id="migrate" hidden title="Compile this browser's 1.x store (its sources and analyses as files) into a program, one commit per 1.x commit">Migrate the 1.x store</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
 <small id="storenote">Move the program between browsers or to a shell with <b>Export</b> and <b>Import</b> below: a new store imports it with the same git commits. <code>meaning-cli synprog export</code>, <code>meaning-cli import</code> and <code>meaning-cli ask …</code> read and write the same files.</small>
 <div class="panel" id="syn-store"></div>
 </section>
+
 <section class="card" id="s-golden">
+<p class="kicker">Data &amp; self-tests</p>
 <h2>Golden set</h2>
-<p class="lead">Check the reasoner's answers against answers worked out by hand.</p>
-<details class="about"><summary>How it works</summary><p>Questions about the demo sources with answers worked out by hand (<code>src/golden.cpp</code>; each says what its answer rests on). It runs in a reasoner of its own, so your store is not touched, and compares each answer with its golden answer: what it should be, what came back, what is missing or extra.</p></details>
+<p class="lead">A self-test: questions about the demo with answers worked out by hand, compared with what the reasoner answers.</p>
+<ol class="howto">
+<li>Press <b>Check answers against the golden set</b>.</li>
+<li>Each question shows the expected answer, what came back, and anything missing or extra. Tick <b>failures only</b> to see just the problems.</li>
+</ol>
+<details class="about"><summary>How it works</summary><p>The questions and their answers are in <code>src/golden.cpp</code>, and each says what its answer rests on. The check runs in a reasoner of its own, loaded with the demo sources, so your store is not touched.</p></details>
 <div class="actions"><button id="goldrun" disabled>Check answers against the golden set</button><label style="display:inline-flex;gap:.35em;align-items:center"><input type="checkbox" id="goldfail" style="width:auto"> failures only</label><small id="goldnote"></small></div>
 <div id="golden"></div>
 </section>
+
 <section class="card" id="s-perf">
+<p class="kicker">Data &amp; self-tests</p>
 <h2>Performance</h2>
-<p class="lead">The benchmark and a scale stress test, run in this browser.</p>
-<details class="about"><summary>How it works</summary><p>The engine runs on virtual actors in C++: every heavy pass is one fused parallel launch (the calling thread and a helper actor per worker claim chunks of the index range from one atomic counter, no locks). Cross-origin isolated pages load the threaded build (Web Workers over shared memory, SIMD), others the single-threaded one; results are identical. <span id="threads"></span></p></details>
+<p class="lead">How fast the engine runs in your browser.</p>
+<ol class="howto">
+<li><b>Run benchmark</b> times each step of the engine.</li>
+<li><b>Scale stress test</b> builds 1,000 entities and about 5,000 claims, with 10-hop dependency chains and cycles, and times reasoning over them.</li>
+</ol>
+<details class="about"><summary>How it works</summary><p>The engine is C++ compiled to WebAssembly. When the page is cross-origin isolated it uses every CPU core (Web Workers sharing memory) and SIMD; otherwise it runs on one thread. The answers are identical either way. Each heavy pass is one parallel launch: the calling thread and a helper per worker take chunks of the work from one shared atomic counter, with no locks. <span id="threads"></span></p></details>
 <div id="diag"></div>
 <div class="actions"><button id="bench" disabled>Run benchmark</button><button id="stress" disabled>Scale stress test (1,000 entities, ~5,000 claims, 10-hop chains with cycles)</button><span id="benchnote"></span></div>
 <div id="stressout"></div>
@@ -329,6 +457,15 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
     const v = el.closest('main>section');
     if (v && v.hidden) { history.pushState(null, '', '#' + v.id); show(v); }
     el.scrollIntoView(opt);
+  };
+  // Start: the example goes into Add a source and is extracted once the engine is up; Ask's example questions ask at once.
+  document.getElementById('start-example').onclick = () => {
+    const src = document.getElementById('src'), run = document.getElementById('run');
+    document.getElementById('ref').value = 'example.md'; src.value = document.getElementById('example-src').textContent;
+    reveal(src); if (!run.disabled) run.click();
+  };
+  for (const b of document.querySelectorAll('.chip.ex')) b.onclick = () => {
+    const q = document.getElementById('q'), ask = document.getElementById('ask'); q.value = b.textContent; if (!ask.disabled) ask.click();
   };
   addEventListener('hashchange', route);
   addEventListener('popstate', route);
