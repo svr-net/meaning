@@ -253,7 +253,8 @@ window.__d = {
   // The first element matching sel whose text contains has (and, with inner, that contains a match of inner).
   row(sel, has, inner) { for (const e of document.querySelectorAll(sel)) if ((!has || e.textContent.includes(has)) && (!inner || e.querySelector(inner))) return e; throw new Error('no ' + sel + ' with ' + (has || inner)); },
   // The page shows one section per menu item: open picks the menu item of the section holding sel, as a person would.
-  open(sel) { const s = this.q(sel).closest('main>section'); if (s && s.hidden) this.q('#nav a[href="#' + s.id + '"]').click(); return true; },
+  open(sel) { const e = this.q(sel), s = e.closest('main>section'); if (s && s.hidden) this.q('#nav a[href="#' + s.id + '"]').click();
+    for (let d = e.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; return true; },
   shown(sel) { const s = this.q(sel).closest('main>section'); return !s || !s.hidden; },
   // The section shown alone, or why not; and what sticks out of it or the page (a table wider than its card scrolls inside it).
   alone() { const v = [...document.querySelectorAll('main>section')].filter(s => !s.hidden); return v.length === 1 && location.hash === '#' + v[0].id ? v[0].id : v.map(s => s.id).join() + ' at ' + location.hash; },
@@ -560,6 +561,18 @@ void page_test(Browser& br, const std::string& url) {
   // The demo (the golden set's sources): nine commits over eight sources, then every reasoning panel.
   page.click("#demo");
   page.wait("document.getElementById('status').textContent === 'Demo sources stored.'", 60000, "the demo sources");
+  // Start sums up what the reasoner found, and its question box asks in Ask & query.
+  page.expect("#start-sum", {"/\\d+ statements about \\d+ entities in main:/", "open conflict", "override", "rule break", "See the reasoning"});
+  {
+    const std::string sum = page.text("#start-sum"), opt = page.js("document.querySelector('#wssel option[value=main]').textContent").s;
+    std::smatch m;
+    if (!std::regex_search(sum, m, std::regex("(\\d+) statements")) || opt.find(", " + m[1].str() + " statements") == std::string::npos)
+      fail("#start-sum does not count main's current statements: " + sum + " | " + opt);
+  }
+  page.fill("#start-q", "What depends on Ledger DB?");
+  page.click("#start-ask");
+  page.expect("#ans", {"impact", "Payment Gateway", "Checkout Service", "reproduced by impact.report"});
+  if (page.js("document.getElementById('s-ask').hidden ? 1 : 0").d != 0) fail("the Start question did not show Ask & query");
   page.expect("#changes", {"demo/arch", "source edit", "200 \xE2\x86\x92 250", "+ relation Ledger DB depends_on Checkout Service", "weight 1 \xE2\x86\x92 0.6"});
   if (std::regex_search(page.text("#changes"), std::regex("@(old|new)\\b"))) fail("#changes cites the synthetic commits of a record diff");
   page.expect("#sup", {"explicit", "Payment Gateway supersedes Legacy Billing", "update", "450 \xE2\x86\x92 250", "owner change", "Team Alpha \xE2\x86\x92 Team Beta", "superseding commit",
@@ -768,7 +781,7 @@ void page_test(Browser& br, const std::string& url) {
   if (page.text("#version") != std::string("v") + kReleaseVersion) fail("#version: " + page.text("#version"));
   page.expect("footer", {std::string(kReleaseVersion) + " (analyzer " + kAnalyzerVersion});
   // The synprog code map ships with the page: linked from the footer and the synaptic panel, served beside index.html.
-  page.expect("footer", {"Synprog code map"});
+  page.expect("footer", {"Code map"});
   if (page.js("document.getElementById('codemap-link').getAttribute('href')").s != "codemap.html") fail("#codemap-link does not point at codemap.html");
   {
     const std::string got = page.js("fetch('codemap.html').then(r => r.ok ? r.text() : 'HTTP ' + r.status).then(t => /<title>[^<]*code map/i.test(t) && /synaptic\\.cpp/.test(t) ? 'ok' : t.slice(0, 120))").s;
