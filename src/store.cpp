@@ -1753,7 +1753,8 @@ const char* store_get(const char* ref) {
 // program's compiler added them, so the reasoner answers as the program does. It begins from the knowledge image of the
 // longest prefix of the branch's runs there is (see knowledge images), adds the runs after it, and writes the image of them
 // all. Returns the reasoner's stats JSON.
-const char* store_reason_load() {
+// collect: read every table before adding any (what a load does when the shards' runs interleave).
+const char* knowledge_load(bool collect) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   reason_impl("reset", "");
   g_last_commit.clear();
@@ -1769,28 +1770,74 @@ const char* store_reason_load() {
     later.insert(d.runs[i].version);
     for (auto& e : d.runs[i].entries) shards.insert(e.shard);
   }
-  syn::Recs recs;
-  for (size_t k = 0; k < L.shards.size(); k++) {  // a shard at a time; then every table in the order its version was committed
-    if (from && !shards.count(k)) continue;
-    std::string wire;
-    syn::State st;
-    if (!read_shard(L, k, wire) || !sources_of(wire, st)) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
-    if (!syn::knowledge_records(st, recs, why, from ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
+  // Every table is added in the order its version was committed (a stable sort by its run; a version the directory does not
+  // name after every other). A table is parsed only when its turn comes, a block at a time, and let go once it is added, so
+  // the load holds the knowledge, one shard's tables and one block's parsed records, never every record at once. When the
+  // directory shows the shards' runs do not interleave (as ingest writes them: each shard takes the sources after the last),
+  // the shards are read one at a time and each one's tables added before the next is read; otherwise every table is read
+  // first and sorted.
+  auto pos_of = [&](const std::string& v) { auto p = d.pos.find(v); return p == d.pos.end() ? SIZE_MAX : p->second; };
+  std::vector<size_t> todo;
+  for (size_t k = 0; k < L.shards.size(); k++) if (!from || shards.count(k)) todo.push_back(k);
+  std::vector<size_t> lo(L.shards.size(), SIZE_MAX), hi(L.shards.size(), 0);
+  for (size_t i = from; i < d.runs.size(); i++)
+    for (auto& e : d.runs[i].entries)
+      if (e.shard < L.shards.size()) { lo[e.shard] = std::min(lo[e.shard], i); hi[e.shard] = std::max(hi[e.shard], i); }
+  bool stream = !collect;
+  for (size_t t = 1; t < todo.size() && stream; t++)
+    if (lo[todo[t - 1]] != SIZE_MAX && lo[todo[t]] != SIZE_MAX && hi[todo[t - 1]] > lo[todo[t]]) stream = false;
+  const bool sorted = L.shards.size() > 1;
+  auto by_run = [&](syn::Recs& rs) {
+    std::stable_sort(rs.begin(), rs.end(), [&](const auto& a, const auto& b) { return pos_of(a.second.first) < pos_of(b.second.first); });
+  };
+  auto add = [&](syn::Recs& rs) {
+    constexpr size_t kBlock = 256;
+    std::vector<J> js;
+    for (size_t b = 0; b < rs.size(); b += kBlock) {
+      const size_t e = std::min(rs.size(), b + kBlock);
+      js.assign(e - b, J());
+      actor::parallel_for(e - b, 16, [&](size_t x, size_t y) {
+        for (size_t i = x; i < y; i++) { { Parser p(rs[b + i].first); js[i] = p.all(); } std::string().swap(rs[b + i].first); }
+      });
+      for (size_t i = b; i < e; i++) if (js[i - b].t == 'o') add_record(g_kb, js[i - b], rs[i].second.first, (long)rs[i].second.second);
+      g_last_commit = rs[e - 1].second.first;
+    }
+    syn::Recs().swap(rs);
+  };
+  syn::Recs recs, unnamed;  // unnamed: the tables of versions the directory does not name, added after every other
+  size_t added = 0;          // streaming: the run of the last table added
+  for (size_t k : todo) {
+    syn::Recs mine;
+    {
+      std::string wire;
+      syn::State st;
+      if (!read_shard(L, k, wire) || !sources_of(wire, st)) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
+      if (!syn::knowledge_records(st, mine, why, from ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
+    }
+    if (!stream) { for (auto& r : mine) recs.push_back(std::move(r)); continue; }
+    if (sorted) {
+      by_run(mine);
+      size_t n = mine.size();
+      while (n && pos_of(mine[n - 1].second.first) == SIZE_MAX) n--;
+      for (size_t i = n; i < mine.size(); i++) unnamed.push_back(std::move(mine[i]));
+      mine.resize(n);
+      // The directory said the shards' runs do not interleave; should a table say otherwise, load again reading every table first.
+      if (n && pos_of(mine[0].second.first) < added) return knowledge_load(true);
+      if (n) added = pos_of(mine[n - 1].second.first);
+    }
+    add(mine);
   }
-  if (L.shards.size() > 1)
-    std::stable_sort(recs.begin(), recs.end(), [&](const auto& a, const auto& b) {
-      auto pa = d.pos.find(a.second.first), pb = d.pos.find(b.second.first);
-      return (pa == d.pos.end() ? SIZE_MAX : pa->second) < (pb == d.pos.end() ? SIZE_MAX : pb->second);
-    });
-  std::vector<J> js(recs.size());
-  actor::parallel_for(recs.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Parser p(recs[i].first); js[i] = p.all(); } });
-  for (size_t i = 0; i < recs.size(); i++) if (js[i].t == 'o') add_record(g_kb, js[i], recs[i].second.first, (long)recs[i].second.second);
-  if (!recs.empty()) g_last_commit = recs.back().second.first;
+  if (!stream) {
+    if (sorted) by_run(recs);
+    add(recs);
+  }
+  add(unnamed);
   g_kb_image_loads += from > 0;
   if (from < d.runs.size()) kb_image_save(d, g_last_commit);
   g_known_branch = g_branch;
   return ret(reason_impl("stats", ""));
 }
+const char* store_reason_load() { return knowledge_load(false); }
 
 // Iterator over every source's latest register (register_json, without its table, with its number of versions), by ref. Pull
 // with store_next() until NULL.
