@@ -6,6 +6,7 @@ using reason_test::Steps;
 using reason_test::run;
 using reason_test::re;
 using reason_test::an;
+using reason_test::ing;
 using reason_test::field;
 using reason_test::operator+;
 
@@ -583,7 +584,7 @@ TEST("syn: edit at a cursor: the word's hover, where it is defined, and the comp
   EQS(S(edit_at(kEdited, 10, 22), "hover"), "*Latency of Checkout Service must not exceed 200 ms.* · replaces line 4");
   EQ(at(edit_at(kEdited, 1, 0), "hover"), "'`program NAME [@ WORKSPACE]`: the program\\'s name (one per source), and the workspace its statements go to (main by default).'");
   // Completions: what fits where the cursor is.
-  EQ(labels(edit_at("program p\n\n", 2, 0)), "['program', 'workspace', 'date', 'entity', 'rule', 'budget', 'floor', 'claim', 'decide', 'text', 'whatif', 'ask', 'expect']");
+  EQ(labels(edit_at("program p\n\n", 2, 0)), "['program', 'workspace', 'date', 'use', 'entity', 'rule', 'budget', 'floor', 'claim', 'decide', 'text', 'whatif', 'ask', 'expect']");
   EQ(labels(edit_at("program p\nwhatif w\n  \n", 3, 2)), "['rule', 'budget', 'floor', 'claim', 'decide', 'drop', 'edit']");
   a = edit_at("ru", 1, 2);
   EQ(arr({labels(a), at(a, "completions.replace")}), "[['rule'], { line: 1, from: 0, to: 2 }]");
@@ -647,6 +648,537 @@ TEST("syn: check under every strategy: classical and QPU give each line the same
   // The knowledge's own caches and the reasoner's mode are as they were: the next answers are those before.
   EQS(reason_impl("impact", "Ledger DB"), before);
   EQS(reason_impl("syn.check", arg(src)), plain);
+}
+
+// ---------------------------------------------------------------- the code layer (src/syncode.cpp, step 8)
+J code_op(const std::string& op, const std::string& text, const std::string& more = "") { return parse(reason_impl(op, "{\"text\":" + quote(text) + more + "}")); }
+J run_expr(const std::string& text, const std::string& expr) { return code_op("syn.run", text, ",\"expr\":" + quote(expr)); }
+// The first problem syn_parse reports, with the text of the token it is at.
+std::string problem(const std::string& text) {
+  const SynProgram P = syn_parse(text);
+  if (P.issues.empty()) return "";
+  const SynIssue& i = P.issues[0];
+  return std::to_string(i.line) + ": " + i.msg + (i.tb > i.ta ? " @" + text.substr(i.ta, i.tb - i.ta) : "");
+}
+
+TEST("syn code: enum, type, fn and kernel declarations sit beside the knowledge; a kernel compiles to a table over its input bits and a Reed–Muller circuit") {
+  const std::string src =
+      "program lights\n"
+      "entity cs \"Checkout Service\"\n"
+      "rule latency(cs) <= 300 ms\n"
+      "\n"
+      "enum Light = red | amber | green   # three values in two bits: code 3 is outside the domain\n"
+      "# a comment between declarations\n"
+      "kernel go(light: Light, emergency: bool) -> bool\n"
+      "  if emergency then return false\n"
+      "\n"
+      "  light == green\n";
+  const J c = code_op("syn.compile", src);
+  EQ(at(c, "ok"), "true");
+  EQ(at(c, "issues"), "[]");
+  EQN(at(c, "statements").a.size(), 1);  // the rule: code lines state no knowledge
+  EQ(at(c, "code.enums"), "[{name: 'Light', line: 5, values: ['red', 'amber', 'green'], bits: 2, else: null}]");
+  EQ(at(c, "code.functions.0"), "{name: 'go', kind: 'kernel', line: 7, params: [{name: 'light', type: 'Light'}, {name: 'emergency', type: 'bool'}], result: 'bool', ok: true,"
+                                " inputs: [{name: 'light', bits: 2, type: 'Light'}, {name: 'emergency', bits: 1, type: 'bool'}], outputs: [{name: '', bits: 1, type: 'bool'}], k: 3, m: 1}");
+  const J t = code_op("syn.table", src, ",\"kernel\":\"go\",\"rows\":true");
+  EQ(at(t, "table"), "[0, 0, 1, 0, 0, 0, 0, 0]");  // input bits: light in 0-1, emergency in 2; only green with no emergency goes
+  EQN(D(t, "patterns"), 8);
+  EQN(D(t, "outside"), 2);  // light code 3, with and without an emergency
+  EQN(at(t, "rows").a.size(), 6);
+  EQ(at(t, "rows.2"), "{input: 2, args: {light: 'green', emergency: false}, output: 1, result: true}");
+  EQ(at(t, "circuit"), "{qubits: 4, polarity: '0x5', monomials: 1, positive_monomials: 4}");  // light = green and not emergency: one monomial, x1·x0'·x2', once x0 and x2 are complemented
+  EQ(run_expr(src, "go(green, false)"), "{expr: 'go(green, false)', value: true, type: 'bool'}");
+  EQ(at(run_expr(src, "go(Light.green, true)"), "value"), "false");
+  // The knowledge still reads as before: the program's statement, its check, its what-ifs.
+  const J k = parse(reason_impl("syn.check", arg(src)));
+  EQ(at(k, "ok"), "true");
+}
+
+TEST("syn code: records with defaults, tuples, arrays, any, all and count, match by block and inline, if and else chains, ints and nums") {
+  const std::string src =
+      "enum Size = small | medium | large else large\n"
+      "type Box = {w: num = 1, h: num = 1, size: Size = small}\n"
+      "fn area(b: Box) -> num\n"
+      "  b.w * b.h\n"
+      "fn grade(n: int) -> Size\n"
+      "  if n < 10\n"
+      "    return small\n"
+      "  else if n < 100\n"
+      "    return medium\n"
+      "  else\n"
+      "    return large\n"
+      "fn tally(xs: [bool; 4]) -> (yes: int, no: int, all_yes: bool)\n"
+      "  (count x in xs: x, count x in xs: not x, all x in xs: x)\n"
+      "fn rank(s: Size) -> int\n"
+      "  match s\n"
+      "    small => 1\n"
+      "    medium | large => 2\n"
+      "fn rank2(s: Size) -> int\n"
+      "  let base = match s {small => 10, _ => 20}\n"
+      "  base + rank(s)\n";
+  EQS(problem(src), "");
+  EQN(D(run_expr(src, "area(Box{w: 2.5, h: 4})"), "value"), 10);
+  EQN(D(run_expr(src, "area(Box{})"), "value"), 1);
+  EQ(run_expr(src, "Box{size: large}"), "{expr: 'Box{size: large}', value: {w: 1, h: 1, size: 'large'}, type: 'Box'}");
+  EQ(arr({at(run_expr(src, "grade(5)"), "value"), at(run_expr(src, "grade(50)"), "value"), at(run_expr(src, "grade(500)"), "value")}), "['small', 'medium', 'large']");
+  EQ(run_expr(src, "tally([true, false, true, true])"), "{expr: 'tally([true, false, true, true])', value: {yes: 3, no: 1, all_yes: false}, type: '(yes: int, no: int, all_yes: bool)'}");
+  EQN(D(run_expr(src, "rank(Size.medium) + rank(small) * 10"), "value"), 12);
+  EQN(D(run_expr(src, "rank2(large)"), "value"), 22);
+  EQN(D(run_expr(src, "7 / 2"), "value"), 3);      // ints divide to an int
+  EQN(D(run_expr(src, "7.0 / 2"), "value"), 3.5);
+  EQ(at(run_expr(src, "-inf < -1 and 7 % 4 == 3"), "value"), "true");
+  EQ(at(run_expr(src, "(1, true, small)"), "value"), "[1, true, 'small']");
+  EQN(D(run_expr(src, "if any b in [Box{}, Box{w: 3}]: area(b) > 2 then 1 else 0"), "value"), 1);
+  EQS(S(run_expr(src, "'text'"), "error"), "unexpected \"'\"");  // no strings: the code reasons over finite values and numbers
+  EQS(S(run_expr(src, "[1, 2][5]"), "error"), "index 5 out of range (line 1)");
+  EQS(S(run_expr(src, "1 / 0"), "error"), "division by zero (line 1)");
+  EQS(S(run_expr(src, "rank(3)"), "error"), "rank's s is Size, not int");
+}
+
+TEST("syn code: every problem is reported at its token: unknown names, types that do not fit, a match that misses values, recursion, a body with no result, a kernel's inputs that are not finite") {
+  EQS(problem("kernel k(a: bool) -> bool\n  a and b\n"), "2: unknown name b @b");
+  EQS(problem("fn f(a: bool) -> int\n  a\n"), "2: f gives int, not bool @a");
+  EQS(problem("enum L = red | amber | green\nfn f(l: L) -> int\n  match l\n    red => 1\n"), "3: the match does not cover amber, green: add arms, or _ => V @match l");
+  EQS(problem("enum L = red | amber\nfn f(l: L) -> int\n  match l {red => 1, red => 2, _ => 3}\n"), "3: red is already matched by an arm above @red");
+  EQS(problem("fn f(n: int) -> int\n  g(n)\nfn g(n: int) -> int\n  f(n)\n"), "1: functions do not recurse, so each one returns: f -> g -> f @f");
+  EQS(problem("fn f(a: bool) -> bool\n  if a then return true\n"), "1: the body of f can end without a result: end it with return or a value @f");
+  EQS(problem("kernel k(n: int) -> bool\n  n > 3\n"), "1: a kernel's inputs are finite (bool, enums, and records and arrays of them): n is int @k");
+  EQS(problem("enum A = x | y\nenum B = x | z\nfn f() -> bool\n  let v = x\n  true\n"), "4: x is a value of A and B: write which, as A.x @x");
+  EQS(problem("fn f() -> int\n  1 $ 2\n"), "2: unexpected \"$\" @$");
+  EQS(problem("fn f() -> int\n  let a = 1\n    a\n"), "3: this line is indented under a line that opens no block @a");
+  EQS(problem("type T = {a: int}\nfn f() -> T\n  T{}\n"), "3: T.a has no default: give it @T{}");
+  EQS(problem("enum E = a | b\nenum E = c\n"), "2: type E is already declared @E");
+  EQS(problem("fn f() -> int\n  return 1\n  2\n"), "3: this line is never reached: the lines above always return @2");
+  EQS(problem("fn f(a: num, a: bool) -> num\n  a\n"), "1: parameter a is named twice @a");
+  EQS(problem("kernel k(a, b: bool) -> Missing\n  a\n"), "1: unknown type Missing: declare it with enum or type @Missing");
+  // A problem in the code leaves the knowledge lines as they are: the statement is still read, and the program is not ok.
+  const J c = code_op("syn.compile", "program p\nentity cs \"Checkout Service\"\nrule latency(cs) <= 300 ms\nfn f() -> int\n  nope\n");
+  EQN(at(c, "statements").a.size(), 1);
+  EQ(at(c, "ok"), "false");
+  EQ(at(c, "issues"), "[{line: 5, message: 'unknown name nope'}]");
+  // syn.edit (and the language server) give each at its columns, with the code's symbols and their uses.
+  const std::string src = "enum L = red | green\nkernel go(l: L) -> bool\n  l == green and stop\n";
+  const J e = parse(reason_impl("syn.edit", "{\"text\":" + quote(src) + ",\"at\":{\"line\":3,\"character\":3}}"));
+  EQ(at(e, "problems"), "[{line: 3, from: 17, to: 21, message: 'unknown name stop'}]");
+  EQ(map(at(e, "lines"), [](const J& l) { return at(l, "kind"); }), "['enum', 'kernel', 'code']");
+  EQ(map(at(e, "symbols"), [](const J& s) { return arr({at(s, "name"), at(s, "kind"), at(s, "detail"), number((double)at(s, "uses").a.size())}); }),
+     "[['L', 'enum', 'red | green', 1], ['go', 'kernel', '(l: L) -> bool', 0]]");  // go has a problem: no bits until it compiles
+  const J h = parse(reason_impl("syn.edit", "{\"text\":" + quote(src) + ",\"at\":{\"line\":3,\"character\":8}}"));
+  EQS(S(h, "at.hover"), "**value** `green` of L");
+  const J h2 = parse(reason_impl("syn.edit", "{\"text\":" + quote(src) + ",\"at\":{\"line\":2,\"character\":13}}"));
+  EQS(S(h2, "at.hover"), "**enum** `L = red | green`; used 1 time(s)");
+  EQ(at(h2, "at.definition"), "{line: 1, from: 5, to: 6}");
+}
+
+TEST("syn code: src/reason.syn, the reasoner's decisions, compiles through syn.compile; its kernels table and run as the reasoner reads them") {
+  const std::string src = qr::kReasonSyn;
+  const J c = code_op("syn.compile", src, ",\"ref\":\"src/reason.syn\"");
+  EQ(at(c, "issues"), "[]");
+  std::vector<std::string> kernels;
+  for (auto& f : at(c, "code.functions").a) if (S(f, "kind") == "kernel") kernels.push_back(S(f, "name") + "/" + jnum(D(f, "k")) + "/" + jnum(D(f, "m")));
+  EQS(join(kernels, " "), "pair/8/2 classify/12/3 status/4/2 edge/4/2 owner/3/2 delta/7/1 gate/6/1 bound/11/3 cf/8/2");
+  const J t = code_op("syn.table", src, ",\"kernel\":\"bound\"");
+  EQN(D(t, "patterns"), 2048);
+  EQN(D(t, "outside"), 0);
+  const qr::Synth& s = qr::synth(qr::defs()[qr::BOUND]);
+  EQN(D(t, "circuit.monomials"), s.terms);
+  EQN(D(t, "circuit.positive_monomials"), s.positive_terms);
+  // "must not exceed 0" against a figure above it: bounded, not held, a definite breach; a statement's denial "not over" holds
+  EQ(at(run_expr(src, "bound(le, false, eq, false, above, false)"), "value"), "{bounded: true, holds: false, definite: true}");
+  EQ(at(run_expr(src, "bound(gt, true, gt, true, equal, false)"), "value"), "{bounded: true, holds: true, definite: false}");
+  EQ(at(run_expr(src, "classify(true, true, Dim{differs: true, both_set: false}, Dim{differs: false, both_set: false}, Dim{differs: false, both_set: false},"
+                     " Dim{differs: false, both_set: false}, Dim{differs: false, both_set: false})"), "value"), "{type: 'scope_overlap', unresolved: true}");
+  EQS(S(run_expr(src, "flip(Cmp.ge)"), "value"), "lt");
+  EQ(at(run_expr(src, "interval(lt, 3)"), "value"), "{lo: '-inf', hi: 3, lo_open: false, hi_open: true}");
+}
+
+// ---------------------------------------------------------------- relations and rules (step 9)
+J query(const std::string& text, const std::string& rel = "") { return code_op("syn.query", text, rel.empty() ? "" : ",\"rel\":" + quote(rel)); }
+J rows(const J& q) { return at(q, "rows"); }
+
+TEST("syn rules: relations and rules: recursion to a fixed point, negation once a relation is complete, facts, strings, enums, functions and let in a rule's body") {
+  const std::string src =
+      "enum Light = red | amber | green\n"
+      "rel link(a: str, b: str)\n"
+      "derive link(\"a\", \"b\")   # a rule with no body states its tuple\n"
+      "derive link(\"b\", \"c\")\n"
+      "derive link(\"c\", \"a\")\n"
+      "derive link(\"c\", \"d\")\n"
+      "rel path(a: str, b: str)\n"
+      "derive path(x, y) when link(x, y)\n"
+      "derive path(x, z) when path(x, y), link(y, z)\n"
+      "rel node(n: str)\n"
+      "derive node(x) when link(x, _)\n"
+      "derive node(y) when link(b: y)        # by name: a field left out is any value\n"
+      "rel sink(n: str)\n"
+      "derive sink(x) when node(x), not link(a: x)\n"
+      "rel loop(n: str)\n"
+      "derive loop(x) when path(x, x)\n"
+      "rel lamp(at: str, light: Light, n: int)\n"
+      "derive lamp(\"a\", green, 3)\n"
+      "derive lamp(\"b\", red, 1)\n"
+      "derive lamp(\"c\", green, 0)\n"
+      "fn go(l: Light) -> bool\n"
+      "  l == green\n"
+      "rel moving(at: str, twice: int)\n"
+      "derive moving(p, t) when\n"
+      "    lamp(p, l, n)        # a line break between clauses is a comma\n"
+      "    go(l) and n > 0\n"
+      "    let t = n * 2\n";
+  const J c = code_op("syn.compile", src);
+  EQ(at(c, "issues"), "[]");
+  EQ(at(c, "code.relations.1"), "{name: 'path', line: 7, input: false, fields: [{name: 'a', type: 'str'}, {name: 'b', type: 'str'}], rules: 2}");
+  EQN(at(c, "code.rules").a.size(), 14);
+  EQN(D(c, "code.strata"), 7);  // link, path (recursive), node, sink, loop, lamp, moving
+  EQ(at(c, "code.rules.2"), "{derives: 'link', line: 5, clauses: 0, stratum: 0, ok: true}");
+  const J p = query(src, "path");
+  EQ(at(p, "ran"), "true");
+  EQN(D(p, "count"), 12);  // a, b and c reach each other and d
+  EQ(at(p, "rows.0"), "{a: 'a', b: 'a'}");
+  EQ(at(p, "rows.11"), "{a: 'c', b: 'd'}");
+  EQ(at(p, "fields"), "['a', 'b']");
+  EQ(rows(query(src, "node")), "[{n: 'a'}, {n: 'b'}, {n: 'c'}, {n: 'd'}]");
+  EQ(rows(query(src, "sink")), "[{n: 'd'}]");
+  EQ(rows(query(src, "loop")), "[{n: 'a'}, {n: 'b'}, {n: 'c'}]");
+  EQ(rows(query(src, "moving")), "[{at: 'a', twice: 6}]");
+  EQ(rows(query(src, "lamp")), "[{at: 'a', light: 'green', n: 3}, {at: 'b', light: 'red', n: 1}, {at: 'c', light: 'green', n: 0}]");
+  const J all = query(src);
+  EQ(map(at(all, "relations"), [](const J& r) { return at(r, "count"); }), "[4, 12, 4, 1, 3, 3, 1]");
+  EQN(D(all, "rules"), 14);
+  OK(D(all, "rounds") >= 7);
+  EQN(D(all, "derived"), 28);
+  // A graph's cycles in time linear in its edges: components(R), each member with its part's least member; a part of one
+  // member only with an edge to itself. A rule may test it once it is complete (not c, in a later stratum).
+  const std::string cg = "rel e(a: int, b: int)\nderive e(1, 2)\nderive e(2, 1)\nderive e(3, 3)\nderive e(3, 4)\n"
+                         "rel c(member: int, component: int) = components(e)\nrel lone(n: int)\nderive lone(x) when e(_, x), not c(x, _)\n";
+  const J cc = code_op("syn.compile", cg);
+  EQ(at(cc, "issues"), "[]");
+  EQ(at(cc, "code.relations.1"), "{name: 'c', line: 6, input: false, fields: [{name: 'member', type: 'int'}, {name: 'component', type: 'int'}], rules: 0, components: 'e'}");
+  EQN(D(cc, "code.strata"), 3);
+  EQ(rows(query(cg, "c")), "[{member: 1, component: 1}, {member: 2, component: 1}, {member: 3, component: 3}]");
+  EQ(rows(query(cg, "lone")), "[{n: 4}]");
+  EQ(rows(query("rel g(a: str, b: str)\nderive g(\"b\", \"a\")\nderive g(\"a\", \"b\")\nrel ring(m: str, c: str) = components(g)\n", "ring")),
+     "[{m: 'a', c: 'a'}, {m: 'b', c: 'a'}]");  // a str part is named by its least text
+  // Strings in functions; escapes; the query of a relation the source lacks; a source with none
+  const std::string str = "fn same(a: str, b: str) -> bool\n  a == b\n";
+  EQ(at(run_expr(str, "same(\"a\", \"a\")"), "value"), "true");
+  EQ(run_expr(str, "\"say \\\"hi\\\"\\n\""), "{expr: '\"say \\\\\"hi\\\\\"\\\\n\"', value: 'say \"hi\"\\n', type: 'str'}");
+  EQS(S(query(src, "nope"), "error"), "no relation nope in the source");
+  EQS(S(query(str), "error"), "the source declares no relation: rel NAME(FIELD: TYPE, ...) and derive NAME(...) when ...");
+  // A rule may read the knowledge: the engine's relations (here an empty knowledge, so the program's own claim is all of them)
+  reason_impl("reset", "");
+  const J k = query("program deps\nentity a \"Alpha Service\"\nclaim depends_on(a, \"Beta DB\")\ninput rel relation\nrel dep(a: str, b: str)\n"
+                    "derive dep(a, b) when relation(subj: a, pred: \"depends_on\", obj: b, negation: \"\", current: true)\n", "dep");
+  EQ(rows(k), "[{a: 'Alpha Service', b: 'Beta DB'}]");
+}
+
+TEST("syn rules: every problem at its token: names a rule does not bind, a negation inside a recursion, an input as a head, fields and types that do not fit") {
+  EQS(problem("rel r(a: str)\nderive r(x)"), "2: x is not bound: a rule's names are bound by the relations before it in its body, or by let @x");
+  EQS(problem("rel s(a: str)\nrel r(a: str)\nderive s(\"x\")\nderive r(x) when s(x), not r(x)"), "4: r depends on not r, which depends on r: a negation inside a recursion has no single answer @r");
+  EQS(problem("rel r(a: str)\nderive r(x) when not r(x)"), "2: x is not bound before the not: a negated relation tests names bound before it, or _ @x");
+  EQS(problem("input rel names\nderive names(1, \"a\")"), "2: names is an input: the engine fills it, so a rule derives a relation of its own @names");
+  EQS(problem("derive nope(1)"), "1: unknown relation nope: declare it with rel NAME(FIELD: TYPE, ...) @nope");
+  EQS(problem("rel r(a: int)\nderive r(\"x\")"), "2: r.a is int, not str @\"x\"");
+  EQS(problem("input rel things"), "1: the engine gives relation, statement, names: input rel names one of them @things");
+  EQS(problem("input rel names(a: str)"), "1: the engine's names is (fact: int, entity: str): write input rel names, or its fields as they are @names");
+  EQS(problem("rel r(a: [bool; 2])"), "1: a relation's fields are bool, int, num, str or an enum: a is [bool; 2] @r");
+  EQS(problem("rel r(a: str, b: str)\nrel s(a: str)\nderive s(x) when r(x)"), "3: r has 2 fields (a, b): give each, or _, or name the ones you mean @)");
+  EQS(problem("rel r(a: str)\nderive r(b: \"x\")"), "2: r has no field b: its fields are a @b");
+  EQS(problem("rel r(a: str)\nderive r(_)"), "2: a rule's head gives each field a value, not _ @_");
+  EQS(problem("rel r(a: str)\nfn f(x: str) -> bool\n  r"), "3: r is a relation: a rule's body names it with its fields, r(...) @r");
+  EQS(problem("rel r(a: str)\nrel r(b: str)"), "2: relation r is already declared @r");
+  EQS(problem("fn f(x: str) -> str\n  \"a\\q\""), "2: unknown escape \\q: a string escapes \\\" \\\\ \\n and \\t @\\");
+  // components
+  EQS(problem("rel g(a: str, b: str)\nrel c(m: str, k: int) = components(g)"), "2: a components relation has two fields of one type: (member: T, component: T) @c");
+  EQS(problem("rel g(a: str, b: int)\nrel c(m: str, k: str) = components(g)"), "2: components reads a graph's edges, a relation of two fields of one type: g has 2 field(s) of two types @g");
+  EQS(problem("rel c(m: str, k: str) = components(nope)"), "1: unknown relation nope: components reads a declared relation of two fields @nope");
+  EQS(problem("rel g(a: int, b: int)\nrel c(m: str, k: str) = components(g)"), "2: c's fields are str, and g's int: a component's members are its graph's nodes @g");
+  EQS(problem("rel g(a: str, b: str)\nrel c(m: str, k: str) = components(g)\nderive c(\"a\", \"a\")"), "3: c is components(g): no rule derives it @c");
+  EQS(problem("rel g(a: str, b: str)\nrel c(m: str, k: str) = components(g)\nderive g(a, b) when c(a, b)"), "2: c is components(g), and g depends on c: components needs g complete before it @g");
+  EQS(problem("rel c(m: str, k: str) = rules"), "1: expected components(RELATION) after =: a relation's tuples are its rules', or a graph's components @rules");
+  // On a rule's later line, at the token
+  EQS(problem("rel r(a: str)\nrel s(a: str)\nderive s(x) when\n    r(x)\n    y == \"a\""), "5: y is not bound: a rule's names are bound by the relations before it in its body, or by let @y");
+  // The query reports them and runs nothing
+  const J q = query("rel r(a: str)\nderive r(x)\n");
+  EQ(at(q, "ran"), "false");
+  EQS(S(q, "issues.0.message"), "x is not bound: a rule's names are bound by the relations before it in its body, or by let");
+}
+
+// The reasoner's passes on a knowledge, a finding per line: from src/reason.syn's rules, and from the C++ passes.
+struct Passes {
+  std::vector<std::string> retracted, clashes, walkable, stale, stale_deps, cycles;
+  std::string order;  // the engine's: its lists in the order it gives them (retractions, clashes, stale entities, stale dependencies)
+  size_t derived = 0, rounds = 0;
+  double ms = 0;
+};
+std::string edge_at(const KB& kb, size_t i) { const Edge& e = kb.edges[i]; return std::to_string(i) + " " + e.subj + (e.neg() ? " " + e.negation + " " : " ") + e.pred + " " + e.obj; }
+void sort_all(Passes& o) { for (auto* v : {&o.retracted, &o.clashes, &o.walkable, &o.stale, &o.stale_deps, &o.cycles}) std::sort(v->begin(), v->end()); }
+Passes passes_syn(KB& kb) {
+  Passes o;
+  const code::Module& M = *qr::library().m;
+  const auto t0 = std::chrono::steady_clock::now();
+  code::Db db(M);
+  syn_fill(db, kb);
+  OK(db.run(), db.err);
+  o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  o.derived = db.derived;
+  o.rounds = db.rounds;
+  auto rows = [&](const char* r) -> const code::Rows& { return db.t[(size_t)M.find_rel(r)].rows; };
+  for (auto& r : rows("retracted")) o.retracted.push_back(edge_at(kb, (size_t)r[0]));
+  for (auto& r : rows("clashes")) o.clashes.push_back(edge_at(kb, (size_t)r[0]) + " / " + edge_at(kb, (size_t)r[1]));
+  for (auto& r : rows("walkable")) o.walkable.push_back(edge_at(kb, (size_t)r[0]));
+  for (auto& r : rows("stale")) o.stale.push_back(db.pool[(size_t)r[0]]);
+  for (auto& r : rows("stale_dependency")) { const Edge& e = kb.edges[(size_t)r[0]]; o.stale_deps.push_back("dep|" + e.id + "|" + e.source); }
+  std::map<std::string, std::set<std::string>> scc;  // a component (its least member) and its members
+  for (auto& r : rows("cycle")) scc[db.pool[(size_t)r[1]]].insert(db.pool[(size_t)r[0]]);
+  for (auto& [c, s] : scc) {
+    OK(*s.begin() == c, "a component is named by its least member: " + c);
+    o.cycles.push_back(join(std::vector<std::string>(s.begin(), s.end()), ","));
+  }
+  sort_all(o);
+  return o;
+}
+// The engine's passes: the C++ (native) or, as the engine runs them, from src/reason.syn's rules.
+Passes passes_cpp(KB& kb, bool native = true) {
+  Passes o;
+  const bool was = qr::native;
+  qr::native = native;
+  kb.d.edges.reset(); kb.d.passes.reset();
+  const auto t0 = std::chrono::steady_clock::now();
+  const EdgeJudgment& j = judged(kb);
+  const Edge* base = kb.edges.data();
+  for (const Edge* p : j.retracted) o.retracted.push_back(edge_at(kb, (size_t)(p - base)));
+  for (auto& [p, n] : j.clashes) o.clashes.push_back(edge_at(kb, (size_t)(p - base)) + " / " + edge_at(kb, (size_t)(n - base)));
+  for (size_t i = 0; i < kb.edges.size(); i++) if (walkable(kb, kb.edges[i])) o.walkable.push_back(edge_at(kb, i));
+  o.stale = supersessions(kb).stale;
+  for (auto& d : stale_deps(kb)) o.stale_deps.push_back(d.first);
+  for (auto& c : dep_cycles(kb)) o.cycles.push_back(join(c, ","));
+  o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  for (auto& r : j.retractions) o.order += edge_at(kb, (size_t)(r.older - base)) + " < " + edge_at(kb, (size_t)(r.newer - base)) + "\n";
+  o.order += join(o.clashes, "\n") + "\n" + join(o.stale, "|") + "\n" + join(o.stale_deps, "|") + "\n" + join(o.cycles, "|");
+  qr::native = was;
+  kb.d.edges.reset(); kb.d.passes.reset();
+  sort_all(o);
+  return o;
+}
+void same_passes(KB& kb, const std::string& what, size_t min_each = 0) {
+  const Passes s = passes_syn(kb), c = passes_cpp(kb), e = passes_cpp(kb, false);
+  const char* names[] = {"retracted", "clashes", "walkable", "stale", "stale_deps", "cycles"};
+  const std::vector<std::string>* a[] = {&s.retracted, &s.clashes, &s.walkable, &s.stale, &s.stale_deps, &s.cycles};
+  const std::vector<std::string>* b[] = {&c.retracted, &c.clashes, &c.walkable, &c.stale, &c.stale_deps, &c.cycles};
+  const std::vector<std::string>* g[] = {&e.retracted, &e.clashes, &e.walkable, &e.stale, &e.stale_deps, &e.cycles};
+  std::string counts;
+  for (int i = 0; i < 6; i++) {
+    EQS(join(*a[i], "\n"), join(*b[i], "\n"), what + ": " + names[i]);
+    EQS(join(*g[i], "\n"), join(*b[i], "\n"), what + ": the engine's " + names[i]);
+    if (i == 0) EQS(e.order, c.order, what + ": the engine's order");
+    if (min_each) OK(b[i]->size() >= min_each, what + ": " + names[i] + " is not exercised");
+    counts += std::string(i ? ", " : "") + std::to_string(b[i]->size()) + " " + names[i];
+  }
+  printf("  %s: %zu relations, %zu statements: %s; src/reason.syn derived %zu tuples in %zu rounds, %.2f ms; the engine's passes %.2f ms from the rules,"
+         " %.2f ms in C++\n", what.c_str(), kb.edges.size(), kb.facts.size(), counts.c_str(), s.derived, s.rounds, s.ms, e.ms, c.ms);
+}
+
+TEST("syn rules: src/reason.syn's passes (retractions and clashes, walkable relations, stale entities and dependencies, dependency cycles) find what the C++ passes find") {
+  EQ(at(code_op("syn.compile", qr::kReasonSyn), "issues"), "[]");
+  // A constructed knowledge with every case: a later "no longer" from another source retracts (and not one from the same
+  // source, nor an older one, nor one that is not current); a time tie goes to the later version; a plain denial clashes;
+  // cycles of three and of one; supersessions, one retracted; a deprecated statement.
+  KB kb;
+  auto E = [&](const char* id, const char* s, const char* p, const char* o, const char* neg, const char* src, long time, long seq, bool cur = true) {
+    Edge e;
+    e.id = id; e.subj = s; e.pred = p; e.obj = o; e.negation = neg; e.source = src; e.time = time; e.seq = seq; e.current = cur;
+    kb.edges.push_back(e);
+  };
+  E("r1", "A", "depends_on", "B", "", "s1", 10, 1);
+  E("r2", "B", "depends_on", "C", "", "s1", 10, 1);
+  E("r3", "C", "depends_on", "A", "", "s2", 11, 2);
+  E("r4", "D", "depends_on", "D", "", "s2", 11, 2);
+  E("r5", "G", "depends_on", "H", "", "s1", 10, 1);
+  E("r5", "G", "depends_on", "H", "", "s4", 12, 3);        // the same relation from the denial's own source: kept
+  E("r6", "G", "depends_on", "H", "no_longer", "s4", 20, 4);
+  E("r7", "I", "uses", "J", "", "s1", 10, 1);
+  E("r8", "I", "uses", "J", "not", "s2", 11, 2);           // a clash
+  E("r9", "K", "depends_on", "L", "", "s1", 30, 5);
+  E("r10", "K", "depends_on", "L", "no_longer", "s2", 25, 4);  // older than the relation: nothing
+  E("r11", "M", "depends_on", "N", "", "s1", 40, 5);
+  E("r12", "M", "depends_on", "N", "no_longer", "s2", 40, 6);  // the same time, a later version: a retraction
+  E("r13", "P", "depends_on", "Q", "", "s1", 10, 1);
+  E("r14", "P", "depends_on", "Q", "no_longer", "s2", 50, 7, false);  // not current: judged with nothing
+  E("r15", "R", "depends_on", "S", "", "s1", 10, 1, false);  // not current: not walked
+  E("r16", "NewDB", "supersedes", "OldDB", "", "s1", 10, 1);
+  E("r17", "A", "depends_on", "OldDB", "", "s1", 10, 1);
+  E("r18", "X2", "supersedes", "Y2", "", "s1", 10, 1);
+  E("r19", "X2", "supersedes", "Y2", "no_longer", "s3", 60, 8);  // retracted: Y2 is not stale
+  E("r20", "B", "depends_on", "Y2", "", "s1", 10, 1);
+  E("r21", "C", "depends_on", "Report Tool", "", "s2", 11, 2);
+  Fact f;
+  f.id = "f1"; f.kind = "claim"; f.status = "deprecated"; f.current = true; f.ents = {"Report Tool"};
+  kb.facts.push_back(f);
+  Fact g = f;
+  g.id = "f2"; g.current = false; g.ents = {"Gone"};
+  kb.facts.push_back(g);
+  E("r22", "D", "depends_on", "Gone", "", "s2", 11, 2);
+  same_passes(kb, "constructed", 1);
+  const Passes s = passes_syn(kb);
+  EQS(join(s.retracted, "|"), "11 M depends_on N|18 X2 supersedes Y2|4 G depends_on H");
+  EQS(join(s.clashes, "|"), "7 I uses J / 8 I not uses J");
+  EQS(join(s.stale, "|"), "OldDB|Report Tool");
+  EQS(join(s.stale_deps, "|"), "dep|r17|s1|dep|r21|s2");
+  EQS(join(s.cycles, "|"), "A,B,C|D");
+  // The demo's knowledge
+  KB demo;
+  for (auto& v : mm::demo_versions()) { Parser p(v.record); J j = p.all(); add_record(demo, j, v.commit, (long)v.time); }
+  same_passes(demo, "demo");
+  // A program's own claims join the knowledge it queries: a cycle, a supersession and a dependency on what it supersedes
+  const std::string prog = "program loop\nclaim depends_on(\"Alpha\", \"Beta\")\nclaim depends_on(\"Beta\", \"Alpha\")\nclaim supersedes(\"Gamma\", \"Delta\")\n"
+                           "claim depends_on(\"Alpha\", \"Delta\")\nclaim not uses(\"Alpha\", \"Beta\")\nclaim uses(\"Alpha\", \"Beta\")\n";
+  SynIn in;
+  in.text = prog;
+  const SynProgram P = syn_parse(prog);
+  KB with = syn_knowledge(demo, P, in, "loop.syn");
+  OK(with.edges.size() > demo.edges.size());
+  same_passes(with, "demo with a program's claims");
+  const Passes w = passes_syn(with);
+  OK(std::find(w.cycles.begin(), w.cycles.end(), "Alpha,Beta") != w.cycles.end(), join(w.cycles, "|"));
+  OK(std::find(w.stale.begin(), w.stale.end(), "Delta") != w.stale.end(), join(w.stale, "|"));
+  // FineWeb-Edu, when present: the 20 documents, a version each
+  const auto docs = read_fineweb();
+  if (docs.empty()) return;
+  KB fw;
+  for (size_t i = 0; i < docs.size(); i++) {
+    const std::string rec = analyze_impl(docs[i].first, "fineweb/" + docs[i].second);
+    Parser p(rec);
+    const J j = p.all();
+    add_record(fw, j, "F" + std::to_string(i), 1760000000 + (long)i * 86400);
+  }
+  same_passes(fw, "fineweb-edu (20)");
+}
+
+TEST("syn rules: src/reason.syn's passes at scale: 15,000 relations in rings, chains, denials and supersessions, found as the C++ passes find them") {
+  KB kb;
+  long seq = 0;
+  auto E = [&](const std::string& id, const std::string& s, const std::string& p, const std::string& o, const char* neg, const std::string& src, long time) {
+    Edge e;
+    e.id = id; e.subj = s; e.pred = p; e.obj = o; e.negation = neg; e.source = src; e.time = time; e.seq = ++seq;
+    kb.edges.push_back(e);
+  };
+  auto R = [](int r, int i) { return "R" + std::to_string(r) + "." + std::to_string(i % 5); };
+  auto C = [](int c, int i) { return "C" + std::to_string(c) + "." + std::to_string(i); };
+  for (int r = 0; r < 2000; r++) for (int i = 0; i < 5; i++) E("r" + std::to_string(r) + "." + std::to_string(i), R(r, i), "depends_on", R(r, i + 1), "", "s" + std::to_string(r % 3), 100);
+  for (int c = 0; c < 500; c++) for (int i = 0; i < 9; i++) E("c" + std::to_string(c) + "." + std::to_string(i), C(c, i), "depends_on", C(c, i + 1), "", "t", 100);
+  for (int r = 0; r < 2000; r += 7) E("n" + std::to_string(r), R(r, 0), "depends_on", R(r, 1), "no_longer", "other", 200);        // breaks the ring
+  for (int r = 3; r < 2000; r += 11) E("m" + std::to_string(r), R(r, 2), "depends_on", R(r, 3), "no_longer", "s" + std::to_string(r % 3), 200);  // its own source: kept
+  for (int r = 5; r < 2000; r += 13) E("k" + std::to_string(r), R(r, 3), "depends_on", R(r, 4), "not", "other", 200);           // a clash
+  for (int c = 0; c < 500; c += 10) E("s" + std::to_string(c), "New" + std::to_string(c), "supersedes", C(c, 5), "", "t", 100);
+  same_passes(kb, "synthetic", 1);
+}
+
+// ---------------------------------------------------------------- use reason: a program's own decisions and walks (11.2)
+// A relation and a later denial of it from another source ("no longer"): src/reason.syn's edge kernel judges it a retraction,
+// so the relation is not walked and the dependency is not in Ledger DB's impact.
+const std::string kArch = "Date: 2025-01-01\nCheckout Service depends on Ledger DB.\n";
+const std::string kArchDiff = "--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-Checkout Service depends on Ledger DB.\n+Checkout Service no longer depends on Ledger DB.\n";
+const std::string kUse = "program denials\nuse reason\n";
+// The decision: a denial never retracts, it clashes (lines 3 and 4).
+const std::string kOwnEdge = "override kernel edge(same_source, no_longer, denial_later, never_together: bool) -> Judgment\n"
+                             "  if same_source or never_together then nothing else clash\n";
+// The walk: every current positive relation, retracted or not (lines 3 and 4).
+const std::string kOwnWalk = "override rel walkable(edge: int)\nderive walkable(e) when relation(edge: e, negation: \"\", current: true)\n";
+const std::string kWalked = "expect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n";
+
+TEST("syn reason: use reason and override: every problem at its token, the library's problems at the override or the use line") {
+  EQS(problem("use reasons\n"), "1: use reads src/reason.syn, the reasoner's own declarations: use reason @reasons");
+  EQS(problem("use reason\nuse reason\n"), "2: use reason is written on line 1 @use");
+  EQS(problem(kOwnEdge), "1: override replaces one of src/reason.syn's declarations: write use reason first @edge");
+  EQS(problem("use reason\nkernel edge(a: bool) -> bool\n  a\n"), "2: edge is declared by src/reason.syn (use reason): write override kernel edge to replace it @edge");
+  EQS(problem("use reason\nrel walkable(edge: int)\n"), "2: walkable is declared by src/reason.syn (use reason): write override rel walkable to replace it @walkable");
+  EQS(problem("use reason\noverride kernel nope(a: bool) -> bool\n  a\n"), "2: src/reason.syn declares no kernel nope: there is nothing to override (declare it without override) @nope");
+  EQS(problem("use reason\noverride fn edge(a: bool) -> bool\n  a\n"), "2: edge is a kernel in src/reason.syn: write override kernel edge @edge");
+  EQS(problem("use reason\noverride rel relation(edge: int)\n"), "2: relation is the knowledge's input: the engine fills it, so a program reads it as src/reason.syn declares it @relation");
+  EQS(problem("use reason\ninput rel names\n"), "2: names is declared by src/reason.syn (use reason): the knowledge's input, a program reads it as declared @names");
+  EQS(problem("use reason\noverride derive walkable(e) when relation(edge: e)\n"),
+      "2: a rule is not overridden: override rel NAME replaces the relation with its rules, and a derive adds a rule to it @override");
+  // A problem on one of the library's lines (its rules read walkable's edge as an int) is told at the use line, by its line there.
+  const std::string str_walk = problem("use reason\noverride rel walkable(edge: str)\nderive walkable(e) when relation(id: e)\n");
+  OK(re(str_walk, "^1: src/reason\\.syn:[0-9]+: "), str_walk);
+  // The library a program makes is checked as src/reason.syn's is: a kernel's bits, the relations the engine reads.
+  J c = code_op("syn.compile", kUse + "override kernel owner(owners_differ, sources_differ: bool) -> (change: bool, second_newer: bool)\n  (owners_differ, sources_differ)\n");
+  EQ(at(c, "issues"), "[{ line: 3, message: 'kernel owner reads 2 bits and writes 2; the reasoner gives it 3 and reads 2' }]");
+  c = code_op("syn.compile", kUse + "override rel stale_dependency(d: int)\nderive stale_dependency(d) when relation(edge: d, pred: \"depends_on\")\n");
+  EQ(at(c, "issues"), "[{ line: 3, message: 'the engine reads relation stale_dependency(edge: int), not (d: int)' }]");
+  // A library rule the override breaks: told at the use line, by the rule's line in src/reason.syn.
+  c = code_op("syn.compile", kUse + "override kernel edge(same_source, no_longer, denial_later: bool) -> Judgment\n  nothing\n");
+  OK(re(S(c, "issues.0.message"), "^src/reason\\.syn:139: "), js(at(c, "issues")));
+  EQN(D(c, "issues.0.line"), 2);
+}
+
+TEST("syn reason: use reason brings src/reason.syn into a program's scope; syn.compile lists the overrides and tells the library's declarations by their line there") {
+  const J c = code_op("syn.compile", kUse + kOwnEdge + kOwnWalk);
+  EQ(at(c, "issues"), "[]");
+  EQ(at(c, "use"), "{line: 2, overrides: [{line: 3, kind: 'kernel', name: 'edge'}, {line: 5, kind: 'rel', name: 'walkable'}]}");
+  const J fns = at(c, "code.functions");
+  const J edge = find(fns, [](const J& f) { return S(f, "name") == "edge"; }), pair = find(fns, [](const J& f) { return S(f, "name") == "pair"; });
+  EQ(arr({at(edge, "line"), at(edge, "from"), at(edge, "k"), at(edge, "m")}), "[3, null, 4, 2]");
+  EQ(arr({at(pair, "line"), at(pair, "from")}), "[13, 'src/reason.syn']");
+  const J rels = at(c, "code.relations");
+  const J walk = find(rels, [](const J& r) { return S(r, "name") == "walkable"; }), cyc = find(rels, [](const J& r) { return S(r, "name") == "cycle"; });
+  EQ(arr({at(walk, "line"), at(walk, "from"), at(walk, "rules")}), "[5, null, 1]");
+  EQ(arr({at(cyc, "from"), at(cyc, "components")}), "['src/reason.syn', 'depends']");
+  // The program's rules see the library's relations: syn.query runs them on the knowledge.
+  run({ing("arch", "c1", 1, kArch), ing("arch.diff", "c2", 2, kArchDiff)});
+  const J q0 = query(kUse, "retracted"), q1 = query(kUse + kOwnEdge, "retracted"), q2 = query(kUse + kOwnEdge, "clashes");
+  EQN(at(q0, "rows").a.size(), 1, js(q0));
+  EQN(at(q1, "rows").a.size(), 0, js(q1));
+  EQN(at(q2, "rows").a.size(), 1, js(q2));
+  // The editor: a library declaration a line names is a symbol at the use line, by its line in src/reason.syn.
+  const std::string src = kUse + kOwnWalk;
+  const J h = edit_at(src, 4, 26);  // relation
+  EQ(arr({at(h, "word"), at(h, "definition")}), "['relation', { line: 2, from: 4, to: 10 }]");
+  OK(re(S(h, "hover"), "src/reason\\.syn:132 · "), S(h, "hover"));
+  EQ(at(parse(reason_impl("syn.edit", arg(src))), "problems"), "[]");
+}
+
+TEST("syn reason: a program replaces one of the reasoner's decisions or walks for its own checks: the engine's passes run its kernels and rules; the session's are left as they are") {
+  run({ing("arch", "c1", 1, kArch), ing("arch.diff", "c2", 2, kArchDiff)});
+  const std::string before = reason_impl("impact", "Ledger DB");
+  OK(!contains(before, "Checkout Service"), before);  // retracted: not walked
+  const std::string plain = reason_impl("syn.check", arg("program denials\nexpect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n"));
+  EQ(at(parse(plain), "passed"), "1");
+  // use reason with nothing overridden: the same answers, from the program's library.
+  J k = parse(reason_impl("syn.check", arg(kUse + "expect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n")));
+  EQ(arr({at(k, "passed"), at(k, "failed"), at(k, "library.overrides")}), "[1, 0, []]");
+  for (auto& r : at(k, "library.engine").a) EQ(at(r, "program"), js(at(r, "reason_syn")), S(r, "relation"));
+  // The decision: the denial clashes; the relation is walked.
+  const auto t0 = std::chrono::steady_clock::now();
+  k = parse(reason_impl("syn.check", arg(kUse + kOwnEdge + kWalked)));
+  printf("# syn use: the program's library made in %.2f ms; the check with it %.2f ms\n", D(k, "library.ms"),
+         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  EQ(arr({at(k, "passed"), at(k, "failed"), at(k, "issues")}), "[1, 0, []]");
+  EQ(at(k, "library.overrides"), "[{line: 3, kind: 'kernel', name: 'edge', patterns: 2, of: 16}]");
+  auto engine = [](const J& k, const char* rel) { const J r = find(at(k, "library.engine"), [&](const J& x) { return S(x, "relation") == rel; }); return arr({at(r, "reason_syn"), at(r, "program")}); };
+  const J walk_edge = engine(k, "walkable");
+  EQN(D(walk_edge.a[1], ""), D(walk_edge.a[0], "") + 1, js(walk_edge));
+  EQ(engine(k, "judged"), "[1, 1]");
+  OK(re(S(k, "summary"), "; src/reason.syn with 1 override\\(s\\)\\.$"), S(k, "summary"));
+  // The walk: every current positive relation is walked, retracted or not.
+  k = parse(reason_impl("syn.check", arg(kUse + kOwnWalk + kWalked)));
+  EQ(arr({at(k, "passed"), at(k, "failed"), at(k, "library.overrides")}), "[1, 0, [{line: 3, kind: 'rel', name: 'walkable'}]]");
+  EQ(engine(k, "walkable"), js(walk_edge));
+  // A derive adds a rule to a library relation: here, what a clash denies is not walked.
+  k = parse(reason_impl("syn.check", arg(kUse + kOwnEdge + "override rel walkable(edge: int)\nderive walkable(e) when relation(edge: e, negation: \"\", current: true), not clashes(e, _)\n"
+                                         "expect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n")));
+  EQ(arr({at(k, "passed"), at(k, "failed")}), "[1, 0]");
+  // Under every strategy: the QPU runs the program's own circuit for the kernel it overrides, and agrees with the classical run;
+  // the GPU's tables are src/reason.syn's, so WebGPU does not run.
+  const J s = at(parse(reason_impl("syn.check", "{\"text\":" + quote(kUse + kOwnEdge + kWalked) + ",\"strategies\":true}")), "strategies");
+  EQ(map(at(s, "ran"), [](const J& r) { return arr({at(r, "name"), at(r, "passed"), at(r, "failed")}); }), "[['classical', 1, 0], ['qpu', 1, 0]]");
+  EQ(arr({at(s, "agree"), at(s, "differ"), at(s, "unavailable.0.name")}), "[true, 0, 'webgpu']");
+  EQS(S(s, "unavailable.0.why"), "the program overrides kernel edge, and the GPU's tables are src/reason.syn's: qpu runs the program's circuit");
+  // The session's knowledge, its caches and the reasoner's library are as they were.
+  EQS(reason_impl("impact", "Ledger DB"), before);
+  EQS(reason_impl("syn.check", arg("program denials\nexpect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n")), plain);
+  OK(qr::active == nullptr);
 }
 
 }  // namespace synlang_test

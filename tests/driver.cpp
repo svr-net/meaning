@@ -848,6 +848,27 @@ void page_test(Browser& br, const std::string& url) {
   }
   printf("# syn live: syn.edit %.1f ms; parity (classical, qpu) %s ms\n", page.js("window.__synEdit.ms").d, jstr(page.js("window.__synParity.ms")).c_str());
   page.expect("#syn-parity", {"Parity", "the strategies agree", "4 line(s) compared", "webgpu: the GPU's decision tables are not installed", "Classical", "QPU", "WebGPU"});
+  // src/reason.syn: its kernels and relations as the engine compiles them; a program that overrides the edge kernel, checked
+  // under every strategy (the QPU runs the program's circuit; WebGPU's tables are the built-in kernels').
+  page.click("#rs-lib");
+  page.wait("window.__reasonSyn", 30000, "src/reason.syn's declarations");
+  {
+    const J r = page.js("window.__reasonSyn");
+    std::string ks;
+    for (const J& k : r.at("kernels").a) ks += (ks.empty() ? "" : " ") + k.s;
+    if (ks != "pair/8/2 classify/12/3 status/4/2 edge/4/2 owner/3/2 delta/7/1 gate/6/1 bound/11/3 cf/8/2" || r.at("relations").a.size() != 13 || r.at("rules").d != 10)
+      fail("src/reason.syn panel: " + jstr(r));
+  }
+  page.expect("#rs-list", {"components(depends)", "walkable"});
+  page.click("#rs-check");
+  page.wait("window.__reasonSynCheck", 60000, "a program's own edge kernel checked");
+  {
+    const J r = page.js("window.__reasonSynCheck");
+    if (r.at("failed").d != 0 || r.at("passed").d != 1 || r.at("issues").d != 0 || jstr(r.at("overrides")) != "[\"kernel edge 2/16\"]" || !r.at("agree").d ||
+        jstr(r.at("ran")) != "[\"classical\",\"qpu\"]" || jstr(r.at("unavailable")) != "[\"webgpu\"]")
+      fail("src/reason.syn override check: " + jstr(r));
+  }
+  page.expect("#rs-out", {"src/reason.syn with 1 override(s)", "2 of 16 input patterns decide otherwise", "the strategies agree", "the program overrides kernel edge"});
   // Every one-click hypothesis as a whatif that edits a demo source, with the merge gate's verdict it expects: all hold.
   page.click("#syn-hyp");
   page.wait("/expects [0-9]+ passed/.test(document.getElementById('syn-out').textContent)", 60000, "the hypotheses as .syn");

@@ -1082,7 +1082,7 @@ TEST("store: long FineWeb-Edu documents: stored as one program smaller than a 1.
   rm(d); rm(e); rm(f); rm(g); rm(h);
   std::remove((x + ".synprog").c_str());
 }
-TEST("store: .syn: a program of rules stored as any source, read line by line and cited at its lines; meaning-cli syn compile, check, templates, terms and schema") {
+TEST("store: .syn: a program of rules stored as any source, read line by line and cited at its lines; meaning-cli syn compile, check, templates, terms, run, table, query and schema") {
   const std::string d = tmp("meaning-syn-"), file = d + "-checkout.syn", bad = d + "-bad.syn", cache = d + "-cache.txt";
   OK(open(d), err());
   std::map<std::string, std::string> text;
@@ -1144,6 +1144,58 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
               "2\ttyped\tvalue(Checkout Service) latency\tid=676d5364073d\tCheckout Service latency is 250 ms.\n"
               "3\tprose\t-\t-\tReport Tool is deprecated.\n3 statements: 1 exact, 1 typed, 0 partial, 1 prose\n");
   EQN(cli_({"syn", "terms"}).rc, 2);
+  // run and table: the code of a source (step 8): an expression's value and type, a kernel's rows and circuit
+  const std::string code = d + "-code.syn";
+  write_file(code, "enum Light = red | amber | green\nkernel go(light: Light, emergency: bool) -> bool\n  if emergency then return false\n  light == green\n");
+  Cli rn = cli_({"syn", "run", code, "go(green, false)"});
+  EQN(rn.rc, 0, rn.err);
+  EQS(rn.out, "true\tbool\n");
+  Cli tb = cli_({"syn", "table", code, "go"});
+  EQN(tb.rc, 0, tb.err);
+  EQS(tb.out, "0\tlight=\"red\", emergency=false\tfalse\n1\tlight=\"amber\", emergency=false\tfalse\n2\tlight=\"green\", emergency=false\ttrue\n"
+              "4\tlight=\"red\", emergency=true\tfalse\n5\tlight=\"amber\", emergency=true\tfalse\n6\tlight=\"green\", emergency=true\tfalse\n"
+              "kernel go: 3 bits in, 1 out; 8 patterns (2 outside its domain); 1 monomials at polarity 0x5 (4 with none complemented), 4 qubits\n");
+  Cli unk = cli_({"syn", "run", code, "go(blue, false)"});
+  EQN(unk.rc, 1);
+  EQS(unk.err, "unknown name blue");
+  Cli cc = cli_({"syn", "compile", code});
+  EQN(cc.rc, 0, cc.err);
+  OK(contains(cc.out, "1\tenum Light (2 bits)\n2\tkernel go(light: Light, emergency: bool) -> bool · 3 bits in, 1 out\n"), cc.out);
+  // query: a file's rules (step 9) run on the branch's knowledge, with the file's own claims among it
+  const std::string rules = d + "-rules.syn";
+  write_file(rules, "program deps\nentity a \"Alpha Service\"\nclaim depends_on(a, \"Beta DB\")\ninput rel relation\nrel dep(a: str, b: str)\n"
+                    "derive dep(a, b) when relation(subj: a, pred: \"depends_on\", obj: b, negation: \"\", current: true)\n"
+                    "rel reach(a: str, b: str)\nderive reach(a, b) when dep(a, b)\nderive reach(a, c) when reach(a, b), dep(b, c)\n");
+  Cli rc = cli_({"syn", "compile", rules});
+  EQN(rc.rc, 0, rc.err);
+  OK(contains(rc.out, "\n4\tinput rel relation(edge: int, id: str, subj: str, pred: str, obj: str, negation: str, source: str, ctx: str, time: int, seq: int, current: bool)\n"
+                      "5\trel dep(a: str, b: str) · 1 rule\n7\trel reach(a: str, b: str) · 2 rules\n"), rc.out);
+  Cli q = C({"syn", "query", rules});
+  EQN(q.rc, 0, q.err);
+  EQS(q.out, "relation\t27\ndep\t6\nreach\t14\n3 rules in 2 strata: 4 rounds, 20 tuples derived\n");  // the demo's cycle: Checkout -> Payment Gateway -> Ledger DB -> Checkout
+  Cli qd = C({"syn", "query", rules, "dep"});
+  EQN(qd.rc, 0, qd.err);
+  EQS(qd.out, "a=\"Alpha Service\"\tb=\"Beta DB\"\na=\"Archive Job\"\tb=\"Payment Gateway\"\na=\"Checkout Service\"\tb=\"Payment Gateway\"\n"
+              "a=\"Ledger DB\"\tb=\"Checkout Service\"\na=\"Payment Gateway\"\tb=\"Ledger DB\"\na=\"Report Tool\"\tb=\"Legacy Billing\"\ndep: 6 tuples\n");
+  // use reason: src/reason.syn's relations in a file's scope, one of them its own (override); the demo's dependency cycle
+  const std::string reasons = d + "-reason.syn";
+  write_file(reasons, "program walks\nuse reason\noverride rel walkable(edge: int)\nderive walkable(e) when relation(edge: e, negation: \"\", current: true)\n");
+  Cli uc = cli_({"syn", "compile", reasons});
+  EQN(uc.rc, 0, uc.err);
+  OK(contains(uc.out, "\n2\tuse reason · src/reason.syn; overrides rel walkable (line 3)\n3\trel walkable(edge: int) · 1 rule\n"), uc.out);
+  OK(!contains(uc.out, "kernel pair"), uc.out);  // the library's own declarations are not the file's
+  Cli uq = C({"syn", "query", reasons, "cycle"});
+  EQN(uq.rc, 0, uq.err);
+  EQS(uq.out, "member=\"Checkout Service\"\tcomponent=\"Checkout Service\"\nmember=\"Ledger DB\"\tcomponent=\"Checkout Service\"\n"
+              "member=\"Payment Gateway\"\tcomponent=\"Checkout Service\"\ncycle: 3 tuples\n");
+  Cli qn = C({"syn", "query", rules, "nope"});
+  EQN(qn.rc, 1);
+  EQS(qn.err, "no relation nope in the source");
+  write_file(bad, "rel r(a: str)\nderive r(x)\n");
+  Cli qb = C({"syn", "query", bad});
+  EQN(qb.rc, 1);
+  EQS(qb.err, bad + ":2: x is not bound: a rule's names are bound by the relations before it in its body, or by let");
+  EQN(C({"syn", "query"}).rc, 2);
   // emit: the file's statements as a .syn program, each line read back as the statement it states (no store is opened)
   Cli em = cli_({"syn", "emit", terms});
   EQN(em.rc, 0, em.err);

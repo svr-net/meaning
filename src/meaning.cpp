@@ -2,7 +2,11 @@
 // Build to WebAssembly with build.sh (emcc); build natively with `g++ -DMEANING_MAIN` for tests.
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <functional>
+#include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -21,7 +25,7 @@ namespace {
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
 constexpr const char* kAnalyzerVersion = "11";
 // The release (semantic versioning): shown on the page, by `meaning-cli --version` and in the README. Bump it with a release.
-constexpr const char* kReleaseVersion = "2.0.0";
+constexpr const char* kReleaseVersion = "2.1.0";
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
 constexpr int kSynprogVersion = 7;  // 7: a statement whose text is its term's canonical sentence keeps its term, and the tables frame leaves out the wording token and features it gives back; 6: the tables frames as typed columns (each statement's id, span and confidence its witness's); 5: each segment's statement tables in a frame of their own (a reader loads the circuits without them); 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 1 to 3 are still read (synaptic-compact: a lossless-full program, which kept the text, is refused)
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
@@ -1490,6 +1494,7 @@ bool historical(const std::vector<std::string>& claims, const std::vector<std::s
   return past * 2 > claims.size();
 }
 
+#include "syncode.cpp"
 #include "formats.cpp"
 
 }  // namespace
