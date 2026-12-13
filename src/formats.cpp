@@ -1299,7 +1299,7 @@ SynProgram syn_parse(const std::string& raw) {
   SynProgram P;
   SynWhatif* block = nullptr;
   int no = 0;
-  std::vector<code::Line> code_lines;  // a declaration (enum, type, fn, kernel) and the lines under it: the code layer reads them
+  std::vector<code::Line> code_lines;  // a declaration (enum, type, fn, kernel, rel, input rel, derive) and the lines under it: the code layer reads them
   bool in_code = false;
   for (size_t p = 0; p <= raw.size(); p++) {
     const size_t e = std::min(raw.find('\n', p), raw.size());
@@ -1473,7 +1473,7 @@ SynProgram syn_parse(const std::string& raw) {
       if (c.end()) { issue("expected the value to compare with"); continue; }
       x.want = trim(raw.substr(t[c.i].a, end - t[c.i].a));
       P.expects.push_back(x);
-    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect, or a declaration: enum, type, fn or kernel", 0);
+    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect, or a declaration: enum, type, fn, kernel, rel, input rel or derive", 0);
   }
   if (!code_lines.empty()) {
     auto m = std::make_shared<code::Module>(code::compile(raw, code_lines));

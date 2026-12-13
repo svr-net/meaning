@@ -51,6 +51,8 @@ struct Library {
   size_t outside[NK] = {};         // patterns outside its domain (an enum's spare code with no else), which decide 0
   std::vector<std::string> problems;
   double ms = 0;                   // compiling and tabling, once
+  bool rules = false;              // the passes' rules compiled, with the relations the engine reads (else it runs the C++ passes)
+  double retraction = -1, clash = -1;  // the Judgment values judged's rows hold
 };
 Library make_library() {
   const auto t0 = std::chrono::steady_clock::now();
@@ -70,6 +72,23 @@ Library make_library() {
     std::string err;
     if (!code::table(*L.m, L.fn[k], L.tab[k], err, &L.outside[k])) { L.problems.push_back("src/reason.syn: " + err); continue; }
     L.t[k] = L.tab[k].data();
+  }
+  // The passes (src/reason.cpp: judged, supersessions, stale_deps) read these relations, by these fields.
+  L.rules = L.m && L.m->ok();
+  const std::pair<const char*, const char*> reads[] = {{"judged", "positive,negative,judgment"}, {"supersession", "edge"}, {"stale_from", "entity,how,place"}, {"stale_dependency", "edge"}};
+  for (auto& [name, fields] : reads) {
+    const int r = L.m ? L.m->find_rel(name) : -1;
+    std::string have;
+    if (r >= 0) for (auto& f : L.m->rels[(size_t)r].fields) have += (have.empty() ? "" : ",") + f;
+    if (have != fields) { L.rules = false; L.problems.push_back(std::string("src/reason.syn: the engine reads relation ") + name + "(" + fields + ")"); }
+  }
+  if (L.m) {
+    const auto it = L.m->type_of.find("Judgment");
+    if (it != L.m->type_of.end() && L.m->types[(size_t)it->second].k == code::ENUM) {
+      const auto& vals = L.m->enums[(size_t)L.m->types[(size_t)it->second].ref].vals;
+      for (size_t i = 0; i < vals.size(); i++) { if (vals[i] == "retraction") L.retraction = (double)i; if (vals[i] == "clash") L.clash = (double)i; }
+    }
+    if (L.retraction < 0 || L.clash < 0) { L.rules = false; L.problems.push_back("src/reason.syn: the engine reads enum Judgment's retraction and clash"); }
   }
   L.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return L;
@@ -598,9 +617,10 @@ struct Derived {
   std::shared_ptr<const std::unordered_map<std::string, size_t>> current_ids;  // statement id -> its current fact
   std::shared_ptr<const EdgeJudgment> edges;  // retractions and polarity clashes among the current edges
   std::shared_ptr<const std::unordered_map<std::string, int>> mentions;  // entity -> current statements about it
+  std::shared_ptr<const code::Db> passes;  // src/reason.syn's rules on this knowledge (syn_passes): edges and statements by place
   Derived() = default;
   Derived(const Derived&) {}
-  Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); return *this; }
+  Derived& operator=(const Derived&) { guards.reset(); scan.reset(); scan_state.reset(); current_ids.reset(); edges.reset(); mentions.reset(); passes.reset(); return *this; }
   Derived(Derived&&) = default;
   Derived& operator=(Derived&&) = default;
 };
@@ -663,7 +683,7 @@ struct KB {
 // found again. Otherwise facts and edges were added or retired, or an alias pass listed the facts it renamed (renamed_fact),
 // and the conflict scan re-evaluates just the buckets they are in.
 void changed(KB& kb, bool names = true) {
-  kb.graphs.clear(); kb.d.guards.reset(); kb.d.scan.reset(); kb.d.current_ids.reset(); kb.d.edges.reset(); kb.d.mentions.reset();
+  kb.graphs.clear(); kb.d.guards.reset(); kb.d.scan.reset(); kb.d.current_ids.reset(); kb.d.edges.reset(); kb.d.mentions.reset(); kb.d.passes.reset();
   if (names) kb.d.scan_state.reset();
 }
 void retire(KB& kb, size_t i);
@@ -692,6 +712,71 @@ struct EdgeJudgment {
   std::unordered_set<const Edge*> retracted;
 };
 std::string triple(const Edge& e) { return e.subj + "\x1f" + e.pred + "\x1f" + e.obj; }
+// ---- the passes, from src/reason.syn's rules (step 10) ----
+// judged, supersessions and stale_deps read the relations src/reason.syn derives (judged; supersession and stale_from;
+// stale_dependency) from one run of its rules on the knowledge, kept until the knowledge changes (kb.d.passes: it names edges
+// and statements by their place, so it holds no pointers); under qr::native, or if the library's rules did not compile, the C++
+// passes run instead: the reference the rules are checked against (tests/synlang_test.cpp, and the native and .syn runs of
+// every probe in tests/qreason_test.cpp). A kernel the rules call decides through qr::decide, as the C++ passes' calls do (the
+// QPU's and the GPU's tables where they are in place). Cycles stay with the C++ (Tarjan, linear in the edges): src/reason.syn's
+// cycle relation finds the same components through reaches, which holds a pair for each member another reaches.
+// The engine's input relations of a program's rules (src/syncode.cpp, input_rels) from a knowledge: each relation it holds
+// (an edge, by its place), each statement (a fact, by its place) and the entities each names. need: the relations a run
+// reads (null: all); a relation the program does not declare as an input is not filled. lean: a str field no rule reads is
+// left 0 (not looked up in the pool), for a reader of derived relations only. An edge's and a statement's place make each row
+// new, so those rows skip the set's check.
+void syn_fill(code::Db& db, const KB& kb, const std::vector<char>* need = nullptr, bool lean = false) {
+  const code::Module& M = db.M;
+  auto wants = [&](const char* n) { const int r = M.find_rel(n); return r >= 0 && M.rels[(size_t)r].input && (!need || (*need)[(size_t)r]) ? r : -1; };
+  if (const int r = wants("relation"); r >= 0) {
+    std::vector<char> on = lean ? db.read(r) : std::vector<char>(M.rels[(size_t)r].fields.size(), 1);
+    auto s = [&](size_t c, const std::string& v) { return on[c] ? db.str(v) : 0.0; };
+    for (size_t i = 0; i < kb.edges.size(); i++) {
+      const Edge& e = kb.edges[i];
+      db.add(r, {(double)i, s(1, e.id), s(2, e.subj), s(3, e.pred), s(4, e.obj), s(5, e.negation), s(6, e.source), s(7, e.ctx), (double)e.time, (double)e.seq, e.current ? 1.0 : 0.0});
+    }
+  }
+  const int st = wants("statement"), nm = wants("names");
+  std::vector<char> on = st >= 0 && lean ? db.read(st) : std::vector<char>(9, 1);  // the schema's 9 fields (input_rels)
+  auto s = [&](size_t c, const std::string& v) { return on[c] ? db.str(v) : 0.0; };
+  if (st >= 0 || nm >= 0)
+    for (size_t i = 0; i < kb.facts.size(); i++) {
+      const Fact& f = kb.facts[i];
+      if (st >= 0)
+        db.add(st, {(double)i, s(1, f.id), s(2, f.kind.str()), s(3, f.modality.str()), s(4, f.status.str()), s(5, f.negation.str()), s(6, f.source.str()), s(7, f.ctx.str()),
+                    f.current ? 1.0 : 0.0});
+      if (nm >= 0) for (auto& e : f.ents) db.insert(nm, {(double)i, db.str(e)});
+    }
+}
+using KernelRef = uint32_t (*)(uint32_t);
+KernelRef kernel_ref(int k);  // a kernel's C++ reference (at the end of this file)
+// A kernel the rules call decides as the C++ passes' calls do: through qr::decide, with the kernel's reference.
+const code::KernelHook kSynDecide = [](int fi, uint32_t x, uint32_t& o) {
+  const qr::Library& L = qr::library();
+  for (int k = 0; k < qr::NK; k++)
+    if (L.fn[k] == fi) { o = qr::decide((qr::Kernel)k, x, kernel_ref(k)); return true; }
+  return false;
+};
+// The library's rules on a knowledge, run as far as the relations the engine reads need (not cycle: see above), once until the
+// knowledge changes; null under qr::native or when they cannot run.
+const code::Db* syn_passes(KB& kb) {
+  if (qr::native) return nullptr;
+  const qr::Library& L = qr::library();
+  if (!L.rules) return nullptr;
+  if (!kb.d.passes) {
+    auto db = std::make_shared<code::Db>(*L.m);
+    db->kernel = &kSynDecide;
+    std::vector<int> want;
+    for (const char* r : {"judged", "supersession", "stale_from", "stale_dependency"}) want.push_back(L.m->find_rel(r));
+    const std::vector<char> need = db->needed(want);
+    syn_fill(*db, kb, &need, true);
+    if (!db->run(want)) return nullptr;
+    db->keep_only(want);  // only the rows the passes read (and the strings they name)
+    kb.d.passes = db;
+  }
+  return kb.d.passes.get();
+}
+const code::Rows& syn_rows(const code::Db& db, const char* rel) { return db.t[(size_t)db.M.find_rel(rel)].rows; }
 // A relation and its denial (kernel EDGE): bit 0 same source, 1 the denial says "no longer", 2 the denial is the later,
 // 3 they were never current together (lifecycle only). Output: 1 a retraction, 2 a clash, 0 nothing.
 uint32_t edge_rule(uint32_t x) {
@@ -718,11 +803,28 @@ EdgeJudgment judge_edges(const std::vector<const Edge*>& edges) {
   }
   return out;
 }
+// The same, from src/reason.syn's judged: in the denials' order, then the relations', as judge_edges finds them.
+EdgeJudgment judge_edges(const KB& kb, const code::Db& db) {
+  EdgeJudgment out;
+  const qr::Library& L = qr::library();
+  std::vector<std::array<double, 3>> r;  // (negative, positive, judgment)
+  for (auto& row : syn_rows(db, "judged")) r.push_back({row[1], row[0], row[2]});
+  std::sort(r.begin(), r.end());
+  for (auto& x : r) {
+    const Edge *n = &kb.edges[(size_t)x[0]], *p = &kb.edges[(size_t)x[1]];
+    if (x[2] == L.retraction) { out.retractions.push_back({p, n}); out.retracted.insert(p); }
+    else if (x[2] == L.clash) out.clashes.push_back({p, n});
+  }
+  return out;
+}
 const EdgeJudgment& judged(KB& kb) {
   if (!kb.d.edges) {
-    std::vector<const Edge*> cur;
-    for (auto& e : kb.edges) if (e.current) cur.push_back(&e);
-    kb.d.edges = std::make_shared<EdgeJudgment>(judge_edges(cur));
+    if (const code::Db* db = syn_passes(kb)) kb.d.edges = std::make_shared<EdgeJudgment>(judge_edges(kb, *db));
+    else {
+      std::vector<const Edge*> cur;
+      for (auto& e : kb.edges) if (e.current) cur.push_back(&e);
+      kb.d.edges = std::make_shared<EdgeJudgment>(judge_edges(cur));
+    }
   }
   return *kb.d.edges;
 }
@@ -1678,6 +1780,25 @@ std::string conf_key(const Conf& c) {  // the pair, in either order (a later edi
 struct Supers { std::vector<const Edge*> edges; std::vector<std::string> stale; };
 Supers supersessions(KB& kb) {
   Supers s;
+  if (const code::Db* db = syn_passes(kb)) {  // src/reason.syn: supersession and stale_from, in the C++ pass's order
+    std::vector<size_t> at;
+    for (auto& row : syn_rows(*db, "supersession")) at.push_back((size_t)row[0]);
+    std::sort(at.begin(), at.end());
+    for (size_t i : at) s.edges.push_back(&kb.edges[i]);
+    std::map<std::string, std::array<double, 3>> first;  // an entity's first cause: (how, place, its place among the statement's entities)
+    for (auto& row : syn_rows(*db, "stale_from")) {
+      const std::string& e = db->pool[(size_t)row[0]];
+      std::array<double, 3> k = {row[1], row[2], 0};
+      if (row[1] == 1) { const auto& ents = kb.facts[(size_t)row[2]].ents; k[2] = (double)(std::find(ents.begin(), ents.end(), e) - ents.begin()); }
+      auto it = first.find(e);
+      if (it == first.end() || k < it->second) first[e] = k;
+    }
+    std::vector<std::pair<std::array<double, 3>, std::string>> order;
+    for (auto& [e, k] : first) order.push_back({k, e});
+    std::sort(order.begin(), order.end());
+    for (auto& o : order) s.stale.push_back(o.second);
+    return s;
+  }
   auto stale = [&](const std::string& e) { if (std::find(s.stale.begin(), s.stale.end(), e) == s.stale.end()) s.stale.push_back(e); };
   for (auto& e : kb.edges) if (e.pred == "supersedes" && walkable(kb, e)) { s.edges.push_back(&e); stale(e.obj); }
   for (auto& f : kb.facts) if (f.current && f.status == "deprecated") for (auto& t : f.ents) stale(t);
@@ -3228,12 +3349,20 @@ std::string invalidate(KB& kb, const std::string& target, const std::string& kin
 
 // Current dependencies on stale entities, as (key, violation JSON).
 std::vector<std::pair<std::string, std::string>> stale_deps(KB& kb, bool active_only = false) {
+  std::vector<std::pair<std::string, std::string>> out;
+  auto dep = [&](const Edge& e) {
+    out.push_back({"dep|" + e.id + "|" + e.source, "{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}"});
+  };
+  if (const code::Db* db = syn_passes(kb)) {  // src/reason.syn: stale_dependency, in the edges' order
+    std::vector<size_t> at;
+    for (auto& row : syn_rows(*db, "stale_dependency")) at.push_back((size_t)row[0]);
+    std::sort(at.begin(), at.end());
+    for (size_t i : at) if (!active_only || in_ws(kb, kb.edges[i].ctx)) dep(kb.edges[i]);
+    return out;
+  }
   auto st = supersessions(kb);
   std::set<std::string> stale(st.stale.begin(), st.stale.end());
-  std::vector<std::pair<std::string, std::string>> out;
-  for (auto& e : kb.edges)
-    if (e.pred == "depends_on" && stale.count(e.obj) && walkable(kb, e) && (!active_only || in_ws(kb, e.ctx)))
-      out.push_back({"dep|" + e.id + "|" + e.source, "{\"type\":\"depends_on_stale\",\"edge\":" + q(e.subj + " depends_on " + e.obj) + ",\"evidence\":" + ev(e) + "}"});
+  for (auto& e : kb.edges) if (e.pred == "depends_on" && stale.count(e.obj) && walkable(kb, e) && (!active_only || in_ws(kb, e.ctx))) dep(e);
   return out;
 }
 
@@ -3894,6 +4023,20 @@ std::string diff_conf_key(const Conf& c) {
 // A commit-to-commit delta (kernel DELTA): bit 0 text, 1 value, 2 polarity, 3 scope, 4 confidence (a relation's weight),
 // 5 modality, 6 status changed. Output: 1 the claim or relation was modified.
 uint32_t delta_rule(uint32_t x) { return (x & 0x7f) != 0; }
+// Each kernel's C++ reference, by kernel (the rules' calls fall back to it as the C++ passes' calls do).
+KernelRef kernel_ref(int k) {
+  switch (k) {
+    case qr::PAIR: return pair_rule;
+    case qr::CLASSIFY: return classify_rule;
+    case qr::STATUS: return status_rule;
+    case qr::EDGE: return edge_rule;
+    case qr::OWNER: return owner_rule;
+    case qr::DELTA: return delta_rule;
+    case qr::GATE: return gate_rule;
+    case qr::BOUND: return bound_rule;
+    default: return cf_rule;
+  }
+}
 std::string semantic_diff(const State& A, const State& B, bool by_source) {
   for (auto* st : {&A, &B})
     actor::parallel_for(st->facts.size(), 128, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Fact* f = st->facts[i]; if (!f->sk_ok) { f->sk = skel_of(*f); f->sk_ok = true; } } });

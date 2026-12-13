@@ -78,7 +78,7 @@ const char* kUsage =
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
     "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... [--strategies] FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema | syn lsp\n"
-    "          syn run FILE EXPR | syn table FILE KERNEL\n"
+    "          syn run FILE EXPR | syn table FILE KERNEL | syn query FILE [REL]\n"
     "          synprog export [--at V] [--shard K] [--strip] [--json] [FILE] | synprog import [FILE] | synprog inspect FILE | synprog verify FILE\n"
     "          synprog disasm [--circuits] [--raw] FILE [OUT] | synprog asm [--check] FILE [OUT] | synprog strip FILE [OUT]\n"
     "          synprog syn [--ref REF] [--all] FILE [OUT]\n"
@@ -212,6 +212,12 @@ int syn(const std::vector<std::string>& a, const std::function<std::string()>& i
       for (const J& p : f.at("params").a) ps += (ps.empty() ? "" : ", ") + p.at("name").s + ": " + p.at("type").s;
       out += n(f.at("line")) + "\t" + f.at("kind").s + " " + f.at("name").s + "(" + ps + ") -> " + f.at("result").s +
              (f.at("k").t == 'd' ? " · " + n(f.at("k")) + " bits in, " + n(f.at("m")) + " out" : "") + "\n";
+    }
+    for (const J& r : c.at("code").at("relations").a) {  // the relations: an input's fields as the engine gives them, a derived one's rules
+      std::string fs;
+      for (const J& f : r.at("fields").a) fs += (fs.empty() ? "" : ", ") + f.at("name").s + ": " + f.at("type").s;
+      out += n(r.at("line")) + "\t" + (r.at("input").d != 0 ? "input rel " : "rel ") + r.at("name").s + "(" + fs + ")" +
+             (r.at("input").d != 0 ? "" : " · " + n(r.at("rules")) + (r.at("rules").d == 1 ? " rule" : " rules")) + "\n";
     }
   }
   for (const J& i : c.at("issues").a) err += (err.empty() ? "" : "\n") + (a[1] == "-" ? std::string("-") : a[1]) + ":" + n(i.at("line")) + ": " + i.at("message").s;
@@ -548,10 +554,10 @@ std::string uri_path(const std::string& uri) {
 }
 int item_kind(const std::string& k) {  // CompletionItemKind
   return k == "keyword" ? 14 : k == "metric" ? 10 : k == "relation" ? 3 : k == "entity" ? 6 : k == "whatif" ? 3 : k == "op" ? 2 : k == "unit" ? 11 : k == "scope" ? 5
-       : k == "comparator" ? 24 : k == "source" ? 17 : k == "value" ? 12 : k == "type" ? 7 : k == "fn" || k == "kernel" ? 3 : k == "enum" ? 13 : 1;
+       : k == "comparator" ? 24 : k == "source" ? 17 : k == "value" ? 12 : k == "type" ? 7 : k == "fn" || k == "kernel" ? 3 : k == "enum" ? 13 : k == "rel" ? 22 : 1;
 }
 int symbol_kind(const std::string& k) {  // SymbolKind
-  return k == "program" ? 2 : k == "entity" ? 14 : k == "whatif" ? 12 : k == "ask" ? 24 : k == "expect" ? 17 : k == "enum" ? 10 : k == "type" ? 23 : k == "fn" || k == "kernel" ? 12 : 7;
+  return k == "program" ? 2 : k == "entity" ? 14 : k == "whatif" ? 12 : k == "ask" ? 24 : k == "expect" ? 17 : k == "enum" ? 10 : k == "type" ? 23 : k == "fn" || k == "kernel" ? 12 : k == "rel" ? 23 : 7;
 }
 std::string diag(const std::string& range, int severity, const std::string& message) {
   return "{\"range\":" + range + ",\"severity\":" + std::to_string(severity) + ",\"source\":\"syn\",\"message\":" + jquote(message) + "}";
@@ -846,6 +852,37 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
     // With --strategies, the classical and QPU strategies must agree too (WebGPU needs the page's GPU).
     const bool split = strategies && out.find("\"strategies\":{") != std::string::npos && out.find("\"agree\":true,\"compared\"") == std::string::npos;
     return out.compare(0, 9, "{\"error\":") == 0 || out.find(",\"ok\":true,") == std::string::npos || split ? 1 : 0;
+  }
+  // syn query FILE [REL]: the file's rules run on the branch's knowledge, with the file's own statements: a line per relation
+  // ("NAME<TAB>COUNT"), then the strata, rounds and tuples derived; with REL, its tuples, a line each ("FIELD=VALUE<TAB>..."),
+  // then their count. Its problems as FILE:LINE: message.
+  if (cmd == "syn" && (a.size() == 2 || a.size() == 3) && a[0] == "query") {
+    std::string text;
+    if (a[1] == "-") text = input();
+    else if (!read_file(a[1], text)) { err = "cannot read " + a[1]; return 1; }
+    const std::string ref = a[1] == "-" ? "" : a[1].compare(0, 2, "./") == 0 ? a[1].substr(2) : a[1];
+    if (!load()) return 1;
+    const std::string res = reason_impl("syn.query", "{\"text\":" + jquote(text) + ",\"ref\":" + jquote(ref) + (a.size() == 3 ? ",\"limit\":100000000,\"rel\":" + jquote(a[2]) : "") + "}");
+    Parser p(res);
+    const J r = p.all();
+    if (!p.ok || r.t != 'o' || r.at("error").t == 's') { err = r.at("error").t == 's' ? r.at("error").s : "syn.query failed"; return 1; }
+    auto n = [](const J& j) { return std::to_string((long)j.d); };
+    if (r.at("ran").d == 0) {
+      for (const J& i : r.at("issues").a) err += (err.empty() ? "" : "\n") + (a[1] == "-" ? std::string("-") : a[1]) + ":" + n(i.at("line")) + ": " + i.at("message").s;
+      return 1;
+    }
+    if (a.size() == 3) {
+      for (const J& row : r.at("rows").a) {
+        std::string l;
+        for (auto& [k, v] : row.o) l += (l.empty() ? "" : "\t") + k + "=" + jcanon(v);
+        out += l + "\n";
+      }
+      out += a[2] + ": " + n(r.at("count")) + (r.at("count").d == 1 ? " tuple\n" : " tuples\n");
+      return 0;
+    }
+    for (const J& x : r.at("relations").a) out += x.at("name").s + "\t" + n(x.at("count")) + "\n";
+    out += n(r.at("rules")) + " rules in " + n(r.at("strata")) + " strata: " + n(r.at("rounds")) + " rounds, " + n(r.at("derived")) + " tuples derived\n";
+    return 0;
   }
   if (cmd == "syn" && a.size() == 1 && a[0] == "schema") {  // the branch's knowledge typed by its structure
     if (!load()) return 1;

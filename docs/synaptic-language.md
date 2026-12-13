@@ -161,8 +161,8 @@ expect ask impact(ledger_db) has payment_gateway >= 0.6        # a golden case, 
 6. **The analyzer emits `.syn`** (done). `syn emit` writes a document as `.syn`: a typed line where a statement's term fits, a text line where none does. Format 7 stores an exact statement's term in place of its hashes, and `synprog syn` prints a program's knowledge as `.syn` without its text. Measured below.
 7. **Tooling** (done). One op, `syn.edit`, gives an editor what it shows as a program is typed. The page's `.syn` editor uses it with live parity across Classical, QPU and WebGPU, and `meaning-cli syn lsp` is a language server over it. Described below.
 8. **Code, and the reasoner's decisions written in it** (done). `.syn` declares enums, records, functions and kernels. A kernel compiles to the truth table the reasoner reads and the circuit the QPU runs. The reasoner's nine decisions are written in `src/reason.syn`, and the engine runs them. Described below.
-9. **Relations and rules** (next). Declared relations over the knowledge (statements, entities, figures, relations, scope) and rules that derive new ones: joins, comparisons, negation in strata, recursion to a fixed point, and calls to kernels. The reasoner's passes (rule violations, impact, cycles, conflicts and supersession) written as rules, each checked against the C++ pass on the demo, the golden set and FineWeb-Edu.
-10. **The engine runs the reasoner written in `.syn`**, with the C++ kept as the parity reference, and a program may add its own rules and redefine a decision for its own checks.
+9. **Relations and rules** (done). `.syn` declares relations (`rel`), reads the engine's (`input rel`: relations, statements and the entities they name) and derives new ones with rules (`derive … when …`). Rules can join, compare, negate a lower stratum, recurse to a fixed point and call kernels. The reasoner's walks are written as rules in `src/reason.syn`: retractions and clashes, walkable relations, supersessions, stale entities and dependencies, and dependency cycles. Each is checked against the C++ pass on a constructed knowledge, the demo, FineWeb-Edu and 15,172 synthetic relations. Described below.
+10. **The engine runs the reasoner written in `.syn`** (done for the walks). `judged`, `supersessions` and `stale_deps` read `src/reason.syn`'s relations, and the kernels the rules call decide through `qr::decide`. The C++ stays as the parity reference (`qr::native`). Cycles stay on the C++ (Tarjan), for the measured reason given below. A program runs its own rules on the knowledge with `syn.query`. Redefining one of the reasoner's decisions for a program's own checks is still open.
 
 ### Named blades, built (step 1b)
 
@@ -499,7 +499,7 @@ kernel gate(same_statement, both_name_attribute, same_attribute, rule_names_enti
 
 **A kernel is a table.** The input bits are the parameters' in order: a bool is 1 bit, an enum of n values is ceil(log2 n) bits, and a record or array is its parts in order. The output bits are the result's, laid out the same way. Compiling runs the body on every input pattern. An enum's spare codes read as its `else` value; without one, the pattern is outside the kernel's domain and decides 0. The table gives the circuit as every kernel's is given: a fixed-polarity Reed–Muller form, with the polarity chosen greedily.
 
-**The reasoner's decisions are written in it.** `src/reason.syn` (123 lines) holds the nine kernels: `pair`, `classify`, `status`, `edge`, `owner`, `delta`, `gate`, `bound` and `cf`. `bound` is written with the interval functions it needs (`flip`, `interval`, `below`, `disjoint`, `inside`). The build embeds the file as `src/reason_syn.h`, which make writes from it. On first use the engine compiles it and tables every kernel: 6,888 patterns in 5.7 ms.
+**The reasoner's decisions are written in it.** `src/reason.syn` holds the nine kernels in its first 123 lines: `pair`, `classify`, `status`, `edge`, `owner`, `delta`, `gate`, `bound` and `cf`. `bound` is written with the interval functions it needs (`flip`, `interval`, `below`, `disjoint`, `inside`). The build embeds the file as `src/reason_syn.h`, which make writes from it. On first use the engine compiles it and tables every kernel: 6,888 patterns in 5.7 ms.
 - **What reads the tables:** `qr::decide`, and the kernels' circuits (`qr::synth`).
 - **The C++ reference:** the `*_rule` functions stay as the reference. `qr::native` makes `decide` run them instead.
 - **The checks:** `tests/qreason_test.cpp` checks three things. Each kernel's fields are the register's, by name and width. Its table equals the reference's on every input pattern. And the whole reasoner answers every probe alike either way (every mode, workspace and proof chain), with the golden set passing both ways.
@@ -511,6 +511,94 @@ kernel gate(same_statement, both_name_attribute, same_attribute, rule_names_enti
 - **`syn.table`** `{text, kernel, rows}` gives a kernel's table, the patterns outside its domain, its circuit (qubits, polarity, monomials) and, with rows, each pattern decoded.
 - **The editor:** `syn.edit`, and so the language server and the page's editor, read code lines as the parser does. Each problem is at its token (`unknown name stop`, `the match does not cover amber, green`, `functions do not recurse, so each one returns: f -> g -> f`). Each declaration is a symbol with its uses. Hover shows a declaration's signature, a value's enum and a keyword's form. Completions offer the declared names, the enums' values and the keywords.
 - **The CLI:** `meaning-cli syn run FILE EXPR` and `syn table FILE KERNEL`.
+
+### Relations and rules, built (steps 9 and 10)
+
+A `.syn` source may declare relations and the rules that derive them, beside its code and its knowledge:
+
+```
+input rel relation                 # the engine fills it: every relation in the knowledge, by its place
+rel judged(positive: int, negative: int, judgment: Judgment)
+derive judged(p, n, edge(ps == ns, g == "no_longer", if nt != pt then nt > pt else nq > pq, false)) when
+    relation(edge: n, subj: s, pred: r, obj: o, negation: g, source: ns, time: nt, seq: nq, current: true), g != ""
+    relation(edge: p, subj: s, pred: r, obj: o, negation: "", source: ps, time: pt, seq: pq, current: true)
+rel retracted(edge: int)
+derive retracted(p) when judged(p, _, retraction)
+rel walkable(edge: int)
+derive walkable(e) when relation(edge: e, negation: "", current: true), not retracted(e)
+rel reaches(a: str, b: str)
+derive reaches(a, b) when depends(a, b)
+derive reaches(a, c) when reaches(a, b), depends(b, c)
+```
+
+**The language** (`src/syncode.cpp`):
+- **`str`:** a type, with string literals (`"no_longer"`, with the escapes `\" \\ \n \t`).
+- **`rel NAME(field: T, ...)`:** a relation, a set of tuples. Each field is a `bool`, `int`, `num`, `str` or an enum.
+- **`input rel NAME`:** one of the engine's relations. A rule reads it and no rule derives it. Its fields are the engine's:
+  - `relation(edge: int, id, subj, pred, obj, negation, source, ctx: str, time: int, seq: int, current: bool)`;
+  - `statement(fact: int, id, kind, modality, status, negation, source, ctx: str, current: bool)`;
+  - `names(fact: int, entity: str)`.
+
+  An edge and a statement are named by their place in the knowledge.
+- **`derive HEAD(args) [when CLAUSES]`:**
+  - **Clauses** are separated by commas or by continuation lines. A clause is a relation, `not` a relation, `let x = E`, or a bool condition.
+  - **Arguments** are positional or named (`subj: s`), and `_` matches any value. A name binds where it first appears and matches after that. An enum's value names that value (`judged(p, _, retraction)`).
+  - **The head** gives every field, as expressions over the names its body binds: a function's or a kernel's call (`edge(…)`), `if`, arithmetic.
+  - **A rule with no body** is a fact.
+- **Evaluation:**
+  - **Strata.** Relations are put in strata by their dependencies (Tarjan's components, dependencies first). A `not` reads a relation that a lower stratum has finished. A negation inside a recursion is an error at its atom (`r depends on not r, which depends on r: a negation inside a recursion has no single answer`).
+  - **Semi-naive runs.** Each stratum runs to its fixed point. After the first pass, a recursive rule runs again only on the tuples the last round added. A join starts from the smallest index bucket among the fields it knows.
+  - **A bound.** A run stops at 5 million tuples, with an error that says so.
+- **Checking:** every problem is shown at its token, for example:
+  - `x is not bound: a rule's names are bound by the relations before it in its body, or by let`;
+  - `names is an input: the engine fills it, so a rule derives a relation of its own`;
+  - `unknown relation nope: declare it with rel NAME(FIELD: TYPE, ...)`.
+
+  Fields, arities and types are checked as a function's arguments are.
+
+**The reasoner's walks are written in it.** `src/reason.syn` (173 lines) adds 11 relations and 13 rules over its 3 inputs, after the nine kernels:
+- **`judged`:** a current denial and a current positive relation with the same subject, predicate and object, judged by the `edge` kernel. From it come `retracted` and `clashes`.
+- **`walkable`:** a current positive relation that no denial retracts.
+- **`supersession`, `stale_from` and `stale`:** a walkable `supersedes` makes its object stale, and so does a current deprecated statement, for every entity it names. `stale_dependency` is a walkable `depends_on` whose object is stale.
+- **`depends`, `reaches` and `cycle`:** the dependency cycles. `reaches` is recursive.
+
+**What the engine runs.** `judged`, `supersessions` and `stale_deps` (`src/reason.cpp`) read `judged`, `supersession`, `stale_from` and `stale_dependency`:
+- **One run per knowledge.** All three passes read one run of the rules. It runs only the strata those four relations need, and is kept with the knowledge's other derived structures until the knowledge changes (`kb.d.passes`). It names edges and statements by place, so it holds no pointers.
+- **A lean fill.** The fill leaves out the fields no rule reads, so ids and workspaces are not interned. After the run, it keeps only the four relations' rows.
+- **Kernels.** The `edge` calls go through `qr::decide`, as the C++ pass's calls do, so the QPU's and the GPU's tables decide them where they are in place.
+- **The reference.** Under `qr::native`, or if the library's rules did not compile, the C++ passes run.
+- **Cycles stay on Tarjan's algorithm, which is linear in the edges.** The `cycle` relation finds the same components, but through `reaches`, which holds a pair for every member another one reaches. That is quadratic in a component's size: 140,800 tuples for the synthetic knowledge below.
+
+**Checked** (`tests/synlang_test.cpp`) in two ways:
+- **Every relation against the C++ pass:** retracted, clashes, walkable, stale entities, stale dependencies and cycles.
+- **The engine's own passes from the rules against the C++:** the same members, in the same order (the retractions, the clashes, the stale entities and the stale dependencies).
+
+The knowledges:
+- **A constructed one with every case:** a later "no longer" from another source retracts; one from the same source, an older one, or one not current does not; a time tie goes to the later version; a plain denial clashes; cycles of three and of one; a retracted supersession; a deprecated statement.
+- **The demo.**
+- **The demo with a program's own claims.**
+- **FineWeb-Edu (20 documents).**
+- **15,172 synthetic relations:** 2,000 rings of 5, 500 chains of 10, denials and supersessions.
+
+`tests/qreason_test.cpp` answers every probe, and the golden set, alike under `qr::native` and from `src/reason.syn`.
+
+**Measured** (one run on the build host; the engine's passes are `judged`, `walkable` for every relation, `supersessions`, `stale_deps` and the cycles, from a knowledge with no derived structures yet):
+
+| Knowledge | Relations | Statements | From the rules | In C++ |
+|---|---|---|---|---|
+| Constructed | 23 | 2 | 0.06 ms | 0.03 ms |
+| Demo | 26 | 64 | 0.09 ms | 0.02 ms |
+| Demo with a program's claims | 32 | 70 | 0.10 ms | 0.02 ms |
+| FineWeb-Edu (20) | 1 | 666 | 0.28 ms | 0.01 ms |
+| Synthetic | 15,172 | 0 | 17.32 ms | 9.79 ms |
+
+All of `src/reason.syn`'s rules on the synthetic knowledge, `cycle` included, derive 140,800 tuples in 19 rounds in 126.5 ms. Before the lean fill, the shared run and per-clause scratch buffers, the engine's passes took 60 ms there.
+
+**Tooling.**
+- **`syn.query`** `{text, rel, limit}` runs a source's rules on the knowledge, with the source's own statements added as `syn.check` adds them. It gives each relation's count, the rules, strata, rounds and tuples derived, and the fill's and the run's times. With `rel`, it also gives that relation's fields and tuples, up to `limit` (default 1,000), and whether they were cut.
+- **`syn.compile`** lists the relations (fields, input or not, rule count), the rules (stratum, clauses) and the strata.
+- **The editor:** relations are symbols with their signatures. Hover, completions (the relations, `rel`, `input rel`, `derive`, `when`, `str`) and the language server read them.
+- **The CLI:** `meaning-cli syn query FILE [REL]`. Without REL it prints a line per relation (`NAME<TAB>COUNT`) and the rules' summary; with REL, its tuples, one line each (`FIELD=VALUE<TAB>...`). `syn compile` lists each relation as `rel NAME(…) · N rules`.
 
 ### Replaying a derived program, faster (with step 5)
 
@@ -542,4 +630,6 @@ The rest of compile's time goes to: building each statement table (18%, a JSON r
 - ~~Is a hand-written statement's provenance its `.syn` file and line?~~ Yes (step 4): a citation names the program's ref and the line that states it, with that line's offset and length.
 - Do we version the predicate vocabulary with the analyzer (the `analyzer` and `schema` metas), or per program? Today the key seed is its version (1).
 - Should a typed statement whose sentence is not its text keep its term too (a budget scoped to a phase, *Checkout Service latency is 200 ms.*)? It would need the words its sentence lacks beside the term. On the demo that is 5 statements; on FineWeb-Edu, none.
-- ~~How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?~~ Step 8 makes kernels code (`kernel`), compiled to tables and circuits, and the reasoner's own nine are written that way. Steps 9 and 10 go on to relations, rules and the passes.
+- ~~How far should `.syn` go beyond knowledge, toward kernels and circuits users define themselves?~~ Step 8 makes kernels code (`kernel`), compiled to tables and circuits, and the reasoner's own nine are written that way. Steps 9 and 10 add relations and rules, and the engine runs its walks from them.
+- Should a program redefine one of the reasoner's decisions or walks for its own checks (`syn.check` with the program's kernels and rules in place of `src/reason.syn`'s)? The engine reads one library today.
+- Cycles from the rules need a component relation that is not quadratic (a built-in strongly connected components over a relation, or rules that keep one representative per component). Until then the engine keeps Tarjan.

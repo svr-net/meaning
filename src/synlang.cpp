@@ -156,7 +156,23 @@ std::string code_json(const code::Module& M) {
     fn.push_back("{\"name\":" + q(f.name) + ",\"kind\":" + q(f.kernel ? "kernel" : "fn") + ",\"line\":" + std::to_string(f.line) + ",\"params\":" + arr(ps) +
                  ",\"result\":" + q(M.name(f.ret)) + ",\"ok\":" + (f.ok ? "true" : "false") + k + "}");
   }
-  return "{\"enums\":" + arr(en) + ",\"types\":" + arr(ty) + ",\"functions\":" + arr(fn) + "}";
+  std::vector<std::string> rl, ru;
+  for (auto& r : M.rels) {
+    std::vector<std::string> fs;
+    for (size_t i = 0; i < r.fields.size(); i++) fs.push_back("{\"name\":" + q(r.fields[i]) + ",\"type\":" + q(M.name(r.types[i])) + "}");
+    int n = 0;
+    for (auto& x : M.rules) n += M.rels[x.rel].name == r.name;
+    rl.push_back("{\"name\":" + q(r.name) + ",\"line\":" + std::to_string(r.line) + ",\"input\":" + (r.input ? "true" : "false") + ",\"fields\":" + arr(fs) +
+                 ",\"rules\":" + std::to_string(n) + "}");
+  }
+  for (auto& x : M.rules) {
+    int stratum = -1;
+    for (size_t i = 0; i < M.strata.size(); i++) for (int ri : M.strata[i].rules) if (&M.rules[(size_t)ri] == &x) stratum = (int)i;
+    ru.push_back("{\"derives\":" + q(M.rels[x.rel].name) + ",\"line\":" + std::to_string(x.line) + ",\"clauses\":" + std::to_string(x.body.size()) +
+                 ",\"stratum\":" + std::to_string(stratum) + ",\"ok\":" + (x.ok ? "true" : "false") + "}");
+  }
+  return "{\"enums\":" + arr(en) + ",\"types\":" + arr(ty) + ",\"functions\":" + arr(fn) + ",\"relations\":" + arr(rl) + ",\"rules\":" + arr(ru) +
+         ",\"strata\":" + std::to_string(M.strata.size()) + "}";
 }
 // syn.run: {"text": SOURCE, "expr": "bound(le, true, gt, false, above, false)"} -> the value, run in the program's scope.
 std::string syn_run_json(const std::string& arg) {
@@ -538,6 +554,66 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
   return "{" + syn_compiled(P, ref, issues, ok) + ",\"checked\":true,\"program\":" + R.program + ",\"rules\":" + arr(R.rules) + ",\"results\":{\"whatifs\":" + arr(R.whatifs) +
          ",\"asks\":" + arr(R.asks) + ",\"expects\":" + arr(R.expects) + "},\"passed\":" + std::to_string(R.passed) + ",\"failed\":" + std::to_string(R.failed) +
          ",\"summary\":" + q(summary) + (strategies.empty() ? "" : ",\"strategies\":" + syn_strategies_json(kb, P, in, ref, strategies)) + "}";
+}
+
+
+// ---- relations and rules (step 9): a program's rules run on a knowledge
+// The knowledge a program's rules and questions see: a copy of the session's, with the program's own statements added a day
+// after its latest version, in the program's workspace (as syn.check reads it).
+KB syn_knowledge(KB& kb, const SynProgram& P, const SynIn& in, const std::string& ref) {
+  long t = 0;
+  for (auto& kv : kb.vers) for (auto& ver : kv.second) t = std::max(t, ver.time);
+  KB base = kb;
+  base.active_ws = P.workspace.empty() ? "main" : P.workspace;
+  if (P.stmts.empty()) return base;
+  const std::string raw = analyzed_for(base, in.text, ref);
+  Parser p(raw);
+  const J rec = p.all();
+  if (p.ok && rec.t == 'o') add_record(base, rec, "syn", t + 86400);
+  return base;
+}
+// syn.query: {"text": SOURCE[, "rel": NAME][, "limit": N]} -> the program's rules run on the knowledge (with its statements):
+// each relation and its count, the strata, the rounds and tuples derived; with rel, that relation's tuples (sorted, at most
+// limit, 1000 by default).
+std::string syn_query_json(KB& kb, const std::string& arg) {
+  Timer timer("syn.query");
+  SynIn in;
+  std::string err;
+  if (!syn_in(arg, in, err)) return "{\"error\":" + q(err) + "}";
+  Parser ap(arg);
+  const J a = ap.all();
+  const std::string rel = a.at("rel").t == 's' ? a.at("rel").s : "";
+  const size_t limit = a.at("limit").t == 'd' && a.at("limit").d >= 0 ? (size_t)a.at("limit").d : 1000;
+  const SynProgram P = syn_parse(in.text);
+  const std::string ref = syn_ref(in, P);
+  std::vector<SynIssue> issues = P.issues;
+  syn_validate(P, issues);
+  if (!issues.empty()) return "{" + syn_compiled(P, ref, issues, false) + ",\"ran\":false,\"summary\":" + q(std::to_string(issues.size()) + " problem(s): nothing was run.") + "}";
+  if (!P.code || P.code->rels.empty()) return "{\"error\":\"the source declares no relation: rel NAME(FIELD: TYPE, ...) and derive NAME(...) when ...\"}";
+  const code::Module& M = *P.code;
+  const int ri = rel.empty() ? -1 : M.find_rel(rel);
+  if (!rel.empty() && ri < 0) return "{\"error\":" + q("no relation " + rel + " in the source") + "}";
+  const auto t0 = std::chrono::steady_clock::now();
+  KB base = syn_knowledge(kb, P, in, ref);
+  code::Db db(M);
+  syn_fill(db, base, nullptr, ri < 0 || !M.rels[(size_t)ri].input);  // every field of an input whose rows are asked for
+  const auto t1 = std::chrono::steady_clock::now();
+  const bool ran = db.run();
+  const auto t2 = std::chrono::steady_clock::now();
+  if (!ran) return "{\"error\":" + q(db.err) + "}";
+  auto ms = [](std::chrono::steady_clock::time_point x, std::chrono::steady_clock::time_point y) { return num(std::chrono::duration<double, std::milli>(y - x).count()); };
+  std::vector<std::string> rl;
+  for (size_t r = 0; r < M.rels.size(); r++) rl.push_back("{\"name\":" + q(M.rels[r].name) + ",\"input\":" + (M.rels[r].input ? "true" : "false") + ",\"count\":" + std::to_string(db.t[r].rows.size()) + "}");
+  std::string rows;
+  if (ri >= 0) {
+    std::vector<std::string> all = db.rows_json(ri);
+    const bool cut = all.size() > limit;
+    if (cut) all.resize(limit);
+    rows = ",\"rel\":" + q(rel) + ",\"fields\":" + strs(M.rels[(size_t)ri].fields) + ",\"count\":" + std::to_string(db.t[(size_t)ri].rows.size()) + ",\"rows\":" + arr(all) +
+           ",\"truncated\":" + (cut ? "true" : "false");
+  }
+  return "{\"ref\":" + q(ref) + ",\"ran\":true,\"relations\":" + arr(rl) + ",\"rules\":" + std::to_string(M.rules.size()) + ",\"strata\":" + std::to_string(M.strata.size()) +
+         ",\"rounds\":" + std::to_string(db.rounds) + ",\"derived\":" + std::to_string(db.derived) + ",\"fill_ms\":" + ms(t0, t1) + ",\"run_ms\":" + ms(t1, t2) + rows + "}";
 }
 
 // ---------------------------------------------------------------- typed terms and structural identity (step 5)
@@ -1185,7 +1261,7 @@ struct Ed {
   const KB& kb;
   std::vector<EdSym> syms;
   std::map<std::string, size_t> ent_sym, whatif_sym;  // ID or what-if name -> its symbol
-  std::map<std::string, size_t> code_sym;             // a declared enum, type, fn or kernel -> its symbol
+  std::map<std::string, size_t> code_sym;             // a declared enum, type, fn, kernel or relation -> its symbol
   std::map<std::string, std::string> ent_by_name;      // a declared entity's name -> its ID
 };
 
@@ -1196,6 +1272,14 @@ std::string code_signature(const code::Module& M, const code::Fn& f) {
   std::string s = "(" + join(ps, ", ") + ") -> " + M.name(f.ret);
   if (f.kernel && f.ok) { const int k = code::inputs(M, f); s += " · " + std::to_string(k) + (k == 1 ? " bit in, " : " bits in, ") + std::to_string(M.width(f.ret)) + " out"; }
   return s;
+}
+// A relation's fields, as hover and the symbols show them; an input's with where it comes from.
+std::string rel_signature(const code::Module& M, const code::Rel& r) {
+  std::vector<std::string> fs;
+  for (size_t i = 0; i < r.fields.size(); i++) fs.push_back(r.fields[i] + ": " + M.name(r.types[i]));
+  int n = 0;
+  for (auto& x : M.rules) n += x.rel == M.find_rel(r.name);
+  return "(" + join(fs, ", ") + ")" + (r.input ? " · filled by the engine from the knowledge" : " · " + std::to_string(n) + (n == 1 ? " rule" : " rules"));
 }
 void symbols(Ed& d) {
   for (auto& L : d.L) {
@@ -1223,9 +1307,10 @@ void symbols(Ed& d) {
     const code::Module& M = *d.P.code;
     auto decl = [&](const std::string& name, const char* kind, const std::string& detail, int line) {
       const EdLine& L = d.L[(size_t)line - 1];
-      if (L.t.size() < 2) return;
+      const size_t at = L.t.size() > 2 && L.t[0].s == "input" ? 2 : 1;  // input rel NAME
+      if (L.t.size() <= at) return;
       d.code_sym[name] = d.syms.size();
-      d.syms.push_back({name, kind, detail, "", {line, L.t[1].a, L.t[1].b}, 0, {}});
+      d.syms.push_back({name, kind, detail, "", {line, L.t[at].a, L.t[at].b}, 0, {}});
     };
     for (auto& e : M.enums) decl(e.name, "enum", join(e.vals, " | ") + (e.other < 0 ? "" : " else " + e.vals[e.other]), e.line);
     for (auto& r : M.recs) if (!r.name.empty()) {
@@ -1234,6 +1319,7 @@ void symbols(Ed& d) {
       decl(r.name, "type", "{" + join(f, ", ") + "}", r.line);
     }
     for (auto& f : M.fns) decl(f.name, f.kernel ? "kernel" : "fn", code_signature(M, f), f.line);
+    for (auto& r : M.rels) decl(r.name, "rel", rel_signature(M, r), r.line);
     for (auto& L : d.L) {
       if (!L.code) continue;
       for (size_t i = 0; i < L.t.size(); i++) {
@@ -1315,7 +1401,7 @@ std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t
   auto word = [](const std::string& s) { return !s.empty() && !isdigit((unsigned char)s[0]) && std::all_of(s.begin(), s.end(), [](char c) { return syn_word_char((unsigned char)c); }); };
   if (L.code) {  // a code line: the declarations' names, their enums' values, the keywords
     if (pre.empty() && !L.indented) {
-      for (const char* k : {"enum", "type", "fn", "kernel"}) add(k, "keyword", "", std::string(k) + " ");
+      for (const char* k : {"enum", "type", "fn", "kernel", "rel", "input", "derive"}) add(k, "keyword", "", std::string(k) + " ");
       return out;
     }
     if (d.P.code) {
@@ -1323,8 +1409,10 @@ std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t
       for (auto& f : M.fns) add(f.name, f.kernel ? "kernel" : "fn", code_signature(M, f), f.name + "(");
       for (auto& e : M.enums) { add(e.name, "enum", join(e.vals, " | "), e.name); for (auto& v : e.vals) add(v, "value", e.name, v); }
       for (auto& r : M.recs) if (!r.name.empty()) add(r.name, "type", "record", r.name + "{");
+      for (auto& r : M.rels) add(r.name, "rel", rel_signature(M, r), r.name + "(");
     }
-    for (const char* k : {"let", "return", "if", "then", "else", "match", "and", "or", "not", "any", "all", "count", "in", "true", "false", "inf", "bool", "int", "num"})
+    for (const char* k : {"let", "return", "if", "then", "else", "match", "and", "or", "not", "any", "all", "count", "in", "true", "false", "inf", "bool", "int", "num",
+                          "str", "when", "rel"})
       add(k, "keyword", "", k);
     return out;
   }
@@ -1571,7 +1659,7 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
       auto it = k->k == 'w' ? d.code_sym.find(k->s) : d.code_sym.end();
       if (it != d.code_sym.end()) {
         const EdSym& s = d.syms[it->second];
-        hover = "**" + s.kind + "** `" + s.name + (s.kind == "fn" || s.kind == "kernel" ? "" : " = ") + s.detail + "`; used " + std::to_string(s.uses.size()) + " time(s)";
+        hover = "**" + s.kind + "** `" + s.name + (s.kind == "fn" || s.kind == "kernel" || s.kind == "rel" ? "" : " = ") + s.detail + "`; used " + std::to_string(s.uses.size()) + " time(s)";
         define(s.at);
       } else if (k->k == 'w' && P.code) {
         std::vector<std::string> of;
@@ -1583,7 +1671,11 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
             {"fn", "`fn NAME(PARAMS) -> TYPE` and its body on the lines under it: let, if, return, and the result on its last line."},
             {"kernel", "`kernel NAME(PARAMS) -> TYPE`: a decision over finite inputs; compiled, its truth table (the table the reasoner reads) and its Reed–Muller circuit."},
             {"match", "`match E {P => V, ...}`, or `match E` with `P => V` lines under it; P is values joined by |, or _."},
-            {"any", "`any X in XS: COND`: whether some element meets COND (all: every one; count: how many)."}};
+            {"any", "`any X in XS: COND`: whether some element meets COND (all: every one; count: how many)."},
+            {"rel", "`rel NAME(FIELD: TYPE, ...)`: a relation, a set of tuples of bool, int, num, str or enum fields, derived by rules."},
+            {"input", "`input rel NAME`: a relation the engine fills from the knowledge: relation (each edge), statement (each fact) or names (the entities a statement names)."},
+            {"derive", "`derive NAME(ARGS) [when CLAUSE, ...]`: a rule. A clause is a relation (its new names bind), `not` a relation, `let NAME = E` or a condition; the lines under it continue it."},
+            {"when", "`when CLAUSE, ...`: a rule's body: relations, `not` relations, `let` and conditions, read in order."}};
         if (hover.empty()) for (auto& [w, doc] : docs) if (k->s == w) hover = doc;
       }
     } else if (k) {
@@ -1658,6 +1750,7 @@ std::string syn_op(KB& kb, const std::string& op, const std::string& arg) {
   if (op == "syn.run") return syn_run_json(arg);
   if (op == "syn.table") return syn_table_json(arg);
   if (op == "syn.check") return syn_check_json(kb, arg);
+  if (op == "syn.query") return syn_query_json(kb, arg);
   if (op == "syn.terms") return syn_terms_json(arg);
   if (op == "syn.schema") return syn_schema_json(kb);
   return "{\"error\":\"unknown op\"}";

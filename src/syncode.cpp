@@ -19,15 +19,27 @@
 // EXPR: true, false, 3, 2.5, inf, names, not, and, or, == != < <= > >=, + - * / %, f(x, ...), r.field, a[i], (a, b), [a, b],
 // Type{field: v}, Enum.value, if C then A else B, any X in XS: E, all X in XS: E, count X in XS: E, match E {P => V, ...} or a
 // line ending in match E with indented P => V lines under it (P: values joined by |, or _). There are no loops but any, all and
-// count over arrays, and no recursion: every function returns. # starts a comment.
+// count over arrays, and no recursion: every function returns. # starts a comment. A str is a string ("words"; \" \\ \n \t
+// inside), compared with == and !=.
+//
+// Relations and rules (step 9): what the reasoner's passes are written in. A relation is a set of tuples; a rule derives
+// tuples from those of other relations, as in Datalog.
+//   rel NAME(FIELD: TYPE, ...)           a relation of bool, int, num, str or enum fields
+//   input rel NAME                       one the engine fills from the knowledge (input_rels: relation, statement, names)
+//   derive NAME(ARGS) [when CLAUSE, ...] a rule; the lines under it continue it, a line break between clauses a comma
+// ARGS: values by position, or FIELD: VALUE (a head gives every field). A CLAUSE is a relation, NAME(ARGS), whose names bind
+// to its fields where they are new (a name bound before, a literal or an expression must match; _ or a field left out is any
+// value), not NAME(ARGS) (no such tuple: its names bound before it), let NAME = EXPR, or a condition, any bool expression,
+// which may call functions and kernels. A rule with no when states its tuple. Rules run stratified (a relation is complete
+// before a negation reads it, so a negation inside a recursion is refused) and to a fixed point, semi-naively.
 namespace code {
 
-struct Tok { char k; std::string s; size_t a, b; };  // k: 'w' a name, 'n' a number, 'p' punctuation
+struct Tok { char k; std::string s; size_t a, b; int line = 0; };  // k: 'w' a name, 'n' a number, 's' a string, 'p' punctuation
 struct Issue { int line = 0; size_t a = 0, b = 0, ta = 0, tb = 0; std::string msg; };  // a..b the line, ta..tb the token (tb 0: the line)
 struct Line { int no; size_t a, e; };  // a line of the source: its number and bytes (from its start, indent included)
 
 bool name_char(unsigned char c) { return isalnum(c) || c == '_'; }
-bool decl_word(const std::string& w) { return w == "enum" || w == "type" || w == "fn" || w == "kernel"; }
+bool decl_word(const std::string& w) { return w == "enum" || w == "type" || w == "fn" || w == "kernel" || w == "rel" || w == "input" || w == "derive"; }
 
 // One line's tokens, up to a # comment. False (err, at: the byte) on a character the language does not use.
 bool lex(const std::string& raw, size_t p, size_t e, std::vector<Tok>& out, std::string& err, size_t& at) {
@@ -39,6 +51,18 @@ bool lex(const std::string& raw, size_t p, size_t e, std::vector<Tok>& out, std:
     if (isalpha(c) || c == '_') {
       while (i < e && name_char((unsigned char)raw[i])) i++;
       out.push_back({'w', raw.substr(a, i - a), a, i});
+    } else if (c == '"') {  // a string: \" \\ \n \t inside
+      std::string v;
+      for (i++; i < e && raw[i] != '"'; i++) {
+        if (raw[i] != '\\') { v += raw[i]; continue; }
+        if (++i >= e) break;
+        const char x = raw[i];
+        if (x != '"' && x != '\\' && x != 'n' && x != 't') { err = std::string("unknown escape \\") + x + ": a string escapes \\\" \\\\ \\n and \\t"; at = i - 1; return false; }
+        v += x == 'n' ? '\n' : x == 't' ? '\t' : x;
+      }
+      if (i >= e) { err = "a string is closed with \" on its line"; at = a; return false; }
+      i++;
+      out.push_back({'s', v, a, i});
     } else if (isdigit(c)) {
       while (i < e && isdigit((unsigned char)raw[i])) i++;
       if (i + 1 < e && raw[i] == '.' && isdigit((unsigned char)raw[i + 1])) for (i++; i < e && isdigit((unsigned char)raw[i]); i++) {}
@@ -56,7 +80,7 @@ bool lex(const std::string& raw, size_t p, size_t e, std::vector<Tok>& out, std:
 }
 
 // ---------------------------------------------------------------- the module: types, declarations, expressions
-enum Kind : uint8_t { BAD, BOOL, INT, NUM, ENUM, REC, ARR };
+enum Kind : uint8_t { BAD, BOOL, INT, NUM, ENUM, REC, ARR, STR };  // STR: a string, by its index in the strings
 struct Type { Kind k = BAD; int ref = -1, n = 0; };  // ENUM: enums[ref]; REC: recs[ref]; ARR: n of type ref
 struct Enum { std::string name; std::vector<std::string> vals; int other = -1, line = 0; };
 struct Field { std::string name; int type = 0, def = -1; };  // def: the default's expression
@@ -77,6 +101,14 @@ struct Expr {
   int line = 0;
   size_t ta = 0, tb = 0;
 };
+// Relations and rules (step 9). An argument of a rule's relation: w _ (any value) · b a name it binds (slot) · m a name bound
+// before (slot; here: earlier in the same relation) · e an expression's value (e).
+struct Arg { char k = 'w'; int slot = -1, e = -1; bool here = false; };
+struct Lit { int rel = -1; bool neg = false; std::vector<Arg> args; std::vector<int> pos; int line = 0; size_t ta = 0, tb = 0; };  // pos: per field, the arg as written (-1 none)
+struct Clause { char k = 0; Lit lit; int e = -1, slot = -1; std::string name; int line = 0; size_t ta = 0, tb = 0; };  // k: a a relation, c a condition, l let
+struct Rel { std::string name; std::vector<std::string> fields; std::vector<int> types; bool input = false; int line = 0; size_t ta = 0, tb = 0; };
+struct Rule { int rel = -1; std::vector<int> head; std::vector<Clause> body; int slots = 0, line = 0; size_t ta = 0, tb = 0; bool ok = true; };  // head: per field, its expression
+struct Stratum { std::vector<int> rels, rules; bool recursive = false; };
 struct Stmt { char k = 0; int e = -1, slot = -1, line = 0; std::string name; std::vector<int> then_, else_; size_t ta = 0, tb = 0; };  // l let, r return, i if, x the result
 struct Fn {
   std::string name;
@@ -90,7 +122,7 @@ struct Fn {
   bool ok = true;
 };
 struct Module {
-  std::vector<Type> types = {{BAD}, {BOOL}, {INT}, {NUM}};
+  std::vector<Type> types = {{BAD}, {BOOL}, {INT}, {NUM}, {STR}};
   std::vector<Enum> enums;
   std::vector<Rec> recs;
   std::vector<Fn> fns;
@@ -98,7 +130,20 @@ struct Module {
   std::vector<Stmt> st;
   std::map<std::string, int> type_of;  // a type's name -> its id
   std::map<std::string, int> fn_of;
+  std::vector<Rel> rels;
+  std::map<std::string, int> rel_of;
+  std::vector<Rule> rules;
+  std::vector<Stratum> strata;  // the rules in the order they run: each stratum's relations need only those of the strata before it
+  std::vector<std::string> strs;  // the strings the code writes: a str value is its index here (or, running rules, in their pool)
+  std::map<std::string, int> str_of;
   std::vector<Issue> issues;
+  int intern_str(const std::string& v) {
+    auto it = str_of.find(v);
+    if (it != str_of.end()) return it->second;
+    strs.push_back(v);
+    return str_of[v] = (int)strs.size() - 1;
+  }
+  int find_rel(const std::string& n) const { auto it = rel_of.find(n); return it == rel_of.end() ? -1 : it->second; }
   bool ok() const { return issues.empty(); }
   int intern(Type t) {
     for (size_t i = 0; i < types.size(); i++) if (types[i].k == t.k && types[i].ref == t.ref && types[i].n == t.n) return (int)i;
@@ -123,6 +168,7 @@ struct Module {
       case BOOL: return "bool";
       case INT: return "int";
       case NUM: return "num";
+      case STR: return "str";
       case ENUM: return enums[y.ref].name;
       case ARR: return "[" + name(y.ref) + "; " + std::to_string(y.n) + "]";
       case REC: {
@@ -162,6 +208,21 @@ struct Module {
   int find_fn(const std::string& n) const { auto it = fn_of.find(n); return it == fn_of.end() ? -1 : it->second; }
 };
 
+// The engine's input relations, by name: their fields and kinds, in order (an edge and a statement by their place in the
+// knowledge, which is unique where an id is not: a relation's id repeats in each version of its source).
+struct InputField { const char* name; Kind k; };
+struct InputRel { const char* name; std::vector<InputField> fields; };
+const std::vector<InputRel>& input_rels() {
+  static actor::Lazy<const std::vector<InputRel>> v;
+  return v([] {
+    return std::vector<InputRel>{
+        {"relation", {{"edge", INT}, {"id", STR}, {"subj", STR}, {"pred", STR}, {"obj", STR}, {"negation", STR}, {"source", STR}, {"ctx", STR}, {"time", INT}, {"seq", INT}, {"current", BOOL}}},
+        {"statement", {{"fact", INT}, {"id", STR}, {"kind", STR}, {"modality", STR}, {"status", STR}, {"negation", STR}, {"source", STR}, {"ctx", STR}, {"current", BOOL}}},
+        {"names", {{"fact", INT}, {"entity", STR}}},
+    };
+  });
+}
+
 // ---------------------------------------------------------------- the parser
 // Lines become a tree by indent; a declaration is a top-level line and the lines under it.
 struct Node { int no = 0; size_t a = 0, b = 0; std::vector<Tok> t; std::vector<Node> kids; bool bad = false; };  // a..b: the line without indent or comment; bad: it did not lex (reported)
@@ -175,30 +236,38 @@ struct Parser {
     const Node* node;
     bool end() const { return i >= t->size(); }
     const Tok* peek(size_t k = 0) const { return i + k < t->size() ? &(*t)[i + k] : nullptr; }
-    bool is(const char* s, size_t k = 0) const { const Tok* x = peek(k); return x && x->k != 'n' && x->s == s; }
+    bool is(const char* s, size_t k = 0) const { const Tok* x = peek(k); return x && (x->k == 'w' || x->k == 'p') && x->s == s; }
     bool eat(const char* s) { if (is(s)) { i++; return true; } return false; }
   };
   bool failed = false;  // the declaration being read has a problem: the first is reported, the rest of it skipped
 
-  void issue_at(const Node& n, size_t ta, size_t tb, const std::string& m) {
+  // A problem at a token; line: the token's, when a rule's lines are read as one (0: the node's).
+  void issue_at(const Node& n, size_t ta, size_t tb, const std::string& m, int line = 0) {
     if (failed) return;
     failed = true;
-    M.issues.push_back({n.no, n.a, n.b, ta, tb, m});
+    if (line && line != n.no) M.issues.push_back({line, 0, 0, ta, tb, m});
+    else M.issues.push_back({n.no, n.a, n.b, ta, tb, m});
   }
   bool fail(Cur& c, const std::string& m) {
     const Tok* x = c.peek();
-    if (x) issue_at(*c.node, x->a, x->b, m);
+    if (x) issue_at(*c.node, x->a, x->b, m, x->line);
+    else if (!c.t->empty() && c.t->back().line && c.t->back().line != c.node->no) issue_at(*c.node, c.t->back().b, c.t->back().b, m, c.t->back().line);
     else issue_at(*c.node, c.node->b, c.node->b, m);
     return false;
   }
   std::string near(const Cur& c) const { return c.end() ? "the end of the line" : "\"" + c.peek()->s + "\""; }
   int add(Expr e) { M.ex.push_back(std::move(e)); return (int)M.ex.size() - 1; }
-  Expr at(const Cur& c, size_t from, char op) const {
+  Expr at(const Cur& c, size_t from, char op) const {  // an expression's line and tokens (on its first line, if it runs over two)
     Expr e;
     e.op = op;
     e.line = c.node->no;
-    e.ta = from < c.t->size() ? (*c.t)[from].a : c.node->b;
-    e.tb = c.i > 0 && c.i - 1 < c.t->size() ? (*c.t)[c.i - 1].b : e.ta;
+    e.ta = c.node->b;
+    if (from < c.t->size()) { const Tok& f = (*c.t)[from]; e.ta = f.a; if (f.line) e.line = f.line; }
+    e.tb = e.ta;
+    if (c.i > 0 && c.i - 1 < c.t->size()) {
+      const Tok& l = (*c.t)[c.i - 1];
+      e.tb = !l.line || l.line == e.line ? l.b : (*c.t)[from].b;
+    }
     return e;
   }
 
@@ -231,11 +300,12 @@ struct Parser {
       return M.tuple(names, tys);
     }
     const Tok* w = c.peek();
-    if (!w || w->k != 'w') { fail(c, "expected a type (bool, int, num, an enum, a record, [T; N] or (T, ...)) at " + near(c)); return 0; }
+    if (!w || w->k != 'w') { fail(c, "expected a type (bool, int, num, str, an enum, a record, [T; N] or (T, ...)) at " + near(c)); return 0; }
     c.i++;
     if (w->s == "bool") return 1;
     if (w->s == "int") return 2;
     if (w->s == "num") return 3;
+    if (w->s == "str") return 4;
     auto it = M.type_of.find(w->s);
     if (it == M.type_of.end()) { c.i = from; fail(c, "unknown type " + w->s + ": declare it with enum or type"); return 0; }
     return it->second;
@@ -462,9 +532,16 @@ struct Parser {
       e.ty = t->s.find('.') == std::string::npos ? 2 : 3;
       return add(e);
     }
+    if (t->k == 's') {
+      c.i++;
+      Expr e = at(c, from, 'k');
+      e.d = M.intern_str(t->s);
+      e.ty = 4;
+      return add(e);
+    }
     if (t->k == 'w') {
       if (t->s == "match") return match(c, below);
-      static const char* reserved[] = {"if", "then", "else", "and", "or", "not", "let", "return", "in", "enum", "type", "fn", "kernel"};
+      static const char* reserved[] = {"if", "then", "else", "and", "or", "not", "let", "return", "in", "enum", "type", "fn", "kernel", "when"};
       for (const char* r : reserved) if (t->s == r) { fail(c, "expected a value, not " + t->s); return -1; }
       c.i++;
       if (t->s == "true" || t->s == "false" || t->s == "inf") {
@@ -663,11 +740,178 @@ struct Parser {
     if (!c.eat(")")) return fail(c, "expected , or ) at " + near(c));
     return true;
   }
+  // ---- relations and rules (step 9)
+  bool scalar(int t) const { const Kind k = M.types[t].k; return k == BOOL || k == INT || k == NUM || k == STR || k == ENUM; }
+  // rel NAME(FIELD: TYPE, ...), or input rel NAME [(FIELD: TYPE, ...)]: one of the engine's, its fields as the engine gives them.
+  void rel_decl(const Node& n) {
+    Cur c{&n.t, 1, &n};
+    const bool input = n.t[0].s == "input";
+    if (input && !c.eat("rel")) { fail(c, "expected rel after input: input rel NAME"); return; }
+    const Tok* nm = c.peek();
+    if (!nm || nm->k != 'w') { fail(c, "expected the relation's name"); return; }
+    c.i++;
+    if (M.rel_of.count(nm->s) || M.fn_of.count(nm->s)) { c.i--; fail(c, (M.rel_of.count(nm->s) ? "relation " : "function ") + nm->s + " is already declared"); return; }
+    if (!n.kids.empty()) { issue_at(n.kids[0], n.kids[0].a, n.kids[0].b, "a relation is declared on one line"); return; }
+    Rel r;
+    r.name = nm->s; r.input = input; r.line = n.no; r.ta = nm->a; r.tb = nm->b;
+    const InputRel* in = nullptr;
+    if (input) {
+      std::string names;
+      for (auto& x : input_rels()) { if (nm->s == x.name) in = &x; names += (names.empty() ? "" : ", ") + std::string(x.name); }
+      if (!in) { c.i--; fail(c, "the engine gives " + names + ": input rel names one of them"); return; }
+    }
+    if (c.is("(")) {
+      Fn f;
+      if (!params(c, f)) return;
+      if (f.pnames.empty()) { c.i--; fail(c, "a relation has at least one field"); return; }
+      for (size_t i = 0; i < f.ptypes.size(); i++)
+        if (!scalar(f.ptypes[i])) { issue_at(n, nm->a, nm->b, "a relation's fields are bool, int, num, str or an enum: " + f.pnames[i] + " is " + M.name(f.ptypes[i])); return; }
+      r.fields = f.pnames;
+      r.types = f.ptypes;
+    } else if (!input) { fail(c, "expected ( and the relation's fields: rel NAME(FIELD: TYPE, ...)"); return; }
+    if (in) {
+      std::vector<std::string> want;
+      std::vector<int> wt;
+      std::string list;
+      for (auto& f : in->fields) {
+        want.push_back(f.name);
+        wt.push_back(f.k == BOOL ? 1 : f.k == INT ? 2 : f.k == NUM ? 3 : 4);
+        list += (list.empty() ? "" : ", ") + std::string(f.name) + ": " + M.name(wt.back());
+      }
+      if (r.fields.empty()) { r.fields = want; r.types = wt; }
+      else if (r.fields != want || r.types != wt) { issue_at(n, nm->a, nm->b, "the engine's " + r.name + " is (" + list + "): write input rel " + r.name + ", or its fields as they are"); return; }
+    }
+    if (!c.end()) { fail(c, "unexpected " + near(c)); return; }
+    M.rels.push_back(r);
+    M.rel_of[r.name] = (int)M.rels.size() - 1;
+  }
+  // A relation's arguments, ( ... ): all by position or all by name (FIELD: VALUE; a field left out is any value). A head gives
+  // every field; a body's _ is any value. The checker sorts each argument into a name it binds, one bound before, or a value.
+  bool lit(Cur& c, int ri, Lit& L, bool head) {
+    const Rel& R = M.rels[ri];
+    const size_t nf = R.fields.size();
+    L.rel = ri;
+    L.args.assign(nf, Arg{});
+    std::vector<char> given(nf, 0);
+    if (!c.eat("(")) return fail(c, "expected ( and " + R.name + "'s fields");
+    bool named = false, positional = false;
+    size_t k = 0;
+    std::string fields;
+    for (size_t j = 0; j < nf; j++) fields += (j ? ", " : "") + R.fields[j];
+    if (!c.is(")")) do {
+      size_t f = nf;
+      if (c.peek() && c.peek()->k == 'w' && c.is(":", 1)) {
+        if (positional) return fail(c, "write every field by name (FIELD: VALUE) or none");
+        named = true;
+        for (size_t j = 0; j < nf; j++) if (R.fields[j] == c.peek()->s) f = j;
+        if (f == nf) return fail(c, R.name + " has no field " + c.peek()->s + ": its fields are " + fields);
+        if (given[f]) return fail(c, "field " + R.fields[f] + " is given twice");
+        c.i += 2;
+      } else {
+        if (named) return fail(c, "write every field by name (FIELD: VALUE) or none");
+        positional = true;
+        f = k;
+        if (f >= nf) return fail(c, R.name + " has " + std::to_string(nf) + " field" + (nf == 1 ? "" : "s") + " (" + fields + "), not more");
+      }
+      k++;
+      given[f] = 1;
+      Arg& a = L.args[f];
+      if (c.is("_")) {
+        if (head) return fail(c, "a rule's head gives each field a value, not _");
+        c.i++;
+      } else {
+        a.e = expr(c);
+        if (a.e < 0) return false;
+        a.k = 'e';
+      }
+    } while (c.eat(","));
+    if (!c.eat(")")) return fail(c, "expected , or ) at " + near(c));
+    if (positional && k != nf) { c.i--; return fail(c, R.name + " has " + std::to_string(nf) + " field" + (nf == 1 ? "" : "s") + " (" + fields + "): give each, or _, or name the ones you mean"); }
+    if (head) for (size_t j = 0; j < nf; j++) if (!given[j]) { c.i--; return fail(c, "the head gives every field: " + R.name + "." + R.fields[j] + " is missing"); }
+    return true;
+  }
+  // One clause of a rule's body: RELATION(...), not RELATION(...), let NAME = VALUE, or a condition (a bool).
+  bool clause(Cur& c, Rule& r) {
+    const Tok* x = c.peek();
+    if (!x) return fail(c, "expected a clause: a relation, not and a relation, let NAME = VALUE, or a condition");
+    Clause k;
+    k.line = x->line ? x->line : c.node->no; k.ta = x->a; k.tb = x->b;
+    const bool neg = c.is("not") && c.peek(1) && c.peek(1)->k == 'w' && M.find_rel(c.peek(1)->s) >= 0 && c.is("(", 2);
+    const Tok* nm = c.peek(neg ? 1 : 0);
+    if (nm->k == 'w' && M.find_rel(nm->s) >= 0 && c.is("(", neg ? 2 : 1)) {
+      c.i += neg ? 2 : 1;
+      k.k = 'a';
+      k.lit.neg = neg;
+      k.lit.line = nm->line ? nm->line : c.node->no; k.lit.ta = nm->a; k.lit.tb = nm->b;
+      if (!lit(c, M.find_rel(nm->s), k.lit, false)) return false;
+    } else if (c.eat("let")) {
+      const Tok* v = c.peek();
+      if (!v || v->k != 'w') return fail(c, "expected a name after let");
+      c.i++;
+      if (!c.eat("=")) return fail(c, "expected = after let " + v->s);
+      k.k = 'l'; k.name = v->s; k.ta = v->a; k.tb = v->b;
+      k.e = expr(c);
+      if (k.e < 0) return false;
+    } else {
+      k.k = 'c';
+      k.e = expr(c);
+      if (k.e < 0) return false;
+    }
+    r.body.push_back(std::move(k));
+    return true;
+  }
+  // derive HEAD [when CLAUSE, ...]. The lines under it continue it: a line break between two clauses stands for a comma (none
+  // is added inside brackets, or where a line ends or the next begins with a comma, an operator, when, and or or).
+  void derive_decl(const Node& n) {
+    std::vector<Tok> t = n.t;
+    int depth = 0;
+    auto count = [&](const Tok& k) { if (k.k == 'p') depth += (k.s == "(" || k.s == "[" || k.s == "{") - (k.s == ")" || k.s == "]" || k.s == "}"); };
+    auto among = [](const Tok& k, std::initializer_list<const char*> p, std::initializer_list<const char*> w) {
+      for (const char* x : k.k == 'p' ? p : k.k == 'w' ? w : std::initializer_list<const char*>{}) if (k.s == x) return true;
+      return false;
+    };
+    auto ends_open = [&](const Tok& k) {
+      return among(k, {",", "(", "[", "{", "=", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", "|", "=>", "->", ":"}, {"when", "and", "or", "not", "if", "then", "else", "in"});
+    };
+    auto starts_on = [&](const Tok& k) {
+      return among(k, {",", ")", "]", "}", "==", "!=", "<", "<=", ">", ">=", "+", "*", "/", "%", "|", ".", "=>"}, {"when", "and", "or", "then", "else"});
+    };
+    for (auto& k : t) count(k);
+    bool bad = false;
+    std::function<void(const std::vector<Node>&)> more = [&](const std::vector<Node>& kids) {
+      for (auto& k : kids) {
+        if (k.bad) { bad = true; return; }
+        if (!k.t.empty() && depth == 0 && !ends_open(t.back()) && !starts_on(k.t.front())) t.push_back({'p', ",", t.back().b, t.back().b, t.back().line});
+        for (auto& x : k.t) { count(x); t.push_back(x); }
+        more(k.kids);
+        if (bad) return;
+      }
+    };
+    more(n.kids);
+    if (bad) { failed = true; return; }  // a line under it did not lex: reported
+    Cur c{&t, 1, &n};
+    Rule r;
+    r.line = n.no;
+    const Tok* h = c.peek();
+    if (!h || h->k != 'w') { fail(c, "expected the relation the rule derives: derive NAME(...)"); return; }
+    const int ri = M.find_rel(h->s);
+    if (ri < 0) { fail(c, M.fn_of.count(h->s) ? h->s + " is a function: a rule derives a relation (rel NAME(...))" : "unknown relation " + h->s + ": declare it with rel NAME(FIELD: TYPE, ...)"); return; }
+    r.rel = ri; r.ta = h->a; r.tb = h->b;
+    c.i++;
+    Lit head;
+    if (!lit(c, ri, head, true)) return;
+    for (auto& a : head.args) r.head.push_back(a.e);
+    if (c.eat("when")) {
+      do { if (!clause(c, r)) return; } while (c.eat(","));
+    }
+    if (!c.end()) { fail(c, "expected , and the next clause, or the rule's end, at " + near(c)); return; }
+    M.rules.push_back(std::move(r));
+  }
   void decl_names(const Node& n) {  // first, the types' names, so each declaration may name any type
     if (n.t.size() < 2 || n.t[1].k != 'w') return;
     const std::string &kw = n.t[0].s, &nm = n.t[1].s;
     if (kw == "enum" || kw == "type") {
-      if (M.type_of.count(nm) || nm == "bool" || nm == "int" || nm == "num") return;  // reported in pass 0
+      if (M.type_of.count(nm) || nm == "bool" || nm == "int" || nm == "num" || nm == "str") return;  // reported in pass 0
       if (kw == "enum") { M.enums.push_back({nm, {}, -1, n.no}); M.type_of[nm] = M.intern({ENUM, (int)M.enums.size() - 1}); }
       else { Rec r; r.name = nm; r.line = n.no; M.recs.push_back(r); M.type_of[nm] = M.intern({REC, (int)M.recs.size() - 1}); }
     }
@@ -678,6 +922,8 @@ struct Parser {
     const bool ty = kw == "enum" || kw == "type";
     if (ty != (pass == 0) && (ty || pass == 0)) return;
     failed = false;
+    if (kw == "derive") { if (pass == 2) derive_decl(n); return; }
+    if (kw == "rel" || kw == "input") { if (pass == 1) rel_decl(n); return; }
     if (pass == 2) {
       for (auto& f : M.fns) {
         if (f.line != n.no) continue;
@@ -695,7 +941,7 @@ struct Parser {
       auto it = M.type_of.find(nm->s);
       const bool mine = it != M.type_of.end() && ((kw == "enum" && M.types[it->second].k == ENUM && M.enums[M.types[it->second].ref].line == n.no) ||
                                                   (kw == "type" && M.types[it->second].k == REC && M.recs[M.types[it->second].ref].line == n.no));
-      if (!mine) { c.i--; fail(c, nm->s == "bool" || nm->s == "int" || nm->s == "num" ? nm->s + " is a built-in type" : "type " + nm->s + " is already declared"); return; }
+      if (!mine) { c.i--; fail(c, nm->s == "bool" || nm->s == "int" || nm->s == "num" || nm->s == "str" ? nm->s + " is a built-in type" : "type " + nm->s + " is already declared"); return; }
       if (!n.kids.empty()) { issue_at(n.kids[0], n.kids[0].a, n.kids[0].b, "a " + kw + " is declared on one line"); return; }
       if (!c.eat("=")) { fail(c, "expected = after " + kw + " " + nm->s); return; }
       if (kw == "enum") {
@@ -742,7 +988,7 @@ struct Parser {
     {
       Fn f;
       f.name = nm->s; f.kernel = kw == "kernel"; f.line = n.no; f.ta = nm->a; f.tb = nm->b;
-      if (M.fn_of.count(nm->s)) { c.i--; fail(c, "function " + nm->s + " is already declared"); return; }
+      if (M.fn_of.count(nm->s) || M.rel_of.count(nm->s)) { c.i--; fail(c, (M.fn_of.count(nm->s) ? "function " : "relation ") + nm->s + " is already declared"); return; }
       if (!params(c, f)) return;
       if (!c.eat("->")) { fail(c, "expected -> and the result's type"); return; }
       f.ret = type(c);
@@ -763,6 +1009,7 @@ struct Checker {
   std::vector<Local> scope;
   Fn* fn = nullptr;
   bool bad = false;  // a problem in the function being checked: its first is reported
+  bool in_rule = false;  // checking a rule: an unknown name is one its body does not bind
 
   void issue(int e, const std::string& m) {
     if (bad) return;
@@ -821,7 +1068,8 @@ struct Checker {
         if (et < 0) { issue(e, why); break; }
         if (M.type_of.count(x.s)) { issue(e, x.s + " is a type: a value of it is written " + x.s + "{...} or " + x.s + ".VALUE"); break; }
         if (M.find_fn(x.s) >= 0) { issue(e, x.s + " is a function: call it, " + x.s + "(...)"); break; }
-        issue(e, "unknown name " + x.s);
+        if (M.find_rel(x.s) >= 0) { issue(e, x.s + " is a relation: a rule's body names it with its fields, " + x.s + "(...)"); break; }
+        issue(e, in_rule ? x.s + " is not bound: a rule's names are bound by the relations before it in its body, or by let" : "unknown name " + x.s);
         break;
       }
       case '!': {
@@ -862,6 +1110,7 @@ struct Checker {
       }
       case 'C': {
         const int f = M.find_fn(x.s);
+        if (f < 0 && M.find_rel(x.s) >= 0) { issue(e, x.s + " is a relation: it is a clause of a rule's body of its own, not a value"); break; }
         if (f < 0) { issue(e, "unknown function " + x.s); break; }
         const Fn& g = M.fns[f];
         if (x.xs.size() != g.ptypes.size()) { issue(e, x.s + " takes " + std::to_string(g.ptypes.size()) + " argument" + (g.ptypes.size() == 1 ? "" : "s") + ", not " + std::to_string(x.xs.size())); break; }
@@ -1062,6 +1311,73 @@ struct Checker {
     scope.resize(mark);
     return returns;
   }
+  // A rule: its clauses in order (a relation binds each name it meets first; a not, a condition and a let read names bound
+  // before them), then its head, whose every name the body binds.
+  void rule(Rule& r) {
+    Fn top;
+    top.name = "the rule";
+    fn = &top;
+    bad = false;
+    scope.clear();
+    in_rule = true;
+    const Rel& H = M.rels[r.rel];
+    if (H.input) { bad = true; M.issues.push_back({r.line, 0, 0, r.ta, r.tb, H.name + " is an input: the engine fills it, so a rule derives a relation of its own"}); }
+    for (auto& k : r.body) {
+      if (bad) break;
+      if (k.k == 'c') {
+        const int t = check(k.e, 1);
+        if (t && t != 1) issue(k.e, "a rule's condition is a bool, not " + M.name(t));
+        continue;
+      }
+      if (k.k == 'l') {
+        if (local(k.name)) { bad = true; M.issues.push_back({k.line, 0, 0, k.ta, k.tb, k.name + " is already bound here"}); break; }
+        const int t = check(k.e, 0);
+        if (!t) break;
+        k.slot = bind(k.name, t);
+        continue;
+      }
+      Lit& L = k.lit;
+      const Rel& R = M.rels[L.rel];
+      std::vector<int> mine;  // the slots this relation binds
+      for (size_t f = 0; f < L.args.size() && !bad; f++) {
+        Arg& a = L.args[f];
+        if (a.k == 'w') continue;
+        const int ft = R.types[f];
+        Expr& x = M.ex[a.e];
+        if (x.op == 'n') {
+          double code = 0;
+          std::string why;
+          if (const Local* l = local(x.s)) {
+            if (!M.fits(l->type, ft) && !M.fits(ft, l->type)) { issue(a.e, x.s + " is " + M.name(l->type) + ", but " + R.name + "." + R.fields[f] + " is " + M.name(ft)); break; }
+            a.k = 'm'; a.slot = l->slot; a.here = std::find(mine.begin(), mine.end(), l->slot) != mine.end();
+            x.op = 'v'; x.d = l->slot; x.ty = l->type;
+            continue;
+          }
+          if (!value(x.s, ft, code, why) && !M.type_of.count(x.s) && M.find_fn(x.s) < 0 && M.find_rel(x.s) < 0) {  // a new name
+            if (L.neg) { issue(a.e, x.s + " is not bound before the not: a negated relation tests names bound before it, or _"); break; }
+            a.k = 'b'; a.slot = bind(x.s, ft);
+            mine.push_back(a.slot);
+            x.op = 'v'; x.d = a.slot; x.ty = ft;
+            continue;
+          }
+        }
+        a.k = 'e';
+        const int t = check(a.e, ft);
+        if (t && !M.fits(t, ft)) issue(a.e, R.name + "." + R.fields[f] + " is " + M.name(ft) + ", not " + M.name(t));
+      }
+    }
+    for (size_t f = 0; f < r.head.size() && !bad; f++) {
+      const int ft = H.types[f];
+      const int t = check(r.head[f], ft);
+      if (t && !M.fits(t, ft)) issue(r.head[f], H.name + "." + H.fields[f] + " is " + M.name(ft) + ", not " + M.name(t));
+    }
+    for (int g : top.calls)
+      if (!bad && !M.fns[g].ok) { bad = true; M.issues.push_back({r.line, 0, 0, r.ta, r.tb, "the rule calls " + M.fns[g].name + ", which does not compile"}); }
+    in_rule = false;
+    r.slots = top.slots;
+    r.ok = !bad;
+    fn = nullptr;
+  }
   void function(Fn& f) {
     fn = &f;
     bad = false;
@@ -1108,6 +1424,7 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
       continue;
     }
     if (n.t.empty()) continue;
+    for (auto& t : n.t) t.line = ln.no;
     n.a = f; n.b = n.t.back().b;
     flat.push_back({n, col});
   }
@@ -1143,7 +1460,7 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
   for (auto& n : top) {
     if (n.bad) continue;
     if (n.t.empty() || n.t[0].k != 'w' || !decl_word(n.t[0].s)) {
-      M.issues.push_back({n.no, n.a, n.b, n.t.empty() ? 0 : n.t[0].a, n.t.empty() ? 0 : n.t[0].b, "a declaration starts with enum, type, fn or kernel"});
+      M.issues.push_back({n.no, n.a, n.b, n.t.empty() ? 0 : n.t[0].a, n.t.empty() ? 0 : n.t[0].b, "a declaration starts with enum, type, fn, kernel, rel, input rel or derive"});
       continue;
     }
     P.decl_names(n);
@@ -1184,6 +1501,54 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
   };
   for (size_t f = 0; f < M.fns.size(); f++) visit((int)f);
   for (auto& f : M.fns) for (int g : f.calls) if (!M.fns[g].ok) f.ok = false;
+  // Rules, once the functions they call are checked; then their strata: the relations' strongly connected parts by the rules (a
+  // head on the relations of its body), those a stratum needs before it. A negation inside one has no single answer.
+  for (auto& r : M.rules) C.rule(r);
+  {
+    const int n = (int)M.rels.size();
+    std::vector<std::vector<int>> dep(n);
+    for (auto& r : M.rules) if (r.ok) for (auto& k : r.body) if (k.k == 'a') dep[r.rel].push_back(k.lit.rel);
+    std::vector<int> index(n, -1), low(n, 0), comp(n, -1), st;
+    std::vector<char> on(n, 0);
+    std::vector<std::vector<int>> comps;
+    int next = 0;
+    std::function<void(int)> scc = [&](int v) {
+      index[v] = low[v] = next++;
+      st.push_back(v);
+      on[v] = 1;
+      for (int w : dep[v]) {
+        if (index[w] < 0) { scc(w); low[v] = std::min(low[v], low[w]); }
+        else if (on[w]) low[v] = std::min(low[v], index[w]);
+      }
+      if (low[v] != index[v]) return;
+      std::vector<int> c;
+      int w;
+      do { w = st.back(); st.pop_back(); on[w] = 0; comp[w] = (int)comps.size(); c.push_back(w); } while (w != v);
+      std::sort(c.begin(), c.end());
+      comps.push_back(c);
+    };
+    for (int v = 0; v < n; v++) if (index[v] < 0) scc(v);
+    for (size_t ci = 0; ci < comps.size(); ci++) {  // in the order found: each after the parts it reaches
+      Stratum s;
+      s.rels = comps[ci];
+      s.recursive = comps[ci].size() > 1;
+      for (size_t ri = 0; ri < M.rules.size(); ri++) {
+        Rule& r = M.rules[ri];
+        if (!r.ok || comp[r.rel] != (int)ci) continue;
+        for (auto& k : r.body) {
+          if (k.k != 'a' || comp[k.lit.rel] != (int)ci) continue;
+          s.recursive = true;
+          if (k.lit.neg && r.ok) {
+            M.issues.push_back({k.lit.line, 0, 0, k.lit.ta, k.lit.tb, M.rels[r.rel].name + " depends on not " + M.rels[k.lit.rel].name + ", which depends on " + M.rels[r.rel].name +
+                                                                     ": a negation inside a recursion has no single answer"});
+            r.ok = false;
+          }
+        }
+        if (r.ok) s.rules.push_back((int)ri);
+      }
+      if (!s.rules.empty()) M.strata.push_back(s);
+    }
+  }
   // Each problem spans its line (the code lines' bytes, without indent or comment).
   std::map<int, std::pair<size_t, size_t>> span;
   for (auto& ln : lines) {
@@ -1201,11 +1566,25 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
 
 // ---------------------------------------------------------------- running it
 struct Val { double d = 0; std::vector<Val> f; };  // bool, int, num, an enum's code: d; a record, tuple or array: f
+bool decode(const Module& M, int t, uint32_t x, int& pos, Val& v);  // below
+void encode(const Module& M, int t, const Val& v, int& pos, uint32_t& x);
+// A kernel's decision made elsewhere (the reasoner's tables: qr::decide): its input bits in, its output bits out; false runs
+// the kernel's body.
+using KernelHook = std::function<bool(int fn, uint32_t in, uint32_t& out)>;
 struct Run {
   const Module& M;
   std::string err;  // a problem met while running (an index out of range, a division by zero)
+  const KernelHook* kernel = nullptr;
   Val call(int fi, std::vector<Val> args) {
     const Fn& f = M.fns[fi];
+    if (kernel && f.kernel) {
+      uint32_t x = 0, o = 0;
+      int pos = 0;
+      for (size_t i = 0; i < args.size(); i++) encode(M, f.ptypes[i], args[i], pos, x);
+      Val v;
+      int at = 0;
+      if ((*kernel)(fi, x, o) && decode(M, f.ret, o, at, v)) return v;
+    }
     std::vector<Val> slots(std::max<int>(f.slots, (int)args.size()));
     for (size_t i = 0; i < args.size(); i++) slots[i] = std::move(args[i]);
     Val out;
@@ -1358,12 +1737,24 @@ void flatten(const Module& M, int t, const std::string& name, std::vector<Bits>&
   for (auto& f : r.fields) flatten(M, f.type, name.empty() ? f.name : name + "." + f.name, out);
 }
 
-// A value as JSON: bools, numbers (inf as the string "inf"), an enum's value by name, a record's fields by name, a tuple or an
-// array as a list.
-std::string to_json(const Module& M, int t, const Val& v) {
+std::string json_str(const std::string& s) {
+  std::string o = "\"";
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+    else if (c == '\n') o += "\\n";
+    else if (c == '\t') o += "\\t";
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o + "\"";
+}
+// A value as JSON: bools, numbers (inf as the string "inf"), a string, an enum's value by name, a record's fields by name, a
+// tuple or an array as a list. pool: the strings a str value indexes (default: the module's own).
+std::string to_json(const Module& M, int t, const Val& v, const std::vector<std::string>* pool = nullptr) {
   const Type& y = M.types[t];
   switch (y.k) {
     case BOOL: return v.d != 0 ? "true" : "false";
+    case STR: { const auto& P = pool ? *pool : M.strs; return v.d >= 0 && v.d < (double)P.size() ? json_str(P[(size_t)v.d]) : "null"; }
     case INT: case NUM: {
       if (std::isinf(v.d)) return v.d > 0 ? "\"inf\"" : "\"-inf\"";
       if (std::isnan(v.d)) return "null";
@@ -1374,14 +1765,14 @@ std::string to_json(const Module& M, int t, const Val& v) {
     case ENUM: return v.d < M.enums[y.ref].vals.size() ? "\"" + M.enums[y.ref].vals[(size_t)v.d] + "\"" : "null";
     case ARR: {
       std::string o = "[";
-      for (size_t i = 0; i < v.f.size(); i++) o += (i ? "," : "") + to_json(M, y.ref, v.f[i]);
+      for (size_t i = 0; i < v.f.size(); i++) o += (i ? "," : "") + to_json(M, y.ref, v.f[i], pool);
       return o + "]";
     }
     case REC: {
       const Rec& r = M.recs[y.ref];
       const bool list = r.name.empty() && !r.fields.empty() && isdigit((unsigned char)r.fields[0].name[0]);
       std::string o = list ? "[" : "{";
-      for (size_t i = 0; i < r.fields.size() && i < v.f.size(); i++) o += (i ? "," : "") + (list ? "" : "\"" + r.fields[i].name + "\":") + to_json(M, r.fields[i].type, v.f[i]);
+      for (size_t i = 0; i < r.fields.size() && i < v.f.size(); i++) o += (i ? "," : "") + (list ? "" : "\"" + r.fields[i].name + "\":") + to_json(M, r.fields[i].type, v.f[i], pool);
       return o + (list ? "]" : "}");
     }
     default: return "null";
@@ -1426,5 +1817,226 @@ std::string bits_json(const Module& M, int t, uint32_t x, int& pos) {
   pos = p;
   return to_json(M, t, v);
 }
+
+// ---------------------------------------------------------------- running the rules (step 9)
+// A relation is a set of tuples of scalars (a str by its index in the pool). The engine fills the input relations; the strata
+// run in order, each to its fixed point, semi-naively: after a first pass on everything, a recursive rule runs again only on
+// the tuples the last round added (one relation of its body at a time).
+struct VHash {
+  size_t operator()(const std::vector<double>& v) const {
+    uint64_t h = 1469598103934665603ULL;
+    for (double d : v) { uint64_t x; memcpy(&x, &d, 8); h = (h ^ x) * 1099511628211ULL; h ^= h >> 29; }
+    return (size_t)h;
+  }
+};
+using Rows = std::vector<std::vector<double>>;
+struct Db {
+  const Module& M;
+  std::vector<std::string> pool;  // the program's own strings first, so a literal's index is the same here
+  std::unordered_map<std::string, uint32_t> pid;
+  struct Table {
+    Rows rows;
+    std::unordered_set<std::vector<double>, VHash> set;
+    std::vector<std::unordered_map<double, std::vector<uint32_t>>> idx;  // per column, built on first use
+    std::vector<char> has_idx;
+  };
+  std::vector<Table> t;
+  size_t rounds = 0, derived = 0, limit = 5000000;
+  std::string err;
+  const KernelHook* kernel = nullptr;  // where the kernels the rules call decide (null: their bodies)
+  const std::vector<uint32_t> none;   // no tuple has the value looked up
+  std::vector<std::vector<double>> wbuf;  // join's scratch, per body clause: the values a relation's fields must have
+  std::vector<std::vector<char>> kbuf;    // and which fields those are
+  explicit Db(const Module& m) : M(m), pool(m.strs), t(m.rels.size()) {
+    for (size_t i = 0; i < pool.size(); i++) pid[pool[i]] = (uint32_t)i;
+    for (size_t r = 0; r < t.size(); r++) { t[r].idx.resize(M.rels[r].types.size()); t[r].has_idx.assign(M.rels[r].types.size(), 0); }
+  }
+  double str(const std::string& s) {
+    auto it = pid.find(s);
+    if (it != pid.end()) return it->second;
+    pool.push_back(s);
+    pid[s] = (uint32_t)pool.size() - 1;
+    return (double)(pool.size() - 1);
+  }
+  bool insert(int r, std::vector<double> row) {
+    if (!t[r].set.insert(row).second) return false;
+    add(r, std::move(row));
+    return true;
+  }
+  // A row the caller knows is not in the relation yet (an input's, unique by its place): kept without the set's check. Only a
+  // derived relation's rows need the set (insert), since only rules add to it.
+  void add(int r, std::vector<double> row) {
+    Table& T = t[r];
+    const uint32_t k = (uint32_t)T.rows.size();
+    for (size_t c = 0; c < row.size(); c++) if (T.has_idx[c]) T.idx[c][row[c]].push_back(k);
+    T.rows.push_back(std::move(row));
+  }
+  // The fields of relation r a rule reads (an argument other than _ at it): a field none reads may be left out of its rows.
+  std::vector<char> read(int r) const {
+    std::vector<char> on(M.rels[(size_t)r].fields.size(), 0);
+    for (auto& rule : M.rules)
+      for (auto& k : rule.body)
+        if (k.k == 'a' && k.lit.rel == r)
+          for (size_t c = 0; c < k.lit.args.size() && c < on.size(); c++) on[c] |= k.lit.args[c].k != 'w';
+    return on;
+  }
+  // Keeps only the rows of the relations named (and the pool), as a reader of their tuples needs: no sets, no indexes.
+  void keep_only(const std::vector<int>& rels) {
+    for (size_t r = 0; r < t.size(); r++) {
+      Table& T = t[r];
+      if (std::find(rels.begin(), rels.end(), (int)r) == rels.end()) Rows().swap(T.rows);
+      std::unordered_set<std::vector<double>, VHash>().swap(T.set);
+      for (auto& m : T.idx) std::unordered_map<double, std::vector<uint32_t>>().swap(m);
+      std::fill(T.has_idx.begin(), T.has_idx.end(), 0);
+    }
+  }
+  const std::vector<uint32_t>* lookup(int r, size_t c, double v) {
+    Table& T = t[r];
+    if (!T.has_idx[c]) {
+      T.has_idx[c] = 1;
+      for (uint32_t k = 0; k < T.rows.size(); k++) T.idx[c][T.rows[k][c]].push_back(k);
+    }
+    auto it = T.idx[c].find(v);
+    return it == T.idx[c].end() ? &none : &it->second;
+  }
+  // One rule from body clause ci on: each complete binding gives the head's tuple, kept in out (inserted when the rule is done,
+  // so no table grows under a running join). dclause: the clause read from delta, not its whole relation (-1: none).
+  void join(const Rule& r, size_t ci, std::vector<Val>& env, int dclause, const Rows* delta, Run& R, std::unordered_set<std::vector<double>, VHash>& out) {
+    if (!err.empty()) return;
+    if (ci == r.body.size()) {
+      std::vector<double> row;
+      row.reserve(r.head.size());
+      for (int e : r.head) row.push_back(R.eval(e, env).d);
+      if (!R.err.empty()) { err = R.err; return; }
+      if (!t[r.rel].set.count(row)) out.insert(std::move(row));
+      if (out.size() + derived > limit) err = "more than " + std::to_string(limit) + " tuples: the rules derive too much";
+      return;
+    }
+    const Clause& k = r.body[ci];
+    if (k.k == 'c') {
+      const bool ok = R.eval(k.e, env).d != 0;
+      if (!R.err.empty()) { err = R.err; return; }
+      if (ok) join(r, ci + 1, env, dclause, delta, R, out);
+      return;
+    }
+    if (k.k == 'l') { env[k.slot] = R.eval(k.e, env); join(r, ci + 1, env, dclause, delta, R, out); return; }
+    const Lit& a = k.lit;
+    const size_t n = a.args.size();
+    std::vector<double>& want = wbuf[ci];  // each clause its own (a join goes one clause deeper at a time)
+    std::vector<char>& known = kbuf[ci];
+    want.assign(n, 0);
+    known.assign(n, 0);
+    for (size_t c = 0; c < n; c++) {
+      const Arg& g = a.args[c];
+      if (g.k == 'm' && !g.here) want[c] = env[g.slot].d;
+      else if (g.k == 'e') want[c] = R.eval(g.e, env).d;
+      else continue;
+      known[c] = 1;
+    }
+    if (!R.err.empty()) { err = R.err; return; }
+    auto fits = [&](const std::vector<double>& row) {
+      for (size_t c = 0; c < n; c++) {
+        const Arg& g = a.args[c];
+        if (known[c]) { if (row[c] != want[c]) return false; }
+        else if (g.k == 'b') env[g.slot].d = row[c];
+        else if (g.k == 'm' && row[c] != env[g.slot].d) return false;  // bound earlier in this relation
+      }
+      return true;
+    };
+    if ((int)ci == dclause && !a.neg) {
+      for (auto& row : *delta) if (fits(row)) join(r, ci + 1, env, dclause, delta, R, out);
+      return;
+    }
+    const std::vector<uint32_t>* cand = nullptr;  // the smallest index bucket of a known column
+    for (size_t c = 0; c < n && (!cand || !cand->empty()); c++) {
+      if (!known[c]) continue;
+      const std::vector<uint32_t>* b = lookup(a.rel, c, want[c]);
+      if (!cand || b->size() < cand->size()) cand = b;
+    }
+    const Rows& rows = t[a.rel].rows;
+    if (a.neg) {
+      bool found = false;
+      if (cand) { for (uint32_t i : *cand) if (fits(rows[i])) { found = true; break; } }
+      else for (auto& row : rows) if (fits(row)) { found = true; break; }
+      if (!found) join(r, ci + 1, env, dclause, delta, R, out);
+      return;
+    }
+    if (cand) { for (uint32_t i : *cand) if (fits(rows[i])) join(r, ci + 1, env, dclause, delta, R, out); }
+    else for (size_t i = 0; i < rows.size(); i++) if (fits(rows[i])) join(r, ci + 1, env, dclause, delta, R, out);
+  }
+  // The relations the given ones are derived from, them included (all: every relation).
+  std::vector<char> needed(const std::vector<int>& want) const {
+    std::vector<char> need(M.rels.size(), want.empty());
+    std::vector<int> todo;
+    for (int r : want) if (r >= 0 && !need[(size_t)r]) { need[(size_t)r] = 1; todo.push_back(r); }
+    while (!todo.empty()) {
+      const int h = todo.back();
+      todo.pop_back();
+      for (auto& r : M.rules)
+        if (r.rel == h)
+          for (auto& k : r.body) if (k.k == 'a' && !need[(size_t)k.lit.rel]) { need[(size_t)k.lit.rel] = 1; todo.push_back(k.lit.rel); }
+    }
+    return need;
+  }
+  // The strata in order, each to its fixed point: those the wanted relations need (want empty: all). False (err) on a problem.
+  bool run(const std::vector<int>& want = {}) {
+    if (!M.ok()) { err = "the program has problems: " + M.issues[0].msg; return false; }
+    const std::vector<char> need = needed(want);
+    Run R{M, "", kernel};
+    for (auto& st : M.strata) {
+      bool any = false;
+      for (int r : st.rels) any |= need[(size_t)r] != 0;
+      if (!any) continue;
+      std::set<int> in(st.rels.begin(), st.rels.end());
+      std::map<int, Rows> delta;
+      auto fire = [&](const Rule& r, int dclause, const Rows* d, std::map<int, Rows>& added) {
+        std::unordered_set<std::vector<double>, VHash> out;
+        std::vector<Val> env(std::max(1, r.slots));
+        if (wbuf.size() < r.body.size()) { wbuf.resize(r.body.size()); kbuf.resize(r.body.size()); }
+        join(r, 0, env, dclause, d, R, out);
+        std::vector<std::vector<double>> sorted;
+        sorted.reserve(out.size());
+        while (!out.empty()) sorted.push_back(std::move(out.extract(out.begin()).value()));
+        std::sort(sorted.begin(), sorted.end());  // the same order on every run
+        for (auto& row : sorted) {
+          if (!t[(size_t)r.rel].set.insert(row).second) continue;
+          derived++;
+          if (st.recursive) added[r.rel].push_back(row);  // the next round reads what this one added
+          add(r.rel, std::move(row));
+        }
+      };
+      for (int ri : st.rules) fire(M.rules[ri], -1, nullptr, delta);
+      rounds++;
+      while (st.recursive && !delta.empty() && err.empty()) {
+        std::map<int, Rows> next;
+        for (int ri : st.rules) {
+          const Rule& r = M.rules[ri];
+          for (size_t j = 0; j < r.body.size(); j++) {
+            const Clause& k = r.body[j];
+            if (k.k != 'a' || k.lit.neg || !in.count(k.lit.rel)) continue;
+            auto d = delta.find(k.lit.rel);
+            if (d != delta.end() && !d->second.empty()) fire(r, (int)j, &d->second, next);
+          }
+        }
+        delta = std::move(next);
+        rounds++;
+      }
+      if (!err.empty()) return false;
+    }
+    return true;
+  }
+  // A relation's tuples as JSON objects by field, sorted.
+  std::vector<std::string> rows_json(int r) const {
+    std::vector<std::string> o;
+    const Rel& R = M.rels[r];
+    for (auto& row : t[r].rows) {
+      std::string s = "{";
+      for (size_t c = 0; c < row.size(); c++) { Val v; v.d = row[c]; s += (c ? ",\"" : "\"") + R.fields[c] + "\":" + to_json(M, R.types[c], v, &pool); }
+      o.push_back(s + "}");
+    }
+    std::sort(o.begin(), o.end());
+    return o;
+  }
+};
 
 }  // namespace code

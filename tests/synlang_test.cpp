@@ -791,4 +791,264 @@ TEST("syn code: src/reason.syn, the reasoner's decisions, compiles through syn.c
   EQ(at(run_expr(src, "interval(lt, 3)"), "value"), "{lo: '-inf', hi: 3, lo_open: false, hi_open: true}");
 }
 
+// ---------------------------------------------------------------- relations and rules (step 9)
+J query(const std::string& text, const std::string& rel = "") { return code_op("syn.query", text, rel.empty() ? "" : ",\"rel\":" + quote(rel)); }
+J rows(const J& q) { return at(q, "rows"); }
+
+TEST("syn rules: relations and rules: recursion to a fixed point, negation once a relation is complete, facts, strings, enums, functions and let in a rule's body") {
+  const std::string src =
+      "enum Light = red | amber | green\n"
+      "rel link(a: str, b: str)\n"
+      "derive link(\"a\", \"b\")   # a rule with no body states its tuple\n"
+      "derive link(\"b\", \"c\")\n"
+      "derive link(\"c\", \"a\")\n"
+      "derive link(\"c\", \"d\")\n"
+      "rel path(a: str, b: str)\n"
+      "derive path(x, y) when link(x, y)\n"
+      "derive path(x, z) when path(x, y), link(y, z)\n"
+      "rel node(n: str)\n"
+      "derive node(x) when link(x, _)\n"
+      "derive node(y) when link(b: y)        # by name: a field left out is any value\n"
+      "rel sink(n: str)\n"
+      "derive sink(x) when node(x), not link(a: x)\n"
+      "rel loop(n: str)\n"
+      "derive loop(x) when path(x, x)\n"
+      "rel lamp(at: str, light: Light, n: int)\n"
+      "derive lamp(\"a\", green, 3)\n"
+      "derive lamp(\"b\", red, 1)\n"
+      "derive lamp(\"c\", green, 0)\n"
+      "fn go(l: Light) -> bool\n"
+      "  l == green\n"
+      "rel moving(at: str, twice: int)\n"
+      "derive moving(p, t) when\n"
+      "    lamp(p, l, n)        # a line break between clauses is a comma\n"
+      "    go(l) and n > 0\n"
+      "    let t = n * 2\n";
+  const J c = code_op("syn.compile", src);
+  EQ(at(c, "issues"), "[]");
+  EQ(at(c, "code.relations.1"), "{name: 'path', line: 7, input: false, fields: [{name: 'a', type: 'str'}, {name: 'b', type: 'str'}], rules: 2}");
+  EQN(at(c, "code.rules").a.size(), 14);
+  EQN(D(c, "code.strata"), 7);  // link, path (recursive), node, sink, loop, lamp, moving
+  EQ(at(c, "code.rules.2"), "{derives: 'link', line: 5, clauses: 0, stratum: 0, ok: true}");
+  const J p = query(src, "path");
+  EQ(at(p, "ran"), "true");
+  EQN(D(p, "count"), 12);  // a, b and c reach each other and d
+  EQ(at(p, "rows.0"), "{a: 'a', b: 'a'}");
+  EQ(at(p, "rows.11"), "{a: 'c', b: 'd'}");
+  EQ(at(p, "fields"), "['a', 'b']");
+  EQ(rows(query(src, "node")), "[{n: 'a'}, {n: 'b'}, {n: 'c'}, {n: 'd'}]");
+  EQ(rows(query(src, "sink")), "[{n: 'd'}]");
+  EQ(rows(query(src, "loop")), "[{n: 'a'}, {n: 'b'}, {n: 'c'}]");
+  EQ(rows(query(src, "moving")), "[{at: 'a', twice: 6}]");
+  EQ(rows(query(src, "lamp")), "[{at: 'a', light: 'green', n: 3}, {at: 'b', light: 'red', n: 1}, {at: 'c', light: 'green', n: 0}]");
+  const J all = query(src);
+  EQ(map(at(all, "relations"), [](const J& r) { return at(r, "count"); }), "[4, 12, 4, 1, 3, 3, 1]");
+  EQN(D(all, "rules"), 14);
+  OK(D(all, "rounds") >= 7);
+  EQN(D(all, "derived"), 28);
+  // Strings in functions; escapes; the query of a relation the source lacks; a source with none
+  const std::string str = "fn same(a: str, b: str) -> bool\n  a == b\n";
+  EQ(at(run_expr(str, "same(\"a\", \"a\")"), "value"), "true");
+  EQ(run_expr(str, "\"say \\\"hi\\\"\\n\""), "{expr: '\"say \\\\\"hi\\\\\"\\\\n\"', value: 'say \"hi\"\\n', type: 'str'}");
+  EQS(S(query(src, "nope"), "error"), "no relation nope in the source");
+  EQS(S(query(str), "error"), "the source declares no relation: rel NAME(FIELD: TYPE, ...) and derive NAME(...) when ...");
+  // A rule may read the knowledge: the engine's relations (here, the program's own claim among them)
+  const J k = query("program deps\nentity a \"Alpha Service\"\nclaim depends_on(a, \"Beta DB\")\ninput rel relation\nrel dep(a: str, b: str)\n"
+                    "derive dep(a, b) when relation(subj: a, pred: \"depends_on\", obj: b, negation: \"\", current: true)\n", "dep");
+  EQ(rows(k), "[{a: 'Alpha Service', b: 'Beta DB'}]");
+}
+
+TEST("syn rules: every problem at its token: names a rule does not bind, a negation inside a recursion, an input as a head, fields and types that do not fit") {
+  EQS(problem("rel r(a: str)\nderive r(x)"), "2: x is not bound: a rule's names are bound by the relations before it in its body, or by let @x");
+  EQS(problem("rel s(a: str)\nrel r(a: str)\nderive s(\"x\")\nderive r(x) when s(x), not r(x)"), "4: r depends on not r, which depends on r: a negation inside a recursion has no single answer @r");
+  EQS(problem("rel r(a: str)\nderive r(x) when not r(x)"), "2: x is not bound before the not: a negated relation tests names bound before it, or _ @x");
+  EQS(problem("input rel names\nderive names(1, \"a\")"), "2: names is an input: the engine fills it, so a rule derives a relation of its own @names");
+  EQS(problem("derive nope(1)"), "1: unknown relation nope: declare it with rel NAME(FIELD: TYPE, ...) @nope");
+  EQS(problem("rel r(a: int)\nderive r(\"x\")"), "2: r.a is int, not str @\"x\"");
+  EQS(problem("input rel things"), "1: the engine gives relation, statement, names: input rel names one of them @things");
+  EQS(problem("input rel names(a: str)"), "1: the engine's names is (fact: int, entity: str): write input rel names, or its fields as they are @names");
+  EQS(problem("rel r(a: [bool; 2])"), "1: a relation's fields are bool, int, num, str or an enum: a is [bool; 2] @r");
+  EQS(problem("rel r(a: str, b: str)\nrel s(a: str)\nderive s(x) when r(x)"), "3: r has 2 fields (a, b): give each, or _, or name the ones you mean @)");
+  EQS(problem("rel r(a: str)\nderive r(b: \"x\")"), "2: r has no field b: its fields are a @b");
+  EQS(problem("rel r(a: str)\nderive r(_)"), "2: a rule's head gives each field a value, not _ @_");
+  EQS(problem("rel r(a: str)\nfn f(x: str) -> bool\n  r"), "3: r is a relation: a rule's body names it with its fields, r(...) @r");
+  EQS(problem("rel r(a: str)\nrel r(b: str)"), "2: relation r is already declared @r");
+  EQS(problem("fn f(x: str) -> str\n  \"a\\q\""), "2: unknown escape \\q: a string escapes \\\" \\\\ \\n and \\t @\\");
+  // On a rule's later line, at the token
+  EQS(problem("rel r(a: str)\nrel s(a: str)\nderive s(x) when\n    r(x)\n    y == \"a\""), "5: y is not bound: a rule's names are bound by the relations before it in its body, or by let @y");
+  // The query reports them and runs nothing
+  const J q = query("rel r(a: str)\nderive r(x)\n");
+  EQ(at(q, "ran"), "false");
+  EQS(S(q, "issues.0.message"), "x is not bound: a rule's names are bound by the relations before it in its body, or by let");
+}
+
+// The reasoner's passes on a knowledge, a finding per line: from src/reason.syn's rules, and from the C++ passes.
+struct Passes {
+  std::vector<std::string> retracted, clashes, walkable, stale, stale_deps, cycles;
+  std::string order;  // the engine's: its lists in the order it gives them (retractions, clashes, stale entities, stale dependencies)
+  size_t derived = 0, rounds = 0;
+  double ms = 0;
+};
+std::string edge_at(const KB& kb, size_t i) { const Edge& e = kb.edges[i]; return std::to_string(i) + " " + e.subj + (e.neg() ? " " + e.negation + " " : " ") + e.pred + " " + e.obj; }
+void sort_all(Passes& o) { for (auto* v : {&o.retracted, &o.clashes, &o.walkable, &o.stale, &o.stale_deps, &o.cycles}) std::sort(v->begin(), v->end()); }
+Passes passes_syn(KB& kb) {
+  Passes o;
+  const code::Module& M = *qr::library().m;
+  const auto t0 = std::chrono::steady_clock::now();
+  code::Db db(M);
+  syn_fill(db, kb);
+  OK(db.run(), db.err);
+  o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  o.derived = db.derived;
+  o.rounds = db.rounds;
+  auto rows = [&](const char* r) -> const code::Rows& { return db.t[(size_t)M.find_rel(r)].rows; };
+  for (auto& r : rows("retracted")) o.retracted.push_back(edge_at(kb, (size_t)r[0]));
+  for (auto& r : rows("clashes")) o.clashes.push_back(edge_at(kb, (size_t)r[0]) + " / " + edge_at(kb, (size_t)r[1]));
+  for (auto& r : rows("walkable")) o.walkable.push_back(edge_at(kb, (size_t)r[0]));
+  for (auto& r : rows("stale")) o.stale.push_back(db.pool[(size_t)r[0]]);
+  for (auto& r : rows("stale_dependency")) { const Edge& e = kb.edges[(size_t)r[0]]; o.stale_deps.push_back("dep|" + e.id + "|" + e.source); }
+  std::map<std::string, std::set<std::string>> scc;  // a member and every one it is in a cycle with (itself included)
+  for (auto& r : rows("cycle")) scc[db.pool[(size_t)r[0]]].insert(db.pool[(size_t)r[1]]);
+  std::set<std::string> cycles;
+  for (auto& [m, s] : scc) cycles.insert(join(std::vector<std::string>(s.begin(), s.end()), ","));
+  o.cycles.assign(cycles.begin(), cycles.end());
+  sort_all(o);
+  return o;
+}
+// The engine's passes: the C++ (native) or, as the engine runs them, from src/reason.syn's rules (cycles: Tarjan's, either way).
+Passes passes_cpp(KB& kb, bool native = true) {
+  Passes o;
+  const bool was = qr::native;
+  qr::native = native;
+  kb.d.edges.reset(); kb.d.passes.reset();
+  const auto t0 = std::chrono::steady_clock::now();
+  const EdgeJudgment& j = judged(kb);
+  const Edge* base = kb.edges.data();
+  for (const Edge* p : j.retracted) o.retracted.push_back(edge_at(kb, (size_t)(p - base)));
+  for (auto& [p, n] : j.clashes) o.clashes.push_back(edge_at(kb, (size_t)(p - base)) + " / " + edge_at(kb, (size_t)(n - base)));
+  for (size_t i = 0; i < kb.edges.size(); i++) if (walkable(kb, kb.edges[i])) o.walkable.push_back(edge_at(kb, i));
+  o.stale = supersessions(kb).stale;
+  for (auto& d : stale_deps(kb)) o.stale_deps.push_back(d.first);
+  for (auto& c : dep_cycles(kb)) o.cycles.push_back(join(c, ","));
+  o.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  for (auto& r : j.retractions) o.order += edge_at(kb, (size_t)(r.older - base)) + " < " + edge_at(kb, (size_t)(r.newer - base)) + "\n";
+  o.order += join(o.clashes, "\n") + "\n" + join(o.stale, "|") + "\n" + join(o.stale_deps, "|");
+  qr::native = was;
+  kb.d.edges.reset(); kb.d.passes.reset();
+  sort_all(o);
+  return o;
+}
+void same_passes(KB& kb, const std::string& what, size_t min_each = 0) {
+  const Passes s = passes_syn(kb), c = passes_cpp(kb), e = passes_cpp(kb, false);
+  const char* names[] = {"retracted", "clashes", "walkable", "stale", "stale_deps", "cycles"};
+  const std::vector<std::string>* a[] = {&s.retracted, &s.clashes, &s.walkable, &s.stale, &s.stale_deps, &s.cycles};
+  const std::vector<std::string>* b[] = {&c.retracted, &c.clashes, &c.walkable, &c.stale, &c.stale_deps, &c.cycles};
+  const std::vector<std::string>* g[] = {&e.retracted, &e.clashes, &e.walkable, &e.stale, &e.stale_deps, &e.cycles};
+  std::string counts;
+  for (int i = 0; i < 6; i++) {
+    EQS(join(*a[i], "\n"), join(*b[i], "\n"), what + ": " + names[i]);
+    EQS(join(*g[i], "\n"), join(*b[i], "\n"), what + ": the engine's " + names[i]);
+    if (i == 0) EQS(e.order, c.order, what + ": the engine's order");
+    if (min_each) OK(b[i]->size() >= min_each, what + ": " + names[i] + " is not exercised");
+    counts += std::string(i ? ", " : "") + std::to_string(b[i]->size()) + " " + names[i];
+  }
+  printf("  %s: %zu relations, %zu statements: %s; src/reason.syn derived %zu tuples in %zu rounds, %.2f ms; the engine's passes %.2f ms from the rules,"
+         " %.2f ms in C++\n", what.c_str(), kb.edges.size(), kb.facts.size(), counts.c_str(), s.derived, s.rounds, s.ms, e.ms, c.ms);
+}
+
+TEST("syn rules: src/reason.syn's passes (retractions and clashes, walkable relations, stale entities and dependencies, dependency cycles) find what the C++ passes find") {
+  EQ(at(code_op("syn.compile", qr::kReasonSyn), "issues"), "[]");
+  // A constructed knowledge with every case: a later "no longer" from another source retracts (and not one from the same
+  // source, nor an older one, nor one that is not current); a time tie goes to the later version; a plain denial clashes;
+  // cycles of three and of one; supersessions, one retracted; a deprecated statement.
+  KB kb;
+  auto E = [&](const char* id, const char* s, const char* p, const char* o, const char* neg, const char* src, long time, long seq, bool cur = true) {
+    Edge e;
+    e.id = id; e.subj = s; e.pred = p; e.obj = o; e.negation = neg; e.source = src; e.time = time; e.seq = seq; e.current = cur;
+    kb.edges.push_back(e);
+  };
+  E("r1", "A", "depends_on", "B", "", "s1", 10, 1);
+  E("r2", "B", "depends_on", "C", "", "s1", 10, 1);
+  E("r3", "C", "depends_on", "A", "", "s2", 11, 2);
+  E("r4", "D", "depends_on", "D", "", "s2", 11, 2);
+  E("r5", "G", "depends_on", "H", "", "s1", 10, 1);
+  E("r5", "G", "depends_on", "H", "", "s4", 12, 3);        // the same relation from the denial's own source: kept
+  E("r6", "G", "depends_on", "H", "no_longer", "s4", 20, 4);
+  E("r7", "I", "uses", "J", "", "s1", 10, 1);
+  E("r8", "I", "uses", "J", "not", "s2", 11, 2);           // a clash
+  E("r9", "K", "depends_on", "L", "", "s1", 30, 5);
+  E("r10", "K", "depends_on", "L", "no_longer", "s2", 25, 4);  // older than the relation: nothing
+  E("r11", "M", "depends_on", "N", "", "s1", 40, 5);
+  E("r12", "M", "depends_on", "N", "no_longer", "s2", 40, 6);  // the same time, a later version: a retraction
+  E("r13", "P", "depends_on", "Q", "", "s1", 10, 1);
+  E("r14", "P", "depends_on", "Q", "no_longer", "s2", 50, 7, false);  // not current: judged with nothing
+  E("r15", "R", "depends_on", "S", "", "s1", 10, 1, false);  // not current: not walked
+  E("r16", "NewDB", "supersedes", "OldDB", "", "s1", 10, 1);
+  E("r17", "A", "depends_on", "OldDB", "", "s1", 10, 1);
+  E("r18", "X2", "supersedes", "Y2", "", "s1", 10, 1);
+  E("r19", "X2", "supersedes", "Y2", "no_longer", "s3", 60, 8);  // retracted: Y2 is not stale
+  E("r20", "B", "depends_on", "Y2", "", "s1", 10, 1);
+  E("r21", "C", "depends_on", "Report Tool", "", "s2", 11, 2);
+  Fact f;
+  f.id = "f1"; f.kind = "claim"; f.status = "deprecated"; f.current = true; f.ents = {"Report Tool"};
+  kb.facts.push_back(f);
+  Fact g = f;
+  g.id = "f2"; g.current = false; g.ents = {"Gone"};
+  kb.facts.push_back(g);
+  E("r22", "D", "depends_on", "Gone", "", "s2", 11, 2);
+  same_passes(kb, "constructed", 1);
+  const Passes s = passes_syn(kb);
+  EQS(join(s.retracted, "|"), "11 M depends_on N|18 X2 supersedes Y2|4 G depends_on H");
+  EQS(join(s.clashes, "|"), "7 I uses J / 8 I not uses J");
+  EQS(join(s.stale, "|"), "OldDB|Report Tool");
+  EQS(join(s.stale_deps, "|"), "dep|r17|s1|dep|r21|s2");
+  EQS(join(s.cycles, "|"), "A,B,C|D");
+  // The demo's knowledge
+  KB demo;
+  for (auto& v : mm::demo_versions()) { Parser p(v.record); J j = p.all(); add_record(demo, j, v.commit, (long)v.time); }
+  same_passes(demo, "demo");
+  // A program's own claims join the knowledge it queries: a cycle, a supersession and a dependency on what it supersedes
+  const std::string prog = "program loop\nclaim depends_on(\"Alpha\", \"Beta\")\nclaim depends_on(\"Beta\", \"Alpha\")\nclaim supersedes(\"Gamma\", \"Delta\")\n"
+                           "claim depends_on(\"Alpha\", \"Delta\")\nclaim not uses(\"Alpha\", \"Beta\")\nclaim uses(\"Alpha\", \"Beta\")\n";
+  SynIn in;
+  in.text = prog;
+  const SynProgram P = syn_parse(prog);
+  KB with = syn_knowledge(demo, P, in, "loop.syn");
+  OK(with.edges.size() > demo.edges.size());
+  same_passes(with, "demo with a program's claims");
+  const Passes w = passes_syn(with);
+  OK(std::find(w.cycles.begin(), w.cycles.end(), "Alpha,Beta") != w.cycles.end(), join(w.cycles, "|"));
+  OK(std::find(w.stale.begin(), w.stale.end(), "Delta") != w.stale.end(), join(w.stale, "|"));
+  // FineWeb-Edu, when present: the 20 documents, a version each
+  const auto docs = read_fineweb();
+  if (docs.empty()) return;
+  KB fw;
+  for (size_t i = 0; i < docs.size(); i++) {
+    const std::string rec = analyze_impl(docs[i].first, "fineweb/" + docs[i].second);
+    Parser p(rec);
+    const J j = p.all();
+    add_record(fw, j, "F" + std::to_string(i), 1760000000 + (long)i * 86400);
+  }
+  same_passes(fw, "fineweb-edu (20)");
+}
+
+TEST("syn rules: src/reason.syn's passes at scale: 15,000 relations in rings, chains, denials and supersessions, found as the C++ passes find them") {
+  KB kb;
+  long seq = 0;
+  auto E = [&](const std::string& id, const std::string& s, const std::string& p, const std::string& o, const char* neg, const std::string& src, long time) {
+    Edge e;
+    e.id = id; e.subj = s; e.pred = p; e.obj = o; e.negation = neg; e.source = src; e.time = time; e.seq = ++seq;
+    kb.edges.push_back(e);
+  };
+  auto R = [](int r, int i) { return "R" + std::to_string(r) + "." + std::to_string(i % 5); };
+  auto C = [](int c, int i) { return "C" + std::to_string(c) + "." + std::to_string(i); };
+  for (int r = 0; r < 2000; r++) for (int i = 0; i < 5; i++) E("r" + std::to_string(r) + "." + std::to_string(i), R(r, i), "depends_on", R(r, i + 1), "", "s" + std::to_string(r % 3), 100);
+  for (int c = 0; c < 500; c++) for (int i = 0; i < 9; i++) E("c" + std::to_string(c) + "." + std::to_string(i), C(c, i), "depends_on", C(c, i + 1), "", "t", 100);
+  for (int r = 0; r < 2000; r += 7) E("n" + std::to_string(r), R(r, 0), "depends_on", R(r, 1), "no_longer", "other", 200);        // breaks the ring
+  for (int r = 3; r < 2000; r += 11) E("m" + std::to_string(r), R(r, 2), "depends_on", R(r, 3), "no_longer", "s" + std::to_string(r % 3), 200);  // its own source: kept
+  for (int r = 5; r < 2000; r += 13) E("k" + std::to_string(r), R(r, 3), "depends_on", R(r, 4), "not", "other", 200);           // a clash
+  for (int c = 0; c < 500; c += 10) E("s" + std::to_string(c), "New" + std::to_string(c), "supersedes", C(c, 5), "", "t", 100);
+  same_passes(kb, "synthetic", 1);
+}
+
 }  // namespace synlang_test

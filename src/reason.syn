@@ -121,3 +121,53 @@ kernel cf(kind: Finding, in_main, blocks_in_main, in_branch, blocks_in_branch, g
     conflict | rule_violation => (in_branch and blocks_in_branch and not in_main, in_main and blocks_in_main and not blocks_in_branch)   # only what blocks counts
     stale_dependency | loop => (in_branch and not in_main, in_main and not in_branch)
     cycle => (in_branch and not in_main, in_main and not in_branch and not grown)   # gone, not grown into a larger cycle
+
+# ---- the passes, as rules (step 9)
+# What the reasoner walks, written as relations over the knowledge the engine gives (input rel: relation, statement, names). An
+# edge and a statement are named by their place in the knowledge. The engine reads judged, supersession, stale_from and
+# stale_dependency (src/reason.cpp: judged, supersessions, stale_deps); the C++ passes there are the reference every relation
+# here is checked against (tests/synlang_test.cpp), and run instead under qr::native.
+
+input rel relation
+input rel statement
+input rel names
+
+# A current denial and a current positive relation of the same subject, predicate and object, judged by the edge kernel: the
+# denial retracts it (a later "no longer" from another source), clashes with it, or neither.
+rel judged(positive: int, negative: int, judgment: Judgment)
+derive judged(p, n, edge(ps == ns, g == "no_longer", if nt != pt then nt > pt else nq > pq, false)) when
+    relation(edge: n, subj: s, pred: r, obj: o, negation: g, source: ns, time: nt, seq: nq, current: true), g != ""
+    relation(edge: p, subj: s, pred: r, obj: o, negation: "", source: ps, time: pt, seq: pq, current: true)
+rel retracted(edge: int)
+derive retracted(p) when judged(p, _, retraction)
+rel clashes(positive: int, negative: int)
+derive clashes(p, n) when judged(p, n, clash)
+
+# What reasoning walks: a current positive relation that no denial retracts.
+rel walkable(edge: int)
+derive walkable(e) when relation(edge: e, negation: "", current: true), not retracted(e)
+
+# Supersession: a walkable supersedes makes its object stale, and so does a current deprecated statement whatever it names
+# (stale_from: how, 0 a supersession and 1 a statement, and its place, which orders the stale entities as the engine lists them).
+rel supersession(edge: int)
+derive supersession(s) when relation(edge: s, pred: "supersedes", negation: "", current: true), not retracted(s)
+rel stale_from(entity: str, how: int, place: int)
+derive stale_from(e, 0, s) when supersession(s), relation(edge: s, obj: e)
+derive stale_from(e, 1, f) when statement(fact: f, status: "deprecated", current: true), names(f, e)
+rel stale(entity: str)
+derive stale(e) when stale_from(e, _, _)
+
+# A walkable dependency on a stale entity.
+rel stale_dependency(edge: int)
+derive stale_dependency(d) when relation(edge: d, pred: "depends_on", obj: e, negation: "", current: true), stale(e), not retracted(d)
+
+# Dependency cycles: a and b depend on each other through walkable depends_on edges (a on itself: a loop through a). The
+# engine finds the same components with Tarjan's algorithm, linear in the edges, where reaches holds a pair for every member a
+# member reaches.
+rel depends(a: str, b: str)
+derive depends(a, b) when relation(edge: e, subj: a, pred: "depends_on", obj: b), walkable(e)
+rel reaches(a: str, b: str)
+derive reaches(a, b) when depends(a, b)
+derive reaches(a, c) when reaches(a, b), depends(b, c)
+rel cycle(member: str, other: str)
+derive cycle(a, b) when reaches(a, b), reaches(b, a)
