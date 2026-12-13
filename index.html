@@ -207,6 +207,7 @@ Latency of Checkout Service is 450 ms.</pre>
 <div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version compiled into the program, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
 <div id="ingest-out"></div>
 <p id="held" class="note" hidden></p>
+<p id="storage" class="note" hidden></p>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
 <div id="fwl"></div>
@@ -408,7 +409,7 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 <li><b>Export</b> saves the store to a file; <b>Import</b> loads it in another browser or in the command-line tool.</li>
 <li><b>Reset store</b> deletes this browser’s repository.</li>
 </ol>
-<details class="about"><summary>How it works</summary><p>The repository is real git (libgit2, compiled to WebAssembly), kept in this browser’s IndexedDB. Each branch holds one compiled program. Each stored version of a source is analyzed, compiled into one segment of that program and committed, and its text is let go: the program keeps the source’s SHA-1, its statement table, fingerprints of the spans and its circuits, so it can reason, answer and merge without the text. A statement whose text was not read in this session shows a short token (<code>#</code> and a hash) instead of its wording.</p></details>
+<details class="about"><summary>How it works</summary><p>The repository is real git (libgit2, compiled to WebAssembly), kept in this browser’s own storage: as files on disk in its origin private file system (OPFS) when the page runs threaded, so none of it is held in memory, otherwise in IndexedDB. Each branch holds one compiled program. Each stored version of a source is analyzed, compiled into one segment of that program and committed, and its text is let go: the program keeps the source’s SHA-1, its statement table, fingerprints of the spans and its circuits, so it can reason, answer and merge without the text. A statement whose text was not read in this session shows a short token (<code>#</code> and a hash) instead of its wording.</p></details>
 <div id="store"></div>
 <div class="actions"><button id="migrate" hidden title="Compile this browser's 1.x store (its sources and analyses as files) into a program, one commit per 1.x commit">Migrate the 1.x store</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
 <small id="storenote">Move the program between browsers or to a shell with <b>Export</b> and <b>Import</b> below: a new store imports it with the same git commits. <code>meaning-cli synprog export</code>, <code>meaning-cli import</code> and <code>meaning-cli ask …</code> read and write the same files.</small>
@@ -486,7 +487,7 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 </script>
 <footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser · <a id="codemap-link" href="codemap.html" target="_blank" rel="noopener">Code map</a></footer>
 <script type="module">
-import { loadMeaning } from './meaning.js';
+import { loadMeaning, forgetStorage } from './meaning.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
 let analyze = null, store = null, last = null, lastText = '', reason = null, reasonLoad = null, ANALYZER = '';
@@ -1015,11 +1016,13 @@ function showEvolution() {
   $('evofrom').onchange = $('evoto').onchange = run;
   run();
 }
+// Where the store is kept (openStore's `saved`): OPFS on disk, IndexedDB, or memory only when neither could be had.
+const keptIn = () => !store ? '' : store.saved === 'opfs' ? 'on disk in this browser (OPFS)' : store.saved === 'idb' ? 'this browser’s IndexedDB' : 'memory only, not saved';
 function showPerf(b) {
   const p = window.__perf = reason('perf');  // (for the page test)
   // Runtime: isolation decides the build (threads need SharedArrayBuffer); the engine reports how it was compiled.
-  $('diag').innerHTML = '<table><tr><th>Cross-origin isolated</th><th>Build</th><th>Workers</th><th>SIMD</th><th>Hardware threads</th></tr>' +
-    `<tr><td>${globalThis.crossOriginIsolated ? 'yes' : 'no'}</td><td>${esc(p.build)}</td><td>${p.workers} + the page's thread</td><td>${esc(p.simd)}</td><td>${navigator.hardwareConcurrency || '?'}</td></tr></table>` +
+  $('diag').innerHTML = '<table><tr><th>Cross-origin isolated</th><th>Build</th><th>Workers</th><th>SIMD</th><th>Hardware threads</th><th>Storage</th></tr>' +
+    `<tr><td>${globalThis.crossOriginIsolated ? 'yes' : 'no'}</td><td>${esc(p.build)}</td><td>${p.workers} + the page's thread</td><td>${esc(p.simd)}</td><td>${navigator.hardwareConcurrency || '?'}</td><td>${esc(keptIn())}</td></tr></table>` +
     '<table><tr><th>Kernel</th><th>Calls</th><th>Total ms</th><th>Fused launches</th><th>Helper actors</th><th>Timers</th></tr>' + p.kernels.map(k =>
       `<tr><td>${esc(k.kernel)}</td><td>${k.calls}</td><td>${k.ms.toFixed(2)}</td><td>${k.launches}</td><td>${k.messages}</td><td><small>${k.timers.map(esc).join(', ')}</small></td></tr>`).join('') + '</table>';
   $('threads').textContent = p.workers ? `This build: threaded, ${p.workers} workers + the page's thread.` : 'This build: single-threaded (the page is not cross-origin isolated).';
@@ -1061,7 +1064,7 @@ async function showStore() {
       `<td><small><code>${esc(rec.commit.slice(0, 8))}</code> ${new Date(rec.time * 1000).toISOString()}</small></td><td>${rec.statements}</td><td>${rec.bytes} B, ${rec.lines} line(s)</td><td><code>${esc(rec.sha1.slice(0, 12))}</code></td></tr>`);
   }
   $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Workspace</th><th>Versions</th><th>Analyzer</th><th>Latest version</th><th>Statements</th><th>Its text (not kept)</th><th>SHA-1</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
-    `<p><small>${more ? `${more} more source(s) not listed. ` : ''}${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, IndexedDB), one synaptic program per branch</small></p>`;
+    `<p><small>${more ? `${more} more source(s) not listed. ` : ''}${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, ${esc(keptIn())}), one synaptic program per branch</small></p>`;
   await showReason();
   showEvolution();  // commits in the order the reasoner added them (git commit times have one-second resolution)
 }
@@ -1084,6 +1087,13 @@ function oldStore(e) {
 let held = null;
 async function loadStore() {
   try { held = (await reasonLoad(store)).window || null; showHeld(); return true; } catch (e) { if (!showMigrate(e)) throw e; return false; }
+}
+// A note when the store could not be kept on disk, or when an earlier version's IndexedDB store was just copied there.
+function showStorage() {
+  const n = $('storage');
+  n.hidden = !(store.note || store.migrated);
+  if (store.note) n.innerHTML = `<span class="warn">This browser did not give the page its on-disk storage (${esc(store.note.replace(/^not saved: /, ''))}), so what you store now is kept in memory only and is lost when the page closes.</span>`;
+  else if (store.migrated) n.textContent = `Your store was copied from IndexedDB to this browser’s on-disk storage (${store.migrated} files).`;
 }
 function showHeld() {
   const mb = n => (n / 1048576).toFixed(1) + ' MB';
@@ -1979,18 +1989,22 @@ function adaptHtml(a) {
       `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
       `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
 }
-// Deleting the database does not need the engine (it may have stopped): wait for it, then reload.
+// Deleting the store does not need the engine (it may have stopped): the page reloads and deletes it (OPFS and IndexedDB)
+// before the engine opens it, as open files cannot be removed.
+const FORGET = 'meaning-forget-store';
 const resetStore = async msg => {
   if (!confirm(msg)) return;
   try { if (store) await store.close(); } catch { /* a stopped engine */ }
-  await new Promise(res => { const r = indexedDB.deleteDatabase('/repo'); r.onsuccess = r.onerror = r.onblocked = res; setTimeout(res, 3000); });
+  sessionStorage.setItem(FORGET, '1');
   location.reload();
 };
+if (sessionStorage.getItem(FORGET)) { await forgetStorage('/repo'); sessionStorage.removeItem(FORGET); }
 $('clear').onclick = () => resetStore('Delete everything stored in this browser (every source, version and branch)?');
 $('oldstore-fresh').onclick = () => resetStore('Delete the knowledge this browser holds from Meaning 1.x and start with an empty store?');
 $('enginedown-fresh').onclick = () => resetStore('Delete everything stored in this browser and start with an empty store?');
 $('enginedown-reload').onclick = () => location.reload();
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'idb' }); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+window.__loadMeaning = o => loadMeaning({ suffix: V, ...o });  // for the page test: an engine of its own, beside the page's
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'auto' }); showStorage(); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; document.body.dataset.engine = 'error'; engineDown(e); });
 </script></body></html>

@@ -6,13 +6,15 @@
 
 // Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad, qpu }.
 //   analyze(text, ref) -> record (sync)
-//   openStore({ persist: 'idb' | null, files }) -> async git store, one synaptic program per branch (src/store.cpp): put(ref,
+//   openStore({ persist: 'auto' | null, files }) -> async git store, one synaptic program per branch (src/store.cpp): put(ref,
 //     source), ingest(docs, opts), get(ref), list(), log(ref), exportProgram(spec), importProgram(source), program(op,
 //     source), migrate(), exportFiles(), close(). put analyses the source, compiles it into the branch's program and drops the
 //     text: it returns the version's id, or 'unchanged' when the source's SHA-1 is its latest version's; log lists a
 //     source's versions; get and list give each source's register (where it is, its SHA-1, what read it, its statement table; list without
 //     the table, with its number of versions).
-//   `files` ([{ path, data }] from exportFiles) seeds the in-memory repository, so it can be saved, restored or inspected with plain git.
+//   `files` ([{ path, data }] from exportFiles) seeds the repository, so it can be saved, restored or inspected with plain git.
+//   persist 'auto' keeps it in this browser: on disk in OPFS (the threaded build), else in IndexedDB; see openStore.
+//   forgetStorage(path) deletes what persist kept (both places); the page calls it before loading the engine.
 //   reasonLoad(store) -> the reasoner's knowledge from the branch's program (see below).
 // Counterfactuals are git branches: store.branch(name, from?) creates one (from HEAD, another branch, a version or a commit)
 //   and store.on(name) is the same store API acting on that branch (reasonLoad(view) loads its knowledge).
@@ -40,19 +42,84 @@ export async function loadMeaning(opts = {}) {
     try { return JSON.parse(text(M._meaning_analyze(a, b))); } finally { M._free(a); M._free(b); }
   }
 
+  // Where the repository lives. persist 'auto' (or 'opfs' / 'idb'): kept in this browser across visits, by what the build has.
+  // The threaded build mounts the origin private file system (OPFS) at /opfs: the repository is files on disk and nothing of it
+  // is held in memory. The single-threaded build keeps it in memory and saves it to IndexedDB after each write. persist null:
+  // in memory only. store.saved says which ('opfs', 'idb' or null); store.note says why, when persistence was asked for and
+  // OPFS could not be mounted (the store then lives in memory and is lost on reload).
+  const isDir = mode => (mode & 0o170000) === 0o040000;
+  const exists = p => { try { M.FS.stat(p); return true; } catch { return false; } };
+  // A file written whole. Not FS.writeFile: under WasmFS it appends to a file that exists, and leaves an OPFS file locked, so
+  // git could not replace or remove it.
+  const writeAll = (p, data) => { const f = M.FS.open(p, 'w'); try { M.FS.write(f, data, 0, data.length, 0); } finally { M.FS.close(f); } };
+  const mkdirp = p => { let at = ''; for (const part of p.split('/').filter(Boolean)) { at += '/' + part; if (!exists(at)) M.FS.mkdir(at); } };
+  async function mountOpfs() {
+    if (!M._store_opfs_begin) throw new Error('this build has no OPFS');
+    if (!globalThis.navigator?.storage?.getDirectory) throw new Error('this browser has no origin private file system');
+    await navigator.storage.getDirectory();  // refused in some private windows
+    if (M._store_opfs_state() === 0) withStr('/opfs', p => M._store_opfs_begin(p));
+    for (const t0 = Date.now(); ;) {
+      const s = M._store_opfs_state();
+      if (s === 2) return;
+      if (s < 0) throw new Error('OPFS could not be mounted');
+      if (Date.now() - t0 > 20000) throw new Error('OPFS did not answer within 20 s');
+      await new Promise(r => setTimeout(r, 20));
+    }
+  }
+  // A repository an earlier version of the page kept in IndexedDB (Emscripten's IDBFS: the database named after the mount
+  // point, object store FILE_DATA, one entry per file and directory keyed by its full path, a file's bytes in `contents`) is
+  // copied into OPFS once, one entry at a time, its .git/HEAD last (a copy cut short is made again next time). The IndexedDB
+  // copy is left as it was. Returns the number of files copied.
+  async function fromIdb(name, dir) {
+    if (typeof indexedDB === 'undefined') return 0;
+    const db = await new Promise(res => {
+      const r = indexedDB.open(name);
+      r.onupgradeneeded = () => r.transaction.abort();  // no such database: make none
+      r.onsuccess = () => res(r.result); r.onerror = () => res(null);
+      setTimeout(() => { res(null); r.onsuccess = () => r.result.close(); }, 5000);  // held up (another tab deleting it)
+    });
+    if (!db) return 0;
+    try {
+      if (!db.objectStoreNames.contains('FILE_DATA')) return 0;
+      const ask = fn => new Promise((res, rej) => { const r = fn(db.transaction('FILE_DATA', 'readonly').objectStore('FILE_DATA')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const head = name + '/.git/HEAD', keys = (await ask(o => o.getAllKeys())).filter(k => typeof k === 'string' && k.startsWith(name + '/'));
+      if (!keys.includes(head)) return 0;
+      keys.sort((a, b) => (a === head) - (b === head) || (a < b ? -1 : a > b ? 1 : 0));
+      let n = 0;
+      for (const k of keys) {
+        const e = await ask(o => o.get(k)), full = dir + k.slice(name.length);
+        if (!e) continue;
+        if (isDir(e.mode)) { mkdirp(full); continue; }
+        mkdirp(full.slice(0, full.lastIndexOf('/')));
+        writeAll(full, e.contents instanceof Uint8Array ? e.contents : new Uint8Array(e.contents || [])); n++;
+      }
+      return n;
+    } finally { db.close(); }
+  }
+
   const loaders = new WeakMap();  // store -> its reasonLoad (a store can only load the reasoner of its own module)
   async function openStore({ persist = null, files = null, path = '/repo' } = {}) {
-    M.FS.mkdir(path);
-    if (persist === 'idb') {
-      M.FS.mount(M.IDBFS, {}, path);
-      await new Promise((res, rej) => M.FS.syncfs(true, e => e ? rej(e) : res()));
+    let saved = null, note = '', dir = path, migrated = 0;
+    if (persist && M._store_opfs_begin) {
+      try {
+        await mountOpfs();
+        dir = '/opfs' + path; mkdirp(dir); saved = 'opfs';
+        if (!exists(dir + '/.git/HEAD')) migrated = await fromIdb(path, dir);
+      } catch (e) { note = 'not saved: ' + (e && e.message || e); dir = path; }
+    }
+    if (saved !== 'opfs') {
+      M.FS.mkdir(dir);
+      if (persist && M.IDBFS) {
+        M.FS.mount(M.IDBFS, {}, dir); saved = 'idb';
+        await new Promise((res, rej) => M.FS.syncfs(true, e => e ? rej(e) : res()));
+      }
     }
     for (const f of files || []) {
-      const full = path + '/' + f.path, dir = full.slice(0, full.lastIndexOf('/'));
-      M.FS.mkdirTree(dir); M.FS.writeFile(full, f.data);
+      const full = dir + '/' + f.path;
+      mkdirp(full.slice(0, full.lastIndexOf('/'))); writeAll(full, typeof f.data === 'string' ? new TextEncoder().encode(f.data) : f.data);
     }
-    withStr(path, p => check(M._store_open(p)));
-    const sync = () => persist === 'idb' ? new Promise((res, rej) => M.FS.syncfs(false, e => e ? rej(e) : res())) : undefined;
+    withStr(dir, p => check(M._store_open(p)));
+    const sync = () => saved === 'idb' ? new Promise((res, rej) => M.FS.syncfs(false, e => e ? rej(e) : res())) : undefined;
 
     // The wasm store has one global cursor, so operations are serialized.
     let tail = Promise.resolve();
@@ -190,6 +257,7 @@ export async function loadMeaning(opts = {}) {
     });
     const store = {
       ...view(''),
+      saved, note, migrated,
       on: name => { const v = view(name); loaders.set(v, () => on(name, () => json(text(M._store_reason_load())))); return v; },
       branches: () => on('', () => json(text(M._store_branches()))),
       branch: (name, from = '') => on('', async () => {
@@ -219,13 +287,14 @@ export async function loadMeaning(opts = {}) {
             for (const name of M.FS.readdir(dir)) {
               if (name === '.' || name === '..') continue;
               const full = dir + '/' + name, r = rel ? rel + '/' + name : name;
-              if (M.FS.isDir(M.FS.stat(full).mode)) walk(full, r); else out.push({ path: r, data: M.FS.readFile(full) });
+              if (isDir(M.FS.stat(full).mode)) walk(full, r); else out.push({ path: r, data: M.FS.readFile(full) });
             }
           };
-          walk(path, ''); return out;
+          walk(dir, ''); return out;
         } finally { release(); }
       },
-      async close() { const release = await lock(); try { await sync(); M._store_close(); } finally { release(); } },
+      // closing writes the held compiler's image (src/store.cpp, tip_save), so IndexedDB is saved after it
+      async close() { const release = await lock(); try { M._store_close(); await sync(); } finally { release(); } },
     };
     loaders.set(store, () => on('', () => json(text(M._store_reason_load()))));
     return store;
@@ -289,4 +358,18 @@ export async function loadMeaning(opts = {}) {
     },
   };
   return { analyze, openStore, reason, reasonLoad, qpu };
+}
+
+// Deletes what openStore({ persist, path }) kept in this browser: the OPFS directory and the IndexedDB database. Call it before
+// a store is opened (an open store's OPFS files cannot be removed), e.g. at page load; a removal refused because the last page's
+// files are still closing is tried again for a few seconds.
+export async function forgetStorage(path = '/repo') {
+  const name = path.replace(/^\/+/, '');
+  if (globalThis.navigator?.storage?.getDirectory)
+    for (let i = 0; i < 20; i++) {
+      try { await (await navigator.storage.getDirectory()).removeEntry(name, { recursive: true }); break; }
+      catch (e) { if (e && e.name === 'NotFoundError') break; if (i === 19) console.warn('forgetStorage: OPFS', e); await new Promise(r => setTimeout(r, 250)); }
+    }
+  if (typeof indexedDB !== 'undefined')
+    await new Promise(res => { const r = indexedDB.deleteDatabase(path); r.onsuccess = r.onerror = r.onblocked = res; setTimeout(res, 3000); });
 }
