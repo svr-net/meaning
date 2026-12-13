@@ -204,16 +204,24 @@ int syn(const std::vector<std::string>& a, const std::function<std::string()>& i
   }
   for (const char* k : {"asks", "expects"})
     for (const J& x : c.at(k).a) out += n(x.at("line")) + "\t" + x.at("syn").s + "\n";
-  if (c.at("code").t == 'o') {  // the declarations: each function with its signature, a kernel with its bits
-    for (const J& e : c.at("code").at("enums").a) out += n(e.at("line")) + "\tenum " + e.at("name").s + " (" + n(e.at("bits")) + " bits)\n";
-    for (const J& t : c.at("code").at("types").a) out += n(t.at("line")) + "\ttype " + t.at("name").s + "\n";
+  if (c.at("use").t == 'o') {  // use reason: src/reason.syn's declarations in scope, those the program overrides
+    std::string o;
+    for (const J& x : c.at("use").at("overrides").a) o += (o.empty() ? "" : ", ") + x.at("kind").s + " " + x.at("name").s + " (line " + n(x.at("line")) + ")";
+    out += n(c.at("use").at("line")) + "\tuse reason · src/reason.syn" + (o.empty() ? "" : "; overrides " + o) + "\n";
+  }
+  if (c.at("code").t == 'o') {  // the program's declarations (not src/reason.syn's): each function with its signature, a kernel with its bits
+    auto mine = [](const J& x) { return x.at("from").t != 's'; };
+    for (const J& e : c.at("code").at("enums").a) if (mine(e)) out += n(e.at("line")) + "\tenum " + e.at("name").s + " (" + n(e.at("bits")) + " bits)\n";
+    for (const J& t : c.at("code").at("types").a) if (mine(t)) out += n(t.at("line")) + "\ttype " + t.at("name").s + "\n";
     for (const J& f : c.at("code").at("functions").a) {
+      if (!mine(f)) continue;
       std::string ps;
       for (const J& p : f.at("params").a) ps += (ps.empty() ? "" : ", ") + p.at("name").s + ": " + p.at("type").s;
       out += n(f.at("line")) + "\t" + f.at("kind").s + " " + f.at("name").s + "(" + ps + ") -> " + f.at("result").s +
              (f.at("k").t == 'd' ? " · " + n(f.at("k")) + " bits in, " + n(f.at("m")) + " out" : "") + "\n";
     }
     for (const J& r : c.at("code").at("relations").a) {  // the relations: an input's fields as the engine gives them, a derived one's rules
+      if (!mine(r)) continue;
       std::string fs;
       for (const J& f : r.at("fields").a) fs += (fs.empty() ? "" : ", ") + f.at("name").s + ": " + f.at("type").s;
       out += n(r.at("line")) + "\t" + (r.at("input").d != 0 ? "input rel " : "rel ") + r.at("name").s + "(" + fs + ")" +

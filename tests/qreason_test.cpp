@@ -112,7 +112,7 @@ TEST("qreason: every kernel's circuit computes its truth function: one table run
 // ---------------------------------------------------------------- the decisions, written in .syn
 TEST("qreason: the decisions are written in .syn: src/reason.syn compiles, each kernel's fields are the register's, and its table is the C++ reference's on every input pattern") {
   const qr::Library& L = qr::library();
-  for (auto& p : L.problems) OK(false, p);
+  for (auto& p : L.problems) OK(false, p.name + ": " + p.msg);
   EQN(L.problems.size(), 0);
   size_t patterns = 0;
   for (auto& d : qr::defs()) {

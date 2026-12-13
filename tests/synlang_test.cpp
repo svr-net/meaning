@@ -6,6 +6,7 @@ using reason_test::Steps;
 using reason_test::run;
 using reason_test::re;
 using reason_test::an;
+using reason_test::ing;
 using reason_test::field;
 using reason_test::operator+;
 
@@ -583,7 +584,7 @@ TEST("syn: edit at a cursor: the word's hover, where it is defined, and the comp
   EQS(S(edit_at(kEdited, 10, 22), "hover"), "*Latency of Checkout Service must not exceed 200 ms.* · replaces line 4");
   EQ(at(edit_at(kEdited, 1, 0), "hover"), "'`program NAME [@ WORKSPACE]`: the program\\'s name (one per source), and the workspace its statements go to (main by default).'");
   // Completions: what fits where the cursor is.
-  EQ(labels(edit_at("program p\n\n", 2, 0)), "['program', 'workspace', 'date', 'entity', 'rule', 'budget', 'floor', 'claim', 'decide', 'text', 'whatif', 'ask', 'expect']");
+  EQ(labels(edit_at("program p\n\n", 2, 0)), "['program', 'workspace', 'date', 'use', 'entity', 'rule', 'budget', 'floor', 'claim', 'decide', 'text', 'whatif', 'ask', 'expect']");
   EQ(labels(edit_at("program p\nwhatif w\n  \n", 3, 2)), "['rule', 'budget', 'floor', 'claim', 'decide', 'drop', 'edit']");
   a = edit_at("ru", 1, 2);
   EQ(arr({labels(a), at(a, "completions.replace")}), "[['rule'], { line: 1, from: 0, to: 2 }]");
@@ -1071,6 +1072,113 @@ TEST("syn rules: src/reason.syn's passes at scale: 15,000 relations in rings, ch
   for (int r = 5; r < 2000; r += 13) E("k" + std::to_string(r), R(r, 3), "depends_on", R(r, 4), "not", "other", 200);           // a clash
   for (int c = 0; c < 500; c += 10) E("s" + std::to_string(c), "New" + std::to_string(c), "supersedes", C(c, 5), "", "t", 100);
   same_passes(kb, "synthetic", 1);
+}
+
+// ---------------------------------------------------------------- use reason: a program's own decisions and walks (11.2)
+// A relation and a later denial of it from another source ("no longer"): src/reason.syn's edge kernel judges it a retraction,
+// so the relation is not walked and the dependency is not in Ledger DB's impact.
+const std::string kArch = "Date: 2025-01-01\nCheckout Service depends on Ledger DB.\n";
+const std::string kArchDiff = "--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-Checkout Service depends on Ledger DB.\n+Checkout Service no longer depends on Ledger DB.\n";
+const std::string kUse = "program denials\nuse reason\n";
+// The decision: a denial never retracts, it clashes (lines 3 and 4).
+const std::string kOwnEdge = "override kernel edge(same_source, no_longer, denial_later, never_together: bool) -> Judgment\n"
+                             "  if same_source or never_together then nothing else clash\n";
+// The walk: every current positive relation, retracted or not (lines 3 and 4).
+const std::string kOwnWalk = "override rel walkable(edge: int)\nderive walkable(e) when relation(edge: e, negation: \"\", current: true)\n";
+const std::string kWalked = "expect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n";
+
+TEST("syn reason: use reason and override: every problem at its token, the library's problems at the override or the use line") {
+  EQS(problem("use reasons\n"), "1: use reads src/reason.syn, the reasoner's own declarations: use reason @reasons");
+  EQS(problem("use reason\nuse reason\n"), "2: use reason is written on line 1 @use");
+  EQS(problem(kOwnEdge), "1: override replaces one of src/reason.syn's declarations: write use reason first @edge");
+  EQS(problem("use reason\nkernel edge(a: bool) -> bool\n  a\n"), "2: edge is declared by src/reason.syn (use reason): write override kernel edge to replace it @edge");
+  EQS(problem("use reason\nrel walkable(edge: int)\n"), "2: walkable is declared by src/reason.syn (use reason): write override rel walkable to replace it @walkable");
+  EQS(problem("use reason\noverride kernel nope(a: bool) -> bool\n  a\n"), "2: src/reason.syn declares no kernel nope: there is nothing to override (declare it without override) @nope");
+  EQS(problem("use reason\noverride fn edge(a: bool) -> bool\n  a\n"), "2: edge is a kernel in src/reason.syn: write override kernel edge @edge");
+  EQS(problem("use reason\noverride rel relation(edge: int)\n"), "2: relation is the knowledge's input: the engine fills it, so a program reads it as src/reason.syn declares it @relation");
+  EQS(problem("use reason\ninput rel names\n"), "2: names is declared by src/reason.syn (use reason): the knowledge's input, a program reads it as declared @names");
+  EQS(problem("use reason\noverride derive walkable(e) when relation(edge: e)\n"),
+      "2: a rule is not overridden: override rel NAME replaces the relation with its rules, and a derive adds a rule to it @override");
+  // A problem on one of the library's lines (its rules read walkable's edge as an int) is told at the use line, by its line there.
+  const std::string str_walk = problem("use reason\noverride rel walkable(edge: str)\nderive walkable(e) when relation(id: e)\n");
+  OK(re(str_walk, "^1: src/reason\\.syn:[0-9]+: "), str_walk);
+  // The library a program makes is checked as src/reason.syn's is: a kernel's bits, the relations the engine reads.
+  J c = code_op("syn.compile", kUse + "override kernel owner(owners_differ, sources_differ: bool) -> (change: bool, second_newer: bool)\n  (owners_differ, sources_differ)\n");
+  EQ(at(c, "issues"), "[{ line: 3, message: 'kernel owner reads 2 bits and writes 2; the reasoner gives it 3 and reads 2' }]");
+  c = code_op("syn.compile", kUse + "override rel stale_dependency(d: int)\nderive stale_dependency(d) when relation(edge: d, pred: \"depends_on\")\n");
+  EQ(at(c, "issues"), "[{ line: 3, message: 'the engine reads relation stale_dependency(edge: int), not (d: int)' }]");
+  // A library rule the override breaks: told at the use line, by the rule's line in src/reason.syn.
+  c = code_op("syn.compile", kUse + "override kernel edge(same_source, no_longer, denial_later: bool) -> Judgment\n  nothing\n");
+  OK(re(S(c, "issues.0.message"), "^src/reason\\.syn:139: "), js(at(c, "issues")));
+  EQN(D(c, "issues.0.line"), 2);
+}
+
+TEST("syn reason: use reason brings src/reason.syn into a program's scope; syn.compile lists the overrides and tells the library's declarations by their line there") {
+  const J c = code_op("syn.compile", kUse + kOwnEdge + kOwnWalk);
+  EQ(at(c, "issues"), "[]");
+  EQ(at(c, "use"), "{line: 2, overrides: [{line: 3, kind: 'kernel', name: 'edge'}, {line: 5, kind: 'rel', name: 'walkable'}]}");
+  const J fns = at(c, "code.functions");
+  const J edge = find(fns, [](const J& f) { return S(f, "name") == "edge"; }), pair = find(fns, [](const J& f) { return S(f, "name") == "pair"; });
+  EQ(arr({at(edge, "line"), at(edge, "from"), at(edge, "k"), at(edge, "m")}), "[3, null, 4, 2]");
+  EQ(arr({at(pair, "line"), at(pair, "from")}), "[13, 'src/reason.syn']");
+  const J rels = at(c, "code.relations");
+  const J walk = find(rels, [](const J& r) { return S(r, "name") == "walkable"; }), cyc = find(rels, [](const J& r) { return S(r, "name") == "cycle"; });
+  EQ(arr({at(walk, "line"), at(walk, "from"), at(walk, "rules")}), "[5, null, 1]");
+  EQ(arr({at(cyc, "from"), at(cyc, "components")}), "['src/reason.syn', 'depends']");
+  // The program's rules see the library's relations: syn.query runs them on the knowledge.
+  run({ing("arch", "c1", 1, kArch), ing("arch.diff", "c2", 2, kArchDiff)});
+  const J q0 = query(kUse, "retracted"), q1 = query(kUse + kOwnEdge, "retracted"), q2 = query(kUse + kOwnEdge, "clashes");
+  EQN(at(q0, "rows").a.size(), 1, js(q0));
+  EQN(at(q1, "rows").a.size(), 0, js(q1));
+  EQN(at(q2, "rows").a.size(), 1, js(q2));
+  // The editor: a library declaration a line names is a symbol at the use line, by its line in src/reason.syn.
+  const std::string src = kUse + kOwnWalk;
+  const J h = edit_at(src, 4, 26);  // relation
+  EQ(arr({at(h, "word"), at(h, "definition")}), "['relation', { line: 2, from: 4, to: 10 }]");
+  OK(re(S(h, "hover"), "src/reason\\.syn:132 · "), S(h, "hover"));
+  EQ(at(parse(reason_impl("syn.edit", arg(src))), "problems"), "[]");
+}
+
+TEST("syn reason: a program replaces one of the reasoner's decisions or walks for its own checks: the engine's passes run its kernels and rules; the session's are left as they are") {
+  run({ing("arch", "c1", 1, kArch), ing("arch.diff", "c2", 2, kArchDiff)});
+  const std::string before = reason_impl("impact", "Ledger DB");
+  OK(!contains(before, "Checkout Service"), before);  // retracted: not walked
+  const std::string plain = reason_impl("syn.check", arg("program denials\nexpect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n"));
+  EQ(at(parse(plain), "passed"), "1");
+  // use reason with nothing overridden: the same answers, from the program's library.
+  J k = parse(reason_impl("syn.check", arg(kUse + "expect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n")));
+  EQ(arr({at(k, "passed"), at(k, "failed"), at(k, "library.overrides")}), "[1, 0, []]");
+  for (auto& r : at(k, "library.engine").a) EQ(at(r, "program"), js(at(r, "reason_syn")), S(r, "relation"));
+  // The decision: the denial clashes; the relation is walked.
+  const auto t0 = std::chrono::steady_clock::now();
+  k = parse(reason_impl("syn.check", arg(kUse + kOwnEdge + kWalked)));
+  printf("# syn use: the program's library made in %.2f ms; the check with it %.2f ms\n", D(k, "library.ms"),
+         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+  EQ(arr({at(k, "passed"), at(k, "failed"), at(k, "issues")}), "[1, 0, []]");
+  EQ(at(k, "library.overrides"), "[{line: 3, kind: 'kernel', name: 'edge', patterns: 2, of: 16}]");
+  auto engine = [](const J& k, const char* rel) { const J r = find(at(k, "library.engine"), [&](const J& x) { return S(x, "relation") == rel; }); return arr({at(r, "reason_syn"), at(r, "program")}); };
+  const J walk_edge = engine(k, "walkable");
+  EQN(D(walk_edge.a[1], ""), D(walk_edge.a[0], "") + 1, js(walk_edge));
+  EQ(engine(k, "judged"), "[1, 1]");
+  OK(re(S(k, "summary"), "; src/reason.syn with 1 override\\(s\\)\\.$"), S(k, "summary"));
+  // The walk: every current positive relation is walked, retracted or not.
+  k = parse(reason_impl("syn.check", arg(kUse + kOwnWalk + kWalked)));
+  EQ(arr({at(k, "passed"), at(k, "failed"), at(k, "library.overrides")}), "[1, 0, [{line: 3, kind: 'rel', name: 'walkable'}]]");
+  EQ(engine(k, "walkable"), js(walk_edge));
+  // A derive adds a rule to a library relation: here, what a clash denies is not walked.
+  k = parse(reason_impl("syn.check", arg(kUse + kOwnEdge + "override rel walkable(edge: int)\nderive walkable(e) when relation(edge: e, negation: \"\", current: true), not clashes(e, _)\n"
+                                         "expect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n")));
+  EQ(arr({at(k, "passed"), at(k, "failed")}), "[1, 0]");
+  // Under every strategy: the QPU runs the program's own circuit for the kernel it overrides, and agrees with the classical run;
+  // the GPU's tables are src/reason.syn's, so WebGPU does not run.
+  const J s = at(parse(reason_impl("syn.check", "{\"text\":" + quote(kUse + kOwnEdge + kWalked) + ",\"strategies\":true}")), "strategies");
+  EQ(map(at(s, "ran"), [](const J& r) { return arr({at(r, "name"), at(r, "passed"), at(r, "failed")}); }), "[['classical', 1, 0], ['qpu', 1, 0]]");
+  EQ(arr({at(s, "agree"), at(s, "differ"), at(s, "unavailable.0.name")}), "[true, 0, 'webgpu']");
+  EQS(S(s, "unavailable.0.why"), "the program overrides kernel edge, and the GPU's tables are src/reason.syn's: qpu runs the program's circuit");
+  // The session's knowledge, its caches and the reasoner's library are as they were.
+  EQS(reason_impl("impact", "Ledger DB"), before);
+  EQS(reason_impl("syn.check", arg("program denials\nexpect impact(\"Ledger DB\").*.entity lacks [\"Checkout Service\"]\n")), plain);
+  OK(qr::active == nullptr);
 }
 
 }  // namespace synlang_test

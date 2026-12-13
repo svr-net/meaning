@@ -968,6 +968,12 @@ struct SynProgram {
   std::vector<SynAsk> asks;
   std::vector<SynExpect> expects;
   std::vector<SynIssue> issues;
+  // use reason: src/reason.syn's declarations in the program's scope (its lines read after the program's); each override, a
+  // declaration of the program's in place of the library's of that name, for the program's own checks.
+  int use_line = 0;
+  size_t use_a = 0, use_b = 0;
+  struct Override { std::string kind, name; int line = 0; };
+  std::vector<Override> overrides;
 };
 
 // A bound in fields (the rule builder's), and the sentence the analyzer reads it from. bound: max (must not exceed), min (must be
@@ -1294,6 +1300,91 @@ bool target(Cur& c, const SynProgram& P, SynTarget& t) {
 }  // namespace synparse
 
 // The whole program: every line read, every problem kept with its line (a line with a problem states nothing).
+namespace qr { const char* library_text(); }  // src/reason.syn as built in (src/reason.cpp)
+// A top-level code line: its declaration's word (enum, type, fn, kernel, rel, input, derive), the name it declares (a rule's: the
+// relation it derives), whether it is written override, and the name's bytes.
+struct SynDecl { std::string kind, name; bool over = false; size_t a = 0, b = 0; };
+SynDecl syn_decl(const std::string& s, size_t p, size_t e) {
+  SynDecl d;
+  auto word = [&]() {
+    while (p < e && (s[p] == ' ' || s[p] == '\t')) p++;
+    const size_t a = p;
+    while (p < e && code::name_char((unsigned char)s[p])) p++;
+    d.a = a; d.b = p;
+    return s.substr(a, p - a);
+  };
+  d.kind = word();
+  if (d.kind == "override") { d.over = true; d.kind = word(); }
+  if (d.kind == "input") word();  // input rel NAME
+  d.name = word();
+  return d;
+}
+// Types (enum, type) have names of their own; functions, kernels and relations share theirs.
+bool syn_type_word(const std::string& k) { return k == "enum" || k == "type"; }
+// use reason: the program's code lines, then src/reason.syn's declarations (each block: its line and the lines under it) but
+// those the program declares itself: an override's, and a relation's rules with it. The library's lines are numbered after the
+// program's n (all: the program's text, a newline, the library's), so a problem in one is told at the use line. Returns the
+// first library line (0 without use reason). Problems: an override without use reason, or of a name the library does not
+// declare as that kind; a library name declared without override.
+int syn_use_reason(const std::string& raw, int n, SynProgram& P, std::vector<code::Line>& lines, std::string& all) {
+  struct Block { SynDecl d; std::vector<code::Line> lines; };
+  std::vector<Block> lib;
+  const std::string text = P.use_line ? qr::library_text() : "";
+  const size_t off = raw.size() + 1;
+  int no = 0;
+  for (size_t p = 0; P.use_line && p <= text.size(); p++) {
+    const size_t e = std::min(text.find('\n', p), text.size());
+    no++;
+    size_t f = p;
+    while (f < e && isspace((unsigned char)text[f])) f++;
+    if (f < e && text[f] != '#') {
+      if (f == p) lib.push_back({syn_decl(text, p, e), {}});
+      if (!lib.empty()) lib.back().lines.push_back({n + no, off + p, off + e});
+    }
+    p = e;
+  }
+  auto key = [](const SynDecl& d) { return (syn_type_word(d.kind) ? "t:" : "v:") + d.name; };
+  std::map<std::string, const SynDecl*> has;  // the library's declarations (not its rules), by name
+  for (auto& b : lib) if (b.d.kind != "derive") has[key(b.d)] = &b.d;
+  std::set<std::string> mine;  // the names the program declares in the library's place
+  std::set<int> drop;          // the lines of the program's declarations left out
+  for (auto& l : lines) {
+    if (l.a < raw.size() && isspace((unsigned char)raw[l.a])) continue;
+    const SynDecl d = syn_decl(raw, l.a, l.e);
+    auto issue = [&](const std::string& m) { P.issues.push_back({l.no, l.a, l.e, m, d.a, d.b}); };
+    if (d.kind == "derive") continue;  // a rule of the program's: it may add to a library relation
+    auto it = P.use_line ? has.find(key(d)) : has.end();
+    if (d.over) {
+      if (d.kind == "input" || d.name.empty()) continue;  // the code layer tells why
+      if (!P.use_line) { issue("override replaces one of src/reason.syn's declarations: write use reason first"); continue; }
+      if (it == has.end()) { issue("src/reason.syn declares no " + d.kind + " " + d.name + ": there is nothing to override (declare it without override)"); continue; }
+      const std::string lk = it->second->kind == "input" ? "input rel" : it->second->kind;
+      if (lk == "input rel") { issue(d.name + " is the knowledge's input: the engine fills it, so a program reads it as src/reason.syn declares it"); drop.insert(l.no); continue; }
+      if (lk != d.kind) issue(d.name + " is a " + lk + " in src/reason.syn: write override " + lk + " " + d.name);
+      else P.overrides.push_back({d.kind, d.name, l.no});
+      mine.insert(key(d));
+    } else if (it != has.end()) {
+      const std::string lk = it->second->kind == "input" ? "input rel" : it->second->kind;
+      if (lk == "input rel") { issue(d.name + " is declared by src/reason.syn (use reason): the knowledge's input, a program reads it as declared"); drop.insert(l.no); continue; }
+      issue(d.name + " is declared by src/reason.syn (use reason): write override " + lk + " " + d.name + " to replace it");
+      mine.insert(key(d));
+    }
+  }
+  if (!P.use_line) return 0;
+  // A block in the library's input's place is left out (the library's stays); its lines with it.
+  if (!drop.empty()) {
+    std::vector<code::Line> kept;
+    int at = 0;
+    for (auto& l : lines) { if (!isspace((unsigned char)raw[l.a])) at = l.no; if (!drop.count(at)) kept.push_back(l); }
+    lines.swap(kept);
+  }
+  all = raw + "\n" + text;
+  for (auto& b : lib) {
+    if (mine.count(key(b.d)) || (b.d.kind == "derive" && mine.count("v:" + b.d.name))) continue;
+    lines.insert(lines.end(), b.lines.begin(), b.lines.end());
+  }
+  return n + 1;
+}
 SynProgram syn_parse(const std::string& raw) {
   using namespace synparse;
   SynProgram P;
@@ -1384,6 +1475,10 @@ SynProgram syn_parse(const std::string& raw) {
         P.workspace = norm_ws(w->s);
       }
       if (done()) P.head.push_back(text);
+    } else if (kw == "use") {
+      if (!c.word("reason")) { issue("use reads src/reason.syn, the reasoner's own declarations: use reason", c.i); continue; }
+      if (P.use_line) { issue("use reason is written on line " + std::to_string(P.use_line), 0); continue; }
+      if (done()) { P.use_line = no; P.use_a = first; P.use_b = end; }
     } else if (kw == "workspace") {
       const SynTok* w = c.peek();
       if (!w || (w->k != 'w' && w->k != 's')) { issue("expected a workspace name"); continue; }
@@ -1473,11 +1568,17 @@ SynProgram syn_parse(const std::string& raw) {
       if (c.end()) { issue("expected the value to compare with"); continue; }
       x.want = trim(raw.substr(t[c.i].a, end - t[c.i].a));
       P.expects.push_back(x);
-    } else issue("unknown line: a .syn line starts with program, workspace, date, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect, or a declaration: enum, type, fn, kernel, rel, input rel or derive", 0);
+    } else issue("unknown line: a .syn line starts with program, workspace, date, use, entity, rule, budget, floor, claim, decide, text, whatif, ask or expect, or a declaration: enum, type, fn, kernel, rel, input rel, derive or override", 0);
   }
-  if (!code_lines.empty()) {
-    auto m = std::make_shared<code::Module>(code::compile(raw, code_lines));
-    for (auto& i : m->issues) P.issues.push_back({i.line, i.a, i.b, i.msg, i.ta, i.tb});
+  if (P.use_line || !code_lines.empty()) {
+    std::string all;
+    const int lib = syn_use_reason(raw, no, P, code_lines, all);
+    auto m = std::make_shared<code::Module>(code::compile(lib ? all : raw, code_lines));
+    m->lib = lib;
+    for (auto& i : m->issues) {
+      if (m->from_lib(i.line)) P.issues.push_back({P.use_line, P.use_a, P.use_b, "src/reason.syn:" + std::to_string(i.line - lib + 1) + ": " + i.msg});
+      else P.issues.push_back({i.line, i.a, i.b, i.msg, i.ta, i.tb});
+    }
     P.code = m;
   }
   return P;

@@ -115,27 +115,29 @@ uint32_t polarity(const std::vector<uint32_t>& T, int k, int m, size_t& positive
   }
   return pol;
 }
+// A kernel's synthesis from its table (null: its C++ reference).
+Synth make_synth(const Def& d, const uint32_t* tab) {
+  const auto t0 = std::chrono::steady_clock::now();
+  Synth s;
+  s.truth.resize((size_t)1 << d.k);
+  for (uint32_t x = 0; x < s.truth.size(); x++) s.truth[x] = tab ? tab[x] : d.truth(x);
+  s.pol = polarity(s.truth, d.k, d.m, s.positive_terms, s.terms);
+  s.mono.assign(d.m, {});
+  for (int j = 0; j < d.m; j++) anf(s.truth, d.k, j, s.pol, &s.mono[j]);
+  s.ms = qpu::ms_since(t0);
+  return s;
+}
+// src/reason.syn's kernel (its C++ reference under native), not a program's: made once.
 const Synth& synth(const Def& d) {
   static actor::Once once[NK];
   Synth* cache = g_synth;
-  once[d.id].run([&] {
-    const auto t0 = std::chrono::steady_clock::now();
-    Synth& s = cache[d.id];
-    s.truth.resize((size_t)1 << d.k);
-    const uint32_t* lib = syn_table(d.id);  // the kernel's .syn table (the C++ reference under native)
-    for (uint32_t x = 0; x < s.truth.size(); x++) s.truth[x] = lib ? lib[x] : d.truth(x);
-    s.pol = polarity(s.truth, d.k, d.m, s.positive_terms, s.terms);
-    s.mono.assign(d.m, {});
-    for (int j = 0; j < d.m; j++) anf(s.truth, d.k, j, s.pol, &s.mono[j]);
-    s.ms = qpu::ms_since(t0);
-  });
+  once[d.id].run([&] { cache[d.id] = make_synth(d, native ? nullptr : builtin().t[d.id]); });
   return cache[d.id];
 }
 qpu::Angle pi_angle() { qpu::Angle a; a.p = 1; a.q = 1; return a; }
 // The kernel as gates: (table: H on every input), X on the complemented inputs, H on the outputs, each monomial's phase π on
 // its inputs and its output, H on the outputs, X again.
-qpu::Circuit circuit(const Def& d, bool table) {
-  const Synth& s = synth(d);
+qpu::Circuit circuit_of(const Def& d, const Synth& s, bool table) {
   qpu::Circuit c;
   c.name = std::string("reason.") + d.name + (table ? "" : ".batch");
   c.n = d.k + d.m;
@@ -152,6 +154,7 @@ qpu::Circuit circuit(const Def& d, bool table) {
   for (int i = 0; i < d.k; i++) if (s.pol >> i & 1) c.g.push_back(qpu::G1(qpu::X, i));
   return c;
 }
+qpu::Circuit circuit(const Def& d, bool table) { return circuit_of(d, synth(d), table); }
 qpu::State table_state(const Def& d) {  // Σx 2^(−k/2)|x⟩|f(x)⟩
   const Synth& s = synth(d);
   qpu::State st((size_t)1 << (d.k + d.m));
@@ -760,12 +763,32 @@ std::string syn_rm_json(const std::vector<uint32_t>& t, int k, int m) {
 // syn.check's strategies (src/synlang.cpp): the tables one run reads, put in place and put back after. Each strategy's run is
 // on a copy of the knowledge with no derived caches, so the main knowledge's own (and an engine session's) are left as they are.
 qr::Mode g_syn_was;
+// A program's own kernels (use reason, override): where its library's table is not src/reason.syn's, the qpu strategy reads
+// the table decoded from the program kernel's own circuit (synthesized from its table), run on the fused CPU executor; made
+// on first use in a check, dropped with the program's library (syn_strategy_forget).
+std::vector<uint32_t> g_own[qr::NK];
+bool own_kernel(const qr::Def& d) {
+  if (!qr::active || !qr::active->t[d.id] || !qr::builtin().t[d.id]) return false;
+  return qr::active->tab[d.id] != qr::builtin().tab[d.id];
+}
+const std::vector<uint32_t>& own_table(const qr::Def& d) {
+  if (g_own[d.id].empty()) {
+    qpu::Item it;
+    it.c = qr::circuit_of(d, qr::make_synth(d, qr::active->t[d.id]), true);
+    it.c.name += ".program";
+    g_own[d.id] = qr::decode_table(d, qpu::run_fused(qpu::plan_of(it, true)));
+  }
+  return g_own[d.id];
+}
+void syn_strategy_forget() { for (auto& t : g_own) t.clear(); }
 std::string syn_strategy(const std::string& s) {
   g_syn_was = qr::mode_now();
   if (s == "classical") { for (auto& t : qr::table) t = nullptr; qr::amp = false; return ""; }
   if (s != "qpu" && s != "webgpu") return "unknown strategy " + s + " (classical, qpu or webgpu)";
+  for (auto& d : qr::defs())
+    if (s == "webgpu" && own_kernel(d)) return std::string("the program overrides kernel ") + d.name + ", and the GPU's tables are src/reason.syn's: qpu runs the program's circuit";
   if (s == "webgpu" && !qr::gpu_all()) return "the GPU's decision tables are not installed: run Reasoning in the QPU space with WebGPU first";
-  for (auto& d : qr::defs()) qr::table[d.id] = s == "webgpu" ? qr::g_tab[d.id].gpu.data() : qr::cpu_table(d).data();
+  for (auto& d : qr::defs()) qr::table[d.id] = s == "webgpu" ? qr::g_tab[d.id].gpu.data() : own_kernel(d) ? own_table(d).data() : qr::cpu_table(d).data();
   qr::amp = true;
   return "";
 }

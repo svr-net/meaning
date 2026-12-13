@@ -1177,6 +1177,17 @@ TEST("store: .syn: a program of rules stored as any source, read line by line an
   EQN(qd.rc, 0, qd.err);
   EQS(qd.out, "a=\"Alpha Service\"\tb=\"Beta DB\"\na=\"Archive Job\"\tb=\"Payment Gateway\"\na=\"Checkout Service\"\tb=\"Payment Gateway\"\n"
               "a=\"Ledger DB\"\tb=\"Checkout Service\"\na=\"Payment Gateway\"\tb=\"Ledger DB\"\na=\"Report Tool\"\tb=\"Legacy Billing\"\ndep: 6 tuples\n");
+  // use reason: src/reason.syn's relations in a file's scope, one of them its own (override); the demo's dependency cycle
+  const std::string reasons = d + "-reason.syn";
+  write_file(reasons, "program walks\nuse reason\noverride rel walkable(edge: int)\nderive walkable(e) when relation(edge: e, negation: \"\", current: true)\n");
+  Cli uc = cli_({"syn", "compile", reasons});
+  EQN(uc.rc, 0, uc.err);
+  OK(contains(uc.out, "\n2\tuse reason · src/reason.syn; overrides rel walkable (line 3)\n3\trel walkable(edge: int) · 1 rule\n"), uc.out);
+  OK(!contains(uc.out, "kernel pair"), uc.out);  // the library's own declarations are not the file's
+  Cli uq = C({"syn", "query", reasons, "cycle"});
+  EQN(uq.rc, 0, uq.err);
+  EQS(uq.out, "member=\"Checkout Service\"\tcomponent=\"Checkout Service\"\nmember=\"Ledger DB\"\tcomponent=\"Checkout Service\"\n"
+              "member=\"Payment Gateway\"\tcomponent=\"Checkout Service\"\ncycle: 3 tuples\n");
   Cli qn = C({"syn", "query", rules, "nope"});
   EQN(qn.rc, 1);
   EQS(qn.err, "no relation nope in the source");

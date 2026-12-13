@@ -49,39 +49,45 @@ struct Library {
   std::vector<uint32_t> tab[NK];   // its truth table, by input pattern
   const uint32_t* t[NK] = {};      // null where the kernel did not compile (decide then runs the reference)
   size_t outside[NK] = {};         // patterns outside its domain (an enum's spare code with no else), which decide 0
-  std::vector<std::string> problems;
-  double ms = 0;                   // compiling and tabling, once
+  struct Problem { std::string name, msg; };  // name: the declaration it is about ("" for the source's own problems)
+  std::vector<Problem> problems;
+  double ms = 0;                   // compiling and tabling
   bool rules = false;              // the passes' rules compiled, with the relations the engine reads (else it runs the C++ passes)
   double retraction = -1, clash = -1;  // the Judgment values judged's rows hold
 };
-Library make_library() {
+// The library a module makes: each kernel's table, checked against the bits the reasoner gives and reads; the relations the
+// passes read, checked by their fields and types; Judgment's values. src/reason.syn's own, or a program's with use reason.
+Library make_library(std::shared_ptr<const code::Module> m) {
   const auto t0 = std::chrono::steady_clock::now();
   Library L;
-  const SynProgram P = syn_parse(kReasonSyn);
-  for (auto& i : P.issues) L.problems.push_back("src/reason.syn:" + std::to_string(i.line) + ": " + i.msg);
-  L.m = P.code;
+  L.m = std::move(m);
   for (int k = 0; k < NK; k++) {
     L.fn[k] = L.m ? L.m->find_fn(kKernelNames[k]) : -1;
     const code::Fn* f = L.fn[k] >= 0 ? &L.m->fns[L.fn[k]] : nullptr;
-    if (!f || !f->kernel) { L.problems.push_back(std::string("src/reason.syn: no kernel ") + kKernelNames[k]); continue; }
+    if (!f || !f->kernel) { L.problems.push_back({kKernelNames[k], std::string("no kernel ") + kKernelNames[k]}); continue; }
+    if (!f->ok) continue;  // its own problems are told
     if (code::inputs(*L.m, *f) != kKernelIn[k] || L.m->width(f->ret) != kKernelOut[k]) {
-      L.problems.push_back(std::string("src/reason.syn: kernel ") + kKernelNames[k] + " reads " + std::to_string(code::inputs(*L.m, *f)) + " bits and writes " +
-                           std::to_string(L.m->width(f->ret)) + "; the reasoner gives it " + std::to_string(kKernelIn[k]) + " and reads " + std::to_string(kKernelOut[k]));
+      L.problems.push_back({kKernelNames[k], std::string("kernel ") + kKernelNames[k] + " reads " + std::to_string(code::inputs(*L.m, *f)) + " bits and writes " +
+                                                 std::to_string(L.m->width(f->ret)) + "; the reasoner gives it " + std::to_string(kKernelIn[k]) + " and reads " + std::to_string(kKernelOut[k])});
       continue;
     }
     std::string err;
-    if (!code::table(*L.m, L.fn[k], L.tab[k], err, &L.outside[k])) { L.problems.push_back("src/reason.syn: " + err); continue; }
+    if (!code::table(*L.m, L.fn[k], L.tab[k], err, &L.outside[k])) { L.problems.push_back({kKernelNames[k], err}); continue; }
     L.t[k] = L.tab[k].data();
   }
-  // The passes (src/reason.cpp: judged, supersessions, stale_deps) read these relations, by these fields.
+  // The passes (src/reason.cpp: judged, supersessions, stale_deps, walkable, dep_cycles) read these relations, by these fields.
   L.rules = L.m && L.m->ok();
-  const std::pair<const char*, const char*> reads[] = {{"judged", "positive,negative,judgment"}, {"walkable", "edge"}, {"supersession", "edge"}, {"stale_from", "entity,how,place"},
-                                                       {"stale_dependency", "edge"}, {"cycle", "member,component"}};
+  const std::pair<const char*, const char*> reads[] = {{"judged", "positive: int, negative: int, judgment: Judgment"}, {"walkable", "edge: int"}, {"supersession", "edge: int"},
+                                                       {"stale_from", "entity: str, how: int, place: int"}, {"stale_dependency", "edge: int"},
+                                                       {"cycle", "member: str, component: str"}};
   for (auto& [name, fields] : reads) {
     const int r = L.m ? L.m->find_rel(name) : -1;
     std::string have;
-    if (r >= 0) for (auto& f : L.m->rels[(size_t)r].fields) have += (have.empty() ? "" : ",") + f;
-    if (have != fields) { L.rules = false; L.problems.push_back(std::string("src/reason.syn: the engine reads relation ") + name + "(" + fields + ")"); }
+    if (r >= 0) {
+      const code::Rel& R = L.m->rels[(size_t)r];
+      for (size_t i = 0; i < R.fields.size(); i++) have += (i ? ", " : "") + R.fields[i] + ": " + L.m->name(R.types[i]);
+    }
+    if (have != fields) { L.rules = false; L.problems.push_back({name, std::string("the engine reads relation ") + name + "(" + fields + ")" + (r < 0 ? "" : ", not (" + have + ")")}); }
   }
   if (L.m) {
     const auto it = L.m->type_of.find("Judgment");
@@ -89,15 +95,26 @@ Library make_library() {
       const auto& vals = L.m->enums[(size_t)L.m->types[(size_t)it->second].ref].vals;
       for (size_t i = 0; i < vals.size(); i++) { if (vals[i] == "retraction") L.retraction = (double)i; if (vals[i] == "clash") L.clash = (double)i; }
     }
-    if (L.retraction < 0 || L.clash < 0) { L.rules = false; L.problems.push_back("src/reason.syn: the engine reads enum Judgment's retraction and clash"); }
+    if (L.retraction < 0 || L.clash < 0) { L.rules = false; L.problems.push_back({"Judgment", "the engine reads enum Judgment's retraction and clash"}); }
   }
   L.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
   return L;
 }
-const Library& library() {
+const char* library_text() { return kReasonSyn; }
+// src/reason.syn's library, compiled once on first use.
+const Library& builtin() {
   static actor::Lazy<const Library> lib;
-  return lib(make_library);
+  return lib([] {
+    const SynProgram P = syn_parse(kReasonSyn);
+    Library L = make_library(P.code);
+    for (auto& i : P.issues) L.problems.push_back({"", "src/reason.syn:" + std::to_string(i.line) + ": " + i.msg});
+    return L;
+  });
 }
+// A program's library (syn.check of a program with use reason), in place of src/reason.syn's while its checks run: the
+// decisions read its kernels' tables and the passes run its rules. Set and cleared by the engine's thread between runs.
+const Library* active = nullptr;
+const Library& library() { return active ? *active : builtin(); }
 // A kernel's table from the .syn library (null under native, or where it did not compile).
 inline const uint32_t* syn_table(Kernel k) { return native ? nullptr : library().t[k]; }
 inline uint32_t decide(Kernel k, uint32_t bits, uint32_t (*truth)(uint32_t)) {

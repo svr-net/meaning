@@ -39,7 +39,7 @@ struct Issue { int line = 0; size_t a = 0, b = 0, ta = 0, tb = 0; std::string ms
 struct Line { int no; size_t a, e; };  // a line of the source: its number and bytes (from its start, indent included)
 
 bool name_char(unsigned char c) { return isalnum(c) || c == '_'; }
-bool decl_word(const std::string& w) { return w == "enum" || w == "type" || w == "fn" || w == "kernel" || w == "rel" || w == "input" || w == "derive"; }
+bool decl_word(const std::string& w) { return w == "enum" || w == "type" || w == "fn" || w == "kernel" || w == "rel" || w == "input" || w == "derive" || w == "override"; }
 
 // One line's tokens, up to a # comment. False (err, at: the byte) on a character the language does not use.
 bool lex(const std::string& raw, size_t p, size_t e, std::vector<Tok>& out, std::string& err, size_t& at) {
@@ -148,6 +148,8 @@ struct Module {
   std::vector<std::string> strs;  // the strings the code writes: a str value is its index here (or, running rules, in their pool)
   std::map<std::string, int> str_of;
   std::vector<Issue> issues;
+  int lib = 0;  // with use reason: the first line read from src/reason.syn (its lines follow the program's), else 0
+  bool from_lib(int line) const { return lib && line >= lib; }
   int intern_str(const std::string& v) {
     auto it = str_of.find(v);
     if (it != str_of.end()) return it->second;
@@ -1482,8 +1484,21 @@ Module compile(const std::string& raw, const std::vector<Line>& lines) {
   for (auto& n : top) {
     if (n.bad) continue;
     if (n.t.empty() || n.t[0].k != 'w' || !decl_word(n.t[0].s)) {
-      M.issues.push_back({n.no, n.a, n.b, n.t.empty() ? 0 : n.t[0].a, n.t.empty() ? 0 : n.t[0].b, "a declaration starts with enum, type, fn, kernel, rel, input rel or derive"});
+      M.issues.push_back({n.no, n.a, n.b, n.t.empty() ? 0 : n.t[0].a, n.t.empty() ? 0 : n.t[0].b, "a declaration starts with enum, type, fn, kernel, rel, input rel, derive or override"});
       continue;
+    }
+    // override DECL: the declaration in place of src/reason.syn's of that name (the program's text left the library's out).
+    if (n.t[0].s == "override") {
+      const Tok o = n.t[0];
+      n.t.erase(n.t.begin());
+      const std::string k = n.t.empty() || n.t[0].k != 'w' ? "" : n.t[0].s;
+      if (k != "enum" && k != "type" && k != "fn" && k != "kernel" && k != "rel") {
+        M.issues.push_back({n.no, n.a, n.b, o.a, o.b, k == "derive" ? "a rule is not overridden: override rel NAME replaces the relation with its rules, and a derive adds a rule to it"
+                                                     : k == "input" ? "an input relation is the knowledge's: the engine fills it, so it is not overridden"
+                                                                    : "override replaces one of src/reason.syn's declarations: override enum, type, fn, kernel or rel NAME"});
+        n.t.clear();
+        continue;
+      }
     }
     P.decl_names(n);
   }

@@ -56,7 +56,20 @@ bool syn_literal(const std::string& s, J& out) {
 }
 
 // The checks the parser cannot make alone: ops an ask may run, what-ifs an expect names, literals, what a drop removes.
-void syn_validate(const SynProgram& P, std::vector<SynIssue>& issues) {
+// With use reason: the program's library (src/reason.syn's declarations, the program's in place of those it overrides), made
+// and checked as src/reason.syn's is. A problem with it is told at the override of the declaration it is about, else at the
+// use line. Null without use reason, or while the program's code has problems.
+std::shared_ptr<const qr::Library> syn_library(const SynProgram& P, std::vector<SynIssue>& issues) {
+  if (!P.use_line || !P.code || !P.issues.empty()) return nullptr;
+  auto L = std::make_shared<qr::Library>(qr::make_library(P.code));
+  for (auto& pr : L->problems) {
+    int line = P.use_line;
+    for (auto& o : P.overrides) if (o.name == pr.name) line = o.line;
+    issues.push_back({line, 0, 0, (line == P.use_line ? "src/reason.syn with the program's overrides: " : "") + pr.msg});
+  }
+  return L;
+}
+std::shared_ptr<const qr::Library> syn_validate(const SynProgram& P, std::vector<SynIssue>& issues) {
   auto issue = [&](int line, const std::string& m) { issues.push_back({line, 0, 0, m}); };
   auto target = [&](int line, const SynTarget& t) {
     if (t.kind == 'o' && !syn_ask_ops().count(t.op))
@@ -77,6 +90,7 @@ void syn_validate(const SynProgram& P, std::vector<SynIssue>& issues) {
     for (auto& d : w.drops) if (!keys.count(d.key)) issue(d.line, "drop: no line of the program states this (the same kind, metric, entity and scope)");
     if (w.adds.empty() && w.drops.empty() && w.edits.empty()) issue(w.line, "whatif " + w.name + " changes nothing: follow it with indented lines");
   }
+  return syn_library(P, issues);
 }
 
 std::string syn_stmt_json(const SynStmt& s) {
@@ -96,6 +110,7 @@ std::string syn_issues_json(const std::vector<SynIssue>& v) {
   return arr(o);
 }
 std::string code_json(const code::Module& M);  // below: a program's declarations
+std::string syn_overrides_json(const SynProgram& P, const qr::Library* L);  // below: use reason's overrides
 // The program as compiled: everything but the reasoning (the fields syn.compile returns, without its braces).
 std::string syn_compiled(const SynProgram& P, const std::string& ref, const std::vector<SynIssue>& issues, bool ok) {
   std::vector<std::string> st, en, wi, as, ex;
@@ -119,6 +134,7 @@ std::string syn_compiled(const SynProgram& P, const std::string& ref, const std:
   return "\"ref\":" + q(ref) + ",\"name\":" + q(P.name) + ",\"workspace\":" + q(P.workspace.empty() ? "main" : P.workspace) + ",\"ok\":" + (ok ? "true" : "false") +
          ",\"statements\":" + arr(st) + ",\"entities\":" + arr(en) + ",\"whatifs\":" + arr(wi) + ",\"asks\":" + arr(as) + ",\"expects\":" + arr(ex) +
          ",\"needs\":" + strs(std::vector<std::string>(needs.begin(), needs.end())) + ",\"issues\":" + syn_issues_json(issues) +
+         (P.use_line ? ",\"use\":{\"line\":" + std::to_string(P.use_line) + ",\"overrides\":" + syn_overrides_json(P, nullptr) + "}" : std::string()) +
          (P.code ? ",\"code\":" + code_json(*P.code) : std::string());
 }
 
@@ -131,16 +147,18 @@ std::string code_fields_json(const code::Module& M, const std::vector<code::Bits
 }
 std::string code_json(const code::Module& M) {
   std::vector<std::string> en, ty, fn;
+  // A declaration's line: with use reason, one of src/reason.syn's by its line there.
+  auto ln = [&](int line) { return M.from_lib(line) ? ",\"line\":" + std::to_string(line - M.lib + 1) + ",\"from\":\"src/reason.syn\"" : ",\"line\":" + std::to_string(line); };
   for (auto& e : M.enums) {
     const int t = M.type_of.at(e.name);
-    en.push_back("{\"name\":" + q(e.name) + ",\"line\":" + std::to_string(e.line) + ",\"values\":" + strs(e.vals) + ",\"bits\":" + std::to_string(M.width(t)) +
+    en.push_back("{\"name\":" + q(e.name) + ln(e.line) + ",\"values\":" + strs(e.vals) + ",\"bits\":" + std::to_string(M.width(t)) +
                  ",\"else\":" + (e.other < 0 ? "null" : q(e.vals[e.other])) + "}");
   }
   for (auto& r : M.recs) {
     if (r.name.empty()) continue;
     std::vector<std::string> f;
     for (auto& x : r.fields) f.push_back("{\"name\":" + q(x.name) + ",\"type\":" + q(M.name(x.type)) + "}");
-    ty.push_back("{\"name\":" + q(r.name) + ",\"line\":" + std::to_string(r.line) + ",\"fields\":" + arr(f) + "}");
+    ty.push_back("{\"name\":" + q(r.name) + ln(r.line) + ",\"fields\":" + arr(f) + "}");
   }
   for (auto& f : M.fns) {
     std::vector<std::string> ps;
@@ -153,7 +171,7 @@ std::string code_json(const code::Module& M) {
       k = ",\"inputs\":" + code_fields_json(M, in) + ",\"outputs\":" + code_fields_json(M, out) + ",\"k\":" + std::to_string(code::inputs(M, f)) +
           ",\"m\":" + std::to_string(M.width(f.ret));
     }
-    fn.push_back("{\"name\":" + q(f.name) + ",\"kind\":" + q(f.kernel ? "kernel" : "fn") + ",\"line\":" + std::to_string(f.line) + ",\"params\":" + arr(ps) +
+    fn.push_back("{\"name\":" + q(f.name) + ",\"kind\":" + q(f.kernel ? "kernel" : "fn") + ln(f.line) + ",\"params\":" + arr(ps) +
                  ",\"result\":" + q(M.name(f.ret)) + ",\"ok\":" + (f.ok ? "true" : "false") + k + "}");
   }
   std::vector<std::string> rl, ru;
@@ -162,13 +180,13 @@ std::string code_json(const code::Module& M) {
     for (size_t i = 0; i < r.fields.size(); i++) fs.push_back("{\"name\":" + q(r.fields[i]) + ",\"type\":" + q(M.name(r.types[i])) + "}");
     int n = 0;
     for (auto& x : M.rules) n += M.rels[x.rel].name == r.name;
-    rl.push_back("{\"name\":" + q(r.name) + ",\"line\":" + std::to_string(r.line) + ",\"input\":" + (r.input ? "true" : "false") + ",\"fields\":" + arr(fs) +
+    rl.push_back("{\"name\":" + q(r.name) + ln(r.line) + ",\"input\":" + (r.input ? "true" : "false") + ",\"fields\":" + arr(fs) +
                  ",\"rules\":" + std::to_string(n) + (r.from_name.empty() ? std::string() : ",\"components\":" + q(r.from_name)) + "}");
   }
   for (auto& x : M.rules) {
     int stratum = -1;
     for (size_t i = 0; i < M.strata.size(); i++) for (int ri : M.strata[i].rules) if (&M.rules[(size_t)ri] == &x) stratum = (int)i;
-    ru.push_back("{\"derives\":" + q(M.rels[x.rel].name) + ",\"line\":" + std::to_string(x.line) + ",\"clauses\":" + std::to_string(x.body.size()) +
+    ru.push_back("{\"derives\":" + q(M.rels[x.rel].name) + ln(x.line) + ",\"clauses\":" + std::to_string(x.body.size()) +
                  ",\"stratum\":" + std::to_string(stratum) + ",\"ok\":" + (x.ok ? "true" : "false") + "}");
   }
   return "{\"enums\":" + arr(en) + ",\"types\":" + arr(ty) + ",\"functions\":" + arr(fn) + ",\"relations\":" + arr(rl) + ",\"rules\":" + arr(ru) +
@@ -519,6 +537,39 @@ std::string syn_strategies_json(KB& kb, const SynProgram& P, const SynIn& in, co
          ",\"lines\":" + arr(lines) + "}";
 }
 
+void syn_strategy_forget();  // src/qreason.cpp: the program's kernels' QPU tables, dropped with its library
+// While a program's checks run, its library is the reasoner's (qr::active); put back after, its kernels' tables dropped.
+struct SynUse {
+  const qr::Library* was = qr::active;
+  explicit SynUse(const qr::Library* L) { if (L) qr::active = L; }
+  ~SynUse() { qr::active = was; syn_strategy_forget(); }
+  SynUse(const SynUse&) = delete;
+  SynUse& operator=(const SynUse&) = delete;
+};
+// The program's overrides, each with what it changes: a kernel's input patterns whose output is not src/reason.syn's.
+std::string syn_overrides_json(const SynProgram& P, const qr::Library* L) {
+  std::vector<std::string> o;
+  for (auto& x : P.overrides) {
+    std::string k;
+    for (int i = 0; L && i < qr::NK; i++)
+      if (x.kind == "kernel" && x.name == qr::kKernelNames[i] && L->t[i] && qr::builtin().t[i]) {
+        size_t n = 0;
+        for (size_t j = 0; j < L->tab[i].size(); j++) n += L->tab[i][j] != qr::builtin().tab[i][j];
+        k = ",\"patterns\":" + std::to_string(n) + ",\"of\":" + std::to_string(L->tab[i].size());
+      }
+    o.push_back("{\"line\":" + std::to_string(x.line) + ",\"kind\":" + q(x.kind) + ",\"name\":" + q(x.name) + k + "}");
+  }
+  return arr(o);
+}
+// The relations the engine's passes read, counted on the knowledge under src/reason.syn's library (a) and the program's (b).
+std::string syn_engine_json(const SynPasses* a, const SynPasses* b) {
+  std::vector<std::string> o;
+  for (const char* r : {"judged", "walkable", "supersession", "stale_from", "stale_dependency", "cycle"}) {
+    auto n = [&](const SynPasses* p) { return p ? std::to_string(syn_rows(*p->db, r).size()) : std::string("null"); };
+    o.push_back("{\"relation\":" + q(r) + ",\"reason_syn\":" + n(a) + ",\"program\":" + n(b) + "}");
+  }
+  return arr(o);
+}
 std::string syn_check_json(KB& kb, const std::string& arg) {
   Timer timer("syn.check");
   SynIn in;
@@ -527,7 +578,7 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
   const SynProgram P = syn_parse(in.text);
   const std::string ref = syn_ref(in, P);
   std::vector<SynIssue> issues = P.issues;
-  syn_validate(P, issues);
+  const std::shared_ptr<const qr::Library> own = syn_validate(P, issues);
   for (auto& w : P.whatifs)
     for (auto& e : w.edits) if (!in.sources.count(e.ref)) issues.push_back({e.line, 0, 0, "edit " + e.ref + ": its text was not given (the store keeps no text: pass it in sources)"});
   if (!issues.empty()) return "{" + syn_compiled(P, ref, issues, false) + ",\"checked\":false,\"summary\":" + q(std::to_string(issues.size()) + " problem(s): nothing was checked.") + "}";
@@ -541,7 +592,20 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
     if (s.t == 'a') for (auto& x : s.a) if (x.t == 's') strategies.push_back(x.s);
   }
 
-  const SynRun R = syn_check_run(kb, P, in, ref);
+  // use reason: the program's library in place, on a copy of the knowledge with no derived caches (the session's are left as
+  // they are); the engine's relations counted under each library.
+  std::string use;
+  const SynPasses* before = own ? syn_passes(kb) : nullptr;
+  SynUse in_place(own.get());
+  std::unique_ptr<KB> copy;
+  if (own) {
+    copy = std::make_unique<KB>(kb);
+    changed(*copy, true);
+    use = ",\"library\":{\"overrides\":" + syn_overrides_json(P, own.get()) +
+          ",\"engine\":" + syn_engine_json(before, syn_passes(*copy)) + ",\"ms\":" + num(std::round(own->ms * 100) / 100) + "}";
+  }
+  KB& on = copy ? *copy : kb;
+  const SynRun R = syn_check_run(on, P, in, ref);
   for (auto& x : R.issues) issues.push_back(x);
   const bool ok = issues.empty() && R.failed == 0;
   int blocked = 0;
@@ -550,10 +614,11 @@ std::string syn_check_json(KB& kb, const std::string& arg) {
                               "; " + std::to_string(R.rules.size()) + " bound(s), " + std::to_string(R.definite) + " definite breach(es), " + std::to_string(R.possible) +
                               " possible; " + std::to_string(P.whatifs.size()) + " what-if(s), " + std::to_string(blocked) + " blocked; " + std::to_string(P.asks.size()) +
                               " question(s); expects " + std::to_string(R.passed) + " passed, " + std::to_string(R.failed) + " failed" +
+                              (own ? "; src/reason.syn with " + std::to_string(P.overrides.size()) + " override(s)" : "") +
                               (issues.empty() ? "" : "; " + std::to_string(issues.size()) + " problem(s)") + ".";
   return "{" + syn_compiled(P, ref, issues, ok) + ",\"checked\":true,\"program\":" + R.program + ",\"rules\":" + arr(R.rules) + ",\"results\":{\"whatifs\":" + arr(R.whatifs) +
          ",\"asks\":" + arr(R.asks) + ",\"expects\":" + arr(R.expects) + "},\"passed\":" + std::to_string(R.passed) + ",\"failed\":" + std::to_string(R.failed) +
-         ",\"summary\":" + q(summary) + (strategies.empty() ? "" : ",\"strategies\":" + syn_strategies_json(kb, P, in, ref, strategies)) + "}";
+         ",\"summary\":" + q(summary) + use + (strategies.empty() ? "" : ",\"strategies\":" + syn_strategies_json(on, P, in, ref, strategies)) + "}";
 }
 
 
@@ -1240,7 +1305,8 @@ const char* kw_doc(const std::string& k) {
       {"edit", "`edit REF \"FROM\" -> \"TO\"`: in a what-if, an edit to a source's text (the caller gives the text: the store keeps none)."},
       {"where", "`where k = v, ...`: the statement's scope: region, env, phase or client."},
       {"conf", "`conf C`: the statement's confidence, from 0 to 1 (0.9 when not given; a text line 0.8)."},
-      {"headroom", "`headroom H%`: a budget's headroom."}};
+      {"headroom", "`headroom H%`: a budget's headroom."},
+      {"use", "`use reason`: src/reason.syn's declarations in the program's scope: the reasoner's kernels, its relations (walkable, judged, cycle, ...) and enums. `override` replaces one for the program's checks; a `derive` adds a rule to a relation."}};
   for (auto& [w, d] : docs) if (k == w) return d;
   return nullptr;
 }
@@ -1306,9 +1372,18 @@ void symbols(Ed& d) {
   // The code's declarations, each at its name, used wherever a code line names it.
   if (d.P.code) {
     const code::Module& M = *d.P.code;
+    std::map<std::string, EdSym> lib;
     auto decl = [&](const std::string& name, const char* kind, const std::string& detail, int line) {
+      if (M.from_lib(line)) {  // src/reason.syn's (use reason): a symbol at the use line's reason, once a line of the program names it
+        if (d.P.use_line && (size_t)d.P.use_line <= d.L.size() && d.L[(size_t)d.P.use_line - 1].t.size() >= 2)
+          lib.emplace(name, EdSym{name, kind, "src/reason.syn:" + std::to_string(line - M.lib + 1) + " · " + detail, "",
+                                  {d.P.use_line, d.L[(size_t)d.P.use_line - 1].t[1].a, d.L[(size_t)d.P.use_line - 1].t[1].b}, 0, {}});
+        return;
+      }
+      if (line < 1 || (size_t)line > d.L.size()) return;
       const EdLine& L = d.L[(size_t)line - 1];
-      const size_t at = L.t.size() > 2 && L.t[0].s == "input" ? 2 : 1;  // input rel NAME
+      size_t at = L.t.size() > 1 && L.t[0].s == "override" ? 2 : 1;  // override DECL NAME
+      if (L.t.size() > at + 1 && L.t[at - 1].s == "input") at++;  // input rel NAME
       if (L.t.size() <= at) return;
       d.code_sym[name] = d.syms.size();
       d.syms.push_back({name, kind, detail, "", {line, L.t[at].a, L.t[at].b}, 0, {}});
@@ -1326,6 +1401,10 @@ void symbols(Ed& d) {
       for (size_t i = 0; i < L.t.size(); i++) {
         const SynTok& k = L.t[i];
         auto it = k.k == 'w' ? d.code_sym.find(k.s) : d.code_sym.end();
+        if (it == d.code_sym.end() && k.k == 'w') {
+          auto l = lib.find(k.s);
+          if (l != lib.end()) { it = d.code_sym.emplace(k.s, d.syms.size()).first; d.syms.push_back(l->second); }
+        }
         if (it == d.code_sym.end()) continue;
         const EdSym& s = d.syms[it->second];
         if (s.at.line == L.no && s.at.a == k.a) continue;  // its own name
@@ -1402,7 +1481,7 @@ std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t
   auto word = [](const std::string& s) { return !s.empty() && !isdigit((unsigned char)s[0]) && std::all_of(s.begin(), s.end(), [](char c) { return syn_word_char((unsigned char)c); }); };
   if (L.code) {  // a code line: the declarations' names, their enums' values, the keywords
     if (pre.empty() && !L.indented) {
-      for (const char* k : {"enum", "type", "fn", "kernel", "rel", "input", "derive"}) add(k, "keyword", "", std::string(k) + " ");
+      for (const char* k : {"enum", "type", "fn", "kernel", "rel", "input", "derive", "override"}) add(k, "keyword", "", std::string(k) + " ");
       return out;
     }
     if (d.P.code) {
@@ -1442,7 +1521,7 @@ std::vector<EdItem> completions(const Ed& d, const EdLine& L, size_t cur, size_t
   }
   if (pre.empty()) {
     if (L.indented && !L.block.empty()) keywords({"rule", "budget", "floor", "claim", "decide", "drop", "edit"});
-    else keywords({"program", "workspace", "date", "entity", "rule", "budget", "floor", "claim", "decide", "text", "whatif", "ask", "expect"});
+    else keywords({"program", "workspace", "date", "use", "entity", "rule", "budget", "floor", "claim", "decide", "text", "whatif", "ask", "expect"});
     return out;
   }
   const std::string kw = pre[0].k == 'w' ? pre[0].s : "";
@@ -1677,7 +1756,8 @@ std::string syn_edit_json(KB& kb, const std::string& arg) {
             {"input", "`input rel NAME`: a relation the engine fills from the knowledge: relation (each edge), statement (each fact) or names (the entities a statement names)."},
             {"derive", "`derive NAME(ARGS) [when CLAUSE, ...]`: a rule. A clause is a relation (its new names bind), `not` a relation, `let NAME = E` or a condition; the lines under it continue it."},
             {"when", "`when CLAUSE, ...`: a rule's body: relations, `not` relations, `let` and conditions, read in order."},
-            {"components", "`rel NAME(member: T, component: T) = components(R)`: the cycles of the graph R (a relation of two T fields): each member of a strongly connected part with two members or more, or with an edge to itself, and the part's least member. Linear in R (Tarjan); R complete first."}};
+            {"components", "`rel NAME(member: T, component: T) = components(R)`: the cycles of the graph R (a relation of two T fields): each member of a strongly connected part with two members or more, or with an edge to itself, and the part's least member. Linear in R (Tarjan); R complete first."},
+            {"override", "`override enum | type | fn | kernel | rel NAME ...`: with `use reason`, a declaration in place of src/reason.syn's of that name, for the program's own checks: a kernel the reasoner's decisions read (its fields' bits as the library's), or a relation its passes read (walkable, judged, cycle, ...), its rules the program's."}};
         if (hover.empty()) for (auto& [w, doc] : docs) if (k->s == w) hover = doc;
       }
     } else if (k) {
