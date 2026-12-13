@@ -295,9 +295,23 @@ TEST("store: the real git CLI reads the repository: each commit holds the progra
   const auto files = lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD"));
   // synprog/header, and per commit a segment and its statement tables (formats 5 and 6: a blob of their own); its directory
   // (synprog/index/): a header and a run per commit.
-  EQN(files.size(), 3 * n + 2);
-  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(1), "synprog/00000001.tab"); EQS(files.at(2 * n), "synprog/header");
-  EQS(files.at(2 * n + 1), "synprog/index/00000001.seg"); EQS(files.back(), "synprog/index/header");
+  // Entries 1 to 15 lie flat; entry k from 16 on is in its level tree (seg.<digits less one>/<its top digits>/).
+  auto at = [](size_t k, const char* ext) {
+    char name[32];
+    snprintf(name, sizeof name, "%08zu.%s", k, ext);
+    const size_t j = fan_level(k);
+    return j ? fan_path(kSegTag, j, k >> 4, j) + "/" + name : std::string(name);
+  };
+  std::vector<std::string> want = {"synprog/header", "synprog/index/header"};
+  for (size_t k = 1; k <= n; k++) {
+    want.push_back("synprog/" + at(k, "seg")); want.push_back("synprog/" + at(k, "tab"));
+    want.push_back("synprog/index/" + at(k, "seg"));
+  }
+  EQN(files.size(), want.size());
+  std::vector<std::string> got = files;
+  std::sort(got.begin(), got.end()); std::sort(want.begin(), want.end());
+  for (size_t i = 0; i < got.size() && i < want.size(); i++) EQS(got[i], want[i]);
+  EQS(files.at(0), "synprog/00000001.seg"); EQS(files.at(1), "synprog/00000001.tab");
   EQS(GIT(r, "ls-tree", "--name-only", "HEAD"), "synprog");
   EQN(lines(GIT(r, "ls-tree", "-r", "--name-only", "HEAD~1")).size(), 3 * n - 1);  // the commit before: a segment, its tables and a run less, the same blobs
   EQS(GIT(r, "rev-parse", "HEAD:synprog/00000003.seg"), GIT(r, "rev-parse", "HEAD~1:synprog/00000003.seg"));
