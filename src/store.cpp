@@ -366,8 +366,9 @@ namespace {
 constexpr const char* kProgDir = "synprog";
 constexpr const char* kIndexDir = "index";
 // The shard budget: the bytes of sources a shard takes before the next new source opens another. A grower holds about 70
-// bytes per byte of source it has compiled, so this bounds the memory of a write at any store size.
-constexpr uint64_t kShardBytes = (uint64_t)32 << 20;
+// bytes per byte of source it has compiled, so this bounds the memory of a write at any store size; small shards also let an
+// entity question read only the shards that name its entity (the key index).
+constexpr uint64_t kShardBytes = (uint64_t)1 << 20;
 uint64_t g_shard_bytes = kShardBytes;
 std::string seg_name(size_t k) { char b[32]; snprintf(b, sizeof b, "%08zu.seg", k); return b; }
 std::string tab_name(size_t k) { char b[32]; snprintf(b, sizeof b, "%08zu.tab", k); return b; }  // format 5: its tables frame
@@ -1613,6 +1614,444 @@ bool cite_register(const std::string& ref, const std::string& version, const std
   }
   return false;
 }
+
+// ---- the key index: where each name's statements are, kept in levels ----
+// The reasoner holds a window of the knowledge: the statement tables of the newest runs, up to g_window_bytes of their
+// sources (always the last run; every run when the store is within it). What lies before the window stays compressed in the
+// shards, and the key index says where: for each name (an entity's name or alias, a statement's name, in the normal form
+// questions are matched in), the shards holding a statement table that names it. An entity question then reads the shards
+// that name its entity, newest first, into a knowledge of its own (store_focus).
+// The index is a set of runs, each the postings (key, shard) of a span of the directory's runs, sorted. The spans are the
+// binary digits of the run count: for 13 runs, runs 0-7, 8-11 and 12. Each new run adds a run of its own and merges equal
+// spans as a binary counter carries (12 and 13 make 12-13), so every posting is rewritten about log2(runs) times in all, and
+// a lookup reads one block of at most log2(runs)+1 runs. A run is a tree under refs/meaning/native/keys/: its head (each
+// block's first key and size) and its blocks of up to kKeysBlock postings, delta coded; a merge streams both runs a block at
+// a time, so building or merging holds a few blocks whatever the store's size. A run is named by its span and a hash of the
+// directory's runs up to its end, so it names exactly the history it indexes, whichever branch reads it. The index is derived:
+// a missing run is built again from its halves, and a run of one directory run from that run's statement tables.
+constexpr const char* kKeysDir = "keys";
+constexpr size_t kKeysBlock = 4096;
+#ifdef __EMSCRIPTEN__
+constexpr uint64_t kWindowBytes = 4ull << 20;   // a tab holds about 100 MB per MB of text it reasons over
+#else
+constexpr uint64_t kWindowBytes = 32ull << 20;
+#endif
+uint64_t g_window_bytes = kWindowBytes;
+size_t g_focus_statements = 20000, g_focus_shards = 64;  // an entity question's reach: statements, shards read
+struct Posting {
+  uint64_t key = 0;
+  uint32_t shard = 0;
+  bool operator<(const Posting& o) const { return key != o.key ? key < o.key : shard < o.shard; }
+  bool operator==(const Posting& o) const { return key == o.key && shard == o.shard; }
+};
+// A name's key: FNV-1a 64 of its normal form (norm, the form kb.any holds and ask matches).
+uint64_t name_key(const std::string& normed) { return rec::fnv64(normed.data(), normed.size()); }
+// The keys of the names a record's knowledge answers to.
+void record_keys(const KRec& r, std::vector<uint64_t>& out) {
+  auto add = [&](const std::string& s) { const std::string n = norm(s); if (!n.empty()) out.push_back(name_key(n)); };
+  for (auto& e : r.entities) { add(e.name); for (auto& a : e.aliases) add(a); }
+  for (auto& sec : r.sec) for (auto& s : sec) for (auto& n : s.names) add(n);
+}
+bool record_names(const KRec& r, uint64_t key) {
+  std::vector<uint64_t> ks;
+  record_keys(r, ks);
+  return std::find(ks.begin(), ks.end(), key) != ks.end();
+}
+// The spans of the index of n runs, oldest first.
+std::vector<std::pair<size_t, size_t>> key_spans(size_t n) {
+  std::vector<std::pair<size_t, size_t>> v;
+  size_t a = 0;
+  for (int k = 63; k >= 0; k--) if (n >> k & 1) { v.push_back({a, a + ((size_t)1 << k)}); a += (size_t)1 << k; }
+  return v;
+}
+// h[i]: the hash of the directory's first i runs (each run's version and link).
+std::vector<std::string> key_history(const Dir& d) {
+  std::vector<std::string> h{crypto::sha256(std::string("meaning keys 1"))};
+  for (auto& r : d.runs) h.push_back(crypto::sha256(h.back() + r.version + "\n" + r.link));
+  return h;
+}
+std::string key_run_name(size_t a, size_t b, const std::vector<std::string>& h) {
+  char p[48];
+  snprintf(p, sizeof p, "k1-%08zx-%08zx-", a, b);
+  return p + crypto::hex(h[b]).substr(0, 32);
+}
+// Writes postings (sorted, any repeats dropped) as a run's blocks, then its head and tree.
+struct KeyRunWriter {
+  rec::Out head;
+  std::vector<std::pair<std::string, git_oid>> blobs;
+  std::vector<Posting> buf;
+  Posting last;
+  bool any = false, ok = true;
+  size_t postings = 0;
+  void add(const Posting& p) {
+    if (any && p == last) return;
+    last = p; any = true;
+    buf.push_back(p);
+    if (buf.size() == kKeysBlock) flush();
+  }
+  void flush() {
+    if (buf.empty() || !ok) return;
+    rec::Out o;
+    o.u(buf.size());
+    uint64_t k = 0;
+    for (auto& p : buf) { o.u(p.key - k); k = p.key; o.u(p.shard); }
+    git_oid id;
+    ok = git_blob_create_from_buffer(&id, g_repo, o.b.data(), o.b.size()) == 0;
+    char n[16];
+    snprintf(n, sizeof n, "b%08zu", blobs.size());
+    blobs.push_back({n, id});
+    for (int i = 0; i < 8; i++) head.b += (char)(buf[0].key >> (8 * i));
+    head.u(buf.size());
+    postings += buf.size();
+    buf.clear();
+  }
+  bool finish(git_oid& tree) {
+    flush();
+    rec::Out h;
+    h.u(1);  // format
+    h.u(blobs.size());
+    h.b += head.b;
+    git_oid hid;
+    git_treebuilder* tb = nullptr;
+    ok = ok && git_blob_create_from_buffer(&hid, g_repo, h.b.data(), h.b.size()) == 0 && git_treebuilder_new(&tb, g_repo, nullptr) == 0 &&
+         git_treebuilder_insert(nullptr, tb, "head", &hid, GIT_FILEMODE_BLOB) == 0;
+    for (auto& b : blobs) ok = ok && git_treebuilder_insert(nullptr, tb, b.first.c_str(), &b.second, GIT_FILEMODE_BLOB) == 0;
+    ok = ok && git_treebuilder_write(&tree, tb) == 0;
+    git_treebuilder_free(tb);
+    return ok;
+  }
+};
+// A run's postings, read a block at a time.
+struct KeyRun {
+  git_tree* t = nullptr;
+  std::vector<uint64_t> first;  // each block's first key
+  std::vector<git_oid> block;
+  std::vector<Posting> cur;
+  size_t b = 0, i = 0;
+  ~KeyRun() { git_tree_free(t); }
+  bool open(const git_oid& tree) {
+    if (git_tree_lookup(&t, g_repo, &tree) < 0) return false;
+    const git_tree_entry* he = git_tree_entry_byname(t, "head");
+    git_blob* hb = nullptr;
+    if (!he || git_blob_lookup(&hb, g_repo, git_tree_entry_id(he)) < 0) return false;
+    const std::string h((const char*)git_blob_rawcontent(hb), (size_t)git_blob_rawsize(hb));
+    git_blob_free(hb);
+    rec::In in(h);
+    if (in.u() != 1) return false;
+    const size_t n = (size_t)in.u();
+    for (size_t k = 0; k < n && in.ok; k++) {
+      if (in.i + 8 > h.size()) return false;
+      uint64_t key = 0;
+      for (int j = 0; j < 8; j++) key |= (uint64_t)(unsigned char)h[in.i + j] << (8 * j);
+      in.i += 8;
+      in.u();
+      char nm[16];
+      snprintf(nm, sizeof nm, "b%08zu", k);
+      const git_tree_entry* e = git_tree_entry_byname(t, nm);
+      if (!e) return false;
+      first.push_back(key);
+      block.push_back(*git_tree_entry_id(e));
+    }
+    return in.ok;
+  }
+  bool load(size_t k) {
+    cur.clear();
+    i = 0;
+    b = k;
+    if (k >= block.size()) return true;
+    git_blob* bb = nullptr;
+    if (git_blob_lookup(&bb, g_repo, &block[k]) < 0) return false;
+    const std::string s((const char*)git_blob_rawcontent(bb), (size_t)git_blob_rawsize(bb));
+    git_blob_free(bb);
+    rec::In in(s);
+    const size_t n = (size_t)in.u();
+    uint64_t key = 0;
+    for (size_t j = 0; j < n && in.ok; j++) { key += in.u(); cur.push_back({key, (uint32_t)in.u()}); }
+    return in.ok;
+  }
+  // Streaming: the next posting (false at the end; ok says whether the run read cleanly).
+  bool ok = true, started = false;
+  bool next(Posting& p) {
+    while (!started || i >= cur.size()) {
+      const size_t k = started ? b + 1 : 0;
+      started = true;
+      if (k >= block.size()) return false;
+      if (!load(k)) { ok = false; return false; }
+    }
+    p = cur[i++];
+    return true;
+  }
+  // The shards holding each of `keys` (sorted), into out. A key's postings can begin at the end of the block before the
+  // first block that starts with it.
+  bool find(const std::vector<uint64_t>& keys, std::map<uint64_t, std::set<uint32_t>>& out) {
+    bool loaded = false;
+    for (uint64_t k : keys) {
+      size_t j = std::lower_bound(first.begin(), first.end(), k) - first.begin();
+      if (j > 0) j--;
+      for (; j < first.size() && first[j] <= k; j++) {
+        if (!loaded || b != j) { if (!load(j)) return false; loaded = true; }
+        for (auto& p : cur) if (p.key == k) out[k].insert(p.shard);
+      }
+    }
+    return true;
+  }
+};
+// The index of a branch as one load or focus reads it: its runs' trees by name, the runs made this time (to write) and those
+// made and merged away (to delete).
+struct KeyIndex {
+  std::map<std::string, git_oid> have, made;
+  std::set<std::string> merged;
+  std::vector<std::string> h;
+  const Dir* d = nullptr;
+  const Layout* L = nullptr;
+  bool open(const Dir& dir, const Layout& lay) {
+    d = &dir; L = &lay;
+    h = key_history(dir);
+    git_tree* t = native_tree();
+    git_tree* k = nullptr;
+    if (t) if (const git_tree_entry* e = git_tree_entry_byname(t, kKeysDir)) git_tree_lookup(&k, g_repo, git_tree_entry_id(e));
+    for (size_t i = 0; k && i < git_tree_entrycount(k); i++) {
+      const git_tree_entry* e = git_tree_entry_byindex(k, i);
+      if (git_tree_entry_type(e) == GIT_OBJECT_TREE) have[git_tree_entry_name(e)] = *git_tree_entry_id(e);
+    }
+    git_tree_free(k);
+    git_tree_free(t);
+    return true;
+  }
+  const git_oid* tree_of(const std::string& n) const {
+    auto m = made.find(n);
+    if (m != made.end()) return &m->second;
+    auto x = have.find(n);
+    return x == have.end() ? nullptr : &x->second;
+  }
+  // The run of span [a, b), made if missing.
+  bool ensure(size_t a, size_t b, git_oid& out) {
+    const std::string name = key_run_name(a, b, h);
+    if (const git_oid* t = tree_of(name)) { out = *t; return true; }
+    KeyRunWriter w;
+    if (b - a == 1) {  // one directory run: its versions' tables, from the shards it added to
+      std::vector<Posting> ps;
+      std::set<size_t> shards;
+      for (auto& e : d->runs[a].entries) shards.insert(e.shard);
+      const std::unordered_set<std::string> only{d->runs[a].version};
+      for (size_t k : shards) {
+        if (k >= L->shards.size()) continue;
+        std::string wire, why;
+        syn::State st;
+        std::vector<KRec> typed;
+        std::vector<syn::TRec> recs;
+        if (!read_shard(*L, k, wire)) return false;
+        syn::g_typed_tables = &typed;
+        const bool read = sources_of(wire, st);
+        syn::g_typed_tables = nullptr;
+        if (!read || !syn::knowledge_typed(st, typed, recs, why, &only)) return false;
+        std::vector<uint64_t> ks;
+        for (auto& r : recs) { ks.clear(); record_keys(r.k, ks); for (auto x : ks) ps.push_back({x, (uint32_t)k}); }
+      }
+      std::sort(ps.begin(), ps.end());
+      for (auto& p : ps) w.add(p);
+    } else {
+      const size_t m = a + (b - a) / 2;
+      git_oid lo, hi;
+      if (!ensure(a, m, lo) || !ensure(m, b, hi)) return false;
+      KeyRun x, y;
+      if (!x.open(lo) || !y.open(hi)) return false;
+      Posting p, q;
+      bool hp = x.next(p), hq = y.next(q);
+      while (hp || hq) {
+        if (hp && (!hq || p < q || p == q)) { if (hq && p == q) hq = y.next(q); w.add(p); hp = x.next(p); }
+        else { w.add(q); hq = y.next(q); }
+      }
+      if (!x.ok || !y.ok) return false;
+      for (auto& s : {key_run_name(a, m, h), key_run_name(m, b, h)}) if (made.count(s)) merged.insert(s);
+    }
+    if (!w.finish(out)) return false;
+    made[name] = out;
+    return true;
+  }
+};
+// Writes the runs made (those a head's spans name; the rest of what was made is deleted) and drops the runs no head's spans
+// name. Quiet: a run not written is made again later.
+void keys_save(KeyIndex& ix) {
+  if (ix.made.empty()) return;
+  const std::string err = g_err;
+  std::set<std::string> live;
+  std::map<std::string, bool> seen;
+  for (auto& L : head_layouts()) {
+    if (!L.index.has) continue;
+    const std::string tree = hexof(&L.index.tree);
+    if (seen.count(tree)) continue;
+    seen[tree] = true;
+    Dir hd;
+    if (!dir_of(L, hd)) continue;
+    const std::vector<std::string> hh = key_history(hd);
+    for (auto& s : key_spans(hd.runs.size())) live.insert(key_run_name(s.first, s.second, hh));
+  }
+  for (auto& s : key_spans(ix.d->runs.size())) live.insert(key_run_name(s.first, s.second, ix.h));
+  git_oid was{};
+  git_tree* old = native_tree(&was);
+  git_tree* oldk = nullptr;
+  if (old) if (const git_tree_entry* e = git_tree_entry_byname(old, kKeysDir)) git_tree_lookup(&oldk, g_repo, git_tree_entry_id(e));
+  std::vector<git_oid> gone;  // run trees no longer named
+  git_treebuilder *kb = nullptr, *rb = nullptr;
+  bool ok = git_treebuilder_new(&kb, g_repo, oldk) == 0 && git_treebuilder_new(&rb, g_repo, old) == 0;
+  for (size_t i = 0; ok && oldk && i < git_tree_entrycount(oldk); i++) {
+    const git_tree_entry* e = git_tree_entry_byindex(oldk, i);
+    const std::string n = git_tree_entry_name(e);
+    if (!live.count(n)) { gone.push_back(*git_tree_entry_id(e)); ok = git_treebuilder_remove(kb, n.c_str()) == 0; }
+  }
+  for (auto& m : ix.made) {
+    if (live.count(m.first)) ok = ok && git_treebuilder_insert(nullptr, kb, m.first.c_str(), &m.second, GIT_FILEMODE_TREE) == 0;
+    else gone.push_back(m.second);
+  }
+  git_oid ktree, root, cid;
+  git_tree* tree = nullptr;
+  git_signature* sig = nullptr;
+  git_reference* ref = nullptr;
+  ok = ok && git_treebuilder_write(&ktree, kb) == 0 && git_treebuilder_insert(nullptr, rb, kKeysDir, &ktree, GIT_FILEMODE_TREE) == 0 &&
+       git_treebuilder_write(&root, rb) == 0 && git_tree_lookup(&tree, g_repo, &root) == 0 &&
+       git_signature_new(&sig, "meaning", "meaning@localhost", 0, 0) == 0 &&
+       git_commit_create(&cid, g_repo, nullptr, sig, sig, nullptr, "key index", tree, 0, nullptr) == 0 &&
+       git_reference_create(&ref, g_repo, kNativeRef, &cid, 1, "key index") == 0;
+  if (ok) {
+    // What only the old ref named, and the runs dropped or merged away, are deleted when loose (blocks a kept run shares stay).
+    std::set<std::string> keep;
+    git_tree* nk = nullptr;
+    if (git_tree_lookup(&nk, g_repo, &ktree) == 0)
+      for (size_t i = 0; i < git_tree_entrycount(nk); i++) {
+        git_tree* r = nullptr;
+        keep.insert(hexof(git_tree_entry_id(git_tree_entry_byindex(nk, i))));
+        if (git_tree_lookup(&r, g_repo, git_tree_entry_id(git_tree_entry_byindex(nk, i))) == 0)
+          for (size_t j = 0; j < git_tree_entrycount(r); j++) keep.insert(hexof(git_tree_entry_id(git_tree_entry_byindex(r, j))));
+        git_tree_free(r);
+      }
+    git_tree_free(nk);
+    keep.insert(hexof(&ktree)); keep.insert(hexof(&root)); keep.insert(hexof(&cid));
+    auto unlink_loose = [&](const git_oid* id) {
+      const std::string hx = hexof(id);
+      if (!keep.count(hx)) unlink((std::string(git_repository_path(g_repo)) + "objects/" + hx.substr(0, 2) + "/" + hx.substr(2)).c_str());
+    };
+    for (auto& g : gone) {
+      git_tree* r = nullptr;
+      if (git_tree_lookup(&r, g_repo, &g) == 0) for (size_t j = 0; j < git_tree_entrycount(r); j++) unlink_loose(git_tree_entry_id(git_tree_entry_byindex(r, j)));
+      git_tree_free(r);
+      unlink_loose(&g);
+    }
+    if (old) { unlink_loose(&was); unlink_loose(git_tree_id(old)); if (oldk) unlink_loose(git_tree_id(oldk)); }
+  }
+  git_reference_free(ref);
+  git_signature_free(sig);
+  git_tree_free(tree);
+  git_treebuilder_free(kb);
+  git_treebuilder_free(rb);
+  git_tree_free(oldk);
+  git_tree_free(old);
+  g_err = err;
+}
+// The window the last load kept, for stats and store_focus.
+struct Window { bool on = false; size_t from = 0, runs = 0; uint64_t bytes = 0, total = 0; };
+Window g_window;
+uint64_t run_bytes(const syn::DirRun& r) { uint64_t s = 0; for (auto& e : r.entries) s += e.bytes; return s; }
+// The first run of the window over d (0: every run).
+size_t window_start(const Dir& d) {
+  if (!g_window_bytes || d.runs.empty()) return 0;
+  uint64_t s = 0;
+  size_t w = d.runs.size();
+  while (w > 0) {
+    const uint64_t b = run_bytes(d.runs[w - 1]);
+    if (w < d.runs.size() && s + b > g_window_bytes) break;
+    s += b;
+    w--;
+  }
+  return w;
+}
+// Brings the index up to all of d's runs (making what is missing) and writes it. False: no index (what failed is in g_err).
+bool keys_update(const Dir& d, const Layout& L, KeyIndex& ix) {
+  ix.open(d, L);
+  for (auto& s : key_spans(d.runs.size())) { git_oid t; if (!ix.ensure(s.first, s.second, t)) return false; }
+  keys_save(ix);
+  return true;
+}
+// An entity question's knowledge, when the reasoner holds a window: the statement tables that name the longest name in the
+// question that the index has (as ask picks the longest name the knowledge has), read from the shards holding them, newest
+// first, up to g_focus_statements statements and g_focus_shards shards, and added in history order. Null: no window, or no
+// name of the question is in the index.
+struct Focus { std::string head, name; uint64_t key = 0; size_t shards = 0, of = 0, statements = 0; bool complete = true; KB kb; };
+std::unique_ptr<Focus> g_focus_kb;
+KB* store_focus(const std::string& question) {
+  if (!g_repo || !g_window.on) return nullptr;
+  std::vector<std::string> ws;
+  {
+    std::string w;
+    for (char c : norm(question) + " ") { if (c == ' ') { if (!w.empty()) ws.push_back(w); w.clear(); } else w += c; }
+  }
+  std::map<uint64_t, std::string> cand;
+  for (size_t i = 0; i < ws.size(); i++) {
+    std::string n;
+    for (size_t j = i; j < ws.size() && j < i + 12; j++) { n += (j > i ? " " : "") + ws[j]; cand[name_key(n)] = n; }
+  }
+  if (cand.empty()) return nullptr;
+  std::string commit;
+  Layout L;
+  Dir d;
+  const std::string err = g_err;
+  if (!layout_at("", L, commit) || !dir_of(L, d) || d.runs.empty()) { g_err = err; return nullptr; }
+  KeyIndex ix;
+  ix.open(d, L);
+  std::vector<uint64_t> keys;
+  for (auto& c : cand) keys.push_back(c.first);
+  std::map<uint64_t, std::set<uint32_t>> hit;
+  for (auto& s : key_spans(d.runs.size())) {  // a run committed since the load: its span is made now
+    git_oid t;
+    KeyRun r;
+    if (!ix.ensure(s.first, s.second, t) || !r.open(t) || !r.find(keys, hit)) { g_err = err; return nullptr; }
+  }
+  keys_save(ix);
+  uint64_t key = 0;
+  std::string name;
+  for (auto& x : hit) if (cand[x.first].size() > name.size()) { name = cand[x.first]; key = x.first; }
+  if (name.empty()) return nullptr;
+  if (g_focus_kb && g_focus_kb->head == commit && g_focus_kb->key == key) { g_focus_kb->kb.active_ws = g_kb.active_ws; return &g_focus_kb->kb; }
+  std::unique_ptr<Focus> f(new Focus());
+  f->head = commit; f->name = name; f->key = key;
+  const std::set<uint32_t>& shards = hit[key];
+  f->of = shards.size();
+  auto pos_of = [&](const std::string& v) { auto p = d.pos.find(v); return p == d.pos.end() ? SIZE_MAX : p->second; };
+  std::vector<syn::TRec> kept;
+  for (auto it = shards.rbegin(); it != shards.rend(); ++it) {
+    if (f->shards >= g_focus_shards || (f->shards && f->statements >= g_focus_statements)) { f->complete = false; break; }
+    if (*it >= L.shards.size()) continue;
+    std::string wire, why;
+    syn::State st;
+    std::vector<KRec> typed;
+    std::vector<syn::TRec> recs;
+    if (!read_shard(L, *it, wire)) { g_err = err; return nullptr; }
+    syn::g_typed_tables = &typed;
+    const bool read = sources_of(wire, st);
+    syn::g_typed_tables = nullptr;
+    if (!read || !syn::knowledge_typed(st, typed, recs, why, nullptr)) { g_err = err; return nullptr; }
+    f->shards++;
+    for (auto& r : recs) {
+      if (!r.ok || !record_names(r.k, key)) continue;
+      for (auto& sec : r.k.sec) f->statements += sec.size();
+      kept.push_back(std::move(r));
+    }
+  }
+  std::stable_sort(kept.begin(), kept.end(), [&](const syn::TRec& a, const syn::TRec& b) { return pos_of(a.commit) < pos_of(b.commit); });
+  f->kb.active_ws = g_kb.active_ws;
+  for (auto& r : kept) add_record(f->kb, r.k, r.commit, (long)r.time);
+  g_focus_kb = std::move(f);
+  g_err = err;
+  return &g_focus_kb->kb;
+}
+// The focus an answer came from, as JSON (for the answer's "reach").
+std::string focus_json() {
+  if (!g_focus_kb) return "null";
+  const Focus& f = *g_focus_kb;
+  return "{\"name\":" + q(f.name) + ",\"shards\":" + std::to_string(f.shards) + ",\"of_shards\":" + std::to_string(f.of) + ",\"statements\":" +
+         std::to_string(f.statements) + ",\"complete\":" + (f.complete ? "true" : "false") + ",\"window_runs\":" + std::to_string(g_window.runs - g_window.from) +
+         ",\"runs\":" + std::to_string(g_window.runs) + "}";
+}
 }  // namespace
 
 extern "C" {
@@ -1632,6 +2071,10 @@ int store_open(const char* path) {
 
 void store_close() {
   tip_save();
+  g_window = Window();
+  g_focus_kb.reset();
+  g_focus = nullptr;
+  g_focus_reach = nullptr;
   g_vouch = Vouch();
   g_vouched_ok.clear();
   iter_reset();
@@ -1668,7 +2111,7 @@ const char* store_put_end() {
 }
 // Streaming ingest into the current branch (StoreIngest): store_ingest_begin(options), then per document store_ingest_doc(ref),
 // store_ingest_chunk any number of times and store_ingest_doc_end(meta), then store_ingest_end(). Options (JSON, all
-// optional): max_segment (65536), batch (16), commit_bytes (64 MiB), shard_bytes (the shard budget, 32 MiB of sources: a new
+// optional): max_segment (65536), batch (16), commit_bytes (64 MiB), shard_bytes (the shard budget, 1 MiB of sources: a new
 // source goes to a new shard once the newest has taken that much). store_ingest_end returns {documents, parts, stored,
 // unchanged, bytes, commits (version ids), head, peak_held, max_segment, commit_bytes, shard_bytes, shards (the branch's),
 // parts_list: [{part, ref, doc, index,
@@ -1753,43 +2196,123 @@ const char* store_get(const char* ref) {
 // program's compiler added them, so the reasoner answers as the program does. It begins from the knowledge image of the
 // longest prefix of the branch's runs there is (see knowledge images), adds the runs after it, and writes the image of them
 // all. Returns the reasoner's stats JSON.
-const char* store_reason_load() {
+// collect: read every table before adding any (what a load does when the shards' runs interleave).
+const char* knowledge_load(bool collect) {
   if (!g_repo) { g_err = "store not open"; return nullptr; }
   reason_impl("reset", "");
+  g_window = Window();
+  g_focus_kb.reset();
   g_last_commit.clear();
   std::string commit, why;
   Layout L;
   Dir d;
   if (!layout_at("", L, commit) || !dir_of(L, d)) return nullptr;
+  // Past the window, only the newest runs' tables are added, and the key index is brought up to every run (an index that
+  // cannot be had loads every run, as before the window).
+  const size_t w = L.index.has ? window_start(d) : 0;
+  bool windowed = false;
+  if (w) {
+    const std::string err = g_err;
+    KeyIndex ix;
+    windowed = keys_update(d, L, ix);
+    g_err = err;
+  }
   // The knowledge of the runs an image holds; then the tables of the runs after it, from the shards they added to.
-  const size_t from = kb_image_load(d, g_last_commit);
+  const size_t from = windowed ? 0 : kb_image_load(d, g_last_commit), first = windowed ? w : from;
   std::unordered_set<std::string> later;
   std::set<size_t> shards;
-  for (size_t i = from; from && i < d.runs.size(); i++) {
+  for (size_t i = first; first && i < d.runs.size(); i++) {
     later.insert(d.runs[i].version);
     for (auto& e : d.runs[i].entries) shards.insert(e.shard);
   }
-  syn::Recs recs;
-  for (size_t k = 0; k < L.shards.size(); k++) {  // a shard at a time; then every table in the order its version was committed
-    if (from && !shards.count(k)) continue;
-    std::string wire;
-    syn::State st;
-    if (!read_shard(L, k, wire) || !sources_of(wire, st)) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
-    if (!syn::knowledge_records(st, recs, why, from ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
+  // Every table is added in the order its version was committed (a stable sort by its run; a version the directory does not
+  // name after every other). Each shard's tables are read off their columns straight into typed records (no JSON is written
+  // or parsed), and each is let go once it is added, so the load holds the knowledge and one shard's records. When the
+  // directory shows the shards' runs do not interleave (as ingest writes them: each shard takes the sources after the last),
+  // the shards are read one at a time and each one's tables added before the next is read; otherwise every table is read
+  // first and sorted.
+  auto pos_of = [&](const std::string& v) { auto p = d.pos.find(v); return p == d.pos.end() ? SIZE_MAX : p->second; };
+  std::vector<size_t> todo;
+  for (size_t k = 0; k < L.shards.size(); k++) if (!first || shards.count(k)) todo.push_back(k);
+  std::vector<size_t> lo(L.shards.size(), SIZE_MAX), hi(L.shards.size(), 0);
+  for (size_t i = first; i < d.runs.size(); i++)
+    for (auto& e : d.runs[i].entries)
+      if (e.shard < L.shards.size()) { lo[e.shard] = std::min(lo[e.shard], i); hi[e.shard] = std::max(hi[e.shard], i); }
+  bool stream = !collect;
+  for (size_t t = 1; t < todo.size() && stream; t++)
+    if (lo[todo[t - 1]] != SIZE_MAX && lo[todo[t]] != SIZE_MAX && hi[todo[t - 1]] > lo[todo[t]]) stream = false;
+  const bool sorted = L.shards.size() > 1;
+  using TRecs = std::vector<syn::TRec>;
+  auto by_run = [&](TRecs& rs) { std::stable_sort(rs.begin(), rs.end(), [&](const auto& a, const auto& b) { return pos_of(a.commit) < pos_of(b.commit); }); };
+  auto add = [&](TRecs& rs) {
+    for (auto& r : rs) {
+      if (r.ok) add_record(g_kb, r.k, r.commit, (long)r.time);
+      r.k = KRec();
+      g_last_commit = r.commit;
+    }
+    TRecs().swap(rs);
+  };
+  TRecs recs, unnamed;  // unnamed: the tables of versions the directory does not name, added after every other
+  size_t added = 0;     // streaming: the run of the last table added
+  for (size_t k : todo) {
+    TRecs mine;
+    {
+      std::string wire;
+      syn::State st;
+      std::vector<KRec> typed;
+      if (!read_shard(L, k, wire)) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
+      syn::g_typed_tables = &typed;  // its tables are read into typed records as they are decoded, never written as JSON
+      const bool read = sources_of(wire, st);
+      syn::g_typed_tables = nullptr;
+      std::string().swap(wire);
+      if (!read) { reason_impl("reset", ""); g_last_commit.clear(); return nullptr; }
+      if (!syn::knowledge_typed(st, typed, mine, why, first ? &later : nullptr)) { reason_impl("reset", ""); g_last_commit.clear(); g_err = why; return nullptr; }
+    }
+    if (!stream) { for (auto& r : mine) recs.push_back(std::move(r)); continue; }
+    if (sorted) {
+      by_run(mine);
+      size_t n = mine.size();
+      while (n && pos_of(mine[n - 1].commit) == SIZE_MAX) n--;
+      for (size_t i = n; i < mine.size(); i++) unnamed.push_back(std::move(mine[i]));
+      mine.resize(n);
+      // The directory said the shards' runs do not interleave; should a table say otherwise, load again reading every table first.
+      if (n && pos_of(mine[0].commit) < added) return knowledge_load(true);
+      if (n) added = pos_of(mine[n - 1].commit);
+    }
+    add(mine);
   }
-  if (L.shards.size() > 1)
-    std::stable_sort(recs.begin(), recs.end(), [&](const auto& a, const auto& b) {
-      auto pa = d.pos.find(a.second.first), pb = d.pos.find(b.second.first);
-      return (pa == d.pos.end() ? SIZE_MAX : pa->second) < (pb == d.pos.end() ? SIZE_MAX : pb->second);
-    });
-  std::vector<J> js(recs.size());
-  actor::parallel_for(recs.size(), 16, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) { Parser p(recs[i].first); js[i] = p.all(); } });
-  for (size_t i = 0; i < recs.size(); i++) if (js[i].t == 'o') add_record(g_kb, js[i], recs[i].second.first, (long)recs[i].second.second);
-  if (!recs.empty()) g_last_commit = recs.back().second.first;
+  if (!stream) {
+    if (sorted) by_run(recs);
+    add(recs);
+  }
+  add(unnamed);
   g_kb_image_loads += from > 0;
-  if (from < d.runs.size()) kb_image_save(d, g_last_commit);
+  if (!windowed && from < d.runs.size()) kb_image_save(d, g_last_commit);
   g_known_branch = g_branch;
-  return ret(reason_impl("stats", ""));
+  std::string stats = reason_impl("stats", "");
+  if (windowed) {
+    g_window.on = true;
+    g_window.from = w;
+    g_window.runs = d.runs.size();
+    for (size_t i = 0; i < d.runs.size(); i++) (i >= w ? g_window.bytes : g_window.total) += run_bytes(d.runs[i]);
+    g_window.total += g_window.bytes;
+    g_focus = store_focus;
+    g_focus_reach = focus_json;
+    if (!stats.empty() && stats.back() == '}')
+      stats.insert(stats.size() - 1, ",\"window\":{\"runs\":" + std::to_string(d.runs.size() - w) + ",\"of_runs\":" + std::to_string(d.runs.size()) +
+                                         ",\"bytes\":" + std::to_string(g_window.bytes) + ",\"of_bytes\":" + std::to_string(g_window.total) + "}");
+  }
+  return ret(stats);
+}
+const char* store_reason_load() { return knowledge_load(false); }
+// The reasoner's window: the bytes of sources whose tables reasonLoad holds, the newest runs' (0: every run). Past it, an entity
+// question also reads the shards the key index says name its entity, up to `statements` statements and `shards` shards (0:
+// as they were).
+void store_window(double bytes, int statements, int shards) {
+  g_window_bytes = bytes > 0 ? (uint64_t)bytes : 0;
+  if (statements > 0) g_focus_statements = (size_t)statements;
+  if (shards > 0) g_focus_shards = (size_t)shards;
+  g_focus_kb.reset();  // a focus read within other bounds
 }
 
 // Iterator over every source's latest register (register_json, without its table, with its number of versions), by ref. Pull

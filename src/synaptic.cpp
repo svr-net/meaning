@@ -2037,6 +2037,153 @@ std::string unfold(const std::string& t) {
   return n ? jstr(r) : t;
 }
 }  // namespace t7
+// ---------------------------------------------------------------- typed records from a table's tree
+// A statement table read off its tree straight into the typed record the knowledge reads (KRec, src/reason.cpp), each member as
+// a JSON reader would give it, without writing the table as JSON. A table with an entry format 7 folded (its term in place of
+// its wording token and features) is unfolded as JSON first, then read: such entries are few.
+namespace kt {
+const rec::LNode* m(const rec::LNode* n, const rec::Lex& lx, const char* k) { return rec::member(n, lx, k); }
+std::string str(const rec::LNode* n, const rec::Lex& lx) {
+  if (!n || n->t != 's') return std::string();
+  const std::string& raw = lx.v[n->lex];
+  if (raw.find('\\') == std::string::npos) return raw;
+  const std::string quoted = "\"" + raw + "\"";
+  Parser p(quoted);
+  return p.str();
+}
+double num(const rec::LNode* n, const rec::Lex& lx) {
+  if (!n) return 0;
+  if (n->t == 'd') return strtod(lx.v[n->lex].c_str(), nullptr);
+  return n->t == 'T' ? 1 : 0;
+}
+bool truth(const rec::LNode* n) { return n && n->t == 'T'; }
+bool isstr(const rec::LNode* n) { return n && n->t == 's'; }
+template <class F> void each(const rec::LNode* n, F f) { if (n && n->t == 'a') for (auto& x : n->kids) f(x); }
+void strs(const rec::LNode* n, const rec::Lex& lx, std::vector<std::string>& out) { each(n, [&](const rec::LNode& x) { out.push_back(str(&x, lx)); }); }
+KProv prov(const rec::LNode* p, const rec::Lex& lx) {
+  KProv r;
+  r.has_ref = isstr(m(p, lx, "source_ref"));
+  r.source_ref = str(m(p, lx, "source_ref"), lx);
+  r.line = num(m(p, lx, "line"), lx); r.offset = num(m(p, lx, "offset"), lx); r.length = num(m(p, lx, "length"), lx);
+  return r;
+}
+KStmt stmt(const rec::LNode& cn, const rec::Lex& lx) {
+  const rec::LNode* c = &cn;
+  auto S = [&](const rec::LNode* n, const char* k) { return str(m(n, lx, k), lx); };
+  auto obj = [&](const rec::LNode* n) { return n && n->t == 'o'; };
+  KStmt k;
+  k.id = S(c, "id"); k.claim = S(c, "claim"); k.confidence = num(m(c, lx, "confidence"), lx); k.status = S(c, "status");
+  if (const rec::LNode* x = m(c, lx, "features"); obj(x)) {
+    auto fp = std::make_shared<Feat>();
+    fp->sk.key = S(x, "sk"); fp->sk.nums = S(x, "nums"); fp->sk.neg = truth(m(x, lx, "neg"));
+    fp->quant = truth(m(x, lx, "quant")); fp->upd = truth(m(x, lx, "upd"));
+    each(m(x, lx, "touch"), [&](const rec::LNode& t) { if (t.t == 's') fp->touch.push_back(str(&t, lx)); });
+    fp->gate = S(x, "gate");
+    each(m(x, lx, "about"), [&](const rec::LNode& w) {
+      if (w.t == 's') { const std::string v = str(&w, lx); fp->about.push_back({v, v}); }
+      else if (w.t == 'a' && w.kids.size() == 2) fp->about.push_back({str(&w.kids[0], lx), str(&w.kids[1], lx)});
+    });
+    k.feat = fp;
+  }
+  k.valid_from = S(c, "valid_from");
+  k.prov = prov(m(c, lx, "provenance"), lx);
+  k.modality = S(c, "modality");
+  const rec::LNode* sc = m(c, lx, "scope");
+  k.scope = {S(sc, "time_window"), S(sc, "region"), S(sc, "environment"), S(sc, "population"), S(sc, "condition"), S(sc, "client"),
+             S(sc, "phase"), S(sc, "regime"), S(sc, "bottleneck")};
+  if (const rec::LNode* b = m(c, lx, "budget"); obj(b)) {
+    const rec::LNode* mp = m(b, lx, "margin_pct");
+    k.budget = kbudget(S(b, "kind"), S(b, "metric"), S(b, "stat"), S(b, "quantity"), mp && mp->t == 'd', num(mp, lx));
+  }
+  if (const rec::LNode* t = m(c, lx, "tradeoff"); obj(t)) {
+    auto tp = std::make_shared<Tradeoff>();
+    strs(m(t, lx, "optimizations"), lx, tp->opts);
+    strs(m(t, lx, "affects"), lx, tp->affects);
+    tp->fidelity = S(t, "fidelity_impact"); tp->basis = S(t, "fidelity_basis"); tp->interaction = S(t, "interaction");
+    k.tradeoff = tp;
+  }
+  if (const rec::LNode* x = m(c, lx, "evidence"); obj(x)) k.evidence = std::make_shared<Evidence>(Evidence{S(x, "kind"), S(x, "name"), S(x, "claim")});
+  k.polarity = S(c, "polarity"); k.negation = S(c, "negation");
+  each(m(c, lx, "quantities"), [&](const rec::LNode& xn) {
+    const rec::LNode* x = &xn;
+    Qty qy;
+    qy.text = S(x, "text"); qy.unit = S(x, "unit"); qy.base_unit = S(x, "base_unit"); qy.about = S(x, "about"); qy.stat = S(x, "stat");
+    const std::string cmp = S(x, "comparator");
+    if (!cmp.empty()) qy.cmp = cmp;
+    qy.value = num(m(x, lx, "value"), lx); qy.base = num(m(x, lx, "base_value"), lx);
+    qy.approx = truth(m(x, lx, "approx")); qy.delta = truth(m(x, lx, "delta"));
+    k.qty.push_back(qy);
+  });
+  each(m(c, lx, "actors"), [&](const rec::LNode& x) { k.actors.push_back({S(&x, "id"), S(&x, "name"), S(&x, "role")}); });
+  strs(m(c, lx, "standards"), lx, k.standards);
+  const rec::LNode* ids = m(c, lx, "entity_ids");
+  strs(ids && ids->t == 'a' && !ids->kids.empty() ? ids : m(c, lx, "tags"), lx, k.names);
+  k.has_supersedes = isstr(m(c, lx, "supersedes"));
+  k.supersedes = S(c, "supersedes");
+  return k;
+}
+// Whether a table holds an entry format 7 folded: a statement whose last member is its term, with no features and its claim "".
+bool folded(const rec::LNode& root, const rec::Lex& lx) {
+  for (const char* sec : {"removed", "claims", "decisions", "caveats"}) {
+    bool any = false;
+    each(m(&root, lx, sec), [&](const rec::LNode& c) {
+      if (any || c.t != 'o' || c.keys.empty() || lx.v[c.keys.back()] != "term" || c.kids.back().t != 's') return;
+      if (const rec::LNode* f = m(&c, lx, "features"); f && f->t != 'n') return;
+      const rec::LNode* claim = m(&c, lx, "claim");
+      any = claim && claim->t == 's' && lx.v[claim->lex].empty();
+    });
+    if (any) return true;
+  }
+  return false;
+}
+}  // namespace kt
+// A statement table's tree as a typed record (fold: format 7, whose entries may be folded).
+KRec krec_of(const rec::LNode& root, const rec::Lex& lx, bool fold) {
+  using namespace kt;
+  if (fold && folded(root, lx)) {
+    std::string t;
+    rec::lwrite(root, lx, t);
+    const std::string u = t7::unfold(t);  // (the parser holds a reference: the text must outlive it)
+    Parser p(u);
+    return ::krec_of(p.all());
+  }
+  KRec k;
+  const rec::LNode* r = &root;
+  const rec::LNode* src = m(r, lx, "source");
+  k.ref = str(m(src, lx, "ref"), lx); k.applies = str(m(src, lx, "applies"), lx);
+  const rec::LNode* cx = m(src, lx, "context");
+  k.ctx_name = str(m(cx, lx, "name"), lx); k.ctx_kind = str(m(cx, lx, "kind"), lx);
+  k.workspace = str(m(src, lx, "workspace"), lx);
+  each(m(r, lx, "entities"), [&](const rec::LNode& e) {
+    KEnt x;
+    x.obj = e.t == 'o';
+    if (x.obj) {
+      x.id = str(m(&e, lx, "id"), lx); x.name = str(m(&e, lx, "name"), lx); x.type = str(m(&e, lx, "type"), lx);
+      strs(m(&e, lx, "aliases"), lx, x.aliases);
+      strs(m(&e, lx, "versions"), lx, x.versions);
+    }
+    k.entities.push_back(std::move(x));
+  });
+  static const char* const secs[4] = {"removed", "claims", "decisions", "caveats"};
+  for (int i = 0; i < 4; i++) each(m(r, lx, secs[i]), [&](const rec::LNode& c) { k.sec[i].push_back(stmt(c, lx)); });
+  each(m(r, lx, "relationships"), [&](const rec::LNode& xn) {
+    const rec::LNode* x = &xn;
+    KRel e;
+    e.id = str(m(x, lx, "id"), lx); e.subject = str(m(x, lx, "subject"), lx); e.predicate = str(m(x, lx, "predicate"), lx); e.object = str(m(x, lx, "object"), lx);
+    e.prov = prov(m(x, lx, "provenance"), lx);
+    const rec::LNode* w = m(x, lx, "weight");
+    e.has_weight = w && w->t == 'd'; e.weight = num(w, lx);
+    e.direction = str(m(x, lx, "direction"), lx); e.modality = str(m(x, lx, "modality"), lx); e.polarity = str(m(x, lx, "polarity"), lx);
+    e.negation = str(m(x, lx, "negation"), lx);
+    strs(m(x, lx, "match"), lx, e.match);
+    k.rels.push_back(std::move(e));
+  });
+  return k;
+}
+// While set (by the knowledge's load), each format 6 table decoded is read into a typed record here, and its STMTS op holds
+// "\x01" and the record's index in place of the table's JSON (kTyped). Nothing else reads a state decoded while it is set.
+thread_local std::vector<KRec>* g_typed_tables = nullptr;
+constexpr char kTyped = '\x01';
 namespace t6 {
 enum : uint32_t { LAYOUT, LEN, KIND, WIT, HIT, TABLE, HASH, ENT, CLASS0 };
 // A canonical integer lexeme (an optional '-', at most 17 digits, no leading zero): written as a difference.
@@ -2529,6 +2676,11 @@ bool read(const std::string& b, size_t ntab, const std::vector<Ins>& ops, TabCol
       R.mine = &it->second;
     }
     if (!R.object(root, 0, 0, nullptr)) { why = R.why.empty() ? "a damaged table" : R.why; return false; }
+    if (g_typed_tables) {
+      g_typed_tables->push_back(krec_of(root, lx, fold));
+      tabs.push_back(mk(STMTS, {}, {}, std::string(1, kTyped) + std::to_string(g_typed_tables->size() - 1)));
+      continue;
+    }
     std::string out;
     rec::lwrite(root, lx, out);
     tabs.push_back(mk(STMTS, {}, {}, fold ? t7::unfold(out) : std::move(out)));
@@ -2881,18 +3033,15 @@ SourceParams source_params(const rec::MV& mv, const Caps& caps) {
 
 // ---------------------------------------------------------------- sources: the stored item and its derived body
 // A source's sparse ECGA multivector, as the program stores it: BASIS, then each BLADE_ADD (ascending masks).
-std::vector<Ins> source_blades(const rec::MV& mv, const std::string& record) {
+std::vector<Ins> source_blades(const rec::Analysis& a) {
+  const rec::MV& mv = a.mv;
   std::vector<Ins> v;
-  rec::Lex lx;
-  rec::LNode root;
-  rec::LParser p(record, lx);
-  const bool ok = p.all(root) && root.t == 'o';
   Ins basis = mk(BASIS);
   basis.n.push_back((int64_t)(mv.basis.empty() ? 0 : mv.basis.size() - 1));
   for (size_t i = 1; i < mv.basis.size(); i++) basis.s.push_back(mv.basis[i]);
   basis.n.push_back(mv.truncated);
   basis.n.push_back(mv.inexact);
-  basis.s.push_back(ok ? rec::lexeme(rec::member(rec::member(&root, lx, "source"), lx, "hash"), lx) : "");
+  basis.s.push_back(a.hash);
   v.push_back(basis);
   for (auto& t : mv.terms) v.push_back(mk(BLADE_ADD, {}, {(int64_t)t.mask, t.c.m, t.c.e}));
   return v;
@@ -2909,11 +3058,14 @@ const std::string kNoSha1(40, '0');
 Ins source_head(const rec::Analysis& a, const std::string& commit, long long time, const std::string& sha1, const std::string& record, int version, const Caps& caps) {
   const SourceParams p = source_params(a.mv, caps);
   if (version < 4) return mk(GROUP_INIT, {a.source, commit, a.workspace, rec::git_blob_id(record), a.analyzer, a.schema}, {G_SOURCE, time, p.n_raw, p.n_eff, p.alpha, p.routing});
-  Parser pr(record);
-  const J r = pr.all();
-  const J& src = r.at("source");
-  return mk(GROUP_INIT, {a.source, commit, a.workspace, sha1, a.analyzer, a.schema},
-            {G_REGISTER, time, p.n_raw, p.n_eff, p.alpha, p.routing, (int64_t)src.at("bytes").d, (int64_t)src.at("lines").d});
+  int64_t bytes = a.bytes, lines = a.lines;
+  if (!a.parsed) {  // what the lexeme reader does not take (the JSON reader is laxer)
+    Parser pr(record);
+    const J r = pr.all();
+    bytes = (int64_t)r.at("source").at("bytes").d;
+    lines = (int64_t)r.at("source").at("lines").d;
+  }
+  return mk(GROUP_INIT, {a.source, commit, a.workspace, sha1, a.analyzer, a.schema}, {G_REGISTER, time, p.n_raw, p.n_eff, p.alpha, p.routing, bytes, lines});
 }
 // A register's id: its place in the history and the source it read (1.x's source id was the record's).
 std::string register_id(const std::string& commit, long long time, const std::string& ws, const std::string& ref, const std::string& sha1) {
@@ -2927,12 +3079,18 @@ size_t hash_hex(int version) { return version >= 6 ? 12 : 16; }
 // written as the record codec writes it, so it goes on the wire as a tree of pool lexemes. Its hashes are `hex` digits wide:
 // 16 before format 6, 12 in format 6 (hash_hex). terms (format 7): each statement whose text is its term's canonical sentence
 // keeps the term (t7::code_for), last in its entry.
-std::string statement_table(const std::string& record, size_t hex = 16, bool terms = false) {
-  std::vector<std::string> texts;
-  const std::string free = textless_record(record, hex, terms ? &texts : nullptr);
-  Parser p(free);
+// The record is read once: the table, what the knowledge reads of it and the skeleton keys all come from the same tree.
+// typed (optional): the table as the knowledge reads it (what the compiler adds to its knowledge).
+// keys (optional): its statements' skeleton keys from their text (text_keys), with keys_ok set once they are.
+std::vector<std::string> tree_keys(const J& r);
+std::string statement_table(const std::string& record, size_t hex = 16, bool terms = false, KRec* typed = nullptr, bool* typed_ok = nullptr,
+                            std::vector<std::string>* keys = nullptr, bool* keys_ok = nullptr) {
+  Parser p(record);
   J r = p.all();
-  if (!p.ok || r.t != 'o') return free;
+  if (!p.ok || r.t != 'o') return record;
+  if (keys) { *keys = tree_keys(r); if (keys_ok) *keys_ok = true; }
+  std::vector<std::string> texts;
+  textless_tree(r, hex, terms ? &texts : nullptr);
   const t7::Ctx cx = terms ? t7::ctx_of(r) : t7::Ctx();
   size_t ti = 0;
   // What the knowledge base never reads of a statement: its review flag, its kind (its section's) and, once it names its
@@ -2950,20 +3108,14 @@ std::string statement_table(const std::string& record, size_t hex = 16, bool ter
       if (!code.empty()) c.o.push_back({"term", t7::str(code)});
     }
   }
-  const std::string t = jstr(r);
-  std::string back;
-  rec::Lex lx;
-  rec::LNode root;
-  rec::LParser ps(t, lx);
-  if (ps.all(root)) { rec::lwrite(root, lx, back); return back; }
-  return t;
+  // Written compact, as the record codec writes it (the codec reads it back byte for byte).
+  if (typed) { *typed = ::krec_of(r); if (typed_ok) *typed_ok = true; }
+  return jstr(r);
 }
 // The skeleton keys of a record's statements, in the order the knowledge adds them (what a diff removed, then the claims,
 // decisions and caveats): what a statement's wording frame is made of, read from its text before the text is let go.
-std::vector<std::string> text_keys(const std::string& record) {
+std::vector<std::string> tree_keys(const J& r) {
   std::vector<std::string> keys;
-  Parser p(record);
-  const J r = p.all();
   for (auto sec : {"removed", "claims", "decisions", "caveats"})
     for (auto& c : r.at(sec).a) {
       const J& sc = c.at("scope");
@@ -2971,6 +3123,10 @@ std::vector<std::string> text_keys(const std::string& record) {
                                                      sc.at("client").s, sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s}).key);
     }
   return keys;
+}
+std::vector<std::string> text_keys(const std::string& record) {
+  Parser p(record);
+  return tree_keys(p.all());
 }
 struct Opt {
   int profile = COMPACT;  // the only profile
@@ -2993,17 +3149,31 @@ struct SourceIn {
   std::string record, table;
   size_t statements = 0;
   bool prepared = false;
-  J known;
-  std::vector<std::string> keys;
+  KRec known;              // what the knowledge reads of it, typed
+  bool known_ok = false;   // known holds it (false: its table or record is not an object, and adds nothing)
+  std::vector<std::string> keys;  // its statements' skeleton keys (format 4)
+  bool keys_ok = false;           // keys holds them (making the table read them)
 };
+// A record or table's text as a typed record (its JSON read once, as a lexeme tree; what that cannot read, by the JSON reader).
+bool krec_of_text(const std::string& text, KRec& out) {
+  rec::Lex lx;
+  rec::LNode root;
+  rec::LParser ps(text, lx);
+  if (ps.all(root) && root.t == 'o') { out = krec_of(root, lx, false); return true; }
+  Parser p(text);
+  const J j = p.all();
+  if (j.t != 'o') return false;
+  out = ::krec_of(j);
+  return true;
+}
 SourceIn source_in(const mm::Version& x, const Opt& opt) {
   SourceIn k;
   k.record = x.record.empty() && x.has_source ? analyze_impl(x.source, x.ref) : x.record;
   const rec::Analysis a = rec::analysis_of(k.record);
   k.statements = a.prov.size();
-  if (opt.version >= 4) k.table = statement_table(k.record, hash_hex(opt.version), opt.version >= 7);
+  if (opt.version >= 4) k.table = statement_table(k.record, hash_hex(opt.version), opt.version >= 7, &k.known, &k.known_ok, &k.keys, &k.keys_ok);
   k.item.ops.push_back(source_head(a, x.commit, x.time, x.has_source ? rec::sha1_hex(x.source) : kNoSha1, k.record, opt.version, opt.caps));
-  for (auto& y : source_blades(a.mv, k.record)) k.item.ops.push_back(std::move(y));
+  for (auto& y : source_blades(a)) k.item.ops.push_back(std::move(y));
   if (opt.version >= 4) k.item.ops.push_back(mk(STMTS, {}, {}, k.table));
   return k;
 }
@@ -5509,21 +5679,21 @@ struct Grower {
   // A version into the knowledge: its statement table from format 4 (its statements' skeleton keys from the text into
   // keys, in the knowledge's order), its record before.
   void know(KB& k, const SourceIn& in, const std::string& commit, long time, std::vector<std::string>& keys) const {
-    if (in.prepared) {
-      if (in.known.t == 'o') add_record(k, in.known, commit, time);
-      keys.insert(keys.end(), in.keys.begin(), in.keys.end());
+    if (!in.prepared) {
+      if (in.known_ok && opt.version >= 4) add_record(k, in.known, commit, time);
+      else if (KRec r; krec_of_text(opt.version >= 4 ? in.table : in.record, r)) add_record(k, r, commit, time);
+      if (opt.version >= 4 && in.keys_ok) keys.insert(keys.end(), in.keys.begin(), in.keys.end());
+      else if (opt.version >= 4) for (auto& x : text_keys(in.record)) keys.push_back(std::move(x));
       return;
     }
-    Parser p(opt.version >= 4 ? in.table : in.record);
-    const J j = p.all();
-    if (j.t == 'o') add_record(k, j, commit, time);
-    if (opt.version >= 4) for (auto& x : text_keys(in.record)) keys.push_back(std::move(x));
+    if (in.known_ok) add_record(k, in.known, commit, time);
+    keys.insert(keys.end(), in.keys.begin(), in.keys.end());
   }
-  // What know reads, parsed ahead (in a kernel: it reads only the version's own bytes).
+  // What know reads, read ahead (in a kernel: it reads only the version's own bytes): its table (its record before format 4)
+  // as a typed record, unless making the table gave it already.
   void prepare(SourceIn& in) const {
-    Parser p(opt.version >= 4 ? in.table : in.record);
-    in.known = p.all();
-    if (opt.version >= 4) in.keys = text_keys(in.record);
+    if (!in.known_ok || opt.version < 4) in.known_ok = krec_of_text(opt.version >= 4 ? in.table : in.record, in.known);
+    if (opt.version >= 4 && !in.keys_ok) in.keys = text_keys(in.record);
     in.prepared = true;
   }
   // The meaning network and reasoning items of the knowledge in kb, then the metadata, into out.
@@ -6338,7 +6508,7 @@ bool resume_impl(Grower& g, const std::string& wire, const mm::Each& each, const
       std::vector<SourceIn> ins = actor::parallel_map<SourceIn>(vs.size(), 1, [&](size_t i) {
         SourceIn c;
         c.record = vs[i].record.empty() && vs[i].has_source ? analyze_impl(vs[i].source, vs[i].ref) : vs[i].record;
-        if (g.opt.version >= 4) c.table = statement_table(c.record, hash_hex(g.opt.version), g.opt.version >= 7);
+        if (g.opt.version >= 4) c.table = statement_table(c.record, hash_hex(g.opt.version), g.opt.version >= 7, &c.known, &c.known_ok, &c.keys, &c.keys_ok);
         g.prepare(c);
         return c;
       });
@@ -7970,6 +8140,33 @@ bool knowledge_records(const State& st, Recs& recs, std::string& why, const std:
     read_source(it->second, x, body);
     if (x.table.empty()) { why = "register " + x.reg_id + " (" + x.ref + "): no statement table"; return false; }
     recs.push_back({std::move(x.table), {x.commit, x.time}});
+  }
+  return true;
+}
+// The registers' records in history order, typed (what the knowledge's load adds): a table decoded while g_typed_tables was
+// set is taken from `typed`, any other read from its JSON (ok: false when that is not an object, which adds nothing).
+struct TRec { KRec k; bool ok = true; std::string commit; long long time = 0; };
+bool knowledge_typed(const State& st, std::vector<KRec>& typed, std::vector<TRec>& out, std::string& why, const std::unordered_set<std::string>* only = nullptr) {
+  for (auto it = st.lower_bound("4C\t"); it != st.end() && it->first.compare(0, 3, "4C\t") == 0; ++it) {
+    const Ins& h = it->second.ops[0];
+    if (!is_register(h)) { why = "its sources have 1.x heads, without registers (format 3 or before): it has no statement tables"; return false; }
+    if (only && !only->count(h.s[1])) continue;
+    const std::string* table = nullptr;
+    for (size_t j = 1; j < it->second.ops.size(); j++) if (it->second.ops[j].op == STMTS) table = &it->second.ops[j].b;
+    if (!table || table->empty()) { why = "register " + register_id(h.s[1], h.n[1], h.s[2], h.s[0], h.s[3]) + " (" + mm::unlex(h.s[0]) + "): no statement table"; return false; }
+    TRec r;
+    r.commit = h.s[1]; r.time = h.n[1];
+    if ((*table)[0] == kTyped) {
+      const size_t i = (size_t)atoll(table->c_str() + 1);
+      if (i >= typed.size()) { why = "a typed table out of range"; return false; }
+      r.k = std::move(typed[i]);
+    } else {
+      Parser p(*table);
+      const J j = p.all();
+      r.ok = j.t == 'o';
+      if (r.ok) r.k = ::krec_of(j);
+    }
+    out.push_back(std::move(r));
   }
   return true;
 }

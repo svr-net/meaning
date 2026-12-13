@@ -206,6 +206,7 @@ Latency of Checkout Service is 450 ms.</pre>
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
 <div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version compiled into the program, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
 <div id="ingest-out"></div>
+<p id="held" class="note" hidden></p>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
 <div id="fwl"></div>
@@ -1078,8 +1079,17 @@ function oldStore(e) {
   reveal($('oldstore'), { block: 'start' });
   return true;
 }
+// Past the window (the newest 4 MiB of text) the reasoner holds the newest part of the store and an entity question also reads
+// the shards that name its entity (the key index); the page says how much it holds.
+let held = null;
 async function loadStore() {
-  try { await reasonLoad(store); return true; } catch (e) { if (!showMigrate(e)) throw e; return false; }
+  try { held = (await reasonLoad(store)).window || null; showHeld(); return true; } catch (e) { if (!showMigrate(e)) throw e; return false; }
+}
+function showHeld() {
+  const mb = n => (n / 1048576).toFixed(1) + ' MB';
+  $('held').hidden = !held;
+  if (held) $('held').textContent = `The reasoner holds the newest ${mb(held.bytes)} of the ${mb(held.of_bytes)} stored (${held.runs} of ${held.of_runs} commits) in memory; ` +
+    'a question about an entity also reads every part of the store that names it.';
 }
 $('migrate').onclick = $('oldstore-convert').onclick = async () => {
   $('oldstore-convert').disabled = $('migrate').disabled = true; $('oldstore-note').textContent = 'Converting…';
@@ -1092,9 +1102,6 @@ $('migrate').onclick = $('oldstore-convert').onclick = async () => {
   finally { $('oldstore-convert').disabled = $('migrate').disabled = false; }
 };
 // A store call refused for a 1.x store has said so in the notice at the top: nothing more to report.
-// The reasoner in a browser tab holds about 100 MB of memory per MB of text and the tab's engine has 2 GB: the page keeps the
-// store's text to about this much.
-const TAB_TEXT_MB = 8;
 addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.handled) ev.preventDefault(); else engineDown(ev.reason); });
 addEventListener('error', ev => engineDown(ev.error || ev.message));
 // The WebAssembly engine aborted (most often out of memory: a store with more text than a tab can reason over). It cannot go on,
@@ -1102,8 +1109,8 @@ addEventListener('error', ev => engineDown(ev.error || ev.message));
 function engineDown(e) {
   const m = String(e && (e.message || e) || '');
   if (!/Aborted|RuntimeError|out of memory|memory access out of bounds|unreachable/i.test(m)) return;
-  $('enginedown-why').textContent = `It reported: ${m.slice(0, 200)}. This usually means the store holds more text than a browser tab can reason over ` +
-    `(about ${TAB_TEXT_MB} MB: the reasoner needs about 100 MB of memory per MB of text). Reload the page to try again; if it stops again, start fresh, or use meaning-cli for large stores.`;
+  $('enginedown-why').textContent = `It reported: ${m.slice(0, 200)}. This usually means the tab ran out of memory. ` +
+    'Reload the page to try again; if it stops again, start fresh, or use meaning-cli for large stores.';
   $('enginedown').hidden = false; document.body.dataset.engine = document.body.dataset.engine === 'ready' ? 'stopped' : 'error';
   reveal($('enginedown'), { block: 'start' });
 }
@@ -1146,7 +1153,9 @@ $('ask').onclick = () => { keepWs(); return inEngine('ask', [['ask', $('q').valu
 function askView() {
   const a = reason('ask', $('q').value);
   const q = a.query, sel = q && q.op === 'select';
-  $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') +
+  const r = a.reach, reach = r ? `<p><small>Read ${r.shards} of the ${r.of_shards} part(s) of the store that name <b>${esc(r.name)}</b> (${r.statements} statement(s))` +
+    `${r.complete ? '' : ', the newest first: the rest were left unread'}.</small></p>` : '';
+  $('ans').innerHTML = `<div class="ans"><b>${esc(a.intent)}</b>${a.entity ? ' · ' + esc(a.entity) : ''}<p>${esc(a.answer)}</p>` + reach + (a.evidence.length ? '<small>Evidence: ' + a.evidence.map(ref).join(', ') + '</small>' : '') +
     (q ? `<p class="askq"><small>${a.items.length} item(s) · reproduced by <code>${esc(q.op)} ${esc(JSON.stringify(q.args))}</code></small>${sel ? ' <button class="chip" id="askopen">Open in Query</button>' : ''}</p>` : '') +
     planHtml(a) + proofHtml(a.proof) + '</div>';
   if (sel) $('askopen').onclick = () => openQuery(q.args);
@@ -1397,36 +1406,10 @@ async function ingestDocs(docs, opts = {}) {
 }
 window.__ingest = ingestDocs;  // for the page test
 $('ingest-btn').onclick = () => $('ingest-files').click();
-// Past TAB_TEXT_MB of text in the store, Ingest files… offers to ingest the files' first part, cut at a line (meaning-cli takes any size).
-async function* upTo(stream, limit) {  // a file's bytes up to limit, cut after the last newline before it
-  const r = stream.getReader(); let n = 0;
-  try {
-    for (;;) {
-      const { done, value } = await r.read(); if (done) return;
-      if (n + value.length <= limit) { n += value.length; yield value; continue; }
-      const head = value.subarray(0, limit - n), nl = head.lastIndexOf(10);
-      if (nl >= 0) yield head.subarray(0, nl + 1);
-      return;
-    }
-  } finally { r.cancel().catch(() => {}); }
-}
 $('ingest-files').onchange = async e => {
   const fs = [...e.target.files]; e.target.value = '';
   if (!fs.length) return;
-  let stored = 0;
-  try { for await (const rec of store.list()) stored += rec.bytes || 0; } catch (err) { if (!oldStore(err)) throw err; }
-  const MB = 1048576, total = fs.reduce((a, f) => a + f.size, 0), room = Math.max(0, TAB_TEXT_MB * MB - stored), mb = n => (n / MB).toFixed(1) + ' MB';
-  let docs = fs.map(f => ({ ref: f.name, source: f.stream(), size: f.size }));
-  if (total > room) {
-    if (room < MB) { alert(`The store already holds ${mb(stored)} of text, about what a browser tab can reason over (${TAB_TEXT_MB} MB). Start fresh in Store, or use meaning-cli ingest for large files.`); return; }
-    if (!confirm(`${fs.length > 1 ? 'These files are' : 'This file is'} ${mb(total)}. A browser tab can reason over about ${TAB_TEXT_MB} MB of text in all ` +
-      `(it needs about 100 MB of memory per MB), and the store holds ${mb(stored)}.\n\nIngest the first ${mb(room)}, cut at a line? ` +
-      '(Cancel ingests nothing; meaning-cli ingest takes files of any size.)')) return;
-    let left = room;
-    docs = [];
-    for (const f of fs) { if (left <= 0) break; const n = Math.min(f.size, left); docs.push({ ref: f.name, source: n < f.size ? upTo(f.stream(), n) : f.stream(), size: n }); left -= n; }
-  }
-  await ingestDocs(docs);
+  await ingestDocs(fs.map(f => ({ ref: f.name, source: f.stream(), size: f.size })));
 };
 // ---- rule / budget builder: the engine words, reads and previews the rule (op rule.build); the page only shows it ----
 const ruleFields = ['entity', 'metric', 'bound', 'value', 'unit', 'region', 'phase', 'headroom'];

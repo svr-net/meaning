@@ -2,7 +2,7 @@
 // The repository is a plain git directory that holds one synaptic program per branch (src/store.cpp), so it can be inspected,
 // pushed and pulled with git itself. Build: make cli LIBGIT2=<native libgit2 prefix>.
 //
-//   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--key FILE] [--trust KEYS] COMMAND [ARGS]
+//   meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--window BYTES] [--key FILE] [--trust KEYS] COMMAND [ARGS]
 //     --key FILE               sign every directory run this command writes with the Ed25519 key in FILE (as keygen writes
 //                              it); default $MEANING_KEY, else runs are unsigned
 //     --trust KEYS             the public keys (hex, separated by commas; or a file of them) trusted to sign runs: chain
@@ -59,12 +59,14 @@
 //                              stdin) is read 64 KiB at a time, cut into parts of at most N bytes (65536) at the best boundary
 //                              and each part analysed and compiled as a version of its own ref, a commit every N bytes of text
 //                              (64 MiB) and at the end; a new source goes to the newest shard until it has taken --shard-bytes
-//                              of sources (32 MiB), then to a new shard, and a commit adds to one shard. --index gets a line
+//                              of sources (1 MiB), then to a new shard, and a commit adds to one shard. --index gets a line
 //                              per part (its place in its document and its version) and per document (bytes, lines, parts,
 //                              SHA-1). With --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows or /filter) and
 //                              each row's text a document, R/<row_idx>.
 // The repository defaults to $MEANING_REPO, else ./.meaning (created when missing). --branch acts on a counterfactual
 // branch as the page's branch view does; --workspace selects the workspace reasoner ops look at (as the page's switcher).
+// --window: the bytes of sources whose statement tables the reasoner holds, the newest (32 MiB; 0: all); past it an entity
+// question also reads the shards the key index says name its entity.
 #include "store.cpp"
 
 #include <functional>
@@ -73,7 +75,7 @@
 
 namespace cli {
 const char* kUsage =
-    "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n"
+    "usage: meaning-cli [--repo DIR] [--branch NAME] [--workspace NAME] [--window BYTES] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n"
     "commands: put REF [FILE] | get REF | list | log REF | import [FILE] | migrate | keygen [FILE] | chain [--require-signed]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | whatif NAME | merge NAME [--force]\n"
     "          reason OP [ARG...] | ask QUESTION... | qpu SPEC | qpu-bench\n"
@@ -728,7 +730,7 @@ int serve(std::istream& in, const std::function<void(const std::string&)>& send,
 
 int run(std::vector<std::string> args, const std::function<std::string()>& input, std::string& out, std::string& err) {
   const char* env = getenv("MEANING_REPO");
-  std::string repo = env && *env ? env : ".meaning", branch, workspace;
+  std::string repo = env && *env ? env : ".meaning", branch, workspace, window;
   if (!args.empty() && (args[0] == "--version" || args[0] == "version")) {
     out = std::string("meaning-cli ") + kReleaseVersion + " (analyzer " + kAnalyzerVersion + ", schema " + kSchemaVersion + ", synprog " + std::to_string(kSynprogVersion) + ")\n";
     return 0;
@@ -738,11 +740,12 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   std::string key = key_env ? key_env : "", trust = trust_env ? trust_env : "";
   while (!args.empty() && args[0].size() > 2 && args[0].compare(0, 2, "--") == 0) {
     const std::string flag = args[0];
-    std::string* dst = flag == "--repo" ? &repo : flag == "--branch" ? &branch : flag == "--workspace" ? &workspace : flag == "--key" ? &key : flag == "--trust" ? &trust : nullptr;
+    std::string* dst = flag == "--repo" ? &repo : flag == "--branch" ? &branch : flag == "--workspace" ? &workspace : flag == "--key" ? &key : flag == "--trust" ? &trust : flag == "--window" ? &window : nullptr;
     if (args.size() < 2 || !dst) { err = "unknown option " + flag + "\n" + kUsage; return 2; }
     *dst = args[1];
     args.erase(args.begin(), args.begin() + 2);
   }
+  store_window(window.empty() ? (double)kWindowBytes : atof(window.c_str()), 0, 0);  // each command its own (the tests run several)
   if (args.empty() || args[0] == "help" || args[0] == "--help") { out = kUsage; return args.empty() ? 2 : 0; }
   const std::string cmd = args[0];
   const std::vector<std::string> a(args.begin() + 1, args.end());

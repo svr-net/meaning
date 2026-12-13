@@ -991,24 +991,162 @@ std::string resolve(KB& kb, const std::string& name) {
   return d;
 }
 
+// ---- typed records: what the knowledge reads of a record, without JSON ----
+// A record as the knowledge base reads it (KRec): its source, entities, statements (by section) and relations, each member as a
+// JSON reader would give it (strings unescaped; a member the record does not have is "", 0 or false; an element of a list
+// that is not an object reads as one with no members). The store's tables and the compiler's records are read into it
+// straight from their columns (src/synaptic.cpp, krec_of), so loading never writes or parses JSON; a JSON record is read into
+// it once (krec_of below), and every record adds to the knowledge through add_record(KB&, const KRec&).
+struct KProv { std::string source_ref; bool has_ref = false; double line = 0, offset = 0, length = 0; };
+struct KStmt {
+  std::string id, claim, status, valid_from, modality, polarity, negation, supersedes;
+  bool has_supersedes = false;
+  double confidence = 0;
+  KProv prov;
+  Scope scope;
+  std::shared_ptr<const Budget> budget;
+  std::shared_ptr<const Tradeoff> tradeoff;
+  std::shared_ptr<const Evidence> evidence;
+  std::shared_ptr<const Feat> feat;  // a text-free statement's features (null: it has its text)
+  std::vector<Qty> qty;
+  struct Actor { std::string id, name, role; };
+  std::vector<Actor> actors;
+  std::vector<std::string> standards;
+  std::vector<std::string> names;  // its entities: entity_ids when it has any, else tags
+};
+struct KRel {
+  std::string id, subject, predicate, object, direction, modality, polarity, negation;
+  KProv prov;
+  double weight = 0;
+  bool has_weight = false;
+  std::vector<std::string> match;
+};
+struct KEnt { std::string id, name, type; std::vector<std::string> aliases, versions; bool obj = false; };
+struct KRec {
+  std::string ref, applies, ctx_name, ctx_kind, workspace;  // ctx_name, ctx_kind, workspace: "" when not a string
+  std::vector<KEnt> entities;
+  std::vector<KStmt> sec[4];  // removed, claims, decisions, caveats
+  std::vector<KRel> rels;
+};
+// The parts of a typed record that are kept whole however they are read.
+std::shared_ptr<const Budget> kbudget(const std::string& kind, const std::string& metric, const std::string& stat, const std::string& qty, bool has_margin, double margin) {
+  auto bp = std::make_shared<Budget>();
+  bp->kind = kind; bp->metric = metric; bp->stat = stat; bp->qty = qty;
+  if (has_margin) bp->margin = margin;
+  return bp;
+}
+KProv kprov_of(const J& p) {
+  KProv r;
+  r.has_ref = p.at("source_ref").t == 's';
+  r.source_ref = p.at("source_ref").s;
+  r.line = p.at("line").d; r.offset = p.at("offset").d; r.length = p.at("length").d;
+  return r;
+}
+std::shared_ptr<const Feat> kfeat_of(const J& x) {
+  auto fp = std::make_shared<Feat>();
+  fp->sk.key = x.at("sk").s; fp->sk.nums = x.at("nums").s; fp->sk.neg = x.at("neg").t == 'b' && x.at("neg").d;
+  fp->quant = x.at("quant").t == 'b' && x.at("quant").d; fp->upd = x.at("upd").t == 'b' && x.at("upd").d;
+  for (auto& t : x.at("touch").a) if (t.t == 's') fp->touch.push_back(t.s);
+  fp->gate = x.at("gate").s;
+  for (auto& w : x.at("about").a) {
+    if (w.t == 's') fp->about.push_back({w.s, w.s});
+    else if (w.t == 'a' && w.a.size() == 2) fp->about.push_back({w.a[0].s, w.a[1].s});
+  }
+  return fp;
+}
+KStmt kstmt_of(const J& c) {
+  KStmt k;
+  k.id = c.at("id").s; k.claim = c.at("claim").s; k.confidence = c.at("confidence").d; k.status = c.at("status").s;
+  if (c.at("features").t == 'o') k.feat = kfeat_of(c.at("features"));
+  k.valid_from = c.at("valid_from").s;
+  k.prov = kprov_of(c.at("provenance"));
+  k.modality = c.at("modality").s;
+  const J& sc = c.at("scope");
+  k.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
+             sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s};
+  if (c.at("budget").t == 'o') {
+    const J& b = c.at("budget");
+    k.budget = kbudget(b.at("kind").s, b.at("metric").s, b.at("stat").s, b.at("quantity").s, b.at("margin_pct").t == 'd', b.at("margin_pct").d);
+  }
+  if (c.at("tradeoff").t == 'o') {
+    const J& t = c.at("tradeoff");
+    auto tp = std::make_shared<Tradeoff>();
+    for (auto& x : t.at("optimizations").a) tp->opts.push_back(x.s);
+    for (auto& x : t.at("affects").a) tp->affects.push_back(x.s);
+    tp->fidelity = t.at("fidelity_impact").s; tp->basis = t.at("fidelity_basis").s; tp->interaction = t.at("interaction").s;
+    k.tradeoff = tp;
+  }
+  if (c.at("evidence").t == 'o') {
+    const J& x = c.at("evidence");
+    k.evidence = std::make_shared<Evidence>(Evidence{x.at("kind").s, x.at("name").s, x.at("claim").s});
+  }
+  k.polarity = c.at("polarity").s; k.negation = c.at("negation").s;
+  for (auto& x : c.at("quantities").a) {
+    Qty qy;
+    qy.text = x.at("text").s; qy.unit = x.at("unit").s; qy.base_unit = x.at("base_unit").s; qy.about = x.at("about").s; qy.stat = x.at("stat").s;
+    if (!x.at("comparator").s.empty()) qy.cmp = x.at("comparator").s;
+    qy.value = x.at("value").d; qy.base = x.at("base_value").d; qy.approx = x.at("approx").t == 'b' && x.at("approx").d; qy.delta = x.at("delta").t == 'b' && x.at("delta").d;
+    k.qty.push_back(qy);
+  }
+  for (auto& x : c.at("actors").a) k.actors.push_back({x.at("id").s, x.at("name").s, x.at("role").s});
+  for (auto& x : c.at("standards").a) k.standards.push_back(x.s);
+  const J& ids = c.at("entity_ids");
+  for (auto& t : ids.t == 'a' && !ids.a.empty() ? ids.a : c.at("tags").a) k.names.push_back(t.s);
+  k.has_supersedes = c.at("supersedes").t == 's';
+  k.supersedes = c.at("supersedes").s;
+  return k;
+}
+// A JSON record as a typed one.
+KRec krec_of(const J& r) {
+  KRec k;
+  const J& src = r.at("source");
+  k.ref = src.at("ref").s; k.applies = src.at("applies").s;
+  const J& cx = src.at("context");
+  if (cx.at("name").t == 's') k.ctx_name = cx.at("name").s;
+  if (cx.at("kind").t == 's') k.ctx_kind = cx.at("kind").s;
+  if (src.at("workspace").t == 's') k.workspace = src.at("workspace").s;
+  for (auto& e : r.at("entities").a) {
+    KEnt x;
+    x.obj = e.t == 'o';
+    if (x.obj) {
+      x.id = e.at("id").s; x.name = e.at("name").s; x.type = e.at("type").s;
+      for (auto& a : e.at("aliases").a) x.aliases.push_back(a.s);
+      for (auto& v : e.at("versions").a) x.versions.push_back(v.s);
+    }
+    k.entities.push_back(std::move(x));
+  }
+  static const char* const secs[4] = {"removed", "claims", "decisions", "caveats"};
+  for (int i = 0; i < 4; i++) for (auto& c : r.at(secs[i]).a) k.sec[i].push_back(kstmt_of(c));
+  for (auto& x : r.at("relationships").a) {
+    KRel e;
+    e.id = x.at("id").s; e.subject = x.at("subject").s; e.predicate = x.at("predicate").s; e.object = x.at("object").s;
+    e.prov = kprov_of(x.at("provenance"));
+    e.has_weight = x.at("weight").t == 'd'; e.weight = x.at("weight").d;
+    e.direction = x.at("direction").s; e.modality = x.at("modality").s; e.polarity = x.at("polarity").s; e.negation = x.at("negation").s;
+    for (auto& m : x.at("match").a) e.match.push_back(m.s);
+    k.rels.push_back(std::move(e));
+  }
+  return k;
+}
+
 // Registers a schema 2 record's entities: each alias names the entity's canonical display name (unless the alias already names
 // another entity of the context), and the entity's type and versions are kept.
-void add_entities(KB& kb, const J& r) {
-  for (auto& e : r.at("entities").a) {
-    if (e.t != 'o') continue;  // schema 1: entity names only, registered through tags
-    const std::string name = resolve(kb, e.at("name").s);
-    for (auto& a : e.at("aliases").a) {
-      std::string k = norm(a.s);
+void add_entities(KB& kb, const KRec& r) {
+  for (auto& e : r.entities) {
+    if (!e.obj) continue;  // schema 1: entity names only, registered through tags
+    const std::string name = resolve(kb, e.name);
+    for (auto& a : e.aliases) {
+      std::string k = norm(a);
       if (k.empty()) continue;
       auto it = kb.canon.find(ck(kb.cur, k));
       if (it == kb.canon.end()) { set_canon(kb, ck(kb.cur, k), name); note_any(kb, k, name); }
       else if (it->second != name && norm_base(it->second).empty() && !norm_base(name).empty() && norm(it->second) == k) add_alias(kb, name, {it->second});
     }
-    const std::string type = e.at("type").s;
+    const std::string& type = e.type;
     if (!type.empty() && type != "unknown" && !kb.types.count(name)) kb.types[name] = type;
-    for (auto& v : e.at("versions").a) {
+    for (auto& v : e.versions) {
       auto& vs = kb.versions[name];
-      if (std::find(vs.begin(), vs.end(), v.s) == vs.end()) vs.push_back(v.s);
+      if (std::find(vs.begin(), vs.end(), v) == vs.end()) vs.push_back(v);
     }
   }
 }
@@ -1166,26 +1304,28 @@ std::string prov_json(const J& p, const std::string& ref) {
   return "{\"source_ref\":" + q(p.at("source_ref").t == 's' ? p.at("source_ref").s : ref) + ",\"line\":" + num(p.at("line").d) +
          ",\"offset\":" + num(p.at("offset").d) + ",\"length\":" + num(p.at("length").d) + "}";
 }
-ProvRef prov_of(const J& p, const std::string& ref) {
-  ProvRef r;
-  r.ref = p.at("source_ref").t == 's' ? p.at("source_ref").s : ref;
-  r.line = p.at("line").d; r.offset = p.at("offset").d; r.length = p.at("length").d;
-  r.set = true;
-  return r;
-}
 std::string ProvRef::json() const {
   if (!set) return "";
   return "{\"source_ref\":" + q(ref) + ",\"line\":" + num(line) + ",\"offset\":" + num(offset) + ",\"length\":" + num(length) + "}";
 }
 
-void add_record(KB& kb, const J& r, const std::string& commit, long time) {
-  const std::string ref = r.at("source").at("ref").s, applies = r.at("source").at("applies").s;
-  const J& cx = r.at("source").at("context");  // analyzer 8; older records belong to the default context
-  kb.cur = cx.at("name").t == 's' && !cx.at("name").s.empty() ? cx.at("name").s : "default";
-  const J& wsj = r.at("source").at("workspace");
-  const std::string ws = wsj.t == 's' && !wsj.s.empty() ? wsj.s : "main";
+std::string prov_json(const KProv& p, const std::string& ref) {
+  return "{\"source_ref\":" + q(p.has_ref ? p.source_ref : ref) + ",\"line\":" + num(p.line) + ",\"offset\":" + num(p.offset) + ",\"length\":" + num(p.length) + "}";
+}
+ProvRef prov_of(const KProv& p, const std::string& ref) {
+  ProvRef r;
+  r.ref = p.has_ref ? p.source_ref : ref;
+  r.line = p.line; r.offset = p.offset; r.length = p.length;
+  r.set = true;
+  return r;
+}
+void add_record(KB& kb, const KRec& r, const std::string& commit, long time) {
+  const std::string& ref = r.ref;
+  const std::string& applies = r.applies;
+  kb.cur = !r.ctx_name.empty() ? r.ctx_name : "default";  // analyzer 8; older records belong to the default context
+  const std::string ws = !r.workspace.empty() ? r.workspace : "main";
   if (ws != "main") { kb.cur = ws + ":" + kb.cur; kb.ctx_ws[kb.cur] = ws; }
-  const std::string kind = cx.at("kind").t == 's' && !cx.at("kind").s.empty() ? cx.at("kind").s : "operational";
+  const std::string kind = !r.ctx_kind.empty() ? r.ctx_kind : "operational";
   if (!kb.ctx_kind.count(kb.cur) || kind == "operational") kb.ctx_kind[kb.cur] = kind;  // any operational source makes it operational
   kb.src_ctx[ref] = kb.cur;
   // The source's previous version retires (from the per-source index: a new version does not scan the whole KB).
@@ -1197,81 +1337,43 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   Ver v{commit, time, {}, ++kb.seq};
   add_entities(kb, r);
   std::map<std::string, std::string> id_names;  // schema 2: entity id -> its display name in this record
-  for (auto& e : r.at("entities").a) if (e.t == 'o') id_names[e.at("id").s] = e.at("name").s;
-  static const char* sections[][2] = {{"claims", "claim"}, {"decisions", "decision"}, {"caveats", "caveat"}};
+  for (auto& e : r.entities) if (e.obj) id_names[e.id] = e.name;
+  static const char* const kinds[4] = {"claim", "claim", "decision", "caveat"};
   std::unordered_map<std::string, size_t> removed_at;  // a diff's removed lines: id -> its fact (never current)
   // Room for the record's statements, grown by a quarter at a time rather than doubled: a Fact is large, and a doubled array
   // of a large knowledge base is mostly empty.
-  size_t adding = r.at("removed").a.size();
-  for (auto& sec : sections) adding += r.at(sec[0]).a.size();
+  size_t adding = 0;
+  for (auto& sec : r.sec) adding += sec.size();
   if (kb.facts.size() + adding > kb.facts.capacity()) kb.facts.reserve(std::max(kb.facts.size() + adding, kb.facts.capacity() + kb.facts.capacity() / 4 + 64));
-  for (int pass = 0; pass < 4; pass++) {
-    const char* const* sec = pass ? sections[pass - 1] : nullptr;
-    static const char* const removed_sec[2] = {"removed", "claim"};
-    if (!pass) sec = removed_sec;
-    for (auto& c : r.at(sec[0]).a) {
+  for (int pass = 0; pass < 4; pass++) {  // what a diff removed, then claims, decisions and caveats
+    for (auto& c : r.sec[pass]) {
       Fact f;
-      f.id = c.at("id").s; f.kind = sec[1]; f.text = c.at("claim").s; f.conf = c.at("confidence").d; f.status = c.at("status").s;
-      if (c.at("features").t == 'o') {  // a text-free record (2.0): the claim is its wording token, its features say the rest
-        const J& x = c.at("features");
-        auto fp = std::make_shared<Feat>();
-        fp->sk.key = x.at("sk").s; fp->sk.nums = x.at("nums").s; fp->sk.neg = x.at("neg").t == 'b' && x.at("neg").d;
-        fp->quant = x.at("quant").t == 'b' && x.at("quant").d; fp->upd = x.at("upd").t == 'b' && x.at("upd").d;
-        for (auto& t : x.at("touch").a) if (t.t == 's') fp->touch.push_back(t.s);
-        fp->gate = x.at("gate").s;
-        for (auto& w : x.at("about").a) {
-          if (w.t == 's') fp->about.push_back({w.s, w.s});
-          else if (w.t == 'a' && w.a.size() == 2) fp->about.push_back({w.a[0].s, w.a[1].s});
-        }
-        f.sk = fp->sk; f.sk_ok = true;
-        f.feat = fp;
+      f.id = c.id; f.kind = kinds[pass]; f.text = c.claim; f.conf = c.confidence; f.status = c.status;
+      if (c.feat) {  // a text-free record (2.0): the claim is its wording token, its features say the rest
+        f.sk = c.feat->sk; f.sk_ok = true;
+        f.feat = c.feat;
         kb.textless = true;
-        if (fp->sk.key.size() == kHashHex) kb.hash_hex = (uint8_t)kHashHex;  // a format 6 table: what it meets is made text-free alike
+        if (c.feat->sk.key.size() == kHashHex) kb.hash_hex = (uint8_t)kHashHex;  // a format 6 table: what it meets is made text-free alike
       }
-      f.valid_from = c.at("valid_from").s.empty() ? applies : c.at("valid_from").s;
-      f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_of(c.at("provenance"), ref);
-      f.modality = !c.at("modality").s.empty() ? c.at("modality").s : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
-      const J& sc = c.at("scope");
-      f.scope = {sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
-                 sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s};
-      if (c.at("budget").t == 'o') {
-        const J& b = c.at("budget");
-        auto bp = std::make_shared<Budget>();
-        bp->kind = b.at("kind").s; bp->metric = b.at("metric").s; bp->stat = b.at("stat").s; bp->qty = b.at("quantity").s;
-        if (b.at("margin_pct").t == 'd') bp->margin = b.at("margin_pct").d;
-        f.budget = bp;
-      }
-      if (c.at("tradeoff").t == 'o') {
-        const J& t = c.at("tradeoff");
-        auto tp = std::make_shared<Tradeoff>();
-        for (auto& x : t.at("optimizations").a) tp->opts.push_back(x.s);
-        for (auto& x : t.at("affects").a) tp->affects.push_back(x.s);
-        tp->fidelity = t.at("fidelity_impact").s; tp->basis = t.at("fidelity_basis").s; tp->interaction = t.at("interaction").s;
-        f.tradeoff = tp;
-      }
-      if (c.at("evidence").t == 'o') {
-        const J& x = c.at("evidence");
-        f.evidence = std::make_shared<Evidence>(Evidence{x.at("kind").s, x.at("name").s, x.at("claim").s});
-      }
+      f.valid_from = c.valid_from.empty() ? applies : c.valid_from;
+      f.source = ref; f.ctx = kb.cur; f.commit = commit; f.time = time; f.seq = kb.seq; f.prov = prov_of(c.prov, ref);
+      f.modality = !c.modality.empty() ? c.modality : f.kind == "decision" ? "decided" : f.kind == "caveat" ? "caveat" : "observed";
+      f.scope = c.scope;
+      f.budget = c.budget;
+      f.tradeoff = c.tradeoff;
+      f.evidence = c.evidence;
       // Schema 3: polarity, quantities, actors and standards (absent in older records: asserted, none).
-      if (c.at("polarity").s == "negative") f.negation = c.at("negation").s.empty() ? "not" : c.at("negation").s;
-      for (auto& x : c.at("quantities").a) {
-        Qty qy;
-        qy.text = x.at("text").s; qy.unit = x.at("unit").s; qy.base_unit = x.at("base_unit").s; qy.about = x.at("about").s; qy.stat = x.at("stat").s;
-        if (!x.at("comparator").s.empty()) qy.cmp = x.at("comparator").s;
-        qy.value = x.at("value").d; qy.base = x.at("base_value").d; qy.approx = x.at("approx").t == 'b' && x.at("approx").d; qy.delta = x.at("delta").t == 'b' && x.at("delta").d;
-        f.qty.push_back(qy);
+      if (c.polarity == "negative") f.negation = c.negation.empty() ? "not" : c.negation;
+      f.qty = c.qty;
+      for (auto& x : c.actors) {
+        auto nm = id_names.find(x.id);
+        f.actors.push_back({nm != id_names.end() ? resolve(kb, nm->second) : lookup_in(kb, kb.cur, x.name), x.role});
       }
-      for (auto& x : c.at("actors").a) {
-        auto nm = id_names.find(x.at("id").s);
-        f.actors.push_back({nm != id_names.end() ? resolve(kb, nm->second) : lookup_in(kb, kb.cur, x.at("name").s), x.at("role").s});
-      }
-      for (auto& x : c.at("standards").a) f.standards.push_back(x.s);
+      f.standards = c.standards;
       // Schema 2: every entity of the statement, by id (named as the record names it); schema 1: the display names in tags.
-      const J& ids = c.at("entity_ids");
-      for (auto& t : ids.t == 'a' && !ids.a.empty() ? ids.a : c.at("tags").a) {
-        auto nm = id_names.find(t.s);
-        std::string e = resolve(kb, nm != id_names.end() ? nm->second : t.s);
+      for (auto& t : c.names) {
+        auto nm = id_names.find(t);
+        std::string e = resolve(kb, nm != id_names.end() ? nm->second : t);
         if (std::find(f.ents.begin(), f.ents.end(), e) == f.ents.end()) f.ents.push_back(e);
       }
       if (!pass) {  // what the diff removed: kept as history (the value it had), retired from the moment it is added
@@ -1280,8 +1382,8 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
         kb.facts.push_back(std::move(f));
         continue;
       }
-      if (c.at("supersedes").t == 's') {
-        auto it = removed_at.find(c.at("supersedes").s);
+      if (c.has_supersedes) {
+        auto it = removed_at.find(c.supersedes);
         if (it != removed_at.end()) kb.diff_links.push_back({it->second, kb.facts.size()});
       }
       v.items.push_back({"", "", f.kind, (long)kb.facts.size()});
@@ -1289,15 +1391,15 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
       kb.facts.push_back(std::move(f));
     }
   }
-  for (auto& x : r.at("relationships").a) {
+  for (auto& x : r.rels) {
     Edge e;
-    e.id = x.at("id").s; e.subj = resolve(kb, x.at("subject").s); e.pred = predicate_of(x.at("predicate").s); e.obj = resolve(kb, x.at("object").s);
-    e.source = ref; e.ctx = kb.cur; e.commit = commit; e.time = time; e.seq = kb.seq; e.prov = prov_json(x.at("provenance"), ref);
-    if (x.at("weight").t == 'd') e.weight = x.at("weight").d;
-    if (!x.at("direction").s.empty()) e.direction = x.at("direction").s;
-    if (!x.at("modality").s.empty()) e.modality = x.at("modality").s;
-    if (x.at("polarity").s == "negative") e.negation = x.at("negation").s.empty() ? "not" : x.at("negation").s;
-    for (auto& m : x.at("match").a) e.match.push_back(m.s);
+    e.id = x.id; e.subj = resolve(kb, x.subject); e.pred = predicate_of(x.predicate); e.obj = resolve(kb, x.object);
+    e.source = ref; e.ctx = kb.cur; e.commit = commit; e.time = time; e.seq = kb.seq; e.prov = prov_json(x.prov, ref);
+    if (x.has_weight) e.weight = x.weight;
+    if (!x.direction.empty()) e.direction = x.direction;
+    if (!x.modality.empty()) e.modality = x.modality;
+    if (x.polarity == "negative") e.negation = x.negation.empty() ? "not" : x.negation;
+    e.match = x.match;
     v.items.push_back({e.id, e.subj + (e.neg() ? " not " : " ") + e.pred + " " + e.obj, "relationship"});
     le.push_back(kb.edges.size());
     kb.edges.push_back(std::move(e));
@@ -1306,6 +1408,8 @@ void add_record(KB& kb, const J& r, const std::string& commit, long time) {
   kb.cur = "default";
   changed(kb, false);
 }
+// A JSON record (as analyze_impl writes it, or as a caller gives it): read into a typed record once.
+void add_record(KB& kb, const J& r, const std::string& commit, long time) { add_record(kb, krec_of(r), commit, time); }
 
 // ---- JSON views ----
 std::string ev(const std::string& id, const std::string& src, const std::string& commit, const std::string& prov) {
@@ -2483,12 +2587,9 @@ Scope scope_of_json(const J& sc) {
   return Scope{sc.at("time_window").s, sc.at("region").s, sc.at("environment").s, sc.at("population").s, sc.at("condition").s, sc.at("client").s,
                sc.at("phase").s, sc.at("regime").s, sc.at("bottleneck").s};
 }
-// texts (optional): each statement entry's text, the sections in the record's order and each in its order; "" for an entry
-// that was already text-free.
-std::string textless_record(const std::string& record, size_t hex = 16, std::vector<std::string>* texts = nullptr) {
-  Parser p(record);
-  J r = p.all();
-  if (!p.ok || r.t != 'o') return record;
+// A record made text-free in place (an object already read). texts (optional): each statement entry's text, the sections in
+// the record's order and each in its order; "" for an entry that was already text-free.
+void textless_tree(J& r, size_t hex, std::vector<std::string>* texts) {
   // The summary, questions and warnings are the document's sentences; the reasoner reads none of them.
   r.o.erase(std::remove_if(r.o.begin(), r.o.end(), [](const std::pair<std::string, J>& kv) { return kv.first == "summary" || kv.first == "questions" || kv.first == "warnings"; }), r.o.end());
   for (auto& sec : r.o) {
@@ -2506,6 +2607,12 @@ std::string textless_record(const std::string& record, size_t hex = 16, std::vec
       if (texts) texts->push_back(text);
     }
   }
+}
+std::string textless_record(const std::string& record, size_t hex = 16, std::vector<std::string>* texts = nullptr) {
+  Parser p(record);
+  J r = p.all();
+  if (!p.ok || r.t != 'o') return record;
+  textless_tree(r, hex, texts);
   return jstr(r);
 }
 // A text as the knowledge reads it: its record, made text-free when the knowledge was (a hypothesis, a rule or a new version
@@ -5825,6 +5932,10 @@ uint64_t reason_digest(const std::string& op, const std::string& arg, const JOut
   } else add(reason_impl(op, arg));
   return h;
 }
+// A store that holds a window of its knowledge gives an entity question the knowledge it needs (store_focus in src/store.cpp),
+// and says where that came from (the answer's "reach"). Unset: the reasoner answers from what it holds.
+KB* (*g_focus)(const std::string& question) = nullptr;
+std::string (*g_focus_reach)() = nullptr;
 std::string reason_impl(std::string op, const std::string& arg) {
   if (!g_on) {
     bool routed = false;
@@ -5842,7 +5953,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   }
   auto A = [&](size_t n, size_t limit = 99) { auto v = split(arg, limit); v.resize(std::max(v.size(), n)); return v; };
 
-  if (op == "reset") { g_kb = KB(); g_has_fork = false; return "{\"ok\":true}"; }
+  if (op == "reset") { g_kb = KB(); g_has_fork = false; g_focus = nullptr; g_focus_reach = nullptr; return "{\"ok\":true}"; }
   if (op == "demo") return demo_json();
   if (op == "golden") return golden_json(arg);
   if (op == "contexts") return contexts_json(*kb);
@@ -5972,7 +6083,15 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "caches") return caches_json(*kb, arg);        // optional entity: reused state, hit or miss, and what invalidated it
   if (op == "graph") { auto v = A(2); return graph_json(*kb, v[0], v[1]); }  // entity, hops (2; 1-4)
   if (op == "loops") return loops_json(*kb);               // dependency cycles and adaptation loops, classified
-  if (op == "ask") return ask(*kb, arg);
+  if (op == "ask") {
+    if (g_focus && kb == &g_kb)
+      if (KB* f = g_focus(arg)) {
+        std::string a = ask(*f, arg);
+        if (g_focus_reach && !a.empty() && a.back() == '}') a.insert(a.size() - 1, ",\"reach\":" + g_focus_reach());
+        return a;
+      }
+    return ask(*kb, arg);
+  }
   if (op == "rule_check") return rule_check(*kb, arg);  // a statement: which rules it would break or keep (the store is not touched)
   if (op == "explain") return explain(*kb, arg);  // a current statement's id: its effective confidence, proved
   if (op == "select") return select(*kb, arg);    // one JSON filter object (see select)
