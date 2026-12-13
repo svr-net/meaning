@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Synprog code map</title>
-<meta name="claude:search" content="A map of the C++ code behind the .synprog synaptic program format: how a commit is compiled into a segment and how a program is read back and run. It shows a flow diagram, the sections of the compiler source with line ranges, the opcode set, the byte layout on the wire and every source file in the unity build. Also called an architecture overview, code walkthrough or source guide.">
+<title>Meaning code map</title>
+<meta name="claude:search" content="A map of the code behind Meaning: the reasoner written in .syn (src/reason.syn), how its kernels become tables and QPU circuits and its rules the engine's passes, and the .synprog synaptic program format: how a commit is compiled into a segment and how a program is read back and run. It shows a flow diagram, the sections of the compiler source with line ranges, the opcode set, the byte layout on the wire and every source file in the unity build. Also called an architecture overview, code walkthrough or source guide.">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--hero:light-dark(#06222e,#03161e);--ice:#dff1f7;--pink:#ff2e7e;--soft:light-dark(#c9e6f0,#0c3443);--mute:light-dark(#36596a,#9cc3d1);--line:light-dark(#a9d3e2,#164556)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -42,6 +42,7 @@ svg text{fill:currentColor;font-family:Inter,sans-serif}
 .bar{height:10px;background:var(--line);border-radius:2px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--ink)}
 .bar i.hot{background:var(--pink)}
+.bar i.syn{background:transparent;box-shadow:inset 0 0 0 2px var(--pink)}
 .grp{margin-top:20px;font-family:"Space Grotesk",sans-serif;font-size:17px;font-weight:700}
 .grp small{display:block;font:14px/1.4 Inter,sans-serif;color:var(--mute);font-weight:400;margin:2px 0 4px}
 .ops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px 36px}
@@ -69,9 +70,9 @@ footer{font-size:14px;color:var(--mute)}
 <body>
 <header class="band hero" id="top">
  <div class="wrap">
-  <h1>Synprog code map</h1>
-  <p>A .synprog is compiled, written, read and run by one C++ unity build of 32,250 lines. Its heart is <code>src/synaptic.cpp</code>, 9,096 lines that hold the compiler, the wire codec, the reader, the VM and the assembly.</p>
-  <nav class="scroll" aria-label="Sections"><a href="#commit">One commit</a><a href="#read">Reading it back</a><a href="#inside">Inside synaptic.cpp</a><a href="#ops">Opcodes</a><a href="#wire">On the wire</a><a href="#files">Every file</a></nav>
+  <h1>Meaning code map</h1>
+  <p>One C++ unity build of 35,314 lines, and <code>src/reason.syn</code>: 170 lines of <code>.syn</code> that hold the reasoner's decisions and passes. <code>src/syncode.cpp</code> (2,211 lines) is the language they are written in. <code>src/synaptic.cpp</code> (9,096 lines) is the program format: its compiler, wire codec, reader, VM and assembly.</p>
+  <nav class="scroll" aria-label="Sections"><a href="#syn">The .syn reasoner</a><a href="#commit">One commit</a><a href="#read">Reading it back</a><a href="#inside">Inside synaptic.cpp</a><a href="#ops">Opcodes</a><a href="#wire">On the wire</a><a href="#files">Every file</a></nav>
   <figure style="margin:0">
    <div class="scroll">
    <svg viewBox="0 0 1000 404" role="img" aria-label="A commit flows from text through the analyzer, the knowledge base and the Grower to the Writer, which appends a segment to the program. Reads flow back from the program through the Reader, replay, the state and the VM to answers. The Grower is saved as a native image and resumed from it.">
@@ -136,6 +137,25 @@ footer{font-size:14px;color:var(--mute)}
  </div>
 </header>
 
+<section class="band" id="syn">
+ <div class="wrap">
+  <h2>The reasoner, written in .syn</h2>
+  <p><code>src/reason.syn</code> holds the nine decision kernels and the engine's passes as relations and rules. <code>make</code> writes it into <code>src/reason_syn.h</code>, so the build carries it. The rest of <code>reason.cpp</code> (the conflict scan, guardrails, impact, audit and question answering) is C++, and each of its decisions goes through <code>decide</code>.</p>
+  <div class="cols">
+   <div>
+    <h3>A kernel becomes a table and a circuit</h3>
+    <ol class="steps" id="ksteps"></ol>
+   </div>
+   <div>
+    <h3>Rules become the engine's passes</h3>
+    <ol class="steps" id="psteps"></ol>
+   </div>
+  </div>
+  <h3>A program's own reasoner (<code>use reason</code>, <code>override</code>)</h3>
+  <ol class="steps" id="osteps"></ol>
+ </div>
+</section>
+
 <section class="band" id="commit">
  <div class="wrap cols">
   <div>
@@ -183,11 +203,11 @@ using State = std::map&lt;std::string, Item&gt;;</code></pre>
  <div class="wrap">
   <h2>On the wire</h2>
   <p>Little endian, format 7 (versions 1 to 6 still read). The header and every segment carry a CRC-32, and each segment's chain digest covers the one before it. From format 5 a segment's statement tables follow it in a frame of their own (<code>'T'</code>), which the segment names by SHA-256: a program read without them is its circuits, which run, reason, answer and cite, and do not grow. Format 6 writes that frame as typed columns (<code>t6::body</code>, <code>t6::read</code>): each table's values by member path in program-wide dictionaries, its hashes 48 bits wide as raw bytes, and each statement's id, span and confidence read from its witness in the segment's ledgers. Format 7 (<code>t7::fold</code>, <code>t7::unfold</code>) keeps an exact statement's term in its table entry (<code>"term": "value|0|latency"</code>, or <code>"rel"</code>) and leaves out the wording token and features its canonical sentence gives back; the reader computes them again, so every table reads back byte for byte.</p>
-  <h3>Header · <a href="https://github.com/svr-net/meaning/blob/aa5f5ad9b1c58db630283c917efb0914bde8a810/src/synaptic.cpp#L1420">header()</a></h3>
+  <h3>Header · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L1420">header()</a></h3>
   <div class="scroll"><div class="strip" id="hdr"></div></div>
-  <h3>Segment · <a href="https://github.com/svr-net/meaning/blob/aa5f5ad9b1c58db630283c917efb0914bde8a810/src/synaptic.cpp#L1492">segment5_of()</a></h3>
+  <h3>Segment · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L1492">segment5_of()</a></h3>
   <div class="scroll"><div class="strip" id="seg"></div></div>
-  <h3>Body · <a href="https://github.com/svr-net/meaning/blob/aa5f5ad9b1c58db630283c917efb0914bde8a810/src/synaptic.cpp#L642">Writer</a></h3>
+  <h3>Body · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L642">Writer</a></h3>
   <div class="scroll"><div class="strip" id="body"></div></div>
   <p style="margin-top:14px">In the git store (<code>store.cpp</code>) a branch's commit tree is <code>synprog/header</code> plus one blob per segment, <code>synprog/&lt;seq&gt;.seg</code>, and its statement tables beside it, <code>synprog/&lt;seq&gt;.tab</code>, so each commit adds two blobs and shares the rest; loading and running reads the <code>.seg</code> blobs alone. Shards are programs of their own, indexed by a directory program (<code>synprog/index</code>, profile KEYS, synaptic.cpp:1548) whose runs form a SHA-256 chain. Native images live under <code>refs/meaning/native</code>.</p>
  </div>
@@ -196,21 +216,43 @@ using State = std::map&lt;std::string, Item&gt;;</code></pre>
 <section class="band" id="files">
  <div class="wrap">
   <h2>Every file, in the order the build includes them</h2>
-  <p><code>meaning.cpp</code> includes the engine files into one translation unit, which also builds to WebAssembly. <code>store.cpp</code> includes it, and <code>cli.cpp</code> includes the store. The files the program format lives in are in pink.</p>
+  <p><code>meaning.cpp</code> includes the engine files into one translation unit, which also builds to WebAssembly. <code>store.cpp</code> includes it, and <code>cli.cpp</code> includes the store. The files the program format lives in are in pink; the .syn reasoner's are outlined.</p>
   <div id="flist"></div>
  </div>
 </section>
 
 <footer class="band" style="padding-block:20px 36px">
- <div class="wrap">Line numbers are at commit aa5f5ad of svr-net/meaning (step 7 of the synaptic language). <a href="./">Back to Meaning</a></div>
+ <div class="wrap">Line numbers are at commit b70420a of svr-net/meaning (release 2.1.0). <a href="./">Back to Meaning</a></div>
 </footer>
 
 <script>
 {
-const G = 'https://github.com/svr-net/meaning/blob/aa5f5ad9b1c58db630283c917efb0914bde8a810/src/';
+const G = 'https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const link = (f, l, t) => `<a href="${G}${f}#L${l}">${esc(t)}</a>`;
 
+const K = [
+ ['reason.syn', 13, 'kernel pair', 'The nine kernels (pair, classify, status, edge, owner, delta, gate, bound, cf), with their enums and records.'],
+ ['formats.cpp', 1388, 'syn_parse', 'Splits a .syn source into knowledge, checks and code lines, and hands the code lines to syncode.'],
+ ['syncode.cpp', 1431, 'compile', 'Lines become a tree by indent (Parser, 243). The Checker (1030) types every expression and puts each problem at its token. compile orders the declarations and refuses recursion.'],
+ ['syncode.cpp', 1761, 'table', 'Runs a kernel on every input pattern: its truth table.'],
+ ['reason.cpp', 60, 'make_library', 'Tables the nine kernels, checks each one\'s bits against what the reasoner gives and reads, and checks the six relations the engine reads by their fields. builtin (105) is src/reason.syn\'s library, made once.'],
+ ['reason.cpp', 120, 'decide', 'Every decision the reasoner makes reads its kernel\'s table here. The C++ *_rule functions stay as the reference, and qr::native runs them instead.'],
+ ['qreason.cpp', 140, 'circuit_of', 'Each table becomes a fixed-polarity Reed–Muller circuit (make_synth, 119) that the QPU runs. One run over every pattern decodes back into the table.'],
+];
+const PS = [
+ ['reason.syn', 132, 'input rel relation', 'The knowledge as three input relations, then ten relations and their rules: judged, retracted, clashes, walkable, supersession, stale_from, stale, stale_dependency, depends, and cycle = components(depends).'],
+ ['syncode.cpp', 1541, 'strata', 'compile stratifies the rules: a relation is complete before a negation or components reads it, and a negation inside a recursion is refused.'],
+ ['syncode.cpp', 2152, 'Db::run', 'Runs each stratum to its fixed point, semi-naively. components (2079) finds a graph\'s cycles by Tarjan\'s algorithm, in linear time.'],
+ ['reason.cpp', 783, 'syn_passes', 'Fills the input relations from the knowledge (syn_fill, 747) and runs the library\'s rules once for each state of the knowledge, again when the library changes.'],
+ ['reason.cpp', 846, 'judged', 'The passes read the derived relations in the C++ passes\' order: judged, walkable (869), supersessions (1815), stale_deps (3386), dep_cycles (3676).'],
+];
+const OS = [
+ ['formats.cpp', 1329, 'syn_use_reason', 'use reason adds src/reason.syn\'s lines after the program\'s. override drops the library\'s declaration of that name, and override rel drops its rules too.'],
+ ['synlang.cpp', 62, 'syn_library', 'Makes the program\'s library with make_library, and puts each problem at its override or at the use line (syn_validate, 72).'],
+ ['synlang.cpp', 573, 'syn_check_json', 'While the check runs, qr::active is the program\'s library (SynUse, 542). decide reads its tables and the passes run its rules, on a copy of the knowledge.'],
+ ['qreason.cpp', 784, 'syn_strategy', 'Under the QPU, an overridden kernel\'s table comes from its own circuit (own_table, 774). WebGPU has only the built-in tables, and says so.'],
+];
 const W = [
  ['synaptic.cpp', 5609, 'open_commit', 'Starts the segment: the commit\'s id and time, as its DIFF_BASE head.'],
  ['synaptic.cpp', 5622, 'add_versions', 'Each version\'s record joins the knowledge base, and its source becomes a register item with its text-free statement table (STMTS); the text and the record are then dropped.'],
@@ -228,7 +270,10 @@ const R = [
  ['synaptic.cpp', 8195, 'circuit_of', 'Turns an item into the QPU circuit it stands for, which qpu.cpp simulates on the CPU or WebGPU.'],
  ['synaptic.cpp', 8634, 'Resident', 'The program kept loaded for the page\'s Reasoning, Ask and What if, served through the synprog.* ops (8882).'],
 ];
-const steps = a => a.map(([f, l, n, d], i) => `<li><b>${i + 1}</b><div>${link(f, l, n)} <span style="color:var(--mute);font-size:14px">:${l}</span><br>${esc(d)}</div></li>`).join('');
+const steps = a => a.map(([f, l, n, d], i) => `<li><b>${i + 1}</b><div>${link(f, l, n)} <span style="color:var(--mute);font-size:14px">${f}:${l}</span><br>${esc(d)}</div></li>`).join('');
+document.getElementById('ksteps').innerHTML = steps(K);
+document.getElementById('psteps').innerHTML = steps(PS);
+document.getElementById('osteps').innerHTML = steps(OS);
 document.getElementById('wsteps').innerHTML = steps(W);
 document.getElementById('rsteps').innerHTML = steps(R);
 document.getElementById('astext').innerHTML = `${link('synaptic.cpp', 7037, 'disassemble')} (7037) writes its assembly (.syna): each segment's ops one per line, each multivector as named blades. ${link('synaptic.cpp', 7080, 'assemble')} (7080) writes the same bytes back and checks each blade's geometry at its line. ${link('synaptic.cpp', 8028, 'decompile')} (8028) prints a source version's statement table as .syn (synprog syn): a typed line for each statement that keeps its term.`;
@@ -319,16 +364,18 @@ strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128
 strip('body', [['strings', 'added to the symbol pool, 40-hex ids packed to 20 B', 4], ['ops', 'one opcode byte and its operands, until the body ends', 7, true]]);
 
 const F = [
- ['meaning.cpp', 1932, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
+ ['meaning.cpp', 1937, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
  ['actor.cpp', 456, 'Lock-free virtual-actor runtime: every parallel pass is one fused, claim-based launch.'],
- ['formats.cpp', 1544, 'Tables, JSON, logs and diffs lowered to statements; the .syn parser, each problem at the token at fault.'],
- ['reason.cpp', 5792, 'The reasoner: knowledge base, conflicts, supersessions, guardrails, audit, typed terms.'],
+ ['syncode.cpp', 2211, 'The .syn language: enum, type, fn, kernel, rel and derive. Parser, checker, interpreter, kernels as truth tables, and the rule evaluator (strata, semi-naive fixed points, components).', 2],
+ ['formats.cpp', 1666, 'Tables, JSON, logs and diffs lowered to statements; the .syn parser, use reason and override, each problem at the token at fault.'],
+ ['reason.syn', 170, 'The reasoner\'s nine decision kernels, and its passes as relations and rules. reason.cpp includes it as src/reason_syn.h.', 2],
+ ['reason.cpp', 6032, 'The reasoner: knowledge base, src/reason.syn\'s library and decide, the passes from its rules, conflicts, guardrails, impact, audit, question answering.', 2],
  ['golden.cpp', 1220, 'The demo knowledge base the tests and the page reason over.'],
- ['synlang.cpp', 1472, '.syn programs on the knowledge: syn.compile, syn.check (under each strategy, line by line), syn.edit (what an editor shows as it is typed), syn.emit.'],
+ ['synlang.cpp', 1841, '.syn programs on the knowledge: syn.compile, syn.check (under each strategy, line by line, with a program\'s own library), syn.query, syn.edit, syn.emit.', 2],
  ['record.cpp', 479, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
  ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
  ['qpu.cpp', 936, 'State-vector QPU simulator with CPU and WebGPU backends and exact parameters.'],
- ['qreason.cpp', 764, 'Every reasoner decision as a kernel on the QPU; the strategies a .syn check runs under (classical, qpu, webgpu).'],
+ ['qreason.cpp', 802, 'Each kernel\'s table as a Reed–Muller circuit on the QPU, and an overridden kernel\'s from its own circuit; the strategies a .syn check runs under (classical, qpu, webgpu).', 2],
  ['qpipe.cpp', 2367, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
  ['engine.cpp', 539, 'Engine modes: Classical, QPU Space and Parity.'],
  ['progcore.cpp', 851, 'Shared by the program: DEFLATE, CRC-32, FNV, the symbol pool, Ins, with_kb, exact decimals.', 1],
@@ -336,11 +383,11 @@ const F = [
  ['stream.cpp', 429, 'Streaming ingest in bounded memory.'],
  ['image.cpp', 507, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
  ['store.cpp', 2601, 'Git store on libgit2: a program per branch, shards, the chain, images.', 1],
- ['cli.cpp', 846, 'meaning-cli: the store and the reasoner from a shell, and syn lsp, a language server over syn.edit.'],
+ ['cli.cpp', 925, 'meaning-cli: the store and the reasoner from a shell; syn compile, check and query, and syn lsp, a language server over syn.edit.'],
 ];
 const fmax = Math.max(...F.map(f => f[1]));
 document.getElementById('flist').innerHTML = F.map(([n, l, d, hot]) =>
- `<div class="file">${link(n, 1, n)}<span>${l.toLocaleString('en-US')}</span><div class="bar"><i class="${hot ? 'hot' : ''}" style="width:${(100 * l / fmax).toFixed(1)}%"></i></div><p>${esc(d)}</p></div>`).join('');
+ `<div class="file">${link(n, 1, n)}<span>${l.toLocaleString('en-US')}</span><div class="bar"><i class="${hot === 1 ? 'hot' : hot === 2 ? 'syn' : ''}" style="width:${(100 * l / fmax).toFixed(1)}%"></i></div><p>${esc(d)}</p></div>`).join('');
 }
 </script>
 </body>
