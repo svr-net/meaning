@@ -619,13 +619,16 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
   const std::string d = tmp("meaning-cite-");
   OK(open(d), err());
   reason_impl("reset", "");
+  // The demo's sources (their conflicts and rule breaks are findings), as versions of this session's own (v1, v2, ...: no
+  // register of the demo's program is theirs), each put into the store too.
+  std::vector<std::pair<std::string, std::string>> ds;
   int i = 0;
-  for (auto& doc : DOCS()) {
-    OK(!is_err(put(doc.first, doc.second)));
-    i++;
-    reason_impl("ingest", doc.first + "\tv" + std::to_string(i) + "\t" + std::to_string(i) + "\t" + doc.second);
+  for (auto& st : demo_ingest()) {
+    OK(!is_err(put(st[1], st[4])));
+    reason_impl(st[0], st[1] + "\tv" + std::to_string(++i) + "\t" + st[3] + "\t" + st[4]);
+    ds.push_back({st[1], st[4]});
   }
-  const std::set<std::string> parts = part_sha1s(DOCS());
+  const std::set<std::string> parts = part_sha1s(ds);
   J r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
   OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
   // Every side is a circuit of main's program, but one that names no entity (the program holds facts about entities).
