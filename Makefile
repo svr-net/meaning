@@ -68,6 +68,9 @@ fineweb-xl-cache: build/fineweb
 # The scale test (tests/xl.cpp) over that sample, page by page: see the file. FINEWEB_XL_PAGES=N stops after N pages.
 build/xl: $(ENGINE) tests/xl.cpp tests/check.hpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/xl.cpp -o $@
+# The answer quality of a 1/1000 program over pages of that sample (tests/quality.cpp): build/quality --out P.synprog PAGE.json...
+build/quality: $(ENGINE) tests/quality.cpp
+	mkdir -p build && $(CXX) $(CXXFLAGS) tests/quality.cpp -o $@
 xl-test: build/xl
 	build/xl $(FINEWEB_XL) $(if $(FINEWEB_XL_PAGES),--pages $(FINEWEB_XL_PAGES))
 # Docker builds with cached layers (the site; the wasm suites with their native digests), given the cached sample when there is one.

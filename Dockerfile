@@ -97,16 +97,17 @@ COPY tests/driver.cpp tests/
 RUN make build/driver
 
 # Native tools for the very large sample, outside the suites and the site: fineweb (the streaming checker and converter: make
-# fineweb-xl-cache), xl (the scale test: make xl-test) and meaning-cli (ingest, sketch build), built in the same pinned image:
+# fineweb-xl-cache), xl (the scale test: make xl-test), meaning-cli (ingest, sketch build) and quality (what a 1/1000 program
+# still answers, against every fact the text states: tests/quality.cpp), built in the same pinned image:
 #   docker build --target tools -o build/tools .
 # then build/tools/xl .cache/fineweb-xl (the sample itself is never part of a build's context: 1 GiB).
 FROM toolchain AS tools-build
 COPY Makefile ./
 COPY src/ src/
 COPY --exclude=driver.cpp tests/ tests/
-RUN make build/fineweb build/xl build/meaning-cli
+RUN make -j2 build/fineweb build/xl build/meaning-cli build/quality
 FROM scratch AS tools
-COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /
+COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /app/build/quality /
 
 # Site layer: static files for GitHub Pages / any web server. It does not run the suites itself: CI deploys it only once every
 # suite job has passed (and make check builds every suite target locally).
