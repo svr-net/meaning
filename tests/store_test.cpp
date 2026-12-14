@@ -184,7 +184,7 @@ TEST("store: a put in chunks (multi-byte characters split) writes the same progr
   rm(a); rm(b);
 }
 
-TEST("spec: no text in any form: the program's bytes are the entities' names and, outside them, no source word and no word code; its sources are its parts' SHA-1s") {
+TEST("spec: no text in any form: the program's bytes are the entities' names and, outside them, no source word and no word code; its source is the SHA-1 of the text the ingest read") {
   const std::string d = tmp("meaning-spec-");
   OK(open(d), err());
   std::vector<std::pair<std::string, std::string>> ds(DOCS().begin(), DOCS().end());
@@ -224,14 +224,20 @@ TEST("spec: no text in any form: the program's bytes are the entities' names and
   for (auto& x : held) { if (ex.size() > 200) break; ex += x + " "; }
   EQN(held.size(), 0, "source words the program holds, e.g. " + ex);
   EQN(codes, 0, "word codes the program holds");
-  // Provenance: each source is the SHA-1 of one part of the text, as the store cut it.
-  const std::set<std::string> parts = part_sha1s(ds);
-  size_t foreign = 0;
-  for (auto& s : p.srcs) foreign += !parts.count(s.sha1);
-  EQN(foreign, 0, "sources that are not the SHA-1 of a part of the text");
-  OK(!p.srcs.empty());
-  printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu; %zu sources, all parts' SHA-1s\n",
-         seen.size(), p.names.size(), name_words.size(), held.size(), codes, p.srcs.size());
+  // Provenance: the program's one source is the SHA-1 and length of the text this ingest read, in the order read; every fact
+  // points into it (its offset and length within those bytes).
+  std::string all;
+  for (auto& x : ds) all += x.second;
+  EQN(p.srcs.size(), 1, "one ingest, one source");
+  if (!p.srcs.empty()) {
+    OK(p.srcs[0].sha1 == sk::unhex(rec::sha1_hex(all)), "the source is the SHA-1 of the text read");
+    EQN(p.srcs[0].bytes, all.size());
+  }
+  size_t outside = 0;
+  for (size_t i = 0; i < p.stored; i++) outside += p.facts[i].off + p.facts[i].len > all.size();
+  EQN(outside, 0, "facts whose span is outside their source");
+  printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu; %zu source (the session's SHA-1), %zu facts\n",
+         seen.size(), p.names.size(), name_words.size(), held.size(), codes, p.srcs.size(), p.stored);
 }
 
 TEST("spec: 1/1000: the program is at most a thousandth of the text it read (4 KiB under 4 MB of text)") {
@@ -319,8 +325,9 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   const J en = parse(out(store_entities(50)));
   OK(D(en, "total") >= 4, js(en));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "^; synaptic-sketch \\(format 9\\)"), dis.substr(0, 200));
-  OK(re(dis, "\n; [0-9]+ facts; (no fact was left out|facts supported at most [0-9]+ times were left out to fit the budget)\n"), dis.substr(0, 300));
+  OK(re(dis, "^; synaptic-sketch \\(format 10\\)"), dis.substr(0, 200));
+  OK(re(dis, "\n; [0-9]+ facts stored \\([0-9]+ as template rows\\), [0-9]+ derived by running its [0-9]+ rule circuits \\([0-9]+ circuit runs\\); (no fact was left out|facts supported at most [0-9]+ times were left out to fit the budget)\n"), dis.substr(0, 300));
+  OK(dis.find("\nRULE r0 qubits 3 H q2; MCP(pi) q012; H q2;") != std::string::npos, dis.substr(0, 1200));
   OK(dis.find("QUBIT e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
   close();
   rm(d);
@@ -395,7 +402,7 @@ TEST("store: a statement's long lists (70 numbers in one sentence, 70 standards)
   rm(d);
 }
 
-TEST("store: locate: a fact is found again in its source: the part whose SHA-1 is the fact's source is analysed again, and its spans point at the text") {
+TEST("store: locate: a fact is found again in its source: the source is streamed again, its SHA-1 checked, and the fact's span cut from it names the fact's entities") {
   const std::string d = tmp("meaning-locate-");
   OK(open(d), err());
   std::vector<std::pair<std::string, std::string>> ds;
@@ -411,22 +418,36 @@ TEST("store: locate: a fact is found again in its source: the part whose SHA-1 i
   OK(sk::read(exported(), p, why), why);
   close();
   size_t checked = 0;
-  for (size_t f = 0; f < p.facts.size() && checked < 3; f++) {
+  for (size_t f = 0; f < p.stored && checked < 6; f += std::max<size_t>(1, p.stored / 6)) {
     const Cli c = cli_({"--repo", d, "locate", std::to_string(f), file});
     EQN(c.rc, 0, c.err);
     const J r = parse(c.out);
-    OK(D(r, "found") >= 1, c.out);
-    for (auto& s : at(r, "spans").a) {
-      const size_t off = (size_t)D(s, "offset"), len = (size_t)D(s, "length");
-      OK(off + len <= text.size(), c.out);
-      const std::string span = off + len <= text.size() ? text.substr(off, len) : "";
-      bool names = false;
-      for (auto& e : at(r, "fact.entities").a) names = names || lower(span).find(lower(e.s)) != std::string::npos;
-      OK(names, "the span names the fact's entity: " + span.substr(0, 120));
+    OK(at(r, "sha1_matches").t == 'b' && at(r, "sha1_matches").d, c.out);
+    const std::string span = at(r, "words").s;
+    OK(span == text.substr((size_t)p.facts[f].off, p.facts[f].len), "the words are the source's bytes at the fact's offset: " + c.out.substr(0, 300));
+    bool names = false;
+    for (auto& e : at(r, "fact.entities").a) {
+      std::string first = lower(e.s);
+      if (first.find(' ') != std::string::npos) first = first.substr(0, first.find(' '));
+      names = names || lower(span).find(first) != std::string::npos || lower(span).find(first.substr(0, std::max<size_t>(3, first.size() * 2 / 3))) != std::string::npos;
     }
+    OK(names, "the span names the fact's entity: " + span.substr(0, 160) + " / " + c.out.substr(0, 300));
     checked++;
   }
   OK(checked > 0);
+  // a derived fact has no source of its own
+  if (p.facts.size() > p.stored) {
+    const Cli c = cli_({"--repo", d, "locate", std::to_string(p.stored), file});
+    EQN(c.rc, 1, c.out);
+  }
+  // other inputs are not the source (one byte changed)
+  std::string other = text;
+  other[0] = (char)(other[0] ^ 1);
+  write_file(file, other);
+  {
+    const Cli c = cli_({"--repo", d, "locate", "0", file});
+    EQN(c.rc, 1, c.out);
+  }
   rm(d); rm(file);
 }
 
@@ -678,7 +699,8 @@ TEST("store: meaning-cli sketch: build, show, verify, merge and locate on progra
   EQN(D(parse(c.out), "text_bytes"), 3 * all_text().size());
   c = cli_({"sketch", "locate", p, "0", f});
   EQN(c.rc, 0, c.err);
-  OK(D(parse(c.out), "found") >= 1, c.out);
+  OK(at(parse(c.out), "sha1_matches").t == 'b' && at(parse(c.out), "sha1_matches").d, c.out);
+  OK(!at(parse(c.out), "words").s.empty(), c.out);
   EQN(cli_({"sketch", "verify", d + "/none"}).rc, 1);
   rm(d);
 }

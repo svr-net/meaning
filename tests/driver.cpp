@@ -976,7 +976,7 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#st-out", {"Verified", "digest", "previous"});
   page.click("#st-disasm");
   page.wait("/QUBIT e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
-  page.expect("#st-out", {"synaptic-sketch (format 9)", "QUBIT e0", "CIRCUIT f0", "RY amp=", "SOURCE s0 sha1 "});
+  page.expect("#st-out", {"synaptic-sketch (format 10)", "QUBIT e0", "CIRCUIT f0", "RY amp=", "SOURCE s0 sha1 "});
   // A program opened in the QPU section (a file input fed the bytes): verified, shown, not stored.
   page.js("(async () => { const b = await __progExport(), dt = new DataTransfer(); dt.items.add(new File([b], 'opened.synprog')); "
           "const i = document.getElementById('prog-open'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()");

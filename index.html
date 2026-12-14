@@ -1048,7 +1048,7 @@ $('bench').onclick = () => {
   $('benchnote').textContent = `${b.nodes} nodes, ${b.facts} facts · results identical: ${b.identical}${b.workers ? '' : ' · no worker threads in this build'}`;
   showPerf(b);
 };
-// The store (src/store.cpp): one file per branch, <branch>.synprog, its meaning program (src/sketch.cpp, format 9). The panel
+// The store (src/store.cpp): one file per branch, <branch>.synprog, its meaning program (src/sketch.cpp, format 10). The panel
 // shows its size against the text it was read from, its best supported entities and what this session read; Ask, How they
 // connect, What a change reaches and Conflicts load the program and run it.
 const kib = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MiB' : (n / 1073741824).toFixed(2) + ' GiB';

@@ -104,6 +104,7 @@ struct Part {
   uint64_t base_offset = 0, base_line = 1;
   bool last = false;              // the document's last part
   std::string text, record;       // the part's bytes; analyze_impl(text, part_ref)
+  std::string facts;              // what its prose states (src/prose.cpp: pr::encode(pr::extract(text))), offsets in the part
 };
 // A document once its last part was handed over.
 struct Doc {
@@ -185,16 +186,17 @@ class Ingest {
   void flush() {
     if (q_.empty()) return;
     // One kernel: the batch's parts analysed in parallel.
-    std::vector<std::string> recs(q_.size());
+    std::vector<std::string> recs(q_.size()), facts(q_.size());
     actor::parallel_for(q_.size(), 1, [&](size_t b, size_t e) {
-      for (size_t i = b; i < e; i++) if (!o_.skip || !o_.skip(q_[i].part_ref, q_[i].text)) recs[i] = analyze_impl(q_[i].text, q_[i].part_ref);
+      for (size_t i = b; i < e; i++)
+        if (!o_.skip || !o_.skip(q_[i].part_ref, q_[i].text)) { recs[i] = analyze_impl(q_[i].text, q_[i].part_ref); facts[i] = pr::encode(pr::extract(q_[i].text)); }
     });
     for (size_t i = 0; i < q_.size(); i++) {
       Seg& s = q_[i];
       Part p;
       p.doc = s.doc; p.index = s.index; p.ref = std::move(s.ref); p.part_ref = std::move(s.part_ref);
       p.base_offset = s.off; p.base_line = s.line; p.last = s.last;
-      p.text = std::move(s.text); p.record = std::move(recs[i]);
+      p.text = std::move(s.text); p.record = std::move(recs[i]); p.facts = std::move(facts[i]);
       parts_++;
       bytes_ += p.text.size();
       on_part_(p);

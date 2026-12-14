@@ -1,5 +1,5 @@
 // The store: a directory that holds only .synprog files, one per branch (<dir>/<branch>.synprog), each a meaning sketch
-// (src/sketch.cpp, format 9): the meaning of what was read in a thousandth of its bytes, as QPU circuits compiled ahead, so a
+// (src/sketch.cpp, format 10): the meaning of what was read in a thousandth of its bytes, as QPU circuits compiled ahead, so a
 // read loads it and runs it. Text given to put or ingest is streamed part by part (src/stream.cpp), analysed in memory, added
 // to the branch's sketch and let go: no text, no record and no statement is stored. A branch's file is replaced whole and
 // atomically (written beside it, then renamed over it) at commit points while an ingest goes and when it ends; each version

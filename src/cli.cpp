@@ -33,7 +33,7 @@
 //                              impact.report, audit, select, ask, qualify, counterfactual, ...); --ref names a document the
 //                              program names by its key; each statement shows as its typed line
 //     impact NAME [HOPS] | findings   run impact.report on NAME | run conflicts and rule_violations
-//     locate FACT [--rows] SOURCE...   where a fact was read: its source part is found by its SHA-1 and analysed again
+//     locate FACT [--rows] SOURCE...   where a fact was read: the source streamed again, its SHA-1 checked, the span cut
 //     export [FILE]            the branch's .synprog as stored | import [FILE]: a .synprog added to the branch (merged)
 //     branches | branch NAME [FROM] | delete-branch NAME | merge NAME
 //     keygen [FILE]            a new Ed25519 key: its secret seed written to FILE (mode 0600, never over a file), or printed
@@ -430,32 +430,30 @@ int ingest(const std::vector<std::string>& a, std::string& out, std::string& err
   return 0;
 }
 
-// Where a program's fact was read: the inputs are streamed again, cut as they were (the program records the part size), and
-// only the part whose SHA-1 is the fact's source is analysed; its statements that make the fact are its spans.
+// Where a program's fact was read: its source is the text one ingest read, in order, so the inputs are streamed again as
+// they were read (nothing analysed), the SHA-1 of the source's bytes checked against the program's, and the fact's span cut
+// from the text at its offset.
 int locate(const sk::Program& p, const std::string& fact, bool rows, const std::vector<std::string>& inputs, std::string& out, std::string& err) {
   if (fact.empty() || fact.find_first_not_of("0123456789") != std::string::npos) { err = "locate takes a fact's number (as ask prints it)"; return 2; }
   const size_t fi = (size_t)atoll(fact.c_str());
   if (fi >= p.facts.size()) { err = "no fact " + fact + " (the program has " + std::to_string(p.facts.size()) + ")"; return 1; }
   if (inputs.empty()) { err = "locate takes the sources to look in"; return 2; }
   const sk::PFact& f = p.facts[fi];
+  if (f.derived) { err = "fact " + fact + " is derived by the program's rules: it has no source of its own (its premises have)"; return 1; }
   stream::Options o;
   if (p.t.part_size) o.max_segment = (size_t)p.t.part_size;
-  const std::string want = p.srcs[f.src].sha1;
-  o.skip = [&](const std::string&, const std::string& text) { return sk::unhex(rec::sha1_hex(text)) != want; };  // only its source is analysed
-  std::string spans, where;
-  size_t found = 0;
-  stream::Ingest in(o, [&](const stream::Part& x) {
-    if (x.record.empty()) return;
-    const size_t n = sk::locate(p, f, sk::unhex(rec::sha1_hex(x.text)), x.base_offset, x.record, spans);
-    if (n && where.empty()) where = x.part_ref;
-    found += n;
-  });
+  o.skip = [](const std::string&, const std::string&) { return true; };  // nothing is analysed
+  sk::Locator lc(p, f);
+  stream::Ingest in(o, [&](const stream::Part& x) { lc.feed(x.text, x.part_ref); });
   const std::string bad = stream_inputs(inputs, rows, "", [&](const std::string& r) { in.begin(r); }, [&](const char* q, size_t n) { in.feed(q, n); },
                                         [&](const std::string& m) { in.end(m); });
   in.finish();
   if (!bad.empty()) { err = bad; return 1; }
-  out = "{\"fact\":" + sk::fact_json(p, f, 1) + ",\"found\":" + std::to_string(found) + ",\"source\":" + (where.empty() ? std::string("null") : jquote(where)) + ",\"spans\":[" + spans + "]}\n";
-  return found ? 0 : 1;
+  const bool ok = lc.sha1_ok() && lc.words.size() == f.len;
+  out = "{\"fact\":" + sk::fact_json(p, f, f.prob) + ",\"sha1_matches\":" + (lc.sha1_ok() ? "true" : "false") + ",\"read\":" + std::to_string(lc.at) +
+        ",\"part\":" + (lc.part_ref.empty() ? std::string("null") : jquote(lc.part_ref)) + ",\"words\":" + (ok ? jquote(lc.words) : std::string("null")) + "}\n";
+  if (!ok) err = lc.sha1_ok() ? "the span is not in the inputs" : "the inputs are not the fact's source (SHA-1 " + sk::hexs(p.srcs[f.src].sha1) + ", " + std::to_string(p.srcs[f.src].bytes) + " bytes)";
+  return ok ? 0 : 1;
 }
 
 // `meaning-cli sketch ...`: the meaning sketch (src/sketch.cpp), a corpus's meaning in a thousandth of its bytes. build streams

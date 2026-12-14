@@ -1,7 +1,7 @@
 # Native builds and tests (g++). The same C++ suites also build to WebAssembly (build.sh) and run in Chromium (tests/driver).
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
-ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp src/sketch.cpp
+ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/prose.cpp src/stream.cpp src/image.cpp src/sketch.cpp
 .PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites check
 native: build/meaning
 # The reasoner's decisions are written in .syn (src/reason.syn) and built in as a C++ raw string; the header is checked in, so

@@ -95,6 +95,8 @@ struct Arg {
   uint8_t kind = A_NONE;
   std::string name;   // A_NAME
   uint8_t ntype = N_CONCEPT;
+  bool def = false;   // A_NAME: a concept named by a definite description ("the plant", "these cells"): a thing the text
+                      // means in its context, not the kind in general
   double value = 0;   // A_VALUE: value, unit, attribute
   uint8_t unit = 0, attr = 0;
   int32_t year = 0;   // A_DATE (or a fact's date): year (negative: BCE), month, day (0: not said)
@@ -104,6 +106,8 @@ struct Fact {
   Arg s, o;
   uint16_t rel = R_NONE;
   bool neg = false, hedged = false;
+  bool kind = false;               // is_a said of a kind: "a type of", or "Xs are Ys" / "An X is a Y" (a premise a rule may chain through)
+  bool weak = false;               // read from "include", which says a kind or a part: no premise for a rule
   int32_t year = 0;                // when the fact happened, when said ("in 1876"); 0: not said
   uint32_t count = 0;              // "has four chambers": 4
   uint32_t off = 0, len = 0, line = 0;  // the sentence: its offset and length in the text, its line (from 1)
@@ -970,6 +974,7 @@ class Reader {
 
  private:
   std::vector<Fact>& out_;
+  bool kind_ = false, weak_ = false;  // what the next facts emitted are (set around an emit)
   Arg prev_, cur_;
   Sent sa_{};
 
@@ -977,6 +982,11 @@ class Reader {
     Arg a;
     if (np.a < 0 || np.name.empty()) return a;
     a.kind = A_NAME; a.name = np.name; a.ntype = np.ntype;
+    static const char* const kDefinite[] = {"the", "this", "that", "these", "those", "its", "their", "his", "her", "our", "my", "your", "whose", "such"};
+    if (np.ntype == N_CONCEPT) for (const char* d : kDefinite) a.def = a.def || np.det == d;
+    // a possessive ("the world's"): the name is of the owner, not of what the phrase names
+    const char last = np.name.back();
+    if (last == '\'' || (np.name.size() >= 3 && np.name.compare(np.name.size() - 3, 3, "\xE2\x80\x99") == 0)) return Arg();
     return a;
   }
   void emit(const Arg& s, uint16_t rel, const Arg& o, bool neg, bool hedged, int32_t when, uint32_t count = 0) {
@@ -987,6 +997,7 @@ class Reader {
         !(o.kind == A_NAME && o.ntype == N_PROPER)) return;
     Fact f;
     f.s = s; f.rel = rel; f.o = o; f.neg = neg; f.hedged = hedged; f.year = when; f.count = count;
+    f.kind = kind_ && rel == R_IS_A; f.weak = weak_;
     f.off = sa_.a; f.len = sa_.b - sa_.a; f.line = sa_.line;
     out_.push_back(std::move(f));
   }
@@ -1064,8 +1075,15 @@ class Reader {
         k = c + 1;
       } else return;
     }
-    // "(1879-1955)" or "(born 1950)" after a proper name
-    if (k < end && ts[k].w == "(" && snp.ntype == N_PROPER) {
+    // "(1879-1955)" or "(born 1950)" after a person's name: two words or more, the last no head of a period, war or body
+    static const char* const kNotPerson[] = {"period", "war", "era", "age", "dynasty", "empire", "revolution", "century", "kingdom", "republic",
+                                             "movement", "society", "company", "church", "university", "act", "party", "reign", "years", "games"};
+    bool person = snp.ntype == N_PROPER && snp.name.find(' ') != std::string::npos;
+    if (person) {
+      const std::string last = lower(snp.name.substr(snp.name.rfind(' ') + 1));
+      for (const char* w : kNotPerson) person = person && last != w;
+    }
+    if (k < end && ts[k].w == "(" && person) {
       int c = k + 1;
       while (c < end && ts[c].w != ")") c++;
       if (c < end) {
@@ -1183,11 +1201,14 @@ class Reader {
       if (nr != kLex.nounrel.end() && nr->second->rel != R_NONE && o.name.find(' ') == std::string::npos) {
         int stop = k + 1;
         std::vector<NP> ys = objects(ts, k + 1, end, &stop);
+        const std::string& h = o.head;
+        kind_ = h == "type" || h == "kind" || h == "form" || h == "sort" || h == "species" || h == "variety" || h == "class" || h == "genus" || h == "subspecies";
         for (auto& y : ys) {
           if (!good_object(ts, y, end)) continue;
           if (nr->second->rev) emit(name_arg(y), nr->second->rel, s, neg, hedged, when);
           else emit(s, nr->second->rel, name_arg(y), neg, hedged, when);
         }
+        kind_ = false;
       }
       return;  // "X is a feature of Y": what X is named only with Y
     }
@@ -1195,7 +1216,11 @@ class Reader {
     if (k + 1 < end && (ts[k].lo == "and" || ts[k].lo == "or") && ts[k + 1].t == T_WORD && !ts[k + 1].cap) return;
     if (snp.ntype == N_CONCEPT && o.head == snp.head) return;  // "prices are net prices": a narrowing, not a kind
     if (snp.ntype == N_CONCEPT && snp.plural != o.plural && !one_of && !(o.det == "a" || o.det == "an")) return;
+    // a kind's statement: "Plants are complex organisms", "A snare is a trap", "All humans are sinners"
+    kind_ = snp.ntype == N_CONCEPT && !one_of && !hedged &&
+            ((snp.plural && snp.det.empty()) || snp.det == "a" || snp.det == "an" || snp.det == "all" || snp.det == "every" || snp.det == "each");
     emit(s, R_IS_A, name_arg(o), neg, hedged, when);
+    kind_ = false;
     // "a city in Missouri", "a river in Africa": located_in
     if (k + 1 < end && (ts[k].lo == "in" || ts[k].lo == "on") && s.ntype == N_PROPER && place_head(o.head)) {
       NP pl = noun_phrase(ts, k + 1, end);
@@ -1310,8 +1335,15 @@ class Reader {
       if ((rel == R_CAUSES || rel == R_PREVENTS) && o.b < end && ts[o.b].t == T_TO) continue;  // "causes the oil to pass"
       const Arg oa = name_arg(o);
       // "Symptoms include fever": fever is a symptom
-      if (lemma == "include" && snp.ntype == N_CONCEPT && (snp.plural || g.form == F_BASE)) { if (o.ntype == N_CONCEPT || o.ntype == N_PROPER) emit(oa, R_IS_A, s, neg, hedged, w2); continue; }
+      if (lemma == "include" && snp.ntype == N_CONCEPT && (snp.plural || g.form == F_BASE)) {
+        weak_ = true;
+        if (o.ntype == N_CONCEPT || o.ntype == N_PROPER) emit(oa, R_IS_A, s, neg, hedged, w2);
+        weak_ = false;
+        continue;
+      }
+      weak_ = lemma == "include";
       if (rev) emit(oa, rel, s, neg, hedged, w2); else emit(s, rel, oa, neg, hedged, w2);
+      weak_ = false;
     }
     // "converts A into B": B is produced
     if (rel == R_CONVERTS && stop + 1 < end && ts[stop].lo == "into") {
@@ -1336,7 +1368,7 @@ std::string num_str(double v) {
   return b;
 }
 std::string arg_str(const Arg& a) {
-  if (a.kind == A_NAME) return a.name;
+  if (a.kind == A_NAME) return (a.def ? "(the) " : "") + a.name;
   if (a.kind == A_VALUE) return std::string(a.attr ? kAttrs[a.attr] : "") + (a.attr ? " " : "") + num_str(a.value) + (a.unit ? std::string(" ") + kUnits[a.unit] : "");
   if (a.kind == A_DATE) {
     char b[32];
@@ -1365,14 +1397,14 @@ uint64_t zz(int64_t v) { return (uint64_t)((v << 1) ^ (v >> 63)); }
 int64_t unzz(uint64_t v) { return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
 void put_arg(std::string& o, const Arg& a) {
   o += (char)a.kind;
-  if (a.kind == A_NAME) { o += (char)a.ntype; put_s(o, a.name); }
+  if (a.kind == A_NAME) { o += (char)(a.ntype | (a.def ? 0x80 : 0)); put_s(o, a.name); }
   else if (a.kind == A_VALUE) { char b[8]; memcpy(b, &a.value, 8); o.append(b, 8); o += (char)a.unit; o += (char)a.attr; }
   else if (a.kind == A_DATE) { put_u(o, zz(a.year)); o += (char)a.month; o += (char)a.day; }
 }
 bool get_arg(const std::string& s, size_t& i, Arg& a) {
   if (i >= s.size()) return false;
   a.kind = (uint8_t)s[i++];
-  if (a.kind == A_NAME) { if (i >= s.size()) return false; a.ntype = (uint8_t)s[i++]; a.name = get_s(s, i); }
+  if (a.kind == A_NAME) { if (i >= s.size()) return false; a.ntype = (uint8_t)s[i++]; a.def = (a.ntype & 0x80) != 0; a.ntype &= 0x7f; a.name = get_s(s, i); }
   else if (a.kind == A_VALUE) { if (i + 10 > s.size()) return false; memcpy(&a.value, s.data() + i, 8); i += 8; a.unit = (uint8_t)s[i++]; a.attr = (uint8_t)s[i++]; }
   else if (a.kind == A_DATE) { a.year = (int32_t)unzz(get_u(s, i)); if (i + 2 > s.size()) return false; a.month = (uint8_t)s[i++]; a.day = (uint8_t)s[i++]; }
   return true;
@@ -1382,7 +1414,7 @@ std::string encode(const std::vector<Fact>& fs) {
   put_u(o, fs.size());
   for (auto& f : fs) {
     put_arg(o, f.s); put_u(o, f.rel); put_arg(o, f.o);
-    o += (char)((f.neg ? 1 : 0) | (f.hedged ? 2 : 0));
+    o += (char)((f.neg ? 1 : 0) | (f.hedged ? 2 : 0) | (f.kind ? 4 : 0) | (f.weak ? 8 : 0));
     put_u(o, zz(f.year)); put_u(o, f.count); put_u(o, f.off); put_u(o, f.len); put_u(o, f.line);
   }
   return o;
@@ -1397,7 +1429,7 @@ std::vector<Fact> decode(const std::string& s) {
     f.rel = (uint16_t)get_u(s, i);
     if (!get_arg(s, i, f.o) || i >= s.size()) break;
     const uint8_t fl = (uint8_t)s[i++];
-    f.neg = fl & 1; f.hedged = fl & 2;
+    f.neg = fl & 1; f.hedged = fl & 2; f.kind = fl & 4; f.weak = fl & 8;
     f.year = (int32_t)unzz(get_u(s, i)); f.count = (uint32_t)get_u(s, i);
     f.off = (uint32_t)get_u(s, i); f.len = (uint32_t)get_u(s, i); f.line = (uint32_t)get_u(s, i);
     v.push_back(std::move(f));

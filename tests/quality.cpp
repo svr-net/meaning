@@ -33,7 +33,7 @@ size_t rss_mb() {
 }
 struct RFact { uint64_t key = 0; uint32_t n = 0, e0 = 0; uint8_t ne = 0; };  // its entities: ents_of[e0 .. e0 + ne)
 struct REnt { std::string name; uint64_t occ = 0; std::vector<uint32_t> facts; };
-struct RRead { uint32_t off = 0, len = 0, line = 0; uint64_t key = 0; };
+struct RRead { uint64_t key = 0, off = 0; uint32_t len = 0, line = 0; };  // off: in the session's text (the program's source)
 uint64_t mixh(uint64_t x) { x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL; x ^= x >> 33; return x; }
 std::string qpct(uint64_t a, uint64_t b) {
   char t[32];
@@ -49,8 +49,8 @@ std::string qcommas(uint64_t x) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string outp, jsonp;
-  size_t sample = 2000;
+  std::string outp, jsonp, samplesp;
+  size_t sample = 2000, nsamples = 0;
   stream::Options so;
   std::vector<std::string> pages;
   for (int i = 1; i < argc; i++) {
@@ -59,12 +59,13 @@ int main(int argc, char** argv) {
     if (a == "--out" && more) outp = argv[++i];
     else if (a == "--json" && more) jsonp = argv[++i];
     else if (a == "--sample" && more) sample = (size_t)atoll(argv[++i]);
+    else if (a == "--samples" && i + 2 < argc) { samplesp = argv[++i]; nsamples = (size_t)atoll(argv[++i]); }
     else if (a == "--max-segment" && more) so.max_segment = (size_t)atoll(argv[++i]);
     else if (a == "--batch" && more) so.batch = (size_t)atoll(argv[++i]);
     else pages.push_back(a);
   }
   if (outp.empty() || pages.empty()) {
-    fprintf(stderr, "usage: quality --out PROGRAM.synprog [--json FILE] [--sample N] [--max-segment N] [--batch N] PAGE.json...\n");
+    fprintf(stderr, "usage: quality --out PROGRAM.synprog [--json FILE] [--sample N] [--samples FILE N] [--max-segment N] [--batch N] PAGE.json...\n");
     return 2;
   }
   const double t0 = now();
@@ -78,25 +79,23 @@ int main(int argc, char** argv) {
   std::vector<uint32_t> ents_of;                // entity indices, per fact
   std::unordered_map<uint64_t, uint32_t> eidx;  // entity key -> ents
   std::vector<REnt> ents;
-  std::unordered_map<std::string, std::vector<RRead>> reads;  // part SHA-1 (raw) -> every statement read in it
-  uint64_t statements = 0, occurrences = 0, parts = 0, text = 0, docs = 0;
+  std::vector<RRead> reads;  // every statement read, where in the session's text
+  uint64_t statements = 0, occurrences = 0, parts = 0, text = 0, docs = 0, prose_read = 0;
+  stream::Sha1 session;
 
   stream::Ingest in(
       so,
       [&](const stream::Part& p) {
         sketch.add_part(p);
         parts++;
+        const uint64_t at = text;
         text += p.text.size();
-        const std::string sha1 = sk::unhex(rec::sha1_hex(p.text));
-        Parser ps(p.record);
-        const J r = ps.all();
-        if (!ps.ok || r.t != 'o') return;
+        session.update(p.text.data(), p.text.size());
         sk::NameTab n;
-        std::vector<RRead>& rv = reads[sha1];
-        sk::record_statements(r, n, statements, [&](const sk::Read& rd) {
-          const uint64_t k = sk::st_key(rd.s, [&](uint32_t ref) { return sk::name_key(n.v[ref].first, n.v[ref].second); });
+        auto one = [&](const sk::St& st, uint64_t off, uint32_t len, uint32_t line) {
+          const uint64_t k = sk::st_key(st, [&](uint32_t ref) { return sk::name_key(n.v[ref].first, n.v[ref].second); });
           occurrences++;
-          rv.push_back({(uint32_t)rd.off, (uint32_t)rd.len, (uint32_t)rd.line, k});
+          reads.push_back({k, at + off, len, line ? (uint32_t)(p.base_line + line - 1) : 0});
           auto it = fidx.find(k);
           uint32_t fi;
           if (it != fidx.end()) {
@@ -105,9 +104,9 @@ int main(int argc, char** argv) {
           } else {
             // the entities it names, as the program indexes them (sk::Program::index): its entities, its relations' ends and
             // its actors, those whose type is an entity's
-            std::vector<uint32_t> refs(rd.s.ents);
-            for (auto& x : rd.s.r) { refs.push_back(x.s); refs.push_back(x.o); }
-            for (auto& x : rd.s.ac) refs.push_back(x.name);
+            std::vector<uint32_t> refs(st.ents);
+            for (auto& x : st.r) { refs.push_back(x.s); refs.push_back(x.o); }
+            for (auto& x : st.ac) refs.push_back(x.name);
             std::vector<uint32_t> es;
             for (uint32_t ref : refs) {
               if (ref >= n.v.size() || n.v[ref].second < sk::T_ENTITY) continue;
@@ -126,7 +125,20 @@ int main(int argc, char** argv) {
             facts.push_back(f);
           }
           for (uint32_t j = 0; j < facts[fi].ne; j++) ents[ents_of[facts[fi].e0 + j]].occ++;
-        });
+        };
+        Parser ps(p.record);
+        const J r = ps.all();
+        if (ps.ok && r.t == 'o') sk::record_statements(r, n, statements, [&](const sk::Read& rd) { one(rd.s, rd.off, (uint32_t)rd.len, (uint32_t)rd.line); });
+        // the prose reader's facts, as the program reads them (sk::prose_statement)
+        for (const pr::Fact& f : pr::decode(p.facts)) {
+          statements++;
+          sk::St st;
+          if (!sk::prose_statement(f, st, [&](const std::string& nm, uint8_t t) { return n.ref(nm, t); },
+                                   [&](uint32_t ref) { return sk::name_key(n.v[ref].first, n.v[ref].second); }))
+            continue;
+          prose_read++;
+          one(st, f.off, f.len, f.line);
+        }
       },
       [&](const stream::Doc&) { sketch.add_doc(); docs++; });
   for (const std::string& path : pages) {
@@ -157,7 +169,11 @@ int main(int argc, char** argv) {
   // ---- precision and support: every fact the program holds
   uint64_t stated = 0, sup_exact = 0, sup_10 = 0, sup_2x = 0, sup_over = 0;
   std::vector<double> ratios;
-  for (auto& x : P.facts) {
+  uint64_t tier0 = 0, prose_kept = 0;
+  for (size_t i = 0; i < P.stored; i++) {
+    const sk::PFact& x = P.facts[i];
+    tier0 += sk::tier_of(x.s) == 0;
+    prose_kept += sk::prose_fact(P, x);
     auto it = fidx.find(x.key);
     if (it == fidx.end()) continue;
     stated++;
@@ -173,20 +189,36 @@ int main(int argc, char** argv) {
   const double sup_median = ratios.empty() ? 0 : ratios[ratios.size() / 2];
 
   // ---- provenance: every fact's source is a part where that statement is read, at its offset, length and line
-  uint64_t prov_ok = 0;
-  for (auto& x : P.facts) {
-    auto it = reads.find(P.srcs[x.src].sha1);
-    if (it == reads.end()) continue;
-    for (auto& r : it->second)
-      if (r.key == x.key && r.off == x.off && r.len == x.len && r.line == x.line) { prov_ok++; break; }
+  // (the program's source is this session: its SHA-1 and length are the session's)
+  std::sort(reads.begin(), reads.end(), [](const RRead& a, const RRead& b) { return a.key != b.key ? a.key < b.key : a.off < b.off; });
+  const std::string session_sha1 = sk::unhex(session.hex());
+  uint64_t prov_ok = 0, src_ok = 0;
+  for (size_t i = 0; i < P.stored; i++) {
+    const sk::PFact& x = P.facts[i];
+    if (P.srcs[x.src].sha1 != session_sha1 || P.srcs[x.src].bytes != text) continue;
+    src_ok++;
+    auto it = std::lower_bound(reads.begin(), reads.end(), x.key, [](const RRead& r, uint64_t k) { return r.key < k; });
+    for (; it != reads.end() && it->key == x.key; ++it)
+      if (it->off == x.off && it->len == x.len && (x.wit.empty() || it->line == x.line)) { prov_ok++; break; }  // a row's fact keeps no line
+  }
+
+  // ---- derived: the facts running the program's rule circuits gave; those the text also states, and what each rule gave
+  uint64_t derived = P.facts.size() - P.stored, derived_stated = 0;
+  std::vector<uint64_t> by_rule(P.rules.size(), 0);
+  for (size_t i = P.stored; i < P.facts.size(); i++) {
+    by_rule[P.facts[i].rule]++;
+    auto it = fidx.find(P.facts[i].key);
+    if (it != fidx.end()) { derived_stated++; }
   }
 
   // ---- recall by how many times a fact is stated
   struct Band { const char* name; uint64_t lo, hi; uint64_t distinct = 0, kept = 0, occ = 0, kept_occ = 0; };
   std::vector<Band> fb = {{"1", 1, 1}, {"2", 2, 2}, {"3-4", 3, 4}, {"5-9", 5, 9}, {"10-99", 10, 99}, {"100+", 100, UINT64_MAX}};
-  uint64_t kept_all = 0, kept_occ_all = 0;
+  uint64_t kept_all = 0, kept_occ_all = 0, kept_run = 0;
   for (auto& f : facts) {
-    const bool kept = P.by_key.count(f.key) > 0;
+    auto at = P.by_key.find(f.key);
+    kept_run += at != P.by_key.end();
+    const bool kept = at != P.by_key.end() && at->second < P.stored;  // stored (a fact the run gives back is counted in kept_run)
     for (auto& b : fb)
       if (f.n >= b.lo && f.n <= b.hi) { b.distinct++; b.occ += f.n; if (kept) { b.kept++; b.kept_occ += f.n; } }
     if (kept) { kept_all++; kept_occ_all += f.n; }
@@ -195,14 +227,15 @@ int main(int argc, char** argv) {
   std::vector<uint32_t> counts;
   counts.reserve(facts.size());
   for (auto& f : facts) counts.push_back(f.n);
-  const size_t K = P.facts.size();
+  const size_t K = P.stored;
   uint32_t kth = 0;
   if (K && K <= counts.size()) { std::nth_element(counts.begin(), counts.begin() + (K - 1), counts.end(), std::greater<uint32_t>()); kth = counts[K - 1]; }
   uint64_t above = 0, above_kept = 0;
-  for (auto& f : facts) if (f.n > kth) { above++; if (P.by_key.count(f.key)) above_kept++; }
+  auto stored_key = [&](uint64_t k) { auto at = P.by_key.find(k); return at != P.by_key.end() && at->second < P.stored; };
+  for (auto& f : facts) if (f.n > kth) { above++; if (stored_key(f.key)) above_kept++; }
 
   // ---- ask: a sample of entities in each band of how many statements name them
-  struct EBand { const char* name; uint64_t lo, hi; uint64_t pop = 0, occ = 0, asked = 0, answered = 0, top1 = 0, ans = 0, ans_true = 0;
+  struct EBand { const char* name; uint64_t lo, hi; uint64_t pop = 0, occ = 0, asked = 0, answered = 0, top1 = 0, ans = 0, ans_true = 0, derived = 0;
                  double r5 = 0, cover = 0, cover_occ = 0; };
   std::vector<EBand> eb = {{"1", 1, 1}, {"2-4", 2, 4}, {"5-19", 5, 19}, {"20-99", 20, 99}, {"100+", 100, UINT64_MAX}};
   std::vector<std::vector<uint32_t>> cand(eb.size());
@@ -223,7 +256,7 @@ int main(int argc, char** argv) {
       const uint32_t c5 = facts[fs[std::min<size_t>(fs.size(), 5) - 1]].n;  // the 5th most stated's count (ties count as top 5)
       std::unordered_map<uint64_t, uint32_t> mine;  // the entity's facts: key -> count
       uint64_t kept = 0, kept_occ = 0, all_occ = 0;
-      for (uint32_t f : fs) { mine[facts[f].key] = facts[f].n; all_occ += facts[f].n; if (P.by_key.count(facts[f].key)) { kept++; kept_occ += facts[f].n; } }
+      for (uint32_t f : fs) { mine[facts[f].key] = facts[f].n; all_occ += facts[f].n; if (stored_key(facts[f].key)) { kept++; kept_occ += facts[f].n; } }
       eb[b].cover += (double)kept / (double)fs.size();
       eb[b].cover_occ += (double)kept_occ / (double)all_occ;
       eb[b].asked++;
@@ -235,6 +268,7 @@ int main(int argc, char** argv) {
       eb[b].answered++;
       size_t hit5 = 0;
       for (size_t i = 0; i < fa.size(); i++) {
+        if (fa[i].at("derived").t == 'b') { eb[b].derived++; continue; }
         const uint64_t k = strtoull(fa[i].at("id").s.c_str(), nullptr, 16);
         auto m = mine.find(k);
         eb[b].ans++;
@@ -278,12 +312,14 @@ int main(int argc, char** argv) {
                    ",\"text_bytes\":" + std::to_string(text) + ",\"statements_read\":" + std::to_string(statements) +
                    ",\"fact_statements\":" + std::to_string(occurrences) + ",\"distinct_facts\":" + std::to_string(facts.size()) +
                    ",\"entities\":" + std::to_string(ents.size()) + ",\"program\":{\"bytes\":" + std::to_string(wire.size()) +
-                   ",\"facts\":" + std::to_string(P.facts.size()) + ",\"digest\":\"" + sk::hexs(P.digest) + "\",\"summary\":" + sk::summary_json(P) + "}" +
-                   ",\"precision\":{\"facts\":" + std::to_string(P.facts.size()) + ",\"stated_in_text\":" + std::to_string(stated) +
+                   ",\"facts\":" + std::to_string(P.stored) + ",\"relations_and_figures\":" + std::to_string(tier0) + ",\"prose_facts\":" + std::to_string(prose_kept) +
+                   ",\"derived\":" + std::to_string(derived) + ",\"derived_stated_in_text\":" + std::to_string(derived_stated) +
+                   ",\"digest\":\"" + sk::hexs(P.digest) + "\",\"summary\":" + sk::summary_json(P) + "}" + ",\"prose_facts_read\":" + std::to_string(prose_read) +
+                   ",\"precision\":{\"facts\":" + std::to_string(P.stored) + ",\"stated_in_text\":" + std::to_string(stated) +
                    ",\"support_exact\":" + std::to_string(sup_exact) + ",\"support_within_10pct\":" + std::to_string(sup_10) +
                    ",\"support_within_2x\":" + std::to_string(sup_2x) + ",\"support_over\":" + std::to_string(sup_over) + ",\"support_median_ratio\":" + qnum(sup_median) +
-                   ",\"provenance_verified\":" + std::to_string(prov_ok) + "}" + ",\"recall\":{\"distinct\":" + std::to_string(facts.size()) +
-                   ",\"kept\":" + std::to_string(kept_all) + ",\"statements\":" + std::to_string(occ_all) + ",\"kept_statements\":" + std::to_string(kept_occ_all) +
+                   ",\"source_sha1_verified\":" + std::to_string(src_ok) + ",\"provenance_verified\":" + std::to_string(prov_ok) + "}" + ",\"recall\":{\"distinct\":" + std::to_string(facts.size()) +
+                   ",\"kept\":" + std::to_string(kept_all) + ",\"kept_after_run\":" + std::to_string(kept_run) + ",\"statements\":" + std::to_string(occ_all) + ",\"kept_statements\":" + std::to_string(kept_occ_all) +
                    ",\"kth_count\":" + std::to_string(kth) + ",\"above_kth\":" + std::to_string(above) + ",\"above_kth_kept\":" + std::to_string(above_kept) + ",\"bands\":[";
   for (size_t i = 0; i < fb.size(); i++)
     js += std::string(i ? "," : "") + "{\"stated\":\"" + fb[i].name + "\",\"distinct\":" + std::to_string(fb[i].distinct) + ",\"kept\":" + std::to_string(fb[i].kept) +
@@ -292,7 +328,7 @@ int main(int argc, char** argv) {
   for (size_t i = 0; i < eb.size(); i++)
     js += std::string(i ? "," : "") + "{\"named\":\"" + eb[i].name + "\",\"entities\":" + std::to_string(eb[i].pop) + ",\"statements\":" + std::to_string(eb[i].occ) +
           ",\"asked\":" + std::to_string(eb[i].asked) + ",\"answered\":" + std::to_string(eb[i].answered) + ",\"top1\":" + std::to_string(eb[i].top1) +
-          ",\"answers\":" + std::to_string(eb[i].ans) + ",\"answers_true\":" + std::to_string(eb[i].ans_true) + ",\"recall5\":" + qnum(eb[i].asked ? eb[i].r5 / eb[i].asked : 0) +
+          ",\"answers\":" + std::to_string(eb[i].ans) + ",\"answers_true\":" + std::to_string(eb[i].ans_true) + ",\"answers_derived\":" + std::to_string(eb[i].derived) + ",\"recall5\":" + qnum(eb[i].asked ? eb[i].r5 / eb[i].asked : 0) +
           ",\"coverage\":" + qnum(eb[i].asked ? eb[i].cover / eb[i].asked : 0) + ",\"coverage_statements\":" + qnum(eb[i].asked ? eb[i].cover_occ / eb[i].asked : 0) + "}";
   js += "],\"path\":[";
   for (size_t i = 0; i < pb.size(); i++)
@@ -303,11 +339,15 @@ int main(int argc, char** argv) {
   if (!jsonp.empty()) { FILE* f = fopen(jsonp.c_str(), "wb"); if (f) { fputs(js.c_str(), f); fputc('\n', f); fclose(f); } }
 
   printf("\n## %s bytes of text (%s documents) -> %s-byte program (1/%.1f), %s facts\n\n", qcommas(text).c_str(), qcommas(docs).c_str(), qcommas(wire.size()).c_str(),
-         (double)text / (double)std::max<size_t>(1, wire.size()), qcommas(P.facts.size()).c_str());
+         (double)text / (double)std::max<size_t>(1, wire.size()), qcommas(P.stored).c_str());
+  printf("Stored: %s facts, %s of them relations or figures (%s), %s from the prose reader; %s as template rows. Running the program's %zu rule circuits "
+         "(%s circuit runs, %.0f ms) derived %s more (x%.2f); %s of those the text also states.\n\n",
+         qcommas(P.stored).c_str(), qcommas(tier0).c_str(), qpct(tier0, P.stored).c_str(), qcommas(prose_kept).c_str(), qcommas(P.rows).c_str(), P.rules.size(),
+         qcommas(P.circuits_run).c_str(), P.run_ms, qcommas(derived).c_str(), P.stored ? (double)P.facts.size() / (double)P.stored : 0.0, qcommas(derived_stated).c_str());
   printf("The text: %s statements read, %s of them facts (%s distinct) naming %s entities.\n\n", qcommas(statements).c_str(), qcommas(occurrences).c_str(),
          qcommas(facts.size()).c_str(), qcommas(ents.size()).c_str());
   printf("Precision: %s of the program's %s facts are stated in the text (%s). Provenance verified: %s (%s). Support: exact %s, within 10%% %s, within 2x %s, over the true count %s, median program/true %s.\n\n",
-         qcommas(stated).c_str(), qcommas(P.facts.size()).c_str(), qpct(stated, P.facts.size()).c_str(), qcommas(prov_ok).c_str(), qpct(prov_ok, P.facts.size()).c_str(),
+         qcommas(stated).c_str(), qcommas(P.stored).c_str(), qpct(stated, P.stored).c_str(), qcommas(prov_ok).c_str(), qpct(prov_ok, P.stored).c_str(),
          qpct(sup_exact, stated).c_str(), qpct(sup_10, stated).c_str(), qpct(sup_2x, stated).c_str(), qpct(sup_over, stated).c_str(), qnum(sup_median).c_str());
   printf("| times a fact is stated | distinct facts | kept | kept %% | statements | statements kept %% |\n|---|---|---|---|---|---|\n");
   for (auto& b : fb) printf("| %s | %s | %s | %s | %s | %s |\n", b.name, qcommas(b.distinct).c_str(), qcommas(b.kept).c_str(), qpct(b.kept, b.distinct).c_str(), qcommas(b.occ).c_str(), qpct(b.kept_occ, b.occ).c_str());
@@ -321,5 +361,60 @@ int main(int argc, char** argv) {
   printf("\n| pair linked by a fact stated N times | pairs | asked | connected | in one hop |\n|---|---|---|---|---|\n");
   for (auto& b : pb) printf("| %s | %s | %s | %s | %s |\n", b.name, qcommas(b.pop).c_str(), qcommas(b.asked).c_str(), qpct(b.found, b.asked).c_str(), qpct(b.one, b.asked).c_str());
   printf("\nstream %.1f s, ask %.1f s, all %.1f s, peak RSS %zu MB\n", t_stream, t_ask, now() - t0, rss_mb());
+  if (!samplesp.empty() && nsamples) {
+    // A random sample of the prose reader's stored facts and of the derived facts, each with the sentence(s) it was read from
+    // (the derived: its premises'), for judging by hand. The pages are streamed again (nothing analysed) to cut the spans.
+    std::vector<uint32_t> ps, ds;
+    for (uint32_t i = 0; i < P.stored; i++) if (sk::prose_fact(P, P.facts[i])) ps.push_back(i);
+    for (uint32_t i = (uint32_t)P.stored; i < P.facts.size(); i++) ds.push_back(i);
+    auto shuffle = [&](std::vector<uint32_t>& v) {
+      std::sort(v.begin(), v.end(), [&](uint32_t x, uint32_t y) { return mixh(P.facts[x].key ^ 0x5bd1e995) < mixh(P.facts[y].key ^ 0x5bd1e995); });
+      if (v.size() > nsamples) v.resize(nsamples);
+    };
+    shuffle(ps); shuffle(ds);
+    std::map<uint64_t, std::pair<uint32_t, std::string>> want;  // offset -> (length, words)
+    auto need = [&](uint32_t f) { if (f < P.stored) want[P.facts[f].off] = {P.facts[f].len, std::string()}; };
+    for (uint32_t f : ps) need(f);
+    for (uint32_t f : ds) { need(P.facts[f].from[0]); need(P.facts[f].from[1]); }
+    stream::Options o2 = so;
+    o2.skip = [](const std::string&, const std::string&) { return true; };
+    uint64_t at2 = 0;
+    stream::Ingest in2(o2, [&](const stream::Part& x) {
+      for (auto it = want.lower_bound(at2); it != want.end() && it->first < at2 + x.text.size(); ++it)
+        it->second.second = x.text.substr((size_t)(it->first - at2), it->second.first);
+      at2 += x.text.size();
+    });
+    for (const std::string& path : pages) {
+      FILE* f = fopen(path.c_str(), "rb");
+      if (!f) continue;
+      stream::Rows rd;
+      rd.on_begin = [&](long long i) { in2.begin("rows/" + std::to_string(i)); };
+      rd.on_text = [&](const char* q, size_t k) { in2.feed(q, k); };
+      rd.on_end = [&](long long, const std::string& m) { in2.end(m); };
+      char b[65536];
+      size_t k;
+      while ((k = fread(b, 1, sizeof b, f)) > 0) rd.feed(b, k);
+      fclose(f);
+      rd.finish();
+    }
+    in2.finish();
+    auto words = [&](uint32_t f) {
+      if (f >= P.stored) return std::string("(derived: ") + sk::render(P.names, P.facts[f].s) + ")";
+      std::string w = want[P.facts[f].off].second;
+      for (char& c : w) if (c == '\n' || c == '|') c = ' ';
+      return w;
+    };
+    std::string md = "# Stored prose facts (" + std::to_string(ps.size()) + " of " + std::to_string(P.rows) + " rows)\n\n| # | fact | sentence |\n|---|---|---|\n";
+    for (size_t i = 0; i < ps.size(); i++) md += "| " + std::to_string(i + 1) + " | " + sk::render(P.names, P.facts[ps[i]].s) + " | " + words(ps[i]) + " |\n";
+    md += "\n# Derived facts (" + std::to_string(ds.size()) + " of " + std::to_string(derived) + ")\n\n| # | derived | P | rule | premise 1 | premise 2 |\n|---|---|---|---|---|---|\n";
+    for (size_t i = 0; i < ds.size(); i++) {
+      const sk::PFact& d = P.facts[ds[i]];
+      const sk::Rule& r = P.rules[d.rule];
+      md += "| " + std::to_string(i + 1) + " | " + sk::render(P.names, d.s) + " | " + qnum(d.prob) + " | " + sk::rule_str(r) + " | " + sk::render(P.names, P.facts[d.from[0]].s) + ": " +
+            words(d.from[0]) + " | " + (r.kind == sk::RK_CHAIN ? sk::render(P.names, P.facts[d.from[1]].s) + ": " + words(d.from[1]) : std::string()) + " |\n";
+    }
+    FILE* f = fopen(samplesp.c_str(), "wb");
+    if (f) { fputs(md.c_str(), f); fclose(f); }
+  }
   return 0;
 }
