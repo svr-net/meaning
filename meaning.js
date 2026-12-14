@@ -1,29 +1,24 @@
-// Thin async wrapper over meaning-core (analyzer, reasoner and libgit2 git store, all C++ in one WebAssembly module): it only
-// moves strings and bytes across and keeps store calls in order. Used by index.html.
+// Thin async wrapper over meaning-core (analyzer, reasoner and the store, all C++ in one WebAssembly module): it only moves
+// strings and bytes across and keeps store calls in order. Used by index.html.
 // The threaded build (meaning-core.mjs) runs the engine's actor kernels on Web Workers over shared memory; where
 // SharedArrayBuffer is unavailable (a page that is not cross-origin isolated) the single-threaded build (meaning-core-st.mjs)
 // runs the same kernels on the calling thread. Results are identical either way.
 
-// Loads meaning-core (analyzer + libgit2 git store, one WebAssembly module). Returns { analyze, openStore, reason, reasonLoad, qpu }.
+// Loads meaning-core. Returns { analyze, openStore, reason, qpu }.
 //   analyze(text, ref) -> record (sync)
-//   openStore({ persist: 'auto' | null, files }) -> async git store, one synaptic program per branch (src/store.cpp): put(ref,
-//     source), ingest(docs, opts), get(ref), list(), log(ref), exportProgram(spec), importProgram(source), program(op,
-//     source), migrate(), exportFiles(), space(), keep(), close(). put analyses the source, compiles it into the branch's program and drops the
-//     text: it returns the version's id, or 'unchanged' when the source's SHA-1 is its latest version's; log lists a
-//     source's versions; get and list give each source's register (where it is, its SHA-1, what read it, its statement table; list without
-//     the table, with its number of versions).
-//   `files` ([{ path, data }] from exportFiles) seeds the repository, so it can be saved, restored or inspected with plain git.
+//   openStore({ persist: 'auto' | null, files }) -> the async store (src/store.cpp): a directory holding only .synprog files,
+//     one per branch, each a meaning sketch (src/sketch.cpp): the meaning of everything read into the branch in a thousandth of
+//     its bytes, as QPU circuits compiled ahead. put(ref, source) and ingest(docs, opts) stream text in part by part (nothing
+//     of it is kept); info(), ask(name), path(a, b), impact(name), findings(), entities(), disasm() load the branch's program
+//     and run it; exportProgram() -> its bytes, importProgram(source) adds one; verify() checks it whole. Branches are
+//     files: store.on(name) is the same API acting on one, store.branch(name, from), store.merge(name), store.branches(),
+//     store.deleteBranch(name).
+//   `files` ([{ path, data }] from exportFiles) seeds the store's directory.
 //   persist 'auto' keeps it in this browser: on disk in OPFS (the threaded build), else in IndexedDB; see openStore.
 //   forgetStorage(path) deletes what persist kept (both places); the page calls it before loading the engine.
-//   reasonLoad(store) -> the reasoner's knowledge from the branch's program (see below).
-// Counterfactuals are git branches: store.branch(name, from?) creates one (from HEAD, another branch, a version or a commit)
-//   and store.on(name) is the same store API acting on that branch (reasonLoad(view) loads its knowledge).
-//   store.whatIf(name) previews merging it into HEAD: the semantic diff, the violations it would add, the impact on what it
-//   touches and the sources both sides changed; the reasoner is left holding HEAD's knowledge with the counterfactual as its
-//   fork, so reason('fork.ask', ...) and the other fork ops explore it. store.merge(name, { force }) merges only when that
-//   preview is clean (or forced), compiling the branch's sources onto HEAD's program from their registers. store.branches()
-//   lists them, store.deleteBranch(name) removes one.
-// Async and streamable: put accepts a string, bytes, ReadableStream, or (async) iterable of chunks; list() and log() are async generators.
+//   reason(op, ...args): the session reasoner (src/reason.cpp) over what this page added to it, in memory; the store keeps
+//     none of it.
+// Async and streamable: put and ingest accept a string, bytes, ReadableStream, or (async) iterable of chunks.
 export async function loadMeaning(opts = {}) {
   const threads = typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
   // opts.suffix (e.g. '?v=<build>') is added to the module and wasm URLs; opts.module / opts.moduleSt replace the two builds.
@@ -42,15 +37,15 @@ export async function loadMeaning(opts = {}) {
     try { return JSON.parse(text(M._meaning_analyze(a, b))); } finally { M._free(a); M._free(b); }
   }
 
-  // Where the repository lives. persist 'auto' (or 'opfs' / 'idb'): kept in this browser across visits, by what the build has.
-  // The threaded build mounts the origin private file system (OPFS) at /opfs: the repository is files on disk and nothing of it
+  // Where the store lives. persist 'auto' (or 'opfs' / 'idb'): kept in this browser across visits, by what the build has.
+  // The threaded build mounts the origin private file system (OPFS) at /opfs: the store is files on disk and nothing of it
   // is held in memory. The single-threaded build keeps it in memory and saves it to IndexedDB after each write. persist null:
   // in memory only. store.saved says which ('opfs', 'idb' or null); store.note says why, when persistence was asked for and
   // OPFS could not be mounted (the store then lives in memory and is lost on reload).
   const isDir = mode => (mode & 0o170000) === 0o040000;
   const exists = p => { try { M.FS.stat(p); return true; } catch { return false; } };
   // A file written whole. Not FS.writeFile: under WasmFS it appends to a file that exists, and leaves an OPFS file locked, so
-  // git could not replace or remove it.
+  // it could not be replaced or removed.
   const writeAll = (p, data) => { const f = M.FS.open(p, 'w'); try { M.FS.write(f, data, 0, data.length, 0); } finally { M.FS.close(f); } };
   const mkdirp = p => { let at = ''; for (const part of p.split('/').filter(Boolean)) { at += '/' + part; if (!exists(at)) M.FS.mkdir(at); } };
   async function mountOpfs() {
@@ -66,45 +61,12 @@ export async function loadMeaning(opts = {}) {
       await new Promise(r => setTimeout(r, 20));
     }
   }
-  // A repository an earlier version of the page kept in IndexedDB (Emscripten's IDBFS: the database named after the mount
-  // point, object store FILE_DATA, one entry per file and directory keyed by its full path, a file's bytes in `contents`) is
-  // copied into OPFS once, one entry at a time, its .git/HEAD last (a copy cut short is made again next time). The IndexedDB
-  // copy is left as it was. Returns the number of files copied.
-  async function fromIdb(name, dir) {
-    if (typeof indexedDB === 'undefined') return 0;
-    const db = await new Promise(res => {
-      const r = indexedDB.open(name);
-      r.onupgradeneeded = () => r.transaction.abort();  // no such database: make none
-      r.onsuccess = () => res(r.result); r.onerror = () => res(null);
-      setTimeout(() => { res(null); r.onsuccess = () => r.result.close(); }, 5000);  // held up (another tab deleting it)
-    });
-    if (!db) return 0;
-    try {
-      if (!db.objectStoreNames.contains('FILE_DATA')) return 0;
-      const ask = fn => new Promise((res, rej) => { const r = fn(db.transaction('FILE_DATA', 'readonly').objectStore('FILE_DATA')); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-      const head = name + '/.git/HEAD', keys = (await ask(o => o.getAllKeys())).filter(k => typeof k === 'string' && k.startsWith(name + '/'));
-      if (!keys.includes(head)) return 0;
-      keys.sort((a, b) => (a === head) - (b === head) || (a < b ? -1 : a > b ? 1 : 0));
-      let n = 0;
-      for (const k of keys) {
-        const e = await ask(o => o.get(k)), full = dir + k.slice(name.length);
-        if (!e) continue;
-        if (isDir(e.mode)) { mkdirp(full); continue; }
-        mkdirp(full.slice(0, full.lastIndexOf('/')));
-        writeAll(full, e.contents instanceof Uint8Array ? e.contents : new Uint8Array(e.contents || [])); n++;
-      }
-      return n;
-    } finally { db.close(); }
-  }
-
-  const loaders = new WeakMap();  // store -> its reasonLoad (a store can only load the reasoner of its own module)
   async function openStore({ persist = null, files = null, path = '/repo' } = {}) {
-    let saved = null, note = '', dir = path, migrated = 0;
+    let saved = null, note = '', dir = path;
     if (persist && M._store_opfs_begin) {
       try {
         await mountOpfs();
         dir = '/opfs' + path; mkdirp(dir); saved = 'opfs';
-        if (!exists(dir + '/.git/HEAD')) migrated = await fromIdb(path, dir);
       } catch (e) { note = 'not saved: ' + (e && e.message || e); dir = path; }
     }
     if (saved !== 'opfs') {
@@ -121,7 +83,7 @@ export async function loadMeaning(opts = {}) {
     withStr(dir, p => check(M._store_open(p)));
     const sync = () => saved === 'idb' ? new Promise((res, rej) => M.FS.syncfs(false, e => e ? rej(e) : res())) : undefined;
 
-    // The wasm store has one global cursor, so operations are serialized.
+    // The wasm store has one current branch and one feed, so operations are serialized.
     let tail = Promise.resolve();
     const lock = () => { let release; const prev = tail; tail = new Promise(r => (release = r)); return prev.then(() => release); };
 
@@ -185,33 +147,32 @@ export async function loadMeaning(opts = {}) {
     // Feeds a program's bytes to the engine (store_import_begin, then store_put_chunk per piece).
     const feed = async source => { check(M._store_import_begin()); await pump(source, M._store_put_chunk); };
 
-    // Runs fn with the store acting on `branch` ("" = HEAD), under the lock.
+    // Runs fn with the store acting on `branch` ("" = main), under the lock.
     const on = async (branch, fn) => {
       const release = await lock();
       try { withStr(branch, p => check(M._store_use(p))); return await fn(); } finally { M._store_use(0); release(); }
     };
     const json = out => { if (out === null) throw new Error(text(M._store_error())); return JSON.parse(out); };
     const view = branch => ({
-      name: branch || null,  // the branch a view acts on (null: HEAD)
-      put: (ref, source) => on(branch, async () => {
+      name: branch || null,  // the branch a view acts on (null: main)
+      // One source streamed into the branch's meaning -> { ref, documents, parts, bytes, peak_held, commits, tracked, written,
+      // trust, program: its summary (bytes, text_bytes, ratio, facts, entities, sources, digest, ...) }.
+      put: (ref, source, { signal } = {}) => on(branch, async () => {
         withStr(ref, p => check(M._store_put_begin(p)));
-        await pump(source, M._store_put_chunk);
-        const out = text(M._store_put_end());
-        if (out === null) throw new Error(text(M._store_error()));
+        let failure = null;
+        try { await pump(source, M._store_put_chunk, signal); } catch (e) { failure = e; }
+        const out = text(M._store_put_end());  // what came before a failure is added and written
         await sync();
-        return out;
+        if (failure) throw failure;
+        return json(out);
       }),
-      // Streams documents into the branch part by part (src/stream.cpp cuts each at most maxSegment bytes, at the best
-      // boundary; src/store.cpp's StoreIngest compiles them): each part is a version of its own ref (the document's, or
-      // ref#pNNNNN when it was cut), compiled as a put of that part would be and then dropped, and the parts are committed
-      // together every commitBytes of text (64 MiB) and at the end, so a large file never sits whole in memory or makes a
-      // commit per part.
-      // docs: { ref, source, meta } or an (async) iterable of them; source as put takes it. Returns { documents, parts,
-      // stored, unchanged, bytes, commits (version ids), head, peak_held, max_segment, commit_bytes, parts_list: [{ part, ref,
-      // doc, index, base_offset, base_line, bytes, sha1, commit }] (the first 1000; listed) }. A source that fails part way
-      // leaves what came before it stored and committed, then throws; so does an aborted signal (opts.signal), with "stopped".
-      ingest: (docs, { maxSegment, batch, commitBytes, onProgress, signal } = {}) => on(branch, async () => {
-        withStr(JSON.stringify({ max_segment: maxSegment, batch, commit_bytes: commitBytes }), p => check(M._store_ingest_begin(p)));
+      // Documents streamed into the branch's meaning part by part (src/stream.cpp cuts each at most maxSegment bytes, at the
+      // best boundary): each part is analysed, added to the branch's sketch and let go; the branch's program is written every
+      // commitBytes of text (64 MiB) or a quarter more, and at the end. docs: { ref, source, meta } or an (async) iterable of
+      // them. Returns what put returns, for all of them. A source that fails part way leaves what came before it written,
+      // then throws; so does an aborted signal (opts.signal), with "stopped".
+      ingest: (docs, { maxSegment, batch, commitBytes, ratio, trackMax, onProgress, signal } = {}) => on(branch, async () => {
+        withStr(JSON.stringify({ max_segment: maxSegment, batch, commit_bytes: commitBytes, ratio, track_max: trackMax }), p => check(M._store_ingest_begin(p)));
         let documents = 0, bytes = 0, failure = null;
         try {
           for await (const d of typeof docs.ref === 'string' ? [docs] : docs) {
@@ -221,54 +182,40 @@ export async function loadMeaning(opts = {}) {
             if (onProgress) onProgress({ documents: ++documents, bytes, ref: d.ref });
           }
         } catch (e) { failure = e; }
-        // closing the last commit runs its reasoning in one call: say so, and let the page paint first
         if (onProgress) { onProgress({ documents, bytes, ref: '', finishing: true }); await new Promise(r => setTimeout(r, 30)); }
-        const out = text(M._store_ingest_end());  // what came before a failure is stored and committed
+        const out = text(M._store_ingest_end());
         await sync();
         if (failure) throw failure;
         return json(out);
       }),
-      // A source's latest register (with its statement table), or null.
-      get: ref => on(branch, () => { const o = withStr(ref, p => text(M._store_get(p))); return o === null ? null : JSON.parse(o); }),
-      // The branch's program (src/synaptic.cpp) as git holds it: exportProgram({ at, shard }) -> its envelope (at: a version or
-      // commit the branch reaches; its head by default; shard: which of its shard programs, needed when it has several). importProgram(source) takes a program (.synprog bytes, base64 or an
-      // envelope; string, bytes, stream or iterable, as put) onto the branch: an empty one, or one whose program it extends,
-      // each segment it lacks a commit -> { imported, unchanged, segments, commit, from }. program(op, source) reads one
-      // without storing it: 'inspect', 'run:<mode>', 'verify' (against the branch) or 'load' (the reasoner's resident program,
-      // for synprog.reason, .query, .cite and .fork).
-      exportProgram: (spec = {}) => on(branch, () => withStr(JSON.stringify(spec), p => json(text(M._store_synprog_export(p))))),
+      // The branch's program: { branch, exists, old_store, trust, program }.
+      info: () => on(branch, () => json(text(M._store_info()))),
+      // Reading it: each loads the program (once per version) and runs it.
+      ask: (name, { limit = 20 } = {}) => on(branch, () => withStr(name, p => json(text(M._store_ask(p, limit))))),
+      path: (a, b) => on(branch, () => withStr(a, p => withStr(b, q => json(text(M._store_path(p, q)))))),
+      impact: (name, { limit = 100 } = {}) => on(branch, () => withStr(name, p => json(text(M._store_impact(p, limit))))),
+      findings: ({ limit = 100 } = {}) => on(branch, () => json(text(M._store_findings(limit)))),
+      entities: ({ limit = 50 } = {}) => on(branch, () => json(text(M._store_entities(limit)))),
+      disasm: () => on(branch, () => { const o = text(M._store_disasm()); if (o === null) throw new Error(text(M._store_error())); return o; }),
+      verify: () => on(branch, () => json(text(M._store_verify()))),
+      // The branch's .synprog as stored (bytes); importProgram(source) adds one to the branch (or makes it the branch's).
+      exportProgram: () => on(branch, () => {
+        const p = M._store_export();
+        if (!p) throw new Error(text(M._store_error()));
+        return heap().slice(p, p + M._store_ret_len());
+      }),
       importProgram: source => on(branch, async () => { await feed(source); const r = json(text(M._store_import_end())); await sync(); return r; }),
-      program: (op, source) => on(branch, async () => { await feed(source); return withStr(op, p => json(text(M._store_synprog_read(p)))); }),
-      // A 1.x branch (its sources and records as files) compiled into a program, one commit per 1.x commit, whose versions
-      // keep the 1.x commits' ids -> { versions, commits, head, bytes, from }.
-      migrate: () => on(branch, async () => { const r = json(text(M._store_migrate())); await sync(); return r; }),
-      // The branch's chain checked whole (every run's link and signature, every shard's blobs against what the runs recorded):
-      // chain({ require_signed }) -> { ok, root, runs, chain_from, signed, unsigned, signers, shards, segments, problems }.
-      chain: (opts = {}) => on(branch, () => withStr(JSON.stringify(opts), p => json(text(M._store_chain_verify(p))))),
-      // Iterators hold the lock (and the branch) until they finish or are abandoned.
-      // list({ limit, onTotal }): the first `limit` sources by ref (0: all; only the shards holding them are read), and
-      // onTotal(n) is told how many the branch has.
-      async *list({ limit = 0, onTotal } = {}) {
-        const release = await lock();
-        try {
-          withStr(branch, p => check(M._store_use(p)));
-          const total = check(M._store_list_first(limit));
-          if (onTotal) onTotal(total);
-          for (let o; (o = text(M._store_next())) !== null;) { yield JSON.parse(o); await Promise.resolve(); }
-        } finally { M._store_use(0); release(); }
-      },
-      async *log(ref) {
-        const release = await lock();
-        try {
-          withStr(branch, p => check(M._store_use(p)));
-          withStr(ref, p => check(M._store_log_begin(p)));
-          for (let o; (o = text(M._store_next())) !== null;) { const [commit, time] = o.split(' '); yield { commit, time: +time }; await Promise.resolve(); }
-        } finally { M._store_use(0); release(); }
-      },
+      // A program read without storing it: op 'inspect' or 'verify' (JSON), 'disasm' (text).
+      program: (op, source) => on(branch, async () => {
+        await feed(source);
+        const o = withStr(op, p => text(M._store_synprog_read(p)));
+        if (o === null) throw new Error(text(M._store_error()));
+        return op === 'disasm' ? o : JSON.parse(o);
+      }),
     });
     const store = {
       ...view(''),
-      saved, note, migrated,
+      saved, note,
       // This page's storage as the browser counts it (OPFS and IndexedDB together): space() -> { usage, quota, persisted } in
       // bytes (quota: what the browser lets the page use, usage included), or null where the browser does not say. keep() asks
       // the browser to keep it (navigator.storage.persist: not deleted when the disk runs low) -> whether it will.
@@ -283,45 +230,32 @@ export async function loadMeaning(opts = {}) {
         if (!saved || !s || !s.persist) return false;
         try { return (s.persisted && await s.persisted()) || await s.persist(); } catch (e) { return false; }
       },
-      on: name => { const v = view(name); loaders.set(v, () => on(name, () => json(text(M._store_reason_load())))); return v; },
+      on: name => view(name),
       branches: () => on('', () => json(text(M._store_branches()))),
-      branch: (name, from = '') => on('', async () => {
-        const a = cstr(name), b = cstr(from);
-        try { const o = text(M._store_branch_create(a, b)); if (o === null) throw new Error(text(M._store_error())); await sync(); return o; }
-        finally { M._free(a); M._free(b); }
-      }),
+      branch: (name, from = '') => on('', async () => { const r = withStr(name, a => withStr(from, b => json(text(M._store_branch_create(a, b))))); await sync(); return r; }),
       deleteBranch: name => on('', async () => { withStr(name, p => check(M._store_branch_delete(p))); await sync(); }),
-      whatIf: name => on('', () => withStr(name, p => json(text(M._store_whatif(p))))),
-      // Signing: keygen() -> { seed, public } (the seed is secret); signWith(seed) signs the runs written from now on ('' stops);
-      // trust(keys) names the public keys (an array or a comma-separated string) whose signatures chain() and native images accept.
-      // The reasoner's window: reasonLoad holds the statement tables of the newest `bytes` of sources (0: all; 4 MiB in a tab);
-      // past it an entity question also reads the shards that name its entity, up to `statements` statements and `shards` shards.
-      window: (bytes, { statements = 0, shards = 0 } = {}) => M._store_window(bytes, statements, shards),
+      // Adds what branch `name` read since this one last took it -> { into, from, since_fork, program }.
+      merge: name => on('', async () => { const r = withStr(name, p => json(text(M._store_merge(p)))); await sync(); return r; }),
+      // Signing: keygen() -> { seed, public } (the seed is secret); signWith(seed) signs the versions written from now on ('' stops);
+      // trust(keys) names the public keys (an array or a comma-separated string) whose signatures info() and verify() call trusted.
       keygen: () => json(text(M._store_keygen())),
       signWith: (seed = '') => withStr(seed, p => check(M._store_sign_with(p))),
       trust: (keys = []) => withStr(Array.isArray(keys) ? keys.join(',') : keys, p => check(M._store_trust(p))),
-      merge: (name, { force = false } = {}) => on('', async () => {
-        const r = withStr(name, p => json(text(M._store_merge(p, force ? 1 : 0))));
-        if (r.merged) await sync();
-        return r;
-      }),
       async exportFiles() {
         const release = await lock();
         try {
-          const out = [], walk = (dir, rel) => {
-            for (const name of M.FS.readdir(dir)) {
+          const out = [], walk = (d, rel) => {
+            for (const name of M.FS.readdir(d)) {
               if (name === '.' || name === '..') continue;
-              const full = dir + '/' + name, r = rel ? rel + '/' + name : name;
+              const full = d + '/' + name, r = rel ? rel + '/' + name : name;
               if (isDir(M.FS.stat(full).mode)) walk(full, r); else out.push({ path: r, data: M.FS.readFile(full) });
             }
           };
           walk(dir, ''); return out;
         } finally { release(); }
       },
-      // closing writes the held compiler's image (src/store.cpp, tip_save), so IndexedDB is saved after it
       async close() { const release = await lock(); try { M._store_close(); await sync(); } finally { release(); } },
     };
-    loaders.set(store, () => on('', () => json(text(M._store_reason_load()))));
     return store;
   }
   // Reasoning lives in C++ (src/reason.cpp); this forwards op + tab-separated args and parses the JSON that comes back.
@@ -349,15 +283,6 @@ export async function loadMeaning(opts = {}) {
     const r = call(op + '.compact', args);
     return r.hops ? expand(r) : r;  // an error object passes through as it is
   };
-  // Replace the reasoner's knowledge with a git store's: every version's statement table in the branch's program, oldest
-  // first, each with its version and time (as the session that stored them would have added them), current knowledge being
-  // each source's latest. So history, introduced and "what changed" survive a reload. Returns stats. The store must come
-  // from this module.
-  async function reasonLoad(store) {
-    const load = loaders.get(store);
-    if (!load) throw new Error('reasonLoad: the store was not opened by this module');
-    return load();
-  }
   // The QPU simulator's WebGPU side (src/qpu.cpp makes the kernel, the plan and the checks; qpu.js runs them on a device):
   //   qpu.wgsl() -> the kernel source; qpu.plan(spec) -> the encoded plan (bytes) for a spec, or null when it is not valid;
   //   qpu.check(spec, amplitudes, ms) -> the GPU's result checked against the f64 reference, the analytic result and the
@@ -382,7 +307,7 @@ export async function loadMeaning(opts = {}) {
       },
     },
   };
-  return { analyze, openStore, reason, reasonLoad, qpu };
+  return { analyze, openStore, reason, qpu };
 }
 
 // Deletes what openStore({ persist, path }) kept in this browser: the OPFS directory and the IndexedDB database. Call it before

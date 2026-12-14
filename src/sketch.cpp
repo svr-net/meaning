@@ -24,8 +24,9 @@
 //
 // Wire format (little endian)
 //   header   "SYNP", 8, profile 3, flags (1: deflate; 2: signed), 0, CRC-32 of those 8
-//   frame    body length, payload length (LEB128), the payload (the body, DEFLATE when flag 1), SHA-256 of the header and
-//            body; when signed, then the signer's Ed25519 public key (32 bytes) and its signature of that digest (64)
+//   frame    body length, payload length (LEB128), the payload (the body, DEFLATE when flag 1), the SHA-256 of every byte
+//            before it (header, lengths, payload: a change to any stored byte is found); when signed, then the signer's
+//            Ed25519 public key (32 bytes) and its signature of that digest (64)
 //   body     totals (LEB128: text bytes, documents, parts, statements, facts observed, the table's floor, the analyzer
 //            version, the part size, facts, entities, sources), the ingest chain (SHA-256 folded over every part's SHA-1 in
 //            the order read), the previous program's digest (zero for the first), then the columns, each its length then
@@ -301,19 +302,19 @@ bool read(const std::string& w, Program& p, std::string& why) {
   rec::In in(w, 12);
   const uint64_t blen = in.u(), plen = in.u();
   if (!in.ok || plen > w.size() - in.i || w.size() - in.i - plen != trailer) { why = "truncated or trailing bytes"; return false; }
+  const size_t at = in.i + plen;
+  p.digest = w.substr(at, 32);
+  if (crypto::sha256(w.substr(0, at)) != p.digest) { why = "digest mismatch: the program was changed"; return false; }
+  if (flags & F_SIGNED) {
+    p.signer = w.substr(at + 32, 32);
+    if (!crypto::ed25519_verify(p.signer, p.digest, w.substr(at + 64, 64))) { why = "bad signature"; return false; }
+  }
   const std::string payload = w.substr(in.i, plen);
   std::string body;
   if (flags & F_DEFLATE) {
     if (blen > (1ull << 32) || !mm::z::inflate(payload, body, blen, why)) { why = "bad payload: " + why; return false; }
   } else body = payload;
   if (body.size() != blen) { why = "body length mismatch"; return false; }
-  const size_t at = in.i + plen;
-  p.digest = w.substr(at, 32);
-  if (crypto::sha256(w.substr(0, 12) + body) != p.digest) { why = "digest mismatch: the program was changed"; return false; }
-  if (flags & F_SIGNED) {
-    p.signer = w.substr(at + 32, 32);
-    if (!crypto::ed25519_verify(p.signer, p.digest, w.substr(at + 64, 64))) { why = "bad signature"; return false; }
-  }
   p.wire = w.size(); p.body = body.size();
   rec::In b(body);
   p.t.bytes = b.u(); p.t.docs = b.u(); p.t.parts = b.u(); p.t.stmts = b.u(); p.t.observed = b.u(); p.t.floor = b.u();
@@ -393,14 +394,20 @@ class Sketch {
     return true;
   }
   // Another program's facts added to these (a branch merged, a program imported): supports add up, and the totals; the
-  // ingest chain becomes the SHA-256 of both chains.
-  bool merge(const std::string& wire, std::string& why) {
-    Program p;
+  // ingest chain becomes the SHA-256 of both chains. base: the program both grew from (a branch's fork point), or empty: only
+  // what the other program read since then is added (its supports and totals less the base's).
+  bool merge(const std::string& wire, std::string& why, const std::string& base_wire = "") {
+    Program p, b;
     if (!read(wire, p, why)) return false;
-    t_.bytes += p.t.bytes; t_.docs += p.t.docs; t_.parts += p.t.parts; t_.stmts += p.t.stmts; t_.observed += p.t.observed;
+    if (!base_wire.empty() && !read(base_wire, b, why)) { why = "the fork point: " + why; return false; }
+    auto less = [](uint64_t x, uint64_t y) { return x > y ? x - y : 0; };
+    t_.bytes += less(p.t.bytes, b.t.bytes); t_.docs += less(p.t.docs, b.t.docs); t_.parts += less(p.t.parts, b.t.parts);
+    t_.stmts += less(p.t.stmts, b.t.stmts); t_.observed += less(p.t.observed, b.t.observed);
     t_.floor = std::max(t_.floor, p.t.floor);
     chain_ = crypto::sha256(chain_ + p.chain);
-    add(p);
+    std::unordered_map<uint64_t, uint64_t> had;
+    for (auto& x : b.facts) had[b.key(x)] += count_of(x.amp);
+    add(p, had.empty() ? nullptr : &had);
     return true;
   }
 
@@ -474,6 +481,11 @@ class Sketch {
     last_k_ = lo;
     return best;
   }
+  // A program this sketch wrote was stored: the next one it writes names that one's digest as its previous.
+  void stored(const std::string& wire) {
+    const size_t trailer = 32 + (wire.size() > 6 && ((uint8_t)wire[6] & F_SIGNED) ? 96 : 0);
+    if (wire.size() >= 12 + trailer) prev_ = wire.substr(wire.size() - trailer, 32);
+  }
   const Totals& totals() const { return t_; }
   size_t tracked() const { return facts_.size(); }
   size_t written() const { return last_k_; }
@@ -495,7 +507,7 @@ class Sketch {
 
   size_t cap() const {
     const uint64_t c = t_.bytes / (o_.bytes_per_track ? o_.bytes_per_track : 1);
-    return (size_t)std::max<uint64_t>(o_.track_min, std::min<uint64_t>(o_.track_max, c));
+    return (size_t)std::min<uint64_t>(o_.track_max, std::max<uint64_t>(o_.track_min, c));  // track_max is a ceiling
   }
   uint32_t ent_slot(uint64_t key, const std::string& name, uint8_t type) {
     auto it = ent_idx_.find(key);
@@ -540,7 +552,8 @@ class Sketch {
     facts_.push_back(f);
     if (facts_.size() >= 2 * cap()) prune(cap());
   }
-  void add(const Program& p) {
+  // A program's facts added; `had`: supports to take off each (by key) first, facts left with none skipped.
+  void add(const Program& p, const std::unordered_map<uint64_t, uint64_t>* had = nullptr) {
     std::vector<uint32_t> eslot(p.names.size()), sslot(p.sha1.size());
     for (size_t i = 0; i < p.names.size(); i++) eslot[i] = ent_slot(ent_key(p.names[i]), p.names[i], p.types[i]);
     for (size_t i = 0; i < p.sha1.size(); i++) sslot[i] = src_slot(p.sha1[i]);
@@ -552,6 +565,11 @@ class Sketch {
       f.src = sslot[x.src];
       f.n = count_of(x.amp); f.err = 0;
       f.key = p.key(x);
+      if (had) {
+        const auto h = had->find(f.key);
+        if (h != had->end()) f.n = f.n > h->second ? f.n - h->second : 0;
+        if (!f.n) continue;
+      }
       auto it = idx_.find(f.key);
       if (it != idx_.end()) { facts_[it->second].n += f.n; continue; }
       for (int k = 0; k < f.ne; k++) ents_[f.ent[k]].refs++;
@@ -643,7 +661,7 @@ class Sketch {
     o.b = h;
     o.u(b.b.size()); o.u(payload.size());
     o.b += payload;
-    const std::string digest = crypto::sha256(h + b.b);
+    const std::string digest = crypto::sha256(o.b);  // of every byte stored before it
     o.b += digest;
     if (flags & F_SIGNED) { o.b += crypto::ed25519_public(seed); o.b += crypto::ed25519_sign(seed, digest); }
     return o.b;
