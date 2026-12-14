@@ -1206,9 +1206,12 @@ class Reader {
         int stop = k + 1;
         std::vector<NP> ys = objects(ts, k + 1, end, &stop);
         const std::string& h = o.head;
-        kind_ = h == "type" || h == "kind" || h == "form" || h == "sort" || h == "species" || h == "variety" || h == "class" || h == "genus" || h == "subspecies";
+        // a taxonomy: "a type of Y", "a species of Y", Y one common noun ("a kind of cognitive machine", "a type of Jesus Christ"
+        // and "a form of" are as often figures of speech)
+        const bool taxon = h == "type" || h == "kind" || h == "sort" || h == "species" || h == "variety" || h == "class" || h == "genus" || h == "subspecies";
         for (auto& y : ys) {
           if (!good_object(ts, y, end)) continue;
+          kind_ = taxon && y.ntype == N_CONCEPT && y.name.find(' ') == std::string::npos;
           if (nr->second->rev) emit(name_arg(y), nr->second->rel, s, neg, hedged, when);
           else emit(s, nr->second->rel, name_arg(y), neg, hedged, when);
         }
@@ -1343,7 +1346,7 @@ class Reader {
         weak_ = false;
         continue;
       }
-      weak_ = lemma == "include" || lemma == "belong";  // "belongs to": a part, a member or a possession
+      weak_ = lemma == "include" || lemma == "belong" || lemma == "own";  // "belongs to", "owns": a part, a member or a possession
       if (rev) emit(oa, rel, s, neg, hedged, w2); else emit(s, rel, oa, neg, hedged, w2);
       weak_ = false;
     }

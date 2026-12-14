@@ -3,12 +3,12 @@
 //
 // What it keeps. Two readers feed it. The prose reader (src/prose.cpp) reads each sentence as facts: a relation between two
 // names (is_a, part_of, located_in, capital_of, born_in, ...), negated or hedged as the sentence says, a definite description
-// ("the king") marked as one, a taxonomy ("X is a type of Y") marked as a kind's statement, what "includes" or "belongs to"
-// names marked as weak. The analyzer reads each statement as a typed fact: its section, modality, negation, status, confidence,
-// the entities it names, every figure it states (value, unit, comparator, attribute, statistic), its relations, scope, people,
-// standards, budget, trade-off and evidence. Every closed value is a code of the engine's compiled-in vocabulary (kVocab,
-// units()); entities, regions, clients, dates, workspaces and standards are names. No text is kept: no words, no word codes, no
-// sentence or wording hashes.
+// ("the king") marked as one, a taxonomy ("X is a type of Y") marked as a kind's statement, what "includes", "belongs to" or
+// "owns" names marked as weak. The analyzer reads each statement as a typed fact: its section, modality, negation, status,
+// confidence, the entities it names, every figure it states (value, unit, comparator, attribute, statistic), its relations,
+// scope, people, standards, budget, trade-off and evidence. Every closed value is a code of the engine's compiled-in vocabulary
+// (kVocab, units()); entities, regions, clients, dates, workspaces and standards are names. No text is kept: no words, no word
+// codes, no sentence or wording hashes.
 //
 // Identity and support. Two statements with the same fields are one fact. Facts are counted in a bounded table (heavy hitters:
 // a fact first seen when the table is full enters with the table's floor as its count and as its error, so a fact seen more
