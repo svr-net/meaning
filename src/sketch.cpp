@@ -774,7 +774,6 @@ uint8_t row_flags(const St& s) {
 struct RuleDef { uint8_t kind; const char *a, *b, *c; uint8_t mid; };
 const RuleDef kRuleDefs[] = {
     {RK_CHAIN, "is_a", "is_a", "is_a", 2},
-    {RK_CHAIN, "part_of", "part_of", "part_of", 1},
     {RK_CHAIN, "located_in", "located_in", "located_in", 1},
     {RK_CHAIN, "part_of", "located_in", "located_in", 1},
     {RK_ONE, "capital_of", "", "located_in", 0},
