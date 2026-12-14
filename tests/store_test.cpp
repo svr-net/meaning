@@ -2594,6 +2594,91 @@ TEST("store: window: past the window reasonLoad holds the newest runs' tables; t
   rm(d);
 }
 
+// The specification (the user's instructions): the store holds only .synprog as QPU circuits; no text in any form (no words,
+// no word codes, no sentence hashes, no wording hashes), provenance being the source's SHA-1 and the exact position; and far
+// smaller than the text. These two tests check the program a store of every document compiles, decoded in full (what a
+// reader can rebuild from it counts as held).
+namespace spec {
+std::string fresh_program(std::string& text) {
+  const std::string d = tmp("meaning-spec-");
+  OK(open(d), err());
+  text.clear();
+  for (auto& doc : DOCS()) { OK(is_id(put(doc.first, doc.second)), doc.first); text += doc.second; text += '\n'; }
+  const std::string wire = program();
+  close();
+  rm(d);
+  return wire;
+}
+// The words of the entities the program names: the meaning's own names, the only words it may hold.
+std::set<std::string> entity_words(const std::string& syna) {
+  std::set<std::string> w;
+  for (const char* key : {"GROUP_INIT entity \"", "\"name\":\"", "\"subject\":\"", "\"object\":\""}) {
+    for (size_t at = syna.find(key); at != std::string::npos; at = syna.find(key, at + 1)) {
+      const size_t a = at + strlen(key), b = syna.find('"', a);
+      if (b == std::string::npos) break;
+      for (auto& x : words(syna.substr(a, b - a))) w.insert(x);
+    }
+  }
+  return w;
+}
+}  // namespace spec
+TEST("spec: no text in any form: the program holds no source word, no word code, no sentence or wording hash and no run of the source's words, only its entities' names") {
+  std::string text;
+  const std::string wire = spec::fresh_program(text);
+  std::string syna, why;
+  OK(syn::disassemble(wire, syna, why), why);
+  const std::set<std::string> names = spec::entity_words(syna);
+  const std::vector<std::string> src = words(text);
+  // word codes: any width the engine hashes words to (12 and 16 hex digits)
+  std::set<std::string> codes_found;
+  std::set<std::string> seen;
+  for (auto& w : src) {
+    if (w.size() < 2 || names.count(w) || !seen.insert(w).second) continue;
+    const std::string h = word_hash(w);
+    if (syna.find(h) != std::string::npos || syna.find(h.substr(0, 12)) != std::string::npos) codes_found.insert(w);
+  }
+  std::string ex;
+  for (auto& w : codes_found) { if (ex.size() > 200) break; ex += w + " "; }
+  EQN(codes_found.size(), 0, "source words whose codes the program holds, e.g. " + ex);
+  // runs of three of the source's words, not all of them an entity's name
+  const std::vector<std::string> held = words(syna);
+  std::set<std::string> grams;
+  for (size_t i = 0; i + 2 < held.size(); i++) grams.insert(held[i] + " " + held[i + 1] + " " + held[i + 2]);
+  std::set<std::string> runs;
+  for (size_t i = 0; i + 2 < src.size(); i++) {
+    if (names.count(src[i]) && names.count(src[i + 1]) && names.count(src[i + 2])) continue;
+    const std::string g = src[i] + " " + src[i + 1] + " " + src[i + 2];
+    if (grams.count(g)) runs.insert(g);
+  }
+  ex.clear();
+  for (auto& g : runs) { if (ex.size() > 200) break; ex += "\"" + g + "\" "; }
+  EQN(runs.size(), 0, "runs of the source's words the program holds, e.g. " + ex);
+  // sentence and wording hashes: a hash of a sentence's own text ("id", witnesses) or of its wording ("#" token)
+  size_t wording = 0;
+  for (size_t at = syna.find("\"#"); at != std::string::npos; at = syna.find("\"#", at + 1)) {
+    size_t n = 0;
+    while (at + 2 + n < syna.size() && isxdigit((unsigned char)syna[at + 2 + n])) n++;
+    wording += (n == 12 || n == 16) && syna[at + 2 + n] == '"';
+  }
+  EQN(wording, 0, "wording hashes the program holds");
+  size_t sentence = 0;
+  for (size_t at = syna.find("WITNESS_APPEND "); at != std::string::npos; at = syna.find("WITNESS_APPEND ", at + 1)) {
+    const size_t q = syna.find('"', at), e = syna.find('\n', at);
+    if (q != std::string::npos && q < e && e - q > 17 && std::all_of(syna.begin() + q + 1, syna.begin() + q + 17, [](char c) { return isxdigit((unsigned char)c) != 0; })) sentence++;
+  }
+  EQN(sentence, 0, "sentence hashes the program holds");
+  printf("# spec: %zu source words, %zu entity words; word codes held %zu, runs held %zu, wording hashes %zu, sentence hashes %zu\n",
+         seen.size(), names.size(), codes_found.size(), runs.size(), wording, sentence);
+}
+TEST("spec: far smaller than the text: the program is smaller than its documents' text deflated") {
+  std::string text;
+  const std::string wire = spec::fresh_program(text);
+  const size_t z = mm::z::deflate(text).size();
+  printf("# spec: text %zu B, deflated %zu B, program %zu B (%.2f of the text, %.2f of it deflated)\n", text.size(), z, wire.size(),
+         (double)wire.size() / (double)text.size(), (double)wire.size() / (double)z);
+  OK(wire.size() < z, std::to_string(wire.size()) + " B of program for " + std::to_string(z) + " B of deflated text");
+}
+
 }  // namespace store_test
 
 int main(int argc, char** argv) { return check::main(argc, argv, "store"); }
