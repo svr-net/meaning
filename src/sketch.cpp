@@ -774,7 +774,7 @@ uint8_t row_flags(const St& s) {
 struct RuleDef { uint8_t kind; const char *a, *b, *c; uint8_t mid; };
 const RuleDef kRuleDefs[] = {
     {RK_CHAIN, "is_a", "is_a", "is_a", 2},
-    {RK_CHAIN, "part_of", "part_of", "part_of", 0},
+    {RK_CHAIN, "part_of", "part_of", "part_of", 1},
     {RK_CHAIN, "located_in", "located_in", "located_in", 1},
     {RK_CHAIN, "part_of", "located_in", "located_in", 1},
     {RK_ONE, "capital_of", "", "located_in", 0},
@@ -1788,7 +1788,7 @@ std::string fact_json(const Program& p, const PFact& f, double prob) {
        ",\"versions\":" + std::to_string(f.wit.size()) + "}";
   return o;
 }
-// A fact's circuit as the reasoner cites a statement (src/qreason.cpp cite_fact): the circuit, its source part's SHA-1, its
+// A fact's circuit as the reasoner cites a statement (src/qreason.cpp cite_fact): the circuit, its source's SHA-1, its
 // section, its line, offset and length in its document, and its figures as bounds (with each value in its base unit). The
 // fact's identity is the statement's: the citation states the statement exactly (verified).
 std::string circuit_cite(const Program& p, uint32_t i, const std::string& program) {

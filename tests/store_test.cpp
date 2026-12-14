@@ -1,9 +1,9 @@
 // The store suite: the store (src/store.cpp) is a directory that holds only .synprog files, one per branch, each a meaning
 // sketch (src/sketch.cpp). These tests call its C API exactly as the wasm wrapper (meaning.js) calls it, and meaning-cli as a
-// shell would, and check the specification (CLAUDE.md): one output, the program, compiled ahead so a read loads it and runs
-// it; no text in any form, only entities' names, provenance being each source part's SHA-1; at most a thousandth of the text
-// (4 KiB below 4 MB); incremental without limits, in bounded memory. Uses the FineWeb-Edu documents in tests/data plus
-// built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
+// shell would, and check the specification (CLAUDE.md): one output, the program, compiled ahead so a read loads it and runs it;
+// no text in any form, only entities' names, provenance being the SHA-1 of the text an ingest read, and where in it; at most a
+// thousandth of the text (4 KiB below 4 MB); incremental without limits, in bounded memory. Uses the FineWeb-Edu documents in
+// tests/data plus built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
 #define MEANING_CLI_NO_MAIN
 #include "../src/cli.cpp"
 #include "check.hpp"

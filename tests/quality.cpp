@@ -7,7 +7,8 @@
 //   - the program: sk::Sketch with its default options (1/1000 of the text), the code `meaning-cli sketch build --rows` runs,
 //     so the program written to --out is that command's program for the same pages, byte for byte (its digest is printed);
 //   - the reference: every statement the program would read, by the same fact identity (sk::st_key over the names' keys),
-//     counted exactly, with the entities it names, and where each was read (the part's SHA-1, offset, length and line).
+//     counted exactly, with the entities it names, and where each was read (the SHA-1 of the text the session read, the offset,
+//     length and line).
 // Then the program is read back (sk::read) and compared with the reference:
 //   precision   every fact the program holds: does the text state it, and how close is its support to the exact count;
 //   provenance  every fact's source (part SHA-1, offset, length, line): is that statement read there;
