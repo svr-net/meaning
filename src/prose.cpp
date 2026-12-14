@@ -106,7 +106,7 @@ struct Fact {
   Arg s, o;
   uint16_t rel = R_NONE;
   bool neg = false, hedged = false;
-  bool kind = false;               // is_a said of a kind: "a type of", or "Xs are Ys" / "An X is a Y" (a premise a rule may chain through)
+  bool kind = false;               // is_a said as a taxonomy: "a type of", "a species of" (a premise a rule may chain through)
   bool weak = false;               // read from "include", which says a kind or a part: no premise for a rule
   int32_t year = 0;                // when the fact happened, when said ("in 1876"); 0: not said
   uint32_t count = 0;              // "has four chambers": 4
@@ -446,6 +446,10 @@ std::vector<Tok> tokenize(const std::string& s) {
       }
       const unsigned char d = (unsigned char)s[j];
       if (!word_byte(d)) break;
+      // a span of two years ("1867-1934") is three tokens
+      if (d == '-' && j - i == 4 && j + 5 <= s.size() && std::all_of(s.begin() + i, s.begin() + j, [](char x) { return isdigit((unsigned char)x); }) &&
+          std::all_of(s.begin() + j + 1, s.begin() + j + 5, [](char x) { return isdigit((unsigned char)x); }) && (j + 5 == s.size() || !isalnum((unsigned char)s[j + 5])))
+        break;
       // , . / & inside a word only between digits or letters ("1,234", "U.S.", "km/h", "AT&T")
       if (d == ',' || d == '.' || d == '/' || d == '&') {
         const bool next = j + 1 < s.size() && isalnum((unsigned char)s[j + 1]);
@@ -1216,11 +1220,9 @@ class Reader {
     if (k + 1 < end && (ts[k].lo == "and" || ts[k].lo == "or") && ts[k + 1].t == T_WORD && !ts[k + 1].cap) return;
     if (snp.ntype == N_CONCEPT && o.head == snp.head) return;  // "prices are net prices": a narrowing, not a kind
     if (snp.ntype == N_CONCEPT && snp.plural != o.plural && !one_of && !(o.det == "a" || o.det == "an")) return;
-    // a kind's statement: "Plants are complex organisms", "A snare is a trap", "All humans are sinners"
-    kind_ = snp.ntype == N_CONCEPT && !one_of && !hedged &&
-            ((snp.plural && snp.det.empty()) || snp.det == "a" || snp.det == "an" || snp.det == "all" || snp.det == "every" || snp.det == "each");
+    // "Plants are complex organisms", "Laws are vehicles": said of a kind, but as often a figure of speech as a taxonomy
+    // (measured on FineWeb-Edu, chains through them were mostly wrong), so not marked a kind's statement: only "a type of" is.
     emit(s, R_IS_A, name_arg(o), neg, hedged, when);
-    kind_ = false;
     // "a city in Missouri", "a river in Africa": located_in
     if (k + 1 < end && (ts[k].lo == "in" || ts[k].lo == "on") && s.ntype == N_PROPER && place_head(o.head)) {
       NP pl = noun_phrase(ts, k + 1, end);
@@ -1341,7 +1343,7 @@ class Reader {
         weak_ = false;
         continue;
       }
-      weak_ = lemma == "include";
+      weak_ = lemma == "include" || lemma == "belong";  // "belongs to": a part, a member or a possession
       if (rev) emit(oa, rel, s, neg, hedged, w2); else emit(s, rel, oa, neg, hedged, w2);
       weak_ = false;
     }

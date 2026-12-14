@@ -3,12 +3,12 @@
 //
 // What it keeps. Two readers feed it. The prose reader (src/prose.cpp) reads each sentence as facts: a relation between two
 // names (is_a, part_of, located_in, capital_of, born_in, ...), negated or hedged as the sentence says, a definite description
-// ("the king") marked as one, a kind's statement ("lions are cats") marked as one, what "includes" names marked as weak. The
-// analyzer reads each statement as a typed fact: its section, modality, negation, status, confidence, the entities it names,
-// every figure it states (value, unit, comparator, attribute, statistic), its relations, scope, people, standards, budget,
-// trade-off and evidence. Every closed value is a code of the engine's compiled-in vocabulary (kVocab, units()); entities,
-// regions, clients, dates, workspaces and standards are names. No text is kept: no words, no word codes, no sentence or
-// wording hashes.
+// ("the king") marked as one, a taxonomy ("X is a type of Y") marked as a kind's statement, what "includes" or "belongs to"
+// names marked as weak. The analyzer reads each statement as a typed fact: its section, modality, negation, status, confidence,
+// the entities it names, every figure it states (value, unit, comparator, attribute, statistic), its relations, scope, people,
+// standards, budget, trade-off and evidence. Every closed value is a code of the engine's compiled-in vocabulary (kVocab,
+// units()); entities, regions, clients, dates, workspaces and standards are names. No text is kept: no words, no word codes, no
+// sentence or wording hashes.
 //
 // Identity and support. Two statements with the same fields are one fact. Facts are counted in a bounded table (heavy hitters:
 // a fact first seen when the table is full enters with the table's floor as its count and as its error, so a fact seen more
@@ -282,7 +282,7 @@ struct Td { std::vector<Val> opts, affects; Val fid = 0, basis = 0, inter = 0; }
 struct Ev { Val kind = 0, claim = 0; uint32_t name = 0; };  // name: ref + 1, 0 none
 enum : uint8_t { FL_REVIEW = 1, FL_UPD = 2, FL_SKNEG = 4, FL_PROSE = 8, FL_DEF = 16, FL_KIND = 32, FL_WEAK = 64 };  // flags; touch bits are kept apart.
 // FL_PROSE: read by the prose reader. FL_DEF: one of its names is a definite description ("the plant"): true of what the text
-// means there, no premise for a rule. FL_KIND: an is_a said of a kind ("a type of", "Xs are Ys"). FL_WEAK: read from "include",
+// means there, no premise for a rule. FL_KIND: an is_a said as a taxonomy ("a type of", "a species of"). FL_WEAK: read from "include",
 // which says a kind or a part: no premise for a rule.
 struct St {
   uint8_t sec = 1, flags = 0, touch = 0, conf = 80;  // sec: 0 removed, 1 claim, 2 decision, 3 caveat; touch: bits of kMatch
@@ -695,7 +695,7 @@ struct PSrc { std::string sha1; uint64_t bytes = 0; };
 // by RY to its probability; the conclusion's probability is what the circuit leaves on its qubit. "or" joins two derivations
 // of one fact (De Morgan: X, CCX, X).
 // mid 1: the name between the premises (y) must be a proper name (a place: a chain of places goes through named ones);
-// mid 2: the second premise must be said of a kind (FL_KIND: "a type of", "Xs are Ys").
+// mid 2: the second premise must be said as a taxonomy (FL_KIND: "a type of", "a species of").
 struct Rule { uint8_t kind = 0; uint32_t a = 0, b = 0, c = 0; uint8_t mid = 0; std::vector<qpu::Gate> g; int n = 0; };
 enum : uint8_t { RK_ONE = 1, RK_CHAIN = 2, RK_OR = 3 };
 struct Program {
