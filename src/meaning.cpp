@@ -1902,6 +1902,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 #include "synaptic.cpp"
 #include "stream.cpp"
 #include "image.cpp"
+#include "sketch.cpp"
 
 extern "C" {
 static std::string g_out;

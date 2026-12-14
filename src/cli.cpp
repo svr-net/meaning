@@ -86,7 +86,11 @@ const char* kUsage =
     "          synprog syn [--ref REF] [--all] FILE [OUT]\n"
     "          synprog run MODE [--max-pipeline-bytes N] FILE | synprog parity FILE | synprog demo | synprog stress [ENTITIES]\n"
     "          synprog codecs [demo|stress [ENTITIES]] [--no-runs] [--variants A,B]\n"
-    "          ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N] [FILE...|-]\n";
+    "          ingest [--store] [--commit-bytes N] [--shard-bytes N] [--index FILE] [--rows] [--ref R] [--max-segment N] [--batch N] [FILE...|-]\n"
+    "          sketch build --out FILE [--from FILE] [--sign KEY] [--ratio N] [--track-max N] [--rows] [--max-segment N] [--batch N] [FILE...|-]\n"
+    "          sketch show FILE | sketch verify FILE | sketch disasm FILE | sketch ask FILE NAME [--limit N] | sketch path FILE A B\n"
+    "          sketch impact FILE NAME | sketch findings FILE | sketch entities FILE [N] | sketch merge OUT A B\n"
+    "          sketch locate FILE FACT [--rows] SOURCE...\n";
 
 bool read_file(const std::string& path, std::string& out) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -488,6 +492,159 @@ int ingest(const std::vector<std::string>& a, const std::string& repo, const std
   return 0;
 }
 
+// `meaning-cli sketch ...`: the meaning sketch (src/sketch.cpp), a corpus's meaning in a thousandth of its bytes. build streams
+// its inputs (nothing held whole), analyses them part by part and writes one .synprog; --from continues from one written
+// before (its facts, totals and chain), so a corpus can be added to without limit.
+int sketch(const std::vector<std::string>& a, std::string& out, std::string& err) {
+  const std::string sub = a.empty() ? "" : a[0];
+  auto load = [&](const std::string& path, sk::Program& p) {
+    std::string w, why;
+    if (!read_file(path, w)) { err = "cannot read " + path; return false; }
+    if (!sk::read(w, p, why)) { err = path + ": " + why; return false; }
+    return true;
+  };
+  if (sub == "build") {
+    stream::Options o;
+    sk::Options so;
+    std::string outp, from, sign;
+    bool rows = false;
+    std::vector<std::string> inputs;
+    for (size_t i = 1; i < a.size(); i++) {
+      const std::string& f = a[i];
+      const bool more = i + 1 < a.size();
+      if (f == "--rows") rows = true;
+      else if (f == "--out" && more) outp = a[++i];
+      else if (f == "--from" && more) from = a[++i];
+      else if (f == "--sign" && more) sign = a[++i];
+      else if (f == "--ratio" && more) so.ratio = (uint64_t)atoll(a[++i].c_str());
+      else if (f == "--track-max" && more) so.track_max = (size_t)atoll(a[++i].c_str());
+      else if (f == "--max-segment" && more) o.max_segment = (size_t)atoll(a[++i].c_str());
+      else if (f == "--batch" && more) o.batch = (size_t)atoll(a[++i].c_str());
+      else if (f.size() > 1 && f[0] == '-' && f != "-") { err = "bad sketch option " + f + "\n" + kUsage; return 2; }
+      else inputs.push_back(f);
+    }
+    if (outp.empty()) { err = "sketch build: --out FILE is required\n" + std::string(kUsage); return 2; }
+    so.part_size = std::max<size_t>(o.max_segment, 64);
+    std::string seed;
+    if (!sign.empty()) {
+      std::string hex;
+      if (!read_file(sign, hex)) { err = "cannot read the key " + sign; return 1; }
+      while (!hex.empty() && isspace((unsigned char)hex.back())) hex.pop_back();
+      seed = sk::unhex(hex);
+      if (seed.size() != 32) { err = sign + ": not a key (want 64 hex digits)"; return 1; }
+    }
+    if (inputs.empty()) inputs.push_back("-");
+    sk::Sketch s(so);
+    if (!from.empty()) {
+      std::string w, why;
+      if (!read_file(from, w)) { err = "cannot read " + from; return 1; }
+      if (!s.load(w, why)) { err = from + ": " + why; return 1; }
+    }
+    stream::Ingest in(o, [&](const stream::Part& p) {
+      s.add_part(sk::unhex(rec::sha1_hex(p.text)), p.text.size(), p.record);
+    }, [&](const stream::Doc&) { s.add_doc(); });
+    for (const std::string& path : inputs) {
+      FILE* f = path == "-" ? stdin : fopen(path.c_str(), "rb");
+      if (!f) { err = "cannot read " + path; return 1; }
+      stream::Rows rd;
+      const std::string prefix = rows ? "rows" : path == "-" ? "stdin" : path;
+      if (rows) {
+        rd.on_begin = [&](long long i) { in.begin(prefix + "/" + std::to_string(i)); };
+        rd.on_text = [&](const char* p, size_t n) { in.feed(p, n); };
+        rd.on_end = [&](long long, const std::string& m) { in.end(m); };
+      } else in.begin(prefix);
+      char b[65536];
+      size_t k;
+      while ((k = fread(b, 1, sizeof b, f)) > 0) {
+        if (!rows) { in.feed(b, k); continue; }
+        rd.feed(b, k);
+        if (!rd.error().empty()) break;
+      }
+      const bool bad = ferror(f) != 0;
+      if (f != stdin) fclose(f);
+      if (bad) { err = "cannot read " + path; return 1; }
+      if (rows && !rd.finish()) { err = path + ": " + rd.error(); return 1; }
+      if (!rows) in.end("");
+    }
+    in.finish();
+    const std::string w = s.write(seed);
+    if (!write_file(outp, w)) { err = "cannot write " + outp; return 1; }
+    sk::Program p;
+    std::string why;
+    if (!sk::read(w, p, why)) { err = "the program written does not read back: " + why; return 1; }
+    out = "{\"out\":" + jquote(outp) + ",\"tracked\":" + std::to_string(s.tracked()) + ",\"peak_held\":" + std::to_string(in.peak_held()) + ",\"program\":" + sk::summary_json(p) + "}\n";
+    return 0;
+  }
+  sk::Program p;
+  if ((sub == "show" || sub == "verify") && a.size() == 2) {
+    if (!load(a[1], p)) return 1;
+    out = sub == "verify" ? "{\"ok\":true,\"digest\":\"" + sk::hexs(p.digest) + "\"}\n" : sk::summary_json(p) + "\n";
+    return 0;
+  }
+  if (sub == "disasm" && a.size() == 2) { if (!load(a[1], p)) return 1; out = sk::disasm(p); return 0; }
+  if (sub == "ask" && (a.size() == 3 || (a.size() == 5 && a[3] == "--limit"))) {
+    if (!load(a[1], p)) return 1;
+    out = sk::ask(p, a[2], a.size() == 5 ? (size_t)atoll(a[4].c_str()) : 20) + "\n";
+    return 0;
+  }
+  if (sub == "path" && a.size() == 4) { if (!load(a[1], p)) return 1; out = sk::path(p, a[2], a[3]) + "\n"; return 0; }
+  if (sub == "locate" && a.size() >= 4) {  // locate PROGRAM FACT [--rows] FILE...: the fact's statements in its source
+    if (!load(a[1], p)) return 1;
+    const size_t fi = (size_t)atoll(a[2].c_str());
+    if (fi >= p.facts.size()) { err = "no fact " + a[2] + " (the program has " + std::to_string(p.facts.size()) + ")"; return 1; }
+    const sk::PFact& f = p.facts[fi];
+    bool rows = false;
+    std::vector<std::string> inputs;
+    for (size_t i = 3; i < a.size(); i++) { if (a[i] == "--rows") rows = true; else inputs.push_back(a[i]); }
+    stream::Options o;
+    o.max_segment = p.t.part_size ? (size_t)p.t.part_size : o.max_segment;
+    const std::string want = p.sha1[f.src];
+    o.skip = [&](const std::string&, const std::string& text) { return sk::unhex(rec::sha1_hex(text)) != want; };  // only its source is analysed
+    std::string spans, where;
+    size_t found = 0;
+    stream::Ingest in(o, [&](const stream::Part& x) {
+      if (x.record.empty()) return;
+      const size_t n = sk::locate(p, f, sk::unhex(rec::sha1_hex(x.text)), x.base_offset, x.record, spans);
+      if (n && where.empty()) where = x.part_ref;
+      found += n;
+    });
+    for (const std::string& path : inputs) {
+      FILE* fp = fopen(path.c_str(), "rb");
+      if (!fp) { err = "cannot read " + path; return 1; }
+      stream::Rows rd;
+      if (rows) {
+        rd.on_begin = [&](long long i) { in.begin(path + "/" + std::to_string(i)); };
+        rd.on_text = [&](const char* q, size_t n) { in.feed(q, n); };
+        rd.on_end = [&](long long, const std::string& m) { in.end(m); };
+      } else in.begin(path);
+      char b[65536];
+      size_t k;
+      while ((k = fread(b, 1, sizeof b, fp)) > 0) { if (rows) rd.feed(b, k); else in.feed(b, k); }
+      fclose(fp);
+      if (rows) rd.finish(); else in.end("");
+    }
+    in.finish();
+    out = "{\"fact\":" + sk::fact_json(p, f, 1) + ",\"found\":" + std::to_string(found) + ",\"source\":" + (where.empty() ? std::string("null") : jquote(where)) + ",\"spans\":[" + spans + "]}\n";
+    return found ? 0 : 1;
+  }
+  if (sub == "impact" && a.size() == 3) { if (!load(a[1], p)) return 1; out = sk::impact(p, a[2], 100) + "\n"; return 0; }
+  if (sub == "findings" && a.size() == 2) { if (!load(a[1], p)) return 1; out = sk::findings(p, 100) + "\n"; return 0; }
+  if (sub == "entities" && (a.size() == 2 || a.size() == 3)) { if (!load(a[1], p)) return 1; out = sk::entities(p, a.size() == 3 ? (size_t)atoll(a[2].c_str()) : 50) + "\n"; return 0; }
+  if (sub == "merge" && a.size() == 4) {  // merge OUT A B: B's facts added to A's
+    std::string wa, wb, why;
+    if (!read_file(a[2], wa) || !read_file(a[3], wb)) { err = "cannot read " + a[2] + " or " + a[3]; return 1; }
+    sk::Sketch s;
+    if (!s.load(wa, why) || !s.merge(wb, why)) { err = why; return 1; }
+    const std::string w = s.write();
+    if (!write_file(a[1], w)) { err = "cannot write " + a[1]; return 1; }
+    if (!sk::read(w, p, why)) { err = why; return 1; }
+    out = sk::summary_json(p) + "\n";
+    return 0;
+  }
+  err = "bad sketch command or arguments\n" + std::string(kUsage);
+  return 2;
+}
+
 // `keygen [FILE]`: a new Ed25519 key. With FILE its seed (64 hex digits) is written there, readable by its owner only, and
 // never over a file that exists; the public key is printed. Without, both are printed.
 int keygen(const std::string& path, std::string& out, std::string& err) {
@@ -752,6 +909,7 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   if (cmd == "keygen" && a.size() <= 1) return keygen(a.empty() ? "" : a[0], out, err);
   if (!keys(key, trust, err)) return 1;  // set for this command only: a call without them signs nothing and trusts none
   if (cmd == "ingest") return ingest(a, repo, branch, out, err);  // opens the store itself
+  if (cmd == "sketch") return sketch(a, out, err);                 // no store
   if (cmd == "syn" && !a.empty() && (a[0] == "compile" || a[0] == "templates" || a[0] == "terms" || a[0] == "emit" || a[0] == "run" || a[0] == "table")) return syn(a, input, out, err);  // no store
   if (cmd == "syn" && a.size() == 1 && a[0] == "lsp") {  // the store's knowledge if the store exists: a language server never creates one
     std::string head;
