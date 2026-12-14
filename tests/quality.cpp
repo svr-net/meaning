@@ -35,13 +35,13 @@ struct RFact { uint64_t key = 0; uint32_t n = 0, e0 = 0; uint8_t ne = 0; };  // 
 struct REnt { std::string name; uint64_t occ = 0; std::vector<uint32_t> facts; };
 struct RRead { uint32_t off = 0, len = 0, line = 0; uint64_t key = 0; };
 uint64_t mixh(uint64_t x) { x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL; x ^= x >> 33; return x; }
-std::string pct(uint64_t a, uint64_t b) {
+std::string qpct(uint64_t a, uint64_t b) {
   char t[32];
   snprintf(t, sizeof t, "%.1f%%", b ? 100.0 * (double)a / (double)b : 0.0);
   return t;
 }
-std::string num(double x) { char t[32]; snprintf(t, sizeof t, "%.4g", x); return t; }
-std::string commas(uint64_t x) {
+std::string qnum(double x) { char t[32]; snprintf(t, sizeof t, "%.4g", x); return t; }
+std::string qcommas(uint64_t x) {
   std::string s = std::to_string(x), o;
   for (size_t i = 0; i < s.size(); i++) { if (i && (s.size() - i) % 3 == 0) o += ','; o += s[i]; }
   return o;
@@ -281,7 +281,7 @@ int main(int argc, char** argv) {
                    ",\"facts\":" + std::to_string(P.facts.size()) + ",\"digest\":\"" + sk::hexs(P.digest) + "\",\"summary\":" + sk::summary_json(P) + "}" +
                    ",\"precision\":{\"facts\":" + std::to_string(P.facts.size()) + ",\"stated_in_text\":" + std::to_string(stated) +
                    ",\"support_exact\":" + std::to_string(sup_exact) + ",\"support_within_10pct\":" + std::to_string(sup_10) +
-                   ",\"support_within_2x\":" + std::to_string(sup_2x) + ",\"support_over\":" + std::to_string(sup_over) + ",\"support_median_ratio\":" + num(sup_median) +
+                   ",\"support_within_2x\":" + std::to_string(sup_2x) + ",\"support_over\":" + std::to_string(sup_over) + ",\"support_median_ratio\":" + qnum(sup_median) +
                    ",\"provenance_verified\":" + std::to_string(prov_ok) + "}" + ",\"recall\":{\"distinct\":" + std::to_string(facts.size()) +
                    ",\"kept\":" + std::to_string(kept_all) + ",\"statements\":" + std::to_string(occ_all) + ",\"kept_statements\":" + std::to_string(kept_occ_all) +
                    ",\"kth_count\":" + std::to_string(kth) + ",\"above_kth\":" + std::to_string(above) + ",\"above_kth_kept\":" + std::to_string(above_kept) + ",\"bands\":[";
@@ -292,34 +292,34 @@ int main(int argc, char** argv) {
   for (size_t i = 0; i < eb.size(); i++)
     js += std::string(i ? "," : "") + "{\"named\":\"" + eb[i].name + "\",\"entities\":" + std::to_string(eb[i].pop) + ",\"statements\":" + std::to_string(eb[i].occ) +
           ",\"asked\":" + std::to_string(eb[i].asked) + ",\"answered\":" + std::to_string(eb[i].answered) + ",\"top1\":" + std::to_string(eb[i].top1) +
-          ",\"answers\":" + std::to_string(eb[i].ans) + ",\"answers_true\":" + std::to_string(eb[i].ans_true) + ",\"recall5\":" + num(eb[i].asked ? eb[i].r5 / eb[i].asked : 0) +
-          ",\"coverage\":" + num(eb[i].asked ? eb[i].cover / eb[i].asked : 0) + ",\"coverage_statements\":" + num(eb[i].asked ? eb[i].cover_occ / eb[i].asked : 0) + "}";
+          ",\"answers\":" + std::to_string(eb[i].ans) + ",\"answers_true\":" + std::to_string(eb[i].ans_true) + ",\"recall5\":" + qnum(eb[i].asked ? eb[i].r5 / eb[i].asked : 0) +
+          ",\"coverage\":" + qnum(eb[i].asked ? eb[i].cover / eb[i].asked : 0) + ",\"coverage_statements\":" + qnum(eb[i].asked ? eb[i].cover_occ / eb[i].asked : 0) + "}";
   js += "],\"path\":[";
   for (size_t i = 0; i < pb.size(); i++)
     js += std::string(i ? "," : "") + "{\"stated\":\"" + pb[i].name + "\",\"pairs\":" + std::to_string(pb[i].pop) + ",\"asked\":" + std::to_string(pb[i].asked) +
           ",\"found\":" + std::to_string(pb[i].found) + ",\"one_hop\":" + std::to_string(pb[i].one) + "}";
-  js += "],\"seconds\":{\"stream\":" + num(t_stream) + ",\"ask\":" + num(t_ask) + ",\"all\":" + num(now() - t0) + "},\"peak_rss_mb\":" + std::to_string(rss_mb()) + "}";
+  js += "],\"seconds\":{\"stream\":" + qnum(t_stream) + ",\"ask\":" + qnum(t_ask) + ",\"all\":" + qnum(now() - t0) + "},\"peak_rss_mb\":" + std::to_string(rss_mb()) + "}";
   printf("%s\n", js.c_str());
   if (!jsonp.empty()) { FILE* f = fopen(jsonp.c_str(), "wb"); if (f) { fputs(js.c_str(), f); fputc('\n', f); fclose(f); } }
 
-  printf("\n## %s bytes of text (%s documents) -> %s-byte program (1/%.1f), %s facts\n\n", commas(text).c_str(), commas(docs).c_str(), commas(wire.size()).c_str(),
-         (double)text / (double)std::max<size_t>(1, wire.size()), commas(P.facts.size()).c_str());
-  printf("The text: %s statements read, %s of them facts (%s distinct) naming %s entities.\n\n", commas(statements).c_str(), commas(occurrences).c_str(),
-         commas(facts.size()).c_str(), commas(ents.size()).c_str());
+  printf("\n## %s bytes of text (%s documents) -> %s-byte program (1/%.1f), %s facts\n\n", qcommas(text).c_str(), qcommas(docs).c_str(), qcommas(wire.size()).c_str(),
+         (double)text / (double)std::max<size_t>(1, wire.size()), qcommas(P.facts.size()).c_str());
+  printf("The text: %s statements read, %s of them facts (%s distinct) naming %s entities.\n\n", qcommas(statements).c_str(), qcommas(occurrences).c_str(),
+         qcommas(facts.size()).c_str(), qcommas(ents.size()).c_str());
   printf("Precision: %s of the program's %s facts are stated in the text (%s). Provenance verified: %s (%s). Support: exact %s, within 10%% %s, within 2x %s, over the true count %s, median program/true %s.\n\n",
-         commas(stated).c_str(), commas(P.facts.size()).c_str(), pct(stated, P.facts.size()).c_str(), commas(prov_ok).c_str(), pct(prov_ok, P.facts.size()).c_str(),
-         pct(sup_exact, stated).c_str(), pct(sup_10, stated).c_str(), pct(sup_2x, stated).c_str(), pct(sup_over, stated).c_str(), num(sup_median).c_str());
+         qcommas(stated).c_str(), qcommas(P.facts.size()).c_str(), qpct(stated, P.facts.size()).c_str(), qcommas(prov_ok).c_str(), qpct(prov_ok, P.facts.size()).c_str(),
+         qpct(sup_exact, stated).c_str(), qpct(sup_10, stated).c_str(), qpct(sup_2x, stated).c_str(), qpct(sup_over, stated).c_str(), qnum(sup_median).c_str());
   printf("| times a fact is stated | distinct facts | kept | kept %% | statements | statements kept %% |\n|---|---|---|---|---|---|\n");
-  for (auto& b : fb) printf("| %s | %s | %s | %s | %s | %s |\n", b.name, commas(b.distinct).c_str(), commas(b.kept).c_str(), pct(b.kept, b.distinct).c_str(), commas(b.occ).c_str(), pct(b.kept_occ, b.occ).c_str());
-  printf("| all | %s | %s | %s | %s | %s |\n\n", commas(facts.size()).c_str(), commas(kept_all).c_str(), pct(kept_all, facts.size()).c_str(), commas(occ_all).c_str(), pct(kept_occ_all, occ_all).c_str());
-  printf("The %s most stated facts: the K-th is stated %u times; of the %s facts stated more often, the program holds %s (%s).\n\n", commas(K).c_str(), kth,
-         commas(above).c_str(), commas(above_kept).c_str(), pct(above_kept, above).c_str());
+  for (auto& b : fb) printf("| %s | %s | %s | %s | %s | %s |\n", b.name, qcommas(b.distinct).c_str(), qcommas(b.kept).c_str(), qpct(b.kept, b.distinct).c_str(), qcommas(b.occ).c_str(), qpct(b.kept_occ, b.occ).c_str());
+  printf("| all | %s | %s | %s | %s | %s |\n\n", qcommas(facts.size()).c_str(), qcommas(kept_all).c_str(), qpct(kept_all, facts.size()).c_str(), qcommas(occ_all).c_str(), qpct(kept_occ_all, occ_all).c_str());
+  printf("The %s most stated facts: the K-th is stated %u times; of the %s facts stated more often, the program holds %s (%s).\n\n", qcommas(K).c_str(), kth,
+         qcommas(above).c_str(), qcommas(above_kept).c_str(), qpct(above_kept, above).c_str());
   printf("| entity named in N statements | entities | asked | answered | first answer is a most-stated fact | answers stated about it | recall@5 | facts held |\n|---|---|---|---|---|---|---|---|\n");
   for (auto& b : eb)
-    printf("| %s | %s | %s | %s | %s | %s | %s | %s |\n", b.name, commas(b.pop).c_str(), commas(b.asked).c_str(), pct(b.answered, b.asked).c_str(), pct(b.top1, b.asked).c_str(),
-           pct(b.ans_true, b.ans).c_str(), (num(100 * (b.asked ? b.r5 / b.asked : 0)) + "%").c_str(), (num(100 * (b.asked ? b.cover / b.asked : 0)) + "%").c_str());
+    printf("| %s | %s | %s | %s | %s | %s | %s | %s |\n", b.name, qcommas(b.pop).c_str(), qcommas(b.asked).c_str(), qpct(b.answered, b.asked).c_str(), qpct(b.top1, b.asked).c_str(),
+           qpct(b.ans_true, b.ans).c_str(), (qnum(100 * (b.asked ? b.r5 / b.asked : 0)) + "%").c_str(), (qnum(100 * (b.asked ? b.cover / b.asked : 0)) + "%").c_str());
   printf("\n| pair linked by a fact stated N times | pairs | asked | connected | in one hop |\n|---|---|---|---|---|\n");
-  for (auto& b : pb) printf("| %s | %s | %s | %s | %s |\n", b.name, commas(b.pop).c_str(), commas(b.asked).c_str(), pct(b.found, b.asked).c_str(), pct(b.one, b.asked).c_str());
+  for (auto& b : pb) printf("| %s | %s | %s | %s | %s |\n", b.name, qcommas(b.pop).c_str(), qcommas(b.asked).c_str(), qpct(b.found, b.asked).c_str(), qpct(b.one, b.asked).c_str());
   printf("\nstream %.1f s, ask %.1f s, all %.1f s, peak RSS %zu MB\n", t_stream, t_ask, now() - t0, rss_mb());
   return 0;
 }
