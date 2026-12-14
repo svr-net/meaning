@@ -1161,6 +1161,9 @@ Verdict compare(const std::string& kind, const J& want, const J& got) {
 // and what is missing or extra.
 std::string golden_json(const std::string& only) {
   using namespace golden;
+  // The demo's versions are not the store's: their citations are the demo's registers, whatever the store holds.
+  struct Aside { std::function<bool(const Fact&, std::string&)> c = std::move(qr::program_citer); ~Aside() { qr::program_citer = std::move(c); } } aside;
+  qr::program_citer = nullptr;
   KB saved = std::move(g_kb), savedFork = std::move(g_fork);
   bool savedHas = g_has_fork;
   reason_impl("reset", "");

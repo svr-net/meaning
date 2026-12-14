@@ -9,8 +9,7 @@
 # - minor and patch bumps arrive together in one PR; each major version gets its own PR,
 #   since those can change inputs or behaviour and deserve a separate look.
 #
-# Not covered, so upgraded by hand: libgit2 (LIBGIT2_COMMIT in the Dockerfile) and the
-# buildx builder image (driver-opts in the workflow).
+# Not covered, so upgraded by hand: the buildx builder image (driver-opts in the workflow).
 version: 2
 updates:
   - package-ecosystem: github-actions

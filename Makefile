@@ -1,10 +1,8 @@
 # Native builds and tests (g++). The same C++ suites also build to WebAssembly (build.sh) and run in Chromium (tests/driver).
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
-ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp
+ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp src/sketch.cpp
 .PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites check
-# The store suite links libgit2 built natively (the Dockerfile's options, without emscripten): LIBGIT2 is its install prefix.
-LIBGIT2 ?= /opt/libgit2
 native: build/meaning
 # The reasoner's decisions are written in .syn (src/reason.syn) and built in as a C++ raw string; the header is checked in, so
 # a build without make (build.sh) has it too, and tests/qreason_test.cpp checks it matches the source.
@@ -89,13 +87,13 @@ test: native build/run
 bench: build/bench
 	build/bench $(DOCS)
 build/store: $(ENGINE) src/store.cpp src/cli.cpp tests/store_test.cpp tests/check.hpp tests/docs.hpp
-	mkdir -p build && $(CXX) $(CXXFLAGS) -I$(LIBGIT2)/include tests/store_test.cpp $(LIBGIT2)/lib/libgit2.a -Wl,--wrap=rename -o $@
+	mkdir -p build && $(CXX) $(CXXFLAGS) tests/store_test.cpp -Wl,--wrap=rename -o $@
 store-test: build/store
 	build/store
-# meaning-cli: the store and reasoner from a shell (src/cli.cpp), on a plain git directory; snapshots move knowledge to and from the page.
+# meaning-cli: the store and reasoner from a shell (src/cli.cpp): the store is a directory of .synprog meaning programs, one per branch.
 cli: build/meaning-cli
 build/meaning-cli: $(ENGINE) src/store.cpp src/cli.cpp
-	mkdir -p build && $(CXX) $(CXXFLAGS) -I$(LIBGIT2)/include src/cli.cpp $(LIBGIT2)/lib/libgit2.a -Wl,--wrap=rename -o $@
+	mkdir -p build && $(CXX) $(CXXFLAGS) src/cli.cpp -Wl,--wrap=rename -o $@
 # Chromium from C++ (tests/driver.cpp; no Node). browser-test runs the wasm suites (./build.sh tests) threaded and single-threaded
 # and checks that they print the native digests; page-test runs the page test against SITE (a site directory or a URL).
 build/driver: $(ENGINE) tests/driver.cpp
