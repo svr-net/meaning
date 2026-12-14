@@ -318,6 +318,7 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   OK(D(en, "total") >= 4, js(en));
   const std::string dis = out(store_disasm());
   OK(re(dis, "^; synaptic-sketch \\(format 8\\)"), dis.substr(0, 200));
+  OK(re(dis, "\n; [0-9]+ facts; (no fact was left out|facts supported at most [0-9]+ times were left out to fit the budget)\n"), dis.substr(0, 300));
   OK(dis.find("QUBIT e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
   close();
   rm(d);
@@ -615,7 +616,7 @@ TEST("store: meaning-cli reason, syn schema and syn lsp run on the --doc sources
   rm(d);
 }
 
-TEST("store: the QPU's findings in the session cite the circuits of main's program: the circuit on the statement's entities, polarity, modality and bound, read from a part whose SHA-1 the program keeps; a side that names no entity is reported as not held") {
+TEST("store: the QPU's findings in the session cite the circuits of main's program: the circuit on the statement's entities, polarity, modality and bound, read from a part whose SHA-1 the program keeps; a side that names no entity is reported as not held; at its budget, a side the program left out says so") {
   const std::string d = tmp("meaning-cite-");
   OK(open(d), err());
   reason_impl("reset", "");
@@ -645,6 +646,38 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
       circuits++;
     }
   OK(circuits >= 4, std::to_string(circuits));
+  // main's program at its budget: far more facts than 4 KiB holds, each on an entity of its own. The program records that it
+  // left facts out (left: the highest support among them); a side it does not hold says it may be one of those, and every
+  // circuit cited is still verified.
+  {
+    const char* syl[] = {"ka", "lo", "mi", "nu", "re", "sa", "to", "vi", "ze", "po", "du", "fe"};
+    std::string many;
+    for (int k = 0; k < 3000; k++) {
+      std::string nm;
+      for (int v = k + 144; v; v /= 12) nm += syl[v % 12];
+      nm[0] = (char)toupper((unsigned char)nm[0]);
+      many += "The " + nm + " gateway handles " + std::to_string(100 + k) + " requests per second.\n";
+    }
+    OK(!is_err(put("many.md", many)));
+    const J in = info();
+    OK(D(in, "program.left") >= 1 && D(in, "program.bytes") <= 4096, js(in));
+    r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
+    OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
+    EQN(D(r, "provenance.verified"), D(r, "provenance.linked"), js(at(r, "provenance")));
+    size_t left_out = 0;
+    for (auto& c : at(r, "citations").a)
+      for (auto& x : at(c, "cites").a) {
+        if (at(x, "register").t == 'n') {
+          OK(starts(S(x, "unheld"), "names no entity") || starts(S(x, "unheld"), "left out of main's program"), js(x));
+          left_out += starts(S(x, "unheld"), "left out");
+          continue;
+        }
+        EQS(S(x, "register.program"), "main", js(x));
+        EQJ(at(x, "register.verified"), boolean(true));
+      }
+    printf("# cite at budget: %.0f B of program for %.0f B of text, left %.0f; %.0f sides cited, %.0f circuits, %zu left out\n", D(in, "program.bytes"),
+           D(in, "program.text_bytes"), D(in, "program.left"), D(r, "provenance.cited"), D(r, "provenance.linked"), left_out);
+  }
   close();
   // With no store open nothing cites a circuit (these versions are not the demo's: no register states them either).
   r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));

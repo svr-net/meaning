@@ -128,10 +128,18 @@ std::string no_program() { return g_err.empty() ? "the branch " + g_branch + " h
 // A statement of the session reasoner's knowledge (qr::program_citer, src/qreason.cpp) as a circuit of main's program: one on
 // the same entities (the named ones, at most sk::kMaxEnts, as the program keeps them; a program's entity counts as the
 // reasoner's when its name is the reasoner's or one the statement's context folds into it) with the same polarity, modality
-// and first bound. False when main's program holds none; json is then why, in words.
+// and first bound. False when main's program holds none; json is then why, in words. When the program left facts out to stay
+// within its budget (or its table let some go), a statement it does not hold may be one of those, and the reason says so.
 bool cite_in_program(const Fact& f, std::string& json) {
   const sk::Program* p = program("main");
   if (!p || p->facts.empty()) { json = "main holds no meaning program"; return false; }
+  auto missing = [&](const char* why) {
+    const uint64_t left = std::max(p->t.left, p->t.floor);
+    json = left ? "left out of main's program: it keeps the best-supported facts within its budget (" + std::to_string(p->wire) + " bytes for " +
+                      std::to_string(p->t.bytes) + " bytes of text); the facts it left out are supported " + std::to_string(left) + (left == 1 ? " time" : " times") + " or fewer"
+                : std::string(why);
+    return false;
+  };
   std::vector<std::string> fe;  // the statement's named entities, as the program keeps them
   for (const std::string& e : f.ents)
     if (sk::named(e) && std::find(fe.begin(), fe.end(), e) == fe.end() && (int)fe.size() < sk::kMaxEnts) fe.push_back(e);
@@ -153,7 +161,7 @@ bool cite_in_program(const Fact& f, std::string& json) {
   }
   std::vector<bool> seen(fe.size());
   for (auto& [pe, i] : of) seen[i] = true;
-  if (std::find(seen.begin(), seen.end(), false) != seen.end()) { json = "names an entity the program does not hold"; return false; }
+  if (std::find(seen.begin(), seen.end(), false) != seen.end()) { return missing("names an entity the program does not hold"); }
   const uint8_t neg = !f.negation.str().empty(), mod = sk::code_of(sk::kMods, f.modality.str());
   const bool hasq = !f.qty.empty();
   uint8_t unit = 0, cmp = 0;
@@ -187,8 +195,7 @@ bool cite_in_program(const Fact& f, std::string& json) {
            "\",\"line\":null,\"offset\":null,\"length\":null,\"bounds\":" + bounds + ",\"verified\":true}";
     return true;
   }
-  json = "no circuit states it as the session holds it";
-  return false;
+  return missing("no circuit states it as the session holds it");
 }
 
 // A sketch that continues a branch's program (an empty one when it has none).

@@ -1062,7 +1062,8 @@ async function showStore() {
   const p = info && info.program;
   let html = !p ? '<p><small>Nothing stored on this branch yet.</small></p>' :
     `<p>Meaning program of <b>${esc(info.branch)}</b>: <b>${kib(p.bytes)}</b> for <b>${kib(p.text_bytes)}</b> of text read (${ratioText(p)}) · ` +
-    `${p.documents} document(s) in ${p.parts} part(s), ${p.statements} statement(s) read · ${p.facts} fact(s) kept (${p.relations} relation(s), ${p.quantities} figure(s) or limit(s)) · ` +
+    `${p.documents} document(s) in ${p.parts} part(s), ${p.statements} statement(s) read · ${p.facts} fact(s) kept (${p.relations} relation(s), ${p.quantities} figure(s) or limit(s))` +
+    `${(p.left || p.floor) ? `, the best supported: facts supported at most ${Math.max(p.left || 0, p.floor || 0)} time(s) were left out to fit` : ', none left out'} · ` +
     `${p.entities} entit(ies) · ${p.sources} source(s), each the SHA-1 of the part it was read from · digest <code>${esc(p.digest.slice(0, 16))}</code>${info.trust === 'unsigned' ? '' : ` · ${esc(info.trust)}`}</p>` +
     '<p><small>It holds no words of the text: only the entities\' names, the facts as circuits and the sources\' SHA-1s.</small></p>';
   if (p) {
@@ -1162,11 +1163,19 @@ $('st-verify').onclick = async () => {
     storeOut(`<p class="${v.ok ? 'ok' : 'warn'}"><b>${v.ok ? 'Verified' : 'NOT verified'}</b> <small>${v.ok ? `${kib(v.bytes)}, digest <code>${esc(v.digest.slice(0, 16))}</code>, previous <code>${esc(v.previous.slice(0, 16))}</code>, ${esc(v.trust)}` : esc(v.problem)}</small></p>`);
   } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
 };
+// A program's disassembly, section by section (its header, then its QUBIT, CIRCUIT and SOURCE lines), each cut at its own
+// limit, so a large program still shows some of every section.
+const disasmHtml = (t, height = '28em') => {
+  const lines = t.split('\n').filter(l => l), part = (p, n) => {
+    const v = lines.filter(l => l.startsWith(p));
+    return v.slice(0, n).join('\n') + (v.length > n ? `\n; … ${v.length - n} more ${p.trim()} line(s)` : '');
+  };
+  const body = [part(';', 20), part('QUBIT ', 120), part('CIRCUIT ', 200), part('SOURCE ', 40)].filter(x => x).join('\n');
+  return `<pre style="white-space:pre-wrap;font-size:.8em;max-height:${height};overflow:auto">${esc(body)}</pre>` +
+    `<small><code>meaning-cli disasm</code> prints every line.</small>`;
+};
 $('st-disasm').onclick = async () => {
-  try {
-    const t = await store.disasm(), lines = t.split('\n');
-    storeOut(`<pre style="white-space:pre-wrap;font-size:.8em;max-height:28em;overflow:auto">${esc(lines.slice(0, 400).join('\n'))}</pre>` + (lines.length > 401 ? `<small>${lines.length - 401} more line(s): <code>meaning-cli disasm</code> prints them all.</small>` : ''));
-  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+  try { storeOut(disasmHtml(await store.disasm())); } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
 };
 // A note when the store could not be kept on disk.
 function showStorage() {
@@ -1790,10 +1799,10 @@ function progPanel() {
     try {
       const v = await store.program('verify', data);
       if (!v.ok) { $('prog-out').innerHTML = `<p class="warn">Refused: ${esc(v.problem)}</p>`; return; }
-      const s = await store.program('inspect', data), lines = (await store.program('disasm', data)).split('\n');
+      const s = await store.program('inspect', data), t = await store.program('disasm', data);
       $('prog-out').innerHTML = `<p class="ok"><b>Verified</b> <small>${esc(f.name)}: ${kib(s.bytes)} for ${kib(s.text_bytes)} of text read (${ratioText(s)}); ` +
         `${s.facts} fact(s), ${s.entities} entit(ies), ${s.sources} source(s); ${esc(v.trust)}</small></p>` +
-        `<pre style="white-space:pre-wrap;font-size:.8em;max-height:24em;overflow:auto">${esc(lines.slice(0, 200).join('\n'))}</pre>`;
+        disasmHtml(t, '24em');
     } catch (x) { $('prog-out').innerHTML = `<p class="warn">Refused: ${esc(x.message)}</p>`; }
   };
   $('prog-open-btn').disabled = false;

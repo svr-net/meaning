@@ -27,8 +27,8 @@
 //   frame    body length, payload length (LEB128), the payload (the body, DEFLATE when flag 1), the SHA-256 of every byte
 //            before it (header, lengths, payload: a change to any stored byte is found); when signed, then the signer's
 //            Ed25519 public key (32 bytes) and its signature of that digest (64)
-//   body     totals (LEB128: text bytes, documents, parts, statements, facts observed, the table's floor, the analyzer
-//            version, the part size, facts, entities, sources), the ingest chain (SHA-256 folded over every part's SHA-1 in
+//   body     totals (LEB128: text bytes, documents, parts, statements, facts observed, the table's floor, the highest
+//            support left out to fit the budget, the analyzer version, the part size, facts, entities, sources), the ingest chain (SHA-256 folded over every part's SHA-1 in
 //            the order read), the previous program's digest (zero for the first), then the columns, each its length then
 //            its bytes:
 //              names    entities' names, NUL separated, most supported first
@@ -249,7 +249,9 @@ template <class F> void record_facts(const std::string& record, uint64_t& statem
   }
 }
 
-struct Totals { uint64_t bytes = 0, docs = 0, parts = 0, stmts = 0, observed = 0, floor = 0, analyzer = 0, part_size = 0; };
+// floor: the highest count the table let go when it was full (0: it let none go). left: the highest support of a fact the
+// program left out to stay within its budget, in this program or one it continues (0: every fact the table held is in it).
+struct Totals { uint64_t bytes = 0, docs = 0, parts = 0, stmts = 0, observed = 0, floor = 0, left = 0, analyzer = 0, part_size = 0; };
 
 // ---------------------------------------------------------------- the program as read
 struct PFact {
@@ -317,7 +319,7 @@ bool read(const std::string& w, Program& p, std::string& why) {
   if (body.size() != blen) { why = "body length mismatch"; return false; }
   p.wire = w.size(); p.body = body.size();
   rec::In b(body);
-  p.t.bytes = b.u(); p.t.docs = b.u(); p.t.parts = b.u(); p.t.stmts = b.u(); p.t.observed = b.u(); p.t.floor = b.u();
+  p.t.bytes = b.u(); p.t.docs = b.u(); p.t.parts = b.u(); p.t.stmts = b.u(); p.t.observed = b.u(); p.t.floor = b.u(); p.t.left = b.u();
   p.t.analyzer = b.u(); p.t.part_size = b.u();
   const uint64_t nf = b.u(), ne = b.u(), ns = b.u();
   if (!b.ok || b.i + 64 > body.size() || nf > body.size() || ne > body.size() || ns > body.size()) { why = "bad totals"; return false; }
@@ -404,6 +406,7 @@ class Sketch {
     t_.bytes += less(p.t.bytes, b.t.bytes); t_.docs += less(p.t.docs, b.t.docs); t_.parts += less(p.t.parts, b.t.parts);
     t_.stmts += less(p.t.stmts, b.t.stmts); t_.observed += less(p.t.observed, b.t.observed);
     t_.floor = std::max(t_.floor, p.t.floor);
+    t_.left = std::max(t_.left, p.t.left);
     chain_ = crypto::sha256(chain_ + p.chain);
     std::unordered_map<uint64_t, uint64_t> had;
     for (auto& x : b.facts) had[b.key(x)] += count_of(x.amp);
@@ -459,6 +462,9 @@ class Sketch {
       g = h;
     }
     const uint64_t budget = std::max<uint64_t>(t_.bytes / (o_.ratio ? o_.ratio : 1), o_.min_bytes);
+    // left_[k]: the highest support among the facts after the first k, the ones a program of k facts leaves out.
+    left_.assign(order.size() + 1, 0);
+    for (size_t i = order.size(); i-- > 0;) left_[i] = std::max(left_[i + 1], facts_[order[i]].n - facts_[order[i]].err);
     std::string best = encode(order, 0, seed);
     last_k_ = 0;
     if (best.size() >= budget || order.empty()) return best;
@@ -649,7 +655,7 @@ class Sketch {
     }
     for (uint32_t s : sources) sha1 += srcs_[s].sha1;
     rec::Out b;
-    b.u(t_.bytes); b.u(t_.docs); b.u(t_.parts); b.u(t_.stmts); b.u(t_.observed); b.u(t_.floor);
+    b.u(t_.bytes); b.u(t_.docs); b.u(t_.parts); b.u(t_.stmts); b.u(t_.observed); b.u(t_.floor); b.u(std::max(t_.left, k < left_.size() ? left_[k] : 0));
     b.u((uint64_t)atoll(kAnalyzerVersion)); b.u(o_.part_size);
     b.u(rows.size()); b.u(es.size()); b.u(sources.size());
     b.b += chain_; b.b += prev_;
@@ -679,6 +685,7 @@ class Sketch {
   std::unordered_map<std::string, uint32_t> src_idx_;
   std::vector<uint32_t> src_free_;
   size_t last_k_ = 0;
+  std::vector<uint64_t> left_;  // write(): the highest support left out by a program of k facts
 };
 
 // ---------------------------------------------------------------- running a program
@@ -872,7 +879,7 @@ std::string summary_json(const Program& p) {
   snprintf(r, sizeof r, "%.1f", p.wire ? (double)p.t.bytes / (double)p.wire : 0.0);
   return "{\"format\":8,\"profile\":\"synaptic-sketch\",\"bytes\":" + std::to_string(p.wire) + ",\"text_bytes\":" + std::to_string(p.t.bytes) + ",\"ratio\":" + r +
          ",\"documents\":" + std::to_string(p.t.docs) + ",\"parts\":" + std::to_string(p.t.parts) + ",\"statements\":" + std::to_string(p.t.stmts) +
-         ",\"observed\":" + std::to_string(p.t.observed) + ",\"floor\":" + std::to_string(p.t.floor) + ",\"facts\":" + std::to_string(p.facts.size()) +
+         ",\"observed\":" + std::to_string(p.t.observed) + ",\"floor\":" + std::to_string(p.t.floor) + ",\"left\":" + std::to_string(p.t.left) + ",\"facts\":" + std::to_string(p.facts.size()) +
          ",\"relations\":" + std::to_string(rels) + ",\"quantities\":" + std::to_string(quants) + ",\"entities\":" + std::to_string(p.names.size()) +
          ",\"sources\":" + std::to_string(p.sha1.size()) + ",\"analyzer\":\"" + std::to_string(p.t.analyzer) + "\",\"part_size\":" + std::to_string(p.t.part_size) +
          ",\"digest\":\"" + hexs(p.digest) + "\",\"previous\":\"" + hexs(p.prev) + "\",\"ingest_chain\":\"" + hexs(p.chain) + "\"" +
@@ -882,6 +889,7 @@ std::string summary_json(const Program& p) {
 std::string disasm(const Program& p) {
   std::string o = "; synaptic-sketch (format 8): " + std::to_string(p.wire) + " bytes for " + std::to_string(p.t.bytes) + " bytes of text in " +
                   std::to_string(p.t.docs) + " documents, " + std::to_string(p.t.parts) + " parts, " + std::to_string(p.t.stmts) + " statements\n";
+  o += "; " + std::to_string(p.facts.size()) + " facts; " + (p.t.left || p.t.floor ? "facts supported at most " + std::to_string(std::max(p.t.left, p.t.floor)) + " times were left out to fit the budget" : std::string("no fact was left out")) + "\n";
   o += "; analyzer " + std::to_string(p.t.analyzer) + ", parts of " + std::to_string(p.t.part_size) + " bytes; digest " + hexs(p.digest) + "  previous " + hexs(p.prev) +
        "  ingest chain " + hexs(p.chain) + (p.signer.empty() ? "" : "  signer " + hexs(p.signer)) + "\n";
   for (size_t i = 0; i < p.names.size(); i++) o += "QUBIT e" + std::to_string(i) + " " + jquote(p.names[i]) + " " + name_of(kTypes, p.types[i]) + "\n";

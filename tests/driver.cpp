@@ -1012,13 +1012,27 @@ void page_test(Browser& br, const std::string& url) {
     const J q = page.js("window.__qreason");
     if (q.at("error").t == 's') fail("QPU reasoning: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").at("all").d || !q.at("tables_exact").d || !q.at("batches_exact").d || !q.at("guard").d || !q.at("paths").d ||
-        q.at("kernels").d != 9 || !q.at("provenance").at("held_verified").d || q.at("provenance").at("linked").d < 1)
+        q.at("kernels").d != 9)
       fail("QPU reasoning: " + jstr(q));
-    // A side the meaning program holds no circuit for is only one that names no entity (the program holds facts about entities).
-    for (auto& x : q.at("unlinked").a)
-      if (x.at("unheld").t != 's' || x.at("unheld").s.rfind("names no entity", 0) != 0) fail("QPU reasoning: a cited side is not the program's: " + jstr(x));
+    // Every circuit cited is verified. A side the meaning program holds no circuit for names no entity (the program holds facts
+    // about entities), or, when the program left facts out to stay within 1/1000 of the text (left or floor above 0), is one of
+    // those. A program that left nothing out holds every other side, and at least one is cited.
+    const J pr = page.js("window.__store.program");
+    const bool whole = pr.at("left").t == 'd' && pr.at("left").d == 0 && pr.at("floor").d == 0;
+    const J& pv = q.at("provenance");
+    if (pv.at("verified").d != pv.at("linked").d || (whole && (!pv.at("held_verified").d || pv.at("linked").d < 1)))
+      fail("QPU reasoning: citations (program left " + jstr(pr.at("left")) + ", floor " + jstr(pr.at("floor")) + "): " + jstr(q));
+    for (auto& x : q.at("unlinked").a) {
+      const std::string why = x.at("unheld").t == 's' ? x.at("unheld").s : "";
+      if (why.rfind("names no entity", 0) != 0 && (whole || why.rfind("left out of main's program", 0) != 0))
+        fail("QPU reasoning: a cited side is not the program's: " + jstr(x));
+    }
+    page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources"});
+    if (pv.at("linked").d >= 1) page.expect("#qr-out", {"of the meaning program of main", "source SHA-1 "});
+    else page.expect("#qr-out", {"left out of main's program"});
+    printf("# qpu reasoning: %.0f sides cited, %.0f circuits of main's program (all verified), %.0f name no entity, %zu not held (program left %s, floor %s)\n",
+           pv.at("cited").d, pv.at("linked").d, pv.at("no_entity").d, q.at("unlinked").a.size(), jstr(pr.at("left")).c_str(), jstr(pr.at("floor")).c_str());
   }
-  page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources", "of the meaning program of main", "source SHA-1 "});
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
   // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every statement, findings read back from the masks.
