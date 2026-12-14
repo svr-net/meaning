@@ -1159,15 +1159,29 @@ Verdict compare(const std::string& kind, const J& want, const J& got) {
 // with the demo sources and asked every case (all, or those whose id `only` names, comma-separated). The answer: a summary
 // (cases and checks passed, per group) and one judged result per case, with every check's golden value, what the answer gave,
 // and what is missing or extra.
-std::string golden_json(const std::string& only) {
+// What the golden set runs on other than the demo sources read as text: load fills the reasoner's knowledge (it starts empty),
+// arg gives a case's argument as that knowledge names it, show makes an answer readable as the golden values are written
+// (each unset: as is). name: what the summary calls the knowledge.
+struct GoldenOn {
+  std::string name;
+  std::function<void()> load;
+  std::function<std::string(const std::string&)> arg, show;
+  std::function<bool(const Fact&, std::string&)> citer;  // what findings cite (unset: the demo's registers)
+};
+std::string golden_run(const std::string& only, const GoldenOn* on);
+std::string golden_json(const std::string& only) { return golden_run(only, nullptr); }
+std::string golden_run(const std::string& only, const GoldenOn* on) {
   using namespace golden;
   // The demo's versions are not the store's: their citations are the demo's registers, whatever the store holds.
   struct Aside { std::function<bool(const Fact&, std::string&)> c = std::move(qr::program_citer); ~Aside() { qr::program_citer = std::move(c); } } aside;
   qr::program_citer = nullptr;
+  if (on && on->citer) qr::program_citer = on->citer;
   KB saved = std::move(g_kb), savedFork = std::move(g_fork);
   bool savedHas = g_has_fork;
   reason_impl("reset", "");
-  for (auto& s : demo_ingest()) reason_impl(s[0], s[1] + "\t" + s[2] + "\t" + s[3] + "\t" + s[4]);
+  if (on && on->load) on->load();
+  else
+    for (auto& s : demo_ingest()) reason_impl(s[0], s[1] + "\t" + s[2] + "\t" + s[3] + "\t" + s[4]);
   std::set<std::string> pick;
   for (size_t a = 0; a < only.size();) { size_t b = only.find(',', a); if (b == std::string::npos) b = only.size(); if (b > a) pick.insert(only.substr(a, b - a)); a = b + 1; }
   std::string res = "[";
@@ -1181,8 +1195,9 @@ std::string golden_json(const std::string& only) {
     if (c.run[0] == "analyze") answer = analyze_impl(c.run[1], "golden");
     else {
       std::string args;
-      for (size_t i = 1; i < c.run.size(); i++) args += (i > 1 ? "\t" : "") + c.run[i];
+      for (size_t i = 1; i < c.run.size(); i++) args += (i > 1 ? "\t" : "") + (on && on->arg ? on->arg(c.run[i]) : c.run[i]);
       answer = reason_impl(c.run[0], args);
+      if (on && on->show) answer = on->show(answer);
     }
     if (!c.ws.empty()) reason_impl("workspace", "main");
     Parser p(answer);
@@ -1216,7 +1231,7 @@ std::string golden_json(const std::string& only) {
   std::string gs = "[";
   for (size_t i = 0; i < groups.size(); i++)
     gs += std::string(i ? "," : "") + "{\"group\":" + jquote(groups[i]) + ",\"cases\":" + std::to_string(per[groups[i]].first) + ",\"passed\":" + std::to_string(per[groups[i]].second) + "}";
-  return "{\"summary\":{\"cases\":" + std::to_string(ncases) + ",\"passed\":" + std::to_string(npassed) + ",\"checks\":" + std::to_string(nchecks) +
+  return "{\"summary\":{\"on\":" + jquote(on ? on->name : std::string("the demo sources")) + ",\"cases\":" + std::to_string(ncases) + ",\"passed\":" + std::to_string(npassed) + ",\"checks\":" + std::to_string(nchecks) +
          ",\"checks_passed\":" + std::to_string(nchecks_ok) + ",\"groups\":" + gs + "]},\"results\":" + res + "]}";
 }
 

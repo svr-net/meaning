@@ -129,7 +129,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <main>
 <div id="oldstore" class="notice" hidden>
 <b>This browser still holds a store from an earlier version of Meaning.</b>
-<p>The store now holds only meaning programs, one <code>.synprog</code> file per branch, and the earlier store (a git repository) is not read. Start fresh to delete it; what you store from now on goes into the new store.</p>
+<p>The store now holds only meaning programs, one <code>.synprog</code> file per branch, and the earlier store (a git repository, or meaning programs of an earlier format) is not read. Start fresh to delete it; what you store from now on goes into the new store.</p>
 <div class="actions"><button id="oldstore-fresh" class="danger">Start fresh (delete it)</button><span id="oldstore-note"></span></div>
 </div>
 <div id="enginedown" class="notice" hidden>
@@ -406,7 +406,7 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 <li><b>Download</b> saves the program (<code>.synprog</code>); <b>Import</b> adds one to this branch, from another browser or from <code>meaning-cli</code>. <b>Verify</b> checks it whole.</li>
 <li><b>Reset store</b> deletes this browser’s store.</li>
 </ol>
-<details class="about"><summary>How it works</summary><p>Each branch is one file, <code>&lt;branch&gt;.synprog</code>: a meaning program. Stored text is read part by part and let go: each part is analysed, and the facts it states (claims, relations, figures and rules about named entities) are counted. The program keeps the facts best supported across everything read, written as circuits for the QPU simulator: a qubit per entity, a rotation whose angle holds a fact’s support, a Z for a negated fact and a controlled gate for a relation. It takes at most a thousandth of the text’s bytes (up to 4 KiB whatever the text). It holds no words of the text: only the entities’ names, and each fact’s source as the SHA-1 of the part it was read from. Asking it loads and runs it; an entity’s facts are ranked on the QPU simulator from their circuits.</p>
+<details class="about"><summary>How it works</summary><p>Each branch is one file, <code>&lt;branch&gt;.synprog</code>: a meaning program. Stored text is read part by part and let go: each part is analysed, and the facts it states are counted, each as its typed fields: claims, decisions and caveats, their entities, figures, rules, relations, scope and modality. The program keeps the facts best supported across everything read, written as circuits for the QPU simulator: a qubit per entity, a rotation whose angle holds a fact’s support, a Z for a negated fact and a controlled gate for a relation, with the typed fields as the circuit’s parameters. It takes at most a thousandth of the text’s bytes (up to 4 KiB whatever the text). It holds no words of the text: only the entities’ names, and each fact’s source as the SHA-1 of the part it was read from, with the line, offset and length in it. Asking it loads and runs it: an entity’s facts are ranked on the QPU simulator from their circuits, and what a change reaches, conflicts and rule breaks come from the reasoner run on the program’s facts.</p>
 <p>Each version ends with a SHA-256 digest of every byte before it, holds the digest of the version before it, and can be signed (Ed25519), so a changed byte is caught. It is kept in this browser’s own storage: as files on disk in its origin private file system (OPFS) when the page runs threaded, otherwise in IndexedDB.</p></details>
 <div id="store"></div>
 <div class="row"><input id="st-ask" placeholder="entity, e.g. Checkout Service" style="max-width:16em"><button id="st-ask-btn" disabled>Ask</button><input id="st-to" placeholder="another entity, for how they connect" style="max-width:16em"><button id="st-path-btn" disabled>How they connect</button><button id="st-impact-btn" disabled>What a change reaches</button><button id="st-find-btn" disabled>Conflicts and rule breaks</button></div>
@@ -1048,7 +1048,7 @@ $('bench').onclick = () => {
   $('benchnote').textContent = `${b.nodes} nodes, ${b.facts} facts · results identical: ${b.identical}${b.workers ? '' : ' · no worker threads in this build'}`;
   showPerf(b);
 };
-// The store (src/store.cpp): one file per branch, <branch>.synprog, its meaning program (src/sketch.cpp, format 8). The panel
+// The store (src/store.cpp): one file per branch, <branch>.synprog, its meaning program (src/sketch.cpp, format 9). The panel
 // shows its size against the text it was read from, its best supported entities and what this session read; Ask, How they
 // connect, What a change reaches and Conflicts load the program and run it.
 const kib = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MiB' : (n / 1073741824).toFixed(2) + ' GiB';
@@ -1095,11 +1095,12 @@ async function showStore() {
   await showReason();
   showEvolution();
 }
-// A fact as the program holds it: kind, entities, predicate, polarity, figure, support and source (the part's SHA-1).
-const factHtml = f => `${f.polarity === 'negative' ? '<span class="tag t-negative">not</span>' : ''}${tag(f.modality)}` +
-  (f.predicate ? `${esc(f.entities[0])} <b>${esc(f.predicate.replace(/_/g, ' '))}</b> ${esc(f.entities[1])}` : f.entities.map(esc).join(', ')) +
-  (f.quantity ? ` ${CMP[f.quantity.comparator] ?? esc(f.quantity.comparator) + ' '}${f.quantity.value} ${esc(f.quantity.unit)}` : '') +
-  ` <small>${esc(f.kind)} · support ${f.support}${f.probability < 1 ? ` · P ${f.probability.toFixed(3)}` : ''} · source <code>${esc(f.source_sha1.slice(0, 12))}</code></small>`;
+// A fact as the program holds it: its typed statement (kind, modality, polarity, entities, predicate, figure), support and
+// source (the part's SHA-1 and the line in it).
+const factHtml = f => `${esc(f.statement)} <small>support ${f.support}${f.probability < 1 ? ` · P ${f.probability.toFixed(3)}` : ''} · ` +
+  `source <code>${esc(f.source_sha1.slice(0, 12))}</code>${f.line ? ` line ${f.line}` : ''}</small>`;
+// A statement in the reasoner's answer on the program: its typed line and where it was read (the part's line).
+const stmtHtml = s => `${esc(s.text)}${s.provenance && s.provenance.line ? ` <small>line ${s.provenance.line}</small>` : ''}`;
 const storeOut = html => { $('st-out').innerHTML = html; };
 async function storeAsk() {
   const name = $('st-ask').value.trim();
@@ -1120,16 +1121,18 @@ $('st-path-btn').onclick = async () => {
 };
 $('st-impact-btn').onclick = async () => {
   try {
-    const r = window.__storeImpact = await store.impact($('st-ask').value.trim(), { limit: 50 });
-    storeOut(!r.found ? `<p><small>The program holds nothing about ${esc(r.entity)}.</small></p>` :
-      `<p>A change to <b>${esc(r.entity)}</b> reaches ${r.reached_total} entit(ies) that depend on it</p>` + list(r.reached.map(x => `${esc(x.entity)} <small>(${x.hops} hop(s))</small>`)));
+    const r = window.__storeImpact = await store.impact($('st-ask').value.trim(), { hops: 5 });
+    storeOut(!r.reached ? `<p><small>Nothing in the program depends on ${esc(r.entity)} within ${r.max_hops} hops.</small></p>` :
+      `<p>A change to <b>${esc(r.entity)}</b> reaches ${r.reached} entit(ies) within ${r.max_hops} hops (the reasoner on the program's knowledge)</p>` +
+      list(r.nodes.map(x => `${esc(x.entity)} <small>(${x.depth} hop(s), through ${esc(x.weakest_hop.edge.replace(/_/g, ' '))})</small>`)));
   } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
 };
 $('st-find-btn').onclick = async () => {
   try {
-    const r = window.__storeFindings = await store.findings({ limit: 50 });
-    storeOut(`<h4>Conflicts (${r.conflicts.length})</h4>` + list(r.conflicts.map(c => `${tag(c.kind)}${c.facts.map(factHtml).join(' <b>vs</b> ')}`)) +
-      `<h4>Rule breaks (${r.rule_breaks.length})</h4>` + list(r.rule_breaks.map(x => `${factHtml(x.figure)} <b>breaks</b> ${factHtml(x.rule)}`)));
+    const r = window.__storeFindings = await store.findings();
+    const v = r.rule_violations.violations;
+    storeOut(`<h4>Conflicts (${r.conflicts.length})</h4>` + list(r.conflicts.map(c => `${tag(c.type)}${stmtHtml(c.a)} <b>vs</b> ${stmtHtml(c.b)}`)) +
+      `<h4>Rule breaks (${v.length})</h4>` + list(v.map(x => `${stmtHtml(x.statement)} <b>breaks</b> ${stmtHtml(x.rule)}`)));
   } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
 };
 $('st-ask').onkeydown = e => { if (e.key === 'Enter') storeAsk(); };

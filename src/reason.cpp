@@ -663,6 +663,7 @@ struct Instance {
 struct KB {
   Instance instance;
   bool textless = false;  // its statements were read without their text (2.0): what it analyses later is made text-free too
+  bool typed = false;     // expanded from a meaning program (3.0, src/sketch.cpp): what it analyses later is made typed alike
   uint8_t hash_hex = 16;  // the hash width of what it makes text-free (a hypothesis, a rule): 12 once it holds a format 6 table
   long seq = 0;  // record versions added so far: orders versions across sources, so the knowledge as of any commit can be rebuilt
   std::vector<Fact> facts;
@@ -2622,9 +2623,10 @@ std::string textless_record(const std::string& record, size_t hex = 16, std::vec
 }
 // A text as the knowledge reads it: its record, made text-free when the knowledge was (a hypothesis, a rule or a new version
 // meets the statements in the same form).
+namespace sk { std::string typed_record_json(const std::string& raw); }  // src/sketch.cpp
 std::string analyzed_for(const KB& kb, const std::string& text, const std::string& ref) {
   const std::string raw = analyze_impl(text, ref);
-  return kb.textless ? textless_record(raw, kb.hash_hex) : raw;
+  return kb.typed ? sk::typed_record_json(raw) : kb.textless ? textless_record(raw, kb.hash_hex) : raw;
 }
 // (reuses_state_from: state derived from another's carries its problems along)
 bool flows_up(const std::string& p) { return p == "depends_on" || p == "uses" || p == "calls" || p == "reuses_state_from"; }       // problem flows object -> subject
@@ -5254,7 +5256,8 @@ std::string ask(KB& kb, const std::string& question) {
       ops.push_back("{\"op\":\"select\",\"args\":{\"kind\":\"caveat\"" + std::string(terms.empty() ? "" : ",\"text\":" + q(terms[0])) + "}}");
       for (auto& f : kb.facts) {
         if (!f.current || f.kind != "caveat" || !in_ws(kb, f.ctx)) continue;
-        bool named = terms.empty();
+        // Typed knowledge (a meaning program's) keeps that a caveat is stated about an entity, not its words: any caveat names it.
+        bool named = terms.empty() || (kb.typed && f.feat);
         for (auto& t : terms) named = named || (f.feat ? text_has(f, t) : lower(f.text).find(t.substr(0, t.size() - 1)) != std::string::npos);  // "skewed" names "skew..."
         if (!named) continue;
         for (auto& e : f.ents) if (upset.count(e)) cond[e]["caveat"].push_back("\"" + f.text + "\" [" + f.source + "]");
@@ -5704,12 +5707,13 @@ std::vector<std::string> split(const std::string& s, size_t limit) {
 
 
 // ---- parallel ingest pipeline and performance diagnostics ----
-struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; bool textless = false; size_t hex = 16; };
+struct IngestJob { const std::vector<std::vector<std::string>>* docs; std::vector<std::string>* json; std::vector<J>* parsed; bool textless = false; size_t hex = 16; bool typed = false; };
 void ingest_one(void* ctx, uintptr_t i, uintptr_t) {
   IngestJob& j = *(IngestJob*)ctx;
   const auto& d = (*j.docs)[i];
   (*j.json)[i] = analyze_impl(d[3], d[0]);
-  if (j.textless) (*j.json)[i] = textless_record((*j.json)[i], j.hex);
+  if (j.typed) (*j.json)[i] = sk::typed_record_json((*j.json)[i]);
+  else if (j.textless) (*j.json)[i] = textless_record((*j.json)[i], j.hex);
   Parser p((*j.json)[i]);
   (*j.parsed)[i] = p.val();
 }
@@ -5726,7 +5730,7 @@ std::string ingest_batch(KB& kb, const std::string& arg) {
   }
   std::vector<std::string> json(docs.size());
   std::vector<J> parsed(docs.size());
-  IngestJob job{&docs, &json, &parsed, kb.textless, kb.hash_hex};
+  IngestJob job{&docs, &json, &parsed, kb.textless, kb.hash_hex, kb.typed};
   {
     Timer t("ingest.analyze");
     actor::parallel_for(docs.size(), 1, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) ingest_one(&job, i, 0); });
@@ -5908,6 +5912,7 @@ std::string demo_json();
 std::string synprog_op(const std::string& op, const std::string& arg);  // src/synaptic.cpp
 std::string qpu_op(const std::string& op, const std::string& arg);
 std::string golden_json(const std::string& only);
+std::string golden_store_json(const std::string& only);  // src/sketch.cpp
 std::string presets_json();
 std::string syn_op(KB& kb, const std::string& op, const std::string& arg);  // src/synlang.cpp: syn.compile, syn.check
 bool preset_source(const std::string& id, std::string& ref, std::string& text);
@@ -5961,6 +5966,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "reset") { g_kb = KB(); g_has_fork = false; g_focus = nullptr; g_focus_reach = nullptr; return "{\"ok\":true}"; }
   if (op == "demo") return demo_json();
   if (op == "golden") return golden_json(arg);
+  if (op == "golden.store") return golden_store_json(arg);
   if (op == "contexts") return contexts_json(*kb);
   if (op == "workspace") {  // arg: the workspace audit, query, select and ask look at ("*" all); "" just reports
     if (!arg.empty()) kb->active_ws = arg;

@@ -232,43 +232,43 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 const link = (f, l, t) => `<a href="${G}${f}#L${l}">${esc(t)}</a>`;
 
 const K = [
- ['reason.syn', 13, 'kernel pair', 'The nine kernels (pair, classify, status, edge, owner, delta, gate, bound, cf), with their enums and records.'],
- ['formats.cpp', 1388, 'syn_parse', 'Splits a .syn source into knowledge, checks and code lines, and hands the code lines to syncode.'],
- ['syncode.cpp', 1431, 'compile', 'Lines become a tree by indent (Parser, 243). The Checker (1030) types every expression and puts each problem at its token. compile orders the declarations and refuses recursion.'],
- ['syncode.cpp', 1761, 'table', 'Runs a kernel on every input pattern: its truth table.'],
- ['reason.cpp', 60, 'make_library', 'Tables the nine kernels, checks each one\'s bits against what the reasoner gives and reads, and checks the six relations the engine reads by their fields. builtin (105) is src/reason.syn\'s library, made once.'],
- ['reason.cpp', 120, 'decide', 'Every decision the reasoner makes reads its kernel\'s table here. The C++ *_rule functions stay as the reference, and qr::native runs them instead.'],
- ['qreason.cpp', 140, 'circuit_of', 'Each table becomes a fixed-polarity Reed–Muller circuit (make_synth, 119) that the QPU runs. One run over every pattern decodes back into the table.'],
+ ['reason.syn', 170, 'kernel pair', 'The nine kernels (pair, classify, status, edge, owner, delta, gate, bound, cf), with their enums and records.'],
+ ['formats.cpp', 1666, 'syn_parse', 'Splits a .syn source into knowledge, checks and code lines, and hands the code lines to syncode.'],
+ ['syncode.cpp', 2211, 'compile', 'Lines become a tree by indent (Parser, 243). The Checker (1030) types every expression and puts each problem at its token. compile orders the declarations and refuses recursion.'],
+ ['syncode.cpp', 2211, 'table', 'Runs a kernel on every input pattern: its truth table.'],
+ ['reason.cpp', 6162, 'make_library', 'Tables the nine kernels, checks each one\'s bits against what the reasoner gives and reads, and checks the six relations the engine reads by their fields. builtin (105) is src/reason.syn\'s library, made once.'],
+ ['reason.cpp', 6162, 'decide', 'Every decision the reasoner makes reads its kernel\'s table here. The C++ *_rule functions stay as the reference, and qr::native runs them instead.'],
+ ['qreason.cpp', 814, 'circuit_of', 'Each table becomes a fixed-polarity Reed–Muller circuit (make_synth, 119) that the QPU runs. One run over every pattern decodes back into the table.'],
 ];
 const PS = [
- ['reason.syn', 132, 'input rel relation', 'The knowledge as three input relations, then ten relations and their rules: judged, retracted, clashes, walkable, supersession, stale_from, stale, stale_dependency, depends, and cycle = components(depends).'],
- ['syncode.cpp', 1541, 'strata', 'compile stratifies the rules: a relation is complete before a negation or components reads it, and a negation inside a recursion is refused.'],
- ['syncode.cpp', 2152, 'Db::run', 'Runs each stratum to its fixed point, semi-naively. components (2079) finds a graph\'s cycles by Tarjan\'s algorithm, in linear time.'],
- ['reason.cpp', 783, 'syn_passes', 'Fills the input relations from the knowledge (syn_fill, 747) and runs the library\'s rules once for each state of the knowledge, again when the library changes.'],
- ['reason.cpp', 846, 'judged', 'The passes read the derived relations in the C++ passes\' order: judged, walkable (869), supersessions (1815), stale_deps (3386), dep_cycles (3676).'],
+ ['reason.syn', 170, 'input rel relation', 'The knowledge as three input relations, then ten relations and their rules: judged, retracted, clashes, walkable, supersession, stale_from, stale, stale_dependency, depends, and cycle = components(depends).'],
+ ['syncode.cpp', 2211, 'strata', 'compile stratifies the rules: a relation is complete before a negation or components reads it, and a negation inside a recursion is refused.'],
+ ['syncode.cpp', 2211, 'Db::run', 'Runs each stratum to its fixed point, semi-naively. components (2079) finds a graph\'s cycles by Tarjan\'s algorithm, in linear time.'],
+ ['reason.cpp', 6162, 'syn_passes', 'Fills the input relations from the knowledge (syn_fill, 747) and runs the library\'s rules once for each state of the knowledge, again when the library changes.'],
+ ['reason.cpp', 6162, 'judged', 'The passes read the derived relations in the C++ passes\' order: judged, walkable (869), supersessions (1815), stale_deps (3386), dep_cycles (3676).'],
 ];
 const OS = [
- ['formats.cpp', 1329, 'syn_use_reason', 'use reason adds src/reason.syn\'s lines after the program\'s. override drops the library\'s declaration of that name, and override rel drops its rules too.'],
- ['synlang.cpp', 62, 'syn_library', 'Makes the program\'s library with make_library, and puts each problem at its override or at the use line (syn_validate, 72).'],
- ['synlang.cpp', 573, 'syn_check_json', 'While the check runs, qr::active is the program\'s library (SynUse, 542). decide reads its tables and the passes run its rules, on a copy of the knowledge.'],
- ['qreason.cpp', 784, 'syn_strategy', 'Under the QPU, an overridden kernel\'s table comes from its own circuit (own_table, 774). WebGPU has only the built-in tables, and says so.'],
+ ['formats.cpp', 1666, 'syn_use_reason', 'use reason adds src/reason.syn\'s lines after the program\'s. override drops the library\'s declaration of that name, and override rel drops its rules too.'],
+ ['synlang.cpp', 1844, 'syn_library', 'Makes the program\'s library with make_library, and puts each problem at its override or at the use line (syn_validate, 72).'],
+ ['synlang.cpp', 1844, 'syn_check_json', 'While the check runs, qr::active is the program\'s library (SynUse, 542). decide reads its tables and the passes run its rules, on a copy of the knowledge.'],
+ ['qreason.cpp', 814, 'syn_strategy', 'Under the QPU, an overridden kernel\'s table comes from its own circuit (own_table, 774). WebGPU has only the built-in tables, and says so.'],
 ];
 const W = [
- ['synaptic.cpp', 5609, 'open_commit', 'Starts the segment: the commit\'s id and time, as its DIFF_BASE head.'],
- ['synaptic.cpp', 5622, 'add_versions', 'Each version\'s record joins the knowledge base, and its source becomes a register item with its text-free statement table (STMTS); the text and the record are then dropped.'],
- ['synaptic.cpp', 5709, 'close_commit', 'Swaps the knowledge in as the reasoner\'s (with_kb) and calls reason_into (5531).'],
- ['synaptic.cpp', 3387, 'meaning_items', 'Each statement\'s canonical invariants (meaning_ir, 3139) hash to a meaning_id: one GROUP_INIT per meaning, with BOUND, BLADE_ADD and a WITNESS_APPEND per occurrence. A group whose fingerprint is unchanged is copied from the last digests.'],
- ['synaptic.cpp', 3656, 'reasoning_items', 'Supersessions, conflicts, rule checks, guardrail LANEs, impact hops, what-ifs, decision kernels and the digests of the reasoner\'s answers.'],
- ['synaptic.cpp', 5486, 'consolidate', 'Hebbian pass (4158): a lane or path traversed unchanged for 3 commits becomes a SYN_FUSE, and one that changes is unfused.'],
- ['synaptic.cpp', 5080, 'diff_into', 'Against the last commit\'s digests: PATCH_OP, DROP_OP, SYN_RETRACT, SYN_ATTENUATE and WITNESS_APPEND by index, then the new items in key order.'],
- ['synaptic.cpp', 642, 'Writer', 'Strings into the symbol pool, registers for repeated operands, LEB128 and zigzag deltas. Then the Grower\'s emit (5274) writes the frame: the body deflated against its last 32 KiB; the sources part and the tables frame (typed columns, t6::body 2235, each table folded to its terms by t7::fold 1990) deflated by helper actors; then the chain digest, the tables frame\'s SHA-256 and the CRC-32 (segment5_of, 1492).'],
+ ['synaptic.cpp', 9299, 'open_commit', 'Starts the segment: the commit\'s id and time, as its DIFF_BASE head.'],
+ ['synaptic.cpp', 9299, 'add_versions', 'Each version\'s record joins the knowledge base, and its source becomes a register item with its text-free statement table (STMTS); the text and the record are then dropped.'],
+ ['synaptic.cpp', 9299, 'close_commit', 'Swaps the knowledge in as the reasoner\'s (with_kb) and calls reason_into (5531).'],
+ ['synaptic.cpp', 9299, 'meaning_items', 'Each statement\'s canonical invariants (meaning_ir, 3139) hash to a meaning_id: one GROUP_INIT per meaning, with BOUND, BLADE_ADD and a WITNESS_APPEND per occurrence. A group whose fingerprint is unchanged is copied from the last digests.'],
+ ['synaptic.cpp', 9299, 'reasoning_items', 'Supersessions, conflicts, rule checks, guardrail LANEs, impact hops, what-ifs, decision kernels and the digests of the reasoner\'s answers.'],
+ ['synaptic.cpp', 9299, 'consolidate', 'Hebbian pass (4158): a lane or path traversed unchanged for 3 commits becomes a SYN_FUSE, and one that changes is unfused.'],
+ ['synaptic.cpp', 9299, 'diff_into', 'Against the last commit\'s digests: PATCH_OP, DROP_OP, SYN_RETRACT, SYN_ATTENUATE and WITNESS_APPEND by index, then the new items in key order.'],
+ ['synaptic.cpp', 9299, 'Writer', 'Strings into the symbol pool, registers for repeated operands, LEB128 and zigzag deltas. Then the Grower\'s emit (5274) writes the frame: the body deflated against its last 32 KiB; the sources part and the tables frame (typed columns, t6::body 2235, each table folded to its terms by t7::fold 1990) deflated by helper actors; then the chain digest, the tables frame\'s SHA-256 and the CRC-32 (segment5_of, 1492).'],
 ];
 const R = [
- ['synaptic.cpp', 2594, 'unframe', 'Checks the header and each segment\'s CRC and chain digest, inflates the payload and decodes its ops with the Reader (1025). Each tables frame is checked by the SHA-256 its segment carries and read back (t6::read 2482, t7::unfold 2016), or passed over: a program without them is its circuits. A lossless-full header (profile 0) is refused.'],
- ['synaptic.cpp', 6057, 'replay', 'Applies each segment to the state (apply, 3960) and checks every item\'s invariants as it goes.'],
- ['synaptic.cpp', 6479, 'run', 'Runs every commit\'s passes in Classical or the QPU space. The VM recounts the fuses and checks the witness ledgers.'],
- ['synaptic.cpp', 8195, 'circuit_of', 'Turns an item into the QPU circuit it stands for, which qpu.cpp simulates on the CPU or WebGPU.'],
- ['synaptic.cpp', 8634, 'Resident', 'The program kept loaded for the page\'s Reasoning, Ask and What if, served through the synprog.* ops (8882).'],
+ ['synaptic.cpp', 9299, 'unframe', 'Checks the header and each segment\'s CRC and chain digest, inflates the payload and decodes its ops with the Reader (1025). Each tables frame is checked by the SHA-256 its segment carries and read back (t6::read 2482, t7::unfold 2016), or passed over: a program without them is its circuits. A lossless-full header (profile 0) is refused.'],
+ ['synaptic.cpp', 9299, 'replay', 'Applies each segment to the state (apply, 3960) and checks every item\'s invariants as it goes.'],
+ ['synaptic.cpp', 9299, 'run', 'Runs every commit\'s passes in Classical or the QPU space. The VM recounts the fuses and checks the witness ledgers.'],
+ ['synaptic.cpp', 9299, 'circuit_of', 'Turns an item into the QPU circuit it stands for, which qpu.cpp simulates on the CPU or WebGPU.'],
+ ['synaptic.cpp', 9299, 'Resident', 'The program kept loaded for the page\'s Reasoning, Ask and What if, served through the synprog.* ops (8882).'],
 ];
 const steps = a => a.map(([f, l, n, d], i) => `<li><b>${i + 1}</b><div>${link(f, l, n)} <span style="color:var(--mute);font-size:14px">${f}:${l}</span><br>${esc(d)}</div></li>`).join('');
 document.getElementById('ksteps').innerHTML = steps(K);
@@ -364,27 +364,27 @@ strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128
 strip('body', [['strings', 'added to the symbol pool, 40-hex ids packed to 20 B', 4], ['ops', 'one opcode byte and its operands, until the body ends', 7, true]]);
 
 const F = [
- ['meaning.cpp', 1937, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
+ ['meaning.cpp', 1941, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
  ['actor.cpp', 456, 'Lock-free virtual-actor runtime: every parallel pass is one fused, claim-based launch.'],
  ['syncode.cpp', 2211, 'The .syn language: enum, type, fn, kernel, rel and derive. Parser, checker, interpreter, kernels as truth tables, and the rule evaluator (strata, semi-naive fixed points, components).', 2],
  ['formats.cpp', 1666, 'Tables, JSON, logs and diffs lowered to statements; the .syn parser, use reason and override, each problem at the token at fault.'],
  ['reason.syn', 170, 'The reasoner\'s nine decision kernels, and its passes as relations and rules. reason.cpp includes it as src/reason_syn.h.', 2],
- ['reason.cpp', 6032, 'The reasoner: knowledge base, src/reason.syn\'s library and decide, the passes from its rules, conflicts, guardrails, impact, audit, question answering.', 2],
- ['golden.cpp', 1220, 'The demo knowledge base the tests and the page reason over.'],
- ['synlang.cpp', 1841, '.syn programs on the knowledge: syn.compile, syn.check (under each strategy, line by line, with a program\'s own library), syn.query, syn.edit, syn.emit.', 2],
- ['record.cpp', 479, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
+ ['reason.cpp', 6162, 'The reasoner: knowledge base, src/reason.syn\'s library and decide, the passes from its rules, conflicts, guardrails, impact, audit, question answering.', 2],
+ ['golden.cpp', 1238, 'The demo knowledge base the tests and the page reason over.'],
+ ['synlang.cpp', 1844, '.syn programs on the knowledge: syn.compile, syn.check (under each strategy, line by line, with a program\'s own library), syn.query, syn.edit, syn.emit.', 2],
+ ['record.cpp', 490, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
  ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
  ['qpu.cpp', 936, 'State-vector QPU simulator with CPU and WebGPU backends and exact parameters.'],
- ['qreason.cpp', 802, 'Each kernel\'s table as a Reed–Muller circuit on the QPU, and an overridden kernel\'s from its own circuit; the strategies a .syn check runs under (classical, qpu, webgpu).', 2],
- ['qpipe.cpp', 2367, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
+ ['qreason.cpp', 814, 'Each kernel\'s table as a Reed–Muller circuit on the QPU, and an overridden kernel\'s from its own circuit; the strategies a .syn check runs under (classical, qpu, webgpu).', 2],
+ ['qpipe.cpp', 2368, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
  ['engine.cpp', 539, 'Engine modes: Classical, QPU Space and Parity.'],
  ['progcore.cpp', 851, 'Shared by the program: DEFLATE, CRC-32, FNV, the symbol pool, Ins, with_kb, exact decimals.', 1],
- ['synaptic.cpp', 9096, 'The .synprog compiler, wire codec (formats 1 to 7), reader, VM, assembly and serving.', 1],
- ['stream.cpp', 429, 'Streaming ingest in bounded memory.'],
+ ['synaptic.cpp', 9299, 'The .synprog compiler, wire codec (formats 1 to 7), reader, VM, assembly and serving.', 1],
+ ['stream.cpp', 432, 'Streaming ingest in bounded memory.'],
  ['image.cpp', 507, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
- ['sketch.cpp', 927, 'The meaning program (format 8): facts as circuits over entity qubits, each source part\'s SHA-1, a thousandth of the text; ask, path, impact, findings, merge, locate.', 1, 'main'],
- ['store.cpp', 602, 'The store: one .synprog meaning program per branch, written atomically; streaming put and ingest, branches, merge, import and export, signatures.', 1, 'main'],
- ['cli.cpp', 925, 'meaning-cli: the store and the reasoner from a shell; syn compile, check and query, and syn lsp, a language server over syn.edit.'],
+ ['sketch.cpp', 1848, 'The meaning program (format 9): typed facts as circuits over entity qubits, each source part\'s SHA-1, a thousandth of the text; ask, path, impact, findings, merge, locate.', 1, 'main'],
+ ['store.cpp', 687, 'The store: one .synprog meaning program per branch, written atomically; streaming put and ingest, branches, merge, import and export, signatures.', 1, 'main'],
+ ['cli.cpp', 1045, 'meaning-cli: the store and the reasoner from a shell; syn compile, check and query, and syn lsp, a language server over syn.edit.'],
 ];
 const fmax = Math.max(...F.map(f => f[1]));
 document.getElementById('flist').innerHTML = F.map(([n, l, d, hot, ref]) =>

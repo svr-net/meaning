@@ -356,6 +356,7 @@ struct SynRun {
   size_t introduced = 0;
   int definite = 0, possible = 0, passed = 0, failed = 0;
 };
+namespace sk { std::unordered_map<std::string, std::string> typed_ids(const std::string& raw); }  // src/sketch.cpp
 SynRun syn_check_run(KB& kb, const SynProgram& P, const SynIn& in, const std::string& ref) {
   SynRun R;
   // The program on a copy of the knowledge, a day after its latest version, in the program's workspace.
@@ -380,9 +381,11 @@ SynRun syn_check_run(KB& kb, const SynProgram& P, const SynIn& in, const std::st
   for (auto& f : base.facts) if (f.current) { cur.push_back(&f); if (f.source == ref) mine[f.id] = &f; }
   std::vector<Violation> held;
   const std::vector<Violation> vs = rule_violations(cur, scan(base), &held);
+  const std::unordered_map<std::string, std::string> typed = base.typed ? sk::typed_ids(analyze_impl(in.text, ref)) : std::unordered_map<std::string, std::string>();
   for (auto& s : P.stmts) {
     if (s.kind != "rule" && s.kind != "budget" && s.kind != "floor") continue;
-    const std::string id = hash(ref + "|" + s.reading);
+    std::string id = hash(ref + "|" + s.reading);
+    if (base.typed) { auto t = typed.find(id); if (t != typed.end()) id = t->second; }  // typed knowledge names it by its typed identity
     auto f = mine.find(id);
     std::vector<std::string> br, ho;
     int definite = 0;
