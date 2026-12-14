@@ -28,6 +28,8 @@ constexpr const char* kAnalyzerVersion = "11";
 constexpr const char* kReleaseVersion = "3.0.0";
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
 constexpr int kSynprogVersion = 7;  // 7: a statement whose text is its term's canonical sentence keeps its term, and the tables frame leaves out the wording token and features it gives back; 6: the tables frames as typed columns (each statement's id, span and confidence its witness's); 5: each segment's statement tables in a frame of their own (a reader loads the circuits without them); 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 1 to 3 are still read (synaptic-compact: a lossless-full program, which kept the text, is refused)
+// The meaning program (src/sketch.cpp): the version byte of the .synprog files the store holds, one per branch.
+constexpr int kProgramFormat = 8;
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.

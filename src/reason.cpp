@@ -152,6 +152,11 @@ struct Masks {
   virtual int below(const KB& kb, const Fact& f, double t) = 0;
 };
 Masks* masks = nullptr;
+// Citations by the store's meaning program (3.0): src/store.cpp sets this while a store is open. True when a circuit of main's
+// program states the statement exactly (its entities, polarity, modality and first bound); json then names that circuit and
+// the SHA-1 of the source part it was read from (src/qreason.cpp, cite_fact). The golden set's reasoner, which reasons over the
+// demo's versions and not the store's, sets it aside while it runs.
+std::function<bool(const Fact& f, std::string& json)> program_citer;
 }  // namespace qr
 
 // ---- minimal JSON reader (enough to ingest records produced by analyze_impl / read back from the git store) ----
@@ -5988,7 +5993,7 @@ std::string reason_impl(std::string op, const std::string& arg) {
   if (op == "bench") return bench(atoi(arg.c_str()));
   if (op == "stress") return stress(arg);  // entities (1000): the scale preset, in a store of its own
   if (op == "version")  // the release and the formats this build reads and writes
-    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"synprog\":" + std::to_string(kSynprogVersion) + "}";
+    return std::string("{\"release\":\"") + kReleaseVersion + "\",\"analyzer\":\"" + kAnalyzerVersion + "\",\"schema\":\"" + kSchemaVersion + "\",\"synprog\":" + std::to_string(kSynprogVersion) + ",\"program\":" + std::to_string(kProgramFormat) + "}";
   if (op == "stats") {
     std::set<std::string> names;
     for (auto& kv : kb->canon) if (in_ws(*kb, ctx_of(*kb, kv.second))) names.insert(kv.second);  // the active workspace's entities

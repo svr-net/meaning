@@ -342,18 +342,26 @@ std::string word_layout() {
          "{\"bits\":\"12-14\",\"field\":\"first bound's comparator (none = < <= > >= other)\"},{\"bits\":\"15\",\"field\":\"has a bound\"},"
          "{\"bits\":\"16\",\"field\":\"current (0: retired or invalidated)\"},{\"bits\":\"20-31\",\"field\":\"record version (mod 4096)\"}]";
 }
-struct Cited { std::string json; bool linked = false, verified = false; };
-// Citations by register (2.0): the register of a statement's source at its version, in the program the knowledge came from
-// (the store's: src/store.cpp sets this while a store is open), as JSON, and whether that register's statement table states the
-// statement with the wording token given. False: no such register (the citation then falls back to the demo's registers).
-std::function<bool(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified)> register_citer;
+struct Cited { std::string json; bool linked = false, verified = false, no_entity = false; };
 // The registers of the demo's program (src/synaptic.cpp), compiled from the versions the demo's knowledge holds: what a citation
-// falls back to when no store is open or the store has no register for it (the golden set's reasoner, with a store open, cites
-// the demo's versions).
+// falls back to when no store is open or the store's program holds no circuit for it (the golden set's reasoner cites the
+// demo's versions).
 bool demo_register_cite(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified);
 bool cite_register(const std::string& ref, const std::string& version, const std::string& id, const std::string& token, std::string& json, bool& verified) {
-  if (register_citer && register_citer(ref, version, id, token, json, verified)) return true;
   return demo_register_cite(ref, version, id, token, json, verified);
+}
+// A statement's citation: the store program's circuit that states it, else the demo's register for its source and version.
+// False: neither; unheld (when given) is then why the store's program holds no circuit for it ("" with no store open).
+const char* const kNoEntity = "names no entity";
+bool cite_fact(const Fact& f, std::string& json, bool& verified, std::string* unheld = nullptr) {
+  std::string why;
+  if (program_citer) {
+    if (program_citer(f, json)) { verified = true; return true; }
+    why.swap(json);
+  }
+  if (cite_register(f.source, f.commit, f.id, f.feat ? f.text : "#" + word_hash(f.text), json, verified)) return true;
+  if (unheld) *unheld = why;
+  return false;
 }
 Cited cite(const Fact& f) {
   Cited out;
@@ -361,13 +369,16 @@ Cited cite(const Fact& f) {
   snprintf(word, sizeof word, "0x%08x", record_word(f));
   const std::string o = "{\"statement_id\":" + q(f.id) + ",\"source_id\":" + q(f.source) + ",\"commit_sha\":" + q(f.commit) + ",\"text\":" + q(f.text) +
                         ",\"record_word\":\"" + word + "\",\"span\":" + (f.prov.set ? f.prov.json() : std::string("null"));
-  std::string rj;
+  std::string rj, why;
   bool verified = false;
-  if (cite_register(f.source, f.commit, f.id, f.feat ? f.text : "#" + word_hash(f.text), rj, verified)) {
+  if (cite_fact(f, rj, verified, &why)) {
     out.linked = true;
-    out.verified = verified;  // the register states the statement as the knowledge holds it
+    out.verified = verified;  // the circuit (or register) states the statement as the knowledge holds it
     out.json = o + ",\"register\":" + rj + "}";
-  } else out.json = o + ",\"register\":null}";
+  } else {
+    out.no_entity = why.compare(0, strlen(kNoEntity), kNoEntity) == 0;
+    out.json = o + ",\"register\":null" + (why.empty() ? std::string() : ",\"unheld\":" + jquote(why)) + "}";
+  }
   return out;
 }
 
@@ -677,12 +688,12 @@ std::string report(const std::string& arg) {
   enter(want_gpu);
   // (enter keeps the backend label of the passes' runs)
   std::vector<std::string> cj;
-  size_t ncited = 0, nlinked = 0, nverified = 0;
+  size_t ncited = 0, nlinked = 0, nverified = 0, nnoent = 0;
   auto add = [&](const char* kind, const std::string& what, std::vector<const Fact*> sides, const std::string& extra) {
     std::string o = "{\"finding\":" + jquote(kind) + ",\"what\":" + q(what) + extra + ",\"cites\":[";
     for (size_t i = 0; i < sides.size(); i++) {
       Cited c = cite(*sides[i]);
-      ncited++; nlinked += c.linked; nverified += c.verified;
+      ncited++; nlinked += c.linked; nverified += c.verified; nnoent += c.no_entity;
       o += (i ? "," : "") + c.json;
     }
     cj.push_back(o + "]}");
@@ -747,7 +758,8 @@ std::string report(const std::string& arg) {
          ",\"within_tolerance\":" + (perr <= qpu::kTolF64 ? "true" : "false") + "}" +
          ",\"register\":{\"record_word\":" + word_layout() + ",\"kernel_inputs\":\"wires 0..k-1 the inputs in the order each kernel lists them, k..k+m-1 its outputs\"}" +
          ",\"provenance\":{\"cited\":" + std::to_string(ncited) + ",\"linked\":" + std::to_string(nlinked) + ",\"verified\":" + std::to_string(nverified) +
-         ",\"all_verified\":" + (ncited && nverified == ncited ? "true" : "false") + "},\"citations\":[" + join(cj, ",") + "],\"golden\":" + golden + ",\"gpu_specs\":" + specs + "}";
+         ",\"all_verified\":" + (ncited && nverified == ncited ? "true" : "false") + ",\"no_entity\":" + std::to_string(nnoent) +
+         ",\"held_verified\":" + (ncited && nverified + nnoent == ncited ? "true" : "false") + "},\"citations\":[" + join(cj, ",") + "],\"golden\":" + golden + ",\"gpu_specs\":" + specs + "}";
 }
 }  // namespace qr
 

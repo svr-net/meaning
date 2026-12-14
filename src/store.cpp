@@ -44,8 +44,10 @@ std::vector<std::string> g_trust;  // public keys trusted to sign (32 raw bytes 
 std::string g_feed;                // a program's bytes fed since store_import_begin (programs are small: 1/1000 of their text)
 bool g_importing = false;
 
-// The program last read: its file, its digest (the file's last 32 bytes, or what precedes a signature) and what it reads as.
-struct Cache { std::string path, tail; std::unique_ptr<sk::Program> p; };
+// The program last read: its file, the file's identity when read (inode, size, modification time: a version is written beside
+// the file and renamed over it, so a new version is a new file), its last 128 bytes (its digest, and a signature when it has
+// one) and what it reads as.
+struct Cache { std::string path, tail; dev_t dev = 0; ino_t ino = 0; off_t size = -1; struct timespec mtime = {0, 0}; std::unique_ptr<sk::Program> p; };
 Cache g_cache;
 
 const char* ret(const std::string& s) { g_ret = s; return g_ret.c_str(); }
@@ -105,17 +107,90 @@ std::string trust_of(const sk::Program& p) {
 const sk::Program* program(const std::string& branch) {
   if (g_dir.empty()) { g_err = "store not open"; return nullptr; }
   const std::string path = path_of(branch);
+  struct stat st;
+  if (stat(path.c_str(), &st) != 0) { g_err = ""; return nullptr; }
+  if (g_cache.p && g_cache.path == path && g_cache.dev == st.st_dev && g_cache.ino == st.st_ino && g_cache.size == st.st_size &&
+      g_cache.mtime.tv_sec == st.st_mtim.tv_sec && g_cache.mtime.tv_nsec == st.st_mtim.tv_nsec)
+    return g_cache.p.get();  // the same file as last read: not read again
   std::string w, why;
   if (!read_all(path, w)) { g_err = ""; return nullptr; }
   const std::string tail = w.size() > 128 ? w.substr(w.size() - 128) : w;
-  if (g_cache.p && g_cache.path == path && g_cache.tail == tail) return g_cache.p.get();
+  auto keep = [&] { g_cache.dev = st.st_dev; g_cache.ino = st.st_ino; g_cache.size = st.st_size; g_cache.mtime = st.st_mtim; };
+  if (g_cache.p && g_cache.path == path && g_cache.tail == tail) { keep(); return g_cache.p.get(); }
   std::unique_ptr<sk::Program> p(new sk::Program());
   if (!sk::read(w, *p, why)) { g_cache.p.reset(); g_err = path + ": " + why; return nullptr; }
   g_cache.path = path; g_cache.tail = tail; g_cache.p = std::move(p);
+  keep();
   return g_cache.p.get();
 }
 const sk::Program* program() { return program(g_branch); }
 std::string no_program() { return g_err.empty() ? "the branch " + g_branch + " holds no meaning yet: put or ingest a source first" : g_err; }
+// A statement of the session reasoner's knowledge (qr::program_citer, src/qreason.cpp) as a circuit of main's program: one on
+// the same entities (the named ones, at most sk::kMaxEnts, as the program keeps them; a program's entity counts as the
+// reasoner's when its name is the reasoner's or one the statement's context folds into it) with the same polarity, modality
+// and first bound. False when main's program holds none; json is then why, in words.
+bool cite_in_program(const Fact& f, std::string& json) {
+  const sk::Program* p = program("main");
+  if (!p || p->facts.empty()) { json = "main holds no meaning program"; return false; }
+  std::vector<std::string> fe;  // the statement's named entities, as the program keeps them
+  for (const std::string& e : f.ents)
+    if (sk::named(e) && std::find(fe.begin(), fe.end(), e) == fe.end() && (int)fe.size() < sk::kMaxEnts) fe.push_back(e);
+  if (fe.empty()) { json = "names no entity (the program holds facts about entities)"; return false; }
+  // Each entity's program entities: its own name's, and its aliases' in the statement's context.
+  std::unordered_map<uint32_t, size_t> of;  // program entity -> the statement's entity it is
+  const std::string ctx = f.ctx.str();
+  for (size_t i = 0; i < fe.size(); i++) {
+    auto add = [&](const std::string& name) { auto it = p->by_id.find(canon_id(name)); if (it != p->by_id.end()) of.emplace(it->second, i); };
+    add(fe[i]);
+    auto cb = g_kb.ai.canon_by.find(fe[i]);
+    if (cb != g_kb.ai.canon_by.end())
+      for (const std::string& key : cb->second) {
+        const size_t sep = key.find('\x1f');
+        if (sep == std::string::npos || key.compare(0, sep, ctx) != 0) continue;
+        auto now = g_kb.canon.find(key);
+        if (now != g_kb.canon.end() && now->second == fe[i]) add(key.substr(sep + 1));
+      }
+  }
+  std::vector<bool> seen(fe.size());
+  for (auto& [pe, i] : of) seen[i] = true;
+  if (std::find(seen.begin(), seen.end(), false) != seen.end()) { json = "names an entity the program does not hold"; return false; }
+  const uint8_t neg = !f.negation.str().empty(), mod = sk::code_of(sk::kMods, f.modality.str());
+  const bool hasq = !f.qty.empty();
+  uint8_t unit = 0, cmp = 0;
+  int64_t qm = 0;
+  int qe = 0;
+  if (hasq) {
+    unit = sk::unit_code(f.qty[0].unit);
+    cmp = sk::code_of(sk::kCmps, f.qty[0].cmp.empty() ? std::string("=") : f.qty[0].cmp);
+    sk::decimal(f.qty[0].value, qm, qe);
+    qe = std::max(-120, std::min(120, qe));
+  }
+  const uint32_t first = of.begin()->first;
+  for (uint32_t i : p->facts_of[first]) {
+    const sk::PFact& x = p->facts[i];
+    if (x.kind == sk::K_REL || x.neg != neg || x.mod != mod || x.hasq != hasq) continue;
+    if (hasq && (x.unit != unit || x.cmp != cmp || x.qm != qm || x.qe != qe)) continue;
+    std::vector<bool> got(fe.size());
+    bool all = true;
+    for (uint32_t e : x.ents) {
+      auto it = of.find(e);
+      if (it == of.end()) { all = false; break; }
+      got[it->second] = true;
+    }
+    if (!all || std::find(got.begin(), got.end(), false) != got.end()) continue;
+    std::string blade;
+    for (size_t k = 0; k < x.ents.size(); k++) blade += (k ? "^e" : "e") + std::to_string(x.ents[k]);
+    const std::string bounds = !hasq ? "[]" : "[{\"comparator\":\"" + std::string(sk::name_of(sk::kCmps, x.cmp)) + "\",\"value\":" + sk::decimal_str(x.qm, x.qe) +
+                                                  ",\"unit\":" + q(sk::unit_name(x.unit)) + "}]";
+    json = "{\"register_id\":\"f" + std::to_string(i) + "\",\"program\":\"main\",\"blade\":\"" + blade + "\",\"kind\":\"" + sk::name_of(sk::kKinds, x.kind) +
+           "\",\"support\":" + std::to_string(sk::count_of(x.amp)) + ",\"source_sha1\":\"" + sk::hexs(p->sha1[x.src]) +
+           "\",\"line\":null,\"offset\":null,\"length\":null,\"bounds\":" + bounds + ",\"verified\":true}";
+    return true;
+  }
+  json = "no circuit states it as the session holds it";
+  return false;
+}
+
 // A sketch that continues a branch's program (an empty one when it has none).
 bool sketch_of(const std::string& branch, sk::Sketch& s) {
   std::string w, why;
@@ -209,10 +284,12 @@ int store_open(const char* path) {
   g_dir = d;
   g_branch = "main";
   g_cache = Cache();
+  qr::program_citer = cite_in_program;  // the QPU's findings cite main's circuits
   return 0;
 }
 void store_close() {
   g_ingest.reset();
+  qr::program_citer = nullptr;
   g_dir.clear(); g_branch = "main"; g_cache = Cache();
   g_importing = false; g_feed.clear();
 }

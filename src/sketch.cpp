@@ -54,7 +54,7 @@
 namespace {
 namespace sk {
 
-constexpr int kVersion = 8;
+constexpr int kVersion = kProgramFormat;
 constexpr uint8_t kProfile = 3;
 constexpr int kMaxEnts = 6;
 enum : uint8_t { F_DEFLATE = 1, F_SIGNED = 2 };

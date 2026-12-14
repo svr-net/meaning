@@ -446,11 +446,9 @@ void fineweb_test(Page& page) {
 }
 
 // The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
-// second picker lists them; the longest and the shortest are loaded verbatim and extracted; the longest, as a synaptic
-// program of its own, compiles from the whole text and runs in Classical, QPU Space and Parity with every mode matching, in
-// under a third of its record's JSON (its statement table makes it about the text's size);
-// both are stored in the fineweb workspace. (The branch's synaptic program check that follows then exports, runs and
-// imports a program that holds them.) A site without them must not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
+// second picker lists them; the longest and the shortest are loaded verbatim, extracted and stored in the fineweb workspace;
+// each time the branch's meaning program is at most a thousandth of the text it has read, or 4 KiB. A site without them must
+// not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
 size_t fineweb_large_test(Page& page) {
   const J idx = page.js("fetch('./fineweb/large/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
   if (idx.t != 'a' || idx.a.empty()) {
@@ -488,21 +486,14 @@ size_t fineweb_large_test(Page& page) {
     if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
     const int rows = page.count("#out tr");
     if (rows < 100) fail(file + ": " + std::to_string(rows) + " rows extracted from " + jstr(d.at("bytes")) + " bytes");
-    if (i == longest) {  // this source as a synaptic program of its own: the whole text in, every mode matching
-      page.js("window.__synSourceResult = null; setTimeout(() => { try { window.__synSourceResult = __synSource(); } catch (e) { window.__synSourceResult = {error: e.message}; } }, 0)");
-      page.wait("window.__synSourceResult", 300000, file + "'s synaptic program");
-      const J r = page.js("window.__synSourceResult");
-      const J& tel = r.at("telemetry");
-      const double raw = tel.at("raw_source_bytes").d, prog = tel.at("synaptic_bytes").d, records = tel.at("record_bytes").d;
-      if (r.at("error").t != 'n' || r.at("match").t != 'b' || !r.at("match").d || r.at("modes").d != 3 || raw != d.at("bytes").d + 19 || prog <= 0 || prog * 3 >= records ||
-          r.at("lanes").d < 100)
-        fail(file + "'s synaptic program: " + page.js("JSON.stringify(window.__synSourceResult)").s.substr(0, 1500));
-      printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); its synaptic program %.0f bytes (%.3f of the text, %.3f of its record's JSON), %.0f lanes, every mode matches\n",
-             file.c_str(), d.at("bytes").d, ms, rows, prog, prog / raw, prog / records, r.at("lanes").d);
-    }
     page.click("#save");
     stored++;
     page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
+    page.wait("window.__store && window.__store.program && window.__store.program.text_bytes >= " + std::to_string((long long)d.at("bytes").d), 60000, file + " in the meaning program");
+    const J p = page.js("window.__store.program");
+    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 8) fail(file + ": the meaning program " + jstr(p));
+    printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); stored, the meaning program is %.0f B for %.0f B of text read\n",
+           file.c_str(), d.at("bytes").d, ms, rows, p.at("bytes").d, p.at("text_bytes").d);
   }
   printf("# fineweb-large: %zu long documents in the picker (%zu bytes); the longest and the shortest stored (fineweb: %d sources)\n", n, total, stored);
   return (size_t)(idx.a[longest].at("bytes").d + idx.a[shortest].at("bytes").d);
@@ -567,7 +558,7 @@ void page_test(Browser& br, const std::string& url) {
   if (!page.disabled("#save")) fail("Store stayed enabled after the source was edited");
   page.click("#run");
   page.click("#save");
-  page.wait("/^Committed/.test(document.getElementById('status').textContent)", 30000, "the commit");
+  page.wait("/^Stored: the meaning program is now/.test(document.getElementById('status').textContent)", 30000, "the source stored");
   // The analysis: entities with canonical ids and types, typed relations with strength and polarity, statements with modality,
   // quantities, actors, standards and client scope.
   page.expect("#out", {"Analyzer:", "Schema: 3", "billing-app", "ledger-database", "datastore", "depends_on", "decided", "caveat", "Details", "\xE2\x89\xA4 200 ms",
@@ -679,7 +670,7 @@ void page_test(Browser& br, const std::string& url) {
   page.click("#run");
   page.expect("#out", {"Context: roman history (reference, declared)"});
   page.click("#save");
-  page.wait("/^Committed/.test(document.getElementById('status').textContent)", 30000, "the commit");
+  page.wait("/^Stored: the meaning program is now/.test(document.getElementById('status').textContent)", 30000, "the source stored");
   page.expect("#audit", {"Contexts", "roman history", "reference", "Ledger DB / Ledger DB (roman history)"});
   page.click("#audit button.ctxq[data-ctx=\"roman history\"]");
   page.click("#selrun");
@@ -906,8 +897,17 @@ void page_test(Browser& br, const std::string& url) {
   if (page.value("#syn-src").rfind("program hypotheses\n", 0) != 0) fail(".syn hypotheses: " + page.value("#syn-src").substr(0, 200));
   page.select("#wssel", "main");
   page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
-  // The store lists each source's register: its version, statements, size and SHA-1; its text is not kept.
-  page.expect("#store", {"Latest version", "Statements", "Its text (not kept)", "SHA-1", "one synaptic program per branch"});
+  // The store shows the branch's meaning program against the text it read (at most a thousandth of it, or 4 KiB), with no text;
+  // its best supported entities; and what this session read.
+  page.expect("#store", {"Meaning program of main", "of text read", "fact(s) kept", "It holds no words of the text", "SHA-1", "Best supported entities", "Read in this session", "demo/arch"});
+  {
+    const J p = page.js("window.__store.program");
+    if (p.at("format").d != 8 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
+        p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("sources").d < 1)
+      fail("the store's meaning program: " + jstr(p));
+    printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities, %.0f sources\n", p.at("bytes").d, p.at("text_bytes").d,
+           p.at("documents").d, p.at("parts").d, p.at("facts").d, p.at("entities").d, p.at("sources").d);
+  }
   // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
   page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
   page.click("#stress");
@@ -921,65 +921,64 @@ void page_test(Browser& br, const std::string& url) {
     const J p = page.js("window.__perf");
     if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
   }
-  // Synaptic programs (src/synaptic.cpp): the branch's program as git holds it, run in every engine mode, verified against the
-  // store; its circuits alone, verified and run alike; at its first version a prefix of it; imported back (nothing new); a damaged copy and the lossless-full profile
-  // refused, and migrate (the branch is a program already); the resident program reasoned over, queried with citations and branched. Then the Store panel's export, run and
-  // verify, and tabs 3, 4 and 6.
-  page.js("window.__synResult = null; __synCheck().then(r => window.__synResult = r, e => window.__synResult = {error: e.message})");
-  page.wait("window.__synResult", 300000, "the synaptic program check");
+  // The meaning program (src/sketch.cpp, src/store.cpp): downloaded as stored, verified, read without storing it, imported back
+  // (nothing added) and a damaged copy refused; its circuits; the store holds only .synprog files. Then the Store panel: ask,
+  // how two entities connect, what a change reaches, conflicts and rule breaks, verify and the circuits; and a program opened
+  // in the QPU section without storing it.
+  page.js("window.__progResult = null; __progCheck().then(r => window.__progResult = r, e => window.__progResult = {error: e.message})");
+  page.wait("window.__progResult", 120000, "the meaning program check");
   {
-    const J m = page.js("window.__synResult");
-    const J& P = m.at("program");
-    const J& C = m.at("circuits");  // its circuits alone: smaller, verified against the branch, the same parity and digest
+    const J m = page.js("window.__progResult");
     auto yes = [&](const char* k) { return m.at(k).t == 'b' && m.at(k).d; };
+    bool only = m.at("files").t == 'a' && !m.at("files").a.empty();
+    for (const J& f : m.at("files").a) only = only && f.s.size() > 8 && f.s.compare(f.s.size() - 8, 8, ".synprog") == 0;
     const std::vector<std::pair<const char*, bool>> checks = {
-        {"no error", m.at("error").t == 'n'}, {"run", yes("run")}, {"verified", yes("verified")}, {"isBranch", yes("isBranch")},
-        {"nothing imported", m.at("imported").d == 0}, {"all unchanged", m.at("unchanged").d >= 18 && m.at("unchanged").d == m.at("segments").d},
-        {"first", yes("first")}, {"prefix", yes("prefix")}, {"prefixVerified", yes("prefixVerified")}, {"damaged refused", m.at("refused").s.size() > 0},
-        {"circuits", C.at("bytes").d > 0 && C.at("bytes").d < C.at("whole").d && C.at("verified").d && C.at("run").d && C.at("here").t == 'b' && !C.at("here").d && C.at("digest").d},
-        {"lossless refused", m.at("losslessRefused").s.find("lossless-full profile was removed") != std::string::npos},
-        {"migrate refused", m.at("migrateRefused").s.find("a program already") != std::string::npos}, {"reason", yes("reason")}, {"query", m.at("query").d > 0},
-        {"cited", m.at("cited").d > 0}, {"fork", m.at("fork").s.size() > 0 && m.at("fork").s.find(' ') == std::string::npos}, {"forkParity", m.at("forkParity").t == 'b' && m.at("forkParity").d},
-        {"synaptic-compact", P.at("profile").s == "synaptic-compact"}, {"no text fields", P.at("verbatim_text").t == 'n' && P.at("source_bytes").t == 'n'},
-        {"the long documents in it", P.at("raw_source_bytes").d >= (double)long_bytes}, {"smaller than its records as JSON", P.at("synaptic_bytes").d < P.at("record_bytes").d}};
+        {"no error", m.at("error").t == 'n'}, {"verified", yes("verified")}, {"digest", yes("digest")}, {"read verified", yes("readVerified")},
+        {"damaged refused", m.at("damaged").s.size() > 0}, {"imported back unchanged", yes("unchanged")}, {"same program", yes("same")},
+        {"circuits", m.at("circuits").d == m.at("facts").d && m.at("facts").d > 0}, {"qubits", m.at("qubits").d == m.at("entities").d && m.at("entities").d > 0},
+        {"at most a thousandth or 4 KiB", m.at("bytes").d <= std::max(m.at("text_bytes").d / 1000, 4096.0)}, {"only .synprog files", only}};
     std::string bad;
     for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
-    if (!bad.empty()) fail("synaptic programs (" + bad + "): " + page.js("JSON.stringify({...window.__synResult, program: undefined})").s.substr(0, 1500));
-    printf("# synaptic: the store's program, %.0f versions: raw source %.0f B, program %.0f B (its records as JSON %.0f B); %.0f somata, %.0f synapses, %.0f fused; every mode matches\n",
-           P.at("delta_commits").d, P.at("raw_source_bytes").d, P.at("synaptic_bytes").d, P.at("record_bytes").d, P.at("soma_count").d, P.at("synapse_count").d, P.at("fused_hot_paths").d);
+    if (!bad.empty()) fail("the meaning program (" + bad + "): " + jstr(m));
+    printf("# program: %.0f B, %.0f facts as circuits over %.0f entity qubits; verified, read back, a damaged copy refused; the store holds %s\n",
+           m.at("bytes").d, m.at("facts").d, m.at("entities").d, jstr(m.at("files")).c_str());
   }
-  // Its circuits alone (format 6: the statement tables' blobs not read): verified against the branch as the whole program is.
-  page.select("#syn-store-part", "circuits");
-  page.click("#syn-store-export");
-  page.wait("/Exported the branch's circuits|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export of the circuits");
-  page.expect("#syn-store-out", {"Exported the branch's circuits", "Codec (format 7)", "Statement tables: not here", "circuits"});
-  page.click("#syn-store-verify");
-  page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the circuits");
-  page.expect("#syn-store-out", {"Verified", "the branch's whole program", "parity identical"});
-  page.select("#syn-store-part", "whole");
-  page.click("#syn-store-export");
-  page.wait("/Exported the branch's program|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "the synaptic export");
-  page.expect("#syn-store-out", {"Exported the branch's program as git holds it", "synaptic-compact", "Codec (format 7)", "Statement tables:", "each in a blob of its own", "as typed columns:", "read their id, span and confidence from their witnesses", "written where one differs"});
-  page.select("#syn-store-mode", "all");
-  page.click("#syn-store-run");
-  page.wait("/Every commit's passes match|MISMATCH|failed/.test(document.getElementById('syn-store-out').textContent)", 300000, "running the synaptic program");
-  page.expect("#syn-store-out", {"synaptic-compact", "Ratio vs raw", "Somata", "Synapses", "Fused hot paths", "max_abs_err", "Every commit's passes match"});
-  page.click("#syn-store-verify");
-  page.wait("/Verified|NOT verified|failed/.test(document.getElementById('syn-store-out').textContent)", 120000, "verifying the synaptic program");
-  page.expect("#syn-store-out", {"Verified", "the branch's whole program", "parity identical"});
-  page.js("window.__syn.reason = null");
-  page.click("#syn-reason button");
-  page.wait("window.__syn.reason", 60000, "the synaptic reasoning passes");
-  if (!page.js("window.__syn.reason.ok").d) fail("synaptic passes: " + page.js("JSON.stringify(window.__syn.reason)").s);
-  page.click("#syn-ask button");
-  page.wait("window.__syn.query", 60000, "the synaptic query");
-  if (page.js("window.__syn.query.count").d <= 0) fail("synaptic query: " + page.js("JSON.stringify(window.__syn.query)").s.substr(0, 800));
-  page.expect("#syn-ask", {"finding(s)", "line"});
-  page.js("window.__syn.fork = null");
-  page.click("#syn-cf button");
-  page.wait("window.__syn.fork", 120000, "the synaptic what-if branch");
-  if (page.js("window.__syn.fork.error").t == 's') fail("synaptic fork: " + page.js("window.__syn.fork.error").s);
-  page.expect("#syn-cf", {"Branch", "the history as it is", "introduced"});
+  // Ask the best supported entity (its row's Ask button), how it connects to the first entity it is related to, and what a
+  // change to it reaches.
+  const std::string top = page.js("document.querySelector('#store button.stask').dataset.e").s;
+  page.click("#store button.stask");
+  page.wait("window.__storeAsk", 30000, "asking the meaning program");
+  std::string near;
+  {
+    const J a = page.js("window.__storeAsk");
+    if (!a.at("found").d || a.at("entity").s != top || a.at("facts").a.empty() || a.at("qpu").at("qubits").d < 1 || a.at("qpu").at("max_abs_err").d > 1e-9 || a.at("related").a.empty())
+      fail("ask the meaning program: " + jstr(a));
+    near = a.at("related").a[0].at("entity").s;
+  }
+  page.expect("#st-out", {top, "fact(s)", "ranked on the QPU simulator", "support", "source"});
+  page.fill("#st-to", near);
+  page.click("#st-path-btn");
+  page.wait("window.__storePath", 30000, "how two entities connect");
+  if (!page.js("window.__storePath.found").d || page.js("window.__storePath.hops").d != 1) fail("path in the meaning program: " + jstr(page.js("window.__storePath")));
+  page.expect("#st-out", {top, near, "1 hop(s)"});
+  page.click("#st-impact-btn");
+  page.wait("window.__storeImpact", 30000, "what a change reaches");
+  if (!page.js("window.__storeImpact.found").d) fail("impact in the meaning program: " + jstr(page.js("window.__storeImpact")));
+  page.expect("#st-out", {"A change to", top, "reaches"});
+  page.click("#st-find-btn");
+  page.wait("window.__storeFindings", 30000, "conflicts and rule breaks");
+  page.expect("#st-out", {"Conflicts (", "Rule breaks ("});
+  page.click("#st-verify");
+  page.wait("window.__storeVerify", 30000, "verifying the meaning program");
+  page.expect("#st-out", {"Verified", "digest", "previous"});
+  page.click("#st-disasm");
+  page.wait("/QUBIT e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
+  page.expect("#st-out", {"synaptic-sketch (format 8)", "QUBIT e0", "CIRCUIT f0", "RY amp=", "SOURCE s0 sha1 "});
+  // A program opened in the QPU section (a file input fed the bytes): verified, shown, not stored.
+  page.js("(async () => { const b = await __progExport(), dt = new DataTransfer(); dt.items.add(new File([b], 'opened.synprog')); "
+          "const i = document.getElementById('prog-open'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()");
+  page.wait("/Verified|Refused/.test(document.getElementById('prog-out').textContent)", 30000, "the opened program");
+  page.expect("#prog-out", {"Verified", "opened.synprog", "of text read", "QUBIT e0", "CIRCUIT f0"});
   // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
   page.wait("window.__gpu", 30000, "the WebGPU probe");
   if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);
@@ -1006,17 +1005,20 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "program", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
   page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
   // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings are stated by the
-  // registers of the store's program.
+  // circuits of the store's meaning program.
   page.click("#qr-run");
   page.wait("window.__qreason", 180000, "QPU reasoning");
   {
     const J q = page.js("window.__qreason");
     if (q.at("error").t == 's') fail("QPU reasoning: " + q.at("error").s);
     if (q.at("backend").s != "cpu-fallback" || !q.at("parity").at("all").d || !q.at("tables_exact").d || !q.at("batches_exact").d || !q.at("guard").d || !q.at("paths").d ||
-        q.at("kernels").d != 9 || !q.at("provenance").at("all_verified").d)
+        q.at("kernels").d != 9 || !q.at("provenance").at("held_verified").d || q.at("provenance").at("linked").d < 1)
       fail("QPU reasoning: " + jstr(q));
+    // A side the meaning program holds no circuit for is only one that names no entity (the program holds facts about entities).
+    for (auto& x : q.at("unlinked").a)
+      if (x.at("unheld").t != 's' || x.at("unheld").s.rfind("names no entity", 0) != 0) fail("QPU reasoning: a cited side is not the program's: " + jstr(x));
   }
-  page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources", "register "});
+  page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources", "of the meaning program of main", "source SHA-1 "});
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
   // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every statement, findings read back from the masks.
@@ -1048,56 +1050,55 @@ void page_test(Browser& br, const std::string& url) {
   page.js("document.getElementById('qp-adaptive').checked = false");
   engine_test(page);
   menu_test(page);
-  // Ingest into the store: a document streamed part by part (parts of at most 512 bytes, a commit per KiB of text), each part
-  // a version of its own ref compiled into the program and let go; the same document again stores nothing.
+  // Ingest into the store: a document streamed part by part (parts of at most 512 bytes, the program written every KiB of text):
+  // each part analysed, its facts added to the branch's meaning program and let go. The program grows by exactly the text read
+  // and stays within a thousandth of it, or 4 KiB; at most two parts' text and the one being read are held at once.
   {
+    const double before = page.js("window.__store.program.text_bytes").d;
     const std::string go = "window.__ingestDone = null; { let t = ''; for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Ingest Service depends on Ledger DB. "
-                           "Latency of Ingest Service must not exceed 300 ms.\\n\\n'; __ingest([{ref: 'notes/ingest.txt', source: new Blob([t]).stream()}], "
-                           "{maxSegment: 512, commitBytes: 1024}).then(r => window.__ingestDone = r || {error: document.getElementById('ingest-out').textContent}); }";
+                           "Latency of Ingest Service must not exceed 300 ms.\\n\\n'; window.__ingestText = t.length; __ingest([{ref: 'notes/ingest.txt', source: new Blob([t]).stream()}], "
+                           "{maxSegment: 512, batch: 2, commitBytes: 1024}).then(r => window.__ingestDone = r || {error: document.getElementById('ingest-out').textContent}); }";
     page.js(go);
     page.wait("window.__ingestDone", 120000, "the ingest");
     const J r = page.js("window.__ingestDone");
-    const double parts = r.at("parts").d;
-    if (parts < 5 || r.at("stored").d != parts || r.at("unchanged").d != 0 || r.at("commits").a.size() < 2 || r.at("commits").a.size() >= parts || r.at("parts_list").a.size() != parts ||
-        r.at("parts_list").a[0].at("part").s != "notes/ingest.txt#p00000" || r.at("parts_list").a[0].at("commit").s != r.at("commits").a[0].s || r.at("parts_list").a[0].at("sha1").s.size() != 40)
+    const double text = page.js("window.__ingestText").d, parts = r.at("parts").d;
+    const J& p = r.at("program");
+    if (r.at("error").t != 'n' || r.at("documents").d != 1 || parts < 5 || r.at("bytes").d != text || r.at("commits").d < 2 || r.at("peak_held").d > (2 + 2) * 512 ||
+        p.at("text_bytes").d != before + text || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("previous").s == std::string(64, '0'))
       fail("ingest: " + jstr(r));
-    page.expect("#ingest-out", {"Ingested 1 document", "new version(s), 0 unchanged", "commit(s)", "notes/ingest.txt#p00000", "Version", "SHA-1"});
-    page.expect("#store", {"notes/ingest.txt#p00000"});
-    page.js(go);
-    page.wait("window.__ingestDone", 120000, "the ingest again");
-    const J again = page.js("window.__ingestDone");
-    if (again.at("stored").d != 0 || again.at("unchanged").d != parts || !again.at("commits").a.empty()) fail("ingest again: " + jstr(again));
-    page.expect("#ingest-out", {"0 new version(s)", "0 commit(s)"});
-    printf("# ingest: %.0f parts in %zu commits, each a version of the program\n", parts, r.at("commits").a.size());
+    page.expect("#ingest-out", {"Ingested 1 document", "part(s)", "version(s) of the program written", "The meaning program of main is now", "Ask it in"});
+    printf("# ingest: %.0f B of text in %.0f parts (at most %.0f B held), %.0f versions of the program written; it is now %.0f B for %.0f B of text read\n",
+           text, parts, r.at("peak_held").d, r.at("commits").d, p.at("bytes").d, p.at("text_bytes").d);
   }
-  // The store outlives the page: reloaded, it opens the same repository (on disk in OPFS when the page is cross-origin isolated
-  // and so threaded, else in IndexedDB) and lists what was stored.
+  // The store outlives the page: reloaded, it opens the same files (on disk in OPFS when the page is cross-origin isolated and so
+  // threaded, else in IndexedDB) and shows the same meaning program. This session's reasoner starts empty: it keeps nothing.
   {
     const bool iso = page.js("crossOriginIsolated").d != 0;
     const std::string where = iso ? "on disk in this browser (OPFS)" : "IndexedDB";
+    const J before = page.js("window.__store.program");
     page.go(url);
     page.wait_engine("document.body.dataset.engine === 'ready'");
-    page.select("#wssel", "*");
-    page.wait("document.getElementById('store').textContent.includes('notes/ingest.txt#p00000')", 60000, "the stored sources after a reload");
-    page.expect("#store", {where});
+    page.wait("window.__store && window.__store.program", 60000, "the stored program after a reload");
+    const J after = page.js("window.__store.program");
+    if (after.at("digest").s != before.at("digest").s || after.at("text_bytes").d != before.at("text_bytes").d) fail("after a reload: " + jstr(after) + " | before: " + jstr(before));
+    page.expect("#store", {where, "Meaning program of main"});
     page.expect("#diag", {"Storage", where});
     if (!page.js("document.getElementById('storage').hidden").d) fail("the page shows a storage note: " + page.text("#storage"));
+    if (!page.js("document.getElementById('oldstore').hidden").d) fail("the page shows the old store notice");
     printf("# storage: %s; the store outlives a reload\n", where.c_str());
   }
-  // The reasoner's window in wasm (where size_t is 32 bits): an engine of the test's own, in memory, holds a store of many
-  // commits through a one-byte window, so it reasons over the newest commit and the key index finds the rest for a question.
+  // Bounded memory in wasm (where size_t is 32 bits): an engine of the test's own, in memory, ingests a document part by part,
+  // writing its program every KiB: each version holds the digest of the one before, and at most (2 + 2) parts' text is held.
   {
     const J w = page.js("(async () => { const m = await __loadMeaning(), st = await m.openStore({}); let t = ''; "
                         "for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Window Service ' + i + ' depends on Ledger DB.\\n\\n'; "
-                        "const r = await st.ingest([{ref: 'w/doc', source: t}], {maxSegment: 512, commitBytes: 1024}); st.window(1); "
-                        "const k = await m.reasonLoad(st), a = m.reason('ask', 'What depends on Ledger DB?'); await st.close(); "
-                        "return { commits: r.commits.length, window: k.window || null, reach: a.reach || null, answer: a.answer }; })()");
-    const J& win = w.at("window");
-    const J& reach = w.at("reach");
-    if (w.at("commits").d < 2 || win.t != 'o' || win.at("runs").d != 1 || win.at("of_runs").d != w.at("commits").d || reach.t != 'o' ||
-        reach.at("name").s != "ledger database" || !reach.at("complete").d || w.at("answer").s.find("Window Service 0") == std::string::npos)
-      fail("the reasoner's window: " + jstr(w));
-    printf("# window: %.0f of %.0f commits held; a question reaches %.0f of %.0f shards\n", win.at("runs").d, win.at("of_runs").d, reach.at("shards").d, reach.at("of_shards").d);
+                        "const r = await st.ingest([{ref: 'w/doc', source: t}], {maxSegment: 512, batch: 2, commitBytes: 1024}), v = await st.verify(), a = await st.ask('Ledger DB'); await st.close(); "
+                        "return { text: t.length, r, v, found: a.found, facts: a.facts_total }; })()");
+    const J& r = w.at("r");
+    if (r.at("commits").d < 2 || r.at("bytes").d != w.at("text").d || r.at("peak_held").d > (2 + 2) * 512 || !w.at("v").at("ok").d || w.at("v").at("previous").s == std::string(64, '0') ||
+        !w.at("found").d || w.at("facts").d < 1)
+      fail("bounded ingest in wasm: " + jstr(w));
+    printf("# wasm ingest: %.0f B in %.0f parts, %.0f versions, at most %.0f B held; Ledger DB has %.0f fact(s)\n", r.at("bytes").d, r.at("parts").d, r.at("commits").d, r.at("peak_held").d, w.at("facts").d);
   }
   // Space: the store's size shows under its listing (store.space), and an ingest stops, as Stop does, before the browser's storage
   // runs out: with a reserve larger than any disk it stops after its first piece and says why; what came before is stored.

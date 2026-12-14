@@ -1150,9 +1150,10 @@ std::string prov_link(const Fact* f) {
   const std::string o = "{\"statement_id\":" + jquote(f->id) + ",\"source_id\":" + jquote(f->source) + ",\"commit_sha\":" + jquote(f->commit);
   std::string rj;
   bool verified = false;
-  if (!qr::cite_register(f->source, f->commit, f->id, f->feat ? f->text : "#" + word_hash(f->text), rj, verified)) return o + ",\"register_id\":null}";
+  if (!qr::cite_fact(*f, rj, verified)) return o + ",\"register_id\":null}";
   Parser p(rj);
-  return o + ",\"register_id\":" + jquote(p.all().at("register_id").s) + "}";
+  const J r = p.all();
+  return o + ",\"register_id\":" + jquote(r.at("register_id").s) + (r.at("program").t == 's' ? ",\"circuit\":true" : "") + "}";
 }
 void trace(Adapt& A, const std::string& rule, const std::string& json) {
   A.by_rule[rule]++;

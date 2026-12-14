@@ -128,9 +128,9 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </nav>
 <main>
 <div id="oldstore" class="notice" hidden>
-<b>This browser still holds knowledge from an older version of Meaning (1.x).</b>
-<p>It must be converted once before you can store, reason over or ask about it. Converting compiles every stored version into the new format and keeps its history.</p>
-<div class="actions"><button id="oldstore-convert" class="primary">Convert it now</button><button id="oldstore-fresh" class="danger">Start fresh (delete it)</button><span id="oldstore-note"></span></div>
+<b>This browser still holds a store from an earlier version of Meaning.</b>
+<p>The store now holds only meaning programs, one <code>.synprog</code> file per branch, and the earlier store (a git repository) is not read. Start fresh to delete it; what you store from now on goes into the new store.</p>
+<div class="actions"><button id="oldstore-fresh" class="danger">Start fresh (delete it)</button><span id="oldstore-note"></span></div>
 </div>
 <div id="enginedown" class="notice" hidden>
 <b>The engine stopped.</b>
@@ -139,7 +139,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 </div>
 <section class="card hero" id="s-start">
 <h1>Turn notes and documents into knowledge you can question</h1>
-<p class="big">Meaning reads what your sources say (design notes, decisions, configs, logs, tables), keeps each statement together with the exact words it came from, remembers every version, and works out what follows: <b>what changed</b>, <b>what disagrees</b>, <b>what breaks a rule</b> and <b>what a change would affect</b>. Every answer shows its proof.</p>
+<p class="big">Meaning reads what your sources say (design notes, decisions, configs, logs, tables), keeps their meaning (the facts they state about named things, never their text) in at most a thousandth of their bytes, and works out what follows: <b>what changed</b>, <b>what disagrees</b>, <b>what breaks a rule</b> and <b>what a change would affect</b>. Every answer shows its proof.</p>
 <p class="note">Everything runs in this browser tab: no server, no account, no AI model. Nothing you paste leaves your computer.</p>
 <div class="actions"><button id="demo" disabled>Load the demo</button><span class="note">Engineering notes about a checkout system, stored as nine versions, plus an inference stack in a workspace of its own. Or <a href="#s-ingest">paste your own text</a>.</span></div>
 <div id="start-sum"></div>
@@ -148,9 +148,9 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <h2>How it works, in four steps</h2>
 <ol class="flow">
 <li><a href="#s-ingest"><span class="k">1</span>Read</a><p>You paste a source. The analyzer splits it into <i>statements</i>, such as “Checkout Service depends on Payment Gateway” or “latency must not exceed 300 ms”. Each records what it is about, how sure the source is, and where in the text it came from.</p></li>
-<li><a href="#s-store"><span class="k">2</span>Remember</a><p>Storing a source makes a <i>commit</i> in a git repository inside your browser. Storing it again with new text makes a new version; the old one is kept, so you can always see what changed and when.</p></li>
+<li><a href="#s-store"><span class="k">2</span>Remember</a><p>Storing a source streams it into a <i>meaning program</i> inside your browser: the facts it states, counted with everything stored before, in at most a thousandth of the text’s bytes. The text is let go: the program keeps no words, only the names of the things it is about and the SHA-1 of each part it was read from.</p></li>
 <li><a href="#s-reason"><span class="k">3</span>Reason</a><p>The reasoner connects statements across all sources: a newer figure <i>overrides</i> an older one, sources that disagree become a <i>conflict</i>, a figure past a limit is a <i>rule break</i>, and dependencies are followed to find what a change would reach.</p></li>
-<li><a href="#s-ask"><span class="k">4</span>Ask</a><p>Ask in plain words, such as “What depends on Ledger DB?”. The answer lists the statements it rests on, with their source and commit. On a <a href="#s-cf">what-if branch</a> you can try a change and see what merging it would do first.</p></li>
+<li><a href="#s-ask"><span class="k">4</span>Ask</a><p>Ask in plain words, such as “What depends on Ledger DB?”. The answer lists the statements it rests on, with their source and version. On a <a href="#s-cf">what-if branch</a> you can try a change and see what merging it would do first.</p></li>
 </ol>
 
 <h2>A small example</h2>
@@ -173,13 +173,13 @@ Latency of Checkout Service is 450 ms.</pre>
 <div><dt>Source</dt><dd>A text you add: a note, a document, a table, a log or a diff, named by a reference such as a file name, a URL or a ticket.</dd></div>
 <div><dt>Statement</dt><dd>One thing a source says: a claim (“latency is 450 ms”), a decision (“we chose Postgres”), a caveat (“unless traffic doubles”) or a relation (“A depends on B”).</dd></div>
 <div><dt>Entity</dt><dd>A thing statements are about: a service, a database, a team, a policy, a model.</dd></div>
-<div><dt>Provenance</dt><dd>Where a statement came from: its source, commit, line and the exact words. Every answer cites it.</dd></div>
+<div><dt>Provenance</dt><dd>Where a statement came from: its source, version, line and the exact words, while this session has the text. Every answer cites it. The stored program keeps each fact’s source as the SHA-1 of the part it was read from.</dd></div>
 <div><dt>Confidence</dt><dd>How firmly something is stated. Hedges (“probably”), caveats and rules lower it, and each reduction is listed.</dd></div>
 <div><dt>Override</dt><dd>A newer statement replaces an older one about the same thing (also called supersession). The old one stays in the history.</dd></div>
 <div><dt>Conflict</dt><dd>Two sources disagree about the same thing at the same time. A difference that is only context (EU vs US, a proposal vs a fact) is shown as context, not as a contradiction.</dd></div>
 <div><dt>Rule</dt><dd>A limit a source states (“must not exceed 300 ms”). A figure outside it is a rule break.</dd></div>
 <div><dt>Impact</dt><dd>What a change or failure would reach by following dependencies, and how strongly: a hedged link weakens the path.</dd></div>
-<div><dt>Commit, branch</dt><dd>The store is a git repository: each stored version is a commit on <i>main</i>. A branch holds a what-if without touching main.</dd></div>
+<div><dt>Meaning program, branch</dt><dd>What the store keeps: one <code>.synprog</code> file per branch, the meaning of everything stored on it, as circuits. A branch holds a what-if without touching <i>main</i>.</dd></div>
 <div><dt>Workspace</dt><dd>A separate collection of sources, reasoned over on its own. Pick it in the header once there is more than one.</dd></div>
 <div><dt><code>.syn</code></dt><dd>A small language for rules, figures, what-ifs, questions and checks. The reasoner itself is written in it.</dd></div>
 <div><dt>QPU</dt><dd>A quantum processor, simulated in your browser (on the graphics card when it can). The reasoner’s decisions also run on it as circuits, as a check that the answers are exactly the same.</dd></div>
@@ -193,20 +193,19 @@ Latency of Checkout Service is 450 ms.</pre>
 <ol class="howto">
 <li>Name the source (a file name, URL or ticket) and paste its text. Or pick one of the FineWeb-Edu samples: real web pages to try it on.</li>
 <li>Press <b>Extract meaning</b>: you see each statement, its entities and the words it came from.</li>
-<li>Press <b>Store</b> to keep it. Storing the same name again with changed text adds a new version; nothing is overwritten.</li>
+<li>Press <b>Store</b> to keep its meaning. Storing it again with changed text adds the new version; nothing is overwritten.</li>
 <li>For large files use <b>Ingest files…</b>: they are read and stored part by part, so size does not matter.</li>
 </ol>
 <details class="about"><summary>How it works</summary>
 <p>The analyzer is deterministic (no AI model): the same text always gives the same statements. It reads plain text, JSON and JSON Lines, CSV, TSV and Markdown tables, logs and unified diffs. For each statement it records its kind (claim, decision, caveat or relation), the entities it is about, how firmly it is stated (hedges such as “probably” lower it), its scope (a region, a client, a phase…) and the exact span of text it came from.</p>
-<p>Storing makes a git commit in your browser. The text is compiled into the branch’s program and then let go: the store keeps the statements, the source’s fingerprint (SHA-1) and fingerprints of each span, which is enough to reason, answer and cite. FineWeb-Edu samples go into a workspace of their own, <i>fineweb</i>, so they do not mix with your notes.</p>
-<details class="about"><summary>Technical details</summary><p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> commits the source and its analysis (a changed source becomes a new version). <b>Ingest files</b> streams files of any size into the store part by part, never whole: each part a version compiled into the branch's program, committed in batches.</p></details>
+<p>Storing streams the text into the branch’s meaning program, a <code>.synprog</code> file in your browser, and then lets it go: the program keeps the facts best supported across everything read (entities, relations, figures and rules), in at most a thousandth of the text’s bytes, with no words of the text, only the entities’ names and the SHA-1 of each part it was read from. This session’s reasoner reads what you store too, in memory, so the reasoning panels work on it until the page closes. FineWeb-Edu samples go into a workspace of their own, <i>fineweb</i>, so they do not mix with your notes.</p>
+<details class="about"><summary>Technical details</summary><p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> streams the source into the branch’s meaning program and into this session’s reasoner. <b>Ingest files</b> streams files of any size into the meaning program part by part, never whole: each part analysed, its facts counted, and let go; the program is written every 64 MiB of text and at the end.</p></details>
 </details>
 <div class="split"><div>
 <input id="ref" placeholder="Source reference (URL, file name, ticket…)" style="margin-bottom:.5em">
 <textarea id="src" placeholder="Paste source here, e.g.&#10;Checkout Service depends on Payment Gateway.&#10;Latency of Checkout Service must not exceed 300 ms."></textarea>
 <div class="actions"><button id="run" disabled>Extract meaning</button><button id="save" disabled>Store</button><button id="ingest-btn" disabled title="Stream files of any size into the store part by part: each part a version compiled into the program, committed in batches">Ingest files…</button><input id="ingest-files" type="file" multiple hidden><label><small>parts ≤</small> <input id="ingest-seg" type="number" value="65536" min="64" step="1024" style="width:6.5em"> <small>B</small></label></div>
 <div id="ingest-out"></div>
-<p id="held" class="note" hidden></p>
 <p id="storage" class="note" hidden></p>
 </div><div>
 <h3 style="margin-top:0">FineWeb-Edu samples</h3><div id="fw"><small>Loading list…</small></div>
@@ -240,10 +239,9 @@ Latency of Checkout Service is 450 ms.</pre>
 <div class="engbar" data-view="reason"></div>
 <div class="panel"><h3>Changes</h3><div id="changes"><small>Store a new version of a source, or re-analyze, to see what changed in its meaning.</small></div></div>
 <div id="concepts"><small class="empty">Store some sources (or load the demo) to see reasoning.</small></div>
-<details class="more"><summary>More: evolution between commits, the store audit and the program</summary>
+<details class="more"><summary>More: evolution between commits and the audit</summary>
 <div class="panel"><h3>Evolution between commits</h3><div id="evopick"></div><div id="evo"><small>Store some sources to compare commits.</small></div></div>
-<div class="panel"><h3>Store audit</h3><div id="audit"><small>Store some sources to audit them.</small></div></div>
-<div class="panel" id="syn-reason"></div>
+<div class="panel"><h3>Audit</h3><div id="audit"><small>Store some sources to audit them.</small></div></div>
 </details>
 </section>
 
@@ -286,7 +284,6 @@ Latency of Checkout Service is 450 ms.</pre>
 <textarea id="selq" style="height:4.5em">{}</textarea><div class="actions"><button id="selrun" disabled>Run query</button></div>
 <div id="selout"></div><div id="explain"></div>
 </details>
-<div class="panel" id="syn-ask"></div>
 </section>
 
 <section class="card" id="s-cf">
@@ -299,8 +296,8 @@ Latency of Checkout Service is 450 ms.</pre>
 <li>Press <b>What if</b> on the branch: it shows what merging would change in meaning, which rule breaks it would add or fix, and what it would affect. Then ask questions of that future.</li>
 <li><b>Merge</b> when the preview is clean.</li>
 </ol>
-<details class="about"><summary>How it works</summary><p>Because the store is a git repository, a hypothesis is simply a branch: sources stored on it leave main alone. The preview replays the branch onto main in a separate copy of the reasoner and compares the two: statements that change, conflicts and rule breaks that appear or go away, the impact, and sources edited on both sides. Merge refuses when the preview is not clean, unless you force it.</p>
-<details class="about"><summary>Technical details</summary><p>Try a hypothesis on a git branch: sources stored there leave main truth alone. <b>What if</b> replays the branch onto main in a fork of the reasoner and shows what merging would change in meaning, the violations it would bring in or resolve, its impact, and sources edited on both sides; then ask the counterfactual questions. <b>Merge</b> refuses when the preview is not clean unless forced. Every hypothesis at once runs as branches of main in one pipeline plan: main is uploaded once.</p></details>
+<details class="about"><summary>How it works</summary><p>A branch is a meaning program of its own: it starts as a copy of main’s, and what you store on it is read into it alone. The preview is this session’s reasoner’s: main as this session read it, and a copy of it with what you stored on the branch on top, compared: statements that change, conflicts and rule breaks that appear or go away, and the impact. Merge adds what the branch read since it was made into main’s program. It refuses when the preview brings in a violation, unless you force it.</p>
+<details class="about"><summary>Technical details</summary><p>A branch is <code>&lt;branch&gt;.synprog</code> beside <code>main.synprog</code>, with its fork point kept so a merge adds only what the branch read since (supports are subtracted at the fork point, so nothing is counted twice). The store keeps no text, so the preview needs the session that stored the branch’s sources. Every hypothesis at once runs as branches of main in one pipeline plan: main is uploaded once.</p></details>
 </details>
 <div class="engbar" data-view="cf"></div>
 <h3>One-click hypotheses <small>(need the demo sources)</small></h3>
@@ -309,7 +306,6 @@ Latency of Checkout Service is 450 ms.</pre>
 <div class="row"><input id="cf-name" placeholder="new branch name, e.g. what-if-latency"><button id="cf-new" disabled>Branch from main</button></div>
 <div class="row" style="margin-top:.5em"><button id="cf-put" disabled>Store the source from “Add a source” on</button><select id="cf-target" style="max-width:16em"></select></div>
 <div id="cf-list"></div><div id="cf-out"></div>
-<div class="panel" id="syn-cf"></div>
 </section>
 
 <section class="card" id="s-rules">
@@ -403,18 +399,21 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 <section class="card" id="s-store">
 <p class="kicker">Data &amp; self-tests</p>
 <h2>Store</h2>
-<p class="lead">Everything you store lives in this browser, in a git repository. Nothing is uploaded.</p>
+<p class="lead">What you store lives in this browser as one meaning program per branch. Nothing is uploaded, and no text is kept.</p>
 <ol class="howto">
-<li>See your sources, commits and branches below.</li>
-<li><b>Export</b> saves the store to a file; <b>Import</b> loads it in another browser or in the command-line tool.</li>
-<li><b>Reset store</b> deletes this browser’s repository.</li>
+<li>See how large the meaning program is against the text it was read from, and its best supported entities.</li>
+<li>Ask it about an entity, how two entities connect, what a change to one reaches, and its conflicts and rule breaks.</li>
+<li><b>Download</b> saves the program (<code>.synprog</code>); <b>Import</b> adds one to this branch, from another browser or from <code>meaning-cli</code>. <b>Verify</b> checks it whole.</li>
+<li><b>Reset store</b> deletes this browser’s store.</li>
 </ol>
-<details class="about"><summary>How it works</summary><p>The repository is real git (libgit2, compiled to WebAssembly), kept in this browser’s own storage: as files on disk in its origin private file system (OPFS) when the page runs threaded, so none of it is held in memory, otherwise in IndexedDB. Each branch holds one compiled program. Each stored version of a source is analyzed, compiled into one segment of that program and committed, and its text is let go: the program keeps the source’s SHA-1, its statement table, fingerprints of the spans and its circuits, so it can reason, answer and merge without the text. A statement whose text was not read in this session shows a short token (<code>#</code> and a hash) instead of its wording.</p></details>
+<details class="about"><summary>How it works</summary><p>Each branch is one file, <code>&lt;branch&gt;.synprog</code>: a meaning program. Stored text is read part by part and let go: each part is analysed, and the facts it states (claims, relations, figures and rules about named entities) are counted. The program keeps the facts best supported across everything read, written as circuits for the QPU simulator: a qubit per entity, a rotation whose angle holds a fact’s support, a Z for a negated fact and a controlled gate for a relation. It takes at most a thousandth of the text’s bytes (up to 4 KiB whatever the text). It holds no words of the text: only the entities’ names, and each fact’s source as the SHA-1 of the part it was read from. Asking it loads and runs it; an entity’s facts are ranked on the QPU simulator from their circuits.</p>
+<p>Each version ends with a SHA-256 digest of every byte before it, holds the digest of the version before it, and can be signed (Ed25519), so a changed byte is caught. It is kept in this browser’s own storage: as files on disk in its origin private file system (OPFS) when the page runs threaded, otherwise in IndexedDB.</p></details>
 <div id="store"></div>
+<div class="row"><input id="st-ask" placeholder="entity, e.g. Checkout Service" style="max-width:16em"><button id="st-ask-btn" disabled>Ask</button><input id="st-to" placeholder="another entity, for how they connect" style="max-width:16em"><button id="st-path-btn" disabled>How they connect</button><button id="st-impact-btn" disabled>What a change reaches</button><button id="st-find-btn" disabled>Conflicts and rule breaks</button></div>
+<div id="st-out"></div>
 <p id="space" class="note" hidden></p>
-<div class="actions"><button id="migrate" hidden title="Compile this browser's 1.x store (its sources and analyses as files) into a program, one commit per 1.x commit">Migrate the 1.x store</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's repository">Reset store</button></div>
-<small id="storenote">Move the program between browsers or to a shell with <b>Export</b> and <b>Import</b> below: a new store imports it with the same git commits. <code>meaning-cli synprog export</code>, <code>meaning-cli import</code> and <code>meaning-cli ask …</code> read and write the same files.</small>
-<div class="panel" id="syn-store"></div>
+<div class="actions"><button id="st-export" disabled>Download the program (.synprog)</button><button id="st-import-btn" disabled>Import a program…</button><input id="st-import" type="file" accept=".synprog,application/octet-stream" hidden><button id="st-verify" disabled>Verify</button><button id="st-disasm" disabled>Show its circuits</button><span class="spacer"></span><button id="clear" class="danger" title="Deletes this browser's store">Reset store</button></div>
+<small id="storenote">The same files from a shell: <code>meaning-cli export</code>, <code>meaning-cli import</code>, <code>meaning-cli ask NAME</code>, <code>meaning-cli verify</code>.</small>
 </section>
 
 <section class="card" id="s-golden">
@@ -486,13 +485,13 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
   route();
 }
 </script>
-<footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · git store via libgit2 · everything stays in this browser · <a id="codemap-link" href="codemap.html" target="_blank" rel="noopener">Code map</a></footer>
+<footer>Meaning <span id="version-foot"></span> · C++ engine in WebAssembly · one meaning program (.synprog) per branch · everything stays in this browser · <a id="codemap-link" href="codemap.html" target="_blank" rel="noopener">Code map</a></footer>
 <script type="module">
 import { loadMeaning, forgetStorage } from './meaning.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
-let analyze = null, store = null, last = null, lastText = '', reason = null, reasonLoad = null, ANALYZER = '';
-// The store keeps no text (2.0): a statement its program holds is named by its wording token, "#" and the FNV-1a 64 of its
+let analyze = null, store = null, last = null, lastText = '', reason = null, ANALYZER = '';
+// A statement known only by its wording token (the reasoner's, never stored) is named by it: "#" and the FNV-1a 64 of its
 // text (src/reason.cpp, word_hash), its first 48 bits (12 hex digits) from format 6. The page shows the wording of the
 // statements it read this session (learn), found by a token's first 12 digits, whichever width it has; it never leaves the
 // page. Any other statement shows its token.
@@ -501,12 +500,15 @@ const wording = new Map();
 const fnv = s => { let h = 1469598103934665603n; for (const b of new TextEncoder().encode(s)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16).padStart(16, '0'); };
 const learn = rec => { for (const k of ['claims', 'decisions', 'caveats', 'removed']) for (const c of rec[k] || []) if (c.claim) wording.set('#' + fnv(c.claim).slice(0, 12), c.claim); return rec; };
 const say = s => String(s).replace(/#([0-9a-f]{12})(?:[0-9a-f]{4})?(?![0-9a-f])/g, (t, h) => wording.get('#' + h) ?? t);
-// A finding's citation: the register of its source at its version, in the store's program or the demo's.
+// A finding's citation: the circuit of the store's meaning program that states it (its entities' qubits and the SHA-1 of the
+// source part it was read from), else the demo's register of its source at its version.
 const citeHtml = x => {
   const at = `@ ${esc(String(x.commit_sha).slice(0, 8))}`, r = x.register, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
+  if (r && r.program) return `circuit ${esc(r.register_id)} of the meaning program of ${esc(r.program)} (blade ${esc(r.blade)}, support ${r.support}), ${esc(x.source_id)}, source SHA-1 ${esc(r.source_sha1.slice(0, 12))}` +
+    (r.bounds.length ? ', bound ' + r.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(r.verified)}`;
   if (r) return `register ${esc(r.register_id)} ${at}, ${esc(x.source_id)} line ${r.line}, offset ${r.offset}+${r.length}` +
     (r.bounds.length ? ', bound ' + r.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(r.verified)}`;
-  return `${esc(x.source_id)} ${at} <small>(no register states it)</small>`;
+  return `${esc(x.source_id)} ${at} <small>(${x.unheld ? 'not in the meaning program: ' + esc(x.unheld) : 'no circuit of the meaning program states it'})</small>`;
 };
 const esc = s => say(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tag = t => `<span class="tag t-${esc(t)}">${esc(String(t).replace(/_/g, ' '))}</span>`;
@@ -1046,62 +1048,131 @@ $('bench').onclick = () => {
   $('benchnote').textContent = `${b.nodes} nodes, ${b.facts} facts · results identical: ${b.identical}${b.workers ? '' : ' · no worker threads in this build'}`;
   showPerf(b);
 };
+// The store (src/store.cpp): one file per branch, <branch>.synprog, its meaning program (src/sketch.cpp, format 8). The panel
+// shows its size against the text it was read from, its best supported entities and what this session read; Ask, How they
+// connect, What a change reaches and Conflicts load the program and run it.
+const kib = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MiB' : (n / 1073741824).toFixed(2) + ' GiB';
+const ratioText = p => p.text_bytes >= p.bytes ? `1/${p.ratio} of it` : `more than the text: a program may take up to 4 KiB whatever the text`;
 async function showStore() {
   keepWs();
-  const recs = [];
-  let total = 0;  // a large ingest: the first 300 sources are listed (only the shards holding them are read)
-  try { for await (const rec of store.list({ limit: 300, onTotal: n => { total = n; } })) recs.push(rec); }
-  catch (e) { if (!showMigrate(e)) throw e; return; }
-  $('migrate').hidden = true;
-  const html = [];
-  const active = reason('workspace').active;
-  let hidden = 0, more = Math.max(0, total - recs.length);
-  for (const rec of recs) {
-    const ws = rec.workspace || 'main';
-    if (active !== '*' && ws !== active) { hidden++; continue; }
-    let versions = rec.versions;  // the listing counts them; a store without the count is asked per source
-    if (versions === undefined) { versions = 0; for await (const v of store.log(rec.ref)) versions++; }
-    html.push(`<tr><td>${esc(rec.ref)}</td><td>${esc(ws)}</td><td>${versions}</td><td>${esc(rec.analyzer)} <small>schema ${esc(rec.schema)}</small></td>` +
-      `<td><small><code>${esc(rec.commit.slice(0, 8))}</code> ${new Date(rec.time * 1000).toISOString()}</small></td><td>${rec.statements}</td><td>${rec.bytes} B, ${rec.lines} line(s)</td><td><code>${esc(rec.sha1.slice(0, 12))}</code></td></tr>`);
+  let info = null;
+  try { info = await store.info(); } catch (e) { $('store').innerHTML = `<p class="warn">${esc(e.message)}</p>`; }
+  window.__store = info;  // for the page test
+  if (info && info.old_store) $('oldstore').hidden = false;
+  const p = info && info.program;
+  let html = !p ? '<p><small>Nothing stored on this branch yet.</small></p>' :
+    `<p>Meaning program of <b>${esc(info.branch)}</b>: <b>${kib(p.bytes)}</b> for <b>${kib(p.text_bytes)}</b> of text read (${ratioText(p)}) · ` +
+    `${p.documents} document(s) in ${p.parts} part(s), ${p.statements} statement(s) read · ${p.facts} fact(s) kept (${p.relations} relation(s), ${p.quantities} figure(s) or limit(s)) · ` +
+    `${p.entities} entit(ies) · ${p.sources} source(s), each the SHA-1 of the part it was read from · digest <code>${esc(p.digest.slice(0, 16))}</code>${info.trust === 'unsigned' ? '' : ` · ${esc(info.trust)}`}</p>` +
+    '<p><small>It holds no words of the text: only the entities\' names, the facts as circuits and the sources\' SHA-1s.</small></p>';
+  if (p) {
+    try {
+      const es = await store.entities({ limit: 12 });
+      if (es.entities.length) html += '<h4>Best supported entities</h4><table><tr><th>Entity</th><th>Type</th><th>Facts</th><th>Support</th><th></th></tr>' + es.entities.map(e =>
+        `<tr><td>${esc(e.entity)}</td><td>${esc(e.type)}</td><td>${e.facts}</td><td>${e.support}</td><td><button class="chip stask" data-e="${esc(e.entity)}">Ask</button></td></tr>`).join('') + '</table>' +
+        (es.total > es.entities.length ? `<small>${es.total - es.entities.length} more entit(ies).</small>` : '');
+    } catch (e) { html += `<p class="warn">${esc(e.message)}</p>`; }
   }
-  $('store').innerHTML = (html.length ? '<table><tr><th>Source</th><th>Workspace</th><th>Versions</th><th>Analyzer</th><th>Latest version</th><th>Statements</th><th>Its text (not kept)</th><th>SHA-1</th></tr>' + html.join('') + '</table>' : '<small>Empty.</small>') +
-    `<p><small>${more ? `${more} more source(s) not listed. ` : ''}${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}Backend: git repo store (libgit2 in WebAssembly, ${esc(keptIn())}), one synaptic program per branch</small></p>`;
+  // What this session's reasoner read (in memory, not stored), in the workspace looked at.
+  const active = reason('workspace').active, wsOf = new Map(), versions = new Map();
+  for (const c of reason('contexts').contexts) for (const s of c.sources) wsOf.set(s, c.workspace || 'main');
+  for (const c of reason('commits')) for (const s of c.sources) versions.set(s, (versions.get(s) || 0) + 1);
+  let hidden = 0;
+  const rowsHtml = [];
+  for (const [ref, n] of versions) {
+    const ws = wsOf.get(ref) || 'main';
+    if (active !== '*' && ws !== active) { hidden++; continue; }
+    rowsHtml.push(`<tr><td>${esc(ref)}</td><td>${esc(ws)}</td><td>${n}</td></tr>`);
+  }
+  html += '<h4>Read in this session</h4>' + (rowsHtml.length ? '<table><tr><th>Source</th><th>Workspace</th><th>Versions</th></tr>' + rowsHtml.join('') + '</table>' : '<small>Nothing yet.</small>') +
+    `<p><small>${hidden ? `${hidden} source(s) in other workspaces not shown (switch workspace above). ` : ''}The reasoning panels work on what this session read, in memory; ` +
+    `the store keeps none of its text, only the meaning program above (${esc(keptIn())}).</small></p>`;
+  $('store').innerHTML = html;
+  for (const b of $('store').querySelectorAll('button.stask')) b.onclick = () => { $('st-ask').value = b.dataset.e; storeAsk(); };
+  for (const id of ['st-ask-btn', 'st-path-btn', 'st-impact-btn', 'st-find-btn', 'st-export', 'st-verify', 'st-disasm']) $(id).disabled = !p;
   showSpace();
   await showReason();
-  showEvolution();  // commits in the order the reasoner added them (git commit times have one-second resolution)
+  showEvolution();
 }
-// A 1.x store (sources and analyses as files) is read only to migrate it: offered when the store says so.
-// The notice at the top says so on every section, with the two ways on: convert it, or start fresh.
-function showMigrate(e) {
-  if (!/migrate/.test(e.message)) return false;
-  $('migrate').hidden = false; $('oldstore').hidden = false;
-  $('store').innerHTML = '<p class="warn">This browser holds a store from Meaning 1.x: convert it with the button at the top (or here), or start fresh.</p>';
-  return true;
+// A fact as the program holds it: kind, entities, predicate, polarity, figure, support and source (the part's SHA-1).
+const factHtml = f => `${f.polarity === 'negative' ? '<span class="tag t-negative">not</span>' : ''}${tag(f.modality)}` +
+  (f.predicate ? `${esc(f.entities[0])} <b>${esc(f.predicate.replace(/_/g, ' '))}</b> ${esc(f.entities[1])}` : f.entities.map(esc).join(', ')) +
+  (f.quantity ? ` ${CMP[f.quantity.comparator] ?? esc(f.quantity.comparator) + ' '}${f.quantity.value} ${esc(f.quantity.unit)}` : '') +
+  ` <small>${esc(f.kind)} · support ${f.support}${f.probability < 1 ? ` · P ${f.probability.toFixed(3)}` : ''} · source <code>${esc(f.source_sha1.slice(0, 12))}</code></small>`;
+const storeOut = html => { $('st-out').innerHTML = html; };
+async function storeAsk() {
+  const name = $('st-ask').value.trim();
+  if (!name) return;
+  try {
+    const a = window.__storeAsk = await store.ask(name, { limit: 20 });
+    storeOut(!a.found ? `<p><small>The program holds nothing about ${esc(name)}.</small></p>` :
+      `<p><b>${esc(a.entity)}</b> <small>(${esc(a.type)}): ${a.facts_total} fact(s); the first ${a.qpu.qubits} ranked on the QPU simulator from their circuits (max_abs_err ${esc(a.qpu.max_abs_err)})</small></p>` +
+      list(a.facts.map(factHtml)) + (a.related.length ? `<p><small>Connected to: ${a.related.map(r => `${esc(r.entity)} (${r.support})`).join(', ')}</small></p>` : ''));
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
 }
-// A store call refused because the store is 1.x: the notice is shown and scrolled to, and the caller is told nothing was stored.
-function oldStore(e) {
-  if (!showMigrate(e)) return false;
-  reveal($('oldstore'), { block: 'start' });
-  return true;
-}
-// Past the window (the newest 4 MiB of text) the reasoner holds the newest part of the store and an entity question also reads
-// the shards that name its entity (the key index); the page says how much it holds.
-let held = null;
-async function loadStore() {
-  try { held = (await reasonLoad(store)).window || null; showHeld(); return true; } catch (e) { if (!showMigrate(e)) throw e; return false; }
-}
-// A note when the store could not be kept on disk, or when an earlier version's IndexedDB store was just copied there.
+$('st-ask-btn').onclick = storeAsk;
+$('st-path-btn').onclick = async () => {
+  try {
+    const r = window.__storePath = await store.path($('st-ask').value.trim(), $('st-to').value.trim());
+    storeOut(!r.found ? `<p><small>No chain of facts joins ${esc(r.from)} and ${esc(r.to)}.</small></p>` : `<p><b>${esc(r.from)}</b> → <b>${esc(r.to)}</b>: ${r.hops} hop(s)</p>` + list(r.facts.map(factHtml)));
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+};
+$('st-impact-btn').onclick = async () => {
+  try {
+    const r = window.__storeImpact = await store.impact($('st-ask').value.trim(), { limit: 50 });
+    storeOut(!r.found ? `<p><small>The program holds nothing about ${esc(r.entity)}.</small></p>` :
+      `<p>A change to <b>${esc(r.entity)}</b> reaches ${r.reached_total} entit(ies) that depend on it</p>` + list(r.reached.map(x => `${esc(x.entity)} <small>(${x.hops} hop(s))</small>`)));
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+};
+$('st-find-btn').onclick = async () => {
+  try {
+    const r = window.__storeFindings = await store.findings({ limit: 50 });
+    storeOut(`<h4>Conflicts (${r.conflicts.length})</h4>` + list(r.conflicts.map(c => `${tag(c.kind)}${c.facts.map(factHtml).join(' <b>vs</b> ')}`)) +
+      `<h4>Rule breaks (${r.rule_breaks.length})</h4>` + list(r.rule_breaks.map(x => `${factHtml(x.figure)} <b>breaks</b> ${factHtml(x.rule)}`)));
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+};
+$('st-ask').onkeydown = e => { if (e.key === 'Enter') storeAsk(); };
+// The program's file: downloaded as it is stored, imported (added to the branch, or made the branch's when it has none), verified whole.
+const download = (bytes, name) => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('st-export').onclick = async () => {
+  try {
+    const b = await store.exportProgram(), name = `meaning-${(window.__store && window.__store.branch) || 'main'}.synprog`;
+    download(b, name);
+    storeOut(`<p><small>Downloaded ${esc(name)}: ${kib(b.length)}.</small></p>`);
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+};
+$('st-import-btn').onclick = () => $('st-import').click();
+$('st-import').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const r = await store.importProgram(f.stream());
+    storeOut(`<p class="ok"><small>${esc(f.name)}: ${r.unchanged ? 'it read what this branch read; nothing added' : r.merged ? 'added to the branch\'s program' : 'now the branch\'s program'} (${esc(r.from_trust)}).</small></p>`);
+    await showStore(); await showBranches();
+  } catch (x) { storeOut(`<p class="warn">Not imported: ${esc(x.message)}</p>`); }
+};
+$('st-verify').onclick = async () => {
+  try {
+    const v = window.__storeVerify = await store.verify();
+    storeOut(`<p class="${v.ok ? 'ok' : 'warn'}"><b>${v.ok ? 'Verified' : 'NOT verified'}</b> <small>${v.ok ? `${kib(v.bytes)}, digest <code>${esc(v.digest.slice(0, 16))}</code>, previous <code>${esc(v.previous.slice(0, 16))}</code>, ${esc(v.trust)}` : esc(v.problem)}</small></p>`);
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+};
+$('st-disasm').onclick = async () => {
+  try {
+    const t = await store.disasm(), lines = t.split('\n');
+    storeOut(`<pre style="white-space:pre-wrap;font-size:.8em;max-height:28em;overflow:auto">${esc(lines.slice(0, 400).join('\n'))}</pre>` + (lines.length > 401 ? `<small>${lines.length - 401} more line(s): <code>meaning-cli disasm</code> prints them all.</small>` : ''));
+  } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
+};
+// A note when the store could not be kept on disk.
 function showStorage() {
   const n = $('storage');
-  n.hidden = !(store.note || store.migrated);
+  n.hidden = !store.note;
   if (store.note) n.innerHTML = `<span class="warn">This browser did not give the page its on-disk storage (${esc(store.note.replace(/^not saved: /, ''))}), so what you store now is kept in memory only and is lost when the page closes.</span>`;
-  else if (store.migrated) n.textContent = `Your store was copied from IndexedDB to this browser’s on-disk storage (${store.migrated} files).`;
-}
-function showHeld() {
-  const mb = n => (n / 1048576).toFixed(1) + ' MB';
-  $('held').hidden = !held;
-  if (held) $('held').textContent = `The reasoner holds the newest ${mb(held.bytes)} of the ${mb(held.of_bytes)} stored (${held.runs} of ${held.of_runs} commits) in memory; ` +
-    'a question about an entity also reads every part of the store that names it.';
 }
 // The store's size as the browser counts it, how much more it lets the page use, and whether it keeps the store when the disk
 // runs low (store.space, store.keep: navigator.storage).
@@ -1120,18 +1191,7 @@ async function showSpace() {
           : '<button id="space-keep">Keep it</button>'));
   if ($('space-keep')) $('space-keep').onclick = async () => { await store.keep(); keepAsked = true; await showSpace(); };
 }
-$('migrate').onclick = $('oldstore-convert').onclick = async () => {
-  $('oldstore-convert').disabled = $('migrate').disabled = true; $('oldstore-note').textContent = 'Converting…';
-  try {
-    const r = await store.migrate();
-    $('status').textContent = `Converted the 1.x store: ${r.versions} version(s) in ${r.commits} commit(s), a program of ${r.bytes} B.`;
-    $('oldstore').hidden = true; $('oldstore-note').textContent = '';
-    await loadStore(); await showStore(); await showBranches();
-  } catch (e) { $('oldstore-note').innerHTML = `<span class="warn">Could not convert it: ${esc(e.message)}. You can start fresh instead.</span>`; }
-  finally { $('oldstore-convert').disabled = $('migrate').disabled = false; }
-};
-// A store call refused for a 1.x store has said so in the notice at the top: nothing more to report.
-addEventListener('unhandledrejection', ev => { if (ev.reason && ev.reason.handled) ev.preventDefault(); else engineDown(ev.reason); });
+addEventListener('unhandledrejection', ev => engineDown(ev.reason));
 addEventListener('error', ev => engineDown(ev.error || ev.message));
 // The WebAssembly engine aborted (most often out of memory: a store with more text than a tab can reason over). It cannot go on,
 // so the page says so at the top, with a reload and a way out that does not need the engine.
@@ -1143,25 +1203,24 @@ function engineDown(e) {
   $('enginedown').hidden = false; document.body.dataset.engine = document.body.dataset.engine === 'ready' ? 'stopped' : 'error';
   reveal($('enginedown'), { block: 'start' });
 }
-// The reasoner gets the statement table and version time the store's program holds, so this session reasons over what a
-// reload would load. Returns the version and, for a new version of a known source, the semantic diff against the one before.
-const commit = async (r, text) => {
-  learn(analyze(text, r));
-  const before = await store.get(r);
-  let c;
-  try { c = await store.put(r, new Blob([text]).stream()); }
-  catch (e) { if (oldStore(e)) { $('status').textContent = 'Nothing stored: convert the 1.x store first (the notice at the top).'; e.handled = true; } throw e; }
-  let diff = null;
-  if (c !== 'unchanged') {
-    const reg = await store.get(r);
-    reason('add', c, reg.time, JSON.stringify(reg.table));
-    if (before) diff = reason('semdiff', JSON.stringify(before.table), JSON.stringify(reg.table));
-  }
-  return [c, diff];
+// Storing a source: its text is streamed into the branch's meaning program (store.put) and let go; this session's reasoner
+// reads it too (in memory, never stored), so the reasoning panels work on what was stored here. Returns the store's answer
+// ('unchanged' when this session stored the same text under the same name last) and, for a new version of a source read
+// this session, the semantic diff against the one before.
+const lastRecord = new Map(), lastStored = new Map();
+const commit = async (r, text, branch = '') => {
+  const rec = learn(analyze(text, r)), key = branch + '\u0000' + r, h = fnv(text);
+  if (lastStored.get(key) === h) return ['unchanged', null];
+  const res = await (branch ? store.on(branch) : store).put(r, text);
+  lastStored.set(key, h);
+  if (branch) return [res, null];
+  reason('ingest', r, res.program.digest.slice(0, 12), String(Math.floor(Date.now() / 1000)), text);
+  const before = lastRecord.get(r);
+  lastRecord.set(r, rec);
+  return [res, before ? reason('semdiff', JSON.stringify(before), JSON.stringify(rec)) : null];
 };
-$('demo').onclick = async () => {
-  try { await loadDemo(); } catch (e) { if (!e.handled) throw e; }
-};
+const storedText = res => `Stored: the meaning program is now ${kib(res.program.bytes)} for ${kib(res.program.text_bytes)} of text read (${ratioText(res.program)}).`;
+$('demo').onclick = () => loadDemo();
 async function loadDemo() {
   const diffs = [];
   // The demo sources are the golden set's (src/golden.cpp): the page's demo and the golden answers rest on the same notes.
@@ -1262,52 +1321,84 @@ $('goldrun').onclick = async () => {
   } catch (e) { $('golden').innerHTML = `<p class="warn">Golden set failed to run: ${esc(e.message)}</p>`; $('goldnote').textContent = ''; }
   $('goldrun').disabled = false;
 };
-// ---- counterfactual branches ----
+// ---- what if: a change tried on a branch ----
+// A branch is a file of its own (<branch>.synprog): it starts as a copy of main's program, and what is stored on it is read into
+// it alone. The preview is this session's reasoner's: main as this session read it, and a fork of it with what was stored on the
+// branch this session on top (the store keeps no text, so a branch's sources are known only in the session that stored them).
+// It shows what changes in meaning, the violations the change brings in and resolves, and its impact. Merge adds what the
+// branch read since its fork into main's program; it refuses when the preview brings in a violation, unless forced.
+const onBranch = new Map();  // branch -> [{ ref, text }] stored on it in this session
 async function showBranches() {
-  const bs = (await store.branches()).filter(b => !b.head);
+  const bs = (await store.branches()).filter(b => b.name !== 'main');
   $('cf-target').innerHTML = bs.map(b => `<option>${esc(b.name)}</option>`).join('');
   $('cf-put').disabled = !bs.length;
-  $('cf-list').innerHTML = bs.length ? '<table><tr><th>Branch</th><th>Ahead of main</th><th>Behind main</th><th></th></tr>' + bs.map(b =>
-    `<tr><td><code>${esc(b.name)}</code></td><td>${b.ahead}</td><td>${b.behind}</td><td><button data-cf="whatif" data-b="${esc(b.name)}">What if</button>` +
+  $('cf-list').innerHTML = bs.length ? '<table><tr><th>Branch</th><th>Its program</th><th>Text read</th><th>Facts</th><th>Stored on it in this session</th><th></th></tr>' + bs.map(b =>
+    `<tr><td><code>${esc(b.name)}</code></td><td>${b.bytes === undefined ? esc(b.problem || '') : kib(b.bytes)}</td><td>${kib(b.text_bytes || 0)}</td><td>${b.facts || 0}</td>` +
+    `<td>${(onBranch.get(b.name) || []).map(s => esc(s.ref)).join(', ') || '<small>nothing</small>'}</td><td><button data-cf="whatif" data-b="${esc(b.name)}">What if</button>` +
     `<button data-cf="merge" data-b="${esc(b.name)}">Merge</button><button data-cf="force" data-b="${esc(b.name)}">Force merge</button>` +
     `<button data-cf="delete" data-b="${esc(b.name)}">Delete</button></td></tr>`).join('') + '</table>' : '<small>No branches yet.</small>';
 }
-// After a branch's preview (the store leaves the branch as the reasoner's fork): the gate's findings, in the engine's mode.
+// The branch's preview: the reasoner forks main and reads the branch's sources into the fork.
+function branchPreview(b) {
+  const srcs = onBranch.get(b) || [], cs = reason('commits'), mainLast = cs.length ? cs[cs.length - 1].commit : '';
+  reason('fork');
+  const t = Math.floor(Date.now() / 1000);
+  srcs.forEach((s, i) => reason('fork.ingest', s.ref, `${b}-${i + 1}`, String(t + i), s.text));
+  const diff = reason('fork.diff', mainLast + '\tnow'), touched = new Set();
+  for (const c of [...(diff.added_claims || []), ...(diff.removed_claims || [])]) for (const e of c.entities || []) touched.add(e);
+  for (const m of diff.modified_claims || []) for (const e of m.after.entities || []) touched.add(e);
+  for (const x of [...(diff.added_relations || []), ...(diff.removed_relations || [])]) { touched.add(x.subject); touched.add(x.object); }
+  const impact = [];
+  for (const e of [...touched].slice(0, 25)) {
+    const a = reason('impact.report', e), f = reason('fork.impact.report', e);
+    if (!f.error) impact.push({ entity: e, reached: f.reached, blast_radius: f.blast_radius, main_reached: a.error ? 0 : a.reached, main_blast_radius: a.error ? 0 : a.blast_radius });
+  }
+  const violations = reason('violations');
+  return { branch: b, into: 'main', sources: srcs.map(s => s.ref), diff, violations, resolved: reason('violations.resolved'), impact, mergeable: !violations.length };
+}
+// After a branch's preview (the reasoner's fork holds the branch): the gate's findings, in the engine's mode.
 async function checkGate() {
   if (engineMode === 'classical') return;
   await inEngine('cf', [['violations', ''], ['violations.resolved', '']], () => { reason('violations'); reason('violations.resolved'); });
 }
 function whatIfHtml(w) {
-  const d = w.diff, claims = (xs, sign) => xs.map(c => `<li>${sign} ${quote(c)}</li>`).join('');
-  const rels = (xs, sign) => xs.map(x => `<li>${sign} ${esc(x.subject)} ${x.polarity === 'negative' ? 'not ' : ''}${esc(x.predicate)} ${esc(x.object)} ${ref(x)}</li>`).join('');
-  // Violations grouped by what a merge does to them: introduced (new conflicts, broken bounds, stale dependencies, cycles, and
-  // sources edited differently on both sides) and resolved (present on main, gone on the branch).
+  const d = w.diff, claims = (xs, sign) => (xs || []).map(c => `<li>${sign} ${quote(c)}</li>`).join('');
+  const rels = (xs, sign) => (xs || []).map(x => `<li>${sign} ${esc(x.subject)} ${x.polarity === 'negative' ? 'not ' : ''}${esc(x.predicate)} ${esc(x.object)} ${ref(x)}</li>`).join('');
+  // Violations grouped by what a merge does to them: introduced (new conflicts, broken bounds, stale dependencies, cycles) and
+  // resolved (present on main, gone on the branch).
   const vtext = v => `${tag(v.type === 'depends_on_stale' ? 'stale_dependency' : v.type)}${v.certainty ? tag(v.certainty) : ''}${esc(v.explanation || (v.a && v.b ? v.a.text + ' / ' + v.b.text : v.edge || v.reason || JSON.stringify(v)))}`;
-  const viol = [...w.violations.map(v => `<li class="warn">${vtext(v)}</li>`), ...w.conflicts.map(r => `<li class="warn">${tag('source_collision')}${esc(r)} was edited differently on both sides</li>`)].join('');
+  const viol = w.violations.map(v => `<li class="warn">${vtext(v)}</li>`).join('');
   const fixed = (w.resolved || []).map(v => `<li class="ok">${vtext(v)}</li>`).join('');
   const imp = w.impact.map(i => `<tr><td>${esc(i.entity)}</td><td>${i.main_reached} → ${i.reached}</td><td>${i.main_blast_radius} → ${i.blast_radius}</td></tr>`).join('');
-  return `<p><b>${esc(w.branch)}</b> into <b>${esc(w.into)}</b>: ${w.ahead} commit(s) ahead, ${w.behind} behind; sources: ${w.sources.map(esc).join(', ') || 'none'}. ` +
+  return `<p><b>${esc(w.branch)}</b> into <b>${esc(w.into)}</b>: stored on it in this session: ${w.sources.map(esc).join(', ') || 'nothing (the preview needs the session that stored them: the store keeps no text)'}. ` +
     (w.mergeable ? '<b>Clean: can merge.</b>' : '<b class="warn">Not clean.</b>') + '</p>' +
     `<h4>Introduced violations</h4>${viol ? '<ul>' + viol + '</ul>' : '<small>none</small>'}` +
     `<h4>Resolved violations</h4>${fixed ? '<ul>' + fixed + '</ul>' : '<small>none</small>'}` +
-    `<h4>What changes in meaning</h4><ul>${claims(d.added_claims, '+')}${claims(d.removed_claims, '−')}${d.modified_claims.map(m => `<li>~ ${esc(m.before.text)} → ${esc(m.after.text)}</li>`).join('')}` +
+    `<h4>What changes in meaning</h4><ul>${claims(d.added_claims, '+')}${claims(d.removed_claims, '−')}${(d.modified_claims || []).map(m => `<li>~ ${esc(m.before.text)} → ${esc(m.after.text)}</li>`).join('')}` +
     `${rels(d.added_relations, '+')}${rels(d.removed_relations, '−')}</ul>` +
     `<h4>Impact on what it touches</h4>${imp ? '<table><tr><th>Entity</th><th>Reached (main → branch)</th><th>Blast radius (main → branch)</th></tr>' + imp + '</table>' : '<small>none</small>'}` +
     `<p><input id="cf-q" placeholder="Ask the counterfactual, e.g. What violates a rule?" style="width:24em"><button id="cf-ask">Ask on branch</button></p><div id="cf-ans"></div>`;
+}
+// A branch made fresh from main (deleted first when it exists), with one source stored on it, then previewed.
+async function tryOnBranch(b, ref, text, title) {
+  if ((await store.branches()).some(x => x.name === b)) await store.deleteBranch(b);
+  await store.branch(b);
+  onBranch.set(b, []);
+  await commit(ref, text, b);
+  onBranch.get(b).push({ ref, text });
+  const w = window.__whatIf = branchPreview(b);
+  $('cf-out').innerHTML = title + whatIfHtml(w);
+  await checkGate();
+  await showBranches();
+  reveal($('cf-out'), { block: 'start' });
+  return w;
 }
 // One-click hypotheses over the demo sources (src/golden.cpp): each goes on a branch of its own from main, then What if.
 async function runPreset(p) {
   const b = 'test-' + p.id;
   try {
-    if ((await store.branches()).some(x => x.name === b)) await store.deleteBranch(b);
-    await store.branch(b);
-    learn(analyze(p.text, p.ref));
-    await store.on(b).put(p.ref, p.text);
-    $('cf-out').innerHTML = `<p><b>${esc(p.label)}</b> <small>${esc(p.expect)}</small></p>` + whatIfHtml(await store.whatIf(b));
-    await checkGate();
+    await tryOnBranch(b, p.ref, p.text, `<p><b>${esc(p.label)}</b> <small>${esc(p.expect)}</small></p>`);
     $('status').textContent = `Tried ${p.label} on ${b}`;
-    await showBranches();
-    reveal($('cf-out'), { block: 'start' });
   } catch (e) { $('status').textContent = 'Preset: ' + e.message; }
 }
 function showPresets() {
@@ -1316,32 +1407,45 @@ function showPresets() {
   for (const b of $('presets').querySelectorAll('button')) b.onclick = () => runPreset(ps[+b.dataset.i]);
 }
 function enablePresets() {
-  // A preset edits a demo source: offered once the demo sources are in the store.
+  // A preset edits a demo source: offered once this session has read the demo sources.
   const on = reason('stats').facts > 0 && ['demo/cache', 'demo/review', 'demo/ops', 'demo/sre'].every(r => reason('history', r).length > 0);
   for (const b of $('presets').querySelectorAll('button')) b.disabled = !on;
   $('cf-all').disabled = $('syn-hyp').disabled = !on;
   return on;
 }
 $('cf-new').onclick = async () => {
-  try { const c = await store.branch($('cf-name').value.trim()); $('status').textContent = `Branched ${$('cf-name').value.trim()} at ${c.slice(0, 8)}`; $('cf-name').value = ''; await showBranches(); }
+  const b = $('cf-name').value.trim();
+  try { await store.branch(b); onBranch.set(b, []); $('status').textContent = `Branched ${b} from main`; $('cf-name').value = ''; await showBranches(); }
   catch (e) { $('status').textContent = 'Branch: ' + e.message; }
 };
 $('cf-put').onclick = async () => {
-  const b = $('cf-target').value, r = learn(analyze($('src').value, $('ref').value.trim())).source.ref;
-  try { const c = await store.on(b).put(r, $('src').value); $('status').textContent = c === 'unchanged' ? `Unchanged on ${b}.` : `Committed ${c.slice(0, 8)} on ${b}`; await showBranches(); }
-  catch (e) { $('status').textContent = 'Store on branch: ' + e.message; }
+  const b = $('cf-target').value, r = learn(analyze($('src').value, $('ref').value.trim())).source.ref, text = $('src').value;
+  try {
+    const [c] = await commit(r, text, b);
+    if (c !== 'unchanged') { const l = onBranch.get(b) || []; onBranch.set(b, [...l.filter(s => s.ref !== r), { ref: r, text }]); }
+    $('status').textContent = c === 'unchanged' ? `Unchanged on ${b}.` : `Stored ${r} on ${b}: its program is now ${kib(c.program.bytes)}.`;
+    await showBranches();
+  } catch (e) { $('status').textContent = 'Store on branch: ' + e.message; }
 };
 $('cf-list').onclick = async e => {
   const k = e.target.dataset.cf, b = e.target.dataset.b;
   if (!k) return;
   try {
-    if (k === 'whatif') { $('cf-out').innerHTML = whatIfHtml(await store.whatIf(b)); await checkGate(); }
-    else if (k === 'delete') { await store.deleteBranch(b); $('cf-out').innerHTML = ''; }
+    if (k === 'whatif') { const w = window.__whatIf = branchPreview(b); $('cf-out').innerHTML = whatIfHtml(w); await checkGate(); }
+    else if (k === 'delete') { await store.deleteBranch(b); onBranch.delete(b); $('cf-out').innerHTML = ''; }
     else {
-      const r = await store.merge(b, { force: k === 'force' });
-      $('cf-out').innerHTML = r.merged ? `<p>Merged <b>${esc(b)}</b> as ${r.commit.slice(0, 8)}${r.forced ? ` <span class="warn">(forced past ${r.violations.length} violation(s))</span>` : ''}.</p>`
-        : `<p class="warn">Not merged: ${esc(r.reason)}.</p>` + whatIfHtml(r.preview);
-      if (r.merged) await showStore(); else await loadStore();
+      const w = branchPreview(b);
+      if (!w.mergeable && k !== 'force') { $('cf-out').innerHTML = `<p class="warn">Not merged: it brings in ${w.violations.length} violation(s).</p>` + whatIfHtml(w); }
+      else {
+        const r = window.__merged = await store.merge(b);
+        // main's reasoner reads what was stored on the branch in this session; those are now main's
+        const srcs = onBranch.get(b) || [];
+        for (const s of srcs) { reason('ingest', s.ref, r.program.digest.slice(0, 12), String(Math.floor(Date.now() / 1000)), s.text); lastRecord.set(s.ref, analyze(s.text, s.ref)); lastStored.set('\u0000' + s.ref, fnv(s.text)); }
+        onBranch.set(b, []);
+        $('cf-out').innerHTML = `<p>Merged <b>${esc(b)}</b> into main${k === 'force' && !w.mergeable ? ` <span class="warn">(forced past ${w.violations.length} violation(s))</span>` : ''}: ` +
+          `main's program is now ${kib(r.program.bytes)} for ${kib(r.program.text_bytes)} of text read.</p>`;
+        await showStore();
+      }
     }
     await showBranches();
   } catch (err) { $('status').textContent = 'Branch: ' + err.message; }
@@ -1374,22 +1478,22 @@ $('cf-all').onclick = async () => {
 $('src').oninput = $('ref').oninput = () => { $('save').disabled = true; };
 $('run').onclick = () => { lastText = $('src').value; last = analyze(lastText, $('ref').value.trim()); render(last); $('save').disabled = false; };
 $('save').onclick = async () => {
-  let c, d;
-  try { [c, d] = await commit(last.source.ref, $('src').value); } catch (e) { if (e.handled) return; throw e; }
-  $('status').textContent = c === 'unchanged' ? 'Source unchanged; no new version.' : 'Committed ' + c.slice(0, 8);
+  const [c, d] = await commit(last.source.ref, $('src').value);
+  $('status').textContent = c === 'unchanged' ? 'Source unchanged; nothing stored.' : storedText(c);
   if (d) showChanges([[last.source.ref, d]]);
   await showStore();
 };
-// Files of any size go into the store part by part (store.ingest: src/stream.cpp reads and cuts them, src/store.cpp compiles
-// them): never held whole, each part a version of its own ref (file#pNNNNN once cut) compiled into the program and let go,
-// committed together every 64 MiB of text and at the end. docs: [{ ref, source }] (source: a File's stream, a string, bytes).
+// Files of any size go into the store part by part (store.ingest: src/stream.cpp reads and cuts them, src/store.cpp adds each
+// part's facts to the branch's meaning program): never held whole, each part analysed and let go, the program written every
+// 64 MiB of text and at the end. docs: [{ ref, source }] (source: a File's stream, a string, bytes). They go into the stored
+// program only, not into this session's reasoner (they may be far larger than a tab can reason over): ask the program in Store.
 // Progress shows how much of the files' total is read, the rate and the time left; Stop ends it between pieces (what came before
-// is stored). docs may carry size (a File's) for the total.
+// is written). docs may carry size (a File's) for the total.
 // Space: the page first asks the browser to keep the store (store.keep), then every few seconds reads how much it takes and how
-// much more the browser allows (store.space). It warns when the rest of the files would not fit (the stored meaning is about
-// 0.9 of the text on web text, README; more when this ingest has grown it faster), and stops, as Stop does, when less than
-// opts.reserve (512 MiB, room for the commit in progress) is left, so the store is never left by a failed write.
-const kMeaningPerText = 0.9, kSpaceReserve = 512 * 1048576;
+// much more the browser allows (store.space). It warns when the rest of the files would not fit (the program is at most a
+// thousandth of the text, at least 4 KiB, written whole each time, beside the version before it while it is replaced), and
+// stops, as Stop does, when less than opts.reserve (64 MiB) is left, so the store is never left by a failed write.
+const kMeaningPerText = 1 / 1000, kSpaceReserve = 64 * 1048576;
 async function ingestDocs(docs, { reserve = kSpaceReserve, ...opts } = {}) {
   const out = $('ingest-out'), t0 = performance.now(), mb = n => (n / 1048576).toFixed(n < 1048576 ? 3 : 1) + ' MB';
   const total = docs.reduce((a, d) => a + (d.size || 0), 0), stop = new AbortController();
@@ -1397,18 +1501,16 @@ async function ingestDocs(docs, { reserve = kSpaceReserve, ...opts } = {}) {
   let shown = 0, lowStop = '';
   out.innerHTML = `<p><small id="ingest-prog">Ingesting…</small></p><div class="row">${total ? '<progress id="ingest-bar" max="1" value="0"></progress>' : ''}<button id="ingest-stop">Stop</button></div><p id="ingest-warn" class="warn" hidden></p>`;
   if (store.saved) store.keep().then(showSpace, () => {});  // not awaited: Firefox asks the user, and the ingest need not wait
-  const s0 = store.saved ? await store.space().catch(() => null) : null;
-  let sp = s0, spAt = performance.now(), spBusy = false;
+  let sp = store.saved ? await store.space().catch(() => null) : null, spAt = performance.now(), spBusy = false;
   const room = bytes => {  // the space part of the progress line; warns, or stops, as space runs low
     if (!sp) return '';
     const now = performance.now();
     if (!spBusy && now - spAt > 5000) { spBusy = true; spAt = now; store.space().then(s => { if (s) sp = s; }, () => {}).finally(() => { spBusy = false; }); }
-    const left = Math.max(0, sp.quota - sp.usage), ratio = Math.max(kMeaningPerText, bytes ? (sp.usage - s0.usage) / bytes : 0);
-    const need = total > bytes ? (total - bytes) * ratio : 0, w = $('ingest-warn');
+    const left = Math.max(0, sp.quota - sp.usage), need = 2 * Math.max(4096, total * kMeaningPerText), w = $('ingest-warn');
     if (w) {
       w.hidden = need <= left;
-      if (!w.hidden) w.textContent = `Space may run out: the rest needs about ${gb(need)} more and this browser lets the page use ${gb(left)} more. ` +
-        'Free some disk space, or stop now: what is stored stays.';
+      if (!w.hidden) w.textContent = `Space may run out: the meaning program needs about ${gb(need)} and this browser lets the page use ${gb(left)} more. ` +
+        'Free some disk space, or stop now: what is read so far is written.';
     }
     if (left < reserve && !stop.signal.aborted) { lowStop = gb(left); stop.abort(); }
     return ` · store ${gb(sp.usage)}, ${gb(left)} more allowed`;
@@ -1419,7 +1521,7 @@ async function ingestDocs(docs, { reserve = kSpaceReserve, ...opts } = {}) {
     const r = await store.ingest(docs, { maxSegment: Math.max(64, +$('ingest-seg').value || 65536), signal: stop.signal, ...opts, onProgress: p => {
       const now = performance.now();
       if (p.finishing && $('ingest-prog')) {
-        $('ingest-prog').textContent = `Read ${mb(p.bytes)}. Finishing: committing the last parts and reasoning over them (the page may pause for a while)…`;
+        $('ingest-prog').textContent = `Read ${mb(p.bytes)}. Finishing: writing the meaning program…`;
         if ($('ingest-bar')) $('ingest-bar').removeAttribute('value');
         if ($('ingest-stop')) $('ingest-stop').hidden = true;
         return;
@@ -1431,30 +1533,23 @@ async function ingestDocs(docs, { reserve = kSpaceReserve, ...opts } = {}) {
         ` · ${mb(rate)}/s${left >= 1 ? ` · about ${time(left)} left` : ''} · ${p.documents} of ${docs.length || '?'} file(s) done` + room(p.bytes);
       if ($('ingest-bar')) $('ingest-bar').value = Math.min(1, p.bytes / total);
     } });
-    const ms = Math.round(performance.now() - t0), parts = r.parts_list.filter(c => c.commit);
+    const ms = Math.round(performance.now() - t0), P = r.program;
     window.__lastIngest = r;  // for the page test
-    out.innerHTML = `<p class="ok"><b>Ingested ${r.documents} document(s)</b> · ${mb(r.bytes)} in ${r.parts} part(s) of at most ${r.max_segment} B · ` +
-      `${r.stored} new version(s), ${r.unchanged} unchanged · ${r.commits.length} commit(s)${r.head ? ' · head <code>' + esc(r.head.slice(0, 8)) + '</code>' : ''} · ${ms} ms</p>` +
-      (parts.length ? '<table><tr><th>Part</th><th>Offset</th><th>Line</th><th>Bytes</th><th>Version</th><th>SHA-1</th></tr>' +
-        parts.slice(0, 8).map(c => `<tr><td>${esc(c.part)}</td><td>${c.base_offset}</td><td>${c.base_line}</td><td>${c.bytes}</td><td><code>${esc(c.commit.slice(0, 8))}</code></td><td><code>${esc(c.sha1.slice(0, 12))}</code></td></tr>`).join('') +
-        '</table>' + (r.stored > 8 ? `<small>…and ${r.stored - 8} more.</small>` : '') : '');
-    $('status').textContent = r.stored ? `Ingested ${r.stored} part(s) in ${r.commits.length} commit(s).` : 'Every part was already stored; no new version.';
+    out.innerHTML = `<p class="ok"><b>Ingested ${r.documents} document(s)</b> · ${mb(r.bytes)} in ${r.parts} part(s) · at most ${kib(r.peak_held)} of text held at once · ` +
+      `${r.commits} version(s) of the program written · ${ms} ms</p>` +
+      `<p>The meaning program of <b>${esc(r.branch || 'main')}</b> is now <b>${kib(P.bytes)}</b> for <b>${kib(P.text_bytes)}</b> of text read (${ratioText(P)}): ` +
+      `${P.facts} fact(s) about ${P.entities} entit(ies) from ${P.sources} source(s). Ask it in <a href="#s-store">Store</a>.</p>`;
+    $('status').textContent = `Ingested ${r.documents} document(s) in ${r.parts} part(s).`;
     return r;
   } catch (e) {
-    out.innerHTML = oldStore(e) ? '<p class="warn">Nothing was stored: this browser still holds a store from Meaning 1.x. Convert it first (the notice at the top).</p>'
-      : e.message === 'stopped' && lowStop ? `<p class="warn">Stopped before this browser's storage ran out (${lowStop} left for the page). What was read before is stored. ` +
-        'Free some disk space and ingest the file again: the parts already stored are skipped.</p>'
-      : e.message === 'stopped' ? '<p class="warn">Stopped. What was read before you stopped is stored.</p>'
-      : `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is stored.</p>`;
+    out.innerHTML = e.message === 'stopped' && lowStop ? `<p class="warn">Stopped before this browser's storage ran out (${lowStop} left for the page). What was read before is written into the program. ` +
+        'Free some disk space and ingest the rest.</p>'
+      : e.message === 'stopped' ? '<p class="warn">Stopped. What was read before you stopped is written into the program.</p>'
+      : `<p class="warn">Ingest stopped: ${esc(e.message)}. What came before it is written into the program.</p>`;
     return null;
   } finally {
     $('ingest-btn').disabled = false;
-    // reasoning over everything stored can take a while after a large ingest: say so, and let the page paint first
-    const said = $('status').textContent;
-    $('status').textContent = 'Updating the reasoning over everything stored…';
-    await new Promise(r => setTimeout(r, 30));
-    await loadStore(); await showStore();
-    if ($('status').textContent === 'Updating the reasoning over everything stored…') $('status').textContent = said;
+    await showStore();
   }
 }
 window.__ingest = ingestDocs;  // for the page test
@@ -1505,23 +1600,15 @@ function ruleEntities() { $('r-ents').innerHTML = (reason('stats').entities || [
 $('r-add').onclick = async () => {
   if (!lastRule || !lastRule.recognized) return;
   const [c, d] = await commit(lastRule.ref, lastRule.source);
-  $('status').textContent = c === 'unchanged' ? 'Rule unchanged.' : `Rule stored as ${lastRule.ref} in ${c.slice(0, 8)}`;
+  $('status').textContent = c === 'unchanged' ? 'Rule unchanged.' : `Rule stored as ${lastRule.ref}. ` + storedText(c);
   if (d) showChanges([[lastRule.ref, d]]);
   await showStore(); previewRule();
 };
 $('r-try').onclick = async () => {
   if (!lastRule || !lastRule.recognized) return;
   const b = 'rule-' + lastRule.ref.slice(6).replace(/\.syn$/, '').replace(/[^a-z0-9-]/g, '-').slice(0, 40);
-  try {
-    if ((await store.branches()).some(x => x.name === b)) await store.deleteBranch(b);
-    await store.branch(b);
-    learn(analyze(lastRule.source, lastRule.ref));
-    await store.on(b).put(lastRule.ref, lastRule.source);
-    $('cf-out').innerHTML = `<p><b>${esc(lastRule.text)}</b> <small>on branch ${esc(b)}</small></p>` + whatIfHtml(await store.whatIf(b));
-    await checkGate();
-    await showBranches();
-    reveal($('cf-out'), { block: 'start' });
-  } catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
+  try { await tryOnBranch(b, lastRule.ref, lastRule.source, `<p><b>${esc(lastRule.text)}</b> <small>on branch ${esc(b)}</small></p>`); }
+  catch (e) { $('status').textContent = 'Try on a branch: ' + e.message; }
 };
 // ---- .syn: the builder's program, or one written by hand, checked on the knowledge (op syn.check) and stored as a source ----
 let synEdited = false, lastSyn = null;
@@ -1626,7 +1713,7 @@ $('syn-check').onclick = synCheck;
 $('syn-add').onclick = async () => {
   if (!lastSyn || !lastSyn.checked) return;
   const ref = lastSyn.ref, [c, d] = await commit(ref, $('syn-src').value);
-  $('status').textContent = c === 'unchanged' ? '.syn unchanged.' : `.syn stored as ${ref} in ${c.slice(0, 8)}`;
+  $('status').textContent = c === 'unchanged' ? '.syn unchanged.' : `.syn stored as ${ref}. ` + storedText(c);
   if (d) showChanges([[ref, d]]);
   await showStore(); synCheck();
 };
@@ -1688,169 +1775,40 @@ function showVersion() {
   if (sha) { b.href = `https://github.com/svr-net/meaning/commit/${sha}`; b.title = `The commit this page was built from: ${sha}`; }
   b.hidden = false;
 }
-// Synaptic micro-programs (src/synaptic.cpp): the branch as an append-only synaptic network, one segment per commit. The
-// engine compiles, appends, checks, imports, runs and cites them (store_synprog_*, synprog.*); the page picks options, moves
-// bytes and shows what comes back. One resident program (the last exported, appended or opened) is what Reasoning, Ask &
-// query and What if reason over in the engine mode.
-const syn = { data: null, digest: '', profile: '', status: null }, synBytes = env => Uint8Array.from(atob(env.program), c => c.charCodeAt(0));
-const synHist = h => Object.entries(h || {}).map(([k, n]) => `${k}×${n}`).join(', ') || '—';
-const synTel = t => '<table><tr><th>Profile</th><th>Raw source</th><th>Synaptic</th><th>Ratio vs raw</th><th>Saved vs records as JSON</th><th>Meaning groups</th><th>Witnesses</th><th>Somata</th><th>Synapses</th><th>Fused hot paths</th><th>Delta commits</th><th>Digest</th></tr>' +
-  `<tr><td>${esc(t.profile)}</td><td>${t.raw_source_bytes} B</td><td><b>${t.synaptic_bytes} B</b></td><td>${t.ratio_vs_raw}</td>` +
-  `<td>${t.savings_vs_records_pct}%</td><td>${t.meaning_group_count} <small>from ${t.grouping.statement_witnesses} statement(s); ${t.grouping.restated} restated, ${t.grouping.corroborated} corroborated; ${t.grouping.slot_frames} slot frame(s)</small></td>` +
-  `<td>${t.witness_count} <small>${t.grouping.attenuated_witnesses} attenuated</small></td><td>${t.soma_count} <small>${t.somata.sources} source(s), ${t.somata.meanings} meaning(s), ${t.somata.entities} entit(ies)</small></td>` +
-  `<td>${t.synapse_count} <small>${t.synapses.relations} relation(s), ${t.synapses.supersedes} supersede(s), ${t.synapses.contradicts} contradict(s), ${t.synapses.related_to} related_to</small></td>` +
-  `<td>${t.fused_hot_paths}</td><td>${t.delta_commits}${t.branches ? ` + ${t.branches} branch(es)` : ''}</td><td><code>${esc(t.digest)}</code></td></tr></table>` + synCodecTel(t);
-// The program's codec (format 3 and later; implied by the version before it) and what it saved: single-witness records, implied lanes,
-// interned lists, fuses and kernels rebuilt on load; with compare, the bytes against the branch's raw text.
-const synCodecTel = t => !t.codec ? '' : `<p><small>Codec (format ${t.format_version}): <b>${esc(t.codec.single_witness)}</b> · <b>${esc(t.codec.frames)}</b> · derived <b>${esc(t.codec.derived)}</b> · tables <b>${esc(t.codec.tables)}</b> — ` +
-  `${t.records.meaning_groups} meaning group record(s), ${t.records.single_witness} single-witness record(s) (${t.meanings_by_witnesses.single} meaning(s) with one witness, ${t.meanings_by_witnesses.multi} with more); ` +
-  `${t.implied_lanes} implied lane(s), ${t.interned_lists} interned list(s) (${t.list_refs} reference(s)); rebuilt on load: ${t.rebuilt.fuses} fuse(s), ${t.rebuilt.kernels} kernel(s)</small></p>` +
-  (t.tables ? `<p><small>Statement tables: ${t.tables.here ? `${t.tables.frames} frame(s), <b>${t.tables.bytes} B</b>, each in a blob of its own in the store` + (t.tables.entries != null ? ` · as typed columns: ${t.tables.witnessed} of ${t.tables.entries} entries read their id, span and confidence from their witnesses (${t.tables.from_witnesses} values from them, ${t.tables.written} written where one differs)` : '') : `<b>not here</b>: its circuits alone, which load, run, reason, answer and cite as the whole program does (it does not grow)`} · circuits <b>${t.circuits_bytes} B</b></small></p>` : '') +
-  (t.compare ? `<p><small>${t.compare.program_bytes} B against ${t.compare.raw_bytes} B of raw source (<b>${t.compare.ratio_vs_raw}</b>)</small></p>` : '');
-const synRuns = r => '<table><tr><th>Mode</th><th>Commits</th><th>Answers</th><th>Reasoning mask</th><th>Lanes (tiers)</th><th>Soma dispatch</th><th>Parity</th></tr>' +
-  r.modes.map(m => `<tr><td><b>${esc(m.mode)}</b></td><td>${m.commits}${m.branches ? ` + ${m.branches}` : ''}</td><td>${m.identical}/${m.answers}</td><td><code>${esc(m.mask_digest)}</code> <small>${m.somata_flagged} somata</small></td>` +
-    `<td>${m.lanes.count} <small>${synHist(m.lanes.tiers)}</small></td><td>${m.dispatch.sources} source(s) + ${m.dispatch.meanings} meaning(s) in ${m.dispatch.chunks} chunk(s): ${m.dispatch.dense} dense, ${m.dispatch.sparse + m.dispatch.forced} sparse; peak ${m.dispatch.peak_bytes} B</td>` +
-    `<td>${m.parity ? `<span class="${m.parity.identical ? 'ok' : 'warn'}">${m.parity.identical ? 'identical' : 'DIFFERS'}</span> <small>max_abs_err ${esc(m.parity.max_abs_err.lanes)} (lanes), ${esc(m.parity.max_abs_err.source_energies)} (somata) vs f64</small>` : '—'}</td></tr>`).join('') + '</table>' +
-  `<p><small>n_eff ${synHist(r.telemetry.n_eff)} · α_eff ${synHist(r.telemetry.alpha_eff)} · tiers ${synHist(r.telemetry.tiers)} · f64 escalations ${r.telemetry.f64_escalations} · ` +
-  `fused ${r.fusion.lane_fuses} lane(s), ${r.fusion.path_fuses} path(s): ${r.fusion.same_without ? 'same masks without them' : 'NOT the same without them'}</small></p>` +
-  `<p class="${r.match ? 'ok' : 'warn'}"><b>${r.match ? 'Every commit\'s passes match in every mode' : 'MISMATCH'}</b></p>`;
-// The program the tabs reason over: loaded into the reasoner (checked whole), its status shown in each strip.
-async function synResident(data) {
-  const r = await store.program('load', data);
-  Object.assign(syn, { data, digest: r.digest, profile: r.telemetry.profile, status: r.telemetry });
-  for (const el of document.querySelectorAll('.synstrip')) {
-    el.querySelector('.synres').innerHTML = `Resident: <code>${esc(r.digest)}</code> · ${esc(r.telemetry.profile)} · ${r.telemetry.delta_commits} commit(s), ${r.telemetry.meaning_group_count} meaning groups (${r.telemetry.witness_count} witnesses), ${r.telemetry.synapse_count} synapses`;
-    for (const b of el.querySelectorAll('button')) b.disabled = false;
-  }
-  return r;
-}
-function synPanel(id, scope, what) {
-  const el = $(id), q = k => $(id + '-' + k);
-  el.innerHTML = `<h3>Synaptic micro-program <small>(.synprog) · <a href="codemap.html" target="_blank" rel="noopener">code map</a></small></h3><p><small>${what}</small></p><div class="actions">` +
-    `<select id="${id}-enc" title="File"><option value="bin">.synprog (binary)</option><option value="json">JSON envelope</option></select>` +
-    `<select id="${id}-part" title="What to export"><option value="whole">Whole (with its statement tables)</option><option value="circuits">Circuits only (load and run)</option></select>` +
-    `<button id="${id}-export" disabled>Export Synaptic Micro-Program</button>` +
-    `<button id="${id}-import-btn" disabled>${scope === 'qpu' ? 'Open' : 'Import'} Synaptic Micro-Program…</button>` +
-    `<input id="${id}-import" type="file" accept=".synprog,.json,application/octet-stream,application/json" hidden><span class="spacer"></span>` +
-    `<select id="${id}-mode" title="Engine mode"><option value="classical">Classical</option><option value="qpu">QPU Space</option><option value="parity" selected>Parity</option><option value="all">All three</option></select>` +
-    `<button id="${id}-run" disabled>Run</button><button id="${id}-verify" disabled title="Its segments against the branch's, and parity">Verify against the store</button></div><div id="${id}-out"></div>`;
-  const out = html => { q('out').innerHTML = html; }, state = window.__syn[scope] = {}, ready = () => { q('run').disabled = q('verify').disabled = !syn.data; };
-  const save = env => {
-    const json = q('enc').value === 'json', data = json ? JSON.stringify(env) : synBytes(env), a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([data], { type: json ? 'application/json' : 'application/octet-stream' }));
-    a.download = `meaning-synaptic-${env.digest}.synprog${json ? '.json' : ''}`;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    return a.download;
-  };
-  q('export').onclick = async () => {
-    try {
-      const strip = q('part').value === 'circuits', env = await store.exportProgram(strip ? { strip: true } : {}), name = save(env);
-      await synResident(synBytes(env)); ready();
-      Object.assign(state, { exported: env.telemetry, head: env.head, strip });
-      out(`<p><small>Exported the branch's ${strip ? 'circuits (its statement tables\' blobs not read)' : 'program as git holds it'} (${env.telemetry.delta_commits} version(s), at <code>${esc(env.head.slice(0, 8))}</code>) as ${esc(name)}; it is now the resident program of Reasoning, Ask &amp; query and What if${strip ? ' (a what-if grows the program: export it whole for that)' : ''}. ` +
-        `A later export is this one with the new segments after it.</small></p>` + synTel(env.telemetry));
-    } catch (e) { out(`<p class="warn">Export failed: ${esc(e.message)}</p>`); }
-  };
-  q('import-btn').onclick = () => q('import').click();
-  q('import').onchange = async e => {
+// A meaning program opened here (never stored): read and checked whole (digest, structure, signature), its summary and its
+// circuits, one per fact (store.program: src/store.cpp reads what it is fed without storing it).
+function progPanel() {
+  $('syn-qpu').innerHTML = '<h3>Open a meaning program <small>(.synprog, never stored) · <a href="codemap.html" target="_blank" rel="noopener">code map</a></small></h3>' +
+    '<p><small>Read and checked whole without storing it: its size against the text it was read from, and its circuits: a qubit per entity, a circuit per fact.</small></p>' +
+    '<div class="actions"><button id="prog-open-btn" disabled>Open a .synprog…</button><input id="prog-open" type="file" accept=".synprog,application/octet-stream" hidden></div><div id="prog-out"></div>';
+  $('prog-open-btn').onclick = () => $('prog-open').click();
+  $('prog-open').onchange = async e => {
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
     const data = new Uint8Array(await f.arrayBuffer());
     try {
-      const ins = await store.program('inspect', data);  // replayed and checked whole (frame, checksums, chain, states, fuses)
-      let note = `Read ${esc(f.name)}: ${ins.telemetry.delta_commits} commit segment(s), ${ins.telemetry.somata.sources} source(s), ${ins.telemetry.meaning_group_count} meaning group(s).`;
-      if (scope !== 'qpu') {
-        try {
-          const r = await store.importProgram(data);
-          note += ` Imported ${r.imported} new segment(s), each a commit with its version; ${r.unchanged} already stored.`;
-          await loadStore(); await showStore(); await showBranches();
-          Object.assign(state, { imported: r });
-        } catch (x) { note += ` <span class="warn">Not stored: ${esc(x.message)}</span>`; Object.assign(state, { refused: x.message }); }
-      }
-      await synResident(data); ready();
-      Object.assign(state, { inspected: ins.telemetry });
-      out(`<p><small>${note} It is now the resident program.</small></p>` + synTel(ins.telemetry));
-    } catch (x) { Object.assign(state, { error: x.message }); out(`<p class="warn">Refused: ${esc(x.message)}</p>`); }
+      const v = await store.program('verify', data);
+      if (!v.ok) { $('prog-out').innerHTML = `<p class="warn">Refused: ${esc(v.problem)}</p>`; return; }
+      const s = await store.program('inspect', data), lines = (await store.program('disasm', data)).split('\n');
+      $('prog-out').innerHTML = `<p class="ok"><b>Verified</b> <small>${esc(f.name)}: ${kib(s.bytes)} for ${kib(s.text_bytes)} of text read (${ratioText(s)}); ` +
+        `${s.facts} fact(s), ${s.entities} entit(ies), ${s.sources} source(s); ${esc(v.trust)}</small></p>` +
+        `<pre style="white-space:pre-wrap;font-size:.8em;max-height:24em;overflow:auto">${esc(lines.slice(0, 200).join('\n'))}</pre>`;
+    } catch (x) { $('prog-out').innerHTML = `<p class="warn">Refused: ${esc(x.message)}</p>`; }
   };
-  q('run').onclick = async () => {
-    q('run').disabled = true;
-    try { const r = await store.program('run:' + q('mode').value, syn.data); state.run = { mode: q('mode').value, match: r.match }; out(synTel(r.telemetry) + synRuns(r)); }
-    catch (x) { out(`<p class="warn">Run failed: ${esc(x.message)}</p>`); }
-    finally { q('run').disabled = false; }
-  };
-  q('verify').onclick = async () => {
-    try {
-      const v = await store.program('verify', syn.data);
-      state.verify = v;
-      out(`<p class="${v.ok ? 'ok' : 'warn'}"><b>${v.ok ? 'Verified' : 'NOT verified'}</b> <small>${v.shared}/${v.segments} segment(s) are the branch's first ones` +
-        `${v.is_branch ? ' (the branch\'s whole program)' : ` (the branch has ${v.branch_segments})`}, parity ${v.parity ? 'identical' : 'DIFFERS'}</small></p>`);
-    } catch (x) { out(`<p class="warn">Verify failed: ${esc(x.message)}</p>`); }
-  };
+  $('prog-open-btn').disabled = false;
 }
-window.__syn = {};  // for the page test
-synPanel('syn-store', 'store', 'The program the branch is, as git holds it: grouped by meaning first and grown one segment per commit, one MeaningGroup soma per canonical meaning_id (equivalent phrasings across sources and commits share it; another bound, unit, scope, polarity or modality never does), each with its witness ledger (every occurrence: source, version, line, byte span and hash), source registers with their statement tables, entity somata, synapses between meanings (typed relations, supersessions, contradictions, weighted related_to), rule checks, guardrail lanes, impact hops and Hebbian fused hot paths. A new occurrence of a meaning the program has appends a witness; nothing else is emitted again. A commit adds a segment and never rewrites one; importing segments the store already has is a no-op. synaptic-compact, format 7: provenance ids, spans and their hashes, exact bounds and the executable program, no text; each commit\'s statement tables are a blob of their own, so loading and running reads only the circuits, and are written as typed columns that take each statement\'s id, span and confidence from its witness; a statement whose text is its term\'s canonical sentence keeps its term in place of its hashes. As .syn: <code>meaning-cli synprog syn</code>. Same files from a shell: <code>meaning-cli synprog export|import|inspect|run|verify</code>.');
-synPanel('syn-qpu', 'qpu', 'Run the branch\'s synaptic program, or one opened here (never stored), in the QPU space: sources and meaning groups routed dense or to the sparse subspace kernel by n_eff and density, dispatched in chunks under max_pipeline_bytes (one upload and one reasoning-mask readback each); lanes in precision tiers (exact, coarse 12-bit tables, f32 with f64 escalation near a bound). Parity compares every commit\'s masks with Classical.');
-// Tabs 3, 4 and 6: the resident program reasoned over in the engine mode of each tab's bar, citations read from its ledgers.
-const synCites = s => s.map(x => `<li><code>${esc(x.statement || x.meaning_id)}</code>: ` + x.citations.map(c => `meaning <code>${esc(c.meaning_id.slice(0, 10))}</code> witness <code>${esc(c.witness_id.slice(0, 10))}</code>${c.current ? '' : ' <small>(attenuated)</small>'}: ${esc(c.source_id)} @ <code>${esc(c.commit_sha.slice(0, 8))}</code> line ${c.line}, bytes ${c.byte_offset}+${c.byte_length}` +
-  ` <small>register <code>${esc(c.register_id)}</code>, span hash <code>${esc(c.text_hash)}</code></small>`).join('; ') + '</li>').join('');
-function synStrips() {
-  const strip = (id, controls) => { const el = $(id); el.classList.add('synstrip'); el.innerHTML = `<h3>Synaptic program</h3><p><small class="synres">No resident synaptic program: export or import one in Store or QPU.</small></p><div class="actions">${controls}</div><div class="synout"></div>`; return el; };
-  const show = (el, html) => { el.querySelector('.synout').innerHTML = html; };
-  const r3 = strip('syn-reason', '<button disabled>Run reasoning passes on it</button>');
-  r3.querySelector('button').onclick = () => {
-    const r = reason('synprog.reason', engineMode);
-    window.__syn.reason = r;
-    show(r3, r.error ? `<p class="warn">${esc(r.error)}</p>` : `<p><small>${esc(r.mode)} over <code>${esc(r.digest)}</code>: ` + Object.entries(r.families).map(([k, n]) => `${esc(k)} ${n}`).join(' · ') +
-      `; reasoning masks: ${Object.entries(r.masks).map(([k, n]) => `${esc(k)} ${n}`).join(', ')} (<code>${esc(r.mask_digest)}</code>); ${r.answers.identical}/${r.answers.checked} compiled answers recomputed` +
-      (r.parity ? `; parity ${r.parity.identical ? 'identical' : 'DIFFERS'}` : '') + `</small></p>`);
-  };
-  const r4 = strip('syn-ask', '<select class="synfam"><option>guardrails</option><option>conflicts</option><option>supersessions</option><option>rule_bounds</option><option>impact</option><option>what_if</option></select><input class="synarg" placeholder="impact root or what-if preset (optional)" style="max-width:18em"><button disabled>Query it</button>');
-  r4.querySelector('button').onclick = () => {
-    const r = reason('synprog.query', JSON.stringify({ family: r4.querySelector('.synfam').value, arg: r4.querySelector('.synarg').value.trim(), mode: engineMode, limit: 12 }));
-    window.__syn.query = r;
-    show(r4, r.error ? `<p class="warn">${esc(r.error)}</p>` : `<p><small>${r.count} finding(s) in ${esc(r.mode)}${r.cut ? ', the first 12 shown' : ''}${r.parity === null ? '' : `; parity ${r.parity ? 'identical' : 'DIFFERS'}`}</small></p><ul>` +
-      r.findings.map(f => `<li><code>${esc(f.finding)}</code><ul>${synCites(f.somata)}</ul></li>`).join('') + '</ul>');
-  };
-  const r6 = strip('syn-cf', `<select class="synpre">${reason('presets').map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('')}</select><button disabled>Branch it on the synaptic program</button>`);
-  r6.querySelector('button').onclick = async () => {
-    const r = reason('synprog.fork', JSON.stringify({ preset: r6.querySelector('.synpre').value, mode: engineMode }));
-    window.__syn.fork = r;
-    if (!r.error) { syn.data = Uint8Array.from(atob(reason('synprog.export').program), c => c.charCodeAt(0)); syn.digest = r.telemetry.digest; }
-    show(r6, r.error ? `<p class="warn">${esc(r.error)}</p>` : `<p><small>Branch <b>${esc(r.branch)}</b> (${r.segment_bytes} B, the history as it is) in ${esc(r.mode)}: ${r.introduced_count} finding(s) introduced, ${r.resolved_count} resolved, ` +
-      `${r.somata_changed} soma(ta) with another reasoning mask; ${r.mergeable ? 'mergeable' : 'not mergeable'}${r.parity === null ? '' : `; parity ${r.parity ? 'identical' : 'DIFFERS'}`}</small></p>` +
-      (r.introduced.length ? '<p><small>Introduced:</small></p><ul>' + r.introduced.map(x => `<li><code>${esc(x)}</code></li>`).join('') + '</ul>' : '') +
-      (r.resolved.length ? '<p><small>Resolved:</small></p><ul>' + r.resolved.map(x => `<li><code>${esc(x)}</code></li>`).join('') + '</ul>' : ''));
-  };
-}
-const synEnable = () => { for (const id of ['syn-store', 'syn-qpu']) for (const k of ['export', 'import-btn']) $(id + '-' + k).disabled = false; };
-// For the page test: the source being added as a synaptic program of its own (never stored), run in every mode.
-window.__synSource = () => {
-  const env = reason('synprog.compile', JSON.stringify({ source: 'text', ref: $('ref').value.trim() || 'pasted', text: $('src').value, branches: false }));
-  if (env.error) return { error: env.error };
-  const r = reason('synprog.run', 'all\t' + env.program);
-  return r.error ? { error: r.error } : { telemetry: env.telemetry, match: r.match, lanes: r.modes[0].lanes.count, modes: r.modes.length };
-};
-// For the page test: the branch's program exported, run, verified; at its first version, a prefix of it; imported back
-// (nothing new); a damaged copy refused, and the lossless-full profile (removed); migrate refused (the branch is a program already);
-// the resident program reasoned, queried and branched.
-window.__synCheck = async () => {
-  const L = await store.exportProgram({}), lb = synBytes(L), bad = synBytes(L);
-  const run = await store.program('run:all', lb), ver = await store.program('verify', lb), imp = await store.importProgram(lb);
-  const first = reason('commits')[0].commit, F = await store.exportProgram({ at: first }), fb = synBytes(F), pre = await store.program('verify', fb);
-  const C = await store.exportProgram({ strip: true }), cb = synBytes(C), cver = await store.program('verify', cb), crun = await store.program('run:parity', cb);  // its circuits alone
+// For the page test: the branch's program downloaded, verified, read without storing it, imported back (nothing added) and a
+// damaged copy refused; its circuits; and what the store holds: only .synprog files.
+window.__progExport = () => store.exportProgram();  // for the page test
+window.__progCheck = async () => {
+  const b = await store.exportProgram(), bad = b.slice();
   bad[bad.length >> 1] ^= 64;
-  const refusal = async f => { try { await f(); return ''; } catch (e) { return e.message; } };
-  const lossless = reason('synprog.compile', JSON.stringify({ source: 'text', ref: 'x', text: 'Alpha Service depends on Beta Service.', profile: 'lossless-full', branches: false }));  // refused
-  await synResident(lb);
-  const rs = reason('synprog.reason', 'parity'), qy = reason('synprog.query', JSON.stringify({ family: 'conflicts', mode: 'qpu', limit: 3 }));
-  const fk = reason('synprog.fork', JSON.stringify({ preset: reason('presets')[0].id, mode: 'parity' }));
-  return { program: L.telemetry, head: L.head, run: run.match, verified: ver.ok, isBranch: ver.is_branch, imported: imp.imported, unchanged: imp.unchanged, segments: imp.segments,
-           first: F.head === first, prefix: fb.length < lb.length && fb.every((x, i) => x === lb[i]), prefixVerified: pre.ok && !pre.is_branch,
-           circuits: { bytes: cb.length, whole: lb.length, verified: cver.ok && cver.is_branch, run: crun.match, here: C.telemetry.tables.here, digest: C.digest === L.digest },
-           refused: await refusal(() => store.program('inspect', bad)), losslessRefused: lossless.error || '',
-           migrateRefused: await refusal(() => store.migrate()),
-           reason: rs.ok, query: qy.count, cited: qy.findings.length ? qy.findings[0].somata.length : 0, fork: fk.error || fk.branch, forkParity: fk.parity };
+  const v = await store.verify(), s = await store.program('inspect', b), pv = await store.program('verify', b), dv = await store.program('verify', bad);
+  const imp = await store.importProgram(b), after = await store.info(), t = await store.disasm(), files = (await store.exportFiles()).map(f => f.path);
+  return { bytes: b.length, verified: v.ok, digest: v.digest === s.digest, facts: s.facts, entities: s.entities, text_bytes: s.text_bytes, readVerified: pv.ok,
+           damaged: dv.ok ? '' : dv.problem, unchanged: imp.unchanged, same: after.program.digest === s.digest,
+           circuits: (t.match(/^CIRCUIT /gm) || []).length, qubits: (t.match(/^QUBIT /gm) || []).length, files };
 };
 // QPU: WebGPU when the browser offers it (qpu.js finds a device and moves buffers; the kernel, plans and checks are C++),
 // else the CPU backend. Any WebGPU failure is a fallback with its reason, never an uncaught error.
@@ -1930,7 +1888,8 @@ $('qr-run').onclick = async () => {
       r = reason('qpu.reason', JSON.stringify({ backend: 'webgpu' }));
     }
     window.__qreason = { backend: r.backend, parity: r.parity, tables_exact: r.tables_exact, batches_exact: r.batches_exact, kernels: r.kernels.length,
-      guard: r.guard.within_tolerance, paths: r.paths.within_tolerance, provenance: r.provenance, gpu: gpuChecks.map(c => ({ spec: c.spec, pass: c.pass, reason: c.reason })) };  // for the page test
+      guard: r.guard.within_tolerance, paths: r.paths.within_tolerance, provenance: r.provenance, gpu: gpuChecks.map(c => ({ spec: c.spec, pass: c.pass, reason: c.reason })),
+      unlinked: r.citations.flatMap(c => c.cites).filter(x => !x.register).map(x => ({ text: x.text, source: x.source_id, unheld: x.unheld || null })) };  // for the page test
     const ms = x => x === null || x === undefined ? '—' : Number(x).toFixed(2), yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
     const dec = o => Object.entries(o).map(([k, n]) => `${esc(k)} ${n}`).join(', ') || '—';
     $('qr-out').innerHTML =
@@ -1950,7 +1909,7 @@ $('qr-run').onclick = async () => {
       (gpuChecks.length ? `<p><small>WebGPU: ${gpuChecks.length} kernel runs checked, ${gpuChecks.filter(c => c.pass).length} within tolerance; ${gpuChecks.filter(c => c.reason && c.reason.installed).length} tables decoded and installed.</small></p>` : '') +
       '<h4>Findings cited to their sources</h4><ul>' + r.citations.map(c => `<li>${esc(say(c.finding))}: ${esc(say(c.what))}<br><small>` +
         c.cites.map(x => `${esc(say(x.text))} — ${citeHtml(x)}`).join('<br>') + '</small></li>').join('') + '</ul>' +
-      `<p><small>Provenance: ${r.provenance.verified}/${r.provenance.cited} cited sides are stated by their registers. Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
+      `<p><small>Provenance: ${r.provenance.verified}/${r.provenance.cited} cited sides are stated by the meaning program’s circuits (or, for the demo’s versions, its registers)${r.provenance.no_entity ? `; ${r.provenance.no_entity} name${r.provenance.no_entity > 1 ? '' : 's'} no entity, and the meaning program holds facts about entities only` : ''}. Workspace ${esc(r.workspace)}. Inherited discount angle: <code>${esc(r.guard.inherited_angle)}</code>.</small></p>`;
     const ok = r.parity.all && r.tables_exact && r.batches_exact && r.guard.within_tolerance && r.paths.within_tolerance && gpuChecks.every(c => c.pass);
     $('qr-note').textContent = `${r.passes.length} passes on ${r.backend} · ${ok ? 'same answers, within tolerance' : 'MISMATCH'}`;
   } catch (e) {
@@ -2029,7 +1988,7 @@ function adaptHtml(a) {
     `chunks ${a.chunks.fixed} → ${a.chunks.adaptive} · α_eff splits ${a.alpha_splits} (min exponent ${a.alpha_eff_min}, floor 2^${a.min_log2})` +
     `${a.memo ? ` · memo ${a.memo.hits} hits, ${a.memo.misses} misses (${a.memo.entries} parameter sets)` : ''} · ${a.trace_count} traces, digest <code>${esc(a.trace_digest)}</code></p>` +
     '<table><tr><th>Rule</th><th>Chosen</th><th>Register</th><th>Why / inputs</th></tr>' + a.traces.map(t => `<tr><td>${esc(t.rule)}</td><td>${esc(String(t.chosen ?? t.runs_at))}</td>` +
-      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? ' · register ' + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
+      `<td><small>${t.provenance ? `${esc(t.provenance.source_id)} @ ${esc(String(t.provenance.commit_sha).slice(0, 8))}${t.provenance.register_id ? (t.provenance.circuit ? ' · circuit ' : ' · register ') + esc(t.provenance.register_id) : ''} · ${esc(t.pass)}` : '—'}</small></td>` +
       `<td><small>${t.why ? esc(t.why) + '<br>' : ''}${esc(JSON.stringify(t.inputs))}</small></td></tr>`).join('') + '</table>';
 }
 // Deleting the store does not need the engine (it may have stopped): the page reloads and deletes it (OPFS and IndexedDB)
@@ -2042,12 +2001,12 @@ const resetStore = async msg => {
   location.reload();
 };
 if (sessionStorage.getItem(FORGET)) { await forgetStorage('/repo'); sessionStorage.removeItem(FORGET); }
-$('clear').onclick = () => resetStore('Delete everything stored in this browser (every source, version and branch)?');
-$('oldstore-fresh').onclick = () => resetStore('Delete the knowledge this browser holds from Meaning 1.x and start with an empty store?');
+$('clear').onclick = () => resetStore('Delete everything stored in this browser (every branch\'s meaning program)?');
+$('oldstore-fresh').onclick = () => resetStore('Delete the store this browser holds from an earlier version of Meaning and start with an empty store?');
 $('enginedown-fresh').onclick = () => resetStore('Delete everything stored in this browser and start with an empty store?');
 $('enginedown-reload').onclick = () => location.reload();
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID; // cache-bust the wasm glue and binary too
 window.__loadMeaning = o => loadMeaning({ suffix: V, ...o });  // for the page test: an engine of its own, beside the page's
-loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; reasonLoad = m.reasonLoad; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'auto' }); showStorage(); showEngineBars(); showPresets(); if (await loadStore()) await showStore(); await showBranches(); $('cf-new').disabled = false; showRuleBuilder(); synEnable(); synStrips(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
+loadMeaning({ suffix: V }).then(async m => { analyze = m.analyze; reason = m.reason; ANALYZER = analyze('').source.analyzer; showVersion(); store = await m.openStore({ persist: 'auto' }); showStorage(); showEngineBars(); showPresets(); await showStore(); await showBranches(); $('cf-new').disabled = false; $('st-import-btn').disabled = false; showRuleBuilder(); progPanel(); openQPU(m); $('rs-lib').disabled = $('rs-check').disabled = false; $('status').textContent = ''; document.body.dataset.engine = 'ready'; $('run').disabled = false; $('ingest-btn').disabled = false; $('demo').disabled = false; $('bench').disabled = false; $('stress').disabled = false; $('goldrun').disabled = false; })
   .catch(e => { $('status').textContent = 'Error: ' + e.message; document.body.dataset.engine = 'error'; engineDown(e); });
 </script></body></html>

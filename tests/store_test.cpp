@@ -615,6 +615,42 @@ TEST("store: meaning-cli reason, syn schema and syn lsp run on the --doc sources
   rm(d);
 }
 
+TEST("store: the QPU's findings in the session cite the circuits of main's program: the circuit on the statement's entities, polarity, modality and bound, read from a part whose SHA-1 the program keeps; a side that names no entity is reported as not held") {
+  const std::string d = tmp("meaning-cite-");
+  OK(open(d), err());
+  reason_impl("reset", "");
+  int i = 0;
+  for (auto& doc : DOCS()) {
+    OK(!is_err(put(doc.first, doc.second)));
+    i++;
+    reason_impl("ingest", doc.first + "\tv" + std::to_string(i) + "\t" + std::to_string(i) + "\t" + doc.second);
+  }
+  const std::set<std::string> parts = part_sha1s(DOCS());
+  J r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
+  OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
+  // Every side is a circuit of main's program, but one that names no entity (the program holds facts about entities).
+  EQN(D(r, "provenance.linked") + D(r, "provenance.no_entity"), D(r, "provenance.cited"), js(at(r, "provenance")));
+  EQJ(at(r, "provenance.held_verified"), boolean(true), js(at(r, "provenance")));
+  size_t circuits = 0;
+  for (auto& c : at(r, "citations").a)
+    for (auto& x : at(c, "cites").a) {
+      if (at(x, "register").t == 'n') { OK(starts(S(x, "unheld"), "names no entity"), js(x)); continue; }
+      EQS(S(x, "register.program"), "main", js(x));
+      OK(re(S(x, "register.register_id"), "^f[0-9]+$"), js(x));
+      OK(parts.count(sk::unhex(S(x, "register.source_sha1"))) == 1, "the circuit's source is a part read: " + js(x));
+      EQJ(at(x, "register.verified"), boolean(true));
+      circuits++;
+    }
+  OK(circuits >= 4, std::to_string(circuits));
+  close();
+  // With no store open nothing cites a circuit (these versions are not the demo's: no register states them either).
+  r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
+  for (auto& c : at(r, "citations").a)
+    for (auto& x : at(c, "cites").a) OK(!has(x, "register.program"), js(x));
+  reason_impl("reset", "");
+  rm(d);
+}
+
 TEST("store: meaning-cli synprog reads the store's programs and earlier program files: inspect, verify, demo") {
   const std::string d = tmp("meaning-sp-"), p = d + "/a.synprog";
   OK(open(d), err());
