@@ -25,11 +25,11 @@ namespace {
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
 constexpr const char* kAnalyzerVersion = "11";
 // The release (semantic versioning): shown on the page, by `meaning-cli --version` and in the README. Bump it with a release.
-constexpr const char* kReleaseVersion = "3.0.0";
+constexpr const char* kReleaseVersion = "3.1.0";
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
 constexpr int kSynprogVersion = 7;  // 7: a statement whose text is its term's canonical sentence keeps its term, and the tables frame leaves out the wording token and features it gives back; 6: the tables frames as typed columns (each statement's id, span and confidence its witness's); 5: each segment's statement tables in a frame of their own (a reader loads the circuits without them); 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 1 to 3 are still read (synaptic-compact: a lossless-full program, which kept the text, is refused)
 // The meaning program (src/sketch.cpp): the version byte of the .synprog files the store holds, one per branch.
-constexpr int kProgramFormat = 8;
+constexpr int kProgramFormat = 9;
 // The shape of a record (which fields exist and what they mean), recorded as source.schema_version. Readers use it to tell
 // records apart: schema 1 had entity names only; schema 2 adds canonical entities, modality, scope and typed relations; schema 3
 // adds polarity (statements and relations), scope client, quantities, actors and standards, and person, team and standard entities.
@@ -964,8 +964,9 @@ const Unit UNITS[] = {
     {"tps", "tok/s", "tok/s", 1, false}, {"gpus", "GPUs", "GPUs", 1, false}};
 
 // The measured attribute nearest a number: latency, ttl (cache lifetimes), timeout, error_rate, availability, throughput,
-// retention, cost, memory, size, downtime, conversion or retries. "" when the sentence names none.
-std::string attribute_near(const std::string& lo, size_t at) {
+// retention, cost, memory, size, downtime, conversion or retries. "" when the sentence names none. term: the lexicon's word
+// that named it ("uptime" for availability), when asked for.
+std::string attribute_near(const std::string& lo, size_t at, std::string* term = nullptr) {
   static const std::pair<const char*, const char*> k[] = {
       {"latency", "latency"}, {"latencies", "latency"}, {"response time", "latency"}, {"load time", "latency"}, {"ttl", "ttl"}, {"cache", "ttl"}, {"caching", "ttl"}, {"cached", "ttl"},
       {"expiry", "ttl"}, {"expiration", "ttl"}, {"timeout", "timeout"}, {"timeouts", "timeout"}, {"error rate", "error_rate"},
@@ -1006,7 +1007,7 @@ std::string attribute_near(const std::string& lo, size_t at) {
       }
     }
     const size_t d = h.p < at ? at - h.p : 2 * (h.p - at);  // a word before the number is the likelier subject
-    if (d < dist) { dist = d; best = h.v; }
+    if (d < dist) { dist = d; best = h.v; if (term) *term = lo.substr(h.p, h.e - h.p); }
   }
   if (best.empty())
     for (auto& a : weak)
@@ -1014,7 +1015,7 @@ std::string attribute_near(const std::string& lo, size_t at) {
         const size_t e = p + strlen(a.first);
         if ((p > 0 && isalnum((unsigned char)lo[p - 1])) || (e < lo.size() && isalnum((unsigned char)lo[e]))) continue;
         const size_t d = p < at ? at - p : 2 * (p - at);
-        if (d < dist) { dist = d; best = a.second; }
+        if (d < dist) { dist = d; best = a.second; if (term) *term = a.first; }
       }
   return best;
 }

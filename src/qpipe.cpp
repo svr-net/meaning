@@ -1354,7 +1354,7 @@ std::shared_ptr<Built> build(const Options& opt) {
     if (ref.rfind("preset:", 0) == 0) { if (!preset_source(ref.substr(7), ref, text)) { B.error = "unknown preset"; return Bp; } }
     else { const size_t tab = ref.find('\t'); if (tab == std::string::npos) { B.error = "counterfactual is preset:<id> or <ref>\\t<text>"; return Bp; } text = ref.substr(tab + 1); ref = ref.substr(0, tab); }
     auto kb = std::make_shared<KB>(g_kb);
-    const std::string raw = analyze_impl(text, ref);
+    const std::string raw = analyzed_for(*kb, text, ref);  // in the knowledge's form (typed or text-free knowledge meets it alike)
     Parser p(raw);
     J rec = p.all();
     if (rec.t != 'o' || !p.ok) { B.error = "bad record"; return Bp; }

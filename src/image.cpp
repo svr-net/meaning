@@ -19,7 +19,7 @@
 // whole.
 namespace {
 namespace img {
-constexpr uint32_t kAbi = 7;
+constexpr uint32_t kAbi = 8;
 const char kMagic[8] = {'M', 'N', 'G', 'I', 'M', 'G', '\r', '\n'};
 
 // ---- the archives ----
@@ -322,7 +322,7 @@ template <class A> void fields(A& a, KB::AliasIdx& x) {
 // Its graphs and derived caches point into its facts and edges: a KB read back builds them when first asked, as after
 // changed().
 template <class A> void fields(A& a, KB& x) {
-  a(x.textless, x.hash_hex, x.seq, x.facts, x.edges, x.diff_links, x.ctx_ws, x.active_ws, x.vers, x.canon, x.any, x.ent_ctx, x.ctx_kind, x.src_ctx, x.cur,
+  a(x.textless, x.typed, x.hash_hex, x.seq, x.facts, x.edges, x.diff_links, x.ctx_ws, x.active_ws, x.vers, x.canon, x.any, x.ent_ctx, x.ctx_kind, x.src_ctx, x.cur,
     x.live_facts, x.live_edges, x.types, x.versions, x.typed_bases, x.ai);
   if constexpr (A::kReading) changed(x);
 }

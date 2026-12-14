@@ -164,7 +164,7 @@ TEST("store: put streams a source into the branch's program; the store holds tha
   const J i = info();
   OK(D(i, "exists") == 1, js(i));
   EQS(S(i, "program.profile"), "synaptic-sketch");
-  EQN(D(i, "program.format"), 8);
+  EQN(D(i, "program.format"), sk::kVersion);
   EQN(D(i, "program.documents"), DOCS().size());
   EQN(D(i, "program.text_bytes"), bytes);
   EQN(D(i, "program.bytes"), read_file(d + "/main.synprog").size());
@@ -227,11 +227,11 @@ TEST("spec: no text in any form: the program's bytes are the entities' names and
   // Provenance: each source is the SHA-1 of one part of the text, as the store cut it.
   const std::set<std::string> parts = part_sha1s(ds);
   size_t foreign = 0;
-  for (auto& s : p.sha1) foreign += !parts.count(s);
+  for (auto& s : p.srcs) foreign += !parts.count(s.sha1);
   EQN(foreign, 0, "sources that are not the SHA-1 of a part of the text");
-  OK(!p.sha1.empty());
+  OK(!p.srcs.empty());
   printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu; %zu sources, all parts' SHA-1s\n",
-         seen.size(), p.names.size(), name_words.size(), held.size(), codes, p.sha1.size());
+         seen.size(), p.names.size(), name_words.size(), held.size(), codes, p.srcs.size());
 }
 
 TEST("spec: 1/1000: the program is at most a thousandth of the text it read (4 KiB under 4 MB of text)") {
@@ -291,11 +291,12 @@ TEST("spec: incremental without limits, in bounded memory: ingests add to the br
   rm(d);
 }
 
-TEST("store: reads load the program and run it: ask (ranked by the QPU from the supports), path, impact, findings, entities, disasm") {
+TEST("store: reads load the program and run it: ask (ranked by the QPU from the supports), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
   const std::string d = tmp("meaning-read-");
   OK(open(d), err());
   OK(!is_err(put("arch", "Service Alpha depends on Service Beta. Service Beta depends on Ledger DB. Service Alpha depends on Service Beta.\n"
-                         "Checkout Service does not use Redis. Checkout Service uses Redis. Latency of Checkout Service must not exceed 300 ms.\n")));
+                         "Latency of Checkout Service is 250 ms. Latency of Checkout Service must not exceed 300 ms.\n")));
+  OK(!is_err(put("ops", "Latency of Checkout Service is 450 ms.\n")));
   const J a = ask("Service Alpha");
   OK(D(a, "found") == 1, js(a));
   OK(D(a, "facts_total") >= 1, js(a));
@@ -308,18 +309,88 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   const J p = parse(out(store_path("Service Alpha", "Ledger DB")));
   OK(D(p, "found") == 1, js(p));
   EQN(D(p, "hops"), 2, js(p));
-  const J im = parse(out(store_impact("Ledger DB", 100)));
+  const J im = parse(out(store_impact("Ledger DB", 5)));
   std::vector<std::string> reached;
-  for (auto& r : at(im, "reached").a) reached.push_back(S(r, "entity"));
+  for (auto& r : at(im, "nodes").a) reached.push_back(S(r, "entity"));
   OK(std::count(reached.begin(), reached.end(), "Service Beta") && std::count(reached.begin(), reached.end(), "Service Alpha"), js(im));
-  const J fi = parse(out(store_findings(100)));
+  const J fi = parse(out(store_findings()));
   OK(at(fi, "conflicts").a.size() >= 1, js(fi));
+  OK(D(fi, "rule_violations.count") >= 1, js(fi));
   const J en = parse(out(store_entities(50)));
   OK(D(en, "total") >= 4, js(en));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "^; synaptic-sketch \\(format 8\\)"), dis.substr(0, 200));
+  OK(re(dis, "^; synaptic-sketch \\(format 9\\)"), dis.substr(0, 200));
   OK(re(dis, "\n; [0-9]+ facts; (no fact was left out|facts supported at most [0-9]+ times were left out to fit the budget)\n"), dis.substr(0, 300));
   OK(dis.find("QUBIT e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
+  close();
+  rm(d);
+}
+
+TEST("store: run: the reasoner's read ops run on the knowledge expanded from the program (supersessions, conflicts, a what-if), each statement shown as its typed line; ops that change knowledge are refused; the program is left as it was") {
+  const std::string d = tmp("meaning-run-");
+  OK(open(d), err());
+  OK(!is_err(put("arch", "Payment Gateway replaces Legacy Billing.\nLatency of Checkout Service is 250 ms.\n"
+                         "Latency of Checkout Service must not exceed 300 ms.\n")));
+  OK(!is_err(put("ops", "Latency of Checkout Service is 450 ms.\n")));
+  const std::string before = exported();
+  auto run = [](const std::string& op, const std::string& arg = "", const std::string& refs = "") {
+    const char* p = store_run(op.c_str(), arg.c_str(), refs.c_str());
+    return p ? std::string(p, (size_t)store_ret_len()) : "error: " + err();
+  };
+  const std::string su = run("supersessions");
+  const J s = parse(su);
+  bool replaced = false;
+  for (auto& x : at(s, "supersedes").a) replaced = replaced || (S(x, "newer") == "Payment Gateway" && S(x, "older") == "Legacy Billing");
+  OK(replaced, su);
+  const std::string co = run("conflicts");
+  OK(parse(co).t == 'a' && parse(co).a.size() >= 1, co);
+  OK(co.find("claim (observed): Checkout Service; latency = 250 ms") != std::string::npos && co.find("latency = 450 ms") != std::string::npos, co);
+  const std::string cf = run("counterfactual", "plan\tLatency of Checkout Service is 900 ms.");
+  const J c = parse(cf);
+  OK(at(c, "introduced").t == 'a' && at(c, "introduced").a.size() >= 1, cf);
+  OK(cf.find("latency = 900 ms") != std::string::npos, "the what-if's statement is shown as its typed line: " + cf);
+  const std::string rv = run("rule_violations");
+  OK(D(parse(rv), "count") >= 1 && rv.find("latency <= 300 ms") != std::string::npos, rv);
+  for (const std::string* a : {&su, &co, &cf, &rv}) OK(!re(*a, "#[0-9a-f]{16}"), "every statement is shown, none left as its key: " + *a);
+  for (const char* w : {"ingest", "ingest_batch", "add", "alias", "fork", "merge", "reset", "demo"}) {
+    OK(!store_run(w, "x", ""), w);
+    OK(err().find("not an op a program is run with") != std::string::npos, err());
+  }
+  OK(exported() == before, "a run leaves the program as it was");
+  close();
+  rm(d);
+}
+
+TEST("store: the golden set on a meaning program: the demo sources streamed into a .synprog, written, read back and expanded, answer every case and check the text answers") {
+  const J t = parse(reason_impl("golden", "")), g = parse(reason_impl("golden.store", ""));
+  const std::string on = S(at(g, "summary"), "on");
+  OK(re(on, "^a meaning program of the demo sources \\([0-9]+ bytes for [0-9]+ bytes of text, [0-9]+ facts\\)$"), on);
+  EQN(D(g, "summary.cases"), D(t, "summary.cases"), js(at(g, "summary")));
+  EQN(D(g, "summary.checks"), D(t, "summary.checks"), js(at(g, "summary")));
+  std::string failed;
+  for (auto& r : at(g, "results").a) if (D(r, "ok") != 1) failed += S(r, "id") + " ";
+  EQN(D(g, "summary.passed"), D(g, "summary.cases"), "failed on the program: " + failed);
+  EQN(D(g, "summary.checks_passed"), D(g, "summary.checks"), "failed on the program: " + failed);
+}
+
+TEST("store: a statement's long lists (70 numbers in one sentence, 70 standards) are kept to their caps: the program is written, read back and run") {
+  const std::string d = tmp("meaning-lists-");
+  OK(open(d), err());
+  std::string nums, stds;
+  for (int i = 0; i < 70; i++) nums += (i ? ", " : "") + std::to_string(i * 3 + 1);
+  for (int i = 0; i < 70; i++) stds += (i ? ", " : "") + std::string("ISO ") + std::to_string(9000 + i);
+  OK(!is_err(put("lists", "Service Alpha handled " + nums + " requests per second in Q3 2024.\nService Alpha complies with " + stds + ".\n"
+                          "Service Alpha depends on Ledger DB.\n")), err());
+  const J v = verify();
+  OK(D(v, "ok") == 1, js(v));
+  const J a = ask("Service Alpha");
+  OK(D(a, "found") == 1 && D(a, "facts_total") >= 2, js(a));
+  const std::string w = exported();
+  sk::Program p;
+  std::string why;
+  OK(sk::read(w, p, why), why);
+  for (auto& f : p.facts) { OK(f.s.nums.size() <= sk::kMaxNums && f.s.stds.size() <= sk::kMaxList, sk::render(p.names, f.s)); }
+  OK(re(out(store_disasm()), "CIRCUIT f[0-9]+"), "disasm");
   close();
   rm(d);
 }
@@ -466,7 +537,7 @@ TEST("store: programs in and out: export is the stored file; an empty branch tak
   rm(a); rm(b);
 }
 
-TEST("store: a directory holding a store of an earlier version (a git repository) is reported, not read") {
+TEST("store: a directory holding a store of an earlier version (a git repository, or a program of an earlier format) is reported, not read") {
   const std::string d = tmp("meaning-old-");
   OK(mkdir((d + "/.git").c_str(), 0755) == 0);
   OK(open(d), err());
@@ -475,6 +546,20 @@ TEST("store: a directory holding a store of an earlier version (a git repository
   OK(is_err(ask("x")));
   close();
   rm(d);
+  const std::string e = tmp("meaning-old8-");  // main's program written in format 8: its header names that format
+  OK(open(e), err());
+  OK(!is_err(put("a", "Service Alpha depends on Service Beta.\n")));
+  close();
+  std::string w = read_file(e + "/main.synprog");
+  OK(w.size() > 5 && (unsigned char)w[4] == sk::kVersion, "format byte");
+  w[4] = (char)(sk::kVersion - 1);
+  write_file(e + "/main.synprog", w);
+  OK(open(e), err());
+  const J o = info();
+  OK(D(o, "old_store") == 1 && D(o, "exists") == 0, js(o));
+  OK(is_err(ask("Service Alpha")), "a program of an earlier format is not read");
+  close();
+  rm(e);
 }
 
 TEST("store: long FineWeb-Edu documents: streamed part by part into one program within its budget; reopened, the store reads the program it wrote") {
@@ -504,7 +589,7 @@ TEST("store: long FineWeb-Edu documents: streamed part by part into one program 
 
 // =============================================================================================================== meaning-cli
 
-TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info, verify, ask, path, impact, findings, entities, disasm, export, import, branches, merge, keygen, --key, --trust") {
+TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info, verify, ask, path, impact, findings, run, entities, disasm, export, import, branches, merge, keygen, --key, --trust") {
   const std::string d = tmp("meaning-cli-"), e = tmp("meaning-cli-e-"), f = d + "-a.txt", rows = d + "-rows.json", key = d + "-k.key", prog = d + "-p.synprog";
   write_file(f, DOCS()[docs::A()].second);
   Cli c = cli_({"--repo", d, "put", "a", f});
@@ -528,6 +613,13 @@ TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info
   EQN(cli_({"--repo", d, "path", "Service Alpha", "Service Beta"}).rc, 0);
   EQN(cli_({"--repo", d, "impact", "Service Beta"}).rc, 0);
   EQN(cli_({"--repo", d, "findings"}).rc, 0);
+  c = cli_({"--repo", d, "run", "supersessions"});
+  EQN(c.rc, 0, c.err);
+  OK(parse(c.out).t == 'o', c.out);
+  c = cli_({"--repo", d, "run", "counterfactual", "h", "Service Alpha no longer depends on Service Beta.", "--ref", "a"});
+  EQN(c.rc, 0, c.err);
+  OK(parse(c.out).t == 'o', c.out);
+  EQN(cli_({"--repo", d, "run", "ingest", "x"}).rc, 1, "an op that changes knowledge is refused");
   c = cli_({"--repo", d, "entities", "3"});
   EQN(c.rc, 0, c.err);
   OK(at(parse(c.out), "entities").a.size() <= 3, c.out);
@@ -640,7 +732,7 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
     for (auto& x : at(c, "cites").a) {
       if (at(x, "register").t == 'n') { OK(starts(S(x, "unheld"), "names no entity"), js(x)); continue; }
       EQS(S(x, "register.program"), "main", js(x));
-      OK(re(S(x, "register.register_id"), "^f[0-9]+$"), js(x));
+      OK(re(S(x, "register.register_id"), "^[0-9a-f]{16}$") && re(S(x, "register.circuit"), "^f[0-9]+$"), js(x));
       OK(parts.count(sk::unhex(S(x, "register.source_sha1"))) == 1, "the circuit's source is a part read: " + js(x));
       EQJ(at(x, "register.verified"), boolean(true));
       circuits++;

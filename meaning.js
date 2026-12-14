@@ -193,8 +193,11 @@ export async function loadMeaning(opts = {}) {
       // Reading it: each loads the program (once per version) and runs it.
       ask: (name, { limit = 20 } = {}) => on(branch, () => withStr(name, p => json(text(M._store_ask(p, limit))))),
       path: (a, b) => on(branch, () => withStr(a, p => withStr(b, q => json(text(M._store_path(p, q)))))),
-      impact: (name, { limit = 100 } = {}) => on(branch, () => withStr(name, p => json(text(M._store_impact(p, limit))))),
-      findings: ({ limit = 100 } = {}) => on(branch, () => json(text(M._store_findings(limit)))),
+      // The reasoner run on the program's knowledge (expanded from its typed statements): run(op, arg, refs) for an op that
+      // reads (conflicts, supersessions, impact.report, audit, select, ask, ...); refs: document names it may show.
+      run: (op, arg = '', { refs = [] } = {}) => on(branch, () => withStr(op, o => withStr(arg, a => withStr(refs.join('\n'), r => json(text(M._store_run(o, a, r))))))),
+      impact: (name, { hops = 5 } = {}) => on(branch, () => withStr(name, p => json(text(M._store_impact(p, hops))))),
+      findings: () => on(branch, () => json(text(M._store_findings()))),
       entities: ({ limit = 50 } = {}) => on(branch, () => json(text(M._store_entities(limit)))),
       disasm: () => on(branch, () => { const o = text(M._store_disasm()); if (o === null) throw new Error(text(M._store_error())); return o; }),
       verify: () => on(branch, () => json(text(M._store_verify()))),

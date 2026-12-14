@@ -1,5 +1,5 @@
 // The store: a directory that holds only .synprog files, one per branch (<dir>/<branch>.synprog), each a meaning sketch
-// (src/sketch.cpp, format 8): the meaning of what was read in a thousandth of its bytes, as QPU circuits compiled ahead, so a
+// (src/sketch.cpp, format 9): the meaning of what was read in a thousandth of its bytes, as QPU circuits compiled ahead, so a
 // read loads it and runs it. Text given to put or ingest is streamed part by part (src/stream.cpp), analysed in memory, added
 // to the branch's sketch and let go: no text, no record and no statement is stored. A branch's file is replaced whole and
 // atomically (written beside it, then renamed over it) at commit points while an ingest goes and when it ends; each version
@@ -140,9 +140,9 @@ bool cite_in_program(const Fact& f, std::string& json) {
                 : std::string(why);
     return false;
   };
-  std::vector<std::string> fe;  // the statement's named entities, as the program keeps them
+  std::vector<std::string> fe;  // the statement's named entities
   for (const std::string& e : f.ents)
-    if (sk::named(e) && std::find(fe.begin(), fe.end(), e) == fe.end() && (int)fe.size() < sk::kMaxEnts) fe.push_back(e);
+    if (sk::named(e) && std::find(fe.begin(), fe.end(), e) == fe.end()) fe.push_back(e);
   if (fe.empty()) { json = "names no entity (the program holds facts about entities)"; return false; }
   // Each entity's program entities: its own name's, and its aliases' in the statement's context.
   std::unordered_map<uint32_t, size_t> of;  // program entity -> the statement's entity it is
@@ -162,40 +162,98 @@ bool cite_in_program(const Fact& f, std::string& json) {
   std::vector<bool> seen(fe.size());
   for (auto& [pe, i] : of) seen[i] = true;
   if (std::find(seen.begin(), seen.end(), false) != seen.end()) { return missing("names an entity the program does not hold"); }
-  const uint8_t neg = !f.negation.str().empty(), mod = sk::code_of(sk::kMods, f.modality.str());
-  const bool hasq = !f.qty.empty();
-  uint8_t unit = 0, cmp = 0;
+  const bool neg = !f.negation.str().empty(), hasq = !f.qty.empty();
+  const std::string mod = f.modality.str();
+  uint32_t unit = 0;
+  uint8_t cmp = 0;
   int64_t qm = 0;
   int qe = 0;
   if (hasq) {
     unit = sk::unit_code(f.qty[0].unit);
-    cmp = sk::code_of(sk::kCmps, f.qty[0].cmp.empty() ? std::string("=") : f.qty[0].cmp);
+    const std::string c = f.qty[0].cmp.empty() ? std::string("=") : f.qty[0].cmp;
+    for (uint8_t i = 0; i < 5; i++) if (c == sk::kCmpStr[i]) cmp = i;
     sk::decimal(f.qty[0].value, qm, qe);
-    qe = std::max(-120, std::min(120, qe));
   }
   const uint32_t first = of.begin()->first;
   for (uint32_t i : p->facts_of[first]) {
     const sk::PFact& x = p->facts[i];
-    if (x.kind == sk::K_REL || x.neg != neg || x.mod != mod || x.hasq != hasq) continue;
-    if (hasq && (x.unit != unit || x.cmp != cmp || x.qm != qm || x.qe != qe)) continue;
+    if (x.s.ents.empty() || (x.s.neg != 0) != neg || sk::mod_str(p->names, x.s) != mod || x.s.q.empty() == hasq) continue;
+    if (hasq && (x.s.q[0].unit != unit || x.s.q[0].cmp != cmp || x.s.q[0].m != qm || x.s.q[0].e != qe)) continue;
     std::vector<bool> got(fe.size());
     bool all = true;
-    for (uint32_t e : x.ents) {
+    for (uint32_t e : x.s.ents) {
       auto it = of.find(e);
       if (it == of.end()) { all = false; break; }
       got[it->second] = true;
     }
     if (!all || std::find(got.begin(), got.end(), false) != got.end()) continue;
-    std::string blade;
-    for (size_t k = 0; k < x.ents.size(); k++) blade += (k ? "^e" : "e") + std::to_string(x.ents[k]);
-    const std::string bounds = !hasq ? "[]" : "[{\"comparator\":\"" + std::string(sk::name_of(sk::kCmps, x.cmp)) + "\",\"value\":" + sk::decimal_str(x.qm, x.qe) +
-                                                  ",\"unit\":" + q(sk::unit_name(x.unit)) + "}]";
-    json = "{\"register_id\":\"f" + std::to_string(i) + "\",\"program\":\"main\",\"blade\":\"" + blade + "\",\"kind\":\"" + sk::name_of(sk::kKinds, x.kind) +
-           "\",\"support\":" + std::to_string(sk::count_of(x.amp)) + ",\"source_sha1\":\"" + sk::hexs(p->sha1[x.src]) +
-           "\",\"line\":null,\"offset\":null,\"length\":null,\"bounds\":" + bounds + ",\"verified\":true}";
+    json = sk::circuit_cite(*p, i, "main");
     return true;
   }
   return missing("no circuit states it as the session holds it");
+}
+
+// ---- running the reasoner on a branch's program ----
+// The program expanded into the reasoner's knowledge (sk::expand: its typed statements, version by version, no text), kept
+// for the program's version and the document names the caller gave; refs: those names, one per line (a document is named by
+// the first 8 bytes of its name's SHA-1; one not given reads "doc:" and those bytes in hex).
+struct Expanded { std::string key; KB kb; };
+Expanded g_x;
+// The reasoner's ops that read knowledge and change none of it: the ones a program is run with.
+bool read_op(const std::string& op) {
+  static const char* const ok[] = {"ask", "audit", "budgets", "caches", "caveats", "commits", "conflicts", "conflicts.history", "contexts", "counterfactual",
+                                    "diff", "entity", "explain", "graph", "history", "impact", "impact.compact", "impact.invalidate", "impact.report", "introduced",
+                                    "loops", "qualify", "query", "rule_check", "rule_violations", "select", "semdiff", "stats", "supersessions", "tradeoffs",
+                                    "traverse", "traverse.compact", "violations.resolved", "qpu.reason"};
+  for (const char* o : ok) if (op == o) return true;
+  return false;
+}
+// Runs one of the reasoner's read ops on a program's knowledge (expanded once per version), then puts each typed statement's
+// token in the answer as the statement's typed line. The session's own knowledge, fork and engine are left as they were.
+std::string run_program(const sk::Program& p, const std::string& op, const std::string& arg, const std::string& refs) {
+  const std::string key = p.digest + "\n" + refs;
+  if (g_x.key != key) {
+    g_x.kb = KB();
+    sk::Refs r;
+    for (size_t a = 0; a < refs.size();) {
+      size_t e = refs.find('\n', a);
+      if (e == std::string::npos) e = refs.size();
+      if (e > a) r.add(refs.substr(a, e - a));
+      a = e + 1;
+    }
+    sk::expand(p, g_x.kb, r);
+    g_x.key = key;
+  }
+  // A hypothesis's statements (counterfactual: "ref<TAB>text" or a preset) are shown as their typed lines too.
+  std::unordered_map<uint64_t, std::pair<std::string, std::string>> extra;
+  if (op == "counterfactual") {
+    std::string ref, text;
+    const size_t tab = arg.find('\t');
+    if (arg.rfind("preset:", 0) == 0) preset_source(arg.substr(7), ref, text);
+    else if (tab != std::string::npos) { ref = arg.substr(0, tab); text = arg.substr(tab + 1); }
+    if (!text.empty()) sk::typed_texts(text, ref, extra);
+  }
+  std::swap(g_kb, g_x.kb);
+  KB fork = std::move(g_fork);
+  const bool had = g_has_fork, inside = eng::S.inside;
+  std::function<bool(const Fact&, std::string&)> citer = std::move(qr::program_citer);
+  qr::program_citer = sk::citer(p, g_branch);  // a finding cites the program's circuit that states it
+  g_has_fork = false;
+  eng::S.inside = true;  // not routed to an engine session's knowledge
+  std::string r = reason_impl(op, arg);
+  eng::S.inside = inside;
+  qr::program_citer = std::move(citer);
+  g_fork = std::move(fork);
+  g_has_fork = had;
+  std::swap(g_kb, g_x.kb);
+  return sk::display(r, [&](uint64_t k, std::string& s) {
+    auto it = p.by_key.find(k);
+    if (it != p.by_key.end()) { s = sk::render(p.names, p.facts[it->second].s); return true; }
+    auto x = extra.find(k);
+    if (x == extra.end()) return false;
+    s = x->second.second;
+    return true;
+  });
 }
 
 // A sketch that continues a branch's program (an empty one when it has none).
@@ -225,7 +283,7 @@ struct Ingest {
   explicit Ingest(const sk::Options& o) : s(o) {}
   void part(const stream::Part& p) {
     if (!ok) return;
-    s.add_part(sk::unhex(rec::sha1_hex(p.text)), p.text.size(), p.record);
+    s.add_part(p);
     if (s.totals().bytes < next) return;
     if (!commit(branch, s)) { ok = false; return; }
     commits++;
@@ -291,13 +349,14 @@ int store_open(const char* path) {
   g_dir = d;
   g_branch = "main";
   g_cache = Cache();
+  g_x = Expanded();
   qr::program_citer = cite_in_program;  // the QPU's findings cite main's circuits
   return 0;
 }
 void store_close() {
   g_ingest.reset();
   qr::program_citer = nullptr;
-  g_dir.clear(); g_branch = "main"; g_cache = Cache();
+  g_dir.clear(); g_branch = "main"; g_cache = Cache(); g_x = Expanded();
   g_importing = false; g_feed.clear();
 }
 // Selects the branch the next calls act on ("" or NULL: main). Returns 0, or -1 for a name that is not a branch name.
@@ -350,13 +409,24 @@ const char* store_ingest_end() {
   return ingest_finish();
 }
 
+// A meaning program of an earlier format (its header names another): the file starts "SYNP" and its format byte is not this one's.
+bool older_program(const std::string& path) {
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return false;
+  unsigned char h[5] = {0};
+  const size_t n = fread(h, 1, 5, f);
+  fclose(f);
+  return n == 5 && memcmp(h, "SYNP", 4) == 0 && h[4] != (unsigned char)sk::kVersion;
+}
 // What the branch holds: {"branch","exists","old_store", and when it exists "trust" and "program" (its summary)}. old_store:
-// the directory also holds a store of an earlier version (a git repository), which this store does not read.
+// the directory also holds a store of an earlier version (a git repository, or the branch's program in an earlier format),
+// which this store does not read.
 const char* store_info() {
   if (g_dir.empty()) return fail("store not open");
-  const bool old = exists(g_dir + "/.git") || exists(g_dir + "/HEAD") || exists(g_dir + "/objects");
-  const sk::Program* p = program();
-  if (!p && !g_err.empty()) return nullptr;
+  const bool older = older_program(path_of(g_branch));
+  const bool old = older || exists(g_dir + "/.git") || exists(g_dir + "/HEAD") || exists(g_dir + "/objects");
+  const sk::Program* p = older ? nullptr : program();
+  if (!p && !older && !g_err.empty()) return nullptr;
   std::string o = "{\"branch\":" + q(g_branch) + ",\"exists\":" + (p ? "true" : "false") + ",\"old_store\":" + (old ? "true" : "false");
   if (p) o += ",\"trust\":\"" + trust_of(*p) + "\",\"program\":" + sk::summary_json(*p);
   return ret(o + "}");
@@ -370,13 +440,28 @@ const char* store_path(const char* a, const char* b) {
   const sk::Program* p = program();
   return p ? ret(sk::path(*p, a ? a : "", b ? b : "")) : fail(no_program());
 }
-const char* store_impact(const char* name, int limit) {
+// The reasoner run on the branch's program: op (one that reads, read_op) with its argument, refs the document names the
+// caller knows (one per line; "" none). The answer is the reasoner's, each statement shown as its typed line.
+const char* store_run(const char* op, const char* arg, const char* refs) {
   const sk::Program* p = program();
-  return p ? ret(sk::impact(*p, name ? name : "", limit > 0 ? (size_t)limit : 100)) : fail(no_program());
+  if (!p) return fail(no_program());
+  const std::string o = op ? op : "";
+  if (!read_op(o)) return fail("not an op a program is run with (it reads knowledge and changes none): " + o);
+  return ret(run_program(*p, o, arg ? arg : "", refs ? refs : ""));
 }
-const char* store_findings(int limit) {
+// What a change to an entity reaches: the reasoner's impact report (impact.report) on the branch's program, at most
+// `hops` hops (5 when 0).
+const char* store_impact(const char* name, int hops) {
   const sk::Program* p = program();
-  return p ? ret(sk::findings(*p, limit > 0 ? (size_t)limit : 100)) : fail(no_program());
+  if (!p) return fail(no_program());
+  return ret(run_program(*p, "impact.report", std::string(name ? name : "") + "\t" + std::to_string(hops > 0 ? hops : 5), ""));
+}
+// What the branch's program finds: {"conflicts": the reasoner's conflicts, "rule_violations": its figures that break a rule}.
+const char* store_findings() {
+  const sk::Program* p = program();
+  if (!p) return fail(no_program());
+  const std::string c = run_program(*p, "conflicts", "", ""), r = run_program(*p, "rule_violations", "", "");
+  return ret("{\"conflicts\":" + c + ",\"rule_violations\":" + r + "}");
 }
 const char* store_entities(int limit) {
   const sk::Program* p = program();
@@ -531,8 +616,8 @@ const char* store_synprog_read(const char* op) {
     if (r.compare(0, 9, "{\"error\":") == 0) { Parser ps(r); return fail(ps.all().at("error").s); }
     return ret(r);
   }
-  if (o == "verify") return ret("{\"ok\":false,\"problem\":\"not a meaning program of this version (format 8)\"}");
-  return fail("not a meaning program of this version (format 8)");
+  if (o == "verify") return ret("{\"ok\":false,\"problem\":\"not a meaning program of this version (format " + std::to_string(sk::kVersion) + ")\"}");
+  return fail("not a meaning program of this version (format " + std::to_string(sk::kVersion) + ")");
 }
 
 // Signs every version written from now on with the Ed25519 key whose seed is `seed_hex` (64 hex digits); "" or NULL: unsigned.

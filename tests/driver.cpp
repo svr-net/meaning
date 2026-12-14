@@ -491,7 +491,7 @@ size_t fineweb_large_test(Page& page) {
     page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
     page.wait("window.__store && window.__store.program && window.__store.program.text_bytes >= " + std::to_string((long long)d.at("bytes").d), 60000, file + " in the meaning program");
     const J p = page.js("window.__store.program");
-    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 8) fail(file + ": the meaning program " + jstr(p));
+    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 9) fail(file + ": the meaning program " + jstr(p));
     printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); stored, the meaning program is %.0f B for %.0f B of text read\n",
            file.c_str(), d.at("bytes").d, ms, rows, p.at("bytes").d, p.at("text_bytes").d);
   }
@@ -902,7 +902,7 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#store", {"Meaning program of main", "of text read", "fact(s) kept", "It holds no words of the text", "SHA-1", "Best supported entities", "Read in this session", "demo/arch"});
   {
     const J p = page.js("window.__store.program");
-    if (p.at("format").d != 8 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
+    if (p.at("format").d != 9 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
         p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("sources").d < 1)
       fail("the store's meaning program: " + jstr(p));
     printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities, %.0f sources\n", p.at("bytes").d, p.at("text_bytes").d,
@@ -963,17 +963,20 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#st-out", {top, near, "1 hop(s)"});
   page.click("#st-impact-btn");
   page.wait("window.__storeImpact", 30000, "what a change reaches");
-  if (!page.js("window.__storeImpact.found").d) fail("impact in the meaning program: " + jstr(page.js("window.__storeImpact")));
-  page.expect("#st-out", {"A change to", top, "reaches"});
+  if (page.js("window.__storeImpact.entity").s != top || page.js("window.__storeImpact.max_hops").d != 5 || page.js("window.__storeImpact.nodes").t != 'a')
+    fail("impact in the meaning program: " + jstr(page.js("window.__storeImpact")));
+  page.expect("#st-out", {top, page.js("window.__storeImpact.reached").d > 0 ? "reaches" : "Nothing in the program depends on"});
   page.click("#st-find-btn");
   page.wait("window.__storeFindings", 30000, "conflicts and rule breaks");
+  if (page.js("window.__storeFindings.conflicts").t != 'a' || page.js("window.__storeFindings.rule_violations.violations").t != 'a')
+    fail("findings in the meaning program: " + jstr(page.js("window.__storeFindings")));
   page.expect("#st-out", {"Conflicts (", "Rule breaks ("});
   page.click("#st-verify");
   page.wait("window.__storeVerify", 30000, "verifying the meaning program");
   page.expect("#st-out", {"Verified", "digest", "previous"});
   page.click("#st-disasm");
   page.wait("/QUBIT e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
-  page.expect("#st-out", {"synaptic-sketch (format 8)", "QUBIT e0", "CIRCUIT f0", "RY amp=", "SOURCE s0 sha1 "});
+  page.expect("#st-out", {"synaptic-sketch (format 9)", "QUBIT e0", "CIRCUIT f0", "RY amp=", "SOURCE s0 sha1 "});
   // A program opened in the QPU section (a file input fed the bytes): verified, shown, not stored.
   page.js("(async () => { const b = await __progExport(), dt = new DataTransfer(); dt.items.add(new File([b], 'opened.synprog')); "
           "const i = document.getElementById('prog-open'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()");
