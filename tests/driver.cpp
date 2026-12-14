@@ -491,7 +491,7 @@ size_t fineweb_large_test(Page& page) {
     page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
     page.wait("window.__store && window.__store.program && window.__store.program.text_bytes >= " + std::to_string((long long)d.at("bytes").d), 60000, file + " in the meaning program");
     const J p = page.js("window.__store.program");
-    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 8) fail(file + ": the meaning program " + jstr(p));
+    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 9) fail(file + ": the meaning program " + jstr(p));
     printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); stored, the meaning program is %.0f B for %.0f B of text read\n",
            file.c_str(), d.at("bytes").d, ms, rows, p.at("bytes").d, p.at("text_bytes").d);
   }
@@ -902,7 +902,7 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#store", {"Meaning program of main", "of text read", "fact(s) kept", "It holds no words of the text", "SHA-1", "Best supported entities", "Read in this session", "demo/arch"});
   {
     const J p = page.js("window.__store.program");
-    if (p.at("format").d != 8 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
+    if (p.at("format").d != 9 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
         p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("sources").d < 1)
       fail("the store's meaning program: " + jstr(p));
     printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities, %.0f sources\n", p.at("bytes").d, p.at("text_bytes").d,

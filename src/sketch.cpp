@@ -1389,6 +1389,17 @@ std::vector<double> qpu_rank(const Program& p, const std::vector<uint32_t>& fs, 
 
 // What the program holds about an entity: its facts, best supported first (at most `limit`), with the probabilities the
 // QPU gives the first 16, and the entities they connect it to.
+// A fact as its documents hold it now: stated in some document's latest version (a newer version that drops or denies it ends it).
+bool current(const Program& p, const PFact& f) {
+  for (auto& w : f.wit) if (p.docs[p.vers[w.last].doc].latest == w.last) return true;
+  return f.wit.empty();
+}
+// The entities a fact links: those it names and its relations' ends.
+std::set<uint32_t> linked(const PFact& f) {
+  std::set<uint32_t> es(f.s.ents.begin(), f.s.ents.end());
+  for (auto& r : f.s.r) { es.insert(r.s); es.insert(r.o); }
+  return es;
+}
 std::string ask(const Program& p, const std::string& name, size_t limit) {
   auto it = p.by_id.find(canon_id(name));
   if (it == p.by_id.end()) return "{\"entity\":" + jquote(name) + ",\"found\":false,\"facts\":[],\"related\":[]}";
@@ -1402,9 +1413,8 @@ std::string ask(const Program& p, const std::string& name, size_t limit) {
   const std::vector<double> prob = qpu_rank(p, q, err);
   std::unordered_map<uint32_t, uint64_t> near;
   for (uint32_t f : p.facts_of[e]) {
-    std::set<uint32_t> es(p.facts[f].s.ents.begin(), p.facts[f].s.ents.end());
-    for (auto& r : p.facts[f].s.r) { es.insert(r.s); es.insert(r.o); }
-    for (uint32_t x : es) if (x != e) near[x] += count_of(p.facts[f].amp);
+    if (!current(p, p.facts[f])) continue;
+    for (uint32_t x : linked(p.facts[f])) if (x != e) near[x] += count_of(p.facts[f].amp);
   }
   std::vector<std::pair<uint32_t, uint64_t>> nv(near.begin(), near.end());
   std::sort(nv.begin(), nv.end(), [](auto& a, auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
@@ -1416,26 +1426,20 @@ std::string ask(const Program& p, const std::string& name, size_t limit) {
   return "{\"entity\":" + jquote(p.names[e]) + ",\"found\":true,\"type\":" + jquote(p.type_of(e)) + ",\"facts_total\":" + std::to_string(total) +
          ",\"facts\":[" + facts + "],\"related\":[" + rel + "],\"qpu\":{\"qubits\":" + std::to_string(q.size()) + ",\"max_abs_err\":" + eb + "}}";
 }
-// How two entities connect: the shortest chain of relations between them, either way along each (breadth first), from the
-// latest version of each relation (a document's newer version that drops or denies a relation ends it).
+// How two entities connect: the shortest chain of facts between them (breadth first), each fact linking the entities it
+// names and its relations' ends, as ask's related entities are; only facts their documents' latest versions still state.
 std::string path(const Program& p, const std::string& a, const std::string& b) {
   auto ia = p.by_id.find(canon_id(a)), ib = p.by_id.find(canon_id(b));
   if (ia == p.by_id.end() || ib == p.by_id.end()) return "{\"from\":" + jquote(a) + ",\"to\":" + jquote(b) + ",\"found\":false,\"facts\":[]}";
-  auto current = [&](const PFact& f) {
-    for (auto& w : f.wit) if (p.docs[p.vers[w.last].doc].latest == w.last) return true;
-    return false;
-  };
   std::vector<int64_t> via(p.names.size(), -1), from(p.names.size(), -1);
   std::vector<uint32_t> q{ia->second};
   from[ia->second] = ia->second;
   for (size_t h = 0; h < q.size() && from[ib->second] < 0; h++)
     for (uint32_t f : p.facts_of[q[h]]) {
       const PFact& x = p.facts[f];
-      if (!current(x)) continue;
-      for (auto& r : x.s.r) {
-        if (r.neg) continue;
-        const uint32_t other = r.s == q[h] ? r.o : r.o == q[h] ? r.s : UINT32_MAX;
-        if (other == UINT32_MAX || from[other] >= 0) continue;
+      if (!current(p, x)) continue;
+      for (uint32_t other : linked(x)) {
+        if (other >= from.size() || from[other] >= 0) continue;
         from[other] = q[h]; via[other] = f; q.push_back(other);
       }
     }

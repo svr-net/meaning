@@ -1100,7 +1100,7 @@ async function showStore() {
 const factHtml = f => `${esc(f.statement)} <small>support ${f.support}${f.probability < 1 ? ` · P ${f.probability.toFixed(3)}` : ''} · ` +
   `source <code>${esc(f.source_sha1.slice(0, 12))}</code>${f.line ? ` line ${f.line}` : ''}</small>`;
 // A statement in the reasoner's answer on the program: its typed line and where it was read (the part's line).
-const stmtHtml = s => `${esc(s.text)}${s.provenance && s.provenance.line ? ` <small>line ${s.provenance.line}</small>` : ''}`;
+const stmtHtml = s => !s ? '' : `${esc(s.text)}${s.provenance && s.provenance.line ? ` <small>line ${s.provenance.line}</small>` : ''}`;
 const storeOut = html => { $('st-out').innerHTML = html; };
 async function storeAsk() {
   const name = $('st-ask').value.trim();
@@ -1131,8 +1131,8 @@ $('st-find-btn').onclick = async () => {
   try {
     const r = window.__storeFindings = await store.findings();
     const v = r.rule_violations.violations;
-    storeOut(`<h4>Conflicts (${r.conflicts.length})</h4>` + list(r.conflicts.map(c => `${tag(c.type)}${stmtHtml(c.a)} <b>vs</b> ${stmtHtml(c.b)}`)) +
-      `<h4>Rule breaks (${v.length})</h4>` + list(v.map(x => `${stmtHtml(x.statement)} <b>breaks</b> ${stmtHtml(x.rule)}`)));
+    storeOut(`<h4>Conflicts (${r.conflicts.length})</h4>` + list(r.conflicts.map(c => `${tag(c.type)}${c.entities.map(esc).join(', ')}: ${c.b ? `${stmtHtml(c.a)} <b>vs</b> ${stmtHtml(c.b)}` : `asserted ${stmtHtml(c.a)}`}`)) +
+      `<h4>Rule breaks (${v.length})</h4>` + list(v.map(x => x.statement ? `${stmtHtml(x.statement)} <b>breaks</b> ${stmtHtml(x.rule)}` : `${esc(x.explanation || '')}`)));
   } catch (e) { storeOut(`<p class="warn">${esc(e.message)}</p>`); }
 };
 $('st-ask').onkeydown = e => { if (e.key === 'Enter') storeAsk(); };
