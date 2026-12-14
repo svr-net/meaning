@@ -109,6 +109,16 @@ RUN make -j2 build/fineweb build/xl build/meaning-cli build/quality
 FROM scratch AS tools
 COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /app/build/quality /
 
+# The prose reader alone (src/prose.cpp, standard library only; compiles in seconds): what it reads from FineWeb pages, with a
+# sample of facts and their sentences to judge by hand.
+#   docker build --target prose-tool -o build/prose-tool .   then build/prose-tool/prose PAGE.json...
+FROM toolchain AS prose-tool-build
+COPY src/prose.cpp src/
+COPY tests/prose_tool.cpp tests/
+RUN mkdir -p build && g++ -std=c++17 -O2 -Wall tests/prose_tool.cpp -o build/prose
+FROM scratch AS prose-tool
+COPY --from=prose-tool-build /app/build/prose /
+
 # Site layer: static files for GitHub Pages / any web server. It does not run the suites itself: CI deploys it only once every
 # suite job has passed (and make check builds every suite target locally).
 # Built on the toolchain image (already pulled and pinned) rather than another base image.
