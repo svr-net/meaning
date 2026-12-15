@@ -473,7 +473,9 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
   OK(fs.find("Paris is_a city") != std::string::npos && fs.find("world") == std::string::npos && fs.find("yoke") == std::string::npos, fs);
   OK(fs.find("Christianity is_a religion") != std::string::npos, fs);  // "not just a religion": more than one, so one
   OK(fs.find("Buddhism not is_a religion") != std::string::npos && fs.find("whale not is_a fish") != std::string::npos, fs);  // plain denials kept
-  for (const char* z : {"Pneumonia", "Chicago", "Boxing", "Santo Domingo", "severing", "tanner"}) OK(fs.find(z) == std::string::npos, z + (" | " + fs));
+  // no kind, denied or not, on a qualified denial (the analyzer keeps its own negated statement naming the subject, with no kind)
+  for (const char* z : {"Pneumonia", "Chicago", "Boxing", "Santo Domingo"}) OK(fs.find(std::string(z) + " not is_a") == std::string::npos && fs.find(std::string(z) + " is_a") == std::string::npos, z + (" | " + fs));
+  for (const char* z : {"severing", "tanner"}) OK(fs.find(z) == std::string::npos, z + (" | " + fs));
   OK(fs.find("Louis Pasteur born_in Dole") != std::string::npos, fs);
   printf("# reader: %zu facts, %zu names; no owner's pronoun, no qualified denial, no progressive kind\n", p.facts.size(), p.names.size());
   close();
