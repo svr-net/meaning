@@ -215,6 +215,63 @@ uint64_t mix(uint64_t h, uint64_t v) {
   h ^= h >> 31; h *= 0xbf58476d1ce4e5b9ULL; h ^= h >> 27;
   return h;
 }
+// A name as a name, without what the page put around it: quotes, apostrophes, brackets with nothing in them, marks and
+// symbols ("France’" France, "Japan,‡" Japan, "Africa.()" Africa, "• root bark" root bark). An abbreviation keeps its dot
+// ("U.S."), a balanced bracket its contents ("Service (EU)"), "C++" and "C#" their marks. A pronoun or an owner's word
+// ("she", "Their wall") names nothing: empty.
+std::string clean_name(const std::string& in) {
+  auto cp_at = [](const std::string& x, size_t i, size_t& n) -> uint32_t {
+    const unsigned char c = (unsigned char)x[i];
+    n = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
+    if (i + n > x.size()) { n = 1; return c; }
+    if (n == 1) return c;
+    uint32_t v = c & (n == 2 ? 0x1F : n == 3 ? 0x0F : 0x07);
+    for (size_t k = 1; k < n; k++) v = v << 6 | ((unsigned char)x[i + k] & 0x3F);
+    return v;
+  };
+  auto junk = [](uint32_t c) {
+    if (c < 0x80) return !isalnum((int)c);
+    return (c >= 0x80 && c <= 0xBF) || c == 0xD7 || c == 0xF7 || (c >= 0x2000 && c <= 0x2BFF) || (c >= 0x3000 && c <= 0x303F) ||
+           (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || c == 0xFFFC || c == 0xFFFD || (c >= 0x1F000 && c <= 0x1FAFF);
+  };
+  std::string x = in;
+  for (bool again = true; again && !x.empty();) {
+    again = false;
+    // the front
+    size_t n = 0;
+    if (junk(cp_at(x, 0, n))) { x.erase(0, n); again = true; continue; }
+    // the back: the last code point
+    size_t b = x.size() - 1;
+    while (b > 0 && ((unsigned char)x[b] & 0xC0) == 0x80) b--;
+    const uint32_t c = cp_at(x, b, n);
+    if (!junk(c)) continue;
+    if (c == ')') {
+      const size_t o = x.rfind('(');
+      bool inside = false;
+      if (o != std::string::npos) for (size_t k = o + 1; k < b; k++) inside |= isalnum((unsigned char)x[k]) || (unsigned char)x[k] >= 0xC0;
+      if (inside) continue;
+    }
+    if ((c == '+' || c == '#') && b > 0 && (isalnum((unsigned char)x[b - 1]) || x[b - 1] == '+')) continue;
+    if (c == '.' && b >= 2 && isupper((unsigned char)x[b - 1]) && x[b - 2] == '.') continue;
+    x.erase(b);
+    again = true;
+  }
+  if (x.empty()) return x;
+  static const char* const pron[] = {"i", "me", "my", "mine", "myself", "you", "your", "yours", "he", "him", "his", "she", "her", "hers",
+                                     "it", "its", "we", "us", "our", "ours", "they", "them", "their", "theirs", "this", "that", "these",
+                                     "those", "who", "whom", "whose", "which", "what"};
+  bool caps = x.size() > 1;
+  for (unsigned char c : x) if (islower(c)) caps = false;
+  if (!caps) {
+    const size_t sp = x.find(' ');
+    std::string w = x.substr(0, sp);
+    for (auto& c : w) c = (char)tolower((unsigned char)c);
+    static const char* const owner[] = {"my", "your", "his", "her", "its", "our", "their"};
+    for (auto p : pron) if (sp == std::string::npos && w == p) return std::string();
+    for (auto p : owner) if (sp != std::string::npos && w == p) return std::string();
+  }
+  return x;
+}
 // A name that names something: two letters at least.
 bool named(const std::string& name) {
   int letters = 0;
@@ -552,14 +609,16 @@ struct Read { St s; uint64_t off = 0, len = 0, line = 0; std::string id; };  // 
 template <class F> void record_statements(const J& r, NameTab& n, uint64_t& statements, F&& each) {
   std::unordered_map<std::string, std::pair<std::string, uint8_t>> ents;  // id -> name, entity type code
   for (auto& e : r.at("entities").a)
-    if (e.t == 'o' && named(e.at("name").s)) {
+    if (e.t == 'o') {
+      const std::string nm = clean_name(e.at("name").s);
+      if (!named(nm)) continue;
       const uint32_t tc = vocab_code(e.at("type").s);
-      ents[e.at("id").s] = {e.at("name").s, (uint8_t)std::min<uint32_t>(253, T_ENTITY + (tc ? tc : vocab_code("unknown")))};
+      ents[e.at("id").s] = {nm, (uint8_t)std::min<uint32_t>(253, T_ENTITY + (tc ? tc : vocab_code("unknown")))};
     }
   auto ent = [&](const std::string& id, const std::string& fallback, uint32_t& out) {
     auto it = ents.find(id);
     if (it != ents.end()) { out = n.ref(it->second.first, it->second.second); return true; }
-    const std::string& nm = !fallback.empty() ? fallback : id;
+    const std::string nm = clean_name(!fallback.empty() ? fallback : id);
     if (!named(nm)) return false;
     out = n.ref(nm, (uint8_t)(T_ENTITY + vocab_code("unknown")));
     return true;
@@ -1268,7 +1327,10 @@ uint32_t prose_unit(uint8_t u) {
 template <class Slot, class Key> bool prose_statement(const pr::Fact& f, St& s, Slot&& slot, Key&& key) {
   if (f.s.kind != pr::A_NAME || f.s.name.empty()) return false;
   static const uint32_t hyp = vocab_code("hypothetical"), no = vocab_code("not");
-  auto nm = [&](const pr::Arg& a) { return slot(a.name, a.kind_name ? kind_type() : T_ENTITY); };  // one individual, or a kind
+  // the names as names (clean_name): a name that is only marks, a pronoun or an owner's word gives no statement
+  const std::string sn = clean_name(f.s.name), on = f.o.kind == pr::A_NAME ? clean_name(f.o.name) : std::string();
+  if (!named(sn) || (f.o.kind == pr::A_NAME && !named(on))) return false;
+  auto nm = [&](const pr::Arg& a) { return slot(&a == &f.s ? sn : on, a.kind_name ? kind_type() : T_ENTITY); };  // one individual, or a kind
   uint32_t pred = vocab_code(pr::rel_name(f.rel));
   if (!pred) return false;
   s = St();

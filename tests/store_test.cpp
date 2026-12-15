@@ -444,6 +444,42 @@ TEST("spec: a name names one individual or a kind of thing, never both; what is 
   rm(d);
 }
 
+TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs\") names nothing; a name is spelled without stray marks around it; a denial of a qualified kind (\"not a single disease\", \"not the same city\", \"not just a religion\") denies no kind; \"are severing ties\" is no kind; a thing another name owns is no kind") {
+  // the name spellings the analyzer gives, as they came out of FineWeb-Edu text, and what a name is spelled as
+  const std::vector<std::pair<std::string, std::string>> spell = {
+      {"France\xE2\x80\x99", "France"}, {"Japan,\xE2\x80\xA1", "Japan"}, {"Italy;\xE2\x80\xA6", "Italy"}, {"Spain\xE2\x80\x9D", "Spain"},
+      {"Africa.()", "Africa"}, {"Australia(?)", "Australia"}, {"Mexico\\", "Mexico"}, {"\xC2\xB7 top medicine", "top medicine"},
+      {"U.S.", "U.S."}, {"C++", "C++"}, {"Service (EU)", "Service (EU)"}, {"S\xC3\xA3o Paulo", "S\xC3\xA3o Paulo"}, {"US", "US"}, {"WHO", "WHO"},
+      {"ours", ""}, {"Their wall", ""}, {"\xE2\x98\xBBshe", ""}, {"It", ""}};
+  for (auto& x : spell) EQ(sk::clean_name(x.first), x.second, x.first);
+  const std::string d = tmp("meaning-reader-");
+  OK(open(d), err());
+  OK(!is_err(put("reader", "Ours is a dynamic world with a long story of change.\nParis is ours.\nParis is a city.\nTheirs is a burdensome yoke.\n"
+                           "Leaders are severing ties with the old party.\nChristianity was not just a religion, it had become the custom of the land.\n"
+                           "Buddhism is not a religion.\nPneumonia is not a single disease.\nChicago is not the same city it was 25 years ago.\n"
+                           "Boxing is not a good sport.\nSanto Domingo is not entirely a tourist-friendly city.\nA whale is not a fish.\n"
+                           "Louis Pasteur was born in Dole. Pasteur's father was a tanner.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s) + "; ";
+  for (uint32_t i = 0; i < p.names.size(); i++) {
+    if (!p.entity(i)) continue;  // the vocabulary's labels ("is_a", "observed") are not names
+    const std::string lo = lower(p.names[i]);
+    OK(lo != "our" && lo != "ours" && lo != "their" && lo != "theirs", p.names[i] + " | " + fs);
+    EQ(sk::clean_name(p.names[i]), p.names[i]);
+  }
+  OK(fs.find("Paris is_a city") != std::string::npos && fs.find("world") == std::string::npos && fs.find("yoke") == std::string::npos, fs);
+  OK(fs.find("Christianity is_a religion") != std::string::npos, fs);  // "not just a religion": more than one, so one
+  OK(fs.find("Buddhism not is_a religion") != std::string::npos && fs.find("whale not is_a fish") != std::string::npos, fs);  // plain denials kept
+  for (const char* z : {"Pneumonia", "Chicago", "Boxing", "Santo Domingo", "severing", "tanner"}) OK(fs.find(z) == std::string::npos, z + (" | " + fs));
+  OK(fs.find("Louis Pasteur born_in Dole") != std::string::npos, fs);
+  printf("# reader: %zu facts, %zu names; no owner's pronoun, no qualified denial, no progressive kind\n", p.facts.size(), p.names.size());
+  close();
+  rm(d);
+}
+
 TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
   const std::string d = tmp("meaning-paths-");
   OK(open(d), err());

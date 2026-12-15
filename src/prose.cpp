@@ -258,7 +258,8 @@ const char* const kPreps[] = {"of", "in", "on", "at", "by", "for", "with", "from
                               "including", "via", "amongst", "unlike", "off", "out", "up", "down"};
 const char* const kProns[] = {"it", "they", "he", "she", "we", "you", "i", "them", "him", "us", "me", "one", "ones", "itself",
                               "themselves", "himself", "herself", "something", "anything", "everything", "nothing", "someone",
-                              "anyone", "everyone", "nobody", "somebody", "everybody", "what", "whatever", "whoever"};
+                              "anyone", "everyone", "nobody", "somebody", "everybody", "what", "whatever", "whoever",
+                              "ours", "theirs", "yours", "hers"};  // "Ours is a dynamic world", "Paris is ours": an owner, not a name
 const char* const kConjs[] = {"and", "or", "but", "nor", "yet", "so", "because", "although", "though", "while", "whereas", "if",
                               "unless", "when", "whenever", "once", "as", "since", "than", "whether"};
 const char* const kWh[] = {"which", "who", "whom", "where", "that", "why", "how"};
@@ -595,8 +596,33 @@ struct NP {
   uint8_t ntype = N_CONCEPT;
   bool pron = false, vague = false, plural = false, qual = false, adjlike = false, adj = false;  // adj: the head is an adjective
   bool ambiguous = false;  // a sentence's first word alone, capitalized, which the text writes nowhere else: a name or a kind's word
+  bool poss = false;       // owned by a name before it ("Pasteur's father", "India's economy"): one particular thing
+  int first = -1, words = 0;  // the first word after the determiners, and how many words from it to the end
   std::string as_written;  // when ambiguous: the word as written
 };
+// A word that marks its owner ("Pasteur's", "India’s").
+bool possessive(const std::string& w) {
+  return (w.size() > 2 && w.compare(w.size() - 2, 2, "'s") == 0) || (w.size() > 4 && w.compare(w.size() - 4, 4, "\xE2\x80\x99s") == 0);
+}
+// "not only", "not just", "not merely": the sentence says more, not less ("Christianity was not just a religion").
+const std::unordered_set<std::string>& adjectives();
+// -ing words that before a noun say what kind of thing it is, never a verb with the noun as its object: the verb takes no
+// object ("living things", "emerging markets", "existing laws") or the word is an adjective of its own ("leading causes",
+// "growing problems", "working animals")
+bool participle_adjective(const std::string& lo) {
+  static const std::unordered_set<std::string> s = {
+      "living", "existing", "emerging", "rising", "thriving", "booming", "dying", "flowering", "ongoing", "underlying", "outstanding",
+      "promising", "declining", "aging", "ageing", "migrating", "remaining", "evolving", "flourishing", "prevailing", "neighbouring",
+      "neighboring", "upcoming", "lasting", "long-lasting", "far-reaching", "leading", "growing", "working", "developing", "increasing",
+      "decreasing", "missing", "trailing", "flying", "swimming", "nesting", "sleeping", "voting", "paying", "ruling", "reigning",
+      "governing", "presiding", "lingering", "recurring", "occurring", "interesting", "exciting", "amazing", "surprising",
+      "boring", "charming", "compelling", "convincing", "demanding", "challenging", "rewarding", "fascinating", "frightening",
+      "threatening", "devastating", "misleading", "confusing", "disturbing", "alarming", "striking", "inspiring", "pressing"};
+  return s.count(lo) > 0 || adjectives().count(lo) > 0;
+}
+bool limiter(const std::string& lo) {
+  return lo == "only" || lo == "just" || lo == "merely" || lo == "simply" || lo == "solely" || lo == "exclusively" || lo == "purely";
+}
 // What the text being read writes capitalized inside a sentence, and what in lower case: whether a word that starts a sentence
 // is a name ("Hardy was a child prodigy", when the text says "Hardy" elsewhere and never "hardy"). Set by extract() for the
 // text it reads (one per thread).
@@ -748,6 +774,9 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   while (np.b > first && (ts[np.b - 1].lo == "of" || ts[np.b - 1].lo == "the" || ts[np.b - 1].lo == "for" || ts[np.b - 1].lo == "on" ||
                           ts[np.b - 1].lo == "de" || ts[np.b - 1].lo == "van" || ts[np.b - 1].lo == "von" || ts[np.b - 1].lo == "da" || ts[np.b - 1].lo == "del")) np.b--;
   if (np.b <= first) { np.a = np.b = -1; return np; }
+  np.first = first;
+  np.words = np.b - first;
+  for (int x = first; x < np.b - 1; x++) if (possessive(ts[x].w)) np.poss = true;
   // a participle after a noun starts a reduced relative clause ("an organization dedicated to"): not part of the name
   while (np.b - 1 > first && !ts[np.b - 1].cap && ts[np.b - 1].lo.size() > 4 && ts[np.b - 1].lo.compare(ts[np.b - 1].lo.size() - 2, 2, "ed") == 0 &&
          ts[np.b - 2].t == T_WORD) np.b--;
@@ -880,10 +909,11 @@ VG verb_group(const std::vector<Tok>& ts, int i, int end, bool singular_subject)
     const Tok& t = ts[k];
     if (t.t == T_MODAL) { if (t.lo == "may" || t.lo == "might" || t.lo == "could" || t.lo == "can") g.hedged = true; if (t.lo == "cannot" || t.lo == "can't" || t.lo.find("n't") != std::string::npos) g.neg = true; aux = true; k++; continue; }
     if (t.t == T_DO) { aux = true; if (t.lo.find("n't") != std::string::npos) g.neg = true; k++; continue; }
-    if (t.t == T_NEG) { if (!(k + 1 < end && ts[k + 1].lo == "only")) g.neg = true; k++; if (k < end && ts[k].lo == "only") k++; continue; }
+    if (t.t == T_NEG) { if (!(k + 1 < end && limiter(ts[k + 1].lo))) g.neg = true; k++; if (k < end && limiter(ts[k].lo)) k++; continue; }
     if (t.t == T_ADV && !t.cap) { k++; continue; }
     if (t.t == T_BE) { saw_be = true; if (t.lo.find("n't") != std::string::npos) g.neg = true; g.verb = k; k++; continue; }
     if (t.t == T_HAVE) { saw_have = true; g.verb = k; k++; continue; }
+    if (t.t == T_VERB && !t.cap && saw_be && participle_adjective(t.lo) && k + 1 < end && ts[k + 1].t == T_WORD) break;  // "are living things": be and an adjective
     if (t.t == T_VERB && !t.cap) {
       const auto& vs = kLex.verbs.at(t.lo);
       // the form: after be, a participle is passive and a gerund progressive; after have, a participle is perfect
@@ -1018,7 +1048,7 @@ class Reader {
     if (np.a < 0 || np.name.empty()) return a;
     a.kind = A_NAME; a.name = np.name; a.ntype = np.ntype;
     a.kind_name = np.ntype == N_CONCEPT;
-    a.particular = np.ntype == N_CONCEPT && np.det == "the";
+    a.particular = np.ntype == N_CONCEPT && (np.det == "the" || np.poss);
     a.ambiguous = np.ambiguous;
     a.as_written = np.as_written;
     a.narrowed = np.ntype == N_CONCEPT && (np.qual || np.det == "most" || np.det == "many" || np.det == "some" || np.det == "certain" ||
@@ -1209,7 +1239,7 @@ class Reader {
   // NP be ...
   void copula(const std::vector<Tok>& ts, const Arg& s, int r, int end, bool neg, bool hedged, int32_t when, const NP& snp) {
     int q = r;
-    while (q < end && (ts[q].t == T_ADV || ts[q].t == T_NEG)) { if (ts[q].t == T_NEG) neg = true; q++; }
+    while (q < end && (ts[q].t == T_ADV || ts[q].t == T_NEG)) { if (ts[q].t == T_NEG && !(q + 1 < end && limiter(ts[q + 1].lo))) neg = true; q++; }
     if (q >= end) return;
     // "is N km long", "is 300 years old"
     {
@@ -1225,8 +1255,8 @@ class Reader {
       }
       if (n) return;
     }
-    // "is located in", "was born in", "is made of": a passive verb after be
-    if (ts[q].t == T_VERB) {
+    // "is located in", "was born in", "is made of": a passive verb after be ("are living things": an adjective before a noun)
+    if (ts[q].t == T_VERB && !(participle_adjective(ts[q].lo) && q + 1 < end && ts[q + 1].t == T_WORD)) {
       const auto& vs = kLex.verbs.at(ts[q].lo);
       VG g; g.verb = q; g.b = q + 1; g.be = true; g.neg = neg; g.hedged = hedged;
       for (auto& x : vs) if (x.forms & F_PP) { g.spec = x.spec; g.form = F_PP; g.passive = true; break; }
@@ -1276,6 +1306,19 @@ class Reader {
     // "Plants are complex organisms", "Laws are vehicles": said of a kind, but as often a figure of speech as a taxonomy
     // (measured on FineWeb-Edu, chains through them were mostly wrong), so not marked a kind's statement: only "a type of" is.
     // the complement says what the subject is ("Mumbai is the largest city in India"): it refers to no particular thing
+    // a thing another name owns ("X is Pasteur's father"): one particular thing, not a kind
+    if (o.poss) return;
+    // "Leaders are severing ties": a bare -ing word after be, before a noun, is as much the verb (with its object) as a
+    // modifier; the sentence does not say which, so it gives no kind
+    if (o.det.empty() && o.words > 1 && !ts[o.first].cap && ts[o.first].lo.size() > 4 && ts[o.first].lo.compare(ts[o.first].lo.size() - 3, 3, "ing") == 0 &&
+        !participle_adjective(ts[o.first].lo))
+      return;
+    // "is not a single disease", "is not a mere city", "is not the same city": the denial may be of the qualifier alone, and the
+    // sentence does not say which, so it denies no kind; "is not a religion" denies one
+    // ("is not a very good sport", "is not a tourist-friendly city": a word read as an adverb before the noun qualifies it too)
+    bool modified = false;
+    for (int x = q; x < o.first; x++) if (ts[x].t == T_ADV) modified = true;
+    if (neg && (o.qual || modified || o.words > 1 || o.det == "the")) return;
     Arg oa = name_arg(o);
     oa.particular = false;
     emit(s, R_IS_A, oa, neg, hedged, when);
@@ -1290,7 +1333,7 @@ class Reader {
   // NP have ...: "has a population of N", "has four chambers", "has an area of N"
   void have(const std::vector<Tok>& ts, const Arg& s, int r, int end, bool neg, bool hedged, int32_t when) {
     int q = r;
-    while (q < end && (ts[q].t == T_ADV || ts[q].t == T_NEG)) { if (ts[q].t == T_NEG) neg = true; q++; }
+    while (q < end && (ts[q].t == T_ADV || ts[q].t == T_NEG)) { if (ts[q].t == T_NEG && !(q + 1 < end && limiter(ts[q + 1].lo))) neg = true; q++; }
     if (q >= end) return;
     if (ts[q].num) {
       // "has four chambers": a count of parts, of a named thing or a kind
