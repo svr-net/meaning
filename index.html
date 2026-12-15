@@ -92,7 +92,7 @@ footer{color:var(--soft);font-size:14px}
 <div>
 <p class="sub">The meaning program (.synprog, format <span id="fmt">12</span>): what it is, every part of it, running live in this page</p>
 <h1>How meaning works</h1>
-<p class="lede">The program keeps no text. Each thing the text names becomes a <b>wire</b>. Each fact the text states between two things becomes a <b>gate</b> on their two wires. Each gate is a fixed map in conformal geometry that puts one thing's ball inside another's. Running the program nests the balls, and every fact the nesting implies is read off it.</p>
+<p class="lede">The program keeps no text. Each thing the text names becomes a <b>wire</b>. Each fact the text states between two things becomes a <b>gate</b> on their two wires. Each gate is a fixed map in conformal geometry that puts one thing's sphere inside another's. A sphere is as large as what it holds. Running the program nests the spheres, and every fact the nesting implies is read off it.</p>
 <p>Everything marked <span class="live" style="display:inline;margin:0;padding:0 0 0 8px"><b>live</b></span> on this page is computed now, in your browser, by the C++ engine compiled to WebAssembly: the same code that builds and reads the store. The measured figures for large corpora say what they were measured on.</p>
 <div class="fig" id="hero-figs">
 <div><b>1/1000.6</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,076,701-byte program</span></div>
@@ -103,7 +103,7 @@ footer{color:var(--soft);font-size:14px}
 </div>
 <figure>
 <div id="hero-kind"><svg viewBox="0 0 900 300"><text x="450" y="150" text-anchor="middle" class="s">the engine draws the example's KIND space here once it has loaded</text></svg></div>
-<figcaption id="hero-cap">The worked example's KIND space, drawn from the program the engine just built: every kind is a ball, and a kind lies inside every kind the text says it is.</figcaption>
+<figcaption id="hero-cap">The worked example's KIND space, drawn from the program the engine just built: every kind is a sphere as large as what it holds, and it lies inside every kind the text says it is. Where two kinds meet without one lying in the other (a dog is a mammal and a pet), a dashed meet sphere marks where their scopes meet.</figcaption>
 </figure>
 </div>
 </section>
@@ -130,7 +130,7 @@ footer{color:var(--soft);font-size:14px}
 <text x="475" y="144" text-anchor="middle" class="s">the program alone: no text, no reference to it</text>
 <text x="10" y="186" class="s">read: every time</text>
 <text x="80" y="226" text-anchor="middle">load</text><text x="80" y="246" text-anchor="middle" class="s">CRC, SHA-256, signature</text>
-<text x="270" y="226" text-anchor="middle">geometry</text><text x="270" y="246" text-anchor="middle" class="s">balls and points</text>
+<text x="270" y="226" text-anchor="middle">geometry</text><text x="270" y="246" text-anchor="middle" class="s">spheres and points</text>
 <text x="460" y="226" text-anchor="middle">versors</text><text x="460" y="246" text-anchor="middle" class="s">T·D, exact integers</text>
 <text x="650" y="226" text-anchor="middle">read-off</text><text x="650" y="246" text-anchor="middle" class="s">inner products</text>
 <text x="870" y="226" text-anchor="middle">answers</text><text x="870" y="246" text-anchor="middle" class="s">ask, path, disasm</text>
@@ -153,12 +153,12 @@ footer{color:var(--soft);font-size:14px}
 <div><b><a href="#file">File</a></b><em>.synprog, format 12</em><p>A header ("SYNP", 12, profile 3, flags, CRC-32), the frame lengths, a DEFLATE payload, and a SHA-256 of everything before it; an Ed25519 signature when signed.</p></div>
 <div><b><a href="#store">Store</a></b><em>src/store.cpp</em><p>One .synprog per branch, replaced whole and atomically at commit points. Each version names its predecessor's digest. Text is never stored.</p></div>
 <div><b><a href="#file">Loader</a></b><em>sk::read</em><p>Checks the CRC, the SHA-256 and, if present, the signature. It refuses flag bits it does not know and lists longer than their bounds.</p></div>
-<div><b><a href="#geometry">Geometry builder</a></b><em>run_program</em><p>Two spaces, PLACE and KIND. Ball edges and points; cycles refused; containers placed first; an edge another path gives is left; a ball for every path. Bounds: 64 balls per entity per space, 2²² nodes, 28 levels.</p></div>
-<div><b><a href="#geometry">Versor</a></b><em>T·D</em><p>A translation by half the parent's radius along an axis of the subject's own, then a dilation by 1/4. Coordinates are exact integers in units of 2⁻⁵⁸; inner products are computed in 128 bits.</p></div>
-<div><b><a href="#geometry">Containment test</a></b><em>the conformal inner product</em><p>2 s<sub>a</sub>·s<sub>b</sub> = r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|² ≥ 2 r<sub>a</sub>r<sub>b</sub>, with r<sub>a</sub> ≤ r<sub>b</sub>. It holds or it does not. There is no probability and no threshold.</p></div>
-<div><b><a href="#run">Read-off</a></b><em>derived facts</em><p>A thing relates to every ball its balls or points lie in. Each derived fact keeps <code>via</code>, the stored gates it was read through. Anything read through a hedged gate stays hedged.</p></div>
+<div><b><a href="#geometry">Geometry builder</a></b><em>run_program</em><p>Two spaces, PLACE and KIND. Sphere edges and points; cycles refused; containers placed first; an edge another path gives is left. One sphere of its own per thing, in its first container's, and a meet sphere for every container that one does not give. Bounds: 28 spheres deep, 2²² spheres per space.</p></div>
+<div><b><a href="#geometry">Versor</a></b><em>T·D</em><p>A dilation to the sphere's radius, 2·3<sup>h</sup> for the h levels of spheres it holds (its scope), then a translation by twice that radius along an axis of its own. Coordinates are exact integers; inner products are computed in 128 bits.</p></div>
+<div><b><a href="#geometry">Containment test</a></b><em>the conformal inner product</em><p>2 s<sub>a</sub>·s<sub>b</sub> = r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|² ≥ 2 r<sub>a</sub>r<sub>b</sub>, with r<sub>a</sub> ≤ r<sub>b</sub>. It holds or it does not. There is no probability and no threshold. The same product says how any two spheres meet: κ = 2s<sub>a</sub>·s<sub>b</sub> / 2r<sub>a</sub>r<sub>b</sub> ≥ 1 one in the other, −1 &lt; κ &lt; 1 crossing, κ = −1 touching, κ &lt; −1 apart.</p></div>
+<div><b><a href="#run">Read-off</a></b><em>derived facts</em><p>A thing relates to every sphere its own sphere or its points lie in. Each derived fact keeps <code>via</code>, the stored gates it was read through. Anything read through a hedged gate stays hedged. A meet sphere gives nothing of its own.</p></div>
 <div><b><a href="#conflicts">Conflicts</a></b><em>CONFLICT lines</em><p>A negated gate whose positive the geometry gives. They are reported, not resolved.</p></div>
-<div><b><a href="#reads">Reads</a></b><em>ask, path, entities, disasm</em><p>Load the file, run it, answer. <code>ask</code> gives a thing's facts, <code>what</code> it is, <code>where</code> it is and what it <code>holds</code>.</p></div>
+<div><b><a href="#reads">Reads</a></b><em>ask, path, entities, disasm</em><p>Load the file, run it, answer. <code>ask</code> gives a thing's facts, <code>what</code> it is, <code>where</code> it is, what it <code>holds</code>, the concepts it <code>crosses</code> and its <code>radius</code>.</p></div>
 </div>
 </div>
 </section>
@@ -257,31 +257,35 @@ footer{color:var(--soft);font-size:14px}
 
 <section class="band" id="geometry">
 <div class="in">
-<h2>Geometry: a fact is one ball inside another</h2>
-<p>Eight relations carry a conformal meaning. Each puts its subject's ball (or a point) inside its object's ball, in one of two spaces, PLACE and KIND. A ball is a CGA dual sphere, <i>c + e₀ + ½(c² − r²) e∞</i>. The relation decides whether the subject gets a ball or a point; the wording never does. These are the rules, as the program itself prints them:</p>
+<h2>Geometry: a concept is a sphere as large as its scope</h2>
+<p>Eight relations carry a conformal meaning. Each puts its subject's sphere (or a point) inside its object's sphere, in one of two spaces, PLACE and KIND. A sphere is a CGA dual sphere, <i>c + e₀ + ½(c² − r²) e∞</i>. The relation decides whether the subject gets a sphere or a point; the wording never does. These are the rules, as the program itself prints them:</p>
 <pre id="geo-rules"></pre>
 <div>
-<figure><div class="tw wide" id="geo-place"></div><figcaption>The worked example's PLACE space, drawn from the program's gates: one ball for each path. France lies in Europe and in Western Europe, so it has two balls, and Paris and Montmartre have one inside each. Points (gold) are things placed in a ball without one of their own.</figcaption></figure>
-<figure style="margin-top:18px"><div class="tw wide" id="geo-kind"></div><figcaption>Its KIND space. Dog lies in two kinds, so it has two balls, and poodle has one inside each. The program was never told that a poodle is an animal or a pet: it reads both off, because poodle's balls lie inside those balls. Roots are laid side by side; inside each root, every centre and radius is to scale.</figcaption></figure>
+<figure><div class="tw wide" id="geo-place"></div><figcaption>The worked example's PLACE space, drawn from the spheres the engine built. France lies in Europe and in Western Europe, which do not lie in each other. France's own sphere sits in one of them, and a dashed meet sphere of the other sits around it: the part of that region's scope that France shares. Points (gold) are things placed in a sphere without one of their own.</figcaption></figure>
+<figure style="margin-top:18px"><div class="tw wide" id="geo-kind"></div><figcaption>Its KIND space. Dog is a mammal and a pet, and neither of those is the other. Dog's sphere sits in one of them, inside a meet sphere of the other. The program was never told that a poodle is an animal or a pet: it reads both off, because poodle's sphere lies inside those spheres. Each radius is the scope: poodle holds nothing (2), dog holds poodle (6), and each sphere that holds others has 3 times the radius of the largest. Roots are laid side by side; inside each root, every centre and radius is to scale.</figcaption></figure>
 </div>
 <div class="cols">
 <div>
 <h3>How the geometry is built, step by step</h3>
 <ol class="chain">
-<li><b>Ball edges and points.</b><span>A ball edge is a certain <code>located_in</code> or <code>capital_of</code> between two individuals, or a certain <code>is_a</code> between two kinds. Every other gate with geometry places a point; so does an individual <code>is_a</code> a kind, and so does any hedged gate.</span></li>
-<li><b>Cycles refused.</b><span>Ball edges that close a cycle (a strongly connected set, found by Tarjan's algorithm) are refused as a whole.</span></li>
+<li><b>Sphere edges and points.</b><span>A sphere edge is a certain <code>located_in</code> or <code>capital_of</code> between two individuals, or a certain <code>is_a</code> between two kinds. Every other gate with geometry places a point; so does an individual <code>is_a</code> a kind, and so does any hedged gate.</span></li>
+<li><b>Cycles refused.</b><span>Sphere edges that close a cycle (a strongly connected set, found by Tarjan's algorithm) are refused as a whole.</span></li>
 <li><b>Containers first.</b><span>Kahn's order, ties broken by the names' keys. It never depends on the order gates were read or stored.</span></li>
-<li><b>Another path gives it.</b><span>An edge x→z is placed only if no other path of x already leads to z (transitive reduction). Otherwise it counts as <i>already</i>.</span></li>
-<li><b>One ball per path.</b><span>A thing gets a ball under every ball of every container it lies in.</span></li>
-<li><b>The versor.</b><span>T·D: translate by half the parent's radius along the subject's own axis, then dilate by 1/4. It is fixed by the relation's code, never by data. Coordinates are exact dyadic integers.</span></li>
-<li><b>Bounds.</b><span>64 balls per entity per space, 2²² nodes, 28 levels. A placement past them is counted and marked <i>too_deep</i>.</span></li>
+<li><b>Another path gives it.</b><span>An edge x→z is placed only if no other path of x already leads to z (transitive reduction), and only once between the same two. Otherwise it counts as <i>already</i>.</span></li>
+<li><b>One sphere of its own.</b><span>A thing's own sphere goes in its first container's (the least name). Its spheres hold everything it lies in, along every path.</span></li>
+<li><b>Meet spheres.</b><span>For every concept it lies in that the first container does not give, a meet sphere of that concept goes in the container's sphere around the thing's own, with containers outermost. A meet sphere is the part of one concept's scope that lies in another's. A concept is its own sphere and its meet spheres.</span></li>
+<li><b>Radius by scope.</b><span>A sphere's radius is 2·3<sup>h</sup>, where h is the number of levels of spheres it holds: 2 for one that holds nothing, wherever it lies. Its centre is twice its radius from its container's centre, along an axis of its own. So it lies in its container (touching it from inside at most) and apart from everything else placed there.</span></li>
+<li><b>Bounds.</b><span>28 spheres deep (own and meet spheres together) and 2²² spheres per space. A placement past them is counted and marked <i>too_deep</i>.</span></li>
 </ol>
 </div>
 <div>
-<h3>The containment test</h3>
-<p>Ball a lies in ball b (r<sub>a</sub> ≤ r<sub>b</sub>) exactly when |c<sub>a</sub> − c<sub>b</sub>| ≤ r<sub>b</sub> − r<sub>a</sub>. With the dual spheres' inner product, s<sub>a</sub>·s<sub>b</sub> = ½(r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|²), that is</p>
-<pre><b>2 s_a·s_b ≥ 2 r_a r_b</b>      (a point: r_a = 0, so s_a·s_b ≥ 0)</pre>
-<p>Every centre and radius is a multiple of 2⁻⁵⁸, so the test is computed on integers in 128 bits and is exact: it never depends on rounding.</p>
+<h3>How two spheres meet</h3>
+<p>With the dual spheres' inner product, s<sub>a</sub>·s<sub>b</sub> = ½(r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|²), the ratio κ = 2s<sub>a</sub>·s<sub>b</sub> / 2r<sub>a</sub>r<sub>b</sub> says how they meet:</p>
+<pre><b>κ ≥ 1</b>        one lies in the other   (a point: r_a = 0, so s_a·s_b ≥ 0)
+<b>−1 &lt; κ &lt; 1</b>   they cross, at the angle whose cosine is κ
+<b>κ = −1</b>       they touch from outside
+<b>κ &lt; −1</b>       they lie apart</pre>
+<p>Spheres themselves only nest or lie apart, so one test decides each. Concepts can cross. Pet and mammal share dog and neither lies in the other, so a sphere of one lies in a sphere of the other while neither's own sphere does. <code>ask</code> reads that as <code>crosses</code>. Every centre and radius is an integer, so the test is computed in 128 bits and is exact: it never depends on rounding.</p>
 <div class="live" id="geo-live"><b>live</b> …</div>
 <h3>At 1 GiB</h3>
 <div class="tw"><table><tbody>
@@ -300,7 +304,7 @@ footer{color:var(--soft);font-size:14px}
 <div class="in cols">
 <div>
 <h2>Running: the facts the nesting implies</h2>
-<p>To read a thing, the program tests each of its balls and points against the balls around it with the conformal inner product. Every ball it lies in gives one fact, by its relation's rule. A fact read through a hedged gate stays hedged.</p>
+<p>To read a thing, the program tests its own sphere and its points against the spheres around them with the conformal inner product. Every sphere it lies in, its own or a meet sphere, gives one fact, by the relation of the first gate on the way there. A fact read through a hedged gate stays hedged.</p>
 <h3>The example's chains, as the program read them</h3>
 <ul class="chain" id="run-chains"></ul>
 <div class="fig">
@@ -536,19 +540,25 @@ const GRAM = [
 // ---- the disassembly, read back into parts (src/sketch.cpp's disasm: one line per wire, gate, rule, derived fact) ----
 const clean = s => s.replace(/\s+v\d+\.\.v\d+$/, '').replace(/^claim \(observed\): /, '');
 function parseDisasm(text) {
-  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map() };
+  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map(),
+              space: { PLACE: { spheres: new Map(), points: [] }, KIND: { spheres: new Map(), points: [] } } };
   for (const line of text.split('\n')) {
     let m;
     if (line.startsWith(';')) d.head.push(line.slice(2));
     else if ((m = /^WIRE e(\d+) "(.*)" (\S+)$/.exec(line))) d.wires.set(+m[1], { id: +m[1], name: m[2], type: m[3] });
     else if ((m = /^NAME n(\d+) "(.*)" (\S+)$/.exec(line))) d.labels.push({ id: +m[1], name: m[2], type: m[3] });
     else if ((m = /^GEOMETRY g(\d+) (.*)$/.exec(line))) d.rules.push({ id: +m[1], text: m[2] });
+    else if ((m = /^(SPHERE|MEET) (KIND|PLACE) s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? T\(([+-])\d+ e(\d+)\)·D\(\S+\)(?: around e(\d+))?(?: by f(\d+))?$/.exec(line)))
+      d.space[m[2]].spheres.set(+m[3], { id: +m[3], w: +m[4], r: +m[5], parent: m[6] === undefined ? null : +m[6], neg: m[7] === '-', axis: +m[8], meet: m[1] === 'MEET',
+                                         around: m[9] === undefined ? null : +m[9], gate: m[10] === undefined ? null : +m[10] });
+    else if ((m = /^POINT (KIND|PLACE) e(\d+) in s(\d+) T\(([+-])1 e(\d+)\) by f(\d+)( hedged)?$/.exec(line)))
+      d.space[m[1]].points.push({ w: +m[2], parent: +m[3], neg: m[4] === '-', axis: +m[5], gate: +m[6], may: !!m[7] });
     else if ((m = /^GATE f(\d+) (\S+) e(\d+) e(\d+)((?: (?:may|not))*)  (.*)$/.exec(line))) {
       const rest = m[6], cut = rest.startsWith('| ') ? 0 : rest.lastIndexOf('  | ');
       const geo = cut > 0 ? rest.slice(0, cut) : '', stmt = clean(cut > 0 ? rest.slice(cut + 4) : rest.slice(2));
       const g = { no: +m[1], rel: m[2], s: +m[3], o: +m[4], may: /may/.test(m[5]), not: /not/.test(m[5]), geo, stmt: /may/.test(m[5]) ? stmt.replace(/^claim \(\w+\): /, '') : stmt, place: null };
-      const p = /^(KIND|PLACE) (ball|point): T\(([+-]?[\d.e+-]+) e(\d+)\)(?:·D\(1\/4\))? (?:of|in) e(\d+)'s ball/.exec(geo);
-      if (p) g.place = { space: p[1], kind: p[2], t: +p[3], axis: +p[4], parent: +p[5] };
+      const p = /^(KIND|PLACE) (sphere|meet sphere|point)/.exec(geo);
+      if (p) g.place = { space: p[1], kind: p[2] === 'point' ? 'point' : 'sphere' };
       d.gates.push(g); d.byNo.set(g.no, g);
     } else if ((m = /^CIRCUIT f(\d+) (.*?)  \| (.*)$/.exec(line))) { const g = { no: +m[1], blade: m[2], stmt: clean(m[3]) }; d.typed.push(g); d.byNo.set(g.no, g); }
     else if ((m = /^HOLDS f(\d+) g(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3].split(' ').map(x => +x.slice(1)), stmt: clean(m[4]) }; d.holds.push(h); d.byNo.set(h.no, h); }
@@ -583,60 +593,56 @@ function drawCircuit(d, max = 40) {
   return s + '</svg>' + (d.gates.length > max ? `<p class="sub">The first ${max} of ${n(d.gates.length)} relation gates.</p>` : '');
 }
 
-// ---- a space's balls and points, drawn from the gates' versors ----
-// Each ball gate puts its subject's ball in every ball of its object: the centre moved half the parent's radius along the
-// subject's axis (the T the program printed for the first one), the radius a quarter. Roots are drawn side by side; inside a
-// root every centre and radius is to scale. An axis e_k is drawn at its own angle in the plane, so containment shows as drawn.
+// ---- a space's spheres and points, drawn from the disassembly (SPHERE, MEET and POINT lines: src/sketch.cpp's Geo) ----
+// Every sphere as the engine built it: its radius (its scope: 2·3^h for the h levels of spheres it holds) and its centre twice
+// its radius from its container's, along its own axis. The engine's axes are orthogonal; the page draws a container's axes at
+// even angles in the plane (axis k of K at k·π/K, its two signs opposite), so what is in what shows as drawn. Roots are drawn
+// side by side; inside a root every centre and radius is to scale. Meet spheres (dashed) are where two concepts' scopes meet.
 function layoutSpace(d, space) {
-  const ballG = d.gates.filter(g => g.place && g.place.space === space && g.place.kind === 'ball'), pointG = d.gates.filter(g => g.place && g.place.space === space && g.place.kind === 'point');
-  if (!ballG.length && !pointG.length) return null;
-  const subj = new Set(ballG.map(g => g.s)), balls = new Map(), roots = [];
-  for (const g of [...ballG, ...pointG]) if (!subj.has(g.o) && !roots.includes(g.o)) roots.push(g.o);
-  roots.forEach((w, i) => balls.set(w, [{ w, c: [0, 0], r: 1, root: i, depth: 0 }]));
-  const dir = (axis, t) => { const a = axis * 2.399963, sg = t < 0 ? -1 : 1; return [sg * Math.cos(a), -sg * Math.sin(a)]; };
-  for (let pass = 0; pass < 32; pass++) {
-    let changed = false;
-    const next = new Map(roots.map(w => [w, balls.get(w)]));
-    for (const g of ballG) {
-      const parents = balls.get(g.o) || [], u = dir(g.place.axis, g.place.t), list = next.get(g.s) || [];
-      for (const p of parents) list.push({ w: g.s, c: [p.c[0] + u[0] * p.r / 2, p.c[1] + u[1] * p.r / 2], r: p.r / 4, root: p.root, depth: p.depth + 1 });
-      next.set(g.s, list);
-    }
-    for (const [w, l] of next) if ((balls.get(w) || []).length !== l.length) changed = true;
-    for (const [w, l] of next) balls.set(w, l);
-    if (!changed) break;
+  const S = d.space && d.space[space];
+  if (!S || (!S.spheres.size && !S.points.length)) return null;
+  const all = [...S.spheres.values()].sort((a, b) => a.id - b.id), axes = new Map();
+  for (const x of [...all, ...S.points]) if (x.parent !== null) axes.set(x.parent, Math.max(axes.get(x.parent) || 0, x.axis + 1));
+  const dir = (x, k) => { const a = x.axis * Math.PI / Math.max(1, k) + (x.neg ? Math.PI : 0); return [Math.cos(a), -Math.sin(a)]; };
+  const at = new Map(), roots = [];
+  for (const x of all) {
+    if (x.parent === null) { at.set(x.id, { ...x, c: [0, 0], s: 1 / x.r, root: roots.length, depth: 0 }); roots.push(x.w); continue; }
+    const p = at.get(x.parent);
+    if (!p) continue;
+    const u = dir(x, axes.get(x.parent)), off = 2 * x.r * p.s;
+    at.set(x.id, { ...x, c: [p.c[0] + u[0] * off, p.c[1] + u[1] * off], s: p.s, root: p.root, depth: p.depth + 1, in: p });
   }
-  const points = [];
-  for (const g of pointG) {
-    const u = dir(g.place.axis, g.place.t);
-    for (const p of balls.get(g.o) || []) points.push({ w: g.s, c: [p.c[0] + u[0] * p.r / 2, p.c[1] + u[1] * p.r / 2], root: p.root, may: g.may, in: g.o });
-  }
-  return { roots, balls, points };
+  const points = S.points.filter(q => at.has(q.parent)).map(q => {
+    const p = at.get(q.parent), u = dir(q, axes.get(q.parent));
+    return { ...q, c: [p.c[0] + u[0] * p.s, p.c[1] + u[1] * p.s], root: p.root, in: p.w };
+  });
+  return { roots, spheres: [...at.values()], points };
 }
 function drawSpace(d, space, { maxRoots = 4, width = 900 } = {}) {
   const L = layoutSpace(d, space);
   if (!L) return `<p class="sub">Nothing in ${space} space.</p>`;
+  const nm = w => (d.wires.get(w) || { name: 'e' + w }).name;
   const size = new Map(L.roots.map((w, i) => [i, 0]));
-  for (const l of L.balls.values()) for (const b of l) size.set(b.root, size.get(b.root) + 1);
+  for (const b of L.spheres) size.set(b.root, size.get(b.root) + 1);
   for (const p of L.points) size.set(p.root, size.get(p.root) + 1);
   const shown = [...size.keys()].sort((a, b) => size.get(b) - size.get(a) || a - b).slice(0, maxRoots).sort((a, b) => a - b);
   const R = Math.min(170, (width - 40) / (2 * shown.length) - 14), top = 40, H = top + 2 * R + 120;
   const cx = new Map(shown.map((r, i) => [r, 20 + R + 14 + i * ((width - 40) / shown.length)]));
   const X = (b) => cx.get(b.root) + b.c[0] * R, Y = (b) => top + R + b.c[1] * R;
-  const fills = ['#123a63', '#1b4c7d', '#28639c', '#3478b8', '#4a8fd0'];
+  const fills = ['#123a63', '#1b4c7d', '#28639c', '#3478b8', '#4a8fd0', '#62a3e0'];
   let s = `<svg class="big" viewBox="0 0 ${width} ${H}" role="img" aria-label="${space} space">`, labels = [];
-  const all = [];
-  for (const l of L.balls.values()) for (const b of l) if (cx.has(b.root)) all.push(b);
-  all.sort((a, b) => a.depth - b.depth);
+  const all = L.spheres.filter(b => cx.has(b.root)).sort((a, b) => a.depth - b.depth || a.id - b.id);
   for (const b of all) {
-    const name = (d.wires.get(b.w) || { name: 'e' + b.w }).name;
-    s += `<circle cx="${X(b).toFixed(2)}" cy="${Y(b).toFixed(2)}" r="${(b.r * R).toFixed(2)}" fill="${fills[Math.min(b.depth, 4)]}" stroke="var(--sky)" stroke-width="1.5" data-name="${esc(name)}"><title>${esc(name)}: radius ${b.r}</title></circle>`;
-    if (b.depth === 0) s += `<text x="${X(b)}" y="${top - 12}" text-anchor="middle" class="k">${esc(name)}</text>`;
-    else labels.push({ x: X(b), y: Y(b), r: b.r * R, name, cls: '', sub: 'r ' + b.r });
+    const name = nm(b.w), what = b.meet ? `${name} where it meets ${nm(b.in.w)}, around ${nm(b.around)}` : name;
+    s += `<circle cx="${X(b).toFixed(2)}" cy="${Y(b).toFixed(2)}" r="${(b.r * b.s * R).toFixed(2)}" fill="${b.meet ? 'rgba(232,184,75,.10)' : fills[Math.min(b.depth, 5)]}" ` +
+         `stroke="${b.meet ? 'var(--gold)' : 'var(--sky)'}" stroke-width="1.5"${b.meet ? ' stroke-dasharray="5 3"' : ''} data-name="${esc(name)}" data-radius="${b.r}"${b.meet ? ' data-meet="1"' : ''}>` +
+         `<title>${esc(what)}: radius ${b.r}</title></circle>`;
+    if (b.depth === 0) s += `<text x="${X(b)}" y="${top - 12}" text-anchor="middle" class="k">${esc(name)} · r ${b.r}</text>`;
+    else labels.push({ x: X(b), y: Y(b), r: b.r * b.s * R, name: b.meet ? name + ' ∩ ' + nm(b.in.w) : name, cls: b.meet ? 'g' : '', sub: (b.meet ? 'meet · r ' : 'r ') + b.r });
   }
   for (const p of L.points) if (cx.has(p.root)) {
-    const name = (d.wires.get(p.w) || { name: 'e' + p.w }).name;
-    s += `<circle cx="${X(p).toFixed(2)}" cy="${Y(p).toFixed(2)}" r="3.5" fill="${p.may ? 'none' : 'var(--gold)'}" stroke="var(--gold)" stroke-width="1.5" data-name="${esc(name)}" data-point="1"><title>${esc(name)}: a point${p.may ? ' (hedged)' : ''}</title></circle>`;
+    const name = nm(p.w);
+    s += `<circle cx="${X(p).toFixed(2)}" cy="${Y(p).toFixed(2)}" r="3.5" fill="${p.may ? 'none' : 'var(--gold)'}" stroke="var(--gold)" stroke-width="1.5" data-name="${esc(name)}" data-point="1"><title>${esc(name)}: a point in ${esc(nm(p.in))}${p.may ? ' (hedged)' : ''}</title></circle>`;
     labels.push({ x: X(p), y: Y(p), r: 0, name, cls: 'g', sub: p.may ? 'a hedged point' : 'a point' });
   }
   labels.sort((a, b) => a.x - b.x);
@@ -705,7 +711,8 @@ function showAsk(r, d, el) {
   const list = (k, v) => v && v.length ? `<div><b>${k}</b> ${v.map(esc).join(', ')}</div>` : '';
   const holds = r.holds ? [...(r.holds.place || []), ...(r.holds.kind || [])] : [];
   el.innerHTML = `<p><b>${esc(r.entity)}</b> <span class="tag">${esc(r.type || '')}</span> · ${n(r.facts_total)} fact(s), ${n(r.derived || 0)} derived</p>` +
-    list('what', r.what) + list('where', r.where) + list('holds', holds) +
+    list('what', r.what) + list('where', r.where) + list('holds', holds) + list('crosses', r.crosses ? [...(r.crosses.place || []), ...(r.crosses.kind || [])] : []) +
+    (r.radius && (r.radius.kind || r.radius.place) ? `<div><b>radius</b> ${[r.radius.kind ? 'KIND ' + n(r.radius.kind) : '', r.radius.place ? 'PLACE ' + n(r.radius.place) : ''].filter(Boolean).join(' · ')}</div>` : '') +
     '<ul class="chain">' + r.facts.map(f => {
       const h = d && d.byNo.get(f.fact), via = f.derived && h && h.via ? 'via ' + chainOf(h, d) : f.derived ? `via ${f.via.length} gate(s)` : '';
       return `<li><b>${esc(clean(f.statement))}</b>${f.derived ? '<span class="tag der">derived</span>' : '<span class="tag">stated</span>'}${f.hedged ? '<span class="tag may">hedged</span>' : ''}${via ? `<span>${esc(via)}</span>` : ''}</li>`;
@@ -763,7 +770,7 @@ async function showExample() {
   $('ex-disasm').textContent = ex.dis;
   $('geo-rules').innerHTML = d.rules.map(r => `<b>GEOMETRY g${r.id}</b> ${esc(r.text)}`).join('\n');
   $('geo-place').innerHTML = drawSpace(d, 'PLACE'); $('geo-kind').innerHTML = drawSpace(d, 'KIND'); $('hero-kind').innerHTML = drawSpace(d, 'KIND');
-  live('geo-live', `the example's program: ${n(p.balls)} balls and ${n(p.points)} points; ${n(p.placed.region)} ball edges and ${n(p.placed.mark)} points placed, ${n(p.placed.already)} left because another path gives it, ${n(p.placed.cycle)} refused in a cycle, ${n(p.placed.too_deep)} too deep; ${n(p.conformal_tests)} conformal inner products, ${n(p.conformal_failed)} failed; run in ${p.run_ms} ms.`);
+  live('geo-live', `the example's program: ${n(p.spheres)} spheres of its own, ${n(p.meet_spheres)} meet spheres and ${n(p.points)} points, the largest radius ${n(p.largest_radius)}; ${n(p.placed.region)} gates placed spheres and ${n(p.placed.mark)} points, ${n(p.placed.already)} left because another path gives it, ${n(p.placed.cycle)} refused in a cycle, ${n(p.placed.too_deep)} too deep; ${n(p.conformal_tests)} conformal inner products, ${n(p.conformal_failed)} failed; run in ${p.run_ms} ms.`);
   $('run-chains').innerHTML = d.holds.map(h => `<li><b>${esc(h.stmt)}</b><span>via ${esc(chainOf(h, d))}</span></li>`).join('');
   const kinds = [...d.wires.values()].filter(w => w.type === 'kind').length;
   live('wires-live', `the example: ${n(d.wires.size)} wires, ${kinds} kinds and ${d.wires.size - kinds} individuals, and ${d.labels.length} labels.`);
