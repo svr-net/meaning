@@ -179,11 +179,11 @@ int main(int argc, char** argv) {
   std::vector<char> verified(P.stored, 0);
   for (size_t i = 0; i < P.stored; i++) verified[i] = fidx.count(P.facts[i].key) > 0;
 
-  // ---- grammar: no name carries a word class
-  uint64_t word_classes = 0;
+  // ---- grammar: no name carries a word class; what a name names (one individual or a kind of thing) is meaning
+  uint64_t word_classes = 0, kinds = 0, individuals = 0;
   {
-    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named")), concept_t = (uint8_t)(sk::T_ENTITY + sk::vocab_code("concept"));
-    for (uint8_t t : P.types) word_classes += t == named || t == concept_t;
+    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named"));
+    for (uint8_t t : P.types) { word_classes += t == named; kinds += t == sk::kind_type(); individuals += t >= sk::T_ENTITY && t != sk::kind_type(); }
   }
 
   // ---- order: the stored gates in three other orders, run again
@@ -289,7 +289,7 @@ int main(int argc, char** argv) {
                    ",\"program\":{\"bytes\":" + std::to_string(wire.size()) + ",\"gates\":" + std::to_string(P.stored) + ",\"relations_and_figures\":" + std::to_string(tier0) +
                    ",\"prose_gates\":" + std::to_string(prose_kept) + ",\"digest\":\"" + sk::hexs(P.digest) + "\",\"summary\":" + sk::summary_json(P) + "}" +
                    ",\"precision\":{\"gates\":" + std::to_string(P.stored) + ",\"stated_in_text\":" + std::to_string(stated) + "}" +
-                   ",\"grammar\":{\"names\":" + std::to_string(P.names.size()) + ",\"with_a_word_class\":" + std::to_string(word_classes) + "}" +
+                   ",\"grammar\":{\"names\":" + std::to_string(P.names.size()) + ",\"with_a_word_class\":" + std::to_string(word_classes) + ",\"kinds\":" + std::to_string(kinds) + ",\"individuals\":" + std::to_string(individuals) + "}" +
                    ",\"geometry\":{\"region\":" + std::to_string(placed[1]) + ",\"mark\":" + std::to_string(placed[2]) + ",\"already\":" + std::to_string(placed[3]) +
                    ",\"cycle\":" + std::to_string(placed[4]) + ",\"too_deep\":" + std::to_string(placed[5]) + ",\"past_bounds\":" + std::to_string(P.geo.unplaced) +
                    ",\"conformal_tests\":" + std::to_string(P.tests) + ",\"conformal_failed\":" + std::to_string(P.failed) + ",\"conflicts\":" + std::to_string(P.conflicts.size()) + "}" +
@@ -312,7 +312,8 @@ int main(int argc, char** argv) {
          qcommas(P.stored).c_str(), qcommas(tier0).c_str(), qcommas(prose_kept).c_str(), qcommas(P.rows).c_str(), qcommas(statements).c_str(), qcommas(facts.size()).c_str(),
          qcommas(ents.size()).c_str());
   printf("Precision: %s of %s gates are facts the text states.\n\n", qcommas(stated).c_str(), qcommas(P.stored).c_str());
-  printf("Grammar: %s of %s names carry a word class.\n\n", qcommas(word_classes).c_str(), qcommas(P.names.size()).c_str());
+  printf("Grammar: %s of %s names carry a word class. What they name: %s individuals, %s kinds of thing.\n\n", qcommas(word_classes).c_str(),
+         qcommas(P.names.size()).c_str(), qcommas(individuals).c_str(), qcommas(kinds).c_str());
   printf("Geometry (run in %.1f ms): %s gates placed balls, %s points, %s already given by another path, %s refused as cycles, %s too deep, %s placements past the bounds; "
          "%s conformal inner products, %s failed; %s negated gates contradicted.\n\n",
          P.run_ms, qcommas(placed[1]).c_str(), qcommas(placed[2]).c_str(), qcommas(placed[3]).c_str(), qcommas(placed[4]).c_str(), qcommas(placed[5]).c_str(),

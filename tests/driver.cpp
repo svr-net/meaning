@@ -491,7 +491,7 @@ size_t fineweb_large_test(Page& page) {
     page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
     page.wait("window.__store && window.__store.program && window.__store.program.text_bytes >= " + std::to_string((long long)d.at("bytes").d), 60000, file + " in the meaning program");
     const J p = page.js("window.__store.program");
-    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 11) fail(file + ": the meaning program " + jstr(p));
+    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 12) fail(file + ": the meaning program " + jstr(p));
     printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); stored, the meaning program is %.0f B for %.0f B of text read\n",
            file.c_str(), d.at("bytes").d, ms, rows, p.at("bytes").d, p.at("text_bytes").d);
   }
@@ -900,15 +900,15 @@ void page_test(Browser& br, const std::string& url) {
   // The store shows the branch's meaning program against the text it read (at most a thousandth of it, or 4 KiB), with no text;
   // its entities (wires, in the order the text first names them); what running it read off its geometry; and what this
   // session read.
-  page.expect("#store", {"Meaning program of main", "of text read", "gate(s) kept", "maps its wires conformally", "It holds no words of the text", "SHA-1",
-                         "Entities, in the order the text first names them", "Read in this session", "demo/arch"});
+  page.expect("#store", {"Meaning program of main", "of text read", "gate(s) kept", "maps its wires conformally", "It holds no words of the text and no reference to it",
+                         "Entities, in the order the circuit first uses them", "Read in this session", "demo/arch"});
   {
     const J p = page.js("window.__store.program");
-    if (p.at("format").d != 11 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
-        p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("sources").d < 1 || p.at("conformal_failed").d != 0 || p.at("complete").t != 'b')
+    if (p.at("format").d != 12 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
+        p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("documents").d < 1 || p.at("sources").t != 'n' || p.at("conformal_failed").d != 0 || p.at("complete").t != 'b')
       fail("the store's meaning program: " + jstr(p));
-    printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities, %.0f sources\n", p.at("bytes").d, p.at("text_bytes").d,
-           p.at("documents").d, p.at("parts").d, p.at("facts").d, p.at("entities").d, p.at("sources").d);
+    printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities\n", p.at("bytes").d, p.at("text_bytes").d,
+           p.at("documents").d, p.at("parts").d, p.at("facts").d, p.at("entities").d);
   }
   // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
   page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
@@ -1034,7 +1034,10 @@ void page_test(Browser& br, const std::string& url) {
         fail("QPU reasoning: a cited side is not the program's: " + jstr(x));
     }
     page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources"});
-    if (pv.at("linked").d >= 1) page.expect("#qr-out", {"of the meaning program of main", "source SHA-1 "});
+    if (pv.at("linked").d >= 1) {
+      page.expect("#qr-out", {"of the meaning program of main"});
+      if (page.js("/source SHA-1|sha1 /.test(document.getElementById('qr-out').textContent)").d) fail("QPU reasoning: a citation of the program names a source SHA-1");
+    }
     else page.expect("#qr-out", {"left out of main's program"});
     printf("# qpu reasoning: %.0f sides cited, %.0f circuits of main's program (all verified), %.0f name no entity, %zu not held (program complete %s)\n",
            pv.at("cited").d, pv.at("linked").d, pv.at("no_entity").d, q.at("unlinked").a.size(), jstr(pr.at("complete")).c_str());

@@ -148,7 +148,7 @@ footer{max-width:1240px;margin:0 auto;padding:1em 1.2em 3em;color:var(--muted);f
 <h2>How it works, in four steps</h2>
 <ol class="flow">
 <li><a href="#s-ingest"><span class="k">1</span>Read</a><p>You paste a source. The analyzer splits it into <i>statements</i>, such as “Checkout Service depends on Payment Gateway” or “latency must not exceed 300 ms”. Each records what it is about, how sure the source is, and where in the text it came from.</p></li>
-<li><a href="#s-store"><span class="k">2</span>Remember</a><p>Storing a source streams it into a <i>meaning program</i> inside your browser: the facts it states, counted with everything stored before, in at most a thousandth of the text’s bytes. The text is let go: the program keeps no words, only the names of the things it is about and the SHA-1 of each part it was read from.</p></li>
+<li><a href="#s-store"><span class="k">2</span>Remember</a><p>Storing a source streams it into a <i>meaning program</i> inside your browser: the facts it states, counted with everything stored before, in at most a thousandth of the text’s bytes. The text is let go: the program keeps no words and no reference to the text, only the names of the things it is about and what the text states about them.</p></li>
 <li><a href="#s-reason"><span class="k">3</span>Reason</a><p>The reasoner connects statements across all sources: a newer figure <i>overrides</i> an older one, sources that disagree become a <i>conflict</i>, a figure past a limit is a <i>rule break</i>, and dependencies are followed to find what a change would reach.</p></li>
 <li><a href="#s-ask"><span class="k">4</span>Ask</a><p>Ask in plain words, such as “What depends on Ledger DB?”. The answer lists the statements it rests on, with their source and version. On a <a href="#s-cf">what-if branch</a> you can try a change and see what merging it would do first.</p></li>
 </ol>
@@ -173,7 +173,7 @@ Latency of Checkout Service is 450 ms.</pre>
 <div><dt>Source</dt><dd>A text you add: a note, a document, a table, a log or a diff, named by a reference such as a file name, a URL or a ticket.</dd></div>
 <div><dt>Statement</dt><dd>One thing a source says: a claim (“latency is 450 ms”), a decision (“we chose Postgres”), a caveat (“unless traffic doubles”) or a relation (“A depends on B”).</dd></div>
 <div><dt>Entity</dt><dd>A thing statements are about: a service, a database, a team, a policy, a model.</dd></div>
-<div><dt>Provenance</dt><dd>Where a statement came from: its source, version, line and the exact words, while this session has the text. Every answer cites it. The stored program keeps each fact’s source as the SHA-1 of the part it was read from.</dd></div>
+<div><dt>Provenance</dt><dd>Where a statement came from: its source, version, line and the exact words, while this session has the text. Every answer cites it. The stored program keeps no reference to the source: a fact keeps only the document (by a key of its name) and the versions that state it.</dd></div>
 <div><dt>Confidence</dt><dd>How firmly something is stated. Hedges (“probably”), caveats and rules lower it, and each reduction is listed.</dd></div>
 <div><dt>Override</dt><dd>A newer statement replaces an older one about the same thing (also called supersession). The old one stays in the history.</dd></div>
 <div><dt>Conflict</dt><dd>Two sources disagree about the same thing at the same time. A difference that is only context (EU vs US, a proposal vs a fact) is shown as context, not as a contradiction.</dd></div>
@@ -198,7 +198,7 @@ Latency of Checkout Service is 450 ms.</pre>
 </ol>
 <details class="about"><summary>How it works</summary>
 <p>The analyzer is deterministic (no AI model): the same text always gives the same statements. It reads plain text, JSON and JSON Lines, CSV, TSV and Markdown tables, logs and unified diffs. For each statement it records its kind (claim, decision, caveat or relation), the entities it is about, how firmly it is stated (hedges such as “probably” lower it), its scope (a region, a client, a phase…) and the exact span of text it came from.</p>
-<p>Storing streams the text into the branch’s meaning program, a <code>.synprog</code> file in your browser, and then lets it go: the program keeps the text as a circuit, each entity a wire and each fact a gate on its wires (relations, figures and rules), in at most a thousandth of the text’s bytes, with no words of the text, only the entities’ names and the SHA-1 of each part it was read from. This session’s reasoner reads what you store too, in memory, so the reasoning panels work on it until the page closes. FineWeb-Edu samples go into a workspace of their own, <i>fineweb</i>, so they do not mix with your notes.</p>
+<p>Storing streams the text into the branch’s meaning program, a <code>.synprog</code> file in your browser, and then lets it go: the program keeps the text as a circuit, each entity a wire and each fact a gate on its wires (relations, figures and rules), in at most a thousandth of the text’s bytes, with no words of the text and no reference to it, only the entities’ names and the facts as gates on them. This session’s reasoner reads what you store too, in memory, so the reasoning panels work on it until the page closes. FineWeb-Edu samples go into a workspace of their own, <i>fineweb</i>, so they do not mix with your notes.</p>
 <details class="about"><summary>Technical details</summary><p>Paste raw text, JSON or JSON Lines, CSV/TSV/Markdown tables, logs or unified diffs. <b>Extract</b> shows what the analyzer reads; <b>Store</b> streams the source into the branch’s meaning program and into this session’s reasoner. <b>Ingest files</b> streams files of any size into the meaning program part by part, never whole: each part analysed, its facts counted, and let go; the program is written every 64 MiB of text and at the end.</p></details>
 </details>
 <div class="split"><div>
@@ -1065,12 +1065,12 @@ async function showStore() {
     `${p.documents} document(s) in ${p.parts} part(s), ${p.statements} statement(s) read · ${p.facts} gate(s) kept (${p.relations} relation(s), ${p.quantities} figure(s) or limit(s))` +
     `${p.complete ? ', none left out' : ', the rest left out to fit (by tier, by how they join the circuit, by identity; never by how often they were read)'} · ` +
     `running it maps its wires conformally and reads ${p.derived} more fact(s) off the geometry (${p.conformal_tests} inner product(s), ${p.conflicts} negated gate(s) contradicted) · ` +
-    `${p.entities} entit(ies) · ${p.sources} source(s), each the SHA-1 of the text an ingest read · digest <code>${esc(p.digest.slice(0, 16))}</code>${info.trust === 'unsigned' ? '' : ` · ${esc(info.trust)}`}</p>` +
-    '<p><small>It holds no words of the text: only the entities\' names, the facts as gates on their wires and the sources\' SHA-1s.</small></p>';
+    `${p.entities} entit(ies) · digest <code>${esc(p.digest.slice(0, 16))}</code>${info.trust === 'unsigned' ? '' : ` · ${esc(info.trust)}`}</p>` +
+    '<p><small>It holds no words of the text and no reference to it: only the entities\' names and the facts as gates on their wires, in an order of its own.</small></p>';
   if (p) {
     try {
       const es = await store.entities({ limit: 12 });
-      if (es.entities.length) html += '<h4>Entities, in the order the text first names them</h4><table><tr><th>Wire</th><th>Entity</th><th>Type</th><th>Gates</th><th></th></tr>' + es.entities.map(e =>
+      if (es.entities.length) html += '<h4>Entities, in the order the circuit first uses them</h4><table><tr><th>Wire</th><th>Entity</th><th>Type</th><th>Gates</th><th></th></tr>' + es.entities.map(e =>
         `<tr><td>e${e.wire}</td><td>${esc(e.entity)}</td><td>${esc(e.type)}</td><td>${e.facts}</td><td><button class="chip stask" data-e="${esc(e.entity)}">Ask</button></td></tr>`).join('') + '</table>' +
         (es.total > es.entities.length ? `<small>${es.total - es.entities.length} more entit(ies).</small>` : '');
     } catch (e) { html += `<p class="warn">${esc(e.message)}</p>`; }
@@ -1553,7 +1553,7 @@ async function ingestDocs(docs, { reserve = kSpaceReserve, ...opts } = {}) {
     out.innerHTML = `<p class="ok"><b>Ingested ${r.documents} document(s)</b> · ${mb(r.bytes)} in ${r.parts} part(s) · at most ${kib(r.peak_held)} of text held at once · ` +
       `${r.commits} version(s) of the program written · ${ms} ms</p>` +
       `<p>The meaning program of <b>${esc(r.branch || 'main')}</b> is now <b>${kib(P.bytes)}</b> for <b>${kib(P.text_bytes)}</b> of text read (${ratioText(P)}): ` +
-      `${P.facts} fact(s) about ${P.entities} entit(ies) from ${P.sources} source(s). Ask it in <a href="#s-store">Store</a>.</p>`;
+      `${P.facts} fact(s) about ${P.entities} entit(ies) from ${P.documents} document(s). Ask it in <a href="#s-store">Store</a>.</p>`;
     $('status').textContent = `Ingested ${r.documents} document(s) in ${r.parts} part(s).`;
     return r;
   } catch (e) {
@@ -1807,7 +1807,7 @@ function progPanel() {
       if (!v.ok) { $('prog-out').innerHTML = `<p class="warn">Refused: ${esc(v.problem)}</p>`; return; }
       const s = await store.program('inspect', data), t = await store.program('disasm', data);
       $('prog-out').innerHTML = `<p class="ok"><b>Verified</b> <small>${esc(f.name)}: ${kib(s.bytes)} for ${kib(s.text_bytes)} of text read (${ratioText(s)}); ` +
-        `${s.facts} fact(s), ${s.entities} entit(ies), ${s.sources} source(s); ${esc(v.trust)}</small></p>` +
+        `${s.facts} fact(s), ${s.entities} entit(ies), ${s.documents} document(s); ${esc(v.trust)}</small></p>` +
         disasmHtml(t, '24em');
     } catch (x) { $('prog-out').innerHTML = `<p class="warn">Refused: ${esc(x.message)}</p>`; }
   };

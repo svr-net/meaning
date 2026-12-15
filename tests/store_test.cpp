@@ -313,7 +313,7 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   OK(re(dis, "^; synaptic-sketch \\(format 12\\)"), dis.substr(0, 200));
   OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
   OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
-  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: the subject's ball in the object's; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
+  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's ball in the object's, a kind's point in it; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
   OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
   OK(dis.find("support") == std::string::npos && dis.find(" RY ") == std::string::npos, "no support, no rotation from a count");
@@ -358,13 +358,13 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   rm(d);
 }
 
-TEST("spec: grammar is not meaning: the same facts in other words, voice, number, determiners and order give the same gates and the same facts read off them; no name carries a word class; no gate says how it was worded") {
+TEST("spec: grammar is not meaning: the same facts in other words, voice, number, determiners and order give the same gates and the same facts read off them; no name carries a word class, each names one individual or a kind; no gate says how it was worded") {
   const std::string d = tmp("meaning-grammar-");
   OK(open(d), err());
   const std::string a = "A poodle is a type of dog.\nA dog is a type of mammal.\nMontmartre is located in Paris.\nParis is located in France.\n"
                         "Gustave Eiffel designed the Eiffel Tower.\nPlants absorb water.\nInsulin regulates blood sugar.\n";
   const std::string b = "Blood sugar is regulated by insulin.\nWater is absorbed by plants.\nThe Eiffel Tower was designed by Gustave Eiffel.\n"
-                        "Paris is located in France.\nMontmartre is located in Paris.\nThe dog is a kind of mammal.\nPoodles are dogs.\n";
+                        "Paris is located in France.\nMontmartre is located in Paris.\nDogs are a kind of mammal.\nPoodles are dogs.\n";
   OK(!is_err(put("facts", a)));
   OK(!is_err(put("facts", b, "other")));
   struct M { std::set<std::string> facts; size_t classes = 0, names = 0, worded = 0; std::string bad; };
@@ -375,14 +375,19 @@ TEST("spec: grammar is not meaning: the same facts in other words, voice, number
     if (!sk::read(w, p, why)) { m.bad = why; return m; }
     for (size_t i = 0; i < p.facts.size(); i++) m.facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
     for (auto& c : p.conflicts) m.facts.insert("conflict: " + sk::render(p.names, p.facts[c.first].s));
-    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named")), concept = (uint8_t)(sk::T_ENTITY + sk::vocab_code("concept"));
-    // a name is an entity, or what the analyzer says it is (a place, a person, ...): never a proper or a common noun
-    for (size_t i = 0; i < p.names.size(); i++) { m.names++; m.classes += p.types[i] == named || p.types[i] == concept; }
-    for (const char* n : {"poodle", "dog", "mammal", "plant", "water"}) {
+    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named"));
+    // a name names one individual (an entity, or what the analyzer says it is: a place, a person, ...) or a kind of thing:
+    // never a proper or a common noun
+    for (size_t i = 0; i < p.names.size(); i++) { m.names++; m.classes += p.types[i] == named; }
+    auto type_of = [&](const char* n) {
       size_t i = 0;
       while (i < p.names.size() && p.names[i] != n) i++;
-      if (i == p.names.size() || p.type_of((uint32_t)i) != "entity") m.bad += std::string(n) + " ";
-    }
+      return i == p.names.size() ? std::string("(none)") : p.type_of((uint32_t)i);
+    };
+    for (const char* n : {"poodle", "dog", "mammal", "plant", "water", "insulin", "blood sugar"})
+      if (type_of(n) != "kind") m.bad += std::string(n) + " is " + type_of(n) + "; ";
+    for (const char* n : {"Paris", "France", "Montmartre", "Gustave Eiffel", "Eiffel Tower"})
+      if (type_of(n) == "kind" || type_of(n) == "(none)") m.bad += std::string(n) + " is " + type_of(n) + "; ";
     const std::string dis = sk::disasm(p);
     for (size_t at = 0; (at = dis.find("\nGATE ", at)) != std::string::npos; at++) {
       const std::string line = dis.substr(at + 1, dis.find('\n', at + 1) - at - 1);
@@ -397,10 +402,44 @@ TEST("spec: grammar is not meaning: the same facts in other words, voice, number
   for (auto& f : y.facts) ys += f + "; ";
   OK(x.facts == y.facts, xs + " || " + ys);
   OK(x.facts.count("derived: claim (observed): poodle is_a mammal") == 1, xs);  // "a type of" and "are" state one is_a: both chain
-  OK(x.facts.count("derived: claim (observed): montmartre located_in France") == 1, xs);
+  OK(x.facts.count("derived: claim (observed): Montmartre located_in France") == 1, xs);
   EQN(x.classes + y.classes, 0);
   EQN(x.worded + y.worded, 0);
   printf("# grammar: %zu facts (stored and read off the geometry), the same from both wordings; %zu names, none with a word class\n", x.facts.size(), x.names);
+  close();
+  rm(d);
+}
+
+TEST("spec: a name names one individual or a kind of thing, never both; what is said of one particular thing the text does not name (\"the city\") is not said of the kind; a kind lies within a kind, an individual is one of its kind") {
+  const std::string d = tmp("meaning-kinds-");
+  OK(open(d), err());
+  OK(!is_err(put("kinds", "Mumbai is a city in India.\nA city is a settlement.\nThe city was an important trading centre.\n"
+                          "Tim Cook leads Apple.\nAn apple is a fruit.\nA fruit is a kind of food.\n"
+                          "The meeting was a perfect pandemonium.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::set<std::string> facts;
+  for (size_t i = 0; i < p.facts.size(); i++) facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
+  std::string fs;
+  for (auto& f : facts) fs += f + "; ";
+  // the kinds: a city within a settlement, an apple within a fruit within a food
+  OK(facts.count("claim (observed): city is_a settlement") == 1 && facts.count("derived: claim (observed): apple is_a food") == 1, fs);
+  // an individual is one of its kind: Mumbai is a settlement too, and nothing lies within Mumbai in KIND
+  OK(facts.count("derived: claim (observed): Mumbai is_a settlement") == 1, fs);
+  // Apple the company and an apple are two things: nothing said of the fruit is said of the company
+  size_t apples = 0, apple_kind = 0;
+  for (uint32_t i = 0; i < p.names.size(); i++)
+    if (lower(p.names[i]) == "apple") { apples++; apple_kind += p.type_of(i) == "kind"; }
+  EQN(apples, 2, fs);
+  EQN(apple_kind, 1, fs);
+  OK(fs.find("Apple is_a") == std::string::npos, fs);
+  // one particular city, one particular meeting, which the text does not name: no fact of the kind
+  OK(fs.find("trading centre") == std::string::npos && fs.find("pandemonium") == std::string::npos, fs);
+  const J mu = ask("Mumbai");
+  OK(S(mu, "type") != "kind", js(mu));
+  OK(S(ask("apple"), "type") != "kind", js(ask("apple")));  // a name asked for is the individual's first, then the kind's
+  printf("# kinds: %zu facts; Apple and apple two wires; no fact of \"the city\" or \"the meeting\"\n", facts.size());
   close();
   rm(d);
 }

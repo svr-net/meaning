@@ -3,9 +3,16 @@
 //
 //   std::vector<pr::Fact> pr::extract(text)   the facts of a text (UTF-8), each with the span of the sentence it was read from
 //
-// A name is an entity's name as written (a run of capitalized words: "Marie Curie", "University of Chicago") or a concept's name
-// (the head noun of a noun phrase with at most two noun or adjective modifiers before it, lowercased, its head singular:
-// "light energy", "red blood cell"); a name is at most 5 words and never a clause. The relations (kRels) are a closed schema:
+// A name names one individual (a run of capitalized words: "Marie Curie", "University of Chicago") or a kind of thing (the head
+// noun of a noun phrase with at most two noun or adjective modifiers before it, lowercased, its head singular: "light energy",
+// "red blood cell"); a name is at most 5 words and never a clause. Which of the two it names is meaning, and is handed on
+// (Arg.kind_name): Bill the person and a bill are two things. How the reader tells (a capital letter, a determiner) is grammar,
+// and is not: a word that starts a sentence is a name when the text writes it capitalized elsewhere and never in lower case, or
+// when the relation holds of individuals ("Montmartre is located in Paris"). A noun phrase with "the" ("the city", "the
+// meeting") refers to one particular thing the text does not name: what is said of it is not said of the kind, so it gives no
+// fact, unless the phrase says what something is ("Mumbai is the largest city in India"). A kind's name said with a qualifier
+// or a quantifier ("great leaders", "most cancers") names some of its things, not the kind: as a subject it gives no fact. A
+// sentence that says how often ("sometimes", "usually") states what may be so (hedged). The relations (kRels) are a closed schema:
 // the verbs and relational nouns of the lexicon below map onto them ("founded", "established" and "set up" are all founded;
 // "X is the capital of Y" is capital_of), so the facts keep no word of the source but its names.
 //
@@ -94,8 +101,13 @@ enum : uint8_t { N_CONCEPT = 0, N_PROPER = 1 };
 struct Arg {
   uint8_t kind = A_NONE;
   std::string name;   // A_NAME
-  uint8_t ntype = N_CONCEPT;  // A_NAME: the reader's own (a capitalised name or a common noun): grammar, used while reading,
-                              // never handed on (pr::encode writes the name only)
+  uint8_t ntype = N_CONCEPT;  // A_NAME: the reader's own (a capitalised name or a common noun): grammar, used while reading
+  bool kind_name = false;     // A_NAME: the name names a kind of thing, not one individual: meaning, handed on
+  bool particular = false;    // A_NAME, the reader's own: one thing the text refers to ("the city") but does not name
+  bool ambiguous = false;     // A_NAME, the reader's own: a sentence's first word, which may be a name or a kind's word
+  bool narrowed = false;      // A_NAME, the reader's own: a kind's name said with a qualifier or a quantifier it drops ("great
+                              // leaders", "most cancers"): some things of the kind, not the kind
+  std::string as_written;     // A_NAME, the reader's own, when ambiguous: the word as written (its name, if it is one)
   double value = 0;   // A_VALUE: value, unit, attribute
   uint8_t unit = 0, attr = 0;
   int32_t year = 0;   // A_DATE (or a fact's date): year (negative: BCE), month, day (0: not said)
@@ -582,7 +594,14 @@ struct NP {
   std::string name, head, det;  // det: the first determiner ("a", "the", "these", ...), "" for none
   uint8_t ntype = N_CONCEPT;
   bool pron = false, vague = false, plural = false, qual = false, adjlike = false, adj = false;  // adj: the head is an adjective
+  bool ambiguous = false;  // a sentence's first word alone, capitalized, which the text writes nowhere else: a name or a kind's word
+  std::string as_written;  // when ambiguous: the word as written
 };
+// What the text being read writes capitalized inside a sentence, and what in lower case: whether a word that starts a sentence
+// is a name ("Hardy was a child prodigy", when the text says "Hardy" elsewhere and never "hardy"). Set by extract() for the
+// text it reads (one per thread).
+struct Caps { std::unordered_set<std::string> upper, lower; };
+thread_local const Caps* t_caps = nullptr;
 // Heads that name nothing on their own, with or without modifiers ("a wonderful addition", "a critical feature").
 const char* const kWeakHeads[] = {"addition", "feature", "gift", "indication", "foundation", "responsibility", "couple", "way", "thing",
                                   "lot", "deal", "matter", "issue", "question", "aspect", "reason", "option", "choice", "chance",
@@ -740,7 +759,14 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   while (pa < np.b && !ts[pa].cap) pa++;
   const int nproper = np.b - pa;
   const bool sentence_first = pa == 0 || (ts[pa - 1].t == T_PUNCT && (ts[pa - 1].w == "\"" || ts[pa - 1].w == "(" || ts[pa - 1].w == ":"));
-  if (nproper >= 1 && !(nproper == 1 && sentence_first)) {
+  bool named_elsewhere = false, unknown_first = false;
+  if (nproper == 1 && sentence_first) {
+    const std::string& lo = ts[pa].lo;
+    const bool up = t_caps && t_caps->upper.count(lo), low = t_caps && t_caps->lower.count(lo);
+    named_elsewhere = up && !low;
+    unknown_first = !up && !low;
+  }
+  if (nproper >= 1 && (!(nproper == 1 && sentence_first) || named_elsewhere)) {
     // more than one capitalized word right before a lowercase head is a heading run into a sentence: no name
     int from = std::max(pa, np.b - 5);
     std::string n;
@@ -774,6 +800,8 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
     np.name = n;
     np.head = ws.back();
     np.ntype = N_CONCEPT;
+    np.ambiguous = unknown_first && ws.size() == 1 && np.det.empty() && !np.plural;
+    if (np.ambiguous) np.as_written = ts[np.b - 1].w;
     np.adjlike = adj_like(np.head);
     np.adj = adjectives().count(np.head) > 0;
     np.vague = kLex.vague.count(np.head) > 0 || weak_heads().count(np.head) > 0 || np.head.size() < 2 || np.adj;
@@ -958,6 +986,12 @@ class Reader {
     std::vector<Tok> ts = tokenize(st);
     if (ts.size() < 3 || ts.size() > 80) { prev_ = Arg(); return; }
     sa_ = s;
+    // "sometimes", "often", "usually": not always, so what the sentence states may be so (hedged), not is
+    freq_ = false;
+    for (const Tok& t : ts)
+      if (t.lo == "sometimes" || t.lo == "often" || t.lo == "usually" || t.lo == "occasionally" || t.lo == "rarely" || t.lo == "seldom" ||
+          t.lo == "frequently" || t.lo == "typically" || t.lo == "generally" || t.lo == "mostly" || t.lo == "partly" || t.lo == "partially")
+        freq_ = true;
     // a leading "If/Unless ..." clause is a condition: no fact
     if (ts[0].lo == "if" || ts[0].lo == "unless" || ts[0].lo == "suppose" || ts[0].lo == "imagine" || ts[0].lo == "when" ||
         ts[0].lo == "although" || ts[0].lo == "while" || ts[0].lo == "because" || ts[0].lo == "whether") { prev_ = Arg(); return; }
@@ -977,24 +1011,52 @@ class Reader {
   std::vector<Fact>& out_;
   Arg prev_, cur_;
   Sent sa_{};
+  bool freq_ = false;  // the sentence says how often ("sometimes", "usually"): hedged
 
   static Arg name_arg(const NP& np) {
     Arg a;
     if (np.a < 0 || np.name.empty()) return a;
     a.kind = A_NAME; a.name = np.name; a.ntype = np.ntype;
+    a.kind_name = np.ntype == N_CONCEPT;
+    a.particular = np.ntype == N_CONCEPT && np.det == "the";
+    a.ambiguous = np.ambiguous;
+    a.as_written = np.as_written;
+    a.narrowed = np.ntype == N_CONCEPT && (np.qual || np.det == "most" || np.det == "many" || np.det == "some" || np.det == "certain" ||
+                                           np.det == "various" || np.det == "numerous" || np.det == "few" || np.det == "several");
     // a possessive ("the world's"): the name is of the owner, not of what the phrase names
     const char last = np.name.back();
     if (last == '\'' || (np.name.size() >= 3 && np.name.compare(np.name.size() - 3, 3, "\xE2\x80\x99") == 0)) return Arg();
     return a;
   }
-  void emit(const Arg& s, uint16_t rel, const Arg& o, bool neg, bool hedged, int32_t when, uint32_t count = 0) {
-    if (s.kind != A_NAME || rel == R_NONE || o.kind == A_NONE) return;
-    if (o.kind == A_NAME && lower(o.name) == lower(s.name)) return;
-    if (needs_proper(rel) && s.ntype != N_PROPER && !(o.kind == A_NAME && o.ntype == N_PROPER)) return;
+  void emit(const Arg& s0, uint16_t rel, const Arg& o, bool neg, bool hedged, int32_t when, uint32_t count = 0) {
+    if (s0.kind != A_NAME || rel == R_NONE || o.kind == A_NONE) return;
+    if (o.kind == A_NAME && lower(o.name) == lower(s0.name)) return;
+    // one particular thing the text does not name ("the city was a trading centre"): nothing is said of the kind
+    if (s0.particular || (o.kind == A_NAME && o.particular)) return;
+    // some things of a kind ("great leaders are conduits", "most cancers are carcinomas"): nothing is said of the kind (what
+    // is said of a kind's things holds of the things of any kind within it, so an object may drop its qualifiers: "Mumbai is
+    // the largest city" is_a city)
+    if (s0.kind_name && s0.narrowed) return;
+    Arg s = s0;
+    // a sentence's first word that the text writes nowhere else ("Hardy", "Mumbai", "Science"): a name or a kind's word. In a
+    // relation that holds of individuals, with another individual ("Montmartre is located in Paris"), it is a name. Said to
+    // be a kind of thing ("Hardy was a child prodigy", "Science is a model"), it is read as one thing of that kind: what the
+    // kind is it is too, and nothing is read as lying within it
+    if (s.ambiguous && !s.as_written.empty() && (rel == R_IS_A || (needs_proper(rel) && o.kind == A_NAME && o.ntype == N_PROPER))) {
+      s.kind_name = false; s.ntype = N_PROPER; s.name = s.as_written;
+    }
+    Arg ob = o;
+    // the same at the other end ("Apple was founded by Steve Jobs": the sentence's first word is the fact's object)
+    if (ob.kind == A_NAME && ob.ambiguous && !ob.as_written.empty() && needs_proper(rel) && s.ntype == N_PROPER && !s0.ambiguous) {
+      ob.kind_name = false; ob.ntype = N_PROPER; ob.name = ob.as_written;
+    }
+    // relations of individuals; "is among" (member_of) is also read of kinds ("symptoms include fever")
+    if (needs_proper(rel) && !(rel == R_MEMBER_OF && s.kind_name && ob.kind == A_NAME && ob.kind_name) && s.ntype != N_PROPER &&
+        !(ob.kind == A_NAME && ob.ntype == N_PROPER)) return;
     if ((rel == R_LOCATED_IN || rel == R_CAPITAL_OF || rel == R_FLOWS_INTO || rel == R_BORDERS || rel == R_SAME_AS || rel == R_SEAT_OF) &&
-        !(o.kind == A_NAME && o.ntype == N_PROPER)) return;
+        !(ob.kind == A_NAME && ob.ntype == N_PROPER)) return;
     Fact f;
-    f.s = s; f.rel = rel; f.o = o; f.neg = neg; f.hedged = hedged; f.year = when; f.count = count;
+    f.s = s; f.rel = rel; f.o = ob; f.neg = neg; f.hedged = hedged || freq_; f.year = when; f.count = count;
     f.off = sa_.a; f.len = sa_.b - sa_.a; f.line = sa_.line;
     out_.push_back(std::move(f));
   }
@@ -1213,9 +1275,12 @@ class Reader {
     if (snp.ntype == N_CONCEPT && snp.plural != o.plural && !one_of && !(o.det == "a" || o.det == "an")) return;
     // "Plants are complex organisms", "Laws are vehicles": said of a kind, but as often a figure of speech as a taxonomy
     // (measured on FineWeb-Edu, chains through them were mostly wrong), so not marked a kind's statement: only "a type of" is.
-    emit(s, R_IS_A, name_arg(o), neg, hedged, when);
+    // the complement says what the subject is ("Mumbai is the largest city in India"): it refers to no particular thing
+    Arg oa = name_arg(o);
+    oa.particular = false;
+    emit(s, R_IS_A, oa, neg, hedged, when);
     // "a city in Missouri", "a river in Africa": located_in
-    if (k + 1 < end && (ts[k].lo == "in" || ts[k].lo == "on") && s.ntype == N_PROPER && place_head(o.head)) {
+    if (k + 1 < end && (ts[k].lo == "in" || ts[k].lo == "on") && (s.ntype == N_PROPER || s.ambiguous) && place_head(o.head)) {
       NP pl = noun_phrase(ts, k + 1, end);
       // "the U.S. state of Missouri": the place is after "of"
       if (pl.a >= 0 && pl.b + 1 < end && ts[pl.b].lo == "of") { NP p2 = noun_phrase(ts, pl.b + 1, end); if (p2.a >= 0 && p2.ntype == N_PROPER) pl = p2; }
@@ -1327,15 +1392,13 @@ class Reader {
       if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
       if ((rel == R_CAUSES || rel == R_PREVENTS) && o.b < end && ts[o.b].t == T_TO) continue;  // "causes the oil to pass"
       const Arg oa = name_arg(o);
-      // "Symptoms include fever": fever is a symptom
-      if (lemma == "include" && snp.ntype == N_CONCEPT && (snp.plural || g.form == F_BASE)) {
-        if (o.ntype == N_CONCEPT || o.ntype == N_PROPER) emit(oa, R_IS_A, s, neg, hedged, w2);
-        continue;
-      }
-      // "X includes Y", "Y belongs to X": Y is among X (a kind, a part or a member: the words do not say which, so the reader
-      // states only that); "X owns Y": a possession
+      // "X includes Y", "Ys include Z", "Y belongs to X": Y is among X (a kind, a part or a member: "symptoms include fever",
+      // "meetings include refreshments"; the words do not say which, so the reader states only that); "X owns Y": a possession
       if (lemma == "include") { if (rev) emit(s, R_MEMBER_OF, oa, neg, hedged, w2); else emit(oa, R_MEMBER_OF, s, neg, hedged, w2); continue; }
       if (lemma == "belong") { if (rev) emit(oa, R_MEMBER_OF, s, neg, hedged, w2); else emit(s, R_MEMBER_OF, oa, neg, hedged, w2); continue; }
+      // "X became Y" states a change: one thing came to be one of a kind ("Ford became a company"); of a kind it says what
+      // some of its things turn into ("a star becomes a supernova", "the tadpole becomes a frog"), not what the kind is
+      if (lemma == "become" && s.kind_name && !s.ambiguous) continue;
       if (rev) emit(oa, rel, s, neg, hedged, w2); else emit(s, rel, oa, neg, hedged, w2);
     }
     // "converts A into B": B is produced
@@ -1347,9 +1410,33 @@ class Reader {
 };
 
 std::vector<Fact> extract(const std::string& text) {
+  // which words the text writes capitalized inside a sentence, and which in lower case
+  Caps caps;
+  {
+    bool start = true;
+    size_t i = 0;
+    while (i < text.size()) {
+      const unsigned char c = (unsigned char)text[i];
+      if (isalpha(c)) {
+        size_t j = i;
+        while (j < text.size() && (isalnum((unsigned char)text[j]) || text[j] == '-' || text[j] == '\'')) j++;
+        if (!start && j - i >= 2 && j - i <= 40) {
+          std::string w = lower(text.substr(i, j - i));
+          (isupper(c) ? caps.upper : caps.lower).insert(std::move(w));
+        }
+        start = false;
+        i = j;
+        continue;
+      }
+      if (c == '.' || c == '!' || c == '?' || c == '\n' || c == ':' || c == '"' || c == '(') start = true;
+      i++;
+    }
+  }
+  t_caps = &caps;
   std::vector<Fact> out;
   Reader rd(out);
   for (const Sent& s : sentences(text)) rd.sentence(text, s);
+  t_caps = nullptr;
   return out;
 }
 
@@ -1390,14 +1477,14 @@ uint64_t zz(int64_t v) { return (uint64_t)((v << 1) ^ (v >> 63)); }
 int64_t unzz(uint64_t v) { return (int64_t)(v >> 1) ^ -(int64_t)(v & 1); }
 void put_arg(std::string& o, const Arg& a) {
   o += (char)a.kind;
-  if (a.kind == A_NAME) put_s(o, a.name);  // the name only: its word class is the reader's
+  if (a.kind == A_NAME) { o += (char)(a.kind_name ? 1 : 0); put_s(o, a.name); }  // whether it names a kind; how the reader told is its own
   else if (a.kind == A_VALUE) { char b[8]; memcpy(b, &a.value, 8); o.append(b, 8); o += (char)a.unit; o += (char)a.attr; }
   else if (a.kind == A_DATE) { put_u(o, zz(a.year)); o += (char)a.month; o += (char)a.day; }
 }
 bool get_arg(const std::string& s, size_t& i, Arg& a) {
   if (i >= s.size()) return false;
   a.kind = (uint8_t)s[i++];
-  if (a.kind == A_NAME) a.name = get_s(s, i);
+  if (a.kind == A_NAME) { if (i >= s.size()) return false; a.kind_name = s[i++] == 1; a.name = get_s(s, i); }
   else if (a.kind == A_VALUE) { if (i + 10 > s.size()) return false; memcpy(&a.value, s.data() + i, 8); i += 8; a.unit = (uint8_t)s[i++]; a.attr = (uint8_t)s[i++]; }
   else if (a.kind == A_DATE) { a.year = (int32_t)unzz(get_u(s, i)); if (i + 2 > s.size()) return false; a.month = (uint8_t)s[i++]; a.day = (uint8_t)s[i++]; }
   return true;
