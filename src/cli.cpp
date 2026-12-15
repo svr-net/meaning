@@ -26,7 +26,8 @@
 //                              (FineWeb-Edu's /rows or /filter) and each row's text a document
 //     info                     the branch's program: its summary (bytes, text bytes, ratio, facts, entities, sources), trust
 //     verify                   its program checked whole: header, digest, structure, signature; exit 1 unless it holds
-//     ask NAME [--limit N]     the facts about an entity, ranked by the QPU from their support
+//     ask NAME [--limit N]     what the program holds about an entity: its gates in text order, what its geometry gives
+//                              (where it lies, what it is, what lies in it), the entities its gates connect it to
 //     path A B | entities [N] | disasm
 //     run OP [ARG...] [--ref REF]...   the reasoner run on the branch's program (its knowledge expanded from the typed
 //                              statements, no text): any op that reads knowledge (conflicts, supersessions, rule_violations,
@@ -439,7 +440,7 @@ int locate(const sk::Program& p, const std::string& fact, bool rows, const std::
   if (fi >= p.facts.size()) { err = "no fact " + fact + " (the program has " + std::to_string(p.facts.size()) + ")"; return 1; }
   if (inputs.empty()) { err = "locate takes the sources to look in"; return 2; }
   const sk::PFact& f = p.facts[fi];
-  if (f.derived) { err = "fact " + fact + " is derived by the program's rules: it has no source of its own (its premises have)"; return 1; }
+  if (f.derived) { err = "fact " + fact + " is read off the program's geometry: it has no source of its own (the gates it was read through have)"; return 1; }
   stream::Options o;
   if (p.t.part_size) o.max_segment = (size_t)p.t.part_size;
   o.skip = [](const std::string&, const std::string&) { return true; };  // nothing is analysed
@@ -450,7 +451,7 @@ int locate(const sk::Program& p, const std::string& fact, bool rows, const std::
   in.finish();
   if (!bad.empty()) { err = bad; return 1; }
   const bool ok = lc.sha1_ok() && lc.words.size() == f.len;
-  out = "{\"fact\":" + sk::fact_json(p, f, f.prob) + ",\"sha1_matches\":" + (lc.sha1_ok() ? "true" : "false") + ",\"read\":" + std::to_string(lc.at) +
+  out = "{\"fact\":" + sk::fact_json(p, f) + ",\"sha1_matches\":" + (lc.sha1_ok() ? "true" : "false") + ",\"read\":" + std::to_string(lc.at) +
         ",\"part\":" + (lc.part_ref.empty() ? std::string("null") : jquote(lc.part_ref)) + ",\"words\":" + (ok ? jquote(lc.words) : std::string("null")) + "}\n";
   if (!ok) err = lc.sha1_ok() ? "the span is not in the inputs" : "the inputs are not the fact's source (SHA-1 " + sk::hexs(p.srcs[f.src].sha1) + ", " + std::to_string(p.srcs[f.src].bytes) + " bytes)";
   return ok ? 0 : 1;

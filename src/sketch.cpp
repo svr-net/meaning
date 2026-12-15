@@ -1,66 +1,75 @@
-// The meaning program: a corpus's meaning in a thousandth of its bytes, as one .synprog of QPU circuits (format 10, profile 3
-// "synaptic-sketch"), compiled ahead so a reader loads it and runs it.
+// The meaning program: a corpus's meaning in a thousandth of its bytes, as one .synprog of QPU circuits (format 11, profile 3
+// "synaptic-sketch"), compiled ahead so a reader loads it and runs it. It is a text circuit in the manner of DisCoCirc
+// (Coecke 2019; Laakkonen, Meichanetzidis and Coecke 2024): every entity the text names is a wire, every relation the text
+// states between two of them is a gate on their two wires, and the gates follow one another in the order the text states
+// them. Nothing in it is learned or counted: a gate is fixed by its relation's code and the reader's flags, never by data.
 //
-// What it keeps. Two readers feed it. The prose reader (src/prose.cpp) reads each sentence as facts: a relation between two
-// names (is_a, part_of, located_in, capital_of, born_in, ...), negated or hedged as the sentence says, a definite description
-// ("the king") marked as one, a taxonomy ("X is a type of Y") marked as a kind's statement, what "includes", "belongs to" or
-// "owns" names marked as weak. The analyzer reads each statement as a typed fact: its section, modality, negation, status,
-// confidence, the entities it names, every figure it states (value, unit, comparator, attribute, statistic), its relations,
-// scope, people, standards, budget, trade-off and evidence. Every closed value is a code of the engine's compiled-in vocabulary
-// (kVocab, units()); entities, regions, clients, dates, workspaces and standards are names. No text is kept: no words, no word
-// codes, no sentence or wording hashes.
+// What it keeps. Two deterministic readers feed it. The prose reader (src/prose.cpp) reads each sentence as facts: a relation
+// between two names (is_a, part_of, located_in, capital_of, born_in, ...), negated or hedged as the sentence says, a definite
+// description ("the king") marked as one, a taxonomy ("X is a type of Y") marked as a kind's statement, what "includes",
+// "belongs to" or "owns" names marked as weak. The analyzer reads each statement as a typed fact: its section, modality,
+// negation, status, confidence, the entities it names, every figure it states (value, unit, comparator, attribute, statistic),
+// its relations, scope, people, standards, budget, trade-off and evidence. Every closed value is a code of the engine's
+// compiled-in vocabulary (kVocab, units()); entities, regions, clients, dates, workspaces and standards are names. No text is
+// kept: no words, no word codes, no sentence or wording hashes.
 //
-// Identity and support. Two statements with the same fields are one fact. Facts are counted in a bounded table (heavy hitters:
-// a fact first seen when the table is full enters with the table's floor as its count and as its error, so a fact seen more
-// often than the floor is never lost); the table grows with the text read, up to a fixed number of facts, so memory is bounded
-// however much is read. When the program is written, facts are chosen by tier (the prose reader's relations first, then the
-// analyzer's relations and figures, then its other typed facts, then mentions), then support, as many as fit in the text's
-// bytes / ratio (1000 by default; never under 4 KiB). A plain row fact (not negated, hedged or marked) that the program's
-// rules derive, in one step, from facts kept before it with at least its probability is not written: running gives it back.
+// Identity, not frequency. Two statements with the same fields are one gate: a statement read again is the gate already held
+// (it keeps where it was first read, and the versions that state it); nothing is counted. Memory is bounded: the writer holds
+// at most a fixed number of gates (more as more text is read, up to a ceiling); past twice that it keeps the ones that go
+// first in the program's order and lets the others go. The program's order is structural and fixed: by tier (the prose
+// reader's relations, then the analyzer's relations and figures, then its other typed facts, then mentions), then by how the
+// gate joins the circuit (first a relation whose subject or object is an end of another gate of the same conformal space,
+// then one that shares a wire with another gate, then an island: each "is another gate there", never "how many"), then by
+// identity (the fact's 64-bit key, which no count or frequency enters). As many as fit in the text's bytes / ratio (1000 by
+// default; never under 4 KiB) are written, in the order the text states them. A plain relation that the geometry of the
+// gates before it in the program's order already gives is not written: running the program gives it back.
 //
-// Expansion. The program carries its rules as QPU circuits (kRuleDefs): a chain rule r(x,y) ∧ s(y,z) → t(x,z) is a Toffoli
-// (H on the conclusion's qubit, a controlled phase of π over the three, H), a one-premise rule a CX, the merge of two
-// derivations of one fact an OR (X X Toffoli X). Reading a program runs them (run_program): forward chaining, semi-naive,
-// three rounds, over the facts stored as template rows that are neither negated, definite descriptions nor weak; each
-// premise is prepared on its qubit with RY so that P(1) is its probability (1 − 0.5^support, halved when hedged), the rule's
-// circuit runs on the QPU simulator (src/qpu.cpp), and the conclusion's qubit gives the derived fact's probability. A fact
-// derived twice is merged through the OR circuit; one under 0.25 is dropped. Each derived fact keeps its rule and premises.
+// Expansion, by conformal maps. Each relation that has a conformal meaning (kGateDefs, written in the geometry column) is a
+// map in conformal geometric algebra: the object's wire carries a ball (a CGA dual sphere c + e0 + (c^2 - r^2)/2 einf) in one
+// of two spaces (PLACE, KIND), and the gate applies a fixed versor to it, a translator by half the parent's radius along an
+// axis of the subject's own and a dilator by 1/4, T·D, taking the object's ball onto a ball inside it (the subject's region:
+// a proper name in PLACE, a kind in KIND) or onto a point in it (a mark: a person born in a place, a thing found in one).
+// The versor is fixed by the relation's code, never by data; coordinates are exact dyadic integers (units of 2^-58, inner
+// products in 128 bits). Running the program (run_program) applies the gates in the order the text states them and reads
+// what holds off the geometry: x relates to every ball its ball or point lies in, tested by the conformal inner product
+// (2 s_a·s_b = r_a^2 + r_b^2 - |c_a - c_b|^2 >= 2 r_a r_b, r_a <= r_b), exact (it holds or it does not: no probability, no
+// threshold). A hedged gate gives a hedged point and what it gives is hedged; a negated, definite or weak gate places
+// nothing, and a negated gate whose positive the geometry gives is a contradiction. Each derived fact keeps the gates it was
+// read through.
 //
 // Versions and provenance. One ingest session reads one source: its SHA-1 and byte length are of every byte of text the
 // session read, in order. Each document put is a version (a global sequence number, its time, the date it applies from, its
 // context and workspace, and where its text starts in the session's source); a document is named by the first 8 bytes of
-// its ref's SHA-1, never by the ref. A fact keeps where it was first read (its source, the sentence's offset and length in
-// it, and its line when it was read in a named document) and its witnesses: for up to two documents, the first and the last
-// version it was stated in. Streaming the source again and checking its SHA-1 cuts each stored fact's sentence (locate).
+// its ref's SHA-1, never by the ref. A gate keeps where it was first read (its source, the sentence's offset and length in it,
+// and its line when it was read in a named document) and its witnesses: for up to two documents, the first and the last
+// version it was stated in. Streaming the source again and checking its SHA-1 cuts each stored gate's sentence (locate).
 //
 // Wire format (little endian)
-//   header   "SYNP", 10, profile 3, flags (1: deflate; 2: signed), 0, CRC-32 of those 8
+//   header   "SYNP", 11, profile 3, flags (1: deflate; 2: signed), 0, CRC-32 of those 8
 //   frame    body length, payload length (LEB128), the payload (the body, DEFLATE when flag 1), the SHA-256 of every byte
 //            before it; when signed, then the signer's Ed25519 public key (32 bytes) and its signature of that digest (64)
-//   body     totals (LEB128: text bytes, documents, parts, statements, facts observed, the table's floor, the highest support
-//            left out to fit the budget, the analyzer version, the part size, versions put, then the counts of template rows,
-//            typed facts, names, sources, versions, documents), the ingest chain (SHA-256 folded over every part's SHA-1 in
-//            the order read), the previous program's digest (zero for the first), then the columns, each its length then
-//            its bytes:
-//              names    names, NUL separated (entities most supported first, then labels)
+//   body     totals (LEB128: text bytes, documents, parts, statements, whether a gate was let go (0 or 1), the analyzer
+//            version, the part size, versions put, then the counts of relation gates, typed gates, names, sources, versions,
+//            documents), the ingest chain (SHA-256 folded over every part's SHA-1 in the order read), the previous program's
+//            digest (zero for the first), then the columns, each its length then its bytes:
+//              names    names, NUL separated, numbered as the circuit first uses them (its wires), then the versions' labels
 //              types    one byte each: 0 a label, 1 a standard, 2 + the entity type's vocabulary code
-//              facts    per typed fact: its typed fields (put_st), names as indices
-//              amps     per fact (rows first): its support's amplitude exponent byte
-//              prov     per fact: its source (zigzag delta), offset in it (zigzag delta), length, and line when it has
-//                       witnesses
-//              wit      per fact: witnesses (count; each its first version, and its last as a delta from the first)
+//              facts    per typed gate: its typed fields (put_st), names as indices
+//              prov     per gate, in circuit order: its source (zigzag delta), offset in it (zigzag delta), length, and line
+//                       when it has witnesses
+//              wit      per gate: witnesses (count; each its first version, and its last as a delta from the first)
 //              sources  per source: its byte length
 //              sha1     per source: 20 bytes
 //              versions per version (in put order): document, sequence (delta), time (zigzag delta), the names of the date it
 //                       applies from, its context and workspace (index + 1, 0 none), its context kind (vocabulary code), its
 //                       source and where its text starts in it
 //              docs     per document: 8 bytes (its ref's SHA-1, first 8), its latest version
-//              rows     the template rows, per relation: the relation (vocabulary code), the count, then per row its
-//                       subject and object (name indices) and a flags byte (1 negated, 2 hedged, 4 definite description,
-//                       8 a kind's statement, 16 read from "include")
-//              rules    the rule circuits: count; per rule its kind, the premises' and conclusion's relations, the middle's
-//                       condition (0 none, 1 a named entity, 2 the second premise a kind's statement), its qubits, its
-//                       gates (kind, target, control, mask)
+//              circuit  the gates in the order the text states them: per gate its relation (vocabulary code) then its subject
+//                       and object wires (name indices) and a flags byte (1 negated, 2 hedged, 4 definite description, 8 a
+//                       kind's statement, 16 read from "include"); or 0, a typed gate (the next of the facts column)
+//              geometry the gates' conformal meaning (kGateDefs): count; per relation with one, its code, the relation a
+//                       containment gives, its space (1 PLACE, 2 KIND), its role (1 a proper name's ball, 2 a kind's ball,
+//                       3 a point), and whether the ball it is placed in gives that relation (1) or only those beyond (0)
 // The vocabulary and the units are compiled in and never written.
 #include <algorithm>
 #include <cmath>
@@ -69,6 +78,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -198,20 +208,6 @@ bool named(const std::string& name) {
   return letters >= 2;
 }
 
-// Support as one byte: e = 0 holds m (0..7) exactly; e >= 1 holds (8 + m)·2^(e − 1). Rounded to the nearest.
-uint8_t amp_of(uint64_t n) {
-  if (n < 8) return (uint8_t)n;
-  int e = 1;
-  while ((n >> (e - 1)) >= 16) e++;
-  uint64_t m = ((n + ((1ULL << (e - 1)) >> 1)) >> (e - 1));
-  if (m >= 16) { m >>= 1; e++; }
-  if (e > 31) return 0xff;
-  return (uint8_t)((e << 3) | (m - 8));
-}
-uint64_t count_of(uint8_t a) {
-  const int e = a >> 3, m = a & 7;
-  return e == 0 ? (uint64_t)m : (uint64_t)(8 + m) << (e - 1);
-}
 // A value as an exact decimal: mantissa·10^exp, from its shortest form in 9 significant digits.
 void decimal(double v, int64_t& mant, int& ex) {
   char b[40];
@@ -665,24 +661,24 @@ template <class F> void record_statements(const J& r, NameTab& n, uint64_t& stat
     }
 }
 
-// floor: the highest count the table let go when it was full (0: it let none go). left: the highest support of a fact the
-// program left out to stay within its budget, in this program or one it continues (0: every fact the table held is in it).
-struct Totals { uint64_t bytes = 0, docs = 0, parts = 0, stmts = 0, observed = 0, floor = 0, left = 0, analyzer = 0, part_size = 0, versions = 0; };
+// cut: 1 when a gate read was let go (the writer's bound on memory, or the program's budget), in this program or one it
+// continues; 0 when the program holds every gate read.
+struct Totals { uint64_t bytes = 0, docs = 0, parts = 0, stmts = 0, cut = 0, analyzer = 0, part_size = 0, versions = 0; };
 
 // ---------------------------------------------------------------- the program as read
 struct Wit { uint32_t first = 0, last = 0; };  // versions
 struct PFact {
   St s;
   uint64_t key = 0;
-  uint8_t amp = 0;
   uint32_t src = 0, len = 0, line = 0;  // src: the source it was read in; line: in its document, from 1 (0: not known)
   uint64_t off = 0;                     // where in its source
   std::vector<Wit> wit;
-  // A fact the program's rules derived when it was run: no source of its own; the rule and the two facts it followed from.
+  // A fact the program's geometry gave when it was run: no source of its own; the gates it was read through.
   bool derived = false;
-  uint8_t rule = 0;
-  uint32_t from[2] = {0, 0};
-  double prob = 0;                      // the probability its circuit gives (a stored fact's: from its support)
+  uint8_t rule = 0;                     // its gate definition (Program::defs)
+  uint32_t from[2] = {0, 0};            // the gate that placed its subject, and the last gate on the way to its object
+  std::vector<uint32_t> via;            // every gate the containment passes through, from the subject's out
+  bool hedged() const { return s.mod == (Val)(vocab_code("hypothetical") << 1); }
 };
 // A version of a named document: where in which source its text starts.
 struct PVer { uint32_t doc = 0; uint64_t seq = 0; int64_t time = 0; uint32_t applies = 0, ctx = 0, ws = 0; uint32_t kind = 0; uint32_t src = 0; uint64_t base = 0; };  // names + 1
@@ -690,14 +686,189 @@ struct PDoc { std::string key; uint32_t latest = 0; };  // key: 8 bytes
 // A source: the text one session read, in the order read; its SHA-1 and length. A fact's provenance is its source and the
 // offset and length of the sentence in it.
 struct PSrc { std::string sha1; uint64_t bytes = 0; };
-// A rule: c(x, z) when a(x, y) and b(y, z) (b = 0: c(x, y) when a(x, y)), relations by vocabulary code; its circuit is a
-// Toffoli (CCX) from the two premises' qubits onto the conclusion's (a CX for one premise). Each premise's qubit is prepared
-// by RY to its probability; the conclusion's probability is what the circuit leaves on its qubit. "or" joins two derivations
-// of one fact (De Morgan: X, CCX, X).
-// mid 1: the name between the premises (y) must be a proper name (a place: a chain of places goes through named ones);
-// mid 2: the second premise must be said as a taxonomy (FL_KIND: "a type of", "a species of").
-struct Rule { uint8_t kind = 0; uint32_t a = 0, b = 0, c = 0; uint8_t mid = 0; std::vector<qpu::Gate> g; int n = 0; };
-enum : uint8_t { RK_ONE = 1, RK_CHAIN = 2, RK_OR = 3 };
+// ---------------------------------------------------------------- conformal geometry: how a gate places its wires
+// A relation gate with a geometric meaning (kGateDefs) places its subject relative to its object in one of two conformal
+// spaces (conformal geometric algebra of R^n, n unbounded and sparse): PLACE, where things are, and KIND, what things are.
+// An entity's region in a space is a ball, a dual sphere σ = c + e₀ + ½(c² − ρ²)e∞. A gate's conformal map, a versor T·D (a
+// dilation by 1/4, then a translation by 1/2 along an axis of the ball's own), takes its object's ball onto a ball inside it,
+// and that ball becomes the subject's region; or onto the point at its center (a mark), when the subject is not one that
+// holds others. The balls placed in one ball are disjoint (each on an axis of its own), so a ball or a point lies in another
+// exactly when the maps that placed it pass through that one: what the source says by a chain of gates is read off the
+// geometry by one test, the conformal inner product (2σa·σb = ρa² + ρb² − |ca − cb|², a in b when it is at least 2ρaρb).
+//   role 1: the subject's region when it is a proper name (a place), else a mark;
+//   role 2: the subject's region when the statement is a kind's statement ("a type of", "a species of"), else a mark;
+//   role 3: a mark.
+// conc: the relation a containment gives (capital_of x in y: located_in); direct: whether the ball the subject was placed
+// in gives it too (part_of x in y gives located_in only in the balls y lies in). Not every relation has a geometry: the
+// others are gates on their two wires and nothing more. A negated gate places nothing: the geometry is checked against it.
+// A hedged one ("may") places a mark only, and what the geometry reads from that mark is hedged.
+// Coordinates are exact integers in units of 2^-58: a ball no other contains (a root) has radius 1 and its center 4 from the
+// origin along its axis; a ball l levels below one has radius 4^-l and its center 1/2·4^-(l-1) from its parent's along its
+// own axis. Every value is a dyadic rational held exactly, so every test is exact, down to kMaxLevel.
+struct GDef { uint32_t rel = 0, conc = 0; uint8_t space = 0, role = 0, direct = 0; };
+enum : uint8_t { SP_PLACE = 1, SP_KIND = 2, SP_N = 3 };
+enum : uint8_t { RO_NAMED = 1, RO_KIND = 2, RO_MARK = 3 };
+constexpr int kMaxLevel = 28;
+// Whether an entity type is a proper name's: any entity type but a common noun's (concept).
+bool proper_type(uint8_t t) {
+  static const uint8_t common = (uint8_t)(T_ENTITY + vocab_code("concept"));
+  return t >= T_ENTITY && t != common;
+}
+struct Geo {
+  static constexpr uint32_t NONE = UINT32_MAX;
+  enum Status : uint8_t { G_NONE = 0, G_REGION, G_MARK, G_SAME, G_CYCLE, G_DEEP };
+  struct Node { uint32_t ent = 0, parent = NONE, slot = 0, kids = 0, gate = NONE, height = 0; uint8_t def = 0; };
+  struct Mark { uint32_t ent = 0, node = 0, slot = 0, gate = 0; uint8_t def = 0; bool hedged = false; };
+  using Vec = std::vector<std::pair<uint32_t, int64_t>>;  // sparse: (axis, value), by axis
+  std::vector<GDef> defs;
+  std::unordered_map<uint32_t, uint8_t> def_of;  // relation code -> defs index
+  std::vector<Node> nodes[SP_N];
+  std::unordered_map<uint32_t, uint32_t> region[SP_N];                 // entity -> its ball
+  std::vector<Mark> marks[SP_N];
+  std::unordered_map<uint32_t, std::vector<uint32_t>> marks_of[SP_N];  // entity -> its marks
+  uint32_t roots[SP_N] = {0, 0, 0};
+
+  void set_defs(const std::vector<GDef>& d) {
+    defs = d;
+    def_of.clear();
+    for (size_t i = 0; i < d.size(); i++) def_of[d[i].rel] = (uint8_t)i;
+  }
+  int def(uint32_t rel) const { auto it = def_of.find(rel); return it == def_of.end() ? -1 : it->second; }
+  // An entity's ball in a space, a root of its own when no gate placed it yet.
+  uint32_t ball(int sp, uint32_t e) {
+    auto it = region[sp].find(e);
+    if (it != region[sp].end()) return it->second;
+    Node n;
+    n.ent = e; n.slot = roots[sp]++;
+    nodes[sp].push_back(n);
+    const uint32_t i = (uint32_t)nodes[sp].size() - 1;
+    region[sp].emplace(e, i);
+    return i;
+  }
+  int level(int sp, uint32_t n) const { int l = 0; for (; nodes[sp][n].parent != NONE; n = nodes[sp][n].parent) l++; return l; }
+  // Whether ball a was placed in ball b, through the maps that placed it (a == b counts).
+  bool under(int sp, uint32_t a, uint32_t b) const { for (uint32_t n = a; n != NONE; n = nodes[sp][n].parent) if (n == b) return true; return false; }
+  void grow(int sp, uint32_t c) {
+    for (uint32_t p = nodes[sp][c].parent; p != NONE; c = p, p = nodes[sp][p].parent) {
+      if (nodes[sp][p].height >= nodes[sp][c].height + 1) break;
+      nodes[sp][p].height = nodes[sp][c].height + 1;
+    }
+  }
+  // Whether the geometry gives rel(x, y): a ball or a mark of x, placed by a gate whose containment gives rel, lies in y's
+  // ball (in the ball it was placed in only when its gate gives rel there too). hedged: given by hedged marks only.
+  bool holds(uint32_t rel, uint32_t x, uint32_t y, bool& hedged) const {
+    bool any = false;
+    hedged = true;
+    for (int sp = 1; sp < SP_N; sp++) {
+      auto yi = region[sp].find(y);
+      if (yi == region[sp].end()) continue;
+      const uint32_t yn = yi->second;
+      auto xi = region[sp].find(x);
+      if (xi != region[sp].end()) {
+        const Node& n = nodes[sp][xi->second];
+        if (n.gate != NONE && n.parent != NONE && defs[n.def].conc == rel && (n.parent == yn ? defs[n.def].direct : under(sp, n.parent, yn))) { hedged = false; return true; }
+      }
+      auto mi = marks_of[sp].find(x);
+      if (mi == marks_of[sp].end()) continue;
+      for (uint32_t m : mi->second) {
+        const Mark& k = marks[sp][m];
+        if (defs[k.def].conc != rel || !(k.node == yn ? defs[k.def].direct : under(sp, k.node, yn))) continue;
+        any = true;
+        if (!k.hedged) { hedged = false; return true; }
+      }
+    }
+    return any;
+  }
+  // Applies a gate rel(x, y) (flags as a row's: 1 negated, 2 hedged, 4 definite, 8 a kind's, 16 weak): what it placed.
+  Status place(uint32_t rel, uint32_t x, uint32_t y, uint8_t fl, uint32_t gate, bool named_x) {
+    const int d = def(rel);
+    if (d < 0 || x == y || (fl & (1 | 4 | 16))) return G_NONE;
+    const GDef& g = defs[d];
+    const int sp = g.space;
+    const bool hedged = (fl & 2) != 0;
+    const uint32_t yn = ball(sp, y);
+    auto xi = region[sp].find(x);
+    if (xi != region[sp].end() && xi->second != yn && under(sp, yn, xi->second)) return G_CYCLE;  // y was placed in x
+    // x gets a ball of its own only as a proper name in PLACE or as a kind ("x is a type of y") in KIND: only then can
+    // what lies in x's ball be said to lie in y's
+    const bool want = !hedged && ((g.role == RO_NAMED && named_x) || (g.role == RO_KIND && (fl & 8)));
+    if (want) {
+      if (xi == region[sp].end()) {
+        if (level(sp, yn) + 1 <= kMaxLevel) {
+          Node n;
+          n.ent = x; n.parent = yn; n.slot = nodes[sp][yn].kids++; n.gate = gate; n.def = (uint8_t)d;
+          nodes[sp].push_back(n);
+          const uint32_t i = (uint32_t)nodes[sp].size() - 1;
+          region[sp].emplace(x, i);
+          grow(sp, i);
+          return G_REGION;
+        }
+      } else {
+        const uint32_t xn = xi->second;
+        if (nodes[sp][xn].parent != NONE && under(sp, nodes[sp][xn].parent, yn)) return G_SAME;  // x's ball already lies in y's
+        if (nodes[sp][xn].parent == NONE && level(sp, yn) + 1 + (int)nodes[sp][xn].height <= kMaxLevel) {
+          Node& n = nodes[sp][xn];  // a root until now: its ball, and all placed in it, go into y's
+          n.parent = yn; n.slot = nodes[sp][yn].kids++; n.gate = gate; n.def = (uint8_t)d;
+          grow(sp, xn);
+          return G_REGION;
+        }
+      }
+      // x's ball lies elsewhere already (or would go too deep): this gate marks x itself in y
+    }
+    bool h;
+    if (holds(g.conc, x, y, h) && g.conc == rel && (!h || hedged)) return G_SAME;
+    if (level(sp, yn) + 1 > kMaxLevel + 1) return G_DEEP;
+    Mark k;
+    k.ent = x; k.node = yn; k.slot = nodes[sp][yn].kids++; k.gate = gate; k.def = (uint8_t)d; k.hedged = hedged;
+    marks[sp].push_back(k);
+    marks_of[sp][x].push_back((uint32_t)marks[sp].size() - 1);
+    return G_MARK;
+  }
+  // ---- the conformal geometry itself
+  static void add_axis(Vec& v, uint32_t axis, int64_t val) {
+    auto it = std::lower_bound(v.begin(), v.end(), std::make_pair(axis, INT64_MIN));
+    if (it != v.end() && it->first == axis) it->second += val; else v.insert(it, {axis, val});
+  }
+  // the offset of slot s at level l (0: a root)
+  static int64_t offset(int l) { return l == 0 ? (int64_t)1 << 60 : (int64_t)1 << (59 - 2 * l); }
+  static int64_t radius(int l) { return (int64_t)1 << (58 - 2 * l); }
+  // A ball's center and radius: the composition of the versors that placed it, from its root down.
+  void sphere(int sp, uint32_t n, Vec& c, int64_t& r) const {
+    uint32_t path[kMaxLevel + 2];
+    int k = 0;
+    for (uint32_t x = n; x != NONE && k < kMaxLevel + 2; x = nodes[sp][x].parent) path[k++] = x;
+    c.clear();
+    for (int i = k - 1, l = 0; i >= 0; i--, l++) {
+      const Node& x = nodes[sp][path[i]];
+      add_axis(c, x.slot >> 1, (x.slot & 1) ? -offset(l) : offset(l));
+    }
+    r = radius(k - 1);
+  }
+  // A mark's point: the center of its slot in the ball it was placed in.
+  void point(int sp, const Mark& m, Vec& c) const {
+    int64_t r;
+    sphere(sp, m.node, c, r);
+    const int l = level(sp, m.node) + 1;
+    add_axis(c, m.slot >> 1, (m.slot & 1) ? -offset(l) : offset(l));
+  }
+  // 2σa·σb, the conformal inner product of two dual spheres (a point: radius 0): ρa² + ρb² − |ca − cb|².
+  static __int128 ip2(const Vec& a, int64_t ra, const Vec& b, int64_t rb) {
+    __int128 d2 = 0;
+    size_t i = 0, j = 0;
+    while (i < a.size() || j < b.size()) {
+      int64_t x;
+      if (j >= b.size() || (i < a.size() && a[i].first < b[j].first)) x = a[i++].second;
+      else if (i >= a.size() || b[j].first < a[i].first) x = -b[j++].second;
+      else { x = a[i].second - b[j].second; i++; j++; }
+      d2 += (__int128)x * x;
+    }
+    return (__int128)ra * ra + (__int128)rb * rb - d2;
+  }
+  // Whether the sphere (or point) a lies in the sphere b.
+  static bool within(const Vec& a, int64_t ra, const Vec& b, int64_t rb) { return ra <= rb && ip2(a, ra, b, rb) >= (__int128)2 * ra * rb; }
+};
+const char* const kStatus[] = {"none", "region", "mark", "already", "cycle", "too_deep"};
+
 struct Program {
   Totals t;
   std::string chain, prev, digest, signer;  // 32 raw bytes each (signer empty when unsigned)
@@ -708,10 +879,15 @@ struct Program {
   std::vector<PSrc> srcs;
   std::vector<PVer> vers;
   std::vector<PDoc> docs;
-  std::vector<Rule> rules;
-  size_t wire = 0, body = 0, rows = 0;      // rows: stored facts kept as template rows (relation, subject, object)
+  std::vector<GDef> defs;                   // the gates' geometry, as the program carries it
+  size_t wire = 0, body = 0, rows = 0;      // rows: stored gates that are relations (relation, subject, object)
+  // Once run: the geometry its gates built, what each stored gate placed (Geo::Status), the negated gates the geometry
+  // contradicts (the negated gate, the fact that says otherwise), and the conformal tests made and failed.
+  Geo geo;
+  std::vector<uint8_t> placed;
+  std::vector<std::pair<uint32_t, uint32_t>> conflicts;
+  uint64_t tests = 0, failed = 0;
   double run_ms = 0;
-  uint64_t circuits_run = 0;                // rule circuits the run evaluated on the QPU simulator
   std::unordered_map<std::string, uint32_t> by_id;  // entity id (canonical, from its name) -> index
   std::vector<std::vector<uint32_t>> facts_of;      // name -> facts naming it as an entity, a relation's end or an actor
   std::unordered_map<uint64_t, uint32_t> by_key;    // fact identity -> index
@@ -770,84 +946,46 @@ uint8_t row_flags(const St& s) {
   return (uint8_t)((s.r[0].neg ? 1 : 0) | (s.mod ? 2 : 0) | ((s.flags & FL_DEF) ? 4 : 0) | ((s.flags & FL_KIND) ? 8 : 0) | ((s.flags & FL_WEAK) ? 16 : 0));
 }
 
-// The rules every program carries (written into it, read back and run from it).
-struct RuleDef { uint8_t kind; const char *a, *b, *c; uint8_t mid; };
-const RuleDef kRuleDefs[] = {
-    {RK_CHAIN, "is_a", "is_a", "is_a", 2},
-    {RK_CHAIN, "located_in", "located_in", "located_in", 1},
-    {RK_CHAIN, "part_of", "located_in", "located_in", 1},
-    {RK_ONE, "capital_of", "", "located_in", 0},
-    {RK_CHAIN, "born_in", "located_in", "born_in", 1},
-    {RK_CHAIN, "died_in", "located_in", "died_in", 1},
-    {RK_CHAIN, "lives_in", "located_in", "lives_in", 1},
-    {RK_CHAIN, "found_in", "located_in", "found_in", 1},
-    {RK_OR, "", "", "", 0}};
-// A rule's circuit: qubits 0 and 1 the premises, the last the conclusion.
-std::vector<qpu::Gate> rule_gates(uint8_t kind, int& n) {
-  using namespace qpu;
-  std::vector<Gate> g;
-  auto ccx = [&](int a, int b, int t) {  // H · CCZ · H on the target
-    g.push_back(G1(H, t));
-    Gate m; m.k = MCP; m.q = t; m.mask = (1ull << a) | (1ull << b) | (1ull << t); m.a.kind = 'p'; m.a.p = 1; m.a.q = 1;
-    g.push_back(m);
-    g.push_back(G1(H, t));
-  };
-  if (kind == RK_ONE) { n = 2; Gate c; c.k = CX; c.q = 1; c.r = 0; g.push_back(c); }
-  else if (kind == RK_CHAIN) { n = 3; ccx(0, 1, 2); }
-  else { n = 3; g.push_back(G1(X, 0)); g.push_back(G1(X, 1)); ccx(0, 1, 2); g.push_back(G1(X, 2)); }
-  return g;
-}
-std::string put_rules() {
+// The gates' geometry every program carries (written into it, read back and run from it): per relation with a geometric
+// meaning, its space, its role, the relation a containment gives, and whether the ball it was placed in gives it.
+struct GateDefSrc { const char *rel, *conc; uint8_t space, role, direct; };
+const GateDefSrc kGateDefs[] = {
+    {"located_in", "located_in", SP_PLACE, RO_NAMED, 1}, {"capital_of", "located_in", SP_PLACE, RO_NAMED, 1},
+    {"part_of", "located_in", SP_PLACE, RO_MARK, 0},     {"born_in", "born_in", SP_PLACE, RO_MARK, 1},
+    {"died_in", "died_in", SP_PLACE, RO_MARK, 1},        {"lives_in", "lives_in", SP_PLACE, RO_MARK, 1},
+    {"found_in", "found_in", SP_PLACE, RO_MARK, 1},      {"is_a", "is_a", SP_KIND, RO_KIND, 1}};
+std::string put_defs() {
   rec::Out o;
-  o.u(sizeof kRuleDefs / sizeof kRuleDefs[0]);
-  for (auto& r : kRuleDefs) {
-    o.u(r.kind); o.u(*r.a ? vocab_code(r.a) : 0); o.u(*r.b ? vocab_code(r.b) : 0); o.u(*r.c ? vocab_code(r.c) : 0); o.u(r.mid);
-    int n = 0;
-    const auto g = rule_gates(r.kind, n);
-    o.u((uint64_t)n); o.u(g.size());
-    for (auto& x : g) { o.u((uint64_t)x.k); o.u((uint64_t)x.q); o.z(x.r); o.u(x.mask); }
-  }
+  o.u(sizeof kGateDefs / sizeof kGateDefs[0]);
+  for (auto& d : kGateDefs) { o.u(vocab_code(d.rel)); o.u(vocab_code(d.conc)); o.u(d.space); o.u(d.role); o.u(d.direct); }
   return o.b;
 }
-bool get_rules(const std::string& c, std::vector<Rule>& out) {
+bool get_defs(const std::string& c, std::vector<GDef>& out) {
   rec::In in(c);
   const uint64_t n = in.u();
-  if (n > 256) return false;
+  if (n > 64) return false;
+  std::set<uint32_t> seen;
   for (uint64_t i = 0; i < n && in.ok; i++) {
-    Rule r;
-    r.kind = (uint8_t)in.u(); r.a = (uint32_t)in.u(); r.b = (uint32_t)in.u(); r.c = (uint32_t)in.u(); r.mid = (uint8_t)in.u();
-    r.n = (int)in.u();
-    const uint64_t ng = in.u();
-    if (r.n < 1 || r.n > 8 || ng > 64 || r.mid > 2 || r.kind < RK_ONE || r.kind > RK_OR || r.a >= kVocabN || r.b >= kVocabN || r.c >= kVocabN) return false;
-    for (uint64_t k = 0; k < ng && in.ok; k++) {
-      qpu::Gate g;
-      g.k = (qpu::GK)in.u(); g.q = (int)in.u(); g.r = (int)in.z(); g.mask = in.u();
-      if (g.k > qpu::GPH || g.q < 0 || g.q >= r.n || g.r >= r.n || g.mask >> r.n) return false;
-      if (g.k == qpu::MCP) { g.a.kind = 'p'; g.a.p = 1; g.a.q = 1; }
-      r.g.push_back(g);
-    }
-    out.push_back(std::move(r));
+    GDef d;
+    d.rel = (uint32_t)in.u(); d.conc = (uint32_t)in.u(); d.space = (uint8_t)in.u(); d.role = (uint8_t)in.u(); d.direct = (uint8_t)in.u();
+    if (!d.rel || !d.conc || d.rel >= kVocabN || d.conc >= kVocabN || d.space < SP_PLACE || d.space >= SP_N || d.role < RO_NAMED || d.role > RO_MARK || d.direct > 1 ||
+        !seen.insert(d.rel).second) return false;
+    out.push_back(d);
   }
   return in.ok && in.i == c.size();
 }
-// A rule's circuit run on the simulator with its premises' probabilities: the probability left on the conclusion's qubit.
-double run_rule(const Rule& r, double p0, double p1) {
-  qpu::Circuit c;
-  c.n = r.n;
-  auto prep = [&](int q, double p) {
-    qpu::Gate g = qpu::G1(qpu::RY, q);
-    g.a.kind = 'c';  // RY with cos² = 1 - p: P(1) = p
-    g.a.p = (int64_t)std::llround((1 - std::min(1.0, std::max(0.0, p))) * (1 << 30)); g.a.q = 1 << 30;
-    c.g.push_back(g);
-  };
-  prep(0, p0);
-  if (r.n == 3) prep(1, p1);
-  for (auto& g : r.g) c.g.push_back(g);
-  const qpu::State st = qpu::run_ref(c);
-  double p = 0;
-  const size_t t = 1ull << (r.n - 1);
-  for (size_t x = 0; x < st.size(); x++) if (x & t) p += std::norm(st[x]);
-  return p;
+const std::vector<GDef>& default_defs() {
+  static const std::vector<GDef> d = [] { std::vector<GDef> v; get_defs(put_defs(), v); return v; }();
+  return d;
+}
+// A gate's geometry as it reads.
+std::string def_str(const GDef& d) {
+  const std::string r = vocab(d.rel), c = vocab(d.conc);
+  const char* sp = d.space == SP_PLACE ? "PLACE" : "KIND";
+  const std::string what = d.role == RO_NAMED ? "the subject's ball in the object's when the subject is a proper name, else its point"
+                         : d.role == RO_KIND ? "the subject's ball in the object's when it is said of a kind, else its point"
+                                             : "the subject's point in the object's ball";
+  return r + "(x,y) in " + sp + ": " + what + "; x " + c + " every ball it lies in" + (d.direct ? "" : " beyond y's");
 }
 
 std::string header(uint8_t flags) {
@@ -859,7 +997,6 @@ std::string header(uint8_t flags) {
 bool is_sketch(const std::string& w) { return w.size() >= 12 && w.compare(0, 4, "SYNP") == 0 && (unsigned char)w[4] == kVersion && (unsigned char)w[5] == kProfile; }
 
 void run_program(Program& p);
-double fact_prob(uint64_t support, bool hedged);
 // Reads a program; run: and runs its rules (the derived facts follow the stored ones).
 bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
   p = Program();
@@ -887,36 +1024,37 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
   if (body.size() != blen) { why = "body length mismatch"; return false; }
   p.wire = w.size(); p.body = body.size();
   rec::In b(body);
-  p.t.bytes = b.u(); p.t.docs = b.u(); p.t.parts = b.u(); p.t.stmts = b.u(); p.t.observed = b.u(); p.t.floor = b.u(); p.t.left = b.u();
+  p.t.bytes = b.u(); p.t.docs = b.u(); p.t.parts = b.u(); p.t.stmts = b.u(); p.t.cut = b.u();
   p.t.analyzer = b.u(); p.t.part_size = b.u(); p.t.versions = b.u();
   const uint64_t nr = b.u(), nt = b.u(), nn = b.u(), ns = b.u(), nv = b.u(), nd = b.u();
-  if (!b.ok || b.i + 64 > body.size() || nr > body.size() || nt > body.size() || nn > body.size() || ns > body.size() || nv > body.size() || nd > body.size()) { why = "bad totals"; return false; }
+  if (!b.ok || p.t.cut > 1 || b.i + 64 > body.size() || nr > body.size() || nt > body.size() || nn > body.size() || ns > body.size() || nv > body.size() || nd > body.size()) { why = "bad totals"; return false; }
   const uint64_t nf = nr + nt;
   p.chain = body.substr(b.i, 32); p.prev = body.substr(b.i + 32, 32); b.i += 64;
-  std::string col[12];
+  enum { C_NAMES, C_TYPES, C_FACTS, C_PROV, C_WIT, C_SRCS, C_SHA1, C_VERS, C_DOCS, C_CIRCUIT, C_GEO, C_N };
+  std::string col[C_N];
   for (auto& c : col) { c = b.bytes(); if (!b.ok) { why = "bad column"; return false; } }
   if (b.i != body.size()) { why = "trailing body bytes"; return false; }
-  if (nn != col[1].size() || nf != col[3].size() || ns * 20 != col[7].size() || nd * 8 > col[9].size()) { why = "column sizes disagree"; return false; }
+  if (nn != col[C_TYPES].size() || ns * 20 != col[C_SHA1].size() || nd * 8 > col[C_DOCS].size()) { why = "column sizes disagree"; return false; }
   for (size_t a = 0, k = 0; k < nn; k++) {
-    const size_t z = col[0].find('\0', a);
+    const size_t z = col[C_NAMES].find('\0', a);
     if (z == std::string::npos) { why = "bad names"; return false; }
-    p.names.push_back(col[0].substr(a, z - a));
+    p.names.push_back(col[C_NAMES].substr(a, z - a));
     a = z + 1;
   }
-  p.types.assign(col[1].begin(), col[1].end());
-  if (!get_rules(col[11], p.rules)) { why = "bad rules"; return false; }
+  p.types.assign(col[C_TYPES].begin(), col[C_TYPES].end());
+  if (!get_defs(col[C_GEO], p.defs)) { why = "bad gate geometry"; return false; }
   // sources, documents and versions first: facts refer to them
-  rec::In sc(col[6]);
-  for (uint64_t i = 0; i < ns; i++) { PSrc s; s.sha1 = col[7].substr(20 * i, 20); s.bytes = sc.u(); p.srcs.push_back(s); }
-  rec::In dc(col[9]);
+  rec::In sc(col[C_SRCS]);
+  for (uint64_t i = 0; i < ns; i++) { PSrc s; s.sha1 = col[C_SHA1].substr(20 * i, 20); s.bytes = sc.u(); p.srcs.push_back(s); }
+  rec::In dc(col[C_DOCS]);
   for (uint64_t i = 0; i < nd; i++) {
     PDoc d;
-    if (dc.i + 8 > col[9].size()) { why = "bad documents"; return false; }
-    d.key = col[9].substr(dc.i, 8); dc.i += 8;
+    if (dc.i + 8 > col[C_DOCS].size()) { why = "bad documents"; return false; }
+    d.key = col[C_DOCS].substr(dc.i, 8); dc.i += 8;
     d.latest = (uint32_t)dc.u();
     p.docs.push_back(d);
   }
-  rec::In vc(col[8]);
+  rec::In vc(col[C_VERS]);
   uint64_t seq = 0;
   int64_t time = 0;
   for (uint64_t i = 0; i < nv; i++) {
@@ -929,34 +1067,31 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
   }
   for (auto& d : p.docs) if (d.latest >= nv) { why = "bad document version"; return false; }
   p.facts.resize(nf);
-  // template rows: per relation, its rows in the order read (subject, object, flags)
-  rec::In rc(col[10]);
-  size_t f = 0;
-  while (f < nr && rc.ok) {
-    const Val pred = (Val)(rc.u() << 1);
-    const uint64_t n = rc.u();
-    if (!rc.ok || !n || n > nr - f || (pred >> 1) >= kVocabN) { why = "bad template rows"; return false; }
-    for (uint64_t k = 0; k < n && rc.ok; k++, f++) {
-      const uint32_t a = (uint32_t)rc.u(), o = (uint32_t)rc.u();
-      const uint8_t fl = rc.byte();
-      if (a >= nn || o >= nn || fl > 31) { why = "bad template row"; return false; }
-      p.facts[f].s = row_st(pred, a, o, fl);
+  // the circuit: its gates in the order the text states them (a relation gate, or 0 and the next typed gate)
+  rec::In cc(col[C_CIRCUIT]), fc(col[C_FACTS]);
+  uint64_t rows = 0, typed = 0;
+  for (size_t f = 0; f < nf; f++) {
+    const uint64_t code = cc.u();
+    if (!cc.ok || code >= kVocabN) { why = "bad gate"; return false; }
+    if (code) {
+      const uint32_t a = (uint32_t)cc.u(), o = (uint32_t)cc.u();
+      const uint8_t fl = cc.byte();
+      if (!cc.ok || a >= nn || o >= nn || fl > 31 || ++rows > nr) { why = "bad relation gate"; return false; }
+      p.facts[f].s = row_st((Val)(code << 1), a, o, fl);
+      continue;
     }
-  }
-  if (!rc.ok || f != nr || rc.i != col[10].size()) { why = "bad template rows"; return false; }
-  p.rows = nr;
-  rec::In fc(col[2]), pc(col[4]), wc(col[5]);
-  for (; f < nf; f++) {
     PFact& x = p.facts[f];
-    if (!get_st(fc, x.s)) { why = "bad fact"; return false; }
+    if (++typed > nt || !get_st(fc, x.s)) { why = "bad typed gate"; return false; }
     bool ok = true;
     each_name(x.s, [&](uint32_t r) { ok = ok && r < nn; });
     if (!ok) { why = "name index out of range"; return false; }
   }
+  if (!cc.ok || cc.i != col[C_CIRCUIT].size() || rows != nr || typed != nt) { why = "bad circuit"; return false; }
+  p.rows = nr;
+  rec::In pc(col[C_PROV]), wc(col[C_WIT]);
   int64_t prev_src = 0, prev_off = 0;
-  for (f = 0; f < nf; f++) {
+  for (size_t f = 0; f < nf; f++) {
     PFact& x = p.facts[f];
-    x.amp = (uint8_t)col[3][f];
     const int64_t s = prev_src + pc.z();
     if (s < 0 || (uint64_t)s >= ns) { why = "source index out of range"; return false; }
     if (s != prev_src) prev_off = 0;
@@ -974,9 +1109,9 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
     }
     x.line = nw ? (uint32_t)pc.u() : 0;
   }
-  if (!fc.ok || !pc.ok || !wc.ok || !vc.ok || !sc.ok || !dc.ok || fc.i != col[2].size() || pc.i != col[4].size() || wc.i != col[5].size() || vc.i != col[8].size() ||
-      sc.i != col[6].size() || dc.i != col[9].size()) { why = "bad columns"; return false; }
-  for (auto& x : p.facts) { x.key = p.key(x.s); x.prob = fact_prob(count_of(x.amp), x.s.mod == (Val)(vocab_code("hypothetical") << 1)); }
+  if (!fc.ok || !pc.ok || !wc.ok || !vc.ok || !sc.ok || !dc.ok || fc.i != col[C_FACTS].size() || pc.i != col[C_PROV].size() || wc.i != col[C_WIT].size() ||
+      vc.i != col[C_VERS].size() || sc.i != col[C_SRCS].size() || dc.i != col[C_DOCS].size()) { why = "bad columns"; return false; }
+  for (auto& x : p.facts) x.key = p.key(x.s);
   p.stored = p.facts.size();
   if (run) run_program(p);
   p.index();
@@ -996,11 +1131,6 @@ struct Options {
 // A row of a dataset (stream ref "rows/N") is no document that comes back in a new version: it has no version, and its facts
 // no witnesses; only their source and offset say where they were read.
 bool is_row_ref(const std::string& ref) { return ref.compare(0, 5, "rows/") == 0; }
-// How sure the program is of a stored fact, from its support (1 - 2^-support; halved when it was said with "may").
-double fact_prob(uint64_t support, bool hedged) {
-  const double p = 1 - std::pow(0.5, (double)std::min<uint64_t>(support, 60));
-  return hedged ? p / 2 : p;
-}
 // What a statement says, for the order facts go into a program: 0 a fact of the prose reader (a relation between two names,
 // or a name's figure or date), 1 the analyzer's relation or figure of a name, 2 any other typed field, 3 only names (a mention).
 uint8_t tier_of(const St& s) {
@@ -1076,26 +1206,23 @@ class Sketch {
     if (!read(wire, p, why, false)) return false;
     *this = Sketch(o_);
     t_ = p.t; chain_ = p.chain; prev_ = p.digest;
-    add(p, nullptr, false, 0);
+    add(p, false, 0);
     return true;
   }
-  // Another program's facts added to these (a branch merged, a program imported): supports add up, and the totals; the
-  // ingest chain becomes the SHA-256 of both chains. base: the program both grew from (a branch's fork point), or empty: only
-  // what the other program read since then is added (its supports and totals less the base's; its versions after the base's
-  // are numbered after these).
+  // Another program's gates added to these (a branch merged, a program imported): a gate both hold is one gate (it keeps the
+  // witnesses of both); the totals add up; the ingest chain becomes the SHA-256 of both chains. base: the program both grew
+  // from (a branch's fork point), or empty: the totals are the other's less the base's, and its versions after the base's are
+  // numbered after these.
   bool merge(const std::string& wire, std::string& why, const std::string& base_wire = "") {
     Program p, b;
     if (!read(wire, p, why, false)) return false;
     if (!base_wire.empty() && !read(base_wire, b, why, false)) { why = "the fork point: " + why; return false; }
     auto less = [](uint64_t x, uint64_t y) { return x > y ? x - y : 0; };
     t_.bytes += less(p.t.bytes, b.t.bytes); t_.docs += less(p.t.docs, b.t.docs); t_.parts += less(p.t.parts, b.t.parts);
-    t_.stmts += less(p.t.stmts, b.t.stmts); t_.observed += less(p.t.observed, b.t.observed);
-    t_.floor = std::max(t_.floor, p.t.floor);
-    t_.left = std::max(t_.left, p.t.left);
+    t_.stmts += less(p.t.stmts, b.t.stmts);
+    t_.cut = std::max(t_.cut, p.t.cut);
     chain_ = crypto::sha256(chain_ + p.chain);
-    std::unordered_map<uint64_t, uint64_t> had;
-    for (auto& x : b.facts) had[x.key] += count_of(x.amp);
-    add(p, had.empty() ? nullptr : &had, true, b.t.versions);
+    add(p, true, b.t.versions);
     return true;
   }
 
@@ -1153,59 +1280,39 @@ class Sketch {
   }
   void add_doc() { t_.docs++; }
 
-  // The program: the best facts within the text's bytes / ratio. seed: an Ed25519 seed (32 raw bytes) to sign it with, or
-  // empty. Relations and figures first, then other typed statements, then mentions; within each, the best supported first.
-  // A fact the program's rules derive from facts before it (with at least its own probability) is not written: running the
-  // program gives it back.
+  // The program: as many gates as fit in the text's bytes / ratio, in the program's order (by tier, then how the gate joins
+  // the circuit, then identity: see order()), written in the order the text states them. seed: an Ed25519 seed (32 raw
+  // bytes) to sign it with, or empty. A plain relation that the geometry of the gates before it gives is not written: running
+  // the program gives it back.
   std::string write(const std::string& seed = "") {
-    std::vector<uint32_t> all(facts_.size());
-    for (uint32_t i = 0; i < all.size(); i++) all[i] = i;
-    auto amp = [&](uint32_t i) { return amp_of(facts_[i].n - facts_[i].err); };
-    std::sort(all.begin(), all.end(), [&](uint32_t a, uint32_t b) {
-      const Fact &x = facts_[a], &y = facts_[b];
-      if (x.tier != y.tier) return x.tier < y.tier;
-      const uint8_t p = amp(a), q = amp(b);
-      return p != q ? p > q : x.key < y.key;
-    });
-    // Facts of equal tier and support read the same once written, so among them the cheapest go first: those whose source is
-    // already in, then the smallest.
-    std::vector<uint32_t> order;
-    order.reserve(all.size());
-    std::vector<char> sin(srcs_.size(), 0);
-    std::vector<std::pair<size_t, uint32_t>> grp;
-    for (size_t g = 0; g < all.size();) {
-      size_t h = g;
-      while (h < all.size() && amp(all[h]) == amp(all[g]) && facts_[all[h]].tier == facts_[all[g]].tier) h++;
-      grp.clear();
-      for (size_t i = g; i < h; i++) { const Fact& f = facts_[all[i]]; grp.push_back({(sin[f.src] ? 0 : 64) + f.body.size(), all[i]}); }
-      std::stable_sort(grp.begin(), grp.end(), [](auto& a, auto& b) { return a.first < b.first; });
-      for (auto& x : grp) { order.push_back(x.second); sin[facts_[x.second].src] = 1; }
-      g = h;
-    }
-    implied_ = drop_implied(order);
+    const std::vector<uint32_t> order = this->order();
     const uint64_t budget = this->budget();
-    left_.assign(order.size() + 1, 0);
-    for (size_t i = order.size(); i-- > 0;) left_[i] = std::max(left_[i + 1], facts_[order[i]].n - facts_[order[i]].err);
-    std::string best = encode(order, 0, seed);
+    std::vector<uint64_t> dropped;
+    // the program of the first k gates of the order: their circuit less what its geometry gives back
+    auto program = [&](size_t k) { dropped.clear(); return encode(circuit(order, k, dropped), k < order.size(), seed); };
+    std::string best = program(0);
+    std::vector<uint64_t> best_dropped;
     last_k_ = 0;
+    implied_.clear();
     if (best.size() >= budget || order.empty()) return best;
     {
-      std::string w = encode(order, order.size(), seed);
-      if (w.size() <= budget) { last_k_ = order.size(); return w; }
+      std::string w = program(order.size());
+      if (w.size() <= budget) { last_k_ = order.size(); implied_ = dropped; return w; }
     }
     // The most facts that fit, to within 1/256: guesses scaled by the bytes each took, then halving.
     size_t lo = 0, hi = order.size();  // lo fits, hi does not
     size_t k = std::min(hi - 1, (size_t)std::max<uint64_t>(1, budget / 12));
     for (int it = 0; it < 40 && k > lo && k < hi; it++) {
-      std::string w = encode(order, k, seed);
+      std::string w = program(k);
       const size_t wn = w.size();
-      if (wn <= budget) { lo = k; best.swap(w); } else hi = k;
+      if (wn <= budget) { lo = k; best.swap(w); best_dropped.swap(dropped); } else hi = k;
       if (hi - lo <= std::max<size_t>(1, lo / 256)) break;
       size_t g = lo + (hi - lo) / 2;
       if (it < 4) g = (size_t)((double)k * (double)budget / (double)std::max<size_t>(1, wn) * (wn <= budget ? 0.995 : 0.98));
       k = std::max(lo + 1, std::min(hi - 1, g));
     }
     last_k_ = lo;
+    implied_.swap(best_dropped);
     return best;
   }
   // A program this sketch wrote was stored: the next one it writes names that one's digest as its previous.
@@ -1216,7 +1323,8 @@ class Sketch {
   const Totals& totals() const { return t_; }
   size_t tracked() const { return facts_.size(); }
   size_t written() const { return last_k_; }
-  size_t implied() const { return implied_; }  // facts the last write left to the rules
+  size_t implied() const { return implied_.size(); }  // gates the last write left to the geometry
+  const std::vector<uint64_t>& implied_keys() const { return implied_; }
   size_t capacity() const { return cap(); }
   uint64_t budget() const { return std::max<uint64_t>(t_.bytes / (o_.ratio ? o_.ratio : 1), o_.min_bytes); }
   // The SHA-1 (raw) and length of what this session has read so far (its source).
@@ -1226,7 +1334,7 @@ class Sketch {
  private:
   struct WitS { uint32_t doc = 0, first = 0, last = 0; };
   struct Fact {
-    uint64_t key = 0, n = 0, err = 0;
+    uint64_t key = 0;
     std::string body;  // put_st with name slots
     uint32_t src = 0, len = 0, line = 0;
     uint64_t off = 0;
@@ -1287,14 +1395,12 @@ class Sketch {
     return prose_statement(f, s, [&](const std::string& n, uint8_t t) { return slot(n, t); }, [&](uint32_t r) { return names_[r].key; });
   }
 
+  // A statement read: the gate it is, held once (a statement read again is the same gate: its witnesses grow, nothing else).
   void observe(const St& s, uint64_t off, uint32_t len, uint32_t line) {
-    t_.observed++;
     const uint64_t h = key_of(s);
     auto it = idx_.find(h);
     if (it != idx_.end()) {
-      Fact& f = facts_[it->second];
-      f.n++;
-      if (cur_ver_ != UINT32_MAX) witness(f, vers_[cur_ver_].doc, cur_ver_);
+      if (cur_ver_ != UINT32_MAX) witness(facts_[it->second], vers_[cur_ver_].doc, cur_ver_);
       return;
     }
     Fact f;
@@ -1303,7 +1409,6 @@ class Sketch {
     put_st(o, s, [](rec::Out& w, uint32_t r) { w.u(r); });
     f.body = std::move(o.b);
     f.src = cur_src_; f.off = off; f.len = len; f.line = line;
-    f.n = t_.floor + 1; f.err = t_.floor;
     f.tier = tier_of(s);
     if (cur_ver_ != UINT32_MAX) witness(f, vers_[cur_ver_].doc, cur_ver_);
     idx_.emplace(h, (uint32_t)facts_.size());
@@ -1314,10 +1419,10 @@ class Sketch {
       if (f.w[i].doc == doc) { if (vers_[ver].seq > vers_[f.w[i].last].seq) f.w[i].last = ver; if (vers_[ver].seq < vers_[f.w[i].first].seq) f.w[i].first = ver; return; }
     if (f.nw < 2) f.w[f.nw++] = {doc, ver, ver};
   }
-  // A program's stored facts added; `had`: supports to take off each (by key) first, facts left with none skipped. merging:
-  // the program's versions after base_versions (the versions both held at a branch's fork point; 0: none) are numbered after
+  // A program's stored gates added (one already held keeps its own place and gains the other's witnesses). merging: the
+  // program's versions after base_versions (the versions both held at a branch's fork point; 0: none) are numbered after
   // these, so every version keeps a sequence number of its own.
-  void add(const Program& p, const std::unordered_map<uint64_t, uint64_t>* had, bool merging, uint64_t base_versions) {
+  void add(const Program& p, bool merging, uint64_t base_versions) {
     std::vector<uint32_t> nslot(p.names.size()), dslot(p.docs.size()), vslot(p.vers.size()), sslot(p.srcs.size());
     for (size_t i = 0; i < p.names.size(); i++) nslot[i] = slot(p.names[i], p.types[i]);
     for (size_t i = 0; i < p.srcs.size(); i++) sslot[i] = src_slot(p.srcs[i].sha1, p.srcs[i].bytes);
@@ -1348,16 +1453,9 @@ class Sketch {
     }
     for (size_t fi = 0; fi < p.stored; fi++) {
       const PFact& x = p.facts[fi];
-      uint64_t n = count_of(x.amp);
-      if (had) {
-        const auto h = had->find(x.key);
-        if (h != had->end()) n = n > h->second ? n - h->second : 0;
-        if (!n) continue;
-      }
       auto it = idx_.find(x.key);
       if (it != idx_.end()) {
         Fact& f = facts_[it->second];
-        f.n += n;
         for (auto& w : x.wit) { witness(f, vers_[vslot[w.first]].doc, vslot[w.first]); witness(f, vers_[vslot[w.last]].doc, vslot[w.last]); }
         continue;
       }
@@ -1368,7 +1466,6 @@ class Sketch {
       put_st(o, s, [](rec::Out& w, uint32_t r) { w.u(r); });
       f.body = std::move(o.b);
       f.src = sslot[x.src]; f.off = x.off; f.len = x.len; f.line = x.line;
-      f.n = n; f.err = 0;
       f.tier = tier_of(s);
       for (auto& w : x.wit) { witness(f, vers_[vslot[w.first]].doc, vslot[w.first]); witness(f, vers_[vslot[w.last]].doc, vslot[w.last]); }
       idx_.emplace(f.key, (uint32_t)facts_.size());
@@ -1377,17 +1474,75 @@ class Sketch {
     if (facts_.size() >= 2 * cap()) prune(cap());
     else sweep();
   }
-  // Keeps the `keep` facts that go first (relations and figures, then other typed statements, then mentions; the highest
-  // counts first within each); the floor becomes the highest count let go. Then lets go of the names, sources, versions and
-  // documents no fact refers to.
+  // The held gates in the program's order: by tier; then by how each joins the circuit (links()); then by identity (the
+  // 64-bit key). Nothing counted or estimated enters it: a gate read a thousand times goes where it would read once.
+  std::vector<uint32_t> order() const {
+    const std::vector<uint8_t> lk = links();
+    std::vector<uint32_t> o(facts_.size());
+    for (uint32_t i = 0; i < o.size(); i++) o[i] = i;
+    std::sort(o.begin(), o.end(), [&](uint32_t a, uint32_t b) {
+      const Fact &x = facts_[a], &y = facts_[b];
+      if (x.tier != y.tier) return x.tier < y.tier;
+      return lk[a] != lk[b] ? lk[a] < lk[b] : x.key < y.key;
+    });
+    return o;
+  }
+  // How each held gate joins the circuit: 0 a relation with a geometry (kGateDefs) whose subject or object is an end of
+  // another such gate in its space (it nests, or holds, or shares a ball: the geometry reads more from it); 1 a gate that
+  // shares a wire (an entity) with another gate; 2 an island. Whether another gate is there, never how many.
+  std::vector<uint8_t> links() const {
+    const std::vector<GDef>& defs = default_defs();
+    std::unordered_map<uint32_t, int> dof;
+    for (size_t i = 0; i < defs.size(); i++) dof[defs[i].rel] = defs[i].space;
+    std::vector<std::vector<uint32_t>> wires(facts_.size());
+    std::vector<int8_t> space(facts_.size(), 0);
+    std::unordered_map<uint64_t, uint32_t> first;  // (space, entity) or (0, entity) -> the first gate on it
+    std::unordered_set<uint64_t> shared;           // ... and another gate is on it too
+    auto touch = [&](uint64_t w, uint32_t f) {
+      auto r = first.emplace(w, f);
+      if (!r.second && r.first->second != f) shared.insert(w);
+    };
+    for (uint32_t i = 0; i < facts_.size(); i++) {
+      rec::In in(facts_[i].body);
+      St s;
+      get_st(in, s);
+      each_name(s, [&](uint32_t r) { if (r < names_.size() && names_[r].type >= T_ENTITY) wires[i].push_back(r); });
+      std::sort(wires[i].begin(), wires[i].end());
+      wires[i].erase(std::unique(wires[i].begin(), wires[i].end()), wires[i].end());
+      for (uint32_t w : wires[i]) touch(w, i);
+      if (is_row(s) && !(row_flags(s) & (1 | 4 | 16))) {
+        auto d = dof.find(s.r[0].pred >> 1);
+        if (d != dof.end()) {
+          space[i] = (int8_t)d->second;
+          touch((uint64_t)d->second << 32 | s.r[0].s, i);
+          touch((uint64_t)d->second << 32 | s.r[0].o, i);
+        }
+      }
+    }
+    std::vector<uint8_t> lk(facts_.size(), 2);
+    for (uint32_t i = 0; i < facts_.size(); i++) {
+      for (uint32_t w : wires[i]) if (shared.count(w)) { lk[i] = 1; break; }
+      if (space[i]) {
+        rec::In in(facts_[i].body);
+        St s;
+        get_st(in, s);
+        if (shared.count((uint64_t)space[i] << 32 | s.r[0].s) || shared.count((uint64_t)space[i] << 32 | s.r[0].o)) lk[i] = 0;
+      }
+    }
+    return lk;
+  }
+  // Keeps the `keep` gates that go first in the program's order and lets the others go (cut: the program no longer holds
+  // every gate read). Then lets go of the names, sources, versions and documents no gate refers to.
   void prune(size_t keep) {
     if (facts_.size() > keep) {
-      std::nth_element(facts_.begin(), facts_.begin() + keep, facts_.end(), [](const Fact& a, const Fact& b) {
-        if (a.tier != b.tier) return a.tier < b.tier;
-        return a.n != b.n ? a.n > b.n : a.key < b.key;
-      });
-      for (size_t i = keep; i < facts_.size(); i++) t_.floor = std::max(t_.floor, facts_[i].n);
-      facts_.resize(keep);
+      const std::vector<uint32_t> o = order();
+      std::vector<Fact> kept;
+      kept.reserve(keep);
+      std::vector<uint32_t> take(o.begin(), o.begin() + keep);
+      std::sort(take.begin(), take.end());  // as they were read
+      for (uint32_t i : take) kept.push_back(std::move(facts_[i]));
+      facts_.swap(kept);
+      t_.cut = 1;
       idx_.clear();
       idx_.reserve(keep * 2);
       for (uint32_t i = 0; i < facts_.size(); i++) idx_.emplace(facts_[i].key, i);
@@ -1416,79 +1571,62 @@ class Sketch {
     for (uint32_t i = 0; i < vers_.size(); i++) if (vers_[i].used && !vm[i]) { vers_[i] = Ver(); ver_free_.push_back(i); }
     for (uint32_t i = 0; i < docs_.size(); i++) if (docs_[i].used && !dm[i]) { doc_idx_.erase(docs_[i].key); docs_[i] = Doc(); doc_free_.push_back(i); }
   }
-  // The facts of `order` the rules derive from facts before them in it, each with at least its own probability (one rule
-  // step, by the rule's circuit on the simulator): taken out of `order`, as the program run gives them back. Returns how many.
-  size_t drop_implied(std::vector<uint32_t>& order) const {
-    std::vector<Rule> rules;
-    get_rules(put_rules(), rules);
-    // by relation code: subject -> [(object, probability)], object -> [(subject, probability)]
-    std::unordered_map<uint64_t, std::vector<std::pair<uint32_t, double>>> out, in;
-    std::unordered_set<uint64_t> held;  // (relation, subject, object) kept
-    auto k3 = [](uint32_t r, uint32_t a, uint32_t b) { return mix(mix((uint64_t)r * 0x9E37 + 1, a), b); };
-    auto k2 = [](uint32_t r, uint32_t a) { return (uint64_t)r << 40 ^ a; };
-    std::vector<uint32_t> kept;
-    kept.reserve(order.size());
-    size_t dropped = 0;
-    for (uint32_t i : order) {
-      const Fact& f = facts_[i];
-      if (f.tier != 0) { kept.push_back(i); continue; }
-      rec::In in_(f.body);
-      St s;
-      get_st(in_, s);
-      if (!is_row(s) || row_flags(s)) { kept.push_back(i); continue; }  // the rules derive plain facts only
-      const uint32_t c = s.r[0].pred >> 1, x = s.r[0].s, z = s.r[0].o;
-      const double own = fact_prob(f.n - f.err, s.mod != 0);
-      double best = 0;
-      for (auto& r : rules) {
-        if (r.c != c || r.mid == 2) continue;  // a chain through a kind's statement is not counted on
-        if (r.kind == RK_ONE) { if (held.count(k3(r.a, x, z))) best = std::max(best, run_rule(r, prob_of(out, k2(r.a, x), z), 0)); }
-        else if (r.kind == RK_CHAIN) {
-          static const uint8_t named = (uint8_t)(T_ENTITY + vocab_code("named"));
-          auto o1 = out.find(k2(r.a, x));
-          auto i2 = in.find(k2(r.b, z));
-          if (o1 == out.end() || i2 == in.end()) continue;
-          const auto& sm = o1->second.size() <= i2->second.size() ? o1->second : i2->second;
-          const auto& lg = o1->second.size() <= i2->second.size() ? i2->second : o1->second;
-          if (sm.size() > 64) continue;
-          for (auto& y : sm)
-            for (auto& w : lg)
-              if (w.first == y.first && (!r.mid || names_[y.first].type == named)) best = std::max(best, run_rule(r, o1->second.size() <= i2->second.size() ? y.second : w.second, o1->second.size() <= i2->second.size() ? w.second : y.second));
-        }
-        if (best >= own) break;
+  // The first k gates of `order` as the program's circuit: in the order the text states them (source, then offset), less the
+  // plain relations (no flag: not negated, hedged, definite, weak or a kind's) that the geometry of the gates before them in
+  // that order already gives (Geo::holds, not hedged). The reader applies the kept gates in this same order, so the geometry
+  // it builds is the one built here, and running it gives back each gate left out. A plain relation that a flagged one states
+  // between the same ends (a kind's, a hedged one, ...) is kept: the reader reads that one as stating it, and gives back
+  // nothing for it. dropped: their keys.
+  std::vector<uint32_t> circuit(const std::vector<uint32_t>& order, size_t k, std::vector<uint64_t>& dropped) const {
+    std::vector<uint32_t> fs(order.begin(), order.begin() + k);
+    std::sort(fs.begin(), fs.end(), [&](uint32_t a, uint32_t b) {
+      const Fact &x = facts_[a], &y = facts_[b];
+      if (x.src != y.src) {
+        if (srcs_[x.src].open != srcs_[y.src].open) return srcs_[y.src].open;  // a loaded source before this session's
+        return x.src < y.src;
       }
-      if (best >= own && best > 0) { dropped++; continue; }
-      kept.push_back(i);
-      if (s.mod || (s.flags & (FL_DEF | FL_WEAK))) continue;  // a hedged fact, or one of a definite description, is no premise the writer counts on
-      held.insert(k3(c, x, z));
-      out[k2(c, x)].push_back({z, own});
-      in[k2(c, z)].push_back({x, own});
+      return x.off != y.off ? x.off < y.off : x.key < y.key;
+    });
+    Geo g;
+    g.set_defs(default_defs());
+    std::unordered_set<uint64_t> flagged;  // (relation, subject, object) of the flagged relations not negated
+    auto ends = [](uint32_t rel, uint32_t x, uint32_t y) { return ((uint64_t)rel * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)x << 32 | y); };
+    std::vector<St> sts(fs.size());
+    for (size_t j = 0; j < fs.size(); j++) {
+      if (facts_[fs[j]].tier != 0) continue;
+      rec::In in_(facts_[fs[j]].body);
+      get_st(in_, sts[j]);
+      if (is_row(sts[j]) && row_flags(sts[j]) && !(row_flags(sts[j]) & 1)) flagged.insert(ends(sts[j].r[0].pred >> 1, sts[j].r[0].s, sts[j].r[0].o));
     }
-    order.swap(kept);
-    return dropped;
-  }
-  static double prob_of(const std::unordered_map<uint64_t, std::vector<std::pair<uint32_t, double>>>& m, uint64_t k, uint32_t o) {
-    auto it = m.find(k);
-    if (it == m.end()) return 0;
-    for (auto& x : it->second) if (x.first == o) return x.second;
-    return 0;
+    std::vector<uint32_t> kept;
+    kept.reserve(fs.size());
+    for (size_t j = 0; j < fs.size(); j++) {
+      const uint32_t i = fs[j];
+      const Fact& f = facts_[i];
+      const St& s = sts[j];
+      if (f.tier != 0 || !is_row(s)) { kept.push_back(i); continue; }
+      const uint8_t fl = row_flags(s);
+      const uint32_t rel = s.r[0].pred >> 1, x = s.r[0].s, y = s.r[0].o;
+      const int d = g.def(rel);
+      bool h;
+      if (d >= 0 && !fl && g.defs[d].conc == rel && !flagged.count(ends(rel, x, y)) && g.holds(rel, x, y, h) && !h) { dropped.push_back(f.key); continue; }
+      kept.push_back(i);
+      g.place(rel, x, y, fl, i, proper_type(names_[x].type));
+    }
+    return kept;
   }
 
-  // The first k facts of `order` as a program.
-  std::string encode(const std::vector<uint32_t>& order, size_t k, const std::string& seed) const {
-    std::vector<uint32_t> fs(order.begin(), order.begin() + k);
+  // A circuit (gates in the order the text states them) as a program: its wires numbered as it first uses them. cut: gates
+  // were left out to fit the budget.
+  std::string encode(const std::vector<uint32_t>& fs, bool cut, const std::string& seed) const {
+    const size_t k = fs.size();
     std::vector<St> sts(k);
     for (size_t i = 0; i < k; i++) { rec::In in(facts_[fs[i]].body); get_st(in, sts[i]); }
-    // Names: entities by their facts' support, most supported first, then the others.
-    std::unordered_map<uint32_t, uint64_t> w;
-    for (size_t i = 0; i < k; i++) {
-      const uint64_t sup = facts_[fs[i]].n - facts_[fs[i]].err;
-      each_name(sts[i], [&](uint32_t r) { w[r] += names_[r].type >= T_ENTITY ? sup + 1 : 0; });
-    }
-    // Versions and documents: those the facts were read in, each document's latest, and the names they give; sources: the
-    // facts' and the versions'.
+    // Versions and documents: those the gates were read in, each document's latest, and the names they give; sources: the
+    // gates' and the versions'.
     std::vector<uint32_t> vs;
-    std::unordered_map<uint32_t, uint32_t> vix, dix, six;
-    std::vector<uint32_t> ds, ss;
+    std::unordered_map<uint32_t, uint32_t> vix, dix, six, nix;
+    std::vector<uint32_t> ds, ss, ns;
     auto add_ver = [&](uint32_t v) { if (vix.emplace(v, 0).second) vs.push_back(v); };
     for (size_t i = 0; i < k; i++) {
       const Fact& f = facts_[fs[i]];
@@ -1502,60 +1640,44 @@ class Sketch {
     for (uint32_t i = 0; i < vs.size(); i++) vix[vs[i]] = i;
     std::sort(ds.begin(), ds.end(), [&](uint32_t a, uint32_t b) { return vers_[docs_[a].latest].seq < vers_[docs_[b].latest].seq; });
     for (uint32_t i = 0; i < ds.size(); i++) dix[ds[i]] = i;
-    for (uint32_t v : vs) for (uint32_t r : {vers_[v].applies, vers_[v].ctx, vers_[v].ws}) if (r) w.emplace(r - 1, 0);
-    std::vector<std::pair<uint32_t, uint64_t>> ns(w.begin(), w.end());
-    std::sort(ns.begin(), ns.end(), [&](auto& a, auto& b) {
-      const bool ea = names_[a.first].type >= T_ENTITY, eb = names_[b.first].type >= T_ENTITY;
-      if (ea != eb) return ea;
-      return a.second != b.second ? a.second > b.second : names_[a.first].key < names_[b.first].key;
-    });
-    std::unordered_map<uint32_t, uint32_t> nix;
-    for (uint32_t i = 0; i < ns.size(); i++) nix[ns[i].first] = i;
+    // Wires (names) numbered as the circuit first uses them, then the versions' labels.
+    auto name = [&](uint32_t r) { if (nix.emplace(r, (uint32_t)ns.size()).second) ns.push_back(r); };
+    for (size_t i = 0; i < k; i++) {
+      if (is_row(sts[i])) { name(sts[i].r[0].s); name(sts[i].r[0].o); }
+      else each_name(sts[i], name);
+    }
+    for (uint32_t v : vs) for (uint32_t r : {vers_[v].applies, vers_[v].ctx, vers_[v].ws}) if (r) name(r - 1);
     // Sources in the order they were opened (a loaded one before this session's).
     std::sort(ss.begin(), ss.end(), [&](uint32_t a, uint32_t b) { return srcs_[a].open != srcs_[b].open ? srcs_[b].open : a < b; });
     for (uint32_t i = 0; i < ss.size(); i++) six[ss[i]] = i;
-    // Template rows first, by relation, each relation's in the order read; then the typed statements in the order read.
-    std::vector<uint32_t> rows, typed;
-    for (uint32_t i = 0; i < k; i++) (is_row(sts[i]) ? rows : typed).push_back(i);
-    auto by_read = [&](uint32_t a, uint32_t b) {
-      const Fact &x = facts_[fs[a]], &y = facts_[fs[b]];
-      if (six[x.src] != six[y.src]) return six[x.src] < six[y.src];
-      return x.off != y.off ? x.off < y.off : x.key < y.key;
-    };
-    std::sort(rows.begin(), rows.end(), [&](uint32_t a, uint32_t b) {
-      const Val p = sts[a].r[0].pred, q = sts[b].r[0].pred;
-      return p != q ? p < q : by_read(a, b);
-    });
-    std::sort(typed.begin(), typed.end(), by_read);
-    std::string names, types, amps, sha1;
-    rec::Out body, tmpl, prov, wit, srcs, vers, docs;
-    for (auto& n : ns) { names += names_[n.first].s; names += '\0'; types += (char)names_[n.first].type; }
-    for (size_t i = 0; i < rows.size();) {
-      size_t j = i;
-      while (j < rows.size() && sts[rows[j]].r[0].pred == sts[rows[i]].r[0].pred) j++;
-      tmpl.u(sts[rows[i]].r[0].pred >> 1); tmpl.u(j - i);
-      for (size_t x = i; x < j; x++) { const St& s = sts[rows[x]]; tmpl.u(nix[s.r[0].s]); tmpl.u(nix[s.r[0].o]); tmpl.b += (char)row_flags(s); }
-      i = j;
-    }
-    for (uint32_t r : typed) put_st(body, sts[r], [&](rec::Out& o, uint32_t ref) { o.u(nix[ref]); });
+    std::string names, types, sha1;
+    rec::Out body, circuit, prov, wit, srcs, vers, docs;
+    for (uint32_t n : ns) { names += names_[n].s; names += '\0'; types += (char)names_[n].type; }
+    uint64_t rows = 0;
     int64_t prev_src = 0, prev_off = 0;
-    for (const auto* list : {&rows, &typed})
-      for (uint32_t r : *list) {
-        const Fact& f = facts_[fs[r]];
-        amps += (char)amp_of(f.n - f.err);
-        const int64_t s = six[f.src];
-        if (s != prev_src) prev_off = 0;
-        prov.z(s - prev_src); prev_src = s;
-        prov.z((int64_t)f.off - prev_off); prev_off = (int64_t)f.off;
-        prov.u(f.len);
-        if (f.nw) prov.u(f.line);  // a line in a document; a row's fact has its offset and length only
-        wit.u(f.nw);
-        for (int j = 0; j < f.nw; j++) { wit.u(vix[f.w[j].first]); wit.u(vix[f.w[j].last] - vix[f.w[j].first]); }
+    for (size_t i = 0; i < k; i++) {
+      const St& s = sts[i];
+      if (is_row(s)) {
+        rows++;
+        circuit.u(s.r[0].pred >> 1); circuit.u(nix[s.r[0].s]); circuit.u(nix[s.r[0].o]); circuit.b += (char)row_flags(s);
+      } else {
+        circuit.u(0);
+        put_st(body, s, [&](rec::Out& o, uint32_t ref) { o.u(nix[ref]); });
       }
-    for (uint32_t s : ss) {
-      const Src& x = srcs_[s];
-      if (x.open) { sha1 += unhex(sess_.hex()); srcs.u(sess_bytes_); }
-      else { sha1 += x.sha1; srcs.u(x.bytes); }
+      const Fact& f = facts_[fs[i]];
+      const int64_t sx = six[f.src];
+      if (sx != prev_src) prev_off = 0;
+      prov.z(sx - prev_src); prev_src = sx;
+      prov.z((int64_t)f.off - prev_off); prev_off = (int64_t)f.off;
+      prov.u(f.len);
+      if (f.nw) prov.u(f.line);  // a line in a document; a row's gate has its offset and length only
+      wit.u(f.nw);
+      for (int j = 0; j < f.nw; j++) { wit.u(vix[f.w[j].first]); wit.u(vix[f.w[j].last] - vix[f.w[j].first]); }
+    }
+    for (uint32_t x : ss) {
+      const Src& y = srcs_[x];
+      if (y.open) { sha1 += unhex(sess_.hex()); srcs.u(sess_bytes_); }
+      else { sha1 += y.sha1; srcs.u(y.bytes); }
     }
     uint64_t pseq = 0;
     int64_t ptime = 0;
@@ -1567,12 +1689,12 @@ class Sketch {
     }
     for (uint32_t d : ds) { docs.b += docs_[d].key; docs.u(vix[docs_[d].latest]); }
     rec::Out b;
-    b.u(t_.bytes); b.u(t_.docs); b.u(t_.parts); b.u(t_.stmts); b.u(t_.observed); b.u(t_.floor); b.u(std::max(t_.left, k < left_.size() ? left_[k] : 0));
+    b.u(t_.bytes); b.u(t_.docs); b.u(t_.parts); b.u(t_.stmts); b.u(t_.cut || cut ? 1 : 0);
     b.u((uint64_t)atoll(kAnalyzerVersion)); b.u(o_.part_size); b.u(t_.versions);
-    b.u(rows.size()); b.u(typed.size()); b.u(ns.size()); b.u(ss.size()); b.u(vs.size()); b.u(ds.size());
+    b.u(rows); b.u(k - rows); b.u(ns.size()); b.u(ss.size()); b.u(vs.size()); b.u(ds.size());
     b.b += chain_; b.b += prev_;
-    std::string rules = put_rules();
-    for (const std::string* c : {&names, &types, &body.b, &amps, &prov.b, &wit.b, &srcs.b, &sha1, &vers.b, &docs.b, &tmpl.b, &rules}) b.bytes(*c);
+    const std::string geo = put_defs();
+    for (const std::string* c : std::initializer_list<const std::string*>{&names, &types, &body.b, &prov.b, &wit.b, &srcs.b, &sha1, &vers.b, &docs.b, &circuit.b, &geo}) b.bytes(*c);
     const uint8_t flags = F_DEFLATE | (seed.size() == 32 ? F_SIGNED : 0);
     const std::string h = header(flags);
     const std::string payload = mm::z::deflate(b.b);
@@ -1607,103 +1729,99 @@ class Sketch {
   std::vector<Doc> docs_;
   std::unordered_map<std::string, uint32_t> doc_idx_;
   std::vector<uint32_t> doc_free_;
-  size_t last_k_ = 0, implied_ = 0;
-  std::vector<uint64_t> left_;  // write(): the highest support left out by a program of k facts
+  size_t last_k_ = 0;
+  std::vector<uint64_t> implied_;  // write(): the keys of the gates it left to the geometry
 };
 
-// ---------------------------------------------------------------- running a program: its rules expand its facts
-constexpr double kMinDerived = 0.25;  // a derived fact less sure than this is let go
-// A rule as it reads: "a(x,y) ∧ b(y,z) → c(x,z)".
-std::string rule_str(const Rule& r) {
-  if (r.kind == RK_OR) return "p ∨ q";
-  if (r.kind == RK_ONE) return std::string(vocab(r.a)) + "(x,y) → " + vocab(r.c) + "(x,y)";
-  return std::string(vocab(r.a)) + "(x,y) ∧ " + vocab(r.b) + "(y,z) → " + vocab(r.c) + "(x,z)";
-}
-// Runs the program's rules over its stored relations, forward: each round's new facts are the next round's premises (three
-// rounds at most). Each derivation is its rule's circuit run on the simulator with its premises' probabilities; a fact derived
-// again is joined by the "or" circuit. A derived fact under kMinDerived is let go; at most 16 times as many as stored (2^21).
+// ---------------------------------------------------------------- running a program: its gates map its wires conformally
+// Runs the program: each stored relation gate, in the order the text states it, is applied to its wires (Geo::place); then
+// what the geometry holds is read off it. For each ball or point a gate placed, the balls it lies in are the balls on the
+// way its versors composed (balls placed in one ball are disjoint, so no other ball holds it); each is confirmed by the
+// conformal inner product (Geo::within: a test that fails is counted in `failed`), and each gives its gate's relation from
+// the subject to the ball's entity: a derived fact (hedged when the point was placed by a hedged gate; not again when the
+// program states it, or another way gave it; a hedged one becomes certain when a certain way gives it too). At most 2^22
+// derived facts. Then each negated gate is set against what the program states and derives: one it contradicts is a conflict.
 void run_program(Program& p) {
   const auto t0 = std::chrono::steady_clock::now();
-  const Rule* orr = nullptr;
-  for (auto& r : p.rules) if (r.kind == RK_OR) orr = &r;
+  p.geo = Geo();
+  p.geo.set_defs(p.defs);
+  p.placed.assign(p.stored, 0);
+  p.conflicts.clear();
+  p.tests = p.failed = 0;
+  for (uint32_t f = 0; f < p.stored; f++) {
+    const St& s = p.facts[f].s;
+    if (!is_row(s)) continue;
+    const Rl& r = s.r[0];
+    p.placed[f] = p.geo.place(r.pred >> 1, r.s, r.o, row_flags(s), f, proper_type(p.types[r.s]));
+  }
   std::vector<uint64_t> nk(p.names.size());
   for (uint32_t i = 0; i < nk.size(); i++) nk[i] = p.name_key_of(i);
-  const uint8_t named = (uint8_t)(T_ENTITY + vocab_code("named"));
-  auto mid_ok = [&](const Rule& r, uint32_t y) { return r.mid != 1 || p.types[y] == named; };
-  auto second_ok = [&](const Rule& r, uint32_t f) { return r.mid != 2 || (p.facts[f].s.flags & FL_KIND); };
   auto keyof = [&](const St& s) { return st_key(s, [&](uint32_t r) { return nk[r]; }); };
-  struct E { uint32_t other, f; };
-  std::unordered_map<uint64_t, std::vector<E>> out, in;  // (relation, subject) -> (object, fact); (relation, object) -> (subject, fact)
-  auto k2 = [](uint32_t r, uint32_t a) { return (uint64_t)r << 32 | a; };
-  std::unordered_map<uint64_t, uint32_t> at;
-  for (uint32_t f = 0; f < p.facts.size(); f++) {
-    at.emplace(p.facts[f].key, f);
-    // a stored row is found by its relation and names alone too (a derivation has no flags)
-    const St& x = p.facts[f].s;
-    if (is_row(x) && row_flags(x)) at.emplace(keyof(row_st(x.r[0].pred, x.r[0].s, x.r[0].o, 0)), f);
-  }
-  auto premise = [&](uint32_t f) {
+  // what the program says holds, by relation and names alone: its stored relations that are not negated, then what it derives
+  std::unordered_map<uint64_t, uint32_t> holds;
+  for (uint32_t f = 0; f < p.stored; f++) {
     const St& s = p.facts[f].s;
-    if (!is_row(s) || s.r[0].neg || (s.flags & (FL_DEF | FL_WEAK))) return false;
-    const Rl& r = s.r[0];
-    out[k2(r.pred >> 1, r.s)].push_back({r.o, f});
-    in[k2(r.pred >> 1, r.o)].push_back({r.s, f});
-    return true;
-  };
-  std::vector<uint32_t> frontier, next;
-  for (uint32_t f = 0; f < p.stored; f++) if (premise(f)) frontier.push_back(f);
-  // what one step from the stored facts derives is never cut but at 2^24 (the writer leaves out facts one step gives back)
-  const size_t cap = std::min<size_t>(1u << 21, std::max<size_t>(65536, 16 * p.stored)), cap0 = 1u << 24;
-  bool round0 = true;
-  std::vector<char> front(p.stored, 0);
-  auto conclude = [&](uint8_t ri, const Rule& r, uint32_t x, uint32_t z, uint32_t fa, uint32_t fb) {
+    if (is_row(s) && !s.r[0].neg) holds.emplace(keyof(row_st(s.r[0].pred, s.r[0].s, s.r[0].o, 0)), f);
+  }
+  const size_t cap = 1u << 22;
+  const Geo& g = p.geo;
+  auto give = [&](uint8_t d, uint32_t x, uint32_t z, bool hedged, const std::vector<uint32_t>& via) {
     if (x == z) return;
-    const double pa = p.facts[fa].prob, pb = r.kind == RK_CHAIN ? p.facts[fb].prob : 1;
-    if (pa * pb < kMinDerived) return;  // the circuit cannot leave more than the product: no fact
-    const double pr = run_rule(r, pa, pb);
-    p.circuits_run++;
-    if (pr < kMinDerived) return;
-    St s = row_st((Val)(r.c << 1), x, z, 0);
-    const uint64_t k = keyof(s);
-    auto it = at.find(k);
-    if (it != at.end()) {
+    const Val pred = (Val)(g.defs[d].conc << 1);
+    const uint64_t k0 = keyof(row_st(pred, x, z, 0));
+    auto it = holds.find(k0);
+    if (it != holds.end()) {
       PFact& e = p.facts[it->second];
-      if (e.derived && orr) { e.prob = run_rule(*orr, e.prob, pr); p.circuits_run++; }
+      if (e.derived && e.hedged() && !hedged) { e.s = row_st(pred, x, z, 0); e.key = k0; e.rule = d; e.via = via; e.from[0] = via.front(); e.from[1] = via.back(); }
       return;
     }
-    if (p.facts.size() - p.stored >= (round0 ? cap0 : cap)) return;
-    PFact d;
-    d.s = std::move(s); d.key = k; d.derived = true; d.rule = ri; d.from[0] = fa; d.from[1] = fb; d.prob = pr;
-    const uint32_t id = (uint32_t)p.facts.size();
-    p.facts.push_back(std::move(d));
-    at.emplace(k, id);
-    next.push_back(id);
+    if (p.facts.size() - p.stored >= cap) return;
+    PFact n;
+    n.s = row_st(pred, x, z, hedged ? 2 : 0); n.key = keyof(n.s); n.derived = true; n.rule = d; n.via = via; n.from[0] = via.front(); n.from[1] = via.back();
+    holds.emplace(k0, (uint32_t)p.facts.size());
+    p.facts.push_back(std::move(n));
   };
-  for (int round = 0; round < 3 && !frontier.empty(); round++) {
-    round0 = round == 0;
-    next.clear();
-    front.assign(p.facts.size(), 0);
-    for (uint32_t f : frontier) front[f] = 1;
-    for (uint32_t f : frontier) {
-      const Rl r0 = p.facts[f].s.r[0];
-      const uint32_t rel = r0.pred >> 1;
-      for (size_t ri = 0; ri < p.rules.size(); ri++) {
-        const Rule& r = p.rules[ri];
-        if (r.kind == RK_ONE && r.a == rel) conclude((uint8_t)ri, r, r0.s, r0.o, f, f);
-        if (r.kind != RK_CHAIN) continue;
-        if (r.a == rel && mid_ok(r, r0.o)) {
-          auto it = out.find(k2(r.b, r0.o));
-          if (it != out.end()) for (size_t i = 0; i < it->second.size(); i++) { const E e = it->second[i]; if (second_ok(r, e.f)) conclude((uint8_t)ri, r, r0.s, e.other, f, e.f); }
+  Geo::Vec c, ca;
+  int64_t r = 0, ra = 0;
+  std::vector<uint32_t> via;
+  for (int sp = 1; sp < SP_N; sp++) {
+    // each ball a gate placed: the balls above it
+    for (uint32_t n = 0; n < g.nodes[sp].size(); n++) {
+      const Geo::Node& x = g.nodes[sp][n];
+      if (x.gate == Geo::NONE || x.parent == Geo::NONE) continue;
+      g.sphere(sp, n, c, r);
+      via.assign(1, x.gate);
+      for (uint32_t a = x.parent; a != Geo::NONE; a = g.nodes[sp][a].parent) {
+        if (a != x.parent || g.defs[x.def].direct) {
+          g.sphere(sp, a, ca, ra);
+          p.tests++;
+          if (!Geo::within(c, r, ca, ra)) p.failed++;
+          else give(x.def, x.ent, g.nodes[sp][a].ent, false, via);
         }
-        if (r.b == rel && mid_ok(r, r0.s) && second_ok(r, f)) {
-          auto it = in.find(k2(r.a, r0.s));
-          // a first premise of this round finds this one itself (above): counted once
-          if (it != in.end()) for (size_t i = 0; i < it->second.size(); i++) { const E e = it->second[i]; if (e.f < front.size() && front[e.f]) continue; conclude((uint8_t)ri, r, e.other, r0.o, e.f, f); }
-        }
+        if (g.nodes[sp][a].gate != Geo::NONE) via.push_back(g.nodes[sp][a].gate);
       }
     }
-    for (uint32_t id : next) premise(id);
-    frontier.swap(next);
+    // each point a gate placed: the balls it lies in
+    for (const Geo::Mark& m : g.marks[sp]) {
+      g.point(sp, m, c);
+      via.assign(1, m.gate);
+      for (uint32_t a = m.node; a != Geo::NONE; a = g.nodes[sp][a].parent) {
+        if (a != m.node || g.defs[m.def].direct) {
+          g.sphere(sp, a, ca, ra);
+          p.tests++;
+          if (!Geo::within(c, 0, ca, ra)) p.failed++;
+          else give(m.def, m.ent, g.nodes[sp][a].ent, m.hedged, via);
+        }
+        if (g.nodes[sp][a].gate != Geo::NONE) via.push_back(g.nodes[sp][a].gate);
+      }
+    }
+  }
+  // the negated gates set against what the program holds
+  for (uint32_t f = 0; f < p.stored; f++) {
+    const St& s = p.facts[f].s;
+    if (!is_row(s) || !s.r[0].neg || g.def(s.r[0].pred >> 1) < 0) continue;
+    auto it = holds.find(keyof(row_st(s.r[0].pred, s.r[0].s, s.r[0].o, 0)));
+    if (it != holds.end()) p.conflicts.push_back({f, it->second});
   }
   p.run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
@@ -1753,35 +1871,33 @@ std::string render(const std::vector<std::string>& names, const St& s) {
 }
 
 // ---------------------------------------------------------------- running a program
-std::string fact_json(const Program& p, const PFact& f, double prob) {
+std::string fact_json(const Program& p, const PFact& f) {
   std::string ents;
   std::vector<uint32_t> es(f.s.ents);
   for (auto& r : f.s.r) for (uint32_t e : {r.s, r.o}) if (std::find(es.begin(), es.end(), e) == es.end()) es.push_back(e);
   for (uint32_t e : es) ents += (ents.empty() ? "" : ",") + jquote(p.names[e]);
-  char pb[32];
-  snprintf(pb, sizeof pb, "%.6g", prob);
-  std::string o = "{\"fact\":" + std::to_string(&f - &p.facts[0]) + ",\"id\":\"" + hex16(f.key) + "\",\"kind\":\"" + kSecs[f.s.sec & 3] + "\",\"statement\":" + jquote(render(p.names, f.s)) +
+  const size_t i = (size_t)(&f - &p.facts[0]);
+  std::string o = "{\"fact\":" + std::to_string(i) + ",\"id\":\"" + hex16(f.key) + "\",\"kind\":\"" + kSecs[f.s.sec & 3] + "\",\"statement\":" + jquote(render(p.names, f.s)) +
                   ",\"entities\":[" + ents + "]";
   if (!f.s.r.empty()) {
     const Rl& r = f.s.r[0];
     o += ",\"relation\":{\"subject\":" + jquote(p.names[r.s]) + ",\"predicate\":" + jquote(val_str(p.names, r.pred)) + ",\"object\":" + jquote(p.names[r.o]) +
          ",\"polarity\":\"" + (r.neg ? "negative" : "positive") + "\",\"weight\":" + jnum(r.w / 100.0) + "}";
   }
-  o += ",\"polarity\":\"" + std::string(f.s.neg ? "negative" : "positive") + "\",\"modality\":" + jquote(mod_str(p.names, f.s));
+  o += ",\"polarity\":\"" + std::string(f.s.neg ? "negative" : "positive") + "\",\"modality\":" + jquote(mod_str(p.names, f.s)) + ",\"hedged\":" + (f.hedged() ? "true" : "false");
   if (!f.s.q.empty()) {
     const Qt& q = f.s.q[0];
     o += ",\"quantity\":{\"comparator\":\"" + std::string(kCmpStr[q.cmp % 5]) + "\",\"value\":" + decimal_str(q.m, q.e) + ",\"unit\":" + jquote(unit_name(q.unit)) +
          (q.about ? ",\"about\":" + jquote(val_str(p.names, q.about)) : "") + "}";
   }
   if (f.derived) {
-    snprintf(pb, sizeof pb, "%.6g", f.prob);
-    const Rule& r = p.rules[f.rule];
-    return o + ",\"derived\":true,\"rule\":" + jquote(rule_str(r)) + ",\"from\":[\"" + hex16(p.facts[f.from[0]].key) + "\"" +
-           (r.kind == RK_CHAIN ? ",\"" + hex16(p.facts[f.from[1]].key) + "\"" : std::string()) + "],\"probability\":" + pb + "}";
+    std::string via;
+    for (uint32_t g : f.via) via += (via.empty() ? "\"" : ",\"") + hex16(p.facts[g].key) + "\"";
+    return o + ",\"derived\":true,\"geometry\":" + jquote(def_str(p.defs[f.rule])) + ",\"via\":[" + via + "]}";
   }
   const PSrc& s = p.srcs[f.src];
   const uint32_t v = p.ver_of(f);
-  o += ",\"support\":" + std::to_string(count_of(f.amp)) + ",\"amplitude_exponent\":" + std::to_string(f.amp) + ",\"probability\":" + pb;
+  if (i < p.placed.size() && p.placed[i]) o += ",\"placed\":\"" + std::string(kStatus[p.placed[i] % 6]) + "\"";
   o += ",\"source_sha1\":\"" + hexs(s.sha1) + "\",\"source_offset\":" + std::to_string(f.off) + ",\"document\":" + (v < p.vers.size() ? "\"" + p.doc_ref(p.vers[v].doc) + "\"" : std::string("null")) +
        ",\"line\":" + std::to_string(f.line) + ",\"offset\":" + std::to_string(p.doc_offset(f)) + ",\"length\":" + std::to_string(f.len) +
        ",\"versions\":" + std::to_string(f.wit.size()) + "}";
@@ -1805,7 +1921,7 @@ std::string circuit_cite(const Program& p, uint32_t i, const std::string& progra
   return "{\"register_id\":\"" + hex16(x.key) + "\",\"program\":" + jquote(program) + ",\"circuit\":\"f" + std::to_string(i) + "\",\"blade\":\"" + blade +
          "\",\"source_sha1\":\"" + (x.derived ? std::string() : hexs(src.sha1)) + "\",\"section\":\"" + sections[x.s.sec & 3] + "\",\"line\":" + (x.line ? std::to_string(x.line) : std::string("null")) +
          ",\"offset\":" + std::to_string(p.doc_offset(x)) + ",\"source_offset\":" + std::to_string(x.off) + ",\"length\":" + std::to_string(x.len) + ",\"statement\":" + jquote(render(p.names, x.s)) +
-         ",\"support\":" + std::to_string(count_of(x.amp)) + ",\"bounds\":[" + bounds + "],\"verified\":true}";
+         ",\"bounds\":[" + bounds + "],\"verified\":true}";
 }
 // The reasoner's citer (qr::program_citer) for knowledge expanded from a program: a statement's id is its fact's identity.
 std::function<bool(const Fact&, std::string&)> citer(const Program& p, const std::string& program) {
@@ -1846,41 +1962,6 @@ void typed_texts(const std::string& text, const std::string& ref, std::unordered
   });
 }
 
-// The circuit of a set of facts on the QPU simulator: one qubit each, Ry(2·asin(√(support / max))) puts its support into
-// the probability of |1⟩ (an 's' angle: exactly p/q), Z on a negative fact's qubit, and CZ between facts that share an
-// entity. Returns P(qubit = 1) for each, from the state vector, and the largest difference from the analytic value (the
-// simulator's check).
-std::vector<double> qpu_rank(const Program& p, const std::vector<uint32_t>& fs, double& err) {
-  err = 0;
-  const int n = (int)fs.size();
-  std::vector<double> out(n, 0);
-  if (!n) return out;
-  uint64_t mx = 1;
-  for (uint32_t f : fs) mx = std::max<uint64_t>(mx, count_of(p.facts[f].amp));
-  qpu::Circuit c;
-  c.name = "sketch.ask"; c.n = n; c.params = "{}";
-  for (int i = 0; i < n; i++) {
-    qpu::Angle a; a.kind = 's'; a.p = (int64_t)count_of(p.facts[fs[i]].amp); a.q = (int64_t)mx;
-    c.g.push_back(qpu::GA(qpu::RY, i, a));
-    if (p.facts[fs[i]].s.neg) c.g.push_back(qpu::G1(qpu::Z, i));
-  }
-  for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) {
-    bool share = false;
-    for (uint32_t a : p.facts[fs[i]].s.ents) for (uint32_t b : p.facts[fs[j]].s.ents) share |= a == b;
-    if (share) { qpu::Gate g; g.k = qpu::CZ; g.q = i; g.r = j; c.g.push_back(g); }
-  }
-  const qpu::Plan plan = qpu::compile(c, true);
-  const qpu::State s = qpu::run_fused(plan, false);
-  for (size_t x = 0; x < s.size(); x++) {
-    const double pr = std::norm(s[x]);
-    for (int i = 0; i < n; i++) if (x >> i & 1) out[i] += pr;
-  }
-  for (int i = 0; i < n; i++) err = std::max(err, std::fabs(out[i] - (double)count_of(p.facts[fs[i]].amp) / (double)mx));
-  return out;
-}
-
-// What the program holds about an entity: its facts, best supported first (at most `limit`), with the probabilities the
-// QPU gives the first 16, and the entities they connect it to.
 // A fact as its documents hold it now: stated in some document's latest version (a newer version that drops or denies it ends it).
 bool current(const Program& p, const PFact& f) {
   if (f.derived) return true;
@@ -1893,39 +1974,66 @@ std::set<uint32_t> linked(const PFact& f) {
   for (auto& r : f.s.r) { es.insert(r.s); es.insert(r.o); }
   return es;
 }
+// Where an entity lies in a space: the entities whose balls hold its ball, innermost first; when it has no ball there, those
+// holding its first certain point placed by a containment (located_in in PLACE, is_a in KIND); none when no gate placed it.
+// And what lies directly in its ball (balls and points, in the order they were placed).
+std::vector<uint32_t> within_of(const Program& p, int sp, uint32_t e) {
+  std::vector<uint32_t> o;
+  uint32_t from = Geo::NONE;
+  auto it = p.geo.region[sp].find(e);
+  if (it != p.geo.region[sp].end()) from = p.geo.nodes[sp][it->second].parent;
+  else {
+    static const uint32_t loc = vocab_code("located_in"), isa = vocab_code("is_a");
+    auto mi = p.geo.marks_of[sp].find(e);
+    if (mi != p.geo.marks_of[sp].end())
+      for (uint32_t m : mi->second) {
+        const Geo::Mark& k = p.geo.marks[sp][m];
+        if (!k.hedged && p.geo.defs[k.def].conc == (sp == SP_PLACE ? loc : isa)) { from = k.node; break; }
+      }
+  }
+  for (uint32_t a = from; a != Geo::NONE; a = p.geo.nodes[sp][a].parent) o.push_back(p.geo.nodes[sp][a].ent);
+  return o;
+}
+std::vector<uint32_t> contains_of(const Program& p, int sp, uint32_t e, size_t limit) {
+  std::vector<std::pair<uint32_t, uint32_t>> o;  // (slot, entity)
+  auto it = p.geo.region[sp].find(e);
+  if (it == p.geo.region[sp].end()) return {};
+  for (auto& n : p.geo.nodes[sp]) if (n.parent == it->second) o.push_back({n.slot, n.ent});
+  for (auto& m : p.geo.marks[sp]) if (m.node == it->second) o.push_back({m.slot, m.ent});
+  std::sort(o.begin(), o.end());
+  std::vector<uint32_t> r;
+  for (auto& x : o) { if (r.size() >= limit) break; if (std::find(r.begin(), r.end(), x.second) == r.end()) r.push_back(x.second); }
+  return r;
+}
+std::string names_json(const Program& p, const std::vector<uint32_t>& es) {
+  std::string o;
+  for (uint32_t e : es) o += (o.empty() ? "" : ",") + jquote(p.names[e]);
+  return "[" + o + "]";
+}
+// What the program holds about an entity: the gates on its wire in the order the text states them (at most `limit`), what
+// the geometry gives about it (at most `limit`), where it lies (in PLACE and in KIND: the balls holding its ball, innermost
+// first), what lies in its ball, and the entities its gates connect it to (in the order they first do).
 std::string ask(const Program& p, const std::string& name, size_t limit) {
   auto it = p.by_id.find(canon_id(name));
   if (it == p.by_id.end()) return "{\"entity\":" + jquote(name) + ",\"found\":false,\"facts\":[],\"related\":[]}";
   const uint32_t e = it->second;
-  std::vector<uint32_t> fs = p.facts_of[e];
-  std::stable_sort(fs.begin(), fs.end(), [&](uint32_t a, uint32_t b) {
-    const PFact &x = p.facts[a], &y = p.facts[b];
-    if (x.derived != y.derived) return !x.derived;
-    return x.derived ? x.prob > y.prob : x.amp > y.amp;
-  });
-  const size_t total = fs.size();
-  if (fs.size() > limit) fs.resize(limit);
-  double err = 0;
-  std::vector<uint32_t> q;
-  for (size_t i = 0; i < fs.size() && q.size() < 16 && !p.facts[fs[i]].derived; i++) q.push_back(fs[i]);
-  const std::vector<double> prob = qpu_rank(p, q, err);
-  std::unordered_map<uint32_t, uint64_t> near;
+  std::string facts;
+  size_t stated = 0, derived = 0;
   for (uint32_t f : p.facts_of[e]) {
-    if (!current(p, p.facts[f])) continue;
-    if (p.facts[f].derived) continue;
-    for (uint32_t x : linked(p.facts[f])) if (x != e) near[x] += count_of(p.facts[f].amp);
+    size_t& n = p.facts[f].derived ? derived : stated;
+    if (n++ < limit) facts += (facts.empty() ? "" : ",") + fact_json(p, p.facts[f]);
   }
-  std::vector<std::pair<uint32_t, uint64_t>> nv(near.begin(), near.end());
-  std::sort(nv.begin(), nv.end(), [](auto& a, auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
-  std::string facts, rel;
-  for (size_t i = 0; i < fs.size(); i++) facts += (i ? "," : "") + fact_json(p, p.facts[fs[i]], i < prob.size() ? prob[i] : 0);
-  for (size_t i = 0; i < nv.size() && i < 20; i++) rel += (i ? "," : "") + std::string("{\"entity\":") + jquote(p.names[nv[i].first]) + ",\"support\":" + std::to_string(nv[i].second) + "}";
-  char eb[32];
-  snprintf(eb, sizeof eb, "%.3g", err);
-  size_t derived = 0;
-  for (uint32_t f : p.facts_of[e]) derived += p.facts[f].derived;
-  return "{\"entity\":" + jquote(p.names[e]) + ",\"found\":true,\"type\":" + jquote(p.type_of(e)) + ",\"facts_total\":" + std::to_string(total) + ",\"derived\":" + std::to_string(derived) +
-         ",\"facts\":[" + facts + "],\"related\":[" + rel + "],\"qpu\":{\"qubits\":" + std::to_string(q.size()) + ",\"max_abs_err\":" + eb + "}}";
+  std::vector<uint32_t> near;
+  for (uint32_t f : p.facts_of[e]) {
+    if (p.facts[f].derived || !current(p, p.facts[f])) continue;
+    for (uint32_t x : linked(p.facts[f])) if (x != e && std::find(near.begin(), near.end(), x) == near.end()) near.push_back(x);
+  }
+  std::string rel;
+  for (size_t i = 0; i < near.size() && i < 20; i++) rel += (i ? "," : "") + std::string("{\"entity\":") + jquote(p.names[near[i]]) + "}";
+  return "{\"entity\":" + jquote(p.names[e]) + ",\"found\":true,\"type\":" + jquote(p.type_of(e)) + ",\"facts_total\":" + std::to_string(stated + derived) +
+         ",\"derived\":" + std::to_string(derived) + ",\"facts\":[" + facts + "],\"related\":[" + rel + "],\"where\":" + names_json(p, within_of(p, SP_PLACE, e)) +
+         ",\"what\":" + names_json(p, within_of(p, SP_KIND, e)) + ",\"holds\":{\"place\":" + names_json(p, contains_of(p, SP_PLACE, e, 20)) +
+         ",\"kind\":" + names_json(p, contains_of(p, SP_KIND, e, 20)) + "}}";
 }
 // How two entities connect: the shortest chain of facts between them (breadth first), each fact linking the entities it
 // names and its relations' ends, as ask's related entities are; only facts their documents' latest versions still state.
@@ -1949,28 +2057,27 @@ std::string path(const Program& p, const std::string& a, const std::string& b) {
   for (uint32_t x = ib->second; x != ia->second; x = (uint32_t)from[x]) chain.push_back((uint32_t)via[x]);
   std::reverse(chain.begin(), chain.end());
   std::string o;
-  for (size_t i = 0; i < chain.size(); i++) o += (i ? "," : "") + fact_json(p, p.facts[chain[i]], 1);
+  for (size_t i = 0; i < chain.size(); i++) o += (i ? "," : "") + fact_json(p, p.facts[chain[i]]);
   return "{\"from\":" + jquote(p.names[ia->second]) + ",\"to\":" + jquote(p.names[ib->second]) + ",\"found\":true,\"hops\":" + std::to_string(chain.size()) + ",\"facts\":[" + o + "]}";
 }
-// The entities best supported (by their facts' supports), at most `limit`.
+// The entities (wires) in the order the circuit first uses them, at most `limit`, each with the gates on its wire.
 std::string entities(const Program& p, size_t limit) {
-  std::vector<std::pair<uint64_t, uint32_t>> w;
+  std::string o;
+  size_t n = 0;
   for (uint32_t i = 0; i < p.names.size(); i++) {
     if (!p.entity(i)) continue;
-    uint64_t s = 0;
-    for (uint32_t f : p.facts_of[i]) if (!p.facts[f].derived) s += count_of(p.facts[f].amp);
-    w.push_back({s, i});
+    if (n++ < limit)
+      o += (o.empty() ? "" : ",") + std::string("{\"entity\":") + jquote(p.names[i]) + ",\"wire\":" + std::to_string(i) + ",\"type\":" + jquote(p.type_of(i)) +
+           ",\"facts\":" + std::to_string(p.facts_of[i].size()) + "}";
   }
-  std::sort(w.begin(), w.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
-  std::string o;
-  for (size_t i = 0; i < w.size() && i < limit; i++)
-    o += (i ? "," : "") + std::string("{\"entity\":") + jquote(p.names[w[i].second]) + ",\"type\":" + jquote(p.type_of(w[i].second)) + ",\"facts\":" +
-         std::to_string(p.facts_of[w[i].second].size()) + ",\"support\":" + std::to_string(w[i].first) + "}";
-  return "{\"entities\":[" + o + "],\"total\":" + std::to_string(w.size()) + "}";
+  return "{\"entities\":[" + o + "],\"total\":" + std::to_string(n) + "}";
 }
 std::string summary_json(const Program& p) {
-  size_t rels = 0, quants = 0, ents = 0;
+  size_t rels = 0, quants = 0, ents = 0, marks = 0, balls = 0;
+  uint64_t st[6] = {0, 0, 0, 0, 0, 0};
   for (size_t i = 0; i < p.stored; i++) { rels += !p.facts[i].s.r.empty(); quants += !p.facts[i].s.q.empty(); }
+  for (uint8_t x : p.placed) st[x % 6]++;
+  for (int sp = 1; sp < SP_N; sp++) { marks += p.geo.marks[sp].size(); balls += p.geo.nodes[sp].size(); }
   for (uint32_t i = 0; i < p.names.size(); i++) ents += p.entity(i);
   char r[32], x[32], ms[32];
   snprintf(r, sizeof r, "%.1f", p.wire ? (double)p.t.bytes / (double)p.wire : 0.0);
@@ -1978,24 +2085,35 @@ std::string summary_json(const Program& p) {
   snprintf(ms, sizeof ms, "%.1f", p.run_ms);
   return "{\"format\":" + std::to_string(kVersion) + ",\"profile\":\"synaptic-sketch\",\"bytes\":" + std::to_string(p.wire) + ",\"text_bytes\":" + std::to_string(p.t.bytes) + ",\"ratio\":" + r +
          ",\"documents\":" + std::to_string(p.t.docs) + ",\"parts\":" + std::to_string(p.t.parts) + ",\"statements\":" + std::to_string(p.t.stmts) +
-         ",\"observed\":" + std::to_string(p.t.observed) + ",\"floor\":" + std::to_string(p.t.floor) + ",\"left\":" + std::to_string(p.t.left) + ",\"facts\":" + std::to_string(p.stored) +
-         ",\"template_rows\":" + std::to_string(p.rows) + ",\"rules\":" + std::to_string(p.rules.size()) + ",\"derived\":" + std::to_string(p.facts.size() - p.stored) +
-         ",\"facts_after_run\":" + std::to_string(p.facts.size()) + ",\"expansion\":" + x + ",\"circuits_run\":" + std::to_string(p.circuits_run) + ",\"run_ms\":" + ms +
+         ",\"complete\":" + (p.t.cut ? "false" : "true") + ",\"facts\":" + std::to_string(p.stored) + ",\"relation_gates\":" + std::to_string(p.rows) +
+         ",\"typed_gates\":" + std::to_string(p.stored - p.rows) + ",\"geometry\":" + std::to_string(p.defs.size()) + ",\"derived\":" + std::to_string(p.facts.size() - p.stored) +
+         ",\"facts_after_run\":" + std::to_string(p.facts.size()) + ",\"expansion\":" + x + ",\"run_ms\":" + ms + ",\"balls\":" + std::to_string(balls) + ",\"points\":" + std::to_string(marks) +
+         ",\"placed\":{\"region\":" + std::to_string(st[1]) + ",\"mark\":" + std::to_string(st[2]) + ",\"already\":" + std::to_string(st[3]) + ",\"cycle\":" + std::to_string(st[4]) +
+         ",\"too_deep\":" + std::to_string(st[5]) + "},\"conformal_tests\":" + std::to_string(p.tests) + ",\"conformal_failed\":" + std::to_string(p.failed) +
+         ",\"conflicts\":" + std::to_string(p.conflicts.size()) +
          ",\"relations\":" + std::to_string(rels) + ",\"quantities\":" + std::to_string(quants) + ",\"entities\":" + std::to_string(ents) + ",\"names\":" + std::to_string(p.names.size()) +
          ",\"sources\":" + std::to_string(p.srcs.size()) + ",\"versions\":" + std::to_string(p.vers.size()) + ",\"versions_put\":" + std::to_string(p.t.versions) +
          ",\"analyzer\":\"" + std::to_string(p.t.analyzer) + "\",\"part_size\":" + std::to_string(p.t.part_size) +
          ",\"digest\":\"" + hexs(p.digest) + "\",\"previous\":\"" + hexs(p.prev) + "\",\"ingest_chain\":\"" + hexs(p.chain) + "\"" +
          (p.signer.empty() ? "" : ",\"signer\":\"" + hexs(p.signer) + "\"") + "}";
 }
-// The program as circuits, one per fact, for reading.
+// A dyadic coordinate (units of 2^-58) as an exact decimal fraction, for reading.
+std::string coord_str(int64_t v) {
+  char b[64];
+  snprintf(b, sizeof b, "%.17g", std::ldexp((double)v, -58));
+  return b;
+}
+// The program as a circuit, for reading: its wires, its gates in the order the text states them (each with the versor it
+// applied when run, or what it is), the gates' geometry, and what running it read off the geometry.
 std::string disasm(const Program& p) {
   std::string o = "; synaptic-sketch (format " + std::to_string(kVersion) + "): " + std::to_string(p.wire) + " bytes for " + std::to_string(p.t.bytes) + " bytes of text in " +
                   std::to_string(p.t.docs) + " documents, " + std::to_string(p.t.parts) + " parts, " + std::to_string(p.t.stmts) + " statements\n";
-  o += "; " + std::to_string(p.stored) + " facts stored (" + std::to_string(p.rows) + " as template rows), " + std::to_string(p.facts.size() - p.stored) +
-       " derived by running its " + std::to_string(p.rules.size()) + " rule circuits (" + std::to_string(p.circuits_run) + " circuit runs); " + (p.t.left || p.t.floor ? "facts supported at most " + std::to_string(std::max(p.t.left, p.t.floor)) + " times were left out to fit the budget" : std::string("no fact was left out")) + "\n";
+  o += "; " + std::to_string(p.stored) + " gates stored (" + std::to_string(p.rows) + " relations), " + std::to_string(p.facts.size() - p.stored) +
+       " facts read off their conformal geometry (" + std::to_string(p.tests) + " inner products, " + std::to_string(p.failed) + " failed), " +
+       std::to_string(p.conflicts.size()) + " negated gates contradicted; " + (p.t.cut ? "gates read were left out to fit the budget" : std::string("no gate read was left out")) + "\n";
   o += "; analyzer " + std::to_string(p.t.analyzer) + ", parts of " + std::to_string(p.t.part_size) + " bytes; digest " + hexs(p.digest) + "  previous " + hexs(p.prev) +
        "  ingest chain " + hexs(p.chain) + (p.signer.empty() ? "" : "  signer " + hexs(p.signer)) + "\n";
-  for (size_t i = 0; i < p.names.size(); i++) o += std::string(p.entity((uint32_t)i) ? "QUBIT e" : "NAME n") + std::to_string(i) + " " + jquote(p.names[i]) + " " + p.type_of((uint32_t)i) + "\n";
+  for (size_t i = 0; i < p.names.size(); i++) o += std::string(p.entity((uint32_t)i) ? "WIRE e" : "NAME n") + std::to_string(i) + " " + jquote(p.names[i]) + " " + p.type_of((uint32_t)i) + "\n";
   for (size_t i = 0; i < p.docs.size(); i++) o += "DOC d" + std::to_string(i) + " " + hexs(p.docs[i].key) + " latest v" + std::to_string(p.docs[i].latest) + "\n";
   for (size_t i = 0; i < p.vers.size(); i++) {
     const PVer& v = p.vers[i];
@@ -2006,42 +2124,56 @@ std::string disasm(const Program& p) {
     if (v.kind) o += " " + std::string(vocab(v.kind));
     o += " src s" + std::to_string(v.src) + " at " + std::to_string(v.base) + "\n";
   }
-  for (size_t i = 0; i < p.rules.size(); i++) {
-    const Rule& r = p.rules[i];
-    o += "RULE r" + std::to_string(i) + " qubits " + std::to_string(r.n) + " ";
-    for (size_t k = 0; k < r.g.size(); k++) {
-      const qpu::Gate& g = r.g[k];
-      static const char* const gn[] = {"H", "X", "Y", "Z", "S", "T", "RX", "RY", "RZ", "P", "CP", "CZ", "CX", "SWAP", "MCP", "GPH"};
-      o += (k ? " " : "") + std::string(g.k <= qpu::GPH ? gn[g.k] : "?");
-      if (g.k == qpu::CX) o += " q" + std::to_string(g.r) + "->q" + std::to_string(g.q);
-      else if (g.k == qpu::MCP) { o += "(pi) q"; for (int b = 0; b < r.n; b++) if (g.mask >> b & 1) o += std::to_string(b); }
-      else o += " q" + std::to_string(g.q);
-      o += ";";
+  for (size_t i = 0; i < p.defs.size(); i++) o += "GEOMETRY g" + std::to_string(i) + " " + def_str(p.defs[i]) + "\n";
+  // the versor each gate applied: which ball or point it made, where
+  std::unordered_map<uint32_t, std::string> versor;
+  for (int sp = 1; sp < SP_N; sp++) {
+    const char* spn = sp == SP_PLACE ? "PLACE" : "KIND";
+    for (uint32_t n = 0; n < p.geo.nodes[sp].size(); n++) {
+      const Geo::Node& x = p.geo.nodes[sp][n];
+      if (x.gate == Geo::NONE) continue;
+      const int l = p.geo.level(sp, n);
+      versor[x.gate] = std::string("  ") + spn + " ball: T(" + ((x.slot & 1) ? "-" : "+") + coord_str(Geo::offset(l)) + " e" + std::to_string(x.slot >> 1) + ")·D(1/4) of e" +
+                       std::to_string(p.geo.nodes[sp][x.parent].ent) + "'s ball, radius " + coord_str(Geo::radius(l));
     }
-    o += "  | " + rule_str(r) + "\n";
+    for (const Geo::Mark& m : p.geo.marks[sp]) {
+      const int l = p.geo.level(sp, m.node) + 1;
+      versor[m.gate] = std::string("  ") + spn + " point: T(" + ((m.slot & 1) ? "-" : "+") + coord_str(Geo::offset(l)) + " e" + std::to_string(m.slot >> 1) + ") in e" +
+                       std::to_string(p.geo.nodes[sp][m.node].ent) + "'s ball" + (m.hedged ? " (hedged)" : "");
+    }
   }
   for (size_t i = 0; i < p.facts.size(); i++) {
     const PFact& f = p.facts[i];
     if (f.derived) {
-      char pb[32];
-      snprintf(pb, sizeof pb, "%.4f", f.prob);
-      o += "DERIVED f" + std::to_string(i) + " r" + std::to_string(f.rule) + "(f" + std::to_string(f.from[0]) + (p.rules[f.rule].kind == RK_CHAIN ? ",f" + std::to_string(f.from[1]) : std::string()) +
-           ") P=" + pb + "  | " + render(p.names, f.s) + "\n";
+      o += "HOLDS f" + std::to_string(i) + " g" + std::to_string(f.rule) + " via";
+      for (uint32_t g : f.via) o += " f" + std::to_string(g);
+      o += "  | " + render(p.names, f.s) + "\n";
       continue;
     }
-    o += "CIRCUIT f" + std::to_string(i) + " " + kSecs[f.s.sec & 3] + " blade";
-    for (size_t k = 0; k < f.s.ents.size(); k++) o += (k ? "^e" : " e") + std::to_string(f.s.ents[k]);
-    o += "  RY amp=" + std::to_string(f.amp) + " (support " + std::to_string(count_of(f.amp)) + ")";
-    if (f.s.neg) o += "  Z";
-    for (auto& r : f.s.r) o += "  CX e" + std::to_string(r.s) + "->e" + std::to_string(r.o) + " " + val_str(p.names, r.pred);
+    if (is_row(f.s)) {
+      const Rl& r = f.s.r[0];
+      o += "GATE f" + std::to_string(i) + " " + val_str(p.names, r.pred) + " e" + std::to_string(r.s) + " e" + std::to_string(r.o);
+      const uint8_t fl = row_flags(f.s);
+      if (fl & 1) o += " not";
+      if (fl & 2) o += " may";
+      if (fl & 4) o += " definite";
+      if (fl & 8) o += " kind";
+      if (fl & 16) o += " weak";
+      auto v = versor.find((uint32_t)i);
+      if (v != versor.end()) o += v->second;
+      else if (i < p.placed.size() && p.placed[i] >= Geo::G_SAME) o += std::string("  ") + kStatus[p.placed[i] % 6];
+    } else {
+      o += "CIRCUIT f" + std::to_string(i) + " " + kSecs[f.s.sec & 3] + " blade";
+      for (size_t k = 0; k < f.s.ents.size(); k++) o += (k ? "^e" : " e") + std::to_string(f.s.ents[k]);
+      if (f.s.neg) o += "  Z";
+      for (auto& r : f.s.r) o += "  CX e" + std::to_string(r.s) + "->e" + std::to_string(r.o) + " " + val_str(p.names, r.pred);
+    }
     o += "  | " + render(p.names, f.s);
-    if (f.s.flags & FL_DEF) o += " [definite]";
-    if (f.s.flags & FL_KIND) o += " [kind]";
-    if (f.s.flags & FL_WEAK) o += " [weak]";
     o += "  src s" + std::to_string(f.src) + " line " + std::to_string(f.line) + " @" + std::to_string(f.off) + "+" + std::to_string(f.len);
     for (auto& w : f.wit) o += " v" + std::to_string(w.first) + ".." + "v" + std::to_string(w.last);
     o += "\n";
   }
+  for (auto& c : p.conflicts) o += "CONFLICT f" + std::to_string(c.first) + " f" + std::to_string(c.second) + "  | " + render(p.names, p.facts[c.first].s) + "  /  " + render(p.names, p.facts[c.second].s) + "\n";
   for (size_t i = 0; i < p.srcs.size(); i++) o += "SOURCE s" + std::to_string(i) + " sha1 " + hexs(p.srcs[i].sha1) + " bytes " + std::to_string(p.srcs[i].bytes) + "\n";
   return o;
 }

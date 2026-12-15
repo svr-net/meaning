@@ -297,7 +297,7 @@ TEST("spec: incremental without limits, in bounded memory: ingests add to the br
   rm(d);
 }
 
-TEST("store: reads load the program and run it: ask (ranked by the QPU from the supports), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
+TEST("store: reads load the program and run it: ask (gates in text order, what the conformal geometry gives), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
   const std::string d = tmp("meaning-read-");
   OK(open(d), err());
   OK(!is_err(put("arch", "Service Alpha depends on Service Beta. Service Beta depends on Ledger DB. Service Alpha depends on Service Beta.\n"
@@ -306,11 +306,17 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   const J a = ask("Service Alpha");
   OK(D(a, "found") == 1, js(a));
   OK(D(a, "facts_total") >= 1, js(a));
-  OK(D(a, "qpu.max_abs_err") < 1e-9, js(a));
-  double prev = 2;
-  bool ordered = true;
-  for (auto& f : at(a, "facts").a) { ordered = ordered && D(f, "probability") <= prev + 1e-12; prev = D(f, "probability"); }
-  OK(ordered, "facts ranked by their probability");
+  // the gates on its wire in the order the text states them: stored gates by index, then what the geometry gives
+  double prev = -1;
+  bool ordered = true, derived_seen = false;
+  for (auto& f : at(a, "facts").a) {
+    const bool dv = at(f, "derived").t == 'b';
+    if (dv) { derived_seen = true; continue; }
+    ordered = ordered && !derived_seen && D(f, "fact") > prev;
+    prev = D(f, "fact");
+    OK(!has(f, "support") && !has(f, "probability"), js(f));
+  }
+  OK(ordered, "facts in the order the text states them, then the derived");
   OK(D(ask("No Such Entity"), "found") == 0);
   const J p = parse(out(store_path("Service Alpha", "Ledger DB")));
   OK(D(p, "found") == 1, js(p));
@@ -324,11 +330,50 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   OK(D(fi, "rule_violations.count") >= 1, js(fi));
   const J en = parse(out(store_entities(50)));
   OK(D(en, "total") >= 4, js(en));
+  for (size_t i = 1; i < at(en, "entities").a.size(); i++) OK(D(at(en, "entities").a[i], "wire") > D(at(en, "entities").a[i - 1], "wire"), "entities in wire order: " + js(en));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "^; synaptic-sketch \\(format 10\\)"), dis.substr(0, 200));
-  OK(re(dis, "\n; [0-9]+ facts stored \\([0-9]+ as template rows\\), [0-9]+ derived by running its [0-9]+ rule circuits \\([0-9]+ circuit runs\\); (no fact was left out|facts supported at most [0-9]+ times were left out to fit the budget)\n"), dis.substr(0, 300));
-  OK(dis.find("\nRULE r0 qubits 3 H q2; MCP(pi) q012; H q2;") != std::string::npos, dis.substr(0, 1200));
-  OK(dis.find("QUBIT e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
+  OK(re(dis, "^; synaptic-sketch \\(format 11\\)"), dis.substr(0, 200));
+  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
+  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: the subject's ball in the object's when the subject is a proper name, else its point; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
+  OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
+  OK(dis.find("support") == std::string::npos && dis.find(" RY ") == std::string::npos, "no support, no rotation from a count");
+  close();
+  rm(d);
+}
+
+TEST("store: running the program maps its wires conformally: a chain of places, a birthplace, a taxonomy and a negated gate the geometry contradicts, all read off the balls by the conformal inner product") {
+  const std::string d = tmp("meaning-geo-");
+  OK(open(d), err());
+  OK(!is_err(put("places", "Paris is located in France. France is located in Europe. Lyon is located in France.\n"
+                           "Victor Hugo was born in Paris.\n"
+                           "A poodle is a type of dog. A dog is a type of mammal.\n"
+                           "Lyon is not located in Europe.\n")));
+  const J in = info();
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  OK(D(in, "program.conformal_tests") >= 4, js(in));
+  OK(D(in, "program.placed.region") >= 3, js(in));
+  OK(D(in, "program.derived") >= 4, js(in));
+  OK(D(in, "program.conflicts") >= 1, "Lyon lies in France's ball, which lies in Europe's: the negated gate is contradicted: " + js(in));
+  auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += (o.empty() ? "" : ",") + e.s; return o; };
+  const J pa = ask("Paris");
+  EQS(names(at(pa, "where")), "France,Europe", js(pa));
+  auto derives = [](const J& x, const std::string& what) {
+    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && S(f, "statement").find(what) != std::string::npos) return true;
+    return false;
+  };
+  OK(derives(pa, "Paris located_in Europe"), js(pa));
+  const J vh = ask("Victor Hugo");
+  OK(derives(vh, "Victor Hugo born_in France") && derives(vh, "Victor Hugo born_in Europe"), js(vh));
+  const J fr = ask("France");
+  OK(("," + names(at(fr, "holds.place")) + ",").find(",Paris,") != std::string::npos, js(fr));
+  const J po = ask("poodle");
+  OK(derives(po, "poodle is_a mammal"), js(po));
+  const std::string dis = out(store_disasm());
+  OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE ball: T\\(\\+0\\.5 e[0-9]+\\)·D\\(1/4\\) of e[0-9]+'s ball, radius 0\\.25"), dis);
+  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): Paris located_in Europe"), dis);
+  OK(re(dis, "\nCONFLICT f[0-9]+ f[0-9]+  \\| .*[Ll]yon not located_in Europe"), dis);
+  printf("# geometry: %.0f gates, %.0f balls, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.balls"),
+         D(in, "program.points"), D(in, "program.derived"), D(in, "program.conformal_tests"), D(in, "program.conflicts"));
   close();
   rm(d);
 }
@@ -761,8 +806,8 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
     }
   OK(circuits >= 4, std::to_string(circuits));
   // main's program at its budget: far more facts than 4 KiB holds, each on an entity of its own. The program records that it
-  // left facts out (left: the highest support among them); a side it does not hold says it may be one of those, and every
-  // circuit cited is still verified.
+  // left gates out (complete: false); a side it does not hold says it may be one of those, and every circuit cited is still
+  // verified.
   {
     const char* syl[] = {"ka", "lo", "mi", "nu", "re", "sa", "to", "vi", "ze", "po", "du", "fe"};
     std::string many;
@@ -774,7 +819,7 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
     }
     OK(!is_err(put("many.md", many)));
     const J in = info();
-    OK(D(in, "program.left") >= 1 && D(in, "program.bytes") <= 4096, js(in));
+    OK(at(in, "program.complete").t == 'b' && D(in, "program.complete") == 0 && D(in, "program.bytes") <= 4096, js(in));
     r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
     OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
     EQN(D(r, "provenance.verified"), D(r, "provenance.linked"), js(at(r, "provenance")));
@@ -789,8 +834,8 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
         EQS(S(x, "register.program"), "main", js(x));
         EQJ(at(x, "register.verified"), boolean(true));
       }
-    printf("# cite at budget: %.0f B of program for %.0f B of text, left %.0f; %.0f sides cited, %.0f circuits, %zu left out\n", D(in, "program.bytes"),
-           D(in, "program.text_bytes"), D(in, "program.left"), D(r, "provenance.cited"), D(r, "provenance.linked"), left_out);
+    printf("# cite at budget: %.0f B of program for %.0f B of text, %.0f gates; %.0f sides cited, %.0f circuits, %zu left out\n", D(in, "program.bytes"),
+           D(in, "program.text_bytes"), D(in, "program.facts"), D(r, "provenance.cited"), D(r, "provenance.linked"), left_out);
   }
   close();
   // With no store open nothing cites a circuit (these versions are not the demo's: no register states them either).

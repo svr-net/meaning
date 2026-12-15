@@ -491,7 +491,7 @@ size_t fineweb_large_test(Page& page) {
     page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
     page.wait("window.__store && window.__store.program && window.__store.program.text_bytes >= " + std::to_string((long long)d.at("bytes").d), 60000, file + " in the meaning program");
     const J p = page.js("window.__store.program");
-    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 10) fail(file + ": the meaning program " + jstr(p));
+    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 11) fail(file + ": the meaning program " + jstr(p));
     printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); stored, the meaning program is %.0f B for %.0f B of text read\n",
            file.c_str(), d.at("bytes").d, ms, rows, p.at("bytes").d, p.at("text_bytes").d);
   }
@@ -898,12 +898,14 @@ void page_test(Browser& br, const std::string& url) {
   page.select("#wssel", "main");
   page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
   // The store shows the branch's meaning program against the text it read (at most a thousandth of it, or 4 KiB), with no text;
-  // its best supported entities; and what this session read.
-  page.expect("#store", {"Meaning program of main", "of text read", "fact(s) kept", "It holds no words of the text", "SHA-1", "Best supported entities", "Read in this session", "demo/arch"});
+  // its entities (wires, in the order the text first names them); what running it read off its geometry; and what this
+  // session read.
+  page.expect("#store", {"Meaning program of main", "of text read", "gate(s) kept", "maps its wires conformally", "It holds no words of the text", "SHA-1",
+                         "Entities, in the order the text first names them", "Read in this session", "demo/arch"});
   {
     const J p = page.js("window.__store.program");
-    if (p.at("format").d != 10 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
-        p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("sources").d < 1)
+    if (p.at("format").d != 11 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
+        p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("sources").d < 1 || p.at("conformal_failed").d != 0 || p.at("complete").t != 'b')
       fail("the store's meaning program: " + jstr(p));
     printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities, %.0f sources\n", p.at("bytes").d, p.at("text_bytes").d,
            p.at("documents").d, p.at("parts").d, p.at("facts").d, p.at("entities").d, p.at("sources").d);
@@ -940,22 +942,22 @@ void page_test(Browser& br, const std::string& url) {
     std::string bad;
     for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
     if (!bad.empty()) fail("the meaning program (" + bad + "): " + jstr(m));
-    printf("# program: %.0f B, %.0f facts as circuits over %.0f entity qubits; verified, read back, a damaged copy refused; the store holds %s\n",
+    printf("# program: %.0f B, %.0f gates over %.0f entity wires; verified, read back, a damaged copy refused; the store holds %s\n",
            m.at("bytes").d, m.at("facts").d, m.at("entities").d, jstr(m.at("files")).c_str());
   }
-  // Ask the best supported entity (its row's Ask button), how it connects to the first entity it is related to, and what a
-  // change to it reaches.
+  // Ask the first entity the text names (its row's Ask button), how it connects to the first entity it is related to, and what
+  // a change to it reaches.
   const std::string top = page.js("document.querySelector('#store button.stask').dataset.e").s;
   page.click("#store button.stask");
   page.wait("window.__storeAsk", 30000, "asking the meaning program");
   std::string near;
   {
     const J a = page.js("window.__storeAsk");
-    if (!a.at("found").d || a.at("entity").s != top || a.at("facts").a.empty() || a.at("qpu").at("qubits").d < 1 || a.at("qpu").at("max_abs_err").d > 1e-9 || a.at("related").a.empty())
+    if (!a.at("found").d || a.at("entity").s != top || a.at("facts").a.empty() || a.at("where").t != 'a' || a.at("what").t != 'a' || a.at("related").a.empty())
       fail("ask the meaning program: " + jstr(a));
     near = a.at("related").a[0].at("entity").s;
   }
-  page.expect("#st-out", {top, "fact(s)", "ranked on the QPU simulator", "support", "source"});
+  page.expect("#st-out", {top, "fact(s)", "read off the conformal geometry", "its gates in the order the text states them", "source"});
   page.fill("#st-to", near);
   page.click("#st-path-btn");
   page.wait("window.__storePath", 30000, "how two entities connect");
@@ -975,13 +977,13 @@ void page_test(Browser& br, const std::string& url) {
   page.wait("window.__storeVerify", 30000, "verifying the meaning program");
   page.expect("#st-out", {"Verified", "digest", "previous"});
   page.click("#st-disasm");
-  page.wait("/QUBIT e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
-  page.expect("#st-out", {"synaptic-sketch (format 10)", "QUBIT e0", "CIRCUIT f0", "RY amp=", "SOURCE s0 sha1 "});
+  page.wait("/WIRE e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
+  page.expect("#st-out", {"synaptic-sketch (format 11)", "WIRE e0", "GEOMETRY g0 located_in", "conformal geometry", "SOURCE s0 sha1 "});
   // A program opened in the QPU section (a file input fed the bytes): verified, shown, not stored.
   page.js("(async () => { const b = await __progExport(), dt = new DataTransfer(); dt.items.add(new File([b], 'opened.synprog')); "
           "const i = document.getElementById('prog-open'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()");
   page.wait("/Verified|Refused/.test(document.getElementById('prog-out').textContent)", 30000, "the opened program");
-  page.expect("#prog-out", {"Verified", "opened.synprog", "of text read", "QUBIT e0", "CIRCUIT f0"});
+  page.expect("#prog-out", {"Verified", "opened.synprog", "of text read", "WIRE e0", "GEOMETRY g0", " f0 "});
   // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
   page.wait("window.__gpu", 30000, "the WebGPU probe");
   if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);
@@ -1018,13 +1020,13 @@ void page_test(Browser& br, const std::string& url) {
         q.at("kernels").d != 9)
       fail("QPU reasoning: " + jstr(q));
     // Every circuit cited is verified. A side the meaning program holds no circuit for names no entity (the program holds facts
-    // about entities), or, when the program left facts out to stay within 1/1000 of the text (left or floor above 0), is one of
+    // about entities), or, when the program left gates out to stay within 1/1000 of the text (complete: false), is one of
     // those. A program that left nothing out holds every other side, and at least one is cited.
     const J pr = page.js("window.__store.program");
-    const bool whole = pr.at("left").t == 'd' && pr.at("left").d == 0 && pr.at("floor").d == 0;
+    const bool whole = pr.at("complete").t == 'b' && pr.at("complete").d != 0;
     const J& pv = q.at("provenance");
     if (pv.at("verified").d != pv.at("linked").d || (whole && (!pv.at("held_verified").d || pv.at("linked").d < 1)))
-      fail("QPU reasoning: citations (program left " + jstr(pr.at("left")) + ", floor " + jstr(pr.at("floor")) + "): " + jstr(q));
+      fail("QPU reasoning: citations (program complete " + jstr(pr.at("complete")) + "): " + jstr(q));
     for (auto& x : q.at("unlinked").a) {
       const std::string why = x.at("unheld").t == 's' ? x.at("unheld").s : "";
       if (why.rfind("names no entity", 0) != 0 && (whole || why.rfind("left out of main's program", 0) != 0))
@@ -1033,8 +1035,8 @@ void page_test(Browser& br, const std::string& url) {
     page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources"});
     if (pv.at("linked").d >= 1) page.expect("#qr-out", {"of the meaning program of main", "source SHA-1 "});
     else page.expect("#qr-out", {"left out of main's program"});
-    printf("# qpu reasoning: %.0f sides cited, %.0f circuits of main's program (all verified), %.0f name no entity, %zu not held (program left %s, floor %s)\n",
-           pv.at("cited").d, pv.at("linked").d, pv.at("no_entity").d, q.at("unlinked").a.size(), jstr(pr.at("left")).c_str(), jstr(pr.at("floor")).c_str());
+    printf("# qpu reasoning: %.0f sides cited, %.0f circuits of main's program (all verified), %.0f name no entity, %zu not held (program complete %s)\n",
+           pv.at("cited").d, pv.at("linked").d, pv.at("no_entity").d, q.at("unlinked").a.size(), jstr(pr.at("complete")).c_str());
   }
   if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
   page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
