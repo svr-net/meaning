@@ -286,7 +286,10 @@ const char* const kVague[] = {"thing", "way", "lot", "number", "amount", "exampl
                               "period", "era", "century", "decade", "stage", "step", "phase", "aim", "goal", "purpose", "focus",
                               "subject", "topic", "study", "research", "report", "paper", "book", "author", "reader", "user",
                               "member", "team", "staff", "student", "child", "kid", "parent", "family", "friend", "everyone",
-                              "anyone", "someone", "everybody", "somebody", "nobody", "others", "use", "help", "support"};
+                              "anyone", "someone", "everybody", "somebody", "nobody", "others", "use", "help", "support",
+                              // a thing named only against another: what it is the exception to, the substitute for
+                              "exception", "alternative", "substitute", "counterpart", "equivalent", "opposite", "consequence",
+                              "precursor", "prerequisite"};
 // Modifiers dropped from a concept's name: they qualify, they do not name ("the largest river" is a river).
 const char* const kQualifiers[] = {"large", "small", "big", "little", "great", "important", "different", "many", "much", "other",
                                    "such", "new", "old", "good", "bad", "best", "better", "main", "major", "minor", "key", "certain",
@@ -597,6 +600,8 @@ struct NP {
   bool pron = false, vague = false, plural = false, qual = false, adjlike = false, adj = false;  // adj: the head is an adjective
   bool ambiguous = false;  // a sentence's first word alone, capitalized, which the text writes nowhere else: a name or a kind's word
   bool poss = false;       // owned by a name before it ("Pasteur's father", "India's economy"): one particular thing
+  bool lead_qual = false;  // a qualifier before the words, among the determiners or as the first word ("every other language",
+                           // "Best disease", "such languages"): some things of the kind, or one named after something
   int first = -1, words = 0;  // the first word after the determiners, and how many words from it to the end
   std::string as_written;  // when ambiguous: the word as written
 };
@@ -738,6 +743,7 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   while (k < end && (ts[k].t == T_DET || (ts[k].t == T_ADV && !(ts[k].cap && k > 0)))) { if (ts[k].t == T_DET && np.det.empty()) np.det = ts[k].lo; k++; }
   if (k < end && ts[k].t == T_PRON) { np.a = i; np.b = k + 1; np.pron = true; np.name = ts[k].lo; return np; }
   const int first = k;
+  for (int x = i; x < first; x++) if (ts[x].lo == "other" || ts[x].lo == "another" || kLex.qual.count(ts[x].lo)) np.lead_qual = true;
   int last = -1;
   while (k < end) {
     const Tok& t = ts[k];
@@ -904,7 +910,8 @@ int value_at(const std::vector<Tok>& ts, int i, int end, Arg& v) {
 // ---------------------------------------------------------------- clauses
 struct Clause { int a, b; };
 // The verb group at i: auxiliaries, negation, adverbs, then the main verb (or be/have as the main verb).
-struct VG { int a = -1, b = -1, verb = -1; uint16_t spec = UINT16_MAX; uint8_t form = 0; bool be = false, have = false, passive = false, neg = false, hedged = false, main_be = false, main_have = false; };
+struct VG { int a = -1, b = -1, verb = -1; uint16_t spec = UINT16_MAX; uint8_t form = 0; bool be = false, have = false, passive = false, neg = false, hedged = false, main_be = false, main_have = false;
+            bool future = false; };  // future: "will be", "would be", "should be", "must be": what is to be or ought to be
 VG verb_group(const std::vector<Tok>& ts, int i, int end, bool singular_subject) {
   VG g;
   int k = i;
@@ -912,7 +919,7 @@ VG verb_group(const std::vector<Tok>& ts, int i, int end, bool singular_subject)
   g.a = i;
   while (k < end) {
     const Tok& t = ts[k];
-    if (t.t == T_MODAL) { if (t.lo == "may" || t.lo == "might" || t.lo == "could" || t.lo == "can") g.hedged = true; if (t.lo == "cannot" || t.lo == "can't" || t.lo.find("n't") != std::string::npos) g.neg = true; aux = true; k++; continue; }
+    if (t.t == T_MODAL) { if (t.lo == "may" || t.lo == "might" || t.lo == "could" || t.lo == "can") g.hedged = true; else if (t.lo != "cannot" && t.lo != "can't" && t.lo != "couldn't") g.future = true; if (t.lo == "cannot" || t.lo == "can't" || t.lo.find("n't") != std::string::npos) g.neg = true; aux = true; k++; continue; }
     if (t.t == T_DO) { aux = true; if (t.lo.find("n't") != std::string::npos) g.neg = true; k++; continue; }
     if (t.t == T_NEG) { if (!(k + 1 < end && limiter(ts[k + 1].lo))) g.neg = true; k++; if (k < end && limiter(ts[k].lo)) k++; continue; }
     if (t.t == T_ADV && !t.cap) { k++; continue; }
@@ -1056,7 +1063,7 @@ class Reader {
     a.particular = np.ntype == N_CONCEPT && (np.det == "the" || np.poss);
     a.ambiguous = np.ambiguous;
     a.as_written = np.as_written;
-    a.narrowed = np.ntype == N_CONCEPT && (np.qual || np.det == "most" || np.det == "many" || np.det == "some" || np.det == "certain" ||
+    a.narrowed = np.ntype == N_CONCEPT && (np.qual || np.lead_qual || np.det == "most" || np.det == "many" || np.det == "some" || np.det == "certain" ||
                                            np.det == "various" || np.det == "numerous" || np.det == "few" || np.det == "several");
     // a possessive ("the world's"): the name is of the owner, not of what the phrase names
     const char last = np.name.back();
@@ -1236,10 +1243,70 @@ class Reader {
         }
         return;  // "the X of Y verb ...": the subject is a part of Y that no name here says
       }
-      if (g.main_be) copula(ts, subj, r, end, neg, g.hedged, when, sn);
+      if (g.main_be) copula(ts, subj, r, end, neg, g.hedged, when, sn, g.future);
       else if (g.main_have) have(ts, subj, r, end, neg, g.hedged, when);
       else verb(ts, subj, sn, g, end, neg, when);
     }
+  }
+  // Whether "S is a Y" says what kind of thing S is, or uses Y to say something else of S. Read from the sentence's words:
+  // - "will be", "would be", "should be", "must be": what S is to be, or ought to be, not what it is ("A civilization will be
+  //   a culture in ...", "Each plant will be a metaphor for ...")
+  // - a figure's mark after Y: "a civilization in microcosm", "a blessing in disguise", "in a sense", "so to speak"
+  // - Y names a sign or a likeness: "a metaphor for", "a symbol of", "the embodiment", "the epitome": what S stands for
+  // - of a kind (one name for all its things; said of an individual, these leave its kind as it is: "Paris is the greatest
+  //   city", "The Mississippi is truly a splendid river", "Mumbai is a hub for trade"):
+  //   - "a" and an ordinal: "Habit is a second nature": like a Y, after another, not one of Y's kind ("the third largest
+  //     island", "the fourth caliph" rank one among the Ys; "She was a second wife": one person, who was one)
+  //   - a word of stance before Y: "Cities are essentially voids", "Contracts are ultimately relationships", "Society is
+  //     indeed a contract": the writer's way of seeing S ("really valuable plants": the word grades the adjective after it)
+  //   - a word that grades Y: "War is the great school", "Nature is the great teacher", "Discipline is the most important
+  //     good habit", "Exercise is a key component": S's worth, not its kind ("one of the best probiotic foods" ranks it
+  //     among them)
+  //   - what Y stands toward: "Property is a security for payment", "Satire is a weapon against mediocrity", "a charm to the
+  //     Wordsworths", "a window into": a role S plays to something else, which names no kind ("a system for classifying",
+  //     "a herb to have on hand", "a technique to relieve pain": a purpose; "an agreement between states": a relation's own
+  //     parties). Some literal kinds are said this way too ("a ligand for ankyrin", "a sensitivity to a substance"), and
+  //     the sentence does not say which: no kind.
+  // [from, end): the words after the verb; k: the word after Y; one_of: "one of the Ys".
+  static bool says_no_kind(const std::vector<Tok>& ts, const NP& o, const Arg& s, int from, int k, int end, bool future, bool one_of) {
+    static const std::unordered_set<std::string> stance = {
+        "essentially", "basically", "fundamentally", "ultimately", "really", "truly", "indeed", "effectively", "virtually",
+        "practically", "literally", "metaphorically", "figuratively", "symbolically", "arguably", "almost", "nearly", "quasi",
+        "somehow", "supposedly", "seemingly"};
+    static const std::unordered_set<std::string> ordinal = {"second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+                                                            "ninth", "tenth"};
+    static const std::unordered_set<std::string> sign = {
+        "metaphor", "symbol", "emblem", "allegory", "simile", "metonym", "metonymy", "synecdoche", "euphemism", "personification",
+        "embodiment", "epitome", "byword", "synonym", "microcosm", "analogy", "testament", "caricature", "parody"};
+    static const std::unordered_set<std::string> grade = {"great", "greater", "greatest", "best", "finest", "good", "better", "bad",
+                                                          "worse", "worst", "key", "ultimate", "supreme", "true", "real", "perfect",
+                                                          "ideal"};
+    static const std::unordered_set<std::string> toward = {"for", "to", "into", "against", "toward", "towards"};
+    if (future) return true;
+    if (sign.count(o.head) || sign.count(singular(o.head))) return true;
+    auto at = [&](int x, const char* w) { return x < end && ts[x].lo == w; };
+    if ((at(k, "in") && (at(k + 1, "microcosm") || at(k + 1, "miniature") || at(k + 1, "disguise") || at(k + 1, "essence") ||
+                         at(k + 1, "effect") || at(k + 1, "spirit") || (at(k + 1, "the") && at(k + 2, "making")) ||
+                         ((at(k + 1, "a") || at(k + 1, "some")) && (at(k + 2, "sense") || at(k + 2, "way") || at(k + 2, "ways"))))) ||
+        (at(k, "at") && at(k + 1, "heart")) || (at(k, "so") && at(k + 1, "to") && at(k + 2, "speak")) || (at(k, "of") && at(k + 1, "sorts")))
+      return true;
+    // a sentence's first word the text writes nowhere else is read as one thing of Y's kind (see emit): an individual
+    if (!s.kind_name || s.ambiguous) return false;
+    if (o.det == "a" || o.det == "an")
+      for (int x = o.first; x < o.b; x++) if (ordinal.count(ts[x].lo)) return true;
+    for (int x = from; x < o.first; x++)
+      if (stance.count(ts[x].lo) && !(x + 1 == o.first && o.words > 1)) return true;
+    if (!one_of)
+      for (int x = std::max(from, o.a); x < o.b; x++) if (grade.count(ts[x].lo)) return true;
+    if (k + 1 < end && toward.count(ts[k].lo) && ts[k + 1].t != T_WH) {
+      const Tok& n = ts[k + 1];
+      // "to" before a bare word is as often an infinitive the lexicon has no verb for ("a technique to relieve pain"): a
+      // role only before what names someone or something ("to the Wordsworths", "to them", "to Rome")
+      const bool infinitive = ts[k].t == T_TO && !(n.t == T_DET || n.t == T_PRON || n.cap);
+      const bool purpose = ts[k].lo == "for" && n.lo.size() > 4 && n.lo.compare(n.lo.size() - 3, 3, "ing") == 0;
+      if (!infinitive && !purpose) return true;
+    }
+    return false;
   }
   // NP be ...
   // Whether a denial of the kind o names denies the kind. "is not a single disease", "is not a mere city", "is not the same
@@ -1256,7 +1323,7 @@ class Reader {
       if ((x >= at && ts[x].t == T_ADV) || ts[x].lo == "such" || limiter(ts[x].lo)) return false;
     return o.b >= end || ts[o.b].t == T_PUNCT || ts[o.b].t == T_CONJ;
   }
-  void copula(const std::vector<Tok>& ts, const Arg& s, int r, int end, bool neg, bool hedged, int32_t when, const NP& snp) {
+  void copula(const std::vector<Tok>& ts, const Arg& s, int r, int end, bool neg, bool hedged, int32_t when, const NP& snp, bool future) {
     int q = r;
     while (q < end && (ts[q].t == T_ADV || ts[q].t == T_NEG)) { if (ts[q].t == T_NEG && !(q + 1 < end && limiter(ts[q + 1].lo))) neg = true; q++; }
     if (q >= end) return;
@@ -1277,7 +1344,7 @@ class Reader {
     // "is located in", "was born in", "is made of": a passive verb after be ("are living things": an adjective before a noun)
     if (ts[q].t == T_VERB && !(participle_adjective(ts[q].lo) && q + 1 < end && ts[q + 1].t == T_WORD)) {
       const auto& vs = kLex.verbs.at(ts[q].lo);
-      VG g; g.verb = q; g.b = q + 1; g.be = true; g.neg = neg; g.hedged = hedged;
+      VG g; g.verb = q; g.b = q + 1; g.be = true; g.neg = neg; g.hedged = hedged; g.future = future;
       for (auto& x : vs) if (x.forms & F_PP) { g.spec = x.spec; g.form = F_PP; g.passive = true; break; }
       if (g.passive) verb(ts, s, snp, g, end, neg, when);
       return;
@@ -1332,6 +1399,9 @@ class Reader {
     if (o.det.empty() && o.words > 1 && !ts[o.first].cap && ts[o.first].lo.size() > 4 && ts[o.first].lo.compare(ts[o.first].lo.size() - 3, 3, "ing") == 0 &&
         !participle_adjective(ts[o.first].lo))
       return;
+    if (says_no_kind(ts, o, s, r, k, end, future, one_of)) return;
+    // "Exceptions were mothers’ use of food": the owners of what is named ("mothers’"), not the thing
+    if (k + 1 < end && (ts[k].w == "'" || ts[k].w == "\xE2\x80\x99") && ts[k + 1].t == T_WORD) return;
     if (neg && !denies_kind(ts, o, r, q, end)) return;
     Arg oa = name_arg(o);
     oa.particular = false;
@@ -1416,6 +1486,10 @@ class Reader {
           const uint16_t rel = prep_rel(v, prep, rev);
           if (rel == R_NONE) continue;
           if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
+          if (rel == R_IS_A && says_no_kind(ts, o, s, o.a, o.b, end, g.future, false)) continue;  // "is regarded as the great teacher"
+          // "Twigs are used as toothbrushes", "Tall grasses serve as a refuge": a role things of the kind are put to, not their
+          // kind ("Craft served as a delegate": one person, who was one)
+          if (rel == R_IS_A && (lemma == "use" || lemma == "serve") && s.kind_name && !s.ambiguous) continue;
           if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;  // "is not used just as a last resort"
           if (rev) emit(oa, rel, s, neg, hedged, when); else emit(s, rel, oa, neg, hedged, when);
         }
@@ -1448,6 +1522,8 @@ class Reader {
     for (auto& o : os) {
       if (!good_object(ts, o, end)) continue;
       if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
+      if (rel == R_IS_A && says_no_kind(ts, o, s, o.a, o.b, end, g.future, false)) continue;
+      if (rel == R_IS_A && (lemma == "use" || lemma == "serve") && s.kind_name && !s.ambiguous) continue;
       if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;
       if ((rel == R_CAUSES || rel == R_PREVENTS) && o.b < end && ts[o.b].t == T_TO) continue;  // "causes the oil to pass"
       const Arg oa = name_arg(o);

@@ -488,6 +488,46 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
   rm(d);
 }
 
+TEST("spec: a figure of speech names no kind, so no chain runs through it: \"will be\", a stance word (\"essentially\", \"indeed\"), an ordinal (\"a second nature\"), a figure's mark (\"in microcosm\"), a sign (\"a metaphor\"), \"used as\" and \"serves as\", a thing named against another (\"an exception\"), and, of a kind, a grading word (\"the great school\") or what Y stands toward (\"a security for\", \"a weapon against\"); \"Twigs are used as toothbrushes\" is a role; a kind said with a qualifier before it (\"every other language\", \"Best disease\") is some of the kind; literal kinds stay") {
+  const std::string d = tmp("meaning-figures-");
+  OK(open(d), err());
+  OK(!is_err(put("figures",
+                 "A school, he argued, was a civilization in microcosm.\nA civilization will be a culture in the end.\n"
+                 "Exceptions were mothers\xE2\x80\x99 use of food to control behavior.\nDiscipline is the most important good habit that one can possess.\n"
+                 "Cities are essentially voids that are shaped by buildings.\nHabit is thus a second nature.\nTwigs are used as toothbrushes.\n"
+                 "Every other language, however remote, is a corruption.\nProperty is a security for payment.\nSatire is a weapon against mediocrity.\n"
+                 "War is the great school.\nAnimals serve as a metaphor for life.\nMaterials commonly used as dielectrics include glass.\n"
+                 "Birds are an exception.\nBest disease is a maculopathy.\nExercise is a key component.\nFood is one of the greatest pleasures for humans.\n"
+                 "Society is indeed a contract.\nEach plant will be a metaphor for the mind.\n"
+                 "Mothers are also human beings.\nA poodle is a type of dog.\nDogs are animals.\nParis is a city.\nInsulin is a hormone.\n"
+                 "Cancer is a disease for which there is no cure.\nWhales are classified as mammals.\nMumbai is the greatest city in India.\n"
+                 "A treaty is an agreement between states.\nTriage is a system for classifying patients.\nGrains are the most important field crops.\n"
+                 "Kimchi is one of the best probiotic foods.\nGoji berries are really valuable plants.\nMary Craft served as a delegate.\n"
+                 "Cyprus is the third largest island in the Mediterranean.\n"
+                 "We read of school, civilization, discipline, city, habit, twig, language, property, satire, war, animal, material, bird, disease, "
+                 "exercise, food, society, plant, mother, poodle, dog, insulin, cancer, whale, treaty, triage, grain, kimchi and goji berry.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s) + "; ";
+  const std::string lf = lower(fs);
+  // the figures: no kind of the subject, stored or derived
+  for (const char* z : {"school is_a", "civilization is_a", "exception", "discipline is_a", "city is_a void", "habit is_a", "twig is_a",
+                        "language is_a", "property is_a", "satire is_a", "war is_a", "animal is_a metaphor", "material is_a", "bird is_a",
+                        "disease is_a maculopathy", "exercise is_a", "food is_a", "society is_a", "plant is_a", "metaphor", "paris is_a void"})
+    OK(lf.find(z) == std::string::npos, z + (" | " + fs));
+  // the literal kinds, and the chain through them
+  for (const char* z : {"mother is_a human being", "dog is_a animal", "derived: claim (observed): poodle is_a animal", "paris is_a city", "insulin is_a hormone",
+                        "cancer is_a disease", "whale is_a mammal", "mumbai is_a city", "treaty is_a agreement",
+                        "triage is_a system", "grain is_a field crop", "kimchi is_a probiotic food", "goji berry is_a valuable plant",
+                        "mary craft is_a delegate", "cyprus is_a island"})
+    OK(lf.find(z) != std::string::npos, z + (" | " + fs));
+  printf("# figures: %zu facts (%zu stored); no kind through a figure, the literal kinds kept\n", p.facts.size(), (size_t)p.stored);
+  close();
+  rm(d);
+}
+
 TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
   const std::string d = tmp("meaning-paths-");
   OK(open(d), err());
