@@ -408,6 +408,17 @@ const char* store_ingest_end() {
   return ingest_finish();
 }
 
+// Whether two programs are of the same reading (a program and its signed or re-written copy): the same totals and the same
+// gates, by identity. Nothing of the text is compared: the programs keep none.
+bool same_reading(const sk::Program& a, const sk::Program& b) {
+  if (a.t.bytes != b.t.bytes || a.t.parts != b.t.parts || a.t.stmts != b.t.stmts || a.t.versions != b.t.versions || a.stored != b.stored) return false;
+  for (size_t i = 0; i < b.stored; i++) {
+    auto it = a.by_key.find(b.facts[i].key);
+    if (it == a.by_key.end() || it->second >= a.stored) return false;
+  }
+  return true;
+}
+
 // A meaning program of an earlier format (its header names another): the file starts "SYNP" and its format byte is not this one's.
 bool older_program(const std::string& path) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -478,7 +489,8 @@ const char* store_export() {
   return ret(w);
 }
 // A program's bytes in chunks (store_put_chunk), then added to the branch (its gates joined to the branch's), or made the branch's, as it came
-// and with its signature, when it has none. A program that read what the branch read (the same ingest chain) adds nothing.
+// and with its signature, when it has none. A program of the reading the branch holds (its digest, or the same totals and
+// gates) adds nothing.
 int store_import_begin() {  // needs no open store: store_synprog_read reads what was fed without one
   if (g_ingest) { g_err = "an ingest is going: end it first"; return -1; }
   g_feed.clear();
@@ -500,7 +512,7 @@ const char* store_import_end() {
   bool same = false;
   if (!had) {  // the branch's first program: kept as it came, with its signature
     if (!write_atomic(path_of(g_branch), data)) return nullptr;
-  } else if (cur->chain == in.chain || cur->digest == in.digest) {
+  } else if (cur->digest == in.digest || same_reading(*cur, in)) {
     same = true;  // what it read is what the branch read: nothing to add
   } else {
     sk::Sketch s;

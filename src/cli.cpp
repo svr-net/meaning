@@ -34,7 +34,6 @@
 //                              impact.report, audit, select, ask, qualify, counterfactual, ...); --ref names a document the
 //                              program names by its key; each statement shows as its typed line
 //     impact NAME [HOPS] | findings   run impact.report on NAME | run conflicts and rule_violations
-//     locate FACT [--rows] SOURCE...   where a fact was read: the source streamed again, its SHA-1 checked, the span cut
 //     export [FILE]            the branch's .synprog as stored | import [FILE]: a .synprog added to the branch (merged)
 //     branches | branch NAME [FROM] | delete-branch NAME | merge NAME
 //     keygen [FILE]            a new Ed25519 key: its secret seed written to FILE (mode 0600, never over a file), or printed
@@ -44,7 +43,6 @@
 //                  [FILE...|-] | sketch show|verify|disasm FILE | sketch ask FILE NAME [--limit N] | sketch path FILE A B
 //     sketch impact FILE NAME | sketch findings FILE | sketch entities FILE [N] | sketch merge OUT A B
 //     sketch run FILE OP [ARG...] [--ref REF]...
-//     sketch locate FILE FACT [--rows] SOURCE...
 //   The session reasoner (the --doc sources, in memory):
 //     reason OP [ARG...]       any reasoner op (as reason(op, ...args) on the page)
 //     syn SUB ...              .syn programs: rules, budgets, figures, what-ifs and questions as source (src/synlang.cpp)
@@ -67,12 +65,12 @@ const char* kUsage =
     "store:    put REF [FILE] | ingest [--rows] [--ref R] [--commit-bytes N] [--max-segment N] [--batch N] [--ratio N] [--track-max N] [FILE...|-]\n"
     "          info | verify | ask NAME [--limit N] | path A B | impact NAME [HOPS] | findings | entities [N] | disasm\n"
     "          run OP [ARG...] [--ref REF]...\n"
-    "          locate FACT [--rows] SOURCE... | export [FILE] | import [FILE] | keygen [FILE]\n"
+    "          export [FILE] | import [FILE] | keygen [FILE]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | merge NAME\n"
     "files:    sketch build --out FILE [--from FILE] [--sign KEY] [--ratio N] [--track-max N] [--rows] [--max-segment N] [--batch N] [FILE...|-]\n"
     "          sketch show FILE | sketch verify FILE | sketch disasm FILE | sketch ask FILE NAME [--limit N] | sketch path FILE A B\n"
     "          sketch impact FILE NAME | sketch findings FILE | sketch entities FILE [N] | sketch merge OUT A B\n"
-    "          sketch locate FILE FACT [--rows] SOURCE... | sketch run FILE OP [ARG...] [--ref REF]...\n"
+    "          sketch run FILE OP [ARG...] [--ref REF]...\n"
     "session:  reason OP [ARG...] | qpu SPEC | qpu-bench\n"
     "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... [--strategies] FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema | syn lsp\n"
     "          syn run FILE EXPR | syn table FILE KERNEL | syn query FILE [REL]\n"
@@ -431,32 +429,6 @@ int ingest(const std::vector<std::string>& a, std::string& out, std::string& err
   return 0;
 }
 
-// Where a program's fact was read: its source is the text one ingest read, in order, so the inputs are streamed again as
-// they were read (nothing analysed), the SHA-1 of the source's bytes checked against the program's, and the fact's span cut
-// from the text at its offset.
-int locate(const sk::Program& p, const std::string& fact, bool rows, const std::vector<std::string>& inputs, std::string& out, std::string& err) {
-  if (fact.empty() || fact.find_first_not_of("0123456789") != std::string::npos) { err = "locate takes a fact's number (as ask prints it)"; return 2; }
-  const size_t fi = (size_t)atoll(fact.c_str());
-  if (fi >= p.facts.size()) { err = "no fact " + fact + " (the program has " + std::to_string(p.facts.size()) + ")"; return 1; }
-  if (inputs.empty()) { err = "locate takes the sources to look in"; return 2; }
-  const sk::PFact& f = p.facts[fi];
-  if (f.derived) { err = "fact " + fact + " is read off the program's geometry: it has no source of its own (the gates it was read through have)"; return 1; }
-  stream::Options o;
-  if (p.t.part_size) o.max_segment = (size_t)p.t.part_size;
-  o.skip = [](const std::string&, const std::string&) { return true; };  // nothing is analysed
-  sk::Locator lc(p, f);
-  stream::Ingest in(o, [&](const stream::Part& x) { lc.feed(x.text, x.part_ref); });
-  const std::string bad = stream_inputs(inputs, rows, "", [&](const std::string& r) { in.begin(r); }, [&](const char* q, size_t n) { in.feed(q, n); },
-                                        [&](const std::string& m) { in.end(m); });
-  in.finish();
-  if (!bad.empty()) { err = bad; return 1; }
-  const bool ok = lc.sha1_ok() && lc.words.size() == f.len;
-  out = "{\"fact\":" + sk::fact_json(p, f) + ",\"sha1_matches\":" + (lc.sha1_ok() ? "true" : "false") + ",\"read\":" + std::to_string(lc.at) +
-        ",\"part\":" + (lc.part_ref.empty() ? std::string("null") : jquote(lc.part_ref)) + ",\"words\":" + (ok ? jquote(lc.words) : std::string("null")) + "}\n";
-  if (!ok) err = lc.sha1_ok() ? "the span is not in the inputs" : "the inputs are not the fact's source (SHA-1 " + sk::hexs(p.srcs[f.src].sha1) + ", " + std::to_string(p.srcs[f.src].bytes) + " bytes)";
-  return ok ? 0 : 1;
-}
-
 // `meaning-cli sketch ...`: the meaning sketch (src/sketch.cpp), a corpus's meaning in a thousandth of its bytes. build streams
 // its inputs (nothing held whole), analyses them part by part and writes one .synprog; --from continues from one written
 // before (its facts, totals and chain), so a corpus can be added to without limit.
@@ -533,13 +505,6 @@ int sketch(const std::vector<std::string>& a, std::string& out, std::string& err
     return 0;
   }
   if (sub == "path" && a.size() == 4) { if (!load(a[1], p)) return 1; out = sk::path(p, a[2], a[3]) + "\n"; return 0; }
-  if (sub == "locate" && a.size() >= 4) {  // locate PROGRAM FACT [--rows] FILE...
-    if (!load(a[1], p)) return 1;
-    bool rows = false;
-    std::vector<std::string> inputs;
-    for (size_t i = 3; i < a.size(); i++) { if (a[i] == "--rows") rows = true; else inputs.push_back(a[i]); }
-    return locate(p, a[2], rows, inputs, out, err);
-  }
   if (sub == "impact" && a.size() == 3) { if (!load(a[1], p)) return 1; out = run_program(p, "impact.report", a[2] + "\t5", "") + "\n"; return 0; }
   if (sub == "findings" && a.size() == 2) {
     if (!load(a[1], p)) return 1;
@@ -992,17 +957,6 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   }
   if (cmd == "entities" && need(0, 1)) return give(store_entities(a.empty() ? 50 : atoi(a[0].c_str())));
   if (cmd == "disasm" && need(0, 0)) return give(store_disasm());
-  if (cmd == "locate" && a.size() >= 2) {
-    const char* r = store_export();
-    if (!r) { err = store_error(); return 1; }
-    sk::Program p;
-    std::string why;
-    if (!sk::read(std::string(r, (size_t)store_ret_len()), p, why)) { err = why; return 1; }
-    bool rows = false;
-    std::vector<std::string> inputs;
-    for (size_t i = 1; i < a.size(); i++) { if (a[i] == "--rows") rows = true; else inputs.push_back(a[i]); }
-    return locate(p, a[0], rows, inputs, out, err);
-  }
   if (cmd == "export" && need(0, 1)) {
     const char* r = store_export();
     if (!r) { err = store_error(); return 1; }

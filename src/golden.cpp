@@ -733,7 +733,10 @@ std::vector<Case> cases() {
       "which did not change: a hit. Summary Service reuses Chat API's state, so it is derived from invalidated state: a miss.",
       {C("status", [](const J& r) { return map(at(r, "caches"), [](const J& c) { return str(S(c, "consumer") + " <- " + S(c, "source") + ": " + S(c, "status")); }); }, "same",
          "['Chat API <- Llama Server: miss', 'Search API <- Llama Server: hit', 'Summary Service <- Chat API: miss']"),
-       C("the change", [](const J& r) { return at(r, "caches.0.changes.0.change"); }, "eq", "'\"Llama Server runs model version 2.0.\" -> \"Llama Server now runs model version 2.1.\"'")});
+       C("the change that misses Chat API's cache", [](const J& r) -> J {
+           for (auto& c : at(r, "caches").a) if (S(c, "consumer") == "Chat API") return at(c, "changes.0.change");
+           return J();
+         }, "eq", "'\"Llama Server runs model version 2.0.\" -> \"Llama Server now runs model version 2.1.\"'")});
   inf("i-loops", "Is the feedback from Llama Server's traces healthy?", {"loops"},
       "Llama Server feeds Trace Store, which feeds Eval Pipeline, which retrains Llama Server nightly: a versioned adaptation loop, not a circular dependency.",
       {C("loops", [](const J& r) { return map(at(r, "loops"), [](const J& l) { return str(S(l, "kind") + " " + S(l, "status") + ": " + S(l, "explanation")); }); }, "eq",
@@ -931,11 +934,11 @@ std::vector<Case> cases() {
       C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[0, 1]"),
       C("resolved by the branch", flagged("resolved_by_branch"), "same", "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']")});
   cp("qp-cite", "Do the pipeline's findings cite the registers that state them?", "{\"timings\":false,\"citations\":6}",
-     "The device returns only masks and words; each finding is cited from C++ (register id, commit, source, its SHA-1, line, offset, length, exact rule bounds), "
+     "The device returns only masks and words; each finding is cited from C++ (register id, commit, source, exact rule bounds), "
      "and the register's statement table states it.",
      {C("[cited, linked, verified]", nums({"provenance.cited", "provenance.linked", "provenance.verified"}), "eq", "[6, 6, 6]"),
-      C("first finding [statement, commit, source, line, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.span.line", "findings.0.cite.register.bounds.0.base"}),
-        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 2, 1800]"),
+      C("first finding [statement, commit, source, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.register.bounds.0.base"}),
+        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 1800]"),
       C("every cited register verified", [](const J& r) { return map(at(r, "findings"), [](const J& f) { return at(f, "cite.register.verified"); }); }, "eq", "[true, true, true, true, true, true]")});
   cp("qp-fusion", "Fused, unfused and analytic: do the pipeline's amplitudes agree to 1e-5?", "{\"verify\":true,\"timings\":false,\"citations\":0}",
      "The fused plan (DAG tiles in workgroup memory) against the same plan unfused, an f64 reference executor and the analytic 2^(-k/2) = exp(-(k/2) ln 2) of the guardrail "

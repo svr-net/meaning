@@ -116,17 +116,6 @@ std::vector<std::string> words(const std::string& s) {
   }
   return v;
 }
-// The SHA-1 (raw) of every part a text is cut into, cut as the store cuts it (nothing analysed).
-std::set<std::string> part_sha1s(const std::vector<std::pair<std::string, std::string>>& ds, size_t max_segment = 65536) {
-  std::set<std::string> v;
-  stream::Options o;
-  o.max_segment = max_segment;
-  o.skip = [](const std::string&, const std::string&) { return true; };
-  stream::Ingest in(o, [&](const stream::Part& p) { v.insert(sk::unhex(rec::sha1_hex(p.text))); });
-  for (auto& d : ds) { in.begin(d.first); in.feed(d.second); in.end(""); }
-  in.finish();
-  return v;
-}
 // A corpus of about `bytes`: every document again and again, each copy its own source.
 std::vector<std::pair<std::string, std::string>> corpus(size_t bytes) {
   std::vector<std::pair<std::string, std::string>> v;
@@ -184,7 +173,7 @@ TEST("store: a put in chunks (multi-byte characters split) writes the same progr
   rm(a); rm(b);
 }
 
-TEST("spec: no text in any form: the program's bytes are the entities' names and, outside them, no source word and no word code; its source is the SHA-1 of the text the ingest read") {
+TEST("spec: no text in any form and no reference to it: the program's bytes are the entities' names and, outside them, no source word, no word code and no SHA-1 of the text (whole or any document)") {
   const std::string d = tmp("meaning-spec-");
   OK(open(d), err());
   std::vector<std::pair<std::string, std::string>> ds(DOCS().begin(), DOCS().end());
@@ -224,20 +213,16 @@ TEST("spec: no text in any form: the program's bytes are the entities' names and
   for (auto& x : held) { if (ex.size() > 200) break; ex += x + " "; }
   EQN(held.size(), 0, "source words the program holds, e.g. " + ex);
   EQN(codes, 0, "word codes the program holds");
-  // Provenance: the program's one source is the SHA-1 and length of the text this ingest read, in the order read; every fact
-  // points into it (its offset and length within those bytes).
+  // No reference to the source: no SHA-1 of the text read, nor of any document, in the program's bytes or its body.
   std::string all;
   for (auto& x : ds) all += x.second;
-  EQN(p.srcs.size(), 1, "one ingest, one source");
-  if (!p.srcs.empty()) {
-    OK(p.srcs[0].sha1 == sk::unhex(rec::sha1_hex(all)), "the source is the SHA-1 of the text read");
-    EQN(p.srcs[0].bytes, all.size());
-  }
-  size_t outside = 0;
-  for (size_t i = 0; i < p.stored; i++) outside += p.facts[i].off + p.facts[i].len > all.size();
-  EQN(outside, 0, "facts whose span is outside their source");
-  printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu; %zu source (the session's SHA-1), %zu facts\n",
-         seen.size(), p.names.size(), name_words.size(), held.size(), codes, p.srcs.size(), p.stored);
+  size_t sha1s = 0;
+  auto look = [&](const std::string& t) { const std::string h = sk::unhex(rec::sha1_hex(t)); sha1s += w.find(h) != std::string::npos || body.find(h) != std::string::npos; };
+  look(all);
+  for (auto& x : ds) look(x.second);
+  EQN(sha1s, 0, "SHA-1s of the text the program holds");
+  printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu, SHA-1s of the text %zu; %zu facts\n",
+         seen.size(), p.names.size(), name_words.size(), held.size(), codes, sha1s, p.stored);
 }
 
 TEST("spec: 1/1000: the program is at most a thousandth of the text it read (4 KiB under 4 MB of text)") {
@@ -284,20 +269,13 @@ TEST("spec: incremental without limits, in bounded memory: ingests add to the br
   const J v = verify();
   OK(D(v, "ok") == 1, js(v));
   OK(S(v, "previous") != std::string(64, '0') && S(v, "digest") != after_a, js(v));
-  // the ingest chain is the SHA-256 chain over every part's SHA-1, in order, whatever the ingests were
-  std::string chain(32, '\0');
-  stream::Options o;
-  o.max_segment = 16384;
-  o.skip = [](const std::string&, const std::string&) { return true; };
-  stream::Ingest in(o, [&](const stream::Part& p) { chain = crypto::sha256(chain + sk::unhex(rec::sha1_hex(p.text))); });
-  for (auto& x : ds) { in.begin(x.first); in.feed(x.second); in.end(""); }
-  in.finish();
-  EQS(S(b, "program.ingest_chain"), crypto::hex(chain));
+  // no hash of the text read is kept (no ingest chain): what the program read is said by its totals alone
+  OK(!has(b, "program.ingest_chain") && !has(b, "program.sources"), js(at(b, "program")));
   close();
   rm(d);
 }
 
-TEST("store: reads load the program and run it: ask (gates in text order, what the conformal geometry gives), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
+TEST("store: reads load the program and run it: ask (gates in the circuit's order, what the conformal geometry gives), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
   const std::string d = tmp("meaning-read-");
   OK(open(d), err());
   OK(!is_err(put("arch", "Service Alpha depends on Service Beta. Service Beta depends on Ledger DB. Service Alpha depends on Service Beta.\n"
@@ -306,7 +284,7 @@ TEST("store: reads load the program and run it: ask (gates in text order, what t
   const J a = ask("Service Alpha");
   OK(D(a, "found") == 1, js(a));
   OK(D(a, "facts_total") >= 1, js(a));
-  // the gates on its wire in the order the text states them: stored gates by index, then what the geometry gives
+  // the gates on its wire in the circuit's order: stored gates by index, then what the geometry gives
   double prev = -1;
   bool ordered = true, derived_seen = false;
   for (auto& f : at(a, "facts").a) {
@@ -316,7 +294,7 @@ TEST("store: reads load the program and run it: ask (gates in text order, what t
     prev = D(f, "fact");
     OK(!has(f, "support") && !has(f, "probability"), js(f));
   }
-  OK(ordered, "facts in the order the text states them, then the derived");
+  OK(ordered, "facts in the circuit's order, then the derived");
   OK(D(ask("No Such Entity"), "found") == 0);
   const J p = parse(out(store_path("Service Alpha", "Ledger DB")));
   OK(D(p, "found") == 1, js(p));
@@ -332,7 +310,8 @@ TEST("store: reads load the program and run it: ask (gates in text order, what t
   OK(D(en, "total") >= 4, js(en));
   for (size_t i = 1; i < at(en, "entities").a.size(); i++) OK(D(at(en, "entities").a[i], "wire") > D(at(en, "entities").a[i - 1], "wire"), "entities in wire order: " + js(en));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "^; synaptic-sketch \\(format 11\\)"), dis.substr(0, 200));
+  OK(re(dis, "^; synaptic-sketch \\(format 12\\)"), dis.substr(0, 200));
+  OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
   OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
   OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: the subject's ball in the object's when the subject is a proper name, else its point; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
@@ -374,6 +353,69 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   OK(re(dis, "\nCONFLICT f[0-9]+ f[0-9]+  \\| .*[Ll]yon not located_in Europe"), dis);
   printf("# geometry: %.0f gates, %.0f balls, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.balls"),
          D(in, "program.points"), D(in, "program.derived"), D(in, "program.conformal_tests"), D(in, "program.conflicts"));
+  close();
+  rm(d);
+}
+
+TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
+  const std::string d = tmp("meaning-paths-");
+  OK(open(d), err());
+  const std::vector<std::string> lines = {"Montmartre is located in Paris.", "Paris is located in France.", "France is located in Europe.",
+                                          "France is located in Western Europe.", "Marie Curie was born in Warsaw.", "Warsaw is located in Poland.",
+                                          "Poland is located in Europe.", "Poland is located in Central Europe.", "A poodle is a type of dog.",
+                                          "A dog is a type of mammal.", "A dog is a type of pet."};
+  std::string text, back;
+  for (auto& l : lines) text += l + "\n";
+  for (size_t i = lines.size(); i-- > 0;) back += lines[i] + "\n";
+  OK(!is_err(put("places", text)));
+  const J in = info();
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += "," + e.s; return o + ","; };
+  auto derives = [](const J& x, const std::string& what) {  // a name the sentence starts with may be read lower case
+    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && lower(S(f, "statement")).find(lower(what)) != std::string::npos) return true;
+    return false;
+  };
+  // every path: France lies in Europe and in Western Europe, so Montmartre does too (and Paris)
+  const J mo = ask("Montmartre");
+  for (const char* z : {",Paris,", ",France,", ",Europe,", ",Western Europe,"}) OK(names(at(mo, "where")).find(z) != std::string::npos, z + js(at(mo, "where")));
+  OK(derives(mo, "Montmartre located_in Western Europe") && derives(mo, "Montmartre located_in Europe"), js(mo));
+  OK(derives(ask("Paris"), "Paris located_in Western Europe"), js(ask("Paris")));
+  const J mc = ask("Marie Curie");
+  OK(derives(mc, "Marie Curie born_in Poland") && derives(mc, "Marie Curie born_in Europe") && derives(mc, "Marie Curie born_in Central Europe"), js(mc));
+  const J po = ask("poodle");
+  OK(derives(po, "poodle is_a mammal") && derives(po, "poodle is_a pet"), js(po));
+  // both ends: from a container, what lies in it
+  OK(names(at(ask("Western Europe"), "holds.place")).find(",France,") != std::string::npos, js(ask("Western Europe")));
+  OK(names(at(ask("Europe"), "holds.place")).find(",France,") != std::string::npos && names(at(ask("Europe"), "holds.place")).find(",Poland,") != std::string::npos, js(ask("Europe")));
+  const std::string w = exported();
+  // the same sentences in another order: the same program, byte for byte (nothing of where in the text, or in what order)
+  OK(!is_err(put("places", back, "back")));
+  const std::string wb = exported("back");
+  OK(w == wb, "the program of the reversed text differs (" + std::to_string(w.size()) + " vs " + std::to_string(wb.size()) + " bytes)");
+  // its gates in any order: the geometry, and every fact read off it, are the same
+  sk::Program p;
+  std::string why;
+  OK(sk::read(w, p, why), why);
+  auto facts = [](const sk::Program& q) {
+    std::set<std::string> o;
+    for (size_t i = q.stored; i < q.facts.size(); i++) o.insert(sk::render(q.names, q.facts[i].s));
+    for (auto& c : q.conflicts) o.insert("conflict " + sk::render(q.names, q.facts[c.first].s));
+    return o;
+  };
+  const std::set<std::string> want = facts(p);
+  OK(want.size() >= 8, std::to_string(want.size()) + " facts read off the geometry");
+  for (int k = 0; k < 3; k++) {
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    if (k == 0) std::reverse(q.facts.begin(), q.facts.end());
+    else if (k == 1) std::rotate(q.facts.begin(), q.facts.begin() + q.stored / 2, q.facts.end());
+    else std::sort(q.facts.begin(), q.facts.end(), [](const sk::PFact& a, const sk::PFact& b) { return (a.key * 0x9E3779B97F4A7C15ull) < (b.key * 0x9E3779B97F4A7C15ull); });
+    sk::run_program(q);
+    OK(facts(q) == want, "order " + std::to_string(k) + ": " + std::to_string(facts(q).size()) + " facts vs " + std::to_string(want.size()));
+    EQN(q.failed, 0);
+  }
+  printf("# every path: %zu gates, %.0f balls, %.0f points, %zu facts read off the geometry, the same in 3 other orders\n", p.stored, D(in, "program.balls"), D(in, "program.points"),
+         want.size());
   close();
   rm(d);
 }
@@ -447,53 +489,46 @@ TEST("store: a statement's long lists (70 numbers in one sentence, 70 standards)
   rm(d);
 }
 
-TEST("store: locate: a fact is found again in its source: the source is streamed again, its SHA-1 checked, and the fact's span cut from it names the fact's entities") {
-  const std::string d = tmp("meaning-locate-");
+TEST("store: no reference to the source: a reader that has the text finds each stored gate's words by reading the text again and matching the gate's identity; the program keeps no offset, line or SHA-1, and there is no locate") {
+  const std::string d = tmp("meaning-words-");
   OK(open(d), err());
   std::vector<std::pair<std::string, std::string>> ds;
   for (auto& f : read_fineweb_large()) ds.push_back({f.second, f.first});
   if (ds.empty()) ds.assign(DOCS().begin(), DOCS().end());
   std::string text;
   for (auto& x : ds) text += x.second;
-  const std::string file = d + "-src.txt";
-  write_file(file, text);
   OK(!is_err(put("src", text, "", 65536)));
   sk::Program p;
   std::string why;
   OK(sk::read(exported(), p, why), why);
+  EQN(cli_({"--repo", d, "locate", "0", "x"}).rc, 2, "locate is gone");
   close();
-  size_t checked = 0;
+  // the same readers over the same text: each statement's words by its identity
+  std::unordered_map<uint64_t, std::string> words;
+  stream::Options o;
+  if (p.t.part_size) o.max_segment = (size_t)p.t.part_size;
+  stream::Ingest in(o, [&](const stream::Part& x) { sk::words_by_identity(x, words); });
+  in.begin("src"); in.feed(text); in.end(""); in.finish();
+  size_t found = 0, checked = 0;
+  for (size_t f = 0; f < p.stored; f++) found += words.count(p.facts[f].key);
+  EQN(found, p.stored, "stored gates read again from the text by their identity");
   for (size_t f = 0; f < p.stored && checked < 6; f += std::max<size_t>(1, p.stored / 6)) {
-    const Cli c = cli_({"--repo", d, "locate", std::to_string(f), file});
-    EQN(c.rc, 0, c.err);
-    const J r = parse(c.out);
-    OK(at(r, "sha1_matches").t == 'b' && at(r, "sha1_matches").d, c.out);
-    const std::string span = at(r, "words").s;
-    OK(span == text.substr((size_t)p.facts[f].off, p.facts[f].len), "the words are the source's bytes at the fact's offset: " + c.out.substr(0, 300));
+    auto it = words.find(p.facts[f].key);
+    if (it == words.end()) continue;
+    const std::string span = it->second;
     bool names = false;
-    for (auto& e : at(r, "fact.entities").a) {
+    const J fj = parse(sk::fact_json(p, p.facts[f]));
+    for (auto& e : at(fj, "entities").a) {
       std::string first = lower(e.s);
       if (first.find(' ') != std::string::npos) first = first.substr(0, first.find(' '));
       names = names || lower(span).find(first) != std::string::npos || lower(span).find(first.substr(0, std::max<size_t>(3, first.size() * 2 / 3))) != std::string::npos;
     }
-    OK(names, "the span names the fact's entity: " + span.substr(0, 160) + " / " + c.out.substr(0, 300));
+    OK(names, "the words name the gate's entity: " + span.substr(0, 160) + " / " + sk::render(p.names, p.facts[f].s));
     checked++;
   }
   OK(checked > 0);
-  // a derived fact has no source of its own
-  if (p.facts.size() > p.stored) {
-    const Cli c = cli_({"--repo", d, "locate", std::to_string(p.stored), file});
-    EQN(c.rc, 1, c.out);
-  }
-  // other inputs are not the source (one byte changed)
-  std::string other = text;
-  other[0] = (char)(other[0] ^ 1);
-  write_file(file, other);
-  {
-    const Cli c = cli_({"--repo", d, "locate", "0", file});
-    EQN(c.rc, 1, c.out);
-  }
-  rm(d); rm(file);
+  printf("# words by identity: %zu of %zu stored gates read again from %zu bytes of text\n", found, p.stored, text.size());
+  rm(d);
 }
 
 TEST("store: tampering: any changed byte of a stored program is found; a signed program names its signer, trusted only by its key") {
@@ -713,7 +748,7 @@ TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info
   EQS(S(parse(cli_({"--repo", d, "verify"}).out), "trust"), "untrusted");
   EQS(S(parse(cli_({"--repo", d, "--trust", pub, "verify"}).out), "trust"), "trusted");
   EQS(S(parse(cli_({"--repo", d, "--key", key, "info"}).out), "trust"), "trusted");
-  for (const char* gone : {"get", "list", "log", "migrate", "chain", "whatif", "window"}) EQN(cli_({"--repo", d, gone, "x"}).rc, 2, gone);
+  for (const char* gone : {"get", "list", "log", "migrate", "chain", "whatif", "window", "locate"}) EQN(cli_({"--repo", d, gone, "x"}).rc, 2, gone);
   EQN(cli_({"--repo", d, "frobnicate"}).rc, 2);
   EQN(cli_({"--repo", d, "--branch", "nope", "ask", "x"}).rc, 1);
   EQN(cli_({"help"}).rc, 0);
@@ -728,7 +763,7 @@ TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info
   rm(d); rm(e); rm(f); rm(rows); rm(key); rm(prog);
 }
 
-TEST("store: meaning-cli sketch: build, show, verify, merge and locate on program files, no store") {
+TEST("store: meaning-cli sketch: build, show, verify and merge on program files, no store (no locate: a program holds no place in the text)") {
   const std::string d = tmp("meaning-sk-"), f = d + "/a.txt", p = d + "/a.synprog", q = d + "/b.synprog", m = d + "/m.synprog";
   write_file(f, all_text());
   Cli c = cli_({"sketch", "build", "--out", p, f});
@@ -742,10 +777,7 @@ TEST("store: meaning-cli sketch: build, show, verify, merge and locate on progra
   c = cli_({"sketch", "merge", m, p, q});
   EQN(c.rc, 0, c.err);
   EQN(D(parse(c.out), "text_bytes"), 3 * all_text().size());
-  c = cli_({"sketch", "locate", p, "0", f});
-  EQN(c.rc, 0, c.err);
-  OK(at(parse(c.out), "sha1_matches").t == 'b' && at(parse(c.out), "sha1_matches").d, c.out);
-  OK(!at(parse(c.out), "words").s.empty(), c.out);
+  EQN(cli_({"sketch", "locate", p, "0", f}).rc, 2, "sketch locate is gone");
   EQN(cli_({"sketch", "verify", d + "/none"}).rc, 1);
   rm(d);
 }
@@ -788,7 +820,6 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
     reason_impl(st[0], st[1] + "\tv" + std::to_string(++i) + "\t" + st[3] + "\t" + st[4]);
     ds.push_back({st[1], st[4]});
   }
-  const std::set<std::string> parts = part_sha1s(ds);
   J r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
   OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
   // Every side is a circuit of main's program, but one that names no entity (the program holds facts about entities).
@@ -800,7 +831,7 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
       if (at(x, "register").t == 'n') { OK(starts(S(x, "unheld"), "names no entity"), js(x)); continue; }
       EQS(S(x, "register.program"), "main", js(x));
       OK(re(S(x, "register.register_id"), "^[0-9a-f]{16}$") && re(S(x, "register.circuit"), "^f[0-9]+$"), js(x));
-      OK(parts.count(sk::unhex(S(x, "register.source_sha1"))) == 1, "the circuit's source is a part read: " + js(x));
+      OK(!has(x, "register.source_sha1") && !has(x, "register.line") && !has(x, "register.offset"), "the circuit cites no place in the text: " + js(x));
       EQJ(at(x, "register.verified"), boolean(true));
       circuits++;
     }
