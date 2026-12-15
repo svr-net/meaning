@@ -616,7 +616,14 @@ bool participle_adjective(const std::string& lo) {
       "aging", "ageing", "migrating", "remaining", "evolving", "flourishing", "prevailing", "neighbouring", "neighboring", "upcoming",
       "lasting", "long-lasting", "far-reaching", "lingering", "recurring", "occurring", "nesting", "sleeping", "reigning",
       "interesting", "exciting", "amazing", "surprising", "boring", "charming", "fascinating", "rewarding", "inspiring", "striking"};
-  return s.count(lo) > 0 || adjectives().count(lo) > 0;
+  if (s.count(lo) || adjectives().count(lo)) return true;
+  // a compound ("light-absorbing", "self-governing", "life-threatening") holds what the verb acts on before its hyphen, so
+  // the noun after it is not its object; a verb's prefix ("re-reading", "co-authoring", "over-fishing") is no such part
+  const size_t h = lo.find('-');
+  if (h == std::string::npos || h == 0) return false;
+  static const std::unordered_set<std::string> prefix = {"re", "co", "pre", "un", "over", "under", "out", "mis", "dis", "de",
+                                                         "non", "counter", "inter", "sub", "super", "cross", "up", "down"};
+  return !prefix.count(lo.substr(0, h));
 }
 bool limiter(const std::string& lo) {
   return lo == "only" || lo == "just" || lo == "merely" || lo == "simply" || lo == "solely" || lo == "exclusively" || lo == "purely";
