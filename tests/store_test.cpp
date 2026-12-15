@@ -444,7 +444,7 @@ TEST("spec: a name names one individual or a kind of thing, never both; what is 
   rm(d);
 }
 
-TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs\") names nothing; a name is spelled without stray marks around it; a denial of a qualified kind (\"not a single disease\", \"not the same city\", \"not just a religion\") denies no kind; \"are severing ties\" is no kind; a thing another name owns is no kind") {
+TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs\") names nothing; a name is spelled without stray marks around it; a denial of a qualified kind (\"not a single disease\", \"not the same city\", \"not just a religion\", \"not a party to any treaties\", \"not a disease such as albinism\") denies no kind; \"are severing ties\" is no kind; a thing another name owns is no kind") {
   // the name spellings the analyzer gives, as they came out of FineWeb-Edu text, and what a name is spelled as
   const std::vector<std::pair<std::string, std::string>> spell = {
       {"France\xE2\x80\x99", "France"}, {"Japan,\xE2\x80\xA1", "Japan"}, {"Italy;\xE2\x80\xA6", "Italy"}, {"Spain\xE2\x80\x9D", "Spain"},
@@ -458,7 +458,10 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
                            "Leaders are severing ties with the old party.\nChristianity was not just a religion, it had become the custom of the land.\n"
                            "Buddhism is not a religion.\nPneumonia is not a single disease.\nChicago is not the same city it was 25 years ago.\n"
                            "Boxing is not a good sport.\nSanto Domingo is not entirely a tourist-friendly city.\nA whale is not a fish.\n"
-                           "Louis Pasteur was born in Dole. Pasteur's father was a tanner.\n")));
+                           "Louis Pasteur was born in Dole. Pasteur's father was a tanner.\n"
+                           "Afghanistan is not a party to any bilateral treaties.\nAmerica was not a country for poets.\nWood was not a commodity that came easily.\n"
+                           "Vitiligo is not a disease such as albinism.\nHinduism was not such a religion.\nSurgery is not used just as a last resort.\n"
+                           "A tomato is not a vegetable but a fruit.\n")));
   sk::Program p;
   std::string why;
   OK(sk::read(exported(), p, why), why);
@@ -472,7 +475,10 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
   }
   OK(fs.find("Paris is_a city") != std::string::npos && fs.find("world") == std::string::npos && fs.find("yoke") == std::string::npos, fs);
   OK(fs.find("Christianity is_a religion") != std::string::npos, fs);  // "not just a religion": more than one, so one
-  OK(fs.find("Buddhism not is_a religion") != std::string::npos && fs.find("whale not is_a fish") != std::string::npos, fs);  // plain denials kept
+  OK(fs.find("Buddhism not is_a religion") != std::string::npos && fs.find("whale not is_a fish") != std::string::npos &&
+     fs.find("tomato not is_a vegetable") != std::string::npos, fs);  // plain denials kept: the kind's name alone, the clause ends with it
+  // the words after the noun narrow it ("a party to any treaties"), "such a religion" refers back, "just as" says one and more
+  for (const char* z : {"Afghanistan", "America", "ood", "Vitiligo", "Hinduism", "urgery"}) OK(fs.find(std::string(z) + " not is_a") == std::string::npos, z + (" | " + fs));
   // no kind, denied or not, on a qualified denial (the analyzer keeps its own negated statement naming the subject, with no kind)
   for (const char* z : {"Pneumonia", "Chicago", "Boxing", "Santo Domingo"}) OK(fs.find(std::string(z) + " not is_a") == std::string::npos && fs.find(std::string(z) + " is_a") == std::string::npos, z + (" | " + fs));
   for (const char* z : {"severing", "tanner"}) OK(fs.find(z) == std::string::npos, z + (" | " + fs));

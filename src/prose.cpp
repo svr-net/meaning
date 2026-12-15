@@ -1242,6 +1242,20 @@ class Reader {
     }
   }
   // NP be ...
+  // Whether a denial of the kind o names denies the kind. "is not a single disease", "is not a mere city", "is not the same
+  // city": the denial may be of the qualifier alone, and the sentence does not say which, so it denies no kind ("is not a very
+  // good sport", "is not a tourist-friendly city": a word read as an adverb before the noun qualifies it too). So may the words
+  // after the noun: "is not a party to any treaty", "is not a country for poets", "was not a commodity that came easily", "is
+  // not a disease such as albinism", "had not been a struggle between A and B". "was not such a religion" refers back to one
+  // said before; "is not used just as a last resort" says it is one and more. "is not a religion." and "is not a fish but a
+  // mammal" deny the kind: its name alone, and the clause ends with it. [from, at): the words between the verb and the
+  // phrase, the adverbs and denial the reader passed over before it.
+  static bool denies_kind(const std::vector<Tok>& ts, const NP& o, int from, int at, int end) {
+    if (o.qual || o.words > 1 || o.det == "the") return false;
+    for (int x = from; x < o.first; x++)
+      if ((x >= at && ts[x].t == T_ADV) || ts[x].lo == "such" || limiter(ts[x].lo)) return false;
+    return o.b >= end || ts[o.b].t == T_PUNCT || ts[o.b].t == T_CONJ;
+  }
   void copula(const std::vector<Tok>& ts, const Arg& s, int r, int end, bool neg, bool hedged, int32_t when, const NP& snp) {
     int q = r;
     while (q < end && (ts[q].t == T_ADV || ts[q].t == T_NEG)) { if (ts[q].t == T_NEG && !(q + 1 < end && limiter(ts[q + 1].lo))) neg = true; q++; }
@@ -1318,12 +1332,7 @@ class Reader {
     if (o.det.empty() && o.words > 1 && !ts[o.first].cap && ts[o.first].lo.size() > 4 && ts[o.first].lo.compare(ts[o.first].lo.size() - 3, 3, "ing") == 0 &&
         !participle_adjective(ts[o.first].lo))
       return;
-    // "is not a single disease", "is not a mere city", "is not the same city": the denial may be of the qualifier alone, and the
-    // sentence does not say which, so it denies no kind; "is not a religion" denies one
-    // ("is not a very good sport", "is not a tourist-friendly city": a word read as an adverb before the noun qualifies it too)
-    bool modified = false;
-    for (int x = q; x < o.first; x++) if (ts[x].t == T_ADV) modified = true;
-    if (neg && (o.qual || modified || o.words > 1 || o.det == "the")) return;
+    if (neg && !denies_kind(ts, o, r, q, end)) return;
     Arg oa = name_arg(o);
     oa.particular = false;
     emit(s, R_IS_A, oa, neg, hedged, when);
@@ -1407,6 +1416,7 @@ class Reader {
           const uint16_t rel = prep_rel(v, prep, rev);
           if (rel == R_NONE) continue;
           if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
+          if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;  // "is not used just as a last resort"
           if (rev) emit(oa, rel, s, neg, hedged, when); else emit(s, rel, oa, neg, hedged, when);
         }
         k = stop;
@@ -1438,6 +1448,7 @@ class Reader {
     for (auto& o : os) {
       if (!good_object(ts, o, end)) continue;
       if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
+      if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;
       if ((rel == R_CAUSES || rel == R_PREVENTS) && o.b < end && ts[o.b].t == T_TO) continue;  // "causes the oil to pass"
       const Arg oa = name_arg(o);
       // "X includes Y", "Ys include Z", "Y belongs to X": Y is among X (a kind, a part or a member: "symptoms include fever",
