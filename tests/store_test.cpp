@@ -451,7 +451,7 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
       {"Africa.()", "Africa"}, {"Australia(?)", "Australia"}, {"Mexico\\", "Mexico"}, {"\xC2\xB7 top medicine", "top medicine"},
       {"U.S.", "U.S."}, {"C++", "C++"}, {"Service (EU)", "Service (EU)"}, {"S\xC3\xA3o Paulo", "S\xC3\xA3o Paulo"}, {"US", "US"}, {"WHO", "WHO"},
       {"ours", ""}, {"Their wall", ""}, {"\xE2\x98\xBBshe", ""}, {"It", ""}};
-  for (auto& x : spell) EQ(sk::clean_name(x.first), x.second, x.first);
+  for (auto& x : spell) OK(sk::clean_name(x.first) == x.second, x.first + " -> " + sk::clean_name(x.first));
   const std::string d = tmp("meaning-reader-");
   OK(open(d), err());
   OK(!is_err(put("reader", "Ours is a dynamic world with a long story of change.\nParis is ours.\nParis is a city.\nTheirs is a burdensome yoke.\n"
@@ -468,7 +468,7 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
     if (!p.entity(i)) continue;  // the vocabulary's labels ("is_a", "observed") are not names
     const std::string lo = lower(p.names[i]);
     OK(lo != "our" && lo != "ours" && lo != "their" && lo != "theirs", p.names[i] + " | " + fs);
-    EQ(sk::clean_name(p.names[i]), p.names[i]);
+    OK(sk::clean_name(p.names[i]) == p.names[i], p.names[i]);
   }
   OK(fs.find("Paris is_a city") != std::string::npos && fs.find("world") == std::string::npos && fs.find("yoke") == std::string::npos, fs);
   OK(fs.find("Christianity is_a religion") != std::string::npos, fs);  // "not just a religion": more than one, so one
