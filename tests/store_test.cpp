@@ -528,6 +528,37 @@ TEST("spec: a figure of speech names no kind, so no chain runs through it: \"wil
   rm(d);
 }
 
+TEST("spec: a figure with no word that marks it names no kind: a genus that says what a thing is to something else, or what it is worth (\"a threat\", \"an ingredient\"), names none; a kind named as a mass (\"Art\", \"Disease\") is a kind only of a genus whose kinds are named so (\"a metal\", \"a disease\", \"a species\"), and a kind of countable things is no kind of a mass of the mind's or life's states (\"a life\"); a word that describes is no kind (\"a very hardy, deciduous bulb\"); literal kinds stay") {
+  const std::string d = tmp("meaning-unmarked-");
+  OK(open(d), err());
+  OK(!is_err(put("unmarked",
+                 "Art is a school that teaches you about materials.\nDisease is a trial: the trials one goes through.\n"
+                 "A play, whether read at home or seen in the theatre, is a life lived in an evening.\nCulture is a skin between humanity and nature.\n"
+                 "Society is an organism, not a machine.\nMalaria is a threat to children.\nFlour is an ingredient in bread.\n"
+                 "Structure is an organization of parts.\nRisk is a probability of loss.\nAloe aristata is a very hardy, dwarf, stemless aloe.\n"
+                 "Gold is a metal.\nProtein is a macromolecule.\nMalaria is a disease.\nAgriculture is the largest sector.\n"
+                 "Bluefin tuna is a long-lived species.\nCapoeira is a martial art.\nApathy is a common symptom.\nA whale is a mammal.\n"
+                 "Uracil is a pyrimidine.\nLondon is the largest city.\nWe visited London in May.\n"
+                 "We read of art, disease, play, culture, society, malaria, flour, structure, risk, aloe, gold, protein, agriculture, tuna, "
+                 "capoeira, apathy, whale and uracil.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += sk::render(p.names, p.facts[i].s) + "; ";
+  const std::string lf = lower(fs);
+  for (const char* z : {": art is_a", ": disease is_a", ": play is_a", ": culture is_a", ": society is_a", ": malaria is_a threat", ": flour is_a",
+                        ": structure is_a", ": risk is_a", "hardy", ": aloe aristata is_a"})
+    OK(lf.find(z) == std::string::npos, z + (" | " + fs));
+  for (const char* z : {"gold is_a metal", "protein is_a macromolecule", "malaria is_a disease", "agriculture is_a sector",
+                        "bluefin tuna is_a long-lived species", "capoeira is_a martial art", "apathy is_a symptom", "whale is_a mammal",
+                        "uracil is_a pyrimidine", "london is_a city"})
+    OK(lf.find(z) != std::string::npos, z + (" | " + fs));
+  printf("# unmarked figures: %zu facts; no kind through a figure with no marker word, the literal kinds kept\n", p.facts.size());
+  close();
+  rm(d);
+}
+
 TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
   const std::string d = tmp("meaning-paths-");
   OK(open(d), err());
