@@ -1,12 +1,12 @@
 // The store: a directory that holds only .synprog files, one per branch (<dir>/<branch>.synprog), each a meaning sketch
-// (src/sketch.cpp, format 9): the meaning of what was read in a thousandth of its bytes, as QPU circuits compiled ahead, so a
+// (src/sketch.cpp, format 11): the meaning of what was read in a thousandth of its bytes, as QPU circuits compiled ahead, so a
 // read loads it and runs it. Text given to put or ingest is streamed part by part (src/stream.cpp), analysed in memory, added
 // to the branch's sketch and let go: no text, no record and no statement is stored. A branch's file is replaced whole and
 // atomically (written beside it, then renamed over it) at commit points while an ingest goes and when it ends; each version
 // names the digest of the one it replaced, and only the newest is kept, so the store's size is its programs' sizes.
 // Branches are files: store_use selects the one calls act on ("" is main); a branch is made by copying one, and its fork point
 // (the program both then held) is kept as <dir>/.fork/<branch>.synprog, so merging adds only what one read since the other
-// last took it (supports and totals less the fork point's), never the same text twice; deleting a branch removes its files.
+// last took it (its gates joined to these, its totals less the fork point's), never the same text twice; deleting a branch removes its files.
 // The C API is incremental so the JS wrapper can stream: put and ingest as begin/chunk/end.
 #include <algorithm>
 #include <atomic>
@@ -129,15 +129,14 @@ std::string no_program() { return g_err.empty() ? "the branch " + g_branch + " h
 // the same entities (the named ones, at most sk::kMaxEnts, as the program keeps them; a program's entity counts as the
 // reasoner's when its name is the reasoner's or one the statement's context folds into it) with the same polarity, modality
 // and first bound. False when main's program holds none; json is then why, in words. When the program left facts out to stay
-// within its budget (or its table let some go), a statement it does not hold may be one of those, and the reason says so.
+// within its budget (or its writer let some go to bound its memory), a statement it does not hold may be one of those, and the reason says so.
 bool cite_in_program(const Fact& f, std::string& json) {
   const sk::Program* p = program("main");
   if (!p || p->facts.empty()) { json = "main holds no meaning program"; return false; }
   auto missing = [&](const char* why) {
-    const uint64_t left = std::max(p->t.left, p->t.floor);
-    json = left ? "left out of main's program: it keeps the best-supported facts within its budget (" + std::to_string(p->wire) + " bytes for " +
-                      std::to_string(p->t.bytes) + " bytes of text); the facts it left out are supported " + std::to_string(left) + (left == 1 ? " time" : " times") + " or fewer"
-                : std::string(why);
+    json = p->t.cut ? "left out of main's program: it holds the gates that fit its budget (" + std::to_string(p->wire) + " bytes for " +
+                          std::to_string(p->t.bytes) + " bytes of text), taken by tier, by how they join its circuit and by identity, never by how often they were read"
+                    : std::string(why);
     return false;
   };
   std::vector<std::string> fe;  // the statement's named entities
@@ -409,6 +408,17 @@ const char* store_ingest_end() {
   return ingest_finish();
 }
 
+// Whether two programs are of the same reading (a program and its signed or re-written copy): the same totals and the same
+// gates, by identity. Nothing of the text is compared: the programs keep none.
+bool same_reading(const sk::Program& a, const sk::Program& b) {
+  if (a.t.bytes != b.t.bytes || a.t.parts != b.t.parts || a.t.stmts != b.t.stmts || a.t.versions != b.t.versions || a.stored != b.stored) return false;
+  for (size_t i = 0; i < b.stored; i++) {
+    auto it = a.by_key.find(b.facts[i].key);
+    if (it == a.by_key.end() || it->second >= a.stored) return false;
+  }
+  return true;
+}
+
 // A meaning program of an earlier format (its header names another): the file starts "SYNP" and its format byte is not this one's.
 bool older_program(const std::string& path) {
   FILE* f = fopen(path.c_str(), "rb");
@@ -478,8 +488,9 @@ const char* store_export() {
   if (!read_all(path_of(g_branch), w)) { g_err = ""; return fail(no_program()); }
   return ret(w);
 }
-// A program's bytes in chunks (store_put_chunk), then added to the branch (supports add up), or made the branch's, as it came
-// and with its signature, when it has none. A program that read what the branch read (the same ingest chain) adds nothing.
+// A program's bytes in chunks (store_put_chunk), then added to the branch (its gates joined to the branch's), or made the branch's, as it came
+// and with its signature, when it has none. A program of the reading the branch holds (its digest, or the same totals and
+// gates) adds nothing.
 int store_import_begin() {  // needs no open store: store_synprog_read reads what was fed without one
   if (g_ingest) { g_err = "an ingest is going: end it first"; return -1; }
   g_feed.clear();
@@ -501,7 +512,7 @@ const char* store_import_end() {
   bool same = false;
   if (!had) {  // the branch's first program: kept as it came, with its signature
     if (!write_atomic(path_of(g_branch), data)) return nullptr;
-  } else if (cur->chain == in.chain || cur->digest == in.digest) {
+  } else if (cur->digest == in.digest || same_reading(*cur, in)) {
     same = true;  // what it read is what the branch read: nothing to add
   } else {
     sk::Sketch s;

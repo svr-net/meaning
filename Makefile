@@ -1,7 +1,7 @@
 # Native builds and tests (g++). The same C++ suites also build to WebAssembly (build.sh) and run in Chromium (tests/driver).
 CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -pthread
-ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/stream.cpp src/image.cpp src/sketch.cpp
+ENGINE = src/meaning.cpp src/syncode.cpp src/formats.cpp src/reason_syn.h src/reason.cpp src/golden.cpp src/synlang.cpp src/actor.cpp src/record.cpp src/crypto.cpp src/qpu.cpp src/qreason.cpp src/qpipe.cpp src/engine.cpp src/progcore.cpp src/synaptic.cpp src/prose.cpp src/stream.cpp src/image.cpp src/sketch.cpp
 .PHONY: native test bench store-test cli browser-test page-test fineweb-cache fineweb-xl-cache xl-test site suites check
 native: build/meaning
 # The reasoner's decisions are written in .syn (src/reason.syn) and built in as a C++ raw string; the header is checked in, so
@@ -68,6 +68,9 @@ fineweb-xl-cache: build/fineweb
 # The scale test (tests/xl.cpp) over that sample, page by page: see the file. FINEWEB_XL_PAGES=N stops after N pages.
 build/xl: $(ENGINE) tests/xl.cpp tests/check.hpp
 	mkdir -p build && $(CXX) $(CXXFLAGS) tests/xl.cpp -o $@
+# The answer quality of a 1/1000 program over pages of that sample (tests/quality.cpp): build/quality --out P.synprog PAGE.json...
+build/quality: $(ENGINE) tests/quality.cpp
+	mkdir -p build && $(CXX) $(CXXFLAGS) tests/quality.cpp -o $@
 xl-test: build/xl
 	build/xl $(FINEWEB_XL) $(if $(FINEWEB_XL_PAGES),--pages $(FINEWEB_XL_PAGES))
 # Docker builds with cached layers (the site; the wasm suites with their native digests), given the cached sample when there is one.

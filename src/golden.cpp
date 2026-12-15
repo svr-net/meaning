@@ -230,7 +230,9 @@ namespace {
 namespace golden {
 
 typedef std::function<J(const J&)> Get;
-struct Check { std::string what; Get get; std::string kind; J want; };
+// on_program: the answer on a meaning program, where it is not the text reasoner's (program_why says why: the program holds
+// meaning, not wording, so two statements the text words differently can be one fact, one attribute, one figure).
+struct Check { std::string what; Get get; std::string kind; J want; bool has_program = false; J on_program; std::string program_why; };
 // ws: the workspace the case runs in (the active one is set for it and put back after); "" is main.
 struct Case { std::string id, group, q; std::vector<std::string> run; std::string why; std::vector<Check> checks; std::string ws; };
 
@@ -288,6 +290,12 @@ const std::string ARCH2 = "Latency of Checkout Service is now 250 ms.";
 const std::string ARCH2Q = "'Latency of Checkout Service is now 250 ms.'";
 
 Check C(const std::string& what, Get get, const std::string& kind, const std::string& want) { return {what, std::move(get), kind, W(want)}; }
+Check onP(Check c, const std::string& want, const std::string& why) { c.has_program = true; c.on_program = W(want); c.program_why = why; return c; }
+// "Uptime of Ledger DB was 99% in Q3 2024." and "Availability of Ledger DB was 99.5% in H1 2025.": the analyzer reads uptime as
+// availability; the text reasoner keeps them apart only because the words differ. A meaning program keeps the attribute, not
+// the word: they are two figures of Ledger DB's availability, and the later window's updates the earlier's, as any figure's does.
+const char* const kUptime = "On a meaning program uptime is availability (the attribute the analyzer reads it as; the word is not kept): Ledger DB's "
+                            "H1 2025 figure (99.5%) updates its Q3 2024 figure (99%), as a later window's figure of one attribute does.";
 J facts_texts(const J& r) { return texts(at(r, "facts")); }
 
 std::vector<Case> cases() {
@@ -348,18 +356,23 @@ std::vector<Case> cases() {
   v.push_back({"s-hard", "Supersession", "What replaced what?", {"supersessions"},
     "plan says Payment Gateway supersedes Legacy Billing; arch's second version says latency is \"now\" 250 ms (ops said 450 ms); org names a new owner; "
     "cache says Ledger DB no longer blocks Archive Job. Each is superseded by the commit that said it.",
-    {C("overrides", [](const J& r) { return map(at(r, "hard"), [](const J& h) { return str(overrides(h)); }); }, "same", "['explicit: Payment Gateway supersedes Legacy Billing',"
+    {onP(C("overrides", [](const J& r) { return map(at(r, "hard"), [](const J& h) { return str(overrides(h)); }); }, "same", "['explicit: Payment Gateway supersedes Legacy Billing',"
        " 'update: Latency of Checkout Svc is 450 ms. -> Latency of Checkout Service is now 250 ms.', 'retraction: Ledger DB blocks Archive Job', 'owner_change: Team Alpha -> Team Beta']"),
-     C("superseding commits", [](const J& r) { return map(at(r, "hard"), [](const J& h) { return str(S(h, "kind") + " @" + S(h, "superseding_commit")); }); }, "same",
-       "['explicit @c4', 'update @c5', 'owner_change @c6', 'retraction @c7']"),
+       "['explicit: Payment Gateway supersedes Legacy Billing', 'update: Latency of Checkout Svc is 450 ms. -> Latency of Checkout Service is now 250 ms.',"
+       " 'update: Uptime of Ledger DB was 99% in Q3 2024. -> Availability of Ledger DB was 99.5% in H1 2025.', 'retraction: Ledger DB blocks Archive Job',"
+       " 'owner_change: Team Alpha -> Team Beta']", kUptime),
+     onP(C("superseding commits", [](const J& r) { return map(at(r, "hard"), [](const J& h) { return str(S(h, "kind") + " @" + S(h, "superseding_commit")); }); }, "same",
+       "['explicit @c4', 'update @c5', 'owner_change @c6', 'retraction @c7']"), "['explicit @c4', 'update @c5', 'update @c9', 'owner_change @c6', 'retraction @c7']", kUptime),
      C("the update", [](const J& r) { return at(find(at(r, "hard"), [](const J& h) { return S(h, "kind") == "update"; }), "delta"); }, "eq", "{ reason: 'value', from: '450', to: '250' }"),
      C("aging over 365 days", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return at(x, "fact.text"); }); }, "eq", "[]")}});
   v.push_back({"s-aging", "Supersession", "Which observations are older than 100 days on 2025-06-05?", {"supersessions", "100", "2025-06-05"},
     "ops (2025-02-10) and sre (2025-02-12) are 115 and 113 days old; the Q3 2024 uptime dates from the end of its quarter (248 days). "
     "The replaced 450 ms and the retracted block are not aging: they are superseded. The H1 2025 figure was observed on 2025-06-05.",
-    {C("aging [statement, days]", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return str(S(x, "fact.text") + " " + S(x, "age_days")); }); }, "same",
+    {onP(C("aging [statement, days]", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return str(S(x, "fact.text") + " " + S(x, "age_days")); }); }, "same",
        "['Error rate of Payment Gateway is 2% in EU. 115', 'Uptime of Ledger DB was 99% in Q3 2024. 248', 'Error rate of Payment Gateway is 5% in US. 113',"
        " 'Error rate of Payment Gateway is 3%. 113', 'Report Tool depends on Legacy Billing. 113']"),
+       "['Error rate of Payment Gateway is 2% in EU. 115', 'Error rate of Payment Gateway is 5% in US. 113', 'Error rate of Payment Gateway is 3%. 113',"
+       " 'Report Tool depends on Legacy Billing. 113']", std::string(kUptime) + " Superseded, it is not aging."),
      C("not aging", [](const J& r) { return map(at(r, "soft"), [](const J& x) { return at(x, "fact.text"); }); }, "none",
        "['Latency of Checkout Svc is 450 ms.', 'Ledger DB blocks Archive Job.', 'Availability of Ledger DB was 99.5% in H1 2025.']")}});
 
@@ -474,8 +487,10 @@ std::vector<Case> cases() {
   sel("q-standard", "What invokes PCI?", "{\"standard\":\"PCI\"}", "PCI matches PCI DSS, which only the flagged rule invokes.",
       {C("statements", facts_texts, "eq", "['Security (Priya) flagged a PCI-DSS rule.']")});
   sel("q-superseded", "Which statements were superseded?", "{\"superseded\":true}", "The 450 ms figure by the update, Team Alpha's ownership by Team Beta's, and the block by its retraction.",
-      {C("statements and how", [](const J& r) { return map(at(r, "facts"), [](const J& f) { return str(S(f, "text") + " (" + S(f, "superseded_by.kind") + ")"); }); }, "same",
-         "['Latency of Checkout Svc is 450 ms. (update)', 'Team Alpha owns Checkout Service. (owner_change)', 'Ledger DB blocks Archive Job. (retraction)']")});
+      {onP(C("statements and how", [](const J& r) { return map(at(r, "facts"), [](const J& f) { return str(S(f, "text") + " (" + S(f, "superseded_by.kind") + ")"); }); }, "same",
+         "['Latency of Checkout Svc is 450 ms. (update)', 'Team Alpha owns Checkout Service. (owner_change)', 'Ledger DB blocks Archive Job. (retraction)']"),
+         "['Latency of Checkout Svc is 450 ms. (update)', 'Uptime of Ledger DB was 99% in Q3 2024. (update)', 'Team Alpha owns Checkout Service. (owner_change)',"
+         " 'Ledger DB blocks Archive Job. (retraction)']", kUptime)});
   sel("q-expired-june", "Which time windows have ended by 2025-06-30?", "{\"expired\":true,\"date\":\"2025-06-30\"}",
       "Q3 2024 ended on 2024-09-30; H1 2025 runs to 2025-06-30 inclusive; \"Q3\" without a year names no window that can end.",
       {C("statements", facts_texts, "eq", "['Uptime of Ledger DB was 99% in Q3 2024.']")});
@@ -565,7 +580,8 @@ std::vector<Case> cases() {
       {C("items", items([](const J& i) { return S(i, "type") + " " + S(i, "status"); }), "same", "['scope_overlap open', 'direct open', 'asserted open']"),
        C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['differ by context (region EU vs US)', 'Load Test Report is asserted to contradict Metrics Pipeline']")});
   ask("k-stale", "What is stale?", "The four overrides (see Supersession), and Report Tool, which slo deprecates.",
-      {C("kinds", items([](const J& i) { return S(i, "kind"); }), "same", "['explicit', 'update', 'retraction', 'owner_change']"),
+      {onP(C("kinds", items([](const J& i) { return S(i, "kind"); }), "same", "['explicit', 'update', 'retraction', 'owner_change']"),
+           "['explicit', 'update', 'update', 'retraction', 'owner_change']", kUptime),
        C("answer", [](const J& r) { return at(r, "answer"); }, "has", "['Deprecated: \"Report Tool is deprecated.\"', '(450 -> 250)']")});
   ask("k-rules", "Which statements violate a rule?", "Two definite and two possible (see Rule bounds).",
       {C("certainty", [](const J& r) { J c = map(at(r, "items"), [](const J& i) { return at(i, "certainty"); }); std::sort(c.a.begin(), c.a.end(), [](const J& a, const J& b) { return a.s < b.s; }); return c; },
@@ -733,7 +749,10 @@ std::vector<Case> cases() {
       "which did not change: a hit. Summary Service reuses Chat API's state, so it is derived from invalidated state: a miss.",
       {C("status", [](const J& r) { return map(at(r, "caches"), [](const J& c) { return str(S(c, "consumer") + " <- " + S(c, "source") + ": " + S(c, "status")); }); }, "same",
          "['Chat API <- Llama Server: miss', 'Search API <- Llama Server: hit', 'Summary Service <- Chat API: miss']"),
-       C("the change", [](const J& r) { return at(r, "caches.0.changes.0.change"); }, "eq", "'\"Llama Server runs model version 2.0.\" -> \"Llama Server now runs model version 2.1.\"'")});
+       C("the change that misses Chat API's cache", [](const J& r) -> J {
+           for (auto& c : at(r, "caches").a) if (S(c, "consumer") == "Chat API") return at(c, "changes.0.change");
+           return J();
+         }, "eq", "'\"Llama Server runs model version 2.0.\" -> \"Llama Server now runs model version 2.1.\"'")});
   inf("i-loops", "Is the feedback from Llama Server's traces healthy?", {"loops"},
       "Llama Server feeds Trace Store, which feeds Eval Pipeline, which retrains Llama Server nightly: a versioned adaptation loop, not a circular dependency.",
       {C("loops", [](const J& r) { return map(at(r, "loops"), [](const J& l) { return str(S(l, "kind") + " " + S(l, "status") + ": " + S(l, "explanation")); }); }, "eq",
@@ -873,9 +892,9 @@ std::vector<Case> cases() {
       C("parity", field("parity.all"), "eq", "true"), C("masks identical to the classical reasoner", field("parity.classical.identical"), "eq", "true"),
       C("decision rows exact", field("decisions.exact"), "eq", "true"), C("plan hash read back", field("hash_match"), "eq", "true"),
       C("sparse executor agrees", field("parity.sparse.decisions_identical"), "eq", "true"), C("backend", field("backend"), "eq", "'cpu-fallback'"),
-      C("[supersedes, superseded, conflict, open, context difference, definite, possible, rule breached, retracted]",
+      onP(C("[supersedes, superseded, conflict, open, context difference, definite, possible, rule breached, retracted]",
         nums({"masks.supersedes", "masks.superseded", "masks.conflict", "masks.conflict_open", "masks.context_difference", "masks.breach_definite", "masks.breach_possible", "masks.rule_breached", "masks.retracted"}),
-        "eq", "[2, 2, 7, 4, 4, 2, 2, 3, 1]"),
+        "eq", "[2, 2, 7, 4, 4, 2, 2, 3, 1]"), "[3, 3, 7, 4, 4, 2, 2, 3, 1]", kUptime),
       C("at least ten gates per state pass", [yes](const J& r) { return yes(at(r, "fusion.state_passes").d * 10 <= at(r, "fusion.raw_gates").d); }, "eq", "true")});
   cp("qp-lifecycle", "Decided on the pipeline's rows: how did each conflict open and close across the commits?", "{\"timings\":false,\"citations\":0}",
      "The pair, relation and classify decisions over every version are rows of the same plan; the status kernel's table (lifecycle view) says open, closed or a "
@@ -892,8 +911,11 @@ std::vector<Case> cases() {
   cp("qp-conflicts", "Read back from the masks: which statements update or contradict each other now?", "{\"timings\":false,\"citations\":0}",
      "The pair rows mark updates (supersedes, superseded); the classify rows type conflicts and the status table, fed by the supersession and retraction bits "
      "the same pass wrote, says which are open: every status the classical scan's.",
-     {C("updates (older -> newer)", [](const J& r) { return map(at(r, "lanes.updates"), [](const J& x) { return str(S(x, "older") + " -> " + S(x, "newer")); }); }, "same",
+     {onP(C("updates (older -> newer)", [](const J& r) { return map(at(r, "lanes.updates"), [](const J& x) { return str(S(x, "older") + " -> " + S(x, "newer")); }); }, "same",
         "['Latency of Checkout Svc is 450 ms. -> Latency of Checkout Service is now 250 ms.', 'Llama Server runs model version 2.0. -> Llama Server now runs model version 2.1.']"),
+        "['Latency of Checkout Svc is 450 ms. -> Latency of Checkout Service is now 250 ms.',"
+        " 'Uptime of Ledger DB was 99% in Q3 2024. -> Availability of Ledger DB was 99.5% in H1 2025.',"
+        " 'Llama Server runs model version 2.0. -> Llama Server now runs model version 2.1.']", kUptime),
       C("open", [](const J& r) { return map(filter(at(r, "lanes.conflicts"), [](const J& c) { return S(c, "status") == "open"; }), [](const J& c) { return str(S(c, "a") + " | " + S(c, "b")); }); }, "same",
         "['Error rate of Payment Gateway is 2% in EU. | Error rate of Payment Gateway is 3%.', 'Archive Job depends on Payment Gateway. | Archive Job does not depend on Payment Gateway.']"),
       C("statuses that differ from the classical scan", [](const J& r) { return filter(at(r, "lanes.conflicts"), [](const J& c) { return S(c, "status") != S(c, "classical"); }); }, "eq", "[]")});
@@ -931,11 +953,11 @@ std::vector<Case> cases() {
       C("[introduced, resolved]", nums({"gate.introduced", "gate.resolved"}), "eq", "[0, 1]"),
       C("resolved by the branch", flagged("resolved_by_branch"), "same", "['Error rate of Payment Gateway is 2% in EU.', 'Error rate of Payment Gateway is 3%.']")});
   cp("qp-cite", "Do the pipeline's findings cite the registers that state them?", "{\"timings\":false,\"citations\":6}",
-     "The device returns only masks and words; each finding is cited from C++ (register id, commit, source, its SHA-1, line, offset, length, exact rule bounds), "
+     "The device returns only masks and words; each finding is cited from C++ (register id, commit, source, exact rule bounds), "
      "and the register's statement table states it.",
      {C("[cited, linked, verified]", nums({"provenance.cited", "provenance.linked", "provenance.verified"}), "eq", "[6, 6, 6]"),
-      C("first finding [statement, commit, source, line, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.span.line", "findings.0.cite.register.bounds.0.base"}),
-        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 2, 1800]"),
+      C("first finding [statement, commit, source, bound]", nums({"findings.0.cite.text", "findings.0.cite.commit_sha", "findings.0.cite.source_id", "findings.0.cite.register.bounds.0.base"}),
+        "eq", "['We will set the cache TTL to 30 minutes for Checkout Service.', 'c8', 'demo/review', 1800]"),
       C("every cited register verified", [](const J& r) { return map(at(r, "findings"), [](const J& f) { return at(f, "cite.register.verified"); }); }, "eq", "[true, true, true, true, true, true]")});
   cp("qp-fusion", "Fused, unfused and analytic: do the pipeline's amplitudes agree to 1e-5?", "{\"verify\":true,\"timings\":false,\"citations\":0}",
      "The fused plan (DAG tiles in workgroup memory) against the same plan unfused, an f64 reference executor and the analytic 2^(-k/2) = exp(-(k/2) ln 2) of the guardrail "
@@ -1207,12 +1229,14 @@ std::string golden_run(const std::string& only, const GoldenOn* on) {
     for (size_t i = 0; i < c.checks.size(); i++) {
       const Check& ch = c.checks[i];
       J got = ch.get(a);
-      Verdict v = compare(ch.kind, ch.want, got);
+      const bool prog = on && ch.has_program;
+      const J& want = prog ? ch.on_program : ch.want;
+      Verdict v = compare(ch.kind, want, got);
       ok = ok && v.ok;
       nchecks++;
       nchecks_ok += v.ok;
       checks += std::string(i ? "," : "") + "{\"what\":" + jquote(ch.what) + ",\"kind\":" + jquote(ch.kind) + ",\"match\":" + jquote(match_word(ch.kind)) +
-                ",\"want\":" + jstr(ch.want) + ",\"got\":" + jstr(got) + ",\"ok\":" + (v.ok ? "true" : "false") +
+                ",\"want\":" + jstr(want) + (prog ? ",\"on_program\":" + jquote(ch.program_why) : std::string()) + ",\"got\":" + jstr(got) + ",\"ok\":" + (v.ok ? "true" : "false") +
                 (v.missing.a.empty() ? "" : ",\"missing\":" + jstr(v.missing)) + (v.extra.a.empty() ? "" : ",\"extra\":" + jstr(v.extra)) + "}";
     }
     J run = list();

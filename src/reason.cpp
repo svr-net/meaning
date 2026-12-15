@@ -153,8 +153,8 @@ struct Masks {
 };
 Masks* masks = nullptr;
 // Citations by the store's meaning program (3.0): src/store.cpp sets this while a store is open. True when a circuit of main's
-// program states the statement exactly (its entities, polarity, modality and first bound); json then names that circuit and
-// the SHA-1 of the source part it was read from (src/qreason.cpp, cite_fact). The golden set's reasoner, which reasons over the
+// program states the statement exactly (its entities, polarity, modality and first bound); json then names that circuit
+// (src/qreason.cpp, cite_fact); a program holds no reference to the source. The golden set's reasoner, which reasons over the
 // demo's versions and not the store's, sets it aside while it runs.
 std::function<bool(const Fact& f, std::string& json)> program_citer;
 }  // namespace qr

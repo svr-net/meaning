@@ -1,9 +1,9 @@
 // The store suite: the store (src/store.cpp) is a directory that holds only .synprog files, one per branch, each a meaning
 // sketch (src/sketch.cpp). These tests call its C API exactly as the wasm wrapper (meaning.js) calls it, and meaning-cli as a
-// shell would, and check the specification (CLAUDE.md): one output, the program, compiled ahead so a read loads it and runs
-// it; no text in any form, only entities' names, provenance being each source part's SHA-1; at most a thousandth of the text
-// (4 KiB below 4 MB); incremental without limits, in bounded memory. Uses the FineWeb-Edu documents in tests/data plus
-// built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
+// shell would, and check the specification (CLAUDE.md): one output, the program, compiled ahead so a read loads it and runs it;
+// no text in any form, only entities' names, provenance being the SHA-1 of the text an ingest read, and where in it; at most a
+// thousandth of the text (4 KiB below 4 MB); incremental without limits, in bounded memory. Uses the FineWeb-Edu documents in
+// tests/data plus built-in ones (tests/docs.hpp), so it also runs offline. Native: make store-test.
 #define MEANING_CLI_NO_MAIN
 #include "../src/cli.cpp"
 #include "check.hpp"
@@ -116,17 +116,6 @@ std::vector<std::string> words(const std::string& s) {
   }
   return v;
 }
-// The SHA-1 (raw) of every part a text is cut into, cut as the store cuts it (nothing analysed).
-std::set<std::string> part_sha1s(const std::vector<std::pair<std::string, std::string>>& ds, size_t max_segment = 65536) {
-  std::set<std::string> v;
-  stream::Options o;
-  o.max_segment = max_segment;
-  o.skip = [](const std::string&, const std::string&) { return true; };
-  stream::Ingest in(o, [&](const stream::Part& p) { v.insert(sk::unhex(rec::sha1_hex(p.text))); });
-  for (auto& d : ds) { in.begin(d.first); in.feed(d.second); in.end(""); }
-  in.finish();
-  return v;
-}
 // A corpus of about `bytes`: every document again and again, each copy its own source.
 std::vector<std::pair<std::string, std::string>> corpus(size_t bytes) {
   std::vector<std::pair<std::string, std::string>> v;
@@ -184,7 +173,7 @@ TEST("store: a put in chunks (multi-byte characters split) writes the same progr
   rm(a); rm(b);
 }
 
-TEST("spec: no text in any form: the program's bytes are the entities' names and, outside them, no source word and no word code; its sources are its parts' SHA-1s") {
+TEST("spec: no text in any form and no reference to it: the program's bytes are the entities' names and, outside them, no source word, no word code and no SHA-1 of the text (whole or any document)") {
   const std::string d = tmp("meaning-spec-");
   OK(open(d), err());
   std::vector<std::pair<std::string, std::string>> ds(DOCS().begin(), DOCS().end());
@@ -224,14 +213,16 @@ TEST("spec: no text in any form: the program's bytes are the entities' names and
   for (auto& x : held) { if (ex.size() > 200) break; ex += x + " "; }
   EQN(held.size(), 0, "source words the program holds, e.g. " + ex);
   EQN(codes, 0, "word codes the program holds");
-  // Provenance: each source is the SHA-1 of one part of the text, as the store cut it.
-  const std::set<std::string> parts = part_sha1s(ds);
-  size_t foreign = 0;
-  for (auto& s : p.srcs) foreign += !parts.count(s.sha1);
-  EQN(foreign, 0, "sources that are not the SHA-1 of a part of the text");
-  OK(!p.srcs.empty());
-  printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu; %zu sources, all parts' SHA-1s\n",
-         seen.size(), p.names.size(), name_words.size(), held.size(), codes, p.srcs.size());
+  // No reference to the source: no SHA-1 of the text read, nor of any document, in the program's bytes or its body.
+  std::string all;
+  for (auto& x : ds) all += x.second;
+  size_t sha1s = 0;
+  auto look = [&](const std::string& t) { const std::string h = sk::unhex(rec::sha1_hex(t)); sha1s += w.find(h) != std::string::npos || body.find(h) != std::string::npos; };
+  look(all);
+  for (auto& x : ds) look(x.second);
+  EQN(sha1s, 0, "SHA-1s of the text the program holds");
+  printf("# spec: %zu source words of 5+ letters, %zu entity names (%zu words); held %zu, word codes %zu, SHA-1s of the text %zu; %zu facts\n",
+         seen.size(), p.names.size(), name_words.size(), held.size(), codes, sha1s, p.stored);
 }
 
 TEST("spec: 1/1000: the program is at most a thousandth of the text it read (4 KiB under 4 MB of text)") {
@@ -278,20 +269,13 @@ TEST("spec: incremental without limits, in bounded memory: ingests add to the br
   const J v = verify();
   OK(D(v, "ok") == 1, js(v));
   OK(S(v, "previous") != std::string(64, '0') && S(v, "digest") != after_a, js(v));
-  // the ingest chain is the SHA-256 chain over every part's SHA-1, in order, whatever the ingests were
-  std::string chain(32, '\0');
-  stream::Options o;
-  o.max_segment = 16384;
-  o.skip = [](const std::string&, const std::string&) { return true; };
-  stream::Ingest in(o, [&](const stream::Part& p) { chain = crypto::sha256(chain + sk::unhex(rec::sha1_hex(p.text))); });
-  for (auto& x : ds) { in.begin(x.first); in.feed(x.second); in.end(""); }
-  in.finish();
-  EQS(S(b, "program.ingest_chain"), crypto::hex(chain));
+  // no hash of the text read is kept (no ingest chain): what the program read is said by its totals alone
+  OK(!has(b, "program.ingest_chain") && !has(b, "program.sources"), js(at(b, "program")));
   close();
   rm(d);
 }
 
-TEST("store: reads load the program and run it: ask (ranked by the QPU from the supports), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
+TEST("store: reads load the program and run it: ask (gates in the circuit's order, what the conformal geometry gives), path, impact and findings (the reasoner on its knowledge), entities, disasm") {
   const std::string d = tmp("meaning-read-");
   OK(open(d), err());
   OK(!is_err(put("arch", "Service Alpha depends on Service Beta. Service Beta depends on Ledger DB. Service Alpha depends on Service Beta.\n"
@@ -300,11 +284,17 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   const J a = ask("Service Alpha");
   OK(D(a, "found") == 1, js(a));
   OK(D(a, "facts_total") >= 1, js(a));
-  OK(D(a, "qpu.max_abs_err") < 1e-9, js(a));
-  double prev = 2;
-  bool ordered = true;
-  for (auto& f : at(a, "facts").a) { ordered = ordered && D(f, "probability") <= prev + 1e-12; prev = D(f, "probability"); }
-  OK(ordered, "facts ranked by their probability");
+  // the gates on its wire in the circuit's order: stored gates by index, then what the geometry gives
+  double prev = -1;
+  bool ordered = true, derived_seen = false;
+  for (auto& f : at(a, "facts").a) {
+    const bool dv = at(f, "derived").t == 'b';
+    if (dv) { derived_seen = true; continue; }
+    ordered = ordered && !derived_seen && D(f, "fact") > prev;
+    prev = D(f, "fact");
+    OK(!has(f, "support") && !has(f, "probability"), js(f));
+  }
+  OK(ordered, "facts in the circuit's order, then the derived");
   OK(D(ask("No Such Entity"), "found") == 0);
   const J p = parse(out(store_path("Service Alpha", "Ledger DB")));
   OK(D(p, "found") == 1, js(p));
@@ -318,10 +308,285 @@ TEST("store: reads load the program and run it: ask (ranked by the QPU from the 
   OK(D(fi, "rule_violations.count") >= 1, js(fi));
   const J en = parse(out(store_entities(50)));
   OK(D(en, "total") >= 4, js(en));
+  for (size_t i = 1; i < at(en, "entities").a.size(); i++) OK(D(at(en, "entities").a[i], "wire") > D(at(en, "entities").a[i - 1], "wire"), "entities in wire order: " + js(en));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "^; synaptic-sketch \\(format 9\\)"), dis.substr(0, 200));
-  OK(re(dis, "\n; [0-9]+ facts; (no fact was left out|facts supported at most [0-9]+ times were left out to fit the budget)\n"), dis.substr(0, 300));
-  OK(dis.find("QUBIT e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
+  OK(re(dis, "^; synaptic-sketch \\(format 12\\)"), dis.substr(0, 200));
+  OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
+  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
+  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's ball in the object's, a kind's point in it; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
+  OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
+  OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
+  OK(dis.find("support") == std::string::npos && dis.find(" RY ") == std::string::npos, "no support, no rotation from a count");
+  close();
+  rm(d);
+}
+
+TEST("store: running the program maps its wires conformally: a chain of places, a birthplace, a taxonomy and a negated gate the geometry contradicts, all read off the balls by the conformal inner product") {
+  const std::string d = tmp("meaning-geo-");
+  OK(open(d), err());
+  OK(!is_err(put("places", "Paris is located in France. France is located in Europe. Lyon is located in France.\n"
+                           "Victor Hugo was born in Paris.\n"
+                           "A poodle is a type of dog. A dog is a type of mammal.\n"
+                           "Lyon is not located in Europe.\n")));
+  const J in = info();
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  OK(D(in, "program.conformal_tests") >= 4, js(in));
+  OK(D(in, "program.placed.region") >= 3, js(in));
+  OK(D(in, "program.derived") >= 4, js(in));
+  OK(D(in, "program.conflicts") >= 1, "Lyon lies in France's ball, which lies in Europe's: the negated gate is contradicted: " + js(in));
+  auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += (o.empty() ? "" : ",") + e.s; return o; };
+  const J pa = ask("Paris");
+  EQS(names(at(pa, "where")), "France,Europe", js(pa));
+  auto derives = [](const J& x, const std::string& what) {
+    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && S(f, "statement").find(what) != std::string::npos) return true;
+    return false;
+  };
+  OK(derives(pa, "Paris located_in Europe"), js(pa));
+  const J vh = ask("Victor Hugo");
+  OK(derives(vh, "Victor Hugo born_in France") && derives(vh, "Victor Hugo born_in Europe"), js(vh));
+  const J fr = ask("France");
+  OK(("," + names(at(fr, "holds.place")) + ",").find(",Paris,") != std::string::npos, js(fr));
+  const J po = ask("poodle");
+  OK(derives(po, "poodle is_a mammal"), js(po));
+  const std::string dis = out(store_disasm());
+  OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE ball: T\\(\\+0\\.5 e[0-9]+\\)·D\\(1/4\\) of e[0-9]+'s ball, radius 0\\.25"), dis);
+  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): Paris located_in Europe"), dis);
+  OK(re(dis, "\nCONFLICT f[0-9]+ f[0-9]+  \\| .*[Ll]yon not located_in Europe"), dis);
+  printf("# geometry: %.0f gates, %.0f balls, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.balls"),
+         D(in, "program.points"), D(in, "program.derived"), D(in, "program.conformal_tests"), D(in, "program.conflicts"));
+  close();
+  rm(d);
+}
+
+TEST("spec: grammar is not meaning: the same facts in other words, voice, number, determiners and order give the same gates and the same facts read off them; no name carries a word class, each names one individual or a kind; no gate says how it was worded") {
+  const std::string d = tmp("meaning-grammar-");
+  OK(open(d), err());
+  const std::string a = "A poodle is a type of dog.\nA dog is a type of mammal.\nMontmartre is located in Paris.\nParis is located in France.\n"
+                        "Gustave Eiffel designed the Eiffel Tower.\nPlants absorb water.\nInsulin regulates blood sugar.\n";
+  const std::string b = "Blood sugar is regulated by insulin.\nWater is absorbed by plants.\nThe Eiffel Tower was designed by Gustave Eiffel.\n"
+                        "Paris is located in France.\nMontmartre is located in Paris.\nDogs are a kind of mammal.\nPoodles are dogs.\n";
+  OK(!is_err(put("facts", a)));
+  OK(!is_err(put("facts", b, "other")));
+  struct M { std::set<std::string> facts; size_t classes = 0, names = 0, worded = 0; std::string bad; };
+  auto meaning = [](const std::string& w) {
+    M m;
+    sk::Program p;
+    std::string why;
+    if (!sk::read(w, p, why)) { m.bad = why; return m; }
+    for (size_t i = 0; i < p.facts.size(); i++) m.facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
+    for (auto& c : p.conflicts) m.facts.insert("conflict: " + sk::render(p.names, p.facts[c.first].s));
+    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named"));
+    // a name names one individual (an entity, or what the analyzer says it is: a place, a person, ...) or a kind of thing:
+    // never a proper or a common noun
+    for (size_t i = 0; i < p.names.size(); i++) { m.names++; m.classes += p.types[i] == named; }
+    auto type_of = [&](const char* n) {
+      size_t i = 0;
+      while (i < p.names.size() && p.names[i] != n) i++;
+      return i == p.names.size() ? std::string("(none)") : p.type_of((uint32_t)i);
+    };
+    for (const char* n : {"poodle", "dog", "mammal", "plant", "water", "insulin", "blood sugar"})
+      if (type_of(n) != "kind") m.bad += std::string(n) + " is " + type_of(n) + "; ";
+    for (const char* n : {"Paris", "France", "Montmartre", "Gustave Eiffel", "Eiffel Tower"})
+      if (type_of(n) == "kind" || type_of(n) == "(none)") m.bad += std::string(n) + " is " + type_of(n) + "; ";
+    const std::string dis = sk::disasm(p);
+    for (size_t at = 0; (at = dis.find("\nGATE ", at)) != std::string::npos; at++) {
+      const std::string line = dis.substr(at + 1, dis.find('\n', at + 1) - at - 1);
+      for (const char* w : {" definite", " kind", " weak"}) if (line.find(w) != std::string::npos) m.worded++;
+    }
+    return m;
+  };
+  const M x = meaning(exported()), y = meaning(exported("other"));
+  OK(x.bad.empty() && y.bad.empty(), x.bad + " | " + y.bad);
+  std::string xs, ys;
+  for (auto& f : x.facts) xs += f + "; ";
+  for (auto& f : y.facts) ys += f + "; ";
+  OK(x.facts == y.facts, xs + " || " + ys);
+  OK(x.facts.count("derived: claim (observed): poodle is_a mammal") == 1, xs);  // "a type of" and "are" state one is_a: both chain
+  OK(x.facts.count("derived: claim (observed): Montmartre located_in France") == 1, xs);
+  EQN(x.classes + y.classes, 0);
+  EQN(x.worded + y.worded, 0);
+  printf("# grammar: %zu facts (stored and read off the geometry), the same from both wordings; %zu names, none with a word class\n", x.facts.size(), x.names);
+  close();
+  rm(d);
+}
+
+TEST("spec: a name names one individual or a kind of thing, never both; what is said of one particular thing the text does not name (\"the city\") is not said of the kind; a kind lies within a kind, an individual is one of its kind") {
+  const std::string d = tmp("meaning-kinds-");
+  OK(open(d), err());
+  OK(!is_err(put("kinds", "Mumbai is a city in India.\nA city is a settlement.\nThe city was an important trading centre.\n"
+                          "Tim Cook leads Apple.\nAn apple is a fruit.\nA fruit is a kind of food.\n"
+                          "The meeting was a perfect pandemonium.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::set<std::string> facts;
+  for (size_t i = 0; i < p.facts.size(); i++) facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
+  std::string fs;
+  for (auto& f : facts) fs += f + "; ";
+  // the kinds: a city within a settlement, an apple within a fruit within a food
+  OK(facts.count("claim (observed): city is_a settlement") == 1 && facts.count("derived: claim (observed): apple is_a food") == 1, fs);
+  // an individual is one of its kind: Mumbai is a settlement too, and nothing lies within Mumbai in KIND
+  OK(facts.count("derived: claim (observed): Mumbai is_a settlement") == 1, fs);
+  // Apple the company and an apple are two things: nothing said of the fruit is said of the company
+  size_t apples = 0, apple_kind = 0;
+  for (uint32_t i = 0; i < p.names.size(); i++)
+    if (lower(p.names[i]) == "apple") { apples++; apple_kind += p.type_of(i) == "kind"; }
+  EQN(apples, 2, fs);
+  EQN(apple_kind, 1, fs);
+  OK(fs.find("Apple is_a") == std::string::npos, fs);
+  // one particular city, one particular meeting, which the text does not name: no fact of the kind
+  OK(fs.find("trading centre") == std::string::npos && fs.find("pandemonium") == std::string::npos, fs);
+  const J mu = ask("Mumbai");
+  OK(S(mu, "type") != "kind", js(mu));
+  OK(S(ask("apple"), "type") != "kind", js(ask("apple")));  // a name asked for is the individual's first, then the kind's
+  printf("# kinds: %zu facts; Apple and apple two wires; no fact of \"the city\" or \"the meeting\"\n", facts.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs\") names nothing; a name is spelled without stray marks around it; a denial of a qualified kind (\"not a single disease\", \"not the same city\", \"not just a religion\", \"not a party to any treaties\", \"not a disease such as albinism\") denies no kind; \"are severing ties\" is no kind; a thing another name owns is no kind") {
+  // the name spellings the analyzer gives, as they came out of FineWeb-Edu text, and what a name is spelled as
+  const std::vector<std::pair<std::string, std::string>> spell = {
+      {"France\xE2\x80\x99", "France"}, {"Japan,\xE2\x80\xA1", "Japan"}, {"Italy;\xE2\x80\xA6", "Italy"}, {"Spain\xE2\x80\x9D", "Spain"},
+      {"Africa.()", "Africa"}, {"Australia(?)", "Australia"}, {"Mexico\\", "Mexico"}, {"\xC2\xB7 top medicine", "top medicine"},
+      {"U.S.", "U.S."}, {"C++", "C++"}, {"Service (EU)", "Service (EU)"}, {"S\xC3\xA3o Paulo", "S\xC3\xA3o Paulo"}, {"US", "US"}, {"WHO", "WHO"},
+      {"ours", ""}, {"Their wall", ""}, {"\xE2\x98\xBBshe", ""}, {"It", ""}};
+  for (auto& x : spell) OK(sk::clean_name(x.first) == x.second, x.first + " -> " + sk::clean_name(x.first));
+  const std::string d = tmp("meaning-reader-");
+  OK(open(d), err());
+  OK(!is_err(put("reader", "Ours is a dynamic world with a long story of change.\nParis is ours.\nParis is a city.\nTheirs is a burdensome yoke.\n"
+                           "Leaders are severing ties with the old party.\nChristianity was not just a religion, it had become the custom of the land.\n"
+                           "Buddhism is not a religion.\nPneumonia is not a single disease.\nChicago is not the same city it was 25 years ago.\n"
+                           "Boxing is not a good sport.\nSanto Domingo is not entirely a tourist-friendly city.\nA whale is not a fish.\n"
+                           "Louis Pasteur was born in Dole. Pasteur's father was a tanner.\n"
+                           "Afghanistan is not a party to any bilateral treaties.\nAmerica was not a country for poets.\nWood was not a commodity that came easily.\n"
+                           "Vitiligo is not a disease such as albinism.\nHinduism was not such a religion.\nSurgery is not used just as a last resort.\n"
+                           "A tomato is not a vegetable but a fruit.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s) + "; ";
+  for (uint32_t i = 0; i < p.names.size(); i++) {
+    if (!p.entity(i)) continue;  // the vocabulary's labels ("is_a", "observed") are not names
+    const std::string lo = lower(p.names[i]);
+    OK(lo != "our" && lo != "ours" && lo != "their" && lo != "theirs", p.names[i] + " | " + fs);
+    OK(sk::clean_name(p.names[i]) == p.names[i], p.names[i]);
+  }
+  OK(fs.find("Paris is_a city") != std::string::npos && fs.find("world") == std::string::npos && fs.find("yoke") == std::string::npos, fs);
+  OK(fs.find("Christianity is_a religion") != std::string::npos, fs);  // "not just a religion": more than one, so one
+  OK(fs.find("Buddhism not is_a religion") != std::string::npos && fs.find("whale not is_a fish") != std::string::npos &&
+     fs.find("tomato not is_a vegetable") != std::string::npos, fs);  // plain denials kept: the kind's name alone, the clause ends with it
+  // the words after the noun narrow it ("a party to any treaties"), "such a religion" refers back, "just as" says one and more
+  for (const char* z : {"Afghanistan", "America", "ood", "Vitiligo", "Hinduism", "urgery"}) OK(fs.find(std::string(z) + " not is_a") == std::string::npos, z + (" | " + fs));
+  // no kind, denied or not, on a qualified denial (the analyzer keeps its own negated statement naming the subject, with no kind)
+  for (const char* z : {"Pneumonia", "Chicago", "Boxing", "Santo Domingo"}) OK(fs.find(std::string(z) + " not is_a") == std::string::npos && fs.find(std::string(z) + " is_a") == std::string::npos, z + (" | " + fs));
+  for (const char* z : {"severing", "tanner"}) OK(fs.find(z) == std::string::npos, z + (" | " + fs));
+  OK(fs.find("Louis Pasteur born_in Dole") != std::string::npos, fs);
+  printf("# reader: %zu facts, %zu names; no owner's pronoun, no qualified denial, no progressive kind\n", p.facts.size(), p.names.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: a figure of speech names no kind, so no chain runs through it: \"will be\", a stance word (\"essentially\", \"indeed\"), an ordinal (\"a second nature\"), a figure's mark (\"in microcosm\"), a sign (\"a metaphor\"), \"used as\" and \"serves as\", a thing named against another (\"an exception\"), and, of a kind, a grading word (\"the great school\") or what Y stands toward (\"a security for\", \"a weapon against\"); \"Twigs are used as toothbrushes\" is a role; a kind said with a qualifier before it (\"every other language\", \"Best disease\") is some of the kind; literal kinds stay") {
+  const std::string d = tmp("meaning-figures-");
+  OK(open(d), err());
+  OK(!is_err(put("figures",
+                 "A school, he argued, was a civilization in microcosm.\nA civilization will be a culture in the end.\n"
+                 "Exceptions were mothers\xE2\x80\x99 use of food to control behavior.\nDiscipline is the most important good habit that one can possess.\n"
+                 "Cities are essentially voids that are shaped by buildings.\nHabit is thus a second nature.\nTwigs are used as toothbrushes.\n"
+                 "Every other language, however remote, is a corruption.\nProperty is a security for payment.\nSatire is a weapon against mediocrity.\n"
+                 "War is the great school.\nAnimals serve as a metaphor for life.\nMaterials commonly used as dielectrics include glass.\n"
+                 "Birds are an exception.\nBest disease is a maculopathy.\nExercise is a key component.\nFood is one of the greatest pleasures for humans.\n"
+                 "Society is indeed a contract.\nEach plant will be a metaphor for the mind.\n"
+                 "Mothers are also human beings.\nA poodle is a type of dog.\nDogs are animals.\nParis is a city.\nInsulin is a hormone.\n"
+                 "Cancer is a disease for which there is no cure.\nWhales are classified as mammals.\nMumbai is the greatest city in India.\n"
+                 "A treaty is an agreement between states.\nTriage is a system for classifying patients.\nGrains are the most important field crops.\n"
+                 "Kimchi is one of the best probiotic foods.\nGoji berries are really valuable plants.\nMary Craft served as a delegate.\n"
+                 "Cyprus is the third largest island in the Mediterranean.\n"
+                 "We read of school, civilization, discipline, city, habit, twig, language, property, satire, war, animal, material, bird, disease, "
+                 "exercise, food, society, plant, mother, poodle, dog, insulin, cancer, whale, treaty, triage, grain, kimchi and goji berry.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s) + "; ";
+  const std::string lf = lower(fs);
+  // the figures: no kind of the subject, stored or derived
+  for (const char* z : {"school is_a", "civilization is_a", "exception", "discipline is_a", "city is_a void", "habit is_a", "twig is_a",
+                        "language is_a", "property is_a", "satire is_a", "war is_a", "animal is_a metaphor", "material is_a", "bird is_a",
+                        "disease is_a maculopathy", "exercise is_a", "food is_a", "society is_a", "plant is_a", "metaphor", "paris is_a void"})
+    OK(lf.find(z) == std::string::npos, z + (" | " + fs));
+  // the literal kinds, and the chain through them
+  for (const char* z : {"mother is_a human being", "dog is_a animal", "derived: claim (observed): poodle is_a animal", "paris is_a city", "insulin is_a hormone",
+                        "cancer is_a disease", "whale is_a mammal", "mumbai is_a city", "treaty is_a agreement",
+                        "triage is_a system", "grain is_a field crop", "kimchi is_a probiotic food", "goji berry is_a valuable plant",
+                        "mary craft is_a delegate", "cyprus is_a island"})
+    OK(lf.find(z) != std::string::npos, z + (" | " + fs));
+  printf("# figures: %zu facts (%zu stored); no kind through a figure, the literal kinds kept\n", p.facts.size(), (size_t)p.stored);
+  close();
+  rm(d);
+}
+
+TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
+  const std::string d = tmp("meaning-paths-");
+  OK(open(d), err());
+  const std::vector<std::string> lines = {"Montmartre is located in Paris.", "Paris is located in France.", "France is located in Europe.",
+                                          "France is located in Western Europe.", "Marie Curie was born in Warsaw.", "Warsaw is located in Poland.",
+                                          "Poland is located in Europe.", "Poland is located in Central Europe.", "A poodle is a type of dog.",
+                                          "A dog is a type of mammal.", "A dog is a type of pet."};
+  std::string text, back;
+  for (auto& l : lines) text += l + "\n";
+  for (size_t i = lines.size(); i-- > 0;) back += lines[i] + "\n";
+  OK(!is_err(put("places", text)));
+  const J in = info();
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += "," + e.s; return o + ","; };
+  auto derives = [](const J& x, const std::string& what) {  // a name the sentence starts with may be read lower case
+    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && lower(S(f, "statement")).find(lower(what)) != std::string::npos) return true;
+    return false;
+  };
+  // every path: France lies in Europe and in Western Europe, so Montmartre does too (and Paris)
+  const J mo = ask("Montmartre");
+  for (const char* z : {",Paris,", ",France,", ",Europe,", ",Western Europe,"}) OK(names(at(mo, "where")).find(z) != std::string::npos, z + js(at(mo, "where")));
+  OK(derives(mo, "Montmartre located_in Western Europe") && derives(mo, "Montmartre located_in Europe"), js(mo));
+  OK(derives(ask("Paris"), "Paris located_in Western Europe"), js(ask("Paris")));
+  const J mc = ask("Marie Curie");
+  OK(derives(mc, "Marie Curie born_in Poland") && derives(mc, "Marie Curie born_in Europe") && derives(mc, "Marie Curie born_in Central Europe"), js(mc));
+  const J po = ask("poodle");
+  OK(derives(po, "poodle is_a mammal") && derives(po, "poodle is_a pet"), js(po));
+  // both ends: from a container, what lies in it
+  OK(names(at(ask("Western Europe"), "holds.place")).find(",France,") != std::string::npos, js(ask("Western Europe")));
+  OK(names(at(ask("Europe"), "holds.place")).find(",France,") != std::string::npos && names(at(ask("Europe"), "holds.place")).find(",Poland,") != std::string::npos, js(ask("Europe")));
+  const std::string w = exported();
+  // the same sentences in another order: the same program, byte for byte (nothing of where in the text, or in what order)
+  OK(!is_err(put("places", back, "back")));
+  const std::string wb = exported("back");
+  OK(w == wb, "the program of the reversed text differs (" + std::to_string(w.size()) + " vs " + std::to_string(wb.size()) + " bytes)");
+  // its gates in any order: the geometry, and every fact read off it, are the same
+  sk::Program p;
+  std::string why;
+  OK(sk::read(w, p, why), why);
+  auto facts = [](const sk::Program& q) {
+    std::set<std::string> o;
+    for (size_t i = q.stored; i < q.facts.size(); i++) o.insert(sk::render(q.names, q.facts[i].s));
+    for (auto& c : q.conflicts) o.insert("conflict " + sk::render(q.names, q.facts[c.first].s));
+    return o;
+  };
+  const std::set<std::string> want = facts(p);
+  OK(want.size() >= 8, std::to_string(want.size()) + " facts read off the geometry");
+  for (int k = 0; k < 3; k++) {
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    if (k == 0) std::reverse(q.facts.begin(), q.facts.end());
+    else if (k == 1) std::rotate(q.facts.begin(), q.facts.begin() + q.stored / 2, q.facts.end());
+    else std::sort(q.facts.begin(), q.facts.end(), [](const sk::PFact& a, const sk::PFact& b) { return (a.key * 0x9E3779B97F4A7C15ull) < (b.key * 0x9E3779B97F4A7C15ull); });
+    sk::run_program(q);
+    OK(facts(q) == want, "order " + std::to_string(k) + ": " + std::to_string(facts(q).size()) + " facts vs " + std::to_string(want.size()));
+    EQN(q.failed, 0);
+  }
+  printf("# every path: %zu gates, %.0f balls, %.0f points, %zu facts read off the geometry, the same in 3 other orders\n", p.stored, D(in, "program.balls"), D(in, "program.points"),
+         want.size());
   close();
   rm(d);
 }
@@ -395,39 +660,46 @@ TEST("store: a statement's long lists (70 numbers in one sentence, 70 standards)
   rm(d);
 }
 
-TEST("store: locate: a fact is found again in its source: the part whose SHA-1 is the fact's source is analysed again, and its spans point at the text") {
-  const std::string d = tmp("meaning-locate-");
+TEST("store: no reference to the source: a reader that has the text finds each stored gate's words by reading the text again and matching the gate's identity; the program keeps no offset, line or SHA-1, and there is no locate") {
+  const std::string d = tmp("meaning-words-");
   OK(open(d), err());
   std::vector<std::pair<std::string, std::string>> ds;
   for (auto& f : read_fineweb_large()) ds.push_back({f.second, f.first});
   if (ds.empty()) ds.assign(DOCS().begin(), DOCS().end());
   std::string text;
   for (auto& x : ds) text += x.second;
-  const std::string file = d + "-src.txt";
-  write_file(file, text);
   OK(!is_err(put("src", text, "", 65536)));
   sk::Program p;
   std::string why;
   OK(sk::read(exported(), p, why), why);
+  EQN(cli_({"--repo", d, "locate", "0", "x"}).rc, 2, "locate is gone");
   close();
-  size_t checked = 0;
-  for (size_t f = 0; f < p.facts.size() && checked < 3; f++) {
-    const Cli c = cli_({"--repo", d, "locate", std::to_string(f), file});
-    EQN(c.rc, 0, c.err);
-    const J r = parse(c.out);
-    OK(D(r, "found") >= 1, c.out);
-    for (auto& s : at(r, "spans").a) {
-      const size_t off = (size_t)D(s, "offset"), len = (size_t)D(s, "length");
-      OK(off + len <= text.size(), c.out);
-      const std::string span = off + len <= text.size() ? text.substr(off, len) : "";
-      bool names = false;
-      for (auto& e : at(r, "fact.entities").a) names = names || lower(span).find(lower(e.s)) != std::string::npos;
-      OK(names, "the span names the fact's entity: " + span.substr(0, 120));
+  // the same readers over the same text: each statement's words by its identity
+  std::unordered_map<uint64_t, std::string> words;
+  stream::Options o;
+  if (p.t.part_size) o.max_segment = (size_t)p.t.part_size;
+  stream::Ingest in(o, [&](const stream::Part& x) { sk::words_by_identity(x, words); });
+  in.begin("src"); in.feed(text); in.end(""); in.finish();
+  size_t found = 0, checked = 0;
+  for (size_t f = 0; f < p.stored; f++) found += words.count(p.facts[f].key);
+  EQN(found, p.stored, "stored gates read again from the text by their identity");
+  for (size_t f = 0; f < p.stored && checked < 6; f += std::max<size_t>(1, p.stored / 6)) {
+    auto it = words.find(p.facts[f].key);
+    if (it == words.end()) continue;
+    const std::string span = it->second;
+    bool names = false;
+    const J fj = parse(sk::fact_json(p, p.facts[f]));
+    for (auto& e : at(fj, "entities").a) {
+      std::string first = lower(e.s);
+      if (first.find(' ') != std::string::npos) first = first.substr(0, first.find(' '));
+      names = names || lower(span).find(first) != std::string::npos || lower(span).find(first.substr(0, std::max<size_t>(3, first.size() * 2 / 3))) != std::string::npos;
     }
+    OK(names, "the words name the gate's entity: " + span.substr(0, 160) + " / " + sk::render(p.names, p.facts[f].s));
     checked++;
   }
   OK(checked > 0);
-  rm(d); rm(file);
+  printf("# words by identity: %zu of %zu stored gates read again from %zu bytes of text\n", found, p.stored, text.size());
+  rm(d);
 }
 
 TEST("store: tampering: any changed byte of a stored program is found; a signed program names its signer, trusted only by its key") {
@@ -647,7 +919,7 @@ TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info
   EQS(S(parse(cli_({"--repo", d, "verify"}).out), "trust"), "untrusted");
   EQS(S(parse(cli_({"--repo", d, "--trust", pub, "verify"}).out), "trust"), "trusted");
   EQS(S(parse(cli_({"--repo", d, "--key", key, "info"}).out), "trust"), "trusted");
-  for (const char* gone : {"get", "list", "log", "migrate", "chain", "whatif", "window"}) EQN(cli_({"--repo", d, gone, "x"}).rc, 2, gone);
+  for (const char* gone : {"get", "list", "log", "migrate", "chain", "whatif", "window", "locate"}) EQN(cli_({"--repo", d, gone, "x"}).rc, 2, gone);
   EQN(cli_({"--repo", d, "frobnicate"}).rc, 2);
   EQN(cli_({"--repo", d, "--branch", "nope", "ask", "x"}).rc, 1);
   EQN(cli_({"help"}).rc, 0);
@@ -662,7 +934,7 @@ TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info
   rm(d); rm(e); rm(f); rm(rows); rm(key); rm(prog);
 }
 
-TEST("store: meaning-cli sketch: build, show, verify, merge and locate on program files, no store") {
+TEST("store: meaning-cli sketch: build, show, verify and merge on program files, no store (no locate: a program holds no place in the text)") {
   const std::string d = tmp("meaning-sk-"), f = d + "/a.txt", p = d + "/a.synprog", q = d + "/b.synprog", m = d + "/m.synprog";
   write_file(f, all_text());
   Cli c = cli_({"sketch", "build", "--out", p, f});
@@ -676,9 +948,7 @@ TEST("store: meaning-cli sketch: build, show, verify, merge and locate on progra
   c = cli_({"sketch", "merge", m, p, q});
   EQN(c.rc, 0, c.err);
   EQN(D(parse(c.out), "text_bytes"), 3 * all_text().size());
-  c = cli_({"sketch", "locate", p, "0", f});
-  EQN(c.rc, 0, c.err);
-  OK(D(parse(c.out), "found") >= 1, c.out);
+  EQN(cli_({"sketch", "locate", p, "0", f}).rc, 2, "sketch locate is gone");
   EQN(cli_({"sketch", "verify", d + "/none"}).rc, 1);
   rm(d);
 }
@@ -721,7 +991,6 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
     reason_impl(st[0], st[1] + "\tv" + std::to_string(++i) + "\t" + st[3] + "\t" + st[4]);
     ds.push_back({st[1], st[4]});
   }
-  const std::set<std::string> parts = part_sha1s(ds);
   J r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
   OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
   // Every side is a circuit of main's program, but one that names no entity (the program holds facts about entities).
@@ -733,14 +1002,14 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
       if (at(x, "register").t == 'n') { OK(starts(S(x, "unheld"), "names no entity"), js(x)); continue; }
       EQS(S(x, "register.program"), "main", js(x));
       OK(re(S(x, "register.register_id"), "^[0-9a-f]{16}$") && re(S(x, "register.circuit"), "^f[0-9]+$"), js(x));
-      OK(parts.count(sk::unhex(S(x, "register.source_sha1"))) == 1, "the circuit's source is a part read: " + js(x));
+      OK(!has(x, "register.source_sha1") && !has(x, "register.line") && !has(x, "register.offset"), "the circuit cites no place in the text: " + js(x));
       EQJ(at(x, "register.verified"), boolean(true));
       circuits++;
     }
   OK(circuits >= 4, std::to_string(circuits));
   // main's program at its budget: far more facts than 4 KiB holds, each on an entity of its own. The program records that it
-  // left facts out (left: the highest support among them); a side it does not hold says it may be one of those, and every
-  // circuit cited is still verified.
+  // left gates out (complete: false); a side it does not hold says it may be one of those, and every circuit cited is still
+  // verified.
   {
     const char* syl[] = {"ka", "lo", "mi", "nu", "re", "sa", "to", "vi", "ze", "po", "du", "fe"};
     std::string many;
@@ -752,7 +1021,7 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
     }
     OK(!is_err(put("many.md", many)));
     const J in = info();
-    OK(D(in, "program.left") >= 1 && D(in, "program.bytes") <= 4096, js(in));
+    OK(at(in, "program.complete").t == 'b' && D(in, "program.complete") == 0 && D(in, "program.bytes") <= 4096, js(in));
     r = parse(reason_impl("qpu.reason", "{\"citations\":6}"));
     OK(D(r, "provenance.cited") >= 6, js(at(r, "provenance")));
     EQN(D(r, "provenance.verified"), D(r, "provenance.linked"), js(at(r, "provenance")));
@@ -767,8 +1036,8 @@ TEST("store: the QPU's findings in the session cite the circuits of main's progr
         EQS(S(x, "register.program"), "main", js(x));
         EQJ(at(x, "register.verified"), boolean(true));
       }
-    printf("# cite at budget: %.0f B of program for %.0f B of text, left %.0f; %.0f sides cited, %.0f circuits, %zu left out\n", D(in, "program.bytes"),
-           D(in, "program.text_bytes"), D(in, "program.left"), D(r, "provenance.cited"), D(r, "provenance.linked"), left_out);
+    printf("# cite at budget: %.0f B of program for %.0f B of text, %.0f gates; %.0f sides cited, %.0f circuits, %zu left out\n", D(in, "program.bytes"),
+           D(in, "program.text_bytes"), D(in, "program.facts"), D(r, "provenance.cited"), D(r, "provenance.linked"), left_out);
   }
   close();
   // With no store open nothing cites a circuit (these versions are not the demo's: no register states them either).

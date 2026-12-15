@@ -97,16 +97,27 @@ COPY tests/driver.cpp tests/
 RUN make build/driver
 
 # Native tools for the very large sample, outside the suites and the site: fineweb (the streaming checker and converter: make
-# fineweb-xl-cache), xl (the scale test: make xl-test) and meaning-cli (ingest, sketch build), built in the same pinned image:
+# fineweb-xl-cache), xl (the scale test: make xl-test), meaning-cli (ingest, sketch build) and quality (what a 1/1000 program
+# still answers, against every fact the text states: tests/quality.cpp), built in the same pinned image:
 #   docker build --target tools -o build/tools .
 # then build/tools/xl .cache/fineweb-xl (the sample itself is never part of a build's context: 1 GiB).
 FROM toolchain AS tools-build
 COPY Makefile ./
 COPY src/ src/
 COPY --exclude=driver.cpp tests/ tests/
-RUN make build/fineweb build/xl build/meaning-cli
+RUN make -j2 build/fineweb build/xl build/meaning-cli build/quality
 FROM scratch AS tools
-COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /
+COPY --from=tools-build /app/build/fineweb /app/build/xl /app/build/meaning-cli /app/build/quality /
+
+# The prose reader alone (src/prose.cpp, standard library only; compiles in seconds): what it reads from FineWeb pages, with a
+# sample of facts and their sentences to judge by hand.
+#   docker build --target prose-tool -o build/prose-tool .   then build/prose-tool/prose PAGE.json...
+FROM toolchain AS prose-tool-build
+COPY src/prose.cpp src/
+COPY tests/prose_tool.cpp tests/
+RUN mkdir -p build && g++ -std=c++17 -O2 -Wall tests/prose_tool.cpp -o build/prose
+FROM scratch AS prose-tool
+COPY --from=prose-tool-build /app/build/prose /
 
 # Site layer: static files for GitHub Pages / any web server. It does not run the suites itself: CI deploys it only once every
 # suite job has passed (and make check builds every suite target locally).
