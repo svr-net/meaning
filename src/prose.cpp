@@ -607,17 +607,15 @@ bool possessive(const std::string& w) {
 // "not only", "not just", "not merely": the sentence says more, not less ("Christianity was not just a religion").
 const std::unordered_set<std::string>& adjectives();
 // -ing words that before a noun say what kind of thing it is, never a verb with the noun as its object: the verb takes no
-// object ("living things", "emerging markets", "existing laws") or the word is an adjective of its own ("leading causes",
-// "growing problems", "working animals")
+// object ("living things", "emerging markets", "existing laws", "flowering plants"), or the word only describes ("interesting
+// people"). A verb that takes one ("are growing plants", "are leading teams", "are developing vaccines") may be either, and
+// the sentence does not say which.
 bool participle_adjective(const std::string& lo) {
   static const std::unordered_set<std::string> s = {
       "living", "existing", "emerging", "rising", "thriving", "booming", "dying", "flowering", "ongoing", "underlying", "outstanding",
-      "promising", "declining", "aging", "ageing", "migrating", "remaining", "evolving", "flourishing", "prevailing", "neighbouring",
-      "neighboring", "upcoming", "lasting", "long-lasting", "far-reaching", "leading", "growing", "working", "developing", "increasing",
-      "decreasing", "missing", "trailing", "flying", "swimming", "nesting", "sleeping", "voting", "paying", "ruling", "reigning",
-      "governing", "presiding", "lingering", "recurring", "occurring", "interesting", "exciting", "amazing", "surprising",
-      "boring", "charming", "compelling", "convincing", "demanding", "challenging", "rewarding", "fascinating", "frightening",
-      "threatening", "devastating", "misleading", "confusing", "disturbing", "alarming", "striking", "inspiring", "pressing"};
+      "aging", "ageing", "migrating", "remaining", "evolving", "flourishing", "prevailing", "neighbouring", "neighboring", "upcoming",
+      "lasting", "long-lasting", "far-reaching", "lingering", "recurring", "occurring", "nesting", "sleeping", "reigning",
+      "interesting", "exciting", "amazing", "surprising", "boring", "charming", "fascinating", "rewarding", "inspiring", "striking"};
   return s.count(lo) > 0 || adjectives().count(lo) > 0;
 }
 bool limiter(const std::string& lo) {
