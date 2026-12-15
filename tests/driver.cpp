@@ -1,7 +1,9 @@
 // Drives Chromium from C++, with no Node and no Playwright: the DevTools protocol over --remote-debugging-pipe (fds 3 and 4,
 // NUL-separated JSON), read with the engine's own JSON reader. Two modes:
-//   driver page <url | site directory>     the page test: the analysis, the demo, every reasoning panel, Query, Ask, the
-//                                           golden set, and a wrong golden answer shown as a disagreement
+//   driver page <url | site directory>     the page test: meaning explained, every component shown live by the engine
+//                                           (the worked example's program read back in every part, the file taken apart,
+//                                           the sentences, a conflict, the reads, text and FineWeb-Edu streamed in), then
+//                                           the same program in a second browser
 //   driver run <directory> <query> [--digests file]
 //                                           opens <directory>/run.html?<query> (a wasm build of a C++ suite, see build.sh),
 //                                           prints its console until it reports "# exit N", exits N; with --digests, every
@@ -250,23 +252,9 @@ window.__d = {
   fill(sel, v) { const e = this.q(sel); e.focus(); e.value = v; this.fire(e); return true; },
   select(sel, v) { const e = this.q(sel); if (typeof v === 'number') e.selectedIndex = v; else e.value = v; this.fire(e); return true; },
   check(sel, on) { const e = this.q(sel); if (e.checked !== on) e.click(); return true; },
-  // The first element matching sel whose text contains has (and, with inner, that contains a match of inner).
-  row(sel, has, inner) { for (const e of document.querySelectorAll(sel)) if ((!has || e.textContent.includes(has)) && (!inner || e.querySelector(inner))) return e; throw new Error('no ' + sel + ' with ' + (has || inner)); },
-  // The page shows one section per menu item: open picks the menu item of the section holding sel, as a person would.
-  open(sel) { const e = this.q(sel), s = e.closest('main>section'); if (s && s.hidden) this.q('#nav a[href="#' + s.id + '"]').click();
-    for (let d = e.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; return true; },
-  shown(sel) { const s = this.q(sel).closest('main>section'); return !s || !s.hidden; },
-  // The section shown alone, or why not; and what sticks out of it or the page (a table wider than its card scrolls inside it).
-  alone() { const v = [...document.querySelectorAll('main>section')].filter(s => !s.hidden); return v.length === 1 && location.hash === '#' + v[0].id ? v[0].id : v.map(s => s.id).join() + ' at ' + location.hash; },
-  overflow() {
-    const s = document.querySelector('main>section:not([hidden])'), W = innerWidth, page = document.documentElement.scrollWidth;
-    if (page <= W && s.scrollWidth <= s.clientWidth + 1) return '';
-    const R = Math.min(s.getBoundingClientRect().right, W) + 1;
-    const clipped = e => { for (let p = e.parentElement; p && p !== s; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return true; return false; };
-    const e = [...s.querySelectorAll('*')].find(e => e.getBoundingClientRect().right > R && !clipped(e));
-    return `#${s.id} at ${W} px: page ${page} px wide, section ${s.scrollWidth} > ${s.clientWidth}` +
-      (e ? `; first out: <${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${e.className && typeof e.className === 'string' ? '.' + e.className.replace(/ /g, '.') : ''}> right ${Math.round(e.getBoundingClientRect().right)}: ${e.textContent.trim().slice(0, 60)}` : '');
-  },
+  // Shows the element as a person would find it: every <details> around it opened, scrolled into view.
+  open(sel) { const e = this.q(sel); for (let d = e.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; e.scrollIntoView({ block: 'center' }); return true; },
+  shown(sel) { const e = this.q(sel); return !e.closest('[hidden]'); },
 };
 )JS";
 
@@ -325,12 +313,11 @@ struct Page {
     }
   }
   std::string text(const std::string& sel) { return js("__d.text(" + jquote(sel) + ")").s; }
-  // Opens the section holding sel from the menu (the page shows one at a time) and waits until it is shown.
+  // Shows the element (its <details> opened, scrolled into view) and waits until nothing hides it.
   void open(const std::string& sel) {
     wait("document.querySelector(" + jquote(sel) + ")", 30000, sel);
     js("__d.open(" + jquote(sel) + ")");
-    try { wait("__d.shown(" + jquote(sel) + ")", 10000, "the section of " + sel); }
-    catch (const Failure& f) { fail(std::string(f.what()) + ": showing " + js("__d.alone()").s); }
+    wait("__d.shown(" + jquote(sel) + ")", 10000, sel + " shown");
   }
   void fill(const std::string& sel, const std::string& v) { open(sel); js("__d.fill(" + jquote(sel) + "," + jquote(v) + ")"); }
   void click(const std::string& sel) { wait("__d.ready(" + jquote(sel) + ")", 30000, sel + " to be enabled"); open(sel); js("__d.q(" + jquote(sel) + ").click()"); }
@@ -361,176 +348,88 @@ struct Page {
   }
 };
 
-// The wrong golden answer the second page sees: the impact case wants Retention Policy where the engine (rightly) says Archive
-// Job. The verdict is recomputed as the engine's checker would (missing and extra), so the page must show a disagreement.
-const char* FAULT = R"JS(<script>
-window.__goldenFault = g => {
-  const r = g.results.find(x => x.q === 'What does a change to Ledger DB affect?');
-  const c = r && r.checks.find(x => Array.isArray(x.want) && x.want.includes('Archive Job'));
-  if (!c) throw new Error('the golden set no longer has the impact case this test edits');
-  c.want = c.want.map(x => x === 'Archive Job' ? 'Retention Policy' : x);
-  c.missing = ['Retention Policy']; c.extra = ['Archive Job']; c.ok = false;
-  if (r.ok) { r.ok = false; g.summary.passed--; const gr = g.summary.groups.find(x => x.group === r.group); if (gr) gr.passed--; }
-  g.summary.checks_passed--;
-  return g;
-};
-</script>)JS";
-
-// The FineWeb-Edu picker. A site built with the sample (the build fetches it when it can) serves ./fineweb/index.json: the picker
-// lists every document; a pick loads its text verbatim into the source box under "Workspace: fineweb" and extracts it; stored, the
-// documents land in that workspace alone, its views show only them, main's audit and contexts are exactly what they were, and the
-// contexts overview (which lists every workspace's) has theirs under fineweb. A site without the sample must say so
-// (MEANING_REQUIRE_FINEWEB=1 fails then).
-void fineweb_test(Page& page) {
-  page.wait("document.getElementById('fwsel') || /No FineWeb-Edu samples/.test(document.getElementById('fw').textContent)", 30000, "the FineWeb-Edu picker");
-  const J idx = page.js("fetch('./fineweb/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
-  if (idx.t != 'a' || idx.a.empty()) {
-    page.expect("#fw", {"No FineWeb-Edu samples available"});
-    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
-    if (req && *req == '1') fail("no FineWeb-Edu sample in this site (./fineweb/index.json)");
-    printf("# fineweb: no sample in this site, and the page says so: picker not checked\n");
-    return;
-  }
-  const size_t n = idx.a.size();
-  if ((size_t)page.count("#fwsel option") != n) fail("#fwsel lists " + std::to_string(page.count("#fwsel option")) + " documents, index.json " + std::to_string(n));
-  for (size_t i : {(size_t)0, n - 1}) {
-    const J& d = idx.a[i];
-    const std::string opt = page.js("document.querySelectorAll('#fwsel option')[" + std::to_string(i) + "].textContent").s;
-    if (opt.find(d.at("file").s) != 0 || opt.find(" \xC2\xB7 " + std::to_string((long long)d.at("bytes").d) + " B \xC2\xB7 ") == std::string::npos)
-      fail("#fwsel option " + std::to_string(i) + ": " + opt);
-  }
-  // Main's own audit (its summary and checks; the contexts overview under them lists every workspace's) and main's rows there.
-  const std::string main_view = "(() => { const a = document.getElementById('audit'); let t = ''; "
-                                "for (const e of a.children) { if (e.tagName === 'P' && /^Contexts\\b/.test(e.textContent)) break; t += e.textContent + '\\n'; } "
-                                "for (const r of a.querySelectorAll('tr')) if (r.cells.length > 5 && r.cells[1].textContent === 'main') t += r.textContent + '\\n'; "
-                                "return t.replace(/[ \\t]+/g, ' '); })()";
-  const std::string main_audit = page.js(main_view).s;
-  if (main_audit.find("Open conflicts") == std::string::npos) fail("main's audit, read before: " + brief(main_audit));
-  const size_t picks = std::min<size_t>(2, n);
-  std::vector<std::string> refs;
-  for (size_t i = 0; i < picks; i++) {
-    const J& d = idx.a[i];
-    const std::string file = d.at("file").s, ref = d.at("url").s.empty() ? d.at("id").s : d.at("url").s;
-    refs.push_back(ref);
-    page.select_index("#fwsel", (int)i);
-    page.wait("document.getElementById('ref').value === " + jquote(ref) + " && /Workspace: fineweb/.test(document.getElementById('out').textContent) && !document.getElementById('save').disabled",
-              30000, file + " loaded and extracted");
-    const J same = page.js("fetch('./fineweb/' + " + jquote(file) + ").then(r => r.text()).then(t => document.getElementById('src').value === 'Workspace: fineweb\\n' + t)");
-    if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
-    page.click("#save");
-    page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(i + 1) + " sources") + ")", 30000, file + " stored in the fineweb workspace");
-  }
-  // Their workspace: its audit counts only them, the store lists only them, the graph offers none of main's entities.
-  page.select("#wssel", "fineweb");
-  page.wait("/\\bin " + std::to_string(picks) + " sources\\b/.test(document.getElementById('audit').textContent)", 30000, "the fineweb workspace's audit");
-  for (auto& r : refs) page.expect("#store", {r, "fineweb"});
-  page.expect("#store", {"source(s) in other workspaces not shown"});
-  if (page.text("#store").find("demo/arch") != std::string::npos) fail("#store lists main's sources in the fineweb workspace");
-  if (page.text("#graph-ent").find("Ledger DB") != std::string::npos) fail("#graph-ent offers main's entities in the fineweb workspace");
-  // Main: nothing aged, conflicted, broke a rule or was counted, and its contexts are as they were; the overview lists the
-  // documents' own contexts, in their workspace.
-  page.select("#wssel", "main");
-  try { page.wait(main_view + " === " + jquote(main_audit), 30000, "main's audit"); }
-  catch (const Failure&) {
-    const std::string now = page.js(main_view).s;
-    size_t at = 0;
-    while (at < main_audit.size() && at < now.size() && main_audit[at] == now[at]) at++;
-    const size_t from = at > 200 ? at - 200 : 0;
-    fail("the FineWeb documents changed main's audit at character " + std::to_string(at) + "\n  before: ..." + brief(main_audit.substr(from), 500) + "\n  after:  ..." + brief(now.substr(from), 500));
-  }
-  const J fw = page.js("[...document.querySelectorAll('#audit tr')].filter(r => r.cells.length > 5 && r.cells[1].textContent === 'fineweb').map(r => r.cells[0].textContent + ' ' + r.cells[3].textContent)");
-  size_t in_contexts = 0;
-  for (const J& r : fw.a) in_contexts += (size_t)atoi(r.s.substr(r.s.rfind(' ') + 1).c_str());
-  if (fw.t != 'a' || fw.a.empty() || in_contexts != picks) fail("the contexts overview lacks the fineweb documents: " + jstr(fw));
-  printf("# fineweb: %zu documents in the picker; %zu stored in the fineweb workspace (%zu context(s)), main's audit unchanged\n", n, picks, fw.a.size());
-}
-
-// The long FineWeb-Edu documents (./fineweb/large/, 30-110 KB each; a site built with the cached sample serves them): the
-// second picker lists them; the longest and the shortest are loaded verbatim, extracted and stored in the fineweb workspace;
-// each time the branch's meaning program is at most a thousandth of the text it has read, or 4 KiB. A site without them must
-// not list them (MEANING_REQUIRE_FINEWEB=1 fails then).
-size_t fineweb_large_test(Page& page) {
-  const J idx = page.js("fetch('./fineweb/large/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
-  if (idx.t != 'a' || idx.a.empty()) {
-    if (page.count("#fwlsel") != 0) fail("#fwlsel is shown without ./fineweb/large/index.json");
-    const char* req = getenv("MEANING_REQUIRE_FINEWEB");
-    if (req && *req == '1') fail("no long FineWeb-Edu documents in this site (./fineweb/large/index.json)");
-    printf("# fineweb-large: no long documents in this site: not checked\n");
+// The FineWeb-Edu documents a site built with the samples serves (./fineweb/ and ./fineweb/large/): the picker lists every one;
+// the shortest and the longest are streamed from the network into the branch yours, part by part, and each time the branch's
+// program is at most a thousandth of the text it has read, or 4 KiB. A site without them shows no picker
+// (MEANING_REQUIRE_FINEWEB=1 fails then). Returns the bytes streamed.
+size_t fineweb_test(Page& page) {
+  const J small = page.js("fetch('./fineweb/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
+  const J large = page.js("fetch('./fineweb/large/index.json').then(r => r.ok ? r.json() : []).catch(() => [])");
+  const size_t n = (small.t == 'a' ? small.a.size() : 0) + (large.t == 'a' ? large.a.size() : 0);
+  if (!n) {
+    if (const char* req = getenv("MEANING_REQUIRE_FINEWEB"); req && *req == '1') fail("this site has no FineWeb-Edu samples (MEANING_REQUIRE_FINEWEB=1)");
+    if (!page.js("document.getElementById('fw').hidden").d) fail("#fw is shown without ./fineweb/index.json");
+    printf("# fineweb: no samples in this site, and the page shows no picker\n");
     return 0;
   }
-  page.wait("document.getElementById('fwlsel')", 30000, "the long documents' picker");
-  const size_t n = idx.a.size();
-  if ((size_t)page.count("#fwlsel option") != n) fail("#fwlsel lists " + std::to_string(page.count("#fwlsel option")) + " documents, index.json " + std::to_string(n));
-  size_t longest = 0, shortest = 0, total = 0;
-  for (size_t i = 0; i < n; i++) {
-    const double b = idx.a[i].at("bytes").d;
-    total += (size_t)b;
-    if (b > idx.a[longest].at("bytes").d) longest = i;
-    if (b < idx.a[shortest].at("bytes").d) shortest = i;
-    const std::string opt = page.js("document.querySelectorAll('#fwlsel option')[" + std::to_string(i) + "].textContent").s;
-    if (opt.find(idx.a[i].at("file").s) != 0 || opt.find(" \xC2\xB7 " + std::to_string((long long)b) + " B \xC2\xB7 ") == std::string::npos) fail("#fwlsel option " + std::to_string(i) + ": " + opt);
+  page.wait("window.__fineweb && !document.getElementById('fw').hidden", 30000, "the FineWeb-Edu picker");
+  if ((size_t)page.count("#fwsel option") != n) fail("#fwsel lists " + std::to_string(page.count("#fwsel option")) + " documents, the indexes " + std::to_string(n));
+  // the shortest and the longest of every document served
+  const J docs = page.js("window.__fineweb.map((d, i) => ({ i, bytes: d.bytes, path: d.path }))");
+  size_t lo = 0, hi = 0;
+  for (size_t i = 0; i < docs.a.size(); i++) {
+    if (docs.a[i].at("bytes").d < docs.a[lo].at("bytes").d) lo = i;
+    if (docs.a[i].at("bytes").d > docs.a[hi].at("bytes").d) hi = i;
   }
-  if (idx.a[shortest].at("bytes").d < 30000) fail("a long document of " + jstr(idx.a[shortest].at("bytes")) + " bytes");
-  page.expect("#fwl", {"Long documents", std::to_string(n) + " FineWeb-Edu documents of 8,000 tokens or more"});
-  const int before = atoi(page.js("(/fineweb \\u00b7 (\\d+) sources/.exec(document.getElementById('wsbar').textContent) || [0, 0])[1]").s.c_str());
-  int stored = before;
-  for (size_t i : {longest, shortest}) {
-    const J& d = idx.a[i];
-    const std::string file = d.at("file").s, ref = d.at("url").s.empty() ? d.at("id").s : d.at("url").s;
+  size_t total = 0;
+  for (const size_t k : {lo, hi}) {
+    const J& d = docs.a[k];
+    const double before = page.js("window.__try ? window.__try.info.text_bytes : 0").d;
+    page.js("window.__try = null; document.getElementById('fwsel').value = '" + std::to_string(k) + "', true");
     const double t0 = page.js("performance.now()").d;
-    page.select_index("#fwlsel", (int)i);
-    page.wait("document.getElementById('ref').value === " + jquote(ref) + " && /Workspace: fineweb/.test(document.getElementById('out').textContent) && !document.getElementById('save').disabled",
-              60000, file + " loaded and extracted");
+    page.click("#fw-go");
+    page.wait("window.__try && window.__try.result", 120000, d.at("path").s + " streamed into the program");
     const double ms = page.js("performance.now()").d - t0;
-    const J same = page.js("fetch('./fineweb/large/' + " + jquote(file) + ").then(r => r.text()).then(t => document.getElementById('src').value === 'Workspace: fineweb\\n' + t)");
-    if (same.t != 'b' || !same.d) fail("the source box is not " + file + " under Workspace: fineweb: " + brief(page.value("#src"), 200));
-    const int rows = page.count("#out tr");
-    if (rows < 100) fail(file + ": " + std::to_string(rows) + " rows extracted from " + jstr(d.at("bytes")) + " bytes");
-    page.click("#save");
-    stored++;
-    page.wait("document.getElementById('wsbar').textContent.includes(" + jquote("fineweb \xC2\xB7 " + std::to_string(stored) + " sources") + ")", 60000, file + " stored in the fineweb workspace");
-    page.wait("window.__store && window.__store.program && window.__store.program.text_bytes >= " + std::to_string((long long)d.at("bytes").d), 60000, file + " in the meaning program");
-    const J p = page.js("window.__store.program");
-    if (p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 12) fail(file + ": the meaning program " + jstr(p));
-    printf("# fineweb-large: %s, %.0f bytes extracted in %.0f ms (%d rows); stored, the meaning program is %.0f B for %.0f B of text read\n",
-           file.c_str(), d.at("bytes").d, ms, rows, p.at("bytes").d, p.at("text_bytes").d);
+    const J t = page.js("window.__try");
+    const J &p = t.at("info"), &r = t.at("result");
+    // the text read is exactly the document's bytes (in UTF-8, as served), and the program keeps to its budget
+    const double served = page.js("fetch(" + jquote(d.at("path").s) + ").then(r => r.arrayBuffer()).then(b => b.byteLength)").d;
+    if (r.at("bytes").d != served || p.at("text_bytes").d != before + served || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 12)
+      fail(d.at("path").s + ": " + jstr(t) + " (served " + std::to_string((long long)served) + " B)");
+    page.expect("#try-sum", {"budget: max(text / 1000, 4 KiB)", "\xE2\x9C\x93"});
+    printf("# fineweb: %s, %.0f B streamed in %.0f part(s) in %.0f ms; the program is %.0f B for %.0f B of text read (%.0f gates, %.0f read off)\n", d.at("path").s.c_str(),
+           served, r.at("parts").d, ms, p.at("bytes").d, p.at("text_bytes").d, p.at("facts").d, p.at("derived").d);
+    total += (size_t)served;
   }
-  printf("# fineweb-large: %zu long documents in the picker (%zu bytes); the longest and the shortest stored (fineweb: %d sources)\n", n, total, stored);
-  return (size_t)(idx.a[longest].at("bytes").d + idx.a[shortest].at("bytes").d);
+  printf("# fineweb: %zu documents in the picker; the shortest and the longest streamed into the program\n", n);
+  return total;
 }
 
-// The menu: each item shows its section alone (the address names it), Back returns to the section before, and at a phone's width
-// and a desktop's nothing sticks out of a section or the page (a table wider than its card scrolls inside it). Run last, with every
-// panel filled and every <details> opened.
-void menu_test(Page& page) {
-  page.js("document.querySelectorAll('main details').forEach(d => d.open = true), true");
-  const J ids = page.js("[...document.querySelectorAll('#nav a')].map(a => a.hash.slice(1))");
-  if (ids.t != 'a' || ids.a.size() < 10 || (size_t)page.count("main>section") != ids.a.size()) fail("menu items: " + jstr(ids) + ", sections: " + std::to_string(page.count("main>section")));
+// Nothing sticks out of the page at a phone's width or a desktop's: every element ends inside the window, unless it is inside a
+// box that scrolls sideways (a wide table, a drawing, a disassembly). Every link of the contents names a section the page has.
+void layout_test(Page& page) {
+  page.js("document.querySelectorAll('details').forEach(d => d.open = true), true");
+  const J ids = page.js("[...document.querySelectorAll('nav.toc a')].map(a => a.hash.slice(1))");
+  if (ids.t != 'a' || ids.a.size() < 12) fail("the contents: " + jstr(ids));
+  for (const J& id : ids.a) if (page.count("section#" + id.s) != 1) fail("the contents link #" + id.s + ", which names no section");
   for (const int w : {360, 1280}) {
     page.b.call("Emulation.setDeviceMetricsOverride", "{\"width\":" + std::to_string(w) + ",\"height\":800,\"deviceScaleFactor\":1,\"mobile\":" + (w < 600 ? "true" : "false") + "}", page.session);
-    for (const J& id : ids.a) {
-      page.js("__d.q('#nav a[href=\"#" + id.s + "\"]').click(), true");
-      try { page.wait("__d.alone() === " + jquote(id.s), 10000, id.s + " shown alone"); }
-      catch (const Failure& f) { fail(std::string(f.what()) + ": showing " + page.js("__d.alone()").s); }
-      const std::string out = page.js("__d.overflow()").s;
-      if (!out.empty()) fail("sticks out: " + out);
-    }
+    page.b.pump(300);
+    const std::string out = page.js(
+        "(() => { const W = innerWidth, page = document.documentElement.scrollWidth;"
+        " const scrolls = e => { for (let p = e.parentElement; p; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible' && p !== document.body && p !== document.documentElement) return true; return false; };"
+        " const e = [...document.body.querySelectorAll('*')].find(e => e.getBoundingClientRect().right > W + 1 && !scrolls(e));"
+        " return page <= W && !e ? '' : `at ${W} px: the page is ${page} px wide` + (e ? `; <${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}> ends at ${Math.round(e.getBoundingClientRect().right)}: ${e.textContent.trim().slice(0, 60)}` : ''); })()").s;
+    if (!out.empty()) fail("sticks out " + out);
   }
-  const std::string before = ids.a[ids.a.size() - 2].s;
-  page.js("history.back(), true");
-  page.wait("__d.alone() === " + jquote(before), 10000, "Back to " + before);
   page.b.call("Emulation.clearDeviceMetricsOverride", "{}", page.session);
-  printf("# menu: %zu sections, one per menu item; nothing sticks out at 360 or 1280 px; Back returns to the section before\n", ids.a.size());
+  printf("# layout: %zu sections in the contents; nothing sticks out at 360 or 1280 px\n", ids.a.size());
 }
 
-void engine_test(Page& page);
-void page_test(Browser& br, const std::string& url) {
+// The page: meaning explained, every component shown live by the engine (index.html). It loads the engine, builds the worked
+// example's program in a store of its own and shows each part read back from it: the summary, the wires, the circuit, the gates
+// with their versors, what running reads off, the eight geometry rules, both spaces drawn from the versors (each ball inside the
+// balls it lies in), the file taken apart byte by byte (header CRC, frame, inflated body, columns, SHA-256), the sentences'
+// gates, a conflict, the store's branches and the reads; then text read into a branch of one's own, a document streamed in parts,
+// a read stopped part way, a program downloaded and opened (and a changed one refused), and the FineWeb-Edu documents.
+// Returns the example program's digest, which a second browser must give the same.
+std::string page_test(Browser& br, const std::string& url) {
   Page page(br);
   page.go(url);
   page.wait_engine();
   const std::string status = page.text("#status");
   if (page.js("document.body.dataset.engine").s != "ready") fail("the engine did not load: " + status);
-  if (!status.empty()) fail("the header shows a status once the engine is ready: " + status);  // no "WebAssembly ready."
+  if (!status.empty()) fail("the header shows a status once the engine is ready: " + status);
   printf("# page: %s, %s\n", url.c_str(), page.js("crossOriginIsolated ? 'cross-origin isolated (threaded build)' : 'not isolated (single-threaded build)'").s.c_str());
   // The header names the commit the page was built from, beside the version. MEANING_EXPECT_BUILD (CI: the commit it built or
   // deployed) must be that commit, so a stale deployment fails here; without it a commit link must still name a full commit.
@@ -547,569 +446,193 @@ void page_test(Browser& br, const std::string& url) {
       fail("#build does not link a commit: " + href);
     }
   }
+  // The release and the program's format, from the engine.
+  page.expect("#version", {"/^v\\d+\\.\\d+\\.\\d+$/"});
+  page.expect("footer", {"meaning program format 12"});
+  page.expect("#fmt", {"12"});
 
-  page.fill("#ref", "e2e-note");
-  page.fill("#src", "We decided to use Postgres. However, this is unverified.");
-  page.click("#run");
-  page.wait("document.getElementById('out').textContent.trim().length > 0", 30000, "#out");
-  // Editing after Extract must not store text whose analysis was never shown (or reason over the old analysis).
-  page.fill("#src", "We decided to use Postgres. However, this is unverified. Billing App depends on Ledger DB. Billing App must not exceed 200 ms. "
-                    "Priya approved the PCI DSS scope for Billing App. Billing App does not use Redis on iOS clients.");
-  if (!page.disabled("#save")) fail("Store stayed enabled after the source was edited");
-  page.click("#run");
-  page.click("#save");
-  page.wait("/^Stored: the meaning program is now/.test(document.getElementById('status').textContent)", 30000, "the source stored");
-  // The analysis: entities with canonical ids and types, typed relations with strength and polarity, statements with modality,
-  // quantities, actors, standards and client scope.
-  page.expect("#out", {"Analyzer:", "Schema: 3", "billing-app", "ledger-database", "datastore", "depends_on", "decided", "caveat", "Details", "\xE2\x89\xA4 200 ms",
-                       "Priya (approver)", "PCI DSS", "client: iOS", "person", "standard", "/not\\s*uses/"});
-  const std::string span = page.js("__d.q('#out td small[title]').getAttribute('title')").s;
-  if (!std::regex_search(span, std::regex("Postgres|unverified|Billing"))) fail("provenance hover is not the source span: " + span);
+  // The worked example: its program, from the engine, read back in every part.
+  page.wait("window.__example && window.__file", 60000, "the worked example's program");
+  const J ex = page.js("window.__example");
+  const J& p = ex.at("info");
+  if (p.at("format").d != 12 || p.at("text_bytes").d != ex.at("text_bytes").d || ex.at("text_bytes").d != 454 || p.at("bytes").d > 4096 || !p.at("complete").d ||
+      p.at("relation_gates").d < 14 || p.at("derived").d < 12 || p.at("conformal_failed").d != 0 || p.at("conformal_tests").d < 1 || p.at("conflicts").d != 0 ||
+      p.at("previous").s != std::string(64, '0') || p.at("geometry").d != 8)
+    fail("the example's program: " + jstr(p));
+  page.expect("#ex-sum", {"format 12", "gates stored", "facts read off their conformal geometry", "0 failed", "no gate read was left out"});
+  page.expect("#ex-wires", {"e0", "dog a kind", "poodle a kind", "Paris an individual", "Marie Curie", "a label"});
+  page.expect("#ex-gates", {"GATE f", "poodle is_a dog", "Paris capital_of France", "KIND ball: T(", "D(1/4)", "PLACE point: T(", "whale not is_a fish", "may", "CIRCUIT f"});
+  page.expect("#ex-holds", {"HOLDS f", "poodle is_a animal", "poodle is_a pet", "dog is_a animal", "Marie Curie born_in Europe", "Montmartre located_in Western Europe", "Montmartre located_in Europe"});
+  page.expect("#run-chains", {"poodle is_a animal", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal", "Marie Curie born_in Europe"});
+  if (page.count("#ex-circuit svg > g") != (int)p.at("relation_gates").d) fail("#ex-circuit draws " + std::to_string(page.count("#ex-circuit svg > g")) + " gates, the program has " + jstr(p.at("relation_gates")));
+  {
+    const double lines = page.js("document.getElementById('ex-disasm').textContent.split('\\n').filter(l => /^GATE |^CIRCUIT /.test(l)).length").d;
+    const double holds = page.js("document.getElementById('ex-disasm').textContent.split('\\n').filter(l => /^HOLDS /.test(l)).length").d;
+    if (lines != p.at("facts").d || holds != p.at("derived").d) fail("#ex-disasm: " + std::to_string(lines) + " gates and " + std::to_string(holds) + " derived, the program " + jstr(p));
+  }
+  // The geometry: the eight rules as the program prints them, and both spaces drawn from the gates' versors. Dog lies in pet and
+  // in mammal, so it has two balls and poodle one in each; France lies in Europe and Western Europe, so Montmartre has two. Each
+  // drawn ball lies inside a ball of what it lies in, as the program's containment test says.
+  page.expect("#geo-rules", {"GEOMETRY g0 located_in(x,y) in PLACE", "GEOMETRY g3 born_in(x,y)", "GEOMETRY g7 is_a(x,y) in KIND"});
+  if (page.count("#geo-rules b") != 8) fail("#geo-rules: " + std::to_string(page.count("#geo-rules b")) + " rules");
+  const std::string balls = "(sel, name) => [...document.querySelectorAll(sel + ' circle[data-name=\"' + name + '\"]')].map(c => ({ x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r'), point: c.hasAttribute('data-point') }))";
+  for (auto& [sel, name, k] : std::vector<std::tuple<std::string, std::string, int>>{{"#geo-kind", "poodle", 2}, {"#geo-kind", "dog", 2}, {"#geo-kind", "animal", 1}, {"#geo-place", "Montmartre", 2},
+                                                                                    {"#geo-place", "France", 2}, {"#geo-place", "Marie Curie", 1}})
+    if (page.js("(" + balls + ")(" + jquote(sel) + ", " + jquote(name) + ").length").d != k) fail(sel + " draws " + name + " " + jstr(page.js("(" + balls + ")(" + jquote(sel) + ", " + jquote(name) + ")")) + ", not " + std::to_string(k) + " time(s)");
+  for (auto& [sel, in, out] : std::vector<std::tuple<std::string, std::string, std::string>>{{"#geo-kind", "poodle", "dog"}, {"#geo-kind", "dog", "mammal"}, {"#geo-kind", "mammal", "animal"},
+                                                                                            {"#geo-kind", "dog", "pet"}, {"#geo-place", "Montmartre", "Paris"}, {"#geo-place", "Paris", "France"},
+                                                                                            {"#geo-place", "Marie Curie", "Warsaw"}, {"#geo-place", "Warsaw", "Poland"}, {"#geo-place", "Poland", "Europe"}})
+    if (!page.js("((f) => { const a = f(" + jquote(sel) + ", " + jquote(in) + "), b = f(" + jquote(sel) + ", " + jquote(out) + "); return a.length > 0 && a.some(x => b.some(y => Math.hypot(x.x - y.x, x.y - y.y) + x.r <= y.r + 1e-6)); })(" + balls + ")").d)
+      fail(sel + ": no drawn ball of " + in + " lies inside one of " + out);
+  page.expect("#geo-live", {"balls", "points", "conformal inner products, 0 failed"});
+  page.expect("#hero-kind", {"poodle", "animal"});
+  page.expect("#wires-live", {"wires", "kinds"});
+  page.expect("#gates-live", {"relation gates", "hedged", "negated", "typed gates"});
 
-  // The demo (the golden set's sources): nine commits over eight sources, then every reasoning panel.
-  page.click("#demo");
-  page.wait("document.getElementById('status').textContent === 'Demo sources stored.'", 60000, "the demo sources");
-  // Start sums up what the reasoner found, and its question box asks in Ask & query.
-  page.expect("#start-sum", {"/\\d+ statements about \\d+ entities in main:/", "open conflict", "override", "rule break", "See the reasoning"});
+  // The file, taken apart in the page: what the store exports is the program the store described, its CRC-32 and SHA-256 hold,
+  // its payload inflates to the body's length, the totals are the program's, and the eight columns end the body exactly.
   {
-    const std::string sum = page.text("#start-sum"), opt = page.js("document.querySelector('#wssel option[value=main]').textContent").s;
-    std::smatch m;
-    if (!std::regex_search(sum, m, std::regex("(\\d+) statements")) || opt.find(", " + m[1].str() + " statements") == std::string::npos)
-      fail("#start-sum does not count main's current statements: " + sum + " | " + opt);
+    const J f = page.js("window.__file");
+    if (f.at("magic").s != "SYNP" || f.at("format").d != 12 || f.at("profile").d != 3 || !f.at("crc_ok").d || !f.at("digest_ok").d || !f.at("body_ok").d || !f.at("body_end_ok").d ||
+        f.at("size").d != p.at("bytes").d || f.at("digest").s != p.at("digest").s || f.at("previous").s != p.at("previous").s || f.at("signed").d || f.at("columns").a.size() != 8)
+      fail("the file: " + jstr(f));
+    const J& t = f.at("totals");
+    if (t.a[0].d != p.at("text_bytes").d || t.a[1].d != p.at("documents").d || t.a[3].d != p.at("statements").d || t.a[8].d != p.at("relation_gates").d ||
+        t.a[9].d != p.at("typed_gates").d || t.a[10].d != p.at("names").d || f.at("names").a.size() != p.at("names").d)
+      fail("the file's totals are not the program's: " + jstr(t) + " | " + jstr(p));
+    std::string cols;
+    for (auto& c : f.at("columns").a) cols += c.at("name").s + " ";
+    if (cols != "names types facts wit versions docs circuit geometry ") fail("the columns: " + cols);
+    page.expect("#file-frame", {"\"SYNP\" 12 profile 3", "CRC-32", "\xE2\x9C\x93", "inflated here to", "recomputed here", "not signed"});
+    page.expect("#file-hex", {"53 59 4e 50 0c 03"});
+    page.expect("#file-body", {"text bytes read", "previous", "names", "circuit", "geometry", "the body ends exactly after the last column"});
+    if (page.count("#file-cols tr") != 8) fail("#file-cols: " + std::to_string(page.count("#file-cols tr")) + " rows");
+    printf("# example: %.0f B of text, a %.0f-byte program: %.0f relation and %.0f typed gates, %.0f read off in %.0f inner products; the file's CRC, SHA-256, body and 8 columns check in the page\n",
+           p.at("text_bytes").d, p.at("bytes").d, p.at("relation_gates").d, p.at("typed_gates").d, p.at("derived").d, p.at("conformal_tests").d);
   }
-  page.fill("#start-q", "What depends on Ledger DB?");
-  page.click("#start-ask");
-  page.expect("#ans", {"impact", "Payment Gateway", "Checkout Service", "reproduced by impact.report"});
-  if (page.js("document.getElementById('s-ask').hidden ? 1 : 0").d != 0) fail("the Start question did not show Ask & query");
-  page.expect("#changes", {"demo/arch", "source edit", "200 \xE2\x86\x92 250", "+ relation Ledger DB depends_on Checkout Service", "weight 1 \xE2\x86\x92 0.6"});
-  if (std::regex_search(page.text("#changes"), std::regex("@(old|new)\\b"))) fail("#changes cites the synthetic commits of a record diff");
-  page.expect("#sup", {"explicit", "Payment Gateway supersedes Legacy Billing", "update", "450 \xE2\x86\x92 250", "owner change", "Team Alpha \xE2\x86\x92 Team Beta", "superseding commit",
-                       "retraction", "Ledger DB blocks Archive Job", "no longer holds: \xE2\x80\x9CLedger DB no longer blocks Archive Job.\xE2\x80\x9D"});
-  page.expect("#conf", {"Unresolved", "scope overlap", "Context differences", "scope conditional", "region EU vs US",
-                        "relation Archive Job depends_on Payment Gateway stated and denied", "Resolved by a later statement", "asserted on Load Test Report, Metrics Pipeline"});
-  page.expect("#guard", {"Latency of Checkout Service is now 250 ms.", "inherited via Metrics Pipeline measures Checkout Service", "rule", "/0\\.\\d+ \xE2\x86\x92 0\\.\\d+/"});
-  // Changing Ledger DB affects what depends on it; changing Retention Policy affects Ledger DB, so the constraint is on its paths.
-  // The graph: the entity with the widest impact first; Ledger DB's critical path, a denial, a retraction; a click recentres it.
-  page.wait("document.querySelectorAll('#graph g.gn').length > 3", 30000, "the graph");
-  page.js("document.querySelector('#impact button.graphq[data-e=\"Ledger DB\"]').click()");
-  page.wait("document.getElementById('graph-ent').value === 'Ledger DB'", 10000, "Ledger DB's graph");
-  if (page.count("#graph path.crit") != 2) fail("#graph critical path: " + std::to_string(page.count("#graph path.crit")) + " edges, expected 2");
-  if (page.count("#graph path.denied") < 1 || page.count("#graph path.retracted") < 1 || page.count("#graph path.superseded") < 1) fail("#graph lacks a denied, retracted or superseded edge");
-  page.expect("#graph", {"Payment Gateway", "Retention Policy", "critical path of its impact", "not depends on"});
-  page.js("document.querySelector('#graph g.gn[data-name=\"Payment Gateway\"]').dispatchEvent(new MouseEvent('click', {bubbles: true}))");
-  page.wait("document.getElementById('graph-ent').value === 'Payment Gateway'", 10000, "the graph recentred");
-  page.expect("#impact", {"Ledger DB", "Blast radius", "Payment Gateway depends_on Ledger DB (0.6)", "Retention Policy constrains Ledger DB", "/Ledger DB \xE2\x86\x92 \\S.* \xE2\x86\x92 Ledger DB/"});
-  const std::string policy = page.js("__d.row('#impact tr', 'Retention Policy').textContent").s;
-  if (policy.find("Ledger DB (1 hop, strength 1)") == std::string::npos || policy.find("Checkout Service (3 hops, strength 0.6)") == std::string::npos ||
-      policy.find("Retention Policy constrains Ledger DB") == std::string::npos)
-    fail("#impact Retention Policy row: " + policy);
-  // Rule bounds: the 30-minute TTL breaks the 15-minute rule; the bare 300 ms bound only may apply to cache TTLs.
-  page.expect("#rules", {"definite", "\xE2\x80\x9CWe will set the cache TTL to 30 minutes for Checkout Service.\xE2\x80\x9D", "breaks \xE2\x80\x9C" "Do not cache past 15 minutes.\xE2\x80\x9D", "possible",
-                         "not said to measure the same thing", "\xE2\x80\x9C" "Availability of Ledger DB was 99.5% in H1 2025.\xE2\x80\x9D", "breaks \xE2\x80\x9C" "Availability of Ledger DB must be at least 99.9%.\xE2\x80\x9D"});
-  // Conflict lifecycle: the latency conflict closed when arch stopped saying 200 ms; the relation clash is open.
-  page.expect("#life", {"closed", "no longer stated \xE2\x80\x9CLatency of Checkout Service is 200 ms.\xE2\x80\x9D", "open", "relation Archive Job depends_on Payment Gateway", "context difference"});
-  page.select("#whatif-ent", "Ledger DB");
-  page.expect("#whatif", {"lose confidence if Ledger DB is wrong", "Retention Policy constrains Ledger DB.", "/0\\.8 \xE2\x86\x92 0\\.64/", "Payment Gateway"});
-  // The last commit is the inference stack's model upgrade (a workspace of its own, see the audit below).
-  page.expect("#evo", {"Sources changed: infer/upgrade", "+ claim", "Llama Server now runs model version 2.1."});
-  page.select("#evofrom", "");  // everything since the empty store
-  page.expect("#evo", {"Sources changed: demo/arch, demo/cache, demo/ops, demo/org, demo/plan, demo/review, demo/slo, demo/sre, e2e-note, infer/bench", "infer/upgrade",
-                       "Availability of Ledger DB must be at least 99.9%.", "new conflict", "asserted on Load Test Report, Metrics Pipeline"});
-  page.select_index("#evofrom", 3);  // since demo/ops: the latency conflict it opened is resolved by the update
-  page.expect("#evo", {"resolved conflict", "Checkout Service", "value 200 \xE2\x86\x92 250"});
-  // Store audit: the demo leaves three open conflicts (one asserted), a stale dependency, a superseded decision and four rule
-  // violations. The undated e2e note was committed today, so the audit is as of today: Q3 2024 and H1 2025 have both ended.
-  page.expect("#audit", {"Needs attention", "Open conflicts", "Stale dependencies", "Superseded decisions", "Expired time windows", "Orphaned entities", "Rule violations", "Resolved conflicts"});
-  auto row = [&](const std::string& check) { return "__d.row('#audit tr', " + jquote(check) + ")"; };
-  for (auto& [check, n] : std::vector<std::pair<std::string, int>>{{"Open conflicts", 3}, {"Stale dependencies", 1}, {"Superseded decisions", 1}, {"Expired time windows", 2}, {"Rule violations", 4}}) {
-    const std::string count = page.js(row(check) + ".querySelectorAll('td')[1].textContent").s;
-    if (atoi(count.c_str()) != n || count.empty()) fail("#audit " + check + ": " + count + ", expected " + std::to_string(n));
-  }
-  // Each check opens its query: exactly its records, each saying why it matched.
-  page.js(row("Rule violations") + ".querySelector('button.auditq').click()");
-  if (page.value_json("#selq").at("violates_rule").t != 'b') fail("audit Query did not open its filter: " + page.value("#selq"));
-  try { page.wait("__d.alone() === 's-ask'", 10000, "the audit check's query shown in Ask & query"); }
-  catch (const Failure& f) { fail(std::string(f.what()) + ": showing " + page.js("__d.alone()").s); }
-  page.expect("#selout", {"3 statement(s)", "We will set the cache TTL to 30 minutes for Checkout Service.", "Marcus is shipping a 10-minute Redis cache",
-                          "matched: breaks \"Checkout Service must not exceed 300 ms.\" (possible: 10-minute", "breaks \"Do not cache past 15 minutes.\" (definite: 30 minutes",
-                          "breaks \"Availability of Ledger DB must be at least 99.9%.\" (definite: 99.5%"});
-  page.js(row("Stale dependencies") + ".querySelector('button.auditq').click()");
-  page.expect("#selout", {"0 statement(s), 1 relation(s)", "Report Tool", "matched: depends on Legacy Billing, which is superseded"});
-  page.fill("#f-client", "iOS");
-  if (page.value_json("#selq").at("scope").at("client").s != "iOS") fail("form did not compose the client scope: " + page.value("#selq"));
-  page.click("#selrun");
-  page.expect("#selout", {"2 statement(s)", "Checkout Service does not use Redis on iOS clients.", "Billing App does not use Redis on iOS clients.", "matched: client iOS"});
-  page.fill("#f-client", "");
-  page.select("#f-polarity", "negative");
-  page.click("#selrun");
-  page.expect("#selout", {"Ledger DB no longer blocks Archive Job.", "no longer", "Archive Job does not depend on Payment Gateway."});
-  page.select("#f-polarity", "");
-  // Query: the form composes a select filter; Explain shows the proof of one statement.
-  page.select("#f-conflict", "true");
-  { J q = page.value_json("#selq"); if (q.at("has_conflict").t != 'b' || !q.at("has_conflict").d) fail("form did not compose the filter: " + page.value("#selq")); }
-  page.click("#selrun");
-  page.expect("#selout", {"5 statement(s)", "Error rate of Payment Gateway is 2% in EU.", "Error rate of Payment Gateway is 3%.", "Archive Job does not depend on Payment Gateway.",
-                          "conflicts with \xE2\x80\x9C" "Error rate of Payment Gateway is 5% in US.\xE2\x80\x9D demo/sre (scope conditional, context difference); \xE2\x80\x9C" "Error rate of Payment Gateway is 3%.\xE2\x80\x9D demo/sre (scope overlap, open)",
-                          "Load Test Report contradicts Metrics Pipeline.", "conflicts with \xE2\x80\x9CLoad Test Report contradicts Metrics Pipeline\xE2\x80\x9D demo/slo (asserted, open)", "matched: in open conflict"});
-  page.click("#selout button.explain");
-  page.expect("#explain", {"Why", "Proof", "conflict", "Error rate of Payment Gateway"});
-  page.select("#f-conflict", "");
-  page.fill("#f-entity", "Checkout Service");
-  page.fill("#f-text", "latency");
-  page.click("#selrun");
-  page.expect("#selout", {"Latency of Checkout Service is now 250 ms.", "/0\\.\\d+ \xE2\x86\x92 0\\.\\d+/", "Latency of Checkout Svc is 450 ms.",
-                          "superseded (update: 450 \xE2\x86\x92 250) by \xE2\x80\x9CLatency of Checkout Service is now 250 ms.\xE2\x80\x9D"});
-  page.select("#f-superseded", "false");
-  page.click("#selrun");
-  page.expect("#selout", {"1 statement(s)", "Latency of Checkout Service is now 250 ms."});
-  page.click("#selout button.explain");
-  page.expect("#explain", {"Proof", "stated", "guardrail", "inherited"});
-  // A source in its own context: shown in the analysis, and listed apart in the audit with its own query.
-  page.fill("#ref", "roman");
-  page.fill("#src", "Context: Roman history\nLedger DB capacity is 40 TB. Ledger DB depends on Mint.");
-  page.click("#run");
-  page.expect("#out", {"Context: roman history (reference, declared)"});
-  page.click("#save");
-  page.wait("/^Stored: the meaning program is now/.test(document.getElementById('status').textContent)", 30000, "the source stored");
-  page.expect("#audit", {"Contexts", "roman history", "reference", "Ledger DB / Ledger DB (roman history)"});
-  page.click("#audit button.ctxq[data-ctx=\"roman history\"]");
-  page.click("#selrun");
-  page.expect("#selout", {"Ledger DB capacity is 40 TB.", "matched: context roman history"});
-  // Another corpus in its own workspace: left out of the main audit; the audit's workspace picker looks at it, then back.
-  page.fill("#ref", "news/1");
-  page.fill("#src", "Workspace: news\nDate: 2008-01-05\nLatency of Checkout Service is 900 ms.");
-  page.click("#run");
-  page.expect("#out", {"Workspace: news"});
-  page.click("#save");
-  page.wait("document.getElementById('wssel')", 30000, "the workspace picker");
-  page.expect("#wsbar", {"news · 1 sources, 1 statements", "inference · 7 sources", "all workspaces"});
-  page.select("#wssel", "news");
-  page.wait("/1 statements, 0 relations, 1 entities in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the news workspace's audit");
-  page.select("#wssel", "main");
-  page.wait("!/in 1 sources/.test(document.getElementById('audit').textContent)", 30000, "the main audit");
-  fineweb_test(page);  // the FineWeb-Edu sample, in a workspace of its own the same way
-  const size_t long_bytes = fineweb_large_test(page);  // and two of the long documents, into the same workspace
-  // The demo's inference stack, in its own workspace: budgets at risk, stale cached state, trade-off risks; healthy as a whole.
-  page.select("#wssel", "inference");
-  page.wait("/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the inference workspace's audit");
-  // One switcher for every view: the store lists the workspace's sources, the panels and the graph its entities.
-  page.expect("#store", {"infer/budgets", "inference", "source(s) in other workspaces not shown"});
-  if (page.text("#store").find("demo/arch") != std::string::npos) fail("#store lists main's sources in the inference workspace");
-  if (page.text("#graph-ent").find("Ledger DB") != std::string::npos) fail("#graph-ent offers main's entities in the inference workspace");
-  page.select("#graph-ent", "Llama Server");
-  page.wait("document.querySelectorAll('#graph g.gn').length >= 5", 30000, "Llama Server's graph");
-  page.expect("#graph", {"Chat API", "Trace Store", "Eval Pipeline"});
-  page.expect("#audit", {"Healthy", "Budget risks (thin headroom, tail)", "Stale cached state", "Trade-off risks", "Unhealthy loops"});
-  for (auto& [check, n] : std::vector<std::pair<std::string, int>>{{"Budget risks", 3}, {"Stale cached state", 2}, {"Trade-off risks", 2}, {"Unhealthy loops", 0}}) {
-    const std::string count = page.js(row(check) + ".cells[1].textContent").s;
-    if (atoi(count.c_str()) != n || count.empty()) fail("#audit " + check + ": " + count + ", expected " + std::to_string(n));
-  }
-  page.expect("#audit", {"tail risk", "low headroom", "Chat API reuses state from Llama Server", "holds while model version match", "competes with", "at risk"});
-  page.js(row("Budget risks") + ".querySelector('button.auditq').click()");
-  if (page.value_json("#selq").at("budget_risk").t != 'b') fail("budget risks Query did not open its filter: " + page.value("#selq"));
-  page.expect("#selout", {"3 statement(s)", "p99 ", "The p99 TTFT of Llama Server is 230 ms.", "phase: prefill"});
-  page.fill("#q", "Which cached state is still valid after the upgrade?");  // Ask, in the inference workspace
-  page.click("#ask");
-  page.expect("#ans", {"caches", "1 hit, 2 miss", "while the model version matches", "reproduced by caches"});
-  page.fill("#q", "Does Router Model meet its quality bar?");
-  page.click("#ask");
-  page.expect("#ans", {"budgets", "1 at risk", "At risk (fidelity)", "reproduced by budgets"});
-  page.select("#wssel", "main");
-  page.wait("!/25 statements, 6 relations/.test(document.getElementById('audit').textContent)", 30000, "the main audit again");
-  // A configuration diff: a changed key is an update naming the old value, a removed key a retraction.
-  page.fill("#ref", "deploy/checkout.yaml");
-  page.fill("#src", "--- a/checkout.yaml\n+++ b/checkout.yaml\n@@ -1,3 +1,2 @@\n service: Checkout Service\n-cache_ttl: 30m\n+cache_ttl: 10m\n-retries: 3\n");
-  page.click("#run");
-  page.expect("#out", {"Checkout Service cache ttl is now 10m.", "cache_ttl was 30m", "update", "Checkout Service retries is no longer 3.", "retraction", "Removed by the diff"});
-  page.fill("#selq", "{\"kind\":\"nonsense\"}");
-  page.click("#selrun");
-  page.expect("#selout", {"unknown kind"});
-  page.fill("#q", "What depends on Ledger DB?");
-  page.click("#ask");
-  page.expect("#ans", {"impact", "Payment Gateway", "Checkout Service", "Proof", "transitive", "reproduced by impact.report"});
-  // A structured answer: its items, the query that reproduces it, opened in Query.
-  page.fill("#q", "Who approved the proposal?");
-  page.click("#ask");
-  page.expect("#ans", {"actors", "Priya (approver)", "2 item(s)", "reproduced by select {\"actor_role\":\"approver\"}"});
-  page.click("#askopen");
-  if (page.value_json("#selq").at("actor_role").s != "approver") fail("Open in Query did not open the answer's filter: " + page.value("#selq"));
-  page.expect("#selout", {"2 statement(s)", "The proposal was approved by Priya.", "Priya approved the PCI DSS scope for Billing App.", "matched: actor Priya (approver)"});
-  // Every answer shows its compiled plan; a hypothesis is checked against the rules.
-  page.fill("#q", "Can we cache guest risk scores for 30m?");
-  page.click("#ask");
-  page.expect("#ans", {"rule_check", "Compiled query plan", "routed by", "\"op\": \"rule_check\"", "Do not cache past 15 minutes."});
-  // A one-click hypothesis: its own branch, then the preview groups what it resolves and introduces.
-  page.click("#presets button.preset[data-i=\"1\"]");
-  page.wait("/Resolved violations/.test(document.getElementById('cf-out').textContent)", 60000, "the preset's preview");
-  page.expect("#cf-out", {"Test: lower the reviewed TTL to 10m", "test-cache-ttl-10m", "Clean: can merge.", "Introduced violations", "Resolved violations", "30 minutes (1800 s) breaks"});
-  page.click("#presets button.preset[data-i=\"0\"]");
-  page.wait("/raise cache TTL to 30m/.test(document.getElementById('cf-out').textContent)", 60000, "the second preset's preview");
-  page.expect("#cf-out", {"Not clean.", "30-minute (1800 s) breaks"});
-  page.click("#presets button.preset[data-i=\"4\"]");  // the inference stack: a p99 TTFT past its budget
-  page.wait("/p99 TTFT of Llama Server at 270 ms/.test(document.getElementById('cf-out').textContent)", 60000, "the TTFT preset's preview");
-  page.expect("#cf-out", {"Not clean.", "270 ms (0.27 s) breaks"});
-  // The golden set: run in a reasoner of its own, every answer agrees with its hand-checked golden answer.
-  page.click("#goldrun");
-  page.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
-  const int cases = page.count("#golden details.gcase");
-  const std::string all = std::to_string(cases) + "/" + std::to_string(cases) + " answers agree with the golden set";
-  page.expect("#golden", {all, "Extraction", "Impact", "Ask", "What does a change to Ledger DB affect?", "Why this answer:", "exactly", "Payment Gateway 0.6"});
-  if (cases < 50 || page.count("#golden details.gcase[data-ok=\"false\"]")) fail("golden set: " + brief(page.text("#golden"), 300));
-  page.check("#goldfail", true);
-  page.expect("#golden", {"No failures."});
-  page.check("#goldfail", false);
-  // A case's question asked of the store above, and a select case opened in Query.
-  const std::string ask_case = "__d.row('#golden details.gcase', 'Who approved the proposal?')";
-  page.js(ask_case + ".querySelector('summary').click()");
-  page.js(ask_case + ".querySelector('button.goldask').click()");
-  if (page.value("#q") != "Who approved the proposal?") fail("Ask your store did not ask the case: " + page.value("#q"));
-  page.expect("#ans", {"actors", "Priya (approver)"});
-  const std::string sel_case = "__d.row('#golden details.gcase', '', 'button.goldsel')";
-  page.js(sel_case + ".querySelector('summary').click()");
-  page.js(sel_case + ".querySelector('button.goldsel').click()");
-  page.wait("document.getElementById('selq').value !== '{}'", 10000, "Open in Query");
-  if (std::regex_search(page.text("#selout"), std::regex("error|unknown"))) fail("Open in Query: " + page.text("#selout"));
-  // A case about an entity shows it in the graph; an Inference case switches to its workspace; a counterfactual case runs its preset.
-  const std::string graph_case = "__d.row('#golden details.gcase', 'neighbourhood')";
-  page.js(graph_case + ".querySelector('summary').click()");
-  page.js(graph_case + ".querySelector('button.goldgraph').click()");
-  page.wait("document.getElementById('graph-ent').value === 'Ledger DB'", 10000, "the golden case's graph");
-  const std::string inf_case = "__d.row('#golden details.gcase', 'Which cached state is still valid after the upgrade?')";
-  page.js(inf_case + ".querySelector('summary').click()");
-  page.js(inf_case + ".querySelector('button.goldask').click()");
-  page.expect("#ans", {"caches", "1 hit, 2 miss"});
-  if (page.value("#wssel") != "inference") fail("an Inference case did not switch to its workspace: " + page.value("#wssel"));
-  const std::string cf_case = "__d.row('#golden details.gcase', 'APAC')";
-  page.js(cf_case + ".querySelector('summary').click()");
-  page.js(cf_case + ".querySelector('button.goldcf').click()");
-  page.wait("/scope sre's error rate to APAC/.test(document.getElementById('cf-out').textContent)", 60000, "the golden case's preset");
-  page.expect("#cf-out", {"Clean: can merge.", "Resolved violations"});
-  if (page.value("#wssel") != "main") fail("a main case did not switch back to main: " + page.value("#wssel"));
-  // The release, from the engine, in the header and the footer.
-  if (page.text("#version") != std::string("v") + kReleaseVersion) fail("#version: " + page.text("#version"));
-  page.expect("footer", {std::string(kReleaseVersion) + " (analyzer " + kAnalyzerVersion});
-  // The synprog code map ships with the page: linked from the footer and the synaptic panel, served beside index.html.
-  page.expect("footer", {"Code map"});
-  if (page.js("document.getElementById('codemap-link').getAttribute('href')").s != "codemap.html") fail("#codemap-link does not point at codemap.html");
+
+  // What a sentence gives: each put alone into a branch, its gates read back. A figure of speech, a sentence about an unnamed
+  // thing or about some of a kind gives none.
+  page.wait("window.__sents && window.__done", 120000, "every sentence read");
   {
-    const std::string got = page.js("fetch('codemap.html').then(r => r.ok ? r.text() : 'HTTP ' + r.status).then(t => /<title>[^<]*code map/i.test(t) && /synaptic\\.cpp/.test(t) ? 'ok' : t.slice(0, 120))").s;
-    if (got != "ok") fail("codemap.html: " + got);
+    const J s = page.js("window.__sents");
+    auto gates = [&](const std::string& sentence) {
+      for (auto& r : s.a) if (r.at("s").s == sentence) { std::string g; for (auto& x : r.at("gates").a) g += (g.empty() ? "" : "; ") + x.s; return g; }
+      fail("no row for " + sentence);
+    };
+    for (auto& [sentence, want] : std::vector<std::pair<std::string, std::string>>{
+             {"A dog is an animal.", "dog is_a animal"}, {"Dogs are mammals.", "dog is_a mammal"}, {"Mumbai is the largest city in India.", "Mumbai is_a city; Mumbai located_in India"},
+             {"Paris is the capital of France.", "Paris capital_of France"}, {"The Eiffel Tower was designed by Gustave Eiffel.", "Gustave Eiffel designed Eiffel Tower"},
+             {"Whales are classified as mammals.", "whale is_a mammal"}, {"Whales may be the largest animals.", "whale is_a animal (may)"},
+             {"A tomato is not a vegetable but a fruit.", "tomato not is_a vegetable"}, {"Pneumonia is not a single disease.", ""}, {"The city was an important trading centre.", ""},
+             {"Large dogs are animals.", ""}, {"Pasteur's father was a tanner.", ""}, {"Knowledge is power.", ""}, {"A school, he argued, was a civilization in microcosm.", ""},
+             {"Cities are essentially voids.", ""}, {"A habit is a second nature.", ""}, {"Twigs are used as toothbrushes.", ""}, {"A civilization will be a culture in the end.", ""}})
+      if (gates(sentence) != want) fail("\"" + sentence + "\" gives \"" + gates(sentence) + "\", expected \"" + want + "\"");
+    if (s.a.size() != (size_t)page.count("#sents tr")) fail("#sents: " + std::to_string(page.count("#sents tr")) + " rows for " + std::to_string(s.a.size()) + " sentences");
+    printf("# sentences: %zu read alone, each gives the gates expected (figures, unnamed things and some of a kind none)\n", s.a.size());
   }
-  // The rule / budget builder: a template worded and read as a bound, previewed on the workspace, tried on a branch, stored.
-  page.select("#r-tpl", "error-rate");
-  page.wait("/must stay below 4%/.test(document.getElementById('r-out').textContent)", 30000, "the rule builder's preview");
-  page.expect("#r-out", {"Error rate of Payment Gateway must stay below 4%.", "rules/payment-gateway-error-rate", "Read as: error_rate < 4%",
-                         "Breaks 1 statement(s) definitely; within the bound: 2.", "Error rate of Payment Gateway is 5% in US.", "Within the bound"});
-  page.fill("#r-metric", "");
-  page.wait("/Name the metric/.test(document.getElementById('r-out').textContent)", 10000, "the builder's issue for a missing metric");
-  page.fill("#r-metric", "error rate");
-  page.click("#r-try");
-  page.wait("/rule-payment-gateway-error-rate/.test(document.getElementById('cf-out').textContent)", 60000, "the rule tried on a branch");
-  page.expect("#cf-out", {"Error rate of Payment Gateway must stay below 4%.", "Not clean.", "Introduced violations"});
-  page.select("#r-tpl", "ttft-budget");  // an inference template switches to its workspace
-  page.wait("/200 ms with 10% headroom/.test(document.getElementById('r-out').textContent)", 30000, "the budget template");
-  if (page.value("#wssel") != "inference") fail("the inference template did not switch workspace: " + page.value("#wssel"));
-  page.expect("#r-out", {"Read as: ttft <= 200 ms", "a budget", "The p99 TTFT of Llama Server is 230 ms.", "Rules already on this", "250 ms with 20% headroom"});
-  page.click("#r-add");
-  page.wait("/Rule stored as rules\\/llama-server-p99-ttft/.test(document.getElementById('status').textContent)", 30000, "the rule stored");
-  page.expect("#store", {"rules/llama-server-p99-ttft"});
-  page.expect("#rules", {"The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
-  // The builder's rule as .syn: shown in its preview and followed in the .syn editor (the source it stores), checked on the knowledge.
-  page.expect("#r-out", {"As .syn:", "budget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%", "rules/llama-server-p99-ttft.syn"});
-  if (page.value("#syn-src") != "workspace inference\nbudget p99_TTFT(\"Llama Server\") <= 200 ms headroom 10%\n") fail(".syn editor: " + page.value("#syn-src"));
-  page.click("#syn-check");
-  page.wait("/bound\\(s\\)/.test(document.getElementById('syn-out').textContent)", 30000, "the builder's .syn checked");
-  page.expect("#syn-out", {"Mergeable; 1 bound(s), 1 definite breach(es), 0 possible; 0 what-if(s)", "rules/llama-server-p99-ttft.syn", "in workspace inference",
-                           "line 2 The p99 TTFT budget for Llama Server is 200 ms with 10% headroom."});
-  // Written by hand: a line it cannot read is a problem at its line, and nothing is checked or stored.
-  page.fill("#syn-src", "rule latency(svc) <= 3 ms\n");
-  page.click("#syn-check");
-  page.wait("/nothing was checked/.test(document.getElementById('syn-out').textContent)", 30000, "a .syn problem");
-  page.expect("#syn-out", {"1 problem(s): nothing was checked.", "line 1: unknown entity svc"});
-  if (!page.js("document.getElementById('syn-add').disabled").d) fail(".syn: Add to store is enabled for a program with a problem");
-  // As it is typed (syn.edit, the language server's op): each line's reading and tier, the problem at its token, the caret's
-  // hover and definition, completions (the knowledge's entities among them) that insert; live parity once it reads cleanly.
-  page.fill("#syn-src", "program edit\nentity cs : service \"Checkout Service\"\nrule latency(cs) <= 300 ms\nrule latency(svc) <= 3 ms\n");
-  page.wait("window.__synEdit && window.__synEdit.problems.length === 1 && window.__synEdit.lines === 4", 30000, "the live .syn view");
+  // Read one sentence yourself: a chain read off in the lab branch.
+  page.fill("#lab-in", "A penguin is a bird. Birds are animals.");
+  page.js("window.__lab = null, true");
+  page.click("#lab-run");
+  page.wait("window.__lab", 30000, "the lab's sentence read");
   {
-    const J e = page.js("window.__synEdit");
-    if (e.at("problems").a[0].s != "4:13-16 unknown entity svc: declare it (entity svc \"Name\") or write its name in quotes" || e.at("tiers").at("exact").d != 1 || e.at("ok").d)
-      fail(".syn live view: " + jstr(e));
+    const J l = page.js("window.__lab");
+    std::string g, h;
+    for (auto& x : l.at("gates").a) g += x.s + ";";
+    for (auto& x : l.at("holds").a) h += x.s + ";";
+    if (g.find("penguin is_a bird;") == std::string::npos || g.find("bird is_a animal;") == std::string::npos || h != "penguin is_a animal;") fail("the lab: " + jstr(l));
   }
-  page.expect("#syn-lines", {"Latency of Checkout Service must not exceed 300 ms.", "exact", "unknown entity svc"});
-  page.expect("#syn-sum", {"1 statement(s): 1 exact, 0 typed", "1 problem(s)"});
-  if (page.count("#syn-lines li.bad u") != 1 || page.js("document.querySelector('#syn-lines li.bad u').textContent").s != "svc") fail(".syn live view: the problem's token is not marked");
-  page.js("(() => { const t = document.getElementById('syn-src'); t.focus(); const i = t.value.indexOf('(cs)') + 2; t.setSelectionRange(i, i); t.dispatchEvent(new MouseEvent('click')); })()");
-  page.wait("window.__synEdit && /entity/.test(window.__synEdit.hover || '')", 30000, "the hover at the caret");
+  page.expect("#lab-out", {"GATE f", "penguin is_a bird", "HOLDS f", "penguin is_a animal"});
+  // A conflict: the denial the geometry contradicts, reported.
   {
-    const J e = page.js("window.__synEdit");
-    if (e.at("hover").s.find("**entity** `cs` \"Checkout Service\" : service") != 0 || e.at("definition").at("line").d != 2 || e.at("definition").at("from").d != 7) fail(".syn hover: " + jstr(e));
+    const J c = page.js("window.__conflict");
+    if (c.at("conflicts").a.size() != 1 || c.at("conflicts").a[0].at("a").s != "whale not is_a animal" || c.at("conflicts").a[0].at("b").s != "whale is_a animal") fail("the conflict: " + jstr(c));
+    page.expect("#conf-out", {"whale not is_a animal", "HOLDS f", "CONFLICT f"});
   }
-  page.expect("#syn-at", {"entity cs \"Checkout Service\" : service", "→ line 2"});
-  page.click("#syn-def");
-  page.wait("document.getElementById('syn-src').selectionStart === document.getElementById('syn-src').value.indexOf('cs :')", 30000, "go to the definition");
-  page.fill("#syn-src", "program edit\nentity cs : service \"Checkout Service\"\nrule latency(");
-  page.wait("window.__synEdit && (window.__synEdit.completions || []).includes('cs')", 30000, "completions at the caret");
+  // Reads: ask and path on the example, each derived fact with the stored gates it was read through; a name it does not hold.
+  page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what dog, pet, mammal, animal", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
+  page.expect("#path-out", {"Montmartre \xE2\x86\x92 Europe", "Montmartre located_in Europe", "via Montmartre located_in Paris"});
+  page.fill("#ask-name", "Marie Curie");
+  page.click("#ask-go");
+  page.expect("#ask-out", {"Marie Curie born_in Warsaw", "Marie Curie born_in Poland", "Marie Curie born_in Europe"});
+  page.fill("#ask-name", "unicorn");
+  page.click("#ask-go");
+  page.expect("#ask-out", {"holds no wire named \xE2\x80\x9Cunicorn\xE2\x80\x9D"});
+  // The store: one .synprog per branch, each with its digest.
   {
-    const J e = page.js("window.__synEdit");
-    bool ledger = false;
-    for (const J& c : e.at("completions").a) ledger |= c.s == "\"Ledger DB\"";
-    if (!ledger) fail(".syn completions name the knowledge's entities: " + jstr(e.at("completions")));
+    const J b = page.js("window.__branches");
+    std::string names;
+    for (auto& x : b.a) { names += x.at("name").s + " "; if (x.at("digest").s.size() != 64) fail("branch " + jstr(x)); }
+    if (names.find("main ") != 0 || names.find("conflict ") == std::string::npos || names.find("lab ") == std::string::npos) fail("the branches: " + names);
+    page.expect("#store-branches", {"main", "conflict", "lab"});
   }
-  page.js("[...document.querySelectorAll('#syn-at [data-comp]')].find(b => b.textContent === 'cs').click()");
-  page.wait("document.getElementById('syn-src').value.endsWith('rule latency(cs')", 30000, "a completion inserted");
-  page.js("window.__synParity = null");
-  page.fill("#syn-src", "rule latency(\"Checkout Service\") <= 300 ms\nask impact(\"Ledger DB\").*.entity\nexpect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n");
-  page.wait("window.__synParity", 60000, "live parity");
+
+  // Try it: text read into the branch yours; again under the same name, a version of that document: the program grows, and the
+  // new version names the digest of the one before.
+  page.click("#try-add");
+  page.wait("window.__try && window.__try.result", 30000, "the text read into yours");
+  const J t1 = page.js("window.__try");
   {
-    const J s = page.js("window.__synParity");
-    if (s.at("error").t == 's' || !s.at("agree").d || s.at("differ").d != 0 || s.at("compared").d != 4 || s.at("ran").a.size() != 2 || s.at("ran").a[1].s != "qpu" ||
-        s.at("unavailable").a.size() != 1 || s.at("unavailable").a[0].s != "webgpu" || s.at("passed").d != 1)
-      fail(".syn live parity: " + jstr(s));
+    const double text = page.js("new TextEncoder().encode(document.getElementById('try-text').value).length").d;
+    const J& q = t1.at("info");
+    if (q.at("text_bytes").d != text || q.at("previous").s != std::string(64, '0') || q.at("bytes").d > 4096 || q.at("derived").d < 1 || t1.at("result").at("bytes").d != text)
+      fail("the text read: " + jstr(t1));
   }
-  printf("# syn live: syn.edit %.1f ms; parity (classical, qpu) %s ms\n", page.js("window.__synEdit.ms").d, jstr(page.js("window.__synParity.ms")).c_str());
-  page.expect("#syn-parity", {"Parity", "the strategies agree", "4 line(s) compared", "webgpu: the GPU's decision tables are not installed", "Classical", "QPU", "WebGPU"});
-  // src/reason.syn: its kernels and relations as the engine compiles them; a program that overrides the edge kernel, checked
-  // under every strategy (the QPU runs the program's circuit; WebGPU's tables are the built-in kernels').
-  page.click("#rs-lib");
-  page.wait("window.__reasonSyn", 30000, "src/reason.syn's declarations");
+  page.expect("#try-sum", {"the branch yours", "budget: max(text / 1000, 4 KiB)", "read off the geometry"});
+  page.fill("#try-ask-name", "Copernicus");
+  page.click("#try-ask-go");
+  page.expect("#try-ask-out", {"Copernicus born_in Torun", "Copernicus born_in Europe", "derived"});
+  page.fill("#try-text", "Copernicus died in Frombork. Frombork is located in Poland.");
+  page.js("window.__try = null, true");
+  page.click("#try-add");
+  page.wait("window.__try && window.__try.result", 30000, "a second version read into yours");
   {
-    const J r = page.js("window.__reasonSyn");
-    std::string ks;
-    for (const J& k : r.at("kernels").a) ks += (ks.empty() ? "" : " ") + k.s;
-    if (ks != "pair/8/2 classify/12/3 status/4/2 edge/4/2 owner/3/2 delta/7/1 gate/6/1 bound/11/3 cf/8/2" || r.at("relations").a.size() != 13 || r.at("rules").d != 10)
-      fail("src/reason.syn panel: " + jstr(r));
+    const J t2 = page.js("window.__try");
+    const J &a = t1.at("info"), &q = t2.at("info");
+    if (q.at("previous").s != a.at("digest").s || q.at("versions_put").d != 2 || q.at("text_bytes").d != a.at("text_bytes").d + t2.at("result").at("bytes").d || q.at("facts").d <= a.at("facts").d)
+      fail("the second version: " + jstr(q) + " | the first: " + jstr(a));
   }
-  page.expect("#rs-list", {"components(depends)", "walkable"});
-  page.click("#rs-check");
-  page.wait("window.__reasonSynCheck", 60000, "a program's own edge kernel checked");
+  // A document streamed in parts of at most 512 bytes, the program written every KiB: each part is read and let go, at most two
+  // parts' text and the one being read are held, and each version names the one before.
   {
-    const J r = page.js("window.__reasonSynCheck");
-    if (r.at("failed").d != 0 || r.at("passed").d != 1 || r.at("issues").d != 0 || jstr(r.at("overrides")) != "[\"kernel edge 2/16\"]" || !r.at("agree").d ||
-        jstr(r.at("ran")) != "[\"classical\",\"qpu\"]" || jstr(r.at("unavailable")) != "[\"webgpu\"]")
-      fail("src/reason.syn override check: " + jstr(r));
+    const J r = page.js("(async () => { let t = ''; for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Window Service ' + i + ' depends on Ledger DB. Rome is located in Italy.\\n\\n'; "
+                        "const before = window.__try.info.text_bytes, r = await window.__read([{ ref: 'notes/ingest.txt', source: new Blob([t]).stream() }], { maxSegment: 512, batch: 2, commitBytes: 1024 }); "
+                        "return { text: t.length, before, r, info: window.__try.info }; })()");
+    const J &x = r.at("r"), &q = r.at("info");
+    if (x.at("error").t == 's' || x.at("parts").d < 5 || x.at("bytes").d != r.at("text").d || x.at("commits").d < 2 || x.at("peak_held").d > (2 + 2) * 512 ||
+        q.at("text_bytes").d != r.at("before").d + r.at("text").d || q.at("bytes").d > std::max(q.at("text_bytes").d / 1000, 4096.0))
+      fail("the streamed document: " + jstr(r));
+    page.expect("#try-progress", {"part(s); the program is now"});
+    printf("# try: %.0f B streamed in %.0f parts (at most %.0f B held), %.0f versions written; the program is %.0f B for %.0f B read\n", x.at("bytes").d, x.at("parts").d, x.at("peak_held").d,
+           x.at("commits").d, q.at("bytes").d, q.at("text_bytes").d);
   }
-  page.expect("#rs-out", {"src/reason.syn with 1 override(s)", "2 of 16 input patterns decide otherwise", "the strategies agree", "the program overrides kernel edge"});
-  // Every one-click hypothesis as a whatif that edits a demo source, with the merge gate's verdict it expects: all hold.
-  page.click("#syn-hyp");
-  page.wait("/expects [0-9]+ passed/.test(document.getElementById('syn-out').textContent)", 60000, "the hypotheses as .syn");
-  page.expect("#syn-out", {"7 what-if(s)", "expects 7 passed, 0 failed.", "cache-ttl-30m", "What-ifs", "Expects"});
-  if (page.value("#syn-src").rfind("program hypotheses\n", 0) != 0) fail(".syn hypotheses: " + page.value("#syn-src").substr(0, 200));
-  page.select("#wssel", "main");
-  page.wait("!/25 statements/.test(document.getElementById('audit').textContent)", 30000, "back to main");
-  // The store shows the branch's meaning program against the text it read (at most a thousandth of it, or 4 KiB), with no text;
-  // its entities (wires, in the order the text first names them); what running it read off its geometry; and what this
-  // session read.
-  page.expect("#store", {"Meaning program of main", "of text read", "gate(s) kept", "maps its wires conformally", "It holds no words of the text and no reference to it",
-                         "Entities, in the order the circuit first uses them", "Read in this session", "demo/arch"});
+  // Stop: a stream that would go on for 64 MiB is stopped after its first pieces; what came before is in the program.
   {
-    const J p = page.js("window.__store.program");
-    if (p.at("format").d != 12 || p.at("profile").s != "synaptic-sketch" || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("text_bytes").d < (double)long_bytes ||
-        p.at("facts").d < 1 || p.at("entities").d < 1 || p.at("documents").d < 1 || p.at("sources").t != 'n' || p.at("conformal_failed").d != 0 || p.at("complete").t != 'b')
-      fail("the store's meaning program: " + jstr(p));
-    printf("# store: the meaning program is %.0f B for %.0f B of text read (%.0f documents, %.0f parts): %.0f facts, %.0f entities\n", p.at("bytes").d, p.at("text_bytes").d,
-           p.at("documents").d, p.at("parts").d, p.at("facts").d, p.at("entities").d);
+    const J r = page.js("(async () => { const before = window.__try.info.text_bytes; let k = 0; const piece = new TextEncoder().encode('Rome is located in Italy. '.repeat(2520) + '\\n\\n'); "
+                        "const src = new ReadableStream({ pull(c) { if (k++ === 3) setTimeout(() => document.getElementById('try-stop').click(), 0); if (k > 1024) c.close(); else return new Promise(res => setTimeout(() => { c.enqueue(piece); res(); }, 5)); } }); "
+                        "const r = await window.__read([{ ref: 'notes/endless.txt', source: src }]); return { r, k, before, after: window.__try && window.__try.info.text_bytes, said: document.getElementById('try-progress').textContent }; })()");
+    if (r.at("r").at("error").s != "stopped" || r.at("k").d >= 1024 || r.at("said").s.find("Stopped: what came before is in the program.") == std::string::npos || !(r.at("after").d > r.at("before").d))
+      fail("stopping a read: " + jstr(r));
   }
-  // Performance diagnostics: the runtime (isolation, build, workers, SIMD) and per-kernel timings; the scale stress preset.
-  page.expect("#diag", {"Cross-origin isolated", "Build", "SIMD", "wasm-simd128", "ingest / parse", "guardrail walk", "conflict scan", "rule check", "audit", "multi-hop walk"});
-  page.click("#stress");
-  page.wait("/dependency cycles/.test(document.getElementById('stressout').textContent)", 120000, "the stress test");
-  page.expect("#stressout", {"90 walks of up to 10 hops reached 900", "30 dependency cycles", "conflict scan", "multi-hop walk"});
-  page.expect("#benchnote", {"1020 entities", "5873 statements"});
-  // The runtime counters: kernels as fused launches whose chunks the caller and the helper actors claim (with workers, some
-  // launches; every chunk run is counted once, by the caller or a helper).
-  page.expect("#perf", {"fused kernel launches", "claimed by helper actors", "helper actors scheduled"});
+  // The program downloaded is the branch's, and opened again it is read and checked whole without storing it; a copy with one
+  // byte changed is refused.
   {
-    const J p = page.js("window.__perf");
-    if (p.t != 'o' || (p.at("chunks").d < p.at("caller_chunks").d || (p.at("workers").d > 0 && p.at("launches").d < 1))) fail("perf counters: " + jstr(p));
+    const J d = page.js("(async () => { const b = await window.__store.on('yours').exportProgram(), i = (await window.__store.on('yours').info()).program; "
+                        "const open = async (bytes, name) => { window.__opened = null; const dt = new DataTransfer(); dt.items.add(new File([bytes], name)); const e = document.getElementById('try-open'); e.files = dt.files; e.dispatchEvent(new Event('change')); "
+                        "for (let t = 0; t < 200 && !window.__opened && !/Refused/.test(document.getElementById('try-sum').textContent); t++) await new Promise(r => setTimeout(r, 50)); return window.__opened; }; "
+                        "const ok = await open(b, 'yours.synprog'); const bad = b.slice(); bad[bad.length - 40] ^= 1; const refused = await open(bad, 'changed.synprog'); "
+                        "return { len: b.length, info: i, ok, refused, said: document.getElementById('try-sum').textContent }; })()");
+    if (d.at("len").d != d.at("info").at("bytes").d || d.at("ok").t != 'o' || d.at("ok").at("info").at("digest").s != d.at("info").at("digest").s || d.at("refused").t == 'o' ||
+        d.at("said").s.find("Refused, nothing of it run: digest mismatch") == std::string::npos)
+      fail("download and open: " + jstr(d));
   }
-  // The meaning program (src/sketch.cpp, src/store.cpp): downloaded as stored, verified, read without storing it, imported back
-  // (nothing added) and a damaged copy refused; its circuits; the store holds only .synprog files. Then the Store panel: ask,
-  // how two entities connect, what a change reaches, conflicts and rule breaks, verify and the circuits; and a program opened
-  // in the QPU section without storing it.
-  page.js("window.__progResult = null; __progCheck().then(r => window.__progResult = r, e => window.__progResult = {error: e.message})");
-  page.wait("window.__progResult", 120000, "the meaning program check");
-  {
-    const J m = page.js("window.__progResult");
-    auto yes = [&](const char* k) { return m.at(k).t == 'b' && m.at(k).d; };
-    bool only = m.at("files").t == 'a' && !m.at("files").a.empty();
-    for (const J& f : m.at("files").a) only = only && f.s.size() > 8 && f.s.compare(f.s.size() - 8, 8, ".synprog") == 0;
-    const std::vector<std::pair<const char*, bool>> checks = {
-        {"no error", m.at("error").t == 'n'}, {"verified", yes("verified")}, {"digest", yes("digest")}, {"read verified", yes("readVerified")},
-        {"damaged refused", m.at("damaged").s.size() > 0}, {"imported back unchanged", yes("unchanged")}, {"same program", yes("same")},
-        {"circuits", m.at("circuits").d == m.at("facts").d && m.at("facts").d > 0}, {"qubits", m.at("qubits").d == m.at("entities").d && m.at("entities").d > 0},
-        {"at most a thousandth or 4 KiB", m.at("bytes").d <= std::max(m.at("text_bytes").d / 1000, 4096.0)}, {"only .synprog files", only}};
-    std::string bad;
-    for (auto& [name, ok] : checks) if (!ok) bad += std::string(bad.empty() ? "" : ", ") + name;
-    if (!bad.empty()) fail("the meaning program (" + bad + "): " + jstr(m));
-    printf("# program: %.0f B, %.0f gates over %.0f entity wires; verified, read back, a damaged copy refused; the store holds %s\n",
-           m.at("bytes").d, m.at("facts").d, m.at("entities").d, jstr(m.at("files")).c_str());
-  }
-  // Ask the first entity the text names (its row's Ask button), how it connects to the first entity it is related to, and what
-  // a change to it reaches.
-  const std::string top = page.js("document.querySelector('#store button.stask').dataset.e").s;
-  page.click("#store button.stask");
-  page.wait("window.__storeAsk", 30000, "asking the meaning program");
-  std::string near;
-  {
-    const J a = page.js("window.__storeAsk");
-    if (!a.at("found").d || a.at("entity").s != top || a.at("facts").a.empty() || a.at("where").t != 'a' || a.at("what").t != 'a' || a.at("related").a.empty())
-      fail("ask the meaning program: " + jstr(a));
-    near = a.at("related").a[0].at("entity").s;
-  }
-  page.expect("#st-out", {top, "fact(s)", "read off the conformal geometry", "no text order", "a stored gate"});
-  page.fill("#st-to", near);
-  page.click("#st-path-btn");
-  page.wait("window.__storePath", 30000, "how two entities connect");
-  if (!page.js("window.__storePath.found").d || page.js("window.__storePath.hops").d != 1) fail("path in the meaning program: " + jstr(page.js("window.__storePath")));
-  page.expect("#st-out", {top, near, "1 hop(s)"});
-  page.click("#st-impact-btn");
-  page.wait("window.__storeImpact", 30000, "what a change reaches");
-  if (page.js("window.__storeImpact.entity").s != top || page.js("window.__storeImpact.max_hops").d != 5 || page.js("window.__storeImpact.nodes").t != 'a')
-    fail("impact in the meaning program: " + jstr(page.js("window.__storeImpact")));
-  page.expect("#st-out", {top, page.js("window.__storeImpact.reached").d > 0 ? "reaches" : "Nothing in the program depends on"});
-  page.click("#st-find-btn");
-  page.wait("window.__storeFindings", 30000, "conflicts and rule breaks");
-  if (page.js("window.__storeFindings.conflicts").t != 'a' || page.js("window.__storeFindings.rule_violations.violations").t != 'a')
-    fail("findings in the meaning program: " + jstr(page.js("window.__storeFindings")));
-  page.expect("#st-out", {"Conflicts (", "Rule breaks ("});
-  page.click("#st-verify");
-  page.wait("window.__storeVerify", 30000, "verifying the meaning program");
-  page.expect("#st-out", {"Verified", "digest", "previous"});
-  page.click("#st-disasm");
-  page.wait("/WIRE e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
-  page.expect("#st-out", {"synaptic-sketch (format 12)", "WIRE e0", "GEOMETRY g0 located_in", "conformal geometry"});
-  if (page.js("/SOURCE |sha1 |ingest chain/.test(document.getElementById('st-out').textContent)").d) fail("the program's circuits name a source");
-  // A program opened in the QPU section (a file input fed the bytes): verified, shown, not stored.
-  page.js("(async () => { const b = await __progExport(), dt = new DataTransfer(); dt.items.add(new File([b], 'opened.synprog')); "
-          "const i = document.getElementById('prog-open'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()");
-  page.wait("/Verified|Refused/.test(document.getElementById('prog-out').textContent)", 30000, "the opened program");
-  page.expect("#prog-out", {"Verified", "opened.synprog", "of text read", "WIRE e0", "GEOMETRY g0", " f0 "});
-  // QPU without WebGPU (this browser runs with --disable-gpu: navigator.gpu has no adapter): the CPU fallback, with its reason.
-  page.wait("window.__gpu", 30000, "the WebGPU probe");
-  if (page.js("window.__gpu.backend").s != "cpu-fallback") fail("QPU backend without a GPU: " + page.js("JSON.stringify(window.__gpu)").s);
-  page.expect("#qpu-diag", {"cpu-fallback", "no WebGPU adapter", "Cross-origin isolated", "SIMD"});
-  // And without navigator.gpu at all (a browser without WebGPU): the same fallback, saying so.
-  const std::string absent = page.js("(async () => { const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'gpu'); "
-                                     "Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined, configurable: true }); "
-                                     "try { const r = await (await import('./qpu.js')).openGPU(); return r.backend + '|' + r.reason; } "
-                                     "finally { if (d) Object.defineProperty(Navigator.prototype, 'gpu', d); } })()").s;
-  if (absent.find("cpu-fallback|navigator.gpu is not available") != 0) fail("QPU without navigator.gpu: " + absent);
-  page.click("#qpu-run");
-  page.wait("window.__qpu", 180000, "the QPU benchmark");
-  {
-    const J q = page.js("window.__qpu");
-    if (q.at("error").t == 's') fail("QPU benchmark: " + q.at("error").s);
-    const J& rows = q.at("rows");
-    if (rows.a.size() != 5) fail("QPU benchmark rows: " + std::to_string(rows.a.size()));
-    for (const J& r : rows.a) {
-      const J& c = r.at("cpu");
-      if (!c.at("pass").at("f64").d || !c.at("pass").at("f32").d || !c.at("exact_params_intact").d || c.at("fused_steps").d >= c.at("raw_gates").d)
-        fail("QPU run out of tolerance or unfused: " + jstr(c));
-    }
-  }
-  page.expect("#qpu-out", {"pow2 phase", "pow2 scale", "program", "Fusion ratio", "max_abs_err f64", "(emulated)", "Exact parameters intact in every run: yes"});
-  page.expect("#qpu-note", {"5 circuits on the CPU (cpu-fallback)", "all within tolerance"});
-  // Reasoning in the QPU space: every pass answers as the classical reasoner, tables decode exactly, findings are stated by the
-  // circuits of the store's meaning program.
-  page.click("#qr-run");
-  page.wait("window.__qreason", 180000, "QPU reasoning");
-  {
-    const J q = page.js("window.__qreason");
-    if (q.at("error").t == 's') fail("QPU reasoning: " + q.at("error").s);
-    if (q.at("backend").s != "cpu-fallback" || !q.at("parity").at("all").d || !q.at("tables_exact").d || !q.at("batches_exact").d || !q.at("guard").d || !q.at("paths").d ||
-        q.at("kernels").d != 9)
-      fail("QPU reasoning: " + jstr(q));
-    // Every circuit cited is verified. A side the meaning program holds no circuit for names no entity (the program holds facts
-    // about entities), or, when the program left gates out to stay within 1/1000 of the text (complete: false), is one of
-    // those. A program that left nothing out holds every other side, and at least one is cited.
-    const J pr = page.js("window.__store.program");
-    const bool whole = pr.at("complete").t == 'b' && pr.at("complete").d != 0;
-    const J& pv = q.at("provenance");
-    if (pv.at("verified").d != pv.at("linked").d || (whole && (!pv.at("held_verified").d || pv.at("linked").d < 1)))
-      fail("QPU reasoning: citations (program complete " + jstr(pr.at("complete")) + "): " + jstr(q));
-    for (auto& x : q.at("unlinked").a) {
-      const std::string why = x.at("unheld").t == 's' ? x.at("unheld").s : "";
-      if (why.rfind("names no entity", 0) != 0 && (whole || why.rfind("left out of main's program", 0) != 0))
-        fail("QPU reasoning: a cited side is not the program's: " + jstr(x));
-    }
-    page.expect("#qr-out", {"cpu-fallback", "Supersession", "Counterfactuals", "Fused steps", "max_abs_err f64", "Findings cited to their sources"});
-    if (pv.at("linked").d >= 1) {
-      page.expect("#qr-out", {"of the meaning program of main"});
-      if (page.js("/source SHA-1|sha1 /.test(document.getElementById('qr-out').textContent)").d) fail("QPU reasoning: a citation of the program names a source SHA-1");
-    }
-    else page.expect("#qr-out", {"left out of main's program"});
-    printf("# qpu reasoning: %.0f sides cited, %.0f circuits of main's program (all verified), %.0f name no entity, %zu not held (program complete %s)\n",
-           pv.at("cited").d, pv.at("linked").d, pv.at("no_entity").d, q.at("unlinked").a.size(), jstr(pr.at("complete")).c_str());
-  }
-  if (page.js("document.getElementById('qr-out').textContent.includes('undefined')").d) fail("QPU reasoning: a citation field is undefined");
-  page.expect("#qr-note", {"10 passes on cpu-fallback", "same answers, within tolerance"});
-  // The pipeline on the CPU fallback: one plan, the classical reasoner's flags on every statement, findings read back from the masks.
-  page.click("#qp-run");
-  page.wait("window.__qpipe", 180000, "QPU pipeline");
-  {
-    const J q = page.js("window.__qpipe");
-    if (q.at("error").t == 's') fail("QPU pipeline: " + q.at("error").s);
-    if (q.at("backend").s != "cpu-fallback" || !q.at("parity").d || !q.at("classical").d || !q.at("decisions").d || !q.at("hash").d || q.at("plan").at("uploads").d != 1 ||
-        q.at("plan").at("readbacks").d != 1 || q.at("plan").at("mid_pipeline_host_syncs").d != 0 || !q.at("provenance").at("all_verified").d || q.at("masks").at("active").d < 1 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d)
-      fail("QPU pipeline: " + jstr(q));
-  }
-  page.expect("#qp-out", {"cpu-fallback", "dispatches", "reasoning_mask", "Parity: classical", "What if", "Conflict lifecycle across commits", "Latency of Checkout Service is 200 ms.", "Findings, decoded from the masks",
-                          "recommended backend"});
-  if (page.js("document.getElementById('qp-out').textContent.includes('undefined')").d) fail("QPU pipeline: a field is undefined");
-  page.expect("#qp-note", {"on cpu-fallback", "identical masks, within tolerance"});
-  // Adaptive parameters: the same masks on fewer amplitudes, each decision traced to its register.
-  page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
-  page.click("#qp-run");
-  page.wait("window.__qpipe", 180000, "QPU pipeline (adaptive)");
-  {
-    const J q = page.js("window.__qpipe");
-    const J& a = q.at("adaptive");
-    if (q.at("error").t == 's' || !q.at("parity").d || !q.at("classical").d || a.t != 'o' || !a.at("enabled").d || a.at("lanes").d < 1 ||
-        a.at("amplitudes").at("adaptive").d > a.at("amplitudes").at("fixed").d || a.at("trace_count").d < 2 * a.at("lanes").d || a.at("traces").a.empty())
-      fail("QPU pipeline (adaptive): " + jstr(q));
-  }
-  page.expect("#qp-out", {"Adaptive parameters", "register widths n_eff", "traces, digest", "resolution", "far from every boundary"});
-  page.js("document.getElementById('qp-adaptive').checked = false");
-  engine_test(page);
-  menu_test(page);
-  // Ingest into the store: a document streamed part by part (parts of at most 512 bytes, the program written every KiB of text):
-  // each part analysed, its facts added to the branch's meaning program and let go. The program grows by exactly the text read
-  // and stays within a thousandth of it, or 4 KiB; at most two parts' text and the one being read are held at once.
-  {
-    const double before = page.js("window.__store.program.text_bytes").d;
-    const std::string go = "window.__ingestDone = null; { let t = ''; for (let i = 0; i < 40; i++) t += 'Part ' + i + '. Ingest Service depends on Ledger DB. "
-                           "Latency of Ingest Service must not exceed 300 ms.\\n\\n'; window.__ingestText = t.length; __ingest([{ref: 'notes/ingest.txt', source: new Blob([t]).stream()}], "
-                           "{maxSegment: 512, batch: 2, commitBytes: 1024}).then(r => window.__ingestDone = r || {error: document.getElementById('ingest-out').textContent}); }";
-    page.js(go);
-    page.wait("window.__ingestDone", 120000, "the ingest");
-    const J r = page.js("window.__ingestDone");
-    const double text = page.js("window.__ingestText").d, parts = r.at("parts").d;
-    const J& p = r.at("program");
-    if (r.at("error").t != 'n' || r.at("documents").d != 1 || parts < 5 || r.at("bytes").d != text || r.at("commits").d < 2 || r.at("peak_held").d > (2 + 2) * 512 ||
-        p.at("text_bytes").d != before + text || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("previous").s == std::string(64, '0'))
-      fail("ingest: " + jstr(r));
-    page.expect("#ingest-out", {"Ingested 1 document", "part(s)", "version(s) of the program written", "The meaning program of main is now", "Ask it in"});
-    printf("# ingest: %.0f B of text in %.0f parts (at most %.0f B held), %.0f versions of the program written; it is now %.0f B for %.0f B of text read\n",
-           text, parts, r.at("peak_held").d, r.at("commits").d, p.at("bytes").d, p.at("text_bytes").d);
-  }
-  // The store outlives the page: reloaded, it opens the same files (on disk in OPFS when the page is cross-origin isolated and so
-  // threaded, else in IndexedDB) and shows the same meaning program. This session's reasoner starts empty: it keeps nothing.
-  {
-    const bool iso = page.js("crossOriginIsolated").d != 0;
-    const std::string where = iso ? "on disk in this browser (OPFS)" : "IndexedDB";
-    const J before = page.js("window.__store.program");
-    page.go(url);
-    page.wait_engine("document.body.dataset.engine === 'ready'");
-    page.wait("window.__store && window.__store.program", 60000, "the stored program after a reload");
-    const J after = page.js("window.__store.program");
-    if (after.at("digest").s != before.at("digest").s || after.at("text_bytes").d != before.at("text_bytes").d) fail("after a reload: " + jstr(after) + " | before: " + jstr(before));
-    page.expect("#store", {where, "Meaning program of main"});
-    page.expect("#diag", {"Storage", where});
-    if (!page.js("document.getElementById('storage').hidden").d) fail("the page shows a storage note: " + page.text("#storage"));
-    if (!page.js("document.getElementById('oldstore').hidden").d) fail("the page shows the old store notice");
-    printf("# storage: %s; the store outlives a reload\n", where.c_str());
-  }
+  const size_t streamed = fineweb_test(page);
+  // Start over: the branch is gone from the store.
+  page.click("#try-clear");
+  page.wait("!window.__branches.some(b => b.name === 'yours')", 30000, "the branch yours deleted");
+  layout_test(page);
+
   // Bounded memory in wasm (where size_t is 32 bits): an engine of the test's own, in memory, ingests a document part by part,
   // writing its program every KiB: each version holds the digest of the one before, and at most (2 + 2) parts' text is held.
   {
@@ -1123,238 +646,42 @@ void page_test(Browser& br, const std::string& url) {
       fail("bounded ingest in wasm: " + jstr(w));
     printf("# wasm ingest: %.0f B in %.0f parts, %.0f versions, at most %.0f B held; Ledger DB has %.0f fact(s)\n", r.at("bytes").d, r.at("parts").d, r.at("commits").d, r.at("peak_held").d, w.at("facts").d);
   }
-  // Space: the store's size shows under its listing (store.space), and an ingest stops, as Stop does, before the browser's storage
-  // runs out: with a reserve larger than any disk it stops after its first piece and says why; what came before is stored.
+  // A store kept in this browser outlives the page: meaning.js's persist 'auto' (on disk in OPFS when the page is cross-origin
+  // isolated and so threaded, else IndexedDB), written by an engine of the test's own, reopened after a reload with the same
+  // program; then forgotten.
   {
-    page.wait("window.__space && window.__space.usage > 0", 60000, "the store's size");
-    const J sp = page.js("window.__space");
-    if (sp.at("quota").d < sp.at("usage").d || sp.at("persisted").t == 'n') fail("space: " + jstr(sp));
-    page.expect("#space", {"Storage: the store takes", "more"});
-    page.js("window.__ingestDone = null; __ingest([{ref: 'notes/space.txt', source: ['Space Service depends on Ledger DB.\\n'.repeat(50), "
-            "'Space Service must not exceed 300 ms.\\n'.repeat(50), 'Space Service is owned by Team Ops.\\n'.repeat(50)]}], "
-            "{maxSegment: 512, commitBytes: 1024, reserve: 1e18}).then(r => window.__ingestDone = r || {stopped: document.getElementById('ingest-out').textContent})");
-    page.wait("window.__ingestDone", 120000, "the ingest stopped for space");
-    const J st = page.js("window.__ingestDone");
-    if (st.at("stopped").t != 's' || st.at("stopped").s.find("Stopped before this browser's storage ran out") == std::string::npos) fail("ingest stopped for space: " + jstr(st));
-    printf("# space: the store takes %.1f MB of %.0f MB allowed; an ingest stops before space runs out\n", sp.at("usage").d / 1e6, sp.at("quota").d / 1e6);
+    const std::string open = "(async () => { const m = await __loadMeaning(), s = await m.openStore({ persist: 'auto', path: '/persist-test' }); ";
+    const J a = page.js(open + "const r = await s.put('p/doc', 'Gdansk is located in Poland. Poland is located in Europe.'); const i = (await s.info()).program; await s.close(); return { saved: s.saved, note: s.note, digest: i.digest, text: i.text_bytes }; })()");
+    const bool iso = page.js("crossOriginIsolated").d != 0;
+    if (a.at("saved").s != (iso ? "opfs" : "idb")) fail("the store was not kept " + std::string(iso ? "in OPFS" : "in IndexedDB") + ": " + jstr(a));
+    page.go(url);
+    page.wait_engine();
+    const J b = page.js(open + "const i = (await s.info()).program, v = await s.verify(), q = await s.ask('Gdansk'); await s.close(); return { digest: i.digest, text: i.text_bytes, ok: v.ok, facts: q.facts_total }; })()");
+    if (b.at("digest").s != a.at("digest").s || b.at("text").d != a.at("text").d || !b.at("ok").d || b.at("facts").d < 2) fail("after a reload: " + jstr(b) + " | before: " + jstr(a));
+    page.js("import('./meaning.js').then(m => m.forgetStorage('/persist-test')).then(() => true)");
+    printf("# storage: %s; a store kept by meaning.js outlives a reload\n", iso ? "on disk in this browser (OPFS)" : "IndexedDB");
   }
+  page.wait("window.__example", 60000, "the example after the reload");
+  const std::string digest = page.js("window.__example.info.digest").s;
   if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
   page.close();
-
-  // A wrong golden answer is shown as a disagreement: what the golden answer wanted that is missing, and what is extra. The page
-  // is intercepted on its way in (the network, not the service worker) and its golden results pass through the fault above.
-  Page bad(br);
-  bool faulted = false;
-  br.call("Network.enable", "{}", bad.session);
-  br.call("Network.setBypassServiceWorker", "{\"bypass\":true}", bad.session);
-  br.call("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\",\"resourceType\":\"Document\",\"requestStage\":\"Response\"}]}", bad.session);
-  auto prev = br.on_event;
-  br.on_event = [&](const J& m) {
-    if (m.at("method").s == "Fetch.requestPaused" && m.at("sessionId").s == bad.session) {
-      const J& p = m.at("params");
-      const std::string id = jquote(p.at("requestId").s);
-      J body = br.call("Fetch.getResponseBody", "{\"requestId\":" + id + "}", bad.session);
-      std::string html = body.at("base64Encoded").d ? b64dec(body.at("body").s) : body.at("body").s;
-      const std::string call = "reason('golden')";
-      size_t at = html.find(call), head = html.find("<head>");
-      if (at != std::string::npos && html.find(call, at + 1) == std::string::npos && head != std::string::npos) {
-        html.replace(at, call.size(), "__goldenFault(" + call + ")");
-        html.insert(head + 6, FAULT);
-        faulted = true;
-      }
-      std::string headers = "[";
-      for (auto& h : p.at("responseHeaders").a) {
-        std::string n = h.at("name").s, l = n;
-        std::transform(l.begin(), l.end(), l.begin(), ::tolower);
-        if (l == "content-length" || l == "content-encoding") continue;
-        headers += (headers.size() > 1 ? "," : "") + std::string("{\"name\":") + jquote(n) + ",\"value\":" + jquote(h.at("value").s) + "}";
-      }
-      const int code = p.at("responseStatusCode").t == 'd' ? (int)p.at("responseStatusCode").d : 200;
-      br.send("Fetch.fulfillRequest", "{\"requestId\":" + id + ",\"responseCode\":" + std::to_string(code) + ",\"responseHeaders\":" + headers + "],\"body\":" + jquote(b64enc(html)) + "}", bad.session);
-    }
-    if (prev) prev(m);
-  };
-  bad.go(url);
-  bad.wait_engine("document.body.dataset.engine === 'ready'");
-  if (!faulted) fail("the page no longer calls reason('golden') once in a <head>ed document: the fault was not injected");
-  bad.click("#goldrun");
-  bad.wait("/answers agree/.test(document.getElementById('golden').textContent)", 60000, "the golden set");
-  bad.check("#goldfail", true);
-  const std::string failed = bad.text("#golden");
-  for (const std::string& w : std::vector<std::string>{std::to_string(cases - 1) + "/" + std::to_string(cases) + " answers agree with the golden set", std::string("What does a change to Ledger DB affect?"),
-                              std::string("missing: Retention Policy"), std::string("extra: Archive Job"), std::string("\xE2\x9C\x97")})
-    if (failed.find(w) == std::string::npos) fail("golden mismatch lacks " + w + ": " + brief(failed, 600));
-  if (bad.count("#golden details.gcase") != 1) fail("failures only shows more than the failing case");
-  br.on_event = prev;
-  bad.close();
-  if (!br.errors.empty()) fail("page errors: " + br.errors[0]);
+  printf("# page: %zu B of FineWeb-Edu streamed in the page\n", streamed);
   printf("page e2e passed\n");
+  return digest;
 }
 
-// WebGPU parity: in a browser with WebGPU (SwiftShader when there is no GPU), the QPU benchmark runs every circuit on the GPU,
-// unfused and fused, and each result must match the CPU's f64 reference within the f32 tolerance (1e-5), the page starting
-// with no error. Where this Chromium offers no adapter the check is reported as skipped (MEANING_REQUIRE_WEBGPU=1 fails it).
-// The engine mode (Reasoning, Ask & query, What if): Parity answers byte for byte as the classical reasoner, with one upload
-// and one readback per plan; QPU Space selects over the device's masks; every hypothesis runs in one plan. Back to Classical.
-void engine_test(Page& page) {
-  auto status = [&](const char* view, const char* mode) {
-    page.wait(std::string("window.__engine.") + view + " && window.__engine." + view + ".mode === '" + mode + "'", 120000, std::string("the engine status of ") + view);
-    return page.js(std::string("window.__engine.") + view);
-  };
-  auto verified = [&](const J& s, const char* what) {
-    const J& p = s.at("pipeline");
-    if (s.at("error").t == 's' || !s.at("match").d || p.at("uploads_per_plan").d != 1 || p.at("readbacks_per_plan").d != 1 || p.at("per_pass_readbacks").d != 0 ||
-        p.at("mid_pipeline_host_syncs").d != 0 || !p.at("masks_identical").d || !p.at("decisions_exact").d || !p.at("lifecycle_identical").d || !p.at("gates_agree").d ||
-        s.at("backend").s != "cpu-fallback")
-      fail(std::string("engine ") + what + ": " + jstr(s));
-  };
-  page.js("window.__setEngine('parity')");
-  {
-    const J s = status("reason", "parity");
-    verified(s, "reasoning (parity)");
-    if (!s.at("byte_for_byte").d || s.at("compared").d < 8 || s.at("identical").d != s.at("compared").d || !s.at("citations").at("identical").d || s.at("pipeline").at("plans").d != 1)
-      fail("engine reasoning (parity): " + jstr(s));
-  }
-  page.expect("#s-reason .engstat", {"parity", "cpu-fallback", "byte for byte", "1 upload, 1 readback, 0 per pass", "verified"});
-  page.js("document.getElementById('q').value = 'What depends on Ledger DB?'; document.getElementById('ask').click()");
-  page.wait("window.__engine.ask && window.__engine.ask.per_op && window.__engine.ask.per_op.some(o => o.op === 'ask')", 60000, "Ask in parity");
-  {
-    const J s = page.js("window.__engine.ask");
-    verified(s, "ask (parity)");
-    if (!s.at("byte_for_byte").d) fail("engine ask (parity): " + jstr(s));
-  }
-  // QPU Space: a select's reach walk and confidence threshold read off the device's masks.
-  page.js("window.__setEngine('qpu')");
-  status("reason", "qpu");
-  page.js("document.getElementById('selq').value = JSON.stringify({ reachable_from: { entity: 'Ledger DB', direction: 'in', max_hops: 3 }, effective_confidence_below: 0.9 }); "
-          "document.getElementById('selrun').click()");
-  page.wait("window.__engine.ask.mode === 'qpu' && window.__engine.ask.per_op.some(o => o.op === 'select' && o.masked)", 60000, "a select on the masks");
-  {
-    const J s = page.js("window.__engine.ask");
-    verified(s, "select (qpu)");
-    if (s.at("masked").at("reach_walks").d < 1 || s.at("masked").at("below_device").d < 1) fail("engine select (qpu): not on the masks: " + jstr(s));
-  }
-  page.expect("#selout", {"statement(s)", "reachable from Ledger DB"});
-  page.expect("#s-ask .engstat", {"QPU space", "masks", "verified"});
-  // Every hypothesis in one plan, in parity.
-  page.js("window.__setEngine('parity')");
-  status("reason", "parity");
-  page.click("#cf-all");
-  page.wait("/hypotheses/.test(document.getElementById('cf-out').textContent) && window.__engine.cf && window.__engine.cf.mode === 'parity'", 120000, "every hypothesis at once");
-  {
-    const J s = page.js("window.__engine.cf");
-    verified(s, "every hypothesis (parity)");
-    const double n = page.js("document.querySelectorAll('#presets button.preset').length").d;
-    if (!s.at("byte_for_byte").d || s.at("pipeline").at("plans").d != 1 || s.at("pipeline").at("branches").d != n || s.at("branches").a.size() != (size_t)n) fail("engine hypotheses (parity): " + jstr(s));
-  }
-  page.expect("#cf-out", {"in one plan", "1 upload, 1 readback", "blocked", "clean"});
-  // Adaptive parameters in a session: the same bytes on fewer amplitudes, traced.
-  page.js("window.__engine.reason = null; window.__setEngine('parity', true)");
-  {
-    const J s = status("reason", "parity");
-    verified(s, "reasoning (parity, adaptive)");
-    const J& a = s.at("adaptive");
-    if (!s.at("byte_for_byte").d || a.t != 'o' || a.at("lanes").d < 1 || a.at("amplitudes").at("adaptive").d > a.at("amplitudes").at("fixed").d || a.at("traces").d < 1)
-      fail("engine reasoning (parity, adaptive): " + jstr(s));
-  }
-  page.expect("#s-reason .engstat", {"Adaptive parameters", "coarse", "traces"});
-  page.js("window.__setEngine('classical', false)");
-  status("reason", "classical");
-  printf("engine modes: parity, QPU space and every hypothesis in one plan verified\n");
-}
-
-void gpu_test(Browser& br, const std::string& url) {
+// A second browser, of a profile of its own: the same text gives the same program, byte for byte (its digest), and the same
+// gates for every sentence.
+void second_browser_test(Browser& br, const std::string& url, const std::string& digest) {
   Page page(br);
   page.go(url);
   page.wait_engine();
-  page.wait("window.__gpu", 30000, "the WebGPU probe");
-  const J g = page.js("window.__gpu");
-  if (g.at("backend").s != "webgpu") {
-    const char* req = getenv("MEANING_REQUIRE_WEBGPU");
-    if (req && *req == '1') fail("no WebGPU: " + g.at("reason").s);
-    printf("# webgpu: not available in this Chromium (%s): parity not checked\n", g.at("reason").s.c_str());
-    page.close();
-    return;
-  }
-  const J& a = g.at("adapter");
-  printf("# webgpu: adapter %s %s%s\n", a.at("vendor").s.c_str(), a.at("architecture").s.c_str(), a.at("fallback").d ? " (fallback)" : "");
-  page.expect("#qpu-diag", {"webgpu", "Cross-origin isolated"});
-  page.click("#qpu-run");
-  page.wait("window.__qpu", 300000, "the QPU benchmark on WebGPU");
-  const J q = page.js("window.__qpu");
-  if (q.at("error").t == 's') fail("QPU on WebGPU: " + q.at("error").s);
-  for (const J& r : q.at("rows").a) {
-    const J &gf = r.at("gpu"), &gu = r.at("gpuUnfused"), &c = r.at("cpu");
-    if (gf.t != 'o' || gu.t != 'o') fail("no GPU result: " + jstr(r));
-    for (const J* x : {&gf, &gu})
-      if (x->at("pass").t != 'b' || !x->at("pass").d || x->at("max_abs_err").at("vs_reference").d > 1e-5) fail("GPU out of tolerance: " + jstr(*x));
-    printf("#   %-14s batch %2.0f: %3.0f gates, %3.0f fused / %3.0f unfused steps; GPU fused %.2f ms, unfused %.2f ms; CPU fused %.2f ms; GPU max_abs_err %.1e (vs f32 emulation %.1e)\n",
-           c.at("circuit").s.c_str(), c.at("batch").d, c.at("raw_gates").d, gf.at("steps").d, gu.at("steps").d, gf.at("ms").d, gu.at("ms").d, c.at("ms").at("fused").d,
-           gf.at("max_abs_err").at("vs_reference").d, gf.at("max_abs_err").at("vs_f32_emulation").d);
-  }
-  page.expect("#qpu-out", {"GPU fused ms", "(GPU)"});
-  page.expect("#qpu-note", {"5 circuits on WebGPU and the CPU", "all within tolerance"});
-  // Reasoning on the GPU: each kernel's table and the live batches run in WGSL, checked and installed; then every pass reads the GPU's tables.
-  page.click("#qr-run");
-  page.wait("window.__qreason", 300000, "QPU reasoning on WebGPU");
-  {
-    const J q = page.js("window.__qreason");
-    if (q.at("error").t == 's') fail("QPU reasoning on WebGPU: " + q.at("error").s);
-    for (const J& c : q.at("gpu").a)
-      if (!c.at("pass").d || c.at("reason").at("mismatches").d > 0 || (c.at("reason").at("installed").t == 'b' && !c.at("reason").at("installed").d)) fail("QPU reasoning kernel on WebGPU: " + jstr(c));
-    if (q.at("backend").s != "webgpu" || !q.at("parity").at("all").d) fail("QPU reasoning on WebGPU: " + jstr(q));
-    printf("#   reasoning: %zu GPU kernel runs checked; parity %.0f/%.0f passes on the GPU's tables\n", q.at("gpu").a.size(), q.at("parity").at("passes_agree").d, q.at("parity").at("passes").d);
-  }
-  page.expect("#qr-note", {"10 passes on webgpu", "same answers, within tolerance"});
-  // The pipeline on the GPU: one upload, one submit, one readback; identical masks and work words to the CPU fallback's run of
-  // the same bytes; a resident re-run uploads nothing; verify mode's amplitudes and the fusion check within 1e-5. Over the demo,
-  // so the plan carries the whole program: every statement's lanes, the what-if and the conflict lifecycle across commits.
-  page.click("#demo");
-  page.wait("document.getElementById('status').textContent === 'Demo sources stored.'", 60000, "the demo sources (WebGPU)");
-  page.click("#qp-run");
-  page.wait("window.__qpipe", 300000, "QPU pipeline on WebGPU");
-  {
-    const J q = page.js("window.__qpipe");
-    if (q.at("error").t == 's') fail("QPU pipeline on WebGPU: " + q.at("error").s);
-    const J& g = q.at("gpu");
-    if (q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || !q.at("hash").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
-        g.at("uploads").d != 1 || g.at("readbacks").d != 1 || g.at("submits").d != 1 || g.at("map_async").d != 1 || !g.at("resident").at("hit").d || g.at("resident").at("uploads").d != 0 ||
-        g.at("resident").at("readbacks").d != 1 || !g.at("resident").at("identical").d || !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !g.at("verify").at("identical").d ||
-        q.at("plan").at("statements").d < 40 || q.at("plan").at("compute_passes").d != 4 || q.at("lifecycle").t != 'b' || !q.at("lifecycle").d || !q.at("decisions").d)
-      fail("QPU pipeline on WebGPU: " + jstr(q));
-    for (const J& x : g.at("sweep").a) if (!x.at("exact").d) fail("QPU pipeline sweep on WebGPU: " + jstr(x));
-    printf("#   pipeline: %.0f statements, %.0f dispatches in %.0f compute passes, 1 upload, 1 readback; masks, rows and lifecycle identical to the CPU fallback; resident re-run uploads %.0f; GPU amplitudes vs CPU %.1e\n",
-           q.at("plan").at("statements").d, q.at("plan").at("dispatches").d, g.at("compute_passes").d, g.at("resident").at("uploads").d, g.at("verify").at("amps").d);
-    for (const J& x : g.at("sweep").a) printf("#   sweep %7.0f amplitudes: CPU %.2f ms, GPU %.2f ms\n", x.at("amps").d, x.at("cpu").d, x.at("gpu").d);
-  }
-  page.expect("#qp-note", {"on webgpu", "identical masks, within tolerance"});
-  // The adaptive plan on WebGPU: its register widths and fused (cos^2) rotations give the CPU fallback's words.
-  page.js("window.__qpipe = null; document.getElementById('qp-adaptive').checked = true");
-  page.click("#qp-run");
-  page.wait("window.__qpipe", 300000, "QPU pipeline on WebGPU (adaptive)");
-  {
-    const J q = page.js("window.__qpipe");
-    const J& g = q.at("gpu");
-    if (q.at("error").t == 's' || q.at("backend").s != "webgpu" || !q.at("parity").d || !q.at("classical").d || g.t != 'o' || !g.at("cpu_identical").d || g.at("words_differ").d != 0 ||
-        !g.at("verify").at("fusion").d || !(g.at("verify").at("amps").d <= 1e-5) || !q.at("adaptive").at("enabled").d)
-      fail("QPU pipeline on WebGPU (adaptive): " + jstr(q));
-    printf("#   adaptive: %.0f lanes, amplitudes %.0f -> %.0f; WebGPU words identical to the CPU fallback\n", q.at("adaptive").at("lanes").d,
-           q.at("adaptive").at("amplitudes").at("fixed").d, q.at("adaptive").at("amplitudes").at("adaptive").d);
-  }
-  page.js("document.getElementById('qp-adaptive').checked = false");
-  // The .syn editor's live parity on WebGPU: the program's questions and checks answered under classical, QPU and the GPU's
-  // decision tables agree, line by line.
-  page.js("window.__synParity = null");
-  page.fill("#syn-src", "rule latency(\"Checkout Service\") <= 300 ms\nask impact(\"Ledger DB\").*.entity\nexpect impact(\"Ledger DB\").*.entity has [\"Checkout Service\"]\n");
-  page.wait("window.__synParity", 120000, "live parity on WebGPU");
-  {
-    const J s = page.js("window.__synParity");
-    if (s.at("error").t == 's' || !s.at("agree").d || s.at("ran").a.size() != 3 || s.at("ran").a[2].s != "webgpu" || !s.at("unavailable").a.empty()) fail(".syn live parity on WebGPU: " + jstr(s));
-    printf("#   .syn live parity: classical, qpu and webgpu agree on %.0f line(s), %s ms\n", s.at("compared").d, jstr(s.at("ms")).c_str());
-  }
-  if (!br.errors.empty()) fail("page errors (WebGPU): " + br.errors[0]);
+  page.wait("window.__done", 120000, "the page");
+  const std::string d = page.js("window.__example.info.digest").s;
+  if (d != digest) fail("the example's program in a second browser: " + d + ", in the first " + digest);
+  if (!br.errors.empty()) fail("page errors (second browser): " + br.errors[0]);
   page.close();
-  printf("webgpu parity passed\n");
+  printf("# second browser: the same example program, digest %s\n", d.substr(0, 16).c_str());
 }
 
 int run_suite(Browser& br, const std::string& url, const std::string& digests) {
@@ -1407,11 +734,10 @@ int main(int argc, char** argv) {
     Browser br;
     br.launch();
     if (mode == "page") {
-      page_test(br, url ? target : server.url());
-      Browser gbr;  // a second browser with WebGPU on
-      gbr.webgpu = true;
-      gbr.launch();
-      gpu_test(gbr, url ? target : server.url());
+      const std::string digest = page_test(br, url ? target : server.url());
+      Browser second;  // a second browser, of a profile of its own
+      second.launch();
+      second_browser_test(second, url ? target : server.url(), digest);
       return 0;
     }
     std::string digests;

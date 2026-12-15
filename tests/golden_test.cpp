@@ -81,16 +81,18 @@ TEST("golden: a wrong golden answer is caught, with what is missing and what is 
   OK(!v.ok); EQ(v.missing, "['Retention Policy']"); OK(includes(v.extra, "Checkout Service"), js(v.extra));
   reason_impl("reset", "");
 }
-TEST("golden: the page offers the set: it loads the demo sources and the results from the engine") {
+TEST("golden: the page shows the engine's meaning program and keeps no golden set or reasoner of its own") {
   FILE* f = fopen("index.html", "rb");
-  if (!f) return;  // run where there is no page: the page test checks the panel
+  if (!f) return;  // run where there is no page: the page test checks it in the browser
   std::string html; char b[65536]; size_t k;
   while ((k = fread(b, 1, sizeof b, f)) > 0) html.append(b, k);
   fclose(f);
-  OK(contains(html, "reason('golden'"), "the page runs the golden op");
-  OK(contains(html, "reason('demo')"), "the page stores the demo sources");
-  OK(contains(html, "id=\"golden\""));
-  OK(!contains(html, "golden.js"), "no JavaScript golden set");
+  // what it shows is read from the program the engine builds and runs: the store's own reads, through meaning.js
+  OK(contains(html, "from './meaning.js'"), "the page loads the engine through meaning.js");
+  OK(contains(html, ".disasm()") && contains(html, ".ask(") && contains(html, ".path(") && contains(html, ".exportProgram()"), "the page reads the program with the store's own reads");
+  OK(contains(html, "persist: null"), "the page's store lives in memory: nothing it is given is kept");
+  // the golden set is the engine's (above); the page has none, in JavaScript or otherwise
+  OK(!contains(html, "golden.js") && !contains(html, "reason('golden'") && !contains(html, "reason('demo')"), "no golden set or demo in the page");
 }
 
 }  // namespace golden_test
