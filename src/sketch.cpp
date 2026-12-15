@@ -1329,7 +1329,9 @@ template <class Slot, class Key> bool prose_statement(const pr::Fact& f, St& s, 
   static const uint32_t hyp = vocab_code("hypothetical"), no = vocab_code("not");
   // the names as names (clean_name): a name that is only marks, a pronoun or an owner's word gives no statement
   const std::string sn = clean_name(f.s.name), on = f.o.kind == pr::A_NAME ? clean_name(f.o.name) : std::string();
-  if (!named(sn) || (f.o.kind == pr::A_NAME && !named(on))) return false;
+  // the prose reader's names are its own noun phrases: a letter is enough ("B12", "M81"); a pronoun or an owner's phrase is none
+  auto letter = [](const std::string& x) { for (unsigned char c : x) if (isalpha(c) || c >= 0xC0) return true; return false; };
+  if (!letter(sn) || (f.o.kind == pr::A_NAME && !letter(on))) return false;
   auto nm = [&](const pr::Arg& a) { return slot(&a == &f.s ? sn : on, a.kind_name ? kind_type() : T_ENTITY); };  // one individual, or a kind
   uint32_t pred = vocab_code(pr::rel_name(f.rel));
   if (!pred) return false;
