@@ -1,47 +1,55 @@
 // The meaning program: a corpus's meaning in a thousandth of its bytes, as one .synprog of QPU circuits (format 12, profile 3
 // "synaptic-sketch"), compiled ahead so a reader loads it and runs it. It is a text circuit in the manner of DisCoCirc
 // (Coecke 2019; Laakkonen, Meichanetzidis and Coecke 2024): every entity the text names is a wire, every relation the text
-// states between two of them is a gate on their two wires, and the gates follow one another in the order the text states
-// them. Nothing in it is learned or counted: a gate is fixed by its relation's code and the reader's flags, never by data.
+// states between two of them is a gate on their two wires. The circuit is stored in an order of its own (structural: by
+// relation and names), not the text's. Nothing in it is learned or counted: a gate is fixed by its relation's code, never by data.
+//
+// Grammar is not meaning. The readers use grammar to read: word order, voice ("designed" / "was designed by"), number
+// ("poodles"), determiners ("the", "a"), capital letters, which verb or phrase the text chose ("is a type of" / "is a"). Then
+// they forget it. What reaches the program is the meaning only: the relation, its two names, negation, whether it is stated
+// as possible ("may"), figures, dates. A name carries no word class (no proper noun or common noun: an entity, or the type
+// the analyzer says it is: a service, a person); a gate carries no mark of how it was worded; a figure keeps its attribute,
+// not the word the text named it with ("uptime" is availability). So the same facts said with other words give the same gates.
 //
 // What it keeps. Two deterministic readers feed it. The prose reader (src/prose.cpp) reads each sentence as facts: a relation
-// between two names (is_a, part_of, located_in, capital_of, born_in, ...), negated or hedged as the sentence says, a definite
-// description ("the king") marked as one, a taxonomy ("X is a type of Y") marked as a kind's statement, what "includes",
-// "belongs to" or "owns" names marked as weak. The analyzer reads each statement as a typed fact: its section, modality,
-// negation, status, confidence, the entities it names, every figure it states (value, unit, comparator, attribute, statistic),
-// its relations, scope, people, standards, budget, trade-off and evidence. Every closed value is a code of the engine's
+// between two names (is_a, part_of, member_of, located_in, capital_of, born_in, owns, ...), negated or hedged as the sentence
+// says ("X includes Y" and "Y belongs to X": Y is among X, member_of, since the words do not say whether as a kind, a part or
+// a member; "X owns Y": a possession). The analyzer reads each statement as a typed fact: its section, modality, negation,
+// status, confidence, the entities it names, every figure it states (value, unit, comparator, attribute, statistic), its
+// relations, scope, people, standards, budget, trade-off and evidence. Every closed value is a code of the engine's
 // compiled-in vocabulary (kVocab, units()); entities, regions, clients, dates, workspaces and standards are names. No text is
 // kept: no words, no word codes, no sentence or wording hashes.
 //
 // Identity, not frequency. Two statements with the same fields are one gate: a statement read again is the gate already held
-// (it keeps its place in the order read, and the versions that state it); nothing is counted. Memory is bounded: the writer holds
-// at most a fixed number of gates (more as more text is read, up to a ceiling); past twice that it keeps the ones that go
-// first in the program's order and lets the others go. The program's order is structural and fixed: by tier (the prose
-// reader's relations, then the analyzer's relations and figures, then its other typed facts, then mentions), then by how the
-// gate joins the circuit (first a relation whose subject or object is an end of another gate of the same conformal space,
-// then one that shares a wire with another gate, then an island: each "is another gate there", never "how many"), then by
-// identity (the fact's 64-bit key, which no count or frequency enters). As many as fit in the text's bytes / ratio (1000 by
-// default; never under 4 KiB) are written, in the order the text states them. A plain relation that the geometry of the
-// gates before it in the program's order already gives is not written: running the program gives it back.
+// (it keeps the versions that state it); nothing is counted. Memory is bounded: the writer holds at most a fixed number of
+// gates (more as more text is read, up to a ceiling); past twice that it keeps the ones that go first in the program's order
+// and lets the others go. The program's order is structural and fixed: by tier (the prose reader's relations, then the
+// analyzer's relations and figures, then its other typed facts, then mentions), then by how the gate joins the circuit
+// (first a relation whose subject or object is an end of another gate of the same conformal space, then one that shares a
+// wire with another gate, then an island: each "is another gate there", never "how many"), then by identity (the fact's
+// 64-bit key, which no count or frequency enters). As many as fit in the text's bytes / ratio (1000 by default; never under
+// 4 KiB) are written, relation gates first, by relation, object and subject. A plain relation that another path of the
+// geometry already gives is not written: running the program gives it back.
 //
 // Expansion, by conformal maps. Each relation that has a conformal meaning (kGateDefs, written in the geometry column) is a
-// map in conformal geometric algebra: the object's wire carries a ball (a CGA dual sphere c + e0 + (c^2 - r^2)/2 einf) in one
-// of two spaces (PLACE, KIND), and the gate applies a fixed versor to it, a translator by half the parent's radius along an
-// axis of the subject's own and a dilator by 1/4, T·D, taking the object's ball onto a ball inside it (the subject's region:
-// a proper name in PLACE, a kind in KIND) or onto a point in it (a mark: a person born in a place, a thing found in one).
-// The versor is fixed by the relation's code, never by data; coordinates are exact dyadic integers (units of 2^-58, inner
-// products in 128 bits). Running the program (run_program) applies the gates in the order the text states them and reads
-// what holds off the geometry: x relates to every ball its ball or point lies in, tested by the conformal inner product
+// map in conformal geometric algebra: the object's wire carries balls (CGA dual spheres c + e0 + (c^2 - r^2)/2 einf) in one
+// of two spaces (PLACE, KIND), and the gate applies a fixed versor to each, a translator by half the parent's radius along an
+// axis of the subject's own and a dilator by 1/4, T·D, taking the object's ball onto a ball inside it (located_in, capital_of,
+// is_a: one of the subject's balls, one for every container on every path) or onto a point in it (part_of, born_in, died_in,
+// lives_in, found_in: a mark). The relation alone decides which, never how the text said it. The versor is fixed by the
+// relation's code, never by data; coordinates are exact dyadic integers (units of 2^-58, inner products in 128 bits). Running
+// the program (run_program) builds the geometry from the whole set of gates, in an order fixed by the names and the gates'
+// identities, so any order of the gates builds the same balls and points; then it reads what holds off the geometry: x
+// relates to every ball its balls or points lie in, tested by the conformal inner product
 // (2 s_a·s_b = r_a^2 + r_b^2 - |c_a - c_b|^2 >= 2 r_a r_b, r_a <= r_b), exact (it holds or it does not: no probability, no
-// threshold). A hedged gate gives a hedged point and what it gives is hedged; a negated, definite or weak gate places
-// nothing, and a negated gate whose positive the geometry gives is a contradiction. Each derived fact keeps the gates it was
-// read through.
+// threshold). A hedged gate gives a hedged point and what it gives is hedged; a negated gate places nothing, and a negated
+// gate whose positive the geometry gives is a contradiction. Each derived fact keeps the gates it was read through.
 //
 // No reference to the source. The program holds the meaning alone: entities' names (its wires), the relations and typed
-// fields between them (its gates), their order, the gates' geometry and the documents' versions. It keeps no offset, length,
-// line or SHA-1 of the text, no hash of its parts: nothing in it points back into the text, and nothing it does needs the
-// text. A reader that has the text and wants a gate's sentence reads the text again with the same readers and finds the
-// statement whose identity is the gate's (the identity is of the names and codes, so it is the same however often read).
+// fields between them (its gates), the gates' geometry and the documents' versions. It keeps no offset, length, line or
+// SHA-1 of the text, no hash of its parts, no order of the text: nothing in it points back into the text, and nothing it does
+// needs the text. A reader that has the text and wants a gate's sentence reads the text again with the same readers and finds
+// the statement whose identity is the gate's (the identity is of the names and codes, so it is the same however often read).
 //
 // Versions. Each document put is a version (a global sequence number, its time, the date it applies from, its context and
 // workspace); a document is named by the first 8 bytes of its ref's SHA-1, never by the ref, so a later version of it, put
@@ -56,19 +64,20 @@
 //            version, the part size, versions put, then the counts of relation gates, typed gates, names, versions,
 //            documents), the previous program's digest (zero for the first), then the columns, each its length then its bytes:
 //              names    names, NUL separated, numbered as the circuit first uses them (its wires), then the versions' labels
-//              types    one byte each: 0 a label, 1 a standard, 2 + the entity type's vocabulary code
-//              facts    per typed gate: its typed fields (put_st), names as indices
+//              types    one byte each: 0 a label, 1 a standard, 2 an entity, 2 + the entity type's vocabulary code (the
+//                       analyzer's: a service, a person, ...); no word class
+//              facts    per typed gate: its typed fields (put_st), names as indices; flags only 1 review, 2 an update, 8 prose
 //              wit      per gate, in circuit order: witnesses (count; each its first version, and its last as a delta from the
 //                       first)
 //              versions per version (in put order): document, sequence (delta), time (zigzag delta), the names of the date it
 //                       applies from, its context and workspace (index + 1, 0 none), its context kind (vocabulary code)
 //              docs     per document: 8 bytes (its ref's SHA-1, first 8), its latest version
-//              circuit  the gates in the order the text states them: per gate its relation (vocabulary code) then its subject
-//                       and object wires (name indices) and a flags byte (1 negated, 2 hedged, 4 definite description, 8 a
-//                       kind's statement, 16 read from "include"); or 0, a typed gate (the next of the facts column)
+//              circuit  the gates in structural order: per gate its relation (vocabulary code) then its subject and object
+//                       wires (name indices) and a flags byte (1 negated, 2 hedged); or 0, a typed gate (the next of the
+//                       facts column)
 //              geometry the gates' conformal meaning (kGateDefs): count; per relation with one, its code, the relation a
-//                       containment gives, its space (1 PLACE, 2 KIND), its role (1 a proper name's ball, 2 a kind's ball,
-//                       3 a point), and whether the ball it is placed in gives that relation (1) or only those beyond (0)
+//                       containment gives, its space (1 PLACE, 2 KIND), its role (1 the subject's balls, 2 a point), and
+//                       whether the ball it is placed in gives that relation (1) or only those beyond (0)
 // The vocabulary and the units are compiled in and never written.
 #include <algorithm>
 #include <cmath>
@@ -131,14 +140,15 @@ const char* const kVocab[] = {
     "versioned", "next version", "new version", "offline",
     // a condition the statement states without naming one of the conditions above
     "condition",
-    // the lexicon's words for measured attributes (src/meaning.cpp attribute_near), where they are not the attribute's name
+    // the lexicon's words for measured attributes (src/meaning.cpp attribute_near): no longer written (a figure keeps its attribute,
+    // not the word the text named it with); kept so that every code after them keeps its number
     "latencies", "response time", "load time", "caching", "cached", "expiry", "expiration", "timeouts", "error rate", "failure rate",
     "errors", "uptime", "retain", "retained", "kept", "keep", "costs", "price", "spend", "ram", "heap", "storage", "disk", "retry",
     "time to first token", "time-to-first-token", "inter-token latency", "tpot", "tokens per second", "tokens/s", "gpu memory",
     "eval score", "score", "accuracy", "pass rate", "win rate", "acceptance rate", "hit rate", "cache hit rate", "context length",
     "context window", "batch size", "budget",
-    // the prose reader's relations (src/prose.cpp kRels; "part_of" and "uses" are above), its two kinds of name, the attributes of
-    // its figures
+    // the prose reader's relations (src/prose.cpp kRels; "part_of", "uses" and "owns" are above), two codes no longer used ("named",
+    // "concept": a name has no word class), the attributes of its figures
     "named", "concept", "is_a", "same_as", "has_part", "member_of", "made_of", "located_in", "capital_of", "seat_of", "borders", "flows_into",
     "lives_in", "found_in", "born_in", "died_in", "born", "died", "child_of", "parent_of", "spouse_of", "leader_of", "founded",
     "wrote", "created", "invented", "discovered", "built", "designed", "developed", "works_for", "studied_at", "won", "defeated",
@@ -268,18 +278,20 @@ std::string hex16(uint64_t k) { char b[20]; snprintf(b, sizeof b, "%016llx", (un
 // A closed value: a vocabulary code (v << 1), or a name (ref << 1 | 1) when the vocabulary has no code for it; 0 is none.
 using Val = uint32_t;
 enum : uint8_t { T_LABEL = 0, T_STANDARD = 1, T_ENTITY = 2 };  // a name's type byte: 2 + the entity type's code for an entity
-// fl: 1 approx, 2 delta, 4 has term; term: the lexicon's word that named the attribute, when it is not the attribute's name
-struct Qt { uint32_t unit = 0; Val about = 0, stat = 0, term = 0; uint8_t cmp = 0, fl = 0; int64_t m = 0; int e = 0; };
+// fl: 1 approx, 2 delta. A figure is its attribute, statistic, unit, comparator and value: not the word the text named the
+// attribute with ("latencies", "response time" and "latency" are one attribute).
+struct Qt { uint32_t unit = 0; Val about = 0, stat = 0; uint8_t cmp = 0, fl = 0; int64_t m = 0; int e = 0; };
 struct Rl { Val pred = 0, mod = 0, neg = 0; uint8_t rev = 0, match = 0, w = 100; uint32_t s = 0, o = 0; };   // match: bits of kMatch
 struct Sc { uint8_t dim = 0, qual = 0; Val v = 0; };  // qual: a cohort the statement qualifies ("returning users": users, qualified)
 struct Ac { uint32_t name = 0; Val role = 0; };
 struct Bg { Val kind = 0, metric = 0, stat = 0; int32_t margin = -1; int32_t qi = -1; };  // margin: percent × 100; qi: its figure
 struct Td { std::vector<Val> opts, affects; Val fid = 0, basis = 0, inter = 0; };
 struct Ev { Val kind = 0, claim = 0; uint32_t name = 0; };  // name: ref + 1, 0 none
-enum : uint8_t { FL_REVIEW = 1, FL_UPD = 2, FL_SKNEG = 4, FL_PROSE = 8, FL_DEF = 16, FL_KIND = 32, FL_WEAK = 64 };  // flags; touch bits are kept apart.
-// FL_PROSE: read by the prose reader. FL_DEF: one of its names is a definite description ("the plant"): true of what the text
-// means there, no premise for a rule. FL_KIND: an is_a said as a taxonomy ("a type of", "a species of"). FL_WEAK: read from "include",
-// which says a kind or a part: no premise for a rule.
+enum : uint8_t { FL_REVIEW = 1, FL_UPD = 2, FL_PROSE = 8 };  // flags; touch bits are kept apart.
+// FL_REVIEW: the analyzer asks for it to be reviewed. FL_UPD: it states a change (what was so is so no longer). FL_PROSE: read
+// by the prose reader. No flag says how the text worded it: a determiner, a word class, the verb or phrase the text chose, how
+// many negation words it used are grammar, the reader's, and none reaches the program.
+constexpr uint8_t kFlags = FL_REVIEW | FL_UPD | FL_PROSE;
 struct St {
   uint8_t sec = 1, flags = 0, touch = 0, conf = 80;  // sec: 0 removed, 1 claim, 2 decision, 3 caveat; touch: bits of kMatch
   Val mod = 0, neg = 0, status = 0, gate = 0;
@@ -329,9 +341,8 @@ template <class N> void put_st(rec::Out& o, const St& s, N&& name) {
   o.u(nn);
   for (size_t i = 0; i < nn; i++) { o.z(s.nums[i].first); o.z(s.nums[i].second); }
   for (auto& q : s.q) {
-    o.u(q.unit); o.b += (char)(q.cmp | (q.fl | (q.term ? 4 : 0)) << 4);
+    o.u(q.unit); o.b += (char)(q.cmp | q.fl << 4);
     put_val(o, q.about, name); put_val(o, q.stat, name);
-    if (q.term) put_val(o, q.term, name);
     o.z(q.m); o.z(q.e);
   }
   for (auto& r : s.r) {
@@ -367,7 +378,7 @@ bool get_st(rec::In& in, St& s) {
   if (h & 32) s.conf = in.byte();
   if (h & 64) {
     const uint64_t f = in.u();
-    if (f >> 10) return in.ok = false;
+    if (f >> 10 || (f & 127 & ~kFlags)) return in.ok = false;
     s.flags = (uint8_t)(f & 127); s.touch = (uint8_t)(f >> 7);
   }
   const uint64_t c = in.u();
@@ -380,9 +391,9 @@ bool get_st(rec::In& in, St& s) {
     Qt q;
     q.unit = (uint32_t)in.u();
     const uint8_t b = in.byte();
+    if (b >> 6) return in.ok = false;
     q.cmp = b & 15; q.fl = (b >> 4) & 3;
     q.about = val(); q.stat = val();
-    if (b & 64) q.term = val();
     q.m = in.z(); q.e = (int)in.z();
     s.q.push_back(q);
   }
@@ -422,7 +433,7 @@ template <class F> void each_name(const St& s, F&& f) {
   v(s.mod); v(s.neg); v(s.status); v(s.gate);
   if (s.vf) f(s.vf - 1);
   for (uint32_t e : s.ents) f(e);
-  for (auto& q : s.q) { v(q.about); v(q.stat); v(q.term); }
+  for (auto& q : s.q) { v(q.about); v(q.stat); }
   for (auto& r : s.r) { v(r.pred); v(r.mod); v(r.neg); f(r.s); f(r.o); }
   for (auto& x : s.sc) v(x.v);
   for (auto& a : s.ac) { f(a.name); v(a.role); }
@@ -438,7 +449,7 @@ template <class F> St remap(const St& s0, F&& f) {
   v(s.mod); v(s.neg); v(s.status); v(s.gate);
   if (s.vf) s.vf = f(s.vf - 1) + 1;
   for (auto& e : s.ents) e = f(e);
-  for (auto& q : s.q) { v(q.about); v(q.stat); v(q.term); }
+  for (auto& q : s.q) { v(q.about); v(q.stat); }
   for (auto& r : s.r) { v(r.pred); v(r.mod); v(r.neg); r.s = f(r.s); r.o = f(r.o); }
   for (auto& x : s.sc) v(x.v);
   for (auto& a : s.ac) { a.name = f(a.name); v(a.role); }
@@ -467,7 +478,7 @@ template <class K> uint64_t st_key(const St& s, K&& key) {
 template <class K> uint64_t skel_key(const St& s0, K&& key) {
   St s = s0;
   const Val ended = (Val)(vocab_code("no_longer") << 1);
-  s.nums.clear(); s.sc.clear(); s.vf = 0; s.flags &= (uint8_t)~(FL_UPD | FL_SKNEG); s.touch = 0;
+  s.nums.clear(); s.sc.clear(); s.vf = 0; s.flags &= (uint8_t)~FL_UPD; s.touch = 0;
   if (s.neg != ended) s.neg = 0;
   for (auto& q : s.q) { q.m = 0; q.e = 0; }  // a figure's value is one of its numbers
   for (auto& r : s.r) if (r.neg != ended) r.neg = 0;
@@ -567,10 +578,14 @@ template <class F> void record_statements(const J& r, NameTab& n, uint64_t& stat
       const Scope scope = scope_of_json(c.at("scope"));
       // The readings of its words, as bits and numbers.
       const Skel k = skeleton(text, scope);
-      if (k.neg) s.flags |= FL_SKNEG;
       if (update_words(text)) s.flags |= FL_UPD;
       s.touch = match_bits(touched_conditions(text));
-      const std::string gw = gate_word(text);
+      // what versions what a loop feeds: a meaning (retrained, nightly, weekly, daily, each release, versioned, offline), not the
+      // word the text used ("fine-tuned", "every release", "next version")
+      std::string gw = gate_word(text);
+      if (gw == "fine-tun") gw = "retrain";
+      else if (gw == "every release") gw = "each release";
+      else if (gw == "next version" || gw == "new version") gw = "versioned";
       if (!gw.empty()) s.gate = val_of(gw, n);
       for (size_t a = 0; a < k.nums.size();) {
         size_t e = k.nums.find(',', a);
@@ -593,15 +608,6 @@ template <class F> void record_statements(const J& r, NameTab& n, uint64_t& stat
         for (uint8_t i = 0; i < 5; i++) if (cm == kCmpStr[i]) q.cmp = i;
         q.about = val_of(x.at("about").s, n);
         q.stat = val_of(x.at("stat").s, n);
-        {  // the lexicon's word that named the attribute, nearest the figure (a closed term: the vocabulary has a code for each)
-          const std::string lo = lower(text), qt = lower(x.at("text").s);
-          const size_t at = qt.empty() ? std::string::npos : lo.find(qt);
-          std::string term;
-          if (attribute_near(lo, at == std::string::npos ? 0 : at, &term) == x.at("about").s && !term.empty() && term != x.at("about").s) {
-            const uint32_t c = vocab_code(term);
-            if (c) q.term = (Val)(c << 1);
-          }
-        }
         q.fl = (uint8_t)((x.at("approx").t == 'b' && x.at("approx").d ? 1 : 0) | (x.at("delta").t == 'b' && x.at("delta").d ? 2 : 0));
         decimal(x.at("value").d, q.m, q.e);
         s.q.push_back(q);
@@ -700,9 +706,10 @@ struct PDoc { std::string key; uint32_t latest = 0; };  // key: 8 bytes
 // containments (x in y, y in x) refused whole, and a containment that another path already gives (x in z when x is in y and
 // y in z) placing nothing (the paths it would add are there already). Whatever order the gates come in, the same balls and
 // points are built, and the same facts are read off them.
-//   role 1: the subject's balls when it is a proper name (a place), else a mark;
-//   role 2: the subject's balls when the statement is a kind's statement ("a type of", "a species of"), else a mark;
-//   role 3: a mark.
+//   role 1 (ball): the subject's balls in the object's;
+//   role 2 (mark): the subject's point in the object's balls.
+// The relation alone decides which: never how the text said it (whether a name was capitalised, a noun had "the" or "a type
+// of", which verb said it). Grammar is the reader's: it reads the relation and is forgotten.
 // conc: the relation a containment gives (capital_of x in y: located_in); direct: whether the ball the subject was placed
 // in gives it too (part_of x in y gives located_in only in the balls y lies in). Not every relation has a geometry: the
 // others are gates on their two wires and nothing more. A negated gate places nothing: the geometry is checked against it.
@@ -713,22 +720,17 @@ struct PDoc { std::string key; uint32_t latest = 0; };  // key: 8 bytes
 // most kMaxBalls balls in a space (its first paths, in the fixed order); a path past either bound is not placed.
 struct GDef { uint32_t rel = 0, conc = 0; uint8_t space = 0, role = 0, direct = 0; };
 enum : uint8_t { SP_PLACE = 1, SP_KIND = 2, SP_N = 3 };
-enum : uint8_t { RO_NAMED = 1, RO_KIND = 2, RO_MARK = 3 };
+enum : uint8_t { RO_BALL = 1, RO_MARK = 2 };
 constexpr int kMaxLevel = 28;
 constexpr size_t kMaxBalls = 64, kMaxNodes = (size_t)1 << 22;
-// Whether an entity type is a proper name's: any entity type but a common noun's (concept).
-bool proper_type(uint8_t t) {
-  static const uint8_t common = (uint8_t)(T_ENTITY + vocab_code("concept"));
-  return t >= T_ENTITY && t != common;
-}
 struct Geo {
   static constexpr uint32_t NONE = UINT32_MAX;
   enum Status : uint8_t { G_NONE = 0, G_REGION, G_MARK, G_SAME, G_CYCLE, G_DEEP };
   struct Node { uint32_t ent = 0, parent = NONE, slot = 0, kids = 0, gate = NONE; uint8_t def = 0; };
   struct Mark { uint32_t ent = 0, node = 0, slot = 0, gate = 0; uint8_t def = 0; bool hedged = false; };
-  // A relation gate to place: its relation, subject and object (wires), flags (a row's), its index (gate), whether its subject
-  // is a proper name, and the identities that fix the order things are placed in (the names' keys, the gate's key).
-  struct In { uint32_t rel = 0, x = 0, y = 0, gate = 0; uint8_t fl = 0; bool named_x = false; uint64_t kx = 0, ky = 0, key = 0; };
+  // A relation gate to place: its relation, subject and object (wires), flags (1 negated, 2 hedged), its index (gate), and the
+  // identities that fix the order things are placed in (the names' keys, the gate's key).
+  struct In { uint32_t rel = 0, x = 0, y = 0, gate = 0; uint8_t fl = 0; uint64_t kx = 0, ky = 0, key = 0; };
   using Vec = std::vector<std::pair<uint32_t, int64_t>>;  // sparse: (axis, value), by axis
   std::vector<GDef> defs;
   std::unordered_map<uint32_t, uint8_t> def_of;  // relation code -> defs index
@@ -794,9 +796,8 @@ struct Geo {
       for (uint32_t i = 0; i < gs.size(); i++) {
         const In& g = gs[i];
         const int d = def(g.rel);
-        if (d < 0 || g.x == g.y || (g.fl & (1 | 4 | 16)) || defs[d].space != sp) continue;
-        const bool hedged = (g.fl & 2) != 0;
-        const bool ball = !hedged && ((defs[d].role == RO_NAMED && g.named_x) || (defs[d].role == RO_KIND && (g.fl & 8)));
+        if (d < 0 || g.x == g.y || (g.fl & 1) || defs[d].space != sp) continue;
+        const bool ball = !(g.fl & 2) && defs[d].role == RO_BALL;
         (ball ? edges : pts).push_back(i);
       }
       std::sort(edges.begin(), edges.end(), gate_less);
@@ -999,7 +1000,10 @@ struct Program {
   std::vector<std::vector<uint32_t>> facts_of;      // name -> facts naming it as an entity, a relation's end or an actor
   std::unordered_map<uint64_t, uint32_t> by_key;    // fact identity -> index
   bool entity(uint32_t i) const { return i < types.size() && types[i] >= T_ENTITY; }
-  std::string type_of(uint32_t i) const { return entity(i) ? vocab(types[i] - T_ENTITY) : types[i] == T_STANDARD ? "standard" : "label"; }
+  std::string type_of(uint32_t i) const {
+    if (!entity(i)) return types[i] == T_STANDARD ? "standard" : "label";
+    return types[i] == T_ENTITY ? "entity" : vocab(types[i] - T_ENTITY);  // "entity": nothing says what kind (no word class)
+  }
   uint64_t name_key_of(uint32_t i) const { return name_key(names[i], types[i]); }
   void index() {
     by_id.clear(); by_key.clear();
@@ -1023,10 +1027,9 @@ struct Program {
 };
 
 // A template row: a fact of the prose reader that is one relation between two names and nothing else, kept as
-// (relation, subject, object, flags) in its relation's group. flags: 1 negated, 2 hedged ("may"), 4 a definite description,
-// 8 a kind's statement, 16 read from "include".
+// (relation, subject, object, flags) in its relation's group. flags: 1 negated, 2 hedged (possible, not stated as so).
 bool is_row(const St& s) {
-  if (s.sec != 1 || (s.flags & ~(FL_DEF | FL_KIND | FL_WEAK)) != FL_PROSE || s.touch || s.conf != 80 || s.neg || s.status || s.gate || s.vf || !s.ents.empty() || !s.nums.empty() || !s.q.empty() ||
+  if (s.sec != 1 || s.flags != FL_PROSE || s.touch || s.conf != 80 || s.neg || s.status || s.gate || s.vf || !s.ents.empty() || !s.nums.empty() || !s.q.empty() ||
       s.r.size() != 1 || !s.sc.empty() || !s.ac.empty() || !s.stds.empty() || s.hb || s.ht || s.he)
     return false;
   if (s.mod && s.mod != (Val)(vocab_code("hypothetical") << 1)) return false;
@@ -1036,7 +1039,7 @@ bool is_row(const St& s) {
 St row_st(Val pred, uint32_t a, uint32_t b, uint8_t fl) {
   St s;
   s.sec = 1;
-  s.flags = FL_PROSE | ((fl & 4) ? FL_DEF : 0) | ((fl & 8) ? FL_KIND : 0) | ((fl & 16) ? FL_WEAK : 0);
+  s.flags = FL_PROSE;
   if (fl & 2) s.mod = (Val)(vocab_code("hypothetical") << 1);
   Rl r;
   r.pred = pred; r.s = a; r.o = b;
@@ -1045,17 +1048,17 @@ St row_st(Val pred, uint32_t a, uint32_t b, uint8_t fl) {
   return s;
 }
 uint8_t row_flags(const St& s) {
-  return (uint8_t)((s.r[0].neg ? 1 : 0) | (s.mod ? 2 : 0) | ((s.flags & FL_DEF) ? 4 : 0) | ((s.flags & FL_KIND) ? 8 : 0) | ((s.flags & FL_WEAK) ? 16 : 0));
+  return (uint8_t)((s.r[0].neg ? 1 : 0) | (s.mod ? 2 : 0));
 }
 
 // The gates' geometry every program carries (written into it, read back and run from it): per relation with a geometric
 // meaning, its space, its role, the relation a containment gives, and whether the ball it was placed in gives it.
 struct GateDefSrc { const char *rel, *conc; uint8_t space, role, direct; };
 const GateDefSrc kGateDefs[] = {
-    {"located_in", "located_in", SP_PLACE, RO_NAMED, 1}, {"capital_of", "located_in", SP_PLACE, RO_NAMED, 1},
+    {"located_in", "located_in", SP_PLACE, RO_BALL, 1},  {"capital_of", "located_in", SP_PLACE, RO_BALL, 1},
     {"part_of", "located_in", SP_PLACE, RO_MARK, 0},     {"born_in", "born_in", SP_PLACE, RO_MARK, 1},
     {"died_in", "died_in", SP_PLACE, RO_MARK, 1},        {"lives_in", "lives_in", SP_PLACE, RO_MARK, 1},
-    {"found_in", "found_in", SP_PLACE, RO_MARK, 1},      {"is_a", "is_a", SP_KIND, RO_KIND, 1}};
+    {"found_in", "found_in", SP_PLACE, RO_MARK, 1},      {"is_a", "is_a", SP_KIND, RO_BALL, 1}};
 std::string put_defs() {
   rec::Out o;
   o.u(sizeof kGateDefs / sizeof kGateDefs[0]);
@@ -1070,7 +1073,7 @@ bool get_defs(const std::string& c, std::vector<GDef>& out) {
   for (uint64_t i = 0; i < n && in.ok; i++) {
     GDef d;
     d.rel = (uint32_t)in.u(); d.conc = (uint32_t)in.u(); d.space = (uint8_t)in.u(); d.role = (uint8_t)in.u(); d.direct = (uint8_t)in.u();
-    if (!d.rel || !d.conc || d.rel >= kVocabN || d.conc >= kVocabN || d.space < SP_PLACE || d.space >= SP_N || d.role < RO_NAMED || d.role > RO_MARK || d.direct > 1 ||
+    if (!d.rel || !d.conc || d.rel >= kVocabN || d.conc >= kVocabN || d.space < SP_PLACE || d.space >= SP_N || d.role < RO_BALL || d.role > RO_MARK || d.direct > 1 ||
         !seen.insert(d.rel).second) return false;
     out.push_back(d);
   }
@@ -1084,9 +1087,7 @@ const std::vector<GDef>& default_defs() {
 std::string def_str(const GDef& d) {
   const std::string r = vocab(d.rel), c = vocab(d.conc);
   const char* sp = d.space == SP_PLACE ? "PLACE" : "KIND";
-  const std::string what = d.role == RO_NAMED ? "the subject's ball in the object's when the subject is a proper name, else its point"
-                         : d.role == RO_KIND ? "the subject's ball in the object's when it is said of a kind, else its point"
-                                             : "the subject's point in the object's ball";
+  const std::string what = d.role == RO_BALL ? "the subject's ball in the object's" : "the subject's point in the object's ball";
   return r + "(x,y) in " + sp + ": " + what + "; x " + c + " every ball it lies in" + (d.direct ? "" : " beyond y's");
 }
 
@@ -1166,7 +1167,7 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
   }
   for (auto& d : p.docs) if (d.latest >= nv) { why = "bad document version"; return false; }
   p.facts.resize(nf);
-  // the circuit: its gates in the order the text states them (a relation gate, or 0 and the next typed gate)
+  // the circuit: its gates in structural order (a relation gate, or 0 and the next typed gate)
   rec::In cc(col[C_CIRCUIT]), fc(col[C_FACTS]);
   uint64_t rows = 0, typed = 0;
   for (size_t f = 0; f < nf; f++) {
@@ -1175,7 +1176,7 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
     if (code) {
       const uint32_t a = (uint32_t)cc.u(), o = (uint32_t)cc.u();
       const uint8_t fl = cc.byte();
-      if (!cc.ok || a >= nn || o >= nn || fl > 31 || ++rows > nr) { why = "bad relation gate"; return false; }
+      if (!cc.ok || a >= nn || o >= nn || fl > 3 || ++rows > nr) { why = "bad relation gate"; return false; }
       p.facts[f].s = row_st((Val)(code << 1), a, o, fl);
       continue;
     }
@@ -1247,13 +1248,13 @@ uint32_t prose_unit(uint8_t u) {
 // date. No word of the sentence is kept: only the names and the schema's codes.
 template <class Slot, class Key> bool prose_statement(const pr::Fact& f, St& s, Slot&& slot, Key&& key) {
   if (f.s.kind != pr::A_NAME || f.s.name.empty()) return false;
-  static const uint32_t named = vocab_code("named"), conc = vocab_code("concept"), hyp = vocab_code("hypothetical"), no = vocab_code("not");
-  auto nm = [&](const pr::Arg& a) { return slot(a.name, (uint8_t)(T_ENTITY + (a.ntype == pr::N_PROPER ? named : conc))); };
+  static const uint32_t hyp = vocab_code("hypothetical"), no = vocab_code("not");
+  auto nm = [&](const pr::Arg& a) { return slot(a.name, T_ENTITY); };  // an entity: no word class
   uint32_t pred = vocab_code(pr::rel_name(f.rel));
   if (!pred) return false;
   s = St();
   s.sec = 1;
-  s.flags = FL_PROSE | ((f.s.def || (f.o.kind == pr::A_NAME && f.o.def)) ? FL_DEF : 0) | (f.kind ? FL_KIND : 0) | (f.weak ? FL_WEAK : 0);
+  s.flags = FL_PROSE;
   if (f.hedged) s.mod = (Val)(hyp << 1);
   if (f.o.kind == pr::A_NAME) {
     if (f.o.name.empty()) return false;
@@ -1358,7 +1359,7 @@ class Sketch {
   void add_doc() { t_.docs++; }
 
   // The program: as many gates as fit in the text's bytes / ratio, in the program's order (by tier, then how the gate joins
-  // the circuit, then identity: see order()), written in the order the text states them. seed: an Ed25519 seed (32 raw
+  // the circuit, then identity: see order()), written in structural order (relation gates by relation, object and subject). seed: an Ed25519 seed (32 raw
   // bytes) to sign it with, or empty. A plain relation that the geometry of the gates before it gives is not written: running
   // the program gives it back.
   std::string write(const std::string& seed = "") {
@@ -1428,12 +1429,12 @@ class Sketch {
     v[s].used = true;
     return s;
   }
-  // A name's slot. An entity is one however it is written ("France", "france" at a sentence's start): it keeps the reading
-  // that goes first by a fixed rule, not the first read: a proper name's before a common noun's, then by type, then by
-  // spelling. So what it is (and whether it holds a ball) does not depend on the order the text says it in.
+  // A name's slot. An entity is one however it is written ("France", "france"): it keeps the reading that goes first by a
+  // fixed rule, not the first read: a type that says what it is (a service, a person) before none, then by type, then by
+  // spelling (bytes: "France" before "france"). No word class: whether the text capitalised it, or put "the" before it, is
+  // grammar, the reader's. So what an entity is does not depend on how or in what order the text said it.
   static bool before(const std::string& a, uint8_t ta, const std::string& b, uint8_t tb) {
-    static const uint8_t common = (uint8_t)(T_ENTITY + vocab_code("concept"));
-    if ((ta == common) != (tb == common)) return tb == common;
+    if ((ta == T_ENTITY) != (tb == T_ENTITY)) return tb == T_ENTITY;
     return ta != tb ? ta < tb : a < b;
   }
   uint32_t slot(const std::string& s, uint8_t type) {
@@ -1682,7 +1683,7 @@ class Sketch {
       const uint8_t fl = row_flags(s);
       if (fl && !(fl & 1)) flagged.insert(ends(s.r[0].pred >> 1, s.r[0].s, s.r[0].o));
       Geo::In g;
-      g.rel = s.r[0].pred >> 1; g.x = s.r[0].s; g.y = s.r[0].o; g.gate = (uint32_t)j; g.fl = fl; g.named_x = proper_type(names_[g.x].type);
+      g.rel = s.r[0].pred >> 1; g.x = s.r[0].s; g.y = s.r[0].o; g.gate = (uint32_t)j; g.fl = fl;
       g.kx = names_[g.x].key; g.ky = names_[g.y].key; g.key = facts_[i].key;
       at[j] = (uint32_t)gs.size();
       gs.push_back(g);
@@ -1821,7 +1822,7 @@ void run_program(Program& p) {
       if (!is_row(s)) continue;
       const Rl& r = s.r[0];
       Geo::In g;
-      g.rel = r.pred >> 1; g.x = r.s; g.y = r.o; g.gate = f; g.fl = row_flags(s); g.named_x = proper_type(p.types[r.s]);
+      g.rel = r.pred >> 1; g.x = r.s; g.y = r.o; g.gate = f; g.fl = row_flags(s);
       g.kx = nk[r.s]; g.ky = nk[r.o]; g.key = p.facts[f].key;
       gs.push_back(g);
     }
@@ -2100,7 +2101,7 @@ std::string names_json(const Program& p, const std::vector<uint32_t>& es) {
   for (uint32_t e : es) o += (o.empty() ? "" : ",") + jquote(p.names[e]);
   return "[" + o + "]";
 }
-// What the program holds about an entity: the gates on its wire in the order the text states them (at most `limit`), what
+// What the program holds about an entity: the gates on its wire in the circuit's order (at most `limit`), what
 // the geometry gives about it (at most `limit`), where it lies (in PLACE and in KIND: the balls holding its ball, innermost
 // first), what lies in its ball, and the entities its gates connect it to (in the order they first do).
 std::string ask(const Program& p, const std::string& name, size_t limit) {
@@ -2193,7 +2194,7 @@ std::string coord_str(int64_t v) {
   snprintf(b, sizeof b, "%.17g", std::ldexp((double)v, -58));
   return b;
 }
-// The program as a circuit, for reading: its wires, its gates in the order the text states them (each with the versor it
+// The program as a circuit, for reading: its wires, its gates in the circuit's order (each with the versor it
 // applied when run, or what it is), the gates' geometry, and what running it read off the geometry.
 std::string disasm(const Program& p) {
   std::string o = "; synaptic-sketch (format " + std::to_string(kVersion) + "): " + std::to_string(p.wire) + " bytes for " + std::to_string(p.t.bytes) + " bytes of text in " +
@@ -2250,9 +2251,6 @@ std::string disasm(const Program& p) {
       const uint8_t fl = row_flags(f.s);
       if (fl & 1) o += " not";
       if (fl & 2) o += " may";
-      if (fl & 4) o += " definite";
-      if (fl & 8) o += " kind";
-      if (fl & 16) o += " weak";
       auto v = versor.find((uint32_t)i);
       if (v != versor.end()) o += v->second;
       else if (i < p.placed.size() && p.placed[i] >= Geo::G_SAME) o += std::string("  ") + kStatus[p.placed[i] % 6];
@@ -2271,14 +2269,14 @@ std::string disasm(const Program& p) {
 }
 // ---------------------------------------------------------------- expanding a program into the reasoner's knowledge
 // A statement's features as the reasoner reads them without text (Feat): its skeleton (the typed key, 48 bits), its numbers,
-// whether its wording negates, what it is about (its figures' attributes, units and statistics, its predicates, its budget's
+// whether it is negated, what it is about (its figures' attributes, units and statistics, its predicates, its budget's
 // metric, and its entities' names' words: each as the hash of that word, as the reasoner hashes words it is asked about), whether it
-// states a number, says it updates one, the conditions it touches and the word that versions what it feeds.
+// states a number, says it updates one, the conditions it touches and what versions what it feeds.
 std::shared_ptr<const Feat> feat_of(const std::vector<std::string>& names, const St& s, uint64_t skel) {
   auto fp = std::make_shared<Feat>();
   fp->sk.key = hex16(skel).substr(0, kHashHex);
   for (auto& n : s.nums) fp->sk.nums += (fp->sk.nums.empty() ? "" : ",") + written_str(n.first, n.second);
-  fp->sk.neg = (s.flags & FL_SKNEG) != 0;
+  fp->sk.neg = s.neg != 0;  // its polarity: the meaning (not, never, no longer), not a count of negation words
   if (!s.ents.empty() || !s.r.empty()) {
     std::set<std::string> toks;
     auto tok = [&](const std::string& t) {
@@ -2288,7 +2286,6 @@ std::shared_ptr<const Feat> feat_of(const std::vector<std::string>& names, const
     };
     for (auto& q : s.q) {
       tok(val_str(names, q.about)); tok(unit_name(q.unit)); tok(val_str(names, q.stat));
-      if (q.term) for (auto& w : words(val_str(names, q.term))) toks.insert(w);
     }
     for (auto& r : s.r) tok(val_str(names, r.pred));
     if (s.hb) tok(val_str(names, s.b.metric));
@@ -2400,7 +2397,7 @@ void expand(const Program& p, KB& kb, const Refs& refs, bool prose = false) {
     r.ctx_kind = ver.kind ? vocab(ver.kind) : "";
     r.workspace = ver.ws ? p.names[ver.ws - 1] : "";
     auto& fs = at[v];
-    // in the order the text states them (the circuit's) when this version is where they were first read, else after those
+    // in the circuit's order when this version is where they were first read, else after those
     std::stable_sort(fs.begin(), fs.end(), [&](uint32_t a, uint32_t b) {
       const bool ia = p.ver_of(p.facts[a]) == v, ib = p.ver_of(p.facts[b]) == v;
       if (ia != ib) return ia;

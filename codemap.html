@@ -209,7 +209,7 @@ using State = std::map&lt;std::string, Item&gt;;</code></pre>
   <div class="scroll"><div class="strip" id="seg"></div></div>
   <h3>Body · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L642">Writer</a></h3>
   <div class="scroll"><div class="strip" id="body"></div></div>
-  <p style="margin-top:14px">The store (<code>store.cpp</code>) holds no synaptic program: since 3.0 it is a directory of meaning programs, one <code>&lt;branch&gt;.synprog</code> per branch (format 11, profile synaptic-sketch, <code>sketch.cpp</code>): a text circuit, its entities as wires and the facts read as gates on them in the order the text states them, each relation gate a conformal map that running the program applies, reading what holds off the balls and points it places, and the SHA-1 of the source it was read from, no text, in a thousandth of the text's bytes. The format above (1 to 7) is read from files.</p>
+  <p style="margin-top:14px">The store (<code>store.cpp</code>) holds no synaptic program: since 3.0 it is a directory of meaning programs, one <code>&lt;branch&gt;.synprog</code> per branch (format 12, profile synaptic-sketch, <code>sketch.cpp</code>): the meaning alone as a circuit, its entities as wires and the facts read as gates on them in an order of their own, each relation gate a conformal map that running the program applies (in any order, to the same balls and points, on every path), reading what holds off the geometry; no text, no grammar and no reference to the source, in a thousandth of the text's bytes. The format above (1 to 7) is read from files.</p>
  </div>
 </section>
 
@@ -370,7 +370,7 @@ const F = [
  ['formats.cpp', 1666, 'Tables, JSON, logs and diffs lowered to statements; the .syn parser, use reason and override, each problem at the token at fault.'],
  ['reason.syn', 170, 'The reasoner\'s nine decision kernels, and its passes as relations and rules. reason.cpp includes it as src/reason_syn.h.', 2],
  ['reason.cpp', 6162, 'The reasoner: knowledge base, src/reason.syn\'s library and decide, the passes from its rules, conflicts, guardrails, impact, audit, question answering.', 2],
- ['golden.cpp', 1238, 'The demo knowledge base the tests and the page reason over.'],
+ ['golden.cpp', 1262, 'The demo knowledge base the tests and the page reason over.'],
  ['synlang.cpp', 1844, '.syn programs on the knowledge: syn.compile, syn.check (under each strategy, line by line, with a program\'s own library), syn.query, syn.edit, syn.emit.', 2],
  ['record.cpp', 490, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
  ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
@@ -382,10 +382,10 @@ const F = [
  ['synaptic.cpp', 9299, 'The .synprog compiler, wire codec (formats 1 to 7), reader, VM, assembly and serving.', 1],
  ['stream.cpp', 434, 'Streaming ingest in bounded memory.'],
  ['image.cpp', 507, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
- ['prose.cpp', 1445, 'The prose reader: each sentence read as relations between names (is_a, part_of, located_in, born_in, ...), negated, hedged, definite or a kind\'s statement; no words kept.'],
- ['sketch.cpp', 2528, 'The meaning program (format 11): a text circuit, entities as wires and the text\'s relations as gates in the order it states them; each gate a conformal map (a versor T·D in conformal geometric algebra) placing a ball or a point, run on read to read what holds off the geometry by the conformal inner product; the session source\'s SHA-1, a thousandth of the text; ask, path, impact, findings, merge, locate.', 1, 'main'],
- ['store.cpp', 686, 'The store: one .synprog meaning program per branch, written atomically; streaming put and ingest, branches, merge, import and export, signatures.', 1, 'main'],
- ['cli.cpp', 1044, 'meaning-cli: the store and the reasoner from a shell; syn compile, check and query, and syn lsp, a language server over syn.edit.'],
+ ['prose.cpp', 1433, 'The prose reader: each sentence read as relations between names (is_a, part_of, member_of, located_in, born_in, owns, ...), negated or hedged; it uses grammar to read and hands on the meaning only (no word class, no wording marks); no words kept.'],
+ ['sketch.cpp', 2595, 'The meaning program (format 12): the meaning alone as a circuit, entities as wires and relations as gates in structural order; each gate a conformal map (a versor T·D in conformal geometric algebra) placing balls on every path or a point, by the relation alone, the same in any order; run on read to read what holds off the geometry by the conformal inner product; no reference to the source, no grammar, a thousandth of the text; ask, path, impact, findings, merge.', 1, 'main'],
+ ['store.cpp', 698, 'The store: one .synprog meaning program per branch, written atomically; streaming put and ingest, branches, merge, import and export, signatures.', 1, 'main'],
+ ['cli.cpp', 998, 'meaning-cli: the store and the reasoner from a shell; syn compile, check and query, and syn lsp, a language server over syn.edit.'],
 ];
 const fmax = Math.max(...F.map(f => f[1]));
 document.getElementById('flist').innerHTML = F.map(([n, l, d, hot, ref]) =>

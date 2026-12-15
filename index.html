@@ -406,7 +406,7 @@ expect impact("Ledger DB").*.entity has ["Checkout Service"]
 <li><b>Download</b> saves the program (<code>.synprog</code>); <b>Import</b> adds one to this branch, from another browser or from <code>meaning-cli</code>. <b>Verify</b> checks it whole.</li>
 <li><b>Reset store</b> deletes this browser’s store.</li>
 </ol>
-<details class="about"><summary>How it works</summary><p>Each branch is one file, <code>&lt;branch&gt;.synprog</code>: a meaning program. Stored text is read part by part and let go: each sentence is read as relations between names (is_a, part_of, located_in, capital_of, born_in, …) and each statement as its typed fields (claims, decisions and caveats, their entities, figures, rules, relations, scope and modality). The program is the text as a circuit: each entity is a wire, each fact a gate on its wires, in the order the text states them; a fact read again is the same gate, and nothing is counted. When the program is run, its gates act on their wires as conformal maps: a gate such as “x located_in y” or “x is a type of y” takes y’s ball onto a smaller ball inside it (a dilation by ¼ and a translation along an axis of its own) and makes that x’s ball, or puts x as a point there. What the text says by a chain of gates is then read off the geometry: x lies in z exactly when x’s ball or point lies in z’s, which one exact test, the conformal inner product, decides; so “Paris located_in France” and “France located_in Europe” give “Paris located_in Europe”, and a negated gate the geometry contradicts is reported as a conflict. It takes at most a thousandth of the text’s bytes (up to 4 KiB whatever the text); what does not fit is left out by a fixed order (tier, how a gate joins the circuit, identity), never by how often it was read. It holds no words of the text: only the entities’ names, and each fact’s source as the SHA-1 of the text that was read, with the offset, length and line in it. Asking it loads and runs it: an entity’s gates in the order the text states them, where it lies, what it is and what lies in it; what a change reaches, conflicts and rule breaks come from the reasoner run on the program’s facts.</p>
+<details class="about"><summary>How it works</summary><p>Each branch is one file, <code>&lt;branch&gt;.synprog</code>: a meaning program. Stored text is read part by part and let go: each sentence is read as relations between names (is_a, part_of, located_in, capital_of, born_in, …) and each statement as its typed fields (claims, decisions and caveats, their entities, figures, rules, relations, scope and modality). Grammar is the reader’s: word order, voice, “the” or “a”, a capital letter, which verb or phrase the text chose are used to read a sentence into a relation between names, then forgotten; the program holds the meaning only. The program is the meaning as a circuit: each entity is a wire, each fact a gate on its wires, stored in an order of its own (by relation and names), not the text’s; a fact read again is the same gate, and nothing is counted. When the program is run, its gates act on their wires as conformal maps: a gate such as “x located_in y” or “x is_a y” takes y’s ball onto a smaller ball inside it (a dilation by ¼ and a translation along an axis of its own) and makes that one of x’s balls, one for every container on every path; a gate such as “x born_in y” puts x as a point in each of y’s balls. The relation alone decides which, never how the text said it. Whatever order the gates are run in, the same balls and points are built. What the text says by a chain of gates is then read off the geometry: x lies in z exactly when x’s ball or point lies in z’s, which one exact test, the conformal inner product, decides; so “Paris located_in France” and “France located_in Europe” give “Paris located_in Europe”, and a negated gate the geometry contradicts is reported as a conflict. It takes at most a thousandth of the text’s bytes (up to 4 KiB whatever the text); what does not fit is left out by a fixed order (tier, how a gate joins the circuit, identity), never by how often it was read. It holds no words of the text and no reference to it: only the entities’ names and what the text states about them; no SHA-1, offset, line or order of the text. Asking it loads and runs it: an entity’s gates, where it lies on every path, what it is and what lies in it; what a change reaches, conflicts and rule breaks come from the reasoner run on the program’s facts.</p>
 <p>Each version ends with a SHA-256 digest of every byte before it, holds the digest of the version before it, and can be signed (Ed25519), so a changed byte is caught. It is kept in this browser’s own storage: as files on disk in its origin private file system (OPFS) when the page runs threaded, otherwise in IndexedDB.</p></details>
 <div id="store"></div>
 <div class="row"><input id="st-ask" placeholder="entity, e.g. Checkout Service" style="max-width:16em"><button id="st-ask-btn" disabled>Ask</button><input id="st-to" placeholder="another entity, for how they connect" style="max-width:16em"><button id="st-path-btn" disabled>How they connect</button><button id="st-impact-btn" disabled>What a change reaches</button><button id="st-find-btn" disabled>Conflicts and rule breaks</button></div>
@@ -500,11 +500,11 @@ const wording = new Map();
 const fnv = s => { let h = 1469598103934665603n; for (const b of new TextEncoder().encode(s)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n); return h.toString(16).padStart(16, '0'); };
 const learn = rec => { for (const k of ['claims', 'decisions', 'caveats', 'removed']) for (const c of rec[k] || []) if (c.claim) wording.set('#' + fnv(c.claim).slice(0, 12), c.claim); return rec; };
 const say = s => String(s).replace(/#([0-9a-f]{12})(?:[0-9a-f]{4})?(?![0-9a-f])/g, (t, h) => wording.get('#' + h) ?? t);
-// A finding's citation: the circuit of the store's meaning program that states it (its entities' qubits and the SHA-1 of the
-// source part it was read from), else the demo's register of its source at its version.
+// A finding's citation: the circuit of the store's meaning program that states it (its entities' qubits; the program holds no
+// reference to the text), else the demo's register of its source at its version.
 const citeHtml = x => {
   const at = `@ ${esc(String(x.commit_sha).slice(0, 8))}`, r = x.register, yes = b => b ? '<span class="ok">✓</span>' : '<span class="warn">✗</span>';
-  if (r && r.program) return `circuit ${esc(r.register_id)} of the meaning program of ${esc(r.program)} (blade ${esc(r.blade)}), ${esc(x.source_id)}, source SHA-1 ${esc(r.source_sha1.slice(0, 12))}` +
+  if (r && r.program) return `circuit ${esc(r.register_id)} of the meaning program of ${esc(r.program)} (blade ${esc(r.blade)}), ${esc(x.source_id)}` +
     (r.bounds.length ? ', bound ' + r.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(r.verified)}`;
   if (r) return `register ${esc(r.register_id)} ${at}, ${esc(x.source_id)} line ${r.line}, offset ${r.offset}+${r.length}` +
     (r.bounds.length ? ', bound ' + r.bounds.map(b => esc(b.comparator + ' ' + b.value + ' ' + b.unit)).join('; ') : '') + ` ${yes(r.verified)}`;
@@ -1096,12 +1096,12 @@ async function showStore() {
   await showReason();
   showEvolution();
 }
-// A fact as the program holds it: its typed statement (kind, modality, polarity, entities, predicate, figure) and its source
-// (the SHA-1 of the text an ingest read, and the line in it); or, read off the geometry, the gates it was read through.
+// A fact as the program holds it: its typed statement (kind, modality, polarity, entities, predicate, figure), a stored gate
+// (and what it placed when run); or, read off the geometry, the gates it was read through. No reference to the text.
 const factHtml = f => f.derived ? `${esc(f.statement)} <small>read off the conformal geometry, through ${f.via.length} gate(s)</small>` :
-  `${esc(f.statement)} <small>${f.placed ? `${esc(f.placed)} · ` : ''}source <code>${esc(f.source_sha1.slice(0, 12))}</code>${f.line ? ` line ${f.line}` : ''}</small>`;
-// A statement in the reasoner's answer on the program: its typed line and where it was read (the part's line).
-const stmtHtml = s => !s ? '' : `${esc(s.text)}${s.provenance && s.provenance.line ? ` <small>line ${s.provenance.line}</small>` : ''}`;
+  `${esc(f.statement)} <small>a stored gate${f.placed ? ` · ${esc(f.placed)}` : ''}</small>`;
+// A statement in the reasoner's answer on the program: its typed line.
+const stmtHtml = s => !s ? '' : esc(s.text);
 const storeOut = html => { $('st-out').innerHTML = html; };
 async function storeAsk() {
   const name = $('st-ask').value.trim();
@@ -1109,7 +1109,7 @@ async function storeAsk() {
   try {
     const a = window.__storeAsk = await store.ask(name, { limit: 20 });
     storeOut(!a.found ? `<p><small>The program holds nothing about ${esc(name)}.</small></p>` :
-      `<p><b>${esc(a.entity)}</b> <small>(${esc(a.type)}): ${a.facts_total} fact(s), ${a.derived} of them read off the conformal geometry; its gates in the order the text states them</small></p>` +
+      `<p><b>${esc(a.entity)}</b> <small>(${esc(a.type)}): ${a.facts_total} fact(s), ${a.derived} of them read off the conformal geometry; its gates in the circuit's own order (by relation and names, no text order)</small></p>` +
       (a.where.length ? `<p><small>Lies in: ${a.where.map(esc).join(' ⊂ ')}</small></p>` : '') + (a.what.length ? `<p><small>Is: ${a.what.map(esc).join(' ⊂ ')}</small></p>` : '') +
       (a.holds.place.length ? `<p><small>Holds: ${a.holds.place.map(esc).join(', ')}</small></p>` : '') +
       list(a.facts.map(factHtml)) + (a.related.length ? `<p><small>Connected to: ${a.related.map(r => esc(r.entity)).join(', ')}</small></p>` : ''));

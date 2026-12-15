@@ -313,7 +313,8 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   OK(re(dis, "^; synaptic-sketch \\(format 12\\)"), dis.substr(0, 200));
   OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
   OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
-  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: the subject's ball in the object's when the subject is a proper name, else its point; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
+  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: the subject's ball in the object's; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
+  OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
   OK(dis.find("support") == std::string::npos && dis.find(" RY ") == std::string::npos, "no support, no rotation from a count");
   close();
@@ -353,6 +354,53 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   OK(re(dis, "\nCONFLICT f[0-9]+ f[0-9]+  \\| .*[Ll]yon not located_in Europe"), dis);
   printf("# geometry: %.0f gates, %.0f balls, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.balls"),
          D(in, "program.points"), D(in, "program.derived"), D(in, "program.conformal_tests"), D(in, "program.conflicts"));
+  close();
+  rm(d);
+}
+
+TEST("spec: grammar is not meaning: the same facts in other words, voice, number, determiners and order give the same gates and the same facts read off them; no name carries a word class; no gate says how it was worded") {
+  const std::string d = tmp("meaning-grammar-");
+  OK(open(d), err());
+  const std::string a = "A poodle is a type of dog.\nA dog is a type of mammal.\nMontmartre is located in Paris.\nParis is located in France.\n"
+                        "Gustave Eiffel designed the Eiffel Tower.\nPlants absorb water.\nInsulin regulates blood sugar.\n";
+  const std::string b = "Blood sugar is regulated by insulin.\nWater is absorbed by plants.\nThe Eiffel Tower was designed by Gustave Eiffel.\n"
+                        "Paris is located in France.\nMontmartre is located in Paris.\nThe dog is a kind of mammal.\nPoodles are dogs.\n";
+  OK(!is_err(put("facts", a)));
+  OK(!is_err(put("facts", b, "other")));
+  struct M { std::set<std::string> facts; size_t classes = 0, names = 0, worded = 0; std::string bad; };
+  auto meaning = [](const std::string& w) {
+    M m;
+    sk::Program p;
+    std::string why;
+    if (!sk::read(w, p, why)) { m.bad = why; return m; }
+    for (size_t i = 0; i < p.facts.size(); i++) m.facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
+    for (auto& c : p.conflicts) m.facts.insert("conflict: " + sk::render(p.names, p.facts[c.first].s));
+    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named")), concept = (uint8_t)(sk::T_ENTITY + sk::vocab_code("concept"));
+    // a name is an entity, or what the analyzer says it is (a place, a person, ...): never a proper or a common noun
+    for (size_t i = 0; i < p.names.size(); i++) { m.names++; m.classes += p.types[i] == named || p.types[i] == concept; }
+    for (const char* n : {"poodle", "dog", "mammal", "plant", "water"}) {
+      size_t i = 0;
+      while (i < p.names.size() && p.names[i] != n) i++;
+      if (i == p.names.size() || p.type_of((uint32_t)i) != "entity") m.bad += std::string(n) + " ";
+    }
+    const std::string dis = sk::disasm(p);
+    for (size_t at = 0; (at = dis.find("\nGATE ", at)) != std::string::npos; at++) {
+      const std::string line = dis.substr(at + 1, dis.find('\n', at + 1) - at - 1);
+      for (const char* w : {" definite", " kind", " weak"}) if (line.find(w) != std::string::npos) m.worded++;
+    }
+    return m;
+  };
+  const M x = meaning(exported()), y = meaning(exported("other"));
+  OK(x.bad.empty() && y.bad.empty(), x.bad + " | " + y.bad);
+  std::string xs, ys;
+  for (auto& f : x.facts) xs += f + "; ";
+  for (auto& f : y.facts) ys += f + "; ";
+  OK(x.facts == y.facts, xs + " || " + ys);
+  OK(x.facts.count("derived: claim (observed): poodle is_a mammal") == 1, xs);  // "a type of" and "are" state one is_a: both chain
+  OK(x.facts.count("derived: claim (observed): montmartre located_in France") == 1, xs);
+  EQN(x.classes + y.classes, 0);
+  EQN(x.worded + y.worded, 0);
+  printf("# grammar: %zu facts (stored and read off the geometry), the same from both wordings; %zu names, none with a word class\n", x.facts.size(), x.names);
   close();
   rm(d);
 }

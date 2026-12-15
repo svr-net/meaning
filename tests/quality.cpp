@@ -6,15 +6,16 @@
 //   - the program: sk::Sketch with its default options (1/1000 of the text), the code `meaning-cli sketch build --rows` runs,
 //     so the program written to --out is that command's program for the same pages, byte for byte (its digest is printed);
 //   - the reference: every fact the program would read, by the same identity (sk::st_key over the names' keys), once each,
-//     with the entities it names, and where each statement of it was read (the offset, length and line in the session's text).
+//     with the entities it names, and where the tool read each statement (the offset and length in the session's text: the
+//     tool's own, to cut the samples; the program holds no reference to the text).
 // Then the program is read back and run (sk::read), and checked; nothing is judged by hand:
 //   precision   every gate the program stores: is it a fact the text states;
-//   provenance  every gate's source: is its SHA-1 the SHA-1 of the text the session read, and is the fact read there, at its
-//               offset, length and line;
-//   geometry    what each relation gate placed when run, the conformal inner products made and failed, the negated gates the
-//               geometry contradicts;
+//   grammar     no name carries a word class (a proper name's or a common noun's): the program holds meaning only;
+//   geometry    what each relation gate placed when run, what was past the bounds, the conformal inner products made and
+//               failed, the negated gates the geometry contradicts;
+//   order       the stored gates in three other orders, run again: the same facts read off the geometry, the same conflicts;
 //   derived     the facts read off the geometry: how many, how many of them the text also states, and whether every gate each
-//               was read through is a stored gate whose provenance verified;
+//               was read through is a stored gate the text states;
 //   implied     the gates the writer left to the geometry: does running the program give each back;
 //   recall      the text's distinct facts: how many the program holds, stored or read off its geometry;
 //   ask, path   for a sample of the text's entities (--sample, in a fixed order of their keys' hashes): sk::ask(program, name,
@@ -36,7 +37,7 @@ size_t rss_mb() {
 }
 struct RFact { uint64_t key = 0; uint32_t e0 = 0; uint8_t ne = 0; };  // its entities: ents_of[e0 .. e0 + ne)
 struct REnt { std::string name; std::vector<uint32_t> facts; };
-struct RRead { uint64_t key = 0, off = 0; uint32_t len = 0, line = 0; };  // off: in the session's text (the program's source)
+struct RRead { uint64_t key = 0, off = 0; uint32_t len = 0; };  // off: in the session's text (the tool's, not the program's)
 uint64_t mixh(uint64_t x) { x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ULL; x ^= x >> 33; return x; }
 std::string qpct(uint64_t a, uint64_t b) {
   char t[32];
@@ -84,7 +85,6 @@ int main(int argc, char** argv) {
   std::vector<REnt> ents;
   std::vector<RRead> reads;  // every statement read, where in the session's text
   uint64_t statements = 0, parts = 0, text = 0, docs = 0, prose_read = 0;
-  stream::Sha1 session;
 
   stream::Ingest in(
       so,
@@ -93,11 +93,11 @@ int main(int argc, char** argv) {
         parts++;
         const uint64_t at = text;
         text += p.text.size();
-        session.update(p.text.data(), p.text.size());
         sk::NameTab n;
         auto one = [&](const sk::St& st, uint64_t off, uint32_t len, uint32_t line) {
           const uint64_t k = sk::st_key(st, [&](uint32_t ref) { return sk::name_key(n.v[ref].first, n.v[ref].second); });
-          reads.push_back({k, at + off, len, line ? (uint32_t)(p.base_line + line - 1) : 0});
+          (void)line;
+          reads.push_back({k, at + off, len});
           auto it = fidx.find(k);
           uint32_t fi;
           if (it != fidx.end()) {
@@ -175,21 +175,43 @@ int main(int argc, char** argv) {
     stated += fidx.count(x.key);
   }
 
-  // ---- provenance: every gate's source is the session's text, and the fact is read there, at its offset, length and line
   std::sort(reads.begin(), reads.end(), [](const RRead& a, const RRead& b) { return a.key != b.key ? a.key < b.key : a.off < b.off; });
-  const std::string session_sha1 = sk::unhex(session.hex());
-  uint64_t prov_ok = 0, src_ok = 0;
   std::vector<char> verified(P.stored, 0);
-  for (size_t i = 0; i < P.stored; i++) {
-    const sk::PFact& x = P.facts[i];
-    if (P.srcs[x.src].sha1 != session_sha1 || P.srcs[x.src].bytes != text) continue;
-    src_ok++;
-    auto it = std::lower_bound(reads.begin(), reads.end(), x.key, [](const RRead& r, uint64_t k) { return r.key < k; });
-    for (; it != reads.end() && it->key == x.key; ++it)
-      if (it->off == x.off && it->len == x.len && (x.wit.empty() || it->line == x.line)) { prov_ok++; verified[i] = 1; break; }  // a row's gate keeps no line
+  for (size_t i = 0; i < P.stored; i++) verified[i] = fidx.count(P.facts[i].key) > 0;
+
+  // ---- grammar: no name carries a word class
+  uint64_t word_classes = 0;
+  {
+    const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named")), concept_t = (uint8_t)(sk::T_ENTITY + sk::vocab_code("concept"));
+    for (uint8_t t : P.types) word_classes += t == named || t == concept_t;
   }
 
-  // ---- derived: the facts read off the geometry; those the text also states; each read through stored, verified gates
+  // ---- order: the stored gates in three other orders, run again
+  auto read_off = [](const sk::Program& q) {
+    std::vector<uint64_t> v;
+    for (size_t i = q.stored; i < q.facts.size(); i++) v.push_back(q.facts[i].key);
+    for (auto& c : q.conflicts) {
+      const uint64_t a = q.facts[c.first].key, b = q.facts[c.second].key;
+      v.push_back(mixh(std::min(a, b) * 0x9E3779B97F4A7C15ULL + std::max(a, b)));
+    }
+    std::sort(v.begin(), v.end());
+    return v;
+  };
+  const std::vector<uint64_t> want_off = read_off(P);
+  uint64_t orders_same = 0;
+  double t_orders = 0;
+  for (int k = 0; k < 3; k++) {
+    sk::Program q = P;
+    q.facts.resize(q.stored);
+    if (k == 0) std::reverse(q.facts.begin(), q.facts.end());
+    else if (k == 1) std::rotate(q.facts.begin(), q.facts.begin() + q.stored / 2, q.facts.end());
+    else std::sort(q.facts.begin(), q.facts.end(), [](const sk::PFact& a, const sk::PFact& b) { return mixh(a.key) < mixh(b.key); });
+    sk::run_program(q);
+    t_orders += q.run_ms;
+    orders_same += read_off(q) == want_off && q.failed == P.failed;
+  }
+
+  // ---- derived: the facts read off the geometry; those the text also states; each read through stored gates the text states
   const uint64_t derived = P.facts.size() - P.stored;
   uint64_t derived_stated = 0, derived_traced = 0, derived_hedged = 0;
   std::vector<uint64_t> by_def(P.defs.size(), 0);
@@ -202,7 +224,7 @@ int main(int argc, char** argv) {
     for (uint32_t g : d.via) ok = ok && g < P.stored && verified[g];
     derived_traced += ok;
   }
-  uint64_t placed[6] = {0, 0, 0, 0, 0, 0};
+  uint64_t placed[6] = {0, 0, 0, 0, 0, 0};  // none, ball, point, already given, cycle, too deep
   for (uint8_t x : P.placed) placed[x % 6]++;
 
   // ---- implied: the gates the writer left to the geometry, each given back by running the program
@@ -266,13 +288,14 @@ int main(int argc, char** argv) {
                    ",\"distinct_facts\":" + std::to_string(facts.size()) + ",\"entities\":" + std::to_string(ents.size()) + ",\"prose_facts_read\":" + std::to_string(prose_read) +
                    ",\"program\":{\"bytes\":" + std::to_string(wire.size()) + ",\"gates\":" + std::to_string(P.stored) + ",\"relations_and_figures\":" + std::to_string(tier0) +
                    ",\"prose_gates\":" + std::to_string(prose_kept) + ",\"digest\":\"" + sk::hexs(P.digest) + "\",\"summary\":" + sk::summary_json(P) + "}" +
-                   ",\"precision\":{\"gates\":" + std::to_string(P.stored) + ",\"stated_in_text\":" + std::to_string(stated) +
-                   ",\"source_sha1_verified\":" + std::to_string(src_ok) + ",\"provenance_verified\":" + std::to_string(prov_ok) + "}" +
+                   ",\"precision\":{\"gates\":" + std::to_string(P.stored) + ",\"stated_in_text\":" + std::to_string(stated) + "}" +
+                   ",\"grammar\":{\"names\":" + std::to_string(P.names.size()) + ",\"with_a_word_class\":" + std::to_string(word_classes) + "}" +
                    ",\"geometry\":{\"region\":" + std::to_string(placed[1]) + ",\"mark\":" + std::to_string(placed[2]) + ",\"already\":" + std::to_string(placed[3]) +
-                   ",\"cycle\":" + std::to_string(placed[4]) + ",\"too_deep\":" + std::to_string(placed[5]) + ",\"conformal_tests\":" + std::to_string(P.tests) +
-                   ",\"conformal_failed\":" + std::to_string(P.failed) + ",\"conflicts\":" + std::to_string(P.conflicts.size()) + "}" +
+                   ",\"cycle\":" + std::to_string(placed[4]) + ",\"too_deep\":" + std::to_string(placed[5]) + ",\"past_bounds\":" + std::to_string(P.geo.unplaced) +
+                   ",\"conformal_tests\":" + std::to_string(P.tests) + ",\"conformal_failed\":" + std::to_string(P.failed) + ",\"conflicts\":" + std::to_string(P.conflicts.size()) + "}" +
+                   ",\"order\":{\"orders\":3,\"same\":" + std::to_string(orders_same) + ",\"facts_and_conflicts\":" + std::to_string(want_off.size()) + "}" +
                    ",\"derived\":{\"facts\":" + std::to_string(derived) + ",\"stated_in_text\":" + std::to_string(derived_stated) + ",\"hedged\":" + std::to_string(derived_hedged) +
-                   ",\"through_verified_gates\":" + std::to_string(derived_traced) + ",\"by_gate\":[" + defs + "]}" +
+                   ",\"through_stated_gates\":" + std::to_string(derived_traced) + ",\"by_gate\":[" + defs + "]}" +
                    ",\"implied\":{\"left_out\":" + std::to_string(sketch.implied()) + ",\"given_back\":" + std::to_string(implied_back) + "}" +
                    ",\"recall\":{\"distinct\":" + std::to_string(facts.size()) + ",\"stored\":" + std::to_string(held_stored) + ",\"after_run\":" + std::to_string(held_run) + "}" +
                    ",\"ask\":{\"asked\":" + std::to_string(asked) + ",\"found\":" + std::to_string(found) + ",\"answers\":" + std::to_string(answers) +
@@ -288,12 +311,15 @@ int main(int argc, char** argv) {
   printf("Stored: %s gates, %s of them relations or figures, %s from the prose reader, %s relation gates. The text: %s statements read, %s distinct facts, %s entities.\n\n",
          qcommas(P.stored).c_str(), qcommas(tier0).c_str(), qcommas(prose_kept).c_str(), qcommas(P.rows).c_str(), qcommas(statements).c_str(), qcommas(facts.size()).c_str(),
          qcommas(ents.size()).c_str());
-  printf("Precision: %s of %s gates are facts the text states. Source SHA-1 verified: %s. Provenance verified (the fact read at its offset, length and line): %s.\n\n",
-         qcommas(stated).c_str(), qcommas(P.stored).c_str(), qcommas(src_ok).c_str(), qcommas(prov_ok).c_str());
-  printf("Geometry (run in %.1f ms): %s balls placed, %s points, %s already held, %s refused as cycles, %s too deep; %s conformal inner products, %s failed; %s negated gates contradicted.\n\n",
-         P.run_ms, qcommas(placed[1]).c_str(), qcommas(placed[2]).c_str(), qcommas(placed[3]).c_str(), qcommas(placed[4]).c_str(), qcommas(placed[5]).c_str(), qcommas(P.tests).c_str(),
-         qcommas(P.failed).c_str(), qcommas(P.conflicts.size()).c_str());
-  printf("Derived: %s facts read off the geometry (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates whose provenance verified.\n\n",
+  printf("Precision: %s of %s gates are facts the text states.\n\n", qcommas(stated).c_str(), qcommas(P.stored).c_str());
+  printf("Grammar: %s of %s names carry a word class.\n\n", qcommas(word_classes).c_str(), qcommas(P.names.size()).c_str());
+  printf("Geometry (run in %.1f ms): %s gates placed balls, %s points, %s already given by another path, %s refused as cycles, %s too deep, %s placements past the bounds; "
+         "%s conformal inner products, %s failed; %s negated gates contradicted.\n\n",
+         P.run_ms, qcommas(placed[1]).c_str(), qcommas(placed[2]).c_str(), qcommas(placed[3]).c_str(), qcommas(placed[4]).c_str(), qcommas(placed[5]).c_str(),
+         qcommas(P.geo.unplaced).c_str(), qcommas(P.tests).c_str(), qcommas(P.failed).c_str(), qcommas(P.conflicts.size()).c_str());
+  printf("Order: the stored gates in 3 other orders, run again (%.1f ms in all): %s of 3 give the same %s facts and conflicts.\n\n", t_orders, qcommas(orders_same).c_str(),
+         qcommas(want_off.size()).c_str());
+  printf("Derived: %s facts read off the geometry (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates the text states.\n\n",
          qcommas(derived).c_str(), P.stored ? (double)P.facts.size() / (double)P.stored : 0.0, qcommas(derived_hedged).c_str(), qcommas(derived_stated).c_str(), qcommas(derived_traced).c_str());
   printf("| read through a gate of | gives | derived |\n|---|---|---|\n");
   for (size_t i = 0; i < P.defs.size(); i++) printf("| %s | %s | %s |\n", sk::vocab(P.defs[i].rel), sk::vocab(P.defs[i].conc), qcommas(by_def[i]).c_str());
@@ -316,8 +342,13 @@ int main(int argc, char** argv) {
       if (v.size() > nsamples) v.resize(nsamples);
     };
     order(ps); order(ds);
+    // where the tool read a fact first (the program does not say)
+    auto first_read = [&](uint64_t key) -> const RRead* {
+      auto it = std::lower_bound(reads.begin(), reads.end(), key, [](const RRead& r, uint64_t k) { return r.key < k; });
+      return it != reads.end() && it->key == key ? &*it : nullptr;
+    };
     std::map<uint64_t, std::pair<uint32_t, std::string>> want;  // offset -> (length, words)
-    auto need = [&](uint32_t f) { if (f < P.stored) want[P.facts[f].off] = {P.facts[f].len, std::string()}; };
+    auto need = [&](uint32_t f) { if (f < P.stored) if (const RRead* r = first_read(P.facts[f].key)) want[r->off] = {r->len, std::string()}; };
     for (uint32_t f : ps) need(f);
     for (uint32_t f : ds) for (uint32_t g : P.facts[f].via) need(g);
     stream::Options o2 = so;
@@ -343,7 +374,8 @@ int main(int argc, char** argv) {
     }
     in2.finish();
     auto words = [&](uint32_t f) {
-      std::string w = want[P.facts[f].off].second;
+      const RRead* r = first_read(P.facts[f].key);
+      std::string w = r ? want[r->off].second : std::string();
       for (char& c : w) if (c == '\n' || c == '|') c = ' ';
       return w;
     };

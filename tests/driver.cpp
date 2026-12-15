@@ -957,7 +957,7 @@ void page_test(Browser& br, const std::string& url) {
       fail("ask the meaning program: " + jstr(a));
     near = a.at("related").a[0].at("entity").s;
   }
-  page.expect("#st-out", {top, "fact(s)", "read off the conformal geometry", "its gates in the order the text states them", "source"});
+  page.expect("#st-out", {top, "fact(s)", "read off the conformal geometry", "no text order", "a stored gate"});
   page.fill("#st-to", near);
   page.click("#st-path-btn");
   page.wait("window.__storePath", 30000, "how two entities connect");
@@ -978,7 +978,8 @@ void page_test(Browser& br, const std::string& url) {
   page.expect("#st-out", {"Verified", "digest", "previous"});
   page.click("#st-disasm");
   page.wait("/WIRE e0/.test(document.getElementById('st-out').textContent)", 30000, "the program's circuits");
-  page.expect("#st-out", {"synaptic-sketch (format 11)", "WIRE e0", "GEOMETRY g0 located_in", "conformal geometry", "SOURCE s0 sha1 "});
+  page.expect("#st-out", {"synaptic-sketch (format 12)", "WIRE e0", "GEOMETRY g0 located_in", "conformal geometry"});
+  if (page.js("/SOURCE |sha1 |ingest chain/.test(document.getElementById('st-out').textContent)").d) fail("the program's circuits name a source");
   // A program opened in the QPU section (a file input fed the bytes): verified, shown, not stored.
   page.js("(async () => { const b = await __progExport(), dt = new DataTransfer(); dt.items.add(new File([b], 'opened.synprog')); "
           "const i = document.getElementById('prog-open'); i.files = dt.files; i.dispatchEvent(new Event('change')); })()");
