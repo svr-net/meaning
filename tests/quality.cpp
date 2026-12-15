@@ -314,15 +314,19 @@ int main(int argc, char** argv) {
   printf("Precision: %s of %s gates are facts the text states.\n\n", qcommas(stated).c_str(), qcommas(P.stored).c_str());
   printf("Grammar: %s of %s names carry a word class. What they name: %s individuals, %s kinds of thing.\n\n", qcommas(word_classes).c_str(),
          qcommas(P.names.size()).c_str(), qcommas(individuals).c_str(), qcommas(kinds).c_str());
-  uint64_t own_spheres = 0, meet_spheres = 0, points = 0, deepest = 0;
+  uint64_t own_spheres = 0, meet_spheres = 0, points = 0, deepest = 0, largest = 0;
   for (int sp = 1; sp < sk::SP_N; sp++) {
     points += P.geo.marks[sp].size();
-    for (auto& nd : P.geo.nodes[sp]) { (nd.meet ? meet_spheres : own_spheres)++; deepest = std::max<uint64_t>(deepest, nd.h); }
+    for (auto& nd : P.geo.nodes[sp]) {
+      (nd.meet ? meet_spheres : own_spheres)++;
+      deepest = std::max<uint64_t>(deepest, nd.h);
+      largest = std::max<uint64_t>(largest, (uint64_t)nd.r);
+    }
   }
-  printf("Geometry (run in %.1f ms): %s spheres of their own, %s meet spheres, %s points, the largest radius %s (%s levels held); %s gates placed spheres, %s points, "
+  printf("Geometry (run in %.1f ms): %s spheres of their own, %s meet spheres, %s points, the largest radius %s (%s levels of spheres of their own held); %s gates placed spheres, %s points, "
          "%s already given by another path, %s refused as cycles, %s too deep, %s placements past the bounds; "
          "%s conformal inner products, %s failed; %s negated gates contradicted.\n\n",
-         P.run_ms, qcommas(own_spheres).c_str(), qcommas(meet_spheres).c_str(), qcommas(points).c_str(), qcommas(own_spheres ? (uint64_t)sk::Geo::rho((int)deepest) : 0).c_str(),
+         P.run_ms, qcommas(own_spheres).c_str(), qcommas(meet_spheres).c_str(), qcommas(points).c_str(), qcommas(largest).c_str(),
          qcommas(deepest).c_str(), qcommas(placed[1]).c_str(), qcommas(placed[2]).c_str(), qcommas(placed[3]).c_str(), qcommas(placed[4]).c_str(), qcommas(placed[5]).c_str(),
          qcommas(P.geo.unplaced).c_str(), qcommas(P.tests).c_str(), qcommas(P.failed).c_str(), qcommas(P.conflicts.size()).c_str());
   printf("Order: the stored gates in 3 other orders, run again (%.1f ms in all): %s of 3 give the same %s facts and conflicts.\n\n", t_orders, qcommas(orders_same).c_str(),

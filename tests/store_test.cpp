@@ -645,14 +645,16 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
     return false;
   };
   // radius by scope: what holds nothing has radius 2, wherever it lies (poodle three levels down, cat two, goldfish two); a
-  // sphere that holds spheres has 3 times the radius of the largest
+  // sphere that holds spheres has 3 times the radius of the largest; a meet sphere is 1 more than what it is around (dog's 6:
+  // 7, then 8), so the first of mammal and pet, which holds them, has radius 24, and the other 6 (it holds cat or goldfish)
   const J po = ask("poodle"), dg = ask("dog"), ct = ask("cat"), gf = ask("goldfish"), mm = ask("mammal"), an = ask("animal"), pt = ask("pet");
   EQN(D(po, "radius.kind"), 2, js(po));
   EQN(D(ct, "radius.kind"), 2, js(ct));
   EQN(D(gf, "radius.kind"), 2, js(gf));
   EQN(D(dg, "radius.kind"), 6, js(dg));
-  OK(D(an, "radius.kind") == 3 * D(mm, "radius.kind") && D(mm, "radius.kind") >= 6 && D(pt, "radius.kind") >= 6 && D(mm, "radius.kind") + D(pt, "radius.kind") >= 168,
-     "animal holds mammal; one of mammal and pet holds dog's meet spheres (4 levels: 162): " + js(an) + js(mm) + js(pt));
+  OK(D(an, "radius.kind") == 3 * D(mm, "radius.kind") && std::min(D(mm, "radius.kind"), D(pt, "radius.kind")) == 6 &&
+         std::max(D(mm, "radius.kind"), D(pt, "radius.kind")) == 24,
+     "animal holds mammal; one of mammal and pet holds dog's meet spheres (8: 24), the other cat or goldfish (6): " + js(an) + js(mm) + js(pt));
   // what lies in what: every concept dog lies in, along every path, and nothing across
   for (const char* z : {",mammal,", ",animal,", ",pet,", ",companion,"}) OK(names(at(dg, "what")).find(z) != std::string::npos, z + js(at(dg, "what")));
   OK(derives(po, "poodle is_a pet") && derives(po, "poodle is_a companion") && derives(po, "poodle is_a animal") && derives(po, "poodle is_a mammal"), js(po));
@@ -668,15 +670,16 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
   OK(!has(names(at(pt, "crosses.kind")), "dog") && !has(names(at(pt, "crosses.kind")), "companion") && !has(names(at(mm, "crosses.kind")), "animal"), js(pt) + js(mm));
   EQS(names(at(ct, "crosses.kind")), ",", js(ct));
   EQS(names(at(gf, "crosses.kind")), ",", js(gf));
-  // the disassembly shows every sphere with the versor that placed it: the meet spheres around dog, each placed by a gate of dog's
+  // the disassembly shows every sphere with the versor that placed it: the meet spheres around dog, each placed by a gate of
+  // dog's, the outer one 2ρ from its container's center, the inner one and dog's own on its center
   const std::string dis = out(store_disasm());
   std::string dog;
   for (size_t at = dis.find("\nWIRE e"); at != std::string::npos; at = dis.find("\nWIRE e", at + 1))
     if (dis.compare(dis.find(' ', at + 6) + 1, 5, "\"dog\"") == 0) dog = dis.substr(at + 7, dis.find(' ', at + 6) - at - 7);
   OK(!dog.empty(), dis.substr(0, 600));
-  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 18 in s[0-9]+ T\\([+-]36 e[0-9]+\\)·D\\(1/3\\) around e" + dog + " by f[0-9]+\n"), dis);
-  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 54 in s[0-9]+ T\\([+-]108 e[0-9]+\\)·D\\(1/3\\) around e" + dog + " by f[0-9]+\n"), dis);
-  OK(re(dis, "\nSPHERE KIND s[0-9]+ e" + dog + " radius 6 in s[0-9]+ T\\([+-]12 e[0-9]+\\)·D\\(1/3\\) by f[0-9]+\n"), dis);
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 8 in s[0-9]+ T\\([+-]16 e[0-9]+\\)·D\\(1/3\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 7 in s[0-9]+ T\\(0\\)·D\\(7/8\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nSPHERE KIND s[0-9]+ e" + dog + " radius 6 in s[0-9]+ T\\(0\\)·D\\(6/7\\) by f[0-9]+\n"), dis);
   OK(re(dis, "\nGATE f[0-9]+ is_a e" + dog + " e[0-9]+  KIND meet sphere s[0-9]+ of e[0-9]+ around e" + dog + "; meet sphere s[0-9]+ of e[0-9]+ around e" + dog), dis);
   // the gates in any order: the same spheres and the same facts
   sk::Program p;
