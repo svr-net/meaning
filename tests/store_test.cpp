@@ -189,9 +189,16 @@ TEST("spec: no text in any form and no reference to it: the program's bytes are 
   OK(sk::read(w, p, why), why);
   const std::string body = body_of(w);
   OK(!body.empty(), "the program's body did not inflate");
-  // The names column is exactly the entities' names, NUL-separated.
+  // The names column is exactly the entities' names, each the count of bytes it shares at its end with the one before (LEB128),
+  // the bytes it adds, NUL.
   std::string names;
-  for (auto& n : p.names) names += n + '\0';
+  for (size_t i = 0; i < p.names.size(); i++) {
+    const std::string& n = p.names[i];
+    size_t e = i ? sk::shared_end(p.names[i - 1], n) : 0;
+    for (size_t v = e; ; v >>= 7) { names += (char)((v & 0x7f) | (v > 0x7f ? 0x80 : 0)); if (v <= 0x7f) break; }
+    names.append(n, 0, n.size() - e);
+    names += '\0';
+  }
   const size_t at_names = body.find(names);
   OK(at_names != std::string::npos, "the names column is not the entities' names");
   // Every byte but the names column: totals, digests and the facts' columns (numbers and SHA-1s).
@@ -311,9 +318,9 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   OK(D(en, "total") >= 4, js(en));
   for (size_t i = 1; i < at(en, "entities").a.size(); i++) OK(D(at(en, "entities").a[i], "wire") > D(at(en, "entities").a[i - 1], "wire"), "entities in wire order: " + js(en));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "^; synaptic-sketch \\(format 12\\)"), dis.substr(0, 200));
+  OK(re(dis, "^; synaptic-sketch \\(format 13\\)"), dis.substr(0, 200));
   OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
-  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
+  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts derived: [0-9]+ read off their conformal geometry, [0-9]+ kinds in the kind their name narrows, [0-9]+ what some of a concept does or is \\([0-9]+ inner products, 0 failed\\); [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
   OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's sphere in the object's, a kind's point in it; x located_in every sphere it lies in\n") != std::string::npos, dis.substr(0, 1500));
   OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
@@ -355,10 +362,155 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE sphere s[0-9]+: T\\([+-]4 e[0-9]+\\)·D\\(1/3\\) in e[0-9]+'s sphere s[0-9]+, radius 2  \\| "), dis);
   OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE sphere s[0-9]+: T\\([+-]12 e[0-9]+\\)·D\\(1/3\\) in e[0-9]+'s sphere s[0-9]+, radius 6  \\| "), dis);
   OK(re(dis, "\nSPHERE PLACE s[0-9]+ e[0-9]+ radius 18 T\\([+-]36 e[0-9]+\\)·D\\(18\\)\n"), dis);
-  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): Paris located_in Europe"), dis);
+  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+ at [0-9]+\\.[0-9]{3}  \\| claim \\(observed\\): Paris located_in Europe"), dis);
   OK(re(dis, "\nCONFLICT f[0-9]+ f[0-9]+  \\| .*[Ll]yon not located_in Europe"), dis);
   printf("# geometry: %.0f gates, %.0f spheres, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.spheres"),
          D(in, "program.points"), D(in, "program.derived"), D(in, "program.conformal_tests"), D(in, "program.conflicts"));
+  close();
+  rm(d);
+}
+
+TEST("spec: overlap, read by a synaptic walk: every wire an actor, every reference a synapse, all actors at once round after round, so neither the order of the gates nor the threads change what is read; a kind lies in the kind its name narrows (\"hunting dog\" in \"dog\"), and so does what lies in it, never carried on to what the program states of the head; a stated is_a the names give is not stored, one the head's stated containers need is; each containment read off the geometry carries its relative geodesic distance (the scope gap ln(ρ outer / ρ inner)), growing up the chain; what a thing does or is, some of each least concept it lies in does or is (\"dogs eat meat\", \"a dog is a pet\": some pet eats meat; \"a dog is a mammal\" and \"a pet\": some mammal is a pet, their meet spheres crossing), never further up; a denial of the kind against it is a conflict; crossing meet spheres print their rim (the circle σa∧σb) with its exact radius²; the file holds the names in containment order, each as what it adds to the one before, and the relation gates by relation, object and subject") {
+  const std::string d = tmp("meaning-overlap-");
+  OK(open(d), err());
+  const std::string a = "A beagle is a hunting dog. Dogs are mammals. A dog is a pet. Mammals are animals. Dogs eat meat. Pets do not eat meat.\n"
+                        "A collie is a herding dog. Lung cancer is a type of cancer. Smoking causes lung cancer. Cancer is a disease.\n"
+                        "Plants absorb water. Paris is a city. A beagle is a dog.\n";
+  const std::string b = "A beagle is a dog. Paris is a city. Plants absorb water. Cancer is a disease. Smoking causes lung cancer. Lung cancer is a type of cancer.\n"
+                        "A collie is a herding dog. Pets do not eat meat. Dogs eat meat. Mammals are animals. A dog is a pet. Dogs are mammals.\n"
+                        "A beagle is a hunting dog.\n";
+  OK(!is_err(put("overlap", a)));
+  OK(!is_err(put("overlap", b, "other")));
+  const std::string w = exported(), w2 = exported("other");
+  sk::Program p;
+  std::string why;
+  OK(sk::read(w, p, why), why);
+  std::set<std::string> stored, named, some, geo;
+  for (size_t i = 0; i < p.facts.size(); i++) {
+    const sk::PFact& f = p.facts[i];
+    const std::string t = sk::fact_text(p, f);
+    (i < p.stored ? stored : f.how == sk::D_NAME ? named : f.how == sk::D_SOME ? some : geo).insert(t);
+  }
+  auto all = [](const std::set<std::string>& x) { std::string o; for (auto& y : x) o += y + "; "; return o; };
+  const std::string fs = "stored: " + all(stored) + "| by name: " + all(named) + "| some: " + all(some) + "| geometry: " + all(geo);
+  // containment by name: hunting dog and herding dog in dog, and a collie (a herding dog) in dog through it. "Lung cancer is a
+  // type of cancer" and "A beagle is a dog" are stored: cancer and dog lie in what the text states of them (a disease; a
+  // mammal and a pet), which the names do not carry on
+  EQS(all(named), "claim (observed): collie is_a dog; claim (observed): herding dog is_a dog; claim (observed): hunting dog is_a dog; ", fs);
+  OK(stored.count("claim (observed): lung cancer is_a cancer") && stored.count("claim (observed): beagle is_a dog") && stored.count("claim (observed): smoking causes lung cancer") &&
+     stored.count("claim (observed): beagle is_a hunting dog"), fs);
+  // the geometry: the stated chains, read through; what the program states of dog is not carried into what its name narrows:
+  // no hunting dog, herding dog or collie in mammal, pet or animal
+  EQS(all(geo), "claim (observed): beagle is_a animal; claim (observed): beagle is_a mammal; claim (observed): beagle is_a pet; claim (observed): dog is_a animal; "
+                "claim (observed): lung cancer is_a disease; ", fs);
+  for (const char* x : {"hunting dog", "herding dog", "collie"})
+    for (const char* z : {"mammal", "pet", "animal"}) OK(!geo.count(std::string("claim (observed): ") + x + " is_a " + z), x + (" is_a " + std::string(z)) + " | " + fs);
+  // the relative geodesic distance grows up the chain: beagle in dog, in mammal, in animal
+  auto dist_of = [&](const std::string& t) -> uint32_t {
+    for (auto& f : p.facts) if (sk::fact_text(p, f) == "claim (observed): " + t) return f.dist;
+    return UINT32_MAX;
+  };
+  const uint32_t d1 = dist_of("beagle is_a dog"), d2 = dist_of("beagle is_a mammal"), d3 = dist_of("beagle is_a animal");
+  OK(d1 > 0 && d1 < d2 && d2 < d3 && d3 != UINT32_MAX, std::to_string(d1) + " " + std::to_string(d2) + " " + std::to_string(d3));
+  EQN(dist_of("dog is_a mammal") > 0 && dist_of("dog is_a animal") > dist_of("dog is_a mammal"), 1, fs);
+  // some of a concept, the least it lies in: dog lies in mammal and in pet (its own gates), and in animal through mammal; and where the
+  // meet spheres around what two concepts share cross (neither holds the other), some of each is the other
+  // (a beagle is a dog and a hunting dog, but the names hold every hunting dog a dog: nothing of some of either)
+  EQS(all(some), "claim (observed): some mammal eats meat; claim (observed): some mammal is_a pet; claim (observed): some pet eats meat; claim (observed): some pet is_a mammal; ", fs);
+  // a plant absorbs water and smoking causes lung cancer, but plant and smoking lie in no concept: nothing of some of them
+  OK(stored.count("claim (observed): plant absorbs water"), fs);
+  // the denial of the kind against what some of it does
+  size_t denied = 0;
+  for (auto& c : p.conflicts)
+    if (sk::fact_text(p, p.facts[c.first]) == "claim (observed): pet not eats meat" && sk::fact_text(p, p.facts[c.second]) == "claim (observed): some pet eats meat") denied++;
+  EQN(denied, 1, fs);
+  EQN(p.conflicts.size(), 1, fs);
+  // the same sentences in another order: the same file, byte for byte
+  OK(w == w2, "the two orders give different programs");
+  // the gates run in reverse: the same facts, each with the same distance and read through the same gates, and the same conflicts
+  {
+    auto facts_of = [](const sk::Program& x) {
+      std::set<std::string> o;
+      for (size_t i = x.stored; i < x.facts.size(); i++) {
+        const sk::PFact& f = x.facts[i];
+        std::string v = sk::fact_text(x, f) + " at " + std::to_string(f.dist) + " via";
+        for (uint32_t g : f.via) v += " " + sk::fact_text(x, x.facts[g]);
+        o.insert(v);
+      }
+      for (auto& c : x.conflicts) o.insert("conflict " + sk::fact_text(x, x.facts[c.first]) + " / " + sk::fact_text(x, x.facts[c.second]));
+      return o;
+    };
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    std::reverse(q.facts.begin(), q.facts.begin() + q.rows);
+    sk::run_program(q);
+    OK(facts_of(q) == facts_of(p), "the reversed gates read otherwise");
+  }
+  // the names: kinds first, each group in order of the name read from its end, so a kind follows the name it ends with
+  bool order = true;
+  for (size_t i = 1; i < p.names.size(); i++) order = order && sk::wire_before(p.names[i - 1], p.types[i - 1], p.names[i], p.types[i]);
+  OK(order, "the names' order");
+  auto at_ = [&](const char* n) { size_t i = 0; while (i < p.names.size() && p.names[i] != n) i++; return i; };
+  OK(at_("dog") < at_("herding dog") && at_("herding dog") < at_("hunting dog") && at_("cancer") < at_("lung cancer") && at_("hunting dog") < at_("Paris") && at_("Paris") < p.names.size(),
+     "dog, herding dog, hunting dog; cancer, lung cancer; then the individuals");
+  // the relation gates, as stored: by relation, object, subject
+  bool rows = true;
+  for (size_t i = 1; i < p.rows; i++) {
+    const auto &x = p.facts[i - 1].s.r[0], &y = p.facts[i].s.r[0];
+    rows = rows && std::make_tuple(x.pred >> 1, x.o, x.s) <= std::make_tuple(y.pred >> 1, y.o, y.s);
+  }
+  OK(rows && p.rows >= 8, "the relation gates' order");
+  // the rims: dog lies in a lens of mammal's, pet's and animal's meet spheres; pet's crosses the others: a circle each
+  const std::string dis = sk::disasm(p);
+  OK(re(dis, "\nRIM KIND s[0-9]+ s[0-9]+ around e[0-9]+ radius² [0-9]+(/[0-9]+)?\n"), dis);
+  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ by name  \\| claim \\(observed\\): hunting dog is_a dog\n"), dis);
+  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ by name via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): collie is_a dog\n"), dis);
+  OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+ f[0-9]+ at [0-9]+\\.[0-9]{3}  \\| claim \\(observed\\): beagle is_a animal\n"), dis);
+  OK(re(dis, "\nSOME f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): some pet eats meat\n"), dis);
+  OK(re(dis, "\nSOME f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): some mammal is_a pet\n"), dis);
+  const J in = info();
+  EQN(D(in, "program.derived_how.name"), named.size(), js(in));
+  EQN(D(in, "program.derived_how.some"), some.size(), js(in));
+  EQN(D(in, "program.derived_how.geometry"), geo.size(), js(in));
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  const J be = ask("beagle");
+  OK(js(be).find("\"how\":\"geometry\"") != std::string::npos && js(be).find("beagle is_a animal") != std::string::npos && js(be).find("\"distance\":") != std::string::npos, js(be));
+  const J pe = ask("pet");
+  OK(js(pe).find("some pet eats meat") != std::string::npos && js(pe).find("\"some\":true") != std::string::npos, js(pe));
+  printf("# overlap: %zu stored, %zu by name, %zu of some of a concept, %zu read off the geometry (beagle at %s, %s, %s nats); %zu conflict(s); the same file from both orders, the same facts from the gates reversed\n",
+         stored.size(), named.size(), some.size(), geo.size(), sk::dist_str(d1).c_str(), sk::dist_str(d2).c_str(), sk::dist_str(d3).c_str(), p.conflicts.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: what some of a concept does is read off the least concepts a thing lies in (none of the others it lies in lies in that one for certain), which what the program holds decides, not which gates are stored: \"A wolf is a wild animal. A wolf is an animal. Wolves eat deer.\" gives some wild animal eats deer and not some animal eats deer (that follows from the name); stating that a wild animal is an animal, which makes the stated wolf in animal one the geometry already gives, changes nothing") {
+  const std::string d = tmp("meaning-least-");
+  OK(open(d), err());
+  OK(!is_err(put("wolf", "A wolf is a wild animal. A wolf is an animal. Wolves eat deer.\n")));
+  OK(!is_err(put("wolf", "A wolf is a wild animal. A wolf is an animal. Wolves eat deer.\nA wild animal is a kind of animal. An animal is a kind of organism.\n", "stated")));
+  auto read_some = [&](const std::string& branch, std::string& all) {
+    sk::Program p;
+    std::string why;
+    OK(sk::read(exported(branch), p, why), why);
+    std::set<std::string> some;
+    for (size_t i = 0; i < p.facts.size(); i++) {
+      const std::string t = sk::fact_text(p, p.facts[i]);
+      all += t + "; ";
+      if (i >= p.stored && p.facts[i].how == sk::D_SOME) some.insert(t);
+    }
+    std::string o;
+    for (auto& y : some) o += y + "; ";
+    return o;
+  };
+  std::string fa, fb;
+  const std::string a = read_some("", fa), b = read_some("stated", fb);
+  // wolf lies in wild animal and in animal; every wild animal is an animal by its name, so the least concept is wild animal
+  EQS(a, "claim (observed): some wild animal eats deer; ", fa);
+  OK(fa.find("claim (observed): wild animal is_a animal") != std::string::npos, fa);
+  // stated, "wild animal is_a animal" is a gate and "wolf is_a animal" is given by the geometry: the same least concept
+  EQS(b, a, fb);
+  OK(fb.find("claim (observed): wolf is_a animal") != std::string::npos && fb.find("claim (observed): wolf is_a organism") != std::string::npos, fb);
+  printf("# least concepts: %s(the same with the containment stated)\n", a.c_str());
   close();
   rm(d);
 }
@@ -378,7 +530,7 @@ TEST("spec: grammar is not meaning: the same facts in other words, voice, number
     sk::Program p;
     std::string why;
     if (!sk::read(w, p, why)) { m.bad = why; return m; }
-    for (size_t i = 0; i < p.facts.size(); i++) m.facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
+    for (size_t i = 0; i < p.facts.size(); i++) m.facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::fact_text(p, p.facts[i]));
     for (auto& c : p.conflicts) m.facts.insert("conflict: " + sk::render(p.names, p.facts[c.first].s));
     const uint8_t named = (uint8_t)(sk::T_ENTITY + sk::vocab_code("named"));
     // a name names one individual (an entity, or what the analyzer says it is: a place, a person, ...) or a kind of thing:
@@ -425,7 +577,7 @@ TEST("spec: a name names one individual or a kind of thing, never both; what is 
   std::string why;
   OK(sk::read(exported(), p, why), why);
   std::set<std::string> facts;
-  for (size_t i = 0; i < p.facts.size(); i++) facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s));
+  for (size_t i = 0; i < p.facts.size(); i++) facts.insert(std::string(i < p.stored ? "" : "derived: ") + sk::fact_text(p, p.facts[i]));
   std::string fs;
   for (auto& f : facts) fs += f + "; ";
   // the kinds: a city within a settlement, an apple within a fruit within a food
@@ -471,7 +623,7 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
   std::string why;
   OK(sk::read(exported(), p, why), why);
   std::string fs;
-  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s) + "; ";
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::fact_text(p, p.facts[i]) + "; ";
   for (uint32_t i = 0; i < p.names.size(); i++) {
     if (!p.entity(i)) continue;  // the vocabulary's labels ("is_a", "observed") are not names
     const std::string lo = lower(p.names[i]);
@@ -515,7 +667,7 @@ TEST("spec: a figure of speech names no kind, so no chain runs through it: \"wil
   std::string why;
   OK(sk::read(exported(), p, why), why);
   std::string fs;
-  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::render(p.names, p.facts[i].s) + "; ";
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::fact_text(p, p.facts[i]) + "; ";
   const std::string lf = lower(fs);
   // the figures: no kind of the subject, stored or derived
   for (const char* z : {"school is_a", "civilization is_a", "exception", "discipline is_a", "city is_a void", "habit is_a", "twig is_a",
@@ -550,7 +702,7 @@ TEST("spec: a figure with no word that marks it names no kind: a genus that says
   std::string why;
   OK(sk::read(exported(), p, why), why);
   std::string fs;
-  for (size_t i = 0; i < p.facts.size(); i++) fs += sk::render(p.names, p.facts[i].s) + "; ";
+  for (size_t i = 0; i < p.facts.size(); i++) fs += sk::fact_text(p, p.facts[i]) + "; ";
   const std::string lf = lower(fs);
   for (const char* z : {": art is_a", ": disease is_a", ": play is_a", ": culture is_a", ": society is_a", ": malaria is_a threat", ": flour is_a",
                         ": structure is_a", ": risk is_a", "hardy", ": aloe aristata is_a"})
@@ -647,7 +799,11 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
   auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += "," + e.s; return o + ","; };
   auto has = [](const std::string& list, const char* z) { return lower(list).find("," + std::string(z) + ",") != std::string::npos; };
   auto derives = [](const J& x, const std::string& what) {
-    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && lower(S(f, "statement")).find(lower(what)) != std::string::npos) return true;
+    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && at(f, "some").t != 'b' && lower(S(f, "statement")).find(lower(what)) != std::string::npos) return true;
+    return false;
+  };
+  auto some_of = [](const J& x, const std::string& what) {
+    for (auto& f : at(x, "facts").a) if (at(f, "some").t == 'b' && lower(S(f, "statement")).find(lower(what)) != std::string::npos) return true;
     return false;
   };
   // radius by scope: what holds nothing has radius 2, wherever it lies (poodle three levels down, cat two, goldfish two); a
@@ -669,6 +825,8 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
   OK(!has(names(at(pt, "what")), "mammal") && !has(names(at(mm, "what")), "pet") && !has(names(at(ct, "what")), "pet") && !has(names(at(gf, "what")), "mammal"),
      "a meet sphere gives nothing of its own: " + js(pt) + js(mm) + js(ct) + js(gf));
   OK(!derives(pt, "pet is_a mammal") && !derives(mm, "mammal is_a pet") && !derives(ct, "cat is_a pet") && !derives(gf, "goldfish is_a mammal"), js(pt) + js(ct));
+  // but what lies in both: where the meet spheres of mammal and pet cross around dog, some pets are mammals and some mammals pets
+  OK(some_of(pt, "some pet is_a mammal") && some_of(mm, "some mammal is_a pet") && !some_of(pt, "some pet is_a companion") && !some_of(ct, "some cat"), js(pt) + js(mm));
   // both ends: pet holds dog (dog's own sphere lies in pet's meet sphere, or in pet's own)
   OK(has(names(at(pt, "holds.kind")), "dog") && has(names(at(mm, "holds.kind")), "dog") && has(names(at(mm, "holds.kind")), "cat"), js(pt) + js(mm));
   // overlapping scopes: pet and mammal share dog and neither lies in the other, so their meet spheres around dog cross (some

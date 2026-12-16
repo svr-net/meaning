@@ -54,7 +54,7 @@ std::string qcommas(uint64_t x) {
 
 int main(int argc, char** argv) {
   std::string outp, jsonp, samplesp;
-  size_t sample = 2000, nsamples = 0;
+  size_t sample = 2000, nsamples = 0, same_gates = 0;
   stream::Options so;
   std::vector<std::string> pages;
   for (int i = 1; i < argc; i++) {
@@ -64,12 +64,13 @@ int main(int argc, char** argv) {
     else if (a == "--json" && more) jsonp = argv[++i];
     else if (a == "--sample" && more) sample = (size_t)atoll(argv[++i]);
     else if (a == "--samples" && i + 2 < argc) { samplesp = argv[++i]; nsamples = (size_t)atoll(argv[++i]); }
+    else if (a == "--gates" && more) same_gates = (size_t)atoll(argv[++i]);
     else if (a == "--max-segment" && more) so.max_segment = (size_t)atoll(argv[++i]);
     else if (a == "--batch" && more) so.batch = (size_t)atoll(argv[++i]);
     else pages.push_back(a);
   }
   if (outp.empty() || pages.empty()) {
-    fprintf(stderr, "usage: quality --out PROGRAM.synprog [--json FILE] [--sample N] [--samples FILE N] [--max-segment N] [--batch N] PAGE.json...\n");
+    fprintf(stderr, "usage: quality --out PROGRAM.synprog [--json FILE] [--sample N] [--samples FILE N] [--gates N] [--max-segment N] [--batch N] PAGE.json...\n");
     return 2;
   }
   const double t0 = now();
@@ -157,6 +158,14 @@ int main(int argc, char** argv) {
   in.finish();
   const double t_stream = now() - t0;
   const std::string wire = sketch.write();
+  // --gates N: the bytes of the program of the first N gates of the writer's order (another format's program of N gates, on
+  // the same gates), and of every prose gate the pool holds
+  size_t same_bytes = 0, prose_pool = 0, prose_bytes = 0;
+  if (same_gates) same_bytes = sketch.program_of(same_gates).size();
+  {
+    prose_pool = sketch.prose_tracked();
+    prose_bytes = sketch.program_of(prose_pool).size();
+  }
   {
     FILE* f = fopen(outp.c_str(), "wb");
     if (!f || fwrite(wire.data(), 1, wire.size(), f) != wire.size()) { fprintf(stderr, "cannot write %s\n", outp.c_str()); return 1; }
@@ -215,13 +224,20 @@ int main(int argc, char** argv) {
   const uint64_t derived = P.facts.size() - P.stored;
   uint64_t derived_stated = 0, derived_traced = 0, derived_hedged = 0;
   std::vector<uint64_t> by_def(P.defs.size(), 0);
+  uint64_t how[3] = {0, 0, 0}, how_stated[3] = {0, 0, 0}, how_hedged[3] = {0, 0, 0};
+  std::vector<char> traced(P.facts.size(), 0);  // a derived fact read through what the text states (each fact it is read through is)
   for (size_t i = P.stored; i < P.facts.size(); i++) {
     const sk::PFact& d = P.facts[i];
-    by_def[d.rule]++;
-    derived_stated += fidx.count(d.key);
-    derived_hedged += d.hedged();
-    bool ok = !d.via.empty();
-    for (uint32_t g : d.via) ok = ok && g < P.stored && verified[g];
+    how[d.how % 3]++;
+    if (d.how == sk::D_GEO && d.rule < by_def.size()) by_def[d.rule]++;
+    const bool st = fidx.count(d.key);
+    derived_stated += st; how_stated[d.how % 3] += st;
+    derived_hedged += d.hedged(); how_hedged[d.how % 3] += d.hedged();
+    // read through stored gates the text states, containments by name (read from the program's own names) and facts derived
+    // so before it
+    bool ok = d.how == sk::D_NAME || !d.via.empty();
+    for (uint32_t g : d.via) ok = ok && ((g < P.stored && verified[g]) || (g >= P.stored && g < i && traced[g]));
+    traced[i] = ok;
     derived_traced += ok;
   }
   uint64_t placed[6] = {0, 0, 0, 0, 0, 0};  // none, sphere, point, already given, cycle, too deep
@@ -230,6 +246,42 @@ int main(int argc, char** argv) {
   // ---- implied: the gates the writer left to the geometry, each given back by running the program
   uint64_t implied_back = 0;
   for (uint64_t k : sketch.implied_keys()) implied_back += P.by_key.count(k);
+  // and nothing else lost: the program with them put back (stored) runs to the same facts and conflicts
+  uint64_t lossless_facts = 0, lossless_missing = 0, lossless_extra = 0;
+  bool lossless_conflicts = false;
+  {
+    sk::Program q = P;
+    q.facts.resize(q.stored);
+    for (uint64_t k : sketch.implied_keys()) {
+      auto it = P.by_key.find(k);
+      if (it == P.by_key.end()) continue;
+      sk::PFact f = P.facts[it->second];
+      f.derived = false; f.how = 0; f.rule = 0; f.via.clear(); f.from[0] = f.from[1] = 0;
+      q.facts.push_back(std::move(f));
+    }
+    q.stored = q.facts.size();
+    sk::run_program(q);
+    std::unordered_set<uint64_t> a, b;
+    for (auto& f : P.facts) a.insert(f.key);
+    for (auto& f : q.facts) b.insert(f.key);
+    lossless_facts = b.size();
+    for (uint64_t k : b) lossless_missing += !a.count(k);
+    for (uint64_t k : a) lossless_extra += !b.count(k);
+    // the first few each way, on stderr, to read
+    int shown = 0;
+    for (auto& f : q.facts)
+      if (!a.count(f.key) && shown++ < 12) fprintf(stderr, "put back, the program lacks: %s (%s)\n", sk::fact_text(q, f).c_str(), f.derived ? sk::kHow[f.how % 3] : "stored");
+    shown = 0;
+    for (auto& f : P.facts)
+      if (!b.count(f.key) && shown++ < 12) fprintf(stderr, "put back, they lack: %s (%s)\n", sk::fact_text(P, f).c_str(), f.derived ? sk::kHow[f.how % 3] : "stored");
+    auto pairs = [](const sk::Program& x) {
+      std::vector<std::pair<uint64_t, uint64_t>> v;
+      for (auto& c : x.conflicts) v.push_back({x.facts[c.first].key, x.facts[c.second].key});
+      std::sort(v.begin(), v.end());
+      return v;
+    };
+    lossless_conflicts = pairs(P) == pairs(q);
+  }
 
   // ---- recall: the text's distinct facts the program holds, stored or read off its geometry
   uint64_t held_stored = 0, held_run = 0;
@@ -295,13 +347,20 @@ int main(int argc, char** argv) {
                    ",\"conformal_tests\":" + std::to_string(P.tests) + ",\"conformal_failed\":" + std::to_string(P.failed) + ",\"conflicts\":" + std::to_string(P.conflicts.size()) + "}" +
                    ",\"order\":{\"orders\":3,\"same\":" + std::to_string(orders_same) + ",\"facts_and_conflicts\":" + std::to_string(want_off.size()) + "}" +
                    ",\"derived\":{\"facts\":" + std::to_string(derived) + ",\"stated_in_text\":" + std::to_string(derived_stated) + ",\"hedged\":" + std::to_string(derived_hedged) +
-                   ",\"through_stated_gates\":" + std::to_string(derived_traced) + ",\"by_gate\":[" + defs + "]}" +
-                   ",\"implied\":{\"left_out\":" + std::to_string(sketch.implied()) + ",\"given_back\":" + std::to_string(implied_back) + "}" +
+                   ",\"through_stated_gates\":" + std::to_string(derived_traced) + ",\"by_gate\":[" + defs + "]" +
+                   ",\"by_geometry\":{\"facts\":" + std::to_string(how[0]) + ",\"stated_in_text\":" + std::to_string(how_stated[0]) + ",\"hedged\":" + std::to_string(how_hedged[0]) + "}" +
+                   ",\"by_name\":{\"facts\":" + std::to_string(how[1]) + ",\"stated_in_text\":" + std::to_string(how_stated[1]) + "}" +
+                   ",\"some\":{\"facts\":" + std::to_string(how[2]) + ",\"hedged\":" + std::to_string(how_hedged[2]) + "}}" +
+                   ",\"implied\":{\"left_out\":" + std::to_string(sketch.implied()) + ",\"given_back\":" + std::to_string(implied_back) + ",\"put_back_facts\":" +
+                   std::to_string(lossless_facts) + ",\"put_back_missing\":" + std::to_string(lossless_missing) + ",\"put_back_extra\":" + std::to_string(lossless_extra) +
+                   ",\"put_back_same_conflicts\":" + (lossless_conflicts ? "true" : "false") + "}" +
                    ",\"recall\":{\"distinct\":" + std::to_string(facts.size()) + ",\"stored\":" + std::to_string(held_stored) + ",\"after_run\":" + std::to_string(held_run) + "}" +
                    ",\"ask\":{\"asked\":" + std::to_string(asked) + ",\"found\":" + std::to_string(found) + ",\"answers\":" + std::to_string(answers) +
                    ",\"answers_stated_about_it\":" + std::to_string(answers_true) + ",\"answers_derived\":" + std::to_string(answers_derived) +
                    ",\"derived_stated_about_it\":" + std::to_string(derived_true) + "}" +
                    ",\"path\":{\"pairs\":" + std::to_string(pairs) + ",\"asked\":" + std::to_string(p_asked) + ",\"connected\":" + std::to_string(p_found) + ",\"one_hop\":" + std::to_string(p_one) + "}" +
+                   ",\"same_gates\":{\"gates\":" + std::to_string(same_gates) + ",\"bytes\":" + std::to_string(same_bytes) + "}" +
+                   ",\"prose_pool\":{\"gates\":" + std::to_string(prose_pool) + ",\"bytes\":" + std::to_string(prose_bytes) + "}" +
                    ",\"seconds\":{\"stream\":" + qnum(t_stream) + ",\"ask\":" + qnum(t_ask) + ",\"all\":" + qnum(now() - t0) + "},\"peak_rss_mb\":" + std::to_string(rss_mb()) + "}";
   printf("%s\n", js.c_str());
   if (!jsonp.empty()) { FILE* f = fopen(jsonp.c_str(), "wb"); if (f) { fputs(js.c_str(), f); fputc('\n', f); fclose(f); } }
@@ -312,6 +371,10 @@ int main(int argc, char** argv) {
          qcommas(P.stored).c_str(), qcommas(tier0).c_str(), qcommas(prose_kept).c_str(), qcommas(P.rows).c_str(), qcommas(statements).c_str(), qcommas(facts.size()).c_str(),
          qcommas(ents.size()).c_str());
   printf("Precision: %s of %s gates are facts the text states.\n\n", qcommas(stated).c_str(), qcommas(P.stored).c_str());
+  printf("Bytes: every prose gate the pool holds (%s, the first of the writer's order) in a program of %s bytes (1/%.1f of the text)",
+         qcommas(prose_pool).c_str(), qcommas(prose_bytes).c_str(), (double)text / (double)std::max<size_t>(1, prose_bytes));
+  if (same_gates) printf("; the first %s gates in %s bytes", qcommas(same_gates).c_str(), qcommas(same_bytes).c_str());
+  printf(".\n\n");
   printf("Grammar: %s of %s names carry a word class. What they name: %s individuals, %s kinds of thing.\n\n", qcommas(word_classes).c_str(),
          qcommas(P.names.size()).c_str(), qcommas(individuals).c_str(), qcommas(kinds).c_str());
   uint64_t own_spheres = 0, meet_spheres = 0, points = 0, deepest = 0, largest = 0;
@@ -334,11 +397,16 @@ int main(int argc, char** argv) {
          qcommas(P.geo.lenses).c_str(), qcommas(P.geo.lens_cross).c_str(), qcommas(P.geo.lens_nest).c_str(), qcommas(P.geo.lens_miss).c_str(), qcommas(P.geo.lens_nested).c_str());
   printf("Order: the stored gates in 3 other orders, run again (%.1f ms in all): %s of 3 give the same %s facts and conflicts.\n\n", t_orders, qcommas(orders_same).c_str(),
          qcommas(want_off.size()).c_str());
-  printf("Derived: %s facts read off the geometry (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates the text states.\n\n",
-         qcommas(derived).c_str(), P.stored ? (double)P.facts.size() / (double)P.stored : 0.0, qcommas(derived_hedged).c_str(), qcommas(derived_stated).c_str(), qcommas(derived_traced).c_str());
-  printf("| read through a gate of | gives | derived |\n|---|---|---|\n");
+  printf("Derived: %s facts (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates the text states (and containments by name). "
+         "%s read off the geometry (%s of them the text also states); %s kinds in the kind their name narrows (%s of them the text also states); "
+         "%s what some of a concept does or is (%s hedged).\n\n",
+         qcommas(derived).c_str(), P.stored ? (double)P.facts.size() / (double)P.stored : 0.0, qcommas(derived_hedged).c_str(), qcommas(derived_stated).c_str(), qcommas(derived_traced).c_str(),
+         qcommas(how[0]).c_str(), qcommas(how_stated[0]).c_str(), qcommas(how[1]).c_str(), qcommas(how_stated[1]).c_str(), qcommas(how[2]).c_str(), qcommas(how_hedged[2]).c_str());
+  printf("| read off the geometry through a gate of | gives | derived |\n|---|---|---|\n");
   for (size_t i = 0; i < P.defs.size(); i++) printf("| %s | %s | %s |\n", sk::vocab(P.defs[i].rel), sk::vocab(P.defs[i].conc), qcommas(by_def[i]).c_str());
-  printf("\nImplied: the writer left %s gates to the geometry; running the program gives back %s.\n\n", qcommas(sketch.implied()).c_str(), qcommas(implied_back).c_str());
+  printf("\nImplied: the writer left %s gates to the geometry and the names; running the program gives back %s. Put back, they run to %s facts: %s the program lacks, %s it has that they do not; the conflicts %s.\n\n",
+         qcommas(sketch.implied()).c_str(), qcommas(implied_back).c_str(), qcommas(lossless_facts).c_str(), qcommas(lossless_missing).c_str(), qcommas(lossless_extra).c_str(),
+         lossless_conflicts ? "the same" : "differ");
   printf("Recall: of the text's %s distinct facts the program stores %s (%s) and holds %s after running (%s).\n\n", qcommas(facts.size()).c_str(), qcommas(held_stored).c_str(),
          qpct(held_stored, facts.size()).c_str(), qcommas(held_run).c_str(), qpct(held_run, facts.size()).c_str());
   printf("Ask (%s entities of the text): found %s (%s); %s stored answers, %s of them stated about the entity; %s derived answers, %s of them also stated about it.\n\n",
@@ -351,12 +419,14 @@ int main(int argc, char** argv) {
     // from (a derived fact: the gates it was read through). The pages are streamed again (nothing analysed) to cut the spans.
     std::vector<uint32_t> ps, ds;
     for (uint32_t i = 0; i < P.stored; i++) if (sk::prose_fact(P, P.facts[i])) ps.push_back(i);
-    for (uint32_t i = (uint32_t)P.stored; i < P.facts.size(); i++) ds.push_back(i);
+    std::vector<uint32_t> dh[3];  // derived, by how
+    for (uint32_t i = (uint32_t)P.stored; i < P.facts.size(); i++) dh[P.facts[i].how % 3].push_back(i);
     auto order = [&](std::vector<uint32_t>& v) {
       std::sort(v.begin(), v.end(), [&](uint32_t x, uint32_t y) { return mixh(P.facts[x].key ^ 0x5bd1e995) < mixh(P.facts[y].key ^ 0x5bd1e995); });
       if (v.size() > nsamples) v.resize(nsamples);
     };
-    order(ps); order(ds);
+    order(ps);
+    for (auto& v : dh) { order(v); ds.insert(ds.end(), v.begin(), v.end()); }
     // where the tool read a fact first (the program does not say)
     auto first_read = [&](uint64_t key) -> const RRead* {
       auto it = std::lower_bound(reads.begin(), reads.end(), key, [](const RRead& r, uint64_t k) { return r.key < k; });
@@ -396,12 +466,13 @@ int main(int argc, char** argv) {
     };
     std::string md = "# Stored prose gates (" + std::to_string(ps.size()) + " of " + std::to_string(P.rows) + " relation gates)\n\n| # | gate | sentence |\n|---|---|---|\n";
     for (size_t i = 0; i < ps.size(); i++) md += "| " + std::to_string(i + 1) + " | " + sk::render(P.names, P.facts[ps[i]].s) + " | " + words(ps[i]) + " |\n";
-    md += "\n# Derived facts (" + std::to_string(ds.size()) + " of " + std::to_string(derived) + ")\n\n| # | derived | read through |\n|---|---|---|\n";
+    md += "\n# Derived facts (" + std::to_string(ds.size()) + " of " + std::to_string(derived) + ": up to " + std::to_string(nsamples) +
+          " each read off the geometry, by name, and of some of a concept)\n\n| # | how | derived | read through |\n|---|---|---|---|\n";
     for (size_t i = 0; i < ds.size(); i++) {
       const sk::PFact& d = P.facts[ds[i]];
       std::string via;
-      for (uint32_t g : d.via) via += (via.empty() ? "" : "<br>") + sk::render(P.names, P.facts[g].s) + ": " + words(g);
-      md += "| " + std::to_string(i + 1) + " | " + sk::render(P.names, d.s) + " | " + via + " |\n";
+      for (uint32_t g : d.via) via += (via.empty() ? "" : "<br>") + sk::fact_text(P, P.facts[g]) + ": " + (g < P.stored ? words(g) : P.facts[g].how == sk::D_NAME ? std::string("(by name)") : std::string("(derived)"));
+      md += "| " + std::to_string(i + 1) + " | " + sk::kHow[d.how % 3] + " | " + sk::fact_text(P, d) + " | " + via + " |\n";
     }
     FILE* f = fopen(samplesp.c_str(), "wb");
     if (f) { fputs(md.c_str(), f); fclose(f); }

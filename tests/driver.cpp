@@ -384,7 +384,7 @@ size_t fineweb_test(Page& page) {
     const J &p = t.at("info"), &r = t.at("result");
     // the text read is exactly the document's bytes (in UTF-8, as served), and the program keeps to its budget
     const double served = page.js("fetch(" + jquote(d.at("path").s) + ").then(r => r.arrayBuffer()).then(b => b.byteLength)").d;
-    if (r.at("bytes").d != served || p.at("text_bytes").d != before + served || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 12)
+    if (r.at("bytes").d != served || p.at("text_bytes").d != before + served || p.at("bytes").d > std::max(p.at("text_bytes").d / 1000, 4096.0) || p.at("format").d != 13)
       fail(d.at("path").s + ": " + jstr(t) + " (served " + std::to_string((long long)served) + " B)");
     page.expect("#try-sum", {"budget: max(text / 1000, 4 KiB)", "\xE2\x9C\x93"});
     printf("# fineweb: %s, %.0f B streamed in %.0f part(s) in %.0f ms; the program is %.0f B for %.0f B of text read (%.0f gates, %.0f read off)\n", d.at("path").s.c_str(),
@@ -448,18 +448,18 @@ std::string page_test(Browser& br, const std::string& url) {
   }
   // The release and the program's format, from the engine.
   page.expect("#version", {"/^v\\d+\\.\\d+\\.\\d+$/"});
-  page.expect("footer", {"meaning program format 12"});
-  page.expect("#fmt", {"12"});
+  page.expect("footer", {"meaning program format 13"});
+  page.expect("#fmt", {"13"});
 
   // The worked example: its program, from the engine, read back in every part.
   page.wait("window.__example && window.__file", 60000, "the worked example's program");
   const J ex = page.js("window.__example");
   const J& p = ex.at("info");
-  if (p.at("format").d != 12 || p.at("text_bytes").d != ex.at("text_bytes").d || ex.at("text_bytes").d != 454 || p.at("bytes").d > 4096 || !p.at("complete").d ||
+  if (p.at("format").d != 13 || p.at("text_bytes").d != ex.at("text_bytes").d || ex.at("text_bytes").d != 454 || p.at("bytes").d > 4096 || !p.at("complete").d ||
       p.at("relation_gates").d < 14 || p.at("derived").d < 12 || p.at("conformal_failed").d != 0 || p.at("conformal_tests").d < 1 || p.at("conflicts").d != 0 ||
       p.at("previous").s != std::string(64, '0') || p.at("geometry").d != 8)
     fail("the example's program: " + jstr(p));
-  page.expect("#ex-sum", {"format 12", "gates stored", "facts read off their conformal geometry", "0 failed", "no gate read was left out"});
+  page.expect("#ex-sum", {"format 13", "gates stored", "facts derived: ", "read off their conformal geometry", "0 failed", "no gate read was left out"});
   page.expect("#ex-wires", {"e0", "dog a kind", "poodle a kind", "Paris an individual", "Marie Curie", "a label"});
   page.expect("#ex-gates", {"GATE f", "poodle is_a dog", "Paris capital_of France", "KIND sphere s", "D(1/3)", "meet sphere s", "PLACE point: T(", "whale not is_a fish", "may", "CIRCUIT f"});
   page.expect("#ex-holds", {"HOLDS f", "poodle is_a animal", "poodle is_a pet", "dog is_a animal", "Marie Curie born_in Europe", "Montmartre located_in Western Europe", "Montmartre located_in Europe"});
@@ -467,7 +467,7 @@ std::string page_test(Browser& br, const std::string& url) {
   if (page.count("#ex-circuit svg > g") != (int)p.at("relation_gates").d) fail("#ex-circuit draws " + std::to_string(page.count("#ex-circuit svg > g")) + " gates, the program has " + jstr(p.at("relation_gates")));
   {
     const double lines = page.js("document.getElementById('ex-disasm').textContent.split('\\n').filter(l => /^GATE |^CIRCUIT /.test(l)).length").d;
-    const double holds = page.js("document.getElementById('ex-disasm').textContent.split('\\n').filter(l => /^HOLDS /.test(l)).length").d;
+    const double holds = page.js("document.getElementById('ex-disasm').textContent.split('\\n').filter(l => /^(HOLDS|SOME) /.test(l)).length").d;
     if (lines != p.at("facts").d || holds != p.at("derived").d) fail("#ex-disasm: " + std::to_string(lines) + " gates and " + std::to_string(holds) + " derived, the program " + jstr(p));
   }
   // The geometry: the eight rules as the program prints them, and both spaces drawn from the spheres the engine built (SPHERE,
@@ -514,7 +514,7 @@ std::string page_test(Browser& br, const std::string& url) {
   // its payload inflates to the body's length, the totals are the program's, and the eight columns end the body exactly.
   {
     const J f = page.js("window.__file");
-    if (f.at("magic").s != "SYNP" || f.at("format").d != 12 || f.at("profile").d != 3 || !f.at("crc_ok").d || !f.at("digest_ok").d || !f.at("body_ok").d || !f.at("body_end_ok").d ||
+    if (f.at("magic").s != "SYNP" || f.at("format").d != 13 || f.at("profile").d != 3 || !f.at("crc_ok").d || !f.at("digest_ok").d || !f.at("body_ok").d || !f.at("body_end_ok").d ||
         f.at("size").d != p.at("bytes").d || f.at("digest").s != p.at("digest").s || f.at("previous").s != p.at("previous").s || f.at("signed").d || f.at("columns").a.size() != 8)
       fail("the file: " + jstr(f));
     const J& t = f.at("totals");
@@ -524,8 +524,15 @@ std::string page_test(Browser& br, const std::string& url) {
     std::string cols;
     for (auto& c : f.at("columns").a) cols += c.at("name").s + " ";
     if (cols != "names types facts wit versions docs circuit geometry ") fail("the columns: " + cols);
-    page.expect("#file-frame", {"\"SYNP\" 12 profile 3", "CRC-32", "\xE2\x9C\x93", "inflated here to", "recomputed here", "not signed"});
-    page.expect("#file-hex", {"53 59 4e 50 0c 03"});
+    page.expect("#file-frame", {"\"SYNP\" 13 profile 3", "CRC-32", "\xE2\x9C\x93", "inflated here to", "recomputed here", "not signed"});
+    page.expect("#file-hex", {"53 59 4e 50 0d 03"});
+    // The names column, back-coded (each name the bytes it shares at its end with the one before, then what it adds), decoded
+    // in the page to the names the program's disassembly lists, in the same order: kinds first, each after the names it ends with.
+    {
+      const J same = page.js("(() => { const dis = window.__example.disasm.split('\\n').map(l => /^(?:WIRE e|NAME n)(\\d+) (\"(?:[^\"\\\\]|\\\\.)*\") /.exec(l)).filter(Boolean).map(m => JSON.parse(m[2]));"
+                             " const f = window.__file.names; return dis.length === f.length && dis.every((x, i) => x === f[i]) ? 'ok' : JSON.stringify({ dis, f }); })()");
+      if (same.s != "ok") fail("the names column, decoded: " + jstr(same));
+    }
     page.expect("#file-body", {"text bytes read", "previous", "names", "circuit", "geometry", "the body ends exactly after the last column"});
     if (page.count("#file-cols tr") != 8) fail("#file-cols: " + std::to_string(page.count("#file-cols tr")) + " rows");
     printf("# example: %.0f B of text, a %.0f-byte program: %.0f relation and %.0f typed gates, %.0f read off in %.0f inner products; the file's CRC, SHA-256, body and 8 columns check in the page\n",
@@ -571,6 +578,31 @@ std::string page_test(Browser& br, const std::string& url) {
     if (c.at("conflicts").a.size() != 1 || c.at("conflicts").a[0].at("a").s != "whale not is_a animal" || c.at("conflicts").a[0].at("b").s != "whale is_a animal") fail("the conflict: " + jstr(c));
     page.expect("#conf-out", {"whale not is_a animal", "HOLDS f", "CONFLICT f"});
   }
+  // Overlap, read by the synaptic walk: "hunting dog" lies in "dog" by its name; what the page states of dog (a mammal, a pet)
+  // is not carried on to it. "A beagle is a dog" is stored (dog lies in what is stated of it), so a beagle lies in mammal, pet
+  // and animal, and dog in animal, read off the geometry, each at its geodesic distance. "Dogs eat meat" with "a dog is a pet"
+  // holds of some pets and some mammals; dog in mammal and in pet, their meet spheres crossing, gives some pets mammals and
+  // some mammals pets (a beagle, a hunting dog and a dog, gives nothing of some: the names hold every hunting dog a dog). "Pets
+  // do not eat meat" denies what some pets do: a conflict. The worked example's crossing meet spheres print their rims.
+  {
+    const J o = page.js("window.__overlap");
+    const J& h = o.at("info").at("derived_how");
+    std::set<std::string> named_s, some_s, geo_s;
+    for (auto& x : o.at("holds").a) (x.at("byName").d ? named_s : x.at("some").d ? some_s : geo_s).insert(x.at("stmt").s);
+    auto join = [](const std::set<std::string>& v) { std::string r; for (auto& x : v) r += x + ";"; return r; };
+    const std::string named = join(named_s), some = join(some_s), geo = join(geo_s);
+    if (named != "hunting dog is_a dog;" || some != "some mammal eats meat;some mammal is_a pet;some pet eats meat;some pet is_a mammal;" ||
+        geo != "beagle is_a animal;beagle is_a mammal;beagle is_a pet;dog is_a animal;" || h.at("name").d != 1 || h.at("some").d != 4 || h.at("geometry").d != 4 ||
+        o.at("info").at("relation_gates").d != 7 || o.at("conflicts").a.size() != 1 || o.at("conflicts").a[0].at("a").s != "pet not eats meat" ||
+        o.at("conflicts").a[0].at("b").s != "some pet eats meat" || o.at("rims").a.empty())
+      fail("the overlap: " + jstr(o));
+    page.expect("#ov-out", {"HOLDS f", "by name", "hunting dog is_a dog", "beagle is_a dog", "beagle is_a animal", " at ", "SOME f", "some pet eats meat", "some pet is_a mammal", "CONFLICT f"});
+    page.expect("#ov-live", {"7 gates stored", "1 by name", "4 of some of a concept", "4 read off the geometry", "1 conflict"});
+    page.expect("#ov-rims", {"RIM KIND", "radius\xC2\xB2"});
+    const J& r0 = o.at("rims").a[0];
+    printf("# overlap: %s| some: %s| %zu rim(s) in the example, the first RIM %s s%.0f s%.0f around e%.0f radius\xC2\xB2 %s\n", named.c_str(), some.c_str(), o.at("rims").a.size(),
+           r0.at("space").s.c_str(), r0.at("a").d, r0.at("b").d, r0.at("around").d, r0.at("r2").s.c_str());
+  }
   // Reads: ask and path on the example, each derived fact with the stored gates it was read through; a name it does not hold.
   page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what ", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
   {
@@ -590,8 +622,8 @@ std::string page_test(Browser& br, const std::string& url) {
     const J b = page.js("window.__branches");
     std::string names;
     for (auto& x : b.a) { names += x.at("name").s + " "; if (x.at("digest").s.size() != 64) fail("branch " + jstr(x)); }
-    if (names.find("main ") != 0 || names.find("conflict ") == std::string::npos || names.find("lab ") == std::string::npos) fail("the branches: " + names);
-    page.expect("#store-branches", {"main", "conflict", "lab"});
+    if (names.find("main ") != 0 || names.find("conflict ") == std::string::npos || names.find("lab ") == std::string::npos || names.find("overlap ") == std::string::npos) fail("the branches: " + names);
+    page.expect("#store-branches", {"main", "conflict", "lab", "overlap"});
   }
 
   // Try it: text read into the branch yours; again under the same name, a version of that document: the program grows, and the
