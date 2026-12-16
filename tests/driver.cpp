@@ -488,7 +488,9 @@ std::string page_test(Browser& br, const std::string& url) {
   for (auto& [sel, in, out] : std::vector<std::tuple<std::string, std::string, std::string>>{{"#geo-kind", "poodle", "dog"}, {"#geo-kind", "dog", "mammal"}, {"#geo-kind", "mammal", "animal"},
                                                                                             {"#geo-kind", "dog", "pet"}, {"#geo-place", "Montmartre", "Paris"}, {"#geo-place", "Paris", "France"},
                                                                                             {"#geo-place", "Marie Curie", "Warsaw"}, {"#geo-place", "Warsaw", "Poland"}, {"#geo-place", "Poland", "Europe"}})
-    if (!page.js("((f) => { const a = f(" + jquote(sel) + ", " + jquote(in) + "), b = f(" + jquote(sel) + ", " + jquote(out) + "); return a.length > 0 && a.some(x => b.some(y => Math.hypot(x.x - y.x, x.y - y.y) + x.r <= y.r + 1e-6)); })(" + balls + ")").d)
+    // A sphere 2ρ from its container's centre touches it from inside (2ρ + ρ = 3ρ), and the page writes centres and radii to
+    // 0.01 of a pixel: two centres and two radii, each off by at most 0.005, can make a touching sphere look 0.025 too far out.
+    if (!page.js("((f) => { const a = f(" + jquote(sel) + ", " + jquote(in) + "), b = f(" + jquote(sel) + ", " + jquote(out) + "); return a.length > 0 && a.some(x => b.some(y => Math.hypot(x.x - y.x, x.y - y.y) + x.r <= y.r + 0.025)); })(" + balls + ")").d)
       fail(sel + ": no drawn sphere of " + in + " lies inside one of " + out);
   page.expect("#geo-live", {"spheres of its own", "meet spheres", "points", "the largest radius", "conformal inner products, 0 failed"});
   page.expect("#hero-kind", {"poodle", "animal"});
@@ -557,7 +559,12 @@ std::string page_test(Browser& br, const std::string& url) {
     page.expect("#conf-out", {"whale not is_a animal", "HOLDS f", "CONFLICT f"});
   }
   // Reads: ask and path on the example, each derived fact with the stored gates it was read through; a name it does not hold.
-  page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what dog, pet, mammal, animal", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
+  page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what ", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
+  {
+    // What poodle is: the four kinds its sphere lies in, in any order (the spheres list them inner to outer, the meaning has none).
+    const J what = page.js("[...document.querySelectorAll('#ask-out div')].map(d => d.textContent).filter(t => t.startsWith('what ')).map(t => t.slice(5).split(', ').sort().join(','))[0] || ''");
+    if (what.s != "animal,dog,mammal,pet") fail("#ask-out: poodle is " + jstr(what) + ", not dog, pet, mammal and animal");
+  }
   page.expect("#path-out", {"Montmartre \xE2\x86\x92 Europe", "Montmartre located_in Europe", "via Montmartre located_in Paris"});
   page.fill("#ask-name", "Marie Curie");
   page.click("#ask-go");
