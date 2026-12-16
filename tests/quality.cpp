@@ -224,15 +224,15 @@ int main(int argc, char** argv) {
   const uint64_t derived = P.facts.size() - P.stored;
   uint64_t derived_stated = 0, derived_traced = 0, derived_hedged = 0;
   std::vector<uint64_t> by_def(P.defs.size(), 0);
-  uint64_t how[3] = {0, 0, 0}, how_stated[3] = {0, 0, 0}, how_hedged[3] = {0, 0, 0};
+  uint64_t how[sk::kHows] = {}, how_stated[sk::kHows] = {}, how_hedged[sk::kHows] = {};
   std::vector<char> traced(P.facts.size(), 0);  // a derived fact read through what the text states (each fact it is read through is)
   for (size_t i = P.stored; i < P.facts.size(); i++) {
     const sk::PFact& d = P.facts[i];
-    how[d.how % 3]++;
+    how[d.how % sk::kHows]++;
     if (d.how == sk::D_GEO && d.rule < by_def.size()) by_def[d.rule]++;
     const bool st = fidx.count(d.key);
-    derived_stated += st; how_stated[d.how % 3] += st;
-    derived_hedged += d.hedged(); how_hedged[d.how % 3] += d.hedged();
+    derived_stated += st; how_stated[d.how % sk::kHows] += st;
+    derived_hedged += d.hedged(); how_hedged[d.how % sk::kHows] += d.hedged();
     // read through stored gates the text states, containments by name (read from the program's own names) and facts derived
     // so before it
     bool ok = d.how == sk::D_NAME || !d.via.empty();
@@ -270,10 +270,10 @@ int main(int argc, char** argv) {
     // the first few each way, on stderr, to read
     int shown = 0;
     for (auto& f : q.facts)
-      if (!a.count(f.key) && shown++ < 12) fprintf(stderr, "put back, the program lacks: %s (%s)\n", sk::fact_text(q, f).c_str(), f.derived ? sk::kHow[f.how % 3] : "stored");
+      if (!a.count(f.key) && shown++ < 12) fprintf(stderr, "put back, the program lacks: %s (%s)\n", sk::fact_text(q, f).c_str(), f.derived ? sk::kHow[f.how % sk::kHows] : "stored");
     shown = 0;
     for (auto& f : P.facts)
-      if (!b.count(f.key) && shown++ < 12) fprintf(stderr, "put back, they lack: %s (%s)\n", sk::fact_text(P, f).c_str(), f.derived ? sk::kHow[f.how % 3] : "stored");
+      if (!b.count(f.key) && shown++ < 12) fprintf(stderr, "put back, they lack: %s (%s)\n", sk::fact_text(P, f).c_str(), f.derived ? sk::kHow[f.how % sk::kHows] : "stored");
     auto pairs = [](const sk::Program& x) {
       std::vector<std::pair<uint64_t, uint64_t>> v;
       for (auto& c : x.conflicts) v.push_back({x.facts[c.first].key, x.facts[c.second].key});
@@ -350,7 +350,10 @@ int main(int argc, char** argv) {
                    ",\"through_stated_gates\":" + std::to_string(derived_traced) + ",\"by_gate\":[" + defs + "]" +
                    ",\"by_geometry\":{\"facts\":" + std::to_string(how[0]) + ",\"stated_in_text\":" + std::to_string(how_stated[0]) + ",\"hedged\":" + std::to_string(how_hedged[0]) + "}" +
                    ",\"by_name\":{\"facts\":" + std::to_string(how[1]) + ",\"stated_in_text\":" + std::to_string(how_stated[1]) + "}" +
-                   ",\"some\":{\"facts\":" + std::to_string(how[2]) + ",\"hedged\":" + std::to_string(how_hedged[2]) + "}}" +
+                   ",\"some\":{\"facts\":" + std::to_string(how[2]) + ",\"hedged\":" + std::to_string(how_hedged[2]) + "}" +
+                   ",\"some_object\":{\"facts\":" + std::to_string(how[3]) + ",\"hedged\":" + std::to_string(how_hedged[3]) + "}" +
+                   ",\"flat\":{\"facts\":" + std::to_string(how[4]) + ",\"stated_in_text\":" + std::to_string(how_stated[4]) + ",\"hedged\":" + std::to_string(how_hedged[4]) +
+                   ",\"denials\":" + std::to_string(P.flats.size()) + "}}" +
                    ",\"implied\":{\"left_out\":" + std::to_string(sketch.implied()) + ",\"given_back\":" + std::to_string(implied_back) + ",\"put_back_facts\":" +
                    std::to_string(lossless_facts) + ",\"put_back_missing\":" + std::to_string(lossless_missing) + ",\"put_back_extra\":" + std::to_string(lossless_extra) +
                    ",\"put_back_same_conflicts\":" + (lossless_conflicts ? "true" : "false") + "}" +
@@ -399,9 +402,11 @@ int main(int argc, char** argv) {
          qcommas(want_off.size()).c_str());
   printf("Derived: %s facts (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates the text states (and containments by name). "
          "%s read off the geometry (%s of them the text also states); %s kinds in the kind their name narrows (%s of them the text also states); "
-         "%s what some of a concept does or is (%s hedged).\n\n",
+         "%s what some of a concept does or is (%s hedged); %s what is done to some of a concept (%s hedged); %s denials read off %s flats (%s of them the text "
+         "also states, %s hedged).\n\n",
          qcommas(derived).c_str(), P.stored ? (double)P.facts.size() / (double)P.stored : 0.0, qcommas(derived_hedged).c_str(), qcommas(derived_stated).c_str(), qcommas(derived_traced).c_str(),
-         qcommas(how[0]).c_str(), qcommas(how_stated[0]).c_str(), qcommas(how[1]).c_str(), qcommas(how_stated[1]).c_str(), qcommas(how[2]).c_str(), qcommas(how_hedged[2]).c_str());
+         qcommas(how[0]).c_str(), qcommas(how_stated[0]).c_str(), qcommas(how[1]).c_str(), qcommas(how_stated[1]).c_str(), qcommas(how[2]).c_str(), qcommas(how_hedged[2]).c_str(),
+         qcommas(how[3]).c_str(), qcommas(how_hedged[3]).c_str(), qcommas(how[4]).c_str(), qcommas(P.flats.size()).c_str(), qcommas(how_stated[4]).c_str(), qcommas(how_hedged[4]).c_str());
   printf("| read off the geometry through a gate of | gives | derived |\n|---|---|---|\n");
   for (size_t i = 0; i < P.defs.size(); i++) printf("| %s | %s | %s |\n", sk::vocab(P.defs[i].rel), sk::vocab(P.defs[i].conc), qcommas(by_def[i]).c_str());
   printf("\nImplied: the writer left %s gates to the geometry and the names; running the program gives back %s. Put back, they run to %s facts: %s the program lacks, %s it has that they do not; the conflicts %s.\n\n",
@@ -419,8 +424,8 @@ int main(int argc, char** argv) {
     // from (a derived fact: the gates it was read through). The pages are streamed again (nothing analysed) to cut the spans.
     std::vector<uint32_t> ps, ds;
     for (uint32_t i = 0; i < P.stored; i++) if (sk::prose_fact(P, P.facts[i])) ps.push_back(i);
-    std::vector<uint32_t> dh[3];  // derived, by how
-    for (uint32_t i = (uint32_t)P.stored; i < P.facts.size(); i++) dh[P.facts[i].how % 3].push_back(i);
+    std::vector<uint32_t> dh[sk::kHows];  // derived, by how
+    for (uint32_t i = (uint32_t)P.stored; i < P.facts.size(); i++) dh[P.facts[i].how % sk::kHows].push_back(i);
     auto order = [&](std::vector<uint32_t>& v) {
       std::sort(v.begin(), v.end(), [&](uint32_t x, uint32_t y) { return mixh(P.facts[x].key ^ 0x5bd1e995) < mixh(P.facts[y].key ^ 0x5bd1e995); });
       if (v.size() > nsamples) v.resize(nsamples);
@@ -467,12 +472,12 @@ int main(int argc, char** argv) {
     std::string md = "# Stored prose gates (" + std::to_string(ps.size()) + " of " + std::to_string(P.rows) + " relation gates)\n\n| # | gate | sentence |\n|---|---|---|\n";
     for (size_t i = 0; i < ps.size(); i++) md += "| " + std::to_string(i + 1) + " | " + sk::render(P.names, P.facts[ps[i]].s) + " | " + words(ps[i]) + " |\n";
     md += "\n# Derived facts (" + std::to_string(ds.size()) + " of " + std::to_string(derived) + ": up to " + std::to_string(nsamples) +
-          " each read off the geometry, by name, and of some of a concept)\n\n| # | how | derived | read through |\n|---|---|---|---|\n";
+          " each read off the geometry, by name, of some of a concept, done to some of a concept, and off a flat)\n\n| # | how | derived | read through |\n|---|---|---|---|\n";
     for (size_t i = 0; i < ds.size(); i++) {
       const sk::PFact& d = P.facts[ds[i]];
       std::string via;
       for (uint32_t g : d.via) via += (via.empty() ? "" : "<br>") + sk::fact_text(P, P.facts[g]) + ": " + (g < P.stored ? words(g) : P.facts[g].how == sk::D_NAME ? std::string("(by name)") : std::string("(derived)"));
-      md += "| " + std::to_string(i + 1) + " | " + sk::kHow[d.how % 3] + " | " + sk::fact_text(P, d) + " | " + via + " |\n";
+      md += "| " + std::to_string(i + 1) + " | " + sk::kHow[d.how % sk::kHows] + " | " + sk::fact_text(P, d) + " | " + via + " |\n";
     }
     FILE* f = fopen(samplesp.c_str(), "wb");
     if (f) { fputs(md.c_str(), f); fclose(f); }

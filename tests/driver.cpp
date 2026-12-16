@@ -603,6 +603,27 @@ std::string page_test(Browser& br, const std::string& url) {
     printf("# overlap: %s| some: %s| %zu rim(s) in the example, the first RIM %s s%.0f s%.0f around e%.0f radius\xC2\xB2 %s\n", named.c_str(), some.c_str(), o.at("rims").a.size(),
            r0.at("space").s.c_str(), r0.at("a").d, r0.at("b").d, r0.at("around").d, r0.at("r2").s.c_str());
   }
+  // Flats and the other end, read off the geometry: "a whale is not a fish" is a flat between the two kinds' spheres; a place
+  // in the whale sphere, outside every fish sphere and on its side of the flat (Moby Dick, the blue whale), and a place in the
+  // fish sphere on the other side (the shark), is denied the other kind. The orca, in both spheres, is a conflict, not a denial.
+  // "Blue whales eat krill" with krill in crustacean reads up the object end: blue whale eats some crustacean.
+  {
+    const J f = page.js("window.__flats");
+    auto sorted = [](const J& a) { std::set<std::string> s; for (auto& x : a.a) s.insert(x.s); std::string r; for (auto& x : s) r += x + ";"; return r; };
+    const std::string denies = sorted(f.at("denies")), some_of = sorted(f.at("someOf"));
+    std::set<std::string> cs;
+    for (auto& c : f.at("conflicts").a) cs.insert(c.at("a").s + " / " + c.at("b").s);
+    std::string conflicts;
+    for (auto& c : cs) conflicts += c + ";";
+    const J& h = f.at("info").at("derived_how");
+    if (denies != "Moby Dick not is_a fish;blue whale not is_a fish;shark not is_a whale;" || some_of != "blue whale eats some crustacean;smoking causes some cancer;" ||
+        conflicts.find("whale not is_a fish / orca is_a fish;") == std::string::npos || conflicts.find("smoking not causes cancer / smoking causes some cancer;") == std::string::npos ||
+        f.at("flats").a.size() != 1 || h.at("flat").d != 3 || h.at("some_object").d != 2 || f.at("info").at("flats").at("denials").d != 1 || f.at("nameSpheres").d < 1)
+      fail("the flats: " + jstr(f));
+    page.expect("#fl-out", {"FLAT f", "KIND s", "denies", "DENIES f", "blue whale not is_a fish", "SOMEOF f", "blue whale eats some crustacean", "SPHERE NAME s", "CONFLICT f"});
+    page.expect("#fl-live", {"1 flat(s)", "3 denials read off them", "2 of what is done to some of a concept", "conflict(s)"});
+    printf("# flats: %s| other end: %s| %zu conflict(s): %s\n", denies.c_str(), some_of.c_str(), cs.size(), conflicts.c_str());
+  }
   // Reads: ask and path on the example, each derived fact with the stored gates it was read through; a name it does not hold.
   page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what ", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
   {
@@ -622,8 +643,8 @@ std::string page_test(Browser& br, const std::string& url) {
     const J b = page.js("window.__branches");
     std::string names;
     for (auto& x : b.a) { names += x.at("name").s + " "; if (x.at("digest").s.size() != 64) fail("branch " + jstr(x)); }
-    if (names.find("main ") != 0 || names.find("conflict ") == std::string::npos || names.find("lab ") == std::string::npos || names.find("overlap ") == std::string::npos) fail("the branches: " + names);
-    page.expect("#store-branches", {"main", "conflict", "lab", "overlap"});
+    if (names.find("main ") != 0 || names.find("conflict ") == std::string::npos || names.find("lab ") == std::string::npos || names.find("overlap ") == std::string::npos || names.find("flats ") == std::string::npos) fail("the branches: " + names);
+    page.expect("#store-branches", {"main", "conflict", "lab", "overlap", "flats"});
   }
 
   // Try it: text read into the branch yours; again under the same name, a version of that document: the program grows, and the

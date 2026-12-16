@@ -320,7 +320,7 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   const std::string dis = out(store_disasm());
   OK(re(dis, "^; synaptic-sketch \\(format 13\\)"), dis.substr(0, 200));
   OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
-  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts derived: [0-9]+ read off their conformal geometry, [0-9]+ kinds in the kind their name narrows, [0-9]+ what some of a concept does or is \\([0-9]+ inner products, 0 failed\\); [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
+  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts derived: [0-9]+ read off their conformal geometry, [0-9]+ kinds in the kind their name narrows, [0-9]+ what some of a concept does or is, [0-9]+ what is done to some of a concept, [0-9]+ denials read off [0-9]+ flats \\([0-9]+ inner products, 0 failed\\); [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
   OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's sphere in the object's, a kind's point in it; x located_in every sphere it lies in\n") != std::string::npos, dis.substr(0, 1500));
   OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
@@ -370,7 +370,7 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   rm(d);
 }
 
-TEST("spec: overlap, read by a synaptic walk: every wire an actor, every reference a synapse, all actors at once round after round, so neither the order of the gates nor the threads change what is read; a kind lies in the kind its name narrows (\"hunting dog\" in \"dog\"), and so does what lies in it, never carried on to what the program states of the head; a stated is_a the names give is not stored, one the head's stated containers need is; each containment read off the geometry carries its relative geodesic distance (the scope gap ln(ρ outer / ρ inner)), growing up the chain; what a thing does or is, some of each least concept it lies in does or is (\"dogs eat meat\", \"a dog is a pet\": some pet eats meat; \"a dog is a mammal\" and \"a pet\": some mammal is a pet, their meet spheres crossing), never further up; a denial of the kind against it is a conflict; crossing meet spheres print their rim (the circle σa∧σb) with its exact radius²; the file holds the names in containment order, each as what it adds to the one before, and the relation gates by relation, object and subject") {
+TEST("spec: overlap, read by a synaptic walk: every wire an actor, every reference a synapse, all actors at once round after round, so neither the order of the gates nor the threads change what is read; a kind lies in the kind its name narrows (\"hunting dog\" in \"dog\"), and so does what lies in it, never carried on to what the program states of the head; a stated is_a the names give is not stored, one the head's stated containers need is; each containment read off the geometry carries its relative geodesic distance (the scope gap ln(ρ outer / ρ inner)), growing up the chain; what a thing does or is, some of each least concept it lies in does or is (\"dogs eat meat\", \"a dog is a pet\": some pet eats meat; \"a dog is a mammal\" and \"a pet\": some mammal is a pet, their meet spheres crossing), never further up; the gate's other end is read up the spheres that hold it the same way (\"smoking causes lung cancer\", lung cancer in cancer: smoking causes some cancer); a denial of the kind against it is a conflict; crossing meet spheres print their rim (the circle σa∧σb) with its exact radius²; the file holds the names in containment order, each as what it adds to the one before, and the relation gates by relation, object and subject") {
   const std::string d = tmp("meaning-overlap-");
   OK(open(d), err());
   const std::string a = "A beagle is a hunting dog. Dogs are mammals. A dog is a pet. Mammals are animals. Dogs eat meat. Pets do not eat meat.\n"
@@ -385,14 +385,14 @@ TEST("spec: overlap, read by a synaptic walk: every wire an actor, every referen
   sk::Program p;
   std::string why;
   OK(sk::read(w, p, why), why);
-  std::set<std::string> stored, named, some, geo;
+  std::set<std::string> stored, named, some, someo, flat, geo;
   for (size_t i = 0; i < p.facts.size(); i++) {
     const sk::PFact& f = p.facts[i];
     const std::string t = sk::fact_text(p, f);
-    (i < p.stored ? stored : f.how == sk::D_NAME ? named : f.how == sk::D_SOME ? some : geo).insert(t);
+    (i < p.stored ? stored : f.how == sk::D_NAME ? named : f.how == sk::D_SOME ? some : f.how == sk::D_SOMEO ? someo : f.how == sk::D_FLAT ? flat : geo).insert(t);
   }
   auto all = [](const std::set<std::string>& x) { std::string o; for (auto& y : x) o += y + "; "; return o; };
-  const std::string fs = "stored: " + all(stored) + "| by name: " + all(named) + "| some: " + all(some) + "| geometry: " + all(geo);
+  const std::string fs = "stored: " + all(stored) + "| by name: " + all(named) + "| some: " + all(some) + "| object: " + all(someo) + "| geometry: " + all(geo);
   // containment by name: hunting dog and herding dog in dog, and a collie (a herding dog) in dog through it. "Lung cancer is a
   // type of cancer" and "A beagle is a dog" are stored: cancer and dog lie in what the text states of them (a disease; a
   // mammal and a pet), which the names do not carry on
@@ -417,8 +417,12 @@ TEST("spec: overlap, read by a synaptic walk: every wire an actor, every referen
   // meet spheres around what two concepts share cross (neither holds the other), some of each is the other
   // (a beagle is a dog and a hunting dog, but the names hold every hunting dog a dog: nothing of some of either)
   EQS(all(some), "claim (observed): some mammal eats meat; claim (observed): some mammal is_a pet; claim (observed): some pet eats meat; claim (observed): some pet is_a mammal; ", fs);
-  // a plant absorbs water and smoking causes lung cancer, but plant and smoking lie in no concept: nothing of some of them
+  // a plant absorbs water and smoking causes lung cancer, but plant and smoking lie in no concept: nothing of some of them.
+  // The other end of the gate, lung cancer, lies in cancer (its sphere in cancer's, in the space of kinds and in the space of
+  // names): smoking causes some cancer; water lies in nothing, meat in nothing. No denial of a kind: no flat
   OK(stored.count("claim (observed): plant absorbs water"), fs);
+  EQS(all(someo), "claim (observed): smoking causes some cancer; ", fs);
+  OK(flat.empty() && p.flats.empty(), fs);
   // the denial of the kind against what some of it does
   size_t denied = 0;
   for (auto& c : p.conflicts)
@@ -468,10 +472,12 @@ TEST("spec: overlap, read by a synaptic walk: every wire an actor, every referen
   OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+ f[0-9]+ at [0-9]+\\.[0-9]{3}  \\| claim \\(observed\\): beagle is_a animal\n"), dis);
   OK(re(dis, "\nSOME f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): some pet eats meat\n"), dis);
   OK(re(dis, "\nSOME f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): some mammal is_a pet\n"), dis);
+  OK(re(dis, "\nSOMEOF f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): smoking causes some cancer\n"), dis);
   const J in = info();
   EQN(D(in, "program.derived_how.name"), named.size(), js(in));
   EQN(D(in, "program.derived_how.some"), some.size(), js(in));
   EQN(D(in, "program.derived_how.geometry"), geo.size(), js(in));
+  EQN(D(in, "program.derived_how.some_object"), someo.size(), js(in));
   EQN(D(in, "program.conformal_failed"), 0, js(in));
   const J be = ask("beagle");
   OK(js(be).find("\"how\":\"geometry\"") != std::string::npos && js(be).find("beagle is_a animal") != std::string::npos && js(be).find("\"distance\":") != std::string::npos, js(be));
@@ -479,6 +485,84 @@ TEST("spec: overlap, read by a synaptic walk: every wire an actor, every referen
   OK(js(pe).find("some pet eats meat") != std::string::npos && js(pe).find("\"some\":true") != std::string::npos, js(pe));
   printf("# overlap: %zu stored, %zu by name, %zu of some of a concept, %zu read off the geometry (beagle at %s, %s, %s nats); %zu conflict(s); the same file from both orders, the same facts from the gates reversed\n",
          stored.size(), named.size(), some.size(), geo.size(), sk::dist_str(d1).c_str(), sk::dist_str(d2).c_str(), sk::dist_str(d3).c_str(), p.conflicts.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: relations read off the eCGA geometry, not off rules: a denial of a kind (\"a whale is not a fish\") is a flat, the plane σS − σO of the two spheres; what lies in one concept's spheres (by the inner product, in the space of kinds or in the space of names), outside every sphere of the other (inside −σO, its sphere with the orientation turned) and on its side of the flat is denied the other, from both sides (Moby Dick and blue whale not fish, shark not whale); a thing in both is a conflict, never a denial (orca); a gate's object read up the least spheres that hold it gives what is done to some of a concept (blue whale eats some crustacean, smoking causes some cancer), against a denial a conflict; a stated is_a the names give stays when its object is an end of a flat; both orders the same file, the gates reversed the same facts") {
+  const std::string d = tmp("meaning-flat-");
+  OK(open(d), err());
+  const std::string a = "A whale is not a fish. Blue whales eat krill. Krill is a crustacean. A shark is a fish. A whale is a mammal. Mammals are animals.\n"
+                        "Moby Dick is a whale. An orca is a whale. An orca is a fish. Smoking causes lung cancer. Cancer is not an infection.\n"
+                        "Lung cancer is a type of cancer. Adenocarcinoma is a type of lung cancer. Smoking does not cause cancer.\n";
+  const std::string b = "Smoking does not cause cancer. Adenocarcinoma is a type of lung cancer. Lung cancer is a type of cancer.\n"
+                        "Cancer is not an infection. Smoking causes lung cancer. An orca is a fish. An orca is a whale. Moby Dick is a whale.\n"
+                        "Mammals are animals. A whale is a mammal. A shark is a fish. Krill is a crustacean. Blue whales eat krill. A whale is not a fish.\n";
+  OK(!is_err(put("flat", a)));
+  OK(!is_err(put("flat", b, "other")));
+  const std::string w = exported(), w2 = exported("other");
+  OK(w == w2, "the two orders give different programs");
+  sk::Program p;
+  std::string why;
+  OK(sk::read(w, p, why), why);
+  std::set<std::string> stored, flat, someo;
+  for (size_t i = 0; i < p.facts.size(); i++) {
+    const sk::PFact& f = p.facts[i];
+    const std::string t = sk::fact_text(p, f);
+    if (i < p.stored) stored.insert(t);
+    else if (f.how == sk::D_FLAT) flat.insert(t);
+    else if (f.how == sk::D_SOMEO) someo.insert(t);
+  }
+  auto all = [](const std::set<std::string>& x) { std::string o; for (auto& y : x) o += y + "; "; return o; };
+  const std::string fs = "stored: " + all(stored) + "| flat: " + all(flat) + "| object: " + all(someo);
+  // the flats' two sides: in whale (Moby Dick a point in its sphere; blue whale in the space of names), denied fish; in fish
+  // (shark), denied whale; in cancer (lung cancer, and Adenocarcinoma through it), denied infection, which holds nothing
+  EQS(all(flat), "claim (observed): Adenocarcinoma not is_a infection; claim (observed): Moby Dick not is_a fish; claim (observed): blue whale not is_a fish; "
+                 "claim (observed): lung cancer not is_a infection; claim (observed): shark not is_a whale; ", fs);
+  EQS(all(someo), "claim (observed): blue whale eats some crustacean; claim (observed): smoking causes some cancer; ", fs);
+  // the names give lung cancer in cancer, but cancer is an end of a flat: the gate stays, so Adenocarcinoma's sphere lies in cancer's
+  OK(stored.count("claim (observed): lung cancer is_a cancer"), fs);
+  // conflicts: orca in whale and in fish (the flat's two sides), some whale a fish, smoking causing some cancer
+  std::set<std::string> cs;
+  for (auto& c : p.conflicts) cs.insert(sk::fact_text(p, p.facts[c.first]) + " / " + sk::fact_text(p, p.facts[c.second]));
+  EQS(all(cs), "claim (observed): smoking not causes cancer / claim (observed): smoking causes some cancer; claim (observed): whale not is_a fish / claim (observed): orca is_a fish; "
+               "claim (observed): whale not is_a fish / claim (observed): orca is_a whale; claim (observed): whale not is_a fish / claim (observed): some whale is_a fish; ", fs);
+  // the flats as the program prints them: whale's and fish's own spheres apart, the plane's normal and 2δ; infection has no sphere
+  const std::string dis = sk::disasm(p);
+  OK(re(dis, "\nFLAT f[0-9]+ e[0-9]+ e[0-9]+ KIND s[0-9]+ s[0-9]+ apart n \\([-+0-9e ]+\\) 2δ -?[0-9]+ denies 2 1  \\| claim \\(observed\\): whale not is_a fish\n"), dis);
+  OK(re(dis, "\nFLAT f[0-9]+ e[0-9]+ e[0-9]+ no sphere denies 2 0  \\| claim \\(observed\\): cancer not is_a infection\n"), dis);
+  OK(re(dis, "\nDENIES f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): blue whale not is_a fish\n"), dis);
+  OK(re(dis, "\nSOMEOF f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): blue whale eats some crustacean\n"), dis);
+  OK(re(dis, "\nSPHERE NAME s[0-9]+ e[0-9]+ radius 2 in s[0-9]+ T\\([+-]4 e[0-9]+\\)·D\\(1/3\\) by f[0-9]+\n"), dis);
+  const J in = info();
+  EQN(D(in, "program.derived_how.flat"), flat.size(), js(in));
+  EQN(D(in, "program.derived_how.some_object"), someo.size(), js(in));
+  EQN(D(in, "program.flats.denials"), 2, js(in));
+  EQN(D(in, "program.flats.apart"), 1, js(in));
+  EQN(D(in, "program.name_spheres"), 4, js(in));
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  EQN(D(in, "program.conflicts"), 4, js(in));
+  const J bw = ask("blue whale");
+  OK(js(bw).find("\"how\":\"flat\"") != std::string::npos && js(bw).find("\"some_object\":true") != std::string::npos, js(bw));
+  // the gates run in reverse: the same facts, read through the same gates, and the same conflicts
+  {
+    auto facts_of = [](const sk::Program& x) {
+      std::set<std::string> o;
+      for (size_t i = x.stored; i < x.facts.size(); i++) {
+        std::string v = sk::fact_text(x, x.facts[i]) + " via";
+        for (uint32_t g : x.facts[i].via) v += " " + sk::fact_text(x, x.facts[g]);
+        o.insert(v);
+      }
+      for (auto& c : x.conflicts) o.insert("conflict " + sk::fact_text(x, x.facts[c.first]) + " / " + sk::fact_text(x, x.facts[c.second]));
+      return o;
+    };
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    std::reverse(q.facts.begin(), q.facts.begin() + q.rows);
+    sk::run_program(q);
+    OK(facts_of(q) == facts_of(p), "the reversed gates read otherwise");
+  }
+  printf("# flats: %zu denials read off %zu flats, %zu of what is done to some of a concept, %zu conflict(s)\n", flat.size(), p.flats.size(), someo.size(), p.conflicts.size());
   close();
   rm(d);
 }
