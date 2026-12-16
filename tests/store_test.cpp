@@ -567,35 +567,6 @@ TEST("spec: relations read off the eCGA geometry, not off rules: a denial of a k
   rm(d);
 }
 
-TEST("spec: a name asked for is the wire spelled exactly so, before the individual or kind whose name has the same words in another case: \"apple\" is the kind (an apple is a fruit), \"Apple\" the company Steve Jobs founded; a path between them is found; a name spelled in neither way still finds the individual") {
-  const std::string d = tmp("meaning-spelled-");
-  OK(open(d), err());
-  OK(!is_err(put("spelled", "Steve Jobs founded Apple in Cupertino. An apple is a fruit. A fruit is a kind of food.\n")));
-  sk::Program p;
-  std::string why;
-  OK(sk::read(exported(), p, why), why);
-  std::string all;
-  for (size_t i = 0; i < p.facts.size(); i++) all += sk::fact_text(p, p.facts[i]) + "; ";
-  OK(all.find("apple is_a fruit") != std::string::npos && all.find("Steve Jobs founded Apple") != std::string::npos, all);
-  // both wires are in the program, one name of each spelling
-  const uint32_t kind = p.wire_of("apple"), firm = p.wire_of("Apple");
-  OK(kind != UINT32_MAX && firm != UINT32_MAX && kind != firm, all);
-  EQS(p.names[kind], "apple", all);
-  EQS(p.names[firm], "Apple", all);
-  EQS(p.type_of(kind), "kind", all);
-  // asked by the store: the kind holds what an apple is, the company who founded it
-  const J k = ask("apple"), f = ask("Apple"), u = ask("APPLE");
-  EQS(S(k, "entity"), "apple", js(k));
-  OK(js(k).find("apple is_a fruit") != std::string::npos && js(k).find("apple is_a food") != std::string::npos, js(k));
-  EQS(S(f, "entity"), "Apple", js(f));
-  OK(js(f).find("Steve Jobs founded Apple") != std::string::npos && js(f).find("is_a fruit") == std::string::npos, js(f));
-  // spelled neither way: the individual's, as before
-  EQS(S(u, "entity"), "Apple", js(u));
-  printf("# spelled: \"apple\" is the kind (%s), \"Apple\" the company, \"APPLE\" the company\n", p.type_of(kind).c_str());
-  close();
-  rm(d);
-}
-
 TEST("spec: what some of a concept does is read off the least concepts a thing lies in (none of the others it lies in lies in that one for certain), which what the program holds decides, not which gates are stored: \"A wolf is a wild animal. A wolf is an animal. Wolves eat deer.\" gives some wild animal eats deer and not some animal eats deer (that follows from the name); stating that a wild animal is an animal, which makes the stated wolf in animal one the geometry already gives, changes nothing") {
   const std::string d = tmp("meaning-least-");
   OK(open(d), err());
@@ -680,7 +651,7 @@ TEST("spec: grammar is not meaning: the same facts in other words, voice, number
   rm(d);
 }
 
-TEST("spec: a name names one individual or a kind of thing, never both; what is said of one particular thing the text does not name (\"the city\") is not said of the kind; a kind lies within a kind, an individual is one of its kind") {
+TEST("spec: a name names one individual or a kind of thing, never both; what is said of one particular thing the text does not name (\"the city\") is not said of the kind; a kind lies within a kind, an individual is one of its kind; a name asked for is the wire spelled exactly so (\"apple\" the kind, \"Apple\" the company), and spelled neither way the individual's") {
   const std::string d = tmp("meaning-kinds-");
   OK(open(d), err());
   OK(!is_err(put("kinds", "Mumbai is a city in India.\nA city is a settlement.\nThe city was an important trading centre.\n"
@@ -708,7 +679,16 @@ TEST("spec: a name names one individual or a kind of thing, never both; what is 
   OK(fs.find("trading centre") == std::string::npos && fs.find("pandemonium") == std::string::npos, fs);
   const J mu = ask("Mumbai");
   OK(S(mu, "type") != "kind", js(mu));
-  OK(S(ask("apple"), "type") != "kind", js(ask("apple")));  // a name asked for is the individual's first, then the kind's
+  // a name asked for is the wire spelled exactly so; spelled neither way, the individual's first, then the kind's
+  const J ak = ask("apple"), aa = ask("Apple"), au = ask("APPLE");
+  EQS(S(ak, "entity"), "apple", js(ak));
+  EQS(S(ak, "type"), "kind", js(ak));
+  OK(js(ak).find("apple is_a food") != std::string::npos, js(ak));
+  EQS(S(aa, "entity"), "Apple", js(aa));
+  OK(S(aa, "type") != "kind" && js(aa).find("Tim Cook") != std::string::npos && js(aa).find("is_a fruit") == std::string::npos, js(aa));
+  EQS(S(au, "entity"), "Apple", js(au));
+  const uint32_t wk = p.wire_of("apple"), wi = p.wire_of("Apple");
+  OK(wk != wi && p.type_of(wk) == "kind" && p.type_of(wi) != "kind", fs);
   printf("# kinds: %zu facts; Apple and apple two wires; no fact of \"the city\" or \"the meeting\"\n", facts.size());
   close();
   rm(d);
