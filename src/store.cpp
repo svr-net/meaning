@@ -147,7 +147,7 @@ bool cite_in_program(const Fact& f, std::string& json) {
   std::unordered_map<uint32_t, size_t> of;  // program entity -> the statement's entity it is
   const std::string ctx = f.ctx.str();
   for (size_t i = 0; i < fe.size(); i++) {
-    auto add = [&](const std::string& name) { auto it = p->by_id.find(canon_id(name)); if (it != p->by_id.end()) of.emplace(it->second, i); };
+    auto add = [&](const std::string& name) { if (const uint32_t w = p->wire_of(name); w != UINT32_MAX) of.emplace(w, i); };
     add(fe[i]);
     auto cb = g_kb.ai.canon_by.find(fe[i]);
     if (cb != g_kb.ai.canon_by.end())
