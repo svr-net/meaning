@@ -471,9 +471,10 @@ std::string page_test(Browser& br, const std::string& url) {
     if (lines != p.at("facts").d || holds != p.at("derived").d) fail("#ex-disasm: " + std::to_string(lines) + " gates and " + std::to_string(holds) + " derived, the program " + jstr(p));
   }
   // The geometry: the eight rules as the program prints them, and both spaces drawn from the spheres the engine built (SPHERE,
-  // MEET and POINT lines). Every thing has one sphere of its own; dog lies in pet and in mammal, which lie in neither, so a dashed
-  // meet sphere of one lies around dog's in the other's; likewise France in Europe and Western Europe. Each drawn sphere lies
-  // inside a sphere of what it lies in, as the program's containment test says, and its radius is its scope (poodle 2, dog 6).
+  // MEET and POINT lines). Every thing has one sphere of its own; dog lies in pet and in mammal, which lie in neither, so the two
+  // overlap: a lens of dashed meet spheres around dog's, crossing; likewise France in Europe and Western Europe. Each drawn
+  // sphere lies inside a sphere of what it lies in, as the program's containment test says, and its radius is its scope
+  // (poodle 2, dog 6).
   page.expect("#geo-rules", {"GEOMETRY g0 located_in(x,y) in PLACE", "GEOMETRY g3 born_in(x,y)", "GEOMETRY g7 is_a(x,y) in KIND"});
   if (page.count("#geo-rules b") != 8) fail("#geo-rules: " + std::to_string(page.count("#geo-rules b")) + " rules");
   const std::string balls = "(sel, name) => [...document.querySelectorAll(sel + ' circle[data-name=\"' + name + '\"]')].map(c => ({ x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r'), point: c.hasAttribute('data-point'), meet: c.hasAttribute('data-meet'), radius: +c.getAttribute('data-radius') }))";
@@ -492,7 +493,19 @@ std::string page_test(Browser& br, const std::string& url) {
     // 0.01 of a pixel: two centres and two radii, each off by at most 0.005, can make a touching sphere look 0.025 too far out.
     if (!page.js("((f) => { const a = f(" + jquote(sel) + ", " + jquote(in) + "), b = f(" + jquote(sel) + ", " + jquote(out) + "); return a.length > 0 && a.some(x => b.some(y => Math.hypot(x.x - y.x, x.y - y.y) + x.r <= y.r + 0.025)); })(" + balls + ")").d)
       fail(sel + ": no drawn sphere of " + in + " lies inside one of " + out);
-  page.expect("#geo-live", {"spheres of its own", "meet spheres", "points", "the largest radius", "conformal inner products, 0 failed"});
+  // Dog's lens, as drawn: the meet spheres of pet and mammal around dog cross (some pets are mammals), and so do pet's and
+  // animal's; mammal's lies in animal's (every mammal is an animal); each tooltip names what its meet sphere crosses, from the
+  // engine's exact offsets and radii.
+  {
+    const std::string lens = "((sel, around) => [...document.querySelectorAll(sel + ' circle[data-meet][data-around=\"' + around + '\"]')].map(c => ({ name: c.getAttribute('data-name'), x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r') })))";
+    const J got = page.js("((L) => { const by = n => L.find(c => c.name === n), d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), cross = (a, b) => d(a, b) > Math.abs(a.r - b.r) && d(a, b) < a.r + b.r;"
+                          " const p = by('pet'), m = by('mammal'), a = by('animal'); if (!p || !m || !a) return 'missing: ' + JSON.stringify(L);"
+                          " if (!cross(p, m)) return 'pet and mammal do not cross'; if (!cross(p, a)) return 'pet and animal do not cross';"
+                          " if (!(d(m, a) + m.r <= a.r + 0.025)) return 'mammal does not lie in animal'; return 'ok'; })(" + lens + "('#geo-kind', 'dog'))");
+    if (got.s != "ok") fail("#geo-kind, dog's lens: " + jstr(got));
+  }
+  page.expect("#geo-kind", {"mammal where it holds dog, crossing pet", "pet where it holds dog, crossing"});
+  page.expect("#geo-live", {"spheres of its own", "meet spheres in", "lenses", "pairs cross", "0 neither as they should", "points", "the largest radius", "conformal inner products, 0 failed"});
   page.expect("#hero-kind", {"poodle", "animal"});
   page.expect("#wires-live", {"wires", "kinds"});
   page.expect("#gates-live", {"relation gates", "hedged", "negated", "typed gates"});
