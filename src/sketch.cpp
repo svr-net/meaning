@@ -63,13 +63,15 @@
 // was stated in (a newer version that no longer states it ends it). A dataset row is no document: its gates have no version.
 //
 // Wire format (little endian)
-//   header   "SYNP", 12, profile 3, flags (1: deflate; 2: signed), 0, CRC-32 of those 8
+//   header   "SYNP", 13, profile 3, flags (1: deflate; 2: signed), 0, CRC-32 of those 8
 //   frame    body length, payload length (LEB128), the payload (the body, DEFLATE when flag 1), the SHA-256 of every byte
 //            before it; when signed, then the signer's Ed25519 public key (32 bytes) and its signature of that digest (64)
 //   body     totals (LEB128: text bytes read, documents, parts, statements, whether a gate was let go (0 or 1), the analyzer
 //            version, the part size, versions put, then the counts of relation gates, typed gates, names, versions,
 //            documents), the previous program's digest (zero for the first), then the columns, each its length then its bytes:
-//              names    names, NUL separated, numbered as the circuit first uses them (its wires), then the versions' labels
+//              names    the wires' names in containment order (wire_before: kinds first, then every other name; each by
+//                       its name read from its end, so a name follows the names it ends with), each the count of bytes it
+//                       shares at its end with the name before it (LEB128), then the bytes it adds before them, then NUL
 //              types    one byte each: 0 a label, 1 a standard, 2 an entity (one individual), 2 + the code of "concept" a
 //                       kind of thing, 2 + an entity type's vocabulary code (the analyzer's: a service, a person, ...)
 //              facts    per typed gate: its typed fields (put_st), names as indices; flags only 1 review, 2 an update, 8 prose
@@ -78,22 +80,28 @@
 //              versions per version (in put order): document, sequence (delta), time (zigzag delta), the names of the date it
 //                       applies from, its context and workspace (index + 1, 0 none), its context kind (vocabulary code)
 //              docs     per document: 8 bytes (its ref's SHA-1, first 8), its latest version
-//              circuit  the gates in structural order: per gate its relation (vocabulary code) then its subject and object
-//                       wires (name indices) and a flags byte (1 negated, 2 hedged); or 0, a typed gate (the next of the
-//                       facts column)
+//              circuit  the relation gates in order of relation (vocabulary code), object wire and subject wire, as four
+//                       parts, each its length then its bytes (put_rows): runs (their number; per run of one relation its
+//                       code and its count of gates), objects (per gate: the first of a run as it is, each next as the
+//                       zigzag difference from the one before), subjects (per gate: as it is when its object is not the
+//                       one before's, else the difference from the one before's), flags (a byte each: 1 negated, 2
+//                       hedged). The typed gates (the facts column) follow the relation gates, in the facts column's order.
 //              geometry the gates' conformal meaning (kGateDefs): count; per relation with one, its code, the relation a
 //                       containment gives, its space (1 PLACE, 2 KIND), its role (1 place: an individual's sphere, a
 //                       kind's point; 2 kind: a kind's sphere, an individual's point; 3 a point), and
 //                       whether the sphere it is placed in gives that relation (1) or only those beyond (0)
 // The vocabulary and the units are compiled in and never written.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <queue>
 #include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -751,10 +759,73 @@ struct PFact {
   std::vector<Wit> wit;
   // A fact the program's geometry gave when it was run: no source of its own; the gates it was read through.
   bool derived = false;
-  uint8_t rule = 0;                     // its gate definition (Program::defs)
+  uint8_t rule = 0;                     // its gate definition (Program::defs); a D_SOME fact has none
+  uint8_t how = 0;                      // D_GEO, D_NAME or D_SOME (below)
+  uint32_t dist = UINT32_MAX;           // once run, the relative geodesic distance (scope_gap()) of its subject's sphere (a point's:
+                                        // the sphere it lies in) and the sphere of its object that holds it: a gate the geometry
+                                        // placed (a point: 0) and a D_GEO fact; UINT32_MAX for the rest (no sphere to measure)
   uint32_t from[2] = {0, 0};            // the gate that placed its subject, and the last gate on the way to its object
-  std::vector<uint32_t> via;            // every gate the containment passes through, from the subject's out
+  std::vector<uint32_t> via;            // the facts it is read through: D_GEO, every gate the containment passes through, from the
+                                        // subject's out; D_NAME, none (its kinds' names alone), or "x is_a c" and c's containment by
+                                        // name; D_SOME, the gate and its subject's containment
   bool hedged() const { return s.mod == (Val)(vocab_code("hypothetical") << 1); }
+};
+// How a derived fact was read: D_GEO, off the spheres and points its gates placed (a relation a containment gives); D_NAME, a
+// kind in the kind its name narrows, and what lies in it (containment by name: name_heads, NameChains); D_SOME, what a thing in a concept's sphere is said to do,
+// read up one sphere as what some of the concept does ("some K R y": the concept's sphere holds an end of the gate's point pair).
+enum : uint8_t { D_GEO = 0, D_NAME = 1, D_SOME = 2 };
+// A D_SOME fact's identity: its statement's ("K R y"), marked, since "some K R y" is not "K R y".
+constexpr uint64_t kSomeKey = 0x50D3C0F7A1E4B29Bull;
+// Containment by name: a kind whose name is another kind's name with words before it ("severe pneumonia", "pneumonia") lies
+// in that kind, the kind it narrows; its head is the longest such end that names one of the kinds given. A meaning of the
+// names alone: the name of a kind of thing is its head kind narrowed (src/prose.cpp's kind names: a head noun with at most two
+// modifiers), so its sphere lies in the head's, where it crosses whatever else holds it. kinds: the wires that are kinds;
+// name(i) a wire's name (its storage outlives the call). Pairs (kind, head), in the order of kinds.
+template <class Name>
+std::vector<std::pair<uint32_t, uint32_t>> name_heads(const std::vector<uint32_t>& kinds, Name&& name) {
+  std::unordered_map<std::string_view, uint32_t> by;
+  by.reserve(kinds.size() * 2);
+  for (uint32_t k : kinds) by.emplace(std::string_view(name(k)), k);
+  std::vector<std::pair<uint32_t, uint32_t>> out;
+  for (uint32_t k : kinds) {
+    const std::string_view v(name(k));
+    for (size_t i = v.find(' '); i != std::string_view::npos; i = v.find(' ', i + 1)) {
+      auto it = by.find(v.substr(i + 1));
+      if (it != by.end() && it->second != k) { out.push_back({k, it->second}); break; }
+    }
+  }
+  return out;
+}
+// Containment by name, followed: from a kind, its head, its head's head, ... (every shorter end of its name that names a
+// kind), stopping before a step a gate denies, of the step's kind or of the kind the walk started from ("guinea pig not is_a
+// pig": neither "guinea pig" nor "Peruvian guinea pig" is a pig by its name). denied: the (x << 32 | h) of the negated is_a
+// gates. A reading of the names alone, one step beside the geometry: a kind's name says what it narrows, not where else that
+// lies (what the program states of the head is not read into the narrowed kind).
+struct NameChains {
+  std::unordered_map<uint32_t, uint32_t> head;
+  const std::unordered_set<uint64_t>* denied = nullptr;
+  template <class Name>
+  NameChains(const std::vector<uint32_t>& kinds, Name&& name, const std::unordered_set<uint64_t>& d) : denied(&d) {
+    for (auto [x, h] : name_heads(kinds, name)) head.emplace(x, h);
+  }
+  bool no(uint32_t x, uint32_t h) const { return denied->count((uint64_t)x << 32 | h) != 0; }
+  // x's chain, in order, into out
+  void chain(uint32_t x, std::vector<uint32_t>& out) const {
+    out.clear();
+    for (uint32_t c = x;;) {
+      auto it = head.find(c);
+      if (it == head.end() || no(c, it->second) || no(x, it->second)) return;
+      c = it->second;
+      out.push_back(c);
+    }
+  }
+  bool reaches(uint32_t x, uint32_t h) const {
+    for (uint32_t c = x;;) {
+      auto it = head.find(c);
+      if (it == head.end() || no(c, it->second) || no(x, it->second)) return false;
+      if ((c = it->second) == h) return true;
+    }
+  }
 };
 // A version of a named document: where in which source its text starts.
 struct PVer { uint32_t doc = 0; uint64_t seq = 0; int64_t time = 0; uint32_t applies = 0, ctx = 0, ws = 0; uint32_t kind = 0; };  // names + 1
@@ -1295,8 +1366,55 @@ struct Geo {
   // Whether the sphere (or point) a lies in the sphere b.
   static bool within(const Vec& a, int64_t ra, const Vec& b, int64_t rb) { return ra <= rb && ip2(a, ra, b, rb) >= (__int128)2 * ra * rb; }
 };
+// The relative geodesic distance of two scopes: a sphere in R^n bounds a hyperplane of hyperbolic space (the half-space over
+// R^n), and the dilation that takes a sphere's radius ρi to the radius ρo of a sphere that holds it is a hyperbolic
+// translation of length ln(ρo / ρi): the distance of the two hyperplanes, were the spheres concentric. It depends on the radii
+// alone (each concept's scope), never on where in its container a sphere was placed (the conformal inner product of the two
+// placed spheres would: a sphere placed against its container's rim touches it, distance 0), so neither the order of the
+// gates nor the layout changes it; along a chain of containments the lengths add up to the scope gap of its ends. In
+// 1/65536ths of a nat, in integers only (a fixed-point log), so every build gives the same value. A point (radius 0): 0.
+constexpr uint32_t kNoDist = UINT32_MAX;
+// log2(a / b) for a ≥ b > 0, in 1/65536ths: the integer part by doubling b, then 16 bits of the fraction by squaring.
+inline uint64_t log2_ratio(unsigned __int128 a, unsigned __int128 b) {
+  int bl = 0;
+  for (unsigned __int128 m = b; m; m >>= 1) bl++;
+  if (bl > 60) { a >>= bl - 60; b >>= bl - 60; }  // keep b below 2^60 (a below 2^127 after the shift)
+  uint64_t k = 0;
+  while (a >= (b << 1)) { b <<= 1; k++; if (k > 4000) break; }
+  int al = 0;
+  for (unsigned __int128 m = a; m; m >>= 1) al++;
+  if (al > 64) { a >>= al - 64; b >>= al - 64; }  // a < 2b: both below 2^64, so a << 62 fits
+  if (b == 0) return k << 16;
+  unsigned __int128 y = (a << 62) / b;  // a / b in [1, 2), 62 bits after the point
+  if (y < ((unsigned __int128)1 << 62)) y = (unsigned __int128)1 << 62;
+  const unsigned __int128 two = (unsigned __int128)1 << 63;
+  uint64_t r = k << 16;
+  for (int i = 15; i >= 0; i--) {
+    y = (y * y) >> 62;
+    if (y >= two) { y >>= 1; r |= (uint64_t)1 << i; }
+  }
+  return r;
+}
+inline uint32_t scope_gap(int64_t outer, int64_t inner) {
+  if (inner <= 0 || outer <= inner) return 0;
+  const uint64_t nats = (log2_ratio((unsigned __int128)outer, (unsigned __int128)inner) * 45426u) >> 16;  // × ln 2 (45426/65536)
+  return nats >= kNoDist ? kNoDist - 1 : (uint32_t)nats;
+}
+// A distance as nats with three decimals.
+inline std::string dist_str(uint32_t d) {
+  const uint64_t m = ((uint64_t)d * 1000 + 32768) / 65536;
+  std::string f = std::to_string(m % 1000);
+  return std::to_string(m / 1000) + "." + std::string(3 - f.size(), '0') + f;
+}
 const char* const kStatus[] = {"none", "region", "mark", "already", "cycle", "too_deep"};
 const char* const kMeet[] = {"apart", "touch", "cross", "in", "holds", "same"};
+// A nonnegative 128-bit integer in decimal.
+std::string dec128(__int128 v) {
+  if (v < 0) return "-" + dec128(-v);
+  std::string s;
+  do { s += char('0' + (int)(v % 10)); v /= 10; } while (v);
+  return std::string(s.rbegin(), s.rend());
+}
 
 struct Program {
   Totals t;
@@ -1424,6 +1542,87 @@ std::string header(uint8_t flags) {
 }
 bool is_sketch(const std::string& w) { return w.size() >= 12 && w.compare(0, 4, "SYNP") == 0 && (unsigned char)w[4] == kVersion && (unsigned char)w[5] == kProfile; }
 
+// ---------------------------------------------------------------- the circuit's order and columns (format 13)
+// The wires' order: kinds first, then every other name; within each, by the name read from its end (byte by byte from the last),
+// a shorter name before every name that ends with it, then by type. So a kind follows the kind whose name it narrows (its
+// head: "pneumonia", then "bacterial pneumonia", "severe pneumonia"), depth first, and names that share an end are neighbours.
+bool wire_before(const std::string& a, uint8_t ta, const std::string& b, uint8_t tb) {
+  const bool ka = ta == kind_type(), kb = tb == kind_type();
+  if (ka != kb) return ka;
+  size_t i = a.size(), j = b.size();
+  while (i && j) {
+    const unsigned char x = (unsigned char)a[--i], y = (unsigned char)b[--j];
+    if (x != y) return x < y;
+  }
+  if (i != j) return i < j;
+  return ta < tb;
+}
+// The bytes a name shares at its end with the one before it (at most all of the shorter).
+size_t shared_end(const std::string& prev, const std::string& s) {
+  size_t e = 0;
+  while (e < s.size() && e < prev.size() && s[s.size() - 1 - e] == prev[prev.size() - 1 - e]) e++;
+  return e;
+}
+// A relation gate as the circuit column holds it: its relation's code, subject and object wires, flags (1 negated, 2 hedged).
+struct Row { uint32_t rel = 0, s = 0, o = 0; uint8_t fl = 0; };
+// The relation gates (in order: by relation, object, subject, flags) as four parts, each its length then its bytes: runs (their
+// number, then per run of one relation its code and its gates), objects (per gate its object wire: the first of a run as it is,
+// each next as the zigzag difference from the one before), subjects (per gate its subject wire: as it is when its object is not
+// the one before's, else the difference from the one before's), flags (a byte each).
+void put_rows(rec::Out& o, const std::vector<Row>& rs) {
+  rec::Out runs, obj, sub;
+  std::string fl;
+  uint64_t nrun = 0;
+  for (size_t i = 0; i < rs.size();) {
+    size_t j = i;
+    while (j < rs.size() && rs[j].rel == rs[i].rel) j++;
+    runs.u(rs[i].rel); runs.u(j - i); nrun++;
+    for (size_t k = i; k < j; k++) {
+      const bool same = k > i && rs[k].o == rs[k - 1].o;
+      if (k == i) obj.u(rs[k].o); else obj.z((int64_t)rs[k].o - (int64_t)rs[k - 1].o);
+      sub.u(same ? rs[k].s - rs[k - 1].s : rs[k].s);
+      fl += (char)rs[k].fl;
+    }
+    i = j;
+  }
+  rec::Out r0;
+  r0.u(nrun);
+  r0.b += runs.b;
+  o.bytes(r0.b); o.bytes(obj.b); o.bytes(sub.b); o.bytes(fl);
+}
+// Reads put_rows's parts: n gates, wires below nn; false unless they read exactly, in order, within the vocabulary.
+bool get_rows(const std::string& c, uint64_t n, uint64_t nn, std::vector<Row>& out) {
+  rec::In in(c);
+  const std::string r0 = in.bytes(), ob = in.bytes(), sb = in.bytes(), fl = in.bytes();
+  if (!in.ok || in.i != c.size() || fl.size() != n) return false;
+  rec::In rr(r0), oo(ob), ss(sb);
+  const uint64_t nrun = rr.u();
+  out.clear();
+  out.reserve(n);
+  uint32_t prel = 0;
+  for (uint64_t r = 0; r < nrun && rr.ok; r++) {
+    const uint64_t rel = rr.u(), cnt = rr.u();
+    if (!rr.ok || rel == 0 || rel >= kVocabN || (r && rel <= prel) || cnt == 0 || cnt > n - out.size()) return false;
+    prel = (uint32_t)rel;
+    for (uint64_t k = 0; k < cnt; k++) {
+      Row x;
+      x.rel = (uint32_t)rel;
+      const int64_t ov = k == 0 ? (int64_t)oo.u() : (int64_t)out.back().o + oo.z();
+      if (!oo.ok || ov < 0 || (uint64_t)ov >= nn) return false;
+      x.o = (uint32_t)ov;
+      const bool same = k > 0 && x.o == out.back().o;
+      if (k > 0 && x.o < out.back().o) return false;
+      const uint64_t sv = same ? out.back().s + ss.u() : ss.u();
+      if (!ss.ok || sv >= nn) return false;
+      x.s = (uint32_t)sv;
+      x.fl = (uint8_t)fl[out.size()];
+      if (x.fl > 3) return false;
+      out.push_back(x);
+    }
+  }
+  return rr.ok && oo.ok && ss.ok && out.size() == n && rr.i == r0.size() && oo.i == ob.size() && ss.i == sb.size();
+}
+
 void run_program(Program& p);
 // Reads a program; run: and runs its rules (the derived facts follow the stored ones).
 bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
@@ -1463,11 +1662,20 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
   for (auto& c : col) { c = b.bytes(); if (!b.ok) { why = "bad column"; return false; } }
   if (b.i != body.size()) { why = "trailing body bytes"; return false; }
   if (nn != col[C_TYPES].size() || nd * 8 > col[C_DOCS].size()) { why = "column sizes disagree"; return false; }
-  for (size_t a = 0, k = 0; k < nn; k++) {
-    const size_t z = col[C_NAMES].find('\0', a);
-    if (z == std::string::npos) { why = "bad names"; return false; }
-    p.names.push_back(col[C_NAMES].substr(a, z - a));
-    a = z + 1;
+  // the names: each the bytes it adds before the end it shares with the one before it
+  {
+    rec::In nc(col[C_NAMES]);
+    for (uint64_t k = 0; k < nn; k++) {
+      const uint64_t e = nc.u();
+      const size_t z = nc.ok ? col[C_NAMES].find('\0', nc.i) : std::string::npos;
+      if (z == std::string::npos || (k == 0 ? e != 0 : e > p.names.back().size())) { why = "bad names"; return false; }
+      std::string s = col[C_NAMES].substr(nc.i, z - nc.i);
+      if (e) s.append(p.names.back(), p.names.back().size() - e, e);
+      if (s.empty()) { why = "bad names"; return false; }
+      p.names.push_back(std::move(s));
+      nc.i = z + 1;
+    }
+    if (nc.i != col[C_NAMES].size()) { why = "bad names"; return false; }
   }
   p.types.assign(col[C_TYPES].begin(), col[C_TYPES].end());
   if (!get_defs(col[C_GEO], p.defs)) { why = "bad gate geometry"; return false; }
@@ -1492,26 +1700,20 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
   }
   for (auto& d : p.docs) if (d.latest >= nv) { why = "bad document version"; return false; }
   p.facts.resize(nf);
-  // the circuit: its gates in structural order (a relation gate, or 0 and the next typed gate)
-  rec::In cc(col[C_CIRCUIT]), fc(col[C_FACTS]);
-  uint64_t rows = 0, typed = 0;
-  for (size_t f = 0; f < nf; f++) {
-    const uint64_t code = cc.u();
-    if (!cc.ok || code >= kVocabN) { why = "bad gate"; return false; }
-    if (code) {
-      const uint32_t a = (uint32_t)cc.u(), o = (uint32_t)cc.u();
-      const uint8_t fl = cc.byte();
-      if (!cc.ok || a >= nn || o >= nn || fl > 3 || ++rows > nr) { why = "bad relation gate"; return false; }
-      p.facts[f].s = row_st((Val)(code << 1), a, o, fl);
-      continue;
-    }
+  // the circuit: the relation gates (in order: relation, object, subject), then the typed gates
+  rec::In fc(col[C_FACTS]);
+  {
+    std::vector<Row> rs;
+    if (!get_rows(col[C_CIRCUIT], nr, nn, rs)) { why = "bad circuit"; return false; }
+    for (size_t f = 0; f < nr; f++) p.facts[f].s = row_st((Val)(rs[f].rel << 1), rs[f].s, rs[f].o, rs[f].fl);
+  }
+  for (size_t f = nr; f < nf; f++) {
     PFact& x = p.facts[f];
-    if (++typed > nt || !get_st(fc, x.s)) { why = "bad typed gate"; return false; }
+    if (!get_st(fc, x.s)) { why = "bad typed gate"; return false; }
     bool ok = true;
     each_name(x.s, [&](uint32_t r) { ok = ok && r < nn; });
     if (!ok) { why = "name index out of range"; return false; }
   }
-  if (!cc.ok || cc.i != col[C_CIRCUIT].size() || rows != nr || typed != nt) { why = "bad circuit"; return false; }
   p.rows = nr;
   rec::In wc(col[C_WIT]);
   for (size_t f = 0; f < nf; f++) {
@@ -1733,6 +1935,15 @@ class Sketch {
   size_t written() const { return last_k_; }
   size_t implied() const { return implied_.size(); }  // gates the last write left to the geometry
   const std::vector<uint64_t>& implied_keys() const { return implied_; }
+  // The prose reader's gates the pool holds (they go first in the order).
+  size_t prose_tracked() const { size_t n = 0; for (auto& f : facts_) n += f.tier == 0; return n; }
+  // The program of the first k gates of the order, whether or not it fits the budget (to measure a format on given gates).
+  std::string program_of(size_t k) const {
+    const std::vector<uint32_t> o = order();
+    k = std::min(k, o.size());
+    std::vector<uint64_t> d;
+    return encode(circuit(o, k, d), k < o.size(), "");
+  }
   size_t capacity() const { return cap(); }
   uint64_t budget() const { return std::max<uint64_t>(t_.bytes / (o_.ratio ? o_.ratio : 1), o_.min_bytes); }
 
@@ -1990,10 +2201,9 @@ class Sketch {
     std::vector<St> st0(k);
     std::vector<char> row0(k, 0);
     for (size_t j = 0; j < k; j++) {
-      if (facts_[order[j]].tier != 0) continue;
       rec::In in_(facts_[order[j]].body);
       get_st(in_, st0[j]);
-      row0[j] = is_row(st0[j]);
+      row0[j] = facts_[order[j]].tier == 0 && is_row(st0[j]);
     }
     std::vector<uint32_t> perm(k);
     for (uint32_t j = 0; j < k; j++) perm[j] = j;
@@ -2028,19 +2238,71 @@ class Sketch {
       at[j] = (uint32_t)gs.size();
       gs.push_back(g);
     }
+    // containment by name, as the reader reads it (run_program: NameChains): a plain is_a gate from a kind to a kind its name
+    // narrows ("lung cancer is_a cancer"), or to one that the name of a kind a plain is_a gate states it in narrows ("beagle
+    // is_a dog" beside "beagle is_a hunting dog"), the reader gives back by name; left out (unless a gate denies it, or a
+    // hedged one states it too) before the geometry is built, which is then the reader's, when it places nothing else: its
+    // object lies in nothing (no is_a gate leaves it: else the stated chain through it, "beagle is_a dog", "dog is_a mammal",
+    // would be lost, since the names are not read on through what is stated of the head). What its subject does gives the same
+    // "some" without it: the reader reads that of the least concepts the subject lies in, and a kind a name reaches is not one.
+    // A gate left out keeps its wires: one whose subject or object no other gate names stays.
+    const uint32_t isa = vocab_code("is_a");
+    std::vector<char> named(fs.size(), 0);
+    {
+      std::unordered_set<uint64_t> denied;
+      std::unordered_set<uint32_t> above;  // the subjects of an is_a gate not negated
+      for (const Geo::In& g : gs) {
+        if ((g.fl & 1) && g.rel == isa) denied.insert((uint64_t)g.x << 32 | g.y);
+        if (!(g.fl & 1) && g.rel == isa && g.x != g.y) above.insert(g.x);
+      }
+      std::vector<uint32_t> kinds;
+      std::unordered_set<uint32_t> seen;
+      auto see = [&](uint32_t r) { if (r < names_.size() && names_[r].type == kind_type() && seen.insert(r).second) kinds.push_back(r); };
+      for (size_t j = 0; j < k; j++) each_name(sts[j], see);
+      const NameChains ch(kinds, [&](uint32_t i) -> const std::string& { return names_[i].s; }, denied);
+      std::unordered_map<uint32_t, std::vector<uint32_t>> in;  // a wire -> the kinds plain is_a gates state it in
+      for (const Geo::In& g : gs) if (!g.fl && g.rel == isa && g.x != g.y) in[g.x].push_back(g.y);
+      for (size_t j = 0; j < fs.size(); j++) {
+        if (at[j] == UINT32_MAX) continue;
+        const Geo::In& g = gs[at[j]];
+        if (g.fl || g.rel != isa || g.x == g.y || flagged.count(ends(isa, g.x, g.y)) || denied.count((uint64_t)g.x << 32 | g.y) || above.count(g.y)) continue;
+        bool by = ch.reaches(g.x, g.y);
+        if (!by) {
+          auto it = in.find(g.x);
+          if (it != in.end()) for (uint32_t c : it->second) if (c != g.y && ch.reaches(c, g.y)) { by = true; break; }
+        }
+        named[j] = by;
+      }
+      std::unordered_set<uint32_t> used;
+      for (size_t j = 0; j < fs.size(); j++) if (!named[j]) each_name(sts[j], [&](uint32_t r) { used.insert(r); });
+      for (size_t j = 0; j < fs.size(); j++)
+        if (named[j] && (!used.count(sts[j].r[0].s) || !used.count(sts[j].r[0].o))) named[j] = 0;
+    }
+    std::vector<Geo::In> gg;  // the geometry the reader builds: the gates not left to the names
+    std::vector<uint32_t> gat(fs.size(), UINT32_MAX);
+    for (size_t j = 0; j < fs.size(); j++) if (at[j] != UINT32_MAX && !named[j]) { gat[j] = (uint32_t)gg.size(); gg.push_back(gs[at[j]]); }
     Geo geo;
     geo.set_defs(default_defs());
-    const std::vector<uint8_t> st = geo.build(gs);
+    const std::vector<uint8_t> st = geo.build(gg);
+    std::vector<char> keep(fs.size(), 1);
+    for (size_t j = 0; j < fs.size(); j++) {
+      if (named[j]) { keep[j] = 0; continue; }
+      if (gat[j] == UINT32_MAX) continue;
+      const Geo::In& g = gg[gat[j]];
+      const int d = geo.def(g.rel);
+      if (st[gat[j]] == Geo::G_SAME && !g.fl && d >= 0 && geo.defs[d].conc == g.rel && !flagged.count(ends(g.rel, g.x, g.y))) keep[j] = 0;
+    }
+    // a gate the geometry gives keeps its wires too (its names, and so the reader's containments by name, are the program's)
+    {
+      std::unordered_set<uint32_t> used;
+      for (size_t j = 0; j < fs.size(); j++) if (keep[j]) each_name(sts[j], [&](uint32_t r) { used.insert(r); });
+      for (size_t j = 0; j < fs.size(); j++)
+        if (!keep[j] && !named[j] && (!used.count(sts[j].r[0].s) || !used.count(sts[j].r[0].o))) keep[j] = 1;
+    }
     std::vector<uint32_t> kept;
     kept.reserve(fs.size());
     for (size_t j = 0; j < fs.size(); j++) {
-      const uint32_t i = fs[j];
-      if (at[j] != UINT32_MAX) {
-        const Geo::In& g = gs[at[j]];
-        const int d = geo.def(g.rel);
-        if (st[at[j]] == Geo::G_SAME && !g.fl && d >= 0 && geo.defs[d].conc == g.rel && !flagged.count(ends(g.rel, g.x, g.y))) { dropped.push_back(facts_[i].key); continue; }
-      }
-      kept.push_back(i);
+      if (keep[j]) kept.push_back(fs[j]); else dropped.push_back(facts_[fs[j]].key);
     }
     return kept;
   }
@@ -2066,30 +2328,55 @@ class Sketch {
     for (uint32_t i = 0; i < vs.size(); i++) vix[vs[i]] = i;
     std::sort(ds.begin(), ds.end(), [&](uint32_t a, uint32_t b) { return vers_[docs_[a].latest].seq < vers_[docs_[b].latest].seq; });
     for (uint32_t i = 0; i < ds.size(); i++) dix[ds[i]] = i;
-    // Wires (names) numbered as the circuit first uses them, then the versions' labels.
-    auto name = [&](uint32_t r) { if (nix.emplace(r, (uint32_t)ns.size()).second) ns.push_back(r); };
+    // Wires (names): every name the gates and the versions' labels use, in containment order (wire_before): kinds first, each
+    // name after the names it ends with, so a kind follows the kind whose name it narrows; each written as the bytes it adds
+    // before the end it shares with the one before it.
+    auto name = [&](uint32_t r) { if (nix.emplace(r, 0).second) ns.push_back(r); };
     for (size_t i = 0; i < k; i++) {
       if (is_row(sts[i])) { name(sts[i].r[0].s); name(sts[i].r[0].o); }
       else each_name(sts[i], name);
     }
     for (uint32_t v : vs) for (uint32_t r : {vers_[v].applies, vers_[v].ctx, vers_[v].ws}) if (r) name(r - 1);
-    std::string names, types;
-    rec::Out body, circuit, wit, vers, docs;
-    for (uint32_t n : ns) { names += names_[n].s; names += '\0'; types += (char)names_[n].type; }
-    uint64_t rows = 0;
-    for (size_t i = 0; i < k; i++) {
-      const St& s = sts[i];
-      if (is_row(s)) {
-        rows++;
-        circuit.u(s.r[0].pred >> 1); circuit.u(nix[s.r[0].s]); circuit.u(nix[s.r[0].o]); circuit.b += (char)row_flags(s);
-      } else {
-        circuit.u(0);
-        put_st(body, s, [&](rec::Out& o, uint32_t ref) { o.u(nix[ref]); });
+    std::sort(ns.begin(), ns.end(), [&](uint32_t a, uint32_t b) { return wire_before(names_[a].s, names_[a].type, names_[b].s, names_[b].type); });
+    for (uint32_t i = 0; i < ns.size(); i++) nix[ns[i]] = i;
+    rec::Out names;
+    std::string types;
+    rec::Out body, wit, vers, docs;
+    {
+      const std::string* prev = nullptr;
+      for (uint32_t n : ns) {
+        const std::string& s = names_[n].s;
+        const size_t e = prev ? shared_end(*prev, s) : 0;
+        names.u(e); names.b.append(s, 0, s.size() - e); names.b += '\0';
+        types += (char)names_[n].type;
+        prev = &s;
       }
+    }
+    // The gates: the relation gates by relation, object wire and subject wire (then flags), then the typed gates as given.
+    std::vector<uint32_t> gi(k);
+    for (uint32_t i = 0; i < k; i++) gi[i] = i;
+    std::stable_sort(gi.begin(), gi.end(), [&](uint32_t a, uint32_t b) {
+      const bool ra = is_row(sts[a]), rb = is_row(sts[b]);
+      if (ra != rb) return ra;
+      if (!ra) return false;
+      const Rl &p = sts[a].r[0], &q = sts[b].r[0];
+      if (p.pred != q.pred) return p.pred < q.pred;
+      if (nix[p.o] != nix[q.o]) return nix[p.o] < nix[q.o];
+      if (nix[p.s] != nix[q.s]) return nix[p.s] < nix[q.s];
+      return row_flags(sts[a]) < row_flags(sts[b]);
+    });
+    std::vector<Row> rws;
+    uint64_t rows = 0;
+    for (uint32_t i : gi) {
+      const St& s = sts[i];
+      if (is_row(s)) { rows++; rws.push_back({(uint32_t)(s.r[0].pred >> 1), nix[s.r[0].s], nix[s.r[0].o], row_flags(s)}); }
+      else put_st(body, s, [&](rec::Out& o, uint32_t ref) { o.u(nix[ref]); });
       const Fact& f = facts_[fs[i]];
       wit.u(f.nw);
       for (int j = 0; j < f.nw; j++) { wit.u(vix[f.w[j].first]); wit.u(vix[f.w[j].last] - vix[f.w[j].first]); }
     }
+    rec::Out circuit;
+    put_rows(circuit, rws);
     uint64_t pseq = 0;
     int64_t ptime = 0;
     for (uint32_t v : vs) {
@@ -2104,7 +2391,7 @@ class Sketch {
     b.u(rows); b.u(k - rows); b.u(ns.size()); b.u(vs.size()); b.u(ds.size());
     b.b += prev_;
     const std::string geo = put_defs();
-    for (const std::string* c : std::initializer_list<const std::string*>{&names, &types, &body.b, &wit.b, &vers.b, &docs.b, &circuit.b, &geo}) b.bytes(*c);
+    for (const std::string* c : std::initializer_list<const std::string*>{&names.b, &types, &body.b, &wit.b, &vers.b, &docs.b, &circuit.b, &geo}) b.bytes(*c);
     const uint8_t flags = F_DEFLATE | (seed.size() == 32 ? F_SIGNED : 0);
     const std::string h = header(flags);
     const std::string payload = mm::z::deflate(b.b);
@@ -2139,16 +2426,27 @@ class Sketch {
 };
 
 // ---------------------------------------------------------------- running a program: its gates map its wires conformally
-// Runs the program: its relation gates, all at once (their order does not matter), map their wires (Geo::build); then what
-// the geometry holds is read off it. For each own sphere or point a gate placed, the spheres it lies in are the spheres on
-// the way its versors composed (spheres placed in one sphere are apart, and every meet sphere of a lens around it is on that
-// way, so no other sphere holds it); each is confirmed by
-// the conformal inner product (Geo::within: a test that fails is counted in `failed`), and each gives a relation from the
-// subject to that sphere's entity, its own or a meet sphere: the relation of the first gate on the way the subject came to
-// lie there (Geo::way), and those gates are the fact's `via`. A derived fact (hedged when the point was placed by a hedged
-// gate; not again when the program states it, or another way gave it; a hedged one becomes certain when a certain way gives
-// it too). A meet sphere gives nothing of its own: it holds the sphere it is around and nothing else. At most 2^22
-// derived facts. Then each negated gate is set against what the program states and derives: one it contradicts is a conflict.
+// Runs the program: its relation gates, all at once (their order does not matter), map their wires (Geo::build). Then one
+// synaptic walk reads what the geometry and the names hold, in parallel and in no order. Each wire is an actor; each gate the
+// geometry placed (a sphere in a sphere, a point in a sphere), each containment by name among its kinds (NameChains: a kind
+// in the kind its name narrows, unless a gate denies it) and each relation with no geometry is a synapse between two actors,
+// read from both ends, its length the relative geodesic distance of the two scopes (scope_gap()). Round after round every actor
+// at once pulls, through its synapses, what its containers lie in, and keeps per (relation, container) the best way: certain
+// before hedged, then the shortest geodesic sum, then the fewest steps, then the gate of lower identity (never the first
+// found). A way is of gates only (D_GEO), or of names only, or gates and then names (D_NAME): a name is read on only through
+// names, never into the containers the program states of the kind it narrows (a misread "h is_a z" would carry every
+// narrowed kind of h, and all that lies in them, into z). A point is not read on. Each way of gates is confirmed by the
+// conformal inner product (Geo::within: a test that fails is counted in `failed`) of the subject's sphere (a point's: the
+// point) and the object's sphere that holds it, and is a derived fact with its geodesic distance and the gates it went
+// through (`via`), unless the program states it (a hedged one becomes certain when a certain way gives it). Then across:
+// what some of a concept does or is (D_SOME). A relation gate with no geometry (not negated) joins its two ends, a point
+// pair; each least concept the subject lies in (by a gate, tested by the inner product, or by name; no other it lies in lies
+// in that one for certain: what the program holds decides it, not which gates are stored) gives "some K R y"; and two least
+// concepts a kind lies in whose meet spheres around it cross (or either by name, when neither is held in the other) give
+// "some K1 is_a K2" and "some K2 is_a K1": what lies in both. Hedged when a gate on the way is; never when the program holds
+// "K R y" itself; only one sphere up.
+// At most 2^22 derived facts. Then each negated gate is set against what the program states and derives: one it
+// contradicts is a conflict ("K not R y" against "some K R y" too).
 void run_program(Program& p) {
   const auto t0 = std::chrono::steady_clock::now();
   p.geo = Geo();
@@ -2156,23 +2454,9 @@ void run_program(Program& p) {
   p.placed.assign(p.stored, 0);
   p.conflicts.clear();
   p.tests = p.failed = 0;
+  p.facts.resize(p.stored);
   std::vector<uint64_t> nk(p.names.size());
   for (uint32_t i = 0; i < nk.size(); i++) nk[i] = p.name_key_of(i);
-  {
-    std::vector<Geo::In> gs;
-    for (uint32_t f = 0; f < p.stored; f++) {
-      const St& s = p.facts[f].s;
-      if (!is_row(s)) continue;
-      const Rl& r = s.r[0];
-      Geo::In g;
-      g.rel = r.pred >> 1; g.x = r.s; g.y = r.o; g.gate = f; g.fl = row_flags(s);
-      g.kx = nk[r.s]; g.ky = nk[r.o]; g.key = p.facts[f].key;
-      g.kind_x = p.types[r.s] == kind_type(); g.kind_y = p.types[r.o] == kind_type();
-      gs.push_back(g);
-    }
-    const std::vector<uint8_t> st = p.geo.build(gs);
-    for (size_t i = 0; i < gs.size(); i++) p.placed[gs[i].gate] = st[i];
-  }
   auto keyof = [&](const St& s) { return st_key(s, [&](uint32_t r) { return nk[r]; }); };
   // what the program says holds, by relation and names alone: its stored relations that are not negated, then what it derives
   // (when it states one twice, certain and hedged, the certain one, then the one of lower identity: never the first in order)
@@ -2185,56 +2469,373 @@ void run_program(Program& p) {
     const PFact &a = p.facts[it->second], &b = p.facts[f];
     if ((a.hedged() && !b.hedged()) || (a.hedged() == b.hedged() && b.key < a.key)) it->second = f;
   }
+  const uint32_t isa = vocab_code("is_a");
+  std::vector<Geo::In> gs;
+  for (uint32_t f = 0; f < p.stored; f++) {
+    const St& s = p.facts[f].s;
+    if (!is_row(s)) continue;
+    const Rl& r = s.r[0];
+    Geo::In g;
+    g.rel = r.pred >> 1; g.x = r.s; g.y = r.o; g.gate = f; g.fl = row_flags(s);
+    g.kx = nk[r.s]; g.ky = nk[r.o]; g.key = p.facts[f].key;
+    g.kind_x = p.types[r.s] == kind_type(); g.kind_y = p.types[r.o] == kind_type();
+    gs.push_back(g);
+  }
+  std::unordered_set<uint64_t> denied;  // (x, h) of the negated is_a gates
+  for (const Geo::In& e : gs) if ((e.fl & 1) && e.rel == isa) denied.insert((uint64_t)e.x << 32 | e.y);
+  {
+    const std::vector<uint8_t> st = p.geo.build(gs);
+    for (size_t i = 0; i < gs.size(); i++) p.placed[gs[i].gate] = st[i];
+  }
   const size_t cap = 1u << 22;
-  const Geo& g = p.geo;
-  auto give = [&](uint8_t d, uint32_t x, uint32_t z, bool hedged, const std::vector<uint32_t>& via) {
-    if (x == z) return;
-    const Val pred = (Val)(g.defs[d].conc << 1);
-    const uint64_t k0 = keyof(row_st(pred, x, z, 0));
+  // containment by name (NameChains), a fact of its own (D_NAME) each, unless the program holds it certain: the fact that
+  // holds it
+  std::vector<uint32_t> kinds;
+  for (uint32_t i = 0; i < p.names.size(); i++) if (p.types[i] == kind_type()) kinds.push_back(i);
+  const NameChains names(kinds, [&](uint32_t i) -> const std::string& { return p.names[i]; }, denied);
+  auto by_name = [&](uint32_t x, uint32_t h, bool hedged, std::vector<uint32_t> via) -> uint32_t {
+    const St st = row_st((Val)(isa << 1), x, h, 0);
+    const uint64_t k0 = keyof(st);
     auto it = holds.find(k0);
     if (it != holds.end()) {
       PFact& e = p.facts[it->second];
-      if (e.derived && e.hedged() && !hedged) { e.s = row_st(pred, x, z, 0); e.key = k0; e.rule = d; e.via = via; e.from[0] = via.front(); e.from[1] = via.back(); }
-      return;
+      if (hedged || !e.hedged()) return it->second;
+      if (e.derived) { e.s = st; e.key = k0; e.how = D_NAME; e.rule = (uint8_t)std::max(0, p.geo.def(isa)); e.via = std::move(via); return it->second; }
     }
-    if (p.facts.size() - p.stored >= cap) return;
+    if (p.facts.size() - p.stored >= cap) return UINT32_MAX;
     PFact n;
-    n.s = row_st(pred, x, z, hedged ? 2 : 0); n.key = keyof(n.s); n.derived = true; n.rule = d; n.via = via; n.from[0] = via.front(); n.from[1] = via.back();
-    holds.emplace(k0, (uint32_t)p.facts.size());
+    n.s = row_st((Val)(isa << 1), x, h, hedged ? 2 : 0); n.key = keyof(n.s); n.derived = true; n.how = D_NAME; n.rule = (uint8_t)std::max(0, p.geo.def(isa));
+    n.via = std::move(via);
+    if (!n.via.empty()) { n.from[0] = n.via.front(); n.from[1] = n.via.back(); }
+    const uint32_t id = (uint32_t)p.facts.size();
+    holds[k0] = id;
     p.facts.push_back(std::move(n));
+    return id;
   };
+  const Geo& g = p.geo;
+  const uint8_t isa_def = (uint8_t)std::max(0, g.def(isa));
+  const size_t N = p.names.size();
+  // ---- the synaptic walk. Every wire is an actor; every reference is a synapse, read from both its ends: a gate the geometry
+  // placed (a sphere in a sphere, or a point in one), a containment by name, a relation with no geometry. A synapse's length is
+  // the relative geodesic distance of the two scopes it joins (scope_gap(): 0 for a point in the sphere it was placed in, and
+  // for a name). All actors fire at once (actor::parallel_for), round after round: each pulls what its containers lie in and
+  // writes only its own table, so neither the order of the gates nor the threads change what it reads. Where two ways reach
+  // the same thing, the shorter (in geodesic distance) is kept, then the one through the gate of lower identity: never the
+  // first found.
+  enum : uint8_t { Y_REGION = 0, Y_MARK, Y_NAME, Y_REL };
+  struct Syn { uint32_t to, fact, len; uint8_t kind, sp, def, fl; bool back; };
+  std::vector<std::pair<uint32_t, Syn>> raw;
   Geo::Vec c, ca;
   int64_t r = 0, ra = 0;
-  std::vector<uint32_t> via, rest;
-  uint8_t d = 0;
-  for (int sp = 1; sp < SP_N; sp++) {
-    // each own sphere a gate placed: the spheres it lies in (its meet spheres, its first container's, all above), each by the
-    // way of gates that placed it there; never from a meet sphere (it holds the one it is around, and nothing more)
-    for (uint32_t n = 0; n < g.nodes[sp].size(); n++) {
-      const Geo::Node& x = g.nodes[sp][n];
-      if (x.meet || x.gate == Geo::NONE || x.parent == Geo::NONE) continue;
-      g.sphere(sp, n, c, r);
-      for (uint32_t a = x.parent; a != Geo::NONE; a = g.nodes[sp][a].parent) {
-        g.sphere(sp, a, ca, ra);
+  for (uint32_t f = 0; f < p.stored; f++) p.facts[f].dist = kNoDist;
+  for (uint32_t f = 0; f < p.stored; f++) {
+    const St& s = p.facts[f].s;
+    if (!is_row(s) || s.r[0].neg) continue;
+    const Rl& rl = s.r[0];
+    if (rl.s == rl.o) continue;
+    const int d = g.def(rl.pred >> 1);
+    const uint8_t fl = row_flags(s);
+    if (d < 0) {
+      raw.push_back({rl.s, {rl.o, f, 0, Y_REL, 0, 0, fl, false}});
+      raw.push_back({rl.o, {rl.s, f, 0, Y_REL, 0, 0, fl, true}});
+      continue;
+    }
+    const uint8_t sp = g.defs[d].space;
+    if (p.placed[f] == Geo::G_REGION) {
+      uint32_t len = 0;
+      const uint32_t o = g.own(sp, rl.s), a = o == Geo::NONE ? Geo::NONE : g.above(sp, o, rl.o);
+      if (a != Geo::NONE) len = scope_gap(g.nodes[sp][a].r, g.nodes[sp][o].r);
+      p.facts[f].dist = len;
+      raw.push_back({rl.s, {rl.o, f, len, Y_REGION, sp, (uint8_t)d, fl, false}});
+      raw.push_back({rl.o, {rl.s, f, len, Y_REGION, sp, (uint8_t)d, fl, true}});
+    } else if (p.placed[f] == Geo::G_MARK) {
+      p.facts[f].dist = 0;
+      raw.push_back({rl.s, {rl.o, f, 0, Y_MARK, sp, (uint8_t)d, fl, false}});
+      raw.push_back({rl.o, {rl.s, f, 0, Y_MARK, sp, (uint8_t)d, fl, true}});
+    }
+  }
+  for (uint32_t x : kinds) {
+    auto it = names.head.find(x);
+    if (it == names.head.end() || names.no(x, it->second)) continue;
+    const uint32_t nf = by_name(x, it->second, false, {});
+    if (nf == UINT32_MAX) continue;
+    raw.push_back({x, {it->second, nf, 0, Y_NAME, SP_KIND, isa_def, 0, false}});
+    raw.push_back({it->second, {x, nf, 0, Y_NAME, SP_KIND, isa_def, 0, true}});
+  }
+  std::vector<uint32_t> off(N + 1, 0);
+  for (auto& e : raw) off[e.first + 1]++;
+  for (size_t i = 0; i < N; i++) off[i + 1] += off[i];
+  std::vector<Syn> syn(raw.size());
+  {
+    std::vector<uint32_t> at(off.begin(), off.end() - 1);
+    for (auto& e : raw) syn[at[e.first]++] = e.second;
+  }
+  raw.clear();
+  raw.shrink_to_fit();
+  actor::parallel_for(N, 512, [&](size_t b, size_t e) {
+    for (size_t x = b; x < e; x++)
+      std::sort(syn.begin() + off[x], syn.begin() + off[x + 1], [&](const Syn& u, const Syn& v) {
+        if (u.back != v.back) return !u.back;
+        if (u.kind != v.kind) return u.kind < v.kind;
+        if (nk[u.to] != nk[v.to]) return nk[u.to] < nk[v.to];
+        return p.facts[u.fact].key < p.facts[v.fact].key;
+      });
+  });
+  // What an actor lies in: (relation, container, class) and the best way there. Classes: G, by gates only; N, by names only;
+  // M, by gates and then names (a name is read on only through names: what is stated of a head is not read into what its name
+  // narrows).
+  enum : uint8_t { C_G = 0, C_N, C_M };
+  struct Ent {
+    uint32_t z, conc, pred, first, dist;
+    uint8_t d, cls, pcls, hops;
+    bool hedged, region;
+    bool operator==(const Ent& o) const {
+      return z == o.z && conc == o.conc && pred == o.pred && first == o.first && dist == o.dist && d == o.d && cls == o.cls && pcls == o.pcls && hops == o.hops &&
+             hedged == o.hedged && region == o.region;
+    }
+  };
+  auto better = [&](const Ent& a, const Ent& b) {
+    if (a.hedged != b.hedged) return !a.hedged;
+    if (a.dist != b.dist) return a.dist < b.dist;
+    if (a.hops != b.hops) return a.hops < b.hops;
+    const uint64_t ka = p.facts[a.first].key, kb = p.facts[b.first].key;
+    if (ka != kb) return ka < kb;
+    return nk[a.pred] < nk[b.pred];
+  };
+  auto key_less = [&](const Ent& a, const Ent& b) {
+    if (a.conc != b.conc) return a.conc < b.conc;
+    if (a.z != b.z) return nk[a.z] != nk[b.z] ? nk[a.z] < nk[b.z] : a.z < b.z;
+    return a.cls < b.cls;
+  };
+  std::vector<std::vector<Ent>> cur(N), nxt(N);
+  auto pull = [&](uint32_t x, std::vector<Ent>& out) {
+    out.clear();
+    for (uint32_t i = off[x]; i < off[x + 1]; i++) {
+      const Syn& s = syn[i];
+      if (s.back || s.kind == Y_REL) continue;
+      const bool name = s.kind == Y_NAME;
+      const uint8_t d = s.def;
+      const uint32_t conc = g.defs[d].conc;
+      const bool hedged = (s.fl & 2) != 0, region = s.kind != Y_MARK;
+      if (name || g.defs[d].direct) out.push_back({s.to, conc, s.to, s.fact, s.len, d, name ? C_N : C_G, C_G, 1, hedged, region});
+      for (const Ent& e : cur[s.to]) {
+        if (!e.region || e.z == x || g.defs[e.d].space != s.sp) continue;
+        if (name && e.cls != C_N) continue;
+        const uint8_t cls = name ? C_N : e.cls == C_G ? C_G : C_M;
+        if (cls == C_N && names.no(x, e.z)) continue;  // a name read on is denied at x: it stops there
+        const uint32_t dist = e.dist > kNoDist - 1 - s.len ? kNoDist - 1 : s.len + e.dist;
+        out.push_back({e.z, conc, s.to, s.fact, dist, d, cls, e.cls, (uint8_t)std::min(255, e.hops + 1), hedged || e.hedged, region});
+      }
+    }
+    std::sort(out.begin(), out.end(), [&](const Ent& a, const Ent& b) { return key_less(a, b) || (!key_less(b, a) && better(a, b)); });
+    size_t k = 0;
+    for (size_t i = 0; i < out.size(); i++)
+      if (k == 0 || key_less(out[k - 1], out[i])) out[k++] = out[i];
+    out.resize(k);
+  };
+  std::vector<uint8_t> moved(N, 0);
+  for (int round = 0; round < 64; round++) {
+    actor::parallel_for(N, 256, [&](size_t b, size_t e) {
+      for (size_t x = b; x < e; x++) { pull((uint32_t)x, nxt[x]); moved[x] = nxt[x] != cur[x]; }
+    });
+    std::swap(cur, nxt);
+    bool any = false;
+    for (uint8_t m : moved) any = any || m;
+    if (!any) break;
+  }
+  for (auto& v : nxt) std::vector<Ent>().swap(v);
+  // the way an actor reached a container: its gates (and containments by name), from the actor out
+  auto route = [&](const Ent& e0, std::vector<uint32_t>& via) {
+    via.clear();
+    const Ent* e = &e0;
+    for (int step = 0; e && step < 256; step++) {
+      via.push_back(e->first);
+      if (e->pred == e->z) break;
+      const uint32_t y = e->pred;
+      const Ent* nx = nullptr;
+      for (const Ent& q : cur[y]) if (q.z == e->z && q.region && q.cls == e->pcls && g.defs[q.d].space == g.defs[e->d].space) { nx = &q; break; }
+      e = nx;
+    }
+  };
+  // Each containment read, confirmed by the conformal inner product (by the gates only: a name has no sphere to test), as a
+  // fact: by name when the way has a containment by name in it; its relative geodesic distance with it.
+  std::vector<uint32_t> via;
+  for (uint32_t x = 0; x < N; x++) {
+    const std::vector<Ent>& t = cur[x];
+    for (size_t i0 = 0, i1 = 0; i0 < t.size(); i0 = i1) {
+      // one fact per (relation, container), its ways side by side (by class): a certain way before a hedged one, then the way by
+      // gates, then the better of the others
+      size_t w = i0;
+      for (i1 = i0 + 1; i1 < t.size() && t[i1].conc == t[i0].conc && t[i1].z == t[i0].z; i1++) {
+        const Ent &a = t[i1], &b = t[w];
+        if (a.hedged != b.hedged ? !a.hedged : (a.cls == C_G) != (b.cls == C_G) ? a.cls == C_G : better(a, b)) w = i1;
+      }
+      const Ent& e = t[w];
+      if (e.z == x) continue;
+      const Val pred = (Val)(e.conc << 1);
+      const uint64_t k0 = keyof(row_st(pred, x, e.z, 0));
+      auto it = holds.find(k0);
+      if (it != holds.end() && (!p.facts[it->second].hedged() || e.hedged)) continue;
+      uint32_t dist = kNoDist;
+      if (e.cls == C_G) {
+        const uint8_t sp = g.defs[e.d].space;
+        uint32_t node = Geo::NONE;
+        bool point = false;
+        if (e.region) node = g.own(sp, x);
+        else if (auto mi = g.marks_of[sp].find(x); mi != g.marks_of[sp].end())
+          for (uint32_t mk : mi->second) if (g.marks[sp][mk].gate == e.first) { node = mk; point = true; break; }
+        uint32_t a = Geo::NONE;
+        if (node != Geo::NONE) {
+          if (point) { const Geo::Mark& m = g.marks[sp][node]; a = g.nodes[sp][m.node].ent == e.z ? m.node : g.above(sp, m.node, e.z); g.point(sp, m, c); r = 0; }
+          else { a = g.above(sp, node, e.z); g.sphere(sp, node, c, r); }
+        }
         p.tests++;
+        if (a == Geo::NONE) { p.failed++; continue; }
+        g.sphere(sp, a, ca, ra);
         if (!Geo::within(c, r, ca, ra)) { p.failed++; continue; }
-        if (g.way(sp, x.ent, g.nodes[sp][a].ent, via, d) && !via.empty()) give(d, x.ent, g.nodes[sp][a].ent, false, via);
+        dist = scope_gap(ra, point ? g.nodes[sp][g.marks[sp][node].node].r : r);
       }
+      if (p.facts.size() - p.stored >= cap) break;
+      route(e, via);
+      PFact n;
+      n.s = row_st(pred, x, e.z, e.hedged ? 2 : 0); n.key = keyof(n.s); n.derived = true; n.how = e.cls == C_G ? D_GEO : D_NAME; n.rule = e.d;
+      n.via = via; n.from[0] = via.front(); n.from[1] = via.back(); n.dist = dist;
+      if (it != holds.end() && p.facts[it->second].derived) { p.facts[it->second] = std::move(n); continue; }  // a hedged one, now certain
+      holds[k0] = (uint32_t)p.facts.size();
+      p.facts.push_back(std::move(n));
     }
-    // each point a gate placed: the spheres it lies in (its object's own, when its gate gives its relation there, and all above)
-    for (const Geo::Mark& m : g.marks[sp]) {
-      g.point(sp, m, c);
-      const uint32_t y = g.nodes[sp][m.node].ent;
-      for (uint32_t a = m.node; a != Geo::NONE; a = g.nodes[sp][a].parent) {
-        if (a == m.node && !g.defs[m.def].direct) continue;
-        g.sphere(sp, a, ca, ra);
-        p.tests++;
-        if (!Geo::within(c, 0, ca, ra)) { p.failed++; continue; }
-        via.assign(1, m.gate);
-        if (a != m.node && g.way(sp, y, g.nodes[sp][a].ent, rest, d, false)) via.insert(via.end(), rest.begin(), rest.end());
-        give(m.def, m.ent, g.nodes[sp][a].ent, m.hedged, via);
+  }
+  // Across: what some of a concept does or is, read one sphere up. A relation gate with no geometry (not negated) joins its
+  // two ends, a point pair; each least concept the subject lies in (no other it lies in lies in that one for certain; by a gate,
+  // tested by the inner product, or by name) gives "some K R y". Two least concepts a kind lies in whose meet spheres around
+  // it cross (the inner product: −1 < κ < 1), or either by name, give "some K1 is_a K2" and "some K2 is_a K1": their rim holds
+  // what they share. Hedged when a gate on the way is; never when the program holds "K R y" itself. What is said of a concept
+  // further up follows ("some mental illness causes S" and "mental illness is_a illness"). Read by each actor at once, kept per
+  // statement by the gates of lower identity.
+  struct Some { uint64_t key; uint32_t pred, K, y, a, b; bool hedged; };
+  std::vector<std::vector<Some>> found(N);
+  std::atomic<uint64_t> tests{0}, failed{0};
+  const Val isa_pr = (Val)(isa << 1);
+  actor::parallel_for(N, 256, [&](size_t b0, size_t e0) {
+    Geo::Vec cx, ck, ck2;
+    int64_t rx = 0, rk = 0, rk2 = 0;
+    uint64_t t = 0, fl = 0;
+    for (size_t xi = b0; xi < e0; xi++) {
+      const uint32_t x = (uint32_t)xi;
+      std::vector<Some>& out = found[x];
+      // the least concepts x lies in: of the kinds its table holds it in (by gates, by names, or both; one way each: a certain
+      // way before a hedged one, then the way by gates), those no other of them lies in for certain, x lying in that other
+      // no less certainly (so what is not read of one follows from what is read of the other). What the program holds decides
+      // it, not which gates are stored: a gate the names or the geometry give, stored or left out, changes nothing.
+      // Each read by a gate is tested by the inner product; the sphere that holds x with it (NONE: by name, or a point).
+      struct In { uint32_t K, fact, a; bool hedged, name; };
+      std::vector<In> ins;
+      const uint32_t o = g.own(SP_KIND, x);
+      if (o != Geo::NONE) g.sphere(SP_KIND, o, cx, rx);
+      const std::vector<Ent>& tx = cur[x];
+      std::vector<const Ent*> all;
+      for (size_t i0 = 0, i1 = 0; i0 < tx.size(); i0 = i1) {
+        size_t w = i0;
+        for (i1 = i0 + 1; i1 < tx.size() && tx[i1].conc == tx[i0].conc && tx[i1].z == tx[i0].z; i1++) {
+          const Ent &a = tx[i1], &b = tx[w];
+          if (a.hedged != b.hedged ? !a.hedged : (a.cls == C_G) != (b.cls == C_G) ? a.cls == C_G : better(a, b)) w = i1;
+        }
+        const Ent& e = tx[w];
+        if (e.conc == isa && e.z != x && g.defs[e.d].space == SP_KIND) all.push_back(&e);
       }
+      auto certain = [&](uint32_t a, uint32_t b) {  // the program holds "a is_a b", not hedged
+        auto it = holds.find(keyof(row_st(isa_pr, a, b, 0)));
+        return it != holds.end() && !p.facts[it->second].hedged();
+      };
+      for (const Ent* e : all) {
+        bool least = true;
+        for (const Ent* f : all)
+          if (f != e && (!f->hedged || e->hedged) && certain(f->z, e->z) && !certain(e->z, f->z)) { least = false; break; }
+        if (!least) continue;
+        In in{e->z, e->first, Geo::NONE, e->hedged, e->cls != C_G};
+        if (e->cls == C_G && e->region) {
+          in.a = o == Geo::NONE ? Geo::NONE : g.above(SP_KIND, o, e->z);
+          t++;
+          if (in.a == Geo::NONE) { fl++; continue; }
+          g.sphere(SP_KIND, in.a, ck, rk);
+          if (!Geo::within(cx, rx, ck, rk)) { fl++; continue; }
+        } else if (e->cls == C_G) {
+          bool okm = false;
+          if (auto mi = g.marks_of[SP_KIND].find(x); mi != g.marks_of[SP_KIND].end())
+            for (uint32_t mk : mi->second) {
+              const Geo::Mark& m = g.marks[SP_KIND][mk];
+              if (m.gate != e->first) continue;
+              const uint32_t na = g.nodes[SP_KIND][m.node].ent == e->z ? m.node : g.above(SP_KIND, m.node, e->z);
+              t++;
+              if (na == Geo::NONE) { fl++; break; }
+              Geo::Vec pc;
+              g.point(SP_KIND, m, pc);
+              g.sphere(SP_KIND, na, ck, rk);
+              if (Geo::within(pc, 0, ck, rk)) { okm = true; in.hedged = in.hedged || m.hedged; } else fl++;
+              break;
+            }
+          if (!okm) continue;
+        }
+        ins.push_back(in);
+      }
+      if (ins.empty()) continue;
+      for (uint32_t i = off[x]; i < off[x + 1]; i++) {
+        const Syn& s = syn[i];
+        if (s.back || s.kind != Y_REL) continue;
+        const Val pr = p.facts[s.fact].s.r[0].pred;
+        for (const In& in : ins) {
+          if (in.K == s.to) continue;
+          out.push_back({keyof(row_st(pr, in.K, s.to, 0)), (uint32_t)pr, in.K, s.to, s.fact, in.fact, (s.fl & 2) || in.hedged});
+        }
+      }
+      // what lies in two concepts: two of the least x lies in
+      for (size_t i = 0; i < ins.size(); i++)
+        for (size_t j = i + 1; j < ins.size(); j++) {
+          const In &u = ins[i], &v = ins[j];
+          if (u.K == v.K || (!u.name && u.a == Geo::NONE) || (!v.name && v.a == Geo::NONE)) continue;  // a point: no sphere of x
+          // neither holds the other: the program holds neither containment (stated, read off the geometry or by name), and two
+          // spheres' meet spheres around x cross
+          if (holds.count(keyof(row_st(isa_pr, u.K, v.K, 0))) || holds.count(keyof(row_st(isa_pr, v.K, u.K, 0)))) continue;
+          if (u.a != Geo::NONE && v.a != Geo::NONE) {
+            g.sphere(SP_KIND, u.a, ck, rk);
+            g.sphere(SP_KIND, v.a, ck2, rk2);
+            t++;
+            if (Geo::meet(ck, rk, ck2, rk2) != Geo::M_CROSS) continue;
+          }
+          out.push_back({keyof(row_st(isa_pr, u.K, v.K, 0)), (uint32_t)isa_pr, u.K, v.K, u.fact, v.fact, u.hedged || v.hedged});
+          out.push_back({keyof(row_st(isa_pr, v.K, u.K, 0)), (uint32_t)isa_pr, v.K, u.K, v.fact, u.fact, u.hedged || v.hedged});
+        }
     }
+    tests.fetch_add(t, std::memory_order_relaxed);
+    failed.fetch_add(fl, std::memory_order_relaxed);
+  });
+  p.tests += tests.load();
+  p.failed += failed.load();
+  std::unordered_map<uint64_t, uint32_t> some;  // (relation, concept, object) -> its fact
+  for (uint32_t x = 0; x < N; x++)
+    for (const Some& sm : found[x]) {
+      if (holds.count(sm.key)) continue;  // the program states it of the concept (or derives it): that says more
+      auto [it, fresh] = some.emplace(sm.key, (uint32_t)p.facts.size());
+      if (!fresh) {
+        PFact& e = p.facts[it->second];
+        const bool wins = e.hedged() != sm.hedged ? !sm.hedged
+                                                  : std::make_pair(p.facts[sm.a].key, p.facts[sm.b].key) < std::make_pair(p.facts[e.via[0]].key, p.facts[e.via[1]].key);
+        if (wins) { e.s = row_st((Val)sm.pred, sm.K, sm.y, sm.hedged ? 2 : 0); e.key = keyof(e.s) ^ kSomeKey; e.via = {sm.a, sm.b}; e.from[0] = sm.a; e.from[1] = sm.b; }
+        continue;
+      }
+      if (p.facts.size() - p.stored >= cap) { some.erase(it); continue; }
+      PFact n;
+      n.s = row_st((Val)sm.pred, sm.K, sm.y, sm.hedged ? 2 : 0); n.key = keyof(n.s) ^ kSomeKey; n.derived = true; n.how = D_SOME; n.rule = 0;
+      n.via = {sm.a, sm.b}; n.from[0] = sm.a; n.from[1] = sm.b;
+      p.facts.push_back(std::move(n));
+    }
+  std::vector<std::vector<Some>>().swap(found);
+  // a concept denied what some of it does or is ("K not R y")
+  for (uint32_t f = 0; f < p.stored; f++) {
+    const St& s = p.facts[f].s;
+    if (!is_row(s) || !s.r[0].neg) continue;
+    auto it = some.find(keyof(row_st(s.r[0].pred, s.r[0].s, s.r[0].o, 0)));
+    if (it != some.end()) p.conflicts.push_back({f, it->second});
   }
   // the negated gates set against what the program holds
   for (uint32_t f = 0; f < p.stored; f++) {
@@ -2243,6 +2844,7 @@ void run_program(Program& p) {
     auto it = holds.find(keyof(row_st(s.r[0].pred, s.r[0].s, s.r[0].o, 0)));
     if (it != holds.end()) p.conflicts.push_back({f, it->second});
   }
+  std::sort(p.conflicts.begin(), p.conflicts.end());
   p.run_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
@@ -2290,6 +2892,14 @@ std::string render(const std::vector<std::string>& names, const St& s) {
   return o;
 }
 
+// A fact as text: its statement; a D_SOME fact's subject is some of its concept ("claim (observed): some insect eats nectar").
+std::string fact_text(const Program& p, const PFact& f) {
+  std::string t = render(p.names, f.s);
+  if (f.derived && f.how == D_SOME) { const size_t i = t.find(": "); t.insert(i == std::string::npos ? 0 : i + 2, "some "); }
+  return t;
+}
+const char* const kHow[] = {"geometry", "name", "some"};
+
 // ---------------------------------------------------------------- running a program
 std::string fact_json(const Program& p, const PFact& f) {
   std::string ents;
@@ -2297,7 +2907,7 @@ std::string fact_json(const Program& p, const PFact& f) {
   for (auto& r : f.s.r) for (uint32_t e : {r.s, r.o}) if (std::find(es.begin(), es.end(), e) == es.end()) es.push_back(e);
   for (uint32_t e : es) ents += (ents.empty() ? "" : ",") + jquote(p.names[e]);
   const size_t i = (size_t)(&f - &p.facts[0]);
-  std::string o = "{\"fact\":" + std::to_string(i) + ",\"id\":\"" + hex16(f.key) + "\",\"kind\":\"" + kSecs[f.s.sec & 3] + "\",\"statement\":" + jquote(render(p.names, f.s)) +
+  std::string o = "{\"fact\":" + std::to_string(i) + ",\"id\":\"" + hex16(f.key) + "\",\"kind\":\"" + kSecs[f.s.sec & 3] + "\",\"statement\":" + jquote(fact_text(p, f)) +
                   ",\"entities\":[" + ents + "]";
   if (!f.s.r.empty()) {
     const Rl& r = f.s.r[0];
@@ -2310,10 +2920,14 @@ std::string fact_json(const Program& p, const PFact& f) {
     o += ",\"quantity\":{\"comparator\":\"" + std::string(kCmpStr[q.cmp % 5]) + "\",\"value\":" + decimal_str(q.m, q.e) + ",\"unit\":" + jquote(unit_name(q.unit)) +
          (q.about ? ",\"about\":" + jquote(val_str(p.names, q.about)) : "") + "}";
   }
+  if (f.dist != kNoDist) o += ",\"distance\":" + dist_str(f.dist);
   if (f.derived) {
     std::string via;
     for (uint32_t g : f.via) via += (via.empty() ? "\"" : ",\"") + hex16(p.facts[g].key) + "\"";
-    return o + ",\"derived\":true,\"geometry\":" + jquote(def_str(p.defs[f.rule])) + ",\"via\":[" + via + "]}";
+    o += ",\"derived\":true,\"how\":\"" + std::string(kHow[f.how % 3]) + "\"";
+    if (f.how == D_SOME) o += ",\"some\":true";
+    else if (f.rule < p.defs.size()) o += ",\"geometry\":" + jquote(def_str(p.defs[f.rule]));
+    return o + ",\"via\":[" + via + "]}";
   }
   const uint32_t v = p.ver_of(f);
   if (i < p.placed.size() && p.placed[i]) o += ",\"placed\":\"" + std::string(kStatus[p.placed[i] % 6]) + "\"";
@@ -2503,13 +3117,31 @@ std::string ask(const Program& p, const std::string& name, size_t limit) {
     size_t& n = p.facts[f].derived ? derived : stated;
     if (n++ < limit) facts += (facts.empty() ? "" : ",") + fact_json(p, p.facts[f]);
   }
-  std::vector<uint32_t> near;
-  for (uint32_t f : p.facts_of[e]) {
-    if (p.facts[f].derived || !current(p, p.facts[f])) continue;
-    for (uint32_t x : linked(p.facts[f])) if (x != e && std::find(near.begin(), near.end(), x) == near.end()) near.push_back(x);
+  // the entities its stated facts link it to, nearest first: the relative geodesic distance (scope_gap()) of the fact, stated
+  // or derived, that joins them most closely (unknown when no fact between them has spheres to measure: last), then by name,
+  // never by the order read
+  std::vector<std::pair<uint32_t, uint32_t>> near;  // (distance, entity)
+  {
+    std::unordered_map<uint32_t, uint32_t> at;  // entity -> its distance
+    for (uint32_t f : p.facts_of[e]) {
+      const PFact& x = p.facts[f];
+      if (!x.derived && !current(p, x)) continue;
+      for (uint32_t y : linked(x)) if (y != e) { auto [it, fresh] = at.emplace(y, x.dist); if (!fresh) it->second = std::min(it->second, x.dist); }
+    }
+    std::unordered_set<uint32_t> seen{e};
+    for (uint32_t f : p.facts_of[e]) {
+      if (p.facts[f].derived || !current(p, p.facts[f])) continue;
+      for (uint32_t x : linked(p.facts[f])) if (seen.insert(x).second) near.push_back({at[x], x});
+    }
+    std::sort(near.begin(), near.end(), [&](const std::pair<uint32_t, uint32_t>& a, const std::pair<uint32_t, uint32_t>& b) {
+      if (a.first != b.first) return a.first < b.first;
+      const uint64_t ka = p.name_key_of(a.second), kb = p.name_key_of(b.second);
+      return ka != kb ? ka < kb : a.second < b.second;
+    });
   }
   std::string rel;
-  for (size_t i = 0; i < near.size() && i < 20; i++) rel += (i ? "," : "") + std::string("{\"entity\":") + jquote(p.names[near[i]]) + "}";
+  for (size_t i = 0; i < near.size() && i < 20; i++)
+    rel += (i ? "," : "") + std::string("{\"entity\":") + jquote(p.names[near[i].second]) + (near[i].first != kNoDist ? ",\"distance\":" + dist_str(near[i].first) : "") + "}";
   // its own sphere's radius in a space (its scope; 0: none)
   auto radius_of = [&](int sp) { const uint32_t o = p.geo.own(sp, e); return std::to_string(o == Geo::NONE ? 0 : p.geo.nodes[sp][o].r); };
   return "{\"entity\":" + jquote(p.names[e]) + ",\"found\":true,\"type\":" + jquote(p.type_of(e)) + ",\"facts_total\":" + std::to_string(stated + derived) +
@@ -2518,30 +3150,106 @@ std::string ask(const Program& p, const std::string& name, size_t limit) {
          ",\"kind\":" + names_json(p, contains_of(p, SP_KIND, e, 20)) + "},\"crosses\":{\"place\":" + names_json(p, overlaps_of(p, SP_PLACE, e, 20)) +
          ",\"kind\":" + names_json(p, overlaps_of(p, SP_KIND, e, 20)) + "},\"radius\":{\"place\":" + radius_of(SP_PLACE) + ",\"kind\":" + radius_of(SP_KIND) + "}}";
 }
-// How two entities connect: the shortest chain of facts between them (breadth first), each fact linking the entities it
-// names and its relations' ends, as ask's related entities are; only facts their documents' latest versions still state.
+// How two entities connect: a walk from both ends at once. Each entity is an actor and each fact a synapse between the
+// entities it links (as ask's related entities are; only facts their documents' latest versions still state); its length is
+// the fact's relative geodesic distance (0 for a fact with no sphere to measure). Round by round, the side with the smaller
+// front moves: each actor next to it (claimed by compare-exchange, no lock) pulls, from its own facts, the best way in: the
+// fewest steps, then the shortest geodesic sum, then the fact of lower identity. When the two sides meet, the meeting actor
+// with the fewest steps, then the shortest sum, then the lowest name, joins them. Neither the order of the facts nor the
+// threads change the chain.
 std::string path(const Program& p, const std::string& a, const std::string& b) {
   auto ia = p.by_id.find(canon_id(a)), ib = p.by_id.find(canon_id(b));
   if (ia == p.by_id.end() || ib == p.by_id.end()) return "{\"from\":" + jquote(a) + ",\"to\":" + jquote(b) + ",\"found\":false,\"facts\":[]}";
-  std::vector<int64_t> via(p.names.size(), -1), from(p.names.size(), -1);
-  std::vector<uint32_t> q{ia->second};
-  from[ia->second] = ia->second;
-  for (size_t h = 0; h < q.size() && from[ib->second] < 0; h++)
-    for (uint32_t f : p.facts_of[q[h]]) {
-      const PFact& x = p.facts[f];
-      if (!current(p, x)) continue;
-      for (uint32_t other : linked(x)) {
-        if (other >= from.size() || from[other] >= 0) continue;
-        from[other] = q[h]; via[other] = f; q.push_back(other);
+  const uint32_t A = ia->second, B = ib->second;
+  const size_t N = p.names.size();
+  auto none = [&](const std::string& why) {
+    return "{\"from\":" + jquote(p.names[A]) + ",\"to\":" + jquote(p.names[B]) + ",\"found\":false" + why + ",\"facts\":[]}";
+  };
+  auto len = [&](uint32_t f) { const uint32_t d = p.facts[f].dist; return d == kNoDist ? 0u : d; };
+  struct Side {
+    std::vector<int32_t> step;  // -1: not reached
+    std::vector<uint64_t> dist;
+    std::vector<uint32_t> fact, from;
+    std::vector<uint32_t> front;
+  };
+  Side sd[2];
+  for (int k = 0; k < 2; k++) {
+    sd[k].step.assign(N, -1); sd[k].dist.assign(N, 0); sd[k].fact.assign(N, UINT32_MAX); sd[k].from.assign(N, UINT32_MAX);
+  }
+  sd[0].step[A] = 0; sd[0].front = {A};
+  sd[1].step[B] = 0; sd[1].front = {B};
+  std::unique_ptr<std::atomic<uint8_t>[]> claim(new std::atomic<uint8_t>[N]);
+  for (size_t i = 0; i < N; i++) claim[i].store(0, std::memory_order_relaxed);
+  uint32_t meet = A == B ? A : UINT32_MAX;
+  for (int round = 0; meet == UINT32_MAX && round < 4096; round++) {
+    if (sd[0].front.empty() && sd[1].front.empty()) break;
+    const int k = sd[1].front.empty() || (!sd[0].front.empty() && sd[0].front.size() <= sd[1].front.size()) ? 0 : 1;
+    Side& s = sd[k];
+    if (s.front.empty()) break;
+    const int32_t at = s.step[s.front[0]];
+    // the actors next to the front, each claimed once (compare-exchange)
+    std::vector<std::vector<uint32_t>> found(s.front.size());
+    actor::parallel_for(s.front.size(), 16, [&](size_t b0, size_t e0) {
+      for (size_t i = b0; i < e0; i++)
+        for (uint32_t f : p.facts_of[s.front[i]]) {
+          if (!current(p, p.facts[f])) continue;
+          for (uint32_t x : linked(p.facts[f])) {
+            if (x >= N || s.step[x] >= 0) continue;
+            uint8_t z = 0;
+            if (claim[x].compare_exchange_strong(z, 1, std::memory_order_acq_rel)) found[i].push_back(x);
+          }
+        }
+    });
+    std::vector<uint32_t> next;
+    for (auto& v : found) next.insert(next.end(), v.begin(), v.end());
+    std::sort(next.begin(), next.end());
+    for (uint32_t x : next) claim[x].store(0, std::memory_order_relaxed);
+    // each pulls its best way in from the front: the shortest sum, then the fact of lower identity, then the lower name
+    std::vector<uint64_t> nd(next.size(), UINT64_MAX);
+    std::vector<uint32_t> nf(next.size(), UINT32_MAX), nfrom(next.size(), UINT32_MAX);
+    actor::parallel_for(next.size(), 16, [&](size_t b0, size_t e0) {
+      for (size_t i = b0; i < e0; i++) {
+        const uint32_t x = next[i];
+        for (uint32_t f : p.facts_of[x]) {
+          if (!current(p, p.facts[f])) continue;
+          for (uint32_t y : linked(p.facts[f])) {
+            if (y >= N || s.step[y] != at) continue;
+            const uint64_t d = s.dist[y] + len(f);
+            const bool win = nf[i] == UINT32_MAX || d < nd[i] ||
+                             (d == nd[i] && (p.facts[f].key < p.facts[nf[i]].key ||
+                                             (p.facts[f].key == p.facts[nf[i]].key && p.name_key_of(y) < p.name_key_of(nfrom[i]))));
+            if (win) { nd[i] = d; nf[i] = f; nfrom[i] = y; }
+          }
+        }
       }
+    });
+    s.front.clear();
+    for (size_t i = 0; i < next.size(); i++) {
+      const uint32_t x = next[i];
+      s.step[x] = at + 1; s.dist[x] = nd[i]; s.fact[x] = nf[i]; s.from[x] = nfrom[i];
+      s.front.push_back(x);
     }
-  if (from[ib->second] < 0) return "{\"from\":" + jquote(p.names[ia->second]) + ",\"to\":" + jquote(p.names[ib->second]) + ",\"found\":false,\"facts\":[]}";
+    // where the two sides meet: the fewest steps, then the shortest sum, then the lowest name
+    const Side& o = sd[1 - k];
+    for (uint32_t x : s.front) {
+      if (o.step[x] < 0) continue;
+      if (meet == UINT32_MAX) { meet = x; continue; }
+      const int64_t h = s.step[x] + o.step[x], hm = s.step[meet] + o.step[meet];
+      const uint64_t d = s.dist[x] + o.dist[x], dm = s.dist[meet] + o.dist[meet];
+      if (h < hm || (h == hm && (d < dm || (d == dm && p.name_key_of(x) < p.name_key_of(meet))))) meet = x;
+    }
+  }
+  if (meet == UINT32_MAX) return none("");
   std::vector<uint32_t> chain;
-  for (uint32_t x = ib->second; x != ia->second; x = (uint32_t)from[x]) chain.push_back((uint32_t)via[x]);
+  for (uint32_t x = meet; x != A; x = sd[0].from[x]) chain.push_back(sd[0].fact[x]);
   std::reverse(chain.begin(), chain.end());
+  for (uint32_t x = meet; x != B; x = sd[1].from[x]) chain.push_back(sd[1].fact[x]);
+  uint64_t total = 0;
+  for (uint32_t f : chain) total += len(f);
   std::string o;
   for (size_t i = 0; i < chain.size(); i++) o += (i ? "," : "") + fact_json(p, p.facts[chain[i]]);
-  return "{\"from\":" + jquote(p.names[ia->second]) + ",\"to\":" + jquote(p.names[ib->second]) + ",\"found\":true,\"hops\":" + std::to_string(chain.size()) + ",\"facts\":[" + o + "]}";
+  return "{\"from\":" + jquote(p.names[A]) + ",\"to\":" + jquote(p.names[B]) + ",\"found\":true,\"hops\":" + std::to_string(chain.size()) +
+         ",\"distance\":" + dist_str((uint32_t)std::min<uint64_t>(total, kNoDist - 1)) + ",\"facts\":[" + o + "]}";
 }
 // The entities (wires) in the order the circuit first uses them, at most `limit`, each with the gates on its wire.
 std::string entities(const Program& p, size_t limit) {
@@ -2566,6 +3274,8 @@ std::string summary_json(const Program& p) {
     for (auto& n : p.geo.nodes[sp]) { (n.meet ? meets : spheres)++; largest = std::max(largest, n.r); }
   }
   for (uint32_t i = 0; i < p.names.size(); i++) ents += p.entity(i);
+  size_t how[3] = {0, 0, 0};
+  for (size_t i = p.stored; i < p.facts.size(); i++) how[p.facts[i].how % 3]++;
   char r[32], x[32], ms[32];
   snprintf(r, sizeof r, "%.1f", p.wire ? (double)p.t.bytes / (double)p.wire : 0.0);
   snprintf(x, sizeof x, "%.2f", p.stored ? (double)p.facts.size() / (double)p.stored : 0.0);
@@ -2574,6 +3284,7 @@ std::string summary_json(const Program& p) {
          ",\"documents\":" + std::to_string(p.t.docs) + ",\"parts\":" + std::to_string(p.t.parts) + ",\"statements\":" + std::to_string(p.t.stmts) +
          ",\"complete\":" + (p.t.cut ? "false" : "true") + ",\"facts\":" + std::to_string(p.stored) + ",\"relation_gates\":" + std::to_string(p.rows) +
          ",\"typed_gates\":" + std::to_string(p.stored - p.rows) + ",\"geometry\":" + std::to_string(p.defs.size()) + ",\"derived\":" + std::to_string(p.facts.size() - p.stored) +
+         ",\"derived_how\":{\"geometry\":" + std::to_string(how[D_GEO]) + ",\"name\":" + std::to_string(how[D_NAME]) + ",\"some\":" + std::to_string(how[D_SOME]) + "}" +
          ",\"facts_after_run\":" + std::to_string(p.facts.size()) + ",\"expansion\":" + x + ",\"run_ms\":" + ms + ",\"spheres\":" + std::to_string(spheres) + ",\"meet_spheres\":" + std::to_string(meets) +
          ",\"points\":" + std::to_string(marks) + ",\"largest_radius\":" + std::to_string(largest) +
          ",\"lenses\":{\"built\":" + std::to_string(p.geo.lenses) + ",\"cross\":" + std::to_string(p.geo.lens_cross) + ",\"nest\":" + std::to_string(p.geo.lens_nest) +
@@ -2622,8 +3333,11 @@ uint32_t container_of(const Geo& g, int sp, uint32_t n) {
 std::string disasm(const Program& p) {
   std::string o = "; synaptic-sketch (format " + std::to_string(kVersion) + "): " + std::to_string(p.wire) + " bytes for " + std::to_string(p.t.bytes) + " bytes of text in " +
                   std::to_string(p.t.docs) + " documents, " + std::to_string(p.t.parts) + " parts, " + std::to_string(p.t.stmts) + " statements\n";
+  size_t how[3] = {0, 0, 0};
+  for (size_t i = p.stored; i < p.facts.size(); i++) how[p.facts[i].how % 3]++;
   o += "; " + std::to_string(p.stored) + " gates stored (" + std::to_string(p.rows) + " relations), " + std::to_string(p.facts.size() - p.stored) +
-       " facts read off their conformal geometry (" + std::to_string(p.tests) + " inner products, " + std::to_string(p.failed) + " failed), " +
+       " facts derived: " + std::to_string(how[D_GEO]) + " read off their conformal geometry, " + std::to_string(how[D_NAME]) + " kinds in the kind their name narrows, " +
+       std::to_string(how[D_SOME]) + " what some of a concept does or is (" + std::to_string(p.tests) + " inner products, " + std::to_string(p.failed) + " failed); " +
        std::to_string(p.conflicts.size()) + " negated gates contradicted; " + (p.t.cut ? "gates read were left out to fit the budget" : std::string("no gate read was left out")) + "\n";
   o += "; analyzer " + std::to_string(p.t.analyzer) + ", parts of " + std::to_string(p.t.part_size) + " bytes; digest " + hexs(p.digest) + "  previous " + hexs(p.prev) +
        (p.signer.empty() ? "" : "  signer " + hexs(p.signer)) + "\n";
@@ -2661,6 +3375,28 @@ std::string disasm(const Program& p) {
                   : "sphere s" + std::to_string(n) + ": " + versor_str(g, sp, n) + " in e" + std::to_string(g.nodes[sp][in].ent) + "'s sphere s" + std::to_string(in) +
                         ", radius " + std::to_string(x.r);
     }
+    // Where two meet spheres around the same thing cross, their rim: the circle σa∧σb, of grade 2, whose square
+    // (σa·σb)² − σa²σb² is negative exactly when they cross. Its radius² is (4ρa²ρb² − q²) / 4d², q = 2σa·σb and d the
+    // distance between their centres, kept as an exact fraction.
+    std::map<uint32_t, std::vector<uint32_t>> around;
+    for (uint32_t n = 0; n < g.nodes[sp].size(); n++)
+      if (g.nodes[sp][n].meet) around[g.nodes[sp][n].around].push_back(n);
+    for (auto& [e, ms] : around)
+      for (size_t i = 0; i < ms.size(); i++) {
+        Geo::Vec ca, cb;
+        int64_t ra, rb;
+        g.sphere(sp, ms[i], ca, ra);
+        for (size_t j = i + 1; j < ms.size(); j++) {
+          g.sphere(sp, ms[j], cb, rb);
+          if (Geo::meet(ca, ra, cb, rb) != Geo::M_CROSS) continue;
+          const __int128 q = Geo::ip2(ca, ra, cb, rb), d2 = (__int128)ra * ra + (__int128)rb * rb - q;
+          __int128 num = (__int128)4 * ra * ra * rb * rb - q * q, den = 4 * d2, a = num, b = den;
+          while (b) { const __int128 t = a % b; a = b; b = t; }
+          if (a > 1) { num /= a; den /= a; }
+          o += std::string("RIM ") + spn + " s" + std::to_string(ms[i]) + " s" + std::to_string(ms[j]) + " around e" + std::to_string(e) + " radius² " + dec128(num) +
+               (den == 1 ? "" : "/" + dec128(den)) + "\n";
+        }
+      }
     for (const Geo::Mark& m : g.marks[sp]) {
       const std::string t = std::string("T(") + ((m.slot & 1) ? "-" : "+") + "1 e" + std::to_string(m.slot >> 1) + ")";
       o += std::string("POINT ") + spn + " e" + std::to_string(m.ent) + " in s" + std::to_string(m.node) + " " + t + " by f" + std::to_string(m.gate) + (m.hedged ? " hedged" : "") + "\n";
@@ -2671,9 +3407,16 @@ std::string disasm(const Program& p) {
   for (size_t i = 0; i < p.facts.size(); i++) {
     const PFact& f = p.facts[i];
     if (f.derived) {
-      o += "HOLDS f" + std::to_string(i) + " g" + std::to_string(f.rule) + " via";
-      for (uint32_t g : f.via) o += " f" + std::to_string(g);
-      o += "  | " + render(p.names, f.s) + "\n";
+      if (f.how == D_NAME) {
+        o += "HOLDS f" + std::to_string(i) + " g" + std::to_string(f.rule) + " by name";
+        if (!f.via.empty()) o += " via";
+        for (uint32_t g : f.via) o += " f" + std::to_string(g);
+      } else {
+        o += f.how == D_SOME ? "SOME f" + std::to_string(i) + " via" : "HOLDS f" + std::to_string(i) + " g" + std::to_string(f.rule) + " via";
+        for (uint32_t g : f.via) o += " f" + std::to_string(g);
+      }
+      if (f.dist != kNoDist) o += " at " + dist_str(f.dist);
+      o += "  | " + fact_text(p, f) + "\n";
       continue;
     }
     if (is_row(f.s)) {
@@ -2695,7 +3438,7 @@ std::string disasm(const Program& p) {
     for (auto& w : f.wit) o += " v" + std::to_string(w.first) + ".." + "v" + std::to_string(w.last);
     o += "\n";
   }
-  for (auto& c : p.conflicts) o += "CONFLICT f" + std::to_string(c.first) + " f" + std::to_string(c.second) + "  | " + render(p.names, p.facts[c.first].s) + "  /  " + render(p.names, p.facts[c.second].s) + "\n";
+  for (auto& c : p.conflicts) o += "CONFLICT f" + std::to_string(c.first) + " f" + std::to_string(c.second) + "  | " + render(p.names, p.facts[c.first].s) + "  /  " + fact_text(p, p.facts[c.second]) + "\n";
   return o;
 }
 // ---------------------------------------------------------------- expanding a program into the reasoner's knowledge
