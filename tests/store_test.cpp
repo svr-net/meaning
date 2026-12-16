@@ -91,6 +91,7 @@ void files_under(const std::string& dir, const std::string& rel, std::vector<std
 const docs::Docs& DOCS() { return docs::all(); }
 std::string all_text() { std::string t; for (auto& d : DOCS()) t += d.second; return t; }
 bool re(const std::string& s, const char* pat) { return std::regex_search(s, std::regex(pat, std::regex::ECMAScript)); }
+bool re(const std::string& s, const std::string& pat) { return re(s, pat.c_str()); }
 std::string lower(std::string s) { for (auto& c : s) c = (char)tolower((unsigned char)c); return s; }
 
 // ---- the program's bytes, read without the engine's reader ----
@@ -313,7 +314,7 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   OK(re(dis, "^; synaptic-sketch \\(format 12\\)"), dis.substr(0, 200));
   OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
   OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts read off their conformal geometry \\([0-9]+ inner products, 0 failed\\), [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
-  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's ball in the object's, a kind's point in it; x located_in every ball it lies in\n") != std::string::npos, dis.substr(0, 1500));
+  OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's sphere in the object's, a kind's point in it; x located_in every sphere it lies in\n") != std::string::npos, dis.substr(0, 1500));
   OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
   OK(dis.find("support") == std::string::npos && dis.find(" RY ") == std::string::npos, "no support, no rotation from a count");
@@ -321,7 +322,7 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   rm(d);
 }
 
-TEST("store: running the program maps its wires conformally: a chain of places, a birthplace, a taxonomy and a negated gate the geometry contradicts, all read off the balls by the conformal inner product") {
+TEST("store: running the program maps its wires conformally: a chain of places, a birthplace, a taxonomy and a negated gate the geometry contradicts, all read off the spheres by the conformal inner product") {
   const std::string d = tmp("meaning-geo-");
   OK(open(d), err());
   OK(!is_err(put("places", "Paris is located in France. France is located in Europe. Lyon is located in France.\n"
@@ -333,7 +334,7 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   OK(D(in, "program.conformal_tests") >= 4, js(in));
   OK(D(in, "program.placed.region") >= 3, js(in));
   OK(D(in, "program.derived") >= 4, js(in));
-  OK(D(in, "program.conflicts") >= 1, "Lyon lies in France's ball, which lies in Europe's: the negated gate is contradicted: " + js(in));
+  OK(D(in, "program.conflicts") >= 1, "Lyon lies in France's sphere, which lies in Europe's: the negated gate is contradicted: " + js(in));
   auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += (o.empty() ? "" : ",") + e.s; return o; };
   const J pa = ask("Paris");
   EQS(names(at(pa, "where")), "France,Europe", js(pa));
@@ -349,10 +350,14 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   const J po = ask("poodle");
   OK(derives(po, "poodle is_a mammal"), js(po));
   const std::string dis = out(store_disasm());
-  OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE ball: T\\(\\+0\\.5 e[0-9]+\\)·D\\(1/4\\) of e[0-9]+'s ball, radius 0\\.25"), dis);
+  // radius by scope: Paris and Lyon hold nothing (2), France holds them (6), Europe holds France (18); each placed 2ρ from its
+  // container's center, a dilation by 1/3
+  OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE sphere s[0-9]+: T\\([+-]4 e[0-9]+\\)·D\\(1/3\\) in e[0-9]+'s sphere s[0-9]+, radius 2  \\| "), dis);
+  OK(re(dis, "\nGATE f[0-9]+ located_in e[0-9]+ e[0-9]+  PLACE sphere s[0-9]+: T\\([+-]12 e[0-9]+\\)·D\\(1/3\\) in e[0-9]+'s sphere s[0-9]+, radius 6  \\| "), dis);
+  OK(re(dis, "\nSPHERE PLACE s[0-9]+ e[0-9]+ radius 18 T\\([+-]36 e[0-9]+\\)·D\\(18\\)\n"), dis);
   OK(re(dis, "\nHOLDS f[0-9]+ g[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): Paris located_in Europe"), dis);
   OK(re(dis, "\nCONFLICT f[0-9]+ f[0-9]+  \\| .*[Ll]yon not located_in Europe"), dis);
-  printf("# geometry: %.0f gates, %.0f balls, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.balls"),
+  printf("# geometry: %.0f gates, %.0f spheres, %.0f points, %.0f derived, %.0f inner products, %.0f conflicts\n", D(in, "program.facts"), D(in, "program.spheres"),
          D(in, "program.points"), D(in, "program.derived"), D(in, "program.conformal_tests"), D(in, "program.conflicts"));
   close();
   rm(d);
@@ -528,6 +533,37 @@ TEST("spec: a figure of speech names no kind, so no chain runs through it: \"wil
   rm(d);
 }
 
+TEST("spec: a figure with no word that marks it names no kind: a genus that says what a thing is to something else, or what it is worth (\"a threat\", \"an ingredient\"), names none; a kind named as a mass (\"Art\", \"Disease\") is a kind only of a genus whose kinds are named so (\"a metal\", \"a disease\", \"a species\"), and a kind of countable things is no kind of a mass of the mind's or life's states (\"a life\"); a word that describes is no kind (\"a very hardy, deciduous bulb\"); literal kinds stay") {
+  const std::string d = tmp("meaning-unmarked-");
+  OK(open(d), err());
+  OK(!is_err(put("unmarked",
+                 "Art is a school that teaches you about materials.\nDisease is a trial: the trials one goes through.\n"
+                 "A play, whether read at home or seen in the theatre, is a life lived in an evening.\nCulture is a skin between humanity and nature.\n"
+                 "Society is an organism, not a machine.\nMalaria is a threat to children.\nFlour is an ingredient in bread.\n"
+                 "Structure is an organization of parts.\nRisk is a probability of loss.\nAloe aristata is a very hardy, dwarf, stemless aloe.\n"
+                 "Gold is a metal.\nProtein is a macromolecule.\nMalaria is a disease.\nAgriculture is the largest sector.\n"
+                 "Bluefin tuna is a long-lived species.\nCapoeira is a martial art.\nApathy is a common symptom.\nA whale is a mammal.\n"
+                 "Uracil is a pyrimidine.\nLondon is the largest city.\nWe visited London in May.\n"
+                 "We read of art, disease, play, culture, society, malaria, flour, structure, risk, aloe, gold, protein, agriculture, tuna, "
+                 "capoeira, apathy, whale and uracil.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += sk::render(p.names, p.facts[i].s) + "; ";
+  const std::string lf = lower(fs);
+  for (const char* z : {": art is_a", ": disease is_a", ": play is_a", ": culture is_a", ": society is_a", ": malaria is_a threat", ": flour is_a",
+                        ": structure is_a", ": risk is_a", "hardy", ": aloe aristata is_a"})
+    OK(lf.find(z) == std::string::npos, z + (" | " + fs));
+  for (const char* z : {"gold is_a metal", "protein is_a macromolecule", "malaria is_a disease", "agriculture is_a sector",
+                        "bluefin tuna is_a long-lived species", "capoeira is_a martial art", "apathy is_a symptom", "whale is_a mammal",
+                        "uracil is_a pyrimidine", "london is_a city"})
+    OK(lf.find(z) != std::string::npos, z + (" | " + fs));
+  printf("# unmarked figures: %zu facts; no kind through a figure with no marker word, the literal kinds kept\n", p.facts.size());
+  close();
+  rm(d);
+}
+
 TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
   const std::string d = tmp("meaning-paths-");
   OK(open(d), err());
@@ -585,8 +621,79 @@ TEST("store: meaning runs every way: an entity lies in every container it is sta
     OK(facts(q) == want, "order " + std::to_string(k) + ": " + std::to_string(facts(q).size()) + " facts vs " + std::to_string(want.size()));
     EQN(q.failed, 0);
   }
-  printf("# every path: %zu gates, %.0f balls, %.0f points, %zu facts read off the geometry, the same in 3 other orders\n", p.stored, D(in, "program.balls"), D(in, "program.points"),
-         want.size());
+  printf("# every path: %zu gates, %.0f spheres, %.0f meet spheres, %.0f points, %zu facts read off the geometry, the same in 3 other orders\n", p.stored,
+         D(in, "program.spheres"), D(in, "program.meet_spheres"), D(in, "program.points"), want.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: concepts are spheres in conformal space: a sphere's radius is its scope (what it holds, not how deep it lies); where two concepts' scopes meet, a meet sphere; how concepts relate is read off how their spheres meet, by the inner product") {
+  const std::string d = tmp("meaning-spheres-");
+  OK(open(d), err());
+  OK(!is_err(put("kinds", "A poodle is a type of dog.\nA dog is a type of mammal.\nA dog is a type of pet.\nA pet is a type of companion.\n"
+                          "A mammal is a type of animal.\nA cat is a type of mammal.\nA goldfish is a type of pet.\n")));
+  const J in = info();
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  // one own sphere per concept; dog lies in mammal and in pet, which lie in neither: one chain of 2 meet spheres around dog
+  // (pet and companion in mammal's sphere, or mammal and animal in pet's: the names fix which)
+  EQN(D(in, "program.spheres"), 8, js(in));
+  EQN(D(in, "program.meet_spheres"), 2, js(in));
+  auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += "," + e.s; return o + ","; };
+  auto has = [](const std::string& list, const char* z) { return lower(list).find("," + std::string(z) + ",") != std::string::npos; };
+  auto derives = [](const J& x, const std::string& what) {
+    for (auto& f : at(x, "facts").a) if (at(f, "derived").t == 'b' && lower(S(f, "statement")).find(lower(what)) != std::string::npos) return true;
+    return false;
+  };
+  // radius by scope: what holds nothing has radius 2, wherever it lies (poodle three levels down, cat two, goldfish two); a
+  // sphere that holds spheres has 3 times the radius of the largest; a meet sphere is 1 more than what it is around (dog's 6:
+  // 7, then 8), so the first of mammal and pet, which holds them, has radius 24, and the other 6 (it holds cat or goldfish)
+  const J po = ask("poodle"), dg = ask("dog"), ct = ask("cat"), gf = ask("goldfish"), mm = ask("mammal"), an = ask("animal"), pt = ask("pet");
+  EQN(D(po, "radius.kind"), 2, js(po));
+  EQN(D(ct, "radius.kind"), 2, js(ct));
+  EQN(D(gf, "radius.kind"), 2, js(gf));
+  EQN(D(dg, "radius.kind"), 6, js(dg));
+  OK(D(an, "radius.kind") == 3 * D(mm, "radius.kind") && std::min(D(mm, "radius.kind"), D(pt, "radius.kind")) == 6 &&
+         std::max(D(mm, "radius.kind"), D(pt, "radius.kind")) == 24,
+     "animal holds mammal; one of mammal and pet holds dog's meet spheres (8: 24), the other cat or goldfish (6): " + js(an) + js(mm) + js(pt));
+  // what lies in what: every concept dog lies in, along every path, and nothing across
+  for (const char* z : {",mammal,", ",animal,", ",pet,", ",companion,"}) OK(names(at(dg, "what")).find(z) != std::string::npos, z + js(at(dg, "what")));
+  OK(derives(po, "poodle is_a pet") && derives(po, "poodle is_a companion") && derives(po, "poodle is_a animal") && derives(po, "poodle is_a mammal"), js(po));
+  OK(derives(dg, "dog is_a companion") && derives(dg, "dog is_a animal") && derives(gf, "goldfish is_a companion") && derives(ct, "cat is_a animal"), js(dg) + js(gf) + js(ct));
+  OK(!has(names(at(pt, "what")), "mammal") && !has(names(at(mm, "what")), "pet") && !has(names(at(ct, "what")), "pet") && !has(names(at(gf, "what")), "mammal"),
+     "a meet sphere gives nothing of its own: " + js(pt) + js(mm) + js(ct) + js(gf));
+  OK(!derives(pt, "pet is_a mammal") && !derives(mm, "mammal is_a pet") && !derives(ct, "cat is_a pet") && !derives(gf, "goldfish is_a mammal"), js(pt) + js(ct));
+  // both ends: pet holds dog (dog's own sphere lies in pet's meet sphere, or in pet's own)
+  OK(has(names(at(pt, "holds.kind")), "dog") && has(names(at(mm, "holds.kind")), "dog") && has(names(at(mm, "holds.kind")), "cat"), js(pt) + js(mm));
+  // crossing scopes: pet and mammal share dog and neither lies in the other; cat and goldfish cross nothing
+  OK(has(names(at(pt, "crosses.kind")), "mammal") && has(names(at(mm, "crosses.kind")), "pet"), js(pt) + js(mm));
+  OK(has(names(at(pt, "crosses.kind")), "animal") || has(names(at(mm, "crosses.kind")), "companion"), js(pt) + js(mm));
+  OK(!has(names(at(pt, "crosses.kind")), "dog") && !has(names(at(pt, "crosses.kind")), "companion") && !has(names(at(mm, "crosses.kind")), "animal"), js(pt) + js(mm));
+  EQS(names(at(ct, "crosses.kind")), ",", js(ct));
+  EQS(names(at(gf, "crosses.kind")), ",", js(gf));
+  // the disassembly shows every sphere with the versor that placed it: the meet spheres around dog, each placed by a gate of
+  // dog's, the outer one 2ρ from its container's center, the inner one and dog's own on its center
+  const std::string dis = out(store_disasm());
+  std::string dog;
+  for (size_t at = dis.find("\nWIRE e"); at != std::string::npos; at = dis.find("\nWIRE e", at + 1))
+    if (dis.compare(dis.find(' ', at + 6) + 1, 5, "\"dog\"") == 0) dog = dis.substr(at + 7, dis.find(' ', at + 6) - at - 7);
+  OK(!dog.empty(), dis.substr(0, 600));
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 8 in s[0-9]+ T\\([+-]16 e[0-9]+\\)·D\\(1/3\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 7 in s[0-9]+ T\\(0\\)·D\\(7/8\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nSPHERE KIND s[0-9]+ e" + dog + " radius 6 in s[0-9]+ T\\(0\\)·D\\(6/7\\) by f[0-9]+\n"), dis);
+  OK(re(dis, "\nGATE f[0-9]+ is_a e" + dog + " e[0-9]+  KIND meet sphere s[0-9]+ of e[0-9]+ around e" + dog + "; meet sphere s[0-9]+ of e[0-9]+ around e" + dog), dis);
+  // the gates in any order: the same spheres and the same facts
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  auto facts = [](const sk::Program& q) { std::set<std::string> o; for (size_t i = q.stored; i < q.facts.size(); i++) o.insert(sk::render(q.names, q.facts[i].s)); return o; };
+  const std::set<std::string> want = facts(p);
+  sk::Program q = p;
+  q.facts.resize(q.stored);
+  std::reverse(q.facts.begin(), q.facts.end());
+  sk::run_program(q);
+  OK(facts(q) == want && q.geo.nodes[2].size() == p.geo.nodes[2].size(), std::to_string(facts(q).size()) + " vs " + std::to_string(want.size()));
+  printf("# spheres: %.0f own, %.0f meet, radii poodle %.0f dog %.0f mammal %.0f animal %.0f; pet crosses %s; %zu facts read off them\n", D(in, "program.spheres"),
+         D(in, "program.meet_spheres"), D(po, "radius.kind"), D(dg, "radius.kind"), D(mm, "radius.kind"), D(an, "radius.kind"), names(at(pt, "crosses.kind")).c_str(), want.size());
   close();
   rm(d);
 }

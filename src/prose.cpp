@@ -703,7 +703,15 @@ const char* const kAdjs[] = {
     "environmental", "biological", "chemical-free", "aquatic", "marine", "terrestrial", "mammalian", "genetic", "molecular", "cellular",
     "visual", "spatial", "temporal", "thermal", "acute", "fatal", "lethal", "benign", "malignant", "infectious", "contagious", "edible",
     "poisonous", "venomous", "nocturnal", "diurnal", "extinct", "endangered", "invasive", "abundant", "scarce", "plentiful", "fertile",
-    "arid", "humid", "moist", "frozen", "liquid-free", "earlier", "later", "further", "upon", "else", "less", "least", "more", "most"};
+    "arid", "humid", "moist", "frozen", "liquid-free", "earlier", "later", "further", "upon", "else", "less", "least", "more", "most",
+    // what a description says of a plant, a thing or a work ("a very hardy, deciduous bulb", "a tall, erect herb")
+    "hardy", "semi-hardy", "half-hardy", "frost-hardy", "hardier", "robust", "tall", "slender", "hairy", "erect", "glabrous", "compact",
+    "fragrant", "showy", "woody", "spiny", "thorny", "deciduous", "semi-deciduous", "self-compatible", "brittle", "ornate",
+    "colorless", "colourless", "prolific", "vague", "philosophical", "uncommon", "convenient", "controversial", "continuous",
+    "congenital", "contributory", "dismal", "fictitious", "impersonal", "respectable", "uneasy", "decorative",
+    "attractive", "beneficial", "beneficent", "ethereal", "heartfelt", "honorable", "acidic", "aerobic", "bacterial", "zoonotic",
+    "incidental", "relational", "feudal", "nasty", "impetuous", "younger", "smaller", "tougher", "easier", "safer", "medium-sized",
+    "two-valued", "data-driven", "long-lasting", "non-inflammatory"};
 const std::unordered_set<std::string>& adjectives() {
   static const std::unordered_set<std::string> s(std::begin(kAdjs), std::end(kAdjs));
   return s;
@@ -1267,8 +1275,166 @@ class Reader {
   //     "a herb to have on hand", "a technique to relieve pain": a purpose; "an agreement between states": a relation's own
   //     parties). Some literal kinds are said this way too ("a ligand for ankyrin", "a sensitivity to a substance"), and
   //     the sentence does not say which: no kind.
-  // [from, end): the words after the verb; k: the word after Y; one_of: "one of the Ys".
-  static bool says_no_kind(const std::vector<Tok>& ts, const NP& o, const Arg& s, int from, int k, int end, bool future, bool one_of) {
+  // - Y says what S is to someone or something, or what it is worth, never what it is: "Malaria is a threat", "Culture is a
+  //   threat", "Food is one of the greatest pleasures", "Flour is an ingredient", "Fever is an indicator", "culture is a
+  //   mediator", "The ox was an introduction" (a relation's noun, an evaluation, a role among others; see role_head)
+  // - of a kind named in the singular with no determiner ("Art", "Disease", "Protein", "Gold"): the kind is named as a mass,
+  //   and a kind named so is a kind only of a genus whose kinds are named so too (see mass_genus): "Protein is a
+  //   macromolecule", "Gold is a metal", "Malaria is a disease", "Reggae is a music", "Utilitarianism is a doctrine"; "Art is
+  //   a school", "Disease is a trial", "Society is an organism", "Culture is a skin", "Structure is an organization", "Risk is
+  //   a probability": one such thing likened to it, a figure
+  // - of a kind named as countable things ("A play", "Dogs", "The heart"): a genus named by a mass noun of the mind's or
+  //   life's states ("a life", "a joy", "a love") is one such thing likened to them: "A play ... is a life lived in an
+  //   evening" (see abstract_mass)
+  // These are classes of words, read from the words alone: the reader counts nothing.
+  static bool role_head(const std::string& h) {
+    static const std::unordered_set<std::string> s = {
+        "threat", "danger", "menace", "scourge", "nuisance", "burden", "blessing", "curse", "attempt", "effort", "introduction",
+        "incentive", "inspiration", "motivation", "riddle", "mystery", "miracle", "marvel", "wonder", "disgrace", "shame",
+        "achievement", "accomplishment", "milestone", "hallmark", "cornerstone", "pillar", "backbone", "lifeline", "lifeblood",
+        "obstacle", "hindrance", "impediment", "handicap", "liability", "treasure", "legacy", "reflection", "manifestation",
+        "prerequisite", "requirement", "necessity", "ingredient", "constituent", "determinant", "predictor", "indicator",
+        "byproduct", "by-product", "contribution", "nightmare", "joke", "luxury", "pleasure", "delight", "boon", "bane", "godsend",
+        "privilege", "relief", "mediator", "asset"};
+    return s.count(h) > 0;
+  }
+  // Genera whose kinds English names as masses, in the singular with no determiner: matter, food, drugs and their actions,
+  // living things named as a mass, conditions, states of mind, processes, activities and fields of knowledge, systems of
+  // thought and rule. A compound written as one word ends with its genus ("glycoprotein", "retrovirus", "chemotherapy").
+  static bool mass_genus(const std::string& h) {
+    static const std::unordered_set<std::string> s = {
+        // matter
+        "substance", "material", "chemical", "compound", "element", "mineral", "metal", "metalloid", "nonmetal", "alloy", "gas",
+        "liquid", "fluid", "solid", "powder", "crystal", "salt", "acid", "base", "alkali", "sugar", "saccharide", "carbohydrate",
+        "starch", "fat", "lipid", "oil", "wax", "protein", "peptide", "polypeptide", "enzyme", "hormone", "molecule", "macromolecule",
+        "polymer", "monomer", "fiber", "fibre", "plastic", "resin", "gum", "rubber", "dye", "pigment", "colorant", "paint", "ink",
+        "glue", "adhesive", "cement", "glass", "ceramic", "fabric", "textile", "wood", "hardwood", "softwood", "timber", "leather",
+        "solvent", "fuel", "explosive", "propellant", "lubricant", "coolant", "refrigerant", "detergent", "soap", "abrasive",
+        "fertilizer", "fertiliser", "pesticide", "insecticide", "herbicide", "fungicide", "poison", "toxin", "venom", "ion",
+        "isotope", "nucleotide", "alcohol", "ester", "ether", "ketone", "aldehyde", "amine", "alkaloid", "flavonoid", "terpene",
+        "polyphenol", "glycoside", "steroid", "sterol", "mixture", "suspension", "colloid", "emulsion", "gel", "foam", "aerosol",
+        "vapor", "vapour", "plasma", "rock", "stone", "gemstone", "gem", "ore", "clay", "soil", "sediment", "tissue", "organ",
+        "secretion", "membrane", "gland", "medium",
+        // food and drink
+        "food", "beverage", "drink", "liquor", "wine", "beer", "tea", "coffee", "juice", "milk", "cheese", "bread", "pasta",
+        "noodle", "dish", "meal", "snack", "dessert", "sauce", "condiment", "seasoning", "spice", "herb", "grain", "cereal",
+        "flour", "crop", "vegetable", "fruit", "nut", "legume", "seed", "berry", "meat", "fish", "poultry", "sweetener",
+        "preservative", "additive", "emulsifier", "thickener", "stabilizer", "flavoring", "flavouring",
+        // drugs and what they do
+        "drug", "medicine", "medication", "remedy", "treatment", "therapy", "vaccine", "antibiotic", "antiviral", "antifungal",
+        "antiseptic", "disinfectant", "antihistamine", "antidepressant", "anticoagulant", "antioxidant", "analgesic", "painkiller",
+        "anesthetic", "anaesthetic", "stimulant", "depressant", "sedative", "opioid", "opiate", "narcotic", "hallucinogen",
+        "supplement", "vitamin", "nutrient", "adaptogen", "probiotic", "prebiotic", "laxative", "diuretic", "inhibitor", "blocker",
+        "antagonist", "agonist", "ligand", "receptor", "neurotransmitter", "transmitter", "catalyst", "reagent", "electrolyte",
+        "conductor", "insulator", "semiconductor", "allergen", "irritant", "carcinogen", "mutagen", "teratogen", "pollutant",
+        "contaminant",
+        // living things named as a mass
+        "plant", "tree", "shrub", "bush", "vine", "flower", "grass", "weed", "fern", "moss", "lichen", "succulent", "perennial",
+        "fungus", "mushroom", "mold", "mould", "yeast", "bacterium", "virus", "microbe", "microorganism", "pathogen", "parasite",
+        "alga", "seaweed", "tuber",
+        // conditions
+        "disease", "illness", "disorder", "syndrome", "infection", "inflammation", "cancer", "tumor", "tumour", "carcinoma",
+        "melanoma", "lymphoma", "sarcoma", "glioma", "leukemia", "leukaemia", "fever", "allergy", "injury", "deficiency", "defect",
+        "addiction", "phobia", "disability", "ailment", "complication", "malformation", "lesion",
+        // states of mind and body, traits
+        "emotion", "feeling", "mood", "sensation", "state", "behavior", "behaviour", "trait", "quality", "virtue", "vice", "value",
+        "property", "skill", "ability", "capacity", "faculty", "habit", "instinct", "reflex", "attitude", "disposition",
+        "temperament", "sentiment",
+        // processes, acts and wrongs
+        "process", "reaction", "response", "mechanism", "phenomenon", "procedure", "technique", "operation", "surgery", "ritual",
+        "ceremony", "custom", "tradition", "sin", "crime", "offense", "offence", "felony", "misdemeanor", "misdemeanour", "violation",
+        "abuse", "tactic", "fallacy", "bias", "heuristic", "force", "energy", "radiation", "wave", "particle", "quantity",
+        // activities, fields and systems
+        "sport", "game", "exercise", "hobby", "pastime", "recreation", "craft", "discipline", "profession", "occupation", "trade",
+        "industry", "technology", "science", "branch", "subfield", "theory", "doctrine", "philosophy", "ideology",
+        "belief", "religion", "faith", "movement", "style", "genre", "music", "dance", "literature", "poetry", "verse", "dialect",
+        "system", "framework", "principle", "right", "policy", "protocol", "standard", "algorithm", "software", "notation",
+        "currency", "diet", "cuisine", "field", "subdiscipline", "methodology", "pathology", "hypothesis", "sacrament", "rite",
+        "career", "service", "punishment", "penalty", "tax", "tariff", "sector", "institution", "transaction", "act", "action",
+        "task", "cult", "product", "commodity", "platform", "symptom", "characteristic", "attribute", "variable", "parameter",
+        "vector", "scalar", "impairment", "mutation", "polymorphism", "color", "colour", "flavor", "flavour",
+        // living things named by their kinds' names ("Bluefin tuna is a long-lived species", "Calico scale is an insect")
+        "species", "subspecies", "breed", "cultivar", "strain", "hybrid", "taxon", "genus", "insect", "bird", "mammal", "reptile",
+        "amphibian", "mollusk", "mollusc", "crustacean", "arachnid", "spider", "worm", "nematode", "beetle", "moth", "butterfly",
+        "bee", "wasp", "ant", "snake", "lizard", "frog", "turtle", "duck", "rodent", "whale", "dolphin", "shark", "primate",
+        "monkey", "ape", "carnivore", "herbivore", "omnivore", "predator", "pest", "dinosaur", "invertebrate", "vertebrate",
+        "protozoan", "protist", "amoeba", "bacillus", "bulb", "sedge", "orchid", "lily", "cactus", "palm", "conifer", "evergreen",
+        "climber", "creeper", "groundcover", "epiphyte", "shrublet", "subshrub", "bryophyte", "cell", "organelle", "gene",
+        // matter by its chemistry
+        "antibody", "agent", "radionuclide", "nuclide", "radioisotope", "atom", "cation", "anion", "oxide", "hydroxide", "phosphate",
+        "sulfate", "sulphate", "carbonate", "nitrate", "chloride", "diamine", "thiol", "oxidant", "oxidizer", "toxicant", "cofactor",
+        "co-factor", "substrate", "modulator", "enhancer", "emitter", "acceptor", "donor", "regulator", "pyrimidine", "purine",
+        "pentose", "hexose", "carotenoid", "glucocorticoid", "extract", "distillate", "blend", "coating", "deposit", "impurity",
+        "steak", "porridge", "pancake", "paste", "jelly", "soup", "stew", "cake", "pastry", "candy", "confection", "gear", "matrix",
+        "filament", "nucleus", "contract", "relation", "reducer", "antibacterial", "antimicrobial", "vow", "novel", "precept",
+        "disruptor", "pathway", "prefix", "suffix", "mode"};
+    if (s.count(h)) return true;
+    // one word that ends with its genus: "glycoprotein", "retrovirus", "chemotherapy", "superfood" (the genera that join so)
+    static const char* const joins[] = {"protein", "saccharide", "polymer", "peptide", "lipid", "hormone", "nutrient", "vitamin",
+                                        "mineral", "metal", "chemical", "material", "fuel", "toxin", "steroid", "conductor",
+                                        "transmitter", "virus", "bacterium", "fungus", "plant", "weed", "wood", "fish", "food",
+                                        "therapy", "nucleotide", "kinase", "nuclease", "protease", "lipase", "polymerase", "synthase",
+                                        "oxidase", "reductase", "phosphatase", "isomerase", "hydrolase", "peptidase", "amylase",
+                                        "oxide", "compound", "bird", "worm", "insect"};
+    for (const char* j : joins) {
+      const size_t n = strlen(j);
+      if (h.size() >= n + 2 && h.compare(h.size() - n, n, j) == 0) return true;
+    }
+    // conditions named by their ending: "arthritis", "fibrosis", "neuropathy", "anemia", "neuralgia"
+    for (const char* e : {"itis", "osis", "pathy", "emia", "aemia", "algia"}) {
+      const size_t n = strlen(e);
+      if (h.size() > n + 2 && h.compare(h.size() - n, n, e) == 0) return true;
+    }
+    return false;
+  }
+  // "a martial art", "a visual art": a class of the arts, named so ("Security is an art": a likeness)
+  static bool art_class(const std::vector<Tok>& ts, const NP& o) {
+    static const std::unordered_set<std::string> s = {"martial", "visual", "performing", "decorative", "fine", "folk", "graphic",
+                                                      "culinary", "liberal", "healing", "plastic", "applied", "textile", "literary",
+                                                      "dramatic", "rock", "cave", "body", "digital", "conceptual", "abstract"};
+    return singular(o.head) == "art" && o.b - 2 >= o.first && s.count(ts[o.b - 2].lo) > 0;
+  }
+  // Genera of things that have names of their own: places, peoples' tongues, bodies of people, works, persons.
+  static bool name_genus(const std::string& h) {
+    static const std::unordered_set<std::string> s = {
+        "country", "nation", "state", "republic", "kingdom", "empire", "city", "town", "village", "capital", "island", "region",
+        "province", "county", "district", "territory", "continent", "river", "lake", "mountain", "sea", "ocean", "port", "seaport",
+        "language", "tongue", "company", "corporation", "firm", "brand", "operator", "bookmaker", "sportsbook", "casino", "website",
+        "organization", "organisation", "university", "college", "club", "team", "band", "party", "church", "god", "goddess",
+        "deity", "king", "queen", "emperor", "president", "leader", "author", "writer", "poet", "artist", "painter", "composer",
+        "philosopher", "scientist", "player", "character", "hero", "saint", "prophet", "officer", "prefect", "owner", "film",
+        "movie", "album", "song", "poem", "journal", "magazine", "newspaper", "festival", "holiday",
+        // persons ("Putin is a canny politician", "Hume was also a historian")
+        "ruler", "soldier", "general", "priest", "bishop", "monk", "nun", "teacher", "farmer", "merchant", "lawyer", "judge", "doctor",
+        "engineer", "architect", "inventor", "explorer", "sailor", "singer", "actor", "actress", "dancer", "director", "producer",
+        "founder", "thinker", "reformer", "warrior", "traveller", "traveler", "father", "mother", "son", "daughter", "wife",
+        "husband", "brother", "sister"};
+    if (s.count(h)) return true;
+    // a person named by what they do: "politician", "historian", "musician", "novelist", "chemist"
+    return (h.size() > 5 && h.compare(h.size() - 3, 3, "ian") == 0) || (h.size() > 5 && h.compare(h.size() - 3, 3, "ist") == 0);
+  }
+  // Whether a kind's name, as the sentence writes it, may be a name: capitals inside a word ("LacI", "CRP", "SBOBET"), or a
+  // sentence's first word that the text also writes capitalized inside sentences, said to be a thing that has a name of its
+  // own ("London is a city", "Haiti is a country", "English is a language"; "Life is a star": the text writes "Life" in its
+  // titles, and a star is no genus of named things that life could be one of).
+  static bool may_be_name(const std::vector<Tok>& ts, const NP& snp, const std::string& genus) {
+    for (int x = std::max(snp.first, snp.a); x < snp.b; x++) {
+      const std::string& w = ts[x].w;
+      for (size_t c = 1; c < w.size(); c++) if (isupper((unsigned char)w[c])) return true;
+      if (ts[x].cap && t_caps && t_caps->upper.count(ts[x].lo) && name_genus(genus)) return true;
+    }
+    return false;
+  }
+  // Mass nouns of the mind's and life's states, which "a" makes one such thing likened to it ("a life lived in an evening").
+  static bool abstract_mass(const std::string& h) {
+    static const std::unordered_set<std::string> s = {"life", "love", "death", "nature", "knowledge", "peace", "freedom", "liberty",
+                                                      "beauty", "truth", "wisdom", "happiness", "joy", "hope", "justice", "faith",
+                                                      "grace", "glory", "misery", "sorrow", "suffering", "chaos", "harmony", "magic"};
+    return s.count(h) > 0;
+  }
+  // [from, end): the words after the verb; k: the word after Y; one_of: "one of the Ys"; snp: the subject as written.
+  static bool says_no_kind(const std::vector<Tok>& ts, const NP& o, const NP& snp, const Arg& s, int from, int k, int end, bool future,
+                           bool one_of) {
     static const std::unordered_set<std::string> stance = {
         "essentially", "basically", "fundamentally", "ultimately", "really", "truly", "indeed", "effectively", "virtually",
         "practically", "literally", "metaphorically", "figuratively", "symbolically", "arguably", "almost", "nearly", "quasi",
@@ -1290,8 +1456,16 @@ class Reader {
                          ((at(k + 1, "a") || at(k + 1, "some")) && (at(k + 2, "sense") || at(k + 2, "way") || at(k + 2, "ways"))))) ||
         (at(k, "at") && at(k + 1, "heart")) || (at(k, "so") && at(k + 1, "to") && at(k + 2, "speak")) || (at(k, "of") && at(k + 1, "sorts")))
       return true;
+    const std::string oh = singular(o.head);
+    if (role_head(o.head) || role_head(oh)) return true;
     // a sentence's first word the text writes nowhere else is read as one thing of Y's kind (see emit): an individual
     if (!s.kind_name || s.ambiguous) return false;
+    if (snp.ntype == N_CONCEPT && !snp.pron) {
+      if (snp.det.empty() && !snp.plural) {
+        if (!mass_genus(o.head) && !mass_genus(oh) && !art_class(ts, o) && !may_be_name(ts, snp, oh)) return true;
+      }
+      else if (!o.plural && abstract_mass(o.head)) return true;
+    }
     if (o.det == "a" || o.det == "an")
       for (int x = o.first; x < o.b; x++) if (ordinal.count(ts[x].lo)) return true;
     for (int x = from; x < o.first; x++)
@@ -1399,7 +1573,7 @@ class Reader {
     if (o.det.empty() && o.words > 1 && !ts[o.first].cap && ts[o.first].lo.size() > 4 && ts[o.first].lo.compare(ts[o.first].lo.size() - 3, 3, "ing") == 0 &&
         !participle_adjective(ts[o.first].lo))
       return;
-    if (says_no_kind(ts, o, s, r, k, end, future, one_of)) return;
+    if (says_no_kind(ts, o, snp, s, r, k, end, future, one_of)) return;
     // "Exceptions were mothers’ use of food": the owners of what is named ("mothers’"), not the thing
     if (k + 1 < end && (ts[k].w == "'" || ts[k].w == "\xE2\x80\x99") && ts[k + 1].t == T_WORD) return;
     if (neg && !denies_kind(ts, o, r, q, end)) return;
@@ -1486,7 +1660,7 @@ class Reader {
           const uint16_t rel = prep_rel(v, prep, rev);
           if (rel == R_NONE) continue;
           if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
-          if (rel == R_IS_A && says_no_kind(ts, o, s, o.a, o.b, end, g.future, false)) continue;  // "is regarded as the great teacher"
+          if (rel == R_IS_A && says_no_kind(ts, o, snp, s, o.a, o.b, end, g.future, false)) continue;  // "is regarded as the great teacher"
           // "Twigs are used as toothbrushes", "Tall grasses serve as a refuge": a role things of the kind are put to, not their
           // kind ("Craft served as a delegate": one person, who was one)
           if (rel == R_IS_A && (lemma == "use" || lemma == "serve") && s.kind_name && !s.ambiguous) continue;
@@ -1522,7 +1696,7 @@ class Reader {
     for (auto& o : os) {
       if (!good_object(ts, o, end)) continue;
       if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
-      if (rel == R_IS_A && says_no_kind(ts, o, s, o.a, o.b, end, g.future, false)) continue;
+      if (rel == R_IS_A && says_no_kind(ts, o, snp, s, o.a, o.b, end, g.future, false)) continue;
       if (rel == R_IS_A && (lemma == "use" || lemma == "serve") && s.kind_name && !s.ambiguous) continue;
       if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;
       if ((rel == R_CAUSES || rel == R_PREVENTS) && o.b < end && ts[o.b].t == T_TO) continue;  // "causes the oil to pass"

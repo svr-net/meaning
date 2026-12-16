@@ -418,8 +418,8 @@ void layout_test(Page& page) {
 
 // The page: meaning explained, every component shown live by the engine (index.html). It loads the engine, builds the worked
 // example's program in a store of its own and shows each part read back from it: the summary, the wires, the circuit, the gates
-// with their versors, what running reads off, the eight geometry rules, both spaces drawn from the versors (each ball inside the
-// balls it lies in), the file taken apart byte by byte (header CRC, frame, inflated body, columns, SHA-256), the sentences'
+// with their versors, what running reads off, the eight geometry rules, both spaces drawn from the spheres the engine built
+// (each sphere inside the spheres it lies in, its radius its scope, meet spheres where two concepts meet), the file taken apart byte by byte (header CRC, frame, inflated body, columns, SHA-256), the sentences'
 // gates, a conflict, the store's branches and the reads; then text read into a branch of one's own, a document streamed in parts,
 // a read stopped part way, a program downloaded and opened (and a changed one refused), and the FineWeb-Edu documents.
 // Returns the example program's digest, which a second browser must give the same.
@@ -461,7 +461,7 @@ std::string page_test(Browser& br, const std::string& url) {
     fail("the example's program: " + jstr(p));
   page.expect("#ex-sum", {"format 12", "gates stored", "facts read off their conformal geometry", "0 failed", "no gate read was left out"});
   page.expect("#ex-wires", {"e0", "dog a kind", "poodle a kind", "Paris an individual", "Marie Curie", "a label"});
-  page.expect("#ex-gates", {"GATE f", "poodle is_a dog", "Paris capital_of France", "KIND ball: T(", "D(1/4)", "PLACE point: T(", "whale not is_a fish", "may", "CIRCUIT f"});
+  page.expect("#ex-gates", {"GATE f", "poodle is_a dog", "Paris capital_of France", "KIND sphere s", "D(1/3)", "meet sphere s", "PLACE point: T(", "whale not is_a fish", "may", "CIRCUIT f"});
   page.expect("#ex-holds", {"HOLDS f", "poodle is_a animal", "poodle is_a pet", "dog is_a animal", "Marie Curie born_in Europe", "Montmartre located_in Western Europe", "Montmartre located_in Europe"});
   page.expect("#run-chains", {"poodle is_a animal", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal", "Marie Curie born_in Europe"});
   if (page.count("#ex-circuit svg > g") != (int)p.at("relation_gates").d) fail("#ex-circuit draws " + std::to_string(page.count("#ex-circuit svg > g")) + " gates, the program has " + jstr(p.at("relation_gates")));
@@ -470,21 +470,29 @@ std::string page_test(Browser& br, const std::string& url) {
     const double holds = page.js("document.getElementById('ex-disasm').textContent.split('\\n').filter(l => /^HOLDS /.test(l)).length").d;
     if (lines != p.at("facts").d || holds != p.at("derived").d) fail("#ex-disasm: " + std::to_string(lines) + " gates and " + std::to_string(holds) + " derived, the program " + jstr(p));
   }
-  // The geometry: the eight rules as the program prints them, and both spaces drawn from the gates' versors. Dog lies in pet and
-  // in mammal, so it has two balls and poodle one in each; France lies in Europe and Western Europe, so Montmartre has two. Each
-  // drawn ball lies inside a ball of what it lies in, as the program's containment test says.
+  // The geometry: the eight rules as the program prints them, and both spaces drawn from the spheres the engine built (SPHERE,
+  // MEET and POINT lines). Every thing has one sphere of its own; dog lies in pet and in mammal, which lie in neither, so a dashed
+  // meet sphere of one lies around dog's in the other's; likewise France in Europe and Western Europe. Each drawn sphere lies
+  // inside a sphere of what it lies in, as the program's containment test says, and its radius is its scope (poodle 2, dog 6).
   page.expect("#geo-rules", {"GEOMETRY g0 located_in(x,y) in PLACE", "GEOMETRY g3 born_in(x,y)", "GEOMETRY g7 is_a(x,y) in KIND"});
   if (page.count("#geo-rules b") != 8) fail("#geo-rules: " + std::to_string(page.count("#geo-rules b")) + " rules");
-  const std::string balls = "(sel, name) => [...document.querySelectorAll(sel + ' circle[data-name=\"' + name + '\"]')].map(c => ({ x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r'), point: c.hasAttribute('data-point') }))";
-  for (auto& [sel, name, k] : std::vector<std::tuple<std::string, std::string, int>>{{"#geo-kind", "poodle", 2}, {"#geo-kind", "dog", 2}, {"#geo-kind", "animal", 1}, {"#geo-place", "Montmartre", 2},
-                                                                                    {"#geo-place", "France", 2}, {"#geo-place", "Marie Curie", 1}})
-    if (page.js("(" + balls + ")(" + jquote(sel) + ", " + jquote(name) + ").length").d != k) fail(sel + " draws " + name + " " + jstr(page.js("(" + balls + ")(" + jquote(sel) + ", " + jquote(name) + ")")) + ", not " + std::to_string(k) + " time(s)");
+  const std::string balls = "(sel, name) => [...document.querySelectorAll(sel + ' circle[data-name=\"' + name + '\"]')].map(c => ({ x: +c.getAttribute('cx'), y: +c.getAttribute('cy'), r: +c.getAttribute('r'), point: c.hasAttribute('data-point'), meet: c.hasAttribute('data-meet'), radius: +c.getAttribute('data-radius') }))";
+  const std::string own = "(sel, name) => (" + balls + ")(sel, name).filter(c => !c.meet)";
+  for (auto& [sel, name, k] : std::vector<std::tuple<std::string, std::string, int>>{{"#geo-kind", "poodle", 1}, {"#geo-kind", "dog", 1}, {"#geo-kind", "animal", 1}, {"#geo-kind", "pet", 1},
+                                                                                    {"#geo-place", "Montmartre", 1}, {"#geo-place", "France", 1}, {"#geo-place", "Marie Curie", 1}})
+    if (page.js("(" + own + ")(" + jquote(sel) + ", " + jquote(name) + ").length").d != k) fail(sel + " draws " + name + " " + jstr(page.js("(" + balls + ")(" + jquote(sel) + ", " + jquote(name) + ")")) + ", not " + std::to_string(k) + " time(s)");
+  if (page.js("(" + own + ")('#geo-kind', 'poodle')[0].radius").d != 2 || page.js("(" + own + ")('#geo-kind', 'dog')[0].radius").d != 6)
+    fail("radius by scope: poodle " + jstr(page.js("(" + balls + ")('#geo-kind', 'poodle')")) + ", dog " + jstr(page.js("(" + balls + ")('#geo-kind', 'dog')")));
+  if (page.count("#geo-kind circle[data-meet]") < 1 || page.count("#geo-place circle[data-meet]") < 1)
+    fail("meet spheres drawn: " + std::to_string(page.count("#geo-kind circle[data-meet]")) + " in KIND, " + std::to_string(page.count("#geo-place circle[data-meet]")) + " in PLACE");
   for (auto& [sel, in, out] : std::vector<std::tuple<std::string, std::string, std::string>>{{"#geo-kind", "poodle", "dog"}, {"#geo-kind", "dog", "mammal"}, {"#geo-kind", "mammal", "animal"},
                                                                                             {"#geo-kind", "dog", "pet"}, {"#geo-place", "Montmartre", "Paris"}, {"#geo-place", "Paris", "France"},
                                                                                             {"#geo-place", "Marie Curie", "Warsaw"}, {"#geo-place", "Warsaw", "Poland"}, {"#geo-place", "Poland", "Europe"}})
-    if (!page.js("((f) => { const a = f(" + jquote(sel) + ", " + jquote(in) + "), b = f(" + jquote(sel) + ", " + jquote(out) + "); return a.length > 0 && a.some(x => b.some(y => Math.hypot(x.x - y.x, x.y - y.y) + x.r <= y.r + 1e-6)); })(" + balls + ")").d)
-      fail(sel + ": no drawn ball of " + in + " lies inside one of " + out);
-  page.expect("#geo-live", {"balls", "points", "conformal inner products, 0 failed"});
+    // A sphere 2ρ from its container's centre touches it from inside (2ρ + ρ = 3ρ), and the page writes centres and radii to
+    // 0.01 of a pixel: two centres and two radii, each off by at most 0.005, can make a touching sphere look 0.025 too far out.
+    if (!page.js("((f) => { const a = f(" + jquote(sel) + ", " + jquote(in) + "), b = f(" + jquote(sel) + ", " + jquote(out) + "); return a.length > 0 && a.some(x => b.some(y => Math.hypot(x.x - y.x, x.y - y.y) + x.r <= y.r + 0.025)); })(" + balls + ")").d)
+      fail(sel + ": no drawn sphere of " + in + " lies inside one of " + out);
+  page.expect("#geo-live", {"spheres of its own", "meet spheres", "points", "the largest radius", "conformal inner products, 0 failed"});
   page.expect("#hero-kind", {"poodle", "animal"});
   page.expect("#wires-live", {"wires", "kinds"});
   page.expect("#gates-live", {"relation gates", "hedged", "negated", "typed gates"});
@@ -551,7 +559,12 @@ std::string page_test(Browser& br, const std::string& url) {
     page.expect("#conf-out", {"whale not is_a animal", "HOLDS f", "CONFLICT f"});
   }
   // Reads: ask and path on the example, each derived fact with the stored gates it was read through; a name it does not hold.
-  page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what dog, pet, mammal, animal", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
+  page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what ", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});
+  {
+    // What poodle is: the four kinds its sphere lies in, in any order (the spheres list them inner to outer, the meaning has none).
+    const J what = page.js("[...document.querySelectorAll('#ask-out div')].map(d => d.textContent).filter(t => t.startsWith('what ')).map(t => t.slice(5).split(', ').sort().join(','))[0] || ''");
+    if (what.s != "animal,dog,mammal,pet") fail("#ask-out: poodle is " + jstr(what) + ", not dog, pet, mammal and animal");
+  }
   page.expect("#path-out", {"Montmartre \xE2\x86\x92 Europe", "Montmartre located_in Europe", "via Montmartre located_in Paris"});
   page.fill("#ask-name", "Marie Curie");
   page.click("#ask-go");

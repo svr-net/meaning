@@ -35,18 +35,20 @@
 // geometry already gives is not written: running the program gives it back.
 //
 // Expansion, by conformal maps. Each relation that has a conformal meaning (kGateDefs, written in the geometry column) is a
-// map in conformal geometric algebra: the object's wire carries balls (CGA dual spheres c + e0 + (c^2 - r^2)/2 einf) in one
-// of two spaces (PLACE, KIND), and the gate applies a fixed versor to each, a translator by half the parent's radius along an
-// axis of the subject's own and a dilator by 1/4, T·D, taking the object's ball onto a ball inside it (located_in, capital_of,
-// is_a: one of the subject's balls, one for every container on every path) or onto a point in it (part_of, born_in, died_in,
-// lives_in, found_in: a mark). The relation alone decides which, never how the text said it. The versor is fixed by the
-// relation's code, never by data; coordinates are exact dyadic integers (units of 2^-58, inner products in 128 bits). Running
-// the program (run_program) builds the geometry from the whole set of gates, in an order fixed by the names and the gates'
-// identities, so any order of the gates builds the same balls and points; then it reads what holds off the geometry: x
-// relates to every ball its balls or points lie in, tested by the conformal inner product
-// (2 s_a·s_b = r_a^2 + r_b^2 - |c_a - c_b|^2 >= 2 r_a r_b, r_a <= r_b), exact (it holds or it does not: no probability, no
-// threshold). A hedged gate gives a hedged point and what it gives is hedged; a negated gate places nothing, and a negated
-// gate whose positive the geometry gives is a contradiction. Each derived fact keeps the gates it was read through.
+// map in conformal geometric algebra: the object's wire carries spheres (CGA dual spheres c + e0 + (c^2 - r^2)/2 einf) in
+// one of two spaces (PLACE, KIND), and the gate applies a versor, a dilator and a translator T·D, taking the object's sphere
+// onto a sphere inside it (located_in, capital_of, is_a: the subject's own sphere, or a meet sphere where the subject's
+// containers' scopes meet) or onto a point in it (part_of, born_in, died_in, lives_in, found_in: a mark). The relation
+// alone decides which, never how the text said it. A sphere's radius is its scope, 2·3^h for the h levels of spheres it
+// holds, so a concept is as large as what lies in it; a concept is its own sphere and its meet spheres, and how two concepts
+// relate (one in the other, crossing, apart) is read off how their spheres meet. Coordinates are exact integers (inner
+// products in 128 bits). Running the program (run_program) builds the geometry from the whole set of gates, in an order
+// fixed by the names and the gates' identities, so any order of the gates builds the same spheres and points; then it reads
+// what holds off the geometry: x relates to every sphere its own sphere or its points lie in, tested by the conformal inner
+// product (2 s_a·s_b = r_a^2 + r_b^2 - |c_a - c_b|^2 >= 2 r_a r_b, r_a <= r_b), exact (it holds or it does not: no
+// probability, no threshold). A hedged gate gives a hedged point and what it gives is hedged; a negated gate places nothing,
+// and a negated gate whose positive the geometry gives is a contradiction. Each derived fact keeps the gates it was read
+// through.
 //
 // No reference to the source. The program holds the meaning alone: entities' names (its wires), the relations and typed
 // fields between them (its gates), the gates' geometry and the documents' versions. It keeps no offset, length, line or
@@ -79,14 +81,15 @@
 //                       wires (name indices) and a flags byte (1 negated, 2 hedged); or 0, a typed gate (the next of the
 //                       facts column)
 //              geometry the gates' conformal meaning (kGateDefs): count; per relation with one, its code, the relation a
-//                       containment gives, its space (1 PLACE, 2 KIND), its role (1 place: an individual's balls, a kind's
-//                       point; 2 kind: a kind's balls, an individual's point; 3 a point), and
-//                       whether the ball it is placed in gives that relation (1) or only those beyond (0)
+//                       containment gives, its space (1 PLACE, 2 KIND), its role (1 place: an individual's sphere, a
+//                       kind's point; 2 kind: a kind's sphere, an individual's point; 3 a point), and
+//                       whether the sphere it is placed in gives that relation (1) or only those beyond (0)
 // The vocabulary and the units are compiled in and never written.
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <numeric>
 #include <queue>
 #include <set>
 #include <string>
@@ -758,46 +761,69 @@ struct PDoc { std::string key; uint32_t latest = 0; };  // key: 8 bytes
 // ---------------------------------------------------------------- conformal geometry: how a gate places its wires
 // A relation gate with a geometric meaning (kGateDefs) places its subject relative to its object in one of two conformal
 // spaces (conformal geometric algebra of R^n, n unbounded and sparse): PLACE, where things are, and KIND, what things are.
-// An entity's region in a space is a ball, a dual sphere σ = c + e₀ + ½(c² − ρ²)e∞ (a vector of the algebra). A gate's
-// conformal map, a versor T·D (a dilation by 1/4, then a translation by 1/2 along an axis of the ball's own), takes its
-// object's ball onto a ball inside it, and that ball is one of the subject's; or onto the point at its center (a mark), when
-// the subject is not one that holds others. The balls placed in one ball are disjoint (each on an axis of its own), so a ball
-// or a point lies in another exactly when the maps that placed it pass through that one: what the source says by a chain of
-// gates is read off the geometry by one test, the conformal inner product (2σa·σb = ρa² + ρb² − |ca − cb|², a in b when it is
-// at least 2ρaρb).
-// Every direction, every path. Meaning is not one chain: a name lies in every container it is stated in (Paris in France
-// and in Île-de-France; France in Europe and in the European Union), and what lies in it lies in all of them. So an entity
-// has a ball under every ball of every container it is stated in (one ball per path from it up to a root), and a mark is
-// a point in every ball of its object. Each gate reads both ways: from its subject, the balls it lies in; from its object,
-// what lies in its balls. The geometry is built from the set of gates, never from their order: containers first (an order
-// fixed by the gates alone), the balls in one ball in an order fixed by the names' and gates' identities, a cycle of
-// containments (x in y, y in x) refused whole, and a containment that another path already gives (x in z when x is in y and
-// y in z) placing nothing (the paths it would add are there already). Whatever order the gates come in, the same balls and
+// A region is a sphere, a dual sphere σ = c + e₀ + ½(c² − ρ²)e∞ (a vector of the algebra). A gate's conformal map, a versor
+// T·D (a dilation, then a translation along an axis of the sphere's own), takes its object's sphere onto a sphere inside it,
+// one of the subject's; or onto a point inside it (a mark), when the subject is not one that holds others.
+// Radius by scope. Every entity has one sphere of its own in a space, and its radius is its scope: what it holds, never
+// where it lies. A sphere that holds no sphere has radius 2 (room for its points); one that holds spheres, 3 times the radius
+// of the largest it holds (2·3^h when it holds h levels of own spheres and no meet sphere). A sphere's center lies 2ρ from its
+// container's along an axis of its own, so it lies in its container (at most touching it inside: 3ρ is at most the
+// container's radius) and apart from every other sphere placed there.
+// Meet spheres: where two concepts' scopes meet. A concept can lie in several that do not lie in one another (a dog is a
+// mammal and a pet; Paris is in France and in Île-de-France). Its own sphere lies in its first container's (the least name),
+// and for each concept it lies in that this container does not give (pet, and companion when pet lies in companion), a meet
+// sphere of that concept lies in the container's sphere around the own sphere, containers outermost: the part of pet's scope
+// that lies in mammal's, and in it the dog. A meet sphere holds just what it is around, so its scope is that and a margin: it
+// shares the own sphere's center, and its radius is 1 more than the sphere it is around (the next meet sphere in, or the own
+// sphere): with pet first, the dog's (6) lies in mammal's meet sphere (7) in animal's (8) in pet's. A meet sphere is no level of scope: only own
+// spheres count toward kMaxLevel. So a concept is a set of spheres, its own and its meet spheres, and how two
+// concepts relate is read off how their spheres meet, by the conformal inner product (Geo::meet: κ = 2σa·σb / 2ρaρb; one in
+// the other when κ ≥ 1, crossing when −1 < κ < 1, touching when κ = −1, apart when κ < −1): a concept lies in another when
+// its own sphere lies in a sphere of the other; the two cross (share what lies in both, neither in the other) when a sphere
+// of one lies in a sphere of the other and neither's own does; else they are apart. Spheres themselves never cross: they
+// nest or lie apart, so one test, the inner product, decides each.
+// Every direction, every path. A sphere or a point lies in every sphere of every concept its subject lies in, along every
+// path of the gates (the spheres above an own sphere are its meet spheres, its first container's own and all above that: one
+// each for everything it lies in), and each gate reads both ways: from its subject, the spheres it lies in; from its object,
+// what lies in its spheres. The geometry is built from the set of gates, never from their order: containers first (an
+// order fixed by the gates alone), the spheres in one sphere in an order fixed by the names' and gates' identities, a cycle
+// of containments (x in y, y in x) refused whole, and a containment that another path already gives (x in z when x is in y
+// and y in z; a second gate between the same two) placing nothing. Whatever order the gates come in, the same spheres and
 // points are built, and the same facts are read off them.
-//   role 1 (place): an individual's balls in the object's (a place within a place); a kind's point in its balls (where things
-//           of the kind are);
-//   role 2 (kind): a kind's balls in the object's (a kind within a kind); an individual's point in its balls (one of the kind);
-//   role 3 (mark): the subject's point in the object's balls.
+//   role 1 (place): an individual's sphere in the object's (a place within a place); a kind's point in its sphere (where
+//           things of the kind are);
+//   role 2 (kind): a kind's sphere in the object's (a kind within a kind); an individual's point in its sphere (one of the kind);
+//   role 3 (mark): the subject's point in the object's sphere.
 // The relation and what the entities are (one individual, or a kind of thing) decide which: never how the text said it
 // (whether a word was capitalised, a noun had "the" or "a type of", which verb said it). Grammar is the reader's: it reads the
 // relation and the entities, and is forgotten.
-// conc: the relation a containment gives (capital_of x in y: located_in); direct: whether the ball the subject was placed
-// in gives it too (part_of x in y gives located_in only in the balls y lies in). Not every relation has a geometry: the
+// conc: the relation a containment gives (capital_of x in y: located_in); direct: whether the sphere the subject was placed
+// in gives it too (part_of x in y gives located_in only in the spheres y lies in). Not every relation has a geometry: the
 // others are gates on their two wires and nothing more. A negated gate places nothing: the geometry is checked against it.
 // A hedged one ("may") places a mark only, and what the geometry reads from that mark is hedged.
-// Coordinates are exact integers in units of 2^-58: a ball no other contains (a root) has radius 1 and its center 4 from the
-// origin along its axis; a ball l levels below one has radius 4^-l and its center 1/2·4^-(l-1) from its parent's along its
-// own axis. Every value is a dyadic rational held exactly, so every test is exact, down to kMaxLevel. An entity holds at
-// most kMaxBalls balls in a space (its first paths, in the fixed order); a path past either bound is not placed.
+// Coordinates are exact integers: radii 2 and up, offsets 2ρ, a point 1 from its sphere's center. Every value is held exactly,
+// so every test is exact (in 128 bits), down to kMaxLevel own spheres deep with at most kMaxMeets meet spheres around each; a
+// sphere past them, or past kMaxNodes in a space, is not placed.
 struct GDef { uint32_t rel = 0, conc = 0; uint8_t space = 0, role = 0, direct = 0; };
 enum : uint8_t { SP_PLACE = 1, SP_KIND = 2, SP_N = 3 };
 enum : uint8_t { RO_PLACE = 1, RO_KIND = 2, RO_MARK = 3 };
 constexpr int kMaxLevel = 28;
-constexpr size_t kMaxBalls = 64, kMaxNodes = (size_t)1 << 22;
+constexpr size_t kMaxMeets = 1024;
+constexpr size_t kMaxNodes = (size_t)1 << 22;
 struct Geo {
   static constexpr uint32_t NONE = UINT32_MAX;
   enum Status : uint8_t { G_NONE = 0, G_REGION, G_MARK, G_SAME, G_CYCLE, G_DEEP };
-  struct Node { uint32_t ent = 0, parent = NONE, slot = 0, kids = 0, gate = NONE; uint8_t def = 0; };
+  // How two spheres meet (meet()): a in b, a holds b, the same sphere, crossing, touching from outside, apart.
+  enum Meet : uint8_t { M_APART = 0, M_TOUCH, M_CROSS, M_IN, M_HOLDS, M_SAME };
+  // A sphere: an entity's own, or a meet sphere (meet: the part of ent's scope that lies in the sphere it was placed in,
+  // around `around`'s own sphere). gate: the gate that placed it (around's containment that reaches ent; an own sphere's:
+  // its first container's), hop: that gate's object. h: its scope, the levels of spheres it holds. first, next: the spheres
+  // placed in it (the last placed first), and the next placed in its container before it.
+  struct Node {
+    uint32_t ent = 0, parent = NONE, slot = 0, kids = 0, gate = NONE, around = NONE, hop = NONE, first = NONE, next = NONE;
+    int64_t r = 0;  // its radius: its scope
+    uint8_t def = 0, meet = 0, h = 0, depth = 0;
+  };
   struct Mark { uint32_t ent = 0, node = 0, slot = 0, gate = 0; uint8_t def = 0; bool hedged = false; };
   // A relation gate to place: its relation, subject and object (wires), flags (1 negated, 2 hedged), its index (gate), and the
   // identities that fix the order things are placed in (the names' keys, the gate's key).
@@ -807,11 +833,12 @@ struct Geo {
   std::vector<GDef> defs;
   std::unordered_map<uint32_t, uint8_t> def_of;  // relation code -> defs index
   std::vector<Node> nodes[SP_N];
-  std::unordered_map<uint32_t, std::vector<uint32_t>> balls_of[SP_N];  // entity -> its balls (one per path)
+  std::unordered_map<uint32_t, uint32_t> own_of[SP_N];                 // entity -> its own sphere
+  std::unordered_map<uint32_t, std::vector<uint32_t>> meets_of[SP_N];  // entity -> its meet spheres
   std::vector<Mark> marks[SP_N];
   std::unordered_map<uint32_t, std::vector<uint32_t>> marks_of[SP_N];  // entity -> its marks
   uint32_t roots[SP_N] = {0, 0, 0};
-  uint64_t unplaced = 0;  // balls and points past kMaxBalls, kMaxNodes or kMaxLevel
+  uint64_t unplaced = 0;  // spheres and points past kMaxNodes or kMaxLevel
 
   void set_defs(const std::vector<GDef>& d) {
     defs = d;
@@ -819,32 +846,53 @@ struct Geo {
     for (size_t i = 0; i < d.size(); i++) def_of[d[i].rel] = (uint8_t)i;
   }
   int def(uint32_t rel) const { auto it = def_of.find(rel); return it == def_of.end() ? -1 : it->second; }
-  int level(int sp, uint32_t n) const { int l = 0; for (; nodes[sp][n].parent != NONE; n = nodes[sp][n].parent) l++; return l; }
-  const std::vector<uint32_t>* balls(int sp, uint32_t e) const { auto it = balls_of[sp].find(e); return it == balls_of[sp].end() ? nullptr : &it->second; }
-  // Whether a placement under ball `at` (by a gate of def d) gives d's relation to z: z's ball is `at` (when d gives it
-  // directly) or one of the balls `at` lies in.
-  bool reaches(int sp, uint32_t at, uint8_t d, uint32_t z) const {
-    for (uint32_t a = at; a != NONE; a = nodes[sp][a].parent)
-      if (nodes[sp][a].ent == z && (a != at || defs[d].direct)) return true;
-    return false;
+  uint32_t own(int sp, uint32_t e) const { auto it = own_of[sp].find(e); return it == own_of[sp].end() ? NONE : it->second; }
+  const std::vector<uint32_t>* meets(int sp, uint32_t e) const { auto it = meets_of[sp].find(e); return it == meets_of[sp].end() ? nullptr : &it->second; }
+  // The sphere of z that holds sphere n (strictly), or NONE.
+  uint32_t above(int sp, uint32_t n, uint32_t z) const {
+    for (uint32_t a = nodes[sp][n].parent; a != NONE; a = nodes[sp][a].parent)
+      if (nodes[sp][a].ent == z) return a;
+    return NONE;
   }
-  // Whether the geometry gives rel(x, z) through a placement of x by a gate other than `but`: a ball or a point of x placed by
-  // a gate whose containment gives rel, in a ball of z (in the ball it was placed in only when its gate gives rel there too).
-  // hedged: given by hedged points only.
+  // The gates on the way from x's own sphere up to the sphere of z above it: the gate that placed that sphere when it is a
+  // meet sphere around x, else x's own (its first containment); then on from that gate's object, the same way. The first
+  // gate's geometry in d. False when no sphere of z holds x's, or when the first gate's object is z and its relation is not
+  // given where it is placed (direct, first only). A way cut short by the bounds keeps the gates found.
+  bool way(int sp, uint32_t x, uint32_t z, std::vector<uint32_t>& via, uint8_t& d, bool first = true) const {
+    via.clear();
+    for (int step = 0; step < 4 * (kMaxLevel + 2); step++) {
+      const uint32_t o = own(sp, x);
+      const uint32_t a = o == NONE ? NONE : above(sp, o, z);
+      if (a == NONE) return step > 0;
+      const Node& s = nodes[sp][a];
+      const Node& m = s.meet && s.around == x ? s : nodes[sp][o];
+      if (m.gate == NONE) return step > 0;
+      if (step == 0) {
+        d = m.def;
+        if (first && m.hop == z && !defs[d].direct) return false;
+      }
+      via.push_back(m.gate);
+      if (m.hop == z) return true;
+      x = m.hop;
+    }
+    return true;
+  }
+  // Whether the geometry gives rel(x, z) through a placement of x by a gate other than `but`: x's own sphere in a sphere of
+  // z, by a way whose first gate's containment gives rel; or a point of x placed by a gate whose containment gives rel, in
+  // z's sphere (when its gate gives rel there too) or in a sphere of z above it. hedged: given by hedged points only.
   bool holds(uint32_t rel, uint32_t x, uint32_t z, bool& hedged, uint32_t but = NONE) const {
     bool any = false;
     hedged = true;
+    std::vector<uint32_t> via;
+    uint8_t d = 0;
     for (int sp = 1; sp < SP_N; sp++) {
-      if (auto bs = balls(sp, x))
-        for (uint32_t n : *bs) {
-          const Node& b = nodes[sp][n];
-          if (b.gate != NONE && b.gate != but && defs[b.def].conc == rel && reaches(sp, b.parent, b.def, z)) { hedged = false; return true; }
-        }
+      if (way(sp, x, z, via, d) && !via.empty() && via[0] != but && defs[d].conc == rel) { hedged = false; return true; }
       auto mi = marks_of[sp].find(x);
       if (mi == marks_of[sp].end()) continue;
       for (uint32_t m : mi->second) {
         const Mark& k = marks[sp][m];
-        if (k.gate == but || defs[k.def].conc != rel || !reaches(sp, k.node, k.def, z)) continue;
+        if (k.gate == but || defs[k.def].conc != rel) continue;
+        if (nodes[sp][k.node].ent == z ? !defs[k.def].direct : above(sp, k.node, z) == NONE) continue;
         any = true;
         if (!k.hedged) { hedged = false; return true; }
       }
@@ -863,15 +911,15 @@ struct Geo {
       return gs[a].key != gs[b].key ? gs[a].key < gs[b].key : a < b;
     };
     for (int sp = 1; sp < SP_N; sp++) {
-      // the space's ball edges (x's balls in y's) and its marks
+      // the space's sphere edges (x's sphere in y's) and its marks
       std::vector<uint32_t> edges, pts;
       for (uint32_t i = 0; i < gs.size(); i++) {
         const In& g = gs[i];
         const int d = def(g.rel);
         if (d < 0 || g.x == g.y || (g.fl & 1) || defs[d].space != sp) continue;
-        // an individual's ball in an individual's (PLACE), a kind's in a kind's (KIND); every other gate a point
-        const bool ball = !(g.fl & 2) && ((defs[d].role == RO_PLACE && !g.kind_x && !g.kind_y) || (defs[d].role == RO_KIND && g.kind_x && g.kind_y));
-        (ball ? edges : pts).push_back(i);
+        // an individual's sphere in an individual's (PLACE), a kind's in a kind's (KIND); every other gate a point
+        const bool sphere_edge = !(g.fl & 2) && ((defs[d].role == RO_PLACE && !g.kind_x && !g.kind_y) || (defs[d].role == RO_KIND && g.kind_x && g.kind_y));
+        (sphere_edge ? edges : pts).push_back(i);
       }
       std::sort(edges.begin(), edges.end(), gate_less);
       std::sort(pts.begin(), pts.end(), gate_less);
@@ -886,7 +934,7 @@ struct Geo {
       for (uint32_t i : edges) out[ix[gs[i].x]].push_back(i);
       {
         std::vector<int64_t> idx(n, -1), low(n, 0);
-        std::vector<uint32_t> comp(n, NONE), stk, cs;
+        std::vector<uint32_t> comp(n, NONE), stk;
         std::vector<char> on(n, 0);
         std::vector<std::pair<uint32_t, uint32_t>> call;  // (vertex, next edge)
         int64_t counter = 0;
@@ -921,7 +969,7 @@ struct Geo {
         }
       }
       // containers first: an order of the entities fixed by the edges and the names' keys alone (Kahn's, least key first)
-      std::vector<uint32_t> indeg(n, 0), order;
+      std::vector<uint32_t> indeg(n, 0), order, rank(n, 0);
       std::vector<std::vector<uint32_t>> in(n);  // y -> the entities with an edge into y
       for (uint32_t v = 0; v < n; v++) for (uint32_t i : out[v]) { const uint32_t w = ix[gs[i].y]; in[w].push_back(v); indeg[v]++; }
       auto later = [&](uint32_t a, uint32_t b) { return by_key(ents[b], ents[a]); };
@@ -930,71 +978,102 @@ struct Geo {
       while (!ready.empty()) {
         const uint32_t v = ready.top();
         ready.pop();
+        rank[v] = (uint32_t)order.size();
         order.push_back(v);
         for (uint32_t u : in[v]) if (--indeg[u] == 0) ready.push(u);
       }
-      // what each entity lies in, by its edges; an edge another path already gives places nothing
+      // what each entity lies in, by its edges; an edge another path already gives places nothing, and so does a second
+      // edge between the same two (its first, in the fixed order, places)
       std::vector<std::vector<uint32_t>> anc(n);  // sorted entity indices
       for (uint32_t v : order) {
         std::vector<uint32_t> a;
         for (uint32_t i : out[v]) { const uint32_t w = ix[gs[i].y]; a.push_back(w); a.insert(a.end(), anc[w].begin(), anc[w].end()); }
         std::sort(a.begin(), a.end());
         a.erase(std::unique(a.begin(), a.end()), a.end());
-        std::vector<uint32_t> keep;
+        std::vector<uint32_t> keep, to;
         for (uint32_t i : out[v]) {
           const uint32_t z = ix[gs[i].y];
-          bool other = false;
-          for (uint32_t j : out[v]) { const uint32_t w = ix[gs[j].y]; if (w != z && std::binary_search(anc[w].begin(), anc[w].end(), z)) { other = true; break; } }
-          if (other) st[i] = G_SAME; else keep.push_back(i);
+          bool other = std::find(to.begin(), to.end(), z) != to.end();
+          for (uint32_t j : out[v]) {
+            if (other) break;
+            const uint32_t w = ix[gs[j].y];
+            if (w != z && std::binary_search(anc[w].begin(), anc[w].end(), z)) other = true;
+          }
+          if (other) st[i] = G_SAME; else { keep.push_back(i); to.push_back(z); }
         }
         out[v].swap(keep);
         anc[v].swap(a);
       }
-      // the balls: containers first; an entity with no edge left is a root
-      auto new_node = [&](uint32_t e, uint32_t parent, uint32_t gate, uint8_t d) {
+      // the spheres: containers first; an entity with no edge left is a root
+      auto new_node = [&](uint32_t e, uint32_t parent, uint32_t gate, uint8_t d, bool meet, uint32_t around, uint32_t hop) {
         Node x;
-        x.ent = e; x.parent = parent; x.gate = gate; x.def = d;
-        x.slot = parent == NONE ? roots[sp]++ : nodes[sp][parent].kids++;
+        x.ent = e; x.parent = parent; x.gate = gate; x.def = d; x.meet = meet; x.around = around; x.hop = hop;
+        const uint32_t k = (uint32_t)nodes[sp].size();
+        if (parent == NONE) x.slot = roots[sp]++;
+        else {
+          Node& p = nodes[sp][parent];
+          x.slot = p.kids++; x.depth = (uint8_t)(p.meet ? p.depth : p.depth + 1); x.next = p.first; p.first = k;
+        }
         nodes[sp].push_back(x);
-        const uint32_t k = (uint32_t)nodes[sp].size() - 1;
-        balls_of[sp][e].push_back(k);
+        if (meet) meets_of[sp][e].push_back(k); else own_of[sp][e] = k;
         return k;
       };
-      std::vector<int> lv;  // a ball's level, by node
+      std::vector<uint32_t> own_ix(n, NONE);  // entity index -> its own sphere
       for (uint32_t v : order) {
         const uint32_t e = ents[v];
-        for (uint32_t i : out[v]) {
-          const uint32_t y = gs[i].y;
-          const auto* ys = balls(sp, y);
-          bool any = false;
-          if (ys)
-            for (size_t j = 0; j < ys->size(); j++) {
-              const uint32_t yb = (*ys)[j];
-              const auto* mine = balls(sp, e);
-              if (lv[yb] + 1 > kMaxLevel || (mine && mine->size() >= kMaxBalls) || nodes[sp].size() >= kMaxNodes) { unplaced++; continue; }
-              new_node(e, yb, gs[i].gate, (uint8_t)def(gs[i].rel));
-              lv.push_back(lv[yb] + 1);
-              any = true;
-            }
-          st[i] = any ? G_REGION : G_DEEP;
+        if (nodes[sp].size() >= kMaxNodes) { unplaced++; for (uint32_t i : out[v]) st[i] = G_DEEP; continue; }
+        if (out[v].empty()) { own_ix[v] = new_node(e, NONE, NONE, 0, false, NONE, NONE); continue; }
+        const uint32_t u0 = out[v][0], w1 = ix[gs[u0].y], pw = own_ix[w1];
+        if (pw == NONE || nodes[sp][pw].depth + 1 > kMaxLevel) {
+          unplaced++;
+          for (uint32_t i : out[v]) st[i] = G_DEEP;
+          own_ix[v] = new_node(e, NONE, NONE, 0, false, NONE, NONE);
+          continue;
         }
-        if (!balls(sp, e) && nodes[sp].size() < kMaxNodes) { new_node(e, NONE, NONE, 0); lv.push_back(0); }
+        // what it lies in that its first container does not give: a meet sphere each, in the container's sphere around its
+        // own, containers outermost, all on one center; as many as fit in kMaxMeets and kMaxNodes
+        std::vector<uint32_t> M;
+        for (uint32_t z : anc[v]) if (z != w1 && !std::binary_search(anc[w1].begin(), anc[w1].end(), z)) M.push_back(z);
+        std::sort(M.begin(), M.end(), [&](uint32_t a, uint32_t b) { return rank[a] < rank[b]; });
+        const size_t room = std::min<size_t>(kMaxMeets, kMaxNodes - nodes[sp].size() - 1);
+        uint32_t at = pw;
+        std::vector<uint32_t> met;  // entity indices given a meet sphere
+        for (size_t j = 0; j < M.size(); j++) {
+          if (j >= room) { unplaced += M.size() - j; break; }
+          const uint32_t z = M[j];
+          uint32_t ui = NONE;  // its first edge that reaches z
+          for (uint32_t i : out[v]) {
+            const uint32_t y = ix[gs[i].y];
+            if (y == z || std::binary_search(anc[y].begin(), anc[y].end(), z)) { ui = i; break; }
+          }
+          if (ui == NONE) continue;
+          at = new_node(ents[z], at, gs[ui].gate, (uint8_t)def(gs[ui].rel), true, e, gs[ui].y);
+          met.push_back(z);
+        }
+        own_ix[v] = new_node(e, at, gs[u0].gate, (uint8_t)def(gs[u0].rel), false, NONE, gs[u0].y);
+        for (uint32_t i : out[v]) st[i] = i == u0 || std::find(met.begin(), met.end(), ix[gs[i].y]) != met.end() ? G_REGION : G_DEEP;
       }
-      // the marks: a point in every ball of the object
+      // scope (its spheres are placed after it): a sphere that holds none has radius 2; one that holds spheres, 3 times the
+      // largest it holds; a meet sphere, the one sphere it is around (or the next meet sphere in) and 1 more. h: the levels of
+      // own spheres held
+      for (size_t k = nodes[sp].size(); k-- > 0;) {
+        Node& x = nodes[sp][k];
+        if (!x.r) x.r = 2;
+        if (x.parent == NONE) continue;
+        Node& q = nodes[sp][x.parent];
+        if (q.meet) { q.r = x.r + 1; q.h = x.h; }
+        else { q.r = std::max(q.r, 3 * x.r); q.h = std::max<uint8_t>(q.h, (uint8_t)(x.h + 1)); }
+      }
+      // the marks: a point in the object's own sphere
       for (uint32_t i : pts) {
         const In& g = gs[i];
-        const auto* ys = balls(sp, g.y);
-        bool any = false;
-        if (ys)
-          for (uint32_t yb : *ys) {
-            if (lv[yb] + 1 > kMaxLevel + 1 || marks[sp].size() >= kMaxNodes) { unplaced++; continue; }
-            Mark k;
-            k.ent = g.x; k.node = yb; k.slot = nodes[sp][yb].kids++; k.gate = g.gate; k.def = (uint8_t)def(g.rel); k.hedged = (g.fl & 2) != 0;
-            marks[sp].push_back(k);
-            marks_of[sp][g.x].push_back((uint32_t)marks[sp].size() - 1);
-            any = true;
-          }
-        st[i] = any ? G_MARK : G_DEEP;
+        const uint32_t yb = own_ix[ix[g.y]];
+        if (yb == NONE || marks[sp].size() >= kMaxNodes) { unplaced++; st[i] = G_DEEP; continue; }
+        Mark k;
+        k.ent = g.x; k.node = yb; k.slot = nodes[sp][yb].kids++; k.gate = g.gate; k.def = (uint8_t)def(g.rel); k.hedged = (g.fl & 2) != 0;
+        marks[sp].push_back(k);
+        marks_of[sp][g.x].push_back((uint32_t)marks[sp].size() - 1);
+        st[i] = G_MARK;
       }
       // a mark another placement of its subject already gives (certain, or this one hedged) is one the geometry holds anyway
       for (uint32_t i : pts) {
@@ -1011,27 +1090,25 @@ struct Geo {
     auto it = std::lower_bound(v.begin(), v.end(), std::make_pair(axis, INT64_MIN));
     if (it != v.end() && it->first == axis) it->second += val; else v.insert(it, {axis, val});
   }
-  // the offset of slot s at level l (0: a root)
-  static int64_t offset(int l) { return l == 0 ? (int64_t)1 << 60 : (int64_t)1 << (59 - 2 * l); }
-  static int64_t radius(int l) { return (int64_t)1 << (58 - 2 * l); }
-  // A ball's center and radius: the composition of the versors that placed it, from its root down.
+  // Whether a sphere shares its container's center: the spheres in a meet sphere (the next meet sphere, or the own sphere it
+  // is around) are concentric with it.
+  bool concentric(int sp, uint32_t n) const { const uint32_t q = nodes[sp][n].parent; return q != NONE && nodes[sp][q].meet; }
+  // A sphere's center and radius: the composition of the versors that placed it, from its root down (each a translation by
+  // twice its radius along its axis, the sign by its slot; none in a meet sphere).
   void sphere(int sp, uint32_t n, Vec& c, int64_t& r) const {
-    uint32_t path[kMaxLevel + 2];
-    int k = 0;
-    for (uint32_t x = n; x != NONE && k < kMaxLevel + 2; x = nodes[sp][x].parent) path[k++] = x;
     c.clear();
-    for (int i = k - 1, l = 0; i >= 0; i--, l++) {
-      const Node& x = nodes[sp][path[i]];
-      add_axis(c, x.slot >> 1, (x.slot & 1) ? -offset(l) : offset(l));
+    for (uint32_t x = n; x != NONE; x = nodes[sp][x].parent) {
+      if (concentric(sp, x)) continue;
+      const Node& s = nodes[sp][x];
+      add_axis(c, s.slot >> 1, (s.slot & 1) ? -2 * s.r : 2 * s.r);
     }
-    r = radius(k - 1);
+    r = nodes[sp][n].r;
   }
-  // A mark's point: the center of its slot in the ball it was placed in.
+  // A mark's point: 1 from its sphere's center along the axis of its slot.
   void point(int sp, const Mark& m, Vec& c) const {
     int64_t r;
     sphere(sp, m.node, c, r);
-    const int l = level(sp, m.node) + 1;
-    add_axis(c, m.slot >> 1, (m.slot & 1) ? -offset(l) : offset(l));
+    add_axis(c, m.slot >> 1, (m.slot & 1) ? -1 : 1);
   }
   // 2σa·σb, the conformal inner product of two dual spheres (a point: radius 0): ρa² + ρb² − |ca − cb|².
   static __int128 ip2(const Vec& a, int64_t ra, const Vec& b, int64_t rb) {
@@ -1046,10 +1123,19 @@ struct Geo {
     }
     return (__int128)ra * ra + (__int128)rb * rb - d2;
   }
+  // How the sphere (or point) a meets the sphere b, by κ = 2σa·σb / 2ρaρb: nested when κ ≥ 1, crossing when −1 < κ < 1 (κ the
+  // cosine of the angle they cross at), touching from outside when κ = −1, apart when κ < −1. Exact: no division.
+  static uint8_t meet(const Vec& a, int64_t ra, const Vec& b, int64_t rb) {
+    const __int128 q = ip2(a, ra, b, rb), t = (__int128)2 * ra * rb;
+    if (q >= t) return ra < rb ? M_IN : ra > rb ? M_HOLDS : M_SAME;
+    if (q > -t) return M_CROSS;
+    return q == -t ? M_TOUCH : M_APART;
+  }
   // Whether the sphere (or point) a lies in the sphere b.
   static bool within(const Vec& a, int64_t ra, const Vec& b, int64_t rb) { return ra <= rb && ip2(a, ra, b, rb) >= (__int128)2 * ra * rb; }
 };
 const char* const kStatus[] = {"none", "region", "mark", "already", "cycle", "too_deep"};
+const char* const kMeet[] = {"apart", "touch", "cross", "in", "holds", "same"};
 
 struct Program {
   Totals t;
@@ -1128,7 +1214,7 @@ uint8_t row_flags(const St& s) {
 }
 
 // The gates' geometry every program carries (written into it, read back and run from it): per relation with a geometric
-// meaning, its space, its role, the relation a containment gives, and whether the ball it was placed in gives it.
+// meaning, its space, its role, the relation a containment gives, and whether the sphere it was placed in gives it.
 struct GateDefSrc { const char *rel, *conc; uint8_t space, role, direct; };
 const GateDefSrc kGateDefs[] = {
     {"located_in", "located_in", SP_PLACE, RO_PLACE, 1}, {"capital_of", "located_in", SP_PLACE, RO_PLACE, 1},
@@ -1163,10 +1249,10 @@ const std::vector<GDef>& default_defs() {
 std::string def_str(const GDef& d) {
   const std::string r = vocab(d.rel), c = vocab(d.conc);
   const char* sp = d.space == SP_PLACE ? "PLACE" : "KIND";
-  const std::string what = d.role == RO_PLACE ? "an individual's ball in the object's, a kind's point in it"
-                            : d.role == RO_KIND ? "a kind's ball in the object's, an individual's point in it"
-                                                : "the subject's point in the object's ball";
-  return r + "(x,y) in " + sp + ": " + what + "; x " + c + " every ball it lies in" + (d.direct ? "" : " beyond y's");
+  const std::string what = d.role == RO_PLACE ? "an individual's sphere in the object's, a kind's point in it"
+                            : d.role == RO_KIND ? "a kind's sphere in the object's, an individual's point in it"
+                                                : "the subject's point in the object's sphere";
+  return r + "(x,y) in " + sp + ": " + what + "; x " + c + " every sphere it lies in" + (d.direct ? "" : " beyond y's");
 }
 
 std::string header(uint8_t flags) {
@@ -1652,7 +1738,7 @@ class Sketch {
     return o;
   }
   // How each held gate joins the circuit: 0 a relation with a geometry (kGateDefs) whose subject or object is an end of
-  // another such gate in its space (it nests, or holds, or shares a ball: the geometry reads more from it); 1 a gate that
+  // another such gate in its space (it nests, or holds, or shares a sphere: the geometry reads more from it); 1 a gate that
   // shares a wire (an entity) with another gate; 2 an island. Whether another gate is there, never how many.
   std::vector<uint8_t> links() const {
     const std::vector<GDef>& defs = default_defs();
@@ -1734,7 +1820,7 @@ class Sketch {
   // The first k gates of `order` as the program's circuit, in an order fixed by their structure (not by the text's): the
   // prose reader's relations by relation, object and subject (their names' keys), so the gates on one container go together;
   // then the typed gates by identity. Less the plain relations (no flag: not negated, hedged, definite, weak or a kind's)
-  // that the geometry of the others gives (a ball's containment another path gives, or a point another placement of its
+  // that the geometry of the others gives (a sphere's containment another path gives, or a point another placement of its
   // subject gives: Geo::build's G_SAME): the reader builds the same geometry from the gates kept (it does not depend on their
   // order, and every path a dropped gate stood for is still there), and running it gives back each gate left out. A plain
   // relation that a flagged one states between the same ends (a kind's, a hedged one, ...) is kept: the reader reads that one
@@ -1893,11 +1979,13 @@ class Sketch {
 
 // ---------------------------------------------------------------- running a program: its gates map its wires conformally
 // Runs the program: its relation gates, all at once (their order does not matter), map their wires (Geo::build); then what
-// the geometry holds is read off it. For each ball or point a gate placed, the balls it lies in are the balls on the
-// way its versors composed (balls placed in one ball are disjoint, so no other ball holds it); each is confirmed by the
-// conformal inner product (Geo::within: a test that fails is counted in `failed`), and each gives its gate's relation from
-// the subject to the ball's entity: a derived fact (hedged when the point was placed by a hedged gate; not again when the
-// program states it, or another way gave it; a hedged one becomes certain when a certain way gives it too). At most 2^22
+// the geometry holds is read off it. For each own sphere or point a gate placed, the spheres it lies in are the spheres on
+// the way its versors composed (spheres placed in one sphere are apart, so no other sphere holds it); each is confirmed by
+// the conformal inner product (Geo::within: a test that fails is counted in `failed`), and each gives a relation from the
+// subject to that sphere's entity, its own or a meet sphere: the relation of the first gate on the way the subject came to
+// lie there (Geo::way), and those gates are the fact's `via`. A derived fact (hedged when the point was placed by a hedged
+// gate; not again when the program states it, or another way gave it; a hedged one becomes certain when a certain way gives
+// it too). A meet sphere gives nothing of its own: it holds the sphere it is around and nothing else. At most 2^22
 // derived facts. Then each negated gate is set against what the program states and derives: one it contradicts is a conflict.
 void run_program(Program& p) {
   const auto t0 = std::chrono::steady_clock::now();
@@ -1955,36 +2043,34 @@ void run_program(Program& p) {
   };
   Geo::Vec c, ca;
   int64_t r = 0, ra = 0;
-  std::vector<uint32_t> via;
+  std::vector<uint32_t> via, rest;
+  uint8_t d = 0;
   for (int sp = 1; sp < SP_N; sp++) {
-    // each ball a gate placed: the balls above it
+    // each own sphere a gate placed: the spheres it lies in (its meet spheres, its first container's, all above), each by the
+    // way of gates that placed it there; never from a meet sphere (it holds the one it is around, and nothing more)
     for (uint32_t n = 0; n < g.nodes[sp].size(); n++) {
       const Geo::Node& x = g.nodes[sp][n];
-      if (x.gate == Geo::NONE || x.parent == Geo::NONE) continue;
+      if (x.meet || x.gate == Geo::NONE || x.parent == Geo::NONE) continue;
       g.sphere(sp, n, c, r);
-      via.assign(1, x.gate);
       for (uint32_t a = x.parent; a != Geo::NONE; a = g.nodes[sp][a].parent) {
-        if (a != x.parent || g.defs[x.def].direct) {
-          g.sphere(sp, a, ca, ra);
-          p.tests++;
-          if (!Geo::within(c, r, ca, ra)) p.failed++;
-          else give(x.def, x.ent, g.nodes[sp][a].ent, false, via);
-        }
-        if (g.nodes[sp][a].gate != Geo::NONE) via.push_back(g.nodes[sp][a].gate);
+        g.sphere(sp, a, ca, ra);
+        p.tests++;
+        if (!Geo::within(c, r, ca, ra)) { p.failed++; continue; }
+        if (g.way(sp, x.ent, g.nodes[sp][a].ent, via, d) && !via.empty()) give(d, x.ent, g.nodes[sp][a].ent, false, via);
       }
     }
-    // each point a gate placed: the balls it lies in
+    // each point a gate placed: the spheres it lies in (its object's own, when its gate gives its relation there, and all above)
     for (const Geo::Mark& m : g.marks[sp]) {
       g.point(sp, m, c);
-      via.assign(1, m.gate);
+      const uint32_t y = g.nodes[sp][m.node].ent;
       for (uint32_t a = m.node; a != Geo::NONE; a = g.nodes[sp][a].parent) {
-        if (a != m.node || g.defs[m.def].direct) {
-          g.sphere(sp, a, ca, ra);
-          p.tests++;
-          if (!Geo::within(c, 0, ca, ra)) p.failed++;
-          else give(m.def, m.ent, g.nodes[sp][a].ent, m.hedged, via);
-        }
-        if (g.nodes[sp][a].gate != Geo::NONE) via.push_back(g.nodes[sp][a].gate);
+        if (a == m.node && !g.defs[m.def].direct) continue;
+        g.sphere(sp, a, ca, ra);
+        p.tests++;
+        if (!Geo::within(c, 0, ca, ra)) { p.failed++; continue; }
+        via.assign(1, m.gate);
+        if (a != m.node && g.way(sp, y, g.nodes[sp][a].ent, rest, d, false)) via.insert(via.end(), rest.begin(), rest.end());
+        give(m.def, m.ent, g.nodes[sp][a].ent, m.hedged, via);
       }
     }
   }
@@ -2157,15 +2243,19 @@ std::set<uint32_t> linked(const PFact& f) {
   for (auto& r : f.s.r) { es.insert(r.s); es.insert(r.o); }
   return es;
 }
-// Where an entity lies in a space: the entities whose balls hold one of its balls, along every path, nearest first; when it
-// has no ball there, those holding its certain points placed by a containment (located_in in PLACE, is_a in KIND); none when
-// no gate placed it. And what lies directly in its balls (balls and points, in the order they were placed).
+// Where an entity lies in a space: the entities whose spheres hold its own sphere (its meet spheres, its first container's
+// and all above: every path), nearest first; when it has no sphere placed in another, those holding its certain points
+// placed by a containment (located_in in PLACE, is_a in KIND); none when no gate placed it. What lies directly in its
+// spheres (its own and its meet spheres: spheres and points, in the order they were placed; a meet sphere stands for the
+// one it is around). And the concepts its scope crosses: a sphere of one lies in a sphere of the other, and neither's own
+// sphere lies in the other's (they share what lies there): read up from its meet spheres and down into its spheres (at
+// most 2^16 spheres visited), each pair confirmed by the conformal inner product.
 std::vector<uint32_t> within_of(const Program& p, int sp, uint32_t e) {
   std::vector<std::pair<int, uint32_t>> o;  // (steps up, entity)
   std::vector<uint32_t> from;
-  if (auto bs = p.geo.balls(sp, e)) for (uint32_t n : *bs) from.push_back(p.geo.nodes[sp][n].parent);
-  if (from.empty() || from[0] == Geo::NONE) {
-    from.clear();
+  const uint32_t own = p.geo.own(sp, e);
+  if (own != Geo::NONE && p.geo.nodes[sp][own].parent != Geo::NONE) from.push_back(p.geo.nodes[sp][own].parent);
+  else {
     static const uint32_t loc = vocab_code("located_in"), isa = vocab_code("is_a");
     auto mi = p.geo.marks_of[sp].find(e);
     if (mi != p.geo.marks_of[sp].end())
@@ -2183,16 +2273,61 @@ std::vector<uint32_t> within_of(const Program& p, int sp, uint32_t e) {
   for (auto& x : o) if (x.second != e && std::find(r.begin(), r.end(), x.second) == r.end()) r.push_back(x.second);
   return r;
 }
+// an entity's spheres in a space: its own first, then its meet spheres
+std::vector<uint32_t> spheres_of(const Program& p, int sp, uint32_t e) {
+  std::vector<uint32_t> s;
+  const uint32_t own = p.geo.own(sp, e);
+  if (own != Geo::NONE) s.push_back(own);
+  if (auto ms = p.geo.meets(sp, e)) s.insert(s.end(), ms->begin(), ms->end());
+  return s;
+}
 std::vector<uint32_t> contains_of(const Program& p, int sp, uint32_t e, size_t limit) {
   std::vector<std::pair<uint32_t, uint32_t>> o;  // (slot, entity)
-  auto bs = p.geo.balls(sp, e);
-  if (!bs) return {};
-  std::unordered_set<uint32_t> mine(bs->begin(), bs->end());
-  for (auto& n : p.geo.nodes[sp]) if (n.parent != Geo::NONE && mine.count(n.parent)) o.push_back({n.slot, n.ent});
-  for (auto& m : p.geo.marks[sp]) if (mine.count(m.node)) o.push_back({m.slot, m.ent});
+  const std::vector<uint32_t> mine = spheres_of(p, sp, e);
+  if (mine.empty()) return {};
+  for (uint32_t s : mine)
+    for (uint32_t k = p.geo.nodes[sp][s].first; k != Geo::NONE; k = p.geo.nodes[sp][k].next) {
+      const Geo::Node& x = p.geo.nodes[sp][k];
+      o.push_back({x.slot, x.meet ? x.around : x.ent});
+    }
+  const std::unordered_set<uint32_t> in(mine.begin(), mine.end());
+  for (auto& m : p.geo.marks[sp]) if (in.count(m.node)) o.push_back({m.slot, m.ent});
   std::stable_sort(o.begin(), o.end(), [](const std::pair<uint32_t, uint32_t>& a, const std::pair<uint32_t, uint32_t>& b) { return a.first < b.first; });
   std::vector<uint32_t> r;
-  for (auto& x : o) { if (r.size() >= limit) break; if (std::find(r.begin(), r.end(), x.second) == r.end()) r.push_back(x.second); }
+  for (auto& x : o) { if (r.size() >= limit) break; if (x.second != e && std::find(r.begin(), r.end(), x.second) == r.end()) r.push_back(x.second); }
+  return r;
+}
+std::vector<uint32_t> overlaps_of(const Program& p, int sp, uint32_t e, size_t limit) {
+  const Geo& g = p.geo;
+  const uint32_t own = g.own(sp, e);
+  if (own == Geo::NONE) return {};
+  std::vector<std::pair<uint32_t, uint32_t>> pairs;  // (a sphere of the other, a sphere of e) one of which lies in the other
+  std::unordered_set<uint32_t> seen;
+  auto add = [&](uint32_t z, uint32_t sz, uint32_t se) { if (z != e && seen.insert(z).second) pairs.push_back({sz, se}); };
+  const std::vector<uint32_t> mine = spheres_of(p, sp, e);
+  for (size_t i = 1; i < mine.size(); i++)
+    for (uint32_t a = g.nodes[sp][mine[i]].parent; a != Geo::NONE; a = g.nodes[sp][a].parent) add(g.nodes[sp][a].ent, a, mine[i]);
+  std::vector<std::pair<uint32_t, uint32_t>> q;  // (sphere, the sphere of e it lies in)
+  for (uint32_t s : mine) q.push_back({s, s});
+  for (size_t h = 0; h < q.size() && h < ((size_t)1 << 16) && pairs.size() < 4 * limit + 8; h++)
+    for (uint32_t k = g.nodes[sp][q[h].first].first; k != Geo::NONE; k = g.nodes[sp][k].next) {
+      if (g.nodes[sp][k].meet) add(g.nodes[sp][k].ent, k, q[h].second);
+      q.push_back({k, q[h].second});
+    }
+  std::vector<uint32_t> r;
+  Geo::Vec ca, cb;
+  int64_t ra = 0, rb = 0;
+  for (auto& [sz, se] : pairs) {
+    if (r.size() >= limit) break;
+    const uint32_t z = g.nodes[sp][sz].ent;
+    if (g.above(sp, own, z) != Geo::NONE) continue;  // e lies in z
+    const uint32_t oz = g.own(sp, z);
+    if (oz != Geo::NONE && g.above(sp, oz, e) != Geo::NONE) continue;  // z lies in e
+    g.sphere(sp, sz, ca, ra);
+    g.sphere(sp, se, cb, rb);
+    const uint8_t m = Geo::meet(ca, ra, cb, rb);
+    if (m == Geo::M_IN || m == Geo::M_HOLDS) r.push_back(z);
+  }
   return r;
 }
 std::string names_json(const Program& p, const std::vector<uint32_t>& es) {
@@ -2201,8 +2336,9 @@ std::string names_json(const Program& p, const std::vector<uint32_t>& es) {
   return "[" + o + "]";
 }
 // What the program holds about an entity: the gates on its wire in the circuit's order (at most `limit`), what
-// the geometry gives about it (at most `limit`), where it lies (in PLACE and in KIND: the balls holding its ball, innermost
-// first), what lies in its ball, and the entities its gates connect it to (in the order they first do).
+// the geometry gives about it (at most `limit`), where it lies (in PLACE and in KIND: the spheres holding its own, innermost
+// first), what lies in its spheres, the concepts its scope crosses, its own sphere's radius (its scope), and the entities its
+// gates connect it to (in the order they first do).
 std::string ask(const Program& p, const std::string& name, size_t limit) {
   auto it = p.by_id.find(canon_id(name));
   if (it == p.by_id.end()) return "{\"entity\":" + jquote(name) + ",\"found\":false,\"facts\":[],\"related\":[]}";
@@ -2220,10 +2356,13 @@ std::string ask(const Program& p, const std::string& name, size_t limit) {
   }
   std::string rel;
   for (size_t i = 0; i < near.size() && i < 20; i++) rel += (i ? "," : "") + std::string("{\"entity\":") + jquote(p.names[near[i]]) + "}";
+  // its own sphere's radius in a space (its scope; 0: none)
+  auto radius_of = [&](int sp) { const uint32_t o = p.geo.own(sp, e); return std::to_string(o == Geo::NONE ? 0 : p.geo.nodes[sp][o].r); };
   return "{\"entity\":" + jquote(p.names[e]) + ",\"found\":true,\"type\":" + jquote(p.type_of(e)) + ",\"facts_total\":" + std::to_string(stated + derived) +
          ",\"derived\":" + std::to_string(derived) + ",\"facts\":[" + facts + "],\"related\":[" + rel + "],\"where\":" + names_json(p, within_of(p, SP_PLACE, e)) +
          ",\"what\":" + names_json(p, within_of(p, SP_KIND, e)) + ",\"holds\":{\"place\":" + names_json(p, contains_of(p, SP_PLACE, e, 20)) +
-         ",\"kind\":" + names_json(p, contains_of(p, SP_KIND, e, 20)) + "}}";
+         ",\"kind\":" + names_json(p, contains_of(p, SP_KIND, e, 20)) + "},\"crosses\":{\"place\":" + names_json(p, overlaps_of(p, SP_PLACE, e, 20)) +
+         ",\"kind\":" + names_json(p, overlaps_of(p, SP_KIND, e, 20)) + "},\"radius\":{\"place\":" + radius_of(SP_PLACE) + ",\"kind\":" + radius_of(SP_KIND) + "}}";
 }
 // How two entities connect: the shortest chain of facts between them (breadth first), each fact linking the entities it
 // names and its relations' ends, as ask's related entities are; only facts their documents' latest versions still state.
@@ -2263,11 +2402,15 @@ std::string entities(const Program& p, size_t limit) {
   return "{\"entities\":[" + o + "],\"total\":" + std::to_string(n) + "}";
 }
 std::string summary_json(const Program& p) {
-  size_t rels = 0, quants = 0, ents = 0, marks = 0, balls = 0;
+  size_t rels = 0, quants = 0, ents = 0, marks = 0, spheres = 0, meets = 0;
+  int64_t largest = 0;
   uint64_t st[6] = {0, 0, 0, 0, 0, 0};
   for (size_t i = 0; i < p.stored; i++) { rels += !p.facts[i].s.r.empty(); quants += !p.facts[i].s.q.empty(); }
   for (uint8_t x : p.placed) st[x % 6]++;
-  for (int sp = 1; sp < SP_N; sp++) { marks += p.geo.marks[sp].size(); balls += p.geo.nodes[sp].size(); }
+  for (int sp = 1; sp < SP_N; sp++) {
+    marks += p.geo.marks[sp].size();
+    for (auto& n : p.geo.nodes[sp]) { (n.meet ? meets : spheres)++; largest = std::max(largest, n.r); }
+  }
   for (uint32_t i = 0; i < p.names.size(); i++) ents += p.entity(i);
   char r[32], x[32], ms[32];
   snprintf(r, sizeof r, "%.1f", p.wire ? (double)p.t.bytes / (double)p.wire : 0.0);
@@ -2277,7 +2420,8 @@ std::string summary_json(const Program& p) {
          ",\"documents\":" + std::to_string(p.t.docs) + ",\"parts\":" + std::to_string(p.t.parts) + ",\"statements\":" + std::to_string(p.t.stmts) +
          ",\"complete\":" + (p.t.cut ? "false" : "true") + ",\"facts\":" + std::to_string(p.stored) + ",\"relation_gates\":" + std::to_string(p.rows) +
          ",\"typed_gates\":" + std::to_string(p.stored - p.rows) + ",\"geometry\":" + std::to_string(p.defs.size()) + ",\"derived\":" + std::to_string(p.facts.size() - p.stored) +
-         ",\"facts_after_run\":" + std::to_string(p.facts.size()) + ",\"expansion\":" + x + ",\"run_ms\":" + ms + ",\"balls\":" + std::to_string(balls) + ",\"points\":" + std::to_string(marks) +
+         ",\"facts_after_run\":" + std::to_string(p.facts.size()) + ",\"expansion\":" + x + ",\"run_ms\":" + ms + ",\"spheres\":" + std::to_string(spheres) + ",\"meet_spheres\":" + std::to_string(meets) +
+         ",\"points\":" + std::to_string(marks) + ",\"largest_radius\":" + std::to_string(largest) +
          ",\"placed\":{\"region\":" + std::to_string(st[1]) + ",\"mark\":" + std::to_string(st[2]) + ",\"already\":" + std::to_string(st[3]) + ",\"cycle\":" + std::to_string(st[4]) +
          ",\"too_deep\":" + std::to_string(st[5]) + "},\"conformal_tests\":" + std::to_string(p.tests) + ",\"conformal_failed\":" + std::to_string(p.failed) +
          ",\"conflicts\":" + std::to_string(p.conflicts.size()) +
@@ -2287,14 +2431,22 @@ std::string summary_json(const Program& p) {
          ",\"digest\":\"" + hexs(p.digest) + "\",\"previous\":\"" + hexs(p.prev) + "\"" +
          (p.signer.empty() ? "" : ",\"signer\":\"" + hexs(p.signer) + "\"") + "}";
 }
-// A dyadic coordinate (units of 2^-58) as an exact decimal fraction, for reading.
-std::string coord_str(int64_t v) {
-  char b[64];
-  snprintf(b, sizeof b, "%.17g", std::ldexp((double)v, -58));
-  return b;
+// A sphere's versor, for reading: the translation (twice its radius along its axis, signed by its slot; none in a meet sphere,
+// whose spheres share its center) and the dilation that take its container's sphere onto it (its radius over the container's,
+// in lowest terms); a root's from the origin, by its radius.
+std::string versor_str(const Geo& g, int sp, uint32_t n) {
+  const Geo::Node& x = g.nodes[sp][n];
+  const int64_t r = x.r;
+  std::string o = g.concentric(sp, n) ? std::string("T(0)·D(")
+                                      : std::string("T(") + ((x.slot & 1) ? "-" : "+") + std::to_string(2 * r) + " e" + std::to_string(x.slot >> 1) + ")·D(";
+  if (x.parent == Geo::NONE) return o + std::to_string(r) + ")";
+  const int64_t q = g.nodes[sp][x.parent].r, c = std::gcd(r, q);
+  return o + std::to_string(r / c) + "/" + std::to_string(q / c) + ")";
 }
-// The program as a circuit, for reading: its wires, its gates in the circuit's order (each with the versor it
-// applied when run, or what it is), the gates' geometry, and what running it read off the geometry.
+// The program as a circuit, for reading: its wires, the gates' geometry, the spheres and points running it built (each with
+// the versor that placed it: SPHERE an own sphere, MEET a meet sphere and the own sphere it is around, POINT a mark; s<n>
+// numbers a space's spheres), its gates in the circuit's order (each with what it placed when run, or what it is), and what
+// running it read off the geometry.
 std::string disasm(const Program& p) {
   std::string o = "; synaptic-sketch (format " + std::to_string(kVersion) + "): " + std::to_string(p.wire) + " bytes for " + std::to_string(p.t.bytes) + " bytes of text in " +
                   std::to_string(p.t.docs) + " documents, " + std::to_string(p.t.parts) + " parts, " + std::to_string(p.t.stmts) + " statements\n";
@@ -2315,27 +2467,33 @@ std::string disasm(const Program& p) {
     o += "\n";
   }
   for (size_t i = 0; i < p.defs.size(); i++) o += "GEOMETRY g" + std::to_string(i) + " " + def_str(p.defs[i]) + "\n";
-  // the versor each gate applied: which ball or point it made, where (the first; a gate makes one in every ball of its object)
-  std::unordered_map<uint32_t, std::string> versor;
-  std::unordered_map<uint32_t, uint32_t> more;
+  // every sphere and point, and what each gate placed
+  std::unordered_map<uint32_t, std::string> placed;
   for (int sp = 1; sp < SP_N; sp++) {
     const char* spn = sp == SP_PLACE ? "PLACE" : "KIND";
-    for (uint32_t n = 0; n < p.geo.nodes[sp].size(); n++) {
-      const Geo::Node& x = p.geo.nodes[sp][n];
+    const Geo& g = p.geo;
+    for (uint32_t n = 0; n < g.nodes[sp].size(); n++) {
+      const Geo::Node& x = g.nodes[sp][n];
+      o += std::string(x.meet ? "MEET " : "SPHERE ") + spn + " s" + std::to_string(n) + " e" + std::to_string(x.ent) + " radius " + std::to_string(x.r);
+      if (x.parent != Geo::NONE) o += " in s" + std::to_string(x.parent);
+      o += " " + versor_str(g, sp, n);
+      if (x.meet) o += " around e" + std::to_string(x.around);
+      if (x.gate != Geo::NONE) o += " by f" + std::to_string(x.gate);
+      o += "\n";
       if (x.gate == Geo::NONE) continue;
-      if (versor.count(x.gate)) { more[x.gate]++; continue; }
-      const int l = p.geo.level(sp, n);
-      versor[x.gate] = std::string("  ") + spn + " ball: T(" + ((x.slot & 1) ? "-" : "+") + coord_str(Geo::offset(l)) + " e" + std::to_string(x.slot >> 1) + ")·D(1/4) of e" +
-                       std::to_string(p.geo.nodes[sp][x.parent].ent) + "'s ball, radius " + coord_str(Geo::radius(l));
+      std::string& d = placed[x.gate];
+      d += d.empty() ? std::string("  ") + spn + " " : "; ";
+      d += x.meet ? "meet sphere s" + std::to_string(n) + " of e" + std::to_string(x.ent) + " around e" + std::to_string(x.around)
+                  : "sphere s" + std::to_string(n) + ": " + versor_str(g, sp, n) + " in e" + std::to_string(g.nodes[sp][x.parent].ent) + "'s " +
+                        (g.nodes[sp][x.parent].meet ? "meet " : "") + "sphere s" + std::to_string(x.parent) + ", radius " + std::to_string(x.r);
     }
-    for (const Geo::Mark& m : p.geo.marks[sp]) {
-      if (versor.count(m.gate)) { more[m.gate]++; continue; }
-      const int l = p.geo.level(sp, m.node) + 1;
-      versor[m.gate] = std::string("  ") + spn + " point: T(" + ((m.slot & 1) ? "-" : "+") + coord_str(Geo::offset(l)) + " e" + std::to_string(m.slot >> 1) + ") in e" +
-                       std::to_string(p.geo.nodes[sp][m.node].ent) + "'s ball" + (m.hedged ? " (hedged)" : "");
+    for (const Geo::Mark& m : g.marks[sp]) {
+      const std::string t = std::string("T(") + ((m.slot & 1) ? "-" : "+") + "1 e" + std::to_string(m.slot >> 1) + ")";
+      o += std::string("POINT ") + spn + " e" + std::to_string(m.ent) + " in s" + std::to_string(m.node) + " " + t + " by f" + std::to_string(m.gate) + (m.hedged ? " hedged" : "") + "\n";
+      placed[m.gate] = std::string("  ") + spn + " point: " + t + " in e" + std::to_string(g.nodes[sp][m.node].ent) + "'s sphere s" + std::to_string(m.node) +
+                       (m.hedged ? " (hedged)" : "");
     }
   }
-  for (auto& kv : more) versor[kv.first] += " (and " + std::to_string(kv.second) + " more: one in every ball of its object)";
   for (size_t i = 0; i < p.facts.size(); i++) {
     const PFact& f = p.facts[i];
     if (f.derived) {
@@ -2350,8 +2508,8 @@ std::string disasm(const Program& p) {
       const uint8_t fl = row_flags(f.s);
       if (fl & 1) o += " not";
       if (fl & 2) o += " may";
-      auto v = versor.find((uint32_t)i);
-      if (v != versor.end()) o += v->second;
+      auto v = placed.find((uint32_t)i);
+      if (v != placed.end()) o += v->second;
       else if (i < p.placed.size() && p.placed[i] >= Geo::G_SAME) o += std::string("  ") + kStatus[p.placed[i] % 6];
     } else {
       o += "CIRCUIT f" + std::to_string(i) + " " + kSecs[f.s.sec & 3] + " blade";
