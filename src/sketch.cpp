@@ -1449,9 +1449,16 @@ struct Program {
   uint64_t tests = 0, failed = 0;
   double run_ms = 0;
   std::unordered_map<std::string, uint32_t> by_id;  // entity id (canonical, from its name) -> index
+  std::unordered_map<std::string, uint32_t> spelled;  // a name whose canonical id another name holds ("dog" beside "DOG") -> index
   std::vector<std::vector<uint32_t>> facts_of;      // name -> facts naming it as an entity, a relation's end or an actor
   std::unordered_map<uint64_t, uint32_t> by_key;    // fact identity -> index
   bool entity(uint32_t i) const { return i < types.size() && types[i] >= T_ENTITY; }
+  // the wire a name asked for names (see index()), or UINT32_MAX
+  uint32_t wire_of(const std::string& name) const {
+    if (const auto it = spelled.find(name); it != spelled.end()) return it->second;
+    const auto it = by_id.find(canon_id(name));
+    return it == by_id.end() ? UINT32_MAX : it->second;
+  }
   std::string type_of(uint32_t i) const {
     if (!entity(i)) return types[i] == T_STANDARD ? "standard" : "label";
     // "entity": one individual, nothing more said of what it is; "kind": a kind of thing
@@ -1459,11 +1466,16 @@ struct Program {
   }
   uint64_t name_key_of(uint32_t i) const { return name_key(names[i], types[i]); }
   void index() {
-    by_id.clear(); by_key.clear();
+    by_id.clear(); by_key.clear(); spelled.clear();
     facts_of.assign(names.size(), {});
-    // a name asked for is the individual's, else the kind's of the same words
+    // a name asked for is the wire spelled exactly so; else the individual's, else the kind's of the same words
     for (uint32_t i = 0; i < names.size(); i++) if (entity(i) && types[i] != kind_type()) by_id.emplace(canon_id(names[i]), i);
     for (uint32_t i = 0; i < names.size(); i++) if (types[i] == kind_type()) by_id.emplace(canon_id(names[i]), i);
+    for (uint32_t i = 0; i < names.size(); i++) {
+      if (!entity(i) && types[i] != kind_type()) continue;
+      const auto it = by_id.find(canon_id(names[i]));
+      if (it != by_id.end() && it->second != i && names[it->second] != names[i]) spelled.emplace(names[i], i);
+    }
     for (uint32_t f = 0; f < facts.size(); f++) {
       std::vector<uint32_t> es(facts[f].s.ents);
       for (auto& r : facts[f].s.r) { es.push_back(r.s); es.push_back(r.o); }
@@ -3370,9 +3382,8 @@ std::string names_json(const Program& p, const std::vector<uint32_t>& es) {
 // first), what lies in its spheres, the concepts its scope crosses, its own sphere's radius (its scope), and the entities its
 // gates connect it to (in the order they first do).
 std::string ask(const Program& p, const std::string& name, size_t limit) {
-  auto it = p.by_id.find(canon_id(name));
-  if (it == p.by_id.end()) return "{\"entity\":" + jquote(name) + ",\"found\":false,\"facts\":[],\"related\":[]}";
-  const uint32_t e = it->second;
+  const uint32_t e = p.wire_of(name);
+  if (e == UINT32_MAX) return "{\"entity\":" + jquote(name) + ",\"found\":false,\"facts\":[],\"related\":[]}";
   std::string facts;
   size_t stated = 0, derived = 0;
   for (uint32_t f : p.facts_of[e]) {
@@ -3420,9 +3431,8 @@ std::string ask(const Program& p, const std::string& name, size_t limit) {
 // with the fewest steps, then the shortest sum, then the lowest name, joins them. Neither the order of the facts nor the
 // threads change the chain.
 std::string path(const Program& p, const std::string& a, const std::string& b) {
-  auto ia = p.by_id.find(canon_id(a)), ib = p.by_id.find(canon_id(b));
-  if (ia == p.by_id.end() || ib == p.by_id.end()) return "{\"from\":" + jquote(a) + ",\"to\":" + jquote(b) + ",\"found\":false,\"facts\":[]}";
-  const uint32_t A = ia->second, B = ib->second;
+  const uint32_t A = p.wire_of(a), B = p.wire_of(b);
+  if (A == UINT32_MAX || B == UINT32_MAX) return "{\"from\":" + jquote(a) + ",\"to\":" + jquote(b) + ",\"found\":false,\"facts\":[]}";
   const size_t N = p.names.size();
   auto none = [&](const std::string& why) {
     return "{\"from\":" + jquote(p.names[A]) + ",\"to\":" + jquote(p.names[B]) + ",\"found\":false" + why + ",\"facts\":[]}";

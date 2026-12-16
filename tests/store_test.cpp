@@ -651,7 +651,7 @@ TEST("spec: grammar is not meaning: the same facts in other words, voice, number
   rm(d);
 }
 
-TEST("spec: a name names one individual or a kind of thing, never both; what is said of one particular thing the text does not name (\"the city\") is not said of the kind; a kind lies within a kind, an individual is one of its kind") {
+TEST("spec: a name names one individual or a kind of thing, never both; what is said of one particular thing the text does not name (\"the city\") is not said of the kind; a kind lies within a kind, an individual is one of its kind; a name asked for is the wire spelled exactly so (\"apple\" the kind, \"Apple\" the company), and spelled neither way the individual's") {
   const std::string d = tmp("meaning-kinds-");
   OK(open(d), err());
   OK(!is_err(put("kinds", "Mumbai is a city in India.\nA city is a settlement.\nThe city was an important trading centre.\n"
@@ -679,7 +679,16 @@ TEST("spec: a name names one individual or a kind of thing, never both; what is 
   OK(fs.find("trading centre") == std::string::npos && fs.find("pandemonium") == std::string::npos, fs);
   const J mu = ask("Mumbai");
   OK(S(mu, "type") != "kind", js(mu));
-  OK(S(ask("apple"), "type") != "kind", js(ask("apple")));  // a name asked for is the individual's first, then the kind's
+  // a name asked for is the wire spelled exactly so; spelled neither way, the individual's first, then the kind's
+  const J ak = ask("apple"), aa = ask("Apple"), au = ask("APPLE");
+  EQS(S(ak, "entity"), "apple", js(ak));
+  EQS(S(ak, "type"), "kind", js(ak));
+  OK(js(ak).find("apple is_a food") != std::string::npos, js(ak));
+  EQS(S(aa, "entity"), "Apple", js(aa));
+  OK(S(aa, "type") != "kind" && js(aa).find("Tim Cook") != std::string::npos && js(aa).find("is_a fruit") == std::string::npos, js(aa));
+  EQS(S(au, "entity"), "Apple", js(au));
+  const uint32_t wk = p.wire_of("apple"), wi = p.wire_of("Apple");
+  OK(wk != wi && p.type_of(wk) == "kind" && p.type_of(wi) != "kind", fs);
   printf("# kinds: %zu facts; Apple and apple two wires; no fact of \"the city\" or \"the meeting\"\n", facts.size());
   close();
   rm(d);
