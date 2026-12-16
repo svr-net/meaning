@@ -716,6 +716,45 @@ TEST("spec: a figure with no word that marks it names no kind: a genus that says
   rm(d);
 }
 
+TEST("spec: what is said of some of a kind's things, or of a role they play, names no kind of the kind, so no chain runs through it: its things in the past (\"Participants were teachers\"), under a condition (\"if so determined\"), the plural said to be one thing (\"Jobs are a red herring\"), \"the new Y\", a role or a judgment (\"leaders\", \"customers\", \"consumers\"), a stage alone (\"Adults are tiny insects\"), \"practically every\", a graded example; a verb's phrase is no kind (\"summarized using\", \"are issued\", \"are aware teenagers change\"), nor a thing \"in itself\", nor a word in \"-less\"; a word that looks plural before a verb in the singular is one thing, as written (\"Mechanics is a science\"); literal kinds stay, in the past and with \"when\" too") {
+  const std::string d = tmp("meaning-some-of-");
+  OK(open(d), err());
+  OK(!is_err(put("some of a kind",
+                 "Participants were teachers recruited from local schools.\nA chemical is an eye irritant if so determined under the procedure.\n"
+                 "Hormones are chemicals.\nCortisol is a hormone.\nAll variables were summarized using frequency distributions.\n"
+                 "Companies are issued quotas.\nTeachers are aware teenagers change their minds.\nEach component is a complex system in itself.\n"
+                 "Jobs are a red herring.\nExperts are the new high priests.\nTeachers are leaders.\nSoldiers are occasional customers.\n"
+                 "Crops are voracious consumers.\nWheat is a crop.\nAdults are tiny insects with yellowish bodies.\n"
+                 "Practically every town is a school district and may raise money by taxation.\nA prophet is an example of a good human being.\n"
+                 "Anger is a healthy emotion when properly channeled.\nNectarines are a low-calorie fruit.\nA tithe was a political tax.\n"
+                 "Cations are positively charged ions.\nMyoglobin is a protein present in muscle.\nEnzymes are proteins.\n"
+                 "Liberal democracy is not simply a political system.\nA moth is an insect.\nMechanics is a science concerned with forces.\n"
+                 "Scabies is a skin infection.\nChlorpyrifos is an insecticide.\nA sentence is a sequence-less, part-less unity.\n"
+                 "We read of participant, chemical, hormone, cortisol, variable, company, teacher, component, job, expert, soldier, crop, wheat, "
+                 "adult, town, prophet, anger, nectarine, tithe, cation, myoglobin, enzyme, democracy, moth, mechanics, scabies, chlorpyrifos and sentence.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs;
+  for (size_t i = 0; i < p.facts.size(); i++) fs += std::string(i < p.stored ? "" : "derived: ") + sk::fact_text(p, p.facts[i]) + "; ";
+  const std::string lf = lower(fs);
+  // said of some of the kind's things, or a role: no kind of the subject, stored or derived, and no chain through it
+  for (const char* z : {"participant is_a", "eye irritant", "variable is_a", "company is_a", "teacher is_a", "component is_a", "job is_a",
+                        "expert is_a", "soldier is_a", "consumer", "adult is_a", "town is_a", "prophet is_a", "wheat is_a voracious",
+                        "mechanic is_a", "scaby", "chlorpyrifo is_a", "sentence is_a", "-less"})
+    OK(lf.find(z) == std::string::npos, z + (" | " + fs));
+  // the literal kinds, and the chain through them
+  for (const char* z : {"hormone is_a chemical", "cortisol is_a hormone", "derived: claim (observed): cortisol is_a chemical", "wheat is_a crop",
+                        "anger is_a healthy emotion", "nectarine is_a low-calorie fruit", "tithe is_a political tax", "cation is_a",
+                        "myoglobin is_a protein", "enzyme is_a protein", "liberal democracy is_a political system", "moth is_a insect",
+                        "mechanics is_a science", "scabies is_a skin infection", "chlorpyrifos is_a insecticide"})
+    OK(lf.find(z) != std::string::npos, z + (" | " + fs));
+  printf("# some of a kind: %zu facts (%zu stored); no kind through what is said of some of a kind's things, the literal kinds kept\n",
+         p.facts.size(), (size_t)p.stored);
+  close();
+  rm(d);
+}
+
 TEST("store: meaning runs every way: an entity lies in every container it is stated in, along every path; each gate reads from both its ends; the same sentences in another order give the same program, and its gates in any order run to the same facts") {
   const std::string d = tmp("meaning-paths-");
   OK(open(d), err());

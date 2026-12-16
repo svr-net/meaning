@@ -751,7 +751,11 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   while (k < end && (ts[k].t == T_DET || (ts[k].t == T_ADV && !(ts[k].cap && k > 0)))) { if (ts[k].t == T_DET && np.det.empty()) np.det = ts[k].lo; k++; }
   if (k < end && ts[k].t == T_PRON) { np.a = i; np.b = k + 1; np.pron = true; np.name = ts[k].lo; return np; }
   const int first = k;
-  for (int x = i; x < first; x++) if (ts[x].lo == "other" || ts[x].lo == "another" || kLex.qual.count(ts[x].lo)) np.lead_qual = true;
+  // "every other language", "such languages"; "practically every town", "almost all cells": not all of the kind
+  for (int x = i; x < first; x++)
+    if (ts[x].lo == "other" || ts[x].lo == "another" || kLex.qual.count(ts[x].lo) || ts[x].lo == "practically" || ts[x].lo == "almost" ||
+        ts[x].lo == "nearly" || ts[x].lo == "virtually")
+      np.lead_qual = true;
   int last = -1;
   while (k < end) {
     const Tok& t = ts[k];
@@ -851,7 +855,8 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
     np.ambiguous = unknown_first && ws.size() == 1 && np.det.empty() && !np.plural;
     if (np.ambiguous) np.as_written = ts[np.b - 1].w;
     np.adjlike = adj_like(np.head);
-    np.adj = adjectives().count(np.head) > 0;
+    // "a sequence-less, part-less unity": a word in "-less" is an adjective cut from its noun, never a noun
+    np.adj = adjectives().count(np.head) > 0 || (np.head.size() > 6 && np.head.compare(np.head.size() - 4, 4, "less") == 0);
     np.vague = kLex.vague.count(np.head) > 0 || weak_heads().count(np.head) > 0 || np.head.size() < 2 || np.adj;
   }
   return np;
@@ -1167,6 +1172,20 @@ class Reader {
   void clause(const std::vector<Tok>& ts, int i, int end, int32_t when) {
     NP snp = noun_phrase(ts, i, end);
     if (snp.a < 0) return;
+    // a word that looks plural before a verb in the singular names one thing, as written: "Mechanics is a science",
+    // "Chlorpyrifos is an insecticide", "Facilities is a tough job" ("mechanics", not "mechanic")
+    if (snp.ntype == N_CONCEPT && snp.plural && !snp.pron && snp.b < end) {
+      int v = snp.b;
+      if (v + 1 < end && ts[v].t == T_ADV) v++;
+      const std::string& vw = ts[v].lo;
+      if (vw == "is" || vw == "was" || vw == "has" || vw == "does") {
+        const std::string w = ts[snp.b - 1].lo;
+        const size_t sp = snp.name.rfind(' ');
+        snp.name = (sp == std::string::npos ? std::string() : snp.name.substr(0, sp + 1)) + w;
+        snp.head = w;
+        snp.plural = false;
+      }
+    }
     int k = snp.b;
     // "The capital of France is Paris": the subject's "of Y"
     NP of_np;
@@ -1286,6 +1305,30 @@ class Reader {
   // - of a kind named as countable things ("A play", "Dogs", "The heart"): a genus named by a mass noun of the mind's or
   //   life's states ("a life", "a joy", "a love") is one such thing likened to them: "A play ... is a life lived in an
   //   evening" (see abstract_mass)
+  // - Y is no noun phrase but a verb's: a word that takes an object inside it ("were summarized using frequency
+  //   distributions", "were stained using standard techniques"), a participle that takes two ("Companies are issued
+  //   quotas"), or an adjective that takes a clause ("Teachers were aware teenagers change their minds")
+  // - "in itself", "in themselves" after Y: "Each component is a complex system in itself", "a house is a whole wood in
+  //   itself": S seen as if it were one, apart from the rest
+  // - of a kind, what the sentence says of some of its things, or of them under a condition, not of the kind:
+  //   - its things in the past: "Participants were teachers recruited from ...", "Farmers were important rail customers
+  //     until the 1960s", "Earlier devices ... were passive cones": the things of the kind the text speaks of, at a time
+  //     ("Dinosaurs were reptiles" too: the sentence does not say whether it speaks of the kind or of some of its things).
+  //     In the singular the past may define the kind as it was ("A tithe was a political tax", "Cinnamon was one of the
+  //     first spices to be traded"), and is read as the kind
+  //   - under a condition: "A chemical is an eye irritant if so determined under ...", "is a skin irritant if, when tested
+  //     ...": what makes some chemicals irritants, not what chemicals are ("Anger is a healthy emotion when properly
+  //     channeled": "when" grades the kind's word, the kind stays)
+  //   - the plural said to be one thing: "Jobs are a red herring", "Games are a welcome break", "Models are a powerful
+  //     lens": the things together, or the talk of them, likened to one Y. A genus named as a mass may be said so of a
+  //     plural ("Nectarines are a low-calorie fruit", "Magpies are a protected native species": see mass_genus), and "a
+  //     type of", "a class of" are read before ("Polyphenols are a type of phytochemical")
+  //   - "the new Y": "Experts are the new high priests": a likeness to what Y was
+  //   - a role a kind of thing plays toward others, or a judgment of it (role_person): "Teachers are leaders", "Teachers
+  //     are reformers", "Soldiers are occasional customers", "Poets are fools", "Crops are voracious consumers": what the
+  //     things are to someone, and of some of them; of one thing it is that thing's ("Mandela was a leader")
+  //   - a stage or sex alone (stage_word): "Adults are tiny insects", "Females are batch spawners": the stage of the kind
+  //     the text speaks of
   // These are classes of words, read from the words alone: the reader counts nothing.
   static bool role_head(const std::string& h) {
     static const std::unordered_set<std::string> s = {
@@ -1421,9 +1464,46 @@ class Reader {
     for (int x = std::max(snp.first, snp.a); x < snp.b; x++) {
       const std::string& w = ts[x].w;
       for (size_t c = 1; c < w.size(); c++) if (isupper((unsigned char)w[c])) return true;
-      if (ts[x].cap && t_caps && t_caps->upper.count(ts[x].lo) && name_genus(genus)) return true;
+      // a word a genus names masses by is the kind's word, written capitalized in a title: "Religion is a teacher"
+      if (ts[x].cap && t_caps && t_caps->upper.count(ts[x].lo) && name_genus(genus) && !mass_genus(ts[x].lo) && !mass_genus(singular(ts[x].lo)))
+        return true;
     }
     return false;
+  }
+  // What things of a kind are toward someone or something, or a judgment of them, never their kind: roles in others'
+  // affairs ("leader", "customer", "partner", "victim"), and words that praise or blame ("fool", "hero", "villain").
+  static bool role_person(const std::string& h) {
+    static const std::unordered_set<std::string> s = {
+        "leader", "follower", "reformer", "facilitator", "enabler", "customer", "client", "user", "buyer", "seller", "patron",
+        "sponsor", "partner", "ally", "enemy", "foe", "rival", "competitor", "friend", "neighbor", "neighbour", "guest", "host",
+        "victim", "beneficiary", "recipient", "advocate", "champion", "defender", "servant", "slave", "master", "guardian",
+        "steward", "keeper", "gatekeeper", "caretaker", "provider", "contributor", "participant", "stakeholder", "learner",
+        "pioneer", "forerunner", "pawn", "puppet", "ambassador", "witness", "spectator", "bystander", "target", "culprit",
+        "accomplice", "fool", "idiot", "genius", "hero", "heroine", "villain", "coward", "sinner", "outsider", "stranger",
+        "newcomer", "role player", "consumer"};
+    return s.count(h) > 0;
+  }
+  // A stage or sex of a living thing: alone as a subject it is the stage of the kind the text speaks of ("Adults are tiny
+  // insects", "Females are batch spawners", "The larva is an established model system"), not a kind of its own.
+  static bool stage_word(const std::string& h) {
+    static const std::unordered_set<std::string> s = {"adult", "larva", "larvae", "nymph", "pupa", "pupae", "imago", "juvenile",
+                                                      "male", "female", "hatchling", "fledgling", "instar"};
+    return s.count(h) > 0;
+  }
+  // The first word of a phrase that is a verb's, not a noun's: an adjective that takes a clause ("aware teenagers change
+  // their minds"), or a participle that takes two objects ("are issued quotas", "were given land").
+  static bool clause_word(const std::string& w) {
+    static const std::unordered_set<std::string> s = {
+        "aware", "unaware", "sure", "unsure", "convinced", "afraid", "glad", "confident", "eager", "unable", "likely", "unlikely",
+        "issued", "given", "granted", "awarded", "offered", "assigned", "allotted", "allocated", "sent", "shown", "told", "taught",
+        "promised", "denied", "handed", "lent", "afforded"};
+    return s.count(w) > 0;
+  }
+  // A word inside a phrase that takes an object of its own: the phrase is a verb's ("summarized using frequency
+  // distributions"), not a kind's name.
+  static bool takes_object(const std::string& w) {
+    return w == "using" || w == "utilizing" || w == "utilising" || w == "including" || w == "involving" || w == "requiring" ||
+           w == "following";
   }
   // Mass nouns of the mind's and life's states, which "a" makes one such thing likened to it ("a life lived in an evening").
   static bool abstract_mass(const std::string& h) {
@@ -1432,9 +1512,16 @@ class Reader {
                                                       "grace", "glory", "misery", "sorrow", "suffering", "chaos", "harmony", "magic"};
     return s.count(h) > 0;
   }
+  // Words that grade a kind's name: its worth, not its kind ("the great school", "the best teacher", "a key component").
+  static bool grading(const std::string& w) {
+    static const std::unordered_set<std::string> s = {"great", "greater", "greatest", "best", "finest", "good", "better", "bad",
+                                                      "worse", "worst", "key", "ultimate", "supreme", "true", "real", "perfect",
+                                                      "ideal"};
+    return s.count(w) > 0;
+  }
   // [from, end): the words after the verb; k: the word after Y; one_of: "one of the Ys"; snp: the subject as written.
   static bool says_no_kind(const std::vector<Tok>& ts, const NP& o, const NP& snp, const Arg& s, int from, int k, int end, bool future,
-                           bool one_of) {
+                           bool one_of, bool past = false) {
     static const std::unordered_set<std::string> stance = {
         "essentially", "basically", "fundamentally", "ultimately", "really", "truly", "indeed", "effectively", "virtually",
         "practically", "literally", "metaphorically", "figuratively", "symbolically", "arguably", "almost", "nearly", "quasi",
@@ -1444,9 +1531,6 @@ class Reader {
     static const std::unordered_set<std::string> sign = {
         "metaphor", "symbol", "emblem", "allegory", "simile", "metonym", "metonymy", "synecdoche", "euphemism", "personification",
         "embodiment", "epitome", "byword", "synonym", "microcosm", "analogy", "testament", "caricature", "parody"};
-    static const std::unordered_set<std::string> grade = {"great", "greater", "greatest", "best", "finest", "good", "better", "bad",
-                                                          "worse", "worst", "key", "ultimate", "supreme", "true", "real", "perfect",
-                                                          "ideal"};
     static const std::unordered_set<std::string> toward = {"for", "to", "into", "against", "toward", "towards"};
     if (future) return true;
     if (sign.count(o.head) || sign.count(singular(o.head))) return true;
@@ -1454,10 +1538,14 @@ class Reader {
     if ((at(k, "in") && (at(k + 1, "microcosm") || at(k + 1, "miniature") || at(k + 1, "disguise") || at(k + 1, "essence") ||
                          at(k + 1, "effect") || at(k + 1, "spirit") || (at(k + 1, "the") && at(k + 2, "making")) ||
                          ((at(k + 1, "a") || at(k + 1, "some")) && (at(k + 2, "sense") || at(k + 2, "way") || at(k + 2, "ways"))))) ||
-        (at(k, "at") && at(k + 1, "heart")) || (at(k, "so") && at(k + 1, "to") && at(k + 2, "speak")) || (at(k, "of") && at(k + 1, "sorts")))
+        (at(k, "at") && at(k + 1, "heart")) || (at(k, "so") && at(k + 1, "to") && at(k + 2, "speak")) || (at(k, "of") && at(k + 1, "sorts")) ||
+        (at(k, "in") && (at(k + 1, "itself") || at(k + 1, "themselves") || at(k + 1, "himself") || at(k + 1, "herself"))))
       return true;
     const std::string oh = singular(o.head);
     if (role_head(o.head) || role_head(oh)) return true;
+    // a verb's phrase, not a noun's: "were summarized using ...", "are issued quotas", "were aware teenagers change ..."
+    if (o.first >= 0 && clause_word(ts[o.first].lo)) return true;
+    for (int x = std::max(o.first, 0); x < o.b; x++) if (takes_object(ts[x].lo)) return true;
     // a sentence's first word the text writes nowhere else is read as one thing of Y's kind (see emit): an individual
     if (!s.kind_name || s.ambiguous) return false;
     if (snp.ntype == N_CONCEPT && !snp.pron) {
@@ -1466,12 +1554,25 @@ class Reader {
       }
       else if (!o.plural && abstract_mass(o.head)) return true;
     }
+    // of some of the kind's things, at a time or under a condition, or of the things as one (see above)
+    if (past && snp.plural) return true;
+    {
+      bool stage = snp.b > snp.a;
+      for (int x = std::max(snp.first, snp.a); x < snp.b; x++) stage = stage && stage_word(singular(ts[x].lo));
+      if (stage) return true;
+    }
+    if (at(k, "if") || at(k, "unless") || (k < end && ts[k].w == "," && (at(k + 1, "if") || at(k + 1, "unless")))) return true;
+    if (from > 0 && (ts[from - 1].lo == "are" || ts[from - 1].lo == "were") && !o.plural && !one_of && (o.det == "a" || o.det == "an") &&
+        !mass_genus(o.head) && !mass_genus(oh))
+      return true;
+    if (o.det == "the" && o.first >= 0 && ts[o.first].lo == "new" && !ts[o.first].cap) return true;
+    if (role_person(oh) || role_person(o.name)) return true;
     if (o.det == "a" || o.det == "an")
       for (int x = o.first; x < o.b; x++) if (ordinal.count(ts[x].lo)) return true;
     for (int x = from; x < o.first; x++)
       if (stance.count(ts[x].lo) && !(x + 1 == o.first && o.words > 1)) return true;
     if (!one_of)
-      for (int x = std::max(from, o.a); x < o.b; x++) if (grade.count(ts[x].lo)) return true;
+      for (int x = std::max(from, o.a); x < o.b; x++) if (grading(ts[x].lo)) return true;
     if (k + 1 < end && toward.count(ts[k].lo) && ts[k + 1].t != T_WH) {
       const Tok& n = ts[k + 1];
       // "to" before a bare word is as often an infinitive the lexicon has no verb for ("a technique to relieve pain"): a
@@ -1553,6 +1654,14 @@ class Reader {
         // "a type of Y", "a part of Y": the relation the noun names ("a type of" and "is a" state the same is_a)
         for (auto& y : ys) {
           if (!good_object(ts, y, end)) continue;
+          // of a kind, a word that grades either noun: "Prophets are the best examples of all human beings", "A public
+          // library is an example of true socialism": its worth, not its kind
+          if (nr->second->rel == R_IS_A && s.kind_name && !s.ambiguous) {
+            bool graded = false;
+            for (int x = std::max(o.a, 0); x < o.b; x++) graded = graded || grading(ts[x].lo);
+            for (int x = std::max(y.a, 0); x < y.b; x++) graded = graded || grading(ts[x].lo);
+            if (graded) continue;
+          }
           if (nr->second->rev) emit(name_arg(y), nr->second->rel, s, neg, hedged, when);
           else emit(s, nr->second->rel, name_arg(y), neg, hedged, when);
         }
@@ -1561,6 +1670,8 @@ class Reader {
     }
     if (!kind_complement(o, snp, one_of)) return;
     if (k + 1 < end && (ts[k].lo == "and" || ts[k].lo == "or") && ts[k + 1].t == T_WORD && !ts[k + 1].cap) return;
+    // "a deliberate but simplified representation": the phrase goes on past "but", so Y was an adjective
+    if (k + 1 < end && (ts[k].lo == "but" || ts[k].lo == "yet") && ts[k + 1].t == T_WORD && !ts[k + 1].cap && !(k + 2 < end && ts[k + 2].t == T_PUNCT)) return;
     if (snp.ntype == N_CONCEPT && o.head == snp.head) return;  // "prices are net prices": a narrowing, not a kind
     if (snp.ntype == N_CONCEPT && snp.plural != o.plural && !one_of && !(o.det == "a" || o.det == "an")) return;
     // "Plants are complex organisms", "Laws are vehicles": said of a kind, but as often a figure of speech as a taxonomy
@@ -1573,7 +1684,9 @@ class Reader {
     if (o.det.empty() && o.words > 1 && !ts[o.first].cap && ts[o.first].lo.size() > 4 && ts[o.first].lo.compare(ts[o.first].lo.size() - 3, 3, "ing") == 0 &&
         !participle_adjective(ts[o.first].lo))
       return;
-    if (says_no_kind(ts, o, snp, s, r, k, end, future, one_of)) return;
+    // "was", "were": what things of the kind were, at a time (r - 1 is the copula)
+    const bool past = r > 0 && (ts[r - 1].lo == "was" || ts[r - 1].lo == "were");
+    if (says_no_kind(ts, o, snp, s, r, k, end, future, one_of, past)) return;
     // "Exceptions were mothers’ use of food": the owners of what is named ("mothers’"), not the thing
     if (k + 1 < end && (ts[k].w == "'" || ts[k].w == "\xE2\x80\x99") && ts[k + 1].t == T_WORD) return;
     if (neg && !denies_kind(ts, o, r, q, end)) return;
