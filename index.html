@@ -84,7 +84,7 @@ footer{color:var(--soft);font-size:14px}
 <header class="top"><div class="bar">
 <a class="brand" href="#top">Meaning</a><span id="version" class="ver" title="Release">v…</span><a id="build" class="ver" hidden target="_blank" rel="noopener"></a>
 <div id="status">Loading the engine…</div>
-<nav class="toc" aria-label="Sections"><a href="#path">Path</a><a href="#example">Example</a><a href="#reader">Reading</a><a href="#wires">Wires</a><a href="#gates">Gates</a><a href="#geometry">Geometry</a><a href="#run">Running</a><a href="#overlap">Overlap</a><a href="#conflicts">Conflicts</a><a href="#file">File</a><a href="#budget">1/1000</a><a href="#store">Store</a><a href="#reads">Reads</a><a href="#try">Try it</a><a href="#wrong">Limits</a></nav>
+<nav class="toc" aria-label="Sections"><a href="#path">Path</a><a href="#example">Example</a><a href="#reader">Reading</a><a href="#wires">Wires</a><a href="#gates">Gates</a><a href="#geometry">Geometry</a><a href="#run">Running</a><a href="#overlap">Overlap</a><a href="#flats">Flats</a><a href="#conflicts">Conflicts</a><a href="#file">File</a><a href="#budget">1/1000</a><a href="#store">Store</a><a href="#reads">Reads</a><a href="#try">Try it</a><a href="#wrong">Limits</a></nav>
 </div></header>
 
 <section class="band" id="top">
@@ -95,11 +95,11 @@ footer{color:var(--soft);font-size:14px}
 <p class="lede">The program keeps no text. Each thing the text names becomes a <b>wire</b>. Each fact the text states between two things becomes a <b>gate</b> on their two wires. Each gate is a fixed map in conformal geometry that puts one thing's sphere inside another's. A sphere is as large as what it holds. Running the program nests the spheres, and every fact the nesting implies is read off it.</p>
 <p>Everything marked <span class="live" style="display:inline;margin:0;padding:0 0 0 8px"><b>live</b></span> on this page is computed now, in your browser, by the C++ engine compiled to WebAssembly: the same code that builds and reads the store. The measured figures for large corpora say what they were measured on.</p>
 <div class="fig" id="hero-figs">
-<div><b>1/1002.2</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,074,984-byte program</span></div>
-<div><b>95,990</b><span>gates stored at 1 GiB</span></div>
-<div><b>118,648</b><span>more facts read when it runs: off the geometry, by name, of some of a concept</span></div>
+<div><b>1/1000.7</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,076,668-byte program</span></div>
+<div><b>95,582</b><span>gates stored at 1 GiB</span></div>
+<div><b>147,122</b><span>more facts read when it runs: off the geometry, by name, of some of a concept, of what is done to some of one, and denials off flats</span></div>
 </div>
-<p class="sub" id="hero-note">Measured with format 13 (this release: the synaptic walk, overlap and the least concepts) on 1 GiB of FineWeb-Edu. See <a href="#budget">the budget</a>.</p>
+<p class="sub" id="hero-note">Measured with format 13 (this release: relations read off the geometry, not off rules: the other end of a gate, flats and a space of names) on 1 GiB of FineWeb-Edu. See <a href="#budget">the budget</a>.</p>
 </div>
 <figure>
 <div id="hero-kind"><svg viewBox="0 0 900 300"><text x="450" y="150" text-anchor="middle" class="s">the engine draws the example's KIND space here once it has loaded</text></svg></div>
@@ -158,8 +158,11 @@ footer{color:var(--soft);font-size:14px}
 <div><b><a href="#geometry">Containment test</a></b><em>the conformal inner product</em><p>2 s<sub>a</sub>·s<sub>b</sub> = r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|² ≥ 2 r<sub>a</sub>r<sub>b</sub>, with r<sub>a</sub> ≤ r<sub>b</sub>. It holds or it does not. There is no probability and no threshold. The same product says how any two spheres meet: κ = 2s<sub>a</sub>·s<sub>b</sub> / 2r<sub>a</sub>r<sub>b</sub> ≥ 1 one in the other, −1 &lt; κ &lt; 1 crossing, κ = −1 touching, κ &lt; −1 apart.</p></div>
 <div><b><a href="#overlap">Synaptic walk</a></b><em>run_program</em><p>Every wire an actor, every reference (a placed gate, a name, a relation) a synapse read from both ends, its length the relative geodesic distance of the two scopes, ln(ρ<sub>outer</sub>/ρ<sub>inner</sub>). All actors pull at once, round after round, on every core, until nothing changes. Where two ways reach the same thing: the certain, then the shorter, then the gate of lower identity. No order of gates or threads changes what is read.</p></div>
 <div><b><a href="#run">Read-off</a></b><em>derived facts</em><p>A thing relates to every sphere its own sphere or its points lie in, each confirmed by the inner product and given with its geodesic distance (<code>at</code>). Each derived fact keeps <code>via</code>, the stored gates it was read through. Anything read through a hedged gate stays hedged. A meet sphere gives nothing of its own.</p></div>
-<div><b><a href="#overlap">Containment by name</a></b><em>HOLDS … by name</em><p>A kind whose name is another kind's name with words before it ("hunting dog", "dog") lies in that kind, and so does what lies in it. It is read off the names, beside the spheres, and goes no further.</p></div>
+<div><b><a href="#overlap">Containment by name</a></b><em>HOLDS … by name</em><p>A kind whose name is another kind's name with words before it ("hunting dog", "dog") lies in that kind, and so does what lies in it. Its spheres are a space of their own (the space of names), beside the spheres of kinds, and it goes no further.</p></div>
 <div><b><a href="#overlap">Some of a concept</a></b><em>SOME lines</em><p>A gate holds of some of each least concept its subject lies in (one that no other concept it lies in lies in for certain): "dog eats meat" and "dog is_a pet" give "some pet eats meat", tested by the inner product. Two least concepts a thing lies in, their meet spheres crossing: some of each is the other ("some mammal is_a pet"). What the program holds decides which concepts are least, not which gates are stored.</p></div>
+<div><b><a href="#flats">Flats</a></b><em>FLAT and DENIES lines</em><p>A denial of a kind is the plane σ<sub>S</sub> − σ<sub>O</sub>. A place inside S, outside every sphere of O (inside −σ<sub>O</sub>, its sphere with the orientation turned), on S's side of the plane is denied O, and the same from O's side. All of it is read by inner products, never by rules.</p></div>
+<div><b><a href="#flats">The other end</a></b><em>SOMEOF lines</em><p>A gate's object read up the least spheres that hold it: "smoking causes lung cancer", lung cancer in cancer, gives "smoking causes some cancer".</p></div>
+<div><b><a href="#flats">The space of names</a></b><em>SPHERE NAME lines</em><p>Each kind's sphere sits in the sphere of the kind its name narrows. It is a conformal space of its own, read beside the space of kinds and never mixed with it.</p></div>
 <div><b><a href="#overlap">Rims</a></b><em>RIM lines</em><p>Where two meet spheres around one thing cross, their outer product σ<sub>a</sub>∧σ<sub>b</sub> is the circle they cross in: grade 2, its radius² an exact fraction.</p></div>
 <div><b><a href="#conflicts">Conflicts</a></b><em>CONFLICT lines</em><p>A negated gate whose positive the geometry gives, or a denial of a kind against what some of it does. They are reported, not resolved.</p></div>
 <div><b><a href="#reads">Reads</a></b><em>ask, path, entities, disasm</em><p>Load the file, run it, answer. <code>ask</code> gives a thing's facts, <code>what</code> it is, <code>where</code> it is, what it <code>holds</code>, the concepts it <code>crosses</code> (it overlaps: some of each is the other), its <code>radius</code>, and the things it relates to, nearest in geodesic distance first. <code>path</code> walks from both ends at once (actors claimed by compare-exchange): the fewest steps, then the shortest geodesic sum.</p></div>
@@ -183,7 +186,7 @@ footer{color:var(--soft);font-size:14px}
 <pre id="ex-gates" style="max-height:none"></pre>
 <h3>What running it reads off: facts the text never states</h3>
 <pre id="ex-holds"></pre>
-<p><code>via</code> lists the stored gates a derived fact was read through, the subject's own gate first. The geometry rule (<code>g0</code>…<code>g7</code>, below) says which relation the containment gives. A kind in the kind its name narrows reads <code>by name</code>, and what some of a concept does reads <code>SOME</code> (see <a href="#overlap">overlap</a>).</p>
+<p><code>via</code> lists the stored gates a derived fact was read through, the subject's own gate first. The geometry rule (<code>g0</code>…<code>g7</code>, below) says which relation the containment gives. A kind in the kind its name narrows reads <code>by name</code>, and what some of a concept does reads <code>SOME</code> (see <a href="#overlap">overlap</a>). What is done to some of a concept reads <code>SOMEOF</code>, and a denial read off a flat reads <code>DENIES</code> (see <a href="#flats">flats</a>).</p>
 <details><summary>The whole disassembly, as <code>meaning-cli sketch disasm</code> prints it</summary><pre id="ex-disasm"></pre></details>
 </div>
 </section>
@@ -218,10 +221,10 @@ footer{color:var(--soft);font-size:14px}
 <div class="tw"><table>
 <thead><tr><th>type byte</th><th>names</th><th class="n">at 1 GiB</th></tr></thead>
 <tbody>
-<tr><td>2 + code of "concept"</td><td>a kind of thing: a dog, a city, water</td><td class="n">51,567</td></tr>
-<tr><td>2, or 2 + an entity type</td><td>one individual: Paris, Marie Curie (with the analyzer's type, when it gives one)</td><td class="n">57,933</td></tr>
+<tr><td>2 + code of "concept"</td><td>a kind of thing: a dog, a city, water</td><td class="n">50,817</td></tr>
+<tr><td>2, or 2 + an entity type</td><td>one individual: Paris, Marie Curie (with the analyzer's type, when it gives one)</td><td class="n">58,284</td></tr>
 <tr><td>1</td><td>a standard</td><td class="n">4</td></tr>
-<tr><td>0</td><td>a label: a version's date, place, context or workspace</td><td class="n">940</td></tr>
+<tr><td>0</td><td>a label: a version's date, place, context or workspace</td><td class="n">952</td></tr>
 </tbody></table></div>
 <p>Apple the company and an apple are two wires, whatever the text's spelling. The test suite checks this.</p>
 <div class="live" id="wires-live"><b>live</b> …</div>
@@ -230,7 +233,7 @@ footer{color:var(--soft);font-size:14px}
 <h3>Spelling is cleaned, not kept</h3>
 <p>The analyzer's names can come with marks around them: "France’", "Japan,‡", "Australia(?)". Each spelling would be a wire of its own and split France's facts in two, so marks before and after the letters are stripped. "Service (EU)", "C++" and "U.S." are kept.</p>
 <h3>Names are most of the bytes</h3>
-<p>At 1 GiB the names column is 1,065,654 bytes before compression and 553,115 deflated on its own: about 51% of the 1.07 MB program (format 12: 1,445,442 and 684,897, about 64%). The relation gates themselves are the circuit column: 368,851 bytes, 240,230 deflated.</p>
+<p>At 1 GiB the names column is 1,061,569 bytes before compression and 551,550 deflated on its own: about 51% of the 1.08 MB program (format 12: 1,445,442 and 684,897, about 64%). The relation gates themselves are the circuit column: 365,406 bytes, 237,879 deflated.</p>
 <p class="note">The analyzer's entity types are its own and are sometimes wrong: in the 1 GiB program, Paris and Washington are typed <i>person</i>. The type is shown, never used to place anything.</p>
 </div>
 </div>
@@ -245,10 +248,10 @@ footer{color:var(--soft);font-size:14px}
 <p>A gate's identity is a 64-bit key over its names' keys and its codes. The same fact read again, from any document and in any wording, is the same gate: it gains a witness, not a count.</p>
 <div class="live" id="gates-live"><b>live</b> …</div>
 <div class="fig">
-<div><b>76,688</b><span>relation gates at 1 GiB</span></div>
-<div><b>7,302</b><span>hedged ("may")</span></div>
-<div><b>1,102</b><span>negated</span></div>
-<div><b>19,302</b><span>typed gates: dates and figures</span></div>
+<div><b>75,965</b><span>relation gates at 1 GiB</span></div>
+<div><b>7,223</b><span>hedged ("may")</span></div>
+<div><b>1,092</b><span>negated</span></div>
+<div><b>19,617</b><span>typed gates: dates and figures</span></div>
 </div>
 </div>
 <div>
@@ -294,15 +297,17 @@ footer{color:var(--soft);font-size:14px}
 <div class="live" id="geo-live"><b>live</b> …</div>
 <h3>At 1 GiB</h3>
 <div class="tw"><table><tbody>
-<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,852 · 3,573 · 27,744</td></tr>
-<tr><td>lenses; their pairs of meet spheres that cross, nest, do neither</td><td class="n">933; 9,101 · 1,518 · 0</td></tr>
-<tr><td>gates that placed spheres, points</td><td class="n">8,489 · 27,696</td></tr>
-<tr><td>left because another path gives it</td><td class="n">49</td></tr>
+<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,016 · 3,145 · 27,620</td></tr>
+<tr><td>spheres in the space of names</td><td class="n">37,426</td></tr>
+<tr><td>lenses; their pairs of meet spheres that cross, nest, do neither</td><td class="n">858; 7,229 · 1,211 · 0</td></tr>
+<tr><td>gates that placed spheres, points</td><td class="n">7,902 · 27,575</td></tr>
+<tr><td>left because another path gives it</td><td class="n">46</td></tr>
 <tr><td>refused: cycle, too deep, past the bounds</td><td class="n">4 · 0 · 0</td></tr>
-<tr><td>the largest radius</td><td class="n">24,462</td></tr>
-<tr><td>conformal inner products (failed)</td><td class="n">42,991 (0)</td></tr>
+<tr><td>flats (denials of a kind); their spheres apart or touching</td><td class="n">68; 31</td></tr>
+<tr><td>the largest radius</td><td class="n">19,302</td></tr>
+<tr><td>conformal inner products (failed)</td><td class="n">156,334 (0)</td></tr>
 </tbody></table></div>
-<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 118,648 derived facts and 7 conflicts, the same in 3 other orders of its gates.</p>
+<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 147,122 derived facts and 11 conflicts, the same in 3 of 3 other orders of its gates.</p>
 </div>
 </div>
 </div>
@@ -316,17 +321,17 @@ footer{color:var(--soft);font-size:14px}
 <h3>The example's chains, as the program read them</h3>
 <ul class="chain" id="run-chains"></ul>
 <div class="fig">
-<div><b>13,150</b><span>read off the geometry at 1 GiB, of 118,648 derived (×1.236 the stored gates)</span></div>
-<div><b>7,434</b><span>derived facts hedged, read through a "may"</span></div>
+<div><b>10,282</b><span>read off the geometry at 1 GiB, of 147,122 derived (×2.539 the stored gates)</span></div>
+<div><b>11,871</b><span>derived facts hedged, read through a "may"</span></div>
 <div><b>3 of 3</b><span>other orders of the gates give the same facts</span></div>
 </div>
 </div>
 <div>
 <h3>Derived at 1 GiB, by the relation they were read as</h3>
 <div class="bars" id="der"></div>
-<p>219 gates were left out by the writer because the geometry or the names already give them; running the program gives all 219 back. Put back as stored gates, they run to the same 214,638 facts and the same conflicts: none lost, none added.</p>
+<p>209 gates were left out by the writer because the geometry or the names already give them; running the program gives all 209 back. Put back as stored gates, they run to the same 242,704 facts and the same conflicts: none lost, none added.</p>
 <h3>Real chains in the 1 GiB program</h3>
-<p>Right and wrong chains come from the same mechanism. Whether a derived fact is right is not checked automatically: the text does not state most of them. Pink marks chains that are wrong, judged by hand: each runs through a gate true of only some of a kind (<i>chemical is_a skin irritant</i>) or a figure read literally (<i>substance is_a poison</i>, from "All substances are poisons"). All seven are in the 1 GiB format 13 program, each through the gates shown.</p>
+<p>Right and wrong chains come from the same mechanism. Whether a derived fact is right is not checked automatically: the text does not state most of them. Pink marks chains that are wrong, judged by hand: each runs through a property read as a kind (<i>city is_a heat island</i>, from "Cities are heat islands.") or a figure read literally (<i>substance is_a poison</i>, from "All substances are poisons"; <i>animal is_a body</i>, from "An animal is a body with soul in it"). All seven are in the 1 GiB format 13 program of this release, each through the gates shown.</p>
 <ul class="chain" id="chains"></ul>
 </div>
 </div>
@@ -355,7 +360,7 @@ footer{color:var(--soft);font-size:14px}
 <pre id="ov-out"></pre>
 <h3>Other grades of the geometry</h3>
 <p>A dual sphere is a vector, grade 1; a point is a sphere of radius 0. Two spheres' outer product σ<sub>a</sub>∧σ<sub>b</sub>, grade 2, is the circle where they cross. Its square, (σ<sub>a</sub>·σ<sub>b</sub>)² − σ<sub>a</sub>²σ<sub>b</sub>², is negative exactly when they cross: the same test as κ. Where two meet spheres around the same thing cross, the disassembly prints that rim as a <code>RIM</code> line, with its radius², (4r<sub>a</sub>²r<sub>b</sub>² − q²) / 4d² (q = 2σ<sub>a</sub>·σ<sub>b</sub>, d the distance between the centres), as an exact fraction. It is the edge of what the two concepts share around that thing.</p>
-<p>A gate's two ends, a pair of points, are also grade 2. Flats, planes and lines, are spheres and circles through the point at infinity, and no relation means a flat, so the program builds none.</p>
+<p>A gate's two ends, a pair of points, are also grade 2. A flat, a sphere through the point at infinity, is what a denial of a kind is: see <a href="#flats">flats</a>.</p>
 <div class="live" id="ov-rims"><b>live</b> …</div>
 <h3>And the bytes</h3>
 <p id="ov-bytes">Names that contain one another are written next to each other, so each is stored as what it adds to the one before (see <a href="#file">the file</a>).</p>
@@ -363,7 +368,32 @@ footer{color:var(--soft);font-size:14px}
 </div>
 </section>
 
-<section class="band b2" id="conflicts">
+<section class="band b2" id="flats">
+<div class="in cols">
+<div>
+<h2>Flats and the other end: read off the geometry, not off rules</h2>
+<p>Nothing in this section is a rule over facts. Each fact is what an inner product says about two elements of the geometry: a place inside a sphere, a sphere outside another, a point on one side of a plane.</p>
+<h3>A denial of a kind is a flat</h3>
+<p>"A whale is not a fish" places nothing in the spheres. It is a plane: π = σ<sub>whale</sub> − σ<sub>fish</sub>, the difference of the two spheres' dual vectors. The e<sub>0</sub> parts cancel, so what is left is a plane, n + δe<sub>∞</sub> with n = c<sub>whale</sub> − c<sub>fish</sub> and 2δ = |c<sub>whale</sub>|² − ρ<sub>whale</sub>² − |c<sub>fish</sub>|² + ρ<sub>fish</sub>². It is the radical plane of the two spheres, and when they are apart it lies between them. The disassembly prints it as a <code>FLAT</code> line: the two spheres, how they meet, n, 2δ exactly, and how many denials each side gave.</p>
+<p>Every place found inside a sphere of whale (an own sphere, or a point) is tested three ways. It must lie in that sphere, by the inner product. It must lie outside every sphere of fish: inside −σ<sub>fish</sub>, fish's sphere with its orientation turned, whose inside is fish's outside (the sign of the inner product, not a map applied to anything). And it must lie on whale's side of the flat: 2X·π &gt; 0 for the centre X of the place. Then it is denied fish: <i>Moby Dick not is_a fish</i>, a <code>DENIES</code> line. The flat has two sides, so a shark, inside fish, is denied whale. The places are found where the spheres nest, never through the facts.</p>
+<p>A thing inside both ("An orca is a whale. An orca is a fish.") is a conflict, never a denial. A denial the program states is not read again.</p>
+<h3>The space of names</h3>
+<p>Containment by name is a conformal space of its own: a <code>SPHERE NAME</code> for each kind, in the sphere of the kind its name narrows ("blue whale" in "whale"). It is a separate space so that what the text states of a head is never read into the kinds its name narrows, and the other way round. A flat is read in both spaces, so a blue whale is denied fish through its name. A place in one space is never tested against a sphere in the other.</p>
+<h3>The other end of a gate</h3>
+<p>A gate's two ends are a pair of points. Some of a concept (above) reads the subject's end. This reads the object's end: where the least spheres that hold the object hold that end of the pair, the gate is done to some of the concept. "Smoking causes lung cancer", and lung cancer lies in cancer, so <i>smoking causes some cancer</i>, a <code>SOMEOF</code> line. The least spheres are found by the inner product alone (none of the others lies within it), in the space of kinds and in the space of names. A denial ("Smoking does not cause cancer") against it is a conflict.</p>
+<h3>What is not built, and why</h3>
+<p>Each element of the algebra was checked against the 1 GiB facts before it was built (see <a href="https://github.com/svr-net/meaning/blob/main/docs/3.6-ecga.md">docs/3.6-ecga.md</a>). A flat of a denial of place was not built: a place not inside another can still overlap it, so the denial does not separate them. A time line was not built: only 11 stated relations join two dated lives, and those are names two people share. Part and whole was not built: most of its chains were nonsense. Merging names said to be the same was not built: about 3 in 10 were wrong.</p>
+</div>
+<div>
+<h3>Live: a text with flats and other ends</h3>
+<pre id="fl-text"></pre>
+<div class="live" id="fl-live"><b>live</b> …</div>
+<pre id="fl-out"></pre>
+</div>
+</div>
+</section>
+
+<section class="band" id="conflicts">
 <div class="in cols">
 <div>
 <h2>Conflicts: a denial the geometry contradicts</h2>
@@ -373,14 +403,14 @@ footer{color:var(--soft);font-size:14px}
 <pre id="conf-out"></pre>
 </div>
 <div>
-<h3>The 7 conflicts at 1 GiB</h3>
-<p>Each was traced to its sentences by hand: 5 are documents that disagree, 1 was true at one time and not at another, and 1 is true in one country and not in another.</p>
+<h3>The 11 conflicts at 1 GiB</h3>
+<p>Each was traced to its sentences by hand. 7 come from documents that disagree; 2 of those are carried onto interracial marriage, which lies in marriage. 1 was true at one time and not at another. 2 set a word's sense in code ("an interface is not an object") against figures read as kinds. 1 sets two requirements against each other whose purposes the gates leave out.</p>
 <div class="tw"><table class="stack"><thead><tr><th>denied</th><th>stated or read off</th><th>traced to</th></tr></thead><tbody id="conf"></tbody></table></div>
 </div>
 </div>
 </section>
 
-<section class="band" id="file">
+<section class="band b2" id="file">
 <div class="in">
 <h2>The file: every byte</h2>
 <p>The worked example's program, as the store exports it, taken apart here byte by byte: the header and its CRC-32, the frame, the DEFLATE payload inflated, its totals and its eight columns, and the SHA-256 recomputed over the bytes before it. The loader (<code>sk::read</code>) checks the same things before it runs anything.</p>
@@ -397,7 +427,7 @@ footer{color:var(--soft);font-size:14px}
 </div>
 </section>
 
-<section class="band b2" id="budget">
+<section class="band" id="budget">
 <div class="in cols">
 <div>
 <h2>The 1/1000 budget: what fits is kept, in a fixed order</h2>
@@ -411,18 +441,18 @@ footer{color:var(--soft);font-size:14px}
 </div>
 <div>
 <div class="fig">
-<div><b>4,338,317</b><span>distinct facts the 1 GiB text states, by the same readers</span></div>
-<div><b>95,990</b><span>stored in the 1 GiB program: 2.2%</span></div>
-<div><b>96,209</b><span>held after running: stored plus those given back</span></div>
+<div><b>4,337,584</b><span>distinct facts the 1 GiB text states, by the same readers</span></div>
+<div><b>95,582</b><span>stored in the 1 GiB program: 2.2%</span></div>
+<div><b>95,791</b><span>held after running: stored plus those given back</span></div>
 </div>
-<p>This is the cost of 1/1000: the program keeps 2.2% of the stated facts, chosen by structure, plus everything their geometry and names imply. All 95,990 stored gates are facts the text states: the quality tool checks this by reading the text a second time.</p>
-<p>Measured with format 13: 200,632,078 bytes of FineWeb-Edu became a 199,599-byte program (1/1005.2), and 1,077,396,850 bytes a 1,074,984-byte program (1/1002.2). The 1 GiB build, that second reading included, took 800.9 s and peaked at 1,612 MB.</p>
+<p>This is the cost of 1/1000: the program keeps 2.2% of the stated facts, chosen by structure, plus everything their geometry and names imply. All 95,582 stored gates are facts the text states: the quality tool checks this by reading the text a second time.</p>
+<p>Measured with format 13: 200,632,078 bytes of FineWeb-Edu became a 200,521-byte program (1/1000.6), and 1,077,396,850 bytes a 1,076,668-byte program (1/1000.7). The 1 GiB build, that second reading included, took 855.6 s and peaked at 1,610 MB.</p>
 <p>Try it below with your own text or a FineWeb-Edu document: the page shows the budget against what was written.</p>
 </div>
 </div>
 </section>
 
-<section class="band" id="store">
+<section class="band b2" id="store">
 <div class="in cols">
 <div>
 <h2>The store: only programs, growing one commit at a time</h2>
@@ -439,7 +469,7 @@ footer{color:var(--soft);font-size:14px}
 </div>
 </section>
 
-<section class="band b2" id="reads">
+<section class="band" id="reads">
 <div class="in cols">
 <div>
 <h2>Reads: load, run, answer</h2>
@@ -452,15 +482,15 @@ footer{color:var(--soft);font-size:14px}
 </div>
 <div>
 <h3>From the 1 GiB program</h3>
-<p><code>ask "Louis Pasteur"</code> gives 9 facts. 8 are stated in the text: <i>is_a french biologist</i>, <i>born_in Dole</i>, <i>born_in Jura</i>, <i>born_in France</i>, <i>child_of Jean-Joseph Pasteur</i>, <i>child_of Jeanne-Etiennette Roqui</i>, <i>decreases mortality</i> and <i>born = 1822-12-27</i>; and <i>is_a biologist</i> by its name.</p>
-<p><code>ask Paris</code> gives 43 facts: 42 stated, and <i>is_a city</i> by name. <code>holds.place</code> includes the Petit Palais and Père Lachaise Cemetery, because the text puts them in Paris.</p>
-<p>Of 1,000 sampled pairs at 1 GiB, <code>path</code> connects 266, 50 of them in one hop.</p>
+<p><code>ask "Louis Pasteur"</code> gives 10 facts. 8 are stated in the text: <i>is_a french biologist</i>, <i>born_in Dole</i>, <i>born_in Jura</i>, <i>born_in France</i>, <i>child_of Jean-Joseph Pasteur</i>, <i>child_of Jeanne-Etiennette Roqui</i>, <i>decreases mortality</i> and <i>born = 1822-12-27</i>. Two are read: <i>is_a biologist</i> by its name, and <i>decreases some variable</i> off the gate's other end (the text says mortality is a variable).</p>
+<p><code>ask Paris</code> gives 47 facts: 42 stated, <i>is_a city</i> by name, and 4 off the other end of a gate. One is right: <i>founded some interdisciplinary scientific organisation</i> (COSTED). Three come from "Paris defeated Achilles", a gate of the Trojan Paris on the city's wire: one name, two things. <code>holds.place</code> includes the Petit Palais and Père Lachaise Cemetery, because the text puts them in Paris.</p>
+<p>Of 1,000 sampled pairs at 1 GiB, <code>path</code> connects 268, 52 of them in one hop.</p>
 <p>A read never sees the text. To find a gate's sentence, the text has to be read again with the same readers, looking for the statement whose identity matches the gate's.</p>
 </div>
 </div>
 </section>
 
-<section class="band" id="try">
+<section class="band b2" id="try">
 <div class="in">
 <h2>Try it: your text into a program</h2>
 <p>Text you give here streams into the branch <code>yours</code> part by part and is let go; only the program grows. Reading again under the same document name adds a version of that document; under a new name, a new document. Each write names the digest of the program before it.</p>
@@ -487,10 +517,10 @@ The heart is a muscle. A muscle is an organ. Organs are tissues.</textarea>
 </div>
 </section>
 
-<section class="band b2" id="wrong">
+<section class="band" id="wrong">
 <div class="in">
 <h2>Where it goes wrong: a few broad statements carry many chains</h2>
-<p>A kind lies in every kind the text says it is. So one sentence that says a broad kind is another kind reaches every kind and thing below it. The reader now reads no kind through a figure of speech, with a mark of one or without, and the chains through them are fewer: in the 1 GiB format 13 program, the 10 relation gates that most facts read off the geometry run through carry 1,949 of its 13,150. Counted the same way, they carried 1,933 of 13,305 at commit 3979ade, 2,818 of 19,479 at commit e1e2b3c (figures with a mark) and 15,212 of 36,923 in release 3.4.0. The top ten now:</p>
+<p>A kind lies in every kind the text says it is. So one sentence that says a broad kind is another kind reaches every kind and thing below it. The reader now reads no kind through a figure of speech, with a mark of one or without, and the chains through them are fewer: in the 1 GiB format 13 program, the 10 relation gates that most facts read off the geometry run through carry 1,839 of its 10,282. Counted the same way, they carried 1,839 of 10,277 at commit 79cb363 (the reader fix, before the readings off flats and the other end of a gate), 1,949 of 13,150 just before that reader fix, 1,933 of 13,305 at commit 3979ade, 2,818 of 19,479 at commit e1e2b3c (figures with a mark) and 15,212 of 36,923 in release 3.4.0. The top ten now:</p>
 <div class="tw"><table class="stack"><thead><tr><th>stored gate</th><th class="n">derived facts that run through it</th><th>a sentence of the text that states it</th><th>by hand</th></tr></thead><tbody id="hubs"></tbody></table></div>
 <p class="note" id="wrong-note">The reader reads no kind through a figure with a mark of one: "will be", stance words ("essentially", "indeed"), ordinals ("a second nature"), a figure's marks ("in microcosm"), signs ("a metaphor"), "used as" and "serves as" of a kind, a thing named against another ("an exception") and, of a kind, grading words ("the great school") and what it stands toward ("a weapon against"). Try them in <a href="#reader">Read one sentence</a>. Nor through a figure with no mark: a kind said to be what it is to something else or what it is worth ("a threat", "an ingredient"), a kind named as a mass ("Art", "Disease") said to be one of a genus whose kinds are not named so ("a school", "a trial"), and a countable kind said to be a state of the mind or of life ("a life"). Some remain: a countable kind likened to another ("An animal is a body with soul in it", "Experts are the new high priests") and an overgeneral statement read literally ("All substances are poisons"). The program keeps no text, so the sentences here were found afterwards by searching the text for the gate's words; "not looked up" marks the gates whose sentence was not searched for.</p>
 </div>
@@ -510,24 +540,29 @@ const live = (id, html) => { $(id).innerHTML = '<b>live</b> ' + html; };
 
 // ---- what the page shows that was measured (format 13, 1 GiB of FineWeb-Edu) ----
 const MEASURED = {
-  rels: [['is_a', 27910], ['member_of', 7712], ['uses', 3656], ['causes', 3547], ['part_of', 3012], ['requires', 2432], ['found_in', 1974], ['produces', 1835], ['wrote', 1715], ['born_in', 1542],
-         ['founded', 1525], ['leader_of', 1171], ['used_for', 1119], ['supports', 1041], ['increases', 869], ['created', 861], ['child_of', 832], ['located_in', 829], ['defeated', 816], ['built', 806]],
-  der: [['is_a', 12496], ['born_in', 228], ['located_in', 107], ['lives_in', 78], ['capital_of', 76], ['found_in', 71], ['died_in', 59], ['part_of', 35]],
+  rels: [['is_a', 27192], ['member_of', 7711], ['uses', 3656], ['causes', 3546], ['part_of', 3011], ['requires', 2431], ['found_in', 1973], ['produces', 1835], ['wrote', 1715], ['born_in', 1542], ['founded', 1525], ['leader_of', 1171], ['used_for', 1119], ['supports', 1040], ['increases', 869], ['created', 861], ['child_of', 832], ['located_in', 829], ['defeated', 816], ['built', 806]],
+  der: [['is_a', 9628], ['born_in', 228], ['located_in', 218], ['lives_in', 78], ['found_in', 71], ['died_in', 59]],
   chains: [[0, 'insulin is_a polypeptide', 'insulin is_a protein · protein is_a polypeptide'], [0, 'insulin is_a molecule', 'insulin is_a hormone · hormone is_a molecule'],
            [0, 'insulin is_a giant molecule', 'insulin is_a protein · protein is_a macromolecule · macromolecule is_a giant molecule'], [0, 'Forbidden City located_in China', 'Forbidden City located_in Beijing · Beijing located_in China'],
-           [1, 'insulin is_a skin irritant', 'insulin is_a hormone · hormone is_a chemical · chemical is_a skin irritant'], [1, 'DNA is_a poison', 'DNA is_a acid · acid is_a substance · substance is_a poison'],
-           [1, 'Charles Darwin is_a stakeholder', 'Charles Darwin is_a scientist · scientist is_a stakeholder']],
+           [1, 'Philadelphia is_a heat island', 'Philadelphia is_a city · city is_a heat island'], [1, 'DNA is_a poison', 'DNA is_a acid · acid is_a substance · substance is_a poison'],
+           [1, 'cicada is_a body', 'cicada is_a insect · insect is_a animal · animal is_a body']],
   conf: [['Buddhism not is_a religion', 'Buddhism is_a religion', 'documents disagree'], ['evolution not is_a religion', 'evolution is_a religion', 'documents disagree'],
-         ['Christianity not is_a philosophy', 'Christianity is_a philosophy', 'documents disagree'], ['marriage not is_a contract', 'marriage is_a contract', 'documents disagree'],
-         ['Washington not is_a communicant', 'Washington is_a communicant', 'documents disagree'],
+         ['Christianity not is_a philosophy', 'Christianity is_a philosophy', 'documents disagree'], ['Washington not is_a communicant', 'Washington is_a communicant', 'documents disagree'],
+         ['marriage not is_a contract', 'marriage is_a contract', 'documents disagree ("Marriage is not a contract but it is a Sanskar or Sacrament")'],
+         ['marriage not is_a contract', 'interracial marriage is_a marriage', 'the same, read off the flat: interracial marriage lies in marriage and, through it, in contract'],
+         ['marriage not is_a contract', 'interracial marriage is_a contract (read off the geometry)', 'the same, through "interracial marriage is_a marriage"'],
          ['Oklahoma not is_a state', 'Oklahoma is_a state', 'true at a time ("was still not a state")'],
-         ['sexual harassment not is_a crime', 'sexual harassment is_a crime (by name, through "is_a sex crime")', 'true in one country ("was not a crime") and not in another ("defined as a sex crime")']],
-  cols: { names: [1065654, 553115], types: [110444, 9154], facts: [481578, 268797], wit: [95990, 110], versions: [0, 2], docs: [0, 2], circuit: [368851, 240230], geometry: [56, 40] },
-  hubs: [['enzyme is_a protein', 351, 'not looked up', 'literal'], ['structure is_a organization', 219, 'Structures are organizations which are set up in order to provide specific services …', 'one sense of the word'],
-         ['science is_a deduction', 215, 'All the sciences are deductions from a single set of ultimate principles …', 'a view the text reports'], ['protein is_a macromolecule', 187, 'Proteins are macromolecules composed of amino acids.', 'literal'],
-         ['protein is_a polypeptide', 187, 'not looked up', 'literal'], ['animal is_a body', 179, 'An animal is a body with soul in it …', 'figure'],
-         ['substance is_a poison', 174, 'All substances are poisons; there is none which is not a poison. …', 'figure'], ['compound is_a substance', 156, 'A compound is a substance that can be broken down into two or more other substances by chemical means …', 'literal (a definition)'], ['prophet is_a human being', 141, 'Islam is clear that all prophets are ordinary human beings chosen by God …', 'literal'],
-         ['expert is_a priest', 140, 'Experts are the new high priests, according to your documentary.', 'figure']],
+         ['interface not is_a object', 'United States is_a object (through nation and artifact)', 'two senses: "an interface is not an object" (in code) against "Nations are artifacts"'],
+         ['interface not is_a object', 'United States is_a interface (through war and game)', 'figures read as kinds: "War is a game", "A game is an interface"'],
+         ['EPA not requires utility', 'EPA requires some utility (drinking water utility, by name)', 'the purposes left out: "does not require utilities to test for hexavalent chromium", "requires drinking water utilities to take steps to cut lead"']],
+  cols: { names: [1061569, 551550], types: [110057, 9193], facts: [490711, 274291], wit: [95582, 115], versions: [0, 2], docs: [0, 2], circuit: [365406, 237879], geometry: [56, 46] },
+  hubs: [['enzyme is_a protein', 351, 'Enzymes are a special class of proteins in which biological activity arises from active sites …', 'literal'], ['structure is_a organization', 219, 'Structures are organizations which are set up in order to provide specific services …', 'one sense of the word'],
+         ['protein is_a polypeptide', 187, 'A protein is an example of a polypeptide.', 'literal'], ['protein is_a macromolecule', 187, 'Proteins are macromolecules composed of amino acids.', 'literal'],
+         ['substance is_a poison', 175, 'All substances are poisons; there is none which is not a poison. …', 'figure'], ['science is_a deduction', 167, 'All the sciences are deductions from a single set of ultimate principles …', 'a view the text reports'],
+         ['compound is_a substance', 158, 'A compound is a substance that can be broken down into two or more other substances by chemical means …', 'literal (a definition)'],
+         ['city is_a heat island', 132, 'Cities are heat islands.', 'a property read as a kind'],
+         ['city is_a intertwined texture', 132, 'A city is an intertwined texture from the relationship of different components …', 'figure'],
+         ['animal is_a body', 131, 'An animal is a body with soul in it …', 'figure']]
 };
 const COLS = [
   ['names', 'each wire\'s name, kinds first, each after the names it ends with ("pneumonia", then "severe pneumonia"): the count of bytes it shares at its end with the one before, the bytes it adds, NUL'],
@@ -546,6 +581,7 @@ const EXAMPLE = 'A poodle is a type of dog. Dogs are mammals. A dog is a pet. Ma
   'Gustave Eiffel designed the Eiffel Tower. Plants absorb water. Insulin regulates blood sugar.\n' +
   'A whale is not a fish. Whales may be the largest animals.\n';
 const CONFLICT = 'Whales are mammals. Mammals are animals. A whale is not an animal.\n';
+const FLATS = 'A whale is not a fish. Blue whales eat krill. Krill is a crustacean. A shark is a fish. A whale is a mammal. Moby Dick is a whale. An orca is a whale. An orca is a fish. Smoking causes lung cancer. Lung cancer is a type of cancer. Smoking does not cause cancer.\n';
 const OVERLAP = 'A beagle is a hunting dog. A beagle is a dog. Dogs are mammals. Mammals are animals. A dog is a pet. Dogs eat meat. Pets do not eat meat.\n';
 const SENTS = [
   ['A dog is an animal.', 'a kind within a kind'],
@@ -581,7 +617,7 @@ const GRAM = [
 // ---- the disassembly, read back into parts (src/sketch.cpp's disasm: one line per wire, gate, rule, derived fact) ----
 const clean = s => s.replace(/\s+v\d+\.\.v\d+$/, '').replace(/^claim \(observed\): /, '');
 function parseDisasm(text) {
-  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], named: [], some: [], rims: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map(),
+  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], named: [], some: [], someOf: [], denies: [], flats: [], nameSpheres: [], rims: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map(),
               space: { PLACE: { spheres: new Map(), points: [] }, KIND: { spheres: new Map(), points: [] } } };
   for (const line of text.split('\n')) {
     let m;
@@ -608,6 +644,11 @@ function parseDisasm(text) {
     else if ((m = /^HOLDS f(\d+) g(\d+) via ([f\d ]+?)(?: at ([\d.]+))?  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3].split(' ').map(x => +x.slice(1)), at: m[4] || '', stmt: clean(m[5]) }; d.holds.push(h); d.byNo.set(h.no, h); }
     else if ((m = /^HOLDS f(\d+) g(\d+) by name(?: via ([f\d ]+?))?  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3] ? m[3].split(' ').map(v => +v.slice(1)) : [], byName: true, stmt: clean(m[4]) }; d.holds.push(h); d.named.push(h); d.byNo.set(h.no, h); }
     else if ((m = /^SOME f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), some: true, stmt: clean(m[3]) }; d.holds.push(h); d.some.push(h); d.byNo.set(h.no, h); }
+    else if ((m = /^SOMEOF f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), someOf: true, stmt: clean(m[3]) }; d.holds.push(h); d.someOf.push(h); d.byNo.set(h.no, h); }
+    else if ((m = /^DENIES f(\d+) g(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3].split(' ').map(x => +x.slice(1)), denies: true, stmt: clean(m[4]) }; d.holds.push(h); d.denies.push(h); d.byNo.set(h.no, h); }
+    else if ((m = /^FLAT f(\d+) e(\d+) e(\d+) (?:KIND s(\d+) s(\d+) (\w+) n \(([^)]*)\) 2δ (-?\d+)|no sphere) denies (\d+) (\d+)  \| (.*)$/.exec(line)))
+      d.flats.push({ gate: +m[1], s: +m[2], o: +m[3], sa: m[4] ? +m[4] : null, sb: m[5] ? +m[5] : null, meet: m[6] || 'no sphere', n: m[7] || '', twoDelta: m[8] || '', inS: +m[9], inO: +m[10], stmt: clean(m[11]) });
+    else if ((m = /^SPHERE NAME s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? (T\([^)]*\)·D\([^)]*\))(?: by f(\d+))?$/.exec(line))) d.nameSpheres.push({ id: +m[1], ent: +m[2], r: +m[3], in: m[4] ? +m[4] : null, versor: m[5], by: m[6] ? +m[6] : null });
     else if ((m = /^RIM (PLACE|KIND) s(\d+) s(\d+) around e(\d+) radius² (\S+)$/.exec(line))) d.rims.push({ space: m[1], a: +m[2], b: +m[3], around: +m[4], r2: m[5] });
     else if ((m = /^CONFLICT f(\d+) f(\d+)  \| (.*)  \/  (.*)$/.exec(line))) d.conflicts.push({ neg: +m[1], pos: +m[2], a: clean(m[3]), b: clean(m[4]) });
     else if ((m = /^DOC d(\d+) (\S+) latest v(\d+)$/.exec(line))) d.docs.push({ id: +m[1], key: m[2], latest: +m[3] });
@@ -618,7 +659,7 @@ function parseDisasm(text) {
 const flagTags = g => (g.may ? '<span class="tag may">may</span>' : '') + (g.not ? '<span class="tag not">not</span>' : '');
 const gateLine = g => `<b>GATE f${g.no}</b> ${esc(g.rel)} e${g.s} e${g.o}${g.may ? ' <u>may</u>' : ''}${g.not ? ' <u>not</u>' : ''}${g.geo ? '  <i>' + esc(g.geo) + '</i>' : ''}  | ${esc(g.stmt)}`;
 const holdsLine = (h, d) => h.byName ? `<b>HOLDS f${h.no}</b> g${h.rule} by name${h.via.length ? ' via ' + h.via.map(v => 'f' + v).join(' ') : ''}  | <em>${esc(h.stmt)}</em>` :
-  `<b>${h.some ? 'SOME' : 'HOLDS'} f${h.no}</b>${h.some ? '' : ' g' + h.rule} via ${h.via.map(v => 'f' + v).join(' ')}${h.at ? ' at ' + h.at : ''}  | <em>${esc(h.stmt)}</em>`;
+  `<b>${h.some ? 'SOME' : h.someOf ? 'SOMEOF' : h.denies ? 'DENIES' : 'HOLDS'} f${h.no}</b>${h.some || h.someOf ? '' : ' g' + h.rule} via ${h.via.map(v => 'f' + v).join(' ')}${h.at ? ' at ' + h.at : ''}  | <em>${esc(h.stmt)}</em>`;
 const chainOf = (h, d) => h.byName && !h.via.length ? 'its name' : h.via.map(v => d.byNo.get(v)).filter(Boolean).map(g => g.stmt + (g.byName ? ' (by name)' : '')).join(' · ');
 
 // ---- the circuit, drawn from the gates ----
@@ -850,7 +891,7 @@ function showMeasured() {
   $('conf').innerHTML = MEASURED.conf.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
   $('hubs').innerHTML = MEASURED.hubs.map(h => `<tr><td><code>${esc(h[0])}</code></td><td class="n">${n(h[1])}</td><td>${esc(h[2])}</td><td class="${/^literal/.test(h[3]) ? 'ok' : h[3] === 'not looked up' ? '' : 'no'}">${esc(h[3])}</td></tr>`).join('');
   $('gram').innerHTML = GRAM.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
-  $('ex-text').textContent = EXAMPLE; $('conf-text').textContent = CONFLICT; $('ov-text').textContent = OVERLAP;
+  $('ex-text').textContent = EXAMPLE; $('conf-text').textContent = CONFLICT; $('ov-text').textContent = OVERLAP; $('fl-text').textContent = FLATS;
 }
 async function showExample() {
   await store.put('example', EXAMPLE);
@@ -904,6 +945,17 @@ async function showOverlap() {
   const r = ex && ex.d.rims;
   live('ov-rims', r && r.length ? `the worked example's rims: ${r.map(x => `<code>RIM ${x.space} s${x.a} s${x.b} around e${x.around} radius² ${esc(x.r2)}</code> (${esc((ex.d.wires.get(x.around) || {}).name || '')})`).join(', ')}.` : 'the worked example has no rim.');
   window.__overlap = { info, holds: d.holds.map(h => ({ stmt: h.stmt, byName: !!h.byName, some: !!h.some })), conflicts: d.conflicts, rims: r || [] };
+}
+async function showFlats() {
+  await fresh('flats'); await store.on('flats').put('flats', FLATS);
+  const { d, info } = await readBranch('flats');
+  live('fl-live', `this text, put into the branch <code>flats</code>: ${n(info.relation_gates)} gates stored, ${n(info.flats.denials)} flat(s), ${n(info.derived_how.flat)} denials read off them, ${n(info.derived_how.some_object)} of what is done to some of a concept, ${n(info.name_spheres)} spheres in the space of names, ${n(info.conflicts)} conflict(s).`);
+  const flatLine = f => `<b>FLAT f${f.gate}</b> e${f.s} e${f.o} ${f.sa === null ? 'no sphere' : `KIND s${f.sa} s${f.sb} ${esc(f.meet)} n (${esc(f.n)}) 2δ ${esc(f.twoDelta)}`} denies ${f.inS} ${f.inO}  | ${esc(f.stmt)}`;
+  const nameLine = x => `<b>SPHERE NAME s${x.id}</b> e${x.ent} (${esc((d.wires.get(x.ent) || {}).name || '')}) radius ${x.r}${x.in === null ? '' : ' in s' + x.in} ${esc(x.versor)}${x.by === null ? '' : ' by f' + x.by}`;
+  $('fl-out').innerHTML = d.gates.filter(g => g.not).map(gateLine).join('\n') + '\n' + d.flats.map(flatLine).join('\n') + '\n' + d.nameSpheres.map(nameLine).join('\n') + '\n' +
+    d.denies.map(h => holdsLine(h, d)).join('\n') + '\n' + d.someOf.map(h => holdsLine(h, d)).join('\n') + '\n' +
+    d.conflicts.map(c => `<u>CONFLICT</u> f${c.neg} f${c.pos}  | ${esc(c.a)}  /  ${esc(c.b)}`).join('\n');
+  window.__flats = { info, denies: d.denies.map(h => h.stmt), someOf: d.someOf.map(h => h.stmt), flats: d.flats, nameSpheres: d.nameSpheres.length, conflicts: d.conflicts };
 }
 async function showStore() {
   const bs = await store.branches();
@@ -1015,6 +1067,7 @@ loadMeaning({ suffix: V }).then(async m => {
   document.body.dataset.engine = 'ready';
   await showConflict();
   await showOverlap();
+  await showFlats();
   await showSentences();
   await showStore();
   await showFineweb();
