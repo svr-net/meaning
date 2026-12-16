@@ -103,7 +103,7 @@ footer{color:var(--soft);font-size:14px}
 </div>
 <figure>
 <div id="hero-kind"><svg viewBox="0 0 900 300"><text x="450" y="150" text-anchor="middle" class="s">the engine draws the example's KIND space here once it has loaded</text></svg></div>
-<figcaption id="hero-cap">The worked example's KIND space, drawn from the program the engine just built: every kind is a sphere as large as what it holds, and it lies inside every kind the text says it is. Where two kinds meet without one lying in the other (a dog is a mammal and a pet), a dashed meet sphere marks where their scopes meet.</figcaption>
+<figcaption id="hero-cap">The worked example's KIND space, drawn from the program the engine just built: every kind is a sphere as large as what it holds, and it lies inside every kind the text says it is. Where two kinds overlap without one lying in the other (a dog is a mammal and a pet, so some pets are mammals), their dashed meet spheres cross around what they share, and it lies where they cross.</figcaption>
 </figure>
 </div>
 </section>
@@ -153,12 +153,12 @@ footer{color:var(--soft);font-size:14px}
 <div><b><a href="#file">File</a></b><em>.synprog, format 12</em><p>A header ("SYNP", 12, profile 3, flags, CRC-32), the frame lengths, a DEFLATE payload, and a SHA-256 of everything before it; an Ed25519 signature when signed.</p></div>
 <div><b><a href="#store">Store</a></b><em>src/store.cpp</em><p>One .synprog per branch, replaced whole and atomically at commit points. Each version names its predecessor's digest. Text is never stored.</p></div>
 <div><b><a href="#file">Loader</a></b><em>sk::read</em><p>Checks the CRC, the SHA-256 and, if present, the signature. It refuses flag bits it does not know and lists longer than their bounds.</p></div>
-<div><b><a href="#geometry">Geometry builder</a></b><em>run_program</em><p>Two spaces, PLACE and KIND. Sphere edges and points; cycles refused; containers placed first; an edge another path gives is left. One sphere of its own per thing, in its first container's, and a meet sphere for every container that one does not give. Bounds: 28 own spheres deep, 2²² spheres per space.</p></div>
-<div><b><a href="#geometry">Versor</a></b><em>T·D</em><p>A dilation to the sphere's radius (its scope: 2, or 3 times the largest sphere it holds, or 1 more than the sphere a meet sphere is around), then a translation by twice that radius along an axis of its own, or none inside a meet sphere. Coordinates are exact integers; inner products are computed in 128 bits.</p></div>
+<div><b><a href="#geometry">Geometry builder</a></b><em>run_program</em><p>Two spaces, PLACE and KIND. Sphere edges and points; cycles refused; containers placed first; an edge another path gives is left. One sphere of its own per thing, in its first container's. Where it lies in concepts that do not lie in one another, a lens around it: a meet sphere of each, crossing where they overlap. Bounds: 28 own spheres deep, 2²² spheres per space.</p></div>
+<div><b><a href="#geometry">Versor</a></b><em>T·D</em><p>A dilation to the sphere's radius (its scope: 2, or 3 times the largest sphere it holds), then a translation by twice that radius along an axis of its own (a thing with a lens: twice the lens's radius). A meet sphere of a lens: a translation from the thing it holds along the lens's own axes. Coordinates are exact integers; inner products are computed in 128 bits.</p></div>
 <div><b><a href="#geometry">Containment test</a></b><em>the conformal inner product</em><p>2 s<sub>a</sub>·s<sub>b</sub> = r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|² ≥ 2 r<sub>a</sub>r<sub>b</sub>, with r<sub>a</sub> ≤ r<sub>b</sub>. It holds or it does not. There is no probability and no threshold. The same product says how any two spheres meet: κ = 2s<sub>a</sub>·s<sub>b</sub> / 2r<sub>a</sub>r<sub>b</sub> ≥ 1 one in the other, −1 &lt; κ &lt; 1 crossing, κ = −1 touching, κ &lt; −1 apart.</p></div>
 <div><b><a href="#run">Read-off</a></b><em>derived facts</em><p>A thing relates to every sphere its own sphere or its points lie in. Each derived fact keeps <code>via</code>, the stored gates it was read through. Anything read through a hedged gate stays hedged. A meet sphere gives nothing of its own.</p></div>
 <div><b><a href="#conflicts">Conflicts</a></b><em>CONFLICT lines</em><p>A negated gate whose positive the geometry gives. They are reported, not resolved.</p></div>
-<div><b><a href="#reads">Reads</a></b><em>ask, path, entities, disasm</em><p>Load the file, run it, answer. <code>ask</code> gives a thing's facts, <code>what</code> it is, <code>where</code> it is, what it <code>holds</code>, the concepts it <code>crosses</code> and its <code>radius</code>.</p></div>
+<div><b><a href="#reads">Reads</a></b><em>ask, path, entities, disasm</em><p>Load the file, run it, answer. <code>ask</code> gives a thing's facts, <code>what</code> it is, <code>where</code> it is, what it <code>holds</code>, the concepts it <code>crosses</code> (it overlaps: some of each is the other) and its <code>radius</code>.</p></div>
 </div>
 </div>
 </section>
@@ -261,8 +261,8 @@ footer{color:var(--soft);font-size:14px}
 <p>Eight relations carry a conformal meaning. Each puts its subject's sphere (or a point) inside its object's sphere, in one of two spaces, PLACE and KIND. A sphere is a CGA dual sphere, <i>c + e₀ + ½(c² − r²) e∞</i>. The relation decides whether the subject gets a sphere or a point; the wording never does. These are the rules, as the program itself prints them:</p>
 <pre id="geo-rules"></pre>
 <div>
-<figure><div class="tw wide" id="geo-place"></div><figcaption>The worked example's PLACE space, drawn from the spheres the engine built. France lies in Europe and in Western Europe, which do not lie in each other. France's own sphere sits in one of them, and a dashed meet sphere of the other sits around it: the part of that region's scope that France shares. Points (gold) are things placed in a sphere without one of their own.</figcaption></figure>
-<figure style="margin-top:18px"><div class="tw wide" id="geo-kind"></div><figcaption>Its KIND space. Dog is a mammal and a pet, and neither of those is the other. Dog's sphere sits in one of them (the pet), inside a meet sphere of the other (the mammal) and one of the animal, which the mammal lies in. The program was never told that a poodle is an animal or a pet: it reads both off, because poodle's sphere lies inside those spheres. Each radius is the scope: poodle holds nothing (2), dog holds poodle (6), each sphere that holds others has 3 times the radius of the largest, and the meet spheres around dog hold only dog, so each is 1 larger than the sphere inside it (7, 8). Roots are laid side by side; inside each root, every centre and radius is to scale.</figcaption></figure>
+<figure><div class="tw wide" id="geo-place"></div><figcaption>The worked example's PLACE space, drawn from the spheres the engine built. France lies in Europe and in Western Europe, which do not lie in each other, so the two overlap. France's own sphere sits in one of them; around it, the dashed meet spheres of both (the parts of their scopes that hold France) cross, and France lies where they cross. Points (gold) are things placed in a sphere without one of their own.</figcaption></figure>
+<figure style="margin-top:18px"><div class="tw wide" id="geo-kind"></div><figcaption>Its KIND space. Dog is a mammal and a pet, and neither of those is the other: pet and mammal overlap. Dog's sphere sits in one of them (the pet), in a lens of three dashed meet spheres: the pet's, the mammal's, and the animal's, which the mammal lies in. The pet's crosses the mammal's and the animal's (some pets are mammals, and animals); the mammal's lies in the animal's (every mammal is an animal); dog lies in all three. The program was never told that a poodle is an animal or a pet: it reads both off, because poodle's sphere lies inside those spheres. Each radius is the scope: poodle holds nothing (2), dog holds poodle (6), each sphere that holds others has 3 times the radius of the largest; the lens is scaled by dog's radius (its meet spheres 19, 25 and 19) and takes dog's place in the pet's sphere. Roots are laid side by side; inside each root, every centre and radius is to scale, and a lens's axes are drawn at even angles around what it holds.</figcaption></figure>
 </div>
 <div class="cols">
 <div>
@@ -273,9 +273,10 @@ footer{color:var(--soft);font-size:14px}
 <li><b>Containers first.</b><span>Kahn's order, ties broken by the names' keys. It never depends on the order gates were read or stored.</span></li>
 <li><b>Another path gives it.</b><span>An edge x→z is placed only if no other path of x already leads to z (transitive reduction), and only once between the same two. Otherwise it counts as <i>already</i>.</span></li>
 <li><b>One sphere of its own.</b><span>A thing's own sphere goes in its first container's (the least name). Its spheres hold everything it lies in, along every path.</span></li>
-<li><b>Meet spheres.</b><span>For every concept it lies in that the first container does not give, a meet sphere of that concept goes in the container's sphere around the thing's own, with containers outermost. A meet sphere is the part of one concept's scope that lies in another's: it holds just the thing it is around, so it shares that thing's centre and is 1 larger than the sphere inside it. A concept is its own sphere and its meet spheres.</span></li>
-<li><b>Radius by scope.</b><span>A sphere's radius is its scope: 2 for one that holds nothing, wherever it lies; 3 times the largest sphere it holds; a meet sphere, 1 more than the sphere it is around. Its centre is twice its radius from its container's centre, along an axis of its own, or on its container's centre inside a meet sphere. So it lies in its container (touching it from inside at most) and apart from everything else placed there.</span></li>
-<li><b>Bounds.</b><span>28 own spheres deep (meet spheres are no level), 1,024 meet spheres around one sphere and 2²² spheres per space. A placement past them is counted and marked <i>too_deep</i>.</span></li>
+<li><b>Overlap: a lens.</b><span>A thing that lies in concepts that do not lie in one another (dog: pet and mammal) is where those concepts overlap. Around its own sphere goes a lens: a meet sphere of the first container and one of every concept it lies in that the first container does not give. A meet sphere is the part of a concept's scope that holds the thing. Two of concepts where one lies in the other nest; two where neither does cross, and the thing lies where they cross. A concept is its own sphere and its meet spheres.</span></li>
+<li><b>How a lens is built.</b><span>Each meet sphere's centre is the thing's, moved along an axis of its own for every concept of the lens that lies in it (its own included), by a weight that halves with each level up (at most 64). Its radius is the thing's, plus 1, plus the least that holds every meet sphere below it; the first container's is half the largest, so it crosses all. A pair that should cross and does not has its smaller sphere grown until it reaches out of the other (at most 8 rounds). Every pair is then tested by the inner product, and the lens is scaled by the thing's radius (at most to 1,024 units), so concepts overlap by as much as they share.</span></li>
+<li><b>Radius by scope.</b><span>A sphere's radius is its scope: 2 for one that holds nothing, wherever it lies; 3 times the largest sphere it holds (a thing with a lens counts as the ball its lens lies in). Its centre is twice that from its container's centre, along an axis of its own. So it lies in its container (touching it from inside at most) and apart from everything else placed there, and nothing outside a lens touches it.</span></li>
+<li><b>Bounds.</b><span>28 own spheres deep (meet spheres are no level), 1,024 meet spheres around one sphere and 2²² spheres per space. A placement past them is counted and marked <i>too_deep</i>. A lens of more than 64 meet spheres, or one past 1,024 units unscaled, is built as nested meet spheres instead, and counted.</span></li>
 </ol>
 </div>
 <div>
@@ -285,17 +286,19 @@ footer{color:var(--soft);font-size:14px}
 <b>−1 &lt; κ &lt; 1</b>   they cross, at the angle whose cosine is κ
 <b>κ = −1</b>       they touch from outside
 <b>κ &lt; −1</b>       they lie apart</pre>
-<p>Spheres themselves only nest or lie apart, so one test decides each. Concepts can cross. Pet and mammal share dog and neither lies in the other, so a sphere of one lies in a sphere of the other while neither's own sphere does. <code>ask</code> reads that as <code>crosses</code>. Every centre and radius is an integer, so the test is computed in 128 bits and is exact: it never depends on rounding.</p>
+<p>Spheres do not only nest or lie apart: concepts overlap, and so do their spheres. Pet and mammal share dog and neither lies in the other, so their meet spheres around dog cross. Read as reasoning, that is a particular: some pets are mammals, some mammals are pets, and dog is one of each. Nesting is the universal (every poodle is a dog), and spheres that lie apart share nothing the program was told. <code>ask</code> lists what a concept overlaps as <code>crosses</code>, each pair tested by the inner product. Every centre and radius is an integer, so the test is computed in 128 bits and is exact: it never depends on rounding.</p>
 <div class="live" id="geo-live"><b>live</b> …</div>
 <h3>At 1 GiB</h3>
 <div class="tw"><table><tbody>
-<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,617 · 2,737 · 27,676</td></tr>
+<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,617 · 3,707 · 27,676</td></tr>
+<tr><td>lenses; their pairs of meet spheres that cross, nest, do neither</td><td class="n">970; 9,541 · 1,528 · 0</td></tr>
 <tr><td>gates that placed spheres, points</td><td class="n">8,533 · 27,628</td></tr>
 <tr><td>left because another path gives it</td><td class="n">50</td></tr>
 <tr><td>refused: cycle, too deep, past the bounds</td><td class="n">4 · 0 · 0</td></tr>
-<tr><td>the largest radius</td><td class="n">1,107</td></tr>
-<tr><td>conformal inner products (failed)</td><td class="n">46,603 (0)</td></tr>
+<tr><td>the largest radius</td><td class="n">24,462</td></tr>
+<tr><td>conformal inner products (failed)</td><td class="n">49,735 (0)</td></tr>
 </tbody></table></div>
+<p class="sub">The 1 GiB program built at commit 3979ade, run with the lens (the program's bytes do not depend on how it is laid out): the same 13,305 derived facts and 6 conflicts as with concentric meet spheres, line for line.</p>
 </div>
 </div>
 </div>
@@ -549,9 +552,12 @@ function parseDisasm(text) {
     else if ((m = /^WIRE e(\d+) "(.*)" (\S+)$/.exec(line))) d.wires.set(+m[1], { id: +m[1], name: m[2], type: m[3] });
     else if ((m = /^NAME n(\d+) "(.*)" (\S+)$/.exec(line))) d.labels.push({ id: +m[1], name: m[2], type: m[3] });
     else if ((m = /^GEOMETRY g(\d+) (.*)$/.exec(line))) d.rules.push({ id: +m[1], text: m[2] });
-    else if ((m = /^(SPHERE|MEET) (KIND|PLACE) s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? T\((?:([+-])\d+ e(\d+)|0)\)·D\(\S+\)(?: around e(\d+))?(?: by f(\d+))?$/.exec(line)))
-      d.space[m[2]].spheres.set(+m[3], { id: +m[3], w: +m[4], r: +m[5], parent: m[6] === undefined ? null : +m[6], neg: m[7] === '-', axis: m[8] === undefined ? null : +m[8],
-                                         concentric: m[8] === undefined, meet: m[1] === 'MEET', around: m[9] === undefined ? null : +m[9], gate: m[10] === undefined ? null : +m[10] });
+    else if ((m = /^SPHERE (KIND|PLACE) s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? T\(([+-])(\d+) e(\d+)\)·D\(\S+\)(?: lens (\d+))?(?: by f(\d+))?$/.exec(line)))
+      d.space[m[1]].spheres.set(+m[2], { id: +m[2], w: +m[3], r: +m[4], parent: m[5] === undefined ? null : +m[5], neg: m[6] === '-', off: +m[7], axis: +m[8],
+                                         lens: m[9] === undefined ? null : +m[9], meet: false, gate: m[10] === undefined ? null : +m[10] });
+    else if ((m = /^MEET (KIND|PLACE) s(\d+) e(\d+) radius (\d+) T\(([^)]*)\)·D\(\S+\) around e(\d+)(?: by f(\d+))?$/.exec(line)))
+      d.space[m[1]].spheres.set(+m[2], { id: +m[2], w: +m[3], r: +m[4], meet: true, around: +m[6], gate: m[7] === undefined ? null : +m[7],
+                                         at: [...m[5].matchAll(/([+-]\d+) e(\d+)/g)].map(x => [+x[2], +x[1]]) });
     else if ((m = /^POINT (KIND|PLACE) e(\d+) in s(\d+) T\(([+-])1 e(\d+)\) by f(\d+)( hedged)?$/.exec(line)))
       d.space[m[1]].points.push({ w: +m[2], parent: +m[3], neg: m[4] === '-', axis: +m[5], gate: +m[6], may: !!m[7] });
     else if ((m = /^GATE f(\d+) (\S+) e(\d+) e(\d+)((?: (?:may|not))*)  (.*)$/.exec(line))) {
@@ -595,30 +601,52 @@ function drawCircuit(d, max = 40) {
 }
 
 // ---- a space's spheres and points, drawn from the disassembly (SPHERE, MEET and POINT lines: src/sketch.cpp's Geo) ----
-// Every sphere as the engine built it: its radius (its scope: 2 when it holds none, else 3 times the largest it holds; a meet
-// sphere 1 more than what it is around) and its centre twice its radius from its container's, along its own axis, or on its
-// container's centre in a meet sphere. The engine's axes are orthogonal; the page draws a container's axes at even angles in
-// the plane (axis k of K at k·π/K, its two signs opposite), so what is in what shows as drawn. Roots are drawn side by side;
-// inside a root every centre and radius is to scale. Meet spheres (dashed) are where two concepts' scopes meet.
+// Every sphere as the engine built it: its radius (its scope: 2 when it holds none, else 3 times the largest it holds) and its
+// centre twice its radius from its container's, along its own axis (one with a lens: twice its lens's radius). A lens's meet
+// spheres sit around the sphere they hold, each moved along the lens's own axes as the engine moved it. The engine's axes are
+// orthogonal; the page draws a container's axes at even angles in the plane (axis k of K at k·π/K, its two signs opposite;
+// a lens's K axes at k·2π/K), so what is in what shows as drawn. Roots are drawn side by side; inside a root every centre and
+// radius is to scale. Meet spheres (dashed) are where concepts overlap: the parts of their scopes that hold what they share.
+// How two meet spheres of a lens meet is computed exactly from the engine's own offsets and radii (lensMeet), not from the
+// drawing.
 function layoutSpace(d, space) {
   const S = d.space && d.space[space];
   if (!S || (!S.spheres.size && !S.points.length)) return null;
-  const all = [...S.spheres.values()].sort((a, b) => a.id - b.id), axes = new Map();
-  for (const x of [...all, ...S.points]) if (x.parent !== null && x.axis !== null) axes.set(x.parent, Math.max(axes.get(x.parent) || 0, x.axis + 1));
+  const all = [...S.spheres.values()].sort((a, b) => a.id - b.id), axes = new Map(), lensAxes = new Map();
+  for (const x of [...all, ...S.points]) if (!x.meet && x.parent !== null && x.axis !== null) axes.set(x.parent, Math.max(axes.get(x.parent) || 0, x.axis + 1));
+  for (const x of all) if (x.meet) for (const [k] of x.at) lensAxes.set(x.around, Math.max(lensAxes.get(x.around) || 0, k + 1));
   const dir = (x, k) => { const a = x.axis * Math.PI / Math.max(1, k) + (x.neg ? Math.PI : 0); return [Math.cos(a), -Math.sin(a)]; };
-  const at = new Map(), roots = [];
+  const at = new Map(), own = new Map(), roots = [];
   for (const x of all) {
-    if (x.parent === null) { at.set(x.id, { ...x, c: [0, 0], s: 1 / x.r, root: roots.length, depth: 0 }); roots.push(x.w); continue; }
+    if (x.meet) continue;
+    if (x.parent === null) { const b = { ...x, c: [0, 0], s: 1 / x.r, root: roots.length, depth: 0 }; at.set(x.id, b); own.set(x.w, b); roots.push(x.w); continue; }
     const p = at.get(x.parent);
     if (!p) continue;
-    const u = x.concentric ? [0, 0] : dir(x, axes.get(x.parent)), off = 2 * x.r * p.s;
-    at.set(x.id, { ...x, c: [p.c[0] + u[0] * off, p.c[1] + u[1] * off], s: p.s, root: p.root, depth: p.depth + 1, in: p });
+    const u = dir(x, axes.get(x.parent)), off = x.off * p.s;
+    const b = { ...x, c: [p.c[0] + u[0] * off, p.c[1] + u[1] * off], s: p.s, root: p.root, depth: p.depth + 1, in: p };
+    at.set(x.id, b); own.set(x.w, b);
+  }
+  for (const x of all) {
+    if (!x.meet) continue;
+    const v = own.get(x.around);
+    if (!v) continue;
+    const K = Math.max(1, lensAxes.get(x.around) || 1), c = [...v.c];
+    for (const [k, t] of x.at) { const a = k * 2 * Math.PI / K; c[0] += Math.cos(a) * t * v.s; c[1] -= Math.sin(a) * t * v.s; }
+    at.set(x.id, { ...x, c, s: v.s, root: v.root, depth: v.depth - 0.5, in: v });
   }
   const points = S.points.filter(q => at.has(q.parent)).map(q => {
     const p = at.get(q.parent), u = dir(q, axes.get(q.parent));
     return { ...q, c: [p.c[0] + u[0] * p.s, p.c[1] + u[1] * p.s], root: p.root, in: p.w };
   });
   return { roots, spheres: [...at.values()], points };
+}
+// How two meet spheres of one lens meet, exactly, from the engine's offsets (integers) and radii: κ ≥ 1 one in the other,
+// −1 < κ < 1 crossing (2σa·σb = ra² + rb² − |ca − cb|², κ = 2σa·σb / 2ra·rb).
+function lensMeet(a, b) {
+  const m = new Map(a.at);
+  for (const [k, t] of b.at) m.set(k, (m.get(k) || 0) - t);
+  const d2 = [...m.values()].reduce((s, t) => s + t * t, 0), q = a.r * a.r + b.r * b.r - d2, t = 2 * a.r * b.r;
+  return q >= t ? (a.r < b.r ? 'in' : 'holds') : q > -t ? 'cross' : 'apart';
 }
 function drawSpace(d, space, { maxRoots = 4, width = 900 } = {}) {
   const L = layoutSpace(d, space);
@@ -628,38 +656,49 @@ function drawSpace(d, space, { maxRoots = 4, width = 900 } = {}) {
   for (const b of L.spheres) size.set(b.root, size.get(b.root) + 1);
   for (const p of L.points) size.set(p.root, size.get(p.root) + 1);
   const shown = [...size.keys()].sort((a, b) => size.get(b) - size.get(a) || a - b).slice(0, maxRoots).sort((a, b) => a - b);
-  const R = Math.min(170, (width - 40) / (2 * shown.length) - 14), top = 40, H = top + 2 * R + 120;
+  const R = Math.min(170, (width - 40) / (2 * shown.length) - 14), top = 40;
   const cx = new Map(shown.map((r, i) => [r, 20 + R + 14 + i * ((width - 40) / shown.length)]));
   const X = (b) => cx.get(b.root) + b.c[0] * R, Y = (b) => top + R + b.c[1] * R;
   const fills = ['#123a63', '#1b4c7d', '#28639c', '#3478b8', '#4a8fd0', '#62a3e0'];
-  let s = `<svg class="big" viewBox="0 0 ${width} ${H}" role="img" aria-label="${space} space">`, labels = [];
+  let s = `<svg class="big" viewBox="0 0 ${width} VIEWBOX_H" role="img" aria-label="${space} space">`, labels = [];
   const all = L.spheres.filter(b => cx.has(b.root)).sort((a, b) => a.depth - b.depth || a.id - b.id);
   for (const b of all) {
-    let c = b.in; while (b.meet && c && c.meet) c = c.in;
-    const name = nm(b.w), what = b.meet ? `${name} where it meets ${nm(c.w)}, around ${nm(b.around)}` : name;
+    const crosses = b.meet ? all.filter(o => o.meet && o.around === b.around && o !== b && lensMeet(b, o) === 'cross').map(o => nm(o.w)) : [];
+    const name = nm(b.w), what = b.meet ? `${name} where it holds ${nm(b.around)}${crosses.length ? ', crossing ' + crosses.join(', ') : ''}` : name;
     s += `<circle cx="${X(b).toFixed(2)}" cy="${Y(b).toFixed(2)}" r="${(b.r * b.s * R).toFixed(2)}" fill="${b.meet ? 'rgba(232,184,75,.10)' : fills[Math.min(b.depth, 5)]}" ` +
-         `stroke="${b.meet ? 'var(--gold)' : 'var(--sky)'}" stroke-width="1.5"${b.meet ? ' stroke-dasharray="5 3"' : ''} data-name="${esc(name)}" data-radius="${b.r}"${b.meet ? ' data-meet="1"' : ''}>` +
+         `stroke="${b.meet ? 'var(--gold)' : 'var(--sky)'}" stroke-width="1.5"${b.meet ? ' stroke-dasharray="5 3"' : ''} data-name="${esc(name)}" data-radius="${b.r}"${b.meet ? ` data-meet="1" data-around="${esc(nm(b.around))}"` : ''}>` +
          `<title>${esc(what)}: radius ${b.r}</title></circle>`;
     if (b.depth === 0) s += `<text x="${X(b)}" y="${top - 12}" text-anchor="middle" class="k">${esc(name)} · r ${b.r}</text>`;
-    else labels.push({ x: X(b), y: Y(b), r: b.r * b.s * R, name: b.meet ? name + ' ∩ ' + nm(b.in.w) : name, cls: b.meet ? 'g' : '', sub: (b.meet ? 'meet · r ' : 'r ') + b.r });
+    else labels.push({ x: X(b), y: Y(b), r: b.r * b.s * R, name: b.meet ? name + ' ∋ ' + nm(b.around) : name, cls: b.meet ? 'g' : '', sub: (b.meet ? 'lens · r ' : 'r ') + b.r });
   }
   for (const p of L.points) if (cx.has(p.root)) {
     const name = nm(p.w);
     s += `<circle cx="${X(p).toFixed(2)}" cy="${Y(p).toFixed(2)}" r="3.5" fill="${p.may ? 'none' : 'var(--gold)'}" stroke="var(--gold)" stroke-width="1.5" data-name="${esc(name)}" data-point="1"><title>${esc(name)}: a point in ${esc(nm(p.in))}${p.may ? ' (hedged)' : ''}</title></circle>`;
     labels.push({ x: X(p), y: Y(p), r: 0, name, cls: 'g', sub: p.may ? 'a hedged point' : 'a point' });
   }
+  // labels in rows under the drawing, in the order of their spheres (so no two leader lines cross), each as wide as its
+  // text and none over another: as few rows as hold them (at most 3, every n-th label in a row), each row laid out left to
+  // right as near its spheres as it can be, then pushed back from the right edge; a row that cannot hold all its labels
+  // drops its last
   labels.sort((a, b) => a.x - b.x);
-  const rowY = [top + 2 * R + 40, top + 2 * R + 84], placed = [[], []];
-  for (const l of labels) {
-    let k = 0, lx = l.x;
-    const fits = (row, x) => placed[row].every(p => Math.abs(p - x) > 92);
-    if (!fits(0, lx)) k = fits(1, lx) ? 1 : 0;
-    if (!fits(k, lx)) { lx = Math.max(lx, ...placed[k].map(p => p + 92)); }
-    if (lx > width - 40) continue;
-    placed[k].push(lx);
-    s += `<line x1="${l.x.toFixed(2)}" y1="${(l.y + l.r).toFixed(2)}" x2="${lx.toFixed(2)}" y2="${rowY[k] - 17}" stroke="var(--soft)" stroke-width="1"/>` +
-         `<text x="${lx.toFixed(2)}" y="${rowY[k]}" text-anchor="middle" class="${l.cls}">${esc(l.name)}</text><text x="${lx.toFixed(2)}" y="${rowY[k] + 17}" text-anchor="middle" class="s" style="font-size:13px">${esc(l.sub)}</text>`;
-  }
+  const rowY = [0, 1, 2].map(k => top + 2 * R + 40 + 44 * k), gap = 10, lo = 10, hi = width - 10;
+  for (const l of labels) l.w = Math.max(l.name.length * 8.8, l.sub.length * 6.8) + 6;
+  const fits = row => row.reduce((t, l) => t + l.w, 0) + gap * Math.max(0, row.length - 1) <= hi - lo;
+  const split = n => rowY.slice(0, n).map((_, k) => labels.filter((_, i) => i % n === k));
+  let rows = 1;
+  while (rows < rowY.length && !split(rows).every(fits)) rows++;
+  split(rows).forEach((row, k) => {
+    while (row.length && !fits(row)) row.pop();
+    let at = lo;
+    for (const l of row) { l.lx = Math.max(l.x, at + l.w / 2); at = l.lx + l.w / 2 + gap; }
+    at = hi;
+    for (let i = row.length - 1; i >= 0; i--) { const l = row[i]; l.lx = Math.min(l.lx, at - l.w / 2); at = l.lx - l.w / 2 - gap; }
+    for (const l of row)
+      s += `<line x1="${l.x.toFixed(2)}" y1="${(l.y + l.r).toFixed(2)}" x2="${l.lx.toFixed(2)}" y2="${rowY[k] - 17}" stroke="var(--soft)" stroke-width="1"/>` +
+           `<text x="${l.lx.toFixed(2)}" y="${rowY[k]}" text-anchor="middle" class="${l.cls}">${esc(l.name)}</text><text x="${l.lx.toFixed(2)}" y="${rowY[k] + 17}" text-anchor="middle" class="s" style="font-size:13px">${esc(l.sub)}</text>`;
+  });
+  const H = top + 2 * R + 76 + 44 * rows;
+  s = s.replace('VIEWBOX_H', H);
   const more = L.roots.length - shown.length;
   s += `<text x="${width / 2}" y="${H - 4}" text-anchor="middle" class="s" style="font-size:13px">${space} space${more > 0 ? ` · ${shown.length} of ${L.roots.length} roots shown` : ''}</text></svg>`;
   return s;
@@ -773,7 +812,7 @@ async function showExample() {
   $('ex-disasm').textContent = ex.dis;
   $('geo-rules').innerHTML = d.rules.map(r => `<b>GEOMETRY g${r.id}</b> ${esc(r.text)}`).join('\n');
   $('geo-place').innerHTML = drawSpace(d, 'PLACE'); $('geo-kind').innerHTML = drawSpace(d, 'KIND'); $('hero-kind').innerHTML = drawSpace(d, 'KIND');
-  live('geo-live', `the example's program: ${n(p.spheres)} spheres of its own, ${n(p.meet_spheres)} meet spheres and ${n(p.points)} points, the largest radius ${n(p.largest_radius)}; ${n(p.placed.region)} gates placed spheres and ${n(p.placed.mark)} points, ${n(p.placed.already)} left because another path gives it, ${n(p.placed.cycle)} refused in a cycle, ${n(p.placed.too_deep)} too deep; ${n(p.conformal_tests)} conformal inner products, ${n(p.conformal_failed)} failed; run in ${p.run_ms} ms.`);
+  live('geo-live', `the example's program: ${n(p.spheres)} spheres of its own, ${n(p.meet_spheres)} meet spheres in ${n(p.lenses.built)} lenses (${n(p.lenses.cross)} pairs cross, ${n(p.lenses.nest)} nest, ${n(p.lenses.miss)} neither as they should) and ${n(p.points)} points, the largest radius ${n(p.largest_radius)}; ${n(p.placed.region)} gates placed spheres and ${n(p.placed.mark)} points, ${n(p.placed.already)} left because another path gives it, ${n(p.placed.cycle)} refused in a cycle, ${n(p.placed.too_deep)} too deep; ${n(p.conformal_tests)} conformal inner products, ${n(p.conformal_failed)} failed; run in ${p.run_ms} ms.`);
   $('run-chains').innerHTML = d.holds.map(h => `<li><b>${esc(h.stmt)}</b><span>via ${esc(chainOf(h, d))}</span></li>`).join('');
   const kinds = [...d.wires.values()].filter(w => w.type === 'kind').length;
   live('wires-live', `the example: ${n(d.wires.size)} wires, ${kinds} kinds and ${d.wires.size - kinds} individuals, and ${d.labels.length} labels.`);

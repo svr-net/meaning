@@ -329,6 +329,9 @@ int main(int argc, char** argv) {
          P.run_ms, qcommas(own_spheres).c_str(), qcommas(meet_spheres).c_str(), qcommas(points).c_str(), qcommas(largest).c_str(),
          qcommas(deepest).c_str(), qcommas(placed[1]).c_str(), qcommas(placed[2]).c_str(), qcommas(placed[3]).c_str(), qcommas(placed[4]).c_str(), qcommas(placed[5]).c_str(),
          qcommas(P.geo.unplaced).c_str(), qcommas(P.tests).c_str(), qcommas(P.failed).c_str(), qcommas(P.conflicts.size()).c_str());
+  printf("Overlap: %s lenses around what concepts share; of their pairs of meet spheres, tested by the inner product, %s cross (concepts neither of which lies in "
+         "the other: some of each is the other), %s nest (one lies in the other), %s do neither as they should; %s lenses built nested instead.\n\n",
+         qcommas(P.geo.lenses).c_str(), qcommas(P.geo.lens_cross).c_str(), qcommas(P.geo.lens_nest).c_str(), qcommas(P.geo.lens_miss).c_str(), qcommas(P.geo.lens_nested).c_str());
   printf("Order: the stored gates in 3 other orders, run again (%.1f ms in all): %s of 3 give the same %s facts and conflicts.\n\n", t_orders, qcommas(orders_same).c_str(),
          qcommas(want_off.size()).c_str());
   printf("Derived: %s facts read off the geometry (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates the text states.\n\n",

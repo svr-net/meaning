@@ -627,17 +627,23 @@ TEST("store: meaning runs every way: an entity lies in every container it is sta
   rm(d);
 }
 
-TEST("spec: concepts are spheres in conformal space: a sphere's radius is its scope (what it holds, not how deep it lies); where two concepts' scopes meet, a meet sphere; how concepts relate is read off how their spheres meet, by the inner product") {
+TEST("spec: concepts are spheres in conformal space: a sphere's radius is its scope (what it holds, not how deep it lies); concepts that share what they hold overlap, their meet spheres crossing in a lens around what they share; how concepts relate is read off how their spheres meet, by the inner product") {
   const std::string d = tmp("meaning-spheres-");
   OK(open(d), err());
   OK(!is_err(put("kinds", "A poodle is a type of dog.\nA dog is a type of mammal.\nA dog is a type of pet.\nA pet is a type of companion.\n"
                           "A mammal is a type of animal.\nA cat is a type of mammal.\nA goldfish is a type of pet.\n")));
   const J in = info();
   EQN(D(in, "program.conformal_failed"), 0, js(in));
-  // one own sphere per concept; dog lies in mammal and in pet, which lie in neither: one chain of 2 meet spheres around dog
-  // (pet and companion in mammal's sphere, or mammal and animal in pet's: the names fix which)
+  // one own sphere per concept; dog lies in mammal and in pet, which lie in neither: a lens of 3 meet spheres around dog, in
+  // the sphere of the first of them (the names fix which): the first's, the other's and the one the other lies in (companion
+  // or animal). Of its 3 pairs, 2 cross (the first's with each of the others) and 1 nests (the other in what it lies in)
   EQN(D(in, "program.spheres"), 8, js(in));
-  EQN(D(in, "program.meet_spheres"), 2, js(in));
+  EQN(D(in, "program.meet_spheres"), 3, js(in));
+  EQN(D(in, "program.lenses.built"), 1, js(in));
+  EQN(D(in, "program.lenses.cross"), 2, js(in));
+  EQN(D(in, "program.lenses.nest"), 1, js(in));
+  EQN(D(in, "program.lenses.miss"), 0, js(in));
+  EQN(D(in, "program.lenses.nested"), 0, js(in));
   auto names = [](const J& x) { std::string o; for (auto& e : x.a) o += "," + e.s; return o + ","; };
   auto has = [](const std::string& list, const char* z) { return lower(list).find("," + std::string(z) + ",") != std::string::npos; };
   auto derives = [](const J& x, const std::string& what) {
@@ -645,16 +651,17 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
     return false;
   };
   // radius by scope: what holds nothing has radius 2, wherever it lies (poodle three levels down, cat two, goldfish two); a
-  // sphere that holds spheres has 3 times the radius of the largest; a meet sphere is 1 more than what it is around (dog's 6:
-  // 7, then 8), so the first of mammal and pet, which holds them, has radius 24, and the other 6 (it holds cat or goldfish)
+  // sphere that holds spheres has 3 times the radius of the largest; dog's lens (dog 6, its meet spheres 19, 25 and 19, scaled
+  // by dog's radius) lies in a ball of radius 39 that takes dog's place, so the first of mammal and pet, which holds it, has
+  // radius 117, and the other 6 (it holds cat or goldfish)
   const J po = ask("poodle"), dg = ask("dog"), ct = ask("cat"), gf = ask("goldfish"), mm = ask("mammal"), an = ask("animal"), pt = ask("pet");
   EQN(D(po, "radius.kind"), 2, js(po));
   EQN(D(ct, "radius.kind"), 2, js(ct));
   EQN(D(gf, "radius.kind"), 2, js(gf));
   EQN(D(dg, "radius.kind"), 6, js(dg));
   OK(D(an, "radius.kind") == 3 * D(mm, "radius.kind") && std::min(D(mm, "radius.kind"), D(pt, "radius.kind")) == 6 &&
-         std::max(D(mm, "radius.kind"), D(pt, "radius.kind")) == 24,
-     "animal holds mammal; one of mammal and pet holds dog's meet spheres (8: 24), the other cat or goldfish (6): " + js(an) + js(mm) + js(pt));
+         std::max(D(mm, "radius.kind"), D(pt, "radius.kind")) == 117,
+     "animal holds mammal; one of mammal and pet holds dog's lens (39: 117), the other cat or goldfish (6): " + js(an) + js(mm) + js(pt));
   // what lies in what: every concept dog lies in, along every path, and nothing across
   for (const char* z : {",mammal,", ",animal,", ",pet,", ",companion,"}) OK(names(at(dg, "what")).find(z) != std::string::npos, z + js(at(dg, "what")));
   OK(derives(po, "poodle is_a pet") && derives(po, "poodle is_a companion") && derives(po, "poodle is_a animal") && derives(po, "poodle is_a mammal"), js(po));
@@ -664,23 +671,28 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
   OK(!derives(pt, "pet is_a mammal") && !derives(mm, "mammal is_a pet") && !derives(ct, "cat is_a pet") && !derives(gf, "goldfish is_a mammal"), js(pt) + js(ct));
   // both ends: pet holds dog (dog's own sphere lies in pet's meet sphere, or in pet's own)
   OK(has(names(at(pt, "holds.kind")), "dog") && has(names(at(mm, "holds.kind")), "dog") && has(names(at(mm, "holds.kind")), "cat"), js(pt) + js(mm));
-  // crossing scopes: pet and mammal share dog and neither lies in the other; cat and goldfish cross nothing
+  // overlapping scopes: pet and mammal share dog and neither lies in the other, so their meet spheres around dog cross (some
+  // pets are mammals); a concept and one it lies in do not (pet and companion nest); cat and goldfish cross nothing
   OK(has(names(at(pt, "crosses.kind")), "mammal") && has(names(at(mm, "crosses.kind")), "pet"), js(pt) + js(mm));
   OK(has(names(at(pt, "crosses.kind")), "animal") || has(names(at(mm, "crosses.kind")), "companion"), js(pt) + js(mm));
   OK(!has(names(at(pt, "crosses.kind")), "dog") && !has(names(at(pt, "crosses.kind")), "companion") && !has(names(at(mm, "crosses.kind")), "animal"), js(pt) + js(mm));
   EQS(names(at(ct, "crosses.kind")), ",", js(ct));
   EQS(names(at(gf, "crosses.kind")), ",", js(gf));
-  // the disassembly shows every sphere with the versor that placed it: the meet spheres around dog, each placed by a gate of
-  // dog's, the outer one 2ρ from its container's center, the inner one and dog's own on its center
+  // the disassembly shows every sphere with the versor that placed it: dog's lens, each meet sphere moved from dog's center
+  // along an axis of its own for each concept the lens gives that lies in it (the one the other lies in moved twice as far
+  // along the other's axis as along its own: 12 and 6), the first container's along one more; dog's own sphere 2·39 from
+  // its first container's center, which holds its lens (radius 6 of 117: 2/39)
   const std::string dis = out(store_disasm());
   std::string dog;
   for (size_t at = dis.find("\nWIRE e"); at != std::string::npos; at = dis.find("\nWIRE e", at + 1))
     if (dis.compare(dis.find(' ', at + 6) + 1, 5, "\"dog\"") == 0) dog = dis.substr(at + 7, dis.find(' ', at + 6) - at - 7);
   OK(!dog.empty(), dis.substr(0, 600));
-  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 8 in s[0-9]+ T\\([+-]16 e[0-9]+\\)·D\\(1/3\\) around e" + dog + " by f[0-9]+\n"), dis);
-  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 7 in s[0-9]+ T\\(0\\)·D\\(7/8\\) around e" + dog + " by f[0-9]+\n"), dis);
-  OK(re(dis, "\nSPHERE KIND s[0-9]+ e" + dog + " radius 6 in s[0-9]+ T\\(0\\)·D\\(6/7\\) by f[0-9]+\n"), dis);
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 19 T\\(\\+12 e0\\)·D\\(19/6\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 25 T\\(\\+12 e0 \\+6 e1\\)·D\\(25/6\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nMEET KIND s[0-9]+ e[0-9]+ radius 19 T\\(\\+12 e2\\)·D\\(19/6\\) around e" + dog + " by f[0-9]+\n"), dis);
+  OK(re(dis, "\nSPHERE KIND s[0-9]+ e" + dog + " radius 6 in s[0-9]+ T\\([+-]78 e[0-9]+\\)·D\\(2/39\\) lens 39 by f[0-9]+\n"), dis);
   OK(re(dis, "\nGATE f[0-9]+ is_a e" + dog + " e[0-9]+  KIND meet sphere s[0-9]+ of e[0-9]+ around e" + dog + "; meet sphere s[0-9]+ of e[0-9]+ around e" + dog), dis);
+  OK(re(dis, "\nGATE f[0-9]+ is_a e" + dog + " e[0-9]+  KIND meet sphere s[0-9]+ of e[0-9]+ around e" + dog + "; sphere s[0-9]+: T\\([+-]78 e[0-9]+\\)·D\\(2/39\\) in e[0-9]+'s sphere s[0-9]+, radius 6  \\| "), dis);
   // the gates in any order: the same spheres and the same facts
   sk::Program p;
   std::string why;
@@ -692,8 +704,40 @@ TEST("spec: concepts are spheres in conformal space: a sphere's radius is its sc
   std::reverse(q.facts.begin(), q.facts.end());
   sk::run_program(q);
   OK(facts(q) == want && q.geo.nodes[2].size() == p.geo.nodes[2].size(), std::to_string(facts(q).size()) + " vs " + std::to_string(want.size()));
-  printf("# spheres: %.0f own, %.0f meet, radii poodle %.0f dog %.0f mammal %.0f animal %.0f; pet crosses %s; %zu facts read off them\n", D(in, "program.spheres"),
-         D(in, "program.meet_spheres"), D(po, "radius.kind"), D(dg, "radius.kind"), D(mm, "radius.kind"), D(an, "radius.kind"), names(at(pt, "crosses.kind")).c_str(), want.size());
+  // dog's lens, tested here by the inner product: dog's own sphere lies in each meet sphere; two of concepts one of which lies
+  // in the other nest, the smaller in the larger; the rest cross (κ strictly between −1 and 1)
+  {
+    uint32_t e = UINT32_MAX;
+    for (uint32_t i = 0; i < p.names.size(); i++) if (p.names[i] == "dog") e = i;
+    const sk::Geo& g = p.geo;
+    const uint32_t o = g.own(sk::SP_KIND, e);
+    OK(o != sk::Geo::NONE, "dog's own sphere");
+    std::vector<uint32_t> lens;
+    for (uint32_t x = g.nodes[sk::SP_KIND][o].parent; x != sk::Geo::NONE && g.nodes[sk::SP_KIND][x].meet; x = g.nodes[sk::SP_KIND][x].parent) lens.push_back(x);
+    EQN(lens.size(), 3);
+    sk::Geo::Vec ca, cb, cd;
+    int64_t ra = 0, rb = 0, rd = 0;
+    g.sphere(sk::SP_KIND, o, cd, rd);
+    auto under = [&](const std::string& a, const std::string& b) { return (a == "pet" && b == "companion") || (a == "mammal" && b == "animal"); };
+    size_t cross = 0, nest = 0;
+    for (size_t i = 0; i < lens.size(); i++) {
+      g.sphere(sk::SP_KIND, lens[i], ca, ra);
+      OK(sk::Geo::within(cd, rd, ca, ra), "dog in its meet sphere of " + p.names[g.nodes[sk::SP_KIND][lens[i]].ent]);
+      for (size_t j = i + 1; j < lens.size(); j++) {
+        g.sphere(sk::SP_KIND, lens[j], cb, rb);
+        const std::string a = p.names[g.nodes[sk::SP_KIND][lens[i]].ent], b = p.names[g.nodes[sk::SP_KIND][lens[j]].ent];
+        const uint8_t k = sk::Geo::meet(ca, ra, cb, rb);
+        if (under(a, b)) { OK(k == sk::Geo::M_IN, a + " in " + b + ": " + sk::kMeet[k]); nest++; }
+        else if (under(b, a)) { OK(k == sk::Geo::M_HOLDS, b + " in " + a + ": " + sk::kMeet[k]); nest++; }
+        else { OK(k == sk::Geo::M_CROSS, a + " and " + b + " cross: " + sk::kMeet[k]); cross++; }
+      }
+    }
+    EQN(cross, 2);
+    EQN(nest, 1);
+  }
+  printf("# spheres: %.0f own, %.0f meet in %.0f lens (%.0f pairs cross, %.0f nest), radii poodle %.0f dog %.0f mammal %.0f animal %.0f pet %.0f; pet crosses %s; %zu facts read off them\n",
+         D(in, "program.spheres"), D(in, "program.meet_spheres"), D(in, "program.lenses.built"), D(in, "program.lenses.cross"), D(in, "program.lenses.nest"), D(po, "radius.kind"),
+         D(dg, "radius.kind"), D(mm, "radius.kind"), D(an, "radius.kind"), D(pt, "radius.kind"), names(at(pt, "crosses.kind")).c_str(), want.size());
   close();
   rm(d);
 }
