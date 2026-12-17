@@ -95,12 +95,12 @@ footer{color:var(--soft);font-size:14px}
 <p class="lede">The program keeps no text. Each thing the text names becomes a <b>wire</b>. Each fact the text states between two things becomes a <b>gate</b> on their two wires. Each gate is a fixed map in conformal geometry that puts one thing's sphere inside another's. A sphere is as large as what it holds. Running the program nests the spheres, and every fact the nesting implies is read off it.</p>
 <p>Everything marked <span class="live" style="display:inline;margin:0;padding:0 0 0 8px"><b>live</b></span> on this page is computed now, in your browser, by the C++ engine compiled to WebAssembly: the same code that builds and reads the store. The measured figures for large corpora say what they were measured on.</p>
 <div class="fig" id="hero-figs">
-<div><b>1/1000.7</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,076,668-byte program</span></div>
-<div><b>95,582</b><span>gates stored at 1 GiB</span></div>
-<div><b>152,710</b><span>more facts read when it runs: off the geometry, by name, of some of a concept, of what is done to some of one, denials off flats and off denials of relations, and gates read from the other end</span></div>
+<div><b>1/1005.5</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,071,463-byte program</span></div>
+<div><b>130,690</b><span>gates stored at 1 GiB</span></div>
+<div><b>243,437</b><span>more facts read when it runs: off the geometry, by name, of some of a concept, of what is done to some of one, denials off flats and off denials of relations, and gates read from the other end</span></div>
 </div>
-<p class="sub" id="hero-note">Measured with format 13 on 1 GiB of FineWeb-Edu. This release writes the same file as 3.7, byte for byte, in 328.1 s instead of 866.7 s, and loads and runs it in 758–950 ms instead of 1,127–1,197 ms: the readers hand the writer typed records, never JSON, reading and writing overlap, and names are keyed and indexed in parallel. See <a href="#budget">the budget</a> and <a href="#reads">reads</a>.</p>
-<p class="sub" id="says-link">What that 1 GiB program answers about 21 names (France, insulin, dog, the United Kingdom …), each fact with how it was read and the gates behind it: <a href="https://claude.ai/artifact/PWkyyCinghhsMzz6WVGy53">What the program says</a>.</p>
+<p class="sub" id="hero-note">Measured with format 13 on 1 GiB of FineWeb-Edu. This release reads lists ("cities such as Paris", "wheat, maize and other crops"), the parts of a sentence at ";" and a clause after "However," or "For example,", so the same budget holds 130,690 gates where 3.8 held 95,582; and it runs a program on the actor kernels, every stage in parallel: 3.8's 1 GiB program runs in 189–241 ms where 3.8 took 682–871 ms, on 4 cores, with the same output byte for byte. See <a href="#budget">the budget</a> and <a href="#reads">reads</a>.</p>
+<p class="sub" id="says-link">What release 3.8's program of the same 1 GiB answers about 21 names (France, insulin, dog, the United Kingdom …), each fact with how it was read and the gates behind it: <a href="https://claude.ai/artifact/PWkyyCinghhsMzz6WVGy53">What the program says</a>. This release's program holds more about each; that page was not made again for it.</p>
 </div>
 <figure>
 <div id="hero-kind"><svg viewBox="0 0 900 300"><text x="450" y="150" text-anchor="middle" class="s">the engine draws the example's KIND space here once it has loaded</text></svg></div>
@@ -142,7 +142,7 @@ footer{color:var(--soft);font-size:14px}
 <h3>Every component, in order</h3>
 <div class="comp" id="components">
 <div><b><a href="#try">Stream</a></b><em>src/stream.cpp</em><p>Reads documents in pieces of any size and cuts them into parts of at most 64 KiB at the best boundary it finds: a blank line, else a line end, a sentence end, a space, or a UTF-8 character boundary. Parts are read in parallel batches, each batch as two halves: one half is read while the writer takes the other. Each part's facts, names and keys are worked out where it is read and handed to the writer typed, never as JSON. Parts are dropped once read.</p></div>
-<div><b><a href="#reader">Prose reader</a></b><em>src/prose.cpp</em><p>Reads each sentence's main clause as facts: a name, one of 62 relations, and a name, each negated or hedged as the sentence says. It keeps no word except the names.</p></div>
+<div><b><a href="#reader">Prose reader</a></b><em>src/prose.cpp</em><p>Reads each part of a sentence as a clause, and its lists, as facts: a name, one of 62 relations, and a name, each negated or hedged as the sentence says. It keeps no word except the names.</p></div>
 <div><b><a href="#reader">Analyzer</a></b><em>src/meaning.cpp</em><p>Reads each statement as a typed fact: its modality, negation, entities, figures (value, unit, attribute) and dates. It hands its record to the writer as a typed structure; it writes JSON only for a caller that asks for it.</p></div>
 <div><b><a href="#wires">Names → wires</a></b><em>names, types columns</em><p>One wire for each thing. A name names one individual or a kind of thing, never both. It is spelled without stray marks and carries no word class. Kinds come first, each after the names it ends with, and each name is stored as what it adds to the one before.</p></div>
 <div><b><a href="#gates">Relation gate</a></b><em>circuit column</em><p>Four fields: a relation code, the subject's wire, the object's wire, and a flags byte (1 negated, 2 hedged). That is the whole of a stated fact.</p></div>
@@ -197,13 +197,15 @@ footer{color:var(--soft);font-size:14px}
 <section class="band b2" id="reader">
 <div class="in">
 <h2>Reading: grammar is used to read, then forgotten</h2>
-<p>Both readers are fixed rules. Nothing is learned, weighted or counted. The prose reader takes each sentence through five steps, and only the last step's output reaches the program.</p>
+<p>Both readers are fixed rules. Nothing is learned, weighted or counted. The prose reader takes each sentence through seven steps, and only the output of the last two reaches the program.</p>
 <div class="comp">
 <div><b>Tokens</b><p>Words, numbers and marks. "n't" is split off as a denial. ’ inside a word is an apostrophe, anywhere else a mark. "1,234", "U.S." and "km/h" each stay one token.</p></div>
 <div><b>Tags</b><p>Closed classes first: determiners, prepositions, pronouns, forms of be, have and do, modals, denials, conjunctions, wh-words. Then adverbs, then verbs from a lexicon; each verb maps to a relation, some by preposition ("used for" → <code>used_for</code>). Everything else is a word.</p></div>
+<div><b>Parts</b><p>A sentence is cut at ";" outside brackets and quotations, and each part is read as a clause of its own. A connective before a clause ("However,", "For example,", 33 in all) is stepped over. A quotation is not cut: what it says may be quoted to be refuted.</p></div>
 <div><b>Noun phrase</b><p>Determiners, then words. A run of capitalized words is an individual's name ("University of Chicago"). Otherwise it is a kind: the head and at most two modifiers, lowercased and singular, with qualifiers like "largest" dropped. A name is at most five words.</p></div>
 <div><b>Verb group</b><p>Auxiliaries, denial, adverbs, then the main verb. After "be", a participle is passive. "May", "might", "could" and "can" hedge; "will" looks ahead; "not" and "never" deny.</p></div>
-<div><b>Clause</b><p>Three forms: <i>NP be NP [of NP] [in NP]</i>, <i>NP be VERB-ed [by NP]</i>, <i>NP VERB [PREP] NP, NP and NP</i>. Numbers with units and dates are read too. A pronoun subject takes the named subject of the sentence before it.</p></div>
+<div><b>Clause</b><p>Three forms: <i>NP be NP [of NP] [in NP]</i>, <i>NP be VERB-ed [by NP]</i>, <i>NP VERB [PREP] NP, NP and NP</i>. Numbers with units and dates are read too. A pronoun subject takes the named subject of the sentence, or the part, before it.</p></div>
+<div><b>Lists</b><p>"Ys such as A, B and C", "Ys, including A and B", "A, B and other Ys": each item is among the Ys, <code>member_of</code>. It is not read as <code>is_a</code>: a list puts no sphere around its items, so what the text says a Y is, is not read of them. No list where the kind is a slot ("things such as …"), a standing toward someone ("rivals"), or joined to another kind ("vitamins and minerals such as …").</p></div>
 </div>
 <h3>What a sentence gives the program</h3>
 <div class="live" id="sents-note"><b>live</b> each sentence is put alone into a branch of its own, and the gates are read back from that branch's program.</div>
@@ -224,10 +226,10 @@ footer{color:var(--soft);font-size:14px}
 <div class="tw"><table>
 <thead><tr><th>type byte</th><th>names</th><th class="n">at 1 GiB</th></tr></thead>
 <tbody>
-<tr><td>2 + code of "concept"</td><td>a kind of thing: a dog, a city, water</td><td class="n">50,817</td></tr>
-<tr><td>2, or 2 + an entity type</td><td>one individual: Paris, Marie Curie (with the analyzer's type, when it gives one)</td><td class="n">58,284</td></tr>
-<tr><td>1</td><td>a standard</td><td class="n">4</td></tr>
-<tr><td>0</td><td>a label: a version's date, place, context or workspace</td><td class="n">952</td></tr>
+<tr><td>2 + code of "concept"</td><td>a kind of thing: a dog, a city, water</td><td class="n">67,224</td></tr>
+<tr><td>2, or 2 + an entity type</td><td>one individual: Paris, Marie Curie (with the analyzer's type, when it gives one)</td><td class="n">57,820</td></tr>
+<tr><td>1</td><td>a standard</td><td class="n">0</td></tr>
+<tr><td>0</td><td>a label: a version's date, place, context or workspace</td><td class="n">379</td></tr>
 </tbody></table></div>
 <p>Apple the company and an apple are two wires, whatever the text's spelling. The test suite checks this.</p>
 <div class="live" id="wires-live"><b>live</b> …</div>
@@ -236,7 +238,7 @@ footer{color:var(--soft);font-size:14px}
 <h3>Spelling is cleaned, not kept</h3>
 <p>The analyzer's names can come with marks around them: "France’", "Japan,‡", "Australia(?)". Each spelling would be a wire of its own and split France's facts in two, so marks before and after the letters are stripped. "Service (EU)", "C++" and "U.S." are kept.</p>
 <h3>Names are most of the bytes</h3>
-<p>At 1 GiB the names column is 1,061,569 bytes before compression and 551,550 deflated on its own: about 51% of the 1.08 MB program (format 12: 1,445,442 and 684,897, about 64%). The relation gates themselves are the circuit column: 365,406 bytes, 237,879 deflated.</p>
+<p>At 1 GiB the names column is 1,187,482 bytes before compression and 612,381 deflated on its own: about 57% of the 1.07 MB program (format 12: 1,445,442 and 684,897, about 64%). The relation gates themselves are the circuit column: 549,309 bytes, 338,808 deflated.</p>
 <p class="note">The analyzer's entity types are its own and are sometimes wrong: in the 1 GiB program, Paris and Washington are typed <i>person</i>. The type is shown, never used to place anything.</p>
 </div>
 </div>
@@ -251,10 +253,10 @@ footer{color:var(--soft);font-size:14px}
 <p>A gate's identity is a 64-bit key over its names' keys and its codes. The same fact read again, from any document and in any wording, is the same gate: it gains a witness, not a count.</p>
 <div class="live" id="gates-live"><b>live</b> …</div>
 <div class="fig">
-<div><b>75,965</b><span>relation gates at 1 GiB</span></div>
-<div><b>7,223</b><span>hedged ("may")</span></div>
-<div><b>1,092</b><span>negated</span></div>
-<div><b>19,617</b><span>typed gates: dates and figures</span></div>
+<div><b>120,046</b><span>relation gates at 1 GiB</span></div>
+<div><b>7,772</b><span>hedged ("may")</span></div>
+<div><b>1,236</b><span>negated</span></div>
+<div><b>10,644</b><span>typed gates: dates and figures</span></div>
 </div>
 </div>
 <div>
@@ -300,19 +302,19 @@ footer{color:var(--soft);font-size:14px}
 <div class="live" id="geo-live"><b>live</b> …</div>
 <h3>At 1 GiB</h3>
 <div class="tw"><table><tbody>
-<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,016 · 3,145 · 27,620</td></tr>
-<tr><td>spheres in the space of names</td><td class="n">37,426</td></tr>
-<tr><td>lenses; their pairs of meet spheres that cross, nest, do neither</td><td class="n">858; 7,229 · 1,211 · 0</td></tr>
-<tr><td>gates that placed spheres, points</td><td class="n">7,902 · 27,575</td></tr>
-<tr><td>left because another path gives it</td><td class="n">46</td></tr>
+<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,902 · 3,366 · 28,708</td></tr>
+<tr><td>spheres in the space of names</td><td class="n">50,518</td></tr>
+<tr><td>lenses; their pairs of meet spheres that cross, nest, do neither</td><td class="n">896; 7,961 · 1,426 · 0</td></tr>
+<tr><td>gates that placed spheres, points</td><td class="n">8,142 · 28,661</td></tr>
+<tr><td>left because another path gives it</td><td class="n">49</td></tr>
 <tr><td>refused: cycle, too deep, past the bounds</td><td class="n">4 · 0 · 0</td></tr>
-<tr><td>flats (denials of a kind); their spheres apart or touching</td><td class="n">68; 31</td></tr>
+<tr><td>flats (denials of a kind); their spheres apart or touching</td><td class="n">73; 32</td></tr>
 <tr><td>the largest radius</td><td class="n">19,302</td></tr>
-<tr><td>denials of relations; those that gave facts, the facts</td><td class="n">805; 26, 69</td></tr>
-<tr><td>gates read from the other end</td><td class="n">5,521</td></tr>
-<tr><td>conformal inner products (failed)</td><td class="n">156,869 (0)</td></tr>
+<tr><td>denials of relations; those that gave facts, the facts</td><td class="n">913; 26, 69</td></tr>
+<tr><td>gates read from the other end</td><td class="n">5,776</td></tr>
+<tr><td>conformal inner products (failed)</td><td class="n">187,245 (0)</td></tr>
 </tbody></table></div>
-<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 152,710 derived facts and 16 conflicts, the same in 3 of 3 other orders of its gates.</p>
+<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 243,437 derived facts and 24 conflicts, the same in 3 of 3 other orders of its gates.</p>
 </div>
 </div>
 </div>
@@ -326,15 +328,15 @@ footer{color:var(--soft);font-size:14px}
 <h3>The example's chains, as the program read them</h3>
 <ul class="chain" id="run-chains"></ul>
 <div class="fig">
-<div><b>10,282</b><span>read off the geometry at 1 GiB, of 152,710 derived (×2.598 the stored gates)</span></div>
-<div><b>12,313</b><span>derived facts hedged, read through a "may"</span></div>
+<div><b>11,135</b><span>read off the geometry at 1 GiB, of 243,437 derived (×2.863 the stored gates)</span></div>
+<div><b>18,551</b><span>derived facts hedged, read through a "may"</span></div>
 <div><b>3 of 3</b><span>other orders of the gates give the same facts</span></div>
 </div>
 </div>
 <div>
 <h3>Derived at 1 GiB, by the relation they were read as</h3>
 <div class="bars" id="der"></div>
-<p>209 gates were left out by the writer because the geometry or the names already give them; running the program gives all 209 back. Put back as stored gates, they run to the same 242,704 facts and the same conflicts: none lost, none added.</p>
+<p>205 gates were left out by the writer because the geometry or the names already give them; running the program gives all 205 back. Put back as stored gates, they run to the same 374,127 facts and the same conflicts: none lost, none added.</p>
 <h3>Real chains in the 1 GiB program</h3>
 <p>Right and wrong chains come from the same mechanism. Whether a derived fact is right is not checked automatically: the text does not state most of them. Pink marks chains that are wrong, judged by hand: each runs through a property read as a kind (<i>city is_a heat island</i>, from "Cities are heat islands.") or a figure read literally (<i>substance is_a poison</i>, from "All substances are poisons"; <i>animal is_a body</i>, from "An animal is a body with soul in it"). All seven are in the 1 GiB format 13 program of this release, each through the gates shown.</p>
 <ul class="chain" id="chains"></ul>
@@ -412,8 +414,8 @@ footer{color:var(--soft);font-size:14px}
 <pre id="conf-out"></pre>
 </div>
 <div>
-<h3>The 16 conflicts at 1 GiB</h3>
-<p>Each was traced to its sentences by hand. 7 come from documents that disagree; 2 of those are carried onto interracial marriage, which lies in marriage. 1 was true at one time and not at another. 2 set a word's sense in code ("an interface is not an object") against figures read as kinds. 4 set two statements against each other whose purpose, scope or way the gates leave out (two of them the same denial about the EPA). 1 reads a view the text reports and refutes as the text's own ("HIV does not cause AIDS"). 1 sets a report from one place against what a law allows.</p>
+<h3>The 24 conflicts at 1 GiB</h3>
+<p>Each was traced to its sentences by hand. 9 come from documents, reports or studies that disagree; 2 of those are carried onto interracial marriage, which lies in marriage. 1 was true at one time and not at another. 2 set a word's sense in code ("an interface is not an object") against figures read as kinds. 5 set two statements against each other whose purpose, scope or way the gates leave out (two of them the same denial about the EPA). 2 read as the text's own what it states in order to refute it: a view ("HIV does not cause AIDS") and a fallacy ("therefore, a syllable eats cheese"). 5 rest on a misreading: "not always" read as "not" (twice, about attacks), "cannot consist just of" read as a denial, and "the highest human (as it were) authority" read as "is a human", beside a story's robot (twice).</p>
 <div class="tw"><table class="stack"><thead><tr><th>denied</th><th>stated or read off</th><th>traced to</th></tr></thead><tbody id="conf"></tbody></table></div>
 </div>
 </div>
@@ -450,12 +452,12 @@ footer{color:var(--soft);font-size:14px}
 </div>
 <div>
 <div class="fig">
-<div><b>4,337,584</b><span>distinct facts the 1 GiB text states, by the same readers</span></div>
-<div><b>95,582</b><span>stored in the 1 GiB program: 2.2%</span></div>
-<div><b>95,791</b><span>held after running: stored plus those given back</span></div>
+<div><b>4,381,866</b><span>distinct facts the 1 GiB text states, by the same readers</span></div>
+<div><b>130,690</b><span>stored in the 1 GiB program: 3.0%</span></div>
+<div><b>130,895</b><span>held after running: stored plus those given back</span></div>
 </div>
-<p>This is the cost of 1/1000: the program keeps 2.2% of the stated facts, chosen by structure, plus everything their geometry and names imply. All 95,582 stored gates are facts the text states: the quality tool checks this by reading the text a second time.</p>
-<p>Measured with format 13: 200,632,078 bytes of FineWeb-Edu became a 200,521-byte program (1/1000.6), and 1,077,396,850 bytes a 1,076,668-byte program (1/1000.7). The 1 GiB build, that second reading included, took 328.1 s with release 3.8 (866.7 s with 3.7's, on the same machine, writing the same file) and peaked at 1,616 MB.</p>
+<p>This is the cost of 1/1000: the program keeps 3.0% of the stated facts, chosen by structure, plus everything their geometry and names imply. All 130,690 stored gates are facts the text states: the quality tool checks this by reading the text a second time.</p>
+<p>Measured with format 13: 200,632,078 bytes of FineWeb-Edu became a 200,449-byte program (1/1000.9), and 1,077,396,850 bytes a 1,071,463-byte program (1/1005.5). The 1 GiB build, that second reading included, took 344.8 s (328.1 s with release 3.8, which read less of the text) and peaked at 1,727 MB.</p>
 <p>Try it below with your own text or a FineWeb-Edu document: the page shows the budget against what was written.</p>
 </div>
 </div>
@@ -491,10 +493,10 @@ footer{color:var(--soft);font-size:14px}
 </div>
 <div>
 <h3>From the 1 GiB program</h3>
-<p><code>ask "Louis Pasteur"</code> gives 10 facts. 8 are stated in the text: <i>is_a french biologist</i>, <i>born_in Dole</i>, <i>born_in Jura</i>, <i>born_in France</i>, <i>child_of Jean-Joseph Pasteur</i>, <i>child_of Jeanne-Etiennette Roqui</i>, <i>decreases mortality</i> and <i>born = 1822-12-27</i>. Two are read: <i>is_a biologist</i> by its name, and <i>decreases some variable</i> off the gate's other end (the text says mortality is a variable).</p>
-<p><code>ask Paris</code> gives 47 facts: 42 stated, <i>is_a city</i> by name, and 4 off the other end of a gate. One is right: <i>founded some interdisciplinary scientific organisation</i> (COSTED). Three come from "Paris defeated Achilles", a gate of the Trojan Paris on the city's wire: one name, two things. <code>holds.place</code> includes the Petit Palais and Père Lachaise Cemetery, because the text puts them in Paris.</p>
-<p>Of 1,000 sampled pairs at 1 GiB, <code>path</code> connects 268, 52 of them in one hop.</p>
-<p>Loading the 1 GiB program, running it and indexing it takes 758–950 ms with this release (1,127–1,197 ms with 3.7's), on 4 cores. The run itself is unchanged; decoding takes about 80 ms (about 496 ms before) and indexing 47–73 ms (about 300 ms).</p>
+<p><code>ask "Louis Pasteur"</code> gives 13 facts. 9 are stated in the text: <i>is_a french biologist</i>, <i>member_of scientist</i> (from a list: "the work of Louis Pasteur and other scientists"), <i>born_in Dole</i>, <i>born_in Jura</i>, <i>born_in France</i>, <i>child_of Jean-Joseph Pasteur</i>, <i>child_of Jeanne-Etiennette Roqui</i>, <i>decreases mortality</i> and <i>born = 1822-12-27</i>. Four are read: <i>is_a biologist</i> by its name, each parent's <i>parent_of Louis Pasteur</i> from the other end of its gate, and <i>decreases some variable</i> off the gate's other end (the text says mortality is a variable).</p>
+<p><code>ask Paris</code> gives 53 facts: 44 stated (7 of them from lists: <i>member_of city</i>, <i>european city</i>, <i>french city</i>, <i>financial centre</i> …), <i>is_a city</i> by name, and 8 off the other end of a gate. Three are right: <i>founded some interdisciplinary scientific organisation</i> (COSTED), and <i>member_of some climate</i> and <i>some market</i> by the names of what it is listed among. Two come from what the text says a city is: <i>member_of some heat island</i> ("Cities are heat islands", a property read as a kind) and <i>some intertwined texture</i> (a figure). Three come from "Paris defeated Achilles", a gate of the Trojan Paris on the city's wire: one name, two things. <code>holds.place</code> includes the Petit Palais and Père Lachaise Cemetery, because the text puts them in Paris.</p>
+<p>Of 1,000 sampled pairs at 1 GiB, <code>path</code> connects 280, 55 of them in one hop.</p>
+<p>Loading the 1 GiB program of release 3.8, running it and indexing it takes 444–643 ms with this release (983–1,258 ms with 3.8), on 4 cores, 7 runs of each in turn. The run itself is 189–241 ms (682–871 ms): every stage is a kernel on the actors now. This release's own 1 GiB program, with 130,690 gates, loads, runs and is indexed in 607–754 ms; its run is 236–313 ms.</p>
 <p>A read never sees the text. To find a gate's sentence, the text has to be read again with the same readers, looking for the statement whose identity matches the gate's.</p>
 </div>
 </div>
@@ -530,7 +532,7 @@ The heart is a muscle. A muscle is an organ. Organs are tissues.</textarea>
 <section class="band" id="wrong">
 <div class="in">
 <h2>Where it goes wrong: a few broad statements carry many chains</h2>
-<p>A kind lies in every kind the text says it is. So one sentence that says a broad kind is another kind reaches every kind and thing below it. The reader now reads no kind through a figure of speech, with a mark of one or without, and the chains through them are fewer: in the 1 GiB format 13 program, the 10 relation gates that most facts read off the geometry run through carry 1,839 of its 10,282. Counted the same way, they carried 1,839 of 10,277 at commit 79cb363 (the reader fix, before the readings off flats and the other end of a gate), 1,949 of 13,150 just before that reader fix, 1,933 of 13,305 at commit 3979ade, 2,818 of 19,479 at commit e1e2b3c (figures with a mark) and 15,212 of 36,923 in release 3.4.0. The top ten now:</p>
+<p>A kind lies in every kind the text says it is. So one sentence that says a broad kind is another kind reaches every kind and thing below it. The reader now reads no kind through a figure of speech, with a mark of one or without, and the chains through them are fewer: in the 1 GiB format 13 program, the 10 relation gates that most facts read off the geometry run through carry 1,961 of its 11,135. Counted the same way, they carried 1,839 of 10,282 in release 3.8, 1,839 of 10,277 at commit 79cb363 (the reader fix, before the readings off flats and the other end of a gate), 1,949 of 13,150 just before that reader fix, 1,933 of 13,305 at commit 3979ade, 2,818 of 19,479 at commit e1e2b3c (figures with a mark) and 15,212 of 36,923 in release 3.4.0. The top ten now:</p>
 <div class="tw"><table class="stack"><thead><tr><th>stored gate</th><th class="n">derived facts that run through it</th><th>a sentence of the text that states it</th><th>by hand</th></tr></thead><tbody id="hubs"></tbody></table></div>
 <p class="note" id="wrong-note">The reader reads no kind through a figure with a mark of one: "will be", stance words ("essentially", "indeed"), ordinals ("a second nature"), a figure's marks ("in microcosm"), signs ("a metaphor"), "used as" and "serves as" of a kind, a thing named against another ("an exception") and, of a kind, grading words ("the great school") and what it stands toward ("a weapon against"). Try them in <a href="#reader">Read one sentence</a>. Nor through a figure with no mark: a kind said to be what it is to something else or what it is worth ("a threat", "an ingredient"), a kind named as a mass ("Art", "Disease") said to be one of a genus whose kinds are not named so ("a school", "a trial"), and a countable kind said to be a state of the mind or of life ("a life"). Some remain: a countable kind likened to another ("An animal is a body with soul in it", "Experts are the new high priests") and an overgeneral statement read literally ("All substances are poisons"). The program keeps no text, so the sentences here were found afterwards by searching the text for the gate's words; "not looked up" marks the gates whose sentence was not searched for.</p>
 </div>
@@ -550,8 +552,8 @@ const live = (id, html) => { $(id).innerHTML = '<b>live</b> ' + html; };
 
 // ---- what the page shows that was measured (format 13, 1 GiB of FineWeb-Edu) ----
 const MEASURED = {
-  rels: [['is_a', 27192], ['member_of', 7711], ['uses', 3656], ['causes', 3546], ['part_of', 3011], ['requires', 2431], ['found_in', 1973], ['produces', 1835], ['wrote', 1715], ['born_in', 1542], ['founded', 1525], ['leader_of', 1171], ['used_for', 1119], ['supports', 1040], ['increases', 869], ['created', 861], ['child_of', 832], ['located_in', 829], ['defeated', 816], ['built', 806]],
-  der: [['is_a', 9628], ['born_in', 228], ['located_in', 218], ['lives_in', 78], ['found_in', 71], ['died_in', 59]],
+  rels: [['member_of', 48678], ['is_a', 28193], ['uses', 3922], ['causes', 3818], ['part_of', 3159], ['requires', 2685], ['found_in', 2137], ['produces', 1957], ['wrote', 1778], ['founded', 1582], ['born_in', 1551], ['used_for', 1218], ['leader_of', 1214], ['supports', 1098], ['increases', 960], ['created', 915], ['defeated', 858], ['child_of', 850], ['located_in', 839], ['built', 826]],
+  der: [['is_a', 10461], ['born_in', 233], ['located_in', 223], ['found_in', 80], ['lives_in', 79], ['died_in', 59]],
   chains: [[0, 'insulin is_a polypeptide', 'insulin is_a protein · protein is_a polypeptide'], [0, 'insulin is_a molecule', 'insulin is_a hormone · hormone is_a molecule'],
            [0, 'insulin is_a giant molecule', 'insulin is_a protein · protein is_a macromolecule · macromolecule is_a giant molecule'], [0, 'Forbidden City located_in China', 'Forbidden City located_in Beijing · Beijing located_in China'],
            [1, 'Philadelphia is_a heat island', 'Philadelphia is_a city · city is_a heat island'], [1, 'DNA is_a poison', 'DNA is_a acid · acid is_a substance · substance is_a poison'],
@@ -569,15 +571,23 @@ const MEASURED = {
          ['Query Optimizer not created statistics', 'Query Optimizer created statistics', 'the scope left out: "does not create statistics for table variables", "creates statistics on individual columns"'],
          ['god not leader_of Israelites', 'god leader_of Israelites', 'the way left out: "God did not lead the Israelites around every difficulty. Instead He led them into many difficulties"'],
          ['HIV not causes AIDS', 'HIV causes AIDS', 'a view the text reports and refutes: "One scientist who asserts that HIV does not cause AIDS …"'],
-         ['police not uses force', 'police uses force (hedged)', 'one place against what a law allows: "Police did not use force at any of the demonstrations", "The law outlines when police can use force"']],
-  cols: { names: [1061569, 551550], types: [110057, 9193], facts: [490711, 274291], wit: [95582, 115], versions: [0, 2], docs: [0, 2], circuit: [365406, 237879], geometry: [56, 46] },
-  hubs: [['enzyme is_a protein', 351, 'Enzymes are a special class of proteins in which biological activity arises from active sites …', 'literal'], ['structure is_a organization', 219, 'Structures are organizations which are set up in order to provide specific services …', 'one sense of the word'],
-         ['protein is_a polypeptide', 187, 'A protein is an example of a polypeptide.', 'literal'], ['protein is_a macromolecule', 187, 'Proteins are macromolecules composed of amino acids.', 'literal'],
-         ['substance is_a poison', 175, 'All substances are poisons; there is none which is not a poison. …', 'figure'], ['science is_a deduction', 167, 'All the sciences are deductions from a single set of ultimate principles …', 'a view the text reports'],
-         ['compound is_a substance', 158, 'A compound is a substance that can be broken down into two or more other substances by chemical means …', 'literal (a definition)'],
-         ['city is_a heat island', 132, 'Cities are heat islands.', 'a property read as a kind'],
-         ['city is_a intertwined texture', 132, 'A city is an intertwined texture from the relationship of different components …', 'figure'],
-         ['animal is_a body', 131, 'An animal is a body with soul in it …', 'figure']]
+         ['police not uses force', 'police uses force', 'two reports: "Police did not use force at any of the demonstrations", "police used force to disperse several protests"'],
+         ['sensitivity analysis not produces conclusion', 'sensitivity analysis produces conclusion (hedged)', 'two studies: "Sensitivity analyses did not yield different conclusions", "A sensitivity analysis generates very different conclusions from the ones that are usually presented"'],
+         ['preparatory action not member_of project', 'preparatory action member_of project', 'the scope left out: "Projects cannot include preparatory actions that have been fully completed prior to the start of the project", "In fact, most projects include preparatory actions"'],
+         ['syllable not eats cheese', 'syllable eats cheese', 'a fallacy the text states in order to answer it: "Now a mouse eats its cheese; therefore, a syllable eats cheese", "Now a syllable does not eat cheese"'],
+         ['attack not causes exploitation', 'successful attack causes exploitation (hedged)', '"not always" read as "not": "Attacks do not always lead to exploitations and pursuits", "a successful attack may lead to an exploitation"'],
+         ['attack not causes exploitation', 'some attack causes exploitation (hedged; the successful attack, by name)', 'the same denial, set against what some attack does'],
+         ['conjecture not part_of mathematics', 'hypothesis part_of mathematics (a hypothesis lies in conjecture)', '"cannot consist just of" read as a denial: "Mathematics cannot consist just of conjectures, refutations and proofs", against "Mathematics contains hypotheses" and "A hypothesis is a conjecture"'],
+         ['human not is_a robot', 'Byerley is_a human', 'a misreading: "Byerley is now the highest human (as it were) authority"'],
+         ['human not is_a robot', 'Byerley is_a robot', 'a story\'s robot: "Byerley is a robot who pretended to be a man in order to run for mayor"']],
+  cols: { names: [1187482, 612381], types: [125423, 9405], facts: [225231, 107138], wit: [130690, 150], versions: [0, 2], docs: [0, 2], circuit: [549309, 338808], geometry: [56, 46] },
+  hubs: [['enzyme is_a protein', 362, 'Enzymes are a special class of proteins in which biological activity arises from active sites …', 'literal'], ['structure is_a organization', 284, 'Structures are organizations which are set up in order to provide specific services …', 'one sense of the word'],
+         ['protein is_a polypeptide', 191, 'A protein is an example of a polypeptide.', 'literal'], ['protein is_a macromolecule', 191, 'Proteins are macromolecules composed of amino acids.', 'literal'],
+         ['substance is_a poison', 181, 'All substances are poisons; there is none which is not a poison. …', 'figure'], ['science is_a deduction', 167, 'All the sciences are deductions from a single set of ultimate principles …', 'a view the text reports'],
+         ['compound is_a substance', 162, 'A compound is a substance that can be broken down into two or more other substances by chemical means …', 'literal (a definition)'],
+         ['animal is_a body', 149, 'An animal is a body with soul in it …', 'figure'],
+         ['glycoprotein is_a protein', 142, 'Glycoproteins are proteins that contain Oligosaccharide chains ( Glycans) covalently attached …', 'literal'],
+         ['city is_a heat island', 132, 'Cities are heat islands.', 'a property read as a kind']]
 };
 const COLS = [
   ['names', 'each wire\'s name, kinds first, each after the names it ends with ("pneumonia", then "severe pneumonia"): the count of bytes it shares at its end with the one before, the bytes it adds, NUL'],
@@ -617,6 +627,11 @@ const SENTS = [
   ['A habit is a second nature.', 'an ordinal: "a second nature" is a figure'],
   ['A civilization will be a culture in the end.', '"will be": a prediction, not what a civilization is'],
   ['Twigs are used as toothbrushes.', 'a role things of the kind are put to, not their kind'],
+  ['Cities such as Paris and Lyon are old.', 'a list: each item is among the cities (member_of), not "is a city"'],
+  ['Cereals, including wheat and maize, are grasses.', 'a list inside a clause: the items are among the cereals, and only the cereal is said to be a grass'],
+  ['Marie Curie was born in Warsaw; she discovered polonium.', 'two parts at ";", each a clause; "she" is the subject of the part before'],
+  ['However, a tomato is a fruit.', 'a connective before the clause is stepped over'],
+  ['Things such as forks and knives were found.', 'no list: "things" is a slot, not a kind'],
 ];
 const GRAM = [
   ['word order, voice ("designed" / "was designed by")', 'which name is the subject', 'the relation and its two ends'],

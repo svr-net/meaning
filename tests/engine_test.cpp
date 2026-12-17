@@ -373,6 +373,39 @@ TEST("actors: an ordered pipeline takes every index in order while its chunks ru
   EQN(mine, 4999950000ULL);
 }
 
+TEST("actors: a long job runs beside the caller's kernels: an idle worker starts it, or its owner at join; no thread starts one in the middle of its wait on a kernel") {
+  static thread_local char lane;  // its address: the thread
+  const void* const caller = &lane;
+  std::atomic<bool> joining{false};
+  std::atomic<int> in_wait{0}, ran{0};
+  std::vector<uint64_t> out(2, 0);
+  auto job = [&](size_t b, size_t e) {
+    for (size_t k = b; k < e; k++) {
+      if (&lane == caller && !joining.load()) in_wait++;  // the caller ran it before its join: from inside a kernel's wait
+      uint64_t s = 0;
+      for (uint64_t i = 0; i < 3000000; i++) s += i * (k + 1);
+      out[k] = s;
+      ran++;
+    }
+  };
+  uint64_t sum = 0;
+  {
+    actor::Background<decltype(job)> beside(2, 1, job, true);
+    for (int round = 0; round < 50; round++) {  // the caller's line of kernels meanwhile, each waited on
+      std::vector<uint64_t> v(2000, 0);
+      actor::parallel_for(v.size(), 8, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) v[i] = i * i; });
+      for (uint64_t x : v) sum += x;
+    }
+    joining = true;
+    beside.join();
+  }
+  EQN(in_wait.load(), 0);
+  EQN(ran.load(), 2);
+  EQN(out[0], 4499998500000ULL);
+  EQN(out[1], 8999997000000ULL);
+  EQN(sum, 133233350000ULL);
+}
+
 TEST("actors: atoms interned from every lane are one value per string; Latest hands readers whole values while it is replaced") {
   const size_t n = 100000, distinct = 3000;
   std::vector<const std::string*> at(n);
