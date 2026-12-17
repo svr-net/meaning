@@ -353,7 +353,11 @@ int main(int argc, char** argv) {
                    ",\"some\":{\"facts\":" + std::to_string(how[2]) + ",\"hedged\":" + std::to_string(how_hedged[2]) + "}" +
                    ",\"some_object\":{\"facts\":" + std::to_string(how[3]) + ",\"hedged\":" + std::to_string(how_hedged[3]) + "}" +
                    ",\"flat\":{\"facts\":" + std::to_string(how[4]) + ",\"stated_in_text\":" + std::to_string(how_stated[4]) + ",\"hedged\":" + std::to_string(how_hedged[4]) +
-                   ",\"denials\":" + std::to_string(P.flats.size()) + "}}" +
+                   ",\"denials\":" + std::to_string(P.flats.size()) + "}" +
+                   ",\"relation_denial\":{\"facts\":" + std::to_string(how[sk::D_RDEN]) + ",\"stated_in_text\":" + std::to_string(how_stated[sk::D_RDEN]) +
+                   ",\"hedged\":" + std::to_string(how_hedged[sk::D_RDEN]) + ",\"denials\":" + std::to_string(P.rdens.size()) + "}" +
+                   ",\"reversed\":{\"facts\":" + std::to_string(how[sk::D_REV]) + ",\"stated_in_text\":" + std::to_string(how_stated[sk::D_REV]) +
+                   ",\"hedged\":" + std::to_string(how_hedged[sk::D_REV]) + "}}" +
                    ",\"implied\":{\"left_out\":" + std::to_string(sketch.implied()) + ",\"given_back\":" + std::to_string(implied_back) + ",\"put_back_facts\":" +
                    std::to_string(lossless_facts) + ",\"put_back_missing\":" + std::to_string(lossless_missing) + ",\"put_back_extra\":" + std::to_string(lossless_extra) +
                    ",\"put_back_same_conflicts\":" + (lossless_conflicts ? "true" : "false") + "}" +
@@ -403,10 +407,13 @@ int main(int argc, char** argv) {
   printf("Derived: %s facts (x%.3f), %s hedged; %s of them the text also states; %s read through stored gates the text states (and containments by name). "
          "%s read off the geometry (%s of them the text also states); %s kinds in the kind their name narrows (%s of them the text also states); "
          "%s what some of a concept does or is (%s hedged); %s what is done to some of a concept (%s hedged); %s denials read off %s flats (%s of them the text "
-         "also states, %s hedged).\n\n",
+         "also states, %s hedged); %s read off %s denials of relations (%s of them the text also states, %s hedged); %s gates reversed (%s of them the text "
+         "also states).\n\n",
          qcommas(derived).c_str(), P.stored ? (double)P.facts.size() / (double)P.stored : 0.0, qcommas(derived_hedged).c_str(), qcommas(derived_stated).c_str(), qcommas(derived_traced).c_str(),
          qcommas(how[0]).c_str(), qcommas(how_stated[0]).c_str(), qcommas(how[1]).c_str(), qcommas(how_stated[1]).c_str(), qcommas(how[2]).c_str(), qcommas(how_hedged[2]).c_str(),
-         qcommas(how[3]).c_str(), qcommas(how_hedged[3]).c_str(), qcommas(how[4]).c_str(), qcommas(P.flats.size()).c_str(), qcommas(how_stated[4]).c_str(), qcommas(how_hedged[4]).c_str());
+         qcommas(how[3]).c_str(), qcommas(how_hedged[3]).c_str(), qcommas(how[4]).c_str(), qcommas(P.flats.size()).c_str(), qcommas(how_stated[4]).c_str(), qcommas(how_hedged[4]).c_str(),
+         qcommas(how[sk::D_RDEN]).c_str(), qcommas(P.rdens.size()).c_str(), qcommas(how_stated[sk::D_RDEN]).c_str(), qcommas(how_hedged[sk::D_RDEN]).c_str(),
+         qcommas(how[sk::D_REV]).c_str(), qcommas(how_stated[sk::D_REV]).c_str());
   printf("| read off the geometry through a gate of | gives | derived |\n|---|---|---|\n");
   for (size_t i = 0; i < P.defs.size(); i++) printf("| %s | %s | %s |\n", sk::vocab(P.defs[i].rel), sk::vocab(P.defs[i].conc), qcommas(by_def[i]).c_str());
   printf("\nImplied: the writer left %s gates to the geometry and the names; running the program gives back %s. Put back, they run to %s facts: %s the program lacks, %s it has that they do not; the conflicts %s.\n\n",

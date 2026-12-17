@@ -760,7 +760,7 @@ struct PFact {
   // A fact the program's geometry gave when it was run: no source of its own; the gates it was read through.
   bool derived = false;
   uint8_t rule = 0;                     // its gate definition (Program::defs); a D_SOME fact has none
-  uint8_t how = 0;                      // D_GEO, D_NAME, D_SOME, D_SOMEO or D_FLAT (below)
+  uint8_t how = 0;                      // D_GEO, D_NAME, D_SOME, D_SOMEO, D_FLAT, D_RDEN or D_REV (below)
   uint32_t dist = UINT32_MAX;           // once run, the relative geodesic distance (scope_gap()) of its subject's sphere (a point's:
                                         // the sphere it lies in) and the sphere of its object that holds it: a gate the geometry
                                         // placed (a point: 0) and a D_GEO fact; UINT32_MAX for the rest (no sphere to measure)
@@ -769,7 +769,8 @@ struct PFact {
                                         // subject's out; D_NAME, none (its kinds' names alone), or "x is_a c" and c's containment by
                                         // name; D_SOME, the gate and its subject's containment; D_SOMEO, the gate and its
                                         // object's containment; D_FLAT, its subject's way into the concept on one side of the
-                                        // denial's flat, then the denial
+                                        // denial's flat, then the denial; D_RDEN, the way of the end read into its concept, then
+                                        // the denial; D_REV, the gate reversed
   bool hedged() const { return s.mod == (Val)(vocab_code("hypothetical") << 1); }
 };
 // How a derived fact was read: D_GEO, off the spheres and points its gates placed (a relation a containment gives); D_NAME, a
@@ -780,10 +781,15 @@ struct PFact {
 // (the radical plane of the two spheres, a dual vector with no e0 part), and what lies on one side of it, in one of the two
 // concepts, is denied the other ("a blue whale is a whale", "a whale is not a fish": "blue whale not is_a fish"; "a shark is a
 // fish": "shark not is_a whale").
-enum : uint8_t { D_GEO = 0, D_NAME = 1, D_SOME = 2, D_SOMEO = 3, D_FLAT = 4 };
-constexpr uint8_t kHows = 5;
+// D_RDEN, a denial of a place relation read down the place spheres of its object: "S not R O" denies S R every place in O's
+// place spheres ("Marie Curie was not born in France", "Lyon is in France": "Marie Curie not born_in Lyon"); D_REV, a
+// relation gate's point pair reversed, x∧y read as y∧x, by the schema's relations that read both ways or read each other
+// from the other end ("Benares same_as Varanasi": "Varanasi same_as Benares"; "x child_of y": "y parent_of x").
+enum : uint8_t { D_GEO = 0, D_NAME = 1, D_SOME = 2, D_SOMEO = 3, D_FLAT = 4, D_RDEN = 5, D_REV = 6 };
+constexpr uint8_t kHows = 7;
 // A D_SOME fact's identity: its statement's ("K R y"), marked, since "some K R y" is not "K R y"; a D_SOMEO fact's, marked
-// otherwise ("x R some K" is neither "x R K" nor "some x R K"). A D_FLAT fact's is its statement's: a denial, as stated.
+// otherwise ("x R some K" is neither "x R K" nor "some x R K"). A D_FLAT, D_RDEN or D_REV fact's is its statement's, as
+// stated.
 constexpr uint64_t kSomeKey = 0x50D3C0F7A1E4B29Bull, kSomeOKey = 0x7C1B94E2D05A3F61ull;
 // Containment by name: a kind whose name is another kind's name with words before it ("severe pneumonia", "pneumonia") lies
 // in that kind, the kind it narrows; its head is the longest such end that names one of the kinds given. A meaning of the
@@ -1446,6 +1452,11 @@ struct Program {
   // either has none), and the facts read off each side of it (in S, denied O; in O, denied S)
   struct Flat { uint32_t gate = 0, side[2] = {0, 0}; uint8_t meet = 0xFF; };
   std::vector<Flat> flats;
+  // a denial of a relation, "S not R O" (R not is_a, not hedged, not contradicted where S stands), set against the program in
+  // its ends' spheres (D_RDEN): its gate and the facts read off each end (side[0]: a thing in S denied R O, none so far, as a
+  // relation read up a space of kinds is only "some K R y"; side[1]: S denied R a place in O's place spheres)
+  struct RDen { uint32_t gate = 0, side[2] = {0, 0}; };
+  std::vector<RDen> rdens;
   uint64_t tests = 0, failed = 0;
   double run_ms = 0;
   std::unordered_map<std::string, uint32_t> by_id;  // entity id (canonical, from its name) -> index
@@ -2487,6 +2498,7 @@ void run_program(Program& p) {
   p.placed.assign(p.stored, 0);
   p.conflicts.clear();
   p.flats.clear();
+  p.rdens.clear();
   p.tests = p.failed = 0;
   p.facts.resize(p.stored);
   std::vector<uint64_t> nk(p.names.size());
@@ -2748,6 +2760,65 @@ void run_program(Program& p) {
       holds[k0] = (uint32_t)p.facts.size();
       p.facts.push_back(std::move(n));
     }
+  }
+  // ---- Reversion. A relation gate is a point pair, x∧y; its reverse is y∧x. The schema's relations that read both ways
+  // (src/prose.cpp kRels: same_as, borders, spouse_of, connects) read the reverse as themselves; the pairs that read each
+  // other from the other end (child_of and parent_of, part_of and has_part) as each other: "y R' x" (D_REV), unless the
+  // program holds it (stated, or read off the geometry). A denial reversed is a denial ("x not spouse_of y": "y not spouse_of
+  // x"), unless stated. The reader states each of these one way only, so the reverse says nothing its gate does not: it is
+  // what the program answers asked from the other end, and what sets a denial stated one way against a gate stated the other
+  // (a conflict, never a fact). Stored gates only, each statement once (the gate the program holds of it); the gates first,
+  // then the denials, so that neither order of the gates nor of the denials changes what is read.
+  std::unordered_set<uint64_t> said_not;  // "x R y" of each denial stated or reversed (R not is_a)
+  // the fact a conflict names for a fact held: a reversed gate's gate (what was stated), else itself
+  auto gate_of = [&](uint32_t h) { return p.facts[h].derived && p.facts[h].how == D_REV ? p.facts[h].via[0] : h; };
+  {
+    std::unordered_map<uint32_t, uint32_t> rev;  // relation -> the relation its reverse reads as
+    for (const char* r : {"same_as", "borders", "spouse_of", "connects"})
+      if (const uint32_t c = vocab_code(r)) rev[c] = c;
+    for (auto [a, b] : {std::pair<const char*, const char*>{"child_of", "parent_of"}, {"part_of", "has_part"}})
+      if (const uint32_t ca = vocab_code(a), cb = vocab_code(b); ca && cb) { rev[ca] = cb; rev[cb] = ca; }
+    std::unordered_map<uint64_t, uint32_t> best_not;  // each denial's statement -> the denial of it reversed (certain first, then lower identity)
+    for (uint32_t f = 0; f < p.stored; f++) {
+      const St& s = p.facts[f].s;
+      if (!is_row(s) || !s.r[0].neg || (s.r[0].pred >> 1) == isa) continue;
+      const uint64_t k = keyof(row_st(s.r[0].pred, s.r[0].s, s.r[0].o, 0));
+      said_not.insert(k);
+      auto [it, fresh] = best_not.emplace(k, f);
+      const PFact &a = p.facts[it->second], &b = p.facts[f];
+      if (!fresh && ((a.hedged() && !b.hedged()) || (a.hedged() == b.hedged() && b.key < a.key))) it->second = f;
+    }
+    auto reverse = [&](uint32_t f, uint8_t fl) {
+      const Rl& rl = p.facts[f].s.r[0];
+      PFact n;
+      n.s = row_st((Val)(rev[rl.pred >> 1] << 1), rl.o, rl.s, fl); n.key = keyof(n.s); n.derived = true; n.how = D_REV; n.rule = 0;
+      n.via = {f}; n.from[0] = n.from[1] = f;
+      p.facts.push_back(std::move(n));
+    };
+    for (int neg = 0; neg < 2; neg++)
+      for (uint32_t f = 0; f < p.stored; f++) {
+        const St& s = p.facts[f].s;
+        if (!is_row(s) || (s.r[0].neg != 0) != (neg == 1) || (s.r[0].pred & 1) || !rev.count(s.r[0].pred >> 1)) continue;
+        const Rl& rl = s.r[0];
+        if (rl.s == rl.o) continue;
+        const uint64_t k = keyof(row_st((Val)(rev[rl.pred >> 1] << 1), rl.o, rl.s, 0));
+        if (p.facts.size() - p.stored >= cap) break;
+        if (!neg) {
+          const auto hi = holds.find(keyof(row_st(rl.pred, rl.s, rl.o, 0)));
+          if (hi == holds.end() || hi->second != f || holds.count(k)) continue;  // not the gate held of its statement, or held reversed
+          holds[k] = (uint32_t)p.facts.size();
+          reverse(f, row_flags(s) & 2);
+          continue;
+        }
+        // a gate stated the other way (the conflict names the gate, not its reverse)
+        if (const auto hi = holds.find(k); hi != holds.end()) { p.conflicts.push_back({f, gate_of(hi->second)}); continue; }
+        if (const auto hi = holds.find(keyof(row_st(rl.pred, rl.s, rl.o, 0))); hi != holds.end() && gate_of(hi->second) != hi->second) {
+          p.conflicts.push_back({f, gate_of(hi->second)});
+          continue;
+        }
+        if (best_not[keyof(row_st(rl.pred, rl.s, rl.o, 0))] != f || !said_not.insert(k).second) continue;  // not the denial reversed of its statement, or stated so
+        reverse(f, row_flags(s));
+      }
   }
   // Across: what some of a concept does or is, read one sphere up. A relation gate with no geometry (not negated) joins its
   // two ends, a point pair; each least concept the subject lies in (no other it lies in lies in that one for certain; by a gate,
@@ -3104,12 +3175,176 @@ void run_program(Program& p) {
       }
     }
   }
+  // ---- Denials of a relation. "S not R O" (R any relation but is_a, whose denials are the flats above; not hedged) is set
+  // against the program in the spaces the relation's facts are read in, the other way: where the program reads a gate up the
+  // spheres that hold its ends, a denial is read down the spheres its ends hold. Down the space of kinds and the space of
+  // names from both ends (every place, an own sphere or a point, by the inner product in a sphere of S or of O, its own or a
+  // meet sphere), and a place relation's object end down the space of places too (the places in O's place spheres, put
+  // there by located_in, capital_of or part_of). A place whose thing the program holds R the other end (stated, reversed, or
+  // read off the geometry), or whose gate of R (no geometry of its own) has its other end in a sphere of the other end (the
+  // inner product, in the space being read), is a conflict (the denial, that fact); so is S itself, so joined to O. A denial
+  // the program contradicts anywhere is read no further. What a denial says of what lies below its ends is read only in the
+  // space where its relation has geometry of its own, as the relation is read up there: a place relation's object end, down
+  // the space of places ("x not born_in France": "x not born_in Lyon"; "potassium not part_of canola oil": not part_of the
+  // oleic acid in it), its contrapositive (were x born in Lyon, the place spheres would put it in France). Down a space of
+  // kinds a relation is read up only as "some K R y", which says nothing of every K, so a denial says nothing there either
+  // ("the plant does not use fertilizer" is not "no plant uses fertilizer"): it is a check against the gates, not a fact.
+  // Nor down a place's parts ("Ireland not part_of U.K." says nothing of Belfast). No plane: unlike S and O of a kind flat,
+  // the two ends of R are not two concepts of one role for a plane to separate. One the program states (or reverses) is not
+  // read again. One fact per statement: a certain place first, then the place whose gate is of lower identity, then the
+  // denial's.
+  {
+    std::vector<std::pair<uint32_t, uint32_t>> rends;  // each denial's (S, O)
+    std::vector<Val> rpred;                            // its relation
+    std::vector<uint8_t> rplace;                       // whether its relation is a place relation (its facts read in the space of places)
+    const uint32_t loc = vocab_code("located_in"), cap_of = vocab_code("capital_of"), part = vocab_code("part_of");
+    Geo::Vec cz, cK;
+    int64_t rz = 0, rK = 0;
+    // whether a place of z lies in a sphere of K (own or meet) in space sp of G: the inner product
+    auto lies = [&](const Geo* G, int sp, uint32_t z, uint32_t K) {
+      if (z == K) return true;
+      std::vector<uint32_t> ks;
+      if (const uint32_t o = G->own(sp, K); o != Geo::NONE) ks.push_back(o);
+      if (const auto* ms = G->meets(sp, K)) ks.insert(ks.end(), ms->begin(), ms->end());
+      if (ks.empty()) return false;
+      auto in_ks = [&]() {
+        for (uint32_t k : ks) {
+          G->sphere(sp, k, cK, rK);
+          p.tests++;
+          if (Geo::within(cz, rz, cK, rK)) return true;
+        }
+        return false;
+      };
+      if (const uint32_t o = G->own(sp, z); o != Geo::NONE) { G->sphere(sp, o, cz, rz); if (in_ks()) return true; }
+      if (auto mi = G->marks_of[sp].find(z); mi != G->marks_of[sp].end())
+        for (uint32_t mk : mi->second) { G->point(sp, G->marks[sp][mk], cz); rz = 0; if (in_ks()) return true; }
+      return false;
+    };
+    // a gate of R (no geometry of its own) joining x (its subject when out, its object when not) to a thing whose place lies in
+    // a sphere of K in space sp of G: that gate, or UINT32_MAX
+    auto joined = [&](const Geo* G, int sp, uint32_t x, Val R, bool out, uint32_t K) -> uint32_t {
+      for (uint32_t i = off[x]; i < off[x + 1]; i++) {
+        const Syn& sy = syn[i];
+        if (sy.kind != Y_REL || sy.back == out || p.facts[sy.fact].s.r[0].pred != R) continue;
+        if (lies(G, sp, sy.to, K)) return sy.fact;
+      }
+      return UINT32_MAX;
+    };
+    for (uint32_t f = 0; f < p.stored; f++) {
+      const St& s = p.facts[f].s;
+      if (!is_row(s) || !s.r[0].neg || (row_flags(s) & 2) || (s.r[0].pred & 1) || (s.r[0].pred >> 1) == isa) continue;
+      const Rl& rl = s.r[0];
+      if (rl.s == rl.o) continue;
+      const int d = g.def(rl.pred >> 1);
+      uint32_t j = UINT32_MAX;
+      if (auto hi = holds.find(keyof(row_st(rl.pred, rl.s, rl.o, 0))); hi != holds.end()) j = gate_of(hi->second);
+      for (const Geo* G : {&g, (const Geo*)&p.ngeo})
+        if (j == UINT32_MAX && d < 0) j = joined(G, SP_KIND, rl.s, rl.pred, true, rl.o);
+      if (j != UINT32_MAX) { p.conflicts.push_back({f, j}); continue; }
+      p.rdens.push_back({f});
+      rends.push_back({rl.s, rl.o});
+      rpred.push_back(rl.pred);
+      rplace.push_back(d >= 0 && g.defs[d].space == SP_PLACE);
+    }
+    if (!p.rdens.empty()) {
+      struct RD { uint32_t s, o, den, gate; bool hedged; std::vector<uint32_t> via; };
+      std::vector<RD> rds;
+      std::vector<uint32_t> as, stack, wv;
+      Geo::Vec cA, cP;
+      int64_t rA = 0, rP = 0;
+      uint8_t dd = 0;
+      std::unordered_set<uint64_t> clashed;  // (denial, thing) set against a fact: once
+      std::vector<uint8_t> refuted(p.rdens.size(), 0);  // a denial the program contradicts in its spheres: read no further
+      struct Sp { const Geo* G; int sp; };
+      const Sp spaces[3] = {{&g, SP_KIND}, {&p.ngeo, SP_KIND}, {&g, SP_PLACE}};
+      auto place_rel = [&](uint32_t gate) {  // a gate that puts a place in a place
+        const uint32_t r = p.facts[gate].s.r[0].pred >> 1;
+        return r == loc || r == cap_of || r == part;
+      };
+      for (const Sp& S : spaces) {
+        const Geo* G = S.G;
+        const int sp = S.sp;
+        std::vector<std::vector<uint32_t>> pts_in(G->nodes[sp].size());
+        for (uint32_t m = 0; m < G->marks[sp].size(); m++) pts_in[G->marks[sp][m].node].push_back(m);
+        for (uint32_t di = 0; di < p.rdens.size(); di++)
+          for (int side = 0; side < 2; side++) {
+            if (sp == SP_PLACE && (side == 0 || !rplace[di])) continue;  // the space of places: a place relation's object end only
+            const uint32_t A = side == 0 ? rends[di].first : rends[di].second, B = side == 0 ? rends[di].second : rends[di].first;
+            const Val R = rpred[di];
+            as.clear();
+            if (const uint32_t o = G->own(sp, A); o != Geo::NONE) as.push_back(o);
+            if (const auto* ms = G->meets(sp, A)) as.insert(as.end(), ms->begin(), ms->end());
+            if (as.empty()) continue;
+            auto place = [&](uint32_t x, uint32_t gate, bool hedged, uint32_t from) {
+              if (x == A || x == B) return;
+              if (sp == SP_PLACE && !place_rel(gate)) return;  // a thing placed in a place, not a place in it
+              const uint32_t fs = side == 0 ? x : B, fo = side == 0 ? B : x;
+              const uint64_t kpos = keyof(row_st(R, fs, fo, 0));
+              uint32_t against = UINT32_MAX;
+              if (auto hi = holds.find(kpos); hi != holds.end()) against = gate_of(hi->second);
+              else if (!rplace[di] && g.def(R >> 1) < 0) against = joined(G, sp, x, R, side == 0, B);
+              if (against != UINT32_MAX) {
+                if (clashed.insert((uint64_t)di << 32 | x).second) p.conflicts.push_back({p.rdens[di].gate, against});
+                refuted[di] = 1;
+                return;
+              }
+              if (said_not.count(kpos) || sp != SP_PLACE) return;  // a fact only where the relation has geometry: the space of places
+              p.tests++;
+              if (!Geo::within(cP, rP, cA, rA)) { p.failed++; return; }
+              RD d{fs, fo, di, gate, hedged, {}};
+              if (from != x) d.via.push_back(gate);
+              if (from != A && G->way(sp, from, A, wv, dd, false)) d.via.insert(d.via.end(), wv.begin(), wv.end());
+              if (d.via.empty()) d.via.push_back(gate);
+              d.via.push_back(p.rdens[di].gate);
+              rds.push_back(std::move(d));
+            };
+            for (uint32_t a : as) {
+              G->sphere(sp, a, cA, rA);
+              stack.assign(1, a);
+              while (!stack.empty()) {
+                const uint32_t n = stack.back();
+                stack.pop_back();
+                const Geo::Node& nd = G->nodes[sp][n];
+                for (uint32_t k = nd.first; k != Geo::NONE; k = G->nodes[sp][k].next) stack.push_back(k);
+                if (n != a && !nd.meet && nd.gate != Geo::NONE) { G->sphere(sp, n, cP, rP); place(nd.ent, nd.gate, false, nd.ent); }
+                for (uint32_t m : pts_in[n]) {
+                  const Geo::Mark& mk = G->marks[sp][m];
+                  G->point(sp, mk, cP);
+                  rP = 0;
+                  place(mk.ent, mk.gate, mk.hedged, nd.ent);
+                }
+              }
+            }
+          }
+      }
+      rds.erase(std::remove_if(rds.begin(), rds.end(), [&](const RD& d) { return refuted[d.den] != 0; }), rds.end());
+      // one per statement: certain first, then the place's gate, then the denial's, by identity
+      auto rkey = [&](const RD& d) { return std::make_tuple(nk[d.s], d.s, nk[d.o], d.o, (uint32_t)rpred[d.den]); };
+      std::sort(rds.begin(), rds.end(), [&](const RD& a, const RD& b) {
+        if (rkey(a) != rkey(b)) return rkey(a) < rkey(b);
+        if (a.hedged != b.hedged) return !a.hedged;
+        if (a.gate != b.gate) return p.facts[a.gate].key < p.facts[b.gate].key;
+        return p.facts[p.rdens[a.den].gate].key < p.facts[p.rdens[b.den].gate].key;
+      });
+      for (size_t i = 0; i < rds.size(); i++) {
+        if (i > 0 && rkey(rds[i]) == rkey(rds[i - 1])) continue;
+        if (p.facts.size() - p.stored >= cap) break;
+        RD& d = rds[i];
+        const uint32_t dg = p.rdens[d.den].gate;
+        PFact n;
+        n.s = row_st(rpred[d.den], d.s, d.o, d.hedged ? 3 : 1); n.key = keyof(n.s); n.derived = true; n.how = D_RDEN; n.rule = 0;
+        n.via = std::move(d.via); n.from[0] = n.via.front(); n.from[1] = dg;
+        p.facts.push_back(std::move(n));
+        p.rdens[d.den].side[p.facts[dg].s.r[0].s == d.s ? 1 : 0]++;  // S denied R a thing in O: the object's end
+      }
+    }
+  }
   // the negated gates set against what the program holds
   for (uint32_t f = 0; f < p.stored; f++) {
     const St& s = p.facts[f].s;
     if (!is_row(s) || !s.r[0].neg || g.def(s.r[0].pred >> 1) < 0) continue;
     auto it = holds.find(keyof(row_st(s.r[0].pred, s.r[0].s, s.r[0].o, 0)));
-    if (it != holds.end()) p.conflicts.push_back({f, it->second});
+    if (it != holds.end()) p.conflicts.push_back({f, gate_of(it->second)});
   }
   std::sort(p.conflicts.begin(), p.conflicts.end());
   p.conflicts.erase(std::unique(p.conflicts.begin(), p.conflicts.end()), p.conflicts.end());
@@ -3171,7 +3406,7 @@ std::string fact_text(const Program& p, const PFact& f) {
   }
   return t;
 }
-const char* const kHow[kHows] = {"geometry", "name", "some", "some_object", "flat"};
+const char* const kHow[kHows] = {"geometry", "name", "some", "some_object", "flat", "relation_denial", "reversed"};
 
 // ---------------------------------------------------------------- running a program
 std::string fact_json(const Program& p, const PFact& f) {
@@ -3200,6 +3435,8 @@ std::string fact_json(const Program& p, const PFact& f) {
     o += ",\"derived\":true,\"how\":\"" + std::string(kHow[f.how % kHows]) + "\"";
     if (f.how == D_SOME) o += ",\"some\":true";
     else if (f.how == D_SOMEO) o += ",\"some_object\":true";
+    else if (f.how == D_REV) o += ",\"reversed\":true";
+    else if (f.how == D_RDEN) o += ",\"relation_denial\":true";
     else if (f.rule < p.defs.size()) o += ",\"geometry\":" + jquote(def_str(p.defs[f.rule]));
     return o + ",\"via\":[" + via + "]}";
   }
@@ -3546,10 +3783,12 @@ std::string summary_json(const Program& p) {
     for (auto& n : p.geo.nodes[sp]) { (n.meet ? meets : spheres)++; largest = std::max(largest, n.r); }
   }
   for (uint32_t i = 0; i < p.names.size(); i++) ents += p.entity(i);
-  size_t how[kHows] = {0, 0, 0, 0, 0};
+  size_t how[kHows] = {};
   for (size_t i = p.stored; i < p.facts.size(); i++) how[p.facts[i].how % kHows]++;
   size_t flat_apart = 0;
   for (auto& f : p.flats) flat_apart += f.meet == Geo::M_APART || f.meet == Geo::M_TOUCH;
+  size_t rden_read = 0;
+  for (auto& d : p.rdens) rden_read += d.side[0] + d.side[1] > 0;
   char r[32], x[32], ms[32];
   snprintf(r, sizeof r, "%.1f", p.wire ? (double)p.t.bytes / (double)p.wire : 0.0);
   snprintf(x, sizeof x, "%.2f", p.stored ? (double)p.facts.size() / (double)p.stored : 0.0);
@@ -3559,8 +3798,10 @@ std::string summary_json(const Program& p) {
          ",\"complete\":" + (p.t.cut ? "false" : "true") + ",\"facts\":" + std::to_string(p.stored) + ",\"relation_gates\":" + std::to_string(p.rows) +
          ",\"typed_gates\":" + std::to_string(p.stored - p.rows) + ",\"geometry\":" + std::to_string(p.defs.size()) + ",\"derived\":" + std::to_string(p.facts.size() - p.stored) +
          ",\"derived_how\":{\"geometry\":" + std::to_string(how[D_GEO]) + ",\"name\":" + std::to_string(how[D_NAME]) + ",\"some\":" + std::to_string(how[D_SOME]) +
-         ",\"some_object\":" + std::to_string(how[D_SOMEO]) + ",\"flat\":" + std::to_string(how[D_FLAT]) + "}" +
+         ",\"some_object\":" + std::to_string(how[D_SOMEO]) + ",\"flat\":" + std::to_string(how[D_FLAT]) +
+         ",\"relation_denial\":" + std::to_string(how[D_RDEN]) + ",\"reversed\":" + std::to_string(how[D_REV]) + "}" +
          ",\"flats\":{\"denials\":" + std::to_string(p.flats.size()) + ",\"apart\":" + std::to_string(flat_apart) + "}" +
+         ",\"relation_denials\":{\"denials\":" + std::to_string(p.rdens.size()) + ",\"read\":" + std::to_string(rden_read) + "}" +
          ",\"facts_after_run\":" + std::to_string(p.facts.size()) + ",\"expansion\":" + x + ",\"run_ms\":" + ms + ",\"spheres\":" + std::to_string(spheres) + ",\"meet_spheres\":" + std::to_string(meets) +
          ",\"points\":" + std::to_string(marks) + ",\"name_spheres\":" + std::to_string(p.ngeo.nodes[SP_KIND].size()) + ",\"largest_radius\":" + std::to_string(largest) +
          ",\"lenses\":{\"built\":" + std::to_string(p.geo.lenses) + ",\"cross\":" + std::to_string(p.geo.lens_cross) + ",\"nest\":" + std::to_string(p.geo.lens_nest) +
@@ -3609,12 +3850,13 @@ uint32_t container_of(const Geo& g, int sp, uint32_t n) {
 std::string disasm(const Program& p) {
   std::string o = "; synaptic-sketch (format " + std::to_string(kVersion) + "): " + std::to_string(p.wire) + " bytes for " + std::to_string(p.t.bytes) + " bytes of text in " +
                   std::to_string(p.t.docs) + " documents, " + std::to_string(p.t.parts) + " parts, " + std::to_string(p.t.stmts) + " statements\n";
-  size_t how[kHows] = {0, 0, 0, 0, 0};
+  size_t how[kHows] = {};
   for (size_t i = p.stored; i < p.facts.size(); i++) how[p.facts[i].how % kHows]++;
   o += "; " + std::to_string(p.stored) + " gates stored (" + std::to_string(p.rows) + " relations), " + std::to_string(p.facts.size() - p.stored) +
        " facts derived: " + std::to_string(how[D_GEO]) + " read off their conformal geometry, " + std::to_string(how[D_NAME]) + " kinds in the kind their name narrows, " +
        std::to_string(how[D_SOME]) + " what some of a concept does or is, " + std::to_string(how[D_SOMEO]) + " what is done to some of a concept, " +
-       std::to_string(how[D_FLAT]) + " denials read off " + std::to_string(p.flats.size()) + " flats (" + std::to_string(p.tests) + " inner products, " +
+       std::to_string(how[D_FLAT]) + " denials read off " + std::to_string(p.flats.size()) + " flats, " + std::to_string(how[D_RDEN]) + " read off " +
+       std::to_string(p.rdens.size()) + " denials of relations, " + std::to_string(how[D_REV]) + " gates reversed (" + std::to_string(p.tests) + " inner products, " +
        std::to_string(p.failed) + " failed); " +
        std::to_string(p.conflicts.size()) + " negated gates contradicted; " + (p.t.cut ? "gates read were left out to fit the budget" : std::string("no gate read was left out")) + "\n";
   o += "; analyzer " + std::to_string(p.t.analyzer) + ", parts of " + std::to_string(p.t.part_size) + " bytes; digest " + hexs(p.digest) + "  previous " + hexs(p.prev) +
@@ -3700,6 +3942,8 @@ std::string disasm(const Program& p) {
         o += f.how == D_SOME    ? "SOME f" + std::to_string(i) + " via"
              : f.how == D_SOMEO ? "SOMEOF f" + std::to_string(i) + " via"
              : f.how == D_FLAT  ? "DENIES f" + std::to_string(i) + " g" + std::to_string(f.rule) + " via"
+             : f.how == D_RDEN  ? "RDENIES f" + std::to_string(i) + " via"
+             : f.how == D_REV   ? "REVERSES f" + std::to_string(i) + " via"
                                 : "HOLDS f" + std::to_string(i) + " g" + std::to_string(f.rule) + " via";
         for (uint32_t g : f.via) o += " f" + std::to_string(g);
       }
@@ -3748,6 +3992,12 @@ std::string disasm(const Program& p) {
       o += " KIND s" + std::to_string(os) + " s" + std::to_string(oo) + " " + kMeet[fl.meet] + " n (" + nv + ") 2δ " + dec128(two_delta);
     } else o += " no sphere";
     o += " denies " + std::to_string(fl.side[0]) + " " + std::to_string(fl.side[1]) + "  | " + render(p.names, p.facts[fl.gate].s) + "\n";
+  }
+  // Each denial of a relation: its two ends, the relation, and the denials read off each end (a thing in S; a place in O).
+  for (const Program::RDen& d : p.rdens) {
+    const Rl& rl = p.facts[d.gate].s.r[0];
+    o += "RDENY f" + std::to_string(d.gate) + " " + val_str(p.names, rl.pred) + " e" + std::to_string(rl.s) + " e" + std::to_string(rl.o) + " denies " +
+         std::to_string(d.side[0]) + " " + std::to_string(d.side[1]) + "  | " + render(p.names, p.facts[d.gate].s) + "\n";
   }
   for (auto& c : p.conflicts) o += "CONFLICT f" + std::to_string(c.first) + " f" + std::to_string(c.second) + "  | " + render(p.names, p.facts[c.first].s) + "  /  " + fact_text(p, p.facts[c.second]) + "\n";
   return o;

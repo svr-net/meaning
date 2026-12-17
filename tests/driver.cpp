@@ -446,6 +446,11 @@ std::string page_test(Browser& br, const std::string& url) {
       fail("#build does not link a commit: " + href);
     }
   }
+  // The header links the page that shows what the 1 GiB program answers about its names.
+  {
+    const std::string says = page.js("(document.querySelector('#says-link a') || {}).href || ''").s;
+    if (says != "https://claude.ai/artifact/PWkyyCinghhsMzz6WVGy53") fail("the header does not link what the program says: " + says);
+  }
   // The release and the program's format, from the engine.
   page.expect("#version", {"/^v\\d+\\.\\d+\\.\\d+$/"});
   page.expect("footer", {"meaning program format 13"});
@@ -591,13 +596,17 @@ std::string page_test(Browser& br, const std::string& url) {
     for (auto& x : o.at("holds").a) (x.at("byName").d ? named_s : x.at("some").d ? some_s : geo_s).insert(x.at("stmt").s);
     auto join = [](const std::set<std::string>& v) { std::string r; for (auto& x : v) r += x + ";"; return r; };
     const std::string named = join(named_s), some = join(some_s), geo = join(geo_s);
+    // the denial set against what some of a concept does and against the gate of a thing in it (a dog is a pet)
+    std::set<std::string> ovc;
+    for (auto& c : o.at("conflicts").a) ovc.insert(c.at("a").s + " / " + c.at("b").s);
+    const std::string ov_conflicts = join(ovc);
     if (named != "hunting dog is_a dog;" || some != "some mammal eats meat;some mammal is_a pet;some pet eats meat;some pet is_a mammal;" ||
         geo != "beagle is_a animal;beagle is_a mammal;beagle is_a pet;dog is_a animal;" || h.at("name").d != 1 || h.at("some").d != 4 || h.at("geometry").d != 4 ||
-        o.at("info").at("relation_gates").d != 7 || o.at("conflicts").a.size() != 1 || o.at("conflicts").a[0].at("a").s != "pet not eats meat" ||
-        o.at("conflicts").a[0].at("b").s != "some pet eats meat" || o.at("rims").a.empty())
+        o.at("info").at("relation_gates").d != 7 || o.at("conflicts").a.size() != 2 || ov_conflicts != "pet not eats meat / dog eats meat;pet not eats meat / some pet eats meat;" ||
+        o.at("rims").a.empty())
       fail("the overlap: " + jstr(o));
     page.expect("#ov-out", {"HOLDS f", "by name", "hunting dog is_a dog", "beagle is_a dog", "beagle is_a animal", " at ", "SOME f", "some pet eats meat", "some pet is_a mammal", "CONFLICT f"});
-    page.expect("#ov-live", {"7 gates stored", "1 by name", "4 of some of a concept", "4 read off the geometry", "1 conflict"});
+    page.expect("#ov-live", {"7 gates stored", "1 by name", "4 of some of a concept", "4 read off the geometry", "2 conflict"});
     page.expect("#ov-rims", {"RIM KIND", "radius\xC2\xB2"});
     const J& r0 = o.at("rims").a[0];
     printf("# overlap: %s| some: %s| %zu rim(s) in the example, the first RIM %s s%.0f s%.0f around e%.0f radius\xC2\xB2 %s\n", named.c_str(), some.c_str(), o.at("rims").a.size(),
@@ -610,7 +619,7 @@ std::string page_test(Browser& br, const std::string& url) {
   {
     const J f = page.js("window.__flats");
     auto sorted = [](const J& a) { std::set<std::string> s; for (auto& x : a.a) s.insert(x.s); std::string r; for (auto& x : s) r += x + ";"; return r; };
-    const std::string denies = sorted(f.at("denies")), some_of = sorted(f.at("someOf"));
+    const std::string denies = sorted(f.at("denies")), some_of = sorted(f.at("someOf")), rdenies = sorted(f.at("rdenies")), reverses = sorted(f.at("reverses"));
     std::set<std::string> cs;
     for (auto& c : f.at("conflicts").a) cs.insert(c.at("a").s + " / " + c.at("b").s);
     std::string conflicts;
@@ -620,9 +629,18 @@ std::string page_test(Browser& br, const std::string& url) {
         conflicts.find("whale not is_a fish / orca is_a fish;") == std::string::npos || conflicts.find("smoking not causes cancer / smoking causes some cancer;") == std::string::npos ||
         f.at("flats").a.size() != 1 || h.at("flat").d != 3 || h.at("some_object").d != 2 || f.at("info").at("flats").at("denials").d != 1 || f.at("nameSpheres").d < 1)
       fail("the flats: " + jstr(f));
-    page.expect("#fl-out", {"FLAT f", "KIND s", "denies", "DENIES f", "blue whale not is_a fish", "SOMEOF f", "blue whale eats some crustacean", "SPHERE NAME s", "CONFLICT f"});
-    page.expect("#fl-live", {"1 flat(s)", "3 denials read off them", "2 of what is done to some of a concept", "conflict(s)"});
-    printf("# flats: %s| other end: %s| %zu conflict(s): %s\n", denies.c_str(), some_of.c_str(), cs.size(), conflicts.c_str());
+    // a denial of a place relation read down the place spheres of its object (Lyon in France); gates reversed by the schema's
+    // relations that read both ways; a denial of a gate read either way is a conflict, never a fact
+    if (rdenies != "Marie Curie not born_in Lyon;" || reverses != "Marie Curie spouse_of Pierre Curie;Spain borders France;" ||
+        h.at("relation_denial").d != 1 || h.at("reversed").d != 2 || f.at("info").at("relation_denials").at("denials").d != 1 ||
+        f.at("info").at("relation_denials").at("read").d != 1 || f.at("rdens").a.size() != 1 || f.at("rdens").a[0].at("inO").d != 1 ||
+        conflicts.find("Pierre Curie not spouse_of Marie Curie / Pierre Curie spouse_of Marie Curie;") == std::string::npos ||
+        conflicts.find("smoking not causes cancer / smoking causes lung cancer;") == std::string::npos)
+      fail("the denials of relations and reversed gates: " + jstr(f));
+    page.expect("#fl-out", {"FLAT f", "KIND s", "denies", "DENIES f", "blue whale not is_a fish", "SOMEOF f", "blue whale eats some crustacean", "SPHERE NAME s", "CONFLICT f",
+                            "RDENY f", "born_in", "RDENIES f", "Marie Curie not born_in Lyon", "REVERSES f", "Spain borders France"});
+    page.expect("#fl-live", {"1 flat(s)", "3 denials read off them", "2 of what is done to some of a concept", "1 read off 1 denial(s) of relations", "2 gate(s) reversed", "conflict(s)"});
+    printf("# flats: %s| other end: %s| relation denials: %s| reversed: %s| %zu conflict(s): %s\n", denies.c_str(), some_of.c_str(), rdenies.c_str(), reverses.c_str(), cs.size(), conflicts.c_str());
   }
   // Reads: ask and path on the example, each derived fact with the stored gates it was read through; a name it does not hold.
   page.expect("#ask-out", {"poodle", "4 fact(s), 3 derived", "what ", "poodle is_a dog", "stated", "derived", "via poodle is_a dog \xC2\xB7 dog is_a mammal \xC2\xB7 mammal is_a animal"});

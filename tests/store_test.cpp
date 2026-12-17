@@ -320,7 +320,7 @@ TEST("store: reads load the program and run it: ask (gates in the circuit's orde
   const std::string dis = out(store_disasm());
   OK(re(dis, "^; synaptic-sketch \\(format 13\\)"), dis.substr(0, 200));
   OK(dis.find("SOURCE") == std::string::npos && dis.find("ingest chain") == std::string::npos && dis.find(" @") == std::string::npos, "no source, no place in the text: " + dis.substr(0, 400));
-  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts derived: [0-9]+ read off their conformal geometry, [0-9]+ kinds in the kind their name narrows, [0-9]+ what some of a concept does or is, [0-9]+ what is done to some of a concept, [0-9]+ denials read off [0-9]+ flats \\([0-9]+ inner products, 0 failed\\); [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
+  OK(re(dis, "\n; [0-9]+ gates stored \\([0-9]+ relations\\), [0-9]+ facts derived: [0-9]+ read off their conformal geometry, [0-9]+ kinds in the kind their name narrows, [0-9]+ what some of a concept does or is, [0-9]+ what is done to some of a concept, [0-9]+ denials read off [0-9]+ flats, [0-9]+ read off [0-9]+ denials of relations, [0-9]+ gates reversed \\([0-9]+ inner products, 0 failed\\); [0-9]+ negated gates contradicted; (no gate read was left out|gates read were left out to fit the budget)\n"), dis.substr(0, 400));
   OK(dis.find("\nGEOMETRY g0 located_in(x,y) in PLACE: an individual's sphere in the object's, a kind's point in it; x located_in every sphere it lies in\n") != std::string::npos, dis.substr(0, 1500));
   OK(dis.find("proper name") == std::string::npos && dis.find("said of a kind") == std::string::npos, "the geometry is the relation's alone: " + dis.substr(0, 1500));
   OK(dis.find("WIRE e0 \"") != std::string::npos && dis.find("CIRCUIT") != std::string::npos, dis.substr(0, 400));
@@ -370,7 +370,7 @@ TEST("store: running the program maps its wires conformally: a chain of places, 
   rm(d);
 }
 
-TEST("spec: overlap, read by a synaptic walk: every wire an actor, every reference a synapse, all actors at once round after round, so neither the order of the gates nor the threads change what is read; a kind lies in the kind its name narrows (\"hunting dog\" in \"dog\"), and so does what lies in it, never carried on to what the program states of the head; a stated is_a the names give is not stored, one the head's stated containers need is; each containment read off the geometry carries its relative geodesic distance (the scope gap ln(ρ outer / ρ inner)), growing up the chain; what a thing does or is, some of each least concept it lies in does or is (\"dogs eat meat\", \"a dog is a pet\": some pet eats meat; \"a dog is a mammal\" and \"a pet\": some mammal is a pet, their meet spheres crossing), never further up; the gate's other end is read up the spheres that hold it the same way (\"smoking causes lung cancer\", lung cancer in cancer: smoking causes some cancer); a denial of the kind against it is a conflict; crossing meet spheres print their rim (the circle σa∧σb) with its exact radius²; the file holds the names in containment order, each as what it adds to the one before, and the relation gates by relation, object and subject") {
+TEST("spec: overlap, read by a synaptic walk: every wire an actor, every reference a synapse, all actors at once round after round, so neither the order of the gates nor the threads change what is read; a kind lies in the kind its name narrows (\"hunting dog\" in \"dog\"), and so does what lies in it, never carried on to what the program states of the head; a stated is_a the names give is not stored, one the head's stated containers need is; each containment read off the geometry carries its relative geodesic distance (the scope gap ln(ρ outer / ρ inner)), growing up the chain; what a thing does or is, some of each least concept it lies in does or is (\"dogs eat meat\", \"a dog is a pet\": some pet eats meat; \"a dog is a mammal\" and \"a pet\": some mammal is a pet, their meet spheres crossing), never further up; the gate's other end is read up the spheres that hold it the same way (\"smoking causes lung cancer\", lung cancer in cancer: smoking causes some cancer); a denial of the kind against it is a conflict, and against the gate of a thing in it (dog eats meat); crossing meet spheres print their rim (the circle σa∧σb) with its exact radius²; the file holds the names in containment order, each as what it adds to the one before, and the relation gates by relation, object and subject") {
   const std::string d = tmp("meaning-overlap-");
   OK(open(d), err());
   const std::string a = "A beagle is a hunting dog. Dogs are mammals. A dog is a pet. Mammals are animals. Dogs eat meat. Pets do not eat meat.\n"
@@ -385,11 +385,12 @@ TEST("spec: overlap, read by a synaptic walk: every wire an actor, every referen
   sk::Program p;
   std::string why;
   OK(sk::read(w, p, why), why);
-  std::set<std::string> stored, named, some, someo, flat, geo;
+  std::set<std::string> stored, named, some, someo, flat, rel, geo;
   for (size_t i = 0; i < p.facts.size(); i++) {
     const sk::PFact& f = p.facts[i];
     const std::string t = sk::fact_text(p, f);
-    (i < p.stored ? stored : f.how == sk::D_NAME ? named : f.how == sk::D_SOME ? some : f.how == sk::D_SOMEO ? someo : f.how == sk::D_FLAT ? flat : geo).insert(t);
+    (i < p.stored ? stored : f.how == sk::D_NAME ? named : f.how == sk::D_SOME ? some : f.how == sk::D_SOMEO ? someo : f.how == sk::D_FLAT ? flat
+     : f.how == sk::D_RDEN || f.how == sk::D_REV ? rel : geo).insert(t);
   }
   auto all = [](const std::set<std::string>& x) { std::string o; for (auto& y : x) o += y + "; "; return o; };
   const std::string fs = "stored: " + all(stored) + "| by name: " + all(named) + "| some: " + all(some) + "| object: " + all(someo) + "| geometry: " + all(geo);
@@ -423,12 +424,16 @@ TEST("spec: overlap, read by a synaptic walk: every wire an actor, every referen
   OK(stored.count("claim (observed): plant absorbs water"), fs);
   EQS(all(someo), "claim (observed): smoking causes some cancer; ", fs);
   OK(flat.empty() && p.flats.empty(), fs);
-  // the denial of the kind against what some of it does
+  // the denial of the kind against what some of it does, and against a thing in it that does it (a dog, in pet's sphere, eats
+  // meat): the denial is read no further (no relation is reversed here either)
   size_t denied = 0;
   for (auto& c : p.conflicts)
-    if (sk::fact_text(p, p.facts[c.first]) == "claim (observed): pet not eats meat" && sk::fact_text(p, p.facts[c.second]) == "claim (observed): some pet eats meat") denied++;
-  EQN(denied, 1, fs);
-  EQN(p.conflicts.size(), 1, fs);
+    if (sk::fact_text(p, p.facts[c.first]) == "claim (observed): pet not eats meat" &&
+        (sk::fact_text(p, p.facts[c.second]) == "claim (observed): some pet eats meat" || sk::fact_text(p, p.facts[c.second]) == "claim (observed): dog eats meat"))
+      denied++;
+  EQN(denied, 2, fs);
+  EQN(p.conflicts.size(), 2, fs);
+  OK(rel.empty(), all(rel));
   // the same sentences in another order: the same file, byte for byte
   OK(w == w2, "the two orders give different programs");
   // the gates run in reverse: the same facts, each with the same distance and read through the same gates, and the same conflicts
@@ -522,10 +527,12 @@ TEST("spec: relations read off the eCGA geometry, not off rules: a denial of a k
   EQS(all(someo), "claim (observed): blue whale eats some crustacean; claim (observed): smoking causes some cancer; ", fs);
   // the names give lung cancer in cancer, but cancer is an end of a flat: the gate stays, so Adenocarcinoma's sphere lies in cancer's
   OK(stored.count("claim (observed): lung cancer is_a cancer"), fs);
-  // conflicts: orca in whale and in fish (the flat's two sides), some whale a fish, smoking causing some cancer
+  // conflicts: orca in whale and in fish (the flat's two sides), some whale a fish, smoking causing some cancer, and the gate of
+  // causes from smoking to lung cancer, whose sphere lies in cancer's (the denial of a relation, read by the inner product)
   std::set<std::string> cs;
   for (auto& c : p.conflicts) cs.insert(sk::fact_text(p, p.facts[c.first]) + " / " + sk::fact_text(p, p.facts[c.second]));
-  EQS(all(cs), "claim (observed): smoking not causes cancer / claim (observed): smoking causes some cancer; claim (observed): whale not is_a fish / claim (observed): orca is_a fish; "
+  EQS(all(cs), "claim (observed): smoking not causes cancer / claim (observed): smoking causes lung cancer; "
+               "claim (observed): smoking not causes cancer / claim (observed): smoking causes some cancer; claim (observed): whale not is_a fish / claim (observed): orca is_a fish; "
                "claim (observed): whale not is_a fish / claim (observed): orca is_a whale; claim (observed): whale not is_a fish / claim (observed): some whale is_a fish; ", fs);
   // the flats as the program prints them: whale's and fish's own spheres apart, the plane's normal and 2δ; infection has no sphere
   const std::string dis = sk::disasm(p);
@@ -541,7 +548,7 @@ TEST("spec: relations read off the eCGA geometry, not off rules: a denial of a k
   EQN(D(in, "program.flats.apart"), 1, js(in));
   EQN(D(in, "program.name_spheres"), 4, js(in));
   EQN(D(in, "program.conformal_failed"), 0, js(in));
-  EQN(D(in, "program.conflicts"), 4, js(in));
+  EQN(D(in, "program.conflicts"), 5, js(in));
   const J bw = ask("blue whale");
   OK(js(bw).find("\"how\":\"flat\"") != std::string::npos && js(bw).find("\"some_object\":true") != std::string::npos, js(bw));
   // the gates run in reverse: the same facts, read through the same gates, and the same conflicts
@@ -563,6 +570,85 @@ TEST("spec: relations read off the eCGA geometry, not off rules: a denial of a k
     OK(facts_of(q) == facts_of(p), "the reversed gates read otherwise");
   }
   printf("# flats: %zu denials read off %zu flats, %zu of what is done to some of a concept, %zu conflict(s)\n", flat.size(), p.flats.size(), someo.size(), p.conflicts.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: every relation's denial is read in the spaces its facts are read in, the other way, from both ends; what it says of what lies below its ends only where its relation has geometry of its own: a place relation's object end down the space of places (Munich in Germany, Lyon in France, Wales in the United Kingdom); down the spaces of kinds, where a relation is read up only as some of a concept, a denial is a check, not a fact (no macrolide not treats influenza, no smoking not causes Lewy body disease); a place relation's subject end is not read down its parts (no Belfast not part_of United Kingdom); a gate of R joining the two ends' spheres, read by the inner product (thimerosal vaccine causes regressive autism), is a conflict; a gate's point pair reversed by the schema's relations that read both ways or each other (Spain borders France, Marie Curie spouse_of Pierre Curie, Marie Curie parent_of Eve Curie, United Kingdom has_part Wales), denials too (Pierre Curie not spouse_of Irene Curie), and a denial of a gate read either way a conflict (Marie Curie not the wife of Pierre Curie); both orders the same file, the gates reversed the same facts") {
+  const std::string d = tmp("meaning-rden-");
+  OK(open(d), err());
+  const std::string a = "Vaccines do not cause autism. MMR is a vaccine. Regressive autism is a type of autism. Thimerosal vaccines cause regressive autism.\n"
+                        "Antibiotics do not cure influenza. A macrolide is an antibiotic. Macrolides cure pneumonia. A tetracycline is an antibiotic.\n"
+                        "Smoking does not cause dementia. Lewy body disease is a type of dementia. Alcohol causes Lewy body disease. Pick disease is a type of dementia.\n"
+                        "Ireland is not part of the United Kingdom. Wales is part of the United Kingdom. Belfast is part of Ireland. Lyon is located in France. Marie Curie was not born in France.\n"
+                        "Paris is not located in Germany. Munich is located in Germany.\n"
+                        "France borders Spain. Pierre Curie was the husband of Marie Curie. Marie Curie was not the wife of Pierre Curie. Pierre Curie was not the husband of Irene Curie. "
+                        "Eve Curie was the daughter of Marie Curie.\n";
+  const std::string b = "Eve Curie was the daughter of Marie Curie. Pierre Curie was not the husband of Irene Curie. Marie Curie was not the wife of Pierre Curie. "
+                        "Pierre Curie was the husband of Marie Curie. France borders Spain.\n"
+                        "Munich is located in Germany. Paris is not located in Germany.\n"
+                        "Marie Curie was not born in France. Lyon is located in France. Belfast is part of Ireland. Wales is part of the United Kingdom. Ireland is not part of the United Kingdom.\n"
+                        "Pick disease is a type of dementia. Alcohol causes Lewy body disease. Lewy body disease is a type of dementia. Smoking does not cause dementia.\n"
+                        "A tetracycline is an antibiotic. Macrolides cure pneumonia. A macrolide is an antibiotic. Antibiotics do not cure influenza.\n"
+                        "Thimerosal vaccines cause regressive autism. Regressive autism is a type of autism. MMR is a vaccine. Vaccines do not cause autism.\n";
+  OK(!is_err(put("rden", a)));
+  OK(!is_err(put("rden", b, "other")));
+  const std::string w = exported(), w2 = exported("other");
+  OK(w == w2, "the two orders give different programs");
+  sk::Program p;
+  std::string why;
+  OK(sk::read(w, p, why), why);
+  std::set<std::string> den, rev;
+  for (size_t i = p.stored; i < p.facts.size(); i++) {
+    const sk::PFact& f = p.facts[i];
+    if (f.how == sk::D_RDEN) den.insert(sk::fact_text(p, f));
+    else if (f.how == sk::D_REV) rev.insert(sk::fact_text(p, f));
+  }
+  auto all = [](const std::set<std::string>& x) { std::string o; for (auto& y : x) o += y + "; "; return o; };
+  const std::string fs = "denied: " + all(den) + "| reversed: " + all(rev);
+  EQS(all(den), "claim (observed): Ireland not part_of wales; claim (observed): Marie Curie not born_in Lyon; claim (observed): Paris not located_in Munich; ", fs);
+  EQS(all(rev), "claim (observed): Ireland has_part belfast; claim (observed): Marie Curie parent_of Eve Curie; claim (observed): Marie Curie spouse_of Pierre Curie; "
+                "claim (observed): Pierre Curie not spouse_of Irene Curie; claim (observed): Spain borders France; claim (observed): United Kingdom has_part wales; "
+                "claim (observed): United Kingdom not has_part Ireland; ", fs);
+  std::set<std::string> cs;
+  for (auto& c : p.conflicts) cs.insert(sk::fact_text(p, p.facts[c.first]) + " / " + sk::fact_text(p, p.facts[c.second]));
+  EQS(all(cs), "claim (observed): Pierre Curie not spouse_of Marie Curie / claim (observed): Pierre Curie spouse_of Marie Curie; "
+               "claim (observed): vaccine not causes autism / claim (observed): thimerosal vaccine causes regressive autism; ", fs);
+  const std::string dis = sk::disasm(p);
+  OK(re(dis, "\nRDENIES f[0-9]+ via f[0-9]+ f[0-9]+  \\| claim \\(observed\\): Marie Curie not born_in Lyon\n"), dis);
+  OK(re(dis, "\nREVERSES f[0-9]+ via f[0-9]+  \\| claim \\(observed\\): Spain borders France\n"), dis);
+  OK(re(dis, "\nRDENY f[0-9]+ treats e[0-9]+ e[0-9]+ denies 0 0  \\| claim \\(observed\\): antibiotic not treats influenza\n"), dis);
+  OK(re(dis, "\nRDENY f[0-9]+ causes e[0-9]+ e[0-9]+ denies 0 0  \\| claim \\(observed\\): vaccine not causes autism\n"), dis);
+  OK(re(dis, "\nRDENY f[0-9]+ located_in e[0-9]+ e[0-9]+ denies 0 1  \\| claim \\(observed\\): Paris not located_in Germany\n"), dis);
+  const J in = info();
+  EQN(D(in, "program.derived_how.relation_denial"), den.size(), js(in));
+  EQN(D(in, "program.derived_how.reversed"), rev.size(), js(in));
+  EQN(D(in, "program.relation_denials.denials"), 7, js(in));
+  EQN(D(in, "program.relation_denials.read"), 3, js(in));
+  EQN(D(in, "program.conformal_failed"), 0, js(in));
+  const J mc = ask("Marie Curie");
+  OK(js(mc).find("\"how\":\"relation_denial\"") != std::string::npos && js(mc).find("Marie Curie not born_in Lyon") != std::string::npos, js(mc));
+  const J sp = ask("Spain");
+  OK(js(sp).find("\"how\":\"reversed\"") != std::string::npos && js(sp).find("Spain borders France") != std::string::npos, js(sp));
+  // the gates run in reverse: the same facts, read through the same gates, and the same conflicts
+  {
+    auto facts_of = [](const sk::Program& x) {
+      std::set<std::string> o;
+      for (size_t i = x.stored; i < x.facts.size(); i++) {
+        std::string v = sk::fact_text(x, x.facts[i]) + " via";
+        for (uint32_t g : x.facts[i].via) v += " " + sk::fact_text(x, x.facts[g]);
+        o.insert(v);
+      }
+      for (auto& c : x.conflicts) o.insert("conflict " + sk::fact_text(x, x.facts[c.first]) + " / " + sk::fact_text(x, x.facts[c.second]));
+      return o;
+    };
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    std::reverse(q.facts.begin(), q.facts.begin() + q.rows);
+    sk::run_program(q);
+    OK(facts_of(q) == facts_of(p), "the reversed gates read otherwise");
+  }
+  printf("# relation denials: %zu read off %zu denials; %zu gates reversed; %zu conflict(s)\n", den.size(), p.rdens.size(), rev.size(), p.conflicts.size());
   close();
   rm(d);
 }
