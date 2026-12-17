@@ -65,25 +65,31 @@ inline void relax() {
 #endif
 }
 
-inline void schedule(Cell* c) {
+// Long jobs (a Background made so: a whole stage that runs beside the caller's own) wait on a list of their own, which only
+// a worker between two pieces of work takes from (and before the ready list: a stage is waited for as a whole). A thread
+// waiting on a kernel takes from the ready list alone, so it never starts a long job in the middle of its wait and holds up,
+// for as long as that job runs, what waits on its kernel. A long job no worker has started is run by its owner at join().
+inline std::atomic<Cell*>& ready_long() { static std::atomic<Cell*> r{nullptr}; return r; }
+
+inline void schedule(Cell* c, std::atomic<Cell*>& list = ready()) {
   stats().sent++;
-  Cell* head = ready().load(std::memory_order_relaxed);
-  do { c->next_ready = head; } while (!ready().compare_exchange_weak(head, c, std::memory_order_release, std::memory_order_relaxed) && ++stats().cas_retries);
+  Cell* head = list.load(std::memory_order_relaxed);
+  do { c->next_ready = head; } while (!list.compare_exchange_weak(head, c, std::memory_order_release, std::memory_order_relaxed) && ++stats().cas_retries);
 }
 
 // Takes the whole ready list (exchange, so no ABA), runs one actor and pushes the rest back so other threads can share them.
 // An empty list is only read (test, then exchange): idle and waiting threads poll it without writing its cache line, so they
 // do not take it from the thread scheduling or completing work.
-inline bool help() {
-  if (!ready().load(std::memory_order_relaxed)) return false;
-  Cell* h = ready().exchange(nullptr, std::memory_order_acquire);
+inline bool help(std::atomic<Cell*>& list = ready()) {
+  if (!list.load(std::memory_order_relaxed)) return false;
+  Cell* h = list.exchange(nullptr, std::memory_order_acquire);
   if (!h) return false;
   Cell* rest = h->next_ready;
   if (rest) {
     Cell* tail = rest;
     while (tail->next_ready) tail = tail->next_ready;
-    Cell* head = ready().load(std::memory_order_relaxed);
-    do { tail->next_ready = head; } while (!ready().compare_exchange_weak(head, rest, std::memory_order_release, std::memory_order_relaxed) && ++stats().cas_retries);
+    Cell* head = list.load(std::memory_order_relaxed);
+    do { tail->next_ready = head; } while (!list.compare_exchange_weak(head, rest, std::memory_order_release, std::memory_order_relaxed) && ++stats().cas_retries);
   }
   stats().helped++;
   h->run(h);
@@ -117,7 +123,8 @@ struct Pool {
     auto idle_since = std::chrono::steady_clock::now();
     int idle = 0;
     for (;;) {
-      if (!inline_only().load(std::memory_order_relaxed) && help()) { idle = 0; idle_since = std::chrono::steady_clock::now(); continue; }
+      // a long job first: a whole stage somebody will wait for, where a kernel has its caller and the other workers
+      if (!inline_only().load(std::memory_order_relaxed) && (help(ready_long()) || help())) { idle = 0; idle_since = std::chrono::steady_clock::now(); continue; }
       if (++idle < 2000) { relax(); continue; }
       if (std::chrono::steady_clock::now() - idle_since > std::chrono::milliseconds(200)) break;
       std::this_thread::sleep_for(std::chrono::microseconds(idle < 20000 ? 50 : 1000));
@@ -241,13 +248,14 @@ template <class F> void parallel_for(size_t n, size_t grain, F&& f) {
 }
 // A kernel the helper actors start on now, while the caller goes on with other work; join() (or the destructor) has the
 // caller run the chunks still left and wait for those running, helping meanwhile. The kernel is f(begin, end) over [0, n)
-// in chunks, as in parallel_for. Neither copied nor moved: its launch holds the address of its f.
+// in chunks, as in parallel_for. Neither copied nor moved: its launch holds the address of its f. long_job: each chunk is a
+// whole stage (see ready_long()): an idle worker starts it, never a thread in the middle of a wait.
 template <class F> class Background {
   F f_;
   Launch<F>* L_ = nullptr;
   size_t n_ = 0;
  public:
-  Background(size_t n, size_t grain, F f) : f_(std::move(f)), n_(n) {
+  Background(size_t n, size_t grain, F f, bool long_job = false) : f_(std::move(f)), n_(n) {
     const size_t lanes = (size_t)workers() + 1;
     if (grain == 0) grain = 1;
     if (n == 0 || lanes == 1 || inline_only().load(std::memory_order_relaxed)) return;  // run by join, on the caller
@@ -261,7 +269,7 @@ template <class F> class Background {
     for (size_t h = 0; h < helpers; h++) {
       auto& c = L_->helpers[h];
       c.L = L_; c.run = &Launch<F>::run_helper;
-      schedule(&c);
+      schedule(&c, long_job ? ready_long() : ready());
     }
     wake();
   }
