@@ -97,9 +97,9 @@ footer{color:var(--soft);font-size:14px}
 <div class="fig" id="hero-figs">
 <div><b>1/1000.7</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,076,668-byte program</span></div>
 <div><b>95,582</b><span>gates stored at 1 GiB</span></div>
-<div><b>147,122</b><span>more facts read when it runs: off the geometry, by name, of some of a concept, of what is done to some of one, and denials off flats</span></div>
+<div><b>152,710</b><span>more facts read when it runs: off the geometry, by name, of some of a concept, of what is done to some of one, denials off flats and off denials of relations, and gates read from the other end</span></div>
 </div>
-<p class="sub" id="hero-note">Measured with format 13 (this release: relations read off the geometry, not off rules: the other end of a gate, flats and a space of names) on 1 GiB of FineWeb-Edu. See <a href="#budget">the budget</a>.</p>
+<p class="sub" id="hero-note">Measured with format 13 (this release: denials of relations read in the spaces their facts are read in, and gates read from the other end; the file is the same as in 3.6) on 1 GiB of FineWeb-Edu. See <a href="#budget">the budget</a>.</p>
 </div>
 <figure>
 <div id="hero-kind"><svg viewBox="0 0 900 300"><text x="450" y="150" text-anchor="middle" class="s">the engine draws the example's KIND space here once it has loaded</text></svg></div>
@@ -162,6 +162,8 @@ footer{color:var(--soft);font-size:14px}
 <div><b><a href="#overlap">Some of a concept</a></b><em>SOME lines</em><p>A gate holds of some of each least concept its subject lies in (one that no other concept it lies in lies in for certain): "dog eats meat" and "dog is_a pet" give "some pet eats meat", tested by the inner product. Two least concepts a thing lies in, their meet spheres crossing: some of each is the other ("some mammal is_a pet"). What the program holds decides which concepts are least, not which gates are stored.</p></div>
 <div><b><a href="#flats">Flats</a></b><em>FLAT and DENIES lines</em><p>A denial of a kind is the plane σ<sub>S</sub> − σ<sub>O</sub>. A place inside S, outside every sphere of O (inside −σ<sub>O</sub>, its sphere with the orientation turned), on S's side of the plane is denied O, and the same from O's side. All of it is read by inner products, never by rules.</p></div>
 <div><b><a href="#flats">The other end</a></b><em>SOMEOF lines</em><p>A gate's object read up the least spheres that hold it: "smoking causes lung cancer", lung cancer in cancer, gives "smoking causes some cancer".</p></div>
+<div><b><a href="#flats">Denials of relations</a></b><em>RDENY and RDENIES lines</em><p>A denial of a relation is checked down the spheres its two ends hold, in the spaces its facts are read in; a fact only down the space of places: "Marie Curie was not born in France", Lyon in France, gives "Marie Curie not born_in Lyon".</p></div>
+<div><b><a href="#flats">Reversed gates</a></b><em>REVERSES lines</em><p>A gate's point pair read from the other end, by the schema's relations that read both ways or each other: "France borders Spain" gives "Spain borders France".</p></div>
 <div><b><a href="#flats">The space of names</a></b><em>SPHERE NAME lines</em><p>Each kind's sphere sits in the sphere of the kind its name narrows. It is a conformal space of its own, read beside the space of kinds and never mixed with it.</p></div>
 <div><b><a href="#overlap">Rims</a></b><em>RIM lines</em><p>Where two meet spheres around one thing cross, their outer product σ<sub>a</sub>∧σ<sub>b</sub> is the circle they cross in: grade 2, its radius² an exact fraction.</p></div>
 <div><b><a href="#conflicts">Conflicts</a></b><em>CONFLICT lines</em><p>A negated gate whose positive the geometry gives, or a denial of a kind against what some of it does. They are reported, not resolved.</p></div>
@@ -305,9 +307,11 @@ footer{color:var(--soft);font-size:14px}
 <tr><td>refused: cycle, too deep, past the bounds</td><td class="n">4 · 0 · 0</td></tr>
 <tr><td>flats (denials of a kind); their spheres apart or touching</td><td class="n">68; 31</td></tr>
 <tr><td>the largest radius</td><td class="n">19,302</td></tr>
-<tr><td>conformal inner products (failed)</td><td class="n">156,334 (0)</td></tr>
+<tr><td>denials of relations; those that gave facts, the facts</td><td class="n">805; 26, 69</td></tr>
+<tr><td>gates read from the other end</td><td class="n">5,521</td></tr>
+<tr><td>conformal inner products (failed)</td><td class="n">156,869 (0)</td></tr>
 </tbody></table></div>
-<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 147,122 derived facts and 11 conflicts, the same in 3 of 3 other orders of its gates.</p>
+<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 152,710 derived facts and 16 conflicts, the same in 3 of 3 other orders of its gates.</p>
 </div>
 </div>
 </div>
@@ -321,8 +325,8 @@ footer{color:var(--soft);font-size:14px}
 <h3>The example's chains, as the program read them</h3>
 <ul class="chain" id="run-chains"></ul>
 <div class="fig">
-<div><b>10,282</b><span>read off the geometry at 1 GiB, of 147,122 derived (×2.539 the stored gates)</span></div>
-<div><b>11,871</b><span>derived facts hedged, read through a "may"</span></div>
+<div><b>10,282</b><span>read off the geometry at 1 GiB, of 152,710 derived (×2.598 the stored gates)</span></div>
+<div><b>12,313</b><span>derived facts hedged, read through a "may"</span></div>
 <div><b>3 of 3</b><span>other orders of the gates give the same facts</span></div>
 </div>
 </div>
@@ -349,7 +353,7 @@ footer{color:var(--soft);font-size:14px}
 <h3>Some of a concept: the least concepts</h3>
 <p>A gate's two ends are a pair of points. Where the subject's end lies in a concept's sphere, tested by the inner product, the gate holds of some of that concept: "Dogs eat meat" and "A dog is a pet" give <i>some pet eats meat</i>. Only the least concepts the subject lies in: by a stated gate or by its name, and no other concept it lies in lies in that one for certain. Depression is a mental illness and an illness, so what depression causes, some mental illness causes; that some illness does follows from the name. Which concepts are least is decided by what the program holds, not by which gates are stored, so the gates the writer leaves out change nothing. A relation with geometry needs none of this, because the spheres already carry it. Its line reads <code>SOME … via</code> the gate and the containment.</p>
 <p>And what lies in two concepts: dog lies in mammal and in pet, and their meet spheres around dog cross, so <i>some mammal is_a pet</i> and <i>some pet is_a mammal</i>. Neither may hold the other. A beagle is a dog and a hunting dog, but the names hold every hunting dog a dog, so dog is not least and that gives nothing.</p>
-<p>A denial of the whole kind ("Pets do not eat meat") against such a fact is a conflict, reported like any other.</p>
+<p>A denial of the whole kind ("Pets do not eat meat") against such a fact is a conflict, reported like any other; so is the same denial against the gate of a thing in the kind ("Dogs eat meat", a dog being a pet).</p>
 <h3>What is left out, and why</h3>
 <p>Reading down ("dogs are pets; pets live indoors", so every dog lives indoors) would add the most facts, but a statement about a kind is mostly about some of it. By hand, on samples from the 1 GiB program: 10 of 30 held through a containment by name and 7 of 40 through a stated <code>is_a</code>. Reading "some" up through every sphere held for about 12 of 40; one sphere up, about 18 of 30 through a stated <code>is_a</code> and 25 of 30 by name. So only one step is read.</p>
 </div>
@@ -371,7 +375,7 @@ footer{color:var(--soft);font-size:14px}
 <section class="band b2" id="flats">
 <div class="in cols">
 <div>
-<h2>Flats and the other end: read off the geometry, not off rules</h2>
+<h2>Flats, the other end, denials of relations and reversed gates: read off the geometry, not off rules</h2>
 <p>Nothing in this section is a rule over facts. Each fact is what an inner product says about two elements of the geometry: a place inside a sphere, a sphere outside another, a point on one side of a plane.</p>
 <h3>A denial of a kind is a flat</h3>
 <p>"A whale is not a fish" places nothing in the spheres. It is a plane: π = σ<sub>whale</sub> − σ<sub>fish</sub>, the difference of the two spheres' dual vectors. The e<sub>0</sub> parts cancel, so what is left is a plane, n + δe<sub>∞</sub> with n = c<sub>whale</sub> − c<sub>fish</sub> and 2δ = |c<sub>whale</sub>|² − ρ<sub>whale</sub>² − |c<sub>fish</sub>|² + ρ<sub>fish</sub>². It is the radical plane of the two spheres, and when they are apart it lies between them. The disassembly prints it as a <code>FLAT</code> line: the two spheres, how they meet, n, 2δ exactly, and how many denials each side gave.</p>
@@ -381,11 +385,15 @@ footer{color:var(--soft);font-size:14px}
 <p>Containment by name is a conformal space of its own: a <code>SPHERE NAME</code> for each kind, in the sphere of the kind its name narrows ("blue whale" in "whale"). It is a separate space so that what the text states of a head is never read into the kinds its name narrows, and the other way round. A flat is read in both spaces, so a blue whale is denied fish through its name. A place in one space is never tested against a sphere in the other.</p>
 <h3>The other end of a gate</h3>
 <p>A gate's two ends are a pair of points. Some of a concept (above) reads the subject's end. This reads the object's end: where the least spheres that hold the object hold that end of the pair, the gate is done to some of the concept. "Smoking causes lung cancer", and lung cancer lies in cancer, so <i>smoking causes some cancer</i>, a <code>SOMEOF</code> line. The least spheres are found by the inner product alone (none of the others lies within it), in the space of kinds and in the space of names. A denial ("Smoking does not cause cancer") against it is a conflict.</p>
+<h3>Denials of relations, in the same spaces</h3>
+<p>A denial of any other relation ("Marie Curie was not born in France") gets no space of its own. It is set against the program in the spaces its relation's facts are already read in, the other way round: where a gate is read up the spheres that hold its ends, its denial is read down the spheres its ends hold. Every place below either end, in the space of kinds and in the space of names, is checked by the inner product. A thing there that the program holds in that relation (stated, reversed, or read off the geometry) is a conflict, and a denial the program contradicts is read no further. A new fact is read only where the relation has geometry of its own: a place relation's object end, down the space of places. Lyon lies in France's place sphere, so <i>Marie Curie not born_in Lyon</i>, an <code>RDENIES</code> line. The denial itself is an <code>RDENY</code> line, with how many facts each end gave. Down a space of kinds a relation is read up only as "some K R y", which says nothing of every K, so its denial gives no fact there: "the plant does not use fertilizer" is not "no plant uses fertilizer".</p>
+<h3>A gate read from its other end</h3>
+<p>A gate's two ends are a pair of points, x∧y; read from the other end, y∧x. The schema says which relations read the same both ways (same_as, borders, spouse_of, connects) and which read each other from the other end (child_of and parent_of, part_of and has_part). So "France borders Spain" is also <i>Spain borders France</i>, and "Pierre Curie was the husband of Marie Curie" is also <i>Marie Curie spouse_of Pierre Curie</i>: <code>REVERSES</code> lines. A reversed fact is right exactly when its gate is. A denial of a gate, stated either way ("Marie Curie was not the wife of Pierre Curie"), is a conflict.</p>
 <h3>What is not built, and why</h3>
 <p>Each element of the algebra was checked against the 1 GiB facts before it was built (see <a href="https://github.com/svr-net/meaning/blob/main/docs/3.6-ecga.md">docs/3.6-ecga.md</a>). A flat of a denial of place was not built: a place not inside another can still overlap it, so the denial does not separate them. A time line was not built: only 11 stated relations join two dated lives, and those are names two people share. Part and whole was not built: most of its chains were nonsense. Merging names said to be the same was not built: about 3 in 10 were wrong.</p>
 </div>
 <div>
-<h3>Live: a text with flats and other ends</h3>
+<h3>Live: a text with flats, other ends, denials of relations and reversed gates</h3>
 <pre id="fl-text"></pre>
 <div class="live" id="fl-live"><b>live</b> …</div>
 <pre id="fl-out"></pre>
@@ -403,8 +411,8 @@ footer{color:var(--soft);font-size:14px}
 <pre id="conf-out"></pre>
 </div>
 <div>
-<h3>The 11 conflicts at 1 GiB</h3>
-<p>Each was traced to its sentences by hand. 7 come from documents that disagree; 2 of those are carried onto interracial marriage, which lies in marriage. 1 was true at one time and not at another. 2 set a word's sense in code ("an interface is not an object") against figures read as kinds. 1 sets two requirements against each other whose purposes the gates leave out.</p>
+<h3>The 16 conflicts at 1 GiB</h3>
+<p>Each was traced to its sentences by hand. 7 come from documents that disagree; 2 of those are carried onto interracial marriage, which lies in marriage. 1 was true at one time and not at another. 2 set a word's sense in code ("an interface is not an object") against figures read as kinds. 4 set two statements against each other whose purpose, scope or way the gates leave out (two of them the same denial about the EPA). 1 reads a view the text reports and refutes as the text's own ("HIV does not cause AIDS"). 1 sets a report from one place against what a law allows.</p>
 <div class="tw"><table class="stack"><thead><tr><th>denied</th><th>stated or read off</th><th>traced to</th></tr></thead><tbody id="conf"></tbody></table></div>
 </div>
 </div>
@@ -554,7 +562,12 @@ const MEASURED = {
          ['Oklahoma not is_a state', 'Oklahoma is_a state', 'true at a time ("was still not a state")'],
          ['interface not is_a object', 'United States is_a object (through nation and artifact)', 'two senses: "an interface is not an object" (in code) against "Nations are artifacts"'],
          ['interface not is_a object', 'United States is_a interface (through war and game)', 'figures read as kinds: "War is a game", "A game is an interface"'],
-         ['EPA not requires utility', 'EPA requires some utility (drinking water utility, by name)', 'the purposes left out: "does not require utilities to test for hexavalent chromium", "requires drinking water utilities to take steps to cut lead"']],
+         ['EPA not requires utility', 'EPA requires some utility (drinking water utility, by name)', 'the purposes left out: "does not require utilities to test for hexavalent chromium", "requires drinking water utilities to take steps to cut lead"'],
+         ['EPA not requires utility', 'EPA requires drinking water utility (the gate, read by name in utility)', 'the same denial, set against the gate itself'],
+         ['Query Optimizer not created statistics', 'Query Optimizer created statistics', 'the scope left out: "does not create statistics for table variables", "creates statistics on individual columns"'],
+         ['god not leader_of Israelites', 'god leader_of Israelites', 'the way left out: "God did not lead the Israelites around every difficulty. Instead He led them into many difficulties"'],
+         ['HIV not causes AIDS', 'HIV causes AIDS', 'a view the text reports and refutes: "One scientist who asserts that HIV does not cause AIDS …"'],
+         ['police not uses force', 'police uses force (hedged)', 'one place against what a law allows: "Police did not use force at any of the demonstrations", "The law outlines when police can use force"']],
   cols: { names: [1061569, 551550], types: [110057, 9193], facts: [490711, 274291], wit: [95582, 115], versions: [0, 2], docs: [0, 2], circuit: [365406, 237879], geometry: [56, 46] },
   hubs: [['enzyme is_a protein', 351, 'Enzymes are a special class of proteins in which biological activity arises from active sites …', 'literal'], ['structure is_a organization', 219, 'Structures are organizations which are set up in order to provide specific services …', 'one sense of the word'],
          ['protein is_a polypeptide', 187, 'A protein is an example of a polypeptide.', 'literal'], ['protein is_a macromolecule', 187, 'Proteins are macromolecules composed of amino acids.', 'literal'],
@@ -581,7 +594,7 @@ const EXAMPLE = 'A poodle is a type of dog. Dogs are mammals. A dog is a pet. Ma
   'Gustave Eiffel designed the Eiffel Tower. Plants absorb water. Insulin regulates blood sugar.\n' +
   'A whale is not a fish. Whales may be the largest animals.\n';
 const CONFLICT = 'Whales are mammals. Mammals are animals. A whale is not an animal.\n';
-const FLATS = 'A whale is not a fish. Blue whales eat krill. Krill is a crustacean. A shark is a fish. A whale is a mammal. Moby Dick is a whale. An orca is a whale. An orca is a fish. Smoking causes lung cancer. Lung cancer is a type of cancer. Smoking does not cause cancer.\n';
+const FLATS = 'A whale is not a fish. Blue whales eat krill. Krill is a crustacean. A shark is a fish. A whale is a mammal. Moby Dick is a whale. An orca is a whale. An orca is a fish. Smoking causes lung cancer. Lung cancer is a type of cancer. Smoking does not cause cancer. Lyon is located in France. Marie Curie was not born in France. France borders Spain. Pierre Curie was the husband of Marie Curie. Marie Curie was not the wife of Pierre Curie.\n';
 const OVERLAP = 'A beagle is a hunting dog. A beagle is a dog. Dogs are mammals. Mammals are animals. A dog is a pet. Dogs eat meat. Pets do not eat meat.\n';
 const SENTS = [
   ['A dog is an animal.', 'a kind within a kind'],
@@ -617,7 +630,7 @@ const GRAM = [
 // ---- the disassembly, read back into parts (src/sketch.cpp's disasm: one line per wire, gate, rule, derived fact) ----
 const clean = s => s.replace(/\s+v\d+\.\.v\d+$/, '').replace(/^claim \(observed\): /, '');
 function parseDisasm(text) {
-  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], named: [], some: [], someOf: [], denies: [], flats: [], nameSpheres: [], rims: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map(),
+  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], named: [], some: [], someOf: [], denies: [], rdenies: [], reverses: [], flats: [], rdens: [], nameSpheres: [], rims: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map(),
               space: { PLACE: { spheres: new Map(), points: [] }, KIND: { spheres: new Map(), points: [] } } };
   for (const line of text.split('\n')) {
     let m;
@@ -646,6 +659,9 @@ function parseDisasm(text) {
     else if ((m = /^SOME f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), some: true, stmt: clean(m[3]) }; d.holds.push(h); d.some.push(h); d.byNo.set(h.no, h); }
     else if ((m = /^SOMEOF f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), someOf: true, stmt: clean(m[3]) }; d.holds.push(h); d.someOf.push(h); d.byNo.set(h.no, h); }
     else if ((m = /^DENIES f(\d+) g(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3].split(' ').map(x => +x.slice(1)), denies: true, stmt: clean(m[4]) }; d.holds.push(h); d.denies.push(h); d.byNo.set(h.no, h); }
+    else if ((m = /^RDENIES f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), rdenies: true, stmt: clean(m[3]) }; d.holds.push(h); d.rdenies.push(h); d.byNo.set(h.no, h); }
+    else if ((m = /^REVERSES f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), reverses: true, stmt: clean(m[3]) }; d.holds.push(h); d.reverses.push(h); d.byNo.set(h.no, h); }
+    else if ((m = /^RDENY f(\d+) (\S+) e(\d+) e(\d+) denies (\d+) (\d+)  \| (.*)$/.exec(line))) d.rdens.push({ gate: +m[1], rel: m[2], s: +m[3], o: +m[4], inS: +m[5], inO: +m[6], stmt: clean(m[7]) });
     else if ((m = /^FLAT f(\d+) e(\d+) e(\d+) (?:KIND s(\d+) s(\d+) (\w+) n \(([^)]*)\) 2δ (-?\d+)|no sphere) denies (\d+) (\d+)  \| (.*)$/.exec(line)))
       d.flats.push({ gate: +m[1], s: +m[2], o: +m[3], sa: m[4] ? +m[4] : null, sb: m[5] ? +m[5] : null, meet: m[6] || 'no sphere', n: m[7] || '', twoDelta: m[8] || '', inS: +m[9], inO: +m[10], stmt: clean(m[11]) });
     else if ((m = /^SPHERE NAME s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? (T\([^)]*\)·D\([^)]*\))(?: by f(\d+))?$/.exec(line))) d.nameSpheres.push({ id: +m[1], ent: +m[2], r: +m[3], in: m[4] ? +m[4] : null, versor: m[5], by: m[6] ? +m[6] : null });
@@ -659,7 +675,7 @@ function parseDisasm(text) {
 const flagTags = g => (g.may ? '<span class="tag may">may</span>' : '') + (g.not ? '<span class="tag not">not</span>' : '');
 const gateLine = g => `<b>GATE f${g.no}</b> ${esc(g.rel)} e${g.s} e${g.o}${g.may ? ' <u>may</u>' : ''}${g.not ? ' <u>not</u>' : ''}${g.geo ? '  <i>' + esc(g.geo) + '</i>' : ''}  | ${esc(g.stmt)}`;
 const holdsLine = (h, d) => h.byName ? `<b>HOLDS f${h.no}</b> g${h.rule} by name${h.via.length ? ' via ' + h.via.map(v => 'f' + v).join(' ') : ''}  | <em>${esc(h.stmt)}</em>` :
-  `<b>${h.some ? 'SOME' : h.someOf ? 'SOMEOF' : h.denies ? 'DENIES' : 'HOLDS'} f${h.no}</b>${h.some || h.someOf ? '' : ' g' + h.rule} via ${h.via.map(v => 'f' + v).join(' ')}${h.at ? ' at ' + h.at : ''}  | <em>${esc(h.stmt)}</em>`;
+  `<b>${h.some ? 'SOME' : h.someOf ? 'SOMEOF' : h.denies ? 'DENIES' : h.rdenies ? 'RDENIES' : h.reverses ? 'REVERSES' : 'HOLDS'} f${h.no}</b>${h.some || h.someOf || h.rdenies || h.reverses ? '' : ' g' + h.rule} via ${h.via.map(v => 'f' + v).join(' ')}${h.at ? ' at ' + h.at : ''}  | <em>${esc(h.stmt)}</em>`;
 const chainOf = (h, d) => h.byName && !h.via.length ? 'its name' : h.via.map(v => d.byNo.get(v)).filter(Boolean).map(g => g.stmt + (g.byName ? ' (by name)' : '')).join(' · ');
 
 // ---- the circuit, drawn from the gates ----
@@ -949,13 +965,15 @@ async function showOverlap() {
 async function showFlats() {
   await fresh('flats'); await store.on('flats').put('flats', FLATS);
   const { d, info } = await readBranch('flats');
-  live('fl-live', `this text, put into the branch <code>flats</code>: ${n(info.relation_gates)} gates stored, ${n(info.flats.denials)} flat(s), ${n(info.derived_how.flat)} denials read off them, ${n(info.derived_how.some_object)} of what is done to some of a concept, ${n(info.name_spheres)} spheres in the space of names, ${n(info.conflicts)} conflict(s).`);
+  live('fl-live', `this text, put into the branch <code>flats</code>: ${n(info.relation_gates)} gates stored, ${n(info.flats.denials)} flat(s), ${n(info.derived_how.flat)} denials read off them, ${n(info.derived_how.some_object)} of what is done to some of a concept, ${n(info.name_spheres)} spheres in the space of names, ${n(info.derived_how.relation_denial)} read off ${n(info.relation_denials.denials)} denial(s) of relations, ${n(info.derived_how.reversed)} gate(s) reversed, ${n(info.conflicts)} conflict(s).`);
   const flatLine = f => `<b>FLAT f${f.gate}</b> e${f.s} e${f.o} ${f.sa === null ? 'no sphere' : `KIND s${f.sa} s${f.sb} ${esc(f.meet)} n (${esc(f.n)}) 2δ ${esc(f.twoDelta)}`} denies ${f.inS} ${f.inO}  | ${esc(f.stmt)}`;
+  const rdenLine = r => `<b>RDENY f${r.gate}</b> ${esc(r.rel)} e${r.s} e${r.o} denies ${r.inS} ${r.inO}  | ${esc(r.stmt)}`;
   const nameLine = x => `<b>SPHERE NAME s${x.id}</b> e${x.ent} (${esc((d.wires.get(x.ent) || {}).name || '')}) radius ${x.r}${x.in === null ? '' : ' in s' + x.in} ${esc(x.versor)}${x.by === null ? '' : ' by f' + x.by}`;
   $('fl-out').innerHTML = d.gates.filter(g => g.not).map(gateLine).join('\n') + '\n' + d.flats.map(flatLine).join('\n') + '\n' + d.nameSpheres.map(nameLine).join('\n') + '\n' +
     d.denies.map(h => holdsLine(h, d)).join('\n') + '\n' + d.someOf.map(h => holdsLine(h, d)).join('\n') + '\n' +
+    d.rdens.map(rdenLine).join('\n') + '\n' + d.rdenies.map(h => holdsLine(h, d)).join('\n') + '\n' + d.reverses.map(h => holdsLine(h, d)).join('\n') + '\n' +
     d.conflicts.map(c => `<u>CONFLICT</u> f${c.neg} f${c.pos}  | ${esc(c.a)}  /  ${esc(c.b)}`).join('\n');
-  window.__flats = { info, denies: d.denies.map(h => h.stmt), someOf: d.someOf.map(h => h.stmt), flats: d.flats, nameSpheres: d.nameSpheres.length, conflicts: d.conflicts };
+  window.__flats = { info, denies: d.denies.map(h => h.stmt), someOf: d.someOf.map(h => h.stmt), rdenies: d.rdenies.map(h => h.stmt), reverses: d.reverses.map(h => h.stmt), rdens: d.rdens, flats: d.flats, nameSpheres: d.nameSpheres.length, conflicts: d.conflicts };
 }
 async function showStore() {
   const bs = await store.branches();
