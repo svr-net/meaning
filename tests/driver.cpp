@@ -446,6 +446,11 @@ std::string page_test(Browser& br, const std::string& url) {
       fail("#build does not link a commit: " + href);
     }
   }
+  // The header links the page that shows what the 1 GiB program answers about its names.
+  {
+    const std::string says = page.js("(document.querySelector('#says-link a') || {}).href || ''").s;
+    if (says != "https://claude.ai/artifact/PWkyyCinghhsMzz6WVGy53") fail("the header does not link what the program says: " + says);
+  }
   // The release and the program's format, from the engine.
   page.expect("#version", {"/^v\\d+\\.\\d+\\.\\d+$/"});
   page.expect("footer", {"meaning program format 13"});
