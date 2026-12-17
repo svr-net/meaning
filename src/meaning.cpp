@@ -25,7 +25,7 @@ namespace {
 // from their stored sources. Bump it whenever analyzer output changes: tests/analyzer_test.cpp pins the output to this version.
 constexpr const char* kAnalyzerVersion = "11";
 // The release (semantic versioning): shown on the page, by `meaning-cli --version` and in the README. Bump it with a release.
-constexpr const char* kReleaseVersion = "3.7.0";
+constexpr const char* kReleaseVersion = "3.8.0";
 // The synaptic program format (.synprog, src/synaptic.cpp): the version byte of its header and of its JSON envelope.
 constexpr int kSynprogVersion = 7;  // 7: a statement whose text is its term's canonical sentence keeps its term, and the tables frame leaves out the wording token and features it gives back; 6: the tables frames as typed columns (each statement's id, span and confidence its witness's); 5: each segment's statement tables in a frame of their own (a reader loads the circuits without them); 4: sources headed by registers (the source's SHA-1, bytes and lines; no record id); 3: the codec in the header (single-witness records, frames, rebuilt derived ops, interned tables); 1 to 3 are still read (synaptic-compact: a lossless-full program, which kept the text, is refused)
 // The meaning program (src/sketch.cpp): the version byte of the .synprog files the store holds, one per branch.
@@ -654,12 +654,18 @@ Scope scope_of(const std::string& text) {
   const std::set<std::string>& places = places_([] { return std::set<std::string>{"Europe", "Asia", "Africa", "Oceania", "Germany", "France", "Spain", "Italy", "Netherlands", "Ireland",
                                                "Poland", "Sweden", "Norway", "Denmark", "Finland", "Switzerland", "Austria", "Belgium", "Portugal",
                                                "Japan", "China", "India", "Singapore", "Australia", "Canada", "Mexico", "Brazil", "Korea", "Indonesia"}; });
+  // Each word as written: a region code (1) or a place (2). Both sets hold only words that start with a capital, so a word
+  // that does not is looked up in neither.
+  auto in_set = [](const std::set<std::string>& set, const std::string& x) { return !x.empty() && isupper((unsigned char)x[0]) && set.count(x) > 0; };
+  std::vector<uint8_t> rc(raw.size(), 0);
+  for (size_t k = 0; k < raw.size(); k++) rc[k] = (uint8_t)((in_set(codes, raw[k]) ? 1 : 0) | (in_set(places, raw[k]) ? 2 : 0));
   for (size_t k = 0; k < raw.size(); k++) {
     const std::string& x = raw[k];
     std::string un = x;  // dotted codes: "U.S." is US, "E.U." is EU
-    if (x.size() >= 3 && x.size() <= 5 && x[1] == '.') { un.erase(std::remove(un.begin(), un.end(), '.'), un.end()); if (!codes.count(un)) un = x; }
-    if (codes.count(un)) add(sc.region, un == "USA" ? "US" : un);
-    else if (places.count(x)) add(sc.region, x);
+    bool code = rc[k] & 1;
+    if (x.size() >= 3 && x.size() <= 5 && x[1] == '.') { un.erase(std::remove(un.begin(), un.end(), '.'), un.end()); code = in_set(codes, un); if (!code) un = x, code = rc[k] & 1; }
+    if (code) add(sc.region, un == "USA" ? "US" : un);
+    else if (rc[k] & 2) add(sc.region, x);
     else if ((x == "North" || x == "South" || x == "Latin") && k + 1 < raw.size() && raw[k + 1] == "America") { add(sc.region, x + " America"); k++; }
     else if (w[k] == "global" || w[k] == "globally" || w[k] == "worldwide") add(sc.region, "global");
     else {  // aa-bbbb-N
@@ -706,15 +712,22 @@ Scope scope_of(const std::string& text) {
   std::vector<std::pair<size_t, std::string>> clients;  // word index, client as written in order of appearance
   std::vector<bool> used(w.size(), false);
   bool phrase = false;
+  // each word lower-cased: a cohort noun (1), a client word (2), a segment (4); looked up once
+  std::vector<uint8_t> wc(w.size(), 0);
   for (size_t k = 0; k < w.size(); k++) {
-    if (!who.count(w[k])) continue;
+    const std::string& x = w[k];
+    if (x.size() < 3 || x.size() > 11) continue;  // no word of the three sets is shorter or longer
+    wc[k] = (uint8_t)((who.count(x) ? 1 : 0) | (dev.count(x) ? 2 : 0) | (seg.count(x) ? 4 : 0));
+  }
+  for (size_t k = 0; k < w.size(); k++) {
+    if (!(wc[k] & 1)) continue;
     size_t a = k;
-    while (a > 0 && k - a < 2 && !skip.count(w[a - 1]) && !all_digits(w[a - 1]) && !codes.count(raw[a - 1]) && !places.count(raw[a - 1])) a--;
+    while (a > 0 && k - a < 2 && !skip.count(w[a - 1]) && !all_digits(w[a - 1]) && !(rc[a - 1] & 3)) a--;
     if (a > 0 && w[a - 1] == "new" && a == k) a--;  // "new users" is a segment
     std::string cl, ph;
     for (size_t i = a; i < k; i++) {
       used[i] = true;
-      if (dev.count(w[i]) || w[i] == "web") cl += (cl.empty() ? "" : " ") + dev_name(w[i]);
+      if ((wc[i] & 2) || w[i] == "web") cl += (cl.empty() ? "" : " ") + dev_name(w[i]);
       else ph += (ph.empty() ? "" : " ") + w[i];
     }
     if (!cl.empty()) clients.push_back({a, cl});
@@ -723,8 +736,8 @@ Scope scope_of(const std::string& text) {
   }
   for (size_t k = 0; k < w.size(); k++) {
     if (used[k]) continue;
-    if (dev.count(w[k])) clients.push_back({k, dev_name(w[k])});
-    else if (!phrase && seg.count(w[k])) add(sc.pop, w[k] == "guests" ? "guest" : w[k]);
+    if (wc[k] & 2) clients.push_back({k, dev_name(w[k])});
+    else if (!phrase && (wc[k] & 4)) add(sc.pop, w[k] == "guests" ? "guest" : w[k]);
   }
   std::sort(clients.begin(), clients.end());
   for (auto& c : clients) add(sc.client, c.second);
@@ -747,6 +760,7 @@ Scope scope_of(const std::string& text) {
     if (any({"cold start", "cold starts", "cold-start", "cold-starts"})) add(sc.phase, "cold_start");
     static const char* load_nouns[] = {"inference", "serving", "traffic", "workload", "workloads", "requests", "mode", "jobs", "job", "processing", "endpoint", "endpoints", "tier", "deployment", "deployments", "capacity", "gpus", "gpu", "instances", "api", "apis", "clusters", "cluster"};
     auto before_noun = [&](const char* adj) {
+      if (!said(adj)) return false;  // "adj noun" said as words says adj as a word: most sentences say none of them
       for (auto n : load_nouns) { std::string ph = std::string(adj) + " " + n; if (said(ph.c_str())) return true; }
       return false;
     };
@@ -1211,9 +1225,11 @@ bool config_budget(const std::string& text, Quantity& q) {
   return true;
 }
 // A budget, SLO, capacity or quality bar: a statement that sets a limit on a measured figure. Its kind (cap: at most; floor:
-// at least), the metric, the statistic and the margin it asks to keep ("with 20% headroom"). "" when the statement is not one.
-std::string budget_json(const std::string& lo, std::vector<Quantity>& qs, bool config) {
-  if (qs.empty()) return "";
+// at least), the metric, the statistic and the margin it asks to keep ("with 20% headroom"). false when the statement is not
+// one. budget_json: as the record writes it.
+struct ABudget { std::string kind, metric, stat, quantity; bool has_margin = false; double margin = 0; };  // kind: cap or floor
+bool budget_of(const std::string& lo, std::vector<Quantity>& qs, bool config, ABudget& b) {
+  if (qs.empty()) return false;
   const bool budget_word = said_word(lo, "budget") || said_word(lo, "budgets") || said_word(lo, "slo") || said_word(lo, "slos") ||
                            said_word(lo, "capacity") ||
                            (said_word(lo, "headroom") && (said_word(lo, "must") || said_word(lo, "should") || said_word(lo, "keep") || said_word(lo, "at least") ||
@@ -1221,27 +1237,34 @@ std::string budget_json(const std::string& lo, std::vector<Quantity>& qs, bool c
                            said_word(lo, "ceiling") || said_word(lo, "cap") || said_word(lo, "target") ||
                            ((said_word(lo, "minimum") || said_word(lo, "maximum")) && std::any_of(qs.begin(), qs.end(), [](const Quantity& x) {
                               return x.unit == "score" || x.about == "ttft" || x.about == "itl" || x.about == "throughput" || x.about == "headroom"; }));
-  if (!config && !budget_word) return "";
+  if (!config && !budget_word) return false;
   Quantity* q = nullptr;
   for (auto& x : qs) if (!x.delta && x.unit != "USD") { q = &x; break; }
   if (!q) for (auto& x : qs) if (!x.delta) { q = &x; break; }
-  if (!q) return "";
+  if (!q) return false;
   const bool floor_words = said_word(lo, "at least") || said_word(lo, "minimum") || said_word(lo, "min") || said_word(lo, "floor") ||
                            said_word(lo, "quality bar") || said_word(lo, "eval bar") || said_word(lo, "no less than");
   if (q->comparator == "=") q->comparator = (floor_words || q->about == "headroom" || q->unit == "score" || q->about == "throughput") ? ">=" : "<=";
-  std::string margin;
+  b = ABudget();
   if (q->about != "headroom" && said_word(lo, "headroom"))  // "with 20% headroom": the margin to keep below the cap
-    for (auto& x : qs) if (&x != q && x.unit == "%") margin = num_json(x.value);
-  std::string o = "{\"kind\":\"" + std::string(q->comparator[0] == '>' ? "floor" : "cap") + "\",\"metric\":\"" + esc(q->about) + "\"";
-  if (!q->stat.empty()) o += ",\"stat\":\"" + q->stat + "\"";
-  if (!margin.empty()) o += ",\"margin_pct\":" + margin;
-  return o + ",\"quantity\":\"" + esc(q->text) + "\"}";
+    for (auto& x : qs) if (&x != q && x.unit == "%") { b.has_margin = true; b.margin = x.value; }
+  b.kind = q->comparator[0] == '>' ? "floor" : "cap";
+  b.metric = q->about; b.stat = q->stat; b.quantity = q->text;
+  return true;
+}
+std::string budget_json(const ABudget& b) {
+  std::string o = "{\"kind\":\"" + b.kind + "\",\"metric\":\"" + esc(b.metric) + "\"";
+  if (!b.stat.empty()) o += ",\"stat\":\"" + b.stat + "\"";
+  if (b.has_margin) o += ",\"margin_pct\":" + num_json(b.margin);
+  return o + ",\"quantity\":\"" + esc(b.quantity) + "\"}";
 }
 // Optimizations a statement names (quantization, KV cache compression, prefix caching, speculative decoding, batching,
 // parallelism, routing, distillation, pruning), with their trade-offs: fidelity_impact (lossless, bounded_delta, degraded,
 // unknown; stated, or the optimization's usual one: speculative decoding, caching, batching, parallelism and routing do not
 // change outputs), the metrics they affect and how two named together interact (reinforces, competes_with, independent).
-std::string tradeoff_json(const std::string& lo) {
+// false when it names none. tradeoff_json: as the record writes it.
+struct ATradeoff { std::vector<std::string> opts, affects; std::string fidelity, basis, interaction; };
+bool tradeoff_of(const std::string& lo, ATradeoff& t) {
   struct Opt { const char* id; std::initializer_list<const char*> words; const char* fidelity; std::initializer_list<const char*> affects; };
   static const Opt opts[] = {
       {"quantization", {"quantization", "quantized", "quantize", "quantizing", "fp8", "int8", "int4", "4-bit", "8-bit", "awq", "gptq"}, "unknown", {"vram", "tps", "quality"}},
@@ -1255,7 +1278,7 @@ std::string tradeoff_json(const std::string& lo) {
       {"pruning", {"pruning", "pruned"}, "unknown", {"vram", "quality"}}};
   std::vector<const Opt*> found;
   for (auto& o : opts) for (const char* w : o.words) if (said_word(lo, w)) { found.push_back(&o); break; }
-  if (found.empty()) return "";
+  if (found.empty()) return false;
   std::string fidelity, basis = "stated";
   if (said_word(lo, "lossless") || said_word(lo, "no quality loss") || said_word(lo, "without quality loss") || said_word(lo, "no accuracy loss") ||
       said_word(lo, "identical outputs") || said_word(lo, "same outputs") || said_word(lo, "no quality regression"))
@@ -1287,20 +1310,26 @@ std::string tradeoff_json(const std::string& lo) {
     interaction = "reinforces";
   else if (said_word(lo, "independent of") || said_word(lo, "orthogonal to") || said_word(lo, "independently of"))
     interaction = "independent";
-  std::vector<std::string> ids;
-  for (auto* o : found) ids.push_back(o->id);
-  return "{\"optimizations\":" + str_arr(ids) + ",\"fidelity_impact\":\"" + fidelity + "\",\"fidelity_basis\":\"" + basis + "\",\"affects\":" + str_arr(affects) +
-         (interaction.empty() ? "" : ",\"interaction\":\"" + interaction + "\"") + "}";
+  t = ATradeoff();
+  for (auto* o : found) t.opts.push_back(o->id);
+  t.fidelity = std::move(fidelity); t.basis = std::move(basis); t.affects = std::move(affects); t.interaction = std::move(interaction);
+  return true;
+}
+std::string tradeoff_json(const ATradeoff& t) {
+  return "{\"optimizations\":" + str_arr(t.opts) + ",\"fidelity_impact\":\"" + t.fidelity + "\",\"fidelity_basis\":\"" + t.basis + "\",\"affects\":" + str_arr(t.affects) +
+         (t.interaction.empty() ? "" : ",\"interaction\":\"" + t.interaction + "\"") + "}";
 }
 // What a claim about model quality or an optimization's gain rests on: a targeted evaluation on the workload, a public
-// benchmark, a vendor's figure, a synthetic benchmark, or nothing stated (unverified). "" for other statements.
-std::string evidence_json(const std::string& lo, bool tradeoff, const std::vector<Quantity>& qs) {
+// benchmark, a vendor's figure, a synthetic benchmark, or nothing stated (unverified). false for other statements.
+// evidence_json: as the record writes it.
+struct AEvidence { std::string kind, name, claim; };  // claim: gain or quality
+bool evidence_of(const std::string& lo, bool tradeoff, const std::vector<Quantity>& qs, AEvidence& ev) {
   bool gain = tradeoff && (std::any_of(qs.begin(), qs.end(), [](const Quantity& q) { return q.delta || q.unit == "x"; }) || said_word(lo, "faster") ||
                            said_word(lo, "speedup") || said_word(lo, "higher throughput") || said_word(lo, "improves") || said_word(lo, "cuts") ||
                            said_word(lo, "reduces") || said_word(lo, "doubles") || said_word(lo, "triples"));
   const bool quality = std::any_of(qs.begin(), qs.end(), [](const Quantity& q) { return q.about == "quality"; }) ||
                        said_word(lo, "eval score") || said_word(lo, "benchmark") || said_word(lo, "benchmarks");
-  if (!gain && !quality) return "";
+  if (!gain && !quality) return false;
   static const std::pair<const char*, const char*> named[] = {{"mmlu", "MMLU"}, {"humaneval", "HumanEval"}, {"gsm8k", "GSM8K"}, {"mt-bench", "MT-Bench"},
                                                               {"helm", "HELM"}, {"arena", "Arena"}, {"swe-bench", "SWE-bench"}, {"mlperf", "MLPerf"}};
   std::string kind, name;
@@ -1315,7 +1344,11 @@ std::string evidence_json(const std::string& lo, bool tradeoff, const std::vecto
   else if (kind.empty() && (said_word(lo, "synthetic") || said_word(lo, "microbenchmark") || said_word(lo, "micro-benchmark")))
     kind = "synthetic";
   if (kind.empty()) kind = "unverified";
-  return "{\"kind\":\"" + kind + "\"" + (name.empty() ? "" : ",\"name\":\"" + name + "\"") + ",\"claim\":\"" + (gain ? "gain" : "quality") + "\"}";
+  ev.kind = std::move(kind); ev.name = std::move(name); ev.claim = gain ? "gain" : "quality";
+  return true;
+}
+std::string evidence_json(const AEvidence& e) {
+  return "{\"kind\":\"" + e.kind + "\"" + (e.name.empty() ? "" : ",\"name\":\"" + e.name + "\"") + ",\"claim\":\"" + e.claim + "\"}";
 }
 // The conditions a reuse of cached state holds under ("when the model version matches", "for the same prefix", "on the same
 // engine"): model_version, prefix, hardware.
@@ -1500,9 +1533,55 @@ bool historical(const std::vector<std::string>& claims, const std::vector<std::s
 #include "syncode.cpp"
 #include "formats.cpp"
 
+// The analyzer's record, typed: what analyze_typed reads in a source. record_json writes it as the JSON record analyze_impl
+// gives; the meaning program's writer (src/sketch.cpp) reads it as it is, without JSON. Figures keep the values the analyzer
+// computed (a confidence, a weight, a quantity's value); a reader that wants them as the JSON gives them back rounds them the
+// way the JSON writes them (to 2 decimals; to 10 digits).
+struct AProv { int line = 0; size_t offset = 0, length = 0; };
+struct AActor { std::string name, id, role, team; bool has_team = false; };  // name, team: display names
+struct AStmt {
+  char bucket = 0;  // 'c' a claim, 'd' a decision, 'k' a caveat, 'x' a line a diff removes, 'q' a question; 0 none
+  std::string id, kind, text, origin;  // origin: what the format reader says of where in the structure it stands (JSON)
+  std::string modality, negation, status;
+  bool has_neg = false, review = false, own_vf = false, has_sup = false;
+  std::string valid_from;  // when own_vf; else the record's applies
+  double conf = 0;
+  Scope scope;
+  std::vector<Quantity> qs;
+  std::vector<AActor> actors;
+  std::vector<std::string> standards, tags, eids;  // tags: the entities' display names; eids: their ids
+  bool hb = false, ht = false, he = false;
+  ABudget b;
+  ATradeoff t;
+  AEvidence ev;
+  std::string supersedes, change;
+  AProv prov;
+};
+struct ARel {
+  std::string id, subject, subject_id, predicate, object, object_id, modality, negation;
+  bool reverse = false, has_neg = false, has_match = false;
+  double weight = 1;
+  std::vector<std::string> match;
+  AProv prov;
+};
+struct AWarn { std::string type; std::vector<std::string> values; AProv prov; };
+struct AEnt { std::string id, name, type; std::vector<std::string> aliases, versions; };
+struct ARec {
+  std::string ref, format, hash, author, applies, ctx_name, ctx_kind, ctx_basis, workspace;
+  size_t bytes = 0, boilerplate = 0;
+  int lines = 0;
+  bool has_ctx_kind = true, removed_listed = false;  // removed_listed: the lines a diff removes are read (a diff's record)
+  bool raw_figures = true;  // figures as computed (analyze_typed), not yet as the JSON writes them (a record read from JSON)
+  std::vector<AStmt> stmts;  // in the source's order, each in its bucket
+  std::vector<ARel> rels;
+  std::vector<AWarn> warns;
+  std::vector<AEnt> ents;
+};
+
 }  // namespace
 
-std::string analyze_impl(const std::string& raw, const std::string& source_ref) {
+ARec analyze_typed(const std::string& raw, const std::string& source_ref) {
+  ARec rec;
   std::string fmt = detect_format(raw);
   const std::string src = source_ref.empty() ? "source:" + hash(raw) : source_ref;
   // A .syn source (formats.cpp) says its workspace and date on lines of its own, and states one statement per knowledge line.
@@ -1577,22 +1656,21 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 
   // Prose is split into sentences; structured sources are lowered to one statement per fact they state (formats.cpp).
   std::vector<Piece> pieces;
-  std::string warn_pre;  // warnings found while reading the format
+  std::vector<AWarn>& warn_pre = rec.warns;  // warnings found while reading the format (the record's first)
   {
     const LineIndex li(raw);
     bool jsonl = false;
     if (syn) {
       lower_syn(sp, pieces);
       for (auto& is : sp.issues)  // a line the compiler refuses states nothing: the record warns at it
-        warn_pre += std::string(warn_pre.empty() ? "" : ",") + "{\"type\":\"syn_error\",\"values\":[\"" + esc(is.msg) + "\"],\"provenance\":{\"source_ref\":\"" + esc(src) +
-                    "\",\"line\":" + std::to_string(is.line) + ",\"offset\":" + std::to_string(is.a) + ",\"length\":" + std::to_string(is.b - is.a) + "}}";
+        warn_pre.push_back({"syn_error", {is.msg}, {is.line, is.a, is.b - is.a}});
     }
     else if (fmt == "empty") {}
     else if (is_diff(raw)) { fmt = "diff"; lower_diff(raw, li, pieces); }
     else if ((fmt == "json" || trim(raw)[0] == '{') && lower_json(raw, li, pieces, jsonl)) fmt = jsonl ? "jsonl" : "json";
     else if (fmt == "json" || trim(raw)[0] == '{') {
       fmt = "text";
-      warn_pre = "{\"type\":\"malformed_json\",\"values\":[],\"provenance\":{\"source_ref\":\"" + esc(src) + "\",\"line\":1,\"offset\":0,\"length\":" + std::to_string(raw.size()) + "}}";
+      warn_pre.push_back({"malformed_json", {}, {1, 0, raw.size()}});
     }
     else if (table_delimiter(raw) && !log_line_start(trim(raw))) { fmt = "table"; lower_table(raw, li, pieces); }  // a header row first
     else if (fmt == "log" || is_log(raw)) { fmt = "log"; lower_log(raw, li, pieces); }
@@ -1618,9 +1696,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   std::vector<Sentence> sents;
   for (auto& p : pieces) sents.push_back(p.s);
 
-  std::string claims = "[", decisions = "[", caveats = "[", rels = "[", warnings = "[" + warn_pre, questions = "[", removed_st = "[";
   std::set<std::string> seen;
-  int nc = 0, nd = 0, nk = 0, nr = 0, nw = warn_pre.empty() ? 0 : 1, nq = 0, nx = 0;
   std::vector<std::string> claim_texts;
 
   auto context_line = [&](const Sentence& s) {  // author, date and byline lines are context, not claims
@@ -1723,14 +1799,6 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
   }
   auto id_of = [&](const std::string& name) { std::string id = canon_id(name); auto l = link.find(id); return l == link.end() ? id : l->second; };
   auto display = [&](const std::string& name) { auto e = ents.find(id_of(name)); return e == ents.end() ? name : e->second.name; };
-  auto actors_json = [&](const std::vector<Actor>& as) -> std::string {
-    if (as.empty()) return "";
-    std::string o = ",\"actors\":[";
-    for (size_t i = 0; i < as.size(); i++)
-      o += std::string(i ? "," : "") + "{\"name\":\"" + esc(display(as[i].name)) + "\",\"id\":\"" + esc(id_of(as[i].name)) + "\",\"role\":\"" +
-           as[i].role + "\"" + (as[i].team.empty() ? "" : ",\"team\":\"" + esc(display(as[i].team)) + "\"") + "}";
-    return o + "]";
-  };
 
   // Dedupe within a source (and section), in order: the first of equal statements is the one kept.
   std::vector<char> live(sents.size(), 0);
@@ -1738,36 +1806,31 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     if (context_line(sents[si]) && pieces[si].origin.empty()) continue;
     live[si] = seen.insert(pieces[si].section + "|" + lower(sents[si].text)).second;
   }
-  // Kernel 3: every statement's record (claim, decision, caveat, question or removed line), relation and warnings, in
-  // parallel; gathered into the record's lists in sentence order.
-  struct Out { char bucket = 0; std::string rec, rel, warn; };
-  const auto outs = actor::parallel_map<Out>(sents.size(), 8, [&](size_t si) {
+  // Kernel 3: every statement (claim, decision, caveat, question or removed line), its relation and its warning, typed, in
+  // parallel; gathered into the record in sentence order.
+  struct Out { AStmt st; bool has_rel = false, has_warn = false; ARel rel; AWarn warn; };
+  auto outs = actor::parallel_map<Out>(sents.size(), 8, [&](size_t si) {
     Out o;
     const Sentence& s = sents[si];
     const Piece& pc = pieces[si];
-    std::string lo = lower(s.text);
     if (!live[si]) return o;
-    std::string id = hash(src + "|" + (pc.section == "removed" ? "-|" : "") + s.text);
-    std::string prov = "{\"source_ref\":\"" + esc(src) + "\",\"line\":" + std::to_string(s.line) +
-                       ",\"offset\":" + std::to_string(s.offset) + ",\"length\":" + std::to_string(s.length) + "}";
-
-    std::vector<std::string> ee, eids;  // entities of the sentence: display names and ids, in order of first mention
+    std::string lo = lower(s.text);
+    AStmt& st = o.st;
+    st.id = hash(src + "|" + (pc.section == "removed" ? "-|" : "") + s.text);
+    st.prov = {s.line, s.offset, s.length};
+    st.text = s.text;
+    st.origin = pc.origin;
+    // entities of the sentence: display names and ids, in order of first mention
     auto add_ent = [&](const std::string& name) {
       std::string id = id_of(name);
-      if (id.empty() || !ents.count(id) || std::find(eids.begin(), eids.end(), id) != eids.end()) return;
-      eids.push_back(id); ee.push_back(display(name));
+      if (id.empty() || !ents.count(id) || std::find(st.eids.begin(), st.eids.end(), id) != st.eids.end()) return;
+      st.eids.push_back(id); st.tags.push_back(display(name));
     };
     for (auto& [n, ty] : pc.names) add_ent(n);  // the structure's names first (a row's key leads)
     if (!pc.structural)
       for (auto& m : ments[si]) if (kept.count(m.text)) add_ent(m.name);
-    std::string origin = pc.origin.empty() ? "" : ",\"origin\":" + pc.origin;
 
-    if (pc.section == "question") {  // asked, not stated: no confidence, modality or relation
-      o.bucket = 'q';
-      o.rec = "{\"id\":\"" + id + "\",\"question\":\"" + esc(s.text) + "\",\"tags\":" + str_arr(ee) + ",\"entity_ids\":" + str_arr(eids) +
-                   origin + ",\"provenance\":" + prov + "}";
-      return o;
-    }
+    if (pc.section == "question") { st.bucket = 'q'; return o; }  // asked, not stated: no confidence, modality or relation
 
     bool is_decision = has(lo, "decided") || has(lo, "we chose") || has(lo, "rejected") || has(lo, "because") ||
                        has(lo, "instead of") || has(lo, "rationale") || has(lo, "we will ") || starts_word(lo, "decision:");
@@ -1786,11 +1849,11 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     Quantity cfg;
     const bool config = quantities.size() <= 1 && config_budget(s.text, cfg);
     if (config) quantities = {cfg};
-    const std::string budget = pc.section == "removed" && !config ? "" : budget_json(lo, quantities, config);
-    if (!budget.empty() && strcmp(modality, "caveat")) modality = "rule";  // a budget is a limit: the rule checker holds figures to it
-    const std::string tradeoff = tradeoff_json(lo);
-    const std::string evidence = evidence_json(lo, !tradeoff.empty(), quantities);
-    const auto standards = standards_of(s.text);
+    st.hb = !(pc.section == "removed" && !config) && budget_of(lo, quantities, config, st.b);
+    if (st.hb && strcmp(modality, "caveat")) modality = "rule";  // a budget is a limit: the rule checker holds figures to it
+    st.ht = tradeoff_of(lo, st.t);
+    st.he = evidence_of(lo, st.ht, quantities, st.ev);
+    st.standards = standards_of(s.text);
     std::vector<Actor> actors = acts[si];
     if (!author.empty() && (!strcmp(modality, "decided") || !strcmp(modality, "proposal")) &&
         std::none_of(actors.begin(), actors.end(), [&](const Actor& a) { return a.role == "author"; }))
@@ -1801,24 +1864,31 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
       // Strength: an explicit statement is 1; a hedged one 0.6; a proposal or a possibility 0.5.
       double weight = hedge ? 0.6 : 1.0;
       if (!strcmp(modality, "proposal") || !strcmp(modality, "hypothetical")) weight = std::min(weight, 0.5);
-      char wb[16]; snprintf(wb, sizeof wb, "%.2f", weight);
-      o.rel = "{\"id\":\"" + id + "\",\"subject\":\"" + esc(display(f.subj)) + "\",\"subject_id\":\"" + esc(id_of(f.subj)) +
-              "\",\"predicate\":\"" + f.rel->pred + "\",\"object\":\"" + esc(display(f.obj)) + "\",\"object_id\":\"" + esc(id_of(f.obj)) +
-              "\",\"direction\":\"" + (f.rel->passive ? "reverse" : "forward") + "\",\"weight\":" + wb + ",\"modality\":\"" + modality +
-              "\",\"polarity\":\"" + (f.negation ? "negative" : "positive") + "\"" +
-              (f.negation ? ",\"negation\":\"" + std::string(f.negation) + "\"" : "") +
-              (!strcmp(f.rel->pred, "reuses_state_from") || !strcmp(f.rel->pred, "invalidates_cache_of") ? ",\"match\":" + str_arr(match_conditions(lo)) : "") +
-              ",\"provenance\":" + prov + "}";
+      ARel& r = o.rel;
+      o.has_rel = true;
+      r.id = st.id;
+      r.subject = display(f.subj); r.subject_id = id_of(f.subj);
+      r.predicate = f.rel->pred;
+      r.object = display(f.obj); r.object_id = id_of(f.obj);
+      r.reverse = f.rel->passive;
+      r.weight = weight;
+      r.modality = modality;
+      r.has_neg = f.negation != nullptr;
+      if (f.negation) r.negation = f.negation;
+      r.has_match = !strcmp(f.rel->pred, "reuses_state_from") || !strcmp(f.rel->pred, "invalidates_cache_of");
+      if (r.has_match) r.match = match_conditions(lo);
+      r.prov = st.prov;
     }
 
     auto missing = numbers_missing_unit(s.text);
     missing.erase(std::remove_if(missing.begin(), missing.end(), [&](const std::string& n) {  // scores and config limits have their unit
       return config || std::any_of(quantities.begin(), quantities.end(), [&](const Quantity& q) { return q.unit == "score" && q.text == n; }); }), missing.end());
     if (!missing.empty() && strcmp(pc.change, "retraction")) {  // (a retraction cites the removed line, which warns already)
-      o.warn = "{\"type\":\"missing_unit_or_scope\",\"values\":" + str_arr(missing) + ",\"provenance\":" + prov + "}";
+      o.has_warn = true;
+      o.warn = {"missing_unit_or_scope", missing, st.prov};
     }
 
-    std::string kind = is_decision ? "decision" : (is_caveat ? "caveat" : "claim");
+    st.kind = is_decision ? "decision" : (is_caveat ? "caveat" : "claim");
     double conf = 0.8;
     if ((fmt == "table" || fmt == "json" || fmt == "jsonl" || fmt == "log" || fmt == "syn") && !pc.prose) conf = 0.9;
     if (hedge) conf -= 0.25;
@@ -1826,50 +1896,28 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     if (s.text.size() < 15) conf -= 0.1;
     if (conf < 0.1) conf = 0.1;
     if (pc.conf >= 0) conf = pc.conf;  // a .syn line that states its own
-    char cb[16]; snprintf(cb, sizeof cb, "%.2f", conf);
-    std::string rec = "{\"id\":\"" + id + "\",\"kind\":\"" + kind + "\",\"claim\":\"" + esc(s.text) +
-                      "\",\"confidence\":" + cb + ",\"valid_from\":\"" + esc(applies) + "\",\"status\":\"" +
-                      (deprecated ? "deprecated" : "active") + "\",\"review_needed\":" +
-                      ((hedge || deprecated || !missing.empty()) ? "true" : "false") +
-                      ",\"modality\":\"" + modality + "\",\"polarity\":\"" + (negation ? "negative" : "positive") + "\"" +
-                      (negation ? ",\"negation\":\"" + std::string(negation) + "\"" : "") + ",\"scope\":" + scope_json(scope) +
-                      (quantities.empty() ? "" : ",\"quantities\":" + quantities_json(quantities)) + actors_json(actors) +
-                      (standards.empty() ? "" : ",\"standards\":" + str_arr(standards)) +
-                      (budget.empty() ? "" : ",\"budget\":" + budget) + (tradeoff.empty() ? "" : ",\"tradeoff\":" + tradeoff) +
-                      (evidence.empty() ? "" : ",\"evidence\":" + evidence) +
-                      ",\"tags\":" + str_arr(ee) +
-                      ",\"entity_ids\":" + str_arr(eids) + origin +
-                      (pc.supersedes >= 0 ? ",\"supersedes\":\"" + hash(src + "|-|" + pieces[pc.supersedes].s.text) + "\",\"change\":\"" + pc.change + "\"" : "") +
-                      ",\"provenance\":" + prov + "}";
-    o.bucket = pc.section == "removed" ? 'x' : is_decision ? 'd' : is_caveat ? 'k' : 'c';
-    o.rec = std::move(rec);
+    st.conf = conf;
+    st.status = deprecated ? "deprecated" : "active";
+    st.review = hedge || deprecated || !missing.empty();
+    st.modality = modality;
+    st.has_neg = negation != nullptr;
+    if (negation) st.negation = negation;
+    st.scope = std::move(scope);
+    st.qs = std::move(quantities);
+    for (auto& a : actors) st.actors.push_back({display(a.name), id_of(a.name), a.role, a.team.empty() ? std::string() : display(a.team), !a.team.empty()});
+    if (pc.supersedes >= 0) { st.has_sup = true; st.supersedes = hash(src + "|-|" + pieces[pc.supersedes].s.text); st.change = pc.change; }
+    st.bucket = pc.section == "removed" ? 'x' : is_decision ? 'd' : is_caveat ? 'k' : 'c';
     return o;
     });
   for (size_t si = 0; si < sents.size(); si++) {
-    const Out& o = outs[si];
-    if (!o.rel.empty()) { if (nr++) rels += ","; rels += o.rel; }
-    if (!o.warn.empty()) { if (nw++) warnings += ","; warnings += o.warn; }
-    switch (o.bucket) {
-      case 'q': if (nq++) questions += ","; questions += o.rec; break;
-      case 'x': if (nx++) removed_st += ","; removed_st += o.rec; break;
-      case 'd': if (nd++) decisions += ","; decisions += o.rec; claim_texts.push_back(sents[si].text); break;
-      case 'k': if (nk++) caveats += ","; caveats += o.rec; claim_texts.push_back(sents[si].text); break;
-      case 'c': if (nc++) claims += ","; claims += o.rec; claim_texts.push_back(sents[si].text); break;
-    }
+    Out& o = outs[si];
+    if (o.has_rel) rec.rels.push_back(std::move(o.rel));
+    if (o.has_warn) rec.warns.push_back(std::move(o.warn));
+    if (!o.st.bucket) continue;
+    if (o.st.bucket != 'q' && o.st.bucket != 'x') claim_texts.push_back(sents[si].text);
+    rec.stmts.push_back(std::move(o.st));
   }
-  claims += "]"; decisions += "]"; caveats += "]"; rels += "]"; warnings += "]"; questions += "]"; removed_st += "]";
 
-  std::string exec = claim_texts.empty() ? "" : claim_texts[0];
-  std::string detail;
-  for (size_t i = 0; i < claim_texts.size() && i < 5; i++) detail += (i ? " " : "") + claim_texts[i];
-
-  std::string entities = "[";
-  for (auto& kv : ents) {
-    if (entities.size() > 1) entities += ",";
-    entities += "{\"id\":\"" + esc(kv.first) + "\",\"name\":\"" + esc(kv.second.name) + "\",\"type\":\"" + (kv.second.type.empty() ? "unknown" : kv.second.type) +
-                "\",\"aliases\":" + str_arr(kv.second.aliases) + (kv.second.versions.empty() ? "" : ",\"versions\":" + str_arr(kv.second.versions)) + "}";
-  }
-  entities += "]";
   std::string ctx_basis = "declared";
   if (ctx_name.empty()) {
     ctx_basis = "inferred";
@@ -1878,19 +1926,101 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
     if (fmt == "text" && historical(claim_texts, types, text_for_ctx)) { ctx_name = "history"; ctx_kind = "reference"; }
     else { ctx_name = "default"; ctx_kind = "operational"; }
   }
-  std::string out = "{\"source\":{\"ref\":\"" + esc(src) + "\",\"format\":\"" + fmt + "\",\"hash\":\"" + hash(raw) +
-                    "\",\"bytes\":" + std::to_string(raw.size()) + ",\"lines\":" + std::to_string(no) +
-                    ",\"author\":\"" + esc(author) + "\",\"applies\":\"" + esc(applies) +
-                    "\",\"context\":{\"name\":\"" + esc(ctx_name) + "\",\"kind\":\"" + ctx_kind + "\",\"basis\":\"" + ctx_basis + "\"}" +
-                    (workspace.empty() ? "" : ",\"workspace\":\"" + esc(workspace) + "\"") +
-                    ",\"boilerplate_removed\":" + std::to_string(removed.size()) + ",\"analyzer\":\"" + kAnalyzerVersion +
+  for (auto& kv : ents)
+    rec.ents.push_back({kv.first, std::move(kv.second.name), kv.second.type.empty() ? std::string("unknown") : std::move(kv.second.type),
+                        std::move(kv.second.aliases), std::move(kv.second.versions)});
+  rec.ref = src; rec.format = fmt; rec.hash = hash(raw); rec.bytes = raw.size(); rec.lines = no;
+  rec.author = author; rec.applies = applies;
+  rec.ctx_name = ctx_name; rec.ctx_kind = ctx_kind; rec.ctx_basis = ctx_basis;
+  rec.workspace = workspace; rec.boilerplate = removed.size();
+  rec.removed_listed = fmt == "diff";
+  return rec;
+}
+
+// The record as JSON (what analyze_impl gives).
+std::string record_json(const ARec& r) {
+  const std::string src = esc(r.ref);
+  auto prov = [&](const AProv& p) {
+    return "{\"source_ref\":\"" + src + "\",\"line\":" + std::to_string(p.line) + ",\"offset\":" + std::to_string(p.offset) + ",\"length\":" + std::to_string(p.length) + "}";
+  };
+  std::string claims = "[", decisions = "[", caveats = "[", rels = "[", warnings = "[", questions = "[", removed_st = "[";
+  std::vector<const std::string*> claim_texts;
+  auto add = [](std::string& list, const std::string& x) { if (list.size() > 1) list += ","; list += x; };
+  for (const AWarn& w : r.warns) add(warnings, "{\"type\":\"" + w.type + "\",\"values\":" + str_arr(w.values) + ",\"provenance\":" + prov(w.prov) + "}");
+  for (const ARel& x : r.rels) {
+    char wb[16]; snprintf(wb, sizeof wb, "%.2f", x.weight);
+    add(rels, "{\"id\":\"" + x.id + "\",\"subject\":\"" + esc(x.subject) + "\",\"subject_id\":\"" + esc(x.subject_id) +
+              "\",\"predicate\":\"" + x.predicate + "\",\"object\":\"" + esc(x.object) + "\",\"object_id\":\"" + esc(x.object_id) +
+              "\",\"direction\":\"" + (x.reverse ? "reverse" : "forward") + "\",\"weight\":" + wb + ",\"modality\":\"" + x.modality +
+              "\",\"polarity\":\"" + (x.has_neg ? "negative" : "positive") + "\"" +
+              (x.has_neg ? ",\"negation\":\"" + x.negation + "\"" : "") +
+              (x.has_match ? ",\"match\":" + str_arr(x.match) : "") +
+              ",\"provenance\":" + prov(x.prov) + "}");
+  }
+  for (const AStmt& st : r.stmts) {
+    const std::string origin = st.origin.empty() ? "" : ",\"origin\":" + st.origin;
+    if (st.bucket == 'q') {
+      add(questions, "{\"id\":\"" + st.id + "\",\"question\":\"" + esc(st.text) + "\",\"tags\":" + str_arr(st.tags) + ",\"entity_ids\":" + str_arr(st.eids) +
+                     origin + ",\"provenance\":" + prov(st.prov) + "}");
+      continue;
+    }
+    std::string actors;
+    if (!st.actors.empty()) {
+      actors = ",\"actors\":[";
+      for (size_t i = 0; i < st.actors.size(); i++) {
+        const AActor& a = st.actors[i];
+        actors += std::string(i ? "," : "") + "{\"name\":\"" + esc(a.name) + "\",\"id\":\"" + esc(a.id) + "\",\"role\":\"" + a.role + "\"" +
+                  (a.has_team ? ",\"team\":\"" + esc(a.team) + "\"" : "") + "}";
+      }
+      actors += "]";
+    }
+    char cb[16]; snprintf(cb, sizeof cb, "%.2f", st.conf);
+    std::string rec = "{\"id\":\"" + st.id + "\",\"kind\":\"" + st.kind + "\",\"claim\":\"" + esc(st.text) +
+                      "\",\"confidence\":" + cb + ",\"valid_from\":\"" + esc(st.own_vf ? st.valid_from : r.applies) + "\",\"status\":\"" +
+                      st.status + "\",\"review_needed\":" + (st.review ? "true" : "false") +
+                      ",\"modality\":\"" + st.modality + "\",\"polarity\":\"" + (st.has_neg ? "negative" : "positive") + "\"" +
+                      (st.has_neg ? ",\"negation\":\"" + st.negation + "\"" : "") + ",\"scope\":" + scope_json(st.scope) +
+                      (st.qs.empty() ? "" : ",\"quantities\":" + quantities_json(st.qs)) + actors +
+                      (st.standards.empty() ? "" : ",\"standards\":" + str_arr(st.standards)) +
+                      (st.hb ? ",\"budget\":" + budget_json(st.b) : "") + (st.ht ? ",\"tradeoff\":" + tradeoff_json(st.t) : "") +
+                      (st.he ? ",\"evidence\":" + evidence_json(st.ev) : "") +
+                      ",\"tags\":" + str_arr(st.tags) +
+                      ",\"entity_ids\":" + str_arr(st.eids) + origin +
+                      (st.has_sup ? ",\"supersedes\":\"" + st.supersedes + "\",\"change\":\"" + st.change + "\"" : "") +
+                      ",\"provenance\":" + prov(st.prov) + "}";
+    switch (st.bucket) {
+      case 'x': add(removed_st, rec); break;
+      case 'd': add(decisions, rec); claim_texts.push_back(&st.text); break;
+      case 'k': add(caveats, rec); claim_texts.push_back(&st.text); break;
+      default: add(claims, rec); claim_texts.push_back(&st.text); break;
+    }
+  }
+  claims += "]"; decisions += "]"; caveats += "]"; rels += "]"; warnings += "]"; questions += "]"; removed_st += "]";
+
+  std::string exec = claim_texts.empty() ? "" : *claim_texts[0];
+  std::string detail;
+  for (size_t i = 0; i < claim_texts.size() && i < 5; i++) detail += (i ? " " : "") + *claim_texts[i];
+
+  std::string entities = "[";
+  for (const AEnt& e : r.ents)
+    add(entities, "{\"id\":\"" + esc(e.id) + "\",\"name\":\"" + esc(e.name) + "\",\"type\":\"" + e.type +
+                  "\",\"aliases\":" + str_arr(e.aliases) + (e.versions.empty() ? "" : ",\"versions\":" + str_arr(e.versions)) + "}");
+  entities += "]";
+  std::string out = "{\"source\":{\"ref\":\"" + src + "\",\"format\":\"" + r.format + "\",\"hash\":\"" + r.hash +
+                    "\",\"bytes\":" + std::to_string(r.bytes) + ",\"lines\":" + std::to_string(r.lines) +
+                    ",\"author\":\"" + esc(r.author) + "\",\"applies\":\"" + esc(r.applies) +
+                    "\",\"context\":{\"name\":\"" + esc(r.ctx_name) + "\",\"kind\":\"" + r.ctx_kind + "\",\"basis\":\"" + r.ctx_basis + "\"}" +
+                    (r.workspace.empty() ? "" : ",\"workspace\":\"" + esc(r.workspace) + "\"") +
+                    ",\"boilerplate_removed\":" + std::to_string(r.boilerplate) + ",\"analyzer\":\"" + kAnalyzerVersion +
                     "\",\"schema_version\":\"" + kSchemaVersion + "\"},";
   out += "\"summary\":{\"executive\":\"" + esc(exec) + "\",\"detail\":\"" + esc(detail) + "\"},";
   out += "\"claims\":" + claims + ",\"decisions\":" + decisions + ",\"caveats\":" + caveats +
          ",\"entities\":" + entities + ",\"relationships\":" + rels + ",\"questions\":" + questions +
-         (fmt == "diff" ? ",\"removed\":" + removed_st : "") + ",\"warnings\":" + warnings + "}";
+         (r.format == "diff" ? ",\"removed\":" + removed_st : "") + ",\"warnings\":" + warnings + "}";
   return out;
 }
+
+std::string analyze_impl(const std::string& raw, const std::string& source_ref) { return record_json(analyze_typed(raw, source_ref)); }
 
 #include "reason.cpp"
 #include "golden.cpp"

@@ -353,7 +353,8 @@ using Val = uint32_t;
 enum : uint8_t { T_LABEL = 0, T_STANDARD = 1, T_ENTITY = 2 };  // a name's type byte: 2 + the entity type's code for an entity
 // The type of an entity that is a kind of thing (a dog, a city, water), not one individual (Paris, Marie Curie): 2 + the code of
 // "concept" (a type is one byte, so a code appended past 253 would not fit). Shown as "kind".
-inline uint8_t kind_type() { static const uint8_t t = (uint8_t)(T_ENTITY + vocab_code("concept")); return t; }
+// (an actor::Lazy, as every value made on first use here: a function-local static is guarded by a lock)
+inline uint8_t kind_type() { static actor::Lazy<const uint8_t> t; return t([] { return (uint8_t)(T_ENTITY + vocab_code("concept")); }); }
 // fl: 1 approx, 2 delta. A figure is its attribute, statistic, unit, comparator and value: not the word the text named the
 // attribute with ("latencies", "response time" and "latency" are one attribute).
 struct Qt { uint32_t unit = 0; Val about = 0, stat = 0; uint8_t cmp = 0, fl = 0; int64_t m = 0; int e = 0; };
@@ -440,7 +441,9 @@ template <class N> void put_st(rec::Out& o, const St& s, N&& name) {
     o.u(na); for (size_t i = 0; i < na; i++) put_val(o, s.t.affects[i], name);
     put_val(o, s.t.fid, name); put_val(o, s.t.basis, name); put_val(o, s.t.inter, name);
   }
-  if (s.he) { put_val(o, s.ev.kind, name); put_val(o, s.ev.claim, name); o.u(s.ev.name); if (s.ev.name) name(o, s.ev.name - 1); }
+  // whether the evidence names a source (1), then the name: never the slot it sits in, which would make a statement's identity
+  // depend on where its name was put (readers take any value but 0 as "named", as programs before 3.8 wrote the slot)
+  if (s.he) { put_val(o, s.ev.kind, name); put_val(o, s.ev.claim, name); o.u(s.ev.name ? 1 : 0); if (s.ev.name) name(o, s.ev.name - 1); }
 }
 // Reads put_st's bytes (names as indices or slots); false when they do not read.
 bool get_st(rec::In& in, St& s) {
@@ -536,10 +539,14 @@ template <class F> St remap(const St& s0, F&& f) {
   return s;
 }
 // A name's identity: an entity's canonical id (its name's words, abbreviations expanded), a label or a standard as written.
-uint64_t name_key(const std::string& s, uint8_t type) {
+// id_key: the key of an entity's or a kind's name from its canonical id (made once).
+uint64_t id_key(std::string id, uint8_t type) {
   // a kind and an individual of the same words are two things (a bill, Bill): two wires
-  if (type == kind_type()) { const std::string id = canon_id(s) + "\x01kind"; return rec::fnv64(id.data(), id.size()); }
-  if (type >= T_ENTITY) { const std::string id = canon_id(s); return rec::fnv64(id.data(), id.size()); }
+  if (type == kind_type()) id += "\x01kind";
+  return rec::fnv64(id.data(), id.size());
+}
+uint64_t name_key(const std::string& s, uint8_t type) {
+  if (type >= T_ENTITY || type == kind_type()) return id_key(canon_id(s), type);
   const std::string k = std::string(1, (char)(type + 1)) + s;
   return rec::fnv64(k.data(), k.size());
 }
@@ -568,13 +575,15 @@ template <class K> uint64_t skel_key(const St& s0, K&& key) {
 // The names a statement refers to, as strings, while it is read.
 struct NameTab {
   std::vector<std::pair<std::string, uint8_t>> v;
+  std::vector<uint64_t> k;  // each name's key (name_key)
   std::unordered_map<uint64_t, uint32_t> at;
   uint32_t ref(const std::string& s, uint8_t type) {
-    const uint64_t k = name_key(s, type);
-    auto it = at.find(k);
+    const uint64_t key = name_key(s, type);
+    auto it = at.find(key);
     if (it != at.end()) return it->second;
-    at.emplace(k, (uint32_t)v.size());
+    at.emplace(key, (uint32_t)v.size());
     v.push_back({s, type});
+    k.push_back(key);
     return (uint32_t)v.size() - 1;
   }
 };
@@ -614,19 +623,24 @@ void scope_items(const Scope& sc, NameTab& n, std::vector<Sc>& out) {
     for (auto& m : t) add(D_COND, vocab_code(m) << 1, 0);
   }
 }
-// A record's statements (analyze_impl's JSON, read), each as typed fields, with the span it was read at; statements counts
-// every statement entry read. Statements that name nothing and state nothing typed are passed over: without their words they
-// say nothing.
-struct Read { St s; uint64_t off = 0, len = 0, line = 0; std::string id; };  // line: in the part, from 1
-template <class F> void record_statements(const J& r, NameTab& n, uint64_t& statements, F&& each) {
-  std::unordered_map<std::string, std::pair<std::string, uint8_t>> ents;  // id -> name, entity type code
-  for (auto& e : r.at("entities").a)
-    if (e.t == 'o') {
-      const std::string nm = clean_name(e.at("name").s);
-      if (!named(nm)) continue;
-      const uint32_t tc = vocab_code(e.at("type").s);
-      ents[e.at("id").s] = {nm, (uint8_t)std::min<uint32_t>(253, T_ENTITY + (tc ? tc : vocab_code("unknown")))};
-    }
+// A record's statements (the analyzer's typed record, src/meaning.cpp ARec), each as typed fields, with the span it was read
+// at; statements counts every statement entry read. Statements that name nothing and state nothing typed are passed over:
+// without their words they say nothing. The record is read as it is: no JSON is written or read on the way.
+struct Read { St s; uint64_t off = 0, len = 0, line = 0; const std::string* id = nullptr; };  // line: in the part, from 1; id: the analyzer's statement id, in the record
+// A figure as the record's JSON gives it back: a confidence or a weight to 2 decimals, a value to 10 digits (so a record read
+// typed and one read from its JSON give the same gates).
+double as_2f(double v) { char b[40]; snprintf(b, sizeof b, "%.2f", v); return strtod(b, nullptr); }
+double as_10g(double v) { char b[40]; snprintf(b, sizeof b, "%.10g", v); return strtod(b, nullptr); }
+template <class F> void record_statements(const ARec& r, NameTab& n, uint64_t& statements, F&& each) {
+  auto f2 = [&](double v) { return r.raw_figures ? as_2f(v) : v; };
+  auto f10 = [&](double v) { return r.raw_figures ? as_10g(v) : v; };
+  std::unordered_map<std::string_view, std::pair<std::string, uint8_t>> ents;  // id -> name, entity type code
+  for (const AEnt& e : r.ents) {
+    std::string nm = clean_name(e.name);
+    if (!named(nm)) continue;
+    const uint32_t tc = vocab_code(e.type);
+    ents[e.id] = {std::move(nm), (uint8_t)std::min<uint32_t>(253, T_ENTITY + (tc ? tc : vocab_code("unknown")))};
+  }
   auto ent = [&](const std::string& id, const std::string& fallback, uint32_t& out) {
     auto it = ents.find(id);
     if (it != ents.end()) { out = n.ref(it->second.first, it->second.second); return true; }
@@ -636,26 +650,26 @@ template <class F> void record_statements(const J& r, NameTab& n, uint64_t& stat
     return true;
   };
   // relationships by statement id (a statement's relation shares its id)
-  std::unordered_map<std::string, std::vector<const J*>> rels;
-  for (auto& x : r.at("relationships").a) if (x.t == 'o') rels[x.at("id").s].push_back(&x);
-  static const char* const secs[4] = {"removed", "claims", "decisions", "caveats"};
-  for (int sec = 0; sec < 4; sec++)
-    for (auto& c : r.at(secs[sec]).a) {
-      if (c.t != 'o') continue;
+  std::unordered_map<std::string_view, std::vector<const ARel*>> rels;
+  for (const ARel& x : r.rels) rels[x.id].push_back(&x);
+  static const char kSecs[4] = {'x', 'c', 'd', 'k'};  // removed, claims, decisions, caveats
+  for (int sec = 0; sec < 4; sec++) {
+    if (sec == 0 && !r.removed_listed) continue;
+    for (const AStmt& c : r.stmts) {
+      if (c.bucket != kSecs[sec]) continue;
       statements++;
       Read rd;
       St& s = rd.s;
       s.sec = (uint8_t)sec;
-      rd.id = c.at("id").s;
-      const std::string& mod = c.at("modality").s;
+      rd.id = &c.id;
       const char* dflt = sec == 2 ? "decided" : sec == 3 ? "caveat" : "observed";
-      if (!mod.empty() && mod != dflt) s.mod = val_of(mod, n);
-      if (c.at("polarity").s == "negative") s.neg = val_of(c.at("negation").s.empty() ? std::string("not") : c.at("negation").s, n);
-      if (!c.at("status").s.empty() && c.at("status").s != "active") s.status = val_of(c.at("status").s, n);
-      s.conf = (uint8_t)std::max(0.0, std::min(255.0, std::round(c.at("confidence").d * 100)));
-      if (c.at("review_needed").t == 'b' && c.at("review_needed").d) s.flags |= FL_REVIEW;
-      const std::string text = c.at("claim").s;
-      const Scope scope = scope_of_json(c.at("scope"));
+      if (!c.modality.empty() && c.modality != dflt) s.mod = val_of(c.modality, n);
+      if (c.has_neg) s.neg = val_of(c.negation.empty() ? std::string("not") : c.negation, n);
+      if (!c.status.empty() && c.status != "active") s.status = val_of(c.status, n);
+      s.conf = (uint8_t)std::max(0.0, std::min(255.0, std::round(f2(c.conf) * 100)));
+      if (c.review) s.flags |= FL_REVIEW;
+      const std::string& text = c.text;
+      const Scope& scope = c.scope;
       // The readings of its words, as bits and numbers.
       const Skel k = skeleton(text, scope);
       if (update_words(text)) s.flags |= FL_UPD;
@@ -674,77 +688,160 @@ template <class F> void record_statements(const J& r, NameTab& n, uint64_t& stat
         if (s.nums.size() < kMaxNums && written_number(k.nums.substr(a, e - a), m, ex)) s.nums.push_back({m, ex});
         a = e + 1;
       }
-      const J& ids = c.at("entity_ids");
-      for (auto& t : ids.t == 'a' ? ids.a : c.at("tags").a) {
+      for (const std::string& t : c.eids) {
         uint32_t e;
-        if (t.t != 's' || !ent(t.s, t.s, e)) continue;
+        if (!ent(t, t, e)) continue;
         if (std::find(s.ents.begin(), s.ents.end(), e) == s.ents.end() && s.ents.size() < 15) s.ents.push_back(e);
       }
-      for (auto& x : c.at("quantities").a) {
-        if (x.t != 'o' || s.q.size() >= 7) continue;
+      for (const Quantity& x : c.qs) {
+        if (s.q.size() >= 7) continue;
         Qt q;
-        q.unit = unit_code(x.at("unit").s);
-        const std::string& cm = x.at("comparator").s;
-        for (uint8_t i = 0; i < 5; i++) if (cm == kCmpStr[i]) q.cmp = i;
-        q.about = val_of(x.at("about").s, n);
-        q.stat = val_of(x.at("stat").s, n);
-        q.fl = (uint8_t)((x.at("approx").t == 'b' && x.at("approx").d ? 1 : 0) | (x.at("delta").t == 'b' && x.at("delta").d ? 2 : 0));
-        decimal(x.at("value").d, q.m, q.e);
+        q.unit = unit_code(x.unit);
+        for (uint8_t i = 0; i < 5; i++) if (x.comparator == kCmpStr[i]) q.cmp = i;
+        q.about = val_of(x.about, n);
+        q.stat = val_of(x.stat, n);
+        q.fl = (uint8_t)((x.approx ? 1 : 0) | (x.delta ? 2 : 0));
+        decimal(f10(x.value), q.m, q.e);
         s.q.push_back(q);
       }
-      for (const J* xp : rels[rd.id]) {
-        const J& x = *xp;
-        Rl rl;
-        if (s.r.size() >= 3 || !ent(x.at("subject_id").s, x.at("subject").s, rl.s) || !ent(x.at("object_id").s, x.at("object").s, rl.o)) continue;
-        rl.pred = val_of(x.at("predicate").s, n);
-        if (!x.at("modality").s.empty() && x.at("modality").s != "observed") rl.mod = val_of(x.at("modality").s, n);
-        if (x.at("polarity").s == "negative") rl.neg = val_of(x.at("negation").s.empty() ? std::string("not") : x.at("negation").s, n);
-        rl.rev = x.at("direction").s == "reverse";
-        rl.w = (uint8_t)std::max(0.0, std::min(255.0, std::round((x.at("weight").t == 'd' ? x.at("weight").d : 1.0) * 100)));
-        std::vector<std::string> m;
-        for (auto& y : x.at("match").a) m.push_back(y.s);
-        rl.match = match_bits(m);
-        s.r.push_back(rl);
-      }
+      if (auto ri = rels.find(c.id); ri != rels.end())
+        for (const ARel* xp : ri->second) {
+          const ARel& x = *xp;
+          Rl rl;
+          if (s.r.size() >= 3 || !ent(x.subject_id, x.subject, rl.s) || !ent(x.object_id, x.object, rl.o)) continue;
+          rl.pred = val_of(x.predicate, n);
+          if (!x.modality.empty() && x.modality != "observed") rl.mod = val_of(x.modality, n);
+          if (x.has_neg) rl.neg = val_of(x.negation.empty() ? std::string("not") : x.negation, n);
+          rl.rev = x.reverse;
+          rl.w = (uint8_t)std::max(0.0, std::min(255.0, std::round(f2(x.weight) * 100)));
+          rl.match = match_bits(x.match);
+          s.r.push_back(rl);
+        }
       scope_items(scope, n, s.sc);
       if (s.sc.size() > kMaxList) s.sc.resize(kMaxList);
-      for (auto& x : c.at("actors").a) {
+      for (const AActor& x : c.actors) {
         uint32_t e;
-        if (s.ac.size() >= kMaxList || x.t != 'o' || !ent(x.at("id").s, x.at("name").s, e)) continue;
-        s.ac.push_back({e, val_of(x.at("role").s, n)});
+        if (s.ac.size() >= kMaxList || !ent(x.id, x.name, e)) continue;
+        s.ac.push_back({e, val_of(x.role, n)});
       }
-      for (auto& x : c.at("standards").a) if (s.stds.size() < kMaxList && x.t == 's' && !x.s.empty()) s.stds.push_back(n.ref(x.s, T_STANDARD));
+      for (const std::string& x : c.standards) if (s.stds.size() < kMaxList && !x.empty()) s.stds.push_back(n.ref(x, T_STANDARD));
+      if (c.hb) {
+        s.hb = true;
+        s.b.kind = val_of(c.b.kind, n); s.b.metric = val_of(c.b.metric, n); s.b.stat = val_of(c.b.stat, n);
+        if (c.b.has_margin) s.b.margin = (int32_t)std::round(f10(c.b.margin) * 100);
+        for (size_t i = 0; i < c.qs.size() && i < s.q.size(); i++) if (c.qs[i].text == c.b.quantity) { s.b.qi = (int32_t)i; break; }
+      }
+      if (c.ht) {
+        s.ht = true;
+        for (auto& x : c.t.opts) if (s.t.opts.size() < kMaxOpts) s.t.opts.push_back(val_of(x, n));
+        for (auto& x : c.t.affects) if (s.t.affects.size() < kMaxOpts) s.t.affects.push_back(val_of(x, n));
+        s.t.fid = val_of(c.t.fidelity, n); s.t.basis = val_of(c.t.basis, n); s.t.inter = val_of(c.t.interaction, n);
+      }
+      if (c.he) {
+        s.he = true;
+        s.ev.kind = val_of(c.ev.kind, n); s.ev.claim = val_of(c.ev.claim, n);
+        if (!c.ev.name.empty()) s.ev.name = n.ref(c.ev.name, T_LABEL) + 1;
+      }
+      const std::string& vf = c.own_vf ? c.valid_from : r.applies;
+      if (!vf.empty() && vf != r.applies) s.vf = n.ref(vf, T_LABEL) + 1;
+      // Entities in key order, so a statement's set of entities is one fact however it lists them.
+      std::sort(s.ents.begin(), s.ents.end(), [&](uint32_t a, uint32_t b) { return n.k[a] < n.k[b]; });
+      if (s.ents.empty() && s.q.empty() && s.r.empty() && s.ac.empty() && s.stds.empty() && !s.hb && !s.ht && !s.he) continue;
+      rd.off = c.prov.offset; rd.len = c.prov.length;
+      rd.line = c.prov.line >= 1 ? (uint64_t)c.prov.line : 0;
+      each(rd);
+    }
+  }
+}
+// A record given as JSON (analyze_impl's, or one a caller holds) as the typed record it writes: what record_statements reads.
+ARec record_of_json(const J& r) {
+  ARec a;
+  a.raw_figures = false;
+  a.removed_listed = true;
+  const J& src = r.at("source");
+  a.applies = src.at("applies").s;
+  const J& cx = src.at("context");
+  a.ctx_name = cx.at("name").t == 's' ? cx.at("name").s : std::string();
+  a.has_ctx_kind = cx.at("kind").t == 's';
+  a.ctx_kind = cx.at("kind").s;
+  a.workspace = src.at("workspace").t == 's' ? src.at("workspace").s : std::string();
+  for (auto& e : r.at("entities").a)
+    if (e.t == 'o') a.ents.push_back({e.at("id").s, e.at("name").s, e.at("type").s, {}, {}});
+  auto prov = [](const J& pv, AProv& o) {
+    o.offset = (size_t)pv.at("offset").d; o.length = (size_t)pv.at("length").d;
+    o.line = pv.at("line").t == 'd' && pv.at("line").d >= 1 ? (int)pv.at("line").d : 0;
+  };
+  for (auto& x : r.at("relationships").a) {
+    if (x.t != 'o') continue;
+    ARel rl;
+    rl.id = x.at("id").s;
+    rl.subject = x.at("subject").s; rl.subject_id = x.at("subject_id").s;
+    rl.object = x.at("object").s; rl.object_id = x.at("object_id").s;
+    rl.predicate = x.at("predicate").s;
+    rl.modality = x.at("modality").s;
+    rl.has_neg = x.at("polarity").s == "negative";
+    rl.negation = x.at("negation").s;
+    rl.reverse = x.at("direction").s == "reverse";
+    rl.weight = x.at("weight").t == 'd' ? x.at("weight").d : 1.0;
+    for (auto& y : x.at("match").a) rl.match.push_back(y.s);
+    rl.has_match = !rl.match.empty();
+    prov(x.at("provenance"), rl.prov);
+    a.rels.push_back(std::move(rl));
+  }
+  static const char* const secs[4] = {"removed", "claims", "decisions", "caveats"};
+  static const char kSecs[4] = {'x', 'c', 'd', 'k'};
+  for (int sec = 0; sec < 4; sec++)
+    for (auto& c : r.at(secs[sec]).a) {
+      if (c.t != 'o') continue;
+      AStmt st;
+      st.bucket = kSecs[sec];
+      st.id = c.at("id").s;
+      st.modality = c.at("modality").s;
+      st.has_neg = c.at("polarity").s == "negative";
+      st.negation = c.at("negation").s;
+      st.status = c.at("status").s;
+      st.conf = c.at("confidence").d;
+      st.review = c.at("review_needed").t == 'b' && c.at("review_needed").d;
+      st.text = c.at("claim").s;
+      st.scope = scope_of_json(c.at("scope"));
+      const J& ids = c.at("entity_ids");
+      for (auto& t : ids.t == 'a' ? ids.a : c.at("tags").a) if (t.t == 's') st.eids.push_back(t.s);
+      for (auto& x : c.at("quantities").a) {
+        if (x.t != 'o') continue;
+        Quantity q;
+        q.text = x.at("text").s; q.unit = x.at("unit").s; q.comparator = x.at("comparator").s; q.about = x.at("about").s; q.stat = x.at("stat").s;
+        q.approx = x.at("approx").t == 'b' && x.at("approx").d;
+        q.delta = x.at("delta").t == 'b' && x.at("delta").d;
+        q.value = x.at("value").d;
+        st.qs.push_back(std::move(q));
+      }
+      for (auto& x : c.at("actors").a) if (x.t == 'o') st.actors.push_back({x.at("name").s, x.at("id").s, x.at("role").s, {}, false});
+      for (auto& x : c.at("standards").a) if (x.t == 's') st.standards.push_back(x.s);
       if (c.at("budget").t == 'o') {
         const J& b = c.at("budget");
-        s.hb = true;
-        s.b.kind = val_of(b.at("kind").s, n); s.b.metric = val_of(b.at("metric").s, n); s.b.stat = val_of(b.at("stat").s, n);
-        if (b.at("margin_pct").t == 'd') s.b.margin = (int32_t)std::round(b.at("margin_pct").d * 100);
-        const std::string& bq = b.at("quantity").s;
-        const J& qs = c.at("quantities");
-        for (size_t i = 0; i < qs.a.size() && i < s.q.size(); i++) if (qs.a[i].at("text").s == bq) { s.b.qi = (int32_t)i; break; }
+        st.hb = true;
+        st.b.kind = b.at("kind").s; st.b.metric = b.at("metric").s; st.b.stat = b.at("stat").s; st.b.quantity = b.at("quantity").s;
+        st.b.has_margin = b.at("margin_pct").t == 'd';
+        st.b.margin = b.at("margin_pct").d;
       }
       if (c.at("tradeoff").t == 'o') {
         const J& t = c.at("tradeoff");
-        s.ht = true;
-        for (auto& x : t.at("optimizations").a) if (s.t.opts.size() < kMaxOpts) s.t.opts.push_back(val_of(x.s, n));
-        for (auto& x : t.at("affects").a) if (s.t.affects.size() < kMaxOpts) s.t.affects.push_back(val_of(x.s, n));
-        s.t.fid = val_of(t.at("fidelity_impact").s, n); s.t.basis = val_of(t.at("fidelity_basis").s, n); s.t.inter = val_of(t.at("interaction").s, n);
+        st.ht = true;
+        for (auto& x : t.at("optimizations").a) st.t.opts.push_back(x.s);
+        for (auto& x : t.at("affects").a) st.t.affects.push_back(x.s);
+        st.t.fidelity = t.at("fidelity_impact").s; st.t.basis = t.at("fidelity_basis").s; st.t.interaction = t.at("interaction").s;
       }
       if (c.at("evidence").t == 'o') {
         const J& x = c.at("evidence");
-        s.he = true;
-        s.ev.kind = val_of(x.at("kind").s, n); s.ev.claim = val_of(x.at("claim").s, n);
-        if (!x.at("name").s.empty()) s.ev.name = n.ref(x.at("name").s, T_LABEL) + 1;
+        st.he = true;
+        st.ev.kind = x.at("kind").s; st.ev.claim = x.at("claim").s; st.ev.name = x.at("name").s;
       }
-      if (!c.at("valid_from").s.empty() && c.at("valid_from").s != r.at("source").at("applies").s) s.vf = n.ref(c.at("valid_from").s, T_LABEL) + 1;
-      // Entities in key order, so a statement's set of entities is one fact however it lists them.
-      std::sort(s.ents.begin(), s.ents.end(), [&](uint32_t a, uint32_t b) { return name_key(n.v[a].first, n.v[a].second) < name_key(n.v[b].first, n.v[b].second); });
-      if (s.ents.empty() && s.q.empty() && s.r.empty() && s.ac.empty() && s.stds.empty() && !s.hb && !s.ht && !s.he) continue;
-      const J& pv = c.at("provenance");
-      rd.off = (uint64_t)pv.at("offset").d; rd.len = (uint64_t)pv.at("length").d;
-      rd.line = pv.at("line").t == 'd' && pv.at("line").d >= 1 ? (uint64_t)pv.at("line").d : 0;
-      each(rd);
+      st.valid_from = c.at("valid_from").s;
+      st.own_vf = st.valid_from != a.applies;
+      prov(c.at("provenance"), st.prov);
+      a.stmts.push_back(std::move(st));
     }
+  return a;
 }
 
 // cut: 1 when a gate read was let go (the writer's bound on memory, or the program's budget), in this program or one it
@@ -1475,27 +1572,76 @@ struct Program {
     // "entity": one individual, nothing more said of what it is; "kind": a kind of thing
     return types[i] == T_ENTITY ? "entity" : types[i] == kind_type() ? "kind" : vocab(types[i] - T_ENTITY);
   }
-  uint64_t name_key_of(uint32_t i) const { return name_key(names[i], types[i]); }
-  void index() {
-    by_id.clear(); by_key.clear(); spelled.clear();
-    facts_of.assign(names.size(), {});
+  // Each name's key and (an entity's or a kind's) canonical id, made once when the program is read, by actors in parallel
+  // (keys(); a name's id is read about six times on the way to a run: the stored gates' keys, the run's, the index's).
+  std::vector<uint64_t> nkeys;
+  std::vector<std::string> ids;
+  void keys() {
+    nkeys.assign(names.size(), 0);
+    ids.assign(names.size(), {});
+    actor::parallel_for(names.size(), 1024, [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; i++) {
+        if (types[i] >= T_ENTITY || types[i] == kind_type()) { ids[i] = canon_id(names[i]); nkeys[i] = id_key(ids[i], types[i]); }
+        else nkeys[i] = name_key(names[i], types[i]);
+      }
+    });
+  }
+  uint64_t name_key_of(uint32_t i) const { return i < nkeys.size() ? nkeys[i] : name_key(names[i], types[i]); }
+  // The index, in two parts. The names' (what a name asked for finds) reads only the names, so read() has a helper actor build
+  // it beside the run. The facts' (each name's facts, each fact's identity) waits for the derived facts: actors read each
+  // block of facts' names in parallel, then they are laid into each name's list in fact order, while a helper actor keys the
+  // facts by identity.
+  void index() { index_names(); index_facts(); }
+  void index_names() {
+    if (ids.size() != names.size()) keys();
+    by_id.clear(); spelled.clear();
+    by_id.reserve(names.size());
     // a name asked for is the wire spelled exactly so; else the individual's, else the kind's of the same words
-    for (uint32_t i = 0; i < names.size(); i++) if (entity(i) && types[i] != kind_type()) by_id.emplace(canon_id(names[i]), i);
-    for (uint32_t i = 0; i < names.size(); i++) if (types[i] == kind_type()) by_id.emplace(canon_id(names[i]), i);
+    for (uint32_t i = 0; i < names.size(); i++) if (entity(i) && types[i] != kind_type()) by_id.emplace(ids[i], i);
+    for (uint32_t i = 0; i < names.size(); i++) if (types[i] == kind_type()) by_id.emplace(ids[i], i);
     for (uint32_t i = 0; i < names.size(); i++) {
       if (!entity(i) && types[i] != kind_type()) continue;
-      const auto it = by_id.find(canon_id(names[i]));
+      const auto it = by_id.find(ids[i]);
       if (it != by_id.end() && it->second != i && names[it->second] != names[i]) spelled.emplace(names[i], i);
     }
-    for (uint32_t f = 0; f < facts.size(); f++) {
-      std::vector<uint32_t> es(facts[f].s.ents);
-      for (auto& r : facts[f].s.r) { es.push_back(r.s); es.push_back(r.o); }
-      for (auto& a : facts[f].s.ac) es.push_back(a.name);
-      std::sort(es.begin(), es.end());
-      es.erase(std::unique(es.begin(), es.end()), es.end());
-      for (uint32_t e : es) if (e < facts_of.size()) facts_of[e].push_back(f);
-      by_key.emplace(facts[f].key, f);
+  }
+  void index_facts() {
+    const size_t F = facts.size(), N = names.size();
+    by_key.clear();
+    facts_of.assign(N, {});
+    actor::Background keyed(1, 1, [&](size_t, size_t) {
+      by_key.reserve(F);
+      for (uint32_t f = 0; f < F; f++) by_key.emplace(facts[f].key, f);
+    });
+    // blocks of facts: each fact's names (sorted, each once) in es, from at[j] to at[j + 1]
+    struct Block { std::vector<uint32_t> es, at; };
+    const size_t B = std::min<size_t>(F / 1024 + 1, 512);
+    std::vector<Block> bl(B);
+    actor::parallel_for(B, 1, [&](size_t b0, size_t e0) {
+      for (size_t k = b0; k < e0; k++) {
+        Block& x = bl[k];
+        for (size_t f = F * k / B, fe = F * (k + 1) / B; f < fe; f++) {
+          const size_t s0 = x.es.size();
+          x.at.push_back((uint32_t)s0);
+          x.es.insert(x.es.end(), facts[f].s.ents.begin(), facts[f].s.ents.end());
+          for (auto& r : facts[f].s.r) { x.es.push_back(r.s); x.es.push_back(r.o); }
+          for (auto& a : facts[f].s.ac) x.es.push_back(a.name);
+          std::sort(x.es.begin() + s0, x.es.end());
+          x.es.erase(std::unique(x.es.begin() + s0, x.es.end()), x.es.end());
+        }
+        x.at.push_back((uint32_t)x.es.size());
+      }
+    });
+    std::vector<uint32_t> cnt(N, 0);
+    for (const Block& x : bl) for (uint32_t e : x.es) if (e < N) cnt[e]++;
+    actor::parallel_for(N, 4096, [&](size_t b, size_t e) { for (size_t i = b; i < e; i++) facts_of[i].reserve(cnt[i]); });
+    for (size_t k = 0; k < B; k++) {
+      const Block& x = bl[k];
+      const uint32_t f0 = (uint32_t)(F * k / B);
+      for (size_t j = 0; j + 1 < x.at.size(); j++)
+        for (uint32_t q = x.at[j]; q < x.at[j + 1]; q++) if (x.es[q] < N) facts_of[x.es[q]].push_back(f0 + (uint32_t)j);
     }
+    keyed.join();
   }
   uint64_t key(const St& s) const { return st_key(s, [&](uint32_t r) { return name_key_of(r); }); }
   // A version's display: the document's key as hex ("doc:" and 16 hex digits).
@@ -1558,8 +1704,8 @@ bool get_defs(const std::string& c, std::vector<GDef>& out) {
   return in.ok && in.i == c.size();
 }
 const std::vector<GDef>& default_defs() {
-  static const std::vector<GDef> d = [] { std::vector<GDef> v; get_defs(put_defs(), v); return v; }();
-  return d;
+  static actor::Lazy<const std::vector<GDef>> d;
+  return d([] { std::vector<GDef> v; get_defs(put_defs(), v); return v; });
 }
 // A gate's geometry as it reads.
 std::string def_str(const GDef& d) {
@@ -1767,10 +1913,15 @@ bool read(const std::string& w, Program& p, std::string& why, bool run = true) {
     why = "bad columns";
     return false;
   }
-  for (auto& x : p.facts) x.key = p.key(x.s);
+  p.keys();
+  actor::parallel_for(p.facts.size(), 1024, [&](size_t b, size_t e) { for (size_t f = b; f < e; f++) p.facts[f].key = p.key(p.facts[f].s); });
   p.stored = p.facts.size();
-  if (run) run_program(p);
-  p.index();
+  {
+    actor::Background names_ix(1, 1, [&](size_t, size_t) { p.index_names(); });  // beside the run: it reads only the names
+    if (run) run_program(p);
+    names_ix.join();
+  }
+  p.index_facts();
   return true;
 }
 
@@ -1812,7 +1963,7 @@ uint32_t prose_unit(uint8_t u) {
 // date. No word of the sentence is kept: only the names and the schema's codes.
 template <class Slot, class Key> bool prose_statement(const pr::Fact& f, St& s, Slot&& slot, Key&& key) {
   if (f.s.kind != pr::A_NAME || f.s.name.empty()) return false;
-  static const uint32_t hyp = vocab_code("hypothetical"), no = vocab_code("not");
+  const uint32_t hyp = vocab_code("hypothetical"), no = vocab_code("not");
   // the names as names (clean_name): a name that is only marks, a pronoun or an owner's word gives no statement
   const std::string sn = clean_name(f.s.name), on = f.o.kind == pr::A_NAME ? clean_name(f.o.name) : std::string();
   // the prose reader's names are its own noun phrases: a letter is enough ("B12", "M81"); a pronoun or an owner's phrase is none
@@ -1856,6 +2007,78 @@ template <class Slot, class Key> bool prose_statement(const pr::Fact& f, St& s, 
   return true;
 }
 
+// What a sketch reads off one analysed part, read on any thread: its record's source fields, its record's statements and its
+// prose's facts as typed statements over the part's own names, each with its key. stream::Options::prepare (prepare_part) makes
+// it in the analysis kernel, beside the record, so the sink (add_part), which runs in order on one thread, only names and holds
+// what was read: the same slot() calls, in the same order, and the same statements as reading the part there would make.
+struct PrePart {
+  bool rec = false;                                   // the part has a record (its text was analysed)
+  std::string applies, ctx, ws;                       // its source's applies, context name and workspace
+  bool ctx_ok = false, kind_ok = false, ws_ok = false;
+  uint32_t kind = 0;                                  // its context's kind (vocab)
+  uint64_t counted = 0;                               // statements its record holds (record_statements counts them)
+  NameTab n;                                          // the record's names
+  struct S { St s; uint64_t key = 0, off = 0, len = 0, line = 0; };  // where in the part it was read (off, len; line from 1)
+  std::vector<S> stmts;                               // the record's statements over n, each with its key
+  NameTab pn;                                         // the prose facts' names
+  std::vector<std::pair<std::string, uint8_t>> calls; // every name the prose facts ask a slot for, in order, as written
+  std::vector<uint32_t> cref;                         // each call's name in pn
+  struct Pr { St s; uint64_t key = 0; uint32_t end = 0, off = 0, len = 0, line = 0; bool ok = false; };  // end: where its calls end in calls
+  std::vector<Pr> prose;
+};
+const char kPreKind = 0;  // stream::Options::pre_kind for prepare_part
+// A part read as the writer reads it. analyse: its text analysed here (analyze_typed: the typed record, no JSON); else its
+// record as the stream gave it (JSON; none when the part was skipped).
+std::shared_ptr<const PrePart> read_part(const stream::Part& p, bool analyse) {
+  std::shared_ptr<PrePart> x = std::make_shared<PrePart>();
+  auto take = [&](const ARec& r) {
+    x->rec = true;
+    x->applies = r.applies;
+    x->ctx_ok = !r.ctx_name.empty() && r.ctx_name != "default";
+    if (x->ctx_ok) x->ctx = r.ctx_name;
+    x->kind_ok = r.has_ctx_kind;
+    if (x->kind_ok) x->kind = vocab_code(r.ctx_kind);
+    x->ws_ok = !r.workspace.empty();
+    if (x->ws_ok) x->ws = r.workspace;
+    NameTab& n = x->n;
+    record_statements(r, n, x->counted, [&](const Read& rd) {
+      x->stmts.push_back({rd.s, st_key(rd.s, [&](uint32_t ref) { return n.k[ref]; }), rd.off, rd.len, rd.line});
+    });
+  };
+  if (analyse) take(analyze_typed(p.text, p.part_ref));
+  else if (!p.record.empty()) {
+    Parser ps(p.record);
+    const J r = ps.all();
+    if (ps.ok && r.t == 'o') take(record_of_json(r));
+  }
+  for (const pr::Fact& f : pr::decode(p.facts)) {
+    PrePart::Pr q;
+    q.ok = prose_statement(f, q.s, [&](const std::string& nm, uint8_t t) {
+      const uint32_t ref = x->pn.ref(nm, t);
+      x->calls.push_back({nm, t});
+      x->cref.push_back(ref);
+      return ref;
+    }, [&](uint32_t ref) { return x->pn.k[ref]; });
+    if (q.ok) q.key = st_key(q.s, [&](uint32_t ref) { return x->pn.k[ref]; });
+    q.end = (uint32_t)x->calls.size();
+    q.off = f.off; q.len = f.len; q.line = f.line;
+    x->prose.push_back(std::move(q));
+  }
+  return x;
+}
+// stream::Options::prepare for a sketch's sink (with pre_kind = &kPreKind): the part's text analysed typed, in the analysis
+// kernel.
+std::shared_ptr<const void> prepare_part(const stream::Part& p) { return read_part(p, true); }
+// Stream options for a sketch: each part analysed and read in the analysis kernel, typed (no JSON record is made).
+stream::Options sketch_stream(stream::Options o) { o.prepare = prepare_part; o.pre_kind = &kPreKind; o.record = false; return o; }
+// A part as the writer reads it: what the analysis kernel made (sketch_stream), or, for a part streamed otherwise, read here
+// from its record (own holds it).
+const PrePart* part_read(const stream::Part& p, std::shared_ptr<const PrePart>& own) {
+  if (p.pre_kind == &kPreKind && p.pre) return static_cast<const PrePart*>(p.pre.get());
+  own = read_part(p, false);
+  return own.get();
+}
+
 class Sketch {
  public:
   explicit Sketch(const Options& o = Options()) : o_(o) { prev_.assign(32, '\0'); }
@@ -1889,39 +2112,47 @@ class Sketch {
   void set_time(int64_t t) { time_ = t; }
   // One analysed part of a document (src/stream.cpp): its first part starts the document's new version (a row's has none).
   // Its statements and its prose's facts are observed (nothing of where in the text is kept).
+  // A part made with sketch_stream() options was read in the analysis kernel (p.pre); any other is read here, the same way.
   void add_part(const stream::Part& p) {
+    std::shared_ptr<const PrePart> own;
+    const PrePart* x = part_read(p, own);
     t_.bytes += p.text.size();
     t_.parts++;
     if (p.index == 0 || p.ref != cur_ref_) {
       cur_ref_ = p.ref;
       if (is_row_ref(p.ref)) cur_ver_ = UINT32_MAX; else begin_version(p.ref);
     }
-    Parser ps(p.record);
-    const J r = ps.all();
-    if (ps.ok && r.t == 'o') {
-      const J& src = r.at("source");
+    if (x->rec) {
       if (cur_ver_ != UINT32_MAX) {
         Ver& v = vers_[cur_ver_];
-        if (!v.applies && !src.at("applies").s.empty()) {
-          v.applies = slot(src.at("applies").s, T_LABEL) + 1;
-          if (!time_) v.time = day_of(src.at("applies").s) * 86400L;
+        if (!v.applies && !x->applies.empty()) {
+          v.applies = slot(x->applies, T_LABEL) + 1;
+          if (!time_) v.time = day_of(x->applies) * 86400L;
         }
-        const J& cx = src.at("context");
-        if (!v.ctx && cx.at("name").t == 's' && !cx.at("name").s.empty() && cx.at("name").s != "default") v.ctx = slot(cx.at("name").s, T_LABEL) + 1;
-        if (!v.kind && cx.at("kind").t == 's') v.kind = vocab_code(cx.at("kind").s);
-        if (!v.ws && src.at("workspace").t == 's' && !src.at("workspace").s.empty()) v.ws = slot(src.at("workspace").s, T_LABEL) + 1;
+        if (!v.ctx && x->ctx_ok) v.ctx = slot(x->ctx, T_LABEL) + 1;
+        if (!v.kind && x->kind_ok) v.kind = x->kind;
+        if (!v.ws && x->ws_ok) v.ws = slot(x->ws, T_LABEL) + 1;
       }
-      NameTab n;
-      record_statements(r, n, t_.stmts, [&](const Read& rd) {
-        std::vector<uint32_t> map(n.v.size(), UINT32_MAX);
-        const St s = remap(rd.s, [&](uint32_t ref) { if (map[ref] == UINT32_MAX) map[ref] = slot(n.v[ref].first, n.v[ref].second); return map[ref]; });
-        observe(s);
-      });
+      t_.stmts += x->counted;
+      const NameTab& n = x->n;
+      std::vector<uint32_t> map(n.v.size(), UINT32_MAX);
+      std::vector<uint32_t> set;  // the refs mapped for this statement (each statement asks for its names afresh)
+      for (const PrePart::S& q : x->stmts) {
+        for (uint32_t r : set) map[r] = UINT32_MAX;
+        set.clear();
+        const St s = remap(q.s, [&](uint32_t ref) {
+          if (map[ref] == UINT32_MAX) { map[ref] = slot_k(n.v[ref].first, n.v[ref].second, n.k[ref]); set.push_back(ref); }
+          return map[ref];
+        });
+        observe_k(s, q.key);
+      }
     }
-    for (const pr::Fact& f : pr::decode(p.facts)) {
+    std::vector<uint32_t> g(x->pn.v.size(), UINT32_MAX);
+    uint32_t c = 0;
+    for (const PrePart::Pr& f : x->prose) {
       t_.stmts++;
-      St s;
-      if (prose_st(f, s)) observe(s);
+      for (; c < f.end; c++) g[x->cref[c]] = slot_k(x->calls[c].first, x->calls[c].second, x->pn.k[x->cref[c]]);
+      if (f.ok) observe_k(remap(f.s, [&](uint32_t ref) { return g[ref]; }), f.key);
     }
     if (facts_.size() >= 2 * cap() || live() > 8 * cap()) prune(cap());
   }
@@ -2024,8 +2255,8 @@ class Sketch {
     if (sa != sb) return sb;
     return a < b;
   }
-  uint32_t slot(const std::string& s, uint8_t type) {
-    const uint64_t k = name_key(s, type);
+  uint32_t slot(const std::string& s, uint8_t type) { return slot_k(s, type, name_key(s, type)); }
+  uint32_t slot_k(const std::string& s, uint8_t type, uint64_t k) {  // k: name_key(s, type)
     auto it = name_idx_.find(k);
     if (it != name_idx_.end()) {
       Name& n = names_[it->second];
@@ -2054,13 +2285,10 @@ class Sketch {
     cur_ver_ = v;
   }
   uint64_t key_of(const St& s) const { return st_key(s, [&](uint32_t r) { return names_[r].key; }); }
-  bool prose_st(const pr::Fact& f, St& s) {
-    return prose_statement(f, s, [&](const std::string& n, uint8_t t) { return slot(n, t); }, [&](uint32_t r) { return names_[r].key; });
-  }
 
   // A statement read: the gate it is, held once (a statement read again is the same gate: its witnesses grow, nothing else).
-  void observe(const St& s) {
-    const uint64_t h = key_of(s);
+  void observe(const St& s) { observe_k(s, key_of(s)); }
+  void observe_k(const St& s, uint64_t h) {  // h: key_of(s)
     auto it = idx_.find(h);
     if (it != idx_.end()) {
       if (cur_ver_ != UINT32_MAX) witness(facts_[it->second], vers_[cur_ver_].doc, cur_ver_);
@@ -3472,48 +3700,34 @@ std::function<bool(const Fact&, std::string&)> citer(const Program& p, const std
     return true;
   };
 }
-// The analyzer's statement ids in a record (analyze_impl's JSON) -> the typed ids a typed knowledge base gives them.
-std::unordered_map<std::string, std::string> typed_ids(const std::string& raw) {
+// The analyzer's statement ids in a record -> the typed ids a typed knowledge base gives them.
+std::unordered_map<std::string, std::string> typed_ids(const ARec& r) {
   std::unordered_map<std::string, std::string> out;
-  Parser ps(raw);
-  const J r = ps.all();
-  if (!ps.ok || r.t != 'o') return out;
   NameTab n;
   uint64_t stmts = 0;
-  record_statements(r, n, stmts, [&](const Read& rd) {
-    out[rd.id] = hex16(st_key(rd.s, [&](uint32_t x) { return name_key(n.v[x].first, n.v[x].second); }));
-  });
+  record_statements(r, n, stmts, [&](const Read& rd) { out[*rd.id] = hex16(st_key(rd.s, [&](uint32_t x) { return n.k[x]; })); });
   return out;
 }
 // The words each statement of an analysed part was read from (the part's text at the statement's offset and length in it),
 // by the gate's identity, the first read kept: its typed statements and its prose's facts, read as the writer reads them.
 // For a reader that has the text: the program keeps nothing of where it was read, and the identity is of names and codes.
 void words_by_identity(const stream::Part& part, std::unordered_map<uint64_t, std::string>& out) {
-  NameTab n;
-  auto key = [&](uint32_t x) { return name_key(n.v[x].first, n.v[x].second); };
-  auto put = [&](const St& s, uint64_t off, uint64_t len) { if (off + len <= part.text.size()) out.emplace(st_key(s, key), part.text.substr((size_t)off, (size_t)len)); };
-  Parser ps(part.record);  // keeps a reference: the record outlives it
-  const J r = ps.all();
-  uint64_t stmts = 0;
-  if (ps.ok && r.t == 'o') record_statements(r, n, stmts, [&](const Read& rd) { put(rd.s, rd.off, rd.len); });
-  for (const pr::Fact& f : pr::decode(part.facts)) {
-    St s;
-    if (prose_statement(f, s, [&](const std::string& nm, uint8_t t) { return n.ref(nm, t); }, key)) put(s, f.off, f.len);
-  }
+  std::shared_ptr<const PrePart> own;
+  const PrePart* x = part_read(part, own);
+  auto put = [&](uint64_t k, uint64_t off, uint64_t len) { if (off + len <= part.text.size()) out.emplace(k, part.text.substr((size_t)off, (size_t)len)); };
+  for (const PrePart::S& q : x->stmts) put(q.key, q.off, q.len);
+  for (const PrePart::Pr& f : x->prose) if (f.ok) put(f.key, f.off, f.len);
 }
 // A text's statements as a typed knowledge base meets them (a hypothesis given to counterfactual): each typed identity, with
 // its words (the span it was read from) and its typed line.
 void typed_texts(const std::string& text, const std::string& ref, std::unordered_map<uint64_t, std::pair<std::string, std::string>>& out) {
-  const std::string raw = analyze_impl(text, ref);  // Parser keeps a reference: the record must outlive it
-  Parser ps(raw);
-  const J r = ps.all();
-  if (!ps.ok || r.t != 'o') return;
+  const ARec r = analyze_typed(text, ref);
   NameTab n;
   uint64_t stmts = 0;
   record_statements(r, n, stmts, [&](const Read& rd) {
     std::vector<std::string> names;
     for (auto& x : n.v) names.push_back(x.first);
-    const uint64_t k = st_key(rd.s, [&](uint32_t x) { return name_key(n.v[x].first, n.v[x].second); });
+    const uint64_t k = st_key(rd.s, [&](uint32_t x) { return n.k[x]; });
     out[k] = {rd.off + rd.len <= text.size() ? text.substr(rd.off, rd.len) : std::string(), render(names, rd.s)};
   });
 }
@@ -3542,7 +3756,7 @@ std::vector<uint32_t> within_of(const Program& p, int sp, uint32_t e) {
   const uint32_t own = p.geo.own(sp, e);
   if (own != Geo::NONE && p.geo.nodes[sp][own].parent != Geo::NONE) from.push_back(p.geo.nodes[sp][own].parent);
   else {
-    static const uint32_t loc = vocab_code("located_in"), isa = vocab_code("is_a");
+    const uint32_t loc = vocab_code("located_in"), isa = vocab_code("is_a");
     auto mi = p.geo.marks_of[sp].find(e);
     if (mi != p.geo.marks_of[sp].end())
       for (uint32_t m : mi->second) {
@@ -4171,7 +4385,8 @@ std::string typed_record_json(const std::string& raw) {
   NameTab n;
   std::unordered_map<std::string, Read> by_id;
   uint64_t stmts = 0;
-  record_statements(r, n, stmts, [&](const Read& rd) { by_id[rd.id] = rd; });
+  const ARec typed = record_of_json(r);  // by_id's reads point into it
+  record_statements(typed, n, stmts, [&](const Read& rd) { by_id[*rd.id] = rd; });
   std::vector<std::string> names;
   for (auto& x : n.v) names.push_back(x.first);
   auto key = [&](uint32_t ref) { return name_key(n.v[ref].first, n.v[ref].second); };
@@ -4267,10 +4482,10 @@ std::string golden_store_json(const std::string& only) {
   std::unordered_map<std::string, std::string> ids;      // the analyzer's statement id -> the program's typed id
   sk::Refs refs;
   stream::Options so;
-  stream::Ingest in(so, [&](const stream::Part& part) {
+  stream::Ingest in(sk::sketch_stream(so), [&](const stream::Part& part) {
     s.add_part(part);
     sk::words_by_identity(part, words);
-    for (auto& kv : sk::typed_ids(part.record)) ids.insert(kv);
+    for (auto& kv : sk::typed_ids(analyze_typed(part.text, part.part_ref))) ids.insert(kv);
   }, [&](const stream::Doc&) { s.add_doc(); });
   for (auto& st : demo_ingest()) {
     refs.add(st[1]);

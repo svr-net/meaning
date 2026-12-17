@@ -88,16 +88,17 @@ int main(int argc, char** argv) {
   uint64_t statements = 0, parts = 0, text = 0, docs = 0, prose_read = 0;
 
   stream::Ingest in(
-      so,
+      sk::sketch_stream(so),
       [&](const stream::Part& p) {
         sketch.add_part(p);
         parts++;
         const uint64_t at = text;
         text += p.text.size();
-        sk::NameTab n;
-        auto one = [&](const sk::St& st, uint64_t off, uint32_t len, uint32_t line) {
-          const uint64_t k = sk::st_key(st, [&](uint32_t ref) { return sk::name_key(n.v[ref].first, n.v[ref].second); });
-          (void)line;
+        // the part as the writer read it (in the analysis kernel: its typed record's statements and its prose's facts, each
+        // with its identity and where in the part it was read)
+        std::shared_ptr<const sk::PrePart> own;
+        const sk::PrePart* x = sk::part_read(p, own);
+        auto one = [&](const sk::NameTab& n, const sk::St& st, uint64_t k, uint64_t off, uint32_t len) {
           reads.push_back({k, at + off, len});
           auto it = fidx.find(k);
           uint32_t fi;
@@ -127,18 +128,14 @@ int main(int argc, char** argv) {
             facts.push_back(f);
           }
         };
-        Parser ps(p.record);
-        const J r = ps.all();
-        if (ps.ok && r.t == 'o') sk::record_statements(r, n, statements, [&](const sk::Read& rd) { one(rd.s, rd.off, (uint32_t)rd.len, (uint32_t)rd.line); });
+        statements += x->counted;
+        for (const sk::PrePart::S& q : x->stmts) one(x->n, q.s, q.key, q.off, (uint32_t)q.len);
         // the prose reader's facts, as the program reads them (sk::prose_statement)
-        for (const pr::Fact& f : pr::decode(p.facts)) {
+        for (const sk::PrePart::Pr& f : x->prose) {
           statements++;
-          sk::St st;
-          if (!sk::prose_statement(f, st, [&](const std::string& nm, uint8_t t) { return n.ref(nm, t); },
-                                   [&](uint32_t ref) { return sk::name_key(n.v[ref].first, n.v[ref].second); }))
-            continue;
+          if (!f.ok) continue;
           prose_read++;
-          one(st, f.off, f.len, f.line);
+          one(x->pn, f.s, f.key, f.off, f.len);
         }
       },
       [&](const stream::Doc&) { sketch.add_doc(); docs++; });

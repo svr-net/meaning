@@ -174,6 +174,32 @@ TEST("store: a put in chunks (multi-byte characters split) writes the same progr
   rm(a); rm(b);
 }
 
+TEST("spec: a statement is one gate however its names were numbered: the same statement whose evidence names a source (\"85% on the MMLU benchmark\"), read in two documents with other names before it, is one gate that both documents witness") {
+  // its identity is its names' keys, never the slot a name sits in: the evidence's name in slot 0 or in slot 5
+  sk::St a;
+  a.sec = 1; a.he = true; a.ev.name = 1;
+  sk::St b = a;
+  b.ev.name = 6;
+  auto key = [](uint32_t) { return (uint64_t)0x9e3779b97f4a7c15ULL; };  // every slot holds the same name
+  OK(sk::st_key(a, key) == sk::st_key(b, key), "a statement's key depends on the slot of its evidence's name");
+  // end to end: each part's names are numbered on their own, the writer's pool on its own
+  const std::string d = tmp("meaning-evidence-");
+  OK(open(d), err());
+  const std::string line = "The model scores 85% on the MMLU benchmark.\n";
+  const J r = ingest({{"evidence-a", "Acme Corp builds tools in Berlin with Zeta Labs, Omega Inc and Delta Group. " + line}, {"evidence-b", line}});
+  OK(!is_err(r), js(r));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  size_t gates = 0, docs = 0;
+  for (uint32_t i = 0; i < p.stored; i++)
+    if (sk::fact_text(p, p.facts[i]).find("evidence public_benchmark MMLU") != std::string::npos) { gates++; docs = p.facts[i].wit.size(); }
+  EQN(gates, 1);
+  EQN(docs, 2);
+  close();
+  rm(d);
+}
+
 TEST("spec: no text in any form and no reference to it: the program's bytes are the entities' names and, outside them, no source word, no word code and no SHA-1 of the text (whole or any document)") {
   const std::string d = tmp("meaning-spec-");
   OK(open(d), err());

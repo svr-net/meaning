@@ -615,19 +615,22 @@ const std::unordered_set<std::string>& adjectives();
 // object ("living things", "emerging markets", "existing laws", "flowering plants"), or the word only describes ("interesting
 // people"). A verb that takes one ("are growing plants", "are leading teams", "are developing vaccines") may be either, and
 // the sentence does not say which.
+// (made before main: a function-local static is guarded by a lock the first time it is read)
+const std::unordered_set<std::string> kParticipleAdjectiveWords = {
+    "living", "existing", "emerging", "rising", "thriving", "booming", "dying", "flowering", "ongoing", "underlying", "outstanding",
+    "aging", "ageing", "migrating", "remaining", "evolving", "flourishing", "prevailing", "neighbouring", "neighboring", "upcoming",
+    "lasting", "long-lasting", "far-reaching", "lingering", "recurring", "occurring", "nesting", "sleeping", "reigning",
+    "interesting", "exciting", "amazing", "surprising", "boring", "charming", "fascinating", "rewarding", "inspiring", "striking"};
+const std::unordered_set<std::string> kParticipleAdjectivePrefixWords = {"re", "co", "pre", "un", "over", "under", "out", "mis", "dis", "de",
+                                                       "non", "counter", "inter", "sub", "super", "cross", "up", "down"};
 bool participle_adjective(const std::string& lo) {
-  static const std::unordered_set<std::string> s = {
-      "living", "existing", "emerging", "rising", "thriving", "booming", "dying", "flowering", "ongoing", "underlying", "outstanding",
-      "aging", "ageing", "migrating", "remaining", "evolving", "flourishing", "prevailing", "neighbouring", "neighboring", "upcoming",
-      "lasting", "long-lasting", "far-reaching", "lingering", "recurring", "occurring", "nesting", "sleeping", "reigning",
-      "interesting", "exciting", "amazing", "surprising", "boring", "charming", "fascinating", "rewarding", "inspiring", "striking"};
+  const std::unordered_set<std::string>& s = kParticipleAdjectiveWords;
   if (s.count(lo) || adjectives().count(lo)) return true;
   // a compound ("light-absorbing", "self-governing", "life-threatening") holds what the verb acts on before its hyphen, so
   // the noun after it is not its object; a verb's prefix ("re-reading", "co-authoring", "over-fishing") is no such part
   const size_t h = lo.find('-');
   if (h == std::string::npos || h == 0) return false;
-  static const std::unordered_set<std::string> prefix = {"re", "co", "pre", "un", "over", "under", "out", "mis", "dis", "de",
-                                                         "non", "counter", "inter", "sub", "super", "cross", "up", "down"};
+  const std::unordered_set<std::string>& prefix = kParticipleAdjectivePrefixWords;
   return !prefix.count(lo.substr(0, h));
 }
 bool limiter(const std::string& lo) {
@@ -655,8 +658,10 @@ const char* const kWeakHeads[] = {"addition", "feature", "gift", "indication", "
                                   "point", "fact", "truth", "answer", "list", "table", "figure", "page", "site", "website", "article",
                                   "post", "blog", "video", "story", "book", "paper", "report", "study", "research", "review", "possibility", "target",
                                   "staple", "ground", "grounds", "connection", "candidate", "alternative", "basis", "aspect", "element"};
+// (made before main: a function-local static is guarded by a lock the first time it is read)
+const std::unordered_set<std::string> kWeakHeadsWords(std::begin(kWeakHeads), std::end(kWeakHeads));
 const std::unordered_set<std::string>& weak_heads() {
-  static const std::unordered_set<std::string> s(std::begin(kWeakHeads), std::end(kWeakHeads));
+  const std::unordered_set<std::string>& s = kWeakHeadsWords;
   return s;
 }
 // Adjectives that are never the head of a name ("a slow and low growing plant": "slow" names nothing).
@@ -712,8 +717,10 @@ const char* const kAdjs[] = {
     "attractive", "beneficial", "beneficent", "ethereal", "heartfelt", "honorable", "acidic", "aerobic", "bacterial", "zoonotic",
     "incidental", "relational", "feudal", "nasty", "impetuous", "younger", "smaller", "tougher", "easier", "safer", "medium-sized",
     "two-valued", "data-driven", "long-lasting", "non-inflammatory"};
+// (made before main: a function-local static is guarded by a lock the first time it is read)
+const std::unordered_set<std::string> kAdjectivesWords(std::begin(kAdjs), std::end(kAdjs));
 const std::unordered_set<std::string>& adjectives() {
-  static const std::unordered_set<std::string> s(std::begin(kAdjs), std::end(kAdjs));
+  const std::unordered_set<std::string>& s = kAdjectivesWords;
   return s;
 }
 // A bare word that reads as an adjective or a participle, not a noun ("available", "susceptible", "dangerous", "marketed").
@@ -996,18 +1003,20 @@ uint16_t prep_rel(const VerbSpec& v, const std::string& prep, bool& rev) {
 }
 
 // Kinds of place: "X is a city in Y" puts X in Y; "X is a captain in Y" does not.
+// (made before main: a function-local static is guarded by a lock the first time it is read)
+const std::unordered_set<std::string> kPlaceHeadWords = {
+    "city", "town", "village", "hamlet", "river", "lake", "mountain", "county", "region", "state", "country", "island", "building",
+    "school", "university", "park", "museum", "restaurant", "community", "neighborhood", "neighbourhood", "district", "province",
+    "municipality", "port", "capital", "suburb", "borough", "valley", "desert", "forest", "sea", "bay", "peninsula", "church",
+    "cathedral", "temple", "castle", "bridge", "station", "airport", "hospital", "college", "library", "hotel", "street", "road",
+    "range", "volcano", "canyon", "glacier", "reservoir", "dam", "canal", "harbor", "harbour", "palace", "monastery", "mosque",
+    "fort", "fortress", "stadium", "theater", "theatre", "zoo", "garden", "beach", "coast", "cape", "strait", "gulf", "archipelago",
+    "parish", "commune", "township", "settlement", "metropolis", "megacity", "prefecture", "territory", "nation", "republic",
+    "kingdom", "empire", "emirate", "state", "plateau", "plain", "hill", "peak", "ridge", "creek", "stream", "waterfall", "falls",
+    "spring", "cave", "mine", "factory", "plant", "mill", "farm", "ranch", "estate", "mansion", "house", "tower", "monument",
+    "memorial", "cemetery", "site", "ruin", "city-state", "oasis", "marsh", "swamp", "wetland", "lagoon", "fjord", "headland"};
 bool place_head(const std::string& h) {
-  static const std::unordered_set<std::string> s = {
-      "city", "town", "village", "hamlet", "river", "lake", "mountain", "county", "region", "state", "country", "island", "building",
-      "school", "university", "park", "museum", "restaurant", "community", "neighborhood", "neighbourhood", "district", "province",
-      "municipality", "port", "capital", "suburb", "borough", "valley", "desert", "forest", "sea", "bay", "peninsula", "church",
-      "cathedral", "temple", "castle", "bridge", "station", "airport", "hospital", "college", "library", "hotel", "street", "road",
-      "range", "volcano", "canyon", "glacier", "reservoir", "dam", "canal", "harbor", "harbour", "palace", "monastery", "mosque",
-      "fort", "fortress", "stadium", "theater", "theatre", "zoo", "garden", "beach", "coast", "cape", "strait", "gulf", "archipelago",
-      "parish", "commune", "township", "settlement", "metropolis", "megacity", "prefecture", "territory", "nation", "republic",
-      "kingdom", "empire", "emirate", "state", "plateau", "plain", "hill", "peak", "ridge", "creek", "stream", "waterfall", "falls",
-      "spring", "cave", "mine", "factory", "plant", "mill", "farm", "ranch", "estate", "mansion", "house", "tower", "monument",
-      "memorial", "cemetery", "site", "ruin", "city-state", "oasis", "marsh", "swamp", "wetland", "lagoon", "fjord", "headland"};
+  const std::unordered_set<std::string>& s = kPlaceHeadWords;
   return s.count(h) > 0;
 }
 // Relations that name an event or a tie of a named thing: one end must be a proper name ("Bell invented the telephone"), else
@@ -1031,6 +1040,127 @@ bool deictic(const std::string& d) {
   return false;
 }
 
+// (made before main: a function-local static is guarded by a lock the first time it is read)
+const std::unordered_set<std::string> kRoleHeadWords = {
+    "threat", "danger", "menace", "scourge", "nuisance", "burden", "blessing", "curse", "attempt", "effort", "introduction",
+    "incentive", "inspiration", "motivation", "riddle", "mystery", "miracle", "marvel", "wonder", "disgrace", "shame",
+    "achievement", "accomplishment", "milestone", "hallmark", "cornerstone", "pillar", "backbone", "lifeline", "lifeblood",
+    "obstacle", "hindrance", "impediment", "handicap", "liability", "treasure", "legacy", "reflection", "manifestation",
+    "prerequisite", "requirement", "necessity", "ingredient", "constituent", "determinant", "predictor", "indicator",
+    "byproduct", "by-product", "contribution", "nightmare", "joke", "luxury", "pleasure", "delight", "boon", "bane", "godsend",
+    "privilege", "relief", "mediator", "asset"};
+const std::unordered_set<std::string> kMassGenusWords = {
+    // matter
+    "substance", "material", "chemical", "compound", "element", "mineral", "metal", "metalloid", "nonmetal", "alloy", "gas",
+    "liquid", "fluid", "solid", "powder", "crystal", "salt", "acid", "base", "alkali", "sugar", "saccharide", "carbohydrate",
+    "starch", "fat", "lipid", "oil", "wax", "protein", "peptide", "polypeptide", "enzyme", "hormone", "molecule", "macromolecule",
+    "polymer", "monomer", "fiber", "fibre", "plastic", "resin", "gum", "rubber", "dye", "pigment", "colorant", "paint", "ink",
+    "glue", "adhesive", "cement", "glass", "ceramic", "fabric", "textile", "wood", "hardwood", "softwood", "timber", "leather",
+    "solvent", "fuel", "explosive", "propellant", "lubricant", "coolant", "refrigerant", "detergent", "soap", "abrasive",
+    "fertilizer", "fertiliser", "pesticide", "insecticide", "herbicide", "fungicide", "poison", "toxin", "venom", "ion",
+    "isotope", "nucleotide", "alcohol", "ester", "ether", "ketone", "aldehyde", "amine", "alkaloid", "flavonoid", "terpene",
+    "polyphenol", "glycoside", "steroid", "sterol", "mixture", "suspension", "colloid", "emulsion", "gel", "foam", "aerosol",
+    "vapor", "vapour", "plasma", "rock", "stone", "gemstone", "gem", "ore", "clay", "soil", "sediment", "tissue", "organ",
+    "secretion", "membrane", "gland", "medium",
+    // food and drink
+    "food", "beverage", "drink", "liquor", "wine", "beer", "tea", "coffee", "juice", "milk", "cheese", "bread", "pasta",
+    "noodle", "dish", "meal", "snack", "dessert", "sauce", "condiment", "seasoning", "spice", "herb", "grain", "cereal",
+    "flour", "crop", "vegetable", "fruit", "nut", "legume", "seed", "berry", "meat", "fish", "poultry", "sweetener",
+    "preservative", "additive", "emulsifier", "thickener", "stabilizer", "flavoring", "flavouring",
+    // drugs and what they do
+    "drug", "medicine", "medication", "remedy", "treatment", "therapy", "vaccine", "antibiotic", "antiviral", "antifungal",
+    "antiseptic", "disinfectant", "antihistamine", "antidepressant", "anticoagulant", "antioxidant", "analgesic", "painkiller",
+    "anesthetic", "anaesthetic", "stimulant", "depressant", "sedative", "opioid", "opiate", "narcotic", "hallucinogen",
+    "supplement", "vitamin", "nutrient", "adaptogen", "probiotic", "prebiotic", "laxative", "diuretic", "inhibitor", "blocker",
+    "antagonist", "agonist", "ligand", "receptor", "neurotransmitter", "transmitter", "catalyst", "reagent", "electrolyte",
+    "conductor", "insulator", "semiconductor", "allergen", "irritant", "carcinogen", "mutagen", "teratogen", "pollutant",
+    "contaminant",
+    // living things named as a mass
+    "plant", "tree", "shrub", "bush", "vine", "flower", "grass", "weed", "fern", "moss", "lichen", "succulent", "perennial",
+    "fungus", "mushroom", "mold", "mould", "yeast", "bacterium", "virus", "microbe", "microorganism", "pathogen", "parasite",
+    "alga", "seaweed", "tuber",
+    // conditions
+    "disease", "illness", "disorder", "syndrome", "infection", "inflammation", "cancer", "tumor", "tumour", "carcinoma",
+    "melanoma", "lymphoma", "sarcoma", "glioma", "leukemia", "leukaemia", "fever", "allergy", "injury", "deficiency", "defect",
+    "addiction", "phobia", "disability", "ailment", "complication", "malformation", "lesion",
+    // states of mind and body, traits
+    "emotion", "feeling", "mood", "sensation", "state", "behavior", "behaviour", "trait", "quality", "virtue", "vice", "value",
+    "property", "skill", "ability", "capacity", "faculty", "habit", "instinct", "reflex", "attitude", "disposition",
+    "temperament", "sentiment",
+    // processes, acts and wrongs
+    "process", "reaction", "response", "mechanism", "phenomenon", "procedure", "technique", "operation", "surgery", "ritual",
+    "ceremony", "custom", "tradition", "sin", "crime", "offense", "offence", "felony", "misdemeanor", "misdemeanour", "violation",
+    "abuse", "tactic", "fallacy", "bias", "heuristic", "force", "energy", "radiation", "wave", "particle", "quantity",
+    // activities, fields and systems
+    "sport", "game", "exercise", "hobby", "pastime", "recreation", "craft", "discipline", "profession", "occupation", "trade",
+    "industry", "technology", "science", "branch", "subfield", "theory", "doctrine", "philosophy", "ideology",
+    "belief", "religion", "faith", "movement", "style", "genre", "music", "dance", "literature", "poetry", "verse", "dialect",
+    "system", "framework", "principle", "right", "policy", "protocol", "standard", "algorithm", "software", "notation",
+    "currency", "diet", "cuisine", "field", "subdiscipline", "methodology", "pathology", "hypothesis", "sacrament", "rite",
+    "career", "service", "punishment", "penalty", "tax", "tariff", "sector", "institution", "transaction", "act", "action",
+    "task", "cult", "product", "commodity", "platform", "symptom", "characteristic", "attribute", "variable", "parameter",
+    "vector", "scalar", "impairment", "mutation", "polymorphism", "color", "colour", "flavor", "flavour",
+    // living things named by their kinds' names ("Bluefin tuna is a long-lived species", "Calico scale is an insect")
+    "species", "subspecies", "breed", "cultivar", "strain", "hybrid", "taxon", "genus", "insect", "bird", "mammal", "reptile",
+    "amphibian", "mollusk", "mollusc", "crustacean", "arachnid", "spider", "worm", "nematode", "beetle", "moth", "butterfly",
+    "bee", "wasp", "ant", "snake", "lizard", "frog", "turtle", "duck", "rodent", "whale", "dolphin", "shark", "primate",
+    "monkey", "ape", "carnivore", "herbivore", "omnivore", "predator", "pest", "dinosaur", "invertebrate", "vertebrate",
+    "protozoan", "protist", "amoeba", "bacillus", "bulb", "sedge", "orchid", "lily", "cactus", "palm", "conifer", "evergreen",
+    "climber", "creeper", "groundcover", "epiphyte", "shrublet", "subshrub", "bryophyte", "cell", "organelle", "gene",
+    // matter by its chemistry
+    "antibody", "agent", "radionuclide", "nuclide", "radioisotope", "atom", "cation", "anion", "oxide", "hydroxide", "phosphate",
+    "sulfate", "sulphate", "carbonate", "nitrate", "chloride", "diamine", "thiol", "oxidant", "oxidizer", "toxicant", "cofactor",
+    "co-factor", "substrate", "modulator", "enhancer", "emitter", "acceptor", "donor", "regulator", "pyrimidine", "purine",
+    "pentose", "hexose", "carotenoid", "glucocorticoid", "extract", "distillate", "blend", "coating", "deposit", "impurity",
+    "steak", "porridge", "pancake", "paste", "jelly", "soup", "stew", "cake", "pastry", "candy", "confection", "gear", "matrix",
+    "filament", "nucleus", "contract", "relation", "reducer", "antibacterial", "antimicrobial", "vow", "novel", "precept",
+    "disruptor", "pathway", "prefix", "suffix", "mode"};
+const std::unordered_set<std::string> kArtClassWords = {"martial", "visual", "performing", "decorative", "fine", "folk", "graphic",
+                                                  "culinary", "liberal", "healing", "plastic", "applied", "textile", "literary",
+                                                  "dramatic", "rock", "cave", "body", "digital", "conceptual", "abstract"};
+const std::unordered_set<std::string> kNameGenusWords = {
+    "country", "nation", "state", "republic", "kingdom", "empire", "city", "town", "village", "capital", "island", "region",
+    "province", "county", "district", "territory", "continent", "river", "lake", "mountain", "sea", "ocean", "port", "seaport",
+    "language", "tongue", "company", "corporation", "firm", "brand", "operator", "bookmaker", "sportsbook", "casino", "website",
+    "organization", "organisation", "university", "college", "club", "team", "band", "party", "church", "god", "goddess",
+    "deity", "king", "queen", "emperor", "president", "leader", "author", "writer", "poet", "artist", "painter", "composer",
+    "philosopher", "scientist", "player", "character", "hero", "saint", "prophet", "officer", "prefect", "owner", "film",
+    "movie", "album", "song", "poem", "journal", "magazine", "newspaper", "festival", "holiday",
+    // persons ("Putin is a canny politician", "Hume was also a historian")
+    "ruler", "soldier", "general", "priest", "bishop", "monk", "nun", "teacher", "farmer", "merchant", "lawyer", "judge", "doctor",
+    "engineer", "architect", "inventor", "explorer", "sailor", "singer", "actor", "actress", "dancer", "director", "producer",
+    "founder", "thinker", "reformer", "warrior", "traveller", "traveler", "father", "mother", "son", "daughter", "wife",
+    "husband", "brother", "sister"};
+const std::unordered_set<std::string> kRolePersonWords = {
+    "leader", "follower", "reformer", "facilitator", "enabler", "customer", "client", "user", "buyer", "seller", "patron",
+    "sponsor", "partner", "ally", "enemy", "foe", "rival", "competitor", "friend", "neighbor", "neighbour", "guest", "host",
+    "victim", "beneficiary", "recipient", "advocate", "champion", "defender", "servant", "slave", "master", "guardian",
+    "steward", "keeper", "gatekeeper", "caretaker", "provider", "contributor", "participant", "stakeholder", "learner",
+    "pioneer", "forerunner", "pawn", "puppet", "ambassador", "witness", "spectator", "bystander", "target", "culprit",
+    "accomplice", "fool", "idiot", "genius", "hero", "heroine", "villain", "coward", "sinner", "outsider", "stranger",
+    "newcomer", "role player", "consumer"};
+const std::unordered_set<std::string> kStageWordWords = {"adult", "larva", "larvae", "nymph", "pupa", "pupae", "imago", "juvenile",
+                                                  "male", "female", "hatchling", "fledgling", "instar"};
+const std::unordered_set<std::string> kClauseWordWords = {
+    "aware", "unaware", "sure", "unsure", "convinced", "afraid", "glad", "confident", "eager", "unable", "likely", "unlikely",
+    "issued", "given", "granted", "awarded", "offered", "assigned", "allotted", "allocated", "sent", "shown", "told", "taught",
+    "promised", "denied", "handed", "lent", "afforded"};
+const std::unordered_set<std::string> kAbstractMassWords = {"life", "love", "death", "nature", "knowledge", "peace", "freedom", "liberty",
+                                                  "beauty", "truth", "wisdom", "happiness", "joy", "hope", "justice", "faith",
+                                                  "grace", "glory", "misery", "sorrow", "suffering", "chaos", "harmony", "magic"};
+const std::unordered_set<std::string> kGradingWords = {"great", "greater", "greatest", "best", "finest", "good", "better", "bad",
+                                                  "worse", "worst", "key", "ultimate", "supreme", "true", "real", "perfect",
+                                                  "ideal"};
+const std::unordered_set<std::string> kSaysNoKindStanceWords = {
+    "essentially", "basically", "fundamentally", "ultimately", "really", "truly", "indeed", "effectively", "virtually",
+    "practically", "literally", "metaphorically", "figuratively", "symbolically", "arguably", "almost", "nearly", "quasi",
+    "somehow", "supposedly", "seemingly"};
+const std::unordered_set<std::string> kSaysNoKindOrdinalWords = {"second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
+                                                        "ninth", "tenth"};
+const std::unordered_set<std::string> kSaysNoKindSignWords = {
+    "metaphor", "symbol", "emblem", "allegory", "simile", "metonym", "metonymy", "synecdoche", "euphemism", "personification",
+    "embodiment", "epitome", "byword", "synonym", "microcosm", "analogy", "testament", "caricature", "parody"};
+const std::unordered_set<std::string> kSaysNoKindTowardWords = {"for", "to", "into", "against", "toward", "towards"};
 class Reader {
  public:
   explicit Reader(std::vector<Fact>& out) : out_(out) {}
@@ -1331,86 +1461,14 @@ class Reader {
   //     the text speaks of
   // These are classes of words, read from the words alone: the reader counts nothing.
   static bool role_head(const std::string& h) {
-    static const std::unordered_set<std::string> s = {
-        "threat", "danger", "menace", "scourge", "nuisance", "burden", "blessing", "curse", "attempt", "effort", "introduction",
-        "incentive", "inspiration", "motivation", "riddle", "mystery", "miracle", "marvel", "wonder", "disgrace", "shame",
-        "achievement", "accomplishment", "milestone", "hallmark", "cornerstone", "pillar", "backbone", "lifeline", "lifeblood",
-        "obstacle", "hindrance", "impediment", "handicap", "liability", "treasure", "legacy", "reflection", "manifestation",
-        "prerequisite", "requirement", "necessity", "ingredient", "constituent", "determinant", "predictor", "indicator",
-        "byproduct", "by-product", "contribution", "nightmare", "joke", "luxury", "pleasure", "delight", "boon", "bane", "godsend",
-        "privilege", "relief", "mediator", "asset"};
+    const std::unordered_set<std::string>& s = kRoleHeadWords;
     return s.count(h) > 0;
   }
   // Genera whose kinds English names as masses, in the singular with no determiner: matter, food, drugs and their actions,
   // living things named as a mass, conditions, states of mind, processes, activities and fields of knowledge, systems of
   // thought and rule. A compound written as one word ends with its genus ("glycoprotein", "retrovirus", "chemotherapy").
   static bool mass_genus(const std::string& h) {
-    static const std::unordered_set<std::string> s = {
-        // matter
-        "substance", "material", "chemical", "compound", "element", "mineral", "metal", "metalloid", "nonmetal", "alloy", "gas",
-        "liquid", "fluid", "solid", "powder", "crystal", "salt", "acid", "base", "alkali", "sugar", "saccharide", "carbohydrate",
-        "starch", "fat", "lipid", "oil", "wax", "protein", "peptide", "polypeptide", "enzyme", "hormone", "molecule", "macromolecule",
-        "polymer", "monomer", "fiber", "fibre", "plastic", "resin", "gum", "rubber", "dye", "pigment", "colorant", "paint", "ink",
-        "glue", "adhesive", "cement", "glass", "ceramic", "fabric", "textile", "wood", "hardwood", "softwood", "timber", "leather",
-        "solvent", "fuel", "explosive", "propellant", "lubricant", "coolant", "refrigerant", "detergent", "soap", "abrasive",
-        "fertilizer", "fertiliser", "pesticide", "insecticide", "herbicide", "fungicide", "poison", "toxin", "venom", "ion",
-        "isotope", "nucleotide", "alcohol", "ester", "ether", "ketone", "aldehyde", "amine", "alkaloid", "flavonoid", "terpene",
-        "polyphenol", "glycoside", "steroid", "sterol", "mixture", "suspension", "colloid", "emulsion", "gel", "foam", "aerosol",
-        "vapor", "vapour", "plasma", "rock", "stone", "gemstone", "gem", "ore", "clay", "soil", "sediment", "tissue", "organ",
-        "secretion", "membrane", "gland", "medium",
-        // food and drink
-        "food", "beverage", "drink", "liquor", "wine", "beer", "tea", "coffee", "juice", "milk", "cheese", "bread", "pasta",
-        "noodle", "dish", "meal", "snack", "dessert", "sauce", "condiment", "seasoning", "spice", "herb", "grain", "cereal",
-        "flour", "crop", "vegetable", "fruit", "nut", "legume", "seed", "berry", "meat", "fish", "poultry", "sweetener",
-        "preservative", "additive", "emulsifier", "thickener", "stabilizer", "flavoring", "flavouring",
-        // drugs and what they do
-        "drug", "medicine", "medication", "remedy", "treatment", "therapy", "vaccine", "antibiotic", "antiviral", "antifungal",
-        "antiseptic", "disinfectant", "antihistamine", "antidepressant", "anticoagulant", "antioxidant", "analgesic", "painkiller",
-        "anesthetic", "anaesthetic", "stimulant", "depressant", "sedative", "opioid", "opiate", "narcotic", "hallucinogen",
-        "supplement", "vitamin", "nutrient", "adaptogen", "probiotic", "prebiotic", "laxative", "diuretic", "inhibitor", "blocker",
-        "antagonist", "agonist", "ligand", "receptor", "neurotransmitter", "transmitter", "catalyst", "reagent", "electrolyte",
-        "conductor", "insulator", "semiconductor", "allergen", "irritant", "carcinogen", "mutagen", "teratogen", "pollutant",
-        "contaminant",
-        // living things named as a mass
-        "plant", "tree", "shrub", "bush", "vine", "flower", "grass", "weed", "fern", "moss", "lichen", "succulent", "perennial",
-        "fungus", "mushroom", "mold", "mould", "yeast", "bacterium", "virus", "microbe", "microorganism", "pathogen", "parasite",
-        "alga", "seaweed", "tuber",
-        // conditions
-        "disease", "illness", "disorder", "syndrome", "infection", "inflammation", "cancer", "tumor", "tumour", "carcinoma",
-        "melanoma", "lymphoma", "sarcoma", "glioma", "leukemia", "leukaemia", "fever", "allergy", "injury", "deficiency", "defect",
-        "addiction", "phobia", "disability", "ailment", "complication", "malformation", "lesion",
-        // states of mind and body, traits
-        "emotion", "feeling", "mood", "sensation", "state", "behavior", "behaviour", "trait", "quality", "virtue", "vice", "value",
-        "property", "skill", "ability", "capacity", "faculty", "habit", "instinct", "reflex", "attitude", "disposition",
-        "temperament", "sentiment",
-        // processes, acts and wrongs
-        "process", "reaction", "response", "mechanism", "phenomenon", "procedure", "technique", "operation", "surgery", "ritual",
-        "ceremony", "custom", "tradition", "sin", "crime", "offense", "offence", "felony", "misdemeanor", "misdemeanour", "violation",
-        "abuse", "tactic", "fallacy", "bias", "heuristic", "force", "energy", "radiation", "wave", "particle", "quantity",
-        // activities, fields and systems
-        "sport", "game", "exercise", "hobby", "pastime", "recreation", "craft", "discipline", "profession", "occupation", "trade",
-        "industry", "technology", "science", "branch", "subfield", "theory", "doctrine", "philosophy", "ideology",
-        "belief", "religion", "faith", "movement", "style", "genre", "music", "dance", "literature", "poetry", "verse", "dialect",
-        "system", "framework", "principle", "right", "policy", "protocol", "standard", "algorithm", "software", "notation",
-        "currency", "diet", "cuisine", "field", "subdiscipline", "methodology", "pathology", "hypothesis", "sacrament", "rite",
-        "career", "service", "punishment", "penalty", "tax", "tariff", "sector", "institution", "transaction", "act", "action",
-        "task", "cult", "product", "commodity", "platform", "symptom", "characteristic", "attribute", "variable", "parameter",
-        "vector", "scalar", "impairment", "mutation", "polymorphism", "color", "colour", "flavor", "flavour",
-        // living things named by their kinds' names ("Bluefin tuna is a long-lived species", "Calico scale is an insect")
-        "species", "subspecies", "breed", "cultivar", "strain", "hybrid", "taxon", "genus", "insect", "bird", "mammal", "reptile",
-        "amphibian", "mollusk", "mollusc", "crustacean", "arachnid", "spider", "worm", "nematode", "beetle", "moth", "butterfly",
-        "bee", "wasp", "ant", "snake", "lizard", "frog", "turtle", "duck", "rodent", "whale", "dolphin", "shark", "primate",
-        "monkey", "ape", "carnivore", "herbivore", "omnivore", "predator", "pest", "dinosaur", "invertebrate", "vertebrate",
-        "protozoan", "protist", "amoeba", "bacillus", "bulb", "sedge", "orchid", "lily", "cactus", "palm", "conifer", "evergreen",
-        "climber", "creeper", "groundcover", "epiphyte", "shrublet", "subshrub", "bryophyte", "cell", "organelle", "gene",
-        // matter by its chemistry
-        "antibody", "agent", "radionuclide", "nuclide", "radioisotope", "atom", "cation", "anion", "oxide", "hydroxide", "phosphate",
-        "sulfate", "sulphate", "carbonate", "nitrate", "chloride", "diamine", "thiol", "oxidant", "oxidizer", "toxicant", "cofactor",
-        "co-factor", "substrate", "modulator", "enhancer", "emitter", "acceptor", "donor", "regulator", "pyrimidine", "purine",
-        "pentose", "hexose", "carotenoid", "glucocorticoid", "extract", "distillate", "blend", "coating", "deposit", "impurity",
-        "steak", "porridge", "pancake", "paste", "jelly", "soup", "stew", "cake", "pastry", "candy", "confection", "gear", "matrix",
-        "filament", "nucleus", "contract", "relation", "reducer", "antibacterial", "antimicrobial", "vow", "novel", "precept",
-        "disruptor", "pathway", "prefix", "suffix", "mode"};
+    const std::unordered_set<std::string>& s = kMassGenusWords;
     if (s.count(h)) return true;
     // one word that ends with its genus: "glycoprotein", "retrovirus", "chemotherapy", "superfood" (the genera that join so)
     static const char* const joins[] = {"protein", "saccharide", "polymer", "peptide", "lipid", "hormone", "nutrient", "vitamin",
@@ -1432,26 +1490,12 @@ class Reader {
   }
   // "a martial art", "a visual art": a class of the arts, named so ("Security is an art": a likeness)
   static bool art_class(const std::vector<Tok>& ts, const NP& o) {
-    static const std::unordered_set<std::string> s = {"martial", "visual", "performing", "decorative", "fine", "folk", "graphic",
-                                                      "culinary", "liberal", "healing", "plastic", "applied", "textile", "literary",
-                                                      "dramatic", "rock", "cave", "body", "digital", "conceptual", "abstract"};
+    const std::unordered_set<std::string>& s = kArtClassWords;
     return singular(o.head) == "art" && o.b - 2 >= o.first && s.count(ts[o.b - 2].lo) > 0;
   }
   // Genera of things that have names of their own: places, peoples' tongues, bodies of people, works, persons.
   static bool name_genus(const std::string& h) {
-    static const std::unordered_set<std::string> s = {
-        "country", "nation", "state", "republic", "kingdom", "empire", "city", "town", "village", "capital", "island", "region",
-        "province", "county", "district", "territory", "continent", "river", "lake", "mountain", "sea", "ocean", "port", "seaport",
-        "language", "tongue", "company", "corporation", "firm", "brand", "operator", "bookmaker", "sportsbook", "casino", "website",
-        "organization", "organisation", "university", "college", "club", "team", "band", "party", "church", "god", "goddess",
-        "deity", "king", "queen", "emperor", "president", "leader", "author", "writer", "poet", "artist", "painter", "composer",
-        "philosopher", "scientist", "player", "character", "hero", "saint", "prophet", "officer", "prefect", "owner", "film",
-        "movie", "album", "song", "poem", "journal", "magazine", "newspaper", "festival", "holiday",
-        // persons ("Putin is a canny politician", "Hume was also a historian")
-        "ruler", "soldier", "general", "priest", "bishop", "monk", "nun", "teacher", "farmer", "merchant", "lawyer", "judge", "doctor",
-        "engineer", "architect", "inventor", "explorer", "sailor", "singer", "actor", "actress", "dancer", "director", "producer",
-        "founder", "thinker", "reformer", "warrior", "traveller", "traveler", "father", "mother", "son", "daughter", "wife",
-        "husband", "brother", "sister"};
+    const std::unordered_set<std::string>& s = kNameGenusWords;
     if (s.count(h)) return true;
     // a person named by what they do: "politician", "historian", "musician", "novelist", "chemist"
     return (h.size() > 5 && h.compare(h.size() - 3, 3, "ian") == 0) || (h.size() > 5 && h.compare(h.size() - 3, 3, "ist") == 0);
@@ -1473,30 +1517,19 @@ class Reader {
   // What things of a kind are toward someone or something, or a judgment of them, never their kind: roles in others'
   // affairs ("leader", "customer", "partner", "victim"), and words that praise or blame ("fool", "hero", "villain").
   static bool role_person(const std::string& h) {
-    static const std::unordered_set<std::string> s = {
-        "leader", "follower", "reformer", "facilitator", "enabler", "customer", "client", "user", "buyer", "seller", "patron",
-        "sponsor", "partner", "ally", "enemy", "foe", "rival", "competitor", "friend", "neighbor", "neighbour", "guest", "host",
-        "victim", "beneficiary", "recipient", "advocate", "champion", "defender", "servant", "slave", "master", "guardian",
-        "steward", "keeper", "gatekeeper", "caretaker", "provider", "contributor", "participant", "stakeholder", "learner",
-        "pioneer", "forerunner", "pawn", "puppet", "ambassador", "witness", "spectator", "bystander", "target", "culprit",
-        "accomplice", "fool", "idiot", "genius", "hero", "heroine", "villain", "coward", "sinner", "outsider", "stranger",
-        "newcomer", "role player", "consumer"};
+    const std::unordered_set<std::string>& s = kRolePersonWords;
     return s.count(h) > 0;
   }
   // A stage or sex of a living thing: alone as a subject it is the stage of the kind the text speaks of ("Adults are tiny
   // insects", "Females are batch spawners", "The larva is an established model system"), not a kind of its own.
   static bool stage_word(const std::string& h) {
-    static const std::unordered_set<std::string> s = {"adult", "larva", "larvae", "nymph", "pupa", "pupae", "imago", "juvenile",
-                                                      "male", "female", "hatchling", "fledgling", "instar"};
+    const std::unordered_set<std::string>& s = kStageWordWords;
     return s.count(h) > 0;
   }
   // The first word of a phrase that is a verb's, not a noun's: an adjective that takes a clause ("aware teenagers change
   // their minds"), or a participle that takes two objects ("are issued quotas", "were given land").
   static bool clause_word(const std::string& w) {
-    static const std::unordered_set<std::string> s = {
-        "aware", "unaware", "sure", "unsure", "convinced", "afraid", "glad", "confident", "eager", "unable", "likely", "unlikely",
-        "issued", "given", "granted", "awarded", "offered", "assigned", "allotted", "allocated", "sent", "shown", "told", "taught",
-        "promised", "denied", "handed", "lent", "afforded"};
+    const std::unordered_set<std::string>& s = kClauseWordWords;
     return s.count(w) > 0;
   }
   // A word inside a phrase that takes an object of its own: the phrase is a verb's ("summarized using frequency
@@ -1507,31 +1540,21 @@ class Reader {
   }
   // Mass nouns of the mind's and life's states, which "a" makes one such thing likened to it ("a life lived in an evening").
   static bool abstract_mass(const std::string& h) {
-    static const std::unordered_set<std::string> s = {"life", "love", "death", "nature", "knowledge", "peace", "freedom", "liberty",
-                                                      "beauty", "truth", "wisdom", "happiness", "joy", "hope", "justice", "faith",
-                                                      "grace", "glory", "misery", "sorrow", "suffering", "chaos", "harmony", "magic"};
+    const std::unordered_set<std::string>& s = kAbstractMassWords;
     return s.count(h) > 0;
   }
   // Words that grade a kind's name: its worth, not its kind ("the great school", "the best teacher", "a key component").
   static bool grading(const std::string& w) {
-    static const std::unordered_set<std::string> s = {"great", "greater", "greatest", "best", "finest", "good", "better", "bad",
-                                                      "worse", "worst", "key", "ultimate", "supreme", "true", "real", "perfect",
-                                                      "ideal"};
+    const std::unordered_set<std::string>& s = kGradingWords;
     return s.count(w) > 0;
   }
   // [from, end): the words after the verb; k: the word after Y; one_of: "one of the Ys"; snp: the subject as written.
   static bool says_no_kind(const std::vector<Tok>& ts, const NP& o, const NP& snp, const Arg& s, int from, int k, int end, bool future,
                            bool one_of, bool past = false) {
-    static const std::unordered_set<std::string> stance = {
-        "essentially", "basically", "fundamentally", "ultimately", "really", "truly", "indeed", "effectively", "virtually",
-        "practically", "literally", "metaphorically", "figuratively", "symbolically", "arguably", "almost", "nearly", "quasi",
-        "somehow", "supposedly", "seemingly"};
-    static const std::unordered_set<std::string> ordinal = {"second", "third", "fourth", "fifth", "sixth", "seventh", "eighth",
-                                                            "ninth", "tenth"};
-    static const std::unordered_set<std::string> sign = {
-        "metaphor", "symbol", "emblem", "allegory", "simile", "metonym", "metonymy", "synecdoche", "euphemism", "personification",
-        "embodiment", "epitome", "byword", "synonym", "microcosm", "analogy", "testament", "caricature", "parody"};
-    static const std::unordered_set<std::string> toward = {"for", "to", "into", "against", "toward", "towards"};
+    const std::unordered_set<std::string>& stance = kSaysNoKindStanceWords;
+    const std::unordered_set<std::string>& ordinal = kSaysNoKindOrdinalWords;
+    const std::unordered_set<std::string>& sign = kSaysNoKindSignWords;
+    const std::unordered_set<std::string>& toward = kSaysNoKindTowardWords;
     if (future) return true;
     if (sign.count(o.head) || sign.count(singular(o.head))) return true;
     auto at = [&](int x, const char* w) { return x < end && ts[x].lo == w; };

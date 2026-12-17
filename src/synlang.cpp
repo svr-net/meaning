@@ -203,7 +203,7 @@ std::string syn_run_json(const std::string& arg) {
   const std::string expr = a.at("expr").t == 's' ? a.at("expr").s : "";
   if (expr.empty()) return "{\"error\":\"give expr: the expression to run\"}";
   const SynProgram P = syn_parse(in.text);
-  static const code::Module none;
+  const code::Module none;
   std::string json, type;
   if (!code::run_expr(P.code ? *P.code : none, expr, json, type, err)) return "{\"error\":" + q(err) + "}";
   return "{\"expr\":" + q(expr) + ",\"value\":" + json + ",\"type\":" + q(type) + "}";
@@ -356,7 +356,7 @@ struct SynRun {
   size_t introduced = 0;
   int definite = 0, possible = 0, passed = 0, failed = 0;
 };
-namespace sk { std::unordered_map<std::string, std::string> typed_ids(const std::string& raw); }  // src/sketch.cpp
+namespace sk { std::unordered_map<std::string, std::string> typed_ids(const ARec& r); }  // src/sketch.cpp
 SynRun syn_check_run(KB& kb, const SynProgram& P, const SynIn& in, const std::string& ref) {
   SynRun R;
   // The program on a copy of the knowledge, a day after its latest version, in the program's workspace.
@@ -381,7 +381,7 @@ SynRun syn_check_run(KB& kb, const SynProgram& P, const SynIn& in, const std::st
   for (auto& f : base.facts) if (f.current) { cur.push_back(&f); if (f.source == ref) mine[f.id] = &f; }
   std::vector<Violation> held;
   const std::vector<Violation> vs = rule_violations(cur, scan(base), &held);
-  const std::unordered_map<std::string, std::string> typed = base.typed ? sk::typed_ids(analyze_impl(in.text, ref)) : std::unordered_map<std::string, std::string>();
+  const std::unordered_map<std::string, std::string> typed = base.typed ? sk::typed_ids(analyze_typed(in.text, ref)) : std::unordered_map<std::string, std::string>();
   for (auto& s : P.stmts) {
     if (s.kind != "rule" && s.kind != "budget" && s.kind != "floor") continue;
     std::string id = hash(ref + "|" + s.reading);
@@ -997,9 +997,10 @@ std::string entity_id(const std::string& name, std::set<std::string>& used) {
   }
   while (!id.empty() && id.back() == '_') id.pop_back();
   if (id.empty() || isdigit((unsigned char)id[0])) id = "e_" + id;
-  static const std::set<std::string> reserved = {"not", "where", "headroom", "conf"};
+  static const char* const reserved_words[] = {"not", "where", "headroom", "conf"};
+  auto reserved_has = [](const std::string& w) { for (const char* r : reserved_words) if (w == r) return true; return false; };
   std::string out = id;
-  for (int k = 2; reserved.count(out) || used.count(out); k++) out = id + "_" + std::to_string(k);
+  for (int k = 2; reserved_has(out) || used.count(out); k++) out = id + "_" + std::to_string(k);
   used.insert(out);
   return out;
 }

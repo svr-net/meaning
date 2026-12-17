@@ -2,9 +2,12 @@
 // Bytes in, analysed parts out, in bounded memory however large the input: nothing here ever holds a whole document or a whole input.
 //   - stream::Ingest reads documents in pieces of any size (begin, feed, end), cuts each into segments of at most max_segment
 //     bytes at the best boundary (a blank line, else a line end, else a sentence end, else white space, else a UTF-8 character
-//     boundary), analyses each segment as a part (analyze_impl over its bytes, under the part's ref) and hands it to the sink
-//     in input order; then the part is dropped. Parts are analysed batch at a time, in parallel, across documents. What it
-//     holds is at most batch segments and their records, and one segment's worth
+//     boundary), analyses each segment as a part (analyze_impl over its bytes, under the part's ref; a sink that reads the
+//     analysis typed, as the meaning program's writer does, has it analysed by analyze_typed, with no JSON record) and hands it
+//     to the sink in input order; then the part is dropped. Parts are analysed half a batch at a time, in parallel, across documents: one
+//     half-batch is analysed by the helper actors (a background kernel) while the caller hands the half-batch before it over
+//     and reads the input for the next, so the sink's work, which runs in order on one thread, overlaps the analysis instead of
+//     following it. What it holds is at most batch segments and their records (with batch 1: one), and one segment's worth
 //     of input still being read: held() and peak_held() say how many bytes of text that is.
 //   - A part says where it sits in its document: its first byte is the document's byte base_offset, its line 1 the document's
 //     line base_line. So every statement's span is exact in the document too: offset base_offset + offset, line
@@ -23,6 +26,7 @@
 // scale test (tests/xl.cpp, over 1 GiB of FineWeb-Edu).
 #include <functional>
 #include <map>
+#include <memory>
 
 namespace {
 namespace stream {
@@ -90,21 +94,31 @@ inline size_t cut_at(const std::string& b, size_t max) {
   return p;
 }
 
-struct Options {
-  size_t max_segment = 64 << 10;  // the most bytes a part holds (what the analyzer sees at once); at least 64
-  size_t batch = 16;              // parts analysed together, in parallel, then handed over in order
-  // A part the sink has already (skip(part_ref, text) true) is not analysed: it is handed over with an empty record. Called
-  // from several threads at once.
-  std::function<bool(const std::string&, const std::string&)> skip;
-};
 // One part as the sink sees it (valid until the sink returns).
 struct Part {
   size_t doc = 0, index = 0;      // the document's place in the stream (0, 1, ...) and the part's in its document
   std::string ref, part_ref;      // the document's ref; the part's (the document's, or ref#pNNNNN when it was cut)
   uint64_t base_offset = 0, base_line = 1;
   bool last = false;              // the document's last part
-  std::string text, record;       // the part's bytes; analyze_impl(text, part_ref)
+  std::string text, record;       // the part's bytes; analyze_impl(text, part_ref) (empty when Options::record is false)
   std::string facts;              // what its prose states (src/prose.cpp: pr::encode(pr::extract(text))), offsets in the part
+  std::shared_ptr<const void> pre;  // Options::prepare(part), when set: made with the record, in the same kernel
+  const void* pre_kind = nullptr;   // Options::pre_kind: who made pre (a sink reads only its own)
+};
+struct Options {
+  size_t max_segment = 64 << 10;  // the most bytes a part holds (what the analyzer sees at once); at least 64
+  size_t batch = 16;              // the most parts held at once: half of them analysed in parallel while the half before is handed over in order
+  // A part the sink has already (skip(part_ref, text) true) is not analysed: it is handed over with an empty record. Called
+  // from several threads at once.
+  std::function<bool(const std::string&, const std::string&)> skip;
+  // What a sink reads off each part, made in the analysis kernel right after the part's record and facts (from several threads
+  // at once, so it may read only the part): it travels with the part as pre, so the sink, which runs in order on one thread,
+  // only has to hold what it reads. pre_kind names the maker (a sink checks it before it reads pre).
+  std::function<std::shared_ptr<const void>(const Part&)> prepare;
+  const void* pre_kind = nullptr;
+  // Whether each part is given its record as JSON (analyze_impl). A sink that reads the analysis typed in prepare
+  // (analyze_typed: src/sketch.cpp's sketch_stream) sets it false: no JSON is written or read.
+  bool record = true;
 };
 // A document once its last part was handed over.
 struct Doc {
@@ -157,11 +171,20 @@ class Ingest {
     push(std::move(rest), true, k_ > 0);
   }
   // Every queued part analysed and handed over (an open document ends first).
-  void finish() { if (open_) end(); flush(); }
+  void finish() {
+    if (open_) end();
+    flush();
+    if (fly_) { std::unique_ptr<Batch> b = std::move(fly_); hand(*b); }
+  }
   size_t documents() const { return docs_; }
   size_t parts() const { return parts_; }
   uint64_t bytes() const { return bytes_; }
-  size_t held() const { size_t b = buf_.size(); for (auto& s : q_) b += s.text.size(); return b; }
+  size_t held() const {
+    size_t b = buf_.size();
+    for (auto& s : q_) b += s.text.size();
+    if (fly_) for (auto& p : fly_->parts) b += p.text.size();
+    return b;
+  }
   size_t peak_held() const { return peak_; }
   size_t batch() const { return o_.batch; }
 
@@ -181,31 +204,69 @@ class Ingest {
     if (last) { cur_.parts = k_; cur_.lines = line_; pending_[cur_.doc] = cur_; }
     q_.push_back(std::move(s));
     note();
-    if (q_.size() >= o_.batch) flush();
+    if (q_.size() >= half()) flush();
   }
+  // Parts analysed at once: half a batch, so the half analysed and the half queued or handed over stay within a batch.
+  size_t half() const { return o_.batch > 1 ? o_.batch / 2 : 1; }
+  // A half-batch in flight: its parts, analysed by one background kernel (each part one chunk: its record, its facts, and
+  // prepare's pre). run is the last member, so it is joined (the chunks still left run on the caller) before the parts go.
+  struct Batch {
+    std::vector<Part> parts;
+    std::function<bool(const std::string&, const std::string&)> skip;
+    std::function<std::shared_ptr<const void>(const Part&)> prepare;
+    const void* pre_kind = nullptr;
+    bool record = true;
+    std::unique_ptr<actor::Background<std::function<void(size_t, size_t)>>> run;
+  };
+  static void analyse(Batch& b, size_t i) {
+    Part& p = b.parts[i];
+    if (b.skip && b.skip(p.part_ref, p.text)) return;
+    if (b.record) p.record = analyze_impl(p.text, p.part_ref);
+    p.facts = pr::encode(pr::extract(p.text));
+    if (b.prepare) { p.pre = b.prepare(p); p.pre_kind = b.pre_kind; }
+  }
+  // The queued parts start analysing (the helper actors take them at once); then the half-batch before them, if any, is
+  // handed over while they are: so the sink's work overlaps the analysis. With batch 1 a part is handed over before the next
+  // is read, as one at a time.
   void flush() {
-    if (q_.empty()) return;
-    // One kernel: the batch's parts analysed in parallel.
-    std::vector<std::string> recs(q_.size()), facts(q_.size());
-    actor::parallel_for(q_.size(), 1, [&](size_t b, size_t e) {
-      for (size_t i = b; i < e; i++)
-        if (!o_.skip || !o_.skip(q_[i].part_ref, q_[i].text)) { recs[i] = analyze_impl(q_[i].text, q_[i].part_ref); facts[i] = pr::encode(pr::extract(q_[i].text)); }
-    });
-    for (size_t i = 0; i < q_.size(); i++) {
-      Seg& s = q_[i];
-      Part p;
-      p.doc = s.doc; p.index = s.index; p.ref = std::move(s.ref); p.part_ref = std::move(s.part_ref);
-      p.base_offset = s.off; p.base_line = s.line; p.last = s.last;
-      p.text = std::move(s.text); p.record = std::move(recs[i]); p.facts = std::move(facts[i]);
+    std::unique_ptr<Batch> b;
+    if (!q_.empty()) {
+      b.reset(new Batch);
+      b->skip = o_.skip; b->prepare = o_.prepare; b->pre_kind = o_.pre_kind; b->record = o_.record;
+      b->parts.resize(q_.size());
+      for (size_t i = 0; i < q_.size(); i++) {
+        Seg& s = q_[i];
+        Part& p = b->parts[i];
+        p.doc = s.doc; p.index = s.index; p.ref = std::move(s.ref); p.part_ref = std::move(s.part_ref);
+        p.base_offset = s.off; p.base_line = s.line; p.last = s.last;
+        p.text = std::move(s.text);
+      }
+      q_.clear();
+      Batch* B = b.get();
+      b->run.reset(new actor::Background<std::function<void(size_t, size_t)>>(B->parts.size(), 1, [B](size_t lo, size_t hi) {
+        for (size_t i = lo; i < hi; i++) analyse(*B, i);
+      }));
+    }
+    if (fly_) { std::unique_ptr<Batch> was = std::move(fly_); hand(*was); }
+    fly_ = std::move(b);
+    if (fly_ && o_.batch == 1) { std::unique_ptr<Batch> was = std::move(fly_); hand(*was); }
+  }
+  // A half-batch's parts handed over in input order, once every one is analysed (the caller runs any chunk still left), each
+  // let go once its sink returns.
+  void hand(Batch& b) {
+    b.run->join();
+    for (Part& p : b.parts) {
       parts_++;
       bytes_ += p.text.size();
       on_part_(p);
-      if (s.last) {
-        auto it = pending_.find(s.doc);
+      const bool last = p.last;
+      const size_t doc = p.doc;
+      p = Part();
+      if (last) {
+        auto it = pending_.find(doc);
         if (it != pending_.end()) { if (on_doc_) on_doc_(it->second); pending_.erase(it); }
       }
     }
-    q_.clear();
   }
   Options o_;
   std::function<void(const Part&)> on_part_;
@@ -218,6 +279,7 @@ class Ingest {
   size_t docs_ = 0, parts_ = 0, k_ = 0, peak_ = 0;
   uint64_t off_ = 0, line_ = 1, bytes_ = 0;
   bool open_ = false;
+  std::unique_ptr<Batch> fly_;  // the half-batch being analysed (last: joined before the rest of this goes)
 };
 
 // ---- datasets-server answers, read in pieces

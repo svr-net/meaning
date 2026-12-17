@@ -477,7 +477,7 @@ int sketch(const std::vector<std::string>& a, std::string& out, std::string& err
       if (!read_file(from, w)) { err = "cannot read " + from; return 1; }
       if (!s.load(w, why)) { err = from + ": " + why; return 1; }
     }
-    stream::Ingest in(o, [&](const stream::Part& p) {
+    stream::Ingest in(sk::sketch_stream(o), [&](const stream::Part& p) {
       s.add_part(p);
     }, [&](const stream::Doc&) { s.add_doc(); });
     const std::string bad = stream_inputs(inputs, rows, "", [&](const std::string& r) { in.begin(r); }, [&](const char* q, size_t n) { in.feed(q, n); },
