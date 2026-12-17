@@ -316,7 +316,7 @@ bool ingest_start(const std::string& options) {
   if (!sketch_of(g_branch, g->s)) return false;
   g->next = g->s.totals().bytes + commit_bytes;
   Ingest* raw = g.get();
-  g->in.reset(new stream::Ingest(so, [raw](const stream::Part& p) { raw->part(p); }, [raw](const stream::Doc&) { raw->s.add_doc(); }));
+  g->in.reset(new stream::Ingest(sk::sketch_stream(so), [raw](const stream::Part& p) { raw->part(p); }, [raw](const stream::Doc&) { raw->s.add_doc(); }));
   g_ingest = std::move(g);
   return true;
 }
