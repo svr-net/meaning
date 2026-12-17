@@ -661,6 +661,51 @@ std::string page_test(Browser& br, const std::string& url) {
   page.fill("#ask-name", "unicorn");
   page.click("#ask-go");
   page.expect("#ask-out", {"holds no wire named \xE2\x80\x9Cunicorn\xE2\x80\x9D"});
+  // Conforma (src/conforma.cpp, docs/conforma.md) in the page's wasm build, through meaning.js: sentences put in a branch of
+  // their own, a source run on its program. The text is the native build's, byte for byte (tests/store_test.cpp expects the
+  // same lines of the same sentences): spaces by layer, the three curvatures' distances, the layered search with its equals
+  // counted, a bounded search that says where it is complete, a rule over a set, a zoom with its conformal tests. A source
+  // that mixes two spaces runs nothing and says where.
+  {
+    const std::string text = "A beagle is a dog. A poodle is a dog. A dog is a mammal. A cat is a mammal. A whale is a mammal. A mammal is an animal. "
+                             "A salmon is a fish. A goldfish is a fish. A fish is an animal. A beagle is a pet. A cat is a pet. A goldfish is a pet. "
+                             "Rex is a beagle. Paris is located in France. Lyon is located in France. France is located in Europe.";
+    const std::string src = "space K = KIND\nspace E = KIND elliptic\nspace F = KIND flat\nspace P = PLACE\nshow K, P\n"
+                            "show K.beagle ~ K.poodle, E.beagle ~ E.whale, F.beagle ~ F.whale, cdist(K.beagle, K.whale), P.Paris ~ P.Lyon\n"
+                            "show nearest 4 to K.beagle\nshow nearest 4 to K.beagle hops 1\nshow arc(K.Rex, K.salmon)\n"
+                            "rule family on K { in mammal => \"mammal\"; in fish => \"fish\"; in pet => \"pet\"; else => \"other\" }\n"
+                            "show family(hop down K.animal 2), K.pet crosses K.dog, meet(K.pet, K.fish)\n"
+                            "zoom E.mammal { show E.beagle ~ E.poodle }\nexpect K.beagle in K.animal\n";
+    const J c = page.js("(async () => { const s = window.__store.on('conforma'); await s.put('kinds', " + jquote(text) + "); const a = await s.conforma(" + jquote(src) + "), "
+                        "b = await s.conforma(" + jquote("space K = KIND\nspace P = PLACE\nshow K.dog ~ P.Paris\n") + "); await window.__store.deleteBranch('conforma'); return { a, b }; })()");
+    const std::string want =
+        "K = KIND, hyperbolic: 11 spheres, 1 certain point, 13 containments, largest scope R = 54, scale factor 1/\xCF\x81, distances in nat\n  layer 0: 6 spheres\n  layer 1: 3 spheres\n"
+        "  layer 2: 1 sphere\n  layer 3: 1 sphere\n"
+        "P = PLACE, hyperbolic: 4 spheres, 0 certain points, 3 containments, largest scope R = 18, scale factor 1/\xCF\x81, distances in nat\n  layer 0: 2 spheres\n  layer 1: 1 sphere\n"
+        "  layer 2: 1 sphere\n"
+        "K.beagle ~ K.poodle = 2.197\n"
+        "E.beagle ~ E.whale = 1.138922\n"
+        "F.beagle ~ F.whale = 0.592593\n"
+        "cdist(K.beagle, K.whale) = 3\n"
+        "P.Paris ~ P.Lyon = 2.197\n"
+        "nearest 4 to K.beagle: 4 values\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\n  cat  2.197  2 hops\n"
+        "  (3 more as near as the last: among equals the order is by name)\n"
+        "nearest 4 to K.beagle hops 1: 4 values, bounded: complete below 2.197\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\n  cat  2.197  2 hops\n"
+        "  (2 more as near as the last: among equals the order is by name)\n"
+        "arc(K.Rex, K.salmon) = 6.592 over 6 hops, through animal\n  up to beagle  0.000  Rex is_a beagle\n  up to dog  1.099  beagle is_a dog\n"
+        "  up to mammal  1.099  dog is_a mammal\n  up to animal  1.099  mammal is_a animal\n  down to fish  2.197  fish is_a animal\n  down to salmon  1.099  salmon is_a fish\n"
+        "family(hop down K.animal 2): 7 values\n  mammal  mammal\n  fish  fish\n  dog  mammal\n  cat  pet\n  goldfish  fish\n  salmon  fish\n  whale  mammal\n"
+        "K.pet crosses K.dog = true\n"
+        "meet(K.pet, K.fish) = cross at goldfish\n"
+        "zoom E.mammal: 7 values, 3 hops deep, R 54 -> 18, 6 containments, 12 conformal tests, 0 failed\n"
+        "E.beagle ~ E.poodle = 0.844373\n"
+        "expect K.beagle in K.animal: ok\n"
+        "conforma: 14 shown, 1 expected, 0 failed; 19 conformal tests, 0 failed\n";
+    if (!(c.at("a").at("ok").t == 'b' && c.at("a").at("ok").d) || c.at("a").at("text").s != want) fail("conforma in the page:\n" + c.at("a").at("text").s + "\nnot\n" + want);
+    if ((c.at("b").at("ok").t == 'b' && c.at("b").at("ok").d) || c.at("b").at("text").s != "line 3: ~ needs one space: the first is of K (KIND, hyperbolic), the second of P (PLACE, hyperbolic)\n")
+      fail("conforma, a source that mixes two spaces: " + jstr(c.at("b")));
+    printf("# conforma: a source run in the page gives the native build's text (%zu bytes); two spaces mixed: nothing runs\n", want.size());
+  }
   // The store: one .synprog per branch, each with its digest.
   {
     const J b = page.js("window.__branches");

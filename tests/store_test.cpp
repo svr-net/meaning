@@ -1750,6 +1750,345 @@ TEST("store: meaning-cli: put, ingest (a file and datasets-server answers), info
   rm(d); rm(e); rm(f); rm(rows); rm(key); rm(prog);
 }
 
+// ---- Conforma (src/conforma.cpp, docs/conforma.md): the language of conformal spaces, run on the branch's program ----
+// Runs a Conforma source on the branch's program -> what it shows; ok: whether it ran with no problem and every expect held.
+std::string conforma(const std::string& src, bool* ok = nullptr, const std::string& branch = "") {
+  On on(branch);
+  const std::string o = out(store_conforma(src.c_str()));
+  if (ok) *ok = store_conforma_ok() != 0;
+  return o;
+}
+// Whether the output holds these lines, one after another with nothing between them.
+bool lines(const std::string& o, const std::string& want) { return ("\n" + o).find("\n" + want + "\n") != std::string::npos; }
+const std::vector<std::string>& conforma_text() {
+  static const std::vector<std::string> t = {
+      "A beagle is a dog.", "A poodle is a dog.", "A dog is a mammal.", "A cat is a mammal.", "A whale is a mammal.", "A mammal is an animal.",
+      "A salmon is a fish.", "A trout is a fish.", "A fish is an animal.", "A sparrow is a bird.", "A bird is an animal.",
+      "An animal is an organism.", "A plant is an organism.", "A daisy is a plant.", "An oak is a tree.", "A tree is a plant.",
+      "A beagle is a pet.", "A cat is a pet.", "A goldfish is a pet.", "A goldfish is a fish.",
+      "A blue whale is a swimmer.", "A sperm whale is a swimmer.", "A hunting dog is a pet.",
+      "Paris is located in France.", "Lyon is located in France.", "France is located in Europe.", "Berlin is located in Germany.", "Germany is located in Europe.",
+      "Rex is a beagle.", "Tom is a cat.", "Marie Curie was born in Warsaw.", "Warsaw is located in Poland.", "Poland is located in Europe."};
+  return t;
+}
+bool conforma_store(const char* name) {
+  if (!open(tmp(name))) return false;
+  std::string text;
+  for (auto& l : conforma_text()) text += l + "\n";
+  return !is_err(put("kinds", text));
+}
+
+TEST("store: conforma: a declared space reads the program's spheres; a value's layer is the longest chain of spheres it holds over every containment and its scope 2\xC2\xB7""3^layer; a distance is a difference of ln \xCF\x81 (hyperbolic), 2\xC2\xB7""atan(\xCF\x81/R) (elliptic) or \xCF\x81/R (flat) up to the narrowest sphere that holds both and down; a point lies at its sphere; `placed` reads the radii as the engine placed them") {
+  OK(conforma_store("meaning-conforma-a-"), err());
+  bool ok = false;
+  const std::string o = conforma(
+      "space K = KIND\nspace E = KIND elliptic\nspace F = KIND flat\nspace W = KIND placed\nspace P = PLACE\nspace N = NAME\n"
+      "show K, E, F, W, P, N\nshow K.dog, K.Rex\n"
+      "show K.beagle ~ K.poodle, dist(K.beagle, K.whale), cdist(K.beagle, K.whale), K.poodle ~ K.animal, W.poodle ~ W.animal, K.beagle ~ K.mammal, W.beagle ~ W.dog\n"
+      "show E.beagle ~ E.whale, F.beagle ~ F.whale\n"
+      "show layer(K.mammal), scope(K.mammal), omega(K.mammal), omega(E.mammal), omega(F.mammal)\n"
+      "show K.Rex ~ K.beagle, K.Rex ~ K.dog, K.beagle ~ K.beagle, cdist(K.oak, K.oak), K.oak ~ K.beagle\n"
+      "show arc(K.beagle, K.salmon)\nshow arc(K.Rex, K.Tom)\n"
+      "show P.Paris ~ P.Lyon, P.Paris ~ P.Berlin, arc(P.Paris, P.Warsaw)\n"
+      "show N.\"blue whale\" ~ N.\"sperm whale\", N.\"hunting dog\" in N.dog, arc(N.\"blue whale\", N.\"sperm whale\")\n"
+      "show K.\"blue whale\" ~ K.oak, arc(K.\"blue whale\", K.oak)\n", &ok);
+  OK(ok, o);
+  // the spaces: every own sphere and certain point of the program's geometry, by layer (organism holds animal holds mammal
+  // holds dog holds beagle: layer 4, scope 2*3^4 = 162)
+  OK(lines(o, "K = KIND, hyperbolic: 23 spheres, 2 certain points, 25 containments, largest scope R = 162, scale factor 1/\xCF\x81, distances in nat\n  layer 0: 13 spheres\n  layer 1: 6 spheres\n  layer 2: 2 spheres\n  layer 3: 1 sphere\n  layer 4: 1 sphere"), o);
+  OK(lines(o, "E = KIND, elliptic: 23 spheres, 2 certain points, 25 containments, largest scope R = 162, scale factor 2R/(R\xC2\xB2+\xCF\x81\xC2\xB2), distances in rad"), o);
+  OK(lines(o, "F = KIND, flat: 23 spheres, 2 certain points, 25 containments, largest scope R = 162, scale factor 1/R, distances as parts of R"), o);
+  OK(lines(o, "W = KIND, hyperbolic, radii as placed: 23 spheres, 2 certain points, 25 containments, largest scope R = 162, scale factor 1/\xCF\x81, distances in nat"), o);
+  OK(lines(o, "P = PLACE, hyperbolic: 8 spheres, 1 certain point, 8 containments, largest scope R = 18, scale factor 1/\xCF\x81, distances in nat\n  layer 0: 4 spheres\n  layer 1: 3 spheres\n  layer 2: 1 sphere"), o);
+  OK(lines(o, "N = NAME, hyperbolic: 5 spheres, 0 certain points, 3 containments, largest scope R = 6, scale factor 1/\xCF\x81, distances in nat\n  layer 0: 3 spheres\n  layer 1: 2 spheres"), o);
+  OK(lines(o, "K.dog = dog: a sphere of scope 6, layer 1 of K; lies in 1, holds 2\nK.Rex = Rex: a point of K; lies in 1, holds 0"), o);
+  // hyperbolic: beagle and poodle meet in dog (scope 6, theirs 2): 2 ln 3; beagle and whale in mammal (18): 2 ln 9, three
+  // containments apart; poodle up to animal (54): ln 27, the walk's own number for that chain (path says 3.296 too)
+  OK(lines(o, "K.beagle ~ K.poodle = 2.197\ndist(K.beagle, K.whale) = 4.394\ncdist(K.beagle, K.whale) = 3\nK.poodle ~ K.animal = 3.296\nW.poodle ~ W.animal = 3.296\nK.beagle ~ K.mammal = 2.197"), o);
+  {
+    const J pa = parse(out(store_path("poodle", "animal")));
+    OK(js(pa).find("\"distance\":3.296") != std::string::npos, js(pa));
+    // as placed, a containment's length is its gate's own in the walk: beagle lies in dog and in pet, so in a lens whose radii
+    // the layout chose; ask shows the stated fact at that distance, and it is not ln 3
+    std::smatch m;
+    const std::string be = out(store_ask("beagle", 50));
+    OK(std::regex_search(be, m, std::regex("\"statement\":\"claim \\(observed\\): beagle is_a dog\".*?\"distance\":([0-9.]+)")), be);
+    const std::string d = m.size() > 1 ? m[1].str() : "";
+    OK(!d.empty() && d != "1.099" && lines(o, "W.beagle ~ W.dog = " + d), "ask says " + d + "; " + o);
+  }
+  // elliptic: 4(atan(18/162) - atan(2/162)) = 0.393249; flat: 2(18 - 2)/162 = 0.197531
+  OK(lines(o, "E.beagle ~ E.whale = 0.393249\nF.beagle ~ F.whale = 0.197531"), o);
+  // the conformal factor at mammal's scope 18: 1/18; 2*162/(162^2 + 18^2); 1/162
+  OK(lines(o, "layer(K.mammal) = 2\nscope(K.mammal) = 18\nomega(K.mammal) = 0.055556\nomega(E.mammal) = 0.012195\nomega(F.mammal) = 0.006173"), o);
+  // a point lies at its sphere; a value is at 0 from itself; oak and beagle meet only in organism: 2 ln 81
+  OK(lines(o, "K.Rex ~ K.beagle = 0.000\nK.Rex ~ K.dog = 1.099\nK.beagle ~ K.beagle = 0.000\ncdist(K.oak, K.oak) = 0\nK.oak ~ K.beagle = 8.789"), o);
+  OK(lines(o, "arc(K.beagle, K.salmon) = 6.592 over 5 hops, through animal\n  up to dog  1.099  beagle is_a dog\n  up to mammal  1.099  dog is_a mammal\n  up to animal  1.099  mammal is_a animal\n  down to fish  2.197  fish is_a animal\n  down to salmon  1.099  salmon is_a fish"), o);
+  OK(lines(o, "arc(K.Rex, K.Tom) = 2.197 over 4 hops, through pet\n  up to beagle  0.000  Rex is_a beagle\n  up to pet  1.099  beagle is_a pet\n  down to cat  1.099  cat is_a pet\n  down to Tom  0.000  Tom is_a cat"), o);
+  OK(lines(o, "P.Paris ~ P.Lyon = 2.197\nP.Paris ~ P.Berlin = 4.394\narc(P.Paris, P.Warsaw) = 4.394 over 4 hops, through Europe\n  up to France  1.099  Paris located_in France\n  up to Europe  1.099  France located_in Europe\n  down to Poland  1.099  Poland located_in Europe\n  down to Warsaw  1.099  Warsaw located_in Poland"), o);
+  // the space of names: blue whale and sperm whale lie in whale by their names alone
+  OK(lines(o, "N.\"blue whale\" ~ N.\"sperm whale\" = 2.197\nN.\"hunting dog\" in N.dog = true\narc(N.\"blue whale\", N.\"sperm whale\") = 2.197 over 2 hops, through whale\n  up to whale  1.099  blue whale in whale by name\n  down to sperm whale  1.099  sperm whale in whale by name"), o);
+  // no sphere of KIND holds both a blue whale (a swimmer) and an oak: no distance, and no way
+  OK(lines(o, "K.\"blue whale\" ~ K.oak = none\narc(K.\"blue whale\", K.oak) = none: no sphere of K holds both"), o);
+  OK(re(o, "\nconforma: 3[0-9] shown, 0 expected, 0 failed; [0-9]+ conformal tests?, 0 failed\n$"), o.substr(o.size() > 200 ? o.size() - 200 : 0));
+  // the same source again, and on the program of the same sentences in another order: the same text, byte for byte
+  EQS(conforma("space K = KIND\nshow K, nearest 9 to K.beagle, arc(K.Rex, K.Tom)\n"), conforma("space K = KIND\nshow K, nearest 9 to K.beagle, arc(K.Rex, K.Tom)\n"));
+  std::string back;
+  for (size_t i = conforma_text().size(); i-- > 0;) back += conforma_text()[i] + "\n";
+  OK(!is_err(put("kinds", back, "back")));
+  const std::string all = "space K = KIND\nspace E = KIND elliptic\nspace P = PLACE\nshow K, P, nearest 30 to K.beagle, nearest 30 to E.oak, within 3 hops of P.Paris, arc(K.Rex, K.Tom), hop down K.organism 9\n";
+  EQS(conforma(all, nullptr, "back"), conforma(all));
+}
+
+TEST("store: conforma: the layered search goes up through the spheres that hold a value and down into what they hold, nearest first; equals are ordered by name and counted when cut; a search bounded to some layers says whether its answer is exact all the same, or below which distance it is complete") {
+  OK(conforma_store("meaning-conforma-b-"), err());
+  bool ok = false;
+  const std::string o = conforma(
+      "space K = KIND\nshow nearest 5 to K.beagle\nshow nearest 5 to K.beagle hops 1\nshow nearest 3 to K.beagle hops 1\nshow nearest 50 to K.beagle hops 9\n"
+      "show within 2 hops of K.beagle\nshow within 1.5 of K.beagle\nshow within (K.beagle ~ K.dog) of K.beagle\nshow hop up K.beagle 2, hop down K.mammal\n"
+      "show within 0 hops of K.beagle, hop up K.organism, hop down K.Rex\nlet s = nearest 4 to K.cat\nshow count(s), top(s, 1)\n", &ok);
+  OK(ok, o);
+  // beagle: its point Rex, the two kinds it lies in, then everything two layers' worth away (cat and goldfish through pet,
+  // hunting dog too; mammal and poodle through dog; Tom at cat): six equals, two shown, four counted
+  OK(lines(o, "nearest 5 to K.beagle: 5 values\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\n  cat  2.197  2 hops\n  goldfish  2.197  2 hops\n  (4 more as near as the last: among equals the order is by name)"), o);
+  // one layer up only: mammal, beyond it, is as near as the last shown, so the answer is complete below 2.197 and says so
+  OK(lines(o, "nearest 5 to K.beagle hops 1: 5 values, bounded: complete below 2.197\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\n  cat  2.197  2 hops\n  goldfish  2.197  2 hops\n  (3 more as near as the last: among equals the order is by name)"), o);
+  // the three nearest end below what the bound left out: exact, and it says that too
+  OK(lines(o, "nearest 3 to K.beagle hops 1: 3 values, exact: the layers left out hold nothing nearer\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop"), o);
+  // every layer: all 21 other values that share a sphere with beagle, the farthest the oak (through organism)
+  OK(lines(o, "nearest 50 to K.beagle hops 9: 21 values, exact: the layers left out hold nothing nearer") && lines(o, "  whale  4.394  3 hops\n  organism  4.394  4 hops") && lines(o, "  tree  7.690  6 hops\n  daisy  8.789  6 hops\n  oak  8.789  7 hops\nwithin 2 hops of K.beagle: 8 values"), o);
+  OK(lines(o, "within 2 hops of K.beagle: 8 values\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\n  cat  2.197  2 hops\n  goldfish  2.197  2 hops\n  hunting dog  2.197  2 hops\n  mammal  2.197  2 hops\n  poodle  2.197  2 hops"), o);
+  OK(lines(o, "within 1.5 of K.beagle: 3 values\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\nwithin (K.beagle ~ K.dog) of K.beagle: 3 values\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop"), o);
+  OK(lines(o, "hop up K.beagle 2: 3 values\n  dog  1.099  1 hop\n  pet  1.099  1 hop\n  mammal  2.197  2 hops\nhop down K.mammal: 3 values\n  dog  1.099  1 hop\n  cat  2.197  1 hop\n  whale  2.197  1 hop"), o);
+  OK(lines(o, "within 0 hops of K.beagle: 0 values\nhop up K.organism: 0 values\nhop down K.Rex: 0 values\ncount(s) = 4\ntop(s, 1): 1 value\n  Tom  0.000  1 hop"), o);
+}
+
+TEST("store: conforma: in, holds, crosses and apart are read off the containments, each way confirmed by the conformal inner product; a rule is layered dispatch: the arm of the nearest sphere, upward, that holds the value; over a set, each value is decided by an actor") {
+  OK(conforma_store("meaning-conforma-c-"), err());
+  bool ok = false;
+  const std::string o = conforma(
+      "space K = KIND\n"
+      "show K.beagle in K.mammal, K.mammal holds K.beagle, K.pet crosses K.dog, K.fish apart K.dog, K.beagle in K.fish\n"
+      "show meet(K.pet, K.fish), meet(K.Rex, K.dog), meet(K.animal, K.oak), meet(K.dog, K.cat), meet(K.dog, K.dog), meet(K.animal, K.dog)\n"
+      "show K.beagle == K.beagle, K.beagle != K.dog, not (K.beagle in K.fish) and K.beagle in K.pet or false, 2 + 3, 1.5 + 2, (K.beagle ~ K.dog) + (K.dog ~ K.mammal), (K.beagle ~ K.mammal) - 1, (K.beagle ~ K.dog) < 3\n"
+      "rule family on K {\n  in mammal => \"mammal\"\n  in fish => \"fish\"\n  in pet => \"pet\"\n  else => \"other\"\n}\n"
+      "show family(K.beagle), family(K.poodle), family(K.goldfish), family(K.oak), family(K.Rex)\nshow family(hop down K.animal 2)\n"
+      "rule size on K { in animal => layer(it); else => 0 - 1 }\nrule above on K { in mammal => count(size(hop up it 9)); else => 0 }\n"
+      "rule home on K { in dog => it; in mammal => K.mammal; else => K.organism }\nrule gap on K { in mammal => it ~ K.mammal; else => it ~ K.organism }\n"
+      "show size(K.dog), size(K.oak), above(K.beagle), home(K.Rex), home(K.whale), home(K.daisy), gap(K.Rex), gap(K.oak)\n"
+      "show count(family(hop down K.organism 9)), count(hop down K.organism 9)\n"
+      "show layer(K, 2), count(layer(K, 0)), family(layer(K, 1)), top(layer(K, 0), 2), layer(K, 9)\n", &ok);
+  OK(ok, o);
+  OK(lines(o, "K.beagle in K.mammal = true\nK.mammal holds K.beagle = true\nK.pet crosses K.dog = true\nK.fish apart K.dog = true\nK.beagle in K.fish = false"), o);
+  OK(lines(o, "meet(K.pet, K.fish) = cross at goldfish\nmeet(K.Rex, K.dog) = in\nmeet(K.animal, K.oak) = apart\nmeet(K.dog, K.cat) = apart\nmeet(K.dog, K.dog) = same\nmeet(K.animal, K.dog) = holds"), o);
+  OK(lines(o, "K.beagle == K.beagle = true\nK.beagle != K.dog = true\nnot (K.beagle in K.fish) and K.beagle in K.pet or false = true\n2 + 3 = 5\n1.5 + 2 = 3.500000\n(K.beagle ~ K.dog) + (K.dog ~ K.mammal) = 2.197\n(K.beagle ~ K.mammal) - 1 = 1.197\n(K.beagle ~ K.dog) < 3 = true"), o);
+  // beagle lies in pet (one layer up) and in mammal (two): the nearer sphere's arm; a poodle only in mammal; a goldfish in
+  // fish and pet, as near: the name decides; an oak in none: else; Rex, a point at beagle: beagle's
+  OK(lines(o, "family(K.beagle) = pet\nfamily(K.poodle) = mammal\nfamily(K.goldfish) = fish\nfamily(K.oak) = other\nfamily(K.Rex) = pet"), o);
+  OK(lines(o, "family(hop down K.animal 2): 10 values\n  mammal  mammal\n  bird  other\n  fish  fish\n  dog  mammal\n  cat  pet\n  goldfish  fish\n  salmon  fish\n  sparrow  other\n  trout  fish\n  whale  mammal"), o);
+  // an arm gives a number, a value or a distance, and may call another rule over a set
+  OK(lines(o, "size(K.dog) = 1\nsize(K.oak) = -1\nabove(K.beagle) = 5\nhome(K.Rex) = Rex: a point of K; lies in 1, holds 0\nhome(K.whale) = mammal: a sphere of scope 18, layer 2 of K; lies in 1, holds 3\nhome(K.daisy) = organism: a sphere of scope 162, layer 4 of K; lies in 0, holds 2\ngap(K.Rex) = 2.197\ngap(K.oak) = 4.394"), o);
+  OK(lines(o, "count(family(hop down K.organism 9)) = 19\ncount(hop down K.organism 9) = 19"), o);
+  // a layer of the space is a set: the coarse spheres route, the fine ones resolve; a rule decides each of its values
+  OK(lines(o, "layer(K, 2): 2 values\n  mammal\n  plant\ncount(layer(K, 0)) = 13\nfamily(layer(K, 1)): 6 values\n  bird  other\n  dog  mammal\n  fish  fish\n  pet  pet\n  swimmer  other\n  tree  other\ntop(layer(K, 0), 2): 2 values\n  beagle\n  blue whale\nlayer(K, 9): 0 values"), o);
+  OK(re(o, "\nconforma: [0-9]+ shown, 0 expected, 0 failed; [1-9][0-9]* conformal tests, 0 failed\n$"), o.substr(o.size() > 200 ? o.size() - 200 : 0));
+  // a value with no arm and no else stops the run. Over a set (19 values, decided on more than one actor) several values
+  // have none: the problem reported is the first in the set's order (animal, one layer under organism), on every run
+  for (int i = 0; i < 30; i++) {
+    const std::string e = conforma("space K = KIND\nrule m on K { in mammal => \"m\" }\nshow m(K.beagle)\nshow m(hop down K.organism 9)\n", &ok);
+    if (ok || e != "m(K.beagle) = m\nline 4: the rule m has no arm for animal and no else\n") { OK(!ok, e); EQS(e, "m(K.beagle) = m\nline 4: the rule m has no arm for animal and no else\n"); break; }
+  }
+}
+
+TEST("store: conforma: a zoom is a conformal block: its statements see only the value's region, measured by the value's own scope, so an elliptic or a flat distance grows and a hyperbolic one does not; every containment in the frame keeps the cosine of the angle its spheres meet at under the frame's map; a value from outside the frame is an error; an expect that does not hold fails the run") {
+  OK(conforma_store("meaning-conforma-d-"), err());
+  bool ok = false;
+  const std::string o = conforma(
+      "space K = KIND\nspace E = KIND elliptic\nspace F = KIND flat\n"
+      "show K.beagle ~ K.poodle, E.beagle ~ E.poodle, F.beagle ~ F.poodle, omega(K.dog), omega(E.dog), omega(F.dog), K.beagle ~ K.cat\n"
+      "zoom K.mammal { show K.beagle ~ K.poodle, omega(K.dog), count(hop down K.mammal 9), K.beagle ~ K.cat }\n"
+      "zoom E.mammal { show E.beagle ~ E.poodle, omega(E.dog), nearest 3 to E.beagle }\n"
+      "zoom F.mammal { show F.beagle ~ F.poodle, omega(F.dog) }\n"
+      "zoom K.animal {\n  show count(hop down K.animal 9)\n  zoom K.mammal depth 1 {\n    show hop down K.mammal 5, nearest 9 to K.dog\n  }\n  expect K.beagle in K.animal\n}\n"
+      "let s = nearest 2 to K.oak\nzoom K.plant { show s, K.oak ~ K.daisy }\n"
+      "conformal zoom E.mammal {\n  zoom E.dog {\n    show E.beagle ~ E.poodle, omega(E.dog)\n    zoom out E {\n      show E.beagle ~ E.poodle, E.cat ~ E.dog\n"
+      "      zoom out E { show E.beagle ~ E.poodle, E.beagle ~ E.salmon }\n    }\n    show E.beagle ~ E.poodle\n  }\n}\n", &ok);
+  OK(ok, o);
+  // outside: R = 162. beagle and poodle meet in dog (6): 2 ln 3; 4(atan(6/162) - atan(2/162)); 2(6 - 2)/162
+  OK(lines(o, "K.beagle ~ K.poodle = 2.197\nE.beagle ~ E.poodle = 0.098700\nF.beagle ~ F.poodle = 0.049383\nomega(K.dog) = 0.166667\nomega(E.dog) = 0.012329\nomega(F.dog) = 0.006173\nK.beagle ~ K.cat = 2.197"), o);
+  // in mammal's frame (R = 18): the hyperbolic distance and factor are the same numbers; pet is not in the frame, so beagle
+  // and cat meet in mammal there, not in pet
+  OK(lines(o, "zoom K.mammal: 8 values, 3 hops deep, R 162 -> 18, 7 containments, 14 conformal tests, 0 failed\nK.beagle ~ K.poodle = 2.197\nomega(K.dog) = 0.166667\ncount(hop down K.mammal 9) = 7\nK.beagle ~ K.cat = 4.394"), o);
+  // elliptic in the frame: 4(atan(6/18) - atan(2/18)) = 0.844373 (8.6 times the distance outside); 2*18/(18^2 + 6^2) = 0.1
+  OK(lines(o, "zoom E.mammal: 8 values, 3 hops deep, R 162 -> 18, 7 containments, 14 conformal tests, 0 failed\nE.beagle ~ E.poodle = 0.844373\nomega(E.dog) = 0.100000\nnearest 3 to E.beagle: 3 values\n  Rex  0.000000  1 hop\n  dog  0.422187  1 hop\n  poodle  0.844373  2 hops"), o);
+  // flat in the frame: 2(6 - 2)/18 (9 times), 1/18
+  OK(lines(o, "zoom F.mammal: 8 values, 3 hops deep, R 162 -> 18, 7 containments, 14 conformal tests, 0 failed\nF.beagle ~ F.poodle = 0.444444\nomega(F.dog) = 0.055556"), o);
+  // a zoom in a zoom, to one layer: mammal and what lies in it directly
+  OK(lines(o, "zoom K.animal: 15 values, 4 hops deep, R 162 -> 54, 14 containments, 28 conformal tests, 0 failed\ncount(hop down K.animal 9) = 14\nzoom K.mammal depth 1: 4 values, 1 hop deep, R 54 -> 18, 3 containments, 6 conformal tests, 0 failed\nhop down K.mammal 5: 3 values\n  dog  1.099  1 hop\n  cat  2.197  1 hop\n  whale  2.197  1 hop\nnearest 9 to K.dog: 3 values\n  mammal  1.099  1 hop\n  cat  3.296  2 hops\n  whale  3.296  2 hops\nexpect K.beagle in K.animal: ok"), o);
+  // a set made outside is seen in a frame that holds all of it
+  OK(lines(o, "zoom K.plant: 4 values, 2 hops deep, R 162 -> 18, 3 containments, 6 conformal tests, 0 failed\ns: 2 values\n  tree  1.099  1 hop\n  plant  2.197  2 hops\nK.oak ~ K.daisy = 4.394"), o);
+  // `conformal zoom` is the same block. In dog's frame (R = 6) beagle and poodle are 4(atan(1) - atan(2/6)) apart; a zoom out
+  // sees the space as the frame around saw it (R = 18: 0.844373 again, and cat, which dog's frame does not hold); out once more,
+  // the whole space (R = 162: salmon too); when the blocks close, dog's frame again
+  OK(lines(o, "zoom E.mammal: 8 values, 3 hops deep, R 162 -> 18, 7 containments, 14 conformal tests, 0 failed\nzoom E.dog: 4 values, 2 hops deep, R 18 -> 6, 3 containments, 6 conformal tests, 0 failed\n"
+              "E.beagle ~ E.poodle = 1.854590\nomega(E.dog) = 0.166667\nzoom out E: R 6 -> 18\nE.beagle ~ E.poodle = 0.844373\nE.cat ~ E.dog = 2.276777\nzoom out E: R 18 -> 162\n"
+              "E.beagle ~ E.poodle = 0.098700\nE.beagle ~ E.salmon = 1.237622\nE.beagle ~ E.poodle = 1.854590"), o);
+  OK(re(o, "\nconforma: [0-9]+ shown, 1 expected, 0 failed; [0-9]+ conformal tests, 0 failed\n$"), o.substr(o.size() > 200 ? o.size() - 200 : 0));
+  // a value from outside the frame: the run stops there and says where
+  const std::string e = conforma("space K = KIND\nlet d = K.oak\nzoom K.animal {\n  show K.beagle ~ K.dog\n  show d\n}\n", &ok);
+  OK(!ok && lines(e, "K.beagle ~ K.dog = 1.099\nline 5: oak is not in the frame of animal: a zoom's block sees only its region") && e.find("conforma:") == std::string::npos, e);
+  // an expect that does not hold: the run goes on, reports it, and fails
+  const std::string x = conforma("space K = KIND\nexpect K.beagle in K.animal\nexpect K.beagle in K.fish\nexpect K.beagle ~ K.poodle < K.beagle ~ K.whale\n", &ok);
+  OK(!ok && lines(x, "expect K.beagle in K.animal: ok\nexpect K.beagle in K.fish: FAILED (line 3)\nexpect K.beagle ~ K.poodle < K.beagle ~ K.whale: ok\nconforma: 0 shown, 3 expected, 1 failed; 3 conformal tests, 0 failed"), x);
+}
+
+TEST("store: conforma: a source is checked before anything runs: values, sets and distances of two declared spaces do not mix (two curvatures of one engine space are two spaces), a rule decides values of its own space and gives one kind of answer, names must be in the program and in the space; every problem is reported with its line and nothing is shown") {
+  OK(conforma_store("meaning-conforma-e-"), err());
+  bool ok = true;
+  const std::string o = conforma(
+      "space K = KIND\nspace P = PLACE\nspace Q = SOMEWHERE round\nshow K.dog ~ P.Paris\nshow K.dog == P.France\nshow (K.beagle ~ K.dog) + (P.Paris ~ P.France)\n"
+      "show within (P.Paris ~ P.France) of K.dog\nrule r on K { in mammal => \"m\"; else => 3 }\nshow r(P.Paris)\nshow K.unicorn\nshow it\nlet K = 3\n"
+      "show nearest K.dog to 3\nexpect 5\nspace E = KIND elliptic\nshow K.dog ~ E.dog, (K.beagle ~ K.dog) < (E.beagle ~ E.dog)\nshow P.dog\nshow count(K.dog), top(K.dog, 2), layer(nearest 2 to K.dog)\nshow K.dog in 3, nosuch(K.dog), zed\n", &ok);
+  OK(!ok, o);
+  EQS(o,
+     "line 3: a space is KIND, PLACE or NAME (the engine's three), not SOMEWHERE\n"
+     "line 3: a space's curvature is hyperbolic, elliptic or flat, not round\n"
+     "line 4: ~ needs one space: the first is of K (KIND, hyperbolic), the second of P (PLACE, hyperbolic)\n"
+     "line 5: a value of K (KIND, hyperbolic) and a value of P (PLACE, hyperbolic) are not compared: they live in different spaces\n"
+     "line 6: distances of K (KIND, hyperbolic) and of P (PLACE, hyperbolic) do not add: each space measures in its own way\n"
+     "line 7: within a distance of P (PLACE, hyperbolic) of a value of K (KIND, hyperbolic): one space's distance does not measure another\n"
+     "line 8: the arms of r give a string and a whole number: a rule gives one kind of answer\n"
+     "line 9: the rule r is on K (KIND, hyperbolic): it cannot decide a value of P (PLACE, hyperbolic)\n"
+     "line 10: the program holds no entity named unicorn\n"
+     "line 11: `it` is the value a rule is deciding: it has a meaning only in a rule's arm\n"
+     "line 12: K is declared already\n"
+     "line 13: nearest N: N is a whole number, not a value\n"
+     "line 13: nearest N to a value, not to a whole number\n"
+     "line 14: expect needs true or false, not a whole number\n"
+     "line 16: ~ needs one space: the first is of K (KIND, hyperbolic), the second of E (KIND, elliptic)\n"
+     "line 16: distances of K (KIND, hyperbolic) and of E (KIND, elliptic) do not compare: each space measures in its own way\n"
+     "line 17: dog has no sphere and no point in P (PLACE, hyperbolic)\n"
+     "line 18: count of a set or a list, not of a value\n"
+     "line 18: top(S, N): S is a set, not a value\n"
+     "line 18: layer of a value, not of a set\n"
+     "line 19: in needs two values: it has a value and a whole number\n"
+     "line 19: nosuch is not a function of Conforma's and not a declared rule\n"
+     "line 19: zed is not declared\n");
+  // form: what is not a statement, an unclosed block, a character that is not the language's
+  const std::string f = conforma("space K = KIND\nshow K.dog @ 2\nfoo bar\nzoom K.dog {\n  show K.dog\n", &ok);
+  OK(!ok && lines(f, "line 2: a character that is not Conforma's: @") && lines(f, "line 3: a statement begins with space, let, show, expect, rule, zoom or conformal") && f.find("the zoom's block is not closed") != std::string::npos && f.find("dog:") == std::string::npos, f);
+  // a zoom out where the space is not zoomed in (also: zoomed out of already) is found before anything runs
+  const std::string z = conforma("space K = KIND\nzoom out K { show K.dog }\nzoom K.dog { zoom out K { zoom out K { show K.dog } } }\n", &ok);
+  OK(!ok, z);
+  EQS(z, "line 2: K is not zoomed in here: there is nothing to zoom out of\nline 3: K is not zoomed in here: there is nothing to zoom out of\n");
+  const std::string cz = conforma("space K = KIND\nconformal K.dog { }\nshow K.dog\n", &ok);
+  OK(!ok, cz);
+  EQS(cz, "line 2: conformal zoom VALUE { ... }: `zoom` is missing\n");
+  // an empty source runs and shows nothing
+  const std::string n = conforma("# nothing\n", &ok);
+  OK(ok, n);
+  EQS(n, "conforma: 0 shown, 0 expected, 0 failed; 0 conformal tests, 0 failed\n");
+  // a branch with no program
+  { On on("none"); OK(store_conforma("space K = KIND\n") == nullptr && !err().empty(), err()); }
+}
+
+TEST("store: conforma: a point's containment stands only at an end of a way: what a thing's own sphere holds does not lie where the thing's point lies, and the walk derives nothing there either; a point in a sphere in a sphere does lie in both") {
+  OK(open(tmp("meaning-conforma-g-")), err());
+  OK(!is_err(put("places", "Iron is found in hemoglobin. Hemoglobin is found in blood. Marie Curie was born in Warsaw. Warsaw is located in Poland. Poland is located in Europe.\n"
+                           "The Louvre is located in Paris. Paris is located in France. Mona Lisa is found in the Louvre.\n")));
+  bool ok = false;
+  const std::string o = conforma(
+      "space P = PLACE\n"
+      "show P.iron in P.hemoglobin, P.hemoglobin in P.blood, P.iron in P.blood, P.iron ~ P.blood, arc(P.iron, P.blood), meet(P.blood, P.hemoglobin)\n"
+      "show hop up P.iron 5, hop down P.blood 5, nearest 9 to P.blood, nearest 9 to P.hemoglobin, nearest 9 to P.iron\n"
+      "show P.\"Mona Lisa\" in P.France, hop up P.\"Mona Lisa\" 5, arc(P.\"Mona Lisa\", P.Paris)\n"
+      "zoom P.blood { show hop down P.blood 5 }\n", &ok);
+  OK(ok, o);
+  // iron's point lies in hemoglobin's sphere, hemoglobin's point in blood's: two containments that do not add up to a third
+  OK(lines(o, "P.iron in P.hemoglobin = true\nP.hemoglobin in P.blood = true\nP.iron in P.blood = false\nP.iron ~ P.blood = none\narc(P.iron, P.blood) = none: no sphere of P holds both\nmeet(P.blood, P.hemoglobin) = holds"), o);
+  OK(lines(o, "hop up P.iron 5: 1 value\n  hemoglobin  0.000  1 hop\nhop down P.blood 5: 1 value\n  hemoglobin  0.000  1 hop\nnearest 9 to P.blood: 1 value\n  hemoglobin  0.000  1 hop\n"
+              "nearest 9 to P.hemoglobin: 2 values\n  blood  0.000  1 hop\n  iron  0.000  1 hop\nnearest 9 to P.iron: 1 value\n  hemoglobin  0.000  1 hop"), o);
+  // Mona Lisa's point lies in the Louvre's sphere, and that sphere in Paris's and France's: it lies in each
+  OK(lines(o, "P.\"Mona Lisa\" in P.France = true\nhop up P.\"Mona Lisa\" 5: 3 values\n  Louvre  0.000  1 hop\n  Paris  1.099  2 hops\n  France  2.197  3 hops\n"
+              "arc(P.\"Mona Lisa\", P.Paris) = 1.099 over 2 hops, through Paris\n  up to Louvre  0.000  Mona Lisa found_in Louvre\n  up to Paris  1.099  Louvre located_in Paris"), o);
+  // a frame holds what lies in its value: hemoglobin (its point), not what hemoglobin's own sphere holds
+  OK(lines(o, "zoom P.blood: 2 values, 1 hop deep, R 18 -> 2, 1 containment, 2 conformal tests, 0 failed\nhop down P.blood 5: 1 value\n  hemoglobin  0.000  1 hop"), o);
+  // the walk reads the same off the geometry: no iron found in blood, and Mona Lisa found in France
+  const std::string ai = out(store_ask("iron", 50)), am = out(store_ask("Mona Lisa", 50));
+  OK(ai.find("iron found_in hemoglobin") != std::string::npos && ai.find("iron found_in blood") == std::string::npos, ai);
+  OK(am.find("Mona Lisa found_in France") != std::string::npos, am);
+}
+
+TEST("store: conforma: a zoom's conformal tests and a rule over a set run on the actor kernels, each value in a slot of its own: on a frame of 202 values the counts are exact, and the text is the same with every chunk on the caller and run after run") {
+  OK(open(tmp("meaning-conforma-h-")), err());
+  std::string text;
+  for (const char* a : {"red", "green", "blue", "brass", "steel", "wooden", "paper", "glass", "copper", "silver"}) {
+    for (const char* n : {"lamp", "clock", "kettle", "ladder", "hammer", "basket", "bottle", "anchor", "candle", "mirror", "bucket", "saddle", "wagon", "barrel", "ribbon", "needle", "pillow", "carpet", "helmet", "lantern"})
+      text += std::string("A ") + a + " " + n + " is a gadget. ";
+    text += "\n";
+  }
+  text += "A gadget is a machine.\n";
+  OK(!is_err(put("gadgets", text)));
+  const std::string src =
+      "space K = KIND\nspace E = KIND elliptic\nshow K\nzoom K.gadget { show count(layer(K, 0)) }\n"
+      "zoom E.machine { show count(hop down E.machine 9), E.\"red lamp\" ~ E.\"silver lantern\" }\n"
+      "rule r on K { in gadget => layer(it); else => 9 }\nshow count(r(hop down K.machine 9)), r(top(layer(K, 0), 3)), r(K.machine)\n";
+  bool ok = false;
+  const std::string o = conforma(src, &ok);
+  OK(ok, o);
+  // 200 kinds in gadget, gadget in machine: every containment of each frame counted once and tested twice
+  EQS(o, "K = KIND, hyperbolic: 202 spheres, 0 certain points, 201 containments, largest scope R = 18, scale factor 1/\xCF\x81, distances in nat\n  layer 0: 200 spheres\n  layer 1: 1 sphere\n  layer 2: 1 sphere\n"
+         "zoom K.gadget: 201 values, 1 hop deep, R 18 -> 6, 200 containments, 400 conformal tests, 0 failed\ncount(layer(K, 0)) = 200\n"
+         "zoom E.machine: 202 values, 2 hops deep, R 18 -> 18, 201 containments, 402 conformal tests, 0 failed\ncount(hop down E.machine 9) = 201\nE.\"red lamp\" ~ E.\"silver lantern\" = 0.844373\n"
+         "count(r(hop down K.machine 9)) = 201\nr(top(layer(K, 0), 3)): 3 values\n  blue anchor  0\n  blue barrel  0\n  blue basket  0\nr(K.machine) = 9\n"
+         "conforma: 7 shown, 0 expected, 0 failed; 802 conformal tests, 0 failed\n");
+  actor::inline_only() = true;
+  const std::string alone = conforma(src);
+  actor::inline_only() = false;
+  EQS(alone, o);
+  for (int i = 0; i < 50; i++) {
+    const std::string again = conforma(src);
+    if (again != o) { EQS(again, o); break; }
+  }
+}
+
+TEST("store: meaning-cli conforma: a source run on the branch's program or on a program file; exit 1 when a check or an expect fails; --check reads the source alone") {
+  const std::string d = tmp("meaning-cli-conforma-"), txt = d + "-t.txt", prog = d + "-p.synprog", good = d + "-good.cfm", bad = d + "-bad.cfm", fail = d + "-fail.cfm";
+  std::string text;
+  for (auto& l : conforma_text()) text += l + "\n";
+  write_file(txt, text);
+  write_file(good, "space K = KIND\nshow K.beagle ~ K.poodle, nearest 3 to K.beagle\nexpect K.beagle in K.animal\n");
+  write_file(bad, "space K = KIND\nspace P = PLACE\nshow K.dog ~ P.Paris\n");
+  write_file(fail, "space K = KIND\nexpect K.beagle in K.fish\n");
+  EQN(cli_({"--repo", d, "put", "kinds", txt}).rc, 0);
+  const std::string want = "K.beagle ~ K.poodle = 2.197\nnearest 3 to K.beagle: 3 values\n  Rex  0.000  1 hop\n  dog  1.099  1 hop\n  pet  1.099  1 hop\nexpect K.beagle in K.animal: ok\nconforma: 2 shown, 1 expected, 0 failed; 3 conformal tests, 0 failed\n";
+  Cli c = cli_({"--repo", d, "conforma", good});
+  EQN(c.rc, 0, c.err + c.out);
+  EQS(c.out, want);
+  c = cli_({"--repo", d, "conforma", "-"}, "space K = KIND\nshow K.beagle ~ K.poodle, nearest 3 to K.beagle\nexpect K.beagle in K.animal\n");  // stdin
+  EQN(c.rc, 0, c.err + c.out);
+  EQS(c.out, want);
+  c = cli_({"--repo", d, "conforma", bad});
+  EQN(c.rc, 1, c.out);
+  EQS(c.out, "line 3: ~ needs one space: the first is of K (KIND, hyperbolic), the second of P (PLACE, hyperbolic)\n");
+  c = cli_({"--repo", d, "conforma", fail});
+  EQN(c.rc, 1, c.out);
+  OK(c.out.find("expect K.beagle in K.fish: FAILED (line 2)\n") != std::string::npos, c.out);
+  // on a program file, no store
+  EQN(cli_({"sketch", "build", "--out", prog, txt}).rc, 0);
+  c = cli_({"sketch", "conforma", prog, good});
+  EQN(c.rc, 0, c.err + c.out);
+  EQS(c.out, want);
+  EQN(cli_({"sketch", "conforma", prog, fail}).rc, 1);
+  // the source alone: its form, types and spaces (names are not looked up: there is no program)
+  c = cli_({"sketch", "conforma", "--check", good});
+  EQN(c.rc, 0, c.err + c.out);
+  EQS(c.out, "ok\n");
+  c = cli_({"sketch", "conforma", "--check", bad});
+  EQN(c.rc, 1, c.out);
+  EQS(c.out, "line 3: ~ needs one space: the first is of K (KIND, hyperbolic), the second of P (PLACE, hyperbolic)\n");
+  EQN(cli_({"sketch", "conforma", prog, d + "-none.cfm"}).rc, 1);
+}
+
 TEST("store: meaning-cli sketch: build, show, verify and merge on program files, no store (no locate: a program holds no place in the text)") {
   const std::string d = tmp("meaning-sk-"), f = d + "/a.txt", p = d + "/a.synprog", q = d + "/b.synprog", m = d + "/m.synprog";
   write_file(f, all_text());

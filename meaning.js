@@ -193,6 +193,8 @@ export async function loadMeaning(opts = {}) {
       // Reading it: each loads the program (once per version) and runs it.
       ask: (name, { limit = 20 } = {}) => on(branch, () => withStr(name, p => json(text(M._store_ask(p, limit))))),
       path: (a, b) => on(branch, () => withStr(a, p => withStr(b, q => json(text(M._store_path(p, q)))))),
+      // A Conforma source run on the program (src/conforma.cpp): { ok, text }.
+      conforma: src => on(branch, () => withStr(src, p => { const o = text(M._store_conforma(p)); if (o === null) throw new Error(text(M._store_error())); return { ok: !!M._store_conforma_ok(), text: o }; })),
       // The reasoner run on the program's knowledge (expanded from its typed statements): run(op, arg, refs) for an op that
       // reads (conflicts, supersessions, impact.report, audit, select, ask, ...); refs: document names it may show.
       run: (op, arg = '', { refs = [] } = {}) => on(branch, () => withStr(op, o => withStr(arg, a => withStr(refs.join('\n'), r => json(text(M._store_run(o, a, r))))))),

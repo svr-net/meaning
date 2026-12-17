@@ -42,6 +42,9 @@
 //     sketch build --out FILE [--from FILE] [--sign KEY] [--ratio N] [--track-max N] [--rows] [--max-segment N] [--batch N]
 //                  [FILE...|-] | sketch show|verify|disasm FILE | sketch ask FILE NAME [--limit N] | sketch path FILE A B
 //     sketch impact FILE NAME | sketch findings FILE | sketch entities FILE [N] | sketch merge OUT A B
+//     sketch conforma FILE SCRIPT     a Conforma source (docs/conforma.md) run on the program: spaces, distances, layered
+//                              search, region dispatch, conformal blocks; exit 1 when a check or an expect fails
+//     sketch conforma --check SCRIPT  the source checked alone (form, types, spaces), no program read
 //     sketch run FILE OP [ARG...] [--ref REF]...
 //   The session reasoner (the --doc sources, in memory):
 //     reason OP [ARG...]       any reasoner op (as reason(op, ...args) on the page)
@@ -64,12 +67,14 @@ const char* kUsage =
     "usage: meaning-cli [--repo DIR] [--branch NAME] [--key FILE] [--trust KEYS] [--doc FILE]... [--workspace NAME] COMMAND [ARGS]\n"
     "store:    put REF [FILE] | ingest [--rows] [--ref R] [--commit-bytes N] [--max-segment N] [--batch N] [--ratio N] [--track-max N] [FILE...|-]\n"
     "          info | verify | ask NAME [--limit N] | path A B | impact NAME [HOPS] | findings | entities [N] | disasm\n"
+    "          conforma SCRIPT|-\n"
     "          run OP [ARG...] [--ref REF]...\n"
     "          export [FILE] | import [FILE] | keygen [FILE]\n"
     "          branches | branch NAME [FROM] | delete-branch NAME | merge NAME\n"
     "files:    sketch build --out FILE [--from FILE] [--sign KEY] [--ratio N] [--track-max N] [--rows] [--max-segment N] [--batch N] [FILE...|-]\n"
     "          sketch show FILE | sketch verify FILE | sketch disasm FILE | sketch ask FILE NAME [--limit N] | sketch path FILE A B\n"
     "          sketch impact FILE NAME | sketch findings FILE | sketch entities FILE [N] | sketch merge OUT A B\n"
+    "          sketch conforma FILE SCRIPT | sketch conforma --check SCRIPT\n"
     "          sketch run FILE OP [ARG...] [--ref REF]...\n"
     "session:  reason OP [ARG...] | qpu SPEC | qpu-bench\n"
     "          syn compile FILE | syn check [--ref REF] [--source REF=FILE]... [--strategies] FILE | syn templates | syn terms FILE | syn emit FILE [OUT] | syn schema | syn lsp\n"
@@ -505,6 +510,18 @@ int sketch(const std::vector<std::string>& a, std::string& out, std::string& err
     return 0;
   }
   if (sub == "path" && a.size() == 4) { if (!load(a[1], p)) return 1; out = sk::path(p, a[2], a[3]) + "\n"; return 0; }
+  if (sub == "conforma" && a.size() == 3) {  // conforma PROGRAM SCRIPT: a Conforma source (src/conforma.cpp) run on the program
+    std::string src;
+    if (!read_file(a[2], src)) { err = "cannot read " + a[2]; return 1; }
+    if (a[1] == "--check") {  // conforma --check SCRIPT: the source's own checks (form, types, spaces), no program read
+      out = cfm::check(nullptr, src);
+      if (!out.empty()) return 1;
+      out = "ok\n";
+      return 0;
+    }
+    if (!load(a[1], p)) return 1;
+    return cfm::run(p, src, out) ? 0 : 1;
+  }
   if (sub == "impact" && a.size() == 3) { if (!load(a[1], p)) return 1; out = run_program(p, "impact.report", a[2] + "\t5", "") + "\n"; return 0; }
   if (sub == "findings" && a.size() == 2) {
     if (!load(a[1], p)) return 1;
@@ -945,6 +962,13 @@ int run(std::vector<std::string> args, const std::function<std::string()>& input
   }
   if (cmd == "ask" && (a.size() == 1 || (a.size() == 3 && a[1] == "--limit"))) return give(store_ask(a[0].c_str(), a.size() == 3 ? atoi(a[2].c_str()) : 20));
   if (cmd == "path" && need(2, 2)) return give(store_path(a[0].c_str(), a[1].c_str()));
+  if (cmd == "conforma" && need(1, 1)) {  // conforma SCRIPT: a Conforma source run on the branch's program; exit 1 when it fails
+    std::string src;
+    if (a[0] == "-") src = input();
+    else if (!read_file(a[0], src)) { err = "cannot read " + a[0]; return 1; }
+    if (give(store_conforma(src.c_str()))) return 1;
+    return store_conforma_ok() ? 0 : 1;
+  }
   if (cmd == "impact" && need(1, 2)) return give(store_impact(a[0].c_str(), a.size() == 2 ? atoi(a[1].c_str()) : 5));
   if (cmd == "findings" && need(0, 0)) return give(store_findings());
   if (cmd == "run" && a.size() >= 1) {  // run OP [ARG...] [--ref REF]...: the reasoner on the branch's program

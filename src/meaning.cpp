@@ -2037,6 +2037,7 @@ std::string analyze_impl(const std::string& raw, const std::string& source_ref) 
 #include "stream.cpp"
 #include "image.cpp"
 #include "sketch.cpp"
+#include "conforma.cpp"
 
 extern "C" {
 static std::string g_out;

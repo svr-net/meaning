@@ -450,6 +450,18 @@ const char* store_path(const char* a, const char* b) {
   const sk::Program* p = program();
   return p ? ret(sk::path(*p, a ? a : "", b ? b : "")) : fail(no_program());
 }
+// A Conforma source (src/conforma.cpp) run on the branch's program: what it shows, as text, or its problems, one a line.
+// store_conforma_ok(): whether the last one ran with no problem and every expect held.
+static bool g_conforma_ok = false;
+const char* store_conforma(const char* src) {
+  g_conforma_ok = false;
+  const sk::Program* p = program();
+  if (!p) return fail(no_program());
+  std::string o;
+  g_conforma_ok = cfm::run(*p, src ? src : "", o);
+  return ret(o);
+}
+int store_conforma_ok() { return g_conforma_ok ? 1 : 0; }
 // The reasoner run on the branch's program: op (one that reads, read_op) with its argument, refs the document names the
 // caller knows (one per line; "" none). The answer is the reasoner's, each statement shown as its typed line.
 const char* store_run(const char* op, const char* arg, const char* refs) {
