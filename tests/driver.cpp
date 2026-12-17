@@ -559,7 +559,12 @@ std::string page_test(Browser& br, const std::string& url) {
              {"Whales are classified as mammals.", "whale is_a mammal"}, {"Whales may be the largest animals.", "whale is_a animal (may)"},
              {"A tomato is not a vegetable but a fruit.", "tomato not is_a vegetable"}, {"Pneumonia is not a single disease.", ""}, {"The city was an important trading centre.", ""},
              {"Large dogs are animals.", ""}, {"Pasteur's father was a tanner.", ""}, {"Knowledge is power.", ""}, {"A school, he argued, was a civilization in microcosm.", ""},
-             {"Cities are essentially voids.", ""}, {"A habit is a second nature.", ""}, {"Twigs are used as toothbrushes.", ""}, {"A civilization will be a culture in the end.", ""}})
+             {"Cities are essentially voids.", ""}, {"A habit is a second nature.", ""}, {"Twigs are used as toothbrushes.", ""}, {"A civilization will be a culture in the end.", ""},
+             // 3.9: lists (each item among the kind, never is_a), a sentence's parts at ";", a connective stepped over, and no list of a slot
+             {"Cities such as Paris and Lyon are old.", "Lyon member_of city; Paris member_of city"},
+             {"Cereals, including wheat and maize, are grasses.", "cereal is_a grass; maize member_of cereal; wheat member_of cereal"},
+             {"Marie Curie was born in Warsaw; she discovered polonium.", "Marie Curie born_in Warsaw; Marie Curie discovered polonium"},
+             {"However, a tomato is a fruit.", "tomato is_a fruit"}, {"Things such as forks and knives were found.", ""}})
       if (gates(sentence) != want) fail("\"" + sentence + "\" gives \"" + gates(sentence) + "\", expected \"" + want + "\"");
     if (s.a.size() != (size_t)page.count("#sents tr")) fail("#sents: " + std::to_string(page.count("#sents tr")) + " rows for " + std::to_string(s.a.size()) + " sentences");
     printf("# sentences: %zu read alone, each gives the gates expected (figures, unnamed things and some of a kind none)\n", s.a.size());

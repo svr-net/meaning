@@ -2756,11 +2756,22 @@ class Sketch {
       std::unordered_set<uint32_t> flat_end;
       for (const Geo::In& g : gs)
         if (g.fl == 1 && g.rel == isa && g.kind_x && g.kind_y) { flat_end.insert(g.x); flat_end.insert(g.y); }
+      // and a gate a denial of a relation reads through stays: its object an end of one (run_program's relation denials: a
+      // certain "S not R O", R not is_a). The denial is read down its ends' spheres, each space by itself: "dogs do not eat
+      // chocolate" is set against "beagles eat chocolate" where the beagle lies in the dog's sphere. Left to the names beside
+      // "a beagle is a hunting dog", the beagle would lie in the hunting dog's sphere in the space of kinds and the hunting dog
+      // in the dog's in the space of names, in neither space in the dog's: the conflict would not be read.
+      std::unordered_set<uint32_t> rden_end;
+      for (size_t j = 0; j < fs.size(); j++) {
+        if (at[j] == UINT32_MAX) continue;
+        const Rl& rl = sts[j].r[0];
+        if ((gs[at[j]].fl & 3) == 1 && !(rl.pred & 1) && (rl.pred >> 1) != isa && rl.s != rl.o) { rden_end.insert(rl.s); rden_end.insert(rl.o); }
+      }
       for (size_t j = 0; j < fs.size(); j++) {
         if (at[j] == UINT32_MAX) continue;
         const Geo::In& g = gs[at[j]];
         if (g.fl || g.rel != isa || g.x == g.y || flagged.count(ends(isa, g.x, g.y)) || denied.count((uint64_t)g.x << 32 | g.y) || above.count(g.y) ||
-            flat_end.count(g.y))
+            flat_end.count(g.y) || rden_end.count(g.y))
           continue;
         bool by = ch.reaches(g.x, g.y);
         if (!by) {

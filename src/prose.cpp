@@ -180,7 +180,7 @@ const VerbSpec kVerbs[] = {
     {"encompass", "", "", R_HAS_PART, ""},        {"surround", "", "", R_NONE, ""},         {"kill", "", "", R_DEFEATED, ""},
     {"destroy", "", "", R_DEFEATED, ""},          {"capture", "", "", R_DEFEATED, ""},      {"invade", "", "", R_DEFEATED, ""},
     {"digest", "", "", R_NONE, ""},               {"cross", "", "", R_NONE, ""},            {"discover", "", "", R_DISCOVERED, ""},
-    {"identify", "", "", R_DISCOVERED, ""},       {"describe", "", "", R_NONE, ""},         {"define", "", "", R_NONE, "as:is_a"},
+    {"identify", "", "", R_NONE, ""},       {"describe", "", "", R_NONE, ""},         {"define", "", "", R_NONE, "as:is_a"},
     {"consider", "", "", R_NONE, ""},             {"regard", "", "", R_NONE, "as:is_a"},    {"classify", "", "", R_NONE, "as:is_a"},
     {"represent", "", "", R_NONE, ""},            {"own", "", "", R_OWNS, ""},          
                {"destroy", "", "", R_DEFEATED, ""},      {"damage", "", "", R_AFFECTS, ""},
@@ -556,30 +556,59 @@ std::vector<Sent> sentences(const std::string& s) {
 }
 
 // ---------------------------------------------------------------- names
+// (made before main: a function-local static is guarded by a lock the first time it is read)
+const std::unordered_map<std::string, const char*> kIrregularPlurals = {
+    {"children", "child"}, {"men", "man"}, {"women", "woman"}, {"teeth", "tooth"}, {"feet", "foot"}, {"mice", "mouse"},
+    {"geese", "goose"}, {"people", "person"}, {"leaves", "leaf"}, {"lives", "life"}, {"wolves", "wolf"}, {"knives", "knife"},
+    {"wives", "wife"}, {"halves", "half"}, {"shelves", "shelf"}, {"calves", "calf"}, {"hooves", "hoof"}, {"loaves", "loaf"},
+    {"thieves", "thief"}, {"selves", "self"}, {"elves", "elf"}, {"scarves", "scarf"}, {"criteria", "criterion"},
+    {"phenomena", "phenomenon"}, {"bacteria", "bacterium"}, {"fungi", "fungus"}, {"nuclei", "nucleus"}, {"cacti", "cactus"},
+    {"stimuli", "stimulus"}, {"alumni", "alumnus"}, {"radii", "radius"}, {"foci", "focus"}, {"syllabi", "syllabus"},
+    {"larvae", "larva"}, {"algae", "alga"}, {"vertebrae", "vertebra"}, {"formulae", "formula"}, {"antennae", "antenna"},
+    {"indices", "index"}, {"matrices", "matrix"}, {"appendices", "appendix"}, {"vertices", "vertex"}, {"strata", "stratum"},
+    {"spectra", "spectrum"}, {"genera", "genus"}, {"taxa", "taxon"}, {"oxen", "ox"}, {"dice", "die"},
+    // -uses, -ases, -oses, -yses, -eses, -ises: the singular ends in -us, -as, -is
+    {"viruses", "virus"}, {"buses", "bus"}, {"bonuses", "bonus"}, {"campuses", "campus"}, {"censuses", "census"},
+    {"statuses", "status"}, {"choruses", "chorus"}, {"sinuses", "sinus"}, {"fetuses", "fetus"}, {"geniuses", "genius"},
+    {"octopuses", "octopus"}, {"cactuses", "cactus"}, {"circuses", "circus"}, {"walruses", "walrus"}, {"lotuses", "lotus"},
+    {"surpluses", "surplus"}, {"funguses", "fungus"}, {"apparatuses", "apparatus"}, {"gases", "gas"}, {"biases", "bias"}, {"atlases", "atlas"},
+    {"canvases", "canvas"}, {"aliases", "alias"}, {"lenses", "lens"}, {"analyses", "analysis"}, {"diagnoses", "diagnosis"},
+    {"prognoses", "prognosis"}, {"hypotheses", "hypothesis"}, {"theses", "thesis"}, {"syntheses", "synthesis"},
+    {"crises", "crisis"}, {"oases", "oasis"}, {"neuroses", "neurosis"}, {"psychoses", "psychosis"},
+    {"parentheses", "parenthesis"}, {"emphases", "emphasis"}, {"axes", "axis"},
+    // -oes
+    {"heroes", "hero"}, {"potatoes", "potato"}, {"tomatoes", "tomato"}, {"echoes", "echo"}, {"volcanoes", "volcano"},
+    {"mosquitoes", "mosquito"}, {"tornadoes", "tornado"}, {"torpedoes", "torpedo"}, {"vetoes", "veto"}, {"cargoes", "cargo"},
+    {"embargoes", "embargo"}, {"mangoes", "mango"}, {"buffaloes", "buffalo"}, {"dominoes", "domino"},
+    // -ies of a word in -ie
+    {"movies", "movie"}, {"cookies", "cookie"}, {"calories", "calorie"}, {"zombies", "zombie"}, {"prairies", "prairie"},
+    {"rookies", "rookie"}, {"ties", "tie"}, {"pies", "pie"}, {"lies", "lie"}, {"dies", "die"},
+    // -zes of a word in -z
+    {"kolkhozes", "kolkhoz"}, {"sovkhozes", "sovkhoz"}, {"waltzes", "waltz"}, {"topazes", "topaz"},
+    // -ches of a word in -che
+    {"aches", "ache"}, {"headaches", "headache"}, {"toothaches", "toothache"}, {"stomachaches", "stomachache"}, {"backaches", "backache"},
+    {"earaches", "earache"}, {"heartaches", "heartache"}, {"caches", "cache"}, {"niches", "niche"}, {"avalanches", "avalanche"},
+    {"moustaches", "moustache"}, {"mustaches", "mustache"}, {"psyches", "psyche"}, {"quiches", "quiche"}};
+const std::unordered_set<std::string> kNoPluralWords = {
+    "species", "series", "news", "means", "physics", "mathematics", "economics", "politics", "genetics", "ethics", "electronics",
+    "linguistics", "statistics", "athletics", "gymnastics", "diabetes", "measles", "mumps", "rabies", "herpes", "analysis", "basis",
+    "crisis", "thesis", "hypothesis", "diagnosis", "synthesis", "photosynthesis", "osmosis", "mitosis", "meiosis", "tuberculosis",
+    "status", "virus", "bus", "gas", "bias", "atlas", "canvas", "census", "corpus", "focus", "genus", "bonus", "campus", "chaos",
+    "cosmos", "ethos", "glass", "class", "grass", "mass", "process", "success", "access", "address", "business", "illness",
+    "stress", "loss", "boss", "moss", "cross", "dress", "press", "progress", "congress", "is", "this", "its", "was", "has",
+    "always", "perhaps", "whereas", "towards", "afterwards", "alias", "iris", "pelvis", "tennis", "lens", "us", "plus", "minus",
+    "versus", "previous", "various", "famous", "serious", "clothes", "goods", "headquarters", "scissors",
+    "trousers", "jeans", "outskirts", "surroundings", "belongings"};
 std::string singular(const std::string& w) {
-  static const char* const irr[][2] = {{"children", "child"}, {"men", "man"}, {"women", "woman"}, {"teeth", "tooth"}, {"feet", "foot"},
-                                       {"mice", "mouse"}, {"geese", "goose"}, {"people", "person"}, {"leaves", "leaf"}, {"lives", "life"},
-                                       {"wolves", "wolf"}, {"knives", "knife"}, {"wives", "wife"}, {"halves", "half"}, {"shelves", "shelf"},
-                                       {"criteria", "criterion"}, {"phenomena", "phenomenon"}, {"bacteria", "bacterium"}, {"fungi", "fungus"},
-                                       {"nuclei", "nucleus"}, {"cacti", "cactus"}, {"larvae", "larva"}, {"algae", "alga"}, {"indices", "index"},
-                                       {"matrices", "matrix"}, {"oxen", "ox"}, {"dice", "die"}};
-  for (auto& p : irr) if (w == p[0]) return p[1];
+  const auto ir = kIrregularPlurals.find(w);
+  if (ir != kIrregularPlurals.end()) return ir->second;
   const size_t n = w.size();
   if (n <= 3) return w;
-  static const char* const keep[] = {"species", "series", "news", "means", "physics", "mathematics", "economics", "politics",
-                                     "genetics", "ethics", "electronics", "linguistics", "statistics", "athletics", "gymnastics",
-                                     "diabetes", "measles", "mumps", "rabies", "herpes", "analysis", "basis", "crisis", "thesis",
-                                     "hypothesis", "diagnosis", "synthesis", "photosynthesis", "osmosis", "mitosis", "meiosis",
-                                     "tuberculosis", "status", "virus", "bus", "gas", "bias", "atlas", "canvas", "census", "corpus",
-                                     "focus", "genus", "bonus", "campus", "chaos", "cosmos", "ethos", "glass", "class", "grass",
-                                     "mass", "process", "success", "access", "address", "business", "illness", "stress", "loss",
-                                     "boss", "moss", "cross", "dress", "press", "progress", "congress", "is", "this", "its", "was",
-                                     "has", "always", "perhaps", "whereas", "towards", "afterwards", "alias", "iris", "pelvis",
-                                     "tennis", "lens", "us", "plus", "minus", "versus", "previous", "various", "famous", "serious"};
-  for (auto k : keep) if (w == k) return w;
+  if (kNoPluralWords.count(w)) return w;
   if (n > 3 && w.compare(n - 3, 3, "ies") == 0) return w.substr(0, n - 3) + "y";
   if (n > 4 && (w.compare(n - 4, 4, "ches") == 0 || w.compare(n - 4, 4, "shes") == 0 || w.compare(n - 4, 4, "sses") == 0 ||
-                w.compare(n - 4, 4, "xes") == 0 || w.compare(n - 3, 3, "zes") == 0)) return w.substr(0, n - 2);
+                w.compare(n - 4, 4, "xes") == 0)) return w.substr(0, n - 2);
+  if (n > 4 && w.compare(n - 4, 4, "zzes") == 0) return w.substr(0, n - 3);  // "quizzes"; "sizes", "prizes" lose only the s
   if (w.compare(n - 3, 3, "xes") == 0) return w.substr(0, n - 2);
   if (w.back() == 's' && w[n - 2] != 's' && w[n - 2] != 'u' && w[n - 2] != 'i') return w.substr(0, n - 1);
   return w;
@@ -1161,6 +1190,52 @@ const std::unordered_set<std::string> kSaysNoKindSignWords = {
     "metaphor", "symbol", "emblem", "allegory", "simile", "metonym", "metonymy", "synecdoche", "euphemism", "personification",
     "embodiment", "epitome", "byword", "synonym", "microcosm", "analogy", "testament", "caricature", "parody"};
 const std::unordered_set<std::string> kSaysNoKindTowardWords = {"for", "to", "into", "against", "toward", "towards"};
+// What a list's kind may not be (see Reader::lists). A slot, not what fills it: said of anything at all.
+const std::unordered_set<std::string> kListSlotWords = {
+    "item", "object", "individual", "entity", "product", "good", "commodity", "service", "facility", "location", "destination",
+    "characteristic", "property", "attribute", "quality", "trait", "parameter", "variable", "phenomenon", "circumstance",
+    "detail", "value", "task", "action", "position", "class", "category", "subtype", "subclass", "variant", "version", "size",
+    "dimension", "mode", "format", "cost", "expense", "charge", "price", "power", "space", "response", "impact", "ability",
+    "combination", "arrangement", "tendency", "development", "provision", "criterion", "occasion", "interest", "input",
+    "output", "being", "account", "setting", "domain", "body", "force", "line", "operation", "initiative", "model", "title",
+    "party", "folk", "population",
+    "unit", "ingredient", "risk", "barrier", "constraint", "marker", "creation", "fringe", "figure", "name", "theme",
+    "pattern", "structure", "system", "program", "programme", "project", "application", "amenity",
+    "attraction", "possession", "offering", "necessity", "essential", "basic", "supply", "provision", "stressor", "trigger",
+    "complaint", "abnormality", "complication", "disturbance", "difficulty", "obstacle", "peculiarity", "nicety", "vagary"};
+// A standing toward someone or something: of whom, the list does not say.
+const std::unordered_set<std::string> kListTowardWords = {
+    "rival", "ally", "enemy", "foe", "competitor", "partner", "neighbor", "neighbour", "opponent", "supporter", "critic",
+    "friend", "follower", "counterpart", "member", "perpetrator", "victim", "donor", "client", "customer", "stakeholder",
+    "contributor", "participant", "beneficiary", "recipient", "representative", "delegate", "colleague", "peer",
+    "contemporary", "predecessor", "successor", "ancestor", "descendant", "relative", "associate", "adviser", "advisor",
+    "backer", "sponsor", "patron", "proponent", "advocate", "adherent", "believer", "defender", "champion", "signatory",
+    "suspect", "provider", "supplier", "user", "owner", "holder", "possessor", "host", "guest", "visitor", "volunteer",
+    "expert", "specialist", "professional", "authority", "luminary", "dignitary", "notable", "celebrity", "giant", "master",
+    "observer", "icon", "legend", "star", "great", "brother", "sister", "son", "daughter", "wife", "husband", "parent",
+    "cousin", "uncle", "aunt", "nephew", "niece", "sibling", "heir"};
+// Words that count or sort what comes after "of": "types of fruit", "a number of countries".
+const std::unordered_set<std::string> kListCountWords = {
+    "type", "kind", "sort", "form", "variety", "class", "category", "number", "range", "lot", "group", "array", "host", "series",
+    "set", "selection", "collection", "list", "dozen", "hundred", "thousand", "million", "plenty", "couple", "handful",
+    "majority", "example"};
+// A name's particles, as written inside a name ("Museo del Sitio", "Ludwig van Beethoven"), and titles that stand before one.
+const std::unordered_set<std::string> kNameParticleWords = {"del", "de", "la", "le", "von", "van", "da", "di", "du", "des", "der", "den",
+                                                            "al", "el", "bin", "ibn", "ap", "y", "dos", "das", "do"};
+const std::unordered_set<std::string> kTitleWords = {"maj", "gen", "col", "lt", "capt", "sgt", "cpl", "pvt", "adm", "cmdr", "dr", "mr", "mrs", "ms",
+                                                     "prof", "rev", "st", "sr", "jr", "hon", "gov", "sen", "rep", "pres", "supt", "msgr", "fr"};
+// Said with a doubt.
+const std::unordered_set<std::string> kListDoubtWords = {"potential",   "possible",  "alleged",   "suspected", "presumed",
+                                                         "so-called",   "would-be",  "supposed",  "purported", "putative",
+                                                         "potentially", "possibly",  "allegedly", "supposedly", "probable",
+                                                         "likely",      "apparent",  "seeming",   "self-styled"};
+// Words that say of what people, creed or part of the world something is, where no ending says so ("Danish", "Chinese",
+// "Russian", "Catholic", "Communist" end in what does).
+const std::unordered_set<std::string> kListAdjectivalWords = {
+    "french",   "dutch",  "czech",   "welsh",   "greek",   "swiss",    "thai",     "german",     "roman",    "afghan", "arab",
+    "soviet",   "nazi",   "hindu",   "muslim",  "moslem",  "protestant", "lutheran", "tibetan",  "cuban",    "ottoman", "puritan",
+    "romance",  "latin",  "western", "eastern", "northern", "southern", "iraqi",    "israeli",    "pakistani", "saudi",  "bengali",
+    "nepali",   "somali", "kuwaiti", "yemeni",  "norse",   "anglo-saxon", "allied", "federal",    "royal",    "imperial"};
 class Reader {
  public:
   explicit Reader(std::vector<Fact>& out) : out_(out) {}
@@ -1171,25 +1246,33 @@ class Reader {
     std::vector<Tok> ts = tokenize(st);
     if (ts.size() < 3 || ts.size() > 80) { prev_ = Arg(); return; }
     sa_ = s;
-    // "sometimes", "often", "usually": not always, so what the sentence states may be so (hedged), not is
-    freq_ = false;
-    for (const Tok& t : ts)
-      if (t.lo == "sometimes" || t.lo == "often" || t.lo == "usually" || t.lo == "occasionally" || t.lo == "rarely" || t.lo == "seldom" ||
-          t.lo == "frequently" || t.lo == "typically" || t.lo == "generally" || t.lo == "mostly" || t.lo == "partly" || t.lo == "partially")
-        freq_ = true;
-    // a leading "If/Unless ..." clause is a condition: no fact
-    if (ts[0].lo == "if" || ts[0].lo == "unless" || ts[0].lo == "suppose" || ts[0].lo == "imagine" || ts[0].lo == "when" ||
-        ts[0].lo == "although" || ts[0].lo == "while" || ts[0].lo == "because" || ts[0].lo == "whether") { prev_ = Arg(); return; }
-    // a leading date ("In 1969, ...", "On July 20, 1969, ...") is the clause's date
-    int i = 0;
-    int32_t when = 0;
-    if (ts.size() > 3 && (ts[0].lo == "in" || ts[0].lo == "on" || ts[0].lo == "by" || ts[0].lo == "during")) {
-      Arg d;
-      const int n = date_at(ts, 1, (int)ts.size(), d);
-      if (n) { when = d.year; i = 1 + n; if (i < (int)ts.size() && ts[i].w == ",") i++; }
+    // a sentence's clauses joined by ";" (outside brackets) are read one by one, each a clause of its own: "it" in one is the
+    // subject of the one before, as between two sentences. After a sentence whose clauses have different subjects, the next
+    // sentence's "it" may be any of them: none
+    const int n = (int)ts.size();
+    int depth = 0, parts = 0;
+    bool same = true, quoted = false;
+    Arg first;
+    for (int a = 0, e = 0; e <= n; e++) {
+      if (e < n) {
+        if (ts[e].w == "(" || ts[e].w == "[") depth++;
+        else if (ts[e].w == ")" || ts[e].w == "]") depth = depth > 0 ? depth - 1 : 0;
+        // words the text quotes are somebody's, and may be quoted to be refuted ("All dogs are mammals; therefore, all mammals
+        // are dogs."): not split
+        else if (ts[e].w == "\xE2\x80\x9C") quoted = true;
+        else if (ts[e].w == "\xE2\x80\x9D") quoted = false;
+        else if (ts[e].w == "\"") quoted = !quoted;
+        if (ts[e].w != ";" || depth || quoted) continue;
+      }
+      if (parts) { prev_ = cur_; cur_ = Arg(); }
+      tail_part_ = parts > 0;
+      part(ts, a, e);
+      if (!parts) first = cur_;
+      else same = same && cur_.kind == first.kind && cur_.name == first.name;
+      parts++;
+      a = e + 1;
     }
-    clause(ts, i, (int)ts.size(), when);
-    prev_ = cur_;
+    prev_ = same ? cur_ : Arg();
   }
 
  private:
@@ -1197,6 +1280,7 @@ class Reader {
   Arg prev_, cur_;
   Sent sa_{};
   bool freq_ = false;  // the sentence says how often ("sometimes", "usually"): hedged
+  bool tail_part_ = false;  // reading a part after a sentence's first ";"
 
   static Arg name_arg(const NP& np) {
     Arg a;
@@ -1238,7 +1322,9 @@ class Reader {
     // relations of individuals; "is among" (member_of) is also read of kinds ("symptoms include fever")
     if (needs_proper(rel) && !(rel == R_MEMBER_OF && s.kind_name && ob.kind == A_NAME && ob.kind_name) && s.ntype != N_PROPER &&
         !(ob.kind == A_NAME && ob.ntype == N_PROPER)) return;
-    if ((rel == R_LOCATED_IN || rel == R_CAPITAL_OF || rel == R_FLOWS_INTO || rel == R_BORDERS || rel == R_SAME_AS || rel == R_SEAT_OF) &&
+    // ("attended weddings" is no study: a school has a name)
+    if ((rel == R_LOCATED_IN || rel == R_CAPITAL_OF || rel == R_FLOWS_INTO || rel == R_BORDERS || rel == R_SAME_AS || rel == R_SEAT_OF ||
+         rel == R_STUDIED_AT) &&
         !(ob.kind == A_NAME && ob.ntype == N_PROPER)) return;
     Fact f;
     f.s = s; f.rel = rel; f.o = ob; f.neg = neg; f.hedged = hedged || freq_; f.year = when; f.count = count;
@@ -1298,6 +1384,317 @@ class Reader {
     if (o.det.empty()) return o.plural && (snp.plural || snp.ntype == N_PROPER) && !o.adjlike;
     return false;
   }
+  // One clause of a sentence, tokens [a, e).
+  void part(const std::vector<Tok>& ts, int a, int e) {
+    if (e - a < 3) return;
+    // what kind a list's items are is said whatever the clause says, and however often
+    freq_ = false;
+    lists(ts, a, e);
+    // "sometimes", "often", "usually": not always, so what the clause states may be so (hedged), not is
+    for (int x = a; x < e; x++) {
+      const std::string& w = ts[x].lo;
+      if (w == "sometimes" || w == "often" || w == "usually" || w == "occasionally" || w == "rarely" || w == "seldom" || w == "frequently" ||
+          w == "typically" || w == "generally" || w == "mostly" || w == "partly" || w == "partially")
+        freq_ = true;
+    }
+    // a leading "If/Unless ..." clause is a condition: no fact
+    const std::string& w0 = ts[a].lo;
+    if (w0 == "if" || w0 == "unless" || w0 == "suppose" || w0 == "imagine" || w0 == "when" || w0 == "although" || w0 == "while" ||
+        w0 == "because" || w0 == "whether")
+      return;
+    // a connective set off by a comma ("However, ...", "In addition, ...", "For example, ...") joins the clause to what came
+    // before and is no part of it
+    int i = after_connective(ts, a, e);
+    // a leading date ("In 1969, ...", "On July 20, 1969, ...") is the clause's date
+    int32_t when = 0;
+    if (e - i > 3 && (ts[i].lo == "in" || ts[i].lo == "on" || ts[i].lo == "by" || ts[i].lo == "during")) {
+      Arg d;
+      const int n = date_at(ts, i + 1, e, d);
+      if (n) { when = d.year; i += 1 + n; if (i < e && ts[i].w == ",") i++; }
+    }
+    clause(ts, i, e, when);
+  }
+  // Where the clause starts after a connective and its comma: a closed list of words that only join ("however", "moreover",
+  // "thus", "in addition", "for example"). None of them hedges, denies or supposes ("otherwise", "perhaps", "instead" do).
+  static int after_connective(const std::vector<Tok>& ts, int a, int e) {
+    static const char* const one[] = {"however", "moreover", "furthermore", "thus", "therefore", "hence", "indeed", "also", "additionally",
+                                      "nevertheless", "nonetheless", "meanwhile", "finally", "today", "nowadays", "currently", "overall",
+                                      "besides", "consequently", "similarly", "likewise", "generally", "typically", "usually"};
+    static const char* const two[][2] = {{"in", "addition"}, {"in", "fact"}, {"for", "example"}, {"for", "instance"}, {"in", "general"},
+                                         {"in", "particular"}, {"in", "contrast"}, {"of", "course"}};
+    if (a + 2 < e && ts[a + 1].w == ",")
+      for (const char* w : one) if (ts[a].lo == w) return a + 2;
+    if (a + 3 < e && ts[a + 2].w == ",")
+      for (auto& w : two) if (ts[a].lo == w[0] && ts[a + 1].lo == w[1]) return a + 3;
+    if (a + 4 < e && ts[a + 3].w == "," && ts[a].lo == "as" && ts[a + 1].lo == "a" && ts[a + 2].lo == "result") return a + 4;
+    return a;
+  }
+  // ---- Lists: "Ys such as A, B and C", "Ys, including A and B", "A, B and other Ys": each item is among the Ys (member_of,
+  // as "Ys include A" is read; see list_fact for why not is_a), whatever the clause around the list says. A list names its
+  // kind literally (no figure is drawn this way), so none of the copula's doubts about figures apply; what applies is where
+  // a phrase starts and ends, and what it hangs on.
+  // The reader has no dictionary to tell an unknown verb from a noun, so a phrase read backwards, or forwards into a clause
+  // that goes on, may have taken the clause's verb into the name ("birds eat insects such as beetles", "fruits such as apples
+  // provide ..."). It reads only what cannot be that:
+  // - the kind before "such as" or "including": the plural noun right before it, alone, or with the one word before it when
+  //   that word is a known adjective, or stands right after a preposition or an article ("of fossil fuels such as coal").
+  //   Fewer words name a wider kind, which holds whatever the narrower one holds
+  // - the kind after "and other": the words up to the first plural noun, which must end the phrase ("other fossil fuels";
+  //   in "other fruits provide vitamins" the phrase went on into the clause)
+  // - an item: a proper name; or one common noun; or two or three words between firm bounds, none of them a plural or a
+  //   verb's form before the last ("apples provide ...", "eating fruit"): see list_item and item_before. A kind's item with
+  //   a clause after it ("proteins related to ...", "plants that ...") is some of that kind: nothing
+  // - no kind that names a slot and not what fills it ("things", "items", "characteristics", "products": names_no_kind), a
+  //   part or a tie ("components", "symptoms": the relational nouns), a standing toward someone ("rivals", "partners",
+  //   "supporters": stands_toward); of a kind's items no role people play ("teachers and other leaders"); none said with a
+  //   doubt ("potential perpetrators", "so-called experts")
+  // - what the kind's phrase hangs on: "Xs of Ys such as A" does not say which of the two A is, unless X only counts or
+  //   sorts Ys ("types of fruit", "a number of countries"); after a comma the same of any preposition ("services to other
+  //   operators, including line maintenance", "artists, with socialist leanings, such as ..."); "nutrients and trace
+  //   metals, including zinc and folate", "vitamins and minerals": two kinds, and the list does not say whose each item is
+  // - "Danish, Dutch and other European competitors", "Communist, Fascist and other organizations": a word that says of
+  //   what people or creed something is describes the noun after the list and is no item (adjectival), except among
+  //   languages, which are named so
+  static bool lower_plural(const Tok& t) { return t.t == T_WORD && !t.cap && singular(t.lo) != t.lo; }
+  static bool ends(const std::string& w, const char* x) { const size_t n = strlen(x); return w.size() > n + 1 && w.compare(w.size() - n, n, x) == 0; }
+  static bool article(const std::string& w) {
+    return w == "a" || w == "an" || w == "the" || w == "its" || w == "their" || w == "his" || w == "her" || w == "our" || w == "your" ||
+           w == "my" || w == "no" || w == "every";
+  }
+  static bool counts_or_sorts(const Tok& t) {
+    if (t.t == T_NUM || t.t == T_DET) return true;
+    return kListCountWords.count(singular(t.lo)) > 0;
+  }
+  static bool doubts(const std::string& w) { return kListDoubtWords.count(w) > 0; }
+  static bool names_no_kind(const std::string& head) {
+    return head.size() < 3 || kLex.vague.count(head) || weak_heads().count(head) || role_head(head) || kSaysNoKindSignWords.count(head) ||
+           adjectives().count(head) || adj_like(head) || kListSlotWords.count(head) || kLex.nounrel.count(head) || kListTowardWords.count(head);
+  }
+  static bool adjectival(const std::string& word) {
+    std::string w = lower(word);
+    if (w.size() > 4 && w.back() == 's' && w[w.size() - 2] != 's') w.pop_back();  // "Americans"
+    return ends(w, "ish") || ends(w, "ese") || ends(w, "ian") || ends(w, "ean") || ends(w, "can") || ends(w, "ic") || ends(w, "ist") ||
+           kListAdjectivalWords.count(w) > 0;
+  }
+  // The kind named right before a list's "such as" or "including" (loose): the phrase ends at gb; comma: a comma stood between.
+  static bool kind_before(const std::vector<Tok>& ts, int a, int gb, bool comma, bool loose, Arg& kind, std::string& head) {
+    if (gb - 1 < a) return false;
+    const Tok& h = ts[gb - 1];
+    if (h.t != T_WORD || !letters_word(h.w) || (h.cap && gb - 1 != 0)) return false;
+    for (unsigned char c : h.lo) if (!(isalpha(c) || c == '-' || c >= 0x80)) return false;  // "the 1950s"
+    // a sentence's first word that the text writes only with a capital names a people ("Wampanoags, including ...")
+    if (h.cap && t_caps && t_caps->upper.count(h.lo) && !t_caps->lower.count(h.lo)) return false;
+    head = singular(h.lo);
+    if (head == h.lo || names_no_kind(head)) return false;  // a plural names the kind's things
+    std::string mod;
+    if (gb - 2 >= a) {
+      const Tok& m = ts[gb - 2];
+      if (m.t == T_WORD && letters_word(m.w) && !(m.cap && gb - 2 != 0) && !kLex.qual.count(m.lo) && singular(m.lo) == m.lo && !doubts(m.lo)) {
+        bool safe = adjectives().count(m.lo) > 0;
+        if (!safe && gb - 3 >= a) {
+          const Tok& l = ts[gb - 3];
+          safe = (l.t == T_PREP || article(l.lo)) && !(ends(m.lo, "ing") && !participle_adjective(m.lo));
+        }
+        if (safe) mod = m.lo;
+      }
+    }
+    // back over the rest of the phrase (its other words, its determiners, a noun joined to it) to what it hangs on
+    int p = gb - 2;
+    for (int n = 0; n < 8 && p >= a; n++, p--) {
+      const Tok& t = ts[p];
+      if (t.lo == "and" || t.lo == "or" || doubts(t.lo)) return false;
+      const bool participle = t.t == T_VERB && (ends(t.lo, "ed") || ends(t.lo, "ing"));
+      if (!(t.t == T_WORD || t.t == T_DET || t.t == T_ADV || t.t == T_NUM || participle)) break;
+    }
+    // "45 states that operate lotteries, including Puerto Rico": after a comma the list may hang on what the clause is about
+    if (comma)
+      for (int x = a; x <= p; x++)
+        if (ts[x].lo == "that" || ts[x].lo == "which" || ts[x].lo == "who" || ts[x].lo == "whose" || ts[x].lo == "whom" || ts[x].lo == "where") return false;
+    if (p >= a && (ts[p].t == T_PREP || ts[p].t == T_TO)) {
+      const bool of = ts[p].lo == "of";
+      const bool counted = of && p - 1 >= a && counts_or_sorts(ts[p - 1]);
+      if (!counted) {
+        if (comma && p > a) return false;
+        // "including" hangs more loosely than "such as": "artists in varying styles including ..." lists artists
+        if ((of || loose) && p - 1 >= a && (ts[p - 1].t == T_WORD || ts[p - 1].t == T_NUM || ts[p - 1].t == T_DET)) return false;
+      }
+    }
+    kind = Arg();
+    kind.kind = A_NAME; kind.ntype = N_CONCEPT; kind.kind_name = true;
+    kind.name = mod.empty() ? head : mod + " " + head;
+    return true;
+  }
+  // Whether a list's item, read forwards from the list's start or its last comma, names what it seems to.
+  static bool list_item(const std::vector<Tok>& ts, const NP& m, int e) {
+    if (!good_object(ts, m, e) || m.poss) return false;
+    if (m.b + 1 < e && ((ts[m.b].lo == "such" && ts[m.b + 1].lo == "as") || ts[m.b].lo == "including")) return false;  // a kind of its own list
+    // the list's last "and", then one more: two words joined inside one item ("swamps, and reed and papyrus wetlands")
+    if (m.a - 1 >= 0 && m.b < e && (ts[m.a - 1].lo == "and" || ts[m.a - 1].lo == "or") && (ts[m.b].lo == "and" || ts[m.b].lo == "or")) return false;
+    // "Alta May Hulett": a capitalized word right after is the name's own, whatever else the word may be
+    if (m.ntype == N_PROPER) {
+      // "the Museo del Sitio": a name's particle right before means the name began earlier
+      if (m.a - 1 >= 0 && kNameParticleWords.count(ts[m.a - 1].w)) return false;
+      return !(m.b < e && ts[m.b].cap && ts[m.b].t != T_PUNCT && ts[m.b].t != T_CONJ);
+    }
+    if (m.first < 0 || ts[m.b - 1].t != T_WORD) return false;
+    // "strict price controls, ...": the item's own last word read as a verb, where the list goes on or ends right after it
+    if (m.b < e && !ts[m.b].cap && (ts[m.b].t == T_VERB || ts[m.b].t == T_WORD) &&
+        (m.b + 1 >= e || ts[m.b + 1].t == T_PUNCT || ts[m.b + 1].lo == "and" || ts[m.b + 1].lo == "or")) return false;
+    // "separating patients and categorising them": a verb's form with what it acts on after it
+    if (ends(ts[m.b - 1].lo, "ing") && m.b < e && !(ts[m.b].t == T_PUNCT || ts[m.b].lo == "and" || ts[m.b].lo == "or")) return false;
+    // some of the kind: a clause after it
+    if (m.b < e && (ts[m.b].t == T_WH || ((ts[m.b].t == T_VERB || ts[m.b].t == T_WORD) && !ts[m.b].cap && (ends(ts[m.b].lo, "ed") || ends(ts[m.b].lo, "ing")))))
+      return false;
+    const int words = m.b - m.first;
+    bool adjs = true;
+    for (int x = m.first; x < m.b - 1; x++) {
+      if (lower_plural(ts[x]) || ts[x].t != T_WORD) return false;
+      if (ends(ts[x].lo, "ing") && !participle_adjective(ts[x].lo)) return false;
+      adjs = adjs && (adjectives().count(ts[x].lo) || kLex.qual.count(ts[x].lo));
+    }
+    if (words > 3 || (words == 3 && !adjs)) return false;
+    // what a verb taken into the phrase would have after it ("rice provide the ...")
+    if (words >= 2 && !adjs && m.b < e && (ts[m.b].t == T_DET || ts[m.b].t == T_PRON || ts[m.b].t == T_NUM || ts[m.b].t == T_NEG)) return false;
+    return true;
+  }
+  // A list's item read backwards from where it ends (b): chained: a comma before it is the list's own.
+  static bool item_before(const std::vector<Tok>& ts, int a, int b, bool chained, NP& m) {
+    if (b - 1 < a) return false;
+    const Tok& h = ts[b - 1];
+    if (!letters_word(h.w)) return false;
+    int s = b - 1;
+    if (h.cap && (h.t == T_WORD || h.t == T_VERB)) {
+      // a proper name: the capitalized words before it too, and "of", "de" between two of them
+      for (;;) {
+        if (s - 1 >= a && ts[s - 1].cap && (ts[s - 1].t == T_WORD || ts[s - 1].t == T_VERB)) { s--; continue; }
+        if (s - 2 >= a && ts[s - 2].cap && (ts[s - 1].lo == "of" || ts[s - 1].lo == "de" || ts[s - 1].lo == "for" || ts[s - 1].lo == "von" || ts[s - 1].lo == "van")) { s -= 2; continue; }
+        break;
+      }
+      if (s - 1 >= a && ts[s - 1].t == T_DET) { if (ts[s - 1].lo != "the") return false; s--; }  // "our Allies": theirs, not a name
+      // a name's word in lower case right before ("Rhys ap Rhys", "Kbor er Roumia"): the name starts earlier
+      if (s - 1 >= a && ts[s - 1].t == T_WORD && !ts[s - 1].cap) return false;
+      if (s - 1 >= a && ts[s - 1].lo == "by") return false;  // "Hayes by Andrews, and other portraits": whose work, not the work
+      m = noun_phrase(ts, s, b);
+      return m.a == s && m.b == b && (m.ntype == N_PROPER || m.ambiguous) && good_object(ts, m, b);
+    }
+    if (h.t != T_WORD) return false;
+    while (s - 1 >= a && ts[s - 1].t == T_WORD && !ts[s - 1].cap && b - s < 4) s--;
+    const int words = b - s;
+    if (words > 3) return false;
+    const Tok* l = s > a ? &ts[s - 1] : nullptr;
+    bool adjs = true;
+    for (int x = s; x < b - 1; x++) {
+      if (lower_plural(ts[x]) || (ends(ts[x].lo, "ing") && !participle_adjective(ts[x].lo))) return false;
+      adjs = adjs && (adjectives().count(ts[x].lo) || kLex.qual.count(ts[x].lo));
+    }
+    // a participle right before may be the item's own word ("dried fruit and other snacks") or the clause's verb
+    if (l && l->t == T_VERB && (ends(l->lo, "ed") || ends(l->lo, "ing") || ends(l->lo, "en"))) return false;
+    if (l && (l->t == T_TO || l->t == T_MODAL || l->t == T_DO || l->t == T_NEG || (l->t == T_WORD && l->cap))) return false;
+    // one word that says how something is ("not very intuitive, and other proofs", "instructional and other competencies")
+    if (words == 1 && ((l && l->t == T_ADV) || adjectives().count(h.lo) || adj_like(h.lo) || ends(h.lo, "ional") || ends(h.lo, "ical"))) return false;
+    if (words >= 2 && !adjs) {
+      const bool firm = l && (l->t == T_PREP || article(l->lo) || l->t == T_BE || l->t == T_HAVE || l->t == T_VERB || (chained && l->w == ","));
+      if (!firm) return false;
+      if ((l->t == T_BE || l->t == T_HAVE) && (ends(ts[s].lo, "ed") || ends(ts[s].lo, "en"))) return false;
+    }
+    int from = s;
+    if (l && l->t == T_DET) {
+      // "some eat fruit", "many use tools": a determiner that stands alone too does not bind the words after it
+      if (words >= 2 && !adjs && !article(l->lo)) return false;
+      from = s - 1;
+    }
+    m = noun_phrase(ts, from, b);
+    return m.a == from && m.b == b && m.ntype == N_CONCEPT && good_object(ts, m, b) && !m.poss;
+  }
+  void list_fact(const NP& m, const Arg& kind, const std::string& head) {
+    const Arg it = name_arg(m);
+    if (it.kind != A_NAME || m.head == head || lower(it.name) == kind.name) return;
+    if (it.name.find("--") != std::string::npos || it.name.find('*') != std::string::npos) return;
+    {
+      // a joined word that says how or where ("Antwerp-centered", "one-of-a-kind", "adult-child"): no name
+      const std::string last = lower(it.name.substr(it.name.rfind(' ') + 1));
+      const size_t hyphens = (size_t)std::count(last.begin(), last.end(), '-');
+      if (hyphens && (m.ntype != N_PROPER || hyphens > 1 || ends(last, "ed") || ends(last, "ing") || ends(last, "based"))) return;
+    }
+    if (m.ntype == N_PROPER && it.name.find(' ') == std::string::npos) {
+      // one capitalized word: a letter ("vitamins C and K."), some of a people ("insurgents, including Arabs"), or a
+      // common noun the text writes in lower case elsewhere ("Departments", "Tanks" in a heading): no name
+      const std::string lo = lower(it.name);
+      size_t letters = 0;
+      for (unsigned char c : lo) letters += isalpha(c) || c >= 0x80;
+      if (letters < 2 || kTitleWords.count(lo)) return;  // "the remaining troops, including Maj."
+      if (lo.size() > 4 && lo.back() == 's' && lo[lo.size() - 2] != 's' && adjectival(lo)) return;
+      if (t_caps && (t_caps->lower.count(lo) || t_caps->lower.count(singular(lo)))) return;
+    }
+    if (it.kind_name && !it.ambiguous && (role_person(head) || abstract_mass(head))) return;
+    // A list says its items are among the Ys, as "Ys include X" does: member_of. It speaks of the things at hand ("food and
+    // other materials", "organic wastes, including food and paper") and says of a kind among them neither that all of it is a
+    // Y nor what else is; and what some text says a Y is ("organizations are an acceptable battlefield") is said of the Ys it
+    // speaks of, not of each thing some other list names among them. So a list draws no sphere of Y around its items, and
+    // nothing is read through it
+    Arg x = it;
+    if (x.ambiguous && !x.as_written.empty() && singular(lower(x.as_written)) == lower(x.as_written)) {
+      // a sentence's first word, not a plural: a name ("Andrade and other historians")
+      x.kind_name = false; x.ntype = N_PROPER; x.name = x.as_written;
+    }
+    emit(x, R_MEMBER_OF, kind, false, false, 0);
+  }
+  void lists(const std::vector<Tok>& ts, int a, int e) {
+    for (int k = a + 1; k + 1 < e; k++) {
+      int from = -1;
+      if (ts[k].lo == "such" && ts[k + 1].lo == "as") from = k + 2;
+      else if (ts[k].lo == "including") from = k + 1;
+      if (from >= 0) {
+        const bool comma = ts[k - 1].w == ",";
+        Arg kind;
+        std::string head;
+        if (!kind_before(ts, a, comma ? k - 1 : k, comma, from == k + 1, kind, head)) continue;
+        const std::vector<NP> items = objects(ts, from, e);
+        // "speakers, including those using Amharic": the list starts with something else than a name
+        if (items.empty() || items[0].a != from) continue;
+        // "cancers including colon, breast and ovarian cancers": the list ends in the kind's own noun, and its items say
+        // which of the kind, as "ovarian" does: no names
+        bool modifiers = false;
+        for (const NP& m : items) modifiers = modifiers || (m.ntype == N_CONCEPT && m.head == head);
+        if (modifiers) continue;
+        for (const NP& m : items)
+          if (list_item(ts, m, e)) list_fact(m, kind, head);
+        continue;
+      }
+      if ((ts[k].lo == "and" || ts[k].lo == "or") && ts[k + 1].lo == "other" && k + 2 < e) {
+        const NP g = noun_phrase(ts, k + 1, e);
+        if (g.a < 0 || g.ntype != N_CONCEPT || !g.plural || g.poss || g.first < 0 || g.b - g.first > 3 || names_no_kind(g.head)) continue;
+        bool whole = ts[g.b - 1].t == T_WORD;
+        for (int x = g.first; x < g.b - 1; x++) whole = whole && ts[x].t == T_WORD && !lower_plural(ts[x]) && !doubts(ts[x].lo);
+        for (int x = g.a; x < g.first; x++) whole = whole && !doubts(ts[x].lo);
+        // "vitamins and minerals": two kinds
+        if (g.b + 1 < e && (ts[g.b].lo == "and" || ts[g.b].lo == "or") && (ts[g.b + 1].t == T_WORD || ts[g.b + 1].t == T_DET)) whole = false;
+        if (!whole) continue;
+        Arg kind = name_arg(g);
+        if (kind.kind != A_NAME) continue;
+        kind.particular = false;
+        const bool tongues = g.head == "language" || g.head == "dialect" || g.head == "tongue";
+        const bool oxford = ts[k - 1].w == ",";
+        int b = oxford ? k - 1 : k;
+        for (int n = 0; n < 8; n++) {
+          NP m;
+          if (!item_before(ts, a, b, n > 0, m)) break;
+          const bool more = m.a - 1 >= a && ts[m.a - 1].w == ",";
+          if (n > 0 && !more) {
+            // the item before a lone comma may be a phrase set before the clause ("In winter, apples and other fruits"),
+            // or the end of another list ("shootings and ambushes, suicide and other bombings")
+            if (m.a - 1 >= a && (ts[m.a - 1].lo == "and" || ts[m.a - 1].lo == "or")) break;
+            if (!oxford && n < 2 && m.a - 1 == a && (ts[a].t == T_PREP || ts[a].t == T_CONJ || ts[a].t == T_ADV || ts[a].t == T_WH || ts[a].t == T_TO)) break;
+          }
+          // "ministers to the Seym, ambassadors and other officials": the item is the ministers, cut at its own phrase
+          if (n > 0 && m.a - 2 >= a && (ts[m.a - 1].t == T_PREP || ts[m.a - 1].t == T_TO) && lower_plural(ts[m.a - 2])) break;
+          if (!((m.ntype == N_PROPER || m.ambiguous) && !tongues && adjectival(ts[m.b - 1].w))) list_fact(m, kind, g.head);
+          if (!more) break;
+          b = m.a - 1;
+        }
+      }
+    }
+  }
   // A clause [i, end): subject, verb group, the rest.
   void clause(const std::vector<Tok>& ts, int i, int end, int32_t when) {
     NP snp = noun_phrase(ts, i, end);
@@ -1352,6 +1749,11 @@ class Reader {
           if (!(n1 && k + 1 + n1 < c && (ts[k + 1 + n1].w == "-" || ts[k + 1 + n1].w == "\xE2\x80\x93") && date_at(ts, k + 2 + n1, c, d2) &&
                 d2.year > d1.year && d2.year - d1.year < 120)) { d1 = Arg(); d2 = Arg(); }
         }
+        // a name and its years with nothing after, in a later one of a sentence's parts: one of a list, and the years may be
+        // of an office ("... served for long periods: Gregory (998-1006); Basil (1010-1016)")
+        bool bare = tail_part_;
+        for (int x = c + 1; x < end; x++) bare = bare && ts[x].t == T_PUNCT;
+        if (bare) { d1 = Arg(); d2 = Arg(); }
         const Arg s = name_arg(snp);
         if (d1.kind == A_DATE) emit(s, R_BORN, d1, false, false, 0);
         if (d2.kind == A_DATE) emit(s, R_DIED, d2, false, false, 0);

@@ -679,6 +679,175 @@ TEST("spec: every relation's denial is read in the spaces its facts are read in,
   rm(d);
 }
 
+TEST("spec: a stated gate that a relation's denial is read through is stored, not left to the names: \"a beagle is a dog\" beside \"a beagle is a hunting dog\" is given back by name where nothing is denied of dogs, and stays a gate where something is (\"dogs do not eat chocolate\"), so the denial is set against what the text says a beagle does; the program runs to the facts and conflicts of the gates the text states") {
+  // nothing denied of dogs: the gate is left to the names, and running gives it back
+  const std::string d = tmp("meaning-rden-name-");
+  OK(open(d), err());
+  OK(!is_err(put("kinds", "A beagle is a hunting dog. A beagle is a dog. Dogs eat meat. Beagles eat chocolate.\n")));
+  const std::string plain = exported();
+  close();
+  rm(d);
+  // dogs denied a relation; a conjecture denied a place: the gates stay
+  const std::string d2 = tmp("meaning-rden-name2-");
+  OK(open(d2), err());
+  OK(!is_err(put("kinds", "A beagle is a hunting dog. A beagle is a dog. Dogs do not eat chocolate. Beagles eat chocolate.\n"
+                          "A hypothesis is an unverified scientific conjecture. A hypothesis is a conjecture. A conjecture is not part of mathematics. "
+                          "A hypothesis is part of mathematics.\n")));
+  const std::string denied = exported();
+  auto read_of = [&](const std::string& w, std::set<std::string>& stored, std::set<std::string>& named, std::set<std::string>& den, std::set<std::string>& cs) {
+    sk::Program p;
+    std::string why;
+    OK(sk::read(w, p, why), why);
+    for (size_t i = 0; i < p.facts.size(); i++) {
+      const sk::PFact& f = p.facts[i];
+      if (i < p.stored) stored.insert(sk::fact_text(p, f));
+      else if (f.how == sk::D_NAME) named.insert(sk::fact_text(p, f));
+      else if (f.how == sk::D_RDEN) den.insert(sk::fact_text(p, f));
+    }
+    for (auto& c : p.conflicts) cs.insert(sk::fact_text(p, p.facts[c.first]) + " / " + sk::fact_text(p, p.facts[c.second]));
+  };
+  auto all = [](const std::set<std::string>& x) { std::string o; for (auto& y : x) o += y + "; "; return o; };
+  {
+    std::set<std::string> stored, named, den, cs;
+    read_of(plain, stored, named, den, cs);
+    const std::string fs = "stored: " + all(stored) + "| by name: " + all(named) + "| conflicts: " + all(cs);
+    OK(stored.count("claim (observed): beagle is_a hunting dog"), fs);
+    OK(!stored.count("claim (observed): beagle is_a dog"), fs);
+    OK(named.count("claim (observed): beagle is_a dog"), fs);
+    OK(cs.empty(), fs);
+  }
+  {
+    std::set<std::string> stored, named, den, cs;
+    read_of(denied, stored, named, den, cs);
+    const std::string fs = "stored: " + all(stored) + "| by name: " + all(named) + "| denied: " + all(den) + "| conflicts: " + all(cs);
+    OK(stored.count("claim (observed): beagle is_a dog"), fs);
+    OK(stored.count("claim (observed): hypothesis is_a conjecture"), fs);
+    OK(cs.count("claim (observed): dog not eats chocolate / claim (observed): beagle eats chocolate"), fs);
+    OK(cs.count("claim (observed): conjecture not part_of mathematics / claim (observed): hypothesis part_of mathematics"), fs);
+    // a denial the program's own gates contradict is read no further
+    OK(!den.count("claim (observed): conjecture not part_of hypothesis"), fs);
+    printf("# a denial's gates stay: %zu stored, %zu conflict(s)\n", stored.size(), cs.size());
+  }
+  close();
+  rm(d2);
+}
+
+TEST("spec: the run is a line of kernels over the actors: every stage read by its actors at once, the same facts in the same order with the same identities, distances and gates on one thread and on many; a row's identity made from its two names' keys is its statement's identity; a claim table keeps each statement's first and best reading whichever thread came first") {
+  // a row's identity the short way: every relation, every flags byte
+  {
+    const sk::RowKeys& rk = sk::row_keys();
+    size_t all = 0, fast = 0, same = 0;
+    for (uint32_t c = 0; c < sk::kVocabN; c++)
+      for (uint8_t fl = 0; fl < 4; fl++) {
+        const sk::Val pred = (sk::Val)(c << 1);
+        const uint64_t ka = 0x1234567890ABCDEFull * (c + 1), kb = 0x0F1E2D3C4B5A6978ull ^ ((uint64_t)c * 977 + fl);
+        all++;
+        fast += rk.has(pred, fl);
+        same += rk.has(pred, fl) && rk.key(pred, ka, kb, fl) == sk::st_key(sk::row_st(pred, 0, 1, fl), [&](uint32_t r) { return r ? kb : ka; });
+      }
+    EQN(fast, all, "every relation's row ends with its two names");
+    EQN(same, all, "the short key is the statement's key");
+    OK(!rk.has((sk::Val)(5 << 1 | 1), 0), "a relation that is a name is keyed the long way");
+  }
+  // a claim table: 200,000 readings of 5,000 statements offered by every lane at once
+  {
+    const size_t M = 200000, S = 5000;
+    std::vector<uint64_t> key(M);
+    std::vector<uint32_t> rank(M), first(S, UINT32_MAX), best(S, UINT32_MAX);
+    for (size_t c = 0; c < M; c++) {
+      const uint64_t st = (c * 7919 + c / 13) % S;
+      key[c] = rec::fnv64((const char*)&st, 8);
+      rank[c] = (uint32_t)((c * 2654435761ull) % 1000);
+      if (first[st] == UINT32_MAX) first[st] = (uint32_t)c;
+      if (best[st] == UINT32_MAX || rank[c] < rank[best[st]]) best[st] = (uint32_t)c;
+    }
+    sk::Claims C(M);
+    auto key_of = [&](uint32_t c) { return key[c]; };
+    actor::parallel_for(M, 64, [&](size_t b, size_t e) {
+      for (size_t c = b; c < e; c++) {
+        const uint32_t sl = C.claim((uint32_t)c, key[c], key_of);
+        sk::Claims::keep(C.slots[sl].first, (uint32_t)c, [](uint32_t u, uint32_t v) { return u < v; });
+        sk::Claims::keep(C.slots[sl].best, (uint32_t)c, [&](uint32_t u, uint32_t v) { return rank[u] != rank[v] ? rank[u] < rank[v] : u < v; });
+      }
+    });
+    size_t claimed = 0, right = 0;
+    for (size_t i = 0; i <= C.mask; i++) claimed += C.slots[i].own.load() != 0;
+    for (uint64_t st = 0; st < S; st++) {
+      const uint32_t sl = C.find(rec::fnv64((const char*)&st, 8), key_of);
+      right += sl != UINT32_MAX && C.slots[sl].first.load() == first[st] + 1 && C.slots[sl].best.load() == best[st] + 1;
+    }
+    EQN(claimed, S, "one slot per statement");
+    EQN(right, S, "each statement's first reading and its best");
+    const uint64_t none = 12345;
+    OK(C.find(rec::fnv64((const char*)&none, 8), key_of) == UINT32_MAX, "a statement no reading gave has no slot");
+  }
+  // a program with every kind of fact the run reads (names, the geometry, reversals, some of a concept, flats, denials)
+  const std::string d = tmp("meaning-line-");
+  OK(open(d), err());
+  const std::string text =
+      "A beagle is a hunting dog. Dogs are mammals. A dog is a pet. Mammals are animals. Dogs eat meat. Pets do not eat meat.\n"
+      "A collie is a herding dog. Lung cancer is a type of cancer. Smoking causes lung cancer. Cancer is a disease.\n"
+      "Plants absorb water. Paris is a city. A beagle is a dog.\n"
+      "A whale is not a fish. Blue whales eat krill. Krill is a crustacean. A shark is a fish. A whale is a mammal.\n"
+      "Moby Dick is a whale. An orca is a whale. An orca is a fish. Cancer is not an infection.\n"
+      "Adenocarcinoma is a type of lung cancer. Smoking does not cause cancer.\n"
+      "Vaccines do not cause autism. MMR is a vaccine. Regressive autism is a type of autism. Thimerosal vaccines cause regressive autism.\n"
+      "Antibiotics do not cure influenza. A macrolide is an antibiotic. Macrolides cure pneumonia. A tetracycline is an antibiotic.\n"
+      "Ireland is not part of the United Kingdom. Wales is part of the United Kingdom. Belfast is part of Ireland. Lyon is located in France. Marie Curie was not born in France.\n"
+      "Paris is not located in Germany. Munich is located in Germany.\n"
+      "France borders Spain. Pierre Curie was the husband of Marie Curie. Marie Curie was not the wife of Pierre Curie. Pierre Curie was not the husband of Irene Curie. "
+      "Eve Curie was the daughter of Marie Curie.\n";
+  OK(!is_err(put("line", text)));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  // everything the run leaves, in order
+  auto all_of = [](const sk::Program& x) {
+    std::vector<std::string> o;
+    for (size_t i = 0; i < x.facts.size(); i++) {
+      const sk::PFact& f = x.facts[i];
+      std::string v = std::to_string(i) + " " + sk::fact_text(x, f) + " key " + std::to_string(f.key) + " dist " + std::to_string(f.dist);
+      if (i < x.stored) v += " placed " + std::to_string(x.placed[i]);
+      else {
+        v += " how " + std::to_string(f.how) + " rule " + std::to_string(f.rule) + " from " + std::to_string(f.from[0]) + " " + std::to_string(f.from[1]) + " via";
+        for (uint32_t g : f.via) v += " " + std::to_string(g);
+      }
+      o.push_back(v);
+    }
+    for (auto& c : x.conflicts) o.push_back("conflict " + std::to_string(c.first) + " " + std::to_string(c.second));
+    for (auto& f : x.flats) o.push_back("flat " + std::to_string(f.gate) + " " + std::to_string(f.side[0]) + " " + std::to_string(f.side[1]) + " " + std::to_string(f.meet));
+    for (auto& r : x.rdens) o.push_back("denial " + std::to_string(r.gate) + " " + std::to_string(r.side[0]) + " " + std::to_string(r.side[1]));
+    o.push_back("inner products " + std::to_string(x.tests) + " failed " + std::to_string(x.failed));
+    o.push_back("lenses " + std::to_string(x.geo.lenses) + " " + std::to_string(x.geo.lens_cross) + " " + std::to_string(x.geo.lens_nest) + " " + std::to_string(x.geo.lens_miss) + " unplaced " +
+                std::to_string(x.geo.unplaced) + " names " + std::to_string(x.ngeo.lenses) + " " + std::to_string(x.ngeo.unplaced));
+    return o;
+  };
+  const std::vector<std::string> ran = all_of(p);
+  size_t how[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (size_t i = p.stored; i < p.facts.size(); i++) how[p.facts[i].how & 7]++;
+  OK(how[sk::D_GEO] > 0 && how[sk::D_NAME] > 0 && how[sk::D_SOME] > 0 && how[sk::D_SOMEO] > 0 && how[sk::D_FLAT] > 0 && how[sk::D_RDEN] > 0 && how[sk::D_REV] > 0,
+     "the text gives every kind of fact the run reads");
+  OK(!p.conflicts.empty() && !p.flats.empty() && !p.rdens.empty(), "and conflicts, flats and denials");
+  // one thread: every kernel on the caller, the two geometries at their joins
+  {
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    actor::inline_only() = true;
+    sk::run_program(q);
+    actor::inline_only() = false;
+    OK(all_of(q) == ran, "one thread reads otherwise");
+    OK(sk::disasm(q) == sk::disasm(p), "one thread: another program text");
+  }
+  // many threads, run again and again: the same every time
+  for (int k = 0; k < 5; k++) {
+    sk::Program q = p;
+    q.facts.resize(q.stored);
+    sk::run_program(q);
+    OK(all_of(q) == ran, "run " + std::to_string(k) + " reads otherwise");
+  }
+  close();
+}
+
 TEST("spec: what some of a concept does is read off the least concepts a thing lies in (none of the others it lies in lies in that one for certain), which what the program holds decides, not which gates are stored: \"A wolf is a wild animal. A wolf is an animal. Wolves eat deer.\" gives some wild animal eats deer and not some animal eats deer (that follows from the name); stating that a wild animal is an animal, which makes the stated wolf in animal one the geometry already gives, changes nothing") {
   const std::string d = tmp("meaning-least-");
   OK(open(d), err());
@@ -846,6 +1015,100 @@ TEST("spec: the reader's names are names: an owner's pronoun (\"ours\", \"theirs
   for (const char* z : {"severing", "tanner"}) OK(fs.find(z) == std::string::npos, z + (" | " + fs));
   OK(fs.find("Louis Pasteur born_in Dole") != std::string::npos, fs);
   printf("# reader: %zu facts, %zu names; no owner's pronoun, no qualified denial, no progressive kind\n", p.facts.size(), p.names.size());
+  close();
+  rm(d);
+}
+
+TEST("spec: the reader reads a list as the text states it: \"Ys such as A, B and C\", \"Ys, including A and B\" and \"A, B and other Ys\" say that each item is among the Ys (member_of, as \"Ys include X\" is read), a name and a kind alike: the list draws no sphere of Y around its items, so what the text says a Y is is not read of them, while it is still read of what the text says is a Y; a sentence's parts between \";\" are read one by one, but not inside a quotation, and a connective before a clause (\"However,\", \"For example,\") is stepped over; a plural is stemmed to its word (\"viruses\", \"gases\", \"tomatoes\"); no fact where a list names no kind's things: a slot (\"things\"), a standing toward someone (\"brothers\", \"rivals\", \"competitors\"), sizes said by adjectives, modifiers that end in the kind's own noun (\"colon, breast and ovarian cancers\"), a name cut short (\"Alta May Hulett\"), whose work (\"Hayes by Andrews\"), a word that says how (\"not very intuitive, and other proofs\"), an item inside another's phrase (\"ministers to the Seym, ambassadors and other officials\"), two words joined inside the last item (\"reed and papyrus wetlands\"); a bare name and its years after \";\" are no lifespan; \"identifies\" is no discovery and \"attends\" no study") {
+  const std::string d = tmp("meaning-lists-");
+  OK(open(d), err());
+  OK(!is_err(put("lists",
+                 // lists that say what each item is, or is among
+                 "Crops such as maize, beans and sorghum are adversely affected.\n"
+                 "Many Asian countries, including China, Japan and India, have a traditional diet.\n"
+                 "The English also took hatchets, kettles and other utensils.\n"
+                 "Trade unionists, including Agnes Nestor, achieved leadership roles.\n"
+                 "Gases such as helium and neon are inert.\nViruses such as influenza spread quickly.\n"
+                 "Some societies including the Nuer are flexible.\n"
+                 "The casino features table games, including roulette, blackjack, and baccarat.\n"
+                 "Painters such as Carl Larsson and Anders Zorn are well known.\n"
+                 "Bed bugs feed on humans and other animals.\n"
+                 "It should distribute weapons, clothing, food, and other materials.\n"
+                 // what a kind is, said of the kind: read of what the text says is of the kind, not of what a list names among it
+                 "A painter is an artist.\nA crop is a plant.\nA material is a substance.\nA mammal is an animal.\n"
+                 // a sentence's parts, and a connective before a clause
+                 "Franz Karl Achard (1753-1821) devised a method; Andreas Marggraf (1709-1782) discovered sugar in beet roots.\n"
+                 "Whales are mammals; dolphins are mammals.\n"
+                 "For example, \xE2\x80\x9C" "All dogs are mammals; therefore, all mammals are dogs.\xE2\x80\x9D\n"
+                 "Moreover, the Colonial Congress used lotteries.\nHowever, bats are mammals.\n"
+                 "For example, the Nile flows into the Mediterranean Sea.\nTomatoes contain potassium.\n"
+                 // lists that name no kind's things, or not these things
+                 "Cancers including colon, breast and ovarian cancers are common.\n"
+                 "Activists, including Alta May Hulett, lobbied for the law.\n"
+                 "He painted Hayes by Andrews, and other good portraits.\n"
+                 "Things such as apples are sold at the market.\n"
+                 "His brothers, including Mongke and Kubilai, were Christian.\n"
+                 "Danish, Dutch and other European competitors arrived.\n"
+                 "Potential rivals such as Sparta were watched.\n"
+                 "The sizes of the prizes vary; sizes such as small and large are sold.\n"
+                 "This proof is not very intuitive, and other proofs emerged.\n"
+                 "Housing was found for ministers to the Seym, ambassadors and other foreign officials.\n"
+                 "The site has landforms, including coral reefs, swamps, and extensive reed and papyrus wetlands.\n"
+                 "A fruit such as an apple is sweet.\n"
+                 // years of an office, a naming, a visit
+                 "Several commanders served for long periods: Gregory Tarchaneiotes (998-1006); Basil Mesardonites (1010-1016).\n"
+                 "Luke identifies Simon as a zealot.\nThe Colostomy Association attends open days.\n")));
+  sk::Program p;
+  std::string why;
+  OK(sk::read(exported(), p, why), why);
+  std::string fs = "; ", all = "; ";
+  std::vector<std::string> stored;
+  for (size_t i = 0; i < p.facts.size(); i++) {
+    const std::string t = sk::fact_text(p, p.facts[i]);
+    all += t + "; ";
+    if (i < p.stored) { stored.push_back(t); fs += t + "; "; }
+  }
+  // a fact that names all of these (a year is written as the program writes dates)
+  const auto says = [&](std::initializer_list<const char*> words) {
+    for (auto& f : stored) {
+      bool every = true;
+      for (const char* w : words) every = every && f.find(w) != std::string::npos;
+      if (every) return true;
+    }
+    return false;
+  };
+  // each item is among the Ys
+  for (const char* f : {"China member_of country", "Japan member_of country", "India member_of country", "Agnes Nestor member_of unionist",
+                        "Nuer member_of society", "Carl Larsson member_of painter", "Anders Zorn member_of painter", "maize member_of crop", "bean member_of crop", "sorghum member_of crop", "hatchet member_of utensil", "kettle member_of utensil",
+                        "helium member_of gas", "neon member_of gas", "influenza member_of virus", "roulette member_of game", "blackjack member_of game",
+                        "baccarat member_of game", "human member_of animal", "food member_of material", "ambassador member_of foreign official",
+                        "coral reef member_of landform", "swamp member_of landform"})
+    OK(fs.find(std::string(": ") + f + ";") != std::string::npos, f + (" | " + fs));
+  // no item is thereby said to be a Y, and nothing a Y is said to be is read of it: Carl Larsson is among the painters spoken
+  // of, maize among the crops, food among the materials
+  for (const char* z : {"maize is_a", "bean is_a", "food is_a", "human is_a", "helium is_a", "kettle is_a", "roulette is_a", "China is_a", "Carl Larsson is_a",
+                        "Anders Zorn is_a", "Agnes Nestor is_a", "Nuer is_a"})
+    OK(all.find(z) == std::string::npos, z + (" | " + all));
+  // what a kind is is still read of what the text says is of the kind: a whale, a mammal, is an animal
+  OK(all.find(": whale is_a animal;") != std::string::npos && all.find(": dolphin is_a animal;") != std::string::npos, all);
+  // the parts of a sentence, and clauses after a connective
+  for (const char* f : {"whale is_a mammal", "dolphin is_a mammal", "bat is_a mammal", "Colonial Congress uses lottery", "Nile flows_into Mediterranean Sea",
+                        "potassium part_of tomato", "Andreas Marggraf discovered sugar"})
+    OK(fs.find(std::string(": ") + f + ";") != std::string::npos, f + (" | " + fs));
+  OK(says({"Franz Karl Achard", "born", "1753"}) && says({"Franz Karl Achard", "died", "1821"}) && says({"Andreas Marggraf", "born", "1709"}) &&
+     says({"Andreas Marggraf", "died", "1782"}), fs);
+  // a quotation is not split: the fallacy it quotes is not read as a statement
+  OK(all.find("mammal is_a dog") == std::string::npos, all);
+  // nothing is said to be a Y, or among the Ys, by a list that names no kind's things (the analyzer's own statements still
+  // name the entities it found: "Sparta", "Mongke, Kubilai")
+  for (const char* z : {"colon", "breast", "ovarian", "Alta", "Alta May Hulett", "Hulett", "Andrews", "Hayes", "apple", "Mongke", "Kubilai", "Danish", "Dutch",
+                        "Sparta", "small", "large", "intuitive", "Seym", "extensive reed", "reed", "minister"})
+    OK(all.find(std::string(": ") + z + " is_a ") == std::string::npos && all.find(std::string(": ") + z + " member_of ") == std::string::npos, z + (" | " + all));
+  for (const char* z : {"Luke discovered", "studied_at", "viruse", "gase", "tomatoe"}) OK(all.find(z) == std::string::npos, z + (" | " + all));
+  // the years after a bare name in a later part are an office's: no lifespan
+  OK(!says({"Basil Mesardonites", "born"}) && !says({"Basil Mesardonites", "died"}) && !says({"Gregory Tarchaneiotes", "born"}), fs);
+  printf("# lists: %zu stored facts, %zu after the run; each item of a list is among the Ys, and nothing is read through a list\n",
+         (size_t)p.stored, p.facts.size());
   close();
   rm(d);
 }
