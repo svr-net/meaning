@@ -1,0 +1,93 @@
+# Handover: how to continue the work
+
+Written on 2026-12-18 for whoever continues this work in a new session. `CLAUDE.md`
+holds the owner's instructions and the specification; this file says where the work
+stands in this repository and where the current work is being done.
+
+**Keep this file current** when the state it describes changes.
+
+## Where the current work is
+
+The current work is not in this repository. It is the programming language **Conforma**,
+in the repository `svr-net/conforma`. The owner's direction for it, in the owner's words:
+
+- "Conforma should address the issues the meaning engine facing now not to enforce them.
+  The idea is to develop programming language to provide basis to build on it. Address
+  Conforma limitations to become modern non-scrpting  programming language with native
+  aot capabilities."
+
+So: Conforma is being made into the language this engine will be built on. Its rules are
+in `svr-net/conforma`'s `CLAUDE.md`; its state and the ordered list of what comes next
+are in `svr-net/conforma`'s `HANDOVER.md`. **Read those two files and continue there.**
+A session that has only this repository attaches `svr-net/conforma` first.
+
+Moving this engine onto Conforma is the last item of that list and is not started. When
+it starts, the first step is a list of what the engine needs from the language (reading
+and writing `.synprog` in bounded memory, actors on fused kernels without locks, the
+geometric-algebra kernels) against what Conforma has; each gap becomes a language item
+in `svr-net/conforma` before code is ported here.
+
+## Two things with the name Conforma
+
+- `svr-net/conforma`: the compiled language (checker, interpreter, ahead-of-time
+  compiler, actor runtime). This is what the owner's direction above is about.
+- In this repository, `src/conforma.cpp` and `docs/conforma.md`: a small language of
+  conformal spaces that runs on a meaning program, written before the separate
+  repository existed. It is on this repository's work branch only (see below).
+  Replacing it with `svr-net/conforma` is not started.
+
+## Where this repository stands
+
+- `main` is release 3.9.0 (pull request 82). What each release brought and what was
+  measured is in `README.md` and in `docs/3.0-store.md` to
+  `docs/3.9-parallel-run-and-lists.md`. Do not restate a number from them without
+  measuring it again on the store you are talking about.
+- The work branch of the session that wrote this file holds two commits that are not on
+  `main` and have no pull request:
+  - "Page: the link to what the program says names release 3.9's program"
+  - "Conforma: a language of conformal spaces on the meaning program" (`src/conforma.cpp`,
+    `docs/conforma.md`, tests in `tests/store_test.cpp` and `tests/driver.cpp`)
+
+  Find them with `git log --oneline origin/main..origin/<that branch>`. Whether they go
+  to `main` is the owner's decision; nothing here depends on them.
+
+## The owner's constraints for this repository
+
+`CLAUDE.md` has the instructions and the specification they add up to. The owner also
+gave these, which hold for every change to the engine (the owner's words; `[...]` marks
+a word left out):
+
+- "NO COUNTING NO STATISTICS. NO [...] LLM CONCEPTS"
+- "FORGET LLM [...] AND DO NOT USE ANY OF IT. IT IS FORBIDDEN!!!!!!!!"
+- "Build it as QDisCoCirc generic circuits   of deterministic rules NO STATISTICS !!!!"
+- "Do not mix grammar and meaning"
+- "Meaning is not only one ordered direction it is multivectorised multidirectional
+  multidimensional"
+- "It is not necessary that spheres be exclusively conformally orthonormal as some parts
+  of concepts can overlap from reasoning point of view."
+- "We need everything to be balanced and happening in the same space to avoid
+  misunderstanding of the systems"
+- "Try to infer/imply the relationships from ecga rather then rules"
+- "Rather then to do one directional ordered walk let's implement multidirectional
+  parallel virtual actor walk (synaptic) which would not depend on order but rather
+  references and relative geodesic distances."
+- "Try not to use JSON as it is slow"
+
+## How work is done here
+
+- Build and test only through the `Dockerfile` and `docker build`. WebAssembly builds
+  use `-fno-exceptions -fno-rtti`. No mutexes and no locks: spin-wait and
+  compare-exchange only.
+- Report only measured results; say "not verified" for anything else. Never claim
+  something about the store without checking it. The owner has been given wrong claims
+  before and does not accept them: check first, then say it.
+- Do not ask the owner questions while doing the work; state the decision and its
+  reason, and go on.
+- Remove the local store before a commit (`rm -rf .meaning`). The session's stop hook
+  expects everything committed and pushed.
+- No personal names, e-mail addresses or model names in code, docs, commits or pull
+  requests, apart from the attribution lines the session itself gives.
+- On the cloud machine: Docker Hub pulls can answer 429, and `mirror.gcr.io` has worked
+  as a mirror; if `docker info` fails, start `dockerd` and wait; a foreground command is
+  cut off after 10 minutes, so long builds run in the background; only `gh api` (REST)
+  works for GitHub.

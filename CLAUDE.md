@@ -26,3 +26,9 @@ Working rules:
 - Report only measured results; say "not verified" for anything not measured. Never claim something about the store without checking it.
 - Do not ask the owner questions while doing this work; state decisions and their reasons instead.
 - Build and test only through the Dockerfile and docker.
+
+# Continuing the work
+
+`HANDOVER.md` says where the work stands and where it continues (the language Conforma,
+in `svr-net/conforma`, with its own `CLAUDE.md` and `HANDOVER.md`). Read it before
+starting, and keep it current.
