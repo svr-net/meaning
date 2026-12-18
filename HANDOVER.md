@@ -21,6 +21,14 @@ in `svr-net/conforma`'s `CLAUDE.md`; its state and the ordered list of what come
 are in `svr-net/conforma`'s `HANDOVER.md`. **Read those two files and continue there.**
 A session that has only this repository attaches `svr-net/conforma` first.
 
+Where Conforma stood on 2026-12-18 (its own `HANDOVER.md` is the one to trust): seven
+pull requests merged (the language with both back ends, structs and enums with type
+parameters, modules, `match`, traits checked at the use, library modules, release builds
+for Linux); functions kept in variables and fields and a WebAssembly target were being
+built and were not on its `main`; traits checked once in the body were not started.
+Unfinished work of that session, where it could be pushed, is on the branch
+`ccr-775d47c4-dq9w4i` of `svr-net/conforma`.
+
 Moving this engine onto Conforma is the last item of that list and is not started. When
 it starts, the first step is a list of what the engine needs from the language (reading
 and writing `.synprog` in bounded memory, actors on fused kernels without locks, the
@@ -42,11 +50,13 @@ in `svr-net/conforma` before code is ported here.
   measured is in `README.md` and in `docs/3.0-store.md` to
   `docs/3.9-parallel-run-and-lists.md`. Do not restate a number from them without
   measuring it again on the store you are talking about.
-- The work branch of the session that wrote this file holds two commits that are not on
-  `main` and have no pull request:
+- The work branch of the session that wrote this file (`ccr-775d47c4-dq9w4i`) holds
+  commits that are not on `main` and have no pull request:
   - "Page: the link to what the program says names release 3.9's program"
   - "Conforma: a language of conformal spaces on the meaning program" (`src/conforma.cpp`,
     `docs/conforma.md`, tests in `tests/store_test.cpp` and `tests/driver.cpp`)
+  - this file and the pointer to it in `CLAUDE.md`: **on `main` there is no
+    `HANDOVER.md`**, so a session started from `main` does not see it
 
   Find them with `git log --oneline origin/main..origin/<that branch>`. Whether they go
   to `main` is the owner's decision; nothing here depends on them.
