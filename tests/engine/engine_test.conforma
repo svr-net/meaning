@@ -101,7 +101,8 @@ def main() -> Result<Unit, String> with io, actor_io {
   check("provenance is the offset of the sentence", first.source == 0 && first.at == 0, str(first.at));
 
   // ---- read in pieces as read whole: the same facts, places and SHA-1
-  var r = Reading.start();
+  var r = Reading.start(0);
+  var pieces = Program.empty();
   let b = bytes(WORLD);
   var at = 0;
   var small = o;
@@ -109,11 +110,11 @@ def main() -> Result<Unit, String> with io, actor_io {
   small.batch = 2;
   while (at < len(b)) {
     let to = min(len(b), at + 7);
-    try r.feed(slice(b, at, to), false, small);
+    try r.feed_into(inout pieces, slice(b, at, to), false, small);
     at = to;
   }
-  let pieces = try r.finish(small);
-  check("incremental reading gives the same SHA-1", pieces.sources[0].sha1 == p.sources[0].sha1, hex(pieces.sources[0].sha1));
+  let got = try r.finish(inout pieces, small);
+  check("incremental reading gives the same SHA-1", got.sha1 == p.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
   check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
 
@@ -122,18 +123,19 @@ def main() -> Result<Unit, String> with io, actor_io {
                "{\"row_idx\":1,\"row\":{\"text\":\"Warsaw is located in Poland. \\u00c9cole\"}}]}";
   var rows = o;
   rows.rows = true;
-  var rr = Reading.start();
+  var rr = Reading.start(0);
+  var rp = Program.empty();
   let ab = bytes(answer);
   at = 0;
   while (at < len(ab)) {
     let to = min(len(ab), at + 5);
-    try rr.feed(slice(ab, at, to), false, rows);
+    try rr.feed_into(inout rp, slice(ab, at, to), false, rows);
     at = to;
   }
-  try rr.feed([], true, rows);
-  let rp = try rr.finish(rows);
+  try rr.feed_into(inout rp, [], true, rows);
+  let rsrc = try rr.finish(inout rp, rows);
   let joined = "A poodle is a dog.\nIt \"barks\".\n\nWarsaw is located in Poland. \u{C9}cole";
-  check("rows: the source is the rows' texts", rp.sources[0].sha1 == sha1(bytes(joined)) && rr.texts == 2, str(rr.texts) + " texts");
+  check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rr.texts == 2, str(rr.texts) + " texts");
   check("rows: facts", contains(lines_of(rp), "Warsaw located_in Poland") && contains(lines_of(rp), "poodle is_a dog"), str(lines_of(rp)));
 
   // ---- the file
@@ -197,6 +199,7 @@ def main() -> Result<Unit, String> with io, actor_io {
       check("the file holds the facts kept", false, e);
     }
   }
+  check("the file of the facts kept is made without their program", fitted.file == encode(kept, 1000), "differs");
   let whole = fit(bp, 1, 0);
   check("a budget that holds every fact keeps every fact", whole.keep < 0, str(whole.keep));
   check("bytes per fact", len(whole.file) * 10 < len(bp.facts) * 80, str(len(whole.file)) + " bytes for " + str(len(bp.facts)) + " facts");
@@ -209,6 +212,27 @@ def main() -> Result<Unit, String> with io, actor_io {
   let ab2 = try read_text("A poodle is a dog. Paris is the capital of France. Warsaw is located in Poland.", o);
   let ba2 = try read_text("Warsaw is located in Poland. Paris is the capital of France. A poodle is a dog.", o);
   check("the order kept does not depend on the order read", ab2.ranked() == ab2.ranked() && lines_of(ab2) == lines_of(ba2), "differs");
+  var one = bounded;
+  one.max_segment = 2000;
+  one.batch = 1;
+  var many = one;
+  many.batch = 64;
+  let b1 = try read_text(big, one);
+  let b64 = try read_text(big, many);
+  check("what is kept does not depend on how parts are read together", b1.let_go > 0 && lines_of(b1) == lines_of(b64),
+        str(len(b1.facts)) + " against " + str(len(b64.facts)));
+  var again = try read_text(big, bounded);
+  var r2 = Reading.start(len(again.sources));
+  try r2.feed_into(inout again, bytes(big), true, bounded);
+  let src2 = try r2.finish(inout again, bounded);
+  var elsewhere = 0;
+  for g in keys(again.facts) {
+    if (again.facts[g].source != 0) {
+      elsewhere += 1;
+    }
+  }
+  check("a source read again into its program is one source", again.sources == [src2] && elsewhere == 0 && again.text_bytes == len(bytes(big)),
+        str(len(again.sources)) + " sources, " + str(elsewhere) + " facts placed elsewhere");
 
   // ---- merge
   var m = try read_text("A poodle is a dog. A dog is a mammal.", o);

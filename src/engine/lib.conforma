@@ -1,8 +1,12 @@
 // The engine as a library for the page: the functions JavaScript calls (`export def`), built by `conforma build --target wasm
 // --lib` into meaning-core.js and meaning-core.wasm. The store is a directory of the library's own files (in memory, as a
 // WebAssembly library's files are): /store/<branch>.meaning. The page keeps the program files between visits itself
-// (export_program, restore). A source comes in pieces: reading_start, reading_feed for each piece, reading_end; between
-// calls the reading's state (what has been read, never the text) waits in a file of its own, packed.
+// (export_program, restore). A source comes in pieces: reading_start, reading_feed for each piece, reading_end.
+//
+// Between calls a reading waits in files of its own, so that a call's work is the size of its piece, however much was read
+// before it: the reading's state (packed; never more than a part of text), the facts of the parts read since the program was
+// last brought up to date (a log, appended to), and the program read into (packed), brought up to date from the log once
+// the log holds FOLD bytes. Its parts are added as the executable adds them (Program.add_piece), so both keep the same facts.
 
 import "std:hash";
 import "program.conforma";
@@ -13,13 +17,20 @@ import "query.conforma";
 import "store.conforma";
 
 const REPO: String = "/store";
-const STATE: String = "/work/reading";
+const STATE: String = "/work/reading";    // the reading between calls (Pending), packed
+const LOG: String = "/work/pieces";       // the parts read since the program was brought up to date: pack(Piece), each after its length
+const PROG: String = "/work/program";     // the program read into, packed, as of the last time it was brought up to date
+const FOLD = 16 << 20;                    // the log's bytes past which the program is brought up to date (by default)
 
-// A reading between calls: its branch, its options and where it stands.
+// A reading between calls: its branch, its options, where it stands, the digest of the branch's version it began from, the
+// facts the program had read then, and the log's bytes past which the program is brought up to date.
 struct Pending {
   branch: String,
   options: Options,
   reading: Reading,
+  previous: Bytes,
+  read_before: Int,
+  fold: Int,
 }
 
 def store_of(branch: String) -> Store {
@@ -51,14 +62,8 @@ def ok_or_fail(r: Result<String, String>) -> String {
   }
 }
 
-def save_pending(p: Pending) with io {
-  match (make_dir("/work")) {
-    Ok() => {}
-    Err(e) => {
-      assert(false, e);
-    }
-  }
-  match (write_all(STATE, pack(p))) {
+def done(r: Result<Unit, String>) {
+  match (r) {
     Ok() => {}
     Err(e) => {
       assert(false, e);
@@ -66,99 +71,114 @@ def save_pending(p: Pending) with io {
   }
 }
 
-def load_pending() -> Pending with io {
-  assert(file_exists(STATE), "no reading was started (reading_start)");
-  match (read_all(STATE)) {
-    Ok(b) => {
-      let r: Result<Pending, String> = unpack(b);
-      match (r) {
-        Ok(p) => {
-          return p;
-        }
-        Err(e) => {
-          assert(false, e);
-        }
-      }
-    }
-    Err(e) => {
-      assert(false, e);
+def load_pending() -> Result<Pending, String> with io {
+  if (!file_exists(STATE)) {
+    return Err("no reading was started (reading_start)");
+  }
+  return unpack(try read_all(STATE));
+}
+
+// The parts the reading has cut, read now and their facts added to the log.
+def log_parts(inout r: Reading) -> Result<Unit, String> with io {
+  let pieces = r.read_cut();
+  if (len(pieces) == 0) {
+    return Ok();
+  }
+  var out: Bytes = [];
+  for piece in pieces {
+    let b = pack(piece);
+    put_varint(inout out, len(b));
+    for x in b {
+      out.append(x);
     }
   }
-  return load_pending();   // not reached: an assertion ended the call
+  let f = try open_append(LOG);
+  try write(f, out);
+  try close(f);
+  return Ok();
+}
+
+// The program read into, brought up to date: the parts of the log added, in order, as the executable adds them.
+def program_now(source: Int, o: Options) -> Result<Program, String> with io {
+  var prog: Program = try unpack(try read_all(PROG));
+  var c = Cursor(try read_all(LOG), 0);
+  while (c.at < len(c.data)) {
+    let n = try c.varint();
+    if (n > len(c.data) - c.at) {
+      return Err("the reading's log ends inside a part");
+    }
+    let piece: Piece = try unpack(slice(c.data, c.at, c.at + n));
+    c.at += n;
+    try prog.add_piece(piece, source, o.track_max);
+  }
+  return Ok(prog);
+}
+
+def start_reading(branch: String, rows: Bool, fold: Int) -> Result<Unit, String> with io {
+  let s = store_of(branch);
+  var o = Options.standard();
+  o.rows = rows;
+  var prog = Program.empty();
+  let previous = try s.load_into(inout prog);
+  try make_dir("/work");
+  try write_all(PROG, pack(prog));
+  try write_all(LOG, []);
+  let every = match (fold > 0) { true => fold, false => FOLD, };
+  return write_all(STATE, pack(Pending(s.branch, o, Reading.start(len(prog.sources)), previous, prog.read, every)));
+}
+
+def feed_reading(data: Bytes) -> Result<Unit, String> with io {
+  var p = try load_pending();
+  let o = p.options;
+  try p.reading.feed(data, false, o);
+  try log_parts(inout p.reading);
+  if (try file_size(LOG) >= p.fold) {
+    let prog = try program_now(p.reading.source, o);
+    try write_all(PROG, pack(prog));
+    try write_all(LOG, []);
+  }
+  return write_all(STATE, pack(p));
+}
+
+def end_reading() -> Result<String, String> with io {
+  var p = try load_pending();
+  try remove_file(STATE);
+  let o = p.options;
+  if (o.rows) {
+    try p.reading.feed([], true, o);
+    if (len(p.reading.raw) > 0) {
+      return Err("the answer ends inside a row's text");
+    }
+  }
+  var prog = try program_now(p.reading.source, o);
+  try remove_file(LOG);
+  try remove_file(PROG);
+  let src = try p.reading.finish(inout prog, o);
+  let file = try store_of(p.branch).commit(inout prog, p.previous);
+  return Ok("read " + str(src.bytes) + " bytes, " + str(prog.read - p.read_before) + " facts read, sha1 " + hex(src.sha1) + "; wrote " +
+            str(len(file)) + " bytes, " + str(len(prog.facts)) + " facts, " + str(len(prog.names)) + " names");
 }
 
 export def version() -> String {
   return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", " + str(relation_count() - 1) + " relations";
 }
 
-// A source begins: its text (or, with rows, a datasets-server answer) follows in pieces.
-export def reading_start(branch: String, rows: Bool) -> Bool with io {
-  let s = store_of(branch);
-  var o = Options.standard();
-  o.rows = rows;
-  save_pending(Pending(s.branch, o, Reading.start()));
+// A source begins: its text (or, with rows, a datasets-server answer) follows in pieces. `fold`: the log's bytes past which
+// the program is brought up to date (0: FOLD).
+export def reading_start(branch: String, rows: Bool, fold: Int) -> Bool with io {
+  done(start_reading(branch, rows, fold));
   return true;
 }
 
+// A piece of the source: its parts read; the time it takes does not grow with what was read before.
 export def reading_feed(data: Bytes) -> Bool with io {
-  var p = load_pending();
-  let o = p.options;
-  match (p.reading.feed(data, false, o)) {
-    Ok() => {}
-    Err(e) => {
-      assert(false, e);
-    }
-  }
-  save_pending(p);
+  done(feed_reading(data));
   return true;
 }
 
 // The source read to its end and added to the branch: a new version. What was read and written, one line.
 export def reading_end() -> String with io {
-  var p = load_pending();
-  match (remove_file(STATE)) {
-    Ok() => {}
-    Err(_) => {}
-  }
-  let o = p.options;
-  if (o.rows) {
-    match (p.reading.feed([], true, o)) {
-      Ok() => {}
-      Err(e) => {
-        assert(false, e);
-      }
-    }
-    assert(len(p.reading.raw) == 0, "the answer ends inside a row's text");
-  }
-  var read = Program.empty();
-  match (p.reading.finish(o)) {
-    Ok(prog) => {
-      read = prog;
-    }
-    Err(e) => {
-      assert(false, e);
-    }
-  }
-  let s = store_of(p.branch);
-  match (s.current()) {
-    Ok(cur) => {
-      var prog = cur.program;
-      prog.merge(read);
-      match (s.commit(inout prog, cur.digest)) {
-        Ok(file) => {
-          return "read " + str(read.text_bytes) + " bytes, " + str(len(read.facts)) + " facts, sha1 " + hex(read.sources[0].sha1) + "; wrote " +
-                 str(len(file)) + " bytes, " + str(len(prog.facts)) + " facts, " + str(len(prog.names)) + " names";
-        }
-        Err(e) => {
-          assert(false, e);
-        }
-      }
-    }
-    Err(e) => {
-      assert(false, e);
-    }
-  }
-  return "";
+  return ok_or_fail(end_reading());
 }
 
 export def info(branch: String) -> String with io {
@@ -233,24 +253,15 @@ export def delete_branch(branch: String) -> Bool with io {
 export def merge_branch(branch: String, other: String) -> String with io {
   let s = store_of(branch);
   let o = loaded(other);
-  match (s.current()) {
-    Ok(cur) => {
-      var prog = cur.program;
-      prog.merge(o.program);
-      match (s.commit(inout prog, cur.digest)) {
-        Ok(file) => {
-          return "wrote " + str(len(file)) + " bytes, " + str(len(prog.facts)) + " facts";
-        }
-        Err(e) => {
-          assert(false, e);
-        }
-      }
-    }
-    Err(e) => {
-      assert(false, e);
-    }
-  }
-  return "";
+  return ok_or_fail(merged(s, o.program));
+}
+
+def merged(s: Store, other: Program) -> Result<String, String> with io {
+  var prog = Program.empty();
+  let previous = try s.load_into(inout prog);
+  prog.merge(other);
+  let file = try s.commit(inout prog, previous);
+  return Ok("wrote " + str(len(file)) + " bytes, " + str(len(prog.facts)) + " facts");
 }
 
 // A branch's program file as stored.

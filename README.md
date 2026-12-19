@@ -82,7 +82,10 @@ Marie Curie (individual)
 
 `index.html` runs the same Conforma program compiled to WebAssembly (`src/engine/lib.conforma`, `export def` functions)
 through `meaning.js`, which only moves strings and bytes across. A source is fed in pieces of a mebibyte; between pieces the
-engine keeps what it read, never the text. Each branch's program file is kept in the browser's IndexedDB.
+engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
+brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
+came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
+`"text"` values). Each branch's program file is kept in the browser's IndexedDB.
 
 ## Measured
 
@@ -96,6 +99,20 @@ Native build (`docker build --target tools`), a machine of 4 processors:
 
 Reading 10 MiB of the dense text took 3.2 s on no extra thread and 2.3 s with `--threads 8`. Peak memory grows with the facts
 held (at most twice `--track-max`, 131072 by default), not with the text. Larger inputs (50 GB) were not run: not verified.
+
+1 GiB of FineWeb-Edu (the first 225,303 documents of sample-10BT, 1,073,743,240 bytes of text as JSON lines, `--rows`), the
+same machine: a program of 1,073,737 bytes (1/1000), 83,977 facts kept of 213,746 read, 91,346 names; the same file on every
+run below.
+
+| Path | Time | Time per 16 MiB | Peak memory |
+|---|---:|---:|---:|
+| executable, 4.0.0 | 44.9 s | - | 356 MiB |
+| executable, read into the branch's program | 44.8 s | - | 295 MiB |
+| page's engine under Node.js, 4.0.0 | 805.9 s | 1.5 s rising to 22.7 s | 839 MiB (Node.js) |
+| page's engine under Node.js, the log | 86.2 s | 1.3 s throughout | 340 MiB (Node.js) |
+
+The executable's peak is now where it writes the program: Conforma's `pack` takes about 50 bytes of memory for each byte it
+writes (the facts' columns, 2.1 MB here, took 110 MB).
 
 ## Build and test
 

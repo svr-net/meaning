@@ -23,10 +23,13 @@ ok the file holds to 1/1000 of its text
 ok facts past the budget are let go
 ok the file holds the facts kept
 ok let go is counted
+ok the file of the facts kept is made without their program
 ok a budget that holds every fact keeps every fact
 ok bytes per fact
 ok memory holds at most twice track_max facts
 ok the order kept does not depend on the order read
+ok what is kept does not depend on how parts are read together
+ok a source read again into its program is one source
 ok merge joins the facts
 ok a source merged twice is one source
 ok caps: what a poodle is follows

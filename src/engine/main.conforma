@@ -239,20 +239,20 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io {
     inputs = ["-"];
   }
   let start = clock_ns();
-  let cur = try c.store.current();
-  var p = cur.program;
-  var previous = cur.digest;
+  var p = Program.empty();
+  var previous = try c.store.load_into(inout p);
   var since = 0;
   var read = 0;
   var file: Bytes = [];
   for path in inputs {
-    let q = try read_file(path, o);
-    print("read " + path + ": " + str(q.text_bytes) + " bytes, " + str(q.parts) + " parts, " + str(len(q.facts)) + " facts, sha1 " +
-          hex(q.sources[0].sha1));
-    p.merge(q);
-    p.bound(o.track_max);
-    since += q.text_bytes;
-    read += q.text_bytes;
+    let facts_before = len(p.facts);
+    let read_before = p.read;
+    let parts_before = p.parts;
+    let src = try read_file(inout p, path, o);
+    print("read " + path + ": " + str(src.bytes) + " bytes, " + str(p.parts - parts_before) + " parts, " + str(p.read - read_before) +
+          " facts read, " + str(len(p.facts) - facts_before) + " new, sha1 " + hex(src.sha1));
+    since += src.bytes;
+    read += src.bytes;
     if (since >= commit_bytes) {
       file = try c.store.commit(inout p, previous);
       previous = file_digest(file);
@@ -272,10 +272,10 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io {
 // ---------------------------------------------------------------- branches
 
 def merge_into(c: Cli, other: Program) -> Result<Unit, String> with io {
-  let cur = try c.store.current();
-  var p = cur.program;
+  var p = Program.empty();
+  let previous = try c.store.load_into(inout p);
   p.merge(other);
-  let file = try c.store.commit(inout p, cur.digest);
+  let file = try c.store.commit(inout p, previous);
   print("wrote " + c.store.path() + ": " + str(len(file)) + " bytes, " + str(len(p.facts)) + " facts, " + str(len(p.names)) + " names, " +
         str(len(p.sources)) + " sources");
   return Ok();

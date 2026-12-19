@@ -100,7 +100,8 @@ def name_less(a: Named, b: Named) -> Bool {
   return !a.kind && b.kind;
 }
 
-// The order of an object within a relation's run: names first, by number; then values, by their bits; then dates.
+// A fact as the file orders it: by relation, then its object (names first, by number; then values, by their bits; then
+// dates), then its subject and flags. It carries the object and the place it was read, so that writing it needs nothing else.
 struct Row {
   rel: Int,
   okind: Int,
@@ -108,6 +109,8 @@ struct Row {
   okey2: Int,
   s: Int,
   flags: Int,
+  o: Obj,
+  src: Int,
   at: Int,
 }
 
@@ -128,6 +131,16 @@ def row_less(a: Row, b: Row) -> Bool {
     return a.s < b.s;
   }
   return a.flags < b.flags;
+}
+
+// A name with its number in the program, to put the names in the order of their bytes.
+struct NameAt {
+  n: Named,
+  i: Int,
+}
+
+def name_at_less(a: NameAt, b: NameAt) -> Bool {
+  return name_less(a.n, b.n);
 }
 
 def common_prefix(a: String, b: String) -> Int {
@@ -162,58 +175,92 @@ def squeezed(data: Bytes) -> Bytes {
   return out;
 }
 
-// The bytes of a program as a file, holding every fact it has.
+// The bytes of a program as a file, holding every fact and name it has.
 def encode(p: Program, ratio: Int) -> Bytes {
-  // the names in the order of their bytes: a name's number in the file is its place there
-  var order: List<Int> = [];
-  for i in 0 .. len(p.names) {
-    order.append(i);
+  return encode_kept(p, [], -1, ratio);
+}
+
+// The fact's row in the file, its names numbered by `renum`.
+def row_of(g: Gate, w: Where, renum: List<Int>) -> Row {
+  var okind = 0;
+  var okey: U64 = 0;
+  var okey2 = 0;
+  var o = g.o;
+  match (g.o) {
+    Ent(id) => {
+      okey = u64(renum[id]);
+      o = Ent(renum[id]);
+    }
+    Val(bits, unit, attr) => {
+      okind = 1;
+      okey = bits;
+      okey2 = int(unit) * 256 + int(attr);
+    }
+    When(y, m, d) => {
+      okind = 2;
+      okey = u64(int(y) + 1000000000) * 10000 + u64(m) * 100 + u64(d);
+    }
   }
-  let names = p.names;
-  list.sort_by(inout order, fn(a: Int, b: Int) -> Bool => name_less(names[a], names[b]));
+  let flags = match (g.neg) { true => 1, false => 0, } + match (g.hedged) { true => 2, false => 0, };
+  return Row(int(g.rel), okind, okey, okey2, renum[g.s], flags, o, w.source, w.at);
+}
+
+// The bytes of the file of `p.keeping(order, keep)` - the first `keep` facts of `order` and the names they use - made from
+// `p` itself, without that program; every fact and name of `p` when `keep` < 0.
+def encode_kept(p: Program, order: List<Gate>, keep: Int, ratio: Int) -> Bytes {
+  let every = keep < 0;
+  let kept = match (every) { true => len(p.facts), false => min(keep, len(order)), };
+  // the names the file holds, in the order of their bytes: a name's number in the file is its place there
+  var used: Bytes = [];
+  for i in 0 .. len(p.names) {
+    used.append(match (every) { true => u8(1), false => u8(0), });
+  }
+  if (!every) {
+    for i in 0 .. kept {
+      used[order[i].s] = 1;
+      match (order[i].o) {
+        Ent(id) => {
+          used[id] = 1;
+        }
+        _ => {}
+      }
+    }
+  }
+  var named: List<NameAt> = [];
+  for i in 0 .. len(p.names) {
+    if (used[i] == 1) {
+      named.append(NameAt(p.names[i], i));
+    }
+  }
+  list.sort_by(inout named, name_at_less);
   var renum: List<Int> = [];
   for i in 0 .. len(p.names) {
-    renum.append(0);
+    renum.append(-1);
   }
   var nc = NameCols(shared: [], rest: [], kinds: []);
   var before = "";
-  for k in 0 .. len(order) {
-    let n = p.names[order[k]];
-    renum[order[k]] = k;
+  for k in 0 .. len(named) {
+    let n = named[k].n;
+    renum[named[k].i] = k;
     let shared = common_prefix(before, n.name);
     nc.shared.append(shared);
     nc.rest.append(text(slice(bytes(n.name), shared, len(bytes(n.name)))));
     nc.kinds.append(match (n.kind) { true => u8(1), false => u8(0), });
     before = n.name;
   }
+  let names = len(named);
+  named = [];
 
   // the facts, ordered by relation, object and subject
   var rows: List<Row> = [];
-  for g in keys(p.facts) {
-    let w = p.facts[g];
-    var okind = 0;
-    var okey: U64 = 0;
-    var okey2 = 0;
-    match (g.o) {
-      Ent(id) => {
-        okey = u64(renum[id]);
-      }
-      Val(bits, unit, attr) => {
-        okind = 1;
-        okey = bits;
-        okey2 = int(unit) * 256 + int(attr);
-      }
-      When(y, m, d) => {
-        okind = 2;
-        okey = u64(int(y) + 1000000000) * 10000 + u64(m) * 100 + u64(d);
-      }
+  if (every) {
+    for g in keys(p.facts) {
+      rows.append(row_of(g, p.facts[g], renum));
     }
-    let flags = match (g.neg) { true => 1, false => 0, } + match (g.hedged) { true => 2, false => 0, };
-    rows.append(Row(int(g.rel), okind, okey, okey2, renum[g.s], flags, len(rows)));
-  }
-  var gates: List<Gate> = [];
-  for g in keys(p.facts) {
-    gates.append(g);
+  } else {
+    for i in 0 .. kept {
+      rows.append(row_of(order[i], p.facts[order[i]], renum));
+    }
   }
   list.sort_by(inout rows, row_less);
 
@@ -222,7 +269,7 @@ def encode(p: Program, ratio: Int) -> Bytes {
   var run_rel = -1;
   var run_n = 0;
   var prev_obj = -1;
-  var prev_same = Row(-1, -1, 0, 0, -1, 0, -1);
+  var prev_same = Row(-1, -1, 0, 0, -1, 0, Ent(-1), 0, 0);
   var prev_src = 0;
   for r in rows {
     if (r.rel != run_rel) {
@@ -236,10 +283,8 @@ def encode(p: Program, ratio: Int) -> Bytes {
     }
     run_n += 1;
     fc.kinds.append(u8(r.okind));
-    let g = gates[r.at];
-    match (g.o) {
-      Ent(id) => {
-        let o = renum[id];
+    match (r.o) {
+      Ent(o) => {
         fc.objs.append(match (prev_obj < 0) { true => o, false => o - prev_obj, });
         prev_obj = o;
       }
@@ -257,21 +302,21 @@ def encode(p: Program, ratio: Int) -> Bytes {
     let same = prev_same.rel == r.rel && prev_same.okind == r.okind && prev_same.okey == r.okey && prev_same.okey2 == r.okey2;
     fc.subs.append(match (same) { true => r.s - prev_same.s, false => r.s, });
     fc.flags.append(u8(r.flags));
-    let w = p.facts[g];
-    fc.srcs.append(w.source - prev_src);
-    prev_src = w.source;
-    fc.ats.append(w.at);
+    fc.srcs.append(r.src - prev_src);
+    prev_src = r.src;
+    fc.ats.append(r.at);
     prev_same = r;
   }
   if (run_n > 0) {
     fc.runs.append(run_rel);
     fc.runs.append(run_n);
   }
+  rows = [];
 
+  let let_go = match (every) { true => p.let_go, false => p.let_go + len(order) - kept, };
   var out: Bytes = bytes(MAGIC);
   out.append(u8(FORMAT));
-  put_record(inout out, "H", pack(Head(ratio, p.text_bytes, p.parts, p.read, p.let_go, len(p.names), len(p.facts), len(p.sources),
-                                       p.previous)));
+  put_record(inout out, "H", pack(Head(ratio, p.text_bytes, p.parts, p.read, let_go, names, kept, len(p.sources), p.previous)));
   put_record(inout out, "S", squeezed(pack(p.sources)));
   put_record(inout out, "N", squeezed(pack(nc)));
   put_record(inout out, "F", squeezed(pack(fc)));
@@ -321,14 +366,14 @@ def fit(p: Program, ratio: Int, reserve: Int) -> Fitted {
   }
   let order = p.ranked();
   var lo = 0;                    // a count that fits
-  var lo_file = encode(p.keeping(order, 0), ratio);
+  var lo_file = encode_kept(p, order, 0, ratio);
   var tries = 0;
   while (hi - lo > max(1, lo / 256) && tries < 24) {
     tries += 1;
     // the bytes are about proportional to the facts: aim a little below the budget, inside (lo, hi)
     var k = lo + int(float(hi - lo) * float(budget - len(lo_file)) / float(max(1, hi_bytes - len(lo_file))) * 0.995);
     k = max(lo + 1, min(hi - 1, k));
-    let f = encode(p.keeping(order, k), ratio);
+    let f = encode_kept(p, order, k, ratio);
     if (len(f) <= budget) {
       lo = k;
       lo_file = f;
@@ -430,6 +475,20 @@ struct Loaded {
 }
 
 def decode(data: Bytes) -> Result<Loaded, String> {
+  var p = Program.empty();
+  let d = try decode_into(data, inout p);
+  return Ok(Loaded(p, d.head, d.digest, d.signer));
+}
+
+// What a file holds besides its program.
+struct Decoded {
+  head: Head,
+  digest: Bytes,
+  signer: Bytes,
+}
+
+// A file's program decoded into `p` (which it replaces), so that a caller that keeps the program holds it once.
+def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   let rs = try records(data);
   let kinds = ["H", "S", "N", "F", "E", "K"];
   if (len(rs) != 5 && len(rs) != 6) {
@@ -468,7 +527,7 @@ def decode(data: Bytes) -> Result<Loaded, String> {
     return Err("the head counts " + str(head.sources) + " sources; the file holds " + str(len(sources)));
   }
 
-  var p = Program.empty();
+  p = Program.empty();
   p.previous = head.previous;
   p.sources = sources;
   p.text_bytes = head.text_bytes;
@@ -578,5 +637,5 @@ def decode(data: Bytes) -> Result<Loaded, String> {
   if (i != total || oi != len(fc.objs) || vi != len(fc.vals) || di != len(fc.years)) {
     return Err("the facts' columns hold more than the head counts");
   }
-  return Ok(Loaded(p, head, digest, signer));
+  return Ok(Decoded(head, digest, signer));
 }
