@@ -19,6 +19,16 @@ const sha = createHash('sha1').update(world).digest('hex');
 async function* chunks() { for (let at = 0; at < world.length; at += 100) yield world.subarray(at, at + 100); }
 has('put', await meaning.put('main', chunks()), 'sha1 ' + sha);
 has('sources: the SHA-1 of the text', meaning.sources('main'), sha);
+let fed = 0;
+await meaning.put('progress', world, { progress: n => { fed = n; } });
+check('put reports the bytes it fed', fed === world.length, String(fed));
+// a text of several parts, its program brought up to date after every part read, or only at the end: the same file
+const long = Buffer.concat(Array.from({ length: Math.ceil(300000 / world.length) }, (_, i) => Buffer.from(i + '. ' + world)));
+await meaning.put('folded', long, { fold: 1 });
+await meaning.put('unfolded', long);
+check('a reading brought up to date as it goes gives the same program', meaning.verify('folded') === meaning.verify('unfolded'),
+      meaning.verify('folded') + ' against ' + meaning.verify('unfolded'));
+for (const b of ['progress', 'folded', 'unfolded']) await meaning.deleteBranch(b);
 has('facts', meaning.facts('main'), 'poodle is_a dog');
 check('facts: no text', !meaning.facts('main').includes('Remarkably'));
 has('ask: follows', meaning.ask('main', 'Marie Curie'), 'Marie Curie born_in Poland');

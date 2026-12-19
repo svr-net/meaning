@@ -156,7 +156,9 @@ listBranches();
 $('put').onclick = () => busy('reading', async () => { show(await meaning.put(branch(), $('text').value), 'put'); listBranches(); });
 $('file-in').onchange = e => busy('reading', async () => {
   const f = e.target.files[0];
-  if (f) show(await meaning.put(branch(), f, { rows: /\.json$/.test(f.name) }), 'put ' + f.name);
+  const mib = n => (n / 1048576).toFixed(0) + ' MiB';
+  const progress = fed => { $('status').textContent = 'reading ' + f.name + ': ' + mib(fed) + ' of ' + mib(f.size); };
+  if (f) show(await meaning.put(branch(), f, { rows: /\.jsonl?$/i.test(f.name), progress }), 'put ' + f.name);
   listBranches();
 });
 for (const [id, file] of [['fw-rows', 'rows.json'], ['fw-large', 'large.json']]) {

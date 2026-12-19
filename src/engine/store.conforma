@@ -100,20 +100,20 @@ def Store.load(s: Store) -> Result<Option<Loaded>, String> with io {
   return Ok(Some(l));
 }
 
-// The branch's program, or the empty one when it has none yet, and the digest a new version names as the one it replaces.
-struct Current {
-  program: Program,
-  digest: Bytes,
-}
-
-def Store.current(s: Store) -> Result<Current, String> with io {
-  match (try s.load()) {
-    Some(l) => {
-      return Ok(Current(l.program, l.digest));
+// The branch's program put in `p` (the empty program when the branch has no file yet), decoded where the caller holds it;
+// what is given back is the digest a new version names as the one it replaces.
+def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io {
+  if (!file_exists(s.path())) {
+    p = Program.empty();
+    return Ok(p.previous);
+  }
+  let data = try read_all(s.path());
+  match (decode_into(data, inout p)) {
+    Ok(d) => {
+      return Ok(d.digest);
     }
-    None => {
-      let p = Program.empty();
-      return Ok(Current(p, p.previous));
+    Err(e) => {
+      return Err(s.path() + ": " + e);
     }
   }
 }

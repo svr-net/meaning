@@ -22,9 +22,10 @@ def Options.standard() -> Options {
   return Options(rows: false, max_segment: 65536, batch: 64, track_max: 131072);
 }
 
-// A source being read.
+// A source being read: its text cut into parts as it comes, not read yet. What the parts give goes into a program the
+// caller holds (Reading.read_parts, Reading.finish): the reading itself holds no facts, so it stays small between pieces.
 struct Reading {
-  prog: Program,          // what it gave so far: its facts, placed in source 0
+  source: Int,            // the number its facts are placed in: the program's next source
   sha: Sha1,              // the SHA-1 of its text so far
   pending: Bytes,         // its text not cut into parts yet
   base: Int,              // where `pending` starts in its text
@@ -34,8 +35,9 @@ struct Reading {
   texts: Int,             // with rows: the rows read so far
 }
 
-def Reading.start() -> Reading {
-  return Reading(prog: Program.empty(), sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0);
+// A reading whose facts go into source number `source` of the program they are added to (its number of sources so far).
+def Reading.start(source: Int) -> Reading {
+  return Reading(source: source, sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0);
 }
 
 // Where to end a part that starts at `from` and may run to `to` (not included): after the last line end in its second
@@ -89,44 +91,64 @@ def Reading.cut(inout r: Reading, max_segment: Int, last: Bool) {
   }
 }
 
-// The parts cut so far, read together and added in order.
-def Reading.read_parts(inout r: Reading, o: Options) -> Result<Unit, String> {
+// A part read: where it starts in its source's text, and the facts the prose reader gave for it (packed: List<Read>).
+struct Piece {
+  base: Int,
+  facts: Bytes,
+}
+
+// The parts cut so far, read together (on every thread: `par_collect`), in the order of the text; the reading lets them go.
+def Reading.read_cut(inout r: Reading) -> List<Piece> {
+  var out: List<Piece> = [];
   if (len(r.parts) == 0) {
-    return Ok();
+    return out;
   }
-  let parts = r.parts;
-  let packed = par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(s));
+  let packed = par_collect(r.parts, fn(s: String) -> Bytes => read_facts_packed(s));
   for i in 0 .. len(packed) {
-    let facts: List<Read> = try unpack(packed[i]);
-    let base = r.bases[i];
-    for f in facts {
-      r.prog.add(f, 0, base);
-    }
+    out.append(Piece(r.bases[i], packed[i]));
   }
-  r.prog.parts += len(r.parts);
   r.parts = [];
   r.bases = [];
-  r.prog.bound(o.track_max);
+  return out;
+}
+
+// A part's facts added to the program, in source `source`; past twice `track_max` facts the program keeps the first
+// `track_max` in its order (Program.bound), checked after every part, so that what is kept does not depend on how the
+// parts were grouped for reading.
+def Program.add_piece(inout p: Program, piece: Piece, source: Int, track_max: Int) -> Result<Unit, String> {
+  let facts: List<Read> = try unpack(piece.facts);
+  for f in facts {
+    p.add(f, source, piece.base);
+  }
+  p.parts += 1;
+  p.bound(track_max);
+  return Ok();
+}
+
+// The parts cut so far, read and added to the program.
+def Reading.read_parts(inout r: Reading, inout p: Program, o: Options) -> Result<Unit, String> {
+  let pieces = r.read_cut();
+  for piece in pieces {
+    try p.add_piece(piece, r.source, o.track_max);
+  }
   return Ok();
 }
 
 // Bytes of the source's text.
-def Reading.take(inout r: Reading, data: Bytes, o: Options) -> Result<Unit, String> {
+def Reading.take(inout r: Reading, data: Bytes, o: Options) {
   r.sha.add(data);
   for b in data {
     r.pending.append(b);
   }
   r.cut(o.max_segment, false);
-  if (len(r.parts) >= o.batch) {
-    try r.read_parts(o);
-  }
-  return Ok();
 }
 
-// A piece of the source as it comes: its text, or with rows, bytes of the answer.
+// A piece of the source as it comes: its text, or with rows, bytes of the answer. It is cut into parts, which wait to be
+// read (Reading.read_parts or Reading.read_cut).
 def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
   if (!o.rows) {
-    return r.take(data, o);
+    r.take(data, o);
+    return Ok();
   }
   for b in data {
     r.raw.append(b);
@@ -140,46 +162,62 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
     for b in bytes(t) {
       piece.append(b);
     }
-    try r.take(piece, o);
+    r.take(piece, o);
     r.texts += 1;
   }
   r.raw = slice(r.raw, got.used, len(r.raw));
   return Ok();
 }
 
-// The source read to its end: what it gave, as a program with the one source.
-def Reading.finish(inout r: Reading, o: Options) -> Result<Program, String> {
+// A piece of the source fed, and the parts read once there are `batch` of them.
+def Reading.feed_into(inout r: Reading, inout p: Program, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
+  try r.feed(data, last, o);
+  if (len(r.parts) >= o.batch) {
+    try r.read_parts(inout p, o);
+  }
+  return Ok();
+}
+
+// The end of the source: the rest of its text cut, and the source it was (the SHA-1 of its text and its bytes).
+def Reading.end(inout r: Reading, o: Options) -> Source {
   r.cut(o.max_segment, true);
-  try r.read_parts(o);
   let sha1 = r.sha.finish();
-  r.prog.sources = [Source(sha1, r.sha.taken)];
-  r.prog.text_bytes = r.sha.taken;
-  return Ok(r.prog);
+  return Source(sha1, r.sha.taken);
 }
 
-// A whole source in one string (a test, the page): what it gives.
+// The source read to its end into the program: its last parts read and the source placed among the program's sources.
+def Reading.finish(inout r: Reading, inout p: Program, o: Options) -> Result<Source, String> {
+  let src = r.end(o);
+  try r.read_parts(inout p, o);
+  p.place_source(r.source, src);
+  return Ok(src);
+}
+
+// A whole source in one string (a test): what it gives, as a program of its own.
 def read_text(source: String, o: Options) -> Result<Program, String> {
-  var r = Reading.start();
-  try r.feed(bytes(source), true, o);
-  return r.finish(o);
+  var p = Program.empty();
+  var r = Reading.start(0);
+  try r.feed_into(inout p, bytes(source), true, o);
+  let src = try r.finish(inout p, o);
+  return Ok(p);
 }
 
-// A file (or the standard input, "-") read to its end, 64 KiB at a time.
-def read_file(path: String, o: Options) -> Result<Program, String> with io {
+// A file (or the standard input, "-") read to its end into the program, 64 KiB at a time: the source it was.
+def read_file(inout p: Program, path: String, o: Options) -> Result<Source, String> with io {
   var f = stdin();
   if (path != "-") {
     f = try open(path);
   }
-  var r = Reading.start();
+  var r = Reading.start(len(p.sources));
   while (true) {
     let chunk = try read(f, 65536);
     if (len(chunk) == 0) {
       break;
     }
-    try r.feed(chunk, false, o);
+    try r.feed_into(inout p, chunk, false, o);
   }
   if (o.rows) {
-    try r.feed([], true, o);
+    try r.feed_into(inout p, [], true, o);
     if (len(r.raw) > 0) {
       return Err(path + ": the answer ends inside a row's text");
     }
@@ -190,5 +228,5 @@ def read_file(path: String, o: Options) -> Result<Program, String> with io {
   if (path != "-") {
     try close(f);
   }
-  return r.finish(o);
+  return r.finish(inout p, o);
 }

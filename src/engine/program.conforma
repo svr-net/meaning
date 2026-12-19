@@ -242,6 +242,29 @@ def Program.bound(inout p: Program, most: Int) {
   }
 }
 
+// A source read to its end, its facts already added in source number `at` (the program's number of sources when it began):
+// it becomes that source, unless the program read it before (the same SHA-1 and length), in which case it stays one source
+// and the facts placed in `at` move to it.
+def Program.place_source(inout p: Program, at: Int, src: Source) {
+  for i in 0 .. len(p.sources) {
+    if (p.sources[i] == src) {
+      var moved: List<Gate> = [];
+      for g in keys(p.facts) {
+        if (p.facts[g].source == at) {
+          moved.append(g);
+        }
+      }
+      for g in moved {
+        let w = p.facts[g];
+        p.facts[g] = Where(i, w.at);
+      }
+      return;
+    }
+  }
+  p.sources.append(src);
+  p.text_bytes += src.bytes;
+}
+
 // The facts of `other` added to `p` (a fact both hold keeps its place in `p`), with its sources after `p`'s; a source both
 // read (the same SHA-1 and length) is one source.
 def Program.merge(inout p: Program, other: Program) {

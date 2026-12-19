@@ -3,9 +3,11 @@
 // question is answered by the engine, a Conforma program. Used by index.html and tests/wasm_test.mjs.
 //
 // loadMeaning({ base, persist }) -> the engine:
-//   put(branch, source, { rows }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async) iterable of
-//     pieces), a mebibyte at a time: the engine keeps what it read between pieces, never the text. With rows, the source is
-//     a datasets-server answer (FineWeb-Edu's /rows or /filter). Gives the line the engine wrote.
+//   put(branch, source, { rows, progress }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async)
+//     iterable of pieces), a mebibyte at a time: the engine keeps what it read between pieces, never the text, and a piece
+//     takes as long however much came before it. With rows, the source is JSON whose "text" values are the text (a
+//     datasets-server answer, or JSON lines). progress(bytes) is called after each piece. fold (a test's): the bytes of
+//     facts the engine logs before it brings its program up to date (0: its own). Gives the line the engine wrote.
 //   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and puts the
@@ -89,9 +91,14 @@ export async function loadMeaning(opts = {}) {
 
   return {
     version: () => m.version(),
-    put: (branch, source, { rows = false } = {}) => inOrder(async () => {
-      m.reading_start(branch, rows);
-      for await (const piece of pieces(source)) m.reading_feed(piece);
+    put: (branch, source, { rows = false, progress = null, fold = 0 } = {}) => inOrder(async () => {
+      m.reading_start(branch, rows, fold);
+      let fed = 0;
+      for await (const piece of pieces(source)) {
+        m.reading_feed(piece);
+        fed += piece.length;
+        if (progress) progress(fed);
+      }
       const line = m.reading_end();
       await keep(branch);
       return line;
