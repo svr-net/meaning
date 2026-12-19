@@ -4,393 +4,44 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meaning code map</title>
-<meta name="claude:search" content="A map of the code behind Meaning: the reasoner written in .syn (src/reason.syn), how its kernels become tables and QPU circuits and its rules the engine's passes, and the .synprog synaptic program format: how a commit is compiled into a segment and how a program is read back and run. It shows a flow diagram, the sections of the compiler source with line ranges, the opcode set, the byte layout on the wire and every source file in the unity build. Also called an architecture overview, code walkthrough or source guide.">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#dff1f7);--hero:light-dark(#06222e,#03161e);--ice:#dff1f7;--pink:#ff2e7e;--soft:light-dark(#c9e6f0,#0c3443);--mute:light-dark(#36596a,#9cc3d1);--line:light-dark(#a9d3e2,#164556)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-html{scroll-padding-top:24px}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:500;line-height:1.05;margin:0}
-h1{font-size:clamp(34px,5vw,52px)}
-h2{font-size:clamp(26px,3.4vw,36px);margin-bottom:10px}
-h3{font-size:19px;margin:22px 0 8px}
-a{color:inherit;text-underline-offset:3px}
-a:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
-code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
-pre{overflow-x:auto;margin:0;padding:14px 16px;background:var(--soft);border-radius:6px;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-p{margin:0 0 12px;max-width:70ch}
-.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
-.wrap{max-width:1240px;margin:0 auto}
-.scroll{overflow-x:auto}
-.hero{background:var(--hero);color:var(--ice);padding-top:clamp(24px,3vw,44px)}
-.hero p{color:#b9dbe7;font-size:17px;margin-top:12px}
-.hero svg{display:block;width:100%;min-width:760px;height:auto;margin-top:18px;color:var(--ice)}
-.hero figcaption{color:#b9dbe7;font-size:14px;margin-top:10px;max-width:80ch}
-nav{display:flex;gap:18px;white-space:nowrap;margin-top:18px;font-size:15px}
-nav a{flex:none;color:var(--ice);padding:10px 0}
-svg text{fill:currentColor;font-family:Inter,sans-serif}
-.t{font-size:15px;font-weight:600}.s{font-size:12px;opacity:.78}.l{font-size:11px;opacity:.85}
-.steps{list-style:none;margin:0;padding:0;display:grid;gap:0}
-.steps li{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line)}
-.steps li:first-child{border-top:0}
-.steps b{font-family:"Space Grotesk",sans-serif;font-size:22px;font-weight:700;color:var(--pink);line-height:1.1}
-.steps a{font-weight:600}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:clamp(20px,4vw,56px)}
-.sec{display:grid;grid-template-columns:minmax(0,1fr) 6.5em minmax(60px,26%);gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
-.sec span{color:var(--mute);font-size:13px;text-align:end;font-variant-numeric:tabular-nums}
-.bar{height:10px;background:var(--line);border-radius:2px;overflow:hidden}
-.bar i{display:block;height:100%;background:var(--ink)}
-.bar i.hot{background:var(--pink)}
-.bar i.syn{background:transparent;box-shadow:inset 0 0 0 2px var(--pink)}
-.grp{margin-top:20px;font-family:"Space Grotesk",sans-serif;font-size:17px;font-weight:700}
-.grp small{display:block;font:14px/1.4 Inter,sans-serif;color:var(--mute);font-weight:400;margin:2px 0 4px}
-.ops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:22px 36px}
-.fam h3{margin-top:0}
-.fam p{font-size:14px;color:var(--mute);margin-bottom:8px}
-.op{display:grid;grid-template-columns:2.6em minmax(0,1fr) auto;gap:8px;padding:5px 0;border-top:1px solid var(--line);font-size:14px;align-items:baseline}
-.op code{font-size:13px}
-.op em{font-style:normal;color:var(--pink);font-weight:600;font-family:ui-monospace,Menlo,monospace;font-size:13px}
-.op span{color:var(--mute);font-family:ui-monospace,Menlo,monospace;font-size:13px}
-.legend{font-size:14px;color:var(--mute);margin-top:18px;max-width:none}
-.strip{display:flex;gap:3px;margin:6px 0 4px;min-width:560px}
-.strip div{background:var(--bg);border-radius:4px;padding:8px 8px 6px;font-size:13px;line-height:1.25;flex-basis:0}
-.strip div small{display:block;color:var(--mute);font-size:13px}
-.strip div.hot{background:var(--pink);color:#06222e}
-.strip div.hot small{color:#3a0d1d}
-.file{display:grid;grid-template-columns:8.5em 4.2em minmax(60px,22%) minmax(0,1fr);gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
-.file span{text-align:end;color:var(--mute);font-variant-numeric:tabular-nums;font-size:14px}
-.file p{margin:0;font-size:14px;color:var(--mute)}
-.file a{font-weight:600}
-@media(max-width:640px){.file{grid-template-columns:8em 4em minmax(0,1fr)}.file p{grid-column:1/-1}.sec{grid-template-columns:minmax(0,1fr) 5.8em}.sec .bar{display:none}}
-footer{font-size:14px;color:var(--mute)}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+:root{color-scheme:dark;--bg:#0a2540;--deep:#071b30;--line:#21486f;--ink:#fff;--soft:#b9cde0;--sky:#8fd3ff;--gold:#ffd27a;
+  --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
+main{max-width:1100px;margin:0 auto;padding:32px max(5vw,16px)}
+h1{font-weight:300;font-size:40px;margin:0 0 12px}h2{font-weight:300;font-size:28px;margin:28px 0 10px}
+p{max-width:76ch}a{color:var(--sky)}code{font-family:var(--mono);font-size:13.5px;color:var(--gold)}
+pre{background:var(--deep);border-left:2px solid var(--line);padding:12px 16px;font:13px/1.6 var(--mono);color:var(--soft);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px}th{text-align:left;color:var(--soft);border-bottom:1px solid var(--line);padding:6px 12px 6px 0}
+td{border-top:1px solid var(--line);padding:7px 12px 7px 0;vertical-align:top}td.n,th.n{text-align:right;white-space:nowrap}
 </style>
 </head>
-<body>
-<header class="band hero" id="top">
- <div class="wrap">
-  <h1>Meaning code map</h1>
-  <p>One C++ unity build of 35,314 lines, and <code>src/reason.syn</code>: 170 lines of <code>.syn</code> that hold the reasoner's decisions and passes. <code>src/syncode.cpp</code> (2,211 lines) is the language they are written in. <code>src/synaptic.cpp</code> (9,096 lines) is the program format: its compiler, wire codec, reader, VM and assembly.</p>
-  <nav class="scroll" aria-label="Sections"><a href="#syn">The .syn reasoner</a><a href="#commit">One commit</a><a href="#read">Reading it back</a><a href="#inside">Inside synaptic.cpp</a><a href="#ops">Opcodes</a><a href="#wire">On the wire</a><a href="#files">Every file</a></nav>
-  <figure style="margin:0">
-   <div class="scroll">
-   <svg viewBox="0 0 1000 404" role="img" aria-label="A commit flows from text through the analyzer, the knowledge base and the Grower to the Writer, which appends a segment to the program. Reads flow back from the program through the Reader, replay, the state and the VM to answers. The Grower is saved as a native image and resumed from it.">
-    <defs>
-     <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
-    </defs>
-    <g fill="none" stroke="currentColor" stroke-width="1.5">
-     <rect x="10" y="30" width="118" height="64" rx="6"/>
-     <rect x="178" y="30" width="128" height="64" rx="6"/>
-     <rect x="356" y="30" width="128" height="64" rx="6"/>
-     <rect x="734" y="30" width="104" height="64" rx="6"/>
-     <rect x="10" y="326" width="118" height="64" rx="6"/>
-     <rect x="178" y="326" width="128" height="64" rx="6"/>
-     <rect x="356" y="326" width="128" height="64" rx="6"/>
-     <rect x="534" y="326" width="150" height="64" rx="6"/>
-     <rect x="734" y="326" width="104" height="64" rx="6"/>
-     <rect x="178" y="186" width="306" height="74" rx="6" stroke-dasharray="5 4"/>
-     <rect x="534" y="186" width="304" height="74" rx="6"/>
-    </g>
-    <rect x="534" y="30" width="150" height="64" rx="6" fill="#ff2e7e"/>
-    <g fill="none" stroke="currentColor" stroke-width="1.5">
-     <rect x="888" y="30" width="102" height="36" rx="4"/>
-     <rect x="888" y="72" width="102" height="54" rx="4"/>
-     <rect x="888" y="132" width="102" height="54" rx="4"/>
-     <rect x="888" y="192" width="102" height="40" rx="4" stroke-dasharray="4 4"/>
-    </g>
-    <rect x="888" y="238" width="102" height="54" rx="4" fill="#ff2e7e"/>
-    <g stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ar)">
-     <path d="M128 62H176"/><path d="M306 62H354"/><path d="M484 62H532"/><path d="M684 62H732"/><path d="M838 62H886"/>
-     <path d="M939 292V358H840"/><path d="M734 358H686"/><path d="M534 358H486"/><path d="M356 358H308"/><path d="M178 358H130"/>
-     <path d="M888 223H840"/><path d="M534 223H486"/>
-    </g>
-    <path d="M609 94V146H331V184" stroke="currentColor" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-start="url(#ar)" marker-end="url(#ar)"/>
-    <g text-anchor="middle">
-     <text x="69" y="58" class="t">Text in</text><text x="69" y="78" class="s">put · ingest</text>
-     <text x="242" y="58" class="t">Analyzer</text><text x="242" y="78" class="s">meaning.cpp</text>
-     <text x="420" y="58" class="t">Knowledge</text><text x="420" y="78" class="s">reason.cpp</text>
-     <text x="609" y="58" class="t" style="fill:#06222e">Grower</text><text x="609" y="78" class="s" style="fill:#06222e;opacity:1">synaptic.cpp:5207</text>
-     <text x="786" y="58" class="t">Writer</text><text x="786" y="78" class="s">:642</text>
-     <text x="939" y="20" class="s">the program</text>
-     <text x="939" y="53" class="t">header</text>
-     <text x="939" y="104" class="s">segment 1</text>
-     <text x="939" y="164" class="s">segment 2</text>
-     <text x="939" y="217" class="s">…</text>
-     <text x="939" y="262" class="s" style="fill:#06222e;opacity:1">segment n</text><text x="939" y="278" class="s" style="fill:#06222e;opacity:1">this commit</text>
-     <text x="153" y="54" class="l">bytes</text><text x="331" y="54" class="l">records</text><text x="509" y="54" class="l">facts</text><text x="709" y="54" class="l">ops</text><text x="863" y="54" class="l">append</text>
-     <text x="889" y="350" class="l">bytes</text><text x="709" y="350" class="l">ops</text><text x="509" y="350" class="l">apply</text><text x="331" y="350" class="l">passes</text><text x="153" y="350" class="l">masks</text>
-     <text x="863" y="215" class="l">commit</text><text x="509" y="215" class="l">holds</text>
-     <text x="470" y="138" class="l">saved when a command ends · resumed without replay</text>
-     <text x="786" y="354" class="t">Reader</text><text x="786" y="374" class="s">:1025</text>
-     <text x="609" y="354" class="t">Replay</text><text x="609" y="374" class="s">apply each segment</text>
-     <text x="420" y="354" class="t">State</text><text x="420" y="374" class="s">key → item</text>
-     <text x="242" y="354" class="t">Run</text><text x="242" y="374" class="s">VM · qpu.cpp</text>
-     <text x="69" y="354" class="t">Answers</text><text x="69" y="374" class="s">Resident</text>
-     <text x="686" y="216" class="t">Store</text><text x="686" y="236" class="s">store.cpp · one .synprog per branch,</text><text x="686" y="251" class="s">a meaning program (sketch.cpp)</text>
-     <text x="331" y="216" class="t">Native image</text><text x="331" y="236" class="s">image.cpp · the Grower as laid</text><text x="331" y="251" class="s">out in memory</text>
-    </g>
-   </svg>
-   </div>
-   <figcaption>A write runs along the top: the Grower compiles the commit and the Writer appends one segment to the program. A read runs along the bottom: the Reader decodes the segments, replay rebuilds the state, and the VM runs its passes. A write that resumes a shard loads the Grower from its native image instead of replaying.</figcaption>
-  </figure>
- </div>
-</header>
-
-<section class="band" id="syn">
- <div class="wrap">
-  <h2>The reasoner, written in .syn</h2>
-  <p><code>src/reason.syn</code> holds the nine decision kernels and the engine's passes as relations and rules. <code>make</code> writes it into <code>src/reason_syn.h</code>, so the build carries it. The rest of <code>reason.cpp</code> (the conflict scan, guardrails, impact, audit and question answering) is C++, and each of its decisions goes through <code>decide</code>.</p>
-  <div class="cols">
-   <div>
-    <h3>A kernel becomes a table and a circuit</h3>
-    <ol class="steps" id="ksteps"></ol>
-   </div>
-   <div>
-    <h3>Rules become the engine's passes</h3>
-    <ol class="steps" id="psteps"></ol>
-   </div>
-  </div>
-  <h3>A program's own reasoner (<code>use reason</code>, <code>override</code>)</h3>
-  <ol class="steps" id="osteps"></ol>
- </div>
-</section>
-
-<section class="band" id="commit">
- <div class="wrap cols">
-  <div>
-   <h2>One commit becomes one segment</h2>
-   <p>The <code>Grower</code> keeps the last commit's state as digests and diffs each new commit against it, so a segment holds only what changed. Earlier segments are never rewritten.</p>
-   <ol class="steps" id="wsteps"></ol>
-  </div>
-  <div id="read">
-   <h2>Reading it back</h2>
-   <p>A read loads the compiled program and runs it; nothing is compiled again. The state after commit k is a map from item keys to items, and segment k turns state k−1 into state k.</p>
-   <ol class="steps" id="rsteps"></ol>
-   <p style="margin-top:14px">A program also reads as text. <span id="astext"></span></p>
-   <h3>The two types everything is made of</h3>
-   <pre><code>struct Ins {                      // progcore.cpp:440
-  uint8_t op;                     // the opcode
-  std::vector&lt;std::string&gt; s;     // pool strings
-  std::vector&lt;int64_t&gt; n;         // integers
-  std::string b;                  // raw bytes
-};
-// synaptic.cpp:261. ops[0] is the head.
-struct Item { std::vector&lt;Ins&gt; ops; };
-using State = std::map&lt;std::string, Item&gt;;</code></pre>
-  </div>
- </div>
-</section>
-
-<section class="band" id="inside" style="background:var(--soft)">
- <div class="wrap">
-  <h2>Inside synaptic.cpp: 44 sections in five parts</h2>
-  <p>Each row links to its first line on GitHub. Bars are the section's length in lines; the compiler is in pink.</p>
-  <div id="secs"></div>
- </div>
-</section>
-
-<section class="band" id="ops">
- <div class="wrap">
-  <h2>The instruction set: 36 opcodes</h2>
-  <p>An item is a head op and its body ops. <code>kOps</code> (synaptic.cpp:200) gives each opcode its operand schema; <code>body_ok</code> says which body ops a head takes.</p>
-  <div class="ops" id="opgrid"></div>
-  <p class="legend">Schema letters: s pool slot · u LEB128 · z zigzag · x exact decimal (a pool slot) · t time delta · o offset delta · m blade-mask delta · r monomial delta · i index into the previous state · c commit · h 20 raw bytes · 8 eight raw bytes · 4 four raw bytes · D derived digest · R record tree · L slot list · E entity list · G, C, P the group, scope and predicate registers. GROUP_INIT, WITNESS_APPEND and SYN_FUSE take a kind first, and their schema follows it.</p>
- </div>
-</section>
-
-<section class="band" id="wire" style="background:var(--soft)">
- <div class="wrap">
-  <h2>On the wire</h2>
-  <p>Little endian, format 7 (versions 1 to 6 still read). The header and every segment carry a CRC-32, and each segment's chain digest covers the one before it. From format 5 a segment's statement tables follow it in a frame of their own (<code>'T'</code>), which the segment names by SHA-256: a program read without them is its circuits, which run, reason, answer and cite, and do not grow. Format 6 writes that frame as typed columns (<code>t6::body</code>, <code>t6::read</code>): each table's values by member path in program-wide dictionaries, its hashes 48 bits wide as raw bytes, and each statement's id, span and confidence read from its witness in the segment's ledgers. Format 7 (<code>t7::fold</code>, <code>t7::unfold</code>) keeps an exact statement's term in its table entry (<code>"term": "value|0|latency"</code>, or <code>"rel"</code>) and leaves out the wording token and features its canonical sentence gives back; the reader computes them again, so every table reads back byte for byte.</p>
-  <h3>Header · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L1420">header()</a></h3>
-  <div class="scroll"><div class="strip" id="hdr"></div></div>
-  <h3>Segment · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L1492">segment5_of()</a></h3>
-  <div class="scroll"><div class="strip" id="seg"></div></div>
-  <h3>Body · <a href="https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/synaptic.cpp#L642">Writer</a></h3>
-  <div class="scroll"><div class="strip" id="body"></div></div>
-  <p style="margin-top:14px">The store (<code>store.cpp</code>) holds no synaptic program: since 3.0 it is a directory of meaning programs, one <code>&lt;branch&gt;.synprog</code> per branch (format 13, profile synaptic-sketch, <code>sketch.cpp</code>): the meaning alone as a circuit, its entities as wires (kinds first, each name after the names it ends with, stored as what it adds to the one before) and the facts read as gates on them in an order of their own (the relation gates as columns of differences), each relation gate a conformal map that running the program applies (in any order, to the same balls and points, on every path), reading what holds off the geometry; no text, no grammar and no reference to the source, in a thousandth of the text's bytes. The format above (1 to 7) is read from files.</p>
- </div>
-</section>
-
-<section class="band" id="files">
- <div class="wrap">
-  <h2>Every file, in the order the build includes them</h2>
-  <p><code>meaning.cpp</code> includes the engine files into one translation unit, which also builds to WebAssembly. <code>store.cpp</code> includes it, and <code>cli.cpp</code> includes the store. The files the program format lives in are in pink; the .syn reasoner's are outlined.</p>
-  <div id="flist"></div>
- </div>
-</section>
-
-<footer class="band" style="padding-block:20px 36px">
- <div class="wrap">Line numbers are at commit b70420a of svr-net/meaning (release 2.1.0). <a href="./">Back to Meaning</a></div>
-</footer>
-
-<script>
-{
-const G = 'https://github.com/svr-net/meaning/blob/b70420ae9ba83f1b8a87d365c63fd9b5e48f64c3/src/';
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const link = (f, l, t) => `<a href="${G}${f}#L${l}">${esc(t)}</a>`;
-
-const K = [
- ['reason.syn', 170, 'kernel pair', 'The nine kernels (pair, classify, status, edge, owner, delta, gate, bound, cf), with their enums and records.'],
- ['formats.cpp', 1666, 'syn_parse', 'Splits a .syn source into knowledge, checks and code lines, and hands the code lines to syncode.'],
- ['syncode.cpp', 2211, 'compile', 'Lines become a tree by indent (Parser, 243). The Checker (1030) types every expression and puts each problem at its token. compile orders the declarations and refuses recursion.'],
- ['syncode.cpp', 2211, 'table', 'Runs a kernel on every input pattern: its truth table.'],
- ['reason.cpp', 6162, 'make_library', 'Tables the nine kernels, checks each one\'s bits against what the reasoner gives and reads, and checks the six relations the engine reads by their fields. builtin (105) is src/reason.syn\'s library, made once.'],
- ['reason.cpp', 6162, 'decide', 'Every decision the reasoner makes reads its kernel\'s table here. The C++ *_rule functions stay as the reference, and qr::native runs them instead.'],
- ['qreason.cpp', 814, 'circuit_of', 'Each table becomes a fixed-polarity Reed–Muller circuit (make_synth, 119) that the QPU runs. One run over every pattern decodes back into the table.'],
-];
-const PS = [
- ['reason.syn', 170, 'input rel relation', 'The knowledge as three input relations, then ten relations and their rules: judged, retracted, clashes, walkable, supersession, stale_from, stale, stale_dependency, depends, and cycle = components(depends).'],
- ['syncode.cpp', 2211, 'strata', 'compile stratifies the rules: a relation is complete before a negation or components reads it, and a negation inside a recursion is refused.'],
- ['syncode.cpp', 2211, 'Db::run', 'Runs each stratum to its fixed point, semi-naively. components (2079) finds a graph\'s cycles by Tarjan\'s algorithm, in linear time.'],
- ['reason.cpp', 6162, 'syn_passes', 'Fills the input relations from the knowledge (syn_fill, 747) and runs the library\'s rules once for each state of the knowledge, again when the library changes.'],
- ['reason.cpp', 6162, 'judged', 'The passes read the derived relations in the C++ passes\' order: judged, walkable (869), supersessions (1815), stale_deps (3386), dep_cycles (3676).'],
-];
-const OS = [
- ['formats.cpp', 1666, 'syn_use_reason', 'use reason adds src/reason.syn\'s lines after the program\'s. override drops the library\'s declaration of that name, and override rel drops its rules too.'],
- ['synlang.cpp', 1844, 'syn_library', 'Makes the program\'s library with make_library, and puts each problem at its override or at the use line (syn_validate, 72).'],
- ['synlang.cpp', 1844, 'syn_check_json', 'While the check runs, qr::active is the program\'s library (SynUse, 542). decide reads its tables and the passes run its rules, on a copy of the knowledge.'],
- ['qreason.cpp', 814, 'syn_strategy', 'Under the QPU, an overridden kernel\'s table comes from its own circuit (own_table, 774). WebGPU has only the built-in tables, and says so.'],
-];
-const W = [
- ['synaptic.cpp', 9299, 'open_commit', 'Starts the segment: the commit\'s id and time, as its DIFF_BASE head.'],
- ['synaptic.cpp', 9299, 'add_versions', 'Each version\'s record joins the knowledge base, and its source becomes a register item with its text-free statement table (STMTS); the text and the record are then dropped.'],
- ['synaptic.cpp', 9299, 'close_commit', 'Swaps the knowledge in as the reasoner\'s (with_kb) and calls reason_into (5531).'],
- ['synaptic.cpp', 9299, 'meaning_items', 'Each statement\'s canonical invariants (meaning_ir, 3139) hash to a meaning_id: one GROUP_INIT per meaning, with BOUND, BLADE_ADD and a WITNESS_APPEND per occurrence. A group whose fingerprint is unchanged is copied from the last digests.'],
- ['synaptic.cpp', 9299, 'reasoning_items', 'Supersessions, conflicts, rule checks, guardrail LANEs, impact hops, what-ifs, decision kernels and the digests of the reasoner\'s answers.'],
- ['synaptic.cpp', 9299, 'consolidate', 'Hebbian pass (4158): a lane or path traversed unchanged for 3 commits becomes a SYN_FUSE, and one that changes is unfused.'],
- ['synaptic.cpp', 9299, 'diff_into', 'Against the last commit\'s digests: PATCH_OP, DROP_OP, SYN_RETRACT, SYN_ATTENUATE and WITNESS_APPEND by index, then the new items in key order.'],
- ['synaptic.cpp', 9299, 'Writer', 'Strings into the symbol pool, registers for repeated operands, LEB128 and zigzag deltas. Then the Grower\'s emit (5274) writes the frame: the body deflated against its last 32 KiB; the sources part and the tables frame (typed columns, t6::body 2235, each table folded to its terms by t7::fold 1990) deflated by helper actors; then the chain digest, the tables frame\'s SHA-256 and the CRC-32 (segment5_of, 1492).'],
-];
-const R = [
- ['synaptic.cpp', 9299, 'unframe', 'Checks the header and each segment\'s CRC and chain digest, inflates the payload and decodes its ops with the Reader (1025). Each tables frame is checked by the SHA-256 its segment carries and read back (t6::read 2482, t7::unfold 2016), or passed over: a program without them is its circuits. A lossless-full header (profile 0) is refused.'],
- ['synaptic.cpp', 9299, 'replay', 'Applies each segment to the state (apply, 3960) and checks every item\'s invariants as it goes.'],
- ['synaptic.cpp', 9299, 'run', 'Runs every commit\'s passes in Classical or the QPU space. The VM recounts the fuses and checks the witness ledgers.'],
- ['synaptic.cpp', 9299, 'circuit_of', 'Turns an item into the QPU circuit it stands for, which qpu.cpp simulates on the CPU or WebGPU.'],
- ['synaptic.cpp', 9299, 'Resident', 'The program kept loaded for the page\'s Reasoning, Ask and What if, served through the synprog.* ops (8882).'],
-];
-const steps = a => a.map(([f, l, n, d], i) => `<li><b>${i + 1}</b><div>${link(f, l, n)} <span style="color:var(--mute);font-size:14px">${f}:${l}</span><br>${esc(d)}</div></li>`).join('');
-document.getElementById('ksteps').innerHTML = steps(K);
-document.getElementById('psteps').innerHTML = steps(PS);
-document.getElementById('osteps').innerHTML = steps(OS);
-document.getElementById('wsteps').innerHTML = steps(W);
-document.getElementById('rsteps').innerHTML = steps(R);
-document.getElementById('astext').innerHTML = `${link('synaptic.cpp', 7037, 'disassemble')} (7037) writes its assembly (.syna): each segment's ops one per line, each multivector as named blades. ${link('synaptic.cpp', 7080, 'assemble')} (7080) writes the same bytes back and checks each blade's geometry at its line. ${link('synaptic.cpp', 8028, 'decompile')} (8028) prints a source version's statement table as .syn (synprog syn): a typed line for each statement that keeps its term.`;
-
-const P = {
- format: ['Format and codec', 'The format in prose, the opcodes, items, the body codec and the container.'],
- compile: ['Compiler', 'From knowledge to a commit\'s network, its diff and the Grower that writes it.'],
- read: ['Reader and VM', 'Replaying, running and re-encoding a program.'],
- check: ['Self-checks', 'Workloads and forged programs the program must handle or refuse.'],
- serve: ['Serving reads', 'The program as knowledge, as circuits and as the page\'s resident program.'],
-};
-const S = [
- [1, 'File header: the format in prose', 'format'],
- [104, 'Options, codec choices and limits', 'format'],
- [161, 'Ops: opcodes and operand schemas', 'format'],
- [260, 'Items and states', 'format'],
- [374, 'The codec: one segment\'s body (Writer, Reader)', 'format'],
- [1413, 'The container: header and segments', 'format'],
- [1542, 'A store\'s directory: a key index program', 'format'],
- [1814, 'Format 6: statement tables as typed columns', 'format'],
- [1877, 'Format 7: a statement\'s term in place of its hashes (t7)', 'format'],
- [2040, 'Format 6\'s columns, written and read (t6)', 'format'],
- [2546, 'The container read whole and checked (unframe)', 'format'],
- [2840, 'Adaptive parameters', 'compile'],
- [2882, 'Sources: the stored item and its derived body', 'compile'],
- [3034, 'Meaning first: canonical invariants and meaning_ids', 'compile'],
- [3226, 'Witnesses: where each occurrence is', 'compile'],
- [3277, 'The network at one commit', 'compile'],
- [3321, 'Reasoning that follows the commit', 'compile'],
- [3879, 'States: diff and apply', 'compile'],
- [4045, 'A state, indexed for the passes', 'compile'],
- [4158, 'Hebbian consolidation', 'compile'],
- [4330, 'Evaluating lanes, classically or by tier', 'compile'],
- [4395, 'Impact: breadth first or as bitset frontiers', 'compile'],
- [4447, 'Somata in the QPU space, dense or sparse', 'compile'],
- [4563, 'The passes at one state', 'compile'],
- [4678, 'Growing a program, one commit at a time', 'compile'],
- [4762, 'What a grower keeps of the network it wrote', 'compile'],
- [5119, 'Derived ops, then the Grower itself', 'compile'],
- [6043, 'Replaying a program', 'read'],
- [6384, 'Running a program: every commit\'s passes', 'read'],
- [6522, 'Telemetry, envelopes, reading any form', 'read'],
- [6655, 'Re-encoding (round trips)', 'read'],
- [6680, 'Assembly (.syna): named blades, geometry checked at the line', 'read'],
- [7278, 'Run, inspect and the self-check as JSON', 'read'],
- [7376, 'Hypotheses and the stress workload', 'check'],
- [7489, 'Forged programs the self-check refuses', 'check'],
- [7628, 'The self-check over the demo', 'check'],
- [7798, 'Bounded dispatch at scale', 'check'],
- [7834, 'The codec variants side by side', 'check'],
- [7959, 'The reasoner\'s knowledge from the program', 'serve'],
- [8022, 'The program\'s knowledge as .syn (synprog syn)', 'serve'],
- [8123, 'The program as circuits', 'serve'],
- [8551, 'Citations by register', 'serve'],
- [8633, 'The resident program', 'serve'],
- [8857, 'Reasoner ops: synprog.*', 'serve'],
-];
-const END = 9096;
-const len = i => (i + 1 < S.length ? S[i + 1][0] : END + 1) - S[i][0];
-const maxLen = Math.max(...S.map((_, i) => len(i)));
-let html = '', last = '';
-S.forEach(([l, name, p], i) => {
- if (p !== last) { html += `<div class="grp">${esc(P[p][0])}<small>${esc(P[p][1])}</small></div>`; last = p; }
- const e = l + len(i) - 1, w = (100 * len(i) / maxLen).toFixed(1);
- html += `<div class="sec">${link('synaptic.cpp', l, name)}<span>${l}–${e}</span><div class="bar"><i class="${p === 'compile' ? 'hot' : ''}" style="width:${w}%"></i></div></div>`;
-});
-document.getElementById('secs').innerHTML = html;
-
-const O = [
- ['Registers', 'Wire only: set the group, scope or predicate that the next ops then leave out.', [['01','SET_GROUP','s'],['02','SET_SCOPE','s'],['03','SET_PRED','s']]],
- ['Segment heads', 'A commit\'s segment, or a what-if branch at its base commit.', [['08','DIFF_BASE','cctu'],['09','SYN_BRANCH_FORK','scu']]],
- ['References', 'Edit the previous state by index: replace, drop, retract a synapse, age a witness.', [['0a','PATCH_OP','i'],['0b','DROP_OP','i'],['0c','SYN_RETRACT','i'],['0d','SYN_ATTENUATE','iuu']]],
- ['Somata', 'Source, entity and meaning groups and their bodies: basis, blades, bounds, witnesses and statement tables.', [['10','GROUP_INIT','u…'],['13','BASIS','Luus'],['14','BLADE_ADD','mzz'],['15','BOUND','sssxsu'],['16','WITNESS_APPEND','u…'],['17','WITNESS_REF','s'],['18','WITNESS_PAIR','ss'],['19','STMTS','R']]],
- ['Synapses', 'Relations, supersessions, conflicts and weighted related_to links between meanings.', [['20','SYN_LINK','sPssCssL'],['21','SYN_SUPERSEDE','Gssc'],['22','CONFLICT_TAG','Gssss'],['23','SYN_RELATED','Gsuu']]],
- ['Reasoning', 'Rule checks in exact decimals, guardrail lanes as circuits, impact hops.', [['28','CHK_BOUND','Gssssssss'],['29','LANE','GDx'],['2a','SYN_MODULATE','sxxu'],['2b','FUSE_ROT','uu'],['2c','SCALE_EXP2','zuu'],['2d','IMPACT_HOP','ss']]],
- ['What-if and fused', 'What-if findings, and hot lanes and paths consolidated into one op.', [['30','WHATIF','suu'],['31','WHATIF_TAG','sss'],['32','SYN_FUSE','u…']]],
- ['Decision kernels', 'The reasoner\'s decisions as Reed–Muller terms, and amplitudes.', [['38','RM_KERNEL','suuu'],['39','RM_TERM','ur'],['3a','SIN2_AMP','xx']]],
- ['Answers', 'Metadata, the digests of the reasoner\'s answers, and a derived segment\'s check.', [['40','META','ss'],['41','ANSWER','sss88'],['42','SYN_DERIVED','s8u']]],
-];
-document.getElementById('opgrid').innerHTML = O.map(([t, d, ops]) =>
- `<div class="fam"><h3>${esc(t)}</h3><p>${esc(d)}</p>${ops.map(([h, n, s]) => `<div class="op"><em>${h}</em><code>${n}</code><span>${esc(s)}</span></div>`).join('')}</div>`).join('');
-
-const strip = (id, cells) => {
- document.getElementById(id).innerHTML = cells.map(([t, sub, g, hot]) => `<div class="${hot ? 'hot' : ''}" style="flex-grow:${g}">${esc(t)}<small>${esc(sub)}</small></div>`).join('');
-};
-strip('hdr', [['SYNP', '4 B', 4], ['version', '1 B', 1.6], ['profile', '1 B: 1 synaptic-compact, 2 a directory', 3.2], ['flags', '1 B', 1.6], ['codec', '1 B', 1.6], ['CRC-32', '4 B', 3]]);
-strip('seg', [['\'S\'', '1 B', 1], ['kind', '1 B', 1.2], ['body length', 'LEB128', 2.4], ['payload length', 'LEB128', 2.6], ['splice', 'LEB128: where the sources\' ops stand', 2.6], ['sources body, payload', 'LEB128 each', 2.8], ['tables', 'LEB128: its registers\' statement tables (format 5 and later)', 2.4], ['chain digest', '8 B: the body, the sources body, then the tables frame\'s SHA-256', 2.8], ['tables SHA-256', '32 B, when it has tables', 2.4], ['payload', 'DEFLATE of the body, the previous bodies\' last 32 KiB as dictionary', 7, true], ['sources payload', 'its own pool and dictionary', 4, true], ['CRC-32', '4 B', 1.8], ['\'T\' frame', 'the statement tables: lengths, DEFLATE with their own dictionary; their pool adopts the circuits\' strings; typed columns (format 6), exact statements as terms (format 7). A reader without it has the circuits', 6, true]]);
-strip('body', [['strings', 'added to the symbol pool, 40-hex ids packed to 20 B', 4], ['ops', 'one opcode byte and its operands, until the body ends', 7, true]]);
-
-const F = [
- ['meaning.cpp', 1942, 'Analyzer core: inspect, normalize and extract records with provenance. The root of the unity build.'],
- ['actor.cpp', 456, 'Lock-free virtual-actor runtime: every parallel pass is one fused, claim-based launch.'],
- ['syncode.cpp', 2211, 'The .syn language: enum, type, fn, kernel, rel and derive. Parser, checker, interpreter, kernels as truth tables, and the rule evaluator (strata, semi-naive fixed points, components).', 2],
- ['formats.cpp', 1666, 'Tables, JSON, logs and diffs lowered to statements; the .syn parser, use reason and override, each problem at the token at fault.'],
- ['reason.syn', 170, 'The reasoner\'s nine decision kernels, and its passes as relations and rules. reason.cpp includes it as src/reason_syn.h.', 2],
- ['reason.cpp', 6162, 'The reasoner: knowledge base, src/reason.syn\'s library and decide, the passes from its rules, conflicts, guardrails, impact, audit, question answering.', 2],
- ['golden.cpp', 1262, 'The demo knowledge base the tests and the page reason over.'],
- ['synlang.cpp', 1844, '.syn programs on the knowledge: syn.compile, syn.check (under each strategy, line by line, with a program\'s own library), syn.query, syn.edit, syn.emit.', 2],
- ['record.cpp', 490, 'A record\'s analysis as a program holds it: provenance with exact lexemes and the sparse multivector; SHA-1, exact decimals, varints.', 1],
- ['crypto.cpp', 419, 'SHA-256, SHA-512, HMAC and Ed25519 for the chain and sealed images.'],
- ['qpu.cpp', 936, 'State-vector QPU simulator with CPU and WebGPU backends and exact parameters.'],
- ['qreason.cpp', 814, 'Each kernel\'s table as a Reed–Muller circuit on the QPU, and an overridden kernel\'s from its own circuit; the strategies a .syn check runs under (classical, qpu, webgpu).', 2],
- ['qpipe.cpp', 2368, 'The QPU pipeline plan: the passes as one buffer-resident program.'],
- ['engine.cpp', 539, 'Engine modes: Classical, QPU Space and Parity.'],
- ['progcore.cpp', 851, 'Shared by the program: DEFLATE, CRC-32, FNV, the symbol pool, Ins, with_kb, exact decimals.', 1],
- ['synaptic.cpp', 9299, 'The .synprog compiler, wire codec (formats 1 to 7), reader, VM, assembly and serving.', 1],
- ['stream.cpp', 434, 'Streaming ingest in bounded memory.'],
- ['image.cpp', 507, 'Native images: the Grower and the knowledge base as laid out in memory.', 1],
- ['prose.cpp', 1942, 'The prose reader: each sentence read as relations between names (is_a, part_of, member_of, located_in, born_in, owns, ...), negated or hedged; it uses grammar to read and hands on the meaning only: whether a name names one individual or a kind, never a word class or a wording mark; nothing of one particular thing it does not name (the city, Pasteur\'s father) or of some things of a kind (great leaders); no name from an owner\'s pronoun (ours); a denial of a qualified kind (not a single disease, not a party to any treaty) denies no kind; no words kept.'],
- ['sketch.cpp', 4070, 'The meaning program (format 13): the meaning alone as a circuit, entities (individuals and kinds) as wires in containment order with back-coded names, each spelled without stray marks, and relations as gates stored as columns of differences; each gate a conformal map (a versor T·D in conformal geometric algebra) placing spheres sized by scope on every path, lenses of crossing meet spheres where concepts overlap, or a point, by the relation and what the entities are, the same in any order; run on read by a synaptic walk (every wire an actor, every reference a synapse whose length is the relative geodesic distance of two scopes, all actors at once in rounds, no order) that reads what holds off the geometry by the conformal inner product, a kind in the kind its name narrows and what lies in it (read off the names, beside the geometry), what some of each least concept a thing lies in does, what lies in two least concepts whose meet spheres cross, what a gate does to some of each least concept its object lies in (the point pair's other end), and what a denial of a kind denies, read off its flat (the plane σS − σO) from both sides, in the space of kinds and in a space of names of its own; rims (σa∧σb) where meet spheres cross; no reference to the source, no grammar, a thousandth of the text; ask (nearest first), path (from both ends at once), impact, findings, merge.', 1, 'main'],
- ['store.cpp', 698, 'The store: one .synprog meaning program per branch, written atomically; streaming put and ingest, branches, merge, import and export, signatures.', 1, 'main'],
- ['cli.cpp', 998, 'meaning-cli: the store and the reasoner from a shell; syn compile, check and query, and syn lsp, a language server over syn.edit.'],
-];
-const fmax = Math.max(...F.map(f => f[1]));
-document.getElementById('flist').innerHTML = F.map(([n, l, d, hot, ref]) =>
- `<div class="file">${ref ? `<a href="https://github.com/svr-net/meaning/blob/${ref}/src/${n}">${esc(n)}</a>` : link(n, 1, n)}<span>${l.toLocaleString('en-US')}</span><div class="bar"><i class="${hot === 1 ? 'hot' : hot === 2 ? 'syn' : ''}" style="width:${(100 * l / fmax).toFixed(1)}%"></i></div><p>${esc(d)}</p></div>`).join('');
-}
-</script>
-</body>
-</html>
+<body><main>
+<h1>Meaning code map</h1>
+<p>The meaning engine is a Conforma program (<code>src/engine/</code>), compiled ahead of time by the compiler of the <code>conforma/</code> submodule into one native executable and into a WebAssembly library. The one part in C++ is the prose reader, which the program calls through Conforma's <code>extern</code>.</p>
+<pre>text --64 KiB pieces--&gt; ingest (parts, SHA-1) --par_collect--&gt; prose reader (C++, extern) --packed facts--&gt; program
+program --fit: at most 1/1000 of the text--&gt; &lt;branch&gt;.meaning (H S N F E [K], CRC-32, DEFLATE, SHA-256)
+&lt;branch&gt;.meaning --decode--&gt; program --expand--&gt; caps in the space Meaning --caps_over / caps_under--&gt; answers</pre>
+<h2>Every file</h2>
+<table><thead><tr><th>File</th><th class="n">Lines</th><th>What it is for</th></tr></thead><tbody>
+<tr><td><code>src/engine/reader.conforma</code></td><td class="n">49</td><td>The prose reader as the engine sees it: the <code>extern</code> block that calls src/bridge.cpp, and the types its facts are unpacked into (<code>Read</code>, <code>End</code>, <code>RowTexts</code>).</td></tr>
+<tr><td><code>src/engine/program.conforma</code></td><td class="n">327</td><td>A program in memory: names, facts keyed by the fact itself, where each was first read (source and offset), sources by SHA-1. The order facts are kept in, the memory bound, merge, a fact as a line. The release constant.</td></tr>
+<tr><td><code>src/engine/ingest.conforma</code></td><td class="n">194</td><td>Streaming: a source read 64 KiB at a time, cut into parts at line and sentence ends, parts read together on every thread (<code>par_collect</code>), the SHA-1 worked out as it streams; datasets-server answers as rows.</td></tr>
+<tr><td><code>src/engine/file.conforma</code></td><td class="n">582</td><td>The file: CFMEANING header, records H S N F E (K when signed), each framed by a CRC-32; columns packed and compressed with DEFLATE; <code>fit</code> holds it to a thousandth of the text; <code>decode</code> checks it whole.</td></tr>
+<tr><td><code>src/engine/store.conforma</code></td><td class="n">157</td><td>The store: one <code>&lt;branch&gt;.meaning</code> per branch, written beside and renamed over, each version naming the one before.</td></tr>
+<tr><td><code>src/engine/expand.conforma</code></td><td class="n">500</td><td>Running a program: kinds and places placed as caps in the Conforma space <code>Meaning</code>; what follows read with <code>caps_over</code>, <code>caps_under</code> and <code>cap_relation</code>.</td></tr>
+<tr><td><code>src/engine/query.conforma</code></td><td class="n">587</td><td>The answers as text: info, sources, facts, entities, ask, path, impact, findings.</td></tr>
+<tr><td><code>src/engine/main.conforma</code></td><td class="n">445</td><td>The <code>meaning</code> executable: options, commands, branches, keys.</td></tr>
+<tr><td><code>src/engine/lib.conforma</code></td><td class="n">286</td><td>The WebAssembly library for the page (<code>export def</code>): the same answers, a source fed in pieces.</td></tr>
+<tr><td><code>src/bridge.hpp, src/bridge.cpp</code></td><td class="n">254</td><td>The C++ the engine calls: the prose reader's facts in Conforma's packed form, the reader's schema, and the texts of a datasets-server answer read a piece at a time.</td></tr>
+<tr><td><code>src/prose.cpp</code></td><td class="n">2367</td><td>The prose reader: facts in sentences, a relation of a fixed schema between two ends, denied or hedged as the sentence says. Standard library only, no locks.</td></tr>
+<tr><td><code>conforma/ (submodule)</code></td><td class="n">-</td><td>svr-net/conforma, pinned by its commit: the compiler and runtime the engine is built with, natively and for WebAssembly.</td></tr>
+<tr><td><code>meaning.js</code></td><td class="n">114</td><td>The page's wrapper: loads the library, streams sources in a mebibyte at a time, keeps the program files in IndexedDB.</td></tr>
+<tr><td><code>index.html</code></td><td class="n">200</td><td>The page.</td></tr>
+<tr><td><code>tests/engine/engine_test.conforma</code></td><td class="n">276</td><td>The modules checked one by one, against engine_test.expected.</td></tr>
+<tr><td><code>tests/cli.sh</code></td><td class="n">91</td><td>The executable as a user runs it, the 1/1000 budget on a dense text, the FineWeb-Edu samples.</td></tr>
+<tr><td><code>tests/wasm_test.mjs</code></td><td class="n">52</td><td>The WebAssembly library under Node.js, through meaning.js.</td></tr>
+<tr><td><code>Dockerfile</code></td><td class="n">106</td><td>Every build and test: Conforma from the submodule, the engine, its tests, the library, the site.</td></tr>
+</tbody></table>
+<p><a href="index.html">Back to the page</a> · <a href="https://github.com/svr-net/meaning">source</a></p>
+</main></body></html>

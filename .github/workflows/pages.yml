@@ -17,12 +17,11 @@ concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # The suites, the site and the browser runs are independent docker targets (see the Dockerfile), so each is a job of its
-  # own and they all start at once; each compiles what it needs side by side. The digests job then checks that the browser
-  # printed the native digests; deploy publishes once the native, store and site jobs pass, a push tests the deployed site, and
-  # the release waits for that test and the digests.
-  native:
-    # The engine suite and the workload, natively: their digests are what the browser runs must print.
+  # The engine's tests, the WebAssembly library and the site are independent docker targets (see the Dockerfile), so each is
+  # a job of its own and they all start at once. deploy publishes once all three pass, a push tests the deployed site, and the
+  # release waits for that test.
+  test:
+    # The engine's modules (tests/engine) and the executable (tests/cli.sh), with the FineWeb-Edu samples.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,6 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+          submodules: true  # conforma/: the Conforma compiler the engine is built with
+          # svr-net/conforma is read with this token; set CONFORMA_TOKEN (read access to it) if that repository is private.
+          token: ${{ secrets.CONFORMA_TOKEN || github.token }}
       - uses: ./.github/actions/fineweb
         with:
           hf-token: ${{ secrets.HF_TOKEN }}
@@ -46,22 +48,21 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
-          target: native-tests
+          target: test
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
-          outputs: type=local,dest=_native
+          outputs: type=local,dest=_test
           # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
-          # which pull requests and main share: once a pull request is merged, main finds every layer it built, its suites' results
-          # included, and reruns nothing whose inputs are the same. The Actions cache (read-only now) is the fallback.
+          # which pull requests and main share. The Actions cache (read-only now) is the fallback.
           cache-from: |
-            type=registry,ref=ghcr.io/svr-net/meaning-cache:native
-            type=gha,scope=native
-          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:native,mode=max,ignore-error=true
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:test
+            type=gha,scope=test
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:test,mode=max,ignore-error=true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: native-digests
-          path: _native
-  store:
-    # The git store suite, meaning-cli and the analyzer's own main.
+          name: test
+          path: _test
+  wasm:
+    # The engine as a WebAssembly library, under Node.js through meaning.js.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -70,9 +71,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
-      - uses: ./.github/actions/fineweb
-        with:
-          hf-token: ${{ secrets.HF_TOKEN }}
+          submodules: true  # conforma/: the Conforma compiler the engine is built with
+          # svr-net/conforma is read with this token; set CONFORMA_TOKEN (read access to it) if that repository is private.
+          token: ${{ secrets.CONFORMA_TOKEN || github.token }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
         with:
           # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
@@ -85,19 +86,17 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
-          target: store-tests
+          target: wasm-test
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
-          outputs: type=local,dest=_store
+          outputs: type=local,dest=_wasm
           # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
-          # which pull requests and main share: once a pull request is merged, main finds every layer it built, its suites' results
-          # included, and reruns nothing whose inputs are the same. The Actions cache (read-only now) is the fallback.
+          # which pull requests and main share. The Actions cache (read-only now) is the fallback.
           cache-from: |
-            type=registry,ref=ghcr.io/svr-net/meaning-cache:store
-            type=gha,scope=store
-          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:store,mode=max,ignore-error=true
+            type=registry,ref=ghcr.io/svr-net/meaning-cache:wasm
+            type=gha,scope=wasm
+          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:wasm,mode=max,ignore-error=true
   site:
-    # The site and tests/driver. A PR runs the page test on its own build here; a push uploads the driver for the page test
-    # against the deployed site.
+    # The site. A PR runs the page test on its own build here; a push tests the deployed site in the page job.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -106,6 +105,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
+          submodules: true  # conforma/: the Conforma compiler the engine is built with
+          # svr-net/conforma is read with this token; set CONFORMA_TOKEN (read access to it) if that repository is private.
+          token: ${{ secrets.CONFORMA_TOKEN || github.token }}
       - uses: ./.github/actions/fineweb
         with:
           hf-token: ${{ secrets.HF_TOKEN }}
@@ -121,10 +123,12 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
-          target: site-kit
+          target: site
           build-args: BUILD_ID=${{ github.sha }}
           build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
-          outputs: type=local,dest=_kit
+          outputs: type=local,dest=_site
+          # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
+          # which pull requests and main share. The Actions cache (read-only now) is the fallback.
           cache-from: |
             type=registry,ref=ghcr.io/svr-net/meaning-cache:site
             type=gha,scope=site
@@ -132,100 +136,18 @@ jobs:
       # (No configure-pages step: it reads Pages settings for static site generators, needs Pages access, and nothing here uses it.)
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
-          path: _kit/site
+          path: _site
+      - if: github.event_name == 'pull_request'
+        name: Install the browser driver (playwright-core; the browser is the runner's Chrome)
+        run: npm install --no-save --no-package-lock playwright-core@1.63.0
       - name: Run the page test against this PR's build
         if: github.event_name == 'pull_request'
         env:
-          MEANING_EXPECT_BUILD: ${{ github.sha }}  # the footer must name the commit the site was built from
-        run: _kit/driver page _kit/site
-      - if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: driver
-          path: _kit/driver
-  browser:
-    # This build's C++ suites as wasm in Chrome (all C++, no Node: tests/driver drives the runner's Chrome over the DevTools
-    # pipe), threaded and single-threaded, one job each (the workload's two runs share one); each prints its digests.
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write  # the registry cache
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [run, run-st, bench]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false  # the build runs repository code; it needs no token left in .git/config
-      - uses: ./.github/actions/fineweb
-        with:
-          hf-token: ${{ secrets.HF_TOKEN }}
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
-        with:
-          # The builder runs every build step, so its image is pinned too (buildx-stable-1 as of this pin).
-          driver-opts: image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
-      - name: Log in to the registry cache
-        env:
-          TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-        run: echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
-        with:
-          context: .
-          target: browser-kit
-          build-contexts: ${{ hashFiles('.cache/fineweb/rows.json') != '' && 'fineweb=.cache/fineweb' || '' }}
-          build-args: SUITES=${{ matrix.suite == 'bench' && 'bench bench-st' || matrix.suite }}
-          outputs: type=local,dest=_kit
-          # Each job keeps its layers, every stage (mode=max), in a registry cache of its own (ghcr.io/svr-net/meaning-cache:<job>),
-          # which pull requests and main share: once a pull request is merged, main finds every layer it built, its suites' results
-          # included, and reruns nothing whose inputs are the same. The Actions cache (read-only now) is the fallback.
-          cache-from: |
-            type=registry,ref=ghcr.io/svr-net/meaning-cache:browser-${{ matrix.suite }}
-            type=gha,scope=browser-${{ matrix.suite }}
-          cache-to: type=registry,ref=ghcr.io/svr-net/meaning-cache:browser-${{ matrix.suite }},mode=max,ignore-error=true
-      - name: Run the suite in Chrome
-        shell: bash  # with pipefail: a failed run fails the step through tee
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          mkdir -p out
-          if [ "$SUITE" = bench ]; then
-            _kit/driver run _kit/suites 'm=bench&a=200' | tee out/bench.txt
-            _kit/driver run _kit/suites 'm=bench-st&a=200' | tee out/bench-st.txt
-          else
-            _kit/driver run _kit/suites "m=$SUITE" | tee "out/$SUITE.txt"
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: browser-${{ matrix.suite }}
-          path: out
-  digests:
-    # Every digest the native runs printed must be printed the same by each browser run.
-    needs: [native, browser]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: native-digests
-          path: ${{ runner.temp }}/native
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          pattern: browser-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/browser
-      - name: Compare the browser runs' digests with the native runs'
-        run: |
-          n="$RUNNER_TEMP/native"; b="$RUNNER_TEMP/browser"
-          sh .github/digests.sh "$n/native-run.txt" "$b/run.txt" "$b/run-st.txt"
-          sh .github/digests.sh "$n/native-bench.txt" "$b/bench.txt" "$b/bench-st.txt"
+          EXPECT_BUILD: ${{ github.sha }}  # the footer must name the commit the site was built from
+        run: node tests/page_test.mjs _site
   deploy:
-    # Publishes once the native suites, the store suite and the site (with its driver) pass. The browser suites and their digests
-    # do not hold it up (a pull request ran them on the same tree before it was merged); they still gate the release.
-    needs: [native, store, site]
+    # Publishes once the engine's tests, the library and the site pass.
+    needs: [test, wasm, site]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -240,33 +162,33 @@ jobs:
       - id: d
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
   page:
-    # A push tests the deployed site with the driver its site job built (a PR tests its own build in the site job).
-    needs: [site, deploy]
+    # A push tests the deployed site (a PR tests its own build in the site job).
+    needs: [deploy]
     if: ${{ !cancelled() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          name: driver
-          path: ${{ runner.temp }}/driver
+          persist-credentials: false
+          sparse-checkout: tests/page_test.mjs
+      - name: Install the browser driver (playwright-core; the browser is the runner's Chrome)
+        run: npm install --no-save --no-package-lock playwright-core@1.63.0
       - name: Run the page test against the deployed site
         env:
           PAGE_URL: ${{ needs.deploy.outputs.page_url }}  # passed as data, never spliced into the script
-          MEANING_EXPECT_BUILD: ${{ github.sha }}  # the live footer must name the commit just deployed
+          EXPECT_BUILD: ${{ github.sha }}  # the live footer must name the commit just deployed
         # The query (the commit) makes the CDN and the browser fetch this deployment, not a copy cached for up to 10 minutes.
-        run: |
-          chmod +x "$RUNNER_TEMP/driver/driver"
-          "$RUNNER_TEMP/driver/driver" page "${PAGE_URL}?build=${GITHUB_SHA}"
+        run: node tests/page_test.mjs "${PAGE_URL}index.html?build=${GITHUB_SHA}"
   release:
     # A release per version, made by the repository's own token: after a push to the default branch passes every suite, is
-    # deployed and passes the page test, the current version of the release constant (kReleaseVersion in src/meaning.cpp), if it has no GitHub release
+    # deployed and passes the page test, the current version of the release constant (RELEASE in src/engine/program.conforma), if it has no GitHub release
     # yet, gets the tag v<version> on this green commit and a release with notes generated from the merged PRs
     # (.github/release.sh). Bump the version in a PR; once it is merged and green, it is released. An older version without a
     # release is released only on a tag a person pushed: the token may not tag older commits (their workflow files differ, which
     # needs the workflows permission GITHUB_TOKEN never has), so the job prints the commands instead. The only job that can write
     # to the repository.
-    needs: [page, digests]
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.page.result == 'success' && needs.digests.result == 'success' }}
+    needs: [page]
+    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.page.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write  # tags and releases

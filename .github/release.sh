@@ -1,5 +1,5 @@
 #!/bin/sh
-# Releases each version of the release constant (kReleaseVersion in src/meaning.cpp) that has no GitHub release yet, oldest
+# Releases each version of the release constant (RELEASE in src/engine/program.conforma) that has no GitHub release yet, oldest
 # first, the current one marked latest, each titled "Meaning <version>" with notes GitHub generates from the merged pull
 # requests. A version that already has a release is left alone, so running it again changes nothing. The release job in
 # .github/workflows/pages.yml runs it after a push to the default branch is built, deployed and passes e2e; with --plan it only
@@ -14,7 +14,7 @@
 set -eu
 plan=false
 [ "${1:-}" = "--plan" ] && plan=true
-version() { sed -n 's/^constexpr const char\* kReleaseVersion = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)";.*/\1/p'; }
+version() { sed -n 's/^const RELEASE: String = "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)";.*/\1/p'; }
 # 0 if the API path exists, 1 if GitHub answers 404; any other answer stops the script.
 exists() {
   if out=$(gh api "repos/{owner}/{repo}/$1" --jq .url 2>&1); then return 0; fi
@@ -23,12 +23,12 @@ exists() {
   exit 1
 }
 head=$(git rev-parse HEAD)
-current=$(version < src/meaning.cpp)
-[ -n "$current" ] || { echo "release: no kReleaseVersion = \"x.y.z\" in src/meaning.cpp"; exit 1; }
+current=$(version < src/engine/program.conforma)
+[ -n "$current" ] || { echo "release: no RELEASE = \"x.y.z\" in src/engine/program.conforma"; exit 1; }
 echo "release: current version $current, this commit $head"
 seen=" "
-for c in $(git log --reverse --format=%H -G 'kReleaseVersion = "' HEAD -- src/meaning.cpp); do
-  v=$(git show "$c:src/meaning.cpp" | version)
+for c in $(git log --reverse --format=%H -G 'RELEASE: String = "' HEAD -- src/engine/program.conforma); do
+  v=$(git show "$c:src/engine/program.conforma" | version)
   [ -n "$v" ] || continue
   case "$seen" in *" $v "*) continue ;; esac  # a version set again later keeps the commit that first set it
   seen="$seen$v "

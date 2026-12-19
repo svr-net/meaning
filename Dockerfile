@@ -96,7 +96,7 @@ FROM scratch AS wasm-test
 COPY --from=wasm-run /out/ /
 
 FROM toolchain AS pages
-COPY index.html codemap.html meaning.js coi.js /pages/
+COPY index.html codemap.html meaning.js /pages/
 ARG BUILD_ID=dev
 RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
 

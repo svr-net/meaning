@@ -10,6 +10,9 @@ import "std:hash" as hash;
 import "std:list" as list;
 import "reader.conforma";
 
+// The engine's release (.github/release.sh reads it here).
+const RELEASE: String = "4.0.0";
+
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
 struct Named {

@@ -1,8 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Meaning: how it works</title>
-<meta name="description" content="How the meaning program turns text into a .synprog a thousandth of its size: names become wires, stated facts become gates, each gate a fixed conformal map, and running the program reads off every fact the nesting implies. Every component, shown live by the engine in this page.">
-<script src="coi.js"></script>
+<title>Meaning: text in, a thousandth of it out</title>
+<meta name="description" content="The meaning engine: a Conforma program that reads text, keeps only the names it names and the facts it states, in a file a thousandth of the text, and expands them into a space of caps when it runs.">
 <style>
 :root{color-scheme:dark;--bg:#0a2540;--band:#0d2e4f;--deep:#071b30;--line:#21486f;--ink:#fff;--soft:#b9cde0;--sky:#8fd3ff;--pink:#ff5c8a;--gold:#ffd27a;--green:#7fe0a8;
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
@@ -31,41 +30,17 @@ nav.toc{display:flex;gap:4px 16px;overflow-x:auto;white-space:nowrap;scrollbar-w
 nav.toc::-webkit-scrollbar{display:none}nav.toc a{flex:none;text-decoration:none;color:var(--soft)}nav.toc a:hover{color:var(--sky)}
 @media(max-width:900px){nav.toc{flex-basis:100%;justify-content:flex-start}}
 /* blocks */
-.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,48px);align-items:center}
-@media(max-width:860px){.hero{grid-template-columns:1fr}}
-.fig{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px;margin:18px 0 6px}
-.fig div{border-top:2px solid var(--sky);padding-top:8px}
-.fig b{display:block;font-weight:300;font-size:clamp(24px,3vw,34px);line-height:1.1;font-variant-numeric:tabular-nums}
-.fig span{color:var(--soft);font-size:14px}
 figure{margin:0}figcaption{color:var(--soft);font-size:14px;margin-top:6px;max-width:74ch}
-svg{display:block;width:100%;height:auto}
-svg text{fill:var(--ink);font:13px var(--sans)}svg.big text{font-size:17px}
-svg .s{fill:var(--soft)}svg .k{fill:var(--sky)}svg .p{fill:var(--pink)}svg .g{fill:var(--gold)}
-.comp{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 36px;counter-reset:c}
-.comp>div{border-top:1px solid var(--line);padding:12px 0 14px 44px;position:relative;counter-increment:c}
-.comp>div::before{content:counter(c);position:absolute;left:0;top:10px;font-weight:300;font-size:26px;color:var(--sky);line-height:1}
-.comp b{display:block;font-weight:600}.comp b a{color:var(--ink);text-decoration:none}.comp b a:hover{color:var(--sky)}
-.comp em{font-style:normal;color:var(--soft);font-size:13px;font-family:var(--mono)}.comp p{margin:4px 0 0;font-size:15px}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:28px 44px}
 .tw{overflow-x:auto;margin:8px 0 16px}
 table{border-collapse:collapse;width:100%;font-size:14.5px}
 th{text-align:left;font-weight:600;color:var(--soft);border-bottom:1px solid var(--line);padding:6px 12px 6px 0;vertical-align:bottom}
 td{border-top:1px solid var(--line);padding:7px 12px 7px 0;vertical-align:top}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.none{color:var(--soft)}
-.bars div{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 5.4em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
-.bars s{display:block;height:12px;background:var(--sky);text-decoration:none;min-width:1px}.bars s.p{background:var(--pink)}
-.bars em{font-style:normal;color:var(--soft);text-align:right;font-variant-numeric:tabular-nums}
-.chain{margin:0;padding:0}.chain li{padding:6px 0;border-top:1px solid var(--line);font-size:15px;list-style:none}
-.chain b{font-weight:600}.chain .bad b{color:var(--pink)}.chain span{display:block;color:var(--soft);font-size:13.5px}.chain span.tag{display:inline-block;font-size:12px;margin-left:6px}
-ol.chain{counter-reset:s}ol.chain>li{counter-increment:s}ol.chain>li>b::before{content:counter(s) ". ";color:var(--sky)}
 .note{border-left:2px solid var(--pink);padding:4px 0 4px 14px;margin:14px 0}
 .live{border-left:2px solid var(--green);padding:2px 0 2px 12px;margin:10px 0;color:var(--soft);font-size:14px}
 .live b{color:var(--green);font-weight:600}
-.wires{list-style:none;padding:0;margin:8px 0;columns:4 13em;column-gap:28px;font-size:14.5px}.wires li{break-inside:avoid;padding:3px 0;border-top:1px solid var(--line)}.wires code{display:inline-block;width:3.2em}.wires small{color:var(--soft)}
-.wide svg{min-width:640px}
-#file-cols code{white-space:nowrap}
 .ok{color:var(--green)}.no{color:var(--pink)}
-.hex{font:13px/1.7 var(--mono);word-break:break-all;color:var(--soft)}.hex b{color:var(--gold);font-weight:400}
 /* controls */
 input,textarea,select{font:inherit;font-size:15px;color:var(--ink);background:var(--deep);border:1px solid var(--line);border-radius:6px;padding:7px 10px;width:100%;max-width:100%}
 textarea{height:9em;resize:vertical;font-family:var(--mono);font-size:13.5px}
@@ -77,1036 +52,149 @@ details{margin:10px 0}summary{cursor:pointer;color:var(--sky)}
 .tag{display:inline-block;font:12px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:4px;color:var(--soft)}
 .tag.may{color:var(--gold);border-color:var(--gold)}.tag.not{color:var(--pink);border-color:var(--pink)}.tag.der{color:var(--green);border-color:var(--green)}
 footer{color:var(--soft);font-size:14px}
-@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}.bars div{grid-template-columns:minmax(0,7em) minmax(0,1fr) 4.6em}}
-</style>
-</head>
+
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:0 32px;counter-reset:c}
+.steps>div{border-top:1px solid var(--line);padding:12px 0 14px 40px;position:relative;counter-increment:c}
+.steps>div::before{content:counter(c);position:absolute;left:0;top:10px;font-weight:300;font-size:26px;color:var(--sky);line-height:1}
+.steps b{display:block;font-weight:600}.steps em{font-style:normal;color:var(--soft);font-size:13px;font-family:var(--mono)}.steps p{margin:4px 0 0;font-size:15px}
+</style></head>
 <body>
-<header class="top"><div class="bar">
-<a class="brand" href="#top">Meaning</a><span id="version" class="ver" title="Release">v…</span><a id="build" class="ver" hidden target="_blank" rel="noopener"></a>
-<div id="status">Loading the engine…</div>
-<nav class="toc" aria-label="Sections"><a href="#path">Path</a><a href="#example">Example</a><a href="#reader">Reading</a><a href="#wires">Wires</a><a href="#gates">Gates</a><a href="#geometry">Geometry</a><a href="#run">Running</a><a href="#overlap">Overlap</a><a href="#flats">Flats</a><a href="#conflicts">Conflicts</a><a href="#file">File</a><a href="#budget">1/1000</a><a href="#store">Store</a><a href="#reads">Reads</a><a href="#try">Try it</a><a href="#wrong">Limits</a></nav>
-</div></header>
+<header class="top"><div class="bar"><a class="brand" href="#">Meaning <span class="ver" id="version">loading</span></a><span id="status"></span>
+<nav class="toc"><a href="#how">How it works</a><a href="#file">The file</a><a href="#run">Running it</a><a href="#try">Try it</a><a href="#measured">Measured</a></nav></div></header>
 
-<section class="band" id="top">
-<div class="in hero">
-<div>
-<p class="sub">The meaning program (.synprog, format <span id="fmt">13</span>): what it is, every part of it, running live in this page</p>
-<h1>How meaning works</h1>
-<p class="lede">The program keeps no text. Each thing the text names becomes a <b>wire</b>. Each fact the text states between two things becomes a <b>gate</b> on their two wires. Each gate is a fixed map in conformal geometry that puts one thing's sphere inside another's. A sphere is as large as what it holds. Running the program nests the spheres, and every fact the nesting implies is read off it.</p>
-<p>Everything marked <span class="live" style="display:inline;margin:0;padding:0 0 0 8px"><b>live</b></span> on this page is computed now, in your browser, by the C++ engine compiled to WebAssembly: the same code that builds and reads the store. The measured figures for large corpora say what they were measured on.</p>
-<div class="fig" id="hero-figs">
-<div><b>1/1005.5</b><span>1,077,396,850 bytes of FineWeb-Edu text to a 1,071,463-byte program</span></div>
-<div><b>130,690</b><span>gates stored at 1 GiB</span></div>
-<div><b>243,437</b><span>more facts read when it runs: off the geometry, by name, of some of a concept, of what is done to some of one, denials off flats and off denials of relations, and gates read from the other end</span></div>
-</div>
-<p class="sub" id="hero-note">Measured with format 13 on 1 GiB of FineWeb-Edu. This release reads lists ("cities such as Paris", "wheat, maize and other crops"), the parts of a sentence at ";" and a clause after "However," or "For example,", so the same budget holds 130,690 gates where 3.8 held 95,582; and it runs a program on the actor kernels, every stage in parallel: 3.8's 1 GiB program runs in 189–241 ms where 3.8 took 682–871 ms, on 4 cores, with the same output byte for byte. See <a href="#budget">the budget</a> and <a href="#reads">reads</a>.</p>
-<p class="sub" id="says-link">What release 3.8's program of the same 1 GiB answers about 21 names (France, insulin, dog, the United Kingdom …), each fact with how it was read and the gates behind it: <a href="https://claude.ai/artifact/PWkyyCinghhsMzz6WVGy53">What the program says</a>. This release's program holds more about each; that page was not made again for it.</p>
-</div>
-<figure>
-<div id="hero-kind"><svg viewBox="0 0 900 300"><text x="450" y="150" text-anchor="middle" class="s">the engine draws the example's KIND space here once it has loaded</text></svg></div>
-<figcaption id="hero-cap">The worked example's KIND space, drawn from the program the engine just built: every kind is a sphere as large as what it holds, and it lies inside every kind the text says it is. Where two kinds overlap without one lying in the other (a dog is a mammal and a pet, so some pets are mammals), their dashed meet spheres cross around what they share, and it lies where they cross.</figcaption>
-</figure>
-</div>
-</section>
+<section class="band"><div class="in">
+<h1>Text in, a thousandth of it out</h1>
+<p class="lede">The meaning engine reads text and keeps only what it means: the names of the things it names and the facts it states between them. No sentence, no word and no wording is kept. What it keeps is a program file at most a thousandth of the text it read, and running the program expands it again into what follows from it.</p>
+<p class="sub">The engine is written in <a href="https://github.com/svr-net/conforma">Conforma</a>, a statically typed language compiled ahead of time to native code and to WebAssembly. This page runs the same Conforma program, compiled to WebAssembly, in your browser: nothing leaves it.</p>
+</div></section>
 
-<section class="band b2" id="path">
-<div class="in">
-<h2>The whole path: written once, then run on every read</h2>
-<p>The text flows through once, in bounded memory, and is let go. The program is compiled ahead and stored. A read loads the program and runs it. Nothing on the read side can see the text, because no part of it was kept.</p>
-<figure>
-<svg viewBox="0 0 980 300" role="img" aria-label="Write path: text, stream, readers, wires and gates, writer, program file. Read path: program file, load, geometry, read-off, answers">
-<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--sky)"/></marker></defs>
-<text x="10" y="24" class="s">write: once, as the text streams</text>
-<g fill="#123a63" stroke="var(--line)">
-<rect x="10" y="40" width="140" height="74" rx="4"/><rect x="200" y="40" width="140" height="74" rx="4"/><rect x="390" y="40" width="140" height="74" rx="4"/><rect x="580" y="40" width="140" height="74" rx="4"/><rect x="770" y="40" width="200" height="74" rx="4" fill="#1b4c7d" stroke="var(--sky)"/>
-<rect x="10" y="196" width="140" height="74" rx="4"/><rect x="200" y="196" width="140" height="74" rx="4"/><rect x="390" y="196" width="140" height="74" rx="4"/><rect x="580" y="196" width="140" height="74" rx="4"/><rect x="770" y="196" width="200" height="74" rx="4"/>
-</g>
-<text x="80" y="70" text-anchor="middle">text</text><text x="80" y="90" text-anchor="middle" class="s">any size, in pieces</text>
-<text x="270" y="70" text-anchor="middle">stream</text><text x="270" y="90" text-anchor="middle" class="s">parts ≤ 64 KiB</text>
-<text x="460" y="70" text-anchor="middle">two readers</text><text x="460" y="90" text-anchor="middle" class="s">grammar used, forgotten</text>
-<text x="650" y="70" text-anchor="middle">wires + gates</text><text x="650" y="90" text-anchor="middle" class="s">names, 62 relations</text>
-<text x="870" y="70" text-anchor="middle">writer → .synprog</text><text x="870" y="90" text-anchor="middle" class="s">1/1000 budget, in the store</text>
-<line x1="150" y1="77" x2="198" y2="77" stroke="var(--sky)" marker-end="url(#ar)"/><line x1="340" y1="77" x2="388" y2="77" stroke="var(--sky)" marker-end="url(#ar)"/><line x1="530" y1="77" x2="578" y2="77" stroke="var(--sky)" marker-end="url(#ar)"/><line x1="720" y1="77" x2="768" y2="77" stroke="var(--sky)" marker-end="url(#ar)"/>
-<path d="M870 114 V150 H80 V194" fill="none" stroke="var(--sky)" stroke-dasharray="5 4" marker-end="url(#ar)"/>
-<text x="475" y="144" text-anchor="middle" class="s">the program alone: no text, no reference to it</text>
-<text x="10" y="186" class="s">read: every time</text>
-<text x="80" y="226" text-anchor="middle">load</text><text x="80" y="246" text-anchor="middle" class="s">CRC, SHA-256, signature</text>
-<text x="270" y="226" text-anchor="middle">geometry</text><text x="270" y="246" text-anchor="middle" class="s">spheres and points</text>
-<text x="460" y="226" text-anchor="middle">versors</text><text x="460" y="246" text-anchor="middle" class="s">T·D, exact integers</text>
-<text x="650" y="226" text-anchor="middle">read-off</text><text x="650" y="246" text-anchor="middle" class="s">inner products</text>
-<text x="870" y="226" text-anchor="middle">answers</text><text x="870" y="246" text-anchor="middle" class="s">ask, path, disasm</text>
-<line x1="150" y1="233" x2="198" y2="233" stroke="var(--sky)" marker-end="url(#ar)"/><line x1="340" y1="233" x2="388" y2="233" stroke="var(--sky)" marker-end="url(#ar)"/><line x1="530" y1="233" x2="578" y2="233" stroke="var(--sky)" marker-end="url(#ar)"/><line x1="720" y1="233" x2="768" y2="233" stroke="var(--sky)" marker-end="url(#ar)"/>
-</svg>
-<figcaption>Two paths through one file. The dashed line is the only thing that crosses from writing to reading: the program's bytes.</figcaption>
-</figure>
-<h3>Every component, in order</h3>
-<div class="comp" id="components">
-<div><b><a href="#try">Stream</a></b><em>src/stream.cpp</em><p>Reads documents in pieces of any size and cuts them into parts of at most 64 KiB at the best boundary it finds: a blank line, else a line end, a sentence end, a space, or a UTF-8 character boundary. Parts are read in parallel batches, each batch as two halves: one half is read while the writer takes the other. Each part's facts, names and keys are worked out where it is read and handed to the writer typed, never as JSON. Parts are dropped once read.</p></div>
-<div><b><a href="#reader">Prose reader</a></b><em>src/prose.cpp</em><p>Reads each part of a sentence as a clause, and its lists, as facts: a name, one of 62 relations, and a name, each negated or hedged as the sentence says. It keeps no word except the names.</p></div>
-<div><b><a href="#reader">Analyzer</a></b><em>src/meaning.cpp</em><p>Reads each statement as a typed fact: its modality, negation, entities, figures (value, unit, attribute) and dates. It hands its record to the writer as a typed structure; it writes JSON only for a caller that asks for it.</p></div>
-<div><b><a href="#wires">Names → wires</a></b><em>names, types columns</em><p>One wire for each thing. A name names one individual or a kind of thing, never both. It is spelled without stray marks and carries no word class. Kinds come first, each after the names it ends with, and each name is stored as what it adds to the one before.</p></div>
-<div><b><a href="#gates">Relation gate</a></b><em>circuit column</em><p>Four fields: a relation code, the subject's wire, the object's wire, and a flags byte (1 negated, 2 hedged). That is the whole of a stated fact.</p></div>
-<div><b><a href="#gates">Typed gate</a></b><em>facts column</em><p>One of the analyzer's facts, with its names as wire numbers: "Louis Pasteur; born = 1822-12-27".</p></div>
-<div><b><a href="#gates">Identity</a></b><em>a 64-bit key</em><p>Built from the gate's names, each by its own key and never by where it sits in a table, and its codes. A fact read a second time, in any document, is the gate already held. Nothing is counted.</p></div>
-<div><b><a href="#store">Witnesses, versions, documents</a></b><em>wit, versions, docs columns</em><p>For up to two documents a gate keeps the first and last version that state it. A document is named by 8 bytes of its name's SHA-1, which points to no place in any text.</p></div>
-<div><b><a href="#budget">Writer</a></b><em>bounded memory</em><p>Holds a bounded number of gates; past twice that bound it keeps the ones first in the program's order. It writes as many as fit in the text's bytes / 1000, never less than 4 KiB.</p></div>
-<div><b><a href="#budget">Structural order</a></b><em>never the text's order</em><p>The writer keeps gates in an order of relation, object and subject (names' keys), then typed gates by identity. The file writes the relation gates by relation, object and subject wire, each as its difference from the one before. The same sentences in any order give the same bytes.</p></div>
-<div><b><a href="#file">File</a></b><em>.synprog, format 13</em><p>A header ("SYNP", 13, profile 3, flags, CRC-32), the frame lengths, a DEFLATE payload, and a SHA-256 of everything before it; an Ed25519 signature when signed.</p></div>
-<div><b><a href="#store">Store</a></b><em>src/store.cpp</em><p>One .synprog per branch, replaced whole and atomically at commit points. Each version names its predecessor's digest. Text is never stored.</p></div>
-<div><b><a href="#file">Loader</a></b><em>sk::read</em><p>Checks the CRC, the SHA-256 and, if present, the signature. It refuses flag bits it does not know and lists longer than their bounds. Each name's key is worked out once, in parallel; the names are indexed beside the run, and the facts after it, in parallel.</p></div>
-<div><b><a href="#geometry">Geometry builder</a></b><em>run_program</em><p>Two spaces, PLACE and KIND. Sphere edges and points; cycles refused; containers placed first; an edge another path gives is left. One sphere of its own per thing, in its first container's. Where it lies in concepts that do not lie in one another, a lens around it: a meet sphere of each, crossing where they overlap. Bounds: 28 own spheres deep, 2²² spheres per space.</p></div>
-<div><b><a href="#geometry">Versor</a></b><em>T·D</em><p>A dilation to the sphere's radius (its scope: 2, or 3 times the largest sphere it holds), then a translation by twice that radius along an axis of its own (a thing with a lens: twice the lens's radius). A meet sphere of a lens: a translation from the thing it holds along the lens's own axes. Coordinates are exact integers; inner products are computed in 128 bits.</p></div>
-<div><b><a href="#geometry">Containment test</a></b><em>the conformal inner product</em><p>2 s<sub>a</sub>·s<sub>b</sub> = r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|² ≥ 2 r<sub>a</sub>r<sub>b</sub>, with r<sub>a</sub> ≤ r<sub>b</sub>. It holds or it does not. There is no probability and no threshold. The same product says how any two spheres meet: κ = 2s<sub>a</sub>·s<sub>b</sub> / 2r<sub>a</sub>r<sub>b</sub> ≥ 1 one in the other, −1 &lt; κ &lt; 1 crossing, κ = −1 touching, κ &lt; −1 apart.</p></div>
-<div><b><a href="#overlap">Synaptic walk</a></b><em>run_program</em><p>Every wire an actor, every reference (a placed gate, a name, a relation) a synapse read from both ends, its length the relative geodesic distance of the two scopes, ln(ρ<sub>outer</sub>/ρ<sub>inner</sub>). All actors pull at once, round after round, on every core, until nothing changes. Where two ways reach the same thing: the certain, then the shorter, then the gate of lower identity. No order of gates or threads changes what is read.</p></div>
-<div><b><a href="#run">Read-off</a></b><em>derived facts</em><p>A thing relates to every sphere its own sphere or its points lie in, each confirmed by the inner product and given with its geodesic distance (<code>at</code>). Each derived fact keeps <code>via</code>, the stored gates it was read through. Anything read through a hedged gate stays hedged. A meet sphere gives nothing of its own.</p></div>
-<div><b><a href="#overlap">Containment by name</a></b><em>HOLDS … by name</em><p>A kind whose name is another kind's name with words before it ("hunting dog", "dog") lies in that kind, and so does what lies in it. Its spheres are a space of their own (the space of names), beside the spheres of kinds, and it goes no further.</p></div>
-<div><b><a href="#overlap">Some of a concept</a></b><em>SOME lines</em><p>A gate holds of some of each least concept its subject lies in (one that no other concept it lies in lies in for certain): "dog eats meat" and "dog is_a pet" give "some pet eats meat", tested by the inner product. Two least concepts a thing lies in, their meet spheres crossing: some of each is the other ("some mammal is_a pet"). What the program holds decides which concepts are least, not which gates are stored.</p></div>
-<div><b><a href="#flats">Flats</a></b><em>FLAT and DENIES lines</em><p>A denial of a kind is the plane σ<sub>S</sub> − σ<sub>O</sub>. A place inside S, outside every sphere of O (inside −σ<sub>O</sub>, its sphere with the orientation turned), on S's side of the plane is denied O, and the same from O's side. All of it is read by inner products, never by rules.</p></div>
-<div><b><a href="#flats">The other end</a></b><em>SOMEOF lines</em><p>A gate's object read up the least spheres that hold it: "smoking causes lung cancer", lung cancer in cancer, gives "smoking causes some cancer".</p></div>
-<div><b><a href="#flats">Denials of relations</a></b><em>RDENY and RDENIES lines</em><p>A denial of a relation is checked down the spheres its two ends hold, in the spaces its facts are read in; a fact only down the space of places: "Marie Curie was not born in France", Lyon in France, gives "Marie Curie not born_in Lyon".</p></div>
-<div><b><a href="#flats">Reversed gates</a></b><em>REVERSES lines</em><p>A gate's point pair read from the other end, by the schema's relations that read both ways or each other: "France borders Spain" gives "Spain borders France".</p></div>
-<div><b><a href="#flats">The space of names</a></b><em>SPHERE NAME lines</em><p>Each kind's sphere sits in the sphere of the kind its name narrows. It is a conformal space of its own, read beside the space of kinds and never mixed with it.</p></div>
-<div><b><a href="#overlap">Rims</a></b><em>RIM lines</em><p>Where two meet spheres around one thing cross, their outer product σ<sub>a</sub>∧σ<sub>b</sub> is the circle they cross in: grade 2, its radius² an exact fraction.</p></div>
-<div><b><a href="#conflicts">Conflicts</a></b><em>CONFLICT lines</em><p>A negated gate whose positive the geometry gives, or a denial of a kind against what some of it does. They are reported, not resolved.</p></div>
-<div><b><a href="#reads">Reads</a></b><em>ask, path, entities, disasm</em><p>Load the file, run it, answer. <code>ask</code> gives a thing's facts, <code>what</code> it is, <code>where</code> it is, what it <code>holds</code>, the concepts it <code>crosses</code> (it overlaps: some of each is the other), its <code>radius</code>, and the things it relates to, nearest in geodesic distance first. <code>path</code> walks from both ends at once (actors claimed by compare-exchange): the fewest steps, then the shortest geodesic sum.</p></div>
+<section class="band b2" id="how"><div class="in">
+<h2>How it works</h2>
+<div class="steps">
+<div><b>Read</b><em>src/prose.cpp, through extern</em><p>The prose reader finds facts in sentences: a relation of a fixed schema (is_a, located_in, born_in, a quantity, a date...) between two ends, denied or hedged as the sentence says. It is C++, called from Conforma through an <code>extern</code> block; facts cross in Conforma's packed form.</p></div>
+<div><b>Stream</b><em>src/engine/ingest.conforma</em><p>A source is read 64 KiB at a time and cut into parts at line and sentence ends; parts are read on every thread (<code>par_collect</code>). The source is known by the SHA-1 of its text, worked out as it streams by. At most a fixed number of facts is held in memory, however long the source.</p></div>
+<div><b>Keep</b><em>src/engine/program.conforma</em><p>A program holds names (each an individual or a kind), facts between them, and where each fact was first read: its source's SHA-1 and the offset of its sentence. A fact read again is the fact already held: nothing is counted.</p></div>
+<div><b>Write</b><em>src/engine/file.conforma</em><p>The file is Conforma's binary format: packed records, each with a CRC-32, the columns compressed with DEFLATE, a SHA-256 digest, and an Ed25519 signature when a key is given. When every fact does not fit in a thousandth of the text, the facts that come first in a fixed order are kept and the rest let go, and counted.</p></div>
+<div><b>Run</b><em>src/engine/expand.conforma</em><p>Running a program places its names in a Conforma space of caps on the 15-sphere: what holds something is a cap inside the caps of what holds it. What follows is read off the geometry: <code>caps_over</code> gives every kind a thing is and every place it lies in.</p></div>
 </div>
-</div>
-</section>
+</div></section>
 
-<section class="band" id="example">
-<div class="in">
-<h2>A worked example: five lines of text, every part of the program</h2>
-<p>The engine in this page has put these lines into a store of its own (in memory) and built the branch's program from them. Everything below the text is read from that program: its own summary, its wires, its gates with the map each applies, and what running it reads off.</p>
-<pre id="ex-text"></pre>
-<div class="live" id="ex-sum"><b>live</b> waiting for the engine…</div>
-<h3>Wires: the names, and what each names</h3>
-<ul class="wires" id="ex-wires"></ul>
-<p class="sub">Kinds are lowercase and singular ("Dogs" → dog). Individuals keep their spelling, with the analyzer's type when it gives one. Labels are the names of a version's places, dates or workspaces; no gate runs on them.</p>
-<h3>The circuit: wires and their relation gates</h3>
-<figure><div class="tw" id="ex-circuit"></div>
-<figcaption>Each gate runs from its subject's wire (dot) to its object's (arrow), in the circuit's structural order. Dashed, hollow dot: hedged ("may"). Pink: negated. Grey: a relation with no geometry, stored and asked, but nothing chains through it.</figcaption></figure>
-<h3>Gates, each with the map it applies</h3>
-<pre id="ex-gates" style="max-height:none"></pre>
-<h3>What running it reads off: facts the text never states</h3>
-<pre id="ex-holds"></pre>
-<p><code>via</code> lists the stored gates a derived fact was read through, the subject's own gate first. The geometry rule (<code>g0</code>…<code>g7</code>, below) says which relation the containment gives. A kind in the kind its name narrows reads <code>by name</code>, and what some of a concept does reads <code>SOME</code> (see <a href="#overlap">overlap</a>). What is done to some of a concept reads <code>SOMEOF</code>, and a denial read off a flat reads <code>DENIES</code> (see <a href="#flats">flats</a>).</p>
-<details><summary>The whole disassembly, as <code>meaning-cli sketch disasm</code> prints it</summary><pre id="ex-disasm"></pre></details>
-</div>
-</section>
-
-<section class="band b2" id="reader">
-<div class="in">
-<h2>Reading: grammar is used to read, then forgotten</h2>
-<p>Both readers are fixed rules. Nothing is learned, weighted or counted. The prose reader takes each sentence through seven steps, and only the output of the last two reaches the program.</p>
-<div class="comp">
-<div><b>Tokens</b><p>Words, numbers and marks. "n't" is split off as a denial. ’ inside a word is an apostrophe, anywhere else a mark. "1,234", "U.S." and "km/h" each stay one token.</p></div>
-<div><b>Tags</b><p>Closed classes first: determiners, prepositions, pronouns, forms of be, have and do, modals, denials, conjunctions, wh-words. Then adverbs, then verbs from a lexicon; each verb maps to a relation, some by preposition ("used for" → <code>used_for</code>). Everything else is a word.</p></div>
-<div><b>Parts</b><p>A sentence is cut at ";" outside brackets and quotations, and each part is read as a clause of its own. A connective before a clause ("However,", "For example,", 33 in all) is stepped over. A quotation is not cut: what it says may be quoted to be refuted.</p></div>
-<div><b>Noun phrase</b><p>Determiners, then words. A run of capitalized words is an individual's name ("University of Chicago"). Otherwise it is a kind: the head and at most two modifiers, lowercased and singular, with qualifiers like "largest" dropped. A name is at most five words.</p></div>
-<div><b>Verb group</b><p>Auxiliaries, denial, adverbs, then the main verb. After "be", a participle is passive. "May", "might", "could" and "can" hedge; "will" looks ahead; "not" and "never" deny.</p></div>
-<div><b>Clause</b><p>Three forms: <i>NP be NP [of NP] [in NP]</i>, <i>NP be VERB-ed [by NP]</i>, <i>NP VERB [PREP] NP, NP and NP</i>. Numbers with units and dates are read too. A pronoun subject takes the named subject of the sentence, or the part, before it.</p></div>
-<div><b>Lists</b><p>"Ys such as A, B and C", "Ys, including A and B", "A, B and other Ys": each item is among the Ys, <code>member_of</code>. It is not read as <code>is_a</code>: a list puts no sphere around its items, so what the text says a Y is, is not read of them. No list where the kind is a slot ("things such as …"), a standing toward someone ("rivals"), or joined to another kind ("vitamins and minerals such as …").</p></div>
-</div>
-<h3>What a sentence gives the program</h3>
-<div class="live" id="sents-note"><b>live</b> each sentence is put alone into a branch of its own, and the gates are read back from that branch's program.</div>
-<div class="tw"><table class="stack"><thead><tr><th>sentence</th><th>the program gets</th><th>why</th></tr></thead><tbody id="sents"></tbody></table></div>
-<h3>Read one sentence yourself</h3>
-<div class="row"><label for="lab-in">A sentence, or a few<input id="lab-in" value="A penguin is a bird. Birds are animals. Penguins cannot fly."></label><button id="lab-run" disabled>Read it</button></div>
-<div class="out" id="lab-out"></div>
-<h3>Grammar in, meaning out</h3>
-<div class="tw"><table class="stack"><thead><tr><th>the reader uses</th><th>to decide</th><th>the program keeps</th></tr></thead><tbody id="gram"></tbody></table></div>
-</div>
-</section>
-
-<section class="band" id="wires">
-<div class="in cols">
-<div>
-<h2>Wires: one for each thing, never one for each spelling</h2>
-<p>A wire is a name and a type byte. Wires are numbered in the names column's order, so a gate refers to a name by its number. Kinds come first; within each group, names are ordered by their bytes read from the end, so a name comes right after the names it ends with ("dog", "hunting dog", "sheep dog"). The type byte says what the name names:</p>
-<div class="tw"><table>
-<thead><tr><th>type byte</th><th>names</th><th class="n">at 1 GiB</th></tr></thead>
-<tbody>
-<tr><td>2 + code of "concept"</td><td>a kind of thing: a dog, a city, water</td><td class="n">67,224</td></tr>
-<tr><td>2, or 2 + an entity type</td><td>one individual: Paris, Marie Curie (with the analyzer's type, when it gives one)</td><td class="n">57,820</td></tr>
-<tr><td>1</td><td>a standard</td><td class="n">0</td></tr>
-<tr><td>0</td><td>a label: a version's date, place, context or workspace</td><td class="n">379</td></tr>
+<section class="band" id="file"><div class="in">
+<h2>The file</h2>
+<p>One file per branch, <code>&lt;branch&gt;.meaning</code>, and nothing else in the store. It is written whole beside the old one and renamed over it, so a reader sees one version or the next; each version names the digest of the one it replaced.</p>
+<div class="tw"><table><thead><tr><th>Record</th><th>Holds</th></tr></thead><tbody>
+<tr><td><code>CFMEANING</code> + format</td><td>the header: the magic word and the format's number (1)</td></tr>
+<tr><td><code>H</code></td><td>the ratio held to, the bytes of text read, the parts, the facts read and let go, the counts that follow, the previous version's digest</td></tr>
+<tr><td><code>S</code></td><td>each source: the SHA-1 of its text and its length</td></tr>
+<tr><td><code>N</code></td><td>the names in byte order, front-coded, each marked kind or individual</td></tr>
+<tr><td><code>F</code></td><td>the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates</td></tr>
+<tr><td><code>E</code></td><td>the SHA-256 of every byte before it</td></tr>
+<tr><td><code>K</code></td><td>(signed versions) the signer's Ed25519 public key and its signature of the digest</td></tr>
 </tbody></table></div>
-<p>Apple the company and an apple are two wires, whatever the text's spelling. The test suite checks this.</p>
-<div class="live" id="wires-live"><b>live</b> …</div>
-</div>
-<div>
-<h3>Spelling is cleaned, not kept</h3>
-<p>The analyzer's names can come with marks around them: "France’", "Japan,‡", "Australia(?)". Each spelling would be a wire of its own and split France's facts in two, so marks before and after the letters are stripped. "Service (EU)", "C++" and "U.S." are kept.</p>
-<h3>Names are most of the bytes</h3>
-<p>At 1 GiB the names column is 1,187,482 bytes before compression and 612,381 deflated on its own: about 57% of the 1.07 MB program (format 12: 1,445,442 and 684,897, about 64%). The relation gates themselves are the circuit column: 549,309 bytes, 338,808 deflated.</p>
-<p class="note">The analyzer's entity types are its own and are sometimes wrong: in the 1 GiB program, Paris and Washington are typed <i>person</i>. The type is shown, never used to place anything.</p>
-</div>
-</div>
-</section>
+<p class="sub">Every record is a kind byte, a length, the payload and a CRC-32 of the three. A file that fails a check is refused whole: the engine never reads part of a damaged program.</p>
+</div></section>
 
-<section class="band b2" id="gates">
-<div class="in cols">
-<div>
-<h2>Gates: a relation between two wires, nothing else</h2>
-<p>A relation gate is its relation's code, two wire numbers and one flags byte. A reader refuses any flag bit except 1 (negated) and 2 (hedged). The relation is one of 62 in a closed schema; many verbs and relational nouns map onto each: "founded", "established" and "set up" are all <code>founded</code>, and "X is the capital of Y" is <code>capital_of</code>.</p>
-<p>A typed gate holds the analyzer's fields with its names as wire numbers: "Louis Pasteur; born = 1822-12-27", "Charles Darwin; died = 1882".</p>
-<p>A gate's identity is a 64-bit key over its names' keys and its codes. The same fact read again, from any document and in any wording, is the same gate: it gains a witness, not a count.</p>
-<div class="live" id="gates-live"><b>live</b> …</div>
-<div class="fig">
-<div><b>120,046</b><span>relation gates at 1 GiB</span></div>
-<div><b>7,772</b><span>hedged ("may")</span></div>
-<div><b>1,236</b><span>negated</span></div>
-<div><b>10,644</b><span>typed gates: dates and figures</span></div>
-</div>
-</div>
-<div>
-<h3>The relations the 1 GiB program holds (top 20 of 57)</h3>
-<div class="bars" id="rels"></div>
-<p class="sub">Stored relation gates by relation, from <code>sketch disasm</code> of the 1 GiB program (format 13).</p>
-</div>
-</div>
-</section>
+<section class="band b2" id="run"><div class="in">
+<h2>Running it</h2>
+<p>A program stores what the text stated; what follows is not stored but expanded when the program runs. Two trees are placed in one Conforma space: kinds (is_a) in one half of the sphere and places (located_in, capital_of, part_of) in the other. A child's cap lies inside its parent's (centre at 0.7 of the parent's radius, radius 0.23 of it) and siblings take directions at least 45 degrees apart, so they are disjoint. A name with a second parent is placed again under it; an edge that would put a name inside itself is refused, and reported as a cycle.</p>
+<p>So "a poodle is a dog", "dogs are pets" and "a dog is a mammal" give, without being stated, that a poodle is a pet, a mammal and an animal; "Marie Curie was born in Warsaw" and "Warsaw is in Poland" give that she was born in Poland. Places whose caps are disjoint lie apart, so a town said to lie in both is a finding.</p>
+</div></section>
 
-<section class="band" id="geometry">
-<div class="in">
-<h2>Geometry: a concept is a sphere as large as its scope</h2>
-<p>Eight relations carry a conformal meaning. Each puts its subject's sphere (or a point) inside its object's sphere, in one of two spaces, PLACE and KIND. A sphere is a CGA dual sphere, <i>c + e₀ + ½(c² − r²) e∞</i>. The relation decides whether the subject gets a sphere or a point; the wording never does. These are the rules, as the program itself prints them:</p>
-<pre id="geo-rules"></pre>
-<div>
-<figure><div class="tw wide" id="geo-place"></div><figcaption>The worked example's PLACE space, drawn from the spheres the engine built. France lies in Europe and in Western Europe, which do not lie in each other, so the two overlap. France's own sphere sits in one of them; around it, the dashed meet spheres of both (the parts of their scopes that hold France) cross, and France lies where they cross. Points (gold) are things placed in a sphere without one of their own.</figcaption></figure>
-<figure style="margin-top:18px"><div class="tw wide" id="geo-kind"></div><figcaption>Its KIND space. Dog is a mammal and a pet, and neither of those is the other: pet and mammal overlap. Dog's sphere sits in one of them (the pet), in a lens of three dashed meet spheres: the pet's, the mammal's, and the animal's, which the mammal lies in. The pet's crosses the mammal's and the animal's (some pets are mammals, and animals); the mammal's lies in the animal's (every mammal is an animal); dog lies in all three. The program was never told that a poodle is an animal or a pet: it reads both off, because poodle's sphere lies inside those spheres. Each radius is the scope: poodle holds nothing (2), dog holds poodle (6), each sphere that holds others has 3 times the radius of the largest; the lens is scaled by dog's radius (its meet spheres 19, 25 and 19) and takes dog's place in the pet's sphere. Roots are laid side by side; inside each root, every centre and radius is to scale, and a lens's axes are drawn at even angles around what it holds.</figcaption></figure>
-</div>
-<div class="cols">
-<div>
-<h3>How the geometry is built, step by step</h3>
-<ol class="chain">
-<li><b>Sphere edges and points.</b><span>A sphere edge is a certain <code>located_in</code> or <code>capital_of</code> between two individuals, or a certain <code>is_a</code> between two kinds. Every other gate with geometry places a point; so does an individual <code>is_a</code> a kind, and so does any hedged gate.</span></li>
-<li><b>Cycles refused.</b><span>Sphere edges that close a cycle (a strongly connected set, found by Tarjan's algorithm) are refused as a whole.</span></li>
-<li><b>Containers first.</b><span>Kahn's order, ties broken by the names' keys. It never depends on the order gates were read or stored.</span></li>
-<li><b>Another path gives it.</b><span>An edge x→z is placed only if no other path of x already leads to z (transitive reduction), and only once between the same two. Otherwise it counts as <i>already</i>.</span></li>
-<li><b>One sphere of its own.</b><span>A thing's own sphere goes in its first container's (the least name). Its spheres hold everything it lies in, along every path.</span></li>
-<li><b>Overlap: a lens.</b><span>A thing that lies in concepts that do not lie in one another (dog: pet and mammal) is where those concepts overlap. Around its own sphere goes a lens: a meet sphere of the first container and one of every concept it lies in that the first container does not give. A meet sphere is the part of a concept's scope that holds the thing. Two of concepts where one lies in the other nest; two where neither does cross, and the thing lies where they cross. A concept is its own sphere and its meet spheres.</span></li>
-<li><b>How a lens is built.</b><span>Each meet sphere's centre is the thing's, moved along an axis of its own for every concept of the lens that lies in it (its own included), by a weight that halves with each level up (at most 64). Its radius is the thing's, plus 1, plus the least that holds every meet sphere below it; the first container's is half the largest, so it crosses all. A pair that should cross and does not has its smaller sphere grown until it reaches out of the other (at most 8 rounds). Every pair is then tested by the inner product, and the lens is scaled by the thing's radius (at most to 1,024 units), so concepts overlap by as much as they share.</span></li>
-<li><b>Radius by scope.</b><span>A sphere's radius is its scope: 2 for one that holds nothing, wherever it lies; 3 times the largest sphere it holds (a thing with a lens counts as the ball its lens lies in). Its centre is twice that from its container's centre, along an axis of its own. So it lies in its container (touching it from inside at most) and apart from everything else placed there, and nothing outside a lens touches it.</span></li>
-<li><b>Bounds.</b><span>28 own spheres deep (meet spheres are no level), 1,024 meet spheres around one sphere and 2²² spheres per space. A placement past them is counted and marked <i>too_deep</i>. A lens of more than 64 meet spheres, or one past 1,024 units unscaled, is built as nested meet spheres instead, and counted.</span></li>
-</ol>
-</div>
-<div>
-<h3>How two spheres meet</h3>
-<p>With the dual spheres' inner product, s<sub>a</sub>·s<sub>b</sub> = ½(r<sub>a</sub>² + r<sub>b</sub>² − |c<sub>a</sub> − c<sub>b</sub>|²), the ratio κ = 2s<sub>a</sub>·s<sub>b</sub> / 2r<sub>a</sub>r<sub>b</sub> says how they meet:</p>
-<pre><b>κ ≥ 1</b>        one lies in the other   (a point: r_a = 0, so s_a·s_b ≥ 0)
-<b>−1 &lt; κ &lt; 1</b>   they cross, at the angle whose cosine is κ
-<b>κ = −1</b>       they touch from outside
-<b>κ &lt; −1</b>       they lie apart</pre>
-<p>Spheres do not only nest or lie apart: concepts overlap, and so do their spheres. Pet and mammal share dog and neither lies in the other, so their meet spheres around dog cross. Read as reasoning, that is a particular: some pets are mammals, some mammals are pets, and dog is one of each. Nesting is the universal (every poodle is a dog), and spheres that lie apart share nothing the program was told. <code>ask</code> lists what a concept overlaps as <code>crosses</code>, each pair tested by the inner product. Every centre and radius is an integer, so the test is computed in 128 bits and is exact: it never depends on rounding.</p>
-<div class="live" id="geo-live"><b>live</b> …</div>
-<h3>At 1 GiB</h3>
-<div class="tw"><table><tbody>
-<tr><td>spheres of their own, meet spheres, points</td><td class="n">29,902 · 3,366 · 28,708</td></tr>
-<tr><td>spheres in the space of names</td><td class="n">50,518</td></tr>
-<tr><td>lenses; their pairs of meet spheres that cross, nest, do neither</td><td class="n">896; 7,961 · 1,426 · 0</td></tr>
-<tr><td>gates that placed spheres, points</td><td class="n">8,142 · 28,661</td></tr>
-<tr><td>left because another path gives it</td><td class="n">49</td></tr>
-<tr><td>refused: cycle, too deep, past the bounds</td><td class="n">4 · 0 · 0</td></tr>
-<tr><td>flats (denials of a kind); their spheres apart or touching</td><td class="n">73; 32</td></tr>
-<tr><td>the largest radius</td><td class="n">19,302</td></tr>
-<tr><td>denials of relations; those that gave facts, the facts</td><td class="n">913; 26, 69</td></tr>
-<tr><td>gates read from the other end</td><td class="n">5,776</td></tr>
-<tr><td>conformal inner products (failed)</td><td class="n">187,245 (0)</td></tr>
+<section class="band" id="try"><div class="in">
+<h2>Try it</h2>
+<p class="sub">Your branches are kept in this browser (IndexedDB) between visits; only the program files, never the text.</p>
+<div class="row"><label>Branch<input id="branch" value="main"></label><label>Branches<select id="branches"></select></label></div>
+<textarea id="text" aria-label="Text to put">Paris is the capital of France. France is located in Europe. Marie Curie was born in Warsaw in 1867. Warsaw is located in Poland. Poland is located in Europe.
+A poodle is a dog. A dog is a mammal. A mammal is an animal. Dogs are pets. A whale is not a fish.
+Springfield is located in Illinois. Springfield is located in Missouri. Illinois is located in the United States.</textarea>
+<div><button id="put">Put the text</button><label class="btn">Put a file<input id="file-in" type="file" hidden></label>
+<button id="fw-rows">Put FineWeb-Edu (20 documents)</button><button id="fw-large">Put FineWeb-Edu (8 long documents)</button></div>
+<div class="row"><label>Name<input id="name" value="Marie Curie"></label><label>Second name (path)<input id="name2" value="Europe"></label></div>
+<div><button id="ask">Ask</button><button id="path">Path</button><button id="impact">Impact</button><button id="findings">Findings</button>
+<button id="facts">Facts</button><button id="entities">Entities</button><button id="sources">Sources</button><button id="info">Info</button><button id="verify">Verify</button>
+<button id="export">Export the program</button><label class="btn">Import a program<input id="import-in" type="file" hidden></label></div>
+<pre id="out" class="out" aria-live="polite"></pre>
+</div></section>
+
+<section class="band b2" id="measured"><div class="in">
+<h2>Measured</h2>
+<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors. Not verified beyond these sizes.</p>
+<div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Facts kept</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
+<tr><td>synthetic, dense with distinct facts</td><td class="n">52,428,828</td><td class="n">52,411</td><td class="n">6,165</td><td class="n">8.0 s</td><td class="n">171 MB</td></tr>
+<tr><td>synthetic, tests/cli.sh</td><td class="n">9,980,298</td><td class="n">9,952</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
+<tr><td>FineWeb-Edu samples (28 documents)</td><td class="n">536,134</td><td class="n">1,228</td><td class="n">54</td><td class="n">-</td><td class="n">-</td></tr>
 </tbody></table></div>
-<p class="sub">The 1 GiB format 13 program of this release, read by the synaptic walk: 243,437 derived facts and 24 conflicts, the same in 3 of 3 other orders of its gates.</p>
-</div>
-</div>
-</div>
-</section>
+<p class="sub">A program is never held under 4 KiB, so a small text's program is larger than a thousandth of it. Memory grows with the facts held (at most twice <code>--track-max</code>, 131072 by default), not with the text.</p>
+</div></section>
 
-<section class="band b2" id="run">
-<div class="in cols">
-<div>
-<h2>Running: the facts the nesting implies</h2>
-<p>To read a thing, the program tests its own sphere and its points against the spheres around them with the conformal inner product. Every sphere it lies in, its own or a meet sphere, gives one fact, by the relation of the first gate on the way there. A fact read through a hedged gate stays hedged.</p>
-<h3>The example's chains, as the program read them</h3>
-<ul class="chain" id="run-chains"></ul>
-<div class="fig">
-<div><b>11,135</b><span>read off the geometry at 1 GiB, of 243,437 derived (×2.863 the stored gates)</span></div>
-<div><b>18,551</b><span>derived facts hedged, read through a "may"</span></div>
-<div><b>3 of 3</b><span>other orders of the gates give the same facts</span></div>
-</div>
-</div>
-<div>
-<h3>Derived at 1 GiB, by the relation they were read as</h3>
-<div class="bars" id="der"></div>
-<p>205 gates were left out by the writer because the geometry or the names already give them; running the program gives all 205 back. Put back as stored gates, they run to the same 374,127 facts and the same conflicts: none lost, none added.</p>
-<h3>Real chains in the 1 GiB program</h3>
-<p>Right and wrong chains come from the same mechanism. Whether a derived fact is right is not checked automatically: the text does not state most of them. Pink marks chains that are wrong, judged by hand: each runs through a property read as a kind (<i>city is_a heat island</i>, from "Cities are heat islands.") or a figure read literally (<i>substance is_a poison</i>, from "All substances are poisons"; <i>animal is_a body</i>, from "An animal is a body with soul in it"). All seven are in the 1 GiB format 13 program of this release, each through the gates shown.</p>
-<ul class="chain" id="chains"></ul>
-</div>
-</div>
-</section>
+<footer class="band" style="padding-block:24px"><div class="in">Meaning <span id="version-foot"></span> <span id="build"></span> · a Conforma program in WebAssembly · one program file per branch · nothing leaves this browser · <a href="https://github.com/svr-net/meaning">source</a> · <a href="codemap.html" target="_blank" rel="noopener">code map</a> · <output id="selfcheck" hidden></output></div></footer>
 
-<section class="band" id="overlap">
-<div class="in cols">
-<div>
-<h2>Overlap: what a name and a shared member add</h2>
-<p>When the program runs, one walk reads everything the spheres and the names hold. Nothing it reads adds a byte to the file.</p>
-<h3>The synaptic walk</h3>
-<p>Every wire is an actor. Every reference between two wires is a synapse, read from both ends: a gate the geometry placed (a sphere in a sphere, or a point in one), a containment by name, or a relation with no geometry. A synapse's length is the relative geodesic distance of the two scopes it joins: ln(ρ<sub>outer</sub> / ρ<sub>inner</sub>), the hyperbolic length of the dilation from one sphere's radius to the other's. It depends on the radii alone, never on where in its container a sphere happened to be placed. All actors fire at once, round after round, on every core. Each pulls what its containers lie in and writes only its own table, until no table changes. Where two ways reach the same thing, the walk keeps the certain one, then the shorter in geodesic distance, then the gate of lower identity, never the first found. So neither the order of the gates nor the threads change what is read. A fact read off the geometry carries its distance: <code>HOLDS … via … at 2.140</code> nats.</p>
-<h3>A kind lies in the kind its name narrows</h3>
-<p>"Hunting dog" is "dog" with a word before it, so every hunting dog is a dog. A kind whose name is another kind's name with whole words before it lies in that kind: the longest such ending the program holds as a kind, then that kind's own, and so on. What lies in the narrower kind lies in the wider one too: a collie is a herding dog, so a collie is a dog. In the walk a name is a synapse of its own, read on only through names. What the program states of "dog" ("dogs are mammals") is not carried on to hunting dogs, because a misread statement about one head would carry every kind narrowed from it. A stated <code>is_a</code> that only repeats what the names give is left out of the file. It is kept when the kind it names lies in what the text states of it: "A beagle is a dog" stays, so a beagle is a mammal, a pet and an animal through it. Its line in the disassembly reads <code>HOLDS … by name</code>, followed by <code>via</code> and the facts it is read through when there are any.</p>
-<h3>Some of a concept: the least concepts</h3>
-<p>A gate's two ends are a pair of points. Where the subject's end lies in a concept's sphere, tested by the inner product, the gate holds of some of that concept: "Dogs eat meat" and "A dog is a pet" give <i>some pet eats meat</i>. Only the least concepts the subject lies in: by a stated gate or by its name, and no other concept it lies in lies in that one for certain. Depression is a mental illness and an illness, so what depression causes, some mental illness causes; that some illness does follows from the name. Which concepts are least is decided by what the program holds, not by which gates are stored, so the gates the writer leaves out change nothing. A relation with geometry needs none of this, because the spheres already carry it. Its line reads <code>SOME … via</code> the gate and the containment.</p>
-<p>And what lies in two concepts: dog lies in mammal and in pet, and their meet spheres around dog cross, so <i>some mammal is_a pet</i> and <i>some pet is_a mammal</i>. Neither may hold the other. A beagle is a dog and a hunting dog, but the names hold every hunting dog a dog, so dog is not least and that gives nothing.</p>
-<p>A denial of the whole kind ("Pets do not eat meat") against such a fact is a conflict, reported like any other; so is the same denial against the gate of a thing in the kind ("Dogs eat meat", a dog being a pet).</p>
-<h3>What is left out, and why</h3>
-<p>Reading down ("dogs are pets; pets live indoors", so every dog lives indoors) would add the most facts, but a statement about a kind is mostly about some of it. By hand, on samples from the 1 GiB program: 10 of 30 held through a containment by name and 7 of 40 through a stated <code>is_a</code>. Reading "some" up through every sphere held for about 12 of 40; one sphere up, about 18 of 30 through a stated <code>is_a</code> and 25 of 30 by name. So only one step is read.</p>
-</div>
-<div>
-<h3>Live: a text with both</h3>
-<pre id="ov-text"></pre>
-<div class="live" id="ov-live"><b>live</b> …</div>
-<pre id="ov-out"></pre>
-<h3>Other grades of the geometry</h3>
-<p>A dual sphere is a vector, grade 1; a point is a sphere of radius 0. Two spheres' outer product σ<sub>a</sub>∧σ<sub>b</sub>, grade 2, is the circle where they cross. Its square, (σ<sub>a</sub>·σ<sub>b</sub>)² − σ<sub>a</sub>²σ<sub>b</sub>², is negative exactly when they cross: the same test as κ. Where two meet spheres around the same thing cross, the disassembly prints that rim as a <code>RIM</code> line, with its radius², (4r<sub>a</sub>²r<sub>b</sub>² − q²) / 4d² (q = 2σ<sub>a</sub>·σ<sub>b</sub>, d the distance between the centres), as an exact fraction. It is the edge of what the two concepts share around that thing.</p>
-<p>A gate's two ends, a pair of points, are also grade 2. A flat, a sphere through the point at infinity, is what a denial of a kind is: see <a href="#flats">flats</a>.</p>
-<div class="live" id="ov-rims"><b>live</b> …</div>
-<h3>And the bytes</h3>
-<p id="ov-bytes">Names that contain one another are written next to each other, so each is stored as what it adds to the one before (see <a href="#file">the file</a>).</p>
-</div>
-</div>
-</section>
-
-<section class="band b2" id="flats">
-<div class="in cols">
-<div>
-<h2>Flats, the other end, denials of relations and reversed gates: read off the geometry, not off rules</h2>
-<p>Nothing in this section is a rule over facts. Each fact is what an inner product says about two elements of the geometry: a place inside a sphere, a sphere outside another, a point on one side of a plane.</p>
-<h3>A denial of a kind is a flat</h3>
-<p>"A whale is not a fish" places nothing in the spheres. It is a plane: π = σ<sub>whale</sub> − σ<sub>fish</sub>, the difference of the two spheres' dual vectors. The e<sub>0</sub> parts cancel, so what is left is a plane, n + δe<sub>∞</sub> with n = c<sub>whale</sub> − c<sub>fish</sub> and 2δ = |c<sub>whale</sub>|² − ρ<sub>whale</sub>² − |c<sub>fish</sub>|² + ρ<sub>fish</sub>². It is the radical plane of the two spheres, and when they are apart it lies between them. The disassembly prints it as a <code>FLAT</code> line: the two spheres, how they meet, n, 2δ exactly, and how many denials each side gave.</p>
-<p>Every place found inside a sphere of whale (an own sphere, or a point) is tested three ways. It must lie in that sphere, by the inner product. It must lie outside every sphere of fish: inside −σ<sub>fish</sub>, fish's sphere with its orientation turned, whose inside is fish's outside (the sign of the inner product, not a map applied to anything). And it must lie on whale's side of the flat: 2X·π &gt; 0 for the centre X of the place. Then it is denied fish: <i>Moby Dick not is_a fish</i>, a <code>DENIES</code> line. The flat has two sides, so a shark, inside fish, is denied whale. The places are found where the spheres nest, never through the facts.</p>
-<p>A thing inside both ("An orca is a whale. An orca is a fish.") is a conflict, never a denial. A denial the program states is not read again.</p>
-<h3>The space of names</h3>
-<p>Containment by name is a conformal space of its own: a <code>SPHERE NAME</code> for each kind, in the sphere of the kind its name narrows ("blue whale" in "whale"). It is a separate space so that what the text states of a head is never read into the kinds its name narrows, and the other way round. A flat is read in both spaces, so a blue whale is denied fish through its name. A place in one space is never tested against a sphere in the other.</p>
-<h3>The other end of a gate</h3>
-<p>A gate's two ends are a pair of points. Some of a concept (above) reads the subject's end. This reads the object's end: where the least spheres that hold the object hold that end of the pair, the gate is done to some of the concept. "Smoking causes lung cancer", and lung cancer lies in cancer, so <i>smoking causes some cancer</i>, a <code>SOMEOF</code> line. The least spheres are found by the inner product alone (none of the others lies within it), in the space of kinds and in the space of names. A denial ("Smoking does not cause cancer") against it is a conflict.</p>
-<h3>Denials of relations, in the same spaces</h3>
-<p>A denial of any other relation ("Marie Curie was not born in France") gets no space of its own. It is set against the program in the spaces its relation's facts are already read in, the other way round: where a gate is read up the spheres that hold its ends, its denial is read down the spheres its ends hold. Every place below either end, in the space of kinds and in the space of names, is checked by the inner product. A thing there that the program holds in that relation (stated, reversed, or read off the geometry) is a conflict, and a denial the program contradicts is read no further. A new fact is read only where the relation has geometry of its own: a place relation's object end, down the space of places. Lyon lies in France's place sphere, so <i>Marie Curie not born_in Lyon</i>, an <code>RDENIES</code> line. The denial itself is an <code>RDENY</code> line, with how many facts each end gave. Down a space of kinds a relation is read up only as "some K R y", which says nothing of every K, so its denial gives no fact there: "the plant does not use fertilizer" is not "no plant uses fertilizer".</p>
-<h3>A gate read from its other end</h3>
-<p>A gate's two ends are a pair of points, x∧y; read from the other end, y∧x. The schema says which relations read the same both ways (same_as, borders, spouse_of, connects) and which read each other from the other end (child_of and parent_of, part_of and has_part). So "France borders Spain" is also <i>Spain borders France</i>, and "Pierre Curie was the husband of Marie Curie" is also <i>Marie Curie spouse_of Pierre Curie</i>: <code>REVERSES</code> lines. A reversed fact is right exactly when its gate is. A denial of a gate, stated either way ("Marie Curie was not the wife of Pierre Curie"), is a conflict.</p>
-<h3>What is not built, and why</h3>
-<p>Each element of the algebra was checked against the 1 GiB facts before it was built (see <a href="https://github.com/svr-net/meaning/blob/main/docs/3.6-ecga.md">docs/3.6-ecga.md</a>). A flat of a denial of place was not built: a place not inside another can still overlap it, so the denial does not separate them. A time line was not built: only 11 stated relations join two dated lives, and those are names two people share. Part and whole was not built: most of its chains were nonsense. Merging names said to be the same was not built: about 3 in 10 were wrong.</p>
-</div>
-<div>
-<h3>Live: a text with flats, other ends, denials of relations and reversed gates</h3>
-<pre id="fl-text"></pre>
-<div class="live" id="fl-live"><b>live</b> …</div>
-<pre id="fl-out"></pre>
-</div>
-</div>
-</section>
-
-<section class="band" id="conflicts">
-<div class="in cols">
-<div>
-<h2>Conflicts: a denial the geometry contradicts</h2>
-<p>A negated gate places nothing. If the geometry gives its positive anyway, from other statements, the program reports a conflict. It does not choose a side.</p>
-<pre id="conf-text"></pre>
-<div class="live" id="conf-live"><b>live</b> …</div>
-<pre id="conf-out"></pre>
-</div>
-<div>
-<h3>The 24 conflicts at 1 GiB</h3>
-<p>Each was traced to its sentences by hand. 9 come from documents, reports or studies that disagree; 2 of those are carried onto interracial marriage, which lies in marriage. 1 was true at one time and not at another. 2 set a word's sense in code ("an interface is not an object") against figures read as kinds. 5 set two statements against each other whose purpose, scope or way the gates leave out (two of them the same denial about the EPA). 2 read as the text's own what it states in order to refute it: a view ("HIV does not cause AIDS") and a fallacy ("therefore, a syllable eats cheese"). 5 rest on a misreading: "not always" read as "not" (twice, about attacks), "cannot consist just of" read as a denial, and "the highest human (as it were) authority" read as "is a human", beside a story's robot (twice).</p>
-<div class="tw"><table class="stack"><thead><tr><th>denied</th><th>stated or read off</th><th>traced to</th></tr></thead><tbody id="conf"></tbody></table></div>
-</div>
-</div>
-</section>
-
-<section class="band b2" id="file">
-<div class="in">
-<h2>The file: every byte</h2>
-<p>The worked example's program, as the store exports it, taken apart here byte by byte: the header and its CRC-32, the frame, the DEFLATE payload inflated, its totals and its eight columns, and the SHA-256 recomputed over the bytes before it. The loader (<code>sk::read</code>) checks the same things before it runs anything.</p>
-<h3>The frame</h3>
-<pre id="file-frame"></pre>
-<h3>The first bytes</h3>
-<div class="hex" id="file-hex"></div>
-<p class="sub">"SYNP" (in gold), the format, the profile, the flags, 0 and the CRC-32; then the frame's two lengths and the DEFLATE stream.</p>
-<h3>The body, inflated: its totals, the previous version's digest, then the columns, each its length and its bytes</h3>
-<pre id="file-body"></pre>
-<h3>The eight columns</h3>
-<div class="tw"><table class="stack"><thead><tr><th>column</th><th class="n">bytes here</th><th class="n">at 1 GiB</th><th class="n">deflated alone, 1 GiB</th><th>holds</th></tr></thead><tbody id="file-cols"></tbody></table></div>
-<p class="sub">The 1 GiB figures were measured by parsing the format 13 program of this release. Its versions and docs columns are empty because the measuring tool reads FineWeb rows, and a dataset row has no version; a document put into a store has both. The vocabulary (relation codes, units, modalities) is compiled into the engine and is never written to the file.</p>
-</div>
-</section>
-
-<section class="band" id="budget">
-<div class="in cols">
-<div>
-<h2>The 1/1000 budget: what fits is kept, in a fixed order</h2>
-<p>The writer writes as many gates as fit in the text's bytes / 1000, and never less than 4 KiB. When more is read than fits, the order decides which gates stay, and that order never involves a count:</p>
-<ol class="chain">
-<li><b>Tier.</b><span>The prose reader's relations, then the analyzer's relations and figures, then its other typed facts, then mentions.</span></li>
-<li><b>How the gate joins the circuit.</b><span>First a gate that ends at another gate of the same space, then one that shares a wire with another gate, then an island.</span></li>
-<li><b>Identity.</b><span>The 64-bit key decides the rest.</span></li>
-</ol>
-<p>Memory is bounded the same way: the writer holds a bounded number of gates, and the stream holds at most a batch of parts. A text of any size streams through.</p>
-</div>
-<div>
-<div class="fig">
-<div><b>4,381,866</b><span>distinct facts the 1 GiB text states, by the same readers</span></div>
-<div><b>130,690</b><span>stored in the 1 GiB program: 3.0%</span></div>
-<div><b>130,895</b><span>held after running: stored plus those given back</span></div>
-</div>
-<p>This is the cost of 1/1000: the program keeps 3.0% of the stated facts, chosen by structure, plus everything their geometry and names imply. All 130,690 stored gates are facts the text states: the quality tool checks this by reading the text a second time.</p>
-<p>Measured with format 13: 200,632,078 bytes of FineWeb-Edu became a 200,449-byte program (1/1000.9), and 1,077,396,850 bytes a 1,071,463-byte program (1/1005.5). The 1 GiB build, that second reading included, took 344.8 s (328.1 s with release 3.8, which read less of the text) and peaked at 1,727 MB.</p>
-<p>Try it below with your own text or a FineWeb-Edu document: the page shows the budget against what was written.</p>
-</div>
-</div>
-</section>
-
-<section class="band b2" id="store">
-<div class="in cols">
-<div>
-<h2>The store: only programs, growing one commit at a time</h2>
-<p>The store is a directory of <code>.synprog</code> files, one per branch. Text given to it is streamed part by part, read, added to the branch's program, and let go. No text, record or statement is stored.</p>
-<p>At commit points the branch's file is written beside the old one and renamed over it. The new version names the old one's digest, so a version can be checked against the one before, and the store is only as large as its programs.</p>
-<p>Making a branch copies its program and keeps the fork point. A merge adds only what one branch read since the other last took from it, so the same text is never counted twice. A later version of a document continues it under the same 8-byte name; a gate the newer version no longer states ends at the version before.</p>
-</div>
-<div>
-<h3>This page's store</h3>
-<div class="live" id="store-live"><b>live</b> …</div>
-<div class="tw"><table class="stack"><thead><tr><th>branch</th><th class="n">program</th><th class="n">text read</th><th class="n">facts held</th><th class="n">names</th><th>digest</th></tr></thead><tbody id="store-branches"></tbody></table></div>
-<p class="sub">It lives in this page's memory: <code>main</code> holds the worked example, <code>lab</code> the last sentence read above, <code>conflict</code> the conflict example, <code>overlap</code> the overlap example and <code>yours</code> what you read below. Nothing leaves the browser, and nothing is kept after the page closes.</p>
-</div>
-</div>
-</section>
-
-<section class="band" id="reads">
-<div class="in cols">
-<div>
-<h2>Reads: load, run, answer</h2>
-<p>A read loads the branch's program (once per version), runs it, and answers. <code>ask</code> gives a thing's stored facts in the circuit's order, then its derived facts with the gates they were read through; <code>what</code> lists the kinds it is, <code>where</code> its places on every path, and <code>holds</code> what lies inside it. <code>path</code> finds the facts that link two things.</p>
-<div class="row"><label for="ask-name">Ask the example about<input id="ask-name" list="ex-names" value="poodle"></label><button id="ask-go" disabled>Ask</button></div>
-<datalist id="ex-names"></datalist>
-<div class="out" id="ask-out"></div>
-<div class="row"><label for="path-a">Path from<input id="path-a" list="ex-names" value="Montmartre"></label><label for="path-b">to<input id="path-b" list="ex-names" value="Europe"></label><button id="path-go" disabled>Find</button></div>
-<div class="out" id="path-out"></div>
-</div>
-<div>
-<h3>From the 1 GiB program</h3>
-<p><code>ask "Louis Pasteur"</code> gives 13 facts. 9 are stated in the text: <i>is_a french biologist</i>, <i>member_of scientist</i> (from a list: "the work of Louis Pasteur and other scientists"), <i>born_in Dole</i>, <i>born_in Jura</i>, <i>born_in France</i>, <i>child_of Jean-Joseph Pasteur</i>, <i>child_of Jeanne-Etiennette Roqui</i>, <i>decreases mortality</i> and <i>born = 1822-12-27</i>. Four are read: <i>is_a biologist</i> by its name, each parent's <i>parent_of Louis Pasteur</i> from the other end of its gate, and <i>decreases some variable</i> off the gate's other end (the text says mortality is a variable).</p>
-<p><code>ask Paris</code> gives 53 facts: 44 stated (7 of them from lists: <i>member_of city</i>, <i>european city</i>, <i>french city</i>, <i>financial centre</i> …), <i>is_a city</i> by name, and 8 off the other end of a gate. Three are right: <i>founded some interdisciplinary scientific organisation</i> (COSTED), and <i>member_of some climate</i> and <i>some market</i> by the names of what it is listed among. Two come from what the text says a city is: <i>member_of some heat island</i> ("Cities are heat islands", a property read as a kind) and <i>some intertwined texture</i> (a figure). Three come from "Paris defeated Achilles", a gate of the Trojan Paris on the city's wire: one name, two things. <code>holds.place</code> includes the Petit Palais and Père Lachaise Cemetery, because the text puts them in Paris.</p>
-<p>Of 1,000 sampled pairs at 1 GiB, <code>path</code> connects 280, 55 of them in one hop.</p>
-<p>Loading the 1 GiB program of release 3.8, running it and indexing it takes 444–643 ms with this release (983–1,258 ms with 3.8), on 4 cores, 7 runs of each in turn. The run itself is 189–241 ms (682–871 ms): every stage is a kernel on the actors now. This release's own 1 GiB program, with 130,690 gates, loads, runs and is indexed in 607–754 ms; its run is 236–313 ms.</p>
-<p>A read never sees the text. To find a gate's sentence, the text has to be read again with the same readers, looking for the statement whose identity matches the gate's.</p>
-</div>
-</div>
-</section>
-
-<section class="band b2" id="try">
-<div class="in">
-<h2>Try it: your text into a program</h2>
-<p>Text you give here streams into the branch <code>yours</code> part by part and is let go; only the program grows. Reading again under the same document name adds a version of that document; under a new name, a new document. Each write names the digest of the program before it.</p>
-<div class="cols">
-<div>
-<div class="row"><label for="try-ref">Document name<input id="try-ref" value="my-notes"></label></div>
-<label for="try-text" class="sub">Text</label>
-<textarea id="try-text">Copernicus was born in Torun. Torun is located in Poland. Poland is located in Europe.
-The heart is a muscle. A muscle is an organ. Organs are tissues.</textarea>
-<div><button id="try-add" disabled>Read into the program</button><button id="try-file-btn" disabled>Read files…</button><input id="try-file" type="file" multiple hidden><button id="try-stop" hidden>Stop</button></div>
-<div id="fw" class="row" hidden><label for="fwsel">Or a FineWeb-Edu document served with this page<select id="fwsel"></select></label><button id="fw-go" disabled>Read it</button></div>
-<div class="out sub" id="try-progress"></div>
-<div><button id="try-export" disabled>Download yours.synprog</button><button id="try-open-btn" disabled>Open a .synprog…</button><input id="try-open" type="file" accept=".synprog,application/octet-stream" hidden><button id="try-clear" disabled>Start over</button></div>
-</div>
-<div>
-<div class="out" id="try-sum"></div>
-<div class="row" id="try-askrow" hidden><label for="try-ask-name">Ask your program about<input id="try-ask-name" list="try-names"></label><button id="try-ask-go">Ask</button></div>
-<datalist id="try-names"></datalist>
-<div class="out" id="try-ask-out"></div>
-</div>
-</div>
-<figure><div class="tw wide" id="try-place"></div></figure><figure><div class="tw wide" id="try-kind"></div></figure>
-<details id="try-dis-box" hidden><summary>Its disassembly</summary><pre id="try-dis"></pre></details>
-</div>
-</section>
-
-<section class="band" id="wrong">
-<div class="in">
-<h2>Where it goes wrong: a few broad statements carry many chains</h2>
-<p>A kind lies in every kind the text says it is. So one sentence that says a broad kind is another kind reaches every kind and thing below it. The reader now reads no kind through a figure of speech, with a mark of one or without, and the chains through them are fewer: in the 1 GiB format 13 program, the 10 relation gates that most facts read off the geometry run through carry 1,961 of its 11,135. Counted the same way, they carried 1,839 of 10,282 in release 3.8, 1,839 of 10,277 at commit 79cb363 (the reader fix, before the readings off flats and the other end of a gate), 1,949 of 13,150 just before that reader fix, 1,933 of 13,305 at commit 3979ade, 2,818 of 19,479 at commit e1e2b3c (figures with a mark) and 15,212 of 36,923 in release 3.4.0. The top ten now:</p>
-<div class="tw"><table class="stack"><thead><tr><th>stored gate</th><th class="n">derived facts that run through it</th><th>a sentence of the text that states it</th><th>by hand</th></tr></thead><tbody id="hubs"></tbody></table></div>
-<p class="note" id="wrong-note">The reader reads no kind through a figure with a mark of one: "will be", stance words ("essentially", "indeed"), ordinals ("a second nature"), a figure's marks ("in microcosm"), signs ("a metaphor"), "used as" and "serves as" of a kind, a thing named against another ("an exception") and, of a kind, grading words ("the great school") and what it stands toward ("a weapon against"). Try them in <a href="#reader">Read one sentence</a>. Nor through a figure with no mark: a kind said to be what it is to something else or what it is worth ("a threat", "an ingredient"), a kind named as a mass ("Art", "Disease") said to be one of a genus whose kinds are not named so ("a school", "a trial"), and a countable kind said to be a state of the mind or of life ("a life"). Some remain: a countable kind likened to another ("An animal is a body with soul in it", "Experts are the new high priests") and an overgeneral statement read literally ("All substances are poisons"). The program keeps no text, so the sentences here were found afterwards by searching the text for the gate's words; "not looked up" marks the gates whose sentence was not searched for.</p>
-</div>
-</section>
-
-<footer class="band" style="padding-block:24px"><div class="in">Meaning <span id="version-foot"></span> · the C++ engine in WebAssembly · one meaning program (.synprog) per branch · nothing leaves this browser · <a href="https://github.com/svr-net/meaning">source</a> · <a href="https://github.com/svr-net/meaning/blob/main/docs/3.4-meaning-alone.md">how it was built and measured</a> · <a href="codemap.html" target="_blank" rel="noopener">code map</a></div></footer>
-
-<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;const h=c.closest('table').querySelector('thead tr');c.dataset.l=h&&h.cells[i]?h.cells[i].textContent:''}}).observe(document,{childList:true,subtree:true})</script>
 <script type="module">
 import { loadMeaning } from './meaning.js';
 const BUILD_ID = 'dev';
 const $ = id => document.getElementById(id);
-const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const n = x => Number(x).toLocaleString('en-US');
-const status = t => { $('status').textContent = t; };
-const live = (id, html) => { $(id).innerHTML = '<b>live</b> ' + html; };
-
-// ---- what the page shows that was measured (format 13, 1 GiB of FineWeb-Edu) ----
-const MEASURED = {
-  rels: [['member_of', 48678], ['is_a', 28193], ['uses', 3922], ['causes', 3818], ['part_of', 3159], ['requires', 2685], ['found_in', 2137], ['produces', 1957], ['wrote', 1778], ['founded', 1582], ['born_in', 1551], ['used_for', 1218], ['leader_of', 1214], ['supports', 1098], ['increases', 960], ['created', 915], ['defeated', 858], ['child_of', 850], ['located_in', 839], ['built', 826]],
-  der: [['is_a', 10461], ['born_in', 233], ['located_in', 223], ['found_in', 80], ['lives_in', 79], ['died_in', 59]],
-  chains: [[0, 'insulin is_a polypeptide', 'insulin is_a protein · protein is_a polypeptide'], [0, 'insulin is_a molecule', 'insulin is_a hormone · hormone is_a molecule'],
-           [0, 'insulin is_a giant molecule', 'insulin is_a protein · protein is_a macromolecule · macromolecule is_a giant molecule'], [0, 'Forbidden City located_in China', 'Forbidden City located_in Beijing · Beijing located_in China'],
-           [1, 'Philadelphia is_a heat island', 'Philadelphia is_a city · city is_a heat island'], [1, 'DNA is_a poison', 'DNA is_a acid · acid is_a substance · substance is_a poison'],
-           [1, 'cicada is_a body', 'cicada is_a insect · insect is_a animal · animal is_a body']],
-  conf: [['Buddhism not is_a religion', 'Buddhism is_a religion', 'documents disagree'], ['evolution not is_a religion', 'evolution is_a religion', 'documents disagree'],
-         ['Christianity not is_a philosophy', 'Christianity is_a philosophy', 'documents disagree'], ['Washington not is_a communicant', 'Washington is_a communicant', 'documents disagree'],
-         ['marriage not is_a contract', 'marriage is_a contract', 'documents disagree ("Marriage is not a contract but it is a Sanskar or Sacrament")'],
-         ['marriage not is_a contract', 'interracial marriage is_a marriage', 'the same, read off the flat: interracial marriage lies in marriage and, through it, in contract'],
-         ['marriage not is_a contract', 'interracial marriage is_a contract (read off the geometry)', 'the same, through "interracial marriage is_a marriage"'],
-         ['Oklahoma not is_a state', 'Oklahoma is_a state', 'true at a time ("was still not a state")'],
-         ['interface not is_a object', 'United States is_a object (through nation and artifact)', 'two senses: "an interface is not an object" (in code) against "Nations are artifacts"'],
-         ['interface not is_a object', 'United States is_a interface (through war and game)', 'figures read as kinds: "War is a game", "A game is an interface"'],
-         ['EPA not requires utility', 'EPA requires some utility (drinking water utility, by name)', 'the purposes left out: "does not require utilities to test for hexavalent chromium", "requires drinking water utilities to take steps to cut lead"'],
-         ['EPA not requires utility', 'EPA requires drinking water utility (the gate, read by name in utility)', 'the same denial, set against the gate itself'],
-         ['Query Optimizer not created statistics', 'Query Optimizer created statistics', 'the scope left out: "does not create statistics for table variables", "creates statistics on individual columns"'],
-         ['god not leader_of Israelites', 'god leader_of Israelites', 'the way left out: "God did not lead the Israelites around every difficulty. Instead He led them into many difficulties"'],
-         ['HIV not causes AIDS', 'HIV causes AIDS', 'a view the text reports and refutes: "One scientist who asserts that HIV does not cause AIDS …"'],
-         ['police not uses force', 'police uses force', 'two reports: "Police did not use force at any of the demonstrations", "police used force to disperse several protests"'],
-         ['sensitivity analysis not produces conclusion', 'sensitivity analysis produces conclusion (hedged)', 'two studies: "Sensitivity analyses did not yield different conclusions", "A sensitivity analysis generates very different conclusions from the ones that are usually presented"'],
-         ['preparatory action not member_of project', 'preparatory action member_of project', 'the scope left out: "Projects cannot include preparatory actions that have been fully completed prior to the start of the project", "In fact, most projects include preparatory actions"'],
-         ['syllable not eats cheese', 'syllable eats cheese', 'a fallacy the text states in order to answer it: "Now a mouse eats its cheese; therefore, a syllable eats cheese", "Now a syllable does not eat cheese"'],
-         ['attack not causes exploitation', 'successful attack causes exploitation (hedged)', '"not always" read as "not": "Attacks do not always lead to exploitations and pursuits", "a successful attack may lead to an exploitation"'],
-         ['attack not causes exploitation', 'some attack causes exploitation (hedged; the successful attack, by name)', 'the same denial, set against what some attack does'],
-         ['conjecture not part_of mathematics', 'hypothesis part_of mathematics (a hypothesis lies in conjecture)', '"cannot consist just of" read as a denial: "Mathematics cannot consist just of conjectures, refutations and proofs", against "Mathematics contains hypotheses" and "A hypothesis is a conjecture"'],
-         ['human not is_a robot', 'Byerley is_a human', 'a misreading: "Byerley is now the highest human (as it were) authority"'],
-         ['human not is_a robot', 'Byerley is_a robot', 'a story\'s robot: "Byerley is a robot who pretended to be a man in order to run for mayor"']],
-  cols: { names: [1187482, 612381], types: [125423, 9405], facts: [225231, 107138], wit: [130690, 150], versions: [0, 2], docs: [0, 2], circuit: [549309, 338808], geometry: [56, 46] },
-  hubs: [['enzyme is_a protein', 362, 'Enzymes are a special class of proteins in which biological activity arises from active sites …', 'literal'], ['structure is_a organization', 284, 'Structures are organizations which are set up in order to provide specific services …', 'one sense of the word'],
-         ['protein is_a polypeptide', 191, 'A protein is an example of a polypeptide.', 'literal'], ['protein is_a macromolecule', 191, 'Proteins are macromolecules composed of amino acids.', 'literal'],
-         ['substance is_a poison', 181, 'All substances are poisons; there is none which is not a poison. …', 'figure'], ['science is_a deduction', 167, 'All the sciences are deductions from a single set of ultimate principles …', 'a view the text reports'],
-         ['compound is_a substance', 162, 'A compound is a substance that can be broken down into two or more other substances by chemical means …', 'literal (a definition)'],
-         ['animal is_a body', 149, 'An animal is a body with soul in it …', 'figure'],
-         ['glycoprotein is_a protein', 142, 'Glycoproteins are proteins that contain Oligosaccharide chains ( Glycans) covalently attached …', 'literal'],
-         ['city is_a heat island', 132, 'Cities are heat islands.', 'a property read as a kind']]
+const out = $('out');
+const show = (text, title) => { out.textContent = (title ? title + '\n' : '') + text; };
+const busy = async (what, fn) => {
+  $('status').textContent = what;
+  try { await fn(); } catch (e) { show(String(e.message || e), 'error'); } finally { $('status').textContent = ''; }
 };
-const COLS = [
-  ['names', 'each wire\'s name, kinds first, each after the names it ends with ("pneumonia", then "severe pneumonia"): the count of bytes it shares at its end with the one before, the bytes it adds, NUL'],
-  ['types', 'one byte per name: 0 a label, 1 a standard, 2 an individual, 2 + "concept" a kind, 2 + an entity type'],
-  ['facts', 'per typed gate: its typed fields, names as wire numbers'],
-  ['wit', 'per gate, in circuit order: its witnesses, each the first version and the last as a delta'],
-  ['versions', 'per version: document, sequence, time, and the names of the date it applies from, its context and workspace'],
-  ['docs', 'per document: 8 bytes of its name\'s SHA-1, and its latest version'],
-  ['circuit', 'the relation gates by relation, object and subject, in four parts: runs of one relation, objects and subjects as differences from the gate before, flags'],
-  ['geometry', 'the eight rules: relation, what a containment gives, space, role'],
-];
-const TOTALS = ['text bytes read', 'documents', 'parts', 'statements', 'a gate let go (0 or 1)', 'analyzer version', 'part size', 'versions put', 'relation gates', 'typed gates', 'names', 'versions', 'documents (docs column)'];
-const EXAMPLE = 'A poodle is a type of dog. Dogs are mammals. A dog is a pet. Mammals are animals.\n' +
-  'Montmartre is located in Paris. Paris is the capital of France. France is located in Europe. France is located in Western Europe.\n' +
-  'Marie Curie was born in Warsaw. Warsaw is located in Poland. Poland is located in Europe.\n' +
-  'Gustave Eiffel designed the Eiffel Tower. Plants absorb water. Insulin regulates blood sugar.\n' +
-  'A whale is not a fish. Whales may be the largest animals.\n';
-const CONFLICT = 'Whales are mammals. Mammals are animals. A whale is not an animal.\n';
-const FLATS = 'A whale is not a fish. Blue whales eat krill. Krill is a crustacean. A shark is a fish. A whale is a mammal. Moby Dick is a whale. An orca is a whale. An orca is a fish. Smoking causes lung cancer. Lung cancer is a type of cancer. Smoking does not cause cancer. Lyon is located in France. Marie Curie was not born in France. France borders Spain. Pierre Curie was the husband of Marie Curie. Marie Curie was not the wife of Pierre Curie.\n';
-const OVERLAP = 'A beagle is a hunting dog. A beagle is a dog. Dogs are mammals. Mammals are animals. A dog is a pet. Dogs eat meat. Pets do not eat meat.\n';
-const SENTS = [
-  ['A dog is an animal.', 'a kind within a kind'],
-  ['Dogs are mammals.', 'number is grammar: the same gate as "A dog is a mammal"'],
-  ['Mumbai is the largest city in India.', '"the largest" says what Mumbai is; the qualifier is dropped from the kind; "in" a place gives located_in'],
-  ['Paris is the capital of France.', 'a relational noun maps to its relation'],
-  ['The Eiffel Tower was designed by Gustave Eiffel.', 'voice is grammar: the same gate as the active sentence'],
-  ['Whales are classified as mammals.', '"classified as" names a kind'],
-  ['Whales may be the largest animals.', '"may": the gate is hedged, and nothing read through it is certain'],
-  ['A tomato is not a vegetable but a fruit.', 'a denial of the kind\'s name alone, ending the clause'],
-  ['Pneumonia is not a single disease.', 'the denial may be of "single" alone; the sentence does not say which'],
-  ['The city was an important trading centre.', 'one particular city the text does not name: nothing said of the kind'],
-  ['Large dogs are animals.', 'some dogs, not the kind'],
-  ['Pasteur\'s father was a tanner.', 'a thing another name owns is one particular thing'],
-  ['Knowledge is power.', 'a bare singular complement names no kind'],
-  ['A school, he argued, was a civilization in microcosm.', 'a figure: "in microcosm" marks it'],
-  ['Cities are essentially voids.', 'a stance word: what a city is "essentially" is no kind'],
-  ['A habit is a second nature.', 'an ordinal: "a second nature" is a figure'],
-  ['A civilization will be a culture in the end.', '"will be": a prediction, not what a civilization is'],
-  ['Twigs are used as toothbrushes.', 'a role things of the kind are put to, not their kind'],
-  ['Cities such as Paris and Lyon are old.', 'a list: each item is among the cities (member_of), not "is a city"'],
-  ['Cereals, including wheat and maize, are grasses.', 'a list inside a clause: the items are among the cereals, and only the cereal is said to be a grass'],
-  ['Marie Curie was born in Warsaw; she discovered polonium.', 'two parts at ";", each a clause; "she" is the subject of the part before'],
-  ['However, a tomato is a fruit.', 'a connective before the clause is stepped over'],
-  ['Things such as forks and knives were found.', 'no list: "things" is a slot, not a kind'],
-];
-const GRAM = [
-  ['word order, voice ("designed" / "was designed by")', 'which name is the subject', 'the relation and its two ends'],
-  ['number ("poodles")', 'the kind\'s name', '"poodle", singular'],
-  ['a capital letter, inside a sentence', 'an individual or a kind', 'the wire\'s type byte'],
-  ['"the", "a", "most", "great"', 'one unnamed thing, a kind, or some of a kind', 'a gate, or no gate'],
-  ['which verb or noun ("founded", "set up")', 'which relation of the 62', 'the relation\'s code'],
-  ['"may", "sometimes", "usually"', 'stated as possible', 'flag 2 (hedged)'],
-  ['"not", "never", "no longer"', 'denied', 'flag 1 (negated)'],
-  ['"will be", "essentially", "in microcosm", "a metaphor"', 'a figure or a prediction, not what the thing is', 'no gate'],
-];
-
-// ---- the disassembly, read back into parts (src/sketch.cpp's disasm: one line per wire, gate, rule, derived fact) ----
-const clean = s => s.replace(/\s+v\d+\.\.v\d+$/, '').replace(/^claim \(observed\): /, '');
-function parseDisasm(text) {
-  const d = { head: [], wires: new Map(), labels: [], gates: [], typed: [], holds: [], named: [], some: [], someOf: [], denies: [], rdenies: [], reverses: [], flats: [], rdens: [], nameSpheres: [], rims: [], conflicts: [], rules: [], docs: [], versions: [], byNo: new Map(),
-              space: { PLACE: { spheres: new Map(), points: [] }, KIND: { spheres: new Map(), points: [] } } };
-  for (const line of text.split('\n')) {
-    let m;
-    if (line.startsWith(';')) d.head.push(line.slice(2));
-    else if ((m = /^WIRE e(\d+) "(.*)" (\S+)$/.exec(line))) d.wires.set(+m[1], { id: +m[1], name: m[2], type: m[3] });
-    else if ((m = /^NAME n(\d+) "(.*)" (\S+)$/.exec(line))) d.labels.push({ id: +m[1], name: m[2], type: m[3] });
-    else if ((m = /^GEOMETRY g(\d+) (.*)$/.exec(line))) d.rules.push({ id: +m[1], text: m[2] });
-    else if ((m = /^SPHERE (KIND|PLACE) s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? T\(([+-])(\d+) e(\d+)\)·D\(\S+\)(?: lens (\d+))?(?: by f(\d+))?$/.exec(line)))
-      d.space[m[1]].spheres.set(+m[2], { id: +m[2], w: +m[3], r: +m[4], parent: m[5] === undefined ? null : +m[5], neg: m[6] === '-', off: +m[7], axis: +m[8],
-                                         lens: m[9] === undefined ? null : +m[9], meet: false, gate: m[10] === undefined ? null : +m[10] });
-    else if ((m = /^MEET (KIND|PLACE) s(\d+) e(\d+) radius (\d+) T\(([^)]*)\)·D\(\S+\) around e(\d+)(?: by f(\d+))?$/.exec(line)))
-      d.space[m[1]].spheres.set(+m[2], { id: +m[2], w: +m[3], r: +m[4], meet: true, around: +m[6], gate: m[7] === undefined ? null : +m[7],
-                                         at: [...m[5].matchAll(/([+-]\d+) e(\d+)/g)].map(x => [+x[2], +x[1]]) });
-    else if ((m = /^POINT (KIND|PLACE) e(\d+) in s(\d+) T\(([+-])1 e(\d+)\) by f(\d+)( hedged)?$/.exec(line)))
-      d.space[m[1]].points.push({ w: +m[2], parent: +m[3], neg: m[4] === '-', axis: +m[5], gate: +m[6], may: !!m[7] });
-    else if ((m = /^GATE f(\d+) (\S+) e(\d+) e(\d+)((?: (?:may|not))*)  (.*)$/.exec(line))) {
-      const rest = m[6], cut = rest.startsWith('| ') ? 0 : rest.lastIndexOf('  | ');
-      const geo = cut > 0 ? rest.slice(0, cut) : '', stmt = clean(cut > 0 ? rest.slice(cut + 4) : rest.slice(2));
-      const g = { no: +m[1], rel: m[2], s: +m[3], o: +m[4], may: /may/.test(m[5]), not: /not/.test(m[5]), geo, stmt: /may/.test(m[5]) ? stmt.replace(/^claim \(\w+\): /, '') : stmt, place: null };
-      const p = /^(KIND|PLACE) (sphere|meet sphere|point)/.exec(geo);
-      if (p) g.place = { space: p[1], kind: p[2] === 'point' ? 'point' : 'sphere' };
-      d.gates.push(g); d.byNo.set(g.no, g);
-    } else if ((m = /^CIRCUIT f(\d+) (.*?)  \| (.*)$/.exec(line))) { const g = { no: +m[1], blade: m[2], stmt: clean(m[3]) }; d.typed.push(g); d.byNo.set(g.no, g); }
-    else if ((m = /^HOLDS f(\d+) g(\d+) via ([f\d ]+?)(?: at ([\d.]+))?  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3].split(' ').map(x => +x.slice(1)), at: m[4] || '', stmt: clean(m[5]) }; d.holds.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^HOLDS f(\d+) g(\d+) by name(?: via ([f\d ]+?))?  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3] ? m[3].split(' ').map(v => +v.slice(1)) : [], byName: true, stmt: clean(m[4]) }; d.holds.push(h); d.named.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^SOME f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), some: true, stmt: clean(m[3]) }; d.holds.push(h); d.some.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^SOMEOF f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), someOf: true, stmt: clean(m[3]) }; d.holds.push(h); d.someOf.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^DENIES f(\d+) g(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], rule: +m[2], via: m[3].split(' ').map(x => +x.slice(1)), denies: true, stmt: clean(m[4]) }; d.holds.push(h); d.denies.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^RDENIES f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), rdenies: true, stmt: clean(m[3]) }; d.holds.push(h); d.rdenies.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^REVERSES f(\d+) via ([f\d ]+?)  \| (.*)$/.exec(line))) { const h = { no: +m[1], via: m[2].split(' ').map(x => +x.slice(1)), reverses: true, stmt: clean(m[3]) }; d.holds.push(h); d.reverses.push(h); d.byNo.set(h.no, h); }
-    else if ((m = /^RDENY f(\d+) (\S+) e(\d+) e(\d+) denies (\d+) (\d+)  \| (.*)$/.exec(line))) d.rdens.push({ gate: +m[1], rel: m[2], s: +m[3], o: +m[4], inS: +m[5], inO: +m[6], stmt: clean(m[7]) });
-    else if ((m = /^FLAT f(\d+) e(\d+) e(\d+) (?:KIND s(\d+) s(\d+) (\w+) n \(([^)]*)\) 2δ (-?\d+)|no sphere) denies (\d+) (\d+)  \| (.*)$/.exec(line)))
-      d.flats.push({ gate: +m[1], s: +m[2], o: +m[3], sa: m[4] ? +m[4] : null, sb: m[5] ? +m[5] : null, meet: m[6] || 'no sphere', n: m[7] || '', twoDelta: m[8] || '', inS: +m[9], inO: +m[10], stmt: clean(m[11]) });
-    else if ((m = /^SPHERE NAME s(\d+) e(\d+) radius (\d+)(?: in s(\d+))? (T\([^)]*\)·D\([^)]*\))(?: by f(\d+))?$/.exec(line))) d.nameSpheres.push({ id: +m[1], ent: +m[2], r: +m[3], in: m[4] ? +m[4] : null, versor: m[5], by: m[6] ? +m[6] : null });
-    else if ((m = /^RIM (PLACE|KIND) s(\d+) s(\d+) around e(\d+) radius² (\S+)$/.exec(line))) d.rims.push({ space: m[1], a: +m[2], b: +m[3], around: +m[4], r2: m[5] });
-    else if ((m = /^CONFLICT f(\d+) f(\d+)  \| (.*)  \/  (.*)$/.exec(line))) d.conflicts.push({ neg: +m[1], pos: +m[2], a: clean(m[3]), b: clean(m[4]) });
-    else if ((m = /^DOC d(\d+) (\S+) latest v(\d+)$/.exec(line))) d.docs.push({ id: +m[1], key: m[2], latest: +m[3] });
-    else if (line.startsWith('VERSION ')) d.versions.push(line);
-  }
-  return d;
+const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID;
+const meaning = await loadMeaning({ suffix: V });
+const v = meaning.version();
+$('version').textContent = v.split(',')[0].replace('meaning ', '');
+$('version-foot').textContent = v.replace('meaning ', '');
+if (BUILD_ID !== 'dev') $('build').textContent = '· commit ' + BUILD_ID.slice(0, 7);
+const branch = () => $('branch').value.trim() || 'main';
+function listBranches() {
+  const bs = meaning.branches(), sel = $('branches');
+  sel.replaceChildren(...bs.map(b => Object.assign(document.createElement('option'), { value: b, textContent: b, selected: b === branch() })));
 }
-const flagTags = g => (g.may ? '<span class="tag may">may</span>' : '') + (g.not ? '<span class="tag not">not</span>' : '');
-const gateLine = g => `<b>GATE f${g.no}</b> ${esc(g.rel)} e${g.s} e${g.o}${g.may ? ' <u>may</u>' : ''}${g.not ? ' <u>not</u>' : ''}${g.geo ? '  <i>' + esc(g.geo) + '</i>' : ''}  | ${esc(g.stmt)}`;
-const holdsLine = (h, d) => h.byName ? `<b>HOLDS f${h.no}</b> g${h.rule} by name${h.via.length ? ' via ' + h.via.map(v => 'f' + v).join(' ') : ''}  | <em>${esc(h.stmt)}</em>` :
-  `<b>${h.some ? 'SOME' : h.someOf ? 'SOMEOF' : h.denies ? 'DENIES' : h.rdenies ? 'RDENIES' : h.reverses ? 'REVERSES' : 'HOLDS'} f${h.no}</b>${h.some || h.someOf || h.rdenies || h.reverses ? '' : ' g' + h.rule} via ${h.via.map(v => 'f' + v).join(' ')}${h.at ? ' at ' + h.at : ''}  | <em>${esc(h.stmt)}</em>`;
-const chainOf = (h, d) => h.byName && !h.via.length ? 'its name' : h.via.map(v => d.byNo.get(v)).filter(Boolean).map(g => g.stmt + (g.byName ? ' (by name)' : '')).join(' · ');
+$('branches').onchange = () => { $('branch').value = $('branches').value; };
+listBranches();
 
-// ---- the circuit, drawn from the gates ----
-function drawCircuit(d, max = 40) {
-  const gates = d.gates.slice(0, max), used = [];
-  for (const g of gates) for (const w of [g.s, g.o]) if (!used.includes(w)) used.push(w);
-  used.sort((a, b) => a - b);
-  if (!gates.length) return '<p class="sub">No relation gate.</p>';
-  const row = new Map(used.map((w, i) => [w, i])), left = 170, dx = Math.max(34, Math.min(60, (1180 - left) / gates.length)), dy = 28, W = left + gates.length * dx + 20, H = used.length * dy + 40;
-  let s = `<svg viewBox="0 0 ${W} ${H}" style="min-width:${Math.min(W, 640)}px" role="img" aria-label="The circuit: ${used.length} wires, ${gates.length} relation gates">` +
-    '<defs><marker id="cg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--sky)"/></marker>' +
-    '<marker id="cp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--pink)"/></marker>' +
-    '<marker id="cs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--soft)"/></marker></defs>';
-  used.forEach((w, i) => { const y = 20 + i * dy, wn = d.wires.get(w); s += `<line x1="${left - 6}" y1="${y}" x2="${W - 10}" y2="${y}" stroke="var(--line)" stroke-width="2"/><text x="${left - 12}" y="${y + 4}" text-anchor="end">e${w} ${esc(wn ? wn.name : '')}</text>`; });
-  gates.forEach((g, i) => {
-    const x = left + 14 + i * dx, y1 = 20 + row.get(g.s) * dy, y2 = 20 + row.get(g.o) * dy, up = y2 < y1, c = g.not ? 'var(--pink)' : g.place ? 'var(--sky)' : 'var(--soft)', mk = g.not ? 'cp' : g.place ? 'cg' : 'cs';
-    s += `<g><title>f${g.no}: ${esc(g.stmt)}</title><line x1="${x}" y1="${y1}" x2="${x}" y2="${y2 + (up ? 5 : -5)}" stroke="${c}" stroke-width="2" ${g.may ? 'stroke-dasharray="4 3"' : ''} marker-end="url(#${mk})"/><circle cx="${x}" cy="${y1}" r="4.5" fill="${g.may ? 'var(--bg)' : c}" stroke="${c}" stroke-width="2"/>` +
-         `<text x="${x}" y="${H - 6}" text-anchor="middle" class="s" style="font-size:11px">f${g.no}</text></g>`;
+$('put').onclick = () => busy('reading', async () => { show(await meaning.put(branch(), $('text').value), 'put'); listBranches(); });
+$('file-in').onchange = e => busy('reading', async () => {
+  const f = e.target.files[0];
+  if (f) show(await meaning.put(branch(), f, { rows: /\.json$/.test(f.name) }), 'put ' + f.name);
+  listBranches();
+});
+for (const [id, file] of [['fw-rows', 'rows.json'], ['fw-large', 'large.json']]) {
+  $(id).onclick = () => busy('streaming ' + file, async () => {
+    const r = await fetch('./fineweb/' + file);
+    if (!r.ok || Number(r.headers.get('content-length') || 100) < 100) throw new Error('this build has no FineWeb-Edu sample');
+    show(await meaning.put(branch(), r.body, { rows: true }), 'put ' + file);
+    listBranches();
   });
-  return s + '</svg>' + (d.gates.length > max ? `<p class="sub">The first ${max} of ${n(d.gates.length)} relation gates.</p>` : '');
 }
+const answer = (id, fn) => { $(id).onclick = () => busy(id, async () => show(await fn(), id)); };
+answer('ask', () => meaning.ask(branch(), $('name').value.trim()));
+answer('path', () => meaning.path(branch(), $('name').value.trim(), $('name2').value.trim()));
+answer('impact', () => meaning.impact(branch(), $('name').value.trim()));
+answer('findings', () => meaning.findings(branch()) || 'no findings');
+answer('facts', () => meaning.facts(branch()));
+answer('entities', () => meaning.entities(branch()));
+answer('sources', () => meaning.sources(branch()));
+answer('info', () => meaning.info(branch()));
+answer('verify', () => meaning.verify(branch()));
+$('export').onclick = () => busy('export', async () => {
+  const bytes = meaning.exportProgram(branch());
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: branch() + '.meaning' });
+  a.click();
+  show(bytes.length + ' bytes', 'export');
+});
+$('import-in').onchange = e => busy('import', async () => {
+  const f = e.target.files[0];
+  if (f) { await meaning.importProgram(branch(), new Uint8Array(await f.arrayBuffer())); show(meaning.info(branch()), 'import ' + f.name); listBranches(); }
+});
 
-// ---- a space's spheres and points, drawn from the disassembly (SPHERE, MEET and POINT lines: src/sketch.cpp's Geo) ----
-// Every sphere as the engine built it: its radius (its scope: 2 when it holds none, else 3 times the largest it holds) and its
-// centre twice its radius from its container's, along its own axis (one with a lens: twice its lens's radius). A lens's meet
-// spheres sit around the sphere they hold, each moved along the lens's own axes as the engine moved it. The engine's axes are
-// orthogonal; the page draws a container's axes at even angles in the plane (axis k of K at k·π/K, its two signs opposite;
-// a lens's K axes at k·2π/K), so what is in what shows as drawn. Roots are drawn side by side; inside a root every centre and
-// radius is to scale. Meet spheres (dashed) are where concepts overlap: the parts of their scopes that hold what they share.
-// How two meet spheres of a lens meet is computed exactly from the engine's own offsets and radii (lensMeet), not from the
-// drawing.
-function layoutSpace(d, space) {
-  const S = d.space && d.space[space];
-  if (!S || (!S.spheres.size && !S.points.length)) return null;
-  const all = [...S.spheres.values()].sort((a, b) => a.id - b.id), axes = new Map(), lensAxes = new Map();
-  for (const x of [...all, ...S.points]) if (!x.meet && x.parent !== null && x.axis !== null) axes.set(x.parent, Math.max(axes.get(x.parent) || 0, x.axis + 1));
-  for (const x of all) if (x.meet) for (const [k] of x.at) lensAxes.set(x.around, Math.max(lensAxes.get(x.around) || 0, k + 1));
-  const dir = (x, k) => { const a = x.axis * Math.PI / Math.max(1, k) + (x.neg ? Math.PI : 0); return [Math.cos(a), -Math.sin(a)]; };
-  const at = new Map(), own = new Map(), roots = [];
-  for (const x of all) {
-    if (x.meet) continue;
-    if (x.parent === null) { const b = { ...x, c: [0, 0], s: 1 / x.r, root: roots.length, depth: 0 }; at.set(x.id, b); own.set(x.w, b); roots.push(x.w); continue; }
-    const p = at.get(x.parent);
-    if (!p) continue;
-    const u = dir(x, axes.get(x.parent)), off = x.off * p.s;
-    const b = { ...x, c: [p.c[0] + u[0] * off, p.c[1] + u[1] * off], s: p.s, root: p.root, depth: p.depth + 1, in: p };
-    at.set(x.id, b); own.set(x.w, b);
-  }
-  for (const x of all) {
-    if (!x.meet) continue;
-    const v = own.get(x.around);
-    if (!v) continue;
-    const K = Math.max(1, lensAxes.get(x.around) || 1), c = [...v.c];
-    for (const [k, t] of x.at) { const a = k * 2 * Math.PI / K; c[0] += Math.cos(a) * t * v.s; c[1] -= Math.sin(a) * t * v.s; }
-    at.set(x.id, { ...x, c, s: v.s, root: v.root, depth: v.depth - 0.5, in: v });
-  }
-  const points = S.points.filter(q => at.has(q.parent)).map(q => {
-    const p = at.get(q.parent), u = dir(q, axes.get(q.parent));
-    return { ...q, c: [p.c[0] + u[0] * p.s, p.c[1] + u[1] * p.s], root: p.root, in: p.w };
-  });
-  return { roots, spheres: [...at.values()], points };
-}
-// How two meet spheres of one lens meet, exactly, from the engine's offsets (integers) and radii: κ ≥ 1 one in the other,
-// −1 < κ < 1 crossing (2σa·σb = ra² + rb² − |ca − cb|², κ = 2σa·σb / 2ra·rb).
-function lensMeet(a, b) {
-  const m = new Map(a.at);
-  for (const [k, t] of b.at) m.set(k, (m.get(k) || 0) - t);
-  const d2 = [...m.values()].reduce((s, t) => s + t * t, 0), q = a.r * a.r + b.r * b.r - d2, t = 2 * a.r * b.r;
-  return q >= t ? (a.r < b.r ? 'in' : 'holds') : q > -t ? 'cross' : 'apart';
-}
-function drawSpace(d, space, { maxRoots = 4, width = 900 } = {}) {
-  const L = layoutSpace(d, space);
-  if (!L) return `<p class="sub">Nothing in ${space} space.</p>`;
-  const nm = w => (d.wires.get(w) || { name: 'e' + w }).name;
-  const size = new Map(L.roots.map((w, i) => [i, 0]));
-  for (const b of L.spheres) size.set(b.root, size.get(b.root) + 1);
-  for (const p of L.points) size.set(p.root, size.get(p.root) + 1);
-  const shown = [...size.keys()].sort((a, b) => size.get(b) - size.get(a) || a - b).slice(0, maxRoots).sort((a, b) => a - b);
-  const R = Math.min(170, (width - 40) / (2 * shown.length) - 14), top = 40;
-  const cx = new Map(shown.map((r, i) => [r, 20 + R + 14 + i * ((width - 40) / shown.length)]));
-  const X = (b) => cx.get(b.root) + b.c[0] * R, Y = (b) => top + R + b.c[1] * R;
-  const fills = ['#123a63', '#1b4c7d', '#28639c', '#3478b8', '#4a8fd0', '#62a3e0'];
-  let s = `<svg class="big" viewBox="0 0 ${width} VIEWBOX_H" role="img" aria-label="${space} space">`, labels = [];
-  const all = L.spheres.filter(b => cx.has(b.root)).sort((a, b) => a.depth - b.depth || a.id - b.id);
-  for (const b of all) {
-    const crosses = b.meet ? all.filter(o => o.meet && o.around === b.around && o !== b && lensMeet(b, o) === 'cross').map(o => nm(o.w)) : [];
-    const name = nm(b.w), what = b.meet ? `${name} where it holds ${nm(b.around)}${crosses.length ? ', crossing ' + crosses.join(', ') : ''}` : name;
-    s += `<circle cx="${X(b).toFixed(2)}" cy="${Y(b).toFixed(2)}" r="${(b.r * b.s * R).toFixed(2)}" fill="${b.meet ? 'rgba(232,184,75,.10)' : fills[Math.min(b.depth, 5)]}" ` +
-         `stroke="${b.meet ? 'var(--gold)' : 'var(--sky)'}" stroke-width="1.5"${b.meet ? ' stroke-dasharray="5 3"' : ''} data-name="${esc(name)}" data-radius="${b.r}"${b.meet ? ` data-meet="1" data-around="${esc(nm(b.around))}"` : ''}>` +
-         `<title>${esc(what)}: radius ${b.r}</title></circle>`;
-    if (b.depth === 0) s += `<text x="${X(b)}" y="${top - 12}" text-anchor="middle" class="k">${esc(name)} · r ${b.r}</text>`;
-    else labels.push({ x: X(b), y: Y(b), r: b.r * b.s * R, name: b.meet ? name + ' ∋ ' + nm(b.around) : name, cls: b.meet ? 'g' : '', sub: (b.meet ? 'lens · r ' : 'r ') + b.r });
-  }
-  for (const p of L.points) if (cx.has(p.root)) {
-    const name = nm(p.w);
-    s += `<circle cx="${X(p).toFixed(2)}" cy="${Y(p).toFixed(2)}" r="3.5" fill="${p.may ? 'none' : 'var(--gold)'}" stroke="var(--gold)" stroke-width="1.5" data-name="${esc(name)}" data-point="1"><title>${esc(name)}: a point in ${esc(nm(p.in))}${p.may ? ' (hedged)' : ''}</title></circle>`;
-    labels.push({ x: X(p), y: Y(p), r: 0, name, cls: 'g', sub: p.may ? 'a hedged point' : 'a point' });
-  }
-  // labels in rows under the drawing, in the order of their spheres (so no two leader lines cross), each as wide as its
-  // text and none over another: as few rows as hold them (at most 3, every n-th label in a row), each row laid out left to
-  // right as near its spheres as it can be, then pushed back from the right edge; a row that cannot hold all its labels
-  // drops its last
-  labels.sort((a, b) => a.x - b.x);
-  const rowY = [0, 1, 2].map(k => top + 2 * R + 40 + 44 * k), gap = 10, lo = 10, hi = width - 10;
-  for (const l of labels) l.w = Math.max(l.name.length * 8.8, l.sub.length * 6.8) + 6;
-  const fits = row => row.reduce((t, l) => t + l.w, 0) + gap * Math.max(0, row.length - 1) <= hi - lo;
-  const split = n => rowY.slice(0, n).map((_, k) => labels.filter((_, i) => i % n === k));
-  let rows = 1;
-  while (rows < rowY.length && !split(rows).every(fits)) rows++;
-  split(rows).forEach((row, k) => {
-    while (row.length && !fits(row)) row.pop();
-    let at = lo;
-    for (const l of row) { l.lx = Math.max(l.x, at + l.w / 2); at = l.lx + l.w / 2 + gap; }
-    at = hi;
-    for (let i = row.length - 1; i >= 0; i--) { const l = row[i]; l.lx = Math.min(l.lx, at - l.w / 2); at = l.lx - l.w / 2 - gap; }
-    for (const l of row)
-      s += `<line x1="${l.x.toFixed(2)}" y1="${(l.y + l.r).toFixed(2)}" x2="${l.lx.toFixed(2)}" y2="${rowY[k] - 17}" stroke="var(--soft)" stroke-width="1"/>` +
-           `<text x="${l.lx.toFixed(2)}" y="${rowY[k]}" text-anchor="middle" class="${l.cls}">${esc(l.name)}</text><text x="${l.lx.toFixed(2)}" y="${rowY[k] + 17}" text-anchor="middle" class="s" style="font-size:13px">${esc(l.sub)}</text>`;
-  });
-  const H = top + 2 * R + 76 + 44 * rows;
-  s = s.replace('VIEWBOX_H', H);
-  const more = L.roots.length - shown.length;
-  s += `<text x="${width / 2}" y="${H - 4}" text-anchor="middle" class="s" style="font-size:13px">${space} space${more > 0 ? ` · ${shown.length} of ${L.roots.length} roots shown` : ''}</text></svg>`;
-  return s;
-}
-
-// ---- the file, taken apart (format 13: src/sketch.cpp) ----
-const CRC_T = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
-const crc32 = b => { let c = 0xffffffff; for (const x of b) c = CRC_T[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
-function leb(b, at) { let v = 0, mul = 1, i = at; for (;;) { const x = b[i++]; v += (x & 127) * mul; if (!(x & 128)) break; mul *= 128; } return [v, i]; }
-async function takeApart(bytes) {
-  const f = { size: bytes.length };
-  f.magic = String.fromCharCode(...bytes.slice(0, 4)); f.format = bytes[4]; f.profile = bytes[5]; f.flags = bytes[6]; f.zero = bytes[7];
-  f.crc = (bytes[8] | bytes[9] << 8 | bytes[10] << 16 | bytes[11] << 24) >>> 0; f.crc_ok = f.crc === crc32(bytes.slice(0, 8));
-  let at = 12; [f.body_len, at] = leb(bytes, at); [f.payload_len, at] = leb(bytes, at);
-  f.frame_bytes = at - 12; f.payload_at = at;
-  const end = at + f.payload_len; f.digest = hex(bytes.slice(end, end + 32)); f.signed = !!(f.flags & 2);
-  if (f.signed) { f.signer = hex(bytes.slice(end + 32, end + 64)); }
-  f.trailer = bytes.length - end;
-  f.digest_ok = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.slice(0, end)))) === f.digest;
-  let body = bytes.slice(at, end);
-  if (f.flags & 1) body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-  f.body_ok = body.length === f.body_len;
-  let i = 0; f.totals = [];
-  for (let k = 0; k < 13; k++) { let v; [v, i] = leb(body, i); f.totals.push(v); }
-  f.previous = hex(body.slice(i, i + 32)); i += 32;
-  f.columns = [];
-  for (const [name] of COLS) { let len; [len, i] = leb(body, i); f.columns.push({ name, bytes: len, head: hex(body.slice(i, i + Math.min(len, 24))) }); i += len; }
-  f.body_end_ok = i === body.length;
-  // the names column: each name the count of bytes it shares at its end with the name before it, the bytes it adds, NUL
-  f.names = (() => {
-    let j = 0; for (let k = 0; k < 13; k++) j = leb(body, j)[1]; j += 32;
-    const [len, s] = leb(body, j), out = [];
-    let prev = new Uint8Array(0);
-    for (let q = s; q < s + len;) {
-      let e; [e, q] = leb(body, q);
-      let z = q; while (z < s + len && body[z] !== 0) z++;
-      const add = body.slice(q, z), name = new Uint8Array(add.length + e);
-      name.set(add, 0); name.set(prev.slice(prev.length - e), add.length);
-      out.push(name); prev = name; q = z + 1;
-    }
-    return out.map(b => new TextDecoder().decode(b));
-  })();
-  return f;
-}
-function showFile(f, bytes) {
-  const yes = ok => ok ? '<span class="ok">✓</span>' : '<span class="no">✗</span>';
-  $('file-frame').innerHTML =
-    `<b>header</b>   "${esc(f.magic)}"  ${f.format}  profile ${f.profile}  flags ${f.flags} (${f.flags & 1 ? 'deflate' : 'stored'}${f.flags & 2 ? ', signed' : ''})  ${f.zero}  CRC-32 ${f.crc.toString(16).padStart(8, '0')} ${yes(f.crc_ok)}   <i>12 B</i>\n` +
-    `<b>frame</b>    body length ${n(f.body_len)}, payload length ${n(f.payload_len)} (LEB128)   <i>${f.frame_bytes} B</i>\n` +
-    `<b>payload</b>  DEFLATE of the body, inflated here to ${n(f.body_len)} B ${yes(f.body_ok)}   <i>${n(f.payload_len)} B</i>\n` +
-    `<b>digest</b>   SHA-256 of every byte before it, recomputed here ${yes(f.digest_ok)}   <i>32 B</i>\n         ${f.digest}\n` +
-    `<b>[sig]</b>    ${f.signed ? 'Ed25519 public key ' + f.signer.slice(0, 16) + '… + signature' : 'not signed'}   <i>${f.trailer - 32} B</i>\n` +
-    `                                                  = <b>${n(f.size)} B</b>`;
-  const pick = [...bytes.slice(0, Math.min(bytes.length, 48))].map((x, i) => { const h = x.toString(16).padStart(2, '0'); return i < 4 ? `<b>${h}</b>` : h; }).join(' ');
-  $('file-hex').innerHTML = pick + (bytes.length > 48 ? ' …' : '');
-  $('file-body').innerHTML = f.totals.map((v, k) => `<b>${String(v).padStart(10)}</b>  ${esc(TOTALS[k])}`).join('\n') + `\n<i>previous</i>  ${f.previous}${/^0+$/.test(f.previous) ? '  (the first version: none before it)' : ''}\n` +
-    f.columns.map(c => `<b>${c.name.padEnd(9)}</b> ${String(c.bytes).padStart(7)} B  ${c.head}${c.bytes > 24 ? '…' : ''}`).join('\n') + `\n${f.body_end_ok ? 'the body ends exactly after the last column ' + yes(true) : yes(false) + ' trailing bytes'}`;
-  $('file-cols').innerHTML = f.columns.map((c, k) => { const m = MEASURED.cols[c.name]; return `<tr><td><code>${c.name}</code></td><td class="n">${n(c.bytes)}</td><td class="n">${n(m[0])}</td><td class="n">${n(m[1])}</td><td>${esc(COLS[k][1])}</td></tr>`; }).join('');
-}
-
-// ---- reads ----
-function showAsk(r, d, el) {
-  if (!r.found) { el.innerHTML = `<p class="sub">The program holds no wire named “${esc(r.entity)}”.</p>`; return; }
-  const list = (k, v) => v && v.length ? `<div><b>${k}</b> ${v.map(esc).join(', ')}</div>` : '';
-  const holds = r.holds ? [...(r.holds.place || []), ...(r.holds.kind || [])] : [];
-  el.innerHTML = `<p><b>${esc(r.entity)}</b> <span class="tag">${esc(r.type || '')}</span> · ${n(r.facts_total)} fact(s), ${n(r.derived || 0)} derived</p>` +
-    list('what', r.what) + list('where', r.where) + list('holds', holds) + list('crosses', r.crosses ? [...(r.crosses.place || []), ...(r.crosses.kind || [])] : []) +
-    (r.radius && (r.radius.kind || r.radius.place) ? `<div><b>radius</b> ${[r.radius.kind ? 'KIND ' + n(r.radius.kind) : '', r.radius.place ? 'PLACE ' + n(r.radius.place) : ''].filter(Boolean).join(' · ')}</div>` : '') +
-    '<ul class="chain">' + r.facts.map(f => {
-      const h = d && d.byNo.get(f.fact), via = f.derived && h && h.via ? 'via ' + chainOf(h, d) : f.derived ? `via ${f.via.length} gate(s)` : '';
-      return `<li><b>${esc(clean(f.statement))}</b>${f.derived ? '<span class="tag der">derived</span>' : '<span class="tag">stated</span>'}${f.hedged ? '<span class="tag may">hedged</span>' : ''}${via ? `<span>${esc(via)}</span>` : ''}</li>`;
-    }).join('') + '</ul>';
-}
-function showPath(r, d, el) {
-  if (!r.found) { el.innerHTML = `<p class="sub">No path links ${esc(r.from)} and ${esc(r.to)}.</p>`; return; }
-  el.innerHTML = `<p>${esc(r.from)} → ${esc(r.to)}: ${r.hops} hop(s)</p><ul class="chain">` + r.facts.map(f => {
-    const h = d && d.byNo.get(f.fact);
-    return `<li><b>${esc(clean(f.statement))}</b>${f.derived ? '<span class="tag der">derived</span>' : ''}${f.derived && h && h.via ? `<span>via ${esc(chainOf(h, d))}</span>` : ''}</li>`;
-  }).join('') + '</ul>';
-}
-
-// ---- the page ----
-let store, ex = null, yours = null;
-const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID;  // cache-bust the wasm glue and binary too
-window.__loadMeaning = o => loadMeaning({ suffix: V, ...o });  // for the page test: an engine of its own, beside the page's
-const fresh = async b => { try { await store.deleteBranch(b); } catch { /* not there yet */ } };
-const readBranch = async b => { const v = store.on(b), dis = await v.disasm(); return { info: (await v.info()).program, dis, d: parseDisasm(dis) }; };
-
-function showVersion(m) {
-  const v = m.reason('version');
-  $('version').textContent = 'v' + v.release;
-  $('version').title = `Release ${v.release} · meaning program format ${v.program} · analyzer ${v.analyzer}`;
-  $('fmt').textContent = v.program;
-  $('version-foot').textContent = `${v.release} (meaning program format ${v.program}, analyzer ${v.analyzer})`;
-  // The commit this page was built from: BUILD_ID, which the Dockerfile's pages stage sets (CI: the commit it deploys; 'dev'
-  // when served from a checkout, then nothing shows). It links to the commit, so a reader can tell whether this is the latest main.
-  const sha = /^[0-9a-f]{40}$/.test(BUILD_ID) ? BUILD_ID : '', b = $('build');
-  if (BUILD_ID === 'dev') return;
-  b.textContent = `commit ${sha ? sha.slice(0, 7) : BUILD_ID}`;
-  if (sha) { b.href = `https://github.com/svr-net/meaning/commit/${sha}`; b.title = `The commit this page was built from: ${sha}`; }
-  b.hidden = false;
-}
-function showMeasured() {
-  const bars = (id, rows) => { const m = Math.max(...rows.map(r => r[1])); $(id).innerHTML = rows.map(r => `<div><span>${esc(r[0])}</span><s style="width:${(100 * r[1] / m).toFixed(1)}%"></s><em>${n(r[1])}</em></div>`).join(''); };
-  bars('rels', MEASURED.rels); bars('der', MEASURED.der);
-  $('chains').innerHTML = MEASURED.chains.map(c => `<li class="${c[0] ? 'bad' : ''}"><b>${esc(c[1])}</b><span>via ${esc(c[2])}</span></li>`).join('');
-  $('conf').innerHTML = MEASURED.conf.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
-  $('hubs').innerHTML = MEASURED.hubs.map(h => `<tr><td><code>${esc(h[0])}</code></td><td class="n">${n(h[1])}</td><td>${esc(h[2])}</td><td class="${/^literal/.test(h[3]) ? 'ok' : h[3] === 'not looked up' ? '' : 'no'}">${esc(h[3])}</td></tr>`).join('');
-  $('gram').innerHTML = GRAM.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
-  $('ex-text').textContent = EXAMPLE; $('conf-text').textContent = CONFLICT; $('ov-text').textContent = OVERLAP; $('fl-text').textContent = FLATS;
-}
-async function showExample() {
-  await store.put('example', EXAMPLE);
-  ex = await readBranch('');
-  const { info: p, d } = ex;
-  window.__example = { info: p, disasm: ex.dis, text_bytes: new TextEncoder().encode(EXAMPLE).length };
-  live('ex-sum', `${esc(d.head[0] || '')}<br>${esc(d.head[1] || '')}<br>This text is tiny, so the budget's 4 KiB floor keeps every gate it read; the 1/1000 ratio applies to large texts.`);
-  $('ex-wires').innerHTML = [...d.wires.values()].map(w => `<li><code>e${w.id}</code>${esc(w.name)} <small>${w.type === 'kind' ? 'a kind' : w.type === 'entity' || w.type === 'unknown' ? 'an individual' : 'an individual: ' + esc(w.type)}</small></li>`).join('') +
-    d.labels.map(w => `<li><code>n${w.id}</code>${esc(w.name)} <small>a label</small></li>`).join('');
-  $('ex-circuit').innerHTML = drawCircuit(d);
-  $('ex-gates').innerHTML = d.gates.map(gateLine).join('\n') + '\n' + d.typed.map(g => `<b>CIRCUIT f${g.no}</b> ${esc(g.blade)}  | ${esc(g.stmt)}`).join('\n');
-  $('ex-holds').innerHTML = d.holds.map(h => holdsLine(h, d)).join('\n') || 'nothing';
-  $('ex-disasm').textContent = ex.dis;
-  $('geo-rules').innerHTML = d.rules.map(r => `<b>GEOMETRY g${r.id}</b> ${esc(r.text)}`).join('\n');
-  $('geo-place').innerHTML = drawSpace(d, 'PLACE'); $('geo-kind').innerHTML = drawSpace(d, 'KIND'); $('hero-kind').innerHTML = drawSpace(d, 'KIND');
-  live('geo-live', `the example's program: ${n(p.spheres)} spheres of its own, ${n(p.meet_spheres)} meet spheres in ${n(p.lenses.built)} lenses (${n(p.lenses.cross)} pairs cross, ${n(p.lenses.nest)} nest, ${n(p.lenses.miss)} neither as they should) and ${n(p.points)} points, the largest radius ${n(p.largest_radius)}; ${n(p.placed.region)} gates placed spheres and ${n(p.placed.mark)} points, ${n(p.placed.already)} left because another path gives it, ${n(p.placed.cycle)} refused in a cycle, ${n(p.placed.too_deep)} too deep; ${n(p.conformal_tests)} conformal inner products, ${n(p.conformal_failed)} failed; run in ${p.run_ms} ms.`);
-  $('run-chains').innerHTML = d.holds.map(h => `<li><b>${esc(h.stmt)}</b><span>via ${esc(chainOf(h, d))}</span></li>`).join('');
-  const kinds = [...d.wires.values()].filter(w => w.type === 'kind').length;
-  live('wires-live', `the example: ${n(d.wires.size)} wires, ${kinds} kinds and ${d.wires.size - kinds} individuals, and ${d.labels.length} labels.`);
-  live('gates-live', `the example: ${n(p.relation_gates)} relation gates (${d.gates.filter(g => g.may).length} hedged, ${d.gates.filter(g => g.not).length} negated, ${d.gates.filter(g => g.place).length} with geometry) and ${n(p.typed_gates)} typed gates.`);
-  $('ex-names').innerHTML = [...d.wires.values()].map(w => `<option value="${esc(w.name)}">`).join('');
-  const bytes = await store.exportProgram();
-  const f = await takeApart(bytes);
-  window.__file = f;
-  showFile(f, bytes);
-}
-async function showSentences() {
-  const rows = [];
-  for (const [s, why] of SENTS) {
-    await fresh('lab'); await store.on('lab').put('lab', s);
-    const { d } = await readBranch('lab');
-    rows.push({ s, gates: d.gates.map(g => g.stmt + (g.may ? ' (may)' : '')), typed: d.typed.map(g => g.stmt) });
-    $('sents').innerHTML += `<tr><td>${esc(s)}</td><td class="${d.gates.length ? '' : 'none'}">${d.gates.length ? d.gates.map(g => `<code>${esc(g.stmt)}</code>${flagTags(g)}`).join('<br>') : 'no relation gate'}${d.typed.length ? `<br><small class="sub">typed: ${d.typed.map(g => esc(g.stmt)).join('; ')}</small>` : ''}</td><td>${esc(why)}</td></tr>`;
-  }
-  window.__sents = rows;
-}
-async function showConflict() {
-  await fresh('conflict'); await store.on('conflict').put('conflict', CONFLICT);
-  const { d, info } = await readBranch('conflict');
-  live('conf-live', `this text, put into the branch <code>conflict</code>: ${n(info.relation_gates)} gates, ${n(info.derived)} derived, ${n(info.conflicts)} conflict(s).`);
-  $('conf-out').innerHTML = d.gates.map(gateLine).join('\n') + '\n' + d.holds.map(h => holdsLine(h, d)).join('\n') + '\n' +
-    d.conflicts.map(c => `<u>CONFLICT</u> f${c.neg} f${c.pos}  | ${esc(c.a)}  /  ${esc(c.b)}`).join('\n');
-  window.__conflict = { info, conflicts: d.conflicts };
-}
-async function showOverlap() {
-  await fresh('overlap'); await store.on('overlap').put('overlap', OVERLAP);
-  const { d, info } = await readBranch('overlap');
-  live('ov-live', `this text, put into the branch <code>overlap</code>: ${n(info.relation_gates)} gates stored, ${n(info.derived)} derived (${n(info.derived_how.geometry)} read off the geometry, ${n(info.derived_how.name)} by name, ${n(info.derived_how.some)} of some of a concept), ${n(info.conflicts)} conflict(s).`);
-  $('ov-out').innerHTML = d.gates.map(gateLine).join('\n') + '\n' + d.holds.map(h => holdsLine(h, d)).join('\n') + '\n' +
-    d.conflicts.map(c => `<u>CONFLICT</u> f${c.neg} f${c.pos}  | ${esc(c.a)}  /  ${esc(c.b)}`).join('\n');
-  const r = ex && ex.d.rims;
-  live('ov-rims', r && r.length ? `the worked example's rims: ${r.map(x => `<code>RIM ${x.space} s${x.a} s${x.b} around e${x.around} radius² ${esc(x.r2)}</code> (${esc((ex.d.wires.get(x.around) || {}).name || '')})`).join(', ')}.` : 'the worked example has no rim.');
-  window.__overlap = { info, holds: d.holds.map(h => ({ stmt: h.stmt, byName: !!h.byName, some: !!h.some })), conflicts: d.conflicts, rims: r || [] };
-}
-async function showFlats() {
-  await fresh('flats'); await store.on('flats').put('flats', FLATS);
-  const { d, info } = await readBranch('flats');
-  live('fl-live', `this text, put into the branch <code>flats</code>: ${n(info.relation_gates)} gates stored, ${n(info.flats.denials)} flat(s), ${n(info.derived_how.flat)} denials read off them, ${n(info.derived_how.some_object)} of what is done to some of a concept, ${n(info.name_spheres)} spheres in the space of names, ${n(info.derived_how.relation_denial)} read off ${n(info.relation_denials.denials)} denial(s) of relations, ${n(info.derived_how.reversed)} gate(s) reversed, ${n(info.conflicts)} conflict(s).`);
-  const flatLine = f => `<b>FLAT f${f.gate}</b> e${f.s} e${f.o} ${f.sa === null ? 'no sphere' : `KIND s${f.sa} s${f.sb} ${esc(f.meet)} n (${esc(f.n)}) 2δ ${esc(f.twoDelta)}`} denies ${f.inS} ${f.inO}  | ${esc(f.stmt)}`;
-  const rdenLine = r => `<b>RDENY f${r.gate}</b> ${esc(r.rel)} e${r.s} e${r.o} denies ${r.inS} ${r.inO}  | ${esc(r.stmt)}`;
-  const nameLine = x => `<b>SPHERE NAME s${x.id}</b> e${x.ent} (${esc((d.wires.get(x.ent) || {}).name || '')}) radius ${x.r}${x.in === null ? '' : ' in s' + x.in} ${esc(x.versor)}${x.by === null ? '' : ' by f' + x.by}`;
-  $('fl-out').innerHTML = d.gates.filter(g => g.not).map(gateLine).join('\n') + '\n' + d.flats.map(flatLine).join('\n') + '\n' + d.nameSpheres.map(nameLine).join('\n') + '\n' +
-    d.denies.map(h => holdsLine(h, d)).join('\n') + '\n' + d.someOf.map(h => holdsLine(h, d)).join('\n') + '\n' +
-    d.rdens.map(rdenLine).join('\n') + '\n' + d.rdenies.map(h => holdsLine(h, d)).join('\n') + '\n' + d.reverses.map(h => holdsLine(h, d)).join('\n') + '\n' +
-    d.conflicts.map(c => `<u>CONFLICT</u> f${c.neg} f${c.pos}  | ${esc(c.a)}  /  ${esc(c.b)}`).join('\n');
-  window.__flats = { info, denies: d.denies.map(h => h.stmt), someOf: d.someOf.map(h => h.stmt), rdenies: d.rdenies.map(h => h.stmt), reverses: d.reverses.map(h => h.stmt), rdens: d.rdens, flats: d.flats, nameSpheres: d.nameSpheres.length, conflicts: d.conflicts };
-}
-async function showStore() {
-  const bs = await store.branches();
-  $('store-branches').innerHTML = bs.map(b => `<tr><td><code>${esc(b.name)}</code></td><td class="n">${b.bytes === undefined ? '–' : n(b.bytes) + ' B'}</td><td class="n">${b.text_bytes === undefined ? '–' : n(b.text_bytes) + ' B'}</td><td class="n">${b.facts === undefined ? '–' : n(b.facts)}</td><td class="n">${b.entities === undefined ? '–' : n(b.entities)}</td><td><code>${esc((b.digest || b.problem || '').slice(0, 16))}…</code></td></tr>`).join('');
-  live('store-live', `${bs.length} branch(es), each one .synprog file.`);
-  window.__branches = bs;
-}
-$('lab-run').onclick = async () => {
-  const s = $('lab-in').value.trim(); if (!s) return;
-  $('lab-run').disabled = true;
-  try {
-    await fresh('lab'); await store.on('lab').put('lab', s);
-    const { d, info } = await readBranch('lab');
-    $('lab-out').innerHTML = `<pre>${d.gates.map(gateLine).join('\n') || 'no relation gate'}${d.typed.length ? '\n' + d.typed.map(g => `<b>CIRCUIT f${g.no}</b> ${esc(g.blade)}  | ${esc(g.stmt)}`).join('\n') : ''}${d.holds.length ? '\n' + d.holds.map(h => holdsLine(h, d)).join('\n') : ''}${d.conflicts.length ? '\n' + d.conflicts.map(c => `<u>CONFLICT</u> f${c.neg} f${c.pos}  | ${esc(c.a)}  /  ${esc(c.b)}`).join('\n') : ''}</pre>`;
-    window.__lab = { info, gates: d.gates.map(g => g.stmt), holds: d.holds.map(h => h.stmt) };
-    await showStore();
-  } catch (e) { $('lab-out').textContent = 'Error: ' + e.message; } finally { $('lab-run').disabled = false; }
-};
-$('lab-in').onkeydown = e => { if (e.key === 'Enter') $('lab-run').click(); };
-$('ask-go').onclick = async () => { const r = await store.ask($('ask-name').value.trim(), { limit: 50 }); window.__ask = r; showAsk(r, ex.d, $('ask-out')); };
-$('ask-name').onkeydown = e => { if (e.key === 'Enter') $('ask-go').click(); };
-$('path-go').onclick = async () => { const r = await store.path($('path-a').value.trim(), $('path-b').value.trim()); window.__path = r; showPath(r, ex.d, $('path-out')); };
-
-// ---- try it ----
-let abort = null;
-async function showYours(res) {
-  yours = await readBranch('yours');
-  const p = yours.info, budget = Math.max(Math.floor(p.text_bytes / 1000), 4096);
-  window.__try = { result: res, info: p };
-  $('try-sum').innerHTML = `<div class="live"><b>live</b> the branch <code>yours</code></div><div class="tw"><table><tbody>` +
-    `<tr><td>program</td><td class="n">${n(p.bytes)} B</td></tr><tr><td>text read, in all</td><td class="n">${n(p.text_bytes)} B in ${n(p.documents)} document(s), ${n(p.parts)} part(s)</td></tr>` +
-    `<tr><td>budget: max(text / 1000, 4 KiB)</td><td class="n">${n(budget)} B ${p.bytes <= budget ? '<span class="ok">✓</span>' : '<span class="no">✗</span>'}</td></tr>` +
-    `<tr><td>ratio</td><td class="n">1/${p.ratio}</td></tr><tr><td>gates stored (relations, typed)</td><td class="n">${n(p.facts)} (${n(p.relation_gates)}, ${n(p.typed_gates)})${p.complete ? '' : ' · some let go to fit'}</td></tr>` +
-    `<tr><td>read off the geometry</td><td class="n">${n(p.derived)} in ${p.run_ms} ms</td></tr><tr><td>conflicts</td><td class="n">${n(p.conflicts)}</td></tr><tr><td>wires</td><td class="n">${n(p.names)}</td></tr>` +
-    `<tr><td>versions put</td><td class="n">${n(p.versions_put)}</td></tr><tr><td>digest</td><td><code>${p.digest.slice(0, 16)}…</code></td></tr><tr><td>previous</td><td><code>${p.previous.slice(0, 16)}…</code></td></tr>` +
-    (res ? `<tr><td>this read</td><td class="n">${n(res.bytes)} B in ${n(res.parts)} part(s), at most ${n(res.peak_held)} B of text held, ${n(res.commits)} version(s) written</td></tr>` : '') + '</tbody></table></div>';
-  const dis = yours.dis.split('\n');
-  $('try-dis').textContent = dis.length > 600 ? dis.slice(0, 600).join('\n') + `\n… (${n(dis.length - 600)} more lines)` : yours.dis;
-  $('try-dis-box').hidden = false; $('try-askrow').hidden = false;
-  $('try-place').innerHTML = drawSpace(yours.d, 'PLACE'); $('try-kind').innerHTML = drawSpace(yours.d, 'KIND');
-  $('try-names').innerHTML = [...yours.d.wires.values()].slice(0, 500).map(w => `<option value="${esc(w.name)}">`).join('');
-  for (const id of ['try-export', 'try-clear']) $(id).disabled = false;
-  await showStore();
-}
-async function read(docs, opts = {}) {
-  abort = new AbortController();
-  const btns = ['try-add', 'try-file-btn', 'fw-go'];
-  btns.forEach(b => $(b).disabled = true); $('try-stop').hidden = false;
-  try {
-    const r = await store.on('yours').ingest(docs, { ...opts, signal: abort.signal, onProgress: x => { $('try-progress').textContent = x.finishing ? 'Writing the program…' : `Read ${n(x.bytes)} B of ${n(x.documents)} document(s)${x.ref ? ' · ' + x.ref : ''}`; } });
-    $('try-progress').textContent = `Read ${n(r.bytes)} B in ${n(r.parts)} part(s); the program is now ${n(r.program.bytes)} B.`;
-    await showYours(r);
-    return r;
-  } catch (e) {
-    $('try-progress').textContent = (e.message === 'stopped' ? 'Stopped: what came before is in the program.' : 'Error: ' + e.message);
-    try { await showYours(null); } catch { /* nothing written */ }
-    return { error: e.message };
-  } finally { btns.forEach(b => $(b).disabled = false); $('try-stop').hidden = true; abort = null; }
-}
-window.__read = read;  // for the page test
-$('try-add').onclick = () => read([{ ref: $('try-ref').value.trim() || 'my-notes', source: $('try-text').value }]);
-$('try-stop').onclick = () => abort && abort.abort();
-$('try-file-btn').onclick = () => $('try-file').click();
-$('try-file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) read(fs.map(f => ({ ref: f.name, source: f.stream() }))); };
-$('try-clear').onclick = async () => { await fresh('yours'); yours = null; for (const id of ['try-sum', 'try-ask-out', 'try-place', 'try-kind', 'try-progress']) $(id).innerHTML = ''; $('try-dis-box').hidden = $('try-askrow').hidden = true; $('try-export').disabled = $('try-clear').disabled = true; await showStore(); };
-$('try-export').onclick = async () => {
-  const b = await store.on('yours').exportProgram(), a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([b], { type: 'application/octet-stream' })); a.download = 'yours.synprog'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-};
-$('try-ask-go').onclick = async () => { if (!yours) return; const r = await store.on('yours').ask($('try-ask-name').value.trim(), { limit: 50 }); showAsk(r, yours.d, $('try-ask-out')); };
-$('try-ask-name').onkeydown = e => { if (e.key === 'Enter') $('try-ask-go').click(); };
-$('try-open-btn').onclick = () => $('try-open').click();
-$('try-open').onchange = async e => {
-  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer()), info = await store.program('inspect', bytes), dis = await store.program('disasm', bytes), d = parseDisasm(dis);
-    window.__opened = { info, gates: d.gates.length };
-    $('try-sum').innerHTML = `<div class="live"><b>live</b> ${esc(file.name)}: read and checked whole, never stored</div><pre>${esc(d.head.join('\n'))}</pre>`;
-    $('try-dis').textContent = dis.split('\n').slice(0, 600).join('\n'); $('try-dis-box').hidden = false;
-    $('try-place').innerHTML = drawSpace(d, 'PLACE'); $('try-kind').innerHTML = drawSpace(d, 'KIND');
-  } catch (err) { $('try-sum').innerHTML = `<p class="no">Refused, nothing of it run: ${esc(err.message)}</p>`; }
-};
-// The FineWeb-Edu documents a site built with the samples serves (./fineweb/ and ./fineweb/large/): each streamed from the
-// network straight into the program, never held whole.
-async function showFineweb() {
-  const get = u => fetch(u).then(r => r.ok ? r.json() : []).catch(() => []);
-  const [a, b] = await Promise.all([get('./fineweb/index.json'), get('./fineweb/large/index.json')]);
-  const docs = [...a.map(x => ({ ...x, path: './fineweb/' + x.file })), ...b.map(x => ({ ...x, path: './fineweb/large/' + x.file }))];
-  if (!docs.length) return;
-  $('fwsel').innerHTML = docs.map((x, i) => `<option value="${i}">${esc(x.path.replace('./fineweb/', ''))} · ${n(x.bytes)} B · ${esc((x.title || '').slice(0, 60))}</option>`).join('');
-  $('fw').hidden = false; $('fw-go').disabled = false;
-  $('fw-go').onclick = async () => {
-    const x = docs[+$('fwsel').value], res = await fetch(x.path);
-    return read([{ ref: x.url || x.id || x.file, source: res.body }]);
-  };
-  window.__fineweb = docs;
-}
-
-showMeasured();
-loadMeaning({ suffix: V }).then(async m => {
-  showVersion(m);
-  store = await m.openStore({ persist: null });
-  window.__store = store;  // for the page test
-  status('Building the example…');
-  await showExample();
-  for (const id of ['ask-go', 'path-go', 'lab-run', 'try-add', 'try-file-btn', 'try-open-btn']) $(id).disabled = false;
-  $('ask-go').click(); $('path-go').click();
-  status('');
-  document.body.dataset.engine = 'ready';
-  await showConflict();
-  await showOverlap();
-  await showFlats();
-  await showSentences();
-  await showStore();
-  await showFineweb();
-  window.__done = true;
-}).catch(e => { status('Error: ' + e.message); document.body.dataset.engine = 'error'; console.error(e); });
+// The page checks itself once loaded: the example put into a branch of its own, asked, and the answer must hold what follows.
+await busy('checking', async () => {
+  await meaning.put('page-check', 'Marie Curie was born in Warsaw. Warsaw is located in Poland.');
+  const a = meaning.ask('page-check', 'Marie Curie');
+  await meaning.deleteBranch('page-check');
+  $('selfcheck').textContent = a.includes('Marie Curie born_in Poland') ? 'ok' : 'failed';
+  listBranches();
+});
 </script>
 </body></html>

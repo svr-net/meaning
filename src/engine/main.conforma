@@ -39,7 +39,6 @@ import "store.conforma";
 
 system { threads: 8 }
 
-const RELEASE: String = "4.0.0";
 
 struct Cli {
   store: Store,
