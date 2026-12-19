@@ -5,8 +5,9 @@
 //
 // Between calls a reading waits in files of its own, so that a call's work is the size of its piece, however much was read
 // before it: the reading's state (packed; never more than a part of text), the facts of the parts read since the program was
-// last brought up to date (a log, appended to), and the program read into (packed), brought up to date from the log once
-// the log holds FOLD bytes. Its parts are added as the executable adds them (Program.add_piece), so both keep the same facts.
+// last brought up to date (a log, appended to), and the program read into (as a program file), brought up to date from the
+// log once the log holds FOLD bytes. Its parts are added as the executable adds them (Program.add_piece), so both keep the
+// same facts.
 
 import "std:hash";
 import "program.conforma";
@@ -19,7 +20,7 @@ import "store.conforma";
 const REPO: String = "/store";
 const STATE: String = "/work/reading";    // the reading between calls (Pending), packed
 const LOG: String = "/work/pieces";       // the parts read since the program was brought up to date: pack(Piece), each after its length
-const PROG: String = "/work/program";     // the program read into, packed, as of the last time it was brought up to date
+const PROG: String = "/work/program";     // the program read into (a program file), when last brought up to date
 const FOLD = 16 << 20;                    // the log's bytes past which the program is brought up to date (by default)
 
 // A reading between calls: its branch, its options, where it stands, the digest of the branch's version it began from, the
@@ -98,9 +99,26 @@ def log_parts(inout r: Reading) -> Result<Unit, String> with io {
   return Ok();
 }
 
+// The program read into, as a file of its own. The source being read is not among its sources until its end, yet its facts
+// are placed in it, so the file holds a stand-in for it (a SHA-1 of zeros), taken away again when the file is read back.
+// (The caller lets the program go after: the stand-in stays in it.)
+def held(inout prog: Program) -> Bytes {
+  var zeros: Bytes = [];
+  for i in 0 .. 20 {
+    zeros.append(0);
+  }
+  prog.sources.append(Source(zeros, 0));
+  return encode(prog, 1000);
+}
+
 // The program read into, brought up to date: the parts of the log added, in order, as the executable adds them.
 def program_now(source: Int, o: Options) -> Result<Program, String> with io {
-  var prog: Program = try unpack(try read_all(PROG));
+  var prog = Program.empty();
+  let file = try decode_into(try read_all(PROG), inout prog);
+  if (len(prog.sources) != source + 1) {
+    return Err("the program being read into has " + str(len(prog.sources)) + " sources; the reading expects " + str(source + 1));
+  }
+  prog.sources = slice(prog.sources, 0, source);
   var c = Cursor(try read_all(LOG), 0);
   while (c.at < len(c.data)) {
     let n = try c.varint();
@@ -120,11 +138,14 @@ def start_reading(branch: String, rows: Bool, fold: Int) -> Result<Unit, String>
   o.rows = rows;
   var prog = Program.empty();
   let previous = try s.load_into(inout prog);
+  let source = len(prog.sources);
+  let read_before = prog.read;
   try make_dir("/work");
-  try write_all(PROG, pack(prog));
+  let file = held(inout prog);
+  try write_all(PROG, file);
   try write_all(LOG, []);
   let every = match (fold > 0) { true => fold, false => FOLD, };
-  return write_all(STATE, pack(Pending(s.branch, o, Reading.start(len(prog.sources)), previous, prog.read, every)));
+  return write_all(STATE, pack(Pending(s.branch, o, Reading.start(source), previous, read_before, every)));
 }
 
 def feed_reading(data: Bytes) -> Result<Unit, String> with io {
@@ -133,8 +154,9 @@ def feed_reading(data: Bytes) -> Result<Unit, String> with io {
   try p.reading.feed(data, false, o);
   try log_parts(inout p.reading);
   if (try file_size(LOG) >= p.fold) {
-    let prog = try program_now(p.reading.source, o);
-    try write_all(PROG, pack(prog));
+    var prog = try program_now(p.reading.source, o);
+    let file = held(inout prog);
+    try write_all(PROG, file);
     try write_all(LOG, []);
   }
   return write_all(STATE, pack(p));

@@ -104,15 +104,20 @@ held (at most twice `--track-max`, 131072 by default), not with the text. Larger
 same machine: a program of 1,073,737 bytes (1/1000), 83,977 facts kept of 213,746 read, 91,346 names; the same file on every
 run below.
 
-| Path | Time | Time per 16 MiB | Peak memory |
+| Path | Time | Time per 16 MiB | Memory |
 |---|---:|---:|---:|
-| executable, 4.0.0 | 44.9 s | - | 356 MiB |
-| executable, read into the branch's program | 44.8 s | - | 295 MiB |
-| page's engine under Node.js, 4.0.0 | 805.9 s | 1.5 s rising to 22.7 s | 839 MiB (Node.js) |
-| page's engine under Node.js, the log | 86.2 s | 1.3 s throughout | 340 MiB (Node.js) |
+| executable, 4.0.0 | 44.9 s | - | 356 MiB at most |
+| executable, read into the branch's program | 44.8 s | - | 295 MiB at most |
+| executable, columns written item by item | 44.5 s, 42.6 s | - | 114 MiB, 116 MiB at most |
+| page's engine under Node.js, 4.0.0 | 805.9 s | 1.5 s rising to 22.7 s | 839 MiB at the end |
+| page's engine under Node.js, the log | 86.2 s | 1.3 s throughout | 340 MiB at the end |
+| page's engine under Node.js, columns item by item | 84.3 s | 1.2-1.3 s throughout | 225 MiB at the end |
 
-The executable's peak is now where it writes the program: Conforma's `pack` takes about 50 bytes of memory for each byte it
-writes (the facts' columns, 2.1 MB here, took 110 MB).
+For the executable, the most memory the process held (getrusage); for the page's engine, the memory of the Node.js process
+when the source was in (a WebAssembly memory only grows, so it holds the engine's most). The names' and facts' columns are
+written and read item by item, in the bytes `pack` gives them: Conforma's `pack` makes a value of every item first, about 50
+bytes of memory for each byte written (the facts' columns, 2.1 MB here, took 110 MB). Loading the 1 MB program (`verify`)
+took 78 MiB and 0.4 s with `unpack`, 56 MiB and 0.2 s now.
 
 ## Build and test
 

@@ -182,6 +182,26 @@ def main() -> Result<Unit, String> with io, actor_io {
   forged[len(forged) - 10] = forged[len(forged) - 10] ^ 1;
   check("a forged signature is refused", is_err(decode(forged)), "decoded");
 
+  // ---- the columns, written and read item by item as `pack` and `unpack` do
+  let nc = NameCols(shared: [0, 3, 127, 128, 300000], rest: ["Paris", "\u{C9}cole", "", "x"], kinds: [u8(0), u8(1), u8(1)]);
+  let fc = FactCols(runs: [1, 5, 61, 2], kinds: [u8(0), u8(1), u8(2)], objs: [0, -1, 64, -65, 9223372036854775807, -9223372036854775807 - 1],
+                    subs: [], flags: [u8(3)], srcs: [0, -3], ats: [0, 1 << 40], vals: [0.0, -0.0, -2.5, 1e300], units: [u8(255)], attrs: [],
+                    years: [-44, 2024], months: [u8(12)], days: [u8(31)]);
+  check("the columns are written as pack writes them", pack_names(nc) == pack(nc) && pack_facts(fc) == pack(fc), "differs");
+  var cols_read = false;
+  match (read_name_cols(pack(nc))) {
+    Ok(n2) => {
+      match (read_fact_cols(pack(fc))) {
+        Ok(f2) => {
+          cols_read = n2 == nc && f2 == fc;
+        }
+        Err(e) => {}
+      }
+    }
+    Err(e) => {}
+  }
+  check("the columns are read as unpack reads them", cols_read && is_err(read_fact_cols(slice(pack(fc), 0, 20))), "differs");
+
   // ---- the budget: a thousandth of the text, never under 4 KiB
   let big = dense(30000);
   let bp = try read_text(big, o);
