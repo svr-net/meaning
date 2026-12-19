@@ -153,6 +153,86 @@ def common_prefix(a: String, b: String) -> Int {
   return n;
 }
 
+// ---------------------------------------------------------------- the columns, item by item
+// The names' and facts' columns are most of a file. They are written and read here item by item, in the bytes `pack` and
+// `unpack` give them (a count, then the items: an Int as the varint of its zigzag form, a Float as its eight bytes, low byte
+// first, a String or Bytes as its length and its bytes): a compiled `pack` first makes a value of every item, which took
+// about 50 bytes of memory for each byte written.
+
+def put_uvarint(inout out: Bytes, v: U64) {
+  var x = v;
+  while (x >= 0x80) {
+    out.append(u8(x | 0x80));
+    x = x >> 7;
+  }
+  out.append(u8(x));
+}
+
+def put_int(inout out: Bytes, n: Int) {
+  let z = match (n >= 0) { true => u64(n) << 1, false => (u64(-(n + 1)) << 1) | 1, };
+  put_uvarint(inout out, z);
+}
+
+def put_ints(inout out: Bytes, xs: List<Int>) {
+  put_varint(inout out, len(xs));
+  for x in xs {
+    put_int(inout out, x);
+  }
+}
+
+def put_raw(inout out: Bytes, b: Bytes) {
+  put_varint(inout out, len(b));
+  for x in b {
+    out.append(x);
+  }
+}
+
+def put_texts(inout out: Bytes, xs: List<String>) {
+  put_varint(inout out, len(xs));
+  for s in xs {
+    put_raw(inout out, bytes(s));
+  }
+}
+
+def put_floats(inout out: Bytes, xs: List<Float>) {
+  put_varint(inout out, len(xs));
+  for v in xs {
+    var bits = float_bits(v);
+    for i in 0 .. 8 {
+      out.append(u8(bits & 0xff));
+      bits = bits >> 8;
+    }
+  }
+}
+
+// pack(nc), item by item.
+def pack_names(nc: NameCols) -> Bytes {
+  var out: Bytes = [];
+  put_ints(inout out, nc.shared);
+  put_texts(inout out, nc.rest);
+  put_raw(inout out, nc.kinds);
+  return out;
+}
+
+// pack(fc), item by item.
+def pack_facts(fc: FactCols) -> Bytes {
+  var out: Bytes = [];
+  put_ints(inout out, fc.runs);
+  put_raw(inout out, fc.kinds);
+  put_ints(inout out, fc.objs);
+  put_ints(inout out, fc.subs);
+  put_raw(inout out, fc.flags);
+  put_ints(inout out, fc.srcs);
+  put_ints(inout out, fc.ats);
+  put_floats(inout out, fc.vals);
+  put_raw(inout out, fc.units);
+  put_raw(inout out, fc.attrs);
+  put_ints(inout out, fc.years);
+  put_raw(inout out, fc.months);
+  put_raw(inout out, fc.days);
+  return out;
+}
+
 // One DEFLATE stream of `data`, made a mebibyte at a time (each piece with the one before as its window), so that what
 // the compressor works with stays the size of a piece.
 def squeezed(data: Bytes) -> Bytes {
@@ -318,8 +398,8 @@ def encode_kept(p: Program, order: List<Gate>, keep: Int, ratio: Int) -> Bytes {
   out.append(u8(FORMAT));
   put_record(inout out, "H", pack(Head(ratio, p.text_bytes, p.parts, p.read, let_go, names, kept, len(p.sources), p.previous)));
   put_record(inout out, "S", squeezed(pack(p.sources)));
-  put_record(inout out, "N", squeezed(pack(nc)));
-  put_record(inout out, "F", squeezed(pack(fc)));
+  put_record(inout out, "N", squeezed(pack_names(nc)));
+  put_record(inout out, "F", squeezed(pack_facts(fc)));
   let digest = hash.sha256(out);
   put_record(inout out, "E", digest);
   return out;
@@ -414,6 +494,123 @@ def Cursor.varint(inout c: Cursor) -> Result<Int, String> {
     return Err("a length that does not fit (byte " + str(c.at) + ")");
   }
   return Ok(int(v));
+}
+
+// A varint of up to 64 bits.
+def Cursor.uvarint(inout c: Cursor) -> Result<U64, String> {
+  var v: U64 = 0;
+  var shift = 0;
+  while (true) {
+    if (c.at >= len(c.data)) {
+      return Err("a column ends inside a number");
+    }
+    let b = c.data[c.at];
+    c.at += 1;
+    if (shift > 63 || (shift == 63 && b > 1)) {
+      return Err("a number of a column does not fit");
+    }
+    v = v | (u64(b & 0x7f) << shift);
+    if (b < 0x80) {
+      break;
+    }
+    shift += 7;
+  }
+  return Ok(v);
+}
+
+def Cursor.int(inout c: Cursor) -> Result<Int, String> {
+  let z = try c.uvarint();
+  if ((z & 1) == 0) {
+    return Ok(int(z >> 1));
+  }
+  return Ok(-int(z >> 1) - 1);
+}
+
+// A count of items of at least `each` bytes, that the bytes left can hold.
+def Cursor.count(inout c: Cursor, each: Int) -> Result<Int, String> {
+  let n = try c.varint();
+  if (n > (len(c.data) - c.at) / each) {
+    return Err("a column counts more items than it holds");
+  }
+  return Ok(n);
+}
+
+def Cursor.ints(inout c: Cursor) -> Result<List<Int>, String> {
+  let n = try c.count(1);
+  var out: List<Int> = [];
+  for i in 0 .. n {
+    let x = try c.int();
+    out.append(x);
+  }
+  return Ok(out);
+}
+
+def Cursor.raw(inout c: Cursor) -> Result<Bytes, String> {
+  let n = try c.count(1);
+  let b = slice(c.data, c.at, c.at + n);
+  c.at += n;
+  return Ok(b);
+}
+
+def Cursor.texts(inout c: Cursor) -> Result<List<String>, String> {
+  let n = try c.count(1);
+  var out: List<String> = [];
+  for i in 0 .. n {
+    let b = try c.raw();
+    out.append(text(b));
+  }
+  return Ok(out);
+}
+
+def Cursor.floats(inout c: Cursor) -> Result<List<Float>, String> {
+  let n = try c.count(8);
+  var out: List<Float> = [];
+  for i in 0 .. n {
+    var bits: U64 = 0;
+    for k in 0 .. 8 {
+      bits = bits | (u64(c.data[c.at + k]) << (8 * k));
+    }
+    c.at += 8;
+    out.append(float_from_bits(bits));
+  }
+  return Ok(out);
+}
+
+def Cursor.ended(c: Cursor, what: String) -> Result<Unit, String> {
+  if (c.at != len(c.data)) {
+    return Err(what + " holds more than its columns");
+  }
+  return Ok();
+}
+
+// unpack(data) as NameCols, item by item.
+def read_name_cols(data: Bytes) -> Result<NameCols, String> {
+  var c = Cursor(data, 0);
+  let shared = try c.ints();
+  let rest = try c.texts();
+  let kinds = try c.raw();
+  try c.ended("the names' record");
+  return Ok(NameCols(shared, rest, kinds));
+}
+
+// unpack(data) as FactCols, item by item.
+def read_fact_cols(data: Bytes) -> Result<FactCols, String> {
+  var c = Cursor(data, 0);
+  let runs = try c.ints();
+  let kinds = try c.raw();
+  let objs = try c.ints();
+  let subs = try c.ints();
+  let flags = try c.raw();
+  let srcs = try c.ints();
+  let ats = try c.ints();
+  let vals = try c.floats();
+  let units = try c.raw();
+  let attrs = try c.raw();
+  let years = try c.ints();
+  let months = try c.raw();
+  let days = try c.raw();
+  try c.ended("the facts' record");
+  return Ok(FactCols(runs, kinds, objs, subs, flags, srcs, ats, vals, units, attrs, years, months, days));
 }
 
 struct Record {
@@ -513,8 +710,8 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   }
   let head: Head = try unpack(rs[0].payload);
   let sources: List<Source> = try unpack(try inflated(rs[1], data));
-  let nc: NameCols = try unpack(try inflated(rs[2], data));
-  let fc: FactCols = try unpack(try inflated(rs[3], data));
+  let nc = try read_name_cols(try inflated(rs[2], data));
+  let fc = try read_fact_cols(try inflated(rs[3], data));
   if (len(head.previous) != 32) {
     return Err("the head's previous digest is not 32 bytes");
   }

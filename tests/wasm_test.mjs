@@ -22,8 +22,11 @@ has('sources: the SHA-1 of the text', meaning.sources('main'), sha);
 let fed = 0;
 await meaning.put('progress', world, { progress: n => { fed = n; } });
 check('put reports the bytes it fed', fed === world.length, String(fed));
-// a text of several parts, its program brought up to date after every part read, or only at the end: the same file
+// a text of several parts, put after a first source, its program brought up to date after every part read or only at the
+// end: the same file
 const long = Buffer.concat(Array.from({ length: Math.ceil(300000 / world.length) }, (_, i) => Buffer.from(i + '. ' + world)));
+await meaning.put('folded', readFileSync('tests/texts/second.txt'));
+await meaning.put('unfolded', readFileSync('tests/texts/second.txt'));
 await meaning.put('folded', long, { fold: 1 });
 await meaning.put('unfolded', long);
 check('a reading brought up to date as it goes gives the same program', meaning.verify('folded') === meaning.verify('unfolded'),

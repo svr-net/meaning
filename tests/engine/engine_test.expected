@@ -19,6 +19,8 @@ ok a truncated file is refused
 ok not a program is refused
 ok a signed file names its signer
 ok a forged signature is refused
+ok the columns are written as pack writes them
+ok the columns are read as unpack reads them
 ok the file holds to 1/1000 of its text
 ok facts past the budget are let go
 ok the file holds the facts kept
