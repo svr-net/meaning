@@ -1,6 +1,6 @@
 # Handover: how to continue the work
 
-Written on 2026-12-18 for whoever continues this work in a new session. `CLAUDE.md`
+Written on 2026-12-18 and last edited on 2026-12-19, for whoever continues this work in a new session. `CLAUDE.md`
 holds the owner's instructions and the specification; this file says where the work
 stands in this repository and where the current work is being done.
 
@@ -21,6 +21,17 @@ in `svr-net/conforma`'s `CLAUDE.md`; its state and the ordered list of what come
 are in `svr-net/conforma`'s `HANDOVER.md`. **Read those two files and continue there.**
 A session that has only this repository attaches `svr-net/conforma` first.
 
+The owner's words on 2026-12-19, about Conforma and this engine: "Yes the conforma
+programmatic language will be back bone to svr-net/meaning and svr-net/synaptic engines.
+First complete svr-net/conforma development so we can continue with the rest." And, after
+Conforma's release 0.6.0: "COTRECTIONS: It will be parallel multidirectional map and set.
+No more .synprog as Conforma has it's own binary format." So when this engine moves onto
+Conforma it keeps no `.synprog`: what it stores is written in Conforma's own binary format.
+That correction is the owner's and comes after the specification in `CLAUDE.md`, which
+still names `.synprog`; the specification's other points (no text, 1/1000, incremental in
+bounded memory) stand. On 2026-12-19 Conforma was at release 0.6.0 (the elliptic conformal
+geometric algebra in full and the EC-HNSW index as the basis of meaning engines).
+
 Where Conforma stood on 2026-12-18 (its own `HANDOVER.md` is the one to trust): seven
 pull requests merged (the language with both back ends, structs and enums with type
 parameters, modules, `match`, traits checked at the use, library modules, release builds
@@ -30,9 +41,10 @@ Unfinished work of that session, where it could be pushed, is on the branch
 `ccr-775d47c4-dq9w4i` of `svr-net/conforma`.
 
 Moving this engine onto Conforma is the last item of that list and is not started. When
-it starts, the first step is a list of what the engine needs from the language (reading
-and writing `.synprog` in bounded memory, actors on fused kernels without locks, the
-geometric-algebra kernels) against what Conforma has; each gap becomes a language item
+it starts, the first step is a list of what the engine needs from the language (what it
+stores, in Conforma's own binary format, read and written in bounded memory; actors on
+fused kernels without locks; the geometric-algebra kernels; a parallel multidirectional
+map and set) against what Conforma has; each gap becomes a language item
 in `svr-net/conforma` before code is ported here.
 
 ## Two things with the name Conforma
