@@ -1,0 +1,587 @@
+// What a program answers, as lines of text: its summary, its facts and sources, what it holds about a name (stated, and
+// what follows in the space it expands into), the path between two names, what depends on a name, and its findings.
+
+import "std:hash";
+import "std:list";
+import "std:text";
+import "program.conforma";
+import "file.conforma";
+import "expand.conforma";
+
+def kind_word(n: Named) -> String {
+  return match (n.kind) { true => "kind", false => "individual", };
+}
+
+// Where a fact was read: the first 12 hexadecimal digits of its source's SHA-1, and the offset of its sentence there.
+def Program.where_str(p: Program, w: Where) -> String {
+  return text(slice(bytes(hex(p.sources[w.source].sha1)), 0, 12)) + ":" + str(w.at);
+}
+
+// The names called `name`: as given, the individual first, then in lower case (the reader keeps kinds in lower case).
+def Program.find(p: Program, name: String) -> List<Int> {
+  var out: List<Int> = [];
+  for n in [Named(name, false), Named(name, true), Named(lower(name), false), Named(lower(name), true)] {
+    if (has(p.ids, n) && !contains(out, p.ids[n])) {
+      out.append(p.ids[n]);
+    }
+  }
+  return out;
+}
+
+def Program.names_str(p: Program, ids: List<Int>) -> String {
+  var out = "";
+  for i in 0 .. len(ids) {
+    if (i > 0) {
+      out = out + ", ";
+    }
+    out = out + p.names[ids[i]].name;
+  }
+  return out;
+}
+
+struct Placed {
+  fact: Gate,
+  where: Where,
+}
+
+def placed_less(a: Placed, b: Placed) -> Bool {
+  if (a.where.source != b.where.source) {
+    return a.where.source < b.where.source;
+  }
+  return a.where.at < b.where.at;
+}
+
+// The facts in the order of the text they were read from.
+def Program.in_text_order(p: Program) -> List<Placed> {
+  var out: List<Placed> = [];
+  for g in keys(p.facts) {
+    out.append(Placed(g, p.facts[g]));
+  }
+  sort_by(inout out, placed_less);
+  return out;
+}
+
+// ---------------------------------------------------------------- summary
+
+def ratio_str(text_bytes: Int, file_bytes: Int) -> String {
+  if (file_bytes == 0) {
+    return "-";
+  }
+  return "1/" + str(text_bytes / file_bytes);
+}
+
+def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
+  let p = l.program;
+  var kinds = 0;
+  for n in p.names {
+    if (n.kind) {
+      kinds += 1;
+    }
+  }
+  var out = "bytes      " + str(file_bytes) + "\n";
+  out = out + "text       " + str(p.text_bytes) + " bytes read from " + str(len(p.sources)) + " sources in " + str(p.parts) + " parts\n";
+  out = out + "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + ", never under " + str(FLOOR) + " bytes)\n";
+  out = out + "facts      " + str(len(p.facts)) + " kept of " + str(p.read) + " read (" + str(p.let_go) + " let go)\n";
+  out = out + "names      " + str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)\n";
+  out = out + "digest     " + hex(l.digest) + "\n";
+  var zero = true;
+  for b in p.previous {
+    if (b != 0) {
+      zero = false;
+    }
+  }
+  out = out + "previous   " + match (zero) { true => "none (the first version)", false => hex(p.previous), } + "\n";
+  if (len(l.signer) == 0) {
+    out = out + "signer     none (unsigned)\n";
+  } else {
+    let standing = match (contains(trusted, l.signer)) { true => "trusted", false => "not trusted", };
+    out = out + "signer     " + hex(l.signer) + " (" + standing + ")\n";
+  }
+  return out;
+}
+
+def sources_text(p: Program) -> String {
+  var out = "";
+  for i in 0 .. len(p.sources) {
+    out = out + str(i) + "\t" + hex(p.sources[i].sha1) + "\t" + str(p.sources[i].bytes) + "\n";
+  }
+  return out;
+}
+
+def facts_text(p: Program, limit: Int) -> String {
+  var out = "";
+  var n = 0;
+  for f in p.in_text_order() {
+    if (n >= limit) {
+      out = out + "... " + str(len(p.facts) - n) + " more\n";
+      break;
+    }
+    out = out + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
+    n += 1;
+  }
+  return out;
+}
+
+struct Count {
+  id: Int,
+  n: Int,
+}
+
+// The names the most facts name, the most first.
+def entities_text(p: Program, most: Int) -> String {
+  var uses: List<Int> = [];
+  for i in 0 .. len(p.names) {
+    uses.append(0);
+  }
+  for g in keys(p.facts) {
+    uses[g.s] += 1;
+    match (g.o) {
+      Ent(id) => {
+        if (id != g.s) {
+          uses[id] += 1;
+        }
+      }
+      _ => {}
+    }
+  }
+  var cs: List<Count> = [];
+  for i in 0 .. len(p.names) {
+    cs.append(Count(i, uses[i]));
+  }
+  let names = p.names;
+  sort_by(inout cs, fn(a: Count, b: Count) -> Bool => a.n > b.n || (a.n == b.n && names[a.id].name < names[b.id].name));
+  var out = "";
+  for i in 0 .. min(most, len(cs)) {
+    out = out + str(cs[i].n) + "\t" + p.names[cs[i].id].name + "\t" + kind_word(p.names[cs[i].id]) + "\n";
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- one name
+
+// What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space
+// the program expands into: what it is, where it lies, what lies in it, what it crosses, and the facts that follow.
+def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> with actor_io {
+  let ids = p.find(name);
+  if (len(ids) == 0) {
+    return Err("no name " + name + " in the program");
+  }
+  let c = Codes.read();
+  var seeds = ids;
+  var marks: List<Gate> = [];
+  for g in keys(p.facts) {
+    if (contains(ids, g.s) && !g.neg && !g.hedged && contains(c.marks, int(g.rel))) {
+      match (g.o) {
+        Ent(o) => {
+          seeds.append(o);
+          marks.append(g);
+        }
+        _ => {}
+      }
+    }
+  }
+  let run = expand(p, focus_of(p, c, seeds));
+  var out = "";
+  for id in ids {
+    out = out + p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
+    // stated
+    var stated = "";
+    var n = 0;
+    var direct_k: List<Int> = [];
+    var direct_p: List<Int> = [];
+    for f in p.in_text_order() {
+      var mine = f.fact.s == id;
+      match (f.fact.o) {
+        Ent(o) => {
+          if (o == id) {
+            mine = true;
+          }
+          if (f.fact.s == id && !f.fact.neg && !f.fact.hedged) {
+            let t = c.tree_of(f.fact);
+            if (t == "k") {
+              direct_k.append(o);
+            }
+            if (t == "p") {
+              direct_p.append(o);
+            }
+          }
+        }
+        _ => {}
+      }
+      if (mine && n < limit) {
+        stated = stated + "    " + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
+        n += 1;
+      }
+    }
+    out = out + "  stated\n" + stated;
+    // follows
+    let is = run.kinds.above(id);
+    let lies = run.places.above(id);
+    var follows = "";
+    for k in is {
+      if (!contains(direct_k, k)) {
+        follows = follows + "    " + p.names[id].name + " is_a " + p.names[k].name + "\n";
+      }
+    }
+    for k in lies {
+      if (!contains(direct_p, k)) {
+        follows = follows + "    " + p.names[id].name + " located_in " + p.names[k].name + "\n";
+      }
+    }
+    for m in marks {
+      if (m.s != id) {
+        continue;
+      }
+      match (m.o) {
+        Ent(o) => {
+          for k in run.places.above(o) {
+            let g = Gate(id, m.rel, Ent(k), false, false);
+            if (!has(p.facts, g)) {
+              follows = follows + "    " + p.gate_str(g) + "\n";
+            }
+          }
+        }
+        _ => {}
+      }
+    }
+    if (follows != "") {
+      out = out + "  follows\n" + follows;
+    }
+    if (len(is) > 0) {
+      out = out + "  is         " + p.names_str(slice(is, 0, min(limit, len(is)))) + "\n";
+    }
+    if (len(lies) > 0) {
+      out = out + "  lies in    " + p.names_str(slice(lies, 0, min(limit, len(lies)))) + "\n";
+    }
+    let kinds_in = run.kinds.below(id, limit);
+    if (len(kinds_in) > 0) {
+      out = out + "  holds      " + p.names_str(kinds_in) + "\n";
+    }
+    let places_in = run.places.below(id, limit);
+    if (len(places_in) > 0) {
+      out = out + "  holds      " + p.names_str(places_in) + "\n";
+    }
+    let crosses = run.kinds.crosses(id, limit);
+    if (len(crosses) > 0) {
+      out = out + "  crosses    " + p.names_str(crosses) + "\n";
+    }
+  }
+  run.clear();
+  return Ok(out);
+}
+
+// ---------------------------------------------------------------- between names
+
+// The fewest stated facts between two names, read either way.
+def path_text(p: Program, a: String, b: String) -> Result<String, String> {
+  let from = p.find(a);
+  let to = p.find(b);
+  if (len(from) == 0) {
+    return Err("no name " + a + " in the program");
+  }
+  if (len(to) == 0) {
+    return Err("no name " + b + " in the program");
+  }
+  var links: Map<Int, List<Gate>> = map();
+  for g in keys(p.facts) {
+    match (g.o) {
+      Ent(o) => {
+        if (!has(links, g.s)) {
+          links[g.s] = [];
+        }
+        if (!has(links, o)) {
+          links[o] = [];
+        }
+        links[g.s].append(g);
+        links[o].append(g);
+      }
+      _ => {}
+    }
+  }
+  var came: Map<Int, Gate> = map();
+  var seen: Map<Int, Bool> = map();
+  var todo: List<Int> = from;
+  for f in from {
+    seen[f] = true;
+  }
+  var at = 0;
+  var found = -1;
+  while (at < len(todo) && found < 0) {
+    let n = todo[at];
+    at += 1;
+    if (contains(to, n)) {
+      found = n;
+      break;
+    }
+    if (!has(links, n)) {
+      continue;
+    }
+    for g in links[n] {
+      var other = g.s;
+      match (g.o) {
+        Ent(o) => {
+          if (g.s == n) {
+            other = o;
+          }
+        }
+        _ => {}
+      }
+      if (!has(seen, other)) {
+        seen[other] = true;
+        came[other] = g;
+        todo.append(other);
+      }
+    }
+  }
+  if (found < 0) {
+    return Err("no path between " + a + " and " + b);
+  }
+  var chain: List<String> = [];
+  var n = found;
+  while (has(came, n)) {
+    let g = came[n];
+    chain.append(p.gate_str(g) + "\t" + p.where_str(p.facts[g]));
+    var back = g.s;
+    if (g.s == n) {
+      match (g.o) {
+        Ent(o) => {
+          back = o;
+        }
+        _ => {}
+      }
+    }
+    n = back;
+  }
+  var out = "";
+  var i = len(chain) - 1;
+  while (i >= 0) {
+    out = out + chain[i] + "\n";
+    i -= 1;
+  }
+  if (out == "") {
+    out = p.names[found].name + "\n";
+  }
+  return Ok(out);
+}
+
+// What depends on `name`, up to `hops` away: what lies in it (in the space, hop 0), then what names it or those in a fact,
+// then what names those, and so on: each with the hop it was reached at and the fact that reached it.
+def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
+  let ids = p.find(name);
+  if (len(ids) == 0) {
+    return Err("no name " + name + " in the program");
+  }
+  let c = Codes.read();
+  let run = expand(p, focus_of(p, c, ids));
+  var pointing: Map<Int, List<Gate>> = map();
+  for g in keys(p.facts) {
+    match (g.o) {
+      Ent(o) => {
+        if (!g.neg) {
+          if (!has(pointing, o)) {
+            pointing[o] = [];
+          }
+          pointing[o].append(g);
+        }
+      }
+      _ => {}
+    }
+  }
+  var seen: Map<Int, Bool> = map();
+  for i in ids {
+    seen[i] = true;
+  }
+  var out = "";
+  var count = 0;
+  var front: List<Int> = ids;
+  for i in ids {
+    for n in concat(run.kinds.below(i, limit), run.places.below(i, limit)) {
+      if (!has(seen, n) && count < limit) {
+        seen[n] = true;
+        front.append(n);
+        out = out + "0\t" + p.names[n].name + "\tlies in " + p.names[i].name + "\n";
+        count += 1;
+      }
+    }
+  }
+  for hop in 1 .. hops + 1 {
+    var next: List<Int> = [];
+    for n in front {
+      if (!has(pointing, n)) {
+        continue;
+      }
+      for g in pointing[n] {
+        if (!has(seen, g.s) && count < limit) {
+          seen[g.s] = true;
+          next.append(g.s);
+          out = out + str(hop) + "\t" + p.names[g.s].name + "\t" + p.gate_str(g) + "\n";
+          count += 1;
+        }
+      }
+    }
+    front = next;
+  }
+  run.clear();
+  return Ok(out);
+}
+
+// ---------------------------------------------------------------- findings
+
+// The names on a cycle of a tree: those that neither the names lying in nothing reach, going down, nor the names holding
+// nothing reach, going up (Kahn's order both ways).
+def Tree.cyclic(t: Tree) -> List<Int> {
+  var left: Map<Int, Bool> = map();
+  for way in 0 .. 2 {
+    var count: Map<Int, Int> = map();
+    var nodes: List<Int> = [];
+    for n in keys(t.parents) {
+      nodes.append(n);
+    }
+    for n in keys(t.children) {
+      if (!has(t.parents, n)) {
+        nodes.append(n);
+      }
+    }
+    for n in nodes {
+      count[n] = match (way == 0) { true => len(t.parents_of(n)), false => len(t.children_of(n)), };
+    }
+    var todo: List<Int> = [];
+    for n in nodes {
+      if (count[n] == 0) {
+        todo.append(n);
+      }
+    }
+    var at = 0;
+    while (at < len(todo)) {
+      let n = todo[at];
+      at += 1;
+      let next = match (way == 0) { true => t.children_of(n), false => t.parents_of(n), };
+      for m in next {
+        count[m] -= 1;
+        if (count[m] == 0) {
+          todo.append(m);
+        }
+      }
+    }
+    var still: Map<Int, Bool> = map();
+    for n in nodes {
+      if (count[n] > 0 && (way == 0 || has(left, n))) {
+        still[n] = true;
+      }
+    }
+    left = still;
+  }
+  var out: List<Int> = [];
+  for n in keys(left) {
+    out.append(n);
+  }
+  return out;
+}
+
+// What the program's facts say against each other: a fact stated and denied; a denial of what follows in the space; two
+// figures or two dates for one thing; an individual placed in two places that lie apart; names on a cycle (each lies in
+// another that lies in it), which the space refuses to place.
+def findings_text(p: Program, limit: Int) -> String with actor_io {
+  let c = Codes.read();
+  var lines: List<String> = [];
+  var seeds: List<Int> = [];
+  var located: Map<Int, List<Int>> = map();
+  var figures: Map<String, Gate> = map();
+  for f in p.in_text_order() {
+    let g = f.fact;
+    if (g.hedged) {
+      continue;
+    }
+    // stated and denied
+    if (g.neg) {
+      let pos = Gate(g.s, g.rel, g.o, false, false);
+      if (has(p.facts, pos)) {
+        lines.append("contradiction\t" + p.gate_str(pos) + "\t" + p.where_str(p.facts[pos]) + "\t" + p.gate_str(g) + "\t" +
+                     p.where_str(f.where));
+      } else if (c.tree_of(pos) != "") {
+        seeds.append(g.s);
+      }
+      continue;
+    }
+    match (g.o) {
+      Ent(o) => {
+        if (int(g.rel) == c.located_in && !p.names[g.s].kind) {
+          add_to(inout located, g.s, o);
+          seeds.append(g.s);
+        }
+      }
+      Val(bits, unit, attr) => {
+        let k = str(g.s) + "/" + str(g.rel) + "/" + str(unit) + "/" + str(attr);
+        if (has(figures, k) && figures[k] != g) {
+          let other = figures[k];
+          lines.append("figures differ\t" + p.gate_str(other) + "\t" + p.where_str(p.facts[other]) + "\t" + p.gate_str(g) + "\t" +
+                       p.where_str(f.where));
+        } else {
+          figures[k] = g;
+        }
+      }
+      When(y, m, d) => {
+        let k = str(g.s) + "/" + str(g.rel) + "/date";
+        if (has(figures, k) && figures[k] != g) {
+          let other = figures[k];
+          lines.append("dates differ\t" + p.gate_str(other) + "\t" + p.where_str(p.facts[other]) + "\t" + p.gate_str(g) + "\t" +
+                       p.where_str(f.where));
+        } else {
+          figures[k] = g;
+        }
+      }
+    }
+  }
+  let run = expand(p, focus_of(p, c, seeds));
+  // denials of what the space places
+  for f in p.in_text_order() {
+    let g = f.fact;
+    if (!g.neg || g.hedged) {
+      continue;
+    }
+    let pos = Gate(g.s, g.rel, g.o, false, false);
+    let t = c.tree_of(pos);
+    if (t == "" || has(p.facts, pos)) {
+      continue;
+    }
+    match (g.o) {
+      Ent(o) => {
+        let up = match (t == "k") { true => run.kinds.above(g.s), false => run.places.above(g.s), };
+        if (contains(up, o)) {
+          lines.append("denied, yet follows\t" + p.gate_str(g) + "\t" + p.where_str(f.where) + "\t" + p.gate_str(pos) + " follows");
+        }
+      }
+      _ => {}
+    }
+  }
+  // an individual in places that lie apart
+  for s in keys(located) {
+    let ps = located[s];
+    for i in 0 .. len(ps) {
+      for j in i + 1 .. len(ps) {
+        if (run.places.apart(ps[i], ps[j])) {
+          lines.append("placed apart\t" + p.names[s].name + " located_in " + p.names[ps[i]].name + " and " + p.names[ps[j]].name +
+                       ", which lie apart");
+        }
+      }
+    }
+  }
+  run.clear();
+  // cycles
+  let ts = trees(p, c, map());
+  for t in ts {
+    let cyc = t.cyclic();
+    if (len(cyc) > 0) {
+      let rel = match (t.name == "k") { true => "is_a", false => "located_in", };
+      lines.append("cycle\t" + rel + " among " + p.names_str(slice(cyc, 0, min(limit, len(cyc)))));
+    }
+  }
+  var out = "";
+  for i in 0 .. min(limit, len(lines)) {
+    out = out + lines[i] + "\n";
+  }
+  if (len(lines) > limit) {
+    out = out + "... " + str(len(lines) - limit) + " more\n";
+  }
+  return out;
+}

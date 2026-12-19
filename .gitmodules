@@ -1,0 +1,3 @@
+[submodule "conforma"]
+	path = conforma
+	url = https://github.com/svr-net/conforma

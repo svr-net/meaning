@@ -1,0 +1,46 @@
+ok reader reads names and relations
+ok reader schema
+ok facts read
+ok source is the SHA-1 of the text
+ok a fact read again is one fact
+ok provenance is the offset of the sentence
+ok incremental reading gives the same SHA-1
+ok incremental reading gives the same facts
+ok parts are cut at most max_segment
+ok rows: the source is the rows' texts
+ok rows: facts
+ok file round trip
+ok file is deterministic
+ok file has no signer
+ok no text: a word that is not a name is not in the file
+ok only names: a name is in the file
+ok a damaged file is refused
+ok a truncated file is refused
+ok not a program is refused
+ok a signed file names its signer
+ok a forged signature is refused
+ok the file holds to 1/1000 of its text
+ok facts past the budget are let go
+ok the file holds the facts kept
+ok let go is counted
+ok a budget that holds every fact keeps every fact
+ok bytes per fact
+ok memory holds at most twice track_max facts
+ok the order kept does not depend on the order read
+ok merge joins the facts
+ok a source merged twice is one source
+ok caps: what a poodle is follows
+ok caps: where Warsaw lies follows
+ok caps: what lies in mammal
+ok caps: places that lie apart
+ok caps: places that hold one another do not lie apart
+ok caps: a cycle is refused
+ok caps: concepts that cross
+ok ask: a mark follows its place up
+ok findings: figures differ
+ok findings: placed apart
+ok findings: denied, yet follows
+ok findings: cycle
+ok path: the fewest facts between two names
+ok impact: what depends on a name
+done

@@ -1,0 +1,49 @@
+// What the prose reader reads in a text: facts, each a relation of a fixed schema between two ends (a name, a value or a
+// date), negated or hedged as the sentence says, with the offset of the sentence it was read from. The reader is C++
+// (src/prose.cpp); it hands its facts over in Conforma's packed form (src/bridge.cpp), and `unpack` reads them back.
+
+extern "../bridge.hpp", "../bridge.cpp" {
+  def read_facts_packed(text: String) -> Bytes = "bridge::read_facts";
+  def row_texts_packed(data: Bytes, last: Bool) -> Bytes = "bridge::row_texts";
+  def relation_name(code: Int) -> String = "bridge::relation_name";
+  def relation_inverse(code: Int) -> String = "bridge::relation_inverse";
+  def relation_count() -> Int = "bridge::relation_count";
+  def unit_name(code: Int) -> String = "bridge::unit_name";
+  def attribute_name(code: Int) -> String = "bridge::attribute_name";
+}
+
+// An end of a fact as the reader gives it: a name and whether it names a kind of thing (a dog) rather than one individual
+// (Rex); a value with its unit and attribute; a date (year, month, day; 0 where the text does not say).
+enum End {
+  Nothing,
+  Name(String, Bool),
+  Value(Float, U8, U8),
+  Day(I32, U8, U8),
+}
+
+// A fact as the reader gives it. `at` is the offset of its sentence in the text the reader was given.
+struct Read {
+  s: End,
+  rel: U16,
+  o: End,
+  neg: Bool,
+  hedged: Bool,
+  year: I32,
+  count: U32,
+  at: U32,
+}
+
+// The facts of a text. The reader is pure: the same text gives the same facts, on any thread.
+def read_facts(text: String) -> Result<List<Read>, String> {
+  return unpack(read_facts_packed(text));
+}
+
+// The texts of a piece of a datasets-server answer (src/bridge.hpp, row_texts): the bytes of the piece used, and the texts.
+struct RowTexts {
+  used: Int,
+  texts: List<String>,
+}
+
+def row_texts(data: Bytes, last: Bool) -> Result<RowTexts, String> {
+  return unpack(row_texts_packed(data, last));
+}

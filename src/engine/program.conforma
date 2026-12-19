@@ -1,0 +1,324 @@
+// The meaning program: what the engine keeps of every text it reads, and nothing else. No text, no word, no wording: the
+// names of the things the text names (each one individual or a kind of thing), the facts the text states between them, as
+// relations of the reader's schema (src/prose.cpp), and for each fact where it was first read: the source (by the SHA-1 of
+// its text) and the offset of its sentence there. A fact read again is the fact already held: nothing is counted.
+//
+// In memory a program is a table of facts keyed by the fact itself; on disk it is a file of packed records
+// (src/engine/file.conforma), at most a thousandth of the text it read. Running it expands it (src/engine/expand.conforma).
+
+import "std:hash" as hash;
+import "std:list" as list;
+import "reader.conforma";
+
+// A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
+// the person and a bill are two names.
+struct Named {
+  name: String,
+  kind: Bool,
+}
+
+// The other end of a fact: a name (by its number among the program's names), a value (the bits of the Float, its unit and
+// its attribute, codes of the reader's schema) or a date (year, month, day; 0 where not said).
+enum Obj {
+  Ent(Int),
+  Val(U64, U8, U8),
+  When(I32, U8, U8),
+}
+
+// A fact: who or what, a relation, whom or what, and whether it is denied or only said to be possible. All of it is its
+// identity: the same fact read twice is one fact.
+struct Gate {
+  s: Int,
+  rel: U16,
+  o: Obj,
+  neg: Bool,
+  hedged: Bool,
+}
+
+// Where a fact was first read: its source (by number among the program's sources) and the offset of its sentence in the
+// text of that source.
+struct Where {
+  source: Int,
+  at: Int,
+}
+
+// A source the program read: the SHA-1 of its text (what a reader of the source checks first) and the bytes of its text.
+struct Source {
+  sha1: Bytes,
+  bytes: Int,
+}
+
+struct Program {
+  names: List<Named>,
+  ids: Map<Named, Int>,
+  facts: Map<Gate, Where>,
+  sources: List<Source>,
+  text_bytes: Int,   // the bytes of text read, every source together
+  parts: Int,        // the parts the text was read in
+  read: Int,         // the facts the reader gave, repeats included
+  let_go: Int,       // the facts let go: past the memory's bound while reading, or past the file's budget when written
+  previous: Bytes,   // the digest of the version this one replaced: 32 zero bytes for the first
+}
+
+def Program.empty() -> Program {
+  var zero: Bytes = [];
+  for i in 0 .. 32 {
+    zero.append(0);
+  }
+  return Program(names: [], ids: map(), facts: map(), sources: [], text_bytes: 0, parts: 0, read: 0, let_go: 0, previous: zero);
+}
+
+// The number of a name, made when the program does not hold it yet.
+def Program.name_id(inout p: Program, n: Named) -> Int {
+  if (has(p.ids, n)) {
+    return p.ids[n];
+  }
+  let id = len(p.names);
+  p.names.append(n);
+  p.ids[n] = id;
+  return id;
+}
+
+// A fact the reader gave, read at `base` + its sentence's offset in `source`. A fact whose subject is not a name, or that
+// has no object, gives nothing. The first place a fact is read stays its place.
+def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
+  p.read += 1;
+  var s = -1;
+  match (r.s) {
+    Name(n, k) => {
+      s = p.name_id(Named(n, k));
+    }
+    _ => {
+      return;
+    }
+  }
+  var o = Ent(-1);
+  match (r.o) {
+    Name(n, k) => {
+      let id = p.name_id(Named(n, k));
+      o = Ent(id);
+    }
+    Value(v, unit, attr) => {
+      o = Val(float_bits(v), unit, attr);
+    }
+    Day(y, m, d) => {
+      o = When(y, m, d);
+    }
+    Nothing => {
+      return;
+    }
+  }
+  let g = Gate(s, r.rel, o, r.neg, r.hedged);
+  if (!has(p.facts, g)) {
+    p.facts[g] = Where(source, base + int(r.at));
+  }
+}
+
+// ---------------------------------------------------------------- the order facts are kept in
+// When memory or the file's budget does not hold every fact, the program keeps the ones that come first in an order fixed
+// by the facts alone (never by how often one was read: nothing is counted): first those that place something in the
+// geometry (src/engine/expand.conforma), then the other relations between two names, then values and dates; within each,
+// first a fact that shares a name with another fact (it joins what is there) before one that stands alone; then by the
+// fact's identity, a hash of its names and codes, so that the order does not depend on the order the text came in.
+
+// Whether a relation places its subject in a space when running the program (expand.conforma reads the same list).
+def places(rel: U16) -> Bool {
+  let name = relation_name(int(rel));
+  return name == "is_a" || name == "located_in" || name == "capital_of" || name == "part_of" || name == "born_in" ||
+         name == "died_in" || name == "lives_in" || name == "found_in";
+}
+
+// A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.
+def Program.identity(p: Program, g: Gate) -> U64 {
+  var h = hash.fnv1a(bytes(p.names[g.s].name));
+  h = hash.fnv1a_more(h, [match (p.names[g.s].kind) { true => u8(1), false => u8(0), }, u8(g.rel), u8(int(g.rel) >> 8)]);
+  match (g.o) {
+    Ent(id) => {
+      h = hash.fnv1a_more(h, bytes(p.names[id].name));
+      h = hash.fnv1a_more(h, [match (p.names[id].kind) { true => u8(3), false => u8(2), }]);
+    }
+    Val(bits, unit, attr) => {
+      h = hash.fnv1a_more(h, pack(bits));
+      h = hash.fnv1a_more(h, [u8(4), unit, attr]);
+    }
+    When(y, m, d) => {
+      h = hash.fnv1a_more(h, pack(y));
+      h = hash.fnv1a_more(h, [u8(5), m, d]);
+    }
+  }
+  return hash.fnv1a_more(h, [match (g.neg) { true => u8(7), false => u8(6), }, match (g.hedged) { true => u8(9), false => u8(8), }]);
+}
+
+struct Rank {
+  tier: Int,
+  alone: Int,
+  id: U64,
+  at: Int,
+}
+
+def rank_less(a: Rank, b: Rank) -> Bool {
+  if (a.tier != b.tier) {
+    return a.tier < b.tier;
+  }
+  if (a.alone != b.alone) {
+    return a.alone < b.alone;
+  }
+  if (a.id != b.id) {
+    return a.id < b.id;
+  }
+  return a.at < b.at;
+}
+
+// The program's facts in the order they are kept in.
+def Program.ranked(p: Program) -> List<Gate> {
+  var uses: List<Int> = [];
+  for i in 0 .. len(p.names) {
+    uses.append(0);
+  }
+  for g in keys(p.facts) {
+    uses[g.s] += 1;
+    match (g.o) {
+      Ent(id) => {
+        uses[id] += 1;
+      }
+      _ => {}
+    }
+  }
+  var gates: List<Gate> = [];
+  var ranks: List<Rank> = [];
+  for g in keys(p.facts) {
+    var tier = 2;
+    var alone = 1;
+    if (uses[g.s] > 1) {
+      alone = 0;
+    }
+    match (g.o) {
+      Ent(id) => {
+        tier = match (places(g.rel)) { true => 0, false => 1, };
+        if (uses[id] > 1) {
+          alone = 0;
+        }
+      }
+      _ => {}
+    }
+    ranks.append(Rank(tier, alone, p.identity(g), len(gates)));
+    gates.append(g);
+  }
+  list.sort_by(inout ranks, rank_less);
+  var out: List<Gate> = [];
+  for r in ranks {
+    out.append(gates[r.at]);
+  }
+  return out;
+}
+
+// The program with only the first `keep` facts of `order` (the others let go), and only the names they use, numbered anew.
+def Program.keeping(p: Program, order: List<Gate>, keep: Int) -> Program {
+  var q = Program(names: [], ids: map(), facts: map(), sources: p.sources, text_bytes: p.text_bytes, parts: p.parts, read: p.read,
+                  let_go: p.let_go + len(order) - min(keep, len(order)), previous: p.previous);
+  for i in 0 .. min(keep, len(order)) {
+    let g = order[i];
+    let s = q.name_id(p.names[g.s]);
+    var o = g.o;
+    match (g.o) {
+      Ent(id) => {
+        let mine = q.name_id(p.names[id]);
+        o = Ent(mine);
+      }
+      _ => {}
+    }
+    q.facts[Gate(s, g.rel, o, g.neg, g.hedged)] = p.facts[g];
+  }
+  return q;
+}
+
+// Memory stays bounded while reading: past twice `most` facts, the program keeps the first `most` in its order.
+def Program.bound(inout p: Program, most: Int) {
+  if (len(p.facts) > 2 * most) {
+    p = p.keeping(p.ranked(), most);
+  }
+}
+
+// The facts of `other` added to `p` (a fact both hold keeps its place in `p`), with its sources after `p`'s; a source both
+// read (the same SHA-1 and length) is one source.
+def Program.merge(inout p: Program, other: Program) {
+  var source_of: List<Int> = [];
+  for src in other.sources {
+    var found = -1;
+    for i in 0 .. len(p.sources) {
+      if (p.sources[i] == src) {
+        found = i;
+      }
+    }
+    if (found < 0) {
+      found = len(p.sources);
+      p.sources.append(src);
+      p.text_bytes += src.bytes;
+    }
+    source_of.append(found);
+  }
+  for g in keys(other.facts) {
+    let w = other.facts[g];
+    let s = p.name_id(other.names[g.s]);
+    var o = g.o;
+    match (g.o) {
+      Ent(id) => {
+        let mine = p.name_id(other.names[id]);
+        o = Ent(mine);
+      }
+      _ => {}
+    }
+    let mine = Gate(s, g.rel, o, g.neg, g.hedged);
+    if (!has(p.facts, mine)) {
+      p.facts[mine] = Where(source_of[w.source], w.at);
+    }
+  }
+  p.parts += other.parts;
+  p.read += other.read;
+  p.let_go += other.let_go;
+}
+
+// A fact as a line: "Marie Curie born_in Warsaw", "whale not is_a fish", "Paris has population 2100000".
+def Program.end_str(p: Program, o: Obj) -> String {
+  match (o) {
+    Ent(id) => {
+      return p.names[id].name;
+    }
+    Val(bits, unit, attr) => {
+      let v = float_from_bits(bits);
+      var out = match (v == floor(v) && abs(v) < 1e15) { true => str(int(v)), false => shortest(v), };
+      if (unit != 0) {
+        out = out + " " + unit_name(int(unit));
+      }
+      if (attr != 0) {
+        out = attribute_name(int(attr)) + " " + out;
+      }
+      return out;
+    }
+    When(y, m, d) => {
+      var out = str(y);
+      if (m != 0) {
+        out = out + "-" + pad2(int(m));
+        if (d != 0) {
+          out = out + "-" + pad2(int(d));
+        }
+      }
+      return out;
+    }
+  }
+}
+
+def pad2(n: Int) -> String {
+  return match (n < 10) { true => "0" + str(n), false => str(n), };
+}
+
+def Program.gate_str(p: Program, g: Gate) -> String {
+  var mid = relation_name(int(g.rel));
+  if (g.hedged) {
+    mid = "may " + mid;
+  }
+  if (g.neg) {
+    mid = "not " + mid;
+  }
+  return p.names[g.s].name + " " + mid + " " + p.end_str(g.o);
+}

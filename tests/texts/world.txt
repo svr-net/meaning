@@ -1,0 +1,7 @@
+Paris is the capital of France. Remarkably, the weather held. France is located in Europe. Lyon is located in France.
+Marie Curie was born in Warsaw in 1867. Warsaw is located in Poland. Poland is located in Europe.
+A dog is a mammal. A poodle is a dog. A mammal is an animal. Dogs are pets. A whale is not a fish.
+
+Springfield is located in Illinois. Springfield is located in Missouri. Illinois is located in the United States.
+Missouri is located in the United States. The population of Paris is 2,100,000. The population of Paris is 2,200,000.
+A shark is not a mammal. A shark is a dolphin. A dolphin is a mammal.
