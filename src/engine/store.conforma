@@ -1,0 +1,157 @@
+// The store: a directory that holds one program file per branch, <repo>/<branch>.meaning (file.conforma), and nothing else.
+// A branch's file is replaced whole: written beside it, forced to the device and renamed over it, so a reader sees one
+// version or the next. Each version names the digest of the one it replaced.
+
+import "std:hash";
+import "program.conforma";
+import "file.conforma";
+
+struct Store {
+  repo: String,
+  branch: String,
+  ratio: Int,     // a program file is at most this fraction of the text it read (1/ratio)
+  key: Bytes,     // the secret seed of the Ed25519 key versions are signed with: none, unsigned
+}
+
+// A branch's name: letters, digits, '.', '_' and '-', not starting with '.', at most 100 bytes.
+def valid_branch(name: String) -> Bool {
+  let b = bytes(name);
+  if (len(b) == 0 || len(b) > 100 || b[0] == 46) {
+    return false;
+  }
+  for c in b {
+    let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45;
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+def branch_path(repo: String, branch: String) -> String {
+  return repo + "/" + branch + ".meaning";
+}
+
+def Store.path(s: Store) -> String {
+  return branch_path(s.repo, s.branch);
+}
+
+// A file read whole, a mebibyte at a time. Only program files are read so: they are a thousandth of their text.
+def read_all(path: String) -> Result<Bytes, String> with io {
+  let f = try open(path);
+  var out: Bytes = [];
+  while (true) {
+    let chunk = try read(f, 1 << 20);
+    if (len(chunk) == 0) {
+      break;
+    }
+    for b in chunk {
+      out.append(b);
+    }
+  }
+  try close(f);
+  return Ok(out);
+}
+
+// Bytes written to `path` whole: beside it, forced to the device, renamed over it.
+def write_all(path: String, data: Bytes) -> Result<Unit, String> with io {
+  let part = path + ".part";
+  let out = try create(part);
+  try write(out, data);
+  try sync(out);
+  try close(out);
+  return rename_file(part, path);
+}
+
+// The branches: the names of the program files in the store, in the order of their bytes.
+def branches(repo: String) -> Result<List<String>, String> with io {
+  if (!is_dir(repo)) {
+    return Ok([]);
+  }
+  var out: List<String> = [];
+  for n in try list_dir(repo) {
+    let b = bytes(n);
+    if (len(b) > 8 && text(slice(b, len(b) - 8, len(b))) == ".meaning") {
+      out.append(text(slice(b, 0, len(b) - 8)));
+    }
+  }
+  return Ok(out);
+}
+
+// A program file decoded, with the error naming the file.
+def load_file(path: String) -> Result<Loaded, String> with io {
+  let data = try read_all(path);
+  match (decode(data)) {
+    Ok(l) => {
+      return Ok(l);
+    }
+    Err(e) => {
+      return Err(path + ": " + e);
+    }
+  }
+}
+
+// The branch's program as stored; None when the branch has no file yet.
+def Store.load(s: Store) -> Result<Option<Loaded>, String> with io {
+  if (!file_exists(s.path())) {
+    return Ok(None);
+  }
+  let l = try load_file(s.path());
+  return Ok(Some(l));
+}
+
+// The branch's program, or the empty one when it has none yet, and the digest a new version names as the one it replaces.
+struct Current {
+  program: Program,
+  digest: Bytes,
+}
+
+def Store.current(s: Store) -> Result<Current, String> with io {
+  match (try s.load()) {
+    Some(l) => {
+      return Ok(Current(l.program, l.digest));
+    }
+    None => {
+      let p = Program.empty();
+      return Ok(Current(p, p.previous));
+    }
+  }
+}
+
+// A new version of the branch: the program within its budget, after the version whose digest is `previous`, signed when
+// the store has a key, written whole. The program becomes the one the file holds (the facts let go are gone from it, and
+// counted); what is given back is the file.
+def Store.commit(s: Store, inout p: Program, previous: Bytes) -> Result<Bytes, String> with io {
+  if (!is_dir(s.repo)) {
+    try make_dir(s.repo);
+  }
+  p.previous = previous;
+  let reserve = match (len(s.key) > 0) { true => SIGNATURE_BYTES, false => 0, };
+  let f = fit(p, s.ratio, reserve);
+  if (f.keep >= 0) {
+    p = p.keeping(f.order, f.keep);
+  }
+  var file = f.file;
+  if (len(s.key) > 0) {
+    file = signed(file, s.key);
+  }
+  try write_all(s.path(), file);
+  return Ok(file);
+}
+
+// The digest of a file as written (its E record): what the next version names.
+def file_digest(file: Bytes) -> Bytes {
+  match (records(file)) {
+    Ok(rs) => {
+      for r in rs {
+        if (r.kind == "E") {
+          return r.payload;
+        }
+      }
+      return [];
+    }
+    Err(_) => {
+      return [];
+    }
+  }
+}

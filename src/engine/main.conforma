@@ -1,0 +1,445 @@
+// meaning: the meaning engine from a shell. A Conforma program, compiled ahead of time by `conforma build` into one native
+// executable; the prose reader it calls is C++ (src/prose.cpp, through src/bridge.cpp).
+//
+//   meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] [--ratio N] COMMAND [ARGS]
+//     --threads N        the threads parts are read on (default 8); a runtime option, so it comes first
+//     --repo DIR         the store (default $MEANING_REPO, else ./.meaning; made when first written)
+//     --branch NAME      the branch commands act on (default main): <DIR>/<NAME>.meaning
+//     --file FILE        a program file read in place of the branch (the commands that only read)
+//     --key FILE         sign each version written with the Ed25519 key whose seed FILE holds (as keygen writes it);
+//                        default $MEANING_KEY
+//     --trust KEYS       public keys (hexadecimal, separated by commas) that info reports as trusted; default $MEANING_TRUST
+//     --ratio N          a program file is at most 1/N of the text it read (default 1000), never under 4 KiB
+//
+//   Reading sources into the branch (nothing of their text is kept):
+//     put [FILE|-]       one source
+//     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]
+//                        sources streamed 64 KiB at a time, cut into parts of at most N bytes (65536), N parts read
+//                        together (64); at most N facts held in memory (131072; twice as many while reading); the branch written after each N bytes of
+//                        text (64 MiB) and at the end. With --rows each FILE is a datasets-server answer (FineWeb-Edu's
+//                        /rows or /filter), and its source the texts of its rows
+//   Reading the branch's program:
+//     info | verify | sources | facts [N] | entities [N] | findings [N]
+//     ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N]
+//   Branches:
+//     branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
+//   Keys:
+//     keygen [FILE]      a new Ed25519 key: its seed written to FILE (never over a file), or printed; its public key printed
+//     version
+
+import "std:hash";
+import "std:sign" as sign;
+import "std:text";
+import "program.conforma";
+import "file.conforma";
+import "ingest.conforma";
+import "expand.conforma";
+import "query.conforma";
+import "store.conforma";
+
+system { threads: 8 }
+
+
+struct Cli {
+  store: Store,
+  file: String,
+  trust: List<Bytes>,
+  rest: List<String>,    // the command and its arguments
+}
+
+def usage() -> String {
+  return "usage: meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] [--ratio N] COMMAND [ARGS]\n" +
+         "  put [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]\n" +
+         "  info | verify | sources | facts [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
+         "  impact NAME [HOPS] [--limit N] | branches | branch NAME [FROM] | delete-branch NAME | merge NAME\n" +
+         "  export [FILE] | import [FILE|-] | keygen [FILE] | version";
+}
+
+def env_or(name: String, otherwise: String) -> String with io {
+  match (env(name)) {
+    Some(v) => {
+      return v;
+    }
+    None => {
+      return otherwise;
+    }
+  }
+}
+
+def number(s: String, what: String) -> Result<Int, String> {
+  match (parse_int(s)) {
+    Some(n) => {
+      if (n > 0) {
+        return Ok(n);
+      }
+      return Err(what + " must be a positive number, not " + s);
+    }
+    None => {
+      return Err(what + " must be a positive number, not " + s);
+    }
+  }
+}
+
+def from_hex(s: String) -> Result<Bytes, String> {
+  let b = bytes(trim(s));
+  if (len(b) % 2 != 0) {
+    return Err("not hexadecimal: " + s);
+  }
+  var out: Bytes = [];
+  var i = 0;
+  while (i < len(b)) {
+    var v = 0;
+    for k in 0 .. 2 {
+      let c = int(b[i + k]);
+      var d = -1;
+      if (c >= 48 && c <= 57) {
+        d = c - 48;
+      } else if (c >= 97 && c <= 102) {
+        d = c - 87;
+      } else if (c >= 65 && c <= 70) {
+        d = c - 55;
+      }
+      if (d < 0) {
+        return Err("not hexadecimal: " + s);
+      }
+      v = v * 16 + d;
+    }
+    out.append(u8(v));
+    i += 2;
+  }
+  return Ok(out);
+}
+
+def read_key(path: String) -> Result<Bytes, String> with io {
+  let data = try read_all(path);
+  let seed = try from_hex(text(data));
+  if (len(seed) != 32) {
+    return Err(path + ": a key file holds a seed of 32 bytes in hexadecimal (as keygen writes it)");
+  }
+  return Ok(seed);
+}
+
+def parse_cli() -> Result<Cli, String> with io {
+  let a = args();
+  var repo = env_or("MEANING_REPO", ".meaning");
+  var branch = "main";
+  var file = "";
+  var key_path = env_or("MEANING_KEY", "");
+  var trust_list = env_or("MEANING_TRUST", "");
+  var ratio = 1000;
+  var i = 0;
+  while (i < len(a)) {
+    let f = a[i];
+    let has_value = i + 1 < len(a);
+    if (f == "--repo" && has_value) {
+      repo = a[i + 1];
+    } else if (f == "--branch" && has_value) {
+      branch = a[i + 1];
+    } else if (f == "--file" && has_value) {
+      file = a[i + 1];
+    } else if (f == "--key" && has_value) {
+      key_path = a[i + 1];
+    } else if (f == "--trust" && has_value) {
+      trust_list = a[i + 1];
+    } else if (f == "--ratio" && has_value) {
+      ratio = try number(a[i + 1], "--ratio");
+    } else {
+      break;
+    }
+    i += 2;
+  }
+  if (!valid_branch(branch)) {
+    return Err("not a branch name: " + branch + " (letters, digits, '.', '_' and '-', not starting with '.')");
+  }
+  var key: Bytes = [];
+  if (key_path != "") {
+    key = try read_key(key_path);
+  }
+  var trust: List<Bytes> = [];
+  for t in split(trust_list, ",") {
+    if (trim(t) != "") {
+      trust.append(try from_hex(t));
+    }
+  }
+  return Ok(Cli(Store(repo, branch, ratio, key), file, trust, slice(a, i, len(a))));
+}
+
+// The program the reading commands read: --file's, or the branch's.
+def Cli.loaded(c: Cli) -> Result<Loaded, String> with io {
+  if (c.file != "") {
+    return load_file(c.file);
+  }
+  match (try c.store.load()) {
+    Some(l) => {
+      return Ok(l);
+    }
+    None => {
+      return Err("branch " + c.store.branch + " has no program yet (" + c.store.path() + "): put or ingest a source first");
+    }
+  }
+}
+
+def Cli.file_bytes(c: Cli) -> Result<Int, String> with io {
+  return file_size(match (c.file != "") { true => c.file, false => c.store.path(), });
+}
+
+// The value after `flag` among `xs`, as a number, or `otherwise`; and `xs` without the two.
+struct Flagged {
+  value: Int,
+  rest: List<String>,
+}
+
+def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagged, String> {
+  var rest: List<String> = [];
+  var value = otherwise;
+  var i = 0;
+  while (i < len(xs)) {
+    if (xs[i] == flag && i + 1 < len(xs)) {
+      value = try number(xs[i + 1], flag);
+      i += 2;
+    } else {
+      rest.append(xs[i]);
+      i += 1;
+    }
+  }
+  return Ok(Flagged(value, rest));
+}
+
+// ---------------------------------------------------------------- reading sources
+
+def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io {
+  var o = Options.standard();
+  var commit_bytes = 64 << 20;
+  var inputs: List<String> = [];
+  var i = 0;
+  while (i < len(a)) {
+    let f = a[i];
+    let has_value = i + 1 < len(a);
+    if (f == "--rows") {
+      o.rows = true;
+      i += 1;
+    } else if (f == "--commit-bytes" && has_value) {
+      commit_bytes = try number(a[i + 1], f);
+      i += 2;
+    } else if (f == "--max-segment" && has_value) {
+      o.max_segment = max(256, try number(a[i + 1], f));
+      i += 2;
+    } else if (f == "--batch" && has_value) {
+      o.batch = try number(a[i + 1], f);
+      i += 2;
+    } else if (f == "--track-max" && has_value) {
+      o.track_max = try number(a[i + 1], f);
+      i += 2;
+    } else {
+      inputs.append(f);
+      i += 1;
+    }
+  }
+  if (len(inputs) == 0) {
+    inputs = ["-"];
+  }
+  let start = clock_ns();
+  let cur = try c.store.current();
+  var p = cur.program;
+  var previous = cur.digest;
+  var since = 0;
+  var read = 0;
+  var file: Bytes = [];
+  for path in inputs {
+    let q = try read_file(path, o);
+    print("read " + path + ": " + str(q.text_bytes) + " bytes, " + str(q.parts) + " parts, " + str(len(q.facts)) + " facts, sha1 " +
+          hex(q.sources[0].sha1));
+    p.merge(q);
+    p.bound(o.track_max);
+    since += q.text_bytes;
+    read += q.text_bytes;
+    if (since >= commit_bytes) {
+      file = try c.store.commit(inout p, previous);
+      previous = file_digest(file);
+      since = 0;
+    }
+  }
+  if (since > 0 || len(file) == 0) {
+    file = try c.store.commit(inout p, previous);
+  }
+  let ms = (clock_ns() - start) / 1000000;
+  print("wrote " + c.store.path() + ": " + str(len(file)) + " bytes for " + str(p.text_bytes) + " bytes of text (" + ratio_str(p.text_bytes, len(file)) +
+        "), " + str(len(p.facts)) + " facts, " + str(len(p.names)) + " names, " + str(p.let_go) + " let go; " + str(read) + " bytes read in " +
+        str(ms) + " ms");
+  return Ok();
+}
+
+// ---------------------------------------------------------------- branches
+
+def merge_into(c: Cli, other: Program) -> Result<Unit, String> with io {
+  let cur = try c.store.current();
+  var p = cur.program;
+  p.merge(other);
+  let file = try c.store.commit(inout p, cur.digest);
+  print("wrote " + c.store.path() + ": " + str(len(file)) + " bytes, " + str(len(p.facts)) + " facts, " + str(len(p.names)) + " names, " +
+        str(len(p.sources)) + " sources");
+  return Ok();
+}
+
+def keygen(a: List<String>) -> Result<Unit, String> with io {
+  let seed = random_bytes(32);
+  let public = sign.ed25519_public_key(seed);
+  if (len(a) > 0) {
+    if (file_exists(a[0])) {
+      return Err(a[0] + " exists: keygen never writes over a file");
+    }
+    let out = try create(a[0]);
+    try write(out, hex(seed) + "\n");
+    try sync(out);
+    try close(out);
+    print("public " + hex(public));
+  } else {
+    print("secret " + hex(seed));
+    print("public " + hex(public));
+  }
+  return Ok();
+}
+
+def read_input(path: String) -> Result<Bytes, String> with io {
+  if (path != "-") {
+    return read_all(path);
+  }
+  var out: Bytes = [];
+  let f = stdin();
+  while (true) {
+    let chunk = try read(f, 1 << 20);
+    if (len(chunk) == 0) {
+      break;
+    }
+    for b in chunk {
+      out.append(b);
+    }
+  }
+  return Ok(out);
+}
+
+// ---------------------------------------------------------------- the commands
+
+def run(c: Cli) -> Result<Unit, String> with io, actor_io {
+  if (len(c.rest) == 0) {
+    return Err(usage());
+  }
+  let cmd = c.rest[0];
+  let a = slice(c.rest, 1, len(c.rest));
+  if (cmd == "version") {
+    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", " + str(relation_count() - 1) + " relations");
+  } else if (cmd == "put") {
+    if (len(a) > 1) {
+      return Err("put takes one source: put [FILE|-] (ingest takes several)");
+    }
+    return ingest(c, a);
+  } else if (cmd == "ingest") {
+    return ingest(c, a);
+  } else if (cmd == "info") {
+    let l = try c.loaded();
+    print(info_text(l, try c.file_bytes(), c.trust));
+  } else if (cmd == "verify") {
+    let l = try c.loaded();
+    let size = try c.file_bytes();
+    if (size > budget_of(l.program.text_bytes, l.head.ratio)) {
+      return Err("the file is " + str(size) + " bytes, over its budget of " + str(budget_of(l.program.text_bytes, l.head.ratio)));
+    }
+    print("ok: " + str(size) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest));
+  } else if (cmd == "sources") {
+    let l = try c.loaded();
+    print(sources_text(l.program));
+  } else if (cmd == "facts") {
+    let l = try c.loaded();
+    let n = match (len(a) > 0) { true => try number(a[0], "facts"), false => 1 << 40, };
+    print(facts_text(l.program, n));
+  } else if (cmd == "entities") {
+    let l = try c.loaded();
+    let n = match (len(a) > 0) { true => try number(a[0], "entities"), false => 20, };
+    print(entities_text(l.program, n));
+  } else if (cmd == "findings") {
+    let l = try c.loaded();
+    let n = match (len(a) > 0) { true => try number(a[0], "findings"), false => 50, };
+    print(findings_text(l.program, n));
+  } else if (cmd == "ask") {
+    let f = try flag_number(a, "--limit", 20);
+    if (len(f.rest) != 1) {
+      return Err("ask NAME [--limit N]");
+    }
+    let l = try c.loaded();
+    print(try ask_text(l.program, f.rest[0], f.value));
+  } else if (cmd == "path") {
+    if (len(a) != 2) {
+      return Err("path A B");
+    }
+    let l = try c.loaded();
+    print(try path_text(l.program, a[0], a[1]));
+  } else if (cmd == "impact") {
+    let f = try flag_number(a, "--limit", 50);
+    if (len(f.rest) < 1 || len(f.rest) > 2) {
+      return Err("impact NAME [HOPS] [--limit N]");
+    }
+    let hops = match (len(f.rest) == 2) { true => try number(f.rest[1], "HOPS"), false => 2, };
+    let l = try c.loaded();
+    print(try impact_text(l.program, f.rest[0], hops, f.value));
+  } else if (cmd == "branches") {
+    for b in try branches(c.store.repo) {
+      print(match (b == c.store.branch) { true => "* ", false => "  ", } + b);
+    }
+  } else if (cmd == "branch") {
+    if (len(a) < 1 || len(a) > 2 || !valid_branch(a[0])) {
+      return Err("branch NAME [FROM]");
+    }
+    let to = branch_path(c.store.repo, a[0]);
+    if (file_exists(to)) {
+      return Err("branch " + a[0] + " exists");
+    }
+    let from = match (len(a) == 2) { true => a[1], false => c.store.branch, };
+    if (!valid_branch(from)) {
+      return Err("not a branch name: " + from);
+    }
+    let data = try read_all(branch_path(c.store.repo, from));
+    try write_all(to, data);
+    print("branch " + a[0] + " from " + from);
+  } else if (cmd == "delete-branch") {
+    if (len(a) != 1 || !valid_branch(a[0])) {
+      return Err("delete-branch NAME");
+    }
+    try remove_file(branch_path(c.store.repo, a[0]));
+    print("deleted " + a[0]);
+  } else if (cmd == "merge") {
+    if (len(a) != 1 || !valid_branch(a[0])) {
+      return Err("merge NAME");
+    }
+    let other = try load_file(branch_path(c.store.repo, a[0]));
+    return merge_into(c, other.program);
+  } else if (cmd == "export") {
+    let data = try read_all(match (c.file != "") { true => c.file, false => c.store.path(), });
+    if (len(a) > 0) {
+      try write_all(a[0], data);
+      print("wrote " + a[0] + ": " + str(len(data)) + " bytes");
+    } else {
+      try write(stdout(), data);
+    }
+  } else if (cmd == "import") {
+    let path = match (len(a) > 0) { true => a[0], false => "-", };
+    let data = try read_input(path);
+    match (decode(data)) {
+      Ok(l) => {
+        return merge_into(c, l.program);
+      }
+      Err(e) => {
+        return Err(path + ": " + e);
+      }
+    }
+  } else if (cmd == "keygen") {
+    return keygen(a);
+  } else {
+    return Err("no command " + cmd + "\n" + usage());
+  }
+  return Ok();
+}
+
+def main() -> Result<Unit, String> with io, actor_io {
+  let c = try parse_cli();
+  return run(c);
+}

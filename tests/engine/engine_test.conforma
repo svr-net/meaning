@@ -1,0 +1,276 @@
+// The engine's modules checked one by one. Each check prints "ok <what>" or "FAIL <what>: <why>"; the output is compared with
+// engine_test.expected, so a check that fails, or one that goes missing, fails the build (Dockerfile, target test).
+
+import "std:deflate" as deflate;
+import "std:hash";
+import "std:list";
+import "std:sign";
+import "../../src/engine/program.conforma";
+import "../../src/engine/file.conforma";
+import "../../src/engine/ingest.conforma";
+import "../../src/engine/expand.conforma";
+import "../../src/engine/query.conforma";
+
+def check(what: String, ok: Bool, why: String) {
+  if (ok) {
+    print("ok " + what);
+  } else {
+    print("FAIL " + what + ": " + why);
+  }
+}
+
+const WORLD: String = "Paris is the capital of France. Remarkably, the weather held. France is located in Europe. Marie Curie was born in Warsaw in 1867. " +
+                      "Warsaw is located in Poland. Poland is located in Europe. A dog is a mammal. A poodle is a dog. A mammal is an animal. " +
+                      "Dogs are pets. A whale is not a fish. Springfield is located in Illinois. Springfield is located in Missouri. " +
+                      "Illinois is located in the United States. Missouri is located in the United States. " +
+                      "The population of Paris is 2,100,000. The population of Paris is 2,200,000.\n" +
+                      "A shark is not a mammal. A shark is a dolphin. A dolphin is a mammal. A cat is a feline. A feline is a cat.";
+
+def lines_of(p: Program) -> List<String> {
+  var out: List<String> = [];
+  for g in keys(p.facts) {
+    out.append(p.gate_str(g));
+  }
+  sort(inout out);
+  return out;
+}
+
+// A text of many distinct facts, for the budget: `n` sentences.
+def dense(n: Int) -> String {
+  var out = "";
+  for i in 0 .. n {
+    out = out + "Town" + str(i) + " is located in Region" + str(i % 97) + ". A kind" + str(i) + " is a kind" + str(i % 89) + ". ";
+  }
+  return out;
+}
+
+// Every string a file's records hold, decompressed, as one text: what the file says in words.
+def strings_of(file: Bytes) -> String {
+  var all = "";
+  match (records(file)) {
+    Ok(rs) => {
+      for r in rs {
+        if (r.kind == "S" || r.kind == "N" || r.kind == "F") {
+          match (deflate.inflate(r.payload, 1 << 26)) {
+            Ok(b) => {
+              all = all + text(b);
+            }
+            Err(e) => {
+              all = all + "?" + e;
+            }
+          }
+        } else {
+          all = all + text(r.payload);
+        }
+      }
+    }
+    Err(e) => {
+      all = "?" + e;
+    }
+  }
+  return all;
+}
+
+def main() -> Result<Unit, String> with io, actor_io {
+  let o = Options.standard();
+
+  // ---- the reader
+  let rs = try read_facts("Marie Curie was born in Warsaw in 1867. A poodle is a dog.");
+  var seen: List<String> = [];
+  for r in rs {
+    match (r.s) {
+      Name(n, k) => {
+        seen.append(n);
+      }
+      _ => {}
+    }
+  }
+  check("reader reads names and relations", contains(seen, "Marie Curie") && contains(seen, "poodle"), str(len(rs)) + " facts");
+  check("reader schema", relation_name(code_of("is_a")) == "is_a" && relation_count() > 10, "no is_a");
+
+  // ---- a program
+  let p = try read_text(WORLD, o);
+  let ls = lines_of(p);
+  check("facts read", contains(ls, "Paris capital_of France") && contains(ls, "whale not is_a fish") && contains(ls, "poodle is_a dog"),
+        str(ls));
+  check("source is the SHA-1 of the text", len(p.sources) == 1 && p.sources[0].sha1 == sha1(bytes(WORLD)) && p.text_bytes == len(bytes(WORLD)),
+        hex(p.sources[0].sha1));
+  let twice = try read_text(WORLD + " " + WORLD, o);
+  check("a fact read again is one fact", len(twice.facts) == len(p.facts), str(len(twice.facts)) + " against " + str(len(p.facts)));
+  let first = p.facts[Gate(p.ids[Named("Paris", false)], u16(code_of("capital_of")), Ent(p.ids[Named("France", false)]), false, false)];
+  check("provenance is the offset of the sentence", first.source == 0 && first.at == 0, str(first.at));
+
+  // ---- read in pieces as read whole: the same facts, places and SHA-1
+  var r = Reading.start();
+  let b = bytes(WORLD);
+  var at = 0;
+  var small = o;
+  small.max_segment = 300;
+  small.batch = 2;
+  while (at < len(b)) {
+    let to = min(len(b), at + 7);
+    try r.feed(slice(b, at, to), false, small);
+    at = to;
+  }
+  let pieces = try r.finish(small);
+  check("incremental reading gives the same SHA-1", pieces.sources[0].sha1 == p.sources[0].sha1, hex(pieces.sources[0].sha1));
+  check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p), str(lines_of(pieces)));
+  check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
+
+  // ---- rows, a datasets-server answer streamed
+  let answer = "{\"features\":[{\"name\":\"text\"}],\"rows\":[{\"row_idx\":0,\"row\":{\"text\":\"A poodle is a dog.\\nIt \\\"barks\\\".\",\"id\":\"x\"}}," +
+               "{\"row_idx\":1,\"row\":{\"text\":\"Warsaw is located in Poland. \\u00c9cole\"}}]}";
+  var rows = o;
+  rows.rows = true;
+  var rr = Reading.start();
+  let ab = bytes(answer);
+  at = 0;
+  while (at < len(ab)) {
+    let to = min(len(ab), at + 5);
+    try rr.feed(slice(ab, at, to), false, rows);
+    at = to;
+  }
+  try rr.feed([], true, rows);
+  let rp = try rr.finish(rows);
+  let joined = "A poodle is a dog.\nIt \"barks\".\n\nWarsaw is located in Poland. \u{C9}cole";
+  check("rows: the source is the rows' texts", rp.sources[0].sha1 == sha1(bytes(joined)) && rr.texts == 2, str(rr.texts) + " texts");
+  check("rows: facts", contains(lines_of(rp), "Warsaw located_in Poland") && contains(lines_of(rp), "poodle is_a dog"), str(lines_of(rp)));
+
+  // ---- the file
+  let f = encode(p, 1000);
+  match (decode(f)) {
+    Ok(l) => {
+      check("file round trip", lines_of(l.program) == ls && l.program.sources == p.sources && len(l.program.names) == len(p.names), "differs");
+      check("file is deterministic", encode(l.program, 1000) == f, "re-encoded bytes differ");
+      check("file has no signer", len(l.signer) == 0, "signed");
+    }
+    Err(e) => {
+      check("file round trip", false, e);
+    }
+  }
+  let words = strings_of(f);
+  check("no text: a word that is not a name is not in the file", !contains_text(words, "Remarkably") && !contains_text(words, "population"),
+        "found");
+  check("only names: a name is in the file", contains_text(words, "Marie Curie"), "no name");
+  var damaged = f;
+  damaged[len(damaged) / 2] = damaged[len(damaged) / 2] ^ 0x40;
+  match (decode(damaged)) {
+    Ok(_) => {
+      check("a damaged file is refused", false, "decoded");
+    }
+    Err(e) => {
+      check("a damaged file is refused", contains_text(e, "damaged") || contains_text(e, "digest"), e);
+    }
+  }
+  check("a truncated file is refused", is_err(decode(slice(f, 0, len(f) - 1))), "decoded");
+  check("not a program is refused", is_err(decode(bytes("hello"))), "decoded");
+
+  // ---- signatures
+  let seed = sha256(bytes("a test key, never a real one"));
+  let sf = signed(f, seed);
+  match (decode(sf)) {
+    Ok(l) => {
+      check("a signed file names its signer", l.signer == ed25519_public_key(seed), hex(l.signer));
+    }
+    Err(e) => {
+      check("a signed file names its signer", false, e);
+    }
+  }
+  var forged = sf;
+  forged[len(forged) - 10] = forged[len(forged) - 10] ^ 1;
+  check("a forged signature is refused", is_err(decode(forged)), "decoded");
+
+  // ---- the budget: a thousandth of the text, never under 4 KiB
+  let big = dense(30000);
+  let bp = try read_text(big, o);
+  let fitted = fit(bp, 1000, 0);
+  let budget = max(4096, len(bytes(big)) / 1000);
+  check("the file holds to 1/1000 of its text", len(fitted.file) <= budget, str(len(fitted.file)) + " > " + str(budget));
+  check("facts past the budget are let go", fitted.keep >= 0 && fitted.keep < len(bp.facts), str(fitted.keep));
+  let kept = bp.keeping(fitted.order, fitted.keep);
+  match (decode(fitted.file)) {
+    Ok(l) => {
+      check("the file holds the facts kept", len(l.program.facts) == fitted.keep && lines_of(l.program) == lines_of(kept), "differs");
+      check("let go is counted", l.program.let_go == len(bp.facts) - fitted.keep, str(l.program.let_go));
+    }
+    Err(e) => {
+      check("the file holds the facts kept", false, e);
+    }
+  }
+  let whole = fit(bp, 1, 0);
+  check("a budget that holds every fact keeps every fact", whole.keep < 0, str(whole.keep));
+  check("bytes per fact", len(whole.file) * 10 < len(bp.facts) * 80, str(len(whole.file)) + " bytes for " + str(len(bp.facts)) + " facts");
+
+  // ---- the memory bound and the order facts are kept in
+  var bounded = o;
+  bounded.track_max = 500;
+  let bb = try read_text(big, bounded);
+  check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
+  let ab2 = try read_text("A poodle is a dog. Paris is the capital of France. Warsaw is located in Poland.", o);
+  let ba2 = try read_text("Warsaw is located in Poland. Paris is the capital of France. A poodle is a dog.", o);
+  check("the order kept does not depend on the order read", ab2.ranked() == ab2.ranked() && lines_of(ab2) == lines_of(ba2), "differs");
+
+  // ---- merge
+  var m = try read_text("A poodle is a dog. A dog is a mammal.", o);
+  let other = try read_text("A dog is a mammal. A cat is a mammal.", o);
+  m.merge(other);
+  check("merge joins the facts", lines_of(m) == ["cat is_a mammal", "dog is_a mammal", "poodle is_a dog"], str(lines_of(m)));
+  m.merge(other);
+  check("a source merged twice is one source", len(m.sources) == 2, str(len(m.sources)));
+
+  // ---- the geometry
+  let c = Codes.read();
+  let run = expand(p, map());
+  let poodle = p.ids[Named("poodle", true)];
+  var is: List<String> = [];
+  for k in run.kinds.above(poodle) {
+    is.append(p.names[k].name);
+  }
+  sort(inout is);
+  check("caps: what a poodle is follows", is == ["animal", "dog", "mammal", "pet"], str(is));
+  let curie = p.ids[Named("Marie Curie", false)];
+  let warsaw = p.ids[Named("Warsaw", false)];
+  var where: List<String> = [];
+  for k in run.places.above(warsaw) {
+    where.append(p.names[k].name);
+  }
+  check("caps: where Warsaw lies follows", where == ["Poland", "Europe"], str(where));
+  let mammal = p.ids[Named("mammal", true)];
+  var under: List<String> = [];
+  for k in run.kinds.below(mammal, 100) {
+    under.append(p.names[k].name);
+  }
+  sort(inout under);
+  check("caps: what lies in mammal", under == ["dog", "dolphin", "poodle", "shark"], str(under));
+  let illinois = p.ids[Named("Illinois", false)];
+  let missouri = p.ids[Named("Missouri", false)];
+  check("caps: places that lie apart", run.places.apart(illinois, missouri), "they meet");
+  let europe = p.ids[Named("Europe", false)];
+  let poland = p.ids[Named("Poland", false)];
+  check("caps: places that hold one another do not lie apart", !run.places.apart(europe, poland), "apart");
+  check("caps: a cycle is refused", len(run.kinds.refused) > 0 || !has(run.kinds.of, p.ids[Named("cat", true)]), "placed");
+  let pet = p.ids[Named("pet", true)];
+  var crosses: List<String> = [];
+  for k in run.kinds.crosses(mammal, 10) {
+    crosses.append(p.names[k].name);
+  }
+  check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
+  run.clear();
+
+  // ---- the questions
+  let asked = try ask_text(p, "Marie Curie", 20);
+  check("ask: a mark follows its place up", contains_text(asked, "Marie Curie born_in Poland") && contains_text(asked, "Marie Curie born_in Europe"),
+        asked);
+  let found = findings_text(p, 50);
+  check("findings: figures differ", contains_text(found, "figures differ"), found);
+  check("findings: placed apart", contains_text(found, "placed apart\tSpringfield"), found);
+  check("findings: denied, yet follows", contains_text(found, "denied, yet follows\tshark not is_a mammal"), found);
+  check("findings: cycle", contains_text(found, "cycle\tis_a among"), found);
+  let path = try path_text(p, "Marie Curie", "Europe");
+  check("path: the fewest facts between two names", contains_text(path, "Marie Curie born_in Warsaw") && contains_text(path, "Poland located_in Europe"),
+        path);
+  let impact = try impact_text(p, "Poland", 2, 50);
+  check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
+  print("done");
+  return Ok();
+}

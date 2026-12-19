@@ -1,0 +1,194 @@
+// Reading sources into a program, in bounded memory however large a source is. A source is read 64 KiB at a time; its text
+// is cut into parts of at most `max_segment` bytes, each ending where a line or a sentence ends when there is one; parts are
+// read by the prose reader `batch` at a time, on every thread of the machine (`par_collect`), and their facts added to the
+// program in the order of the text; the program keeps at most `track_max` facts in memory (Program.bound). Nothing of the
+// text is kept: a part is let go once read. The source is known by the SHA-1 of its text, worked out as it streams by.
+//
+// A datasets-server answer (`rows`: FineWeb-Edu's /rows or /filter) is read the same way; its source's text is the texts
+// of its rows, each after a blank line but the first.
+
+import "std:hash";
+import "std:list";
+import "program.conforma";
+
+struct Options {
+  rows: Bool,
+  max_segment: Int,   // the bytes of a part, at most
+  batch: Int,         // the parts read together
+  track_max: Int,     // the facts held in memory: past twice as many, the first this many are kept
+}
+
+def Options.standard() -> Options {
+  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 131072);
+}
+
+// A source being read.
+struct Reading {
+  prog: Program,          // what it gave so far: its facts, placed in source 0
+  sha: Sha1,              // the SHA-1 of its text so far
+  pending: Bytes,         // its text not cut into parts yet
+  base: Int,              // where `pending` starts in its text
+  parts: List<String>,    // parts cut, not read yet
+  bases: List<Int>,       // where each starts in its text
+  raw: Bytes,             // with rows: bytes of the answer not scanned yet
+  texts: Int,             // with rows: the rows read so far
+}
+
+def Reading.start() -> Reading {
+  return Reading(prog: Program.empty(), sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0);
+}
+
+// Where to end a part that starts at `from` and may run to `to` (not included): after the last line end in its second
+// half; else after the last ". "; else after the last space; else before a byte that starts a character.
+def cut_at(data: Bytes, from: Int, to: Int) -> Int {
+  let half = from + (to - from) / 2;
+  var k = to - 1;
+  while (k >= half) {
+    if (data[k] == 10) {
+      return k + 1;
+    }
+    k -= 1;
+  }
+  k = to - 1;
+  while (k > half) {
+    if (data[k] == 32 && data[k - 1] == 46) {
+      return k + 1;
+    }
+    k -= 1;
+  }
+  k = to - 1;
+  while (k >= half) {
+    if (data[k] == 32) {
+      return k + 1;
+    }
+    k -= 1;
+  }
+  k = to;
+  while (k > from + 1 && (data[k] & 0xc0) == 0x80) {
+    k -= 1;
+  }
+  return k;
+}
+
+// The parts of the pending text that are whole (all of it when `last`), cut and handed to `parts`.
+def Reading.cut(inout r: Reading, max_segment: Int, last: Bool) {
+  var at = 0;
+  let n = len(r.pending);
+  while (n - at > max_segment || (last && at < n)) {
+    var end = n;
+    if (n - at > max_segment) {
+      end = cut_at(r.pending, at, at + max_segment);
+    }
+    r.parts.append(text(slice(r.pending, at, end)));
+    r.bases.append(r.base + at);
+    at = end;
+  }
+  if (at > 0) {
+    r.pending = slice(r.pending, at, n);
+    r.base += at;
+  }
+}
+
+// The parts cut so far, read together and added in order.
+def Reading.read_parts(inout r: Reading, o: Options) -> Result<Unit, String> {
+  if (len(r.parts) == 0) {
+    return Ok();
+  }
+  let parts = r.parts;
+  let packed = par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(s));
+  for i in 0 .. len(packed) {
+    let facts: List<Read> = try unpack(packed[i]);
+    let base = r.bases[i];
+    for f in facts {
+      r.prog.add(f, 0, base);
+    }
+  }
+  r.prog.parts += len(r.parts);
+  r.parts = [];
+  r.bases = [];
+  r.prog.bound(o.track_max);
+  return Ok();
+}
+
+// Bytes of the source's text.
+def Reading.take(inout r: Reading, data: Bytes, o: Options) -> Result<Unit, String> {
+  r.sha.add(data);
+  for b in data {
+    r.pending.append(b);
+  }
+  r.cut(o.max_segment, false);
+  if (len(r.parts) >= o.batch) {
+    try r.read_parts(o);
+  }
+  return Ok();
+}
+
+// A piece of the source as it comes: its text, or with rows, bytes of the answer.
+def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
+  if (!o.rows) {
+    return r.take(data, o);
+  }
+  for b in data {
+    r.raw.append(b);
+  }
+  let got = try row_texts(r.raw, last);
+  for t in got.texts {
+    var piece: Bytes = [];
+    if (r.texts > 0) {
+      piece = [u8(10), u8(10)];
+    }
+    for b in bytes(t) {
+      piece.append(b);
+    }
+    try r.take(piece, o);
+    r.texts += 1;
+  }
+  r.raw = slice(r.raw, got.used, len(r.raw));
+  return Ok();
+}
+
+// The source read to its end: what it gave, as a program with the one source.
+def Reading.finish(inout r: Reading, o: Options) -> Result<Program, String> {
+  r.cut(o.max_segment, true);
+  try r.read_parts(o);
+  let sha1 = r.sha.finish();
+  r.prog.sources = [Source(sha1, r.sha.taken)];
+  r.prog.text_bytes = r.sha.taken;
+  return Ok(r.prog);
+}
+
+// A whole source in one string (a test, the page): what it gives.
+def read_text(source: String, o: Options) -> Result<Program, String> {
+  var r = Reading.start();
+  try r.feed(bytes(source), true, o);
+  return r.finish(o);
+}
+
+// A file (or the standard input, "-") read to its end, 64 KiB at a time.
+def read_file(path: String, o: Options) -> Result<Program, String> with io {
+  var f = stdin();
+  if (path != "-") {
+    f = try open(path);
+  }
+  var r = Reading.start();
+  while (true) {
+    let chunk = try read(f, 65536);
+    if (len(chunk) == 0) {
+      break;
+    }
+    try r.feed(chunk, false, o);
+  }
+  if (o.rows) {
+    try r.feed([], true, o);
+    if (len(r.raw) > 0) {
+      return Err(path + ": the answer ends inside a row's text");
+    }
+    if (r.texts == 0) {
+      return Err(path + ": no row with a text (not a datasets-server answer?)");
+    }
+  }
+  if (path != "-") {
+    try close(f);
+  }
+  return r.finish(o);
+}

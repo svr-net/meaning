@@ -1,0 +1,582 @@
+// A program on disk, in Conforma's own binary format: records of packed values (`pack`), each framed as Conforma frames the
+// records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
+// the format's number. No JSON and no text: names are the only strings, and they are the things' names.
+//
+//   file      "CFMEANING", the format (one byte), then the records
+//   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
+//   'H'       pack(Head): the ratio the file was held to, what was read (text bytes, parts, facts the reader gave, facts let
+//             go), how many names, facts and sources follow, and the digest of the version this one replaced
+//   'S'       deflate(pack(List<Source>)): each source's SHA-1 (20 bytes) and the bytes of its text
+//   'N'       deflate(pack(NameCols)): the names in the order of their bytes, each the bytes it shares with the one before,
+//             the bytes it adds, and whether it names a kind; a name's number is its place in this order
+//   'F'       deflate(pack(FactCols)): the facts ordered by relation, object and subject, as columns: the runs of one
+//             relation; per fact what its object is, the object (a name as the difference from the one before in its run),
+//             the subject (the difference from the one before where the object is the same), the flags (1 denied, 2 hedged),
+//             the source (the difference from the one before) and where in the source; the values and dates in order
+//   'E'       the SHA-256 of every byte before this record: the version's digest
+//   'K'       (when the version is signed) the signer's Ed25519 public key (32 bytes) and its signature of the digest (64)
+//
+// A program is written whole, beside its file and renamed over it, so a reader sees one version or the next. The file is at
+// most a thousandth of the text read (`ratio`), and never held under 4 KiB: when every fact does not fit, the facts that
+// come first in the program's order (program.conforma) are kept and the others let go.
+
+import "std:deflate" as deflate;
+import "std:hash" as hash;
+import "std:list" as list;
+import "std:sign" as sign;
+import "program.conforma";
+
+const MAGIC: String = "CFMEANING";
+const FORMAT = 1;
+const FLOOR = 4096;
+const SIGNATURE_BYTES = 102;   // a K record: kind, length, key and signature, CRC-32
+
+struct Head {
+  ratio: Int,
+  text_bytes: Int,
+  parts: Int,
+  read: Int,
+  let_go: Int,
+  names: Int,
+  facts: Int,
+  sources: Int,
+  previous: Bytes,
+}
+
+struct NameCols {
+  shared: List<Int>,
+  rest: List<String>,
+  kinds: Bytes,
+}
+
+struct FactCols {
+  runs: List<Int>,
+  kinds: Bytes,
+  objs: List<Int>,
+  subs: List<Int>,
+  flags: Bytes,
+  srcs: List<Int>,
+  ats: List<Int>,
+  vals: List<Float>,
+  units: Bytes,
+  attrs: Bytes,
+  years: List<Int>,
+  months: Bytes,
+  days: Bytes,
+}
+
+// ---------------------------------------------------------------- writing
+
+def put_varint(inout out: Bytes, v: Int) {
+  var x = u64(v);
+  while (x >= 0x80) {
+    out.append(u8(x | 0x80));
+    x = x >> 7;
+  }
+  out.append(u8(x));
+}
+
+def put_record(inout out: Bytes, kind: String, payload: Bytes) {
+  var frame: Bytes = bytes(kind);
+  put_varint(inout frame, len(payload));
+  var crc = hash.crc32_more(0, frame);
+  crc = hash.crc32_more(crc, payload);
+  for b in frame {
+    out.append(b);
+  }
+  for b in payload {
+    out.append(b);
+  }
+  out.append(u8(crc));
+  out.append(u8(crc >> 8));
+  out.append(u8(crc >> 16));
+  out.append(u8(crc >> 24));
+}
+
+def name_less(a: Named, b: Named) -> Bool {
+  if (a.name != b.name) {
+    return a.name < b.name;
+  }
+  return !a.kind && b.kind;
+}
+
+// The order of an object within a relation's run: names first, by number; then values, by their bits; then dates.
+struct Row {
+  rel: Int,
+  okind: Int,
+  okey: U64,
+  okey2: Int,
+  s: Int,
+  flags: Int,
+  at: Int,
+}
+
+def row_less(a: Row, b: Row) -> Bool {
+  if (a.rel != b.rel) {
+    return a.rel < b.rel;
+  }
+  if (a.okind != b.okind) {
+    return a.okind < b.okind;
+  }
+  if (a.okey != b.okey) {
+    return a.okey < b.okey;
+  }
+  if (a.okey2 != b.okey2) {
+    return a.okey2 < b.okey2;
+  }
+  if (a.s != b.s) {
+    return a.s < b.s;
+  }
+  return a.flags < b.flags;
+}
+
+def common_prefix(a: String, b: String) -> Int {
+  let x = bytes(a);
+  let y = bytes(b);
+  var n = 0;
+  while (n < len(x) && n < len(y) && x[n] == y[n]) {
+    n += 1;
+  }
+  return n;
+}
+
+// One DEFLATE stream of `data`, made a mebibyte at a time (each piece with the one before as its window), so that what
+// the compressor works with stays the size of a piece.
+def squeezed(data: Bytes) -> Bytes {
+  let piece = 1 << 20;
+  if (len(data) <= piece) {
+    return deflate.deflate(data);
+  }
+  var out: Bytes = [];
+  var window: Bytes = [];
+  var at = 0;
+  while (at < len(data)) {
+    let to = min(len(data), at + piece);
+    let part = slice(data, at, to);
+    for b in deflate.deflate_piece(window, part, to == len(data)) {
+      out.append(b);
+    }
+    window = part;
+    at = to;
+  }
+  return out;
+}
+
+// The bytes of a program as a file, holding every fact it has.
+def encode(p: Program, ratio: Int) -> Bytes {
+  // the names in the order of their bytes: a name's number in the file is its place there
+  var order: List<Int> = [];
+  for i in 0 .. len(p.names) {
+    order.append(i);
+  }
+  let names = p.names;
+  list.sort_by(inout order, fn(a: Int, b: Int) -> Bool => name_less(names[a], names[b]));
+  var renum: List<Int> = [];
+  for i in 0 .. len(p.names) {
+    renum.append(0);
+  }
+  var nc = NameCols(shared: [], rest: [], kinds: []);
+  var before = "";
+  for k in 0 .. len(order) {
+    let n = p.names[order[k]];
+    renum[order[k]] = k;
+    let shared = common_prefix(before, n.name);
+    nc.shared.append(shared);
+    nc.rest.append(text(slice(bytes(n.name), shared, len(bytes(n.name)))));
+    nc.kinds.append(match (n.kind) { true => u8(1), false => u8(0), });
+    before = n.name;
+  }
+
+  // the facts, ordered by relation, object and subject
+  var rows: List<Row> = [];
+  for g in keys(p.facts) {
+    let w = p.facts[g];
+    var okind = 0;
+    var okey: U64 = 0;
+    var okey2 = 0;
+    match (g.o) {
+      Ent(id) => {
+        okey = u64(renum[id]);
+      }
+      Val(bits, unit, attr) => {
+        okind = 1;
+        okey = bits;
+        okey2 = int(unit) * 256 + int(attr);
+      }
+      When(y, m, d) => {
+        okind = 2;
+        okey = u64(int(y) + 1000000000) * 10000 + u64(m) * 100 + u64(d);
+      }
+    }
+    let flags = match (g.neg) { true => 1, false => 0, } + match (g.hedged) { true => 2, false => 0, };
+    rows.append(Row(int(g.rel), okind, okey, okey2, renum[g.s], flags, len(rows)));
+  }
+  var gates: List<Gate> = [];
+  for g in keys(p.facts) {
+    gates.append(g);
+  }
+  list.sort_by(inout rows, row_less);
+
+  var fc = FactCols(runs: [], kinds: [], objs: [], subs: [], flags: [], srcs: [], ats: [], vals: [], units: [], attrs: [], years: [],
+                    months: [], days: []);
+  var run_rel = -1;
+  var run_n = 0;
+  var prev_obj = -1;
+  var prev_same = Row(-1, -1, 0, 0, -1, 0, -1);
+  var prev_src = 0;
+  for r in rows {
+    if (r.rel != run_rel) {
+      if (run_n > 0) {
+        fc.runs.append(run_rel);
+        fc.runs.append(run_n);
+      }
+      run_rel = r.rel;
+      run_n = 0;
+      prev_obj = -1;
+    }
+    run_n += 1;
+    fc.kinds.append(u8(r.okind));
+    let g = gates[r.at];
+    match (g.o) {
+      Ent(id) => {
+        let o = renum[id];
+        fc.objs.append(match (prev_obj < 0) { true => o, false => o - prev_obj, });
+        prev_obj = o;
+      }
+      Val(bits, unit, attr) => {
+        fc.vals.append(float_from_bits(bits));
+        fc.units.append(unit);
+        fc.attrs.append(attr);
+      }
+      When(y, m, d) => {
+        fc.years.append(int(y));
+        fc.months.append(m);
+        fc.days.append(d);
+      }
+    }
+    let same = prev_same.rel == r.rel && prev_same.okind == r.okind && prev_same.okey == r.okey && prev_same.okey2 == r.okey2;
+    fc.subs.append(match (same) { true => r.s - prev_same.s, false => r.s, });
+    fc.flags.append(u8(r.flags));
+    let w = p.facts[g];
+    fc.srcs.append(w.source - prev_src);
+    prev_src = w.source;
+    fc.ats.append(w.at);
+    prev_same = r;
+  }
+  if (run_n > 0) {
+    fc.runs.append(run_rel);
+    fc.runs.append(run_n);
+  }
+
+  var out: Bytes = bytes(MAGIC);
+  out.append(u8(FORMAT));
+  put_record(inout out, "H", pack(Head(ratio, p.text_bytes, p.parts, p.read, p.let_go, len(p.names), len(p.facts), len(p.sources),
+                                       p.previous)));
+  put_record(inout out, "S", squeezed(pack(p.sources)));
+  put_record(inout out, "N", squeezed(pack(nc)));
+  put_record(inout out, "F", squeezed(pack(fc)));
+  let digest = hash.sha256(out);
+  put_record(inout out, "E", digest);
+  return out;
+}
+
+// The file signed with the Ed25519 key whose secret seed is `seed` (32 bytes): a K record after its digest.
+def signed(file: Bytes, seed: Bytes) -> Bytes {
+  var out = file;
+  let digest = slice(file, len(file) - 36, len(file) - 4);
+  var payload = sign.ed25519_public_key(seed);
+  for b in sign.ed25519_sign(seed, digest) {
+    payload.append(b);
+  }
+  put_record(inout out, "K", payload);
+  return out;
+}
+
+// A program fitted to its budget: the bytes of its file, and which facts it holds: every one (`keep` < 0), or the first
+// `keep` of `order` (Program.keeping gives the program the file holds).
+struct Fitted {
+  file: Bytes,
+  order: List<Gate>,
+  keep: Int,
+}
+
+def budget_of(text_bytes: Int, ratio: Int) -> Int {
+  return max(FLOOR, text_bytes / max(1, ratio));
+}
+
+// The program as a file of at most a `ratio`th of the text it read: every fact when they fit; otherwise the most facts, in
+// the program's order, that fit (found by trying counts, each new count worked out from the bytes the last one took).
+// `reserve` bytes of the budget are kept for what follows the file (a signature: SIGNATURE_BYTES).
+def fit(p: Program, ratio: Int, reserve: Int) -> Fitted {
+  let budget = budget_of(p.text_bytes, ratio) - reserve;
+  // A fact takes a few bytes of the file (about 6 measured); when every fact could fit, try them all first.
+  var hi = len(p.facts);         // a count that does not fit (or, past the estimate, is not known to)
+  var hi_bytes = 6 * len(p.facts) + 64;
+  if (len(p.facts) * 3 <= budget) {
+    let whole = encode(p, ratio);
+    if (len(whole) <= budget) {
+      return Fitted(whole, [], -1);
+    }
+    hi_bytes = len(whole);
+  }
+  let order = p.ranked();
+  var lo = 0;                    // a count that fits
+  var lo_file = encode(p.keeping(order, 0), ratio);
+  var tries = 0;
+  while (hi - lo > max(1, lo / 256) && tries < 24) {
+    tries += 1;
+    // the bytes are about proportional to the facts: aim a little below the budget, inside (lo, hi)
+    var k = lo + int(float(hi - lo) * float(budget - len(lo_file)) / float(max(1, hi_bytes - len(lo_file))) * 0.995);
+    k = max(lo + 1, min(hi - 1, k));
+    let f = encode(p.keeping(order, k), ratio);
+    if (len(f) <= budget) {
+      lo = k;
+      lo_file = f;
+    } else {
+      hi = k;
+      hi_bytes = len(f);
+    }
+  }
+  return Fitted(lo_file, order, lo);
+}
+
+// ---------------------------------------------------------------- reading
+
+struct Cursor {
+  data: Bytes,
+  at: Int,
+}
+
+def Cursor.varint(inout c: Cursor) -> Result<Int, String> {
+  var v: U64 = 0;
+  var shift = 0;
+  while (true) {
+    if (c.at >= len(c.data)) {
+      return Err("the file ends inside a length (byte " + str(c.at) + ")");
+    }
+    let b = c.data[c.at];
+    c.at += 1;
+    if (shift > 56) {
+      return Err("a length that does not fit (byte " + str(c.at) + ")");
+    }
+    v = v | (u64(b & 0x7f) << shift);
+    if (b < 0x80) {
+      break;
+    }
+    shift += 7;
+  }
+  if (v > 0x7fffffffffffffff) {
+    return Err("a length that does not fit (byte " + str(c.at) + ")");
+  }
+  return Ok(int(v));
+}
+
+struct Record {
+  kind: String,
+  start: Int,
+  payload: Bytes,
+}
+
+// The records of a file, each checked against its CRC-32, after its header.
+def records(data: Bytes) -> Result<List<Record>, String> {
+  let head = bytes(MAGIC);
+  if (len(data) < len(head) + 1 || slice(data, 0, len(head)) != head) {
+    return Err("not a meaning program (no CFMEANING header)");
+  }
+  if (int(data[len(head)]) != FORMAT) {
+    return Err("format " + str(data[len(head)]) + " is not read by this build (it reads format " + str(FORMAT) + ")");
+  }
+  var c = Cursor(data, len(head) + 1);
+  var out: List<Record> = [];
+  while (c.at < len(data)) {
+    let start = c.at;
+    let kind = text(slice(data, c.at, c.at + 1));
+    c.at += 1;
+    let n = try c.varint();
+    if (n > len(data) - c.at || len(data) - c.at - n < 4) {
+      return Err("record " + kind + " at byte " + str(start) + " runs past the end of the file");
+    }
+    let payload = slice(data, c.at, c.at + n);
+    c.at += n;
+    var crc = hash.crc32_more(0, slice(data, start, c.at));
+    let stored = u32(data[c.at]) | (u32(data[c.at + 1]) << 8) | (u32(data[c.at + 2]) << 16) | (u32(data[c.at + 3]) << 24);
+    if (crc != stored) {
+      return Err("record " + kind + " at byte " + str(start) + " is damaged: its CRC-32 does not match");
+    }
+    c.at += 4;
+    out.append(Record(kind, start, payload));
+  }
+  return Ok(out);
+}
+
+def inflated(r: Record, data: Bytes) -> Result<Bytes, String> {
+  match (deflate.inflate(r.payload, 1100 * len(r.payload) + 4096)) {
+    Ok(b) => {
+      return Ok(b);
+    }
+    Err(e) => {
+      return Err("record " + r.kind + ": " + e);
+    }
+  }
+}
+
+// What a file holds: the program, the head it was written with, its digest and the public key of its signer (none when
+// it is not signed; a signature that does not hold is an error of the file).
+struct Loaded {
+  program: Program,
+  head: Head,
+  digest: Bytes,
+  signer: Bytes,
+}
+
+def decode(data: Bytes) -> Result<Loaded, String> {
+  let rs = try records(data);
+  let kinds = ["H", "S", "N", "F", "E", "K"];
+  if (len(rs) != 5 && len(rs) != 6) {
+    return Err("a program has 5 records (H, S, N, F, E), and a sixth (K) when signed; this file has " + str(len(rs)));
+  }
+  for i in 0 .. len(rs) {
+    if (rs[i].kind != kinds[i]) {
+      return Err("record " + str(i + 1) + " is " + rs[i].kind + ", not " + kinds[i]);
+    }
+  }
+  let digest = rs[4].payload;
+  if (hash.sha256(slice(data, 0, rs[4].start)) != digest) {
+    return Err("the digest does not match the file: it was changed after it was written");
+  }
+  var signer: Bytes = [];
+  if (len(rs) == 6) {
+    let k = rs[5].payload;
+    if (len(k) != 96 || !sign.ed25519_verify(slice(k, 0, 32), digest, slice(k, 32, 96))) {
+      return Err("the signature does not hold: the version is not the one its signer signed");
+    }
+    signer = slice(k, 0, 32);
+  }
+  let head: Head = try unpack(rs[0].payload);
+  let sources: List<Source> = try unpack(try inflated(rs[1], data));
+  let nc: NameCols = try unpack(try inflated(rs[2], data));
+  let fc: FactCols = try unpack(try inflated(rs[3], data));
+  if (len(head.previous) != 32) {
+    return Err("the head's previous digest is not 32 bytes");
+  }
+  for src in sources {
+    if (len(src.sha1) != 20 || src.bytes < 0) {
+      return Err("a source without a SHA-1 of 20 bytes");
+    }
+  }
+  if (len(sources) != head.sources) {
+    return Err("the head counts " + str(head.sources) + " sources; the file holds " + str(len(sources)));
+  }
+
+  var p = Program.empty();
+  p.previous = head.previous;
+  p.sources = sources;
+  p.text_bytes = head.text_bytes;
+  p.parts = head.parts;
+  p.read = head.read;
+  p.let_go = head.let_go;
+  if (len(nc.shared) != len(nc.rest) || len(nc.shared) != len(nc.kinds) || len(nc.shared) != head.names) {
+    return Err("the names' columns do not hold " + str(head.names) + " names");
+  }
+  var before: Bytes = [];
+  for k in 0 .. len(nc.shared) {
+    if (nc.shared[k] < 0 || nc.shared[k] > len(before) || nc.kinds[k] > 1) {
+      return Err("name " + str(k) + " is not written as a name");
+    }
+    var b = slice(before, 0, nc.shared[k]);
+    for x in bytes(nc.rest[k]) {
+      b.append(x);
+    }
+    let n = Named(text(b), nc.kinds[k] == 1);
+    if (k > 0 && !name_less(p.names[k - 1], n)) {
+      return Err("name " + str(k) + " is out of order or written twice");
+    }
+    p.names.append(n);
+    p.ids[n] = k;
+    before = b;
+  }
+
+  // the facts' columns
+  let total = head.facts;
+  if (len(fc.kinds) != total || len(fc.subs) != total || len(fc.flags) != total || len(fc.srcs) != total || len(fc.ats) != total ||
+      len(fc.runs) % 2 != 0 || len(fc.units) != len(fc.vals) || len(fc.attrs) != len(fc.vals) || len(fc.months) != len(fc.years) ||
+      len(fc.days) != len(fc.years)) {
+    return Err("the facts' columns do not hold " + str(total) + " facts");
+  }
+  var i = 0;
+  var oi = 0;
+  var vi = 0;
+  var di = 0;
+  var src = 0;
+  var prev_o = Ent(-1);
+  var prev_s = -1;
+  var prev_rel = -1;
+  var r = 0;
+  while (r < len(fc.runs)) {
+    let rel = fc.runs[r];
+    let n = fc.runs[r + 1];
+    r += 2;
+    if (rel <= 0 || rel >= relation_count() || rel <= prev_rel || n <= 0 || n > total - i) {
+      return Err("a run of relation " + str(rel) + " is not one the file can hold");
+    }
+    prev_rel = rel;
+    var prev_name = -1;
+    var first = true;
+    for j in 0 .. n {
+      var o = Ent(-1);
+      match (int(fc.kinds[i])) {
+        0 => {
+          if (oi >= len(fc.objs)) {
+            return Err("the objects' column ends early");
+          }
+          let id = match (prev_name < 0) { true => fc.objs[oi], false => prev_name + fc.objs[oi], };
+          oi += 1;
+          if (id < 0 || id >= len(p.names)) {
+            return Err("fact " + str(i) + " names an object that is not among the names");
+          }
+          prev_name = id;
+          o = Ent(id);
+        }
+        1 => {
+          if (vi >= len(fc.vals)) {
+            return Err("the values' column ends early");
+          }
+          o = Val(float_bits(fc.vals[vi]), fc.units[vi], fc.attrs[vi]);
+          vi += 1;
+        }
+        2 => {
+          if (di >= len(fc.years)) {
+            return Err("the dates' column ends early");
+          }
+          o = When(i32(fc.years[di]), fc.months[di], fc.days[di]);
+          di += 1;
+        }
+        _ => {
+          return Err("fact " + str(i) + " has an object of no kind");
+        }
+      }
+      let same = !first && o == prev_o;
+      let s = match (same) { true => prev_s + fc.subs[i], false => fc.subs[i], };
+      if (s < 0 || s >= len(p.names) || fc.flags[i] > 3) {
+        return Err("fact " + str(i) + " names a subject that is not among the names");
+      }
+      src += fc.srcs[i];
+      if (src < 0 || src >= len(sources) || fc.ats[i] < 0) {
+        return Err("fact " + str(i) + " is placed in no source");
+      }
+      let g = Gate(s, u16(rel), o, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
+      if (has(p.facts, g)) {
+        return Err("fact " + str(i) + " is written twice");
+      }
+      p.facts[g] = Where(src, fc.ats[i]);
+      prev_o = o;
+      prev_s = s;
+      first = false;
+      i += 1;
+    }
+  }
+  if (i != total || oi != len(fc.objs) || vi != len(fc.vals) || di != len(fc.years)) {
+    return Err("the facts' columns hold more than the head counts");
+  }
+  return Ok(Loaded(p, head, digest, signer));
+}
