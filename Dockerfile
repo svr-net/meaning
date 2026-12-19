@@ -3,7 +3,7 @@
 # Inputs are pinned: the Dockerfile frontend (above) and the base image by digest, and nothing is installed
 # from package mirrors, so a rebuild cannot pick up different upstream content. To upgrade one, change its tag and pin together.
 # (The optional FineWeb-Edu sample is not fetched here: it is downloaded once, outside the build, and passed in; see the fineweb stage.)
-FROM emscripten/emsdk:7.0.1@sha256:73aece2e0ab748487945ad117b79fc4d277e9f656e54fc800a9b1a0a6562715b AS toolchain
+FROM emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11 AS toolchain
 # This image already has make, g++, cmake and git, so nothing is installed from package mirrors.
 WORKDIR /app
 
