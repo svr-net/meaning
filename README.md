@@ -145,6 +145,24 @@ something, so the budget went on names said once. Against a program of every fac
 16,378,279 bytes), the 4.1 program holds 81-100% of the facts about each of 15 common names (water, dog, cancer, DNA, Paris
 and others; median 90%); a program of the same bytes in the 4.0 order held 51-89% (median 59%).
 
+Release 4.2: the trees from the reader's schema, the links Conforma's space keeps (`channels: grade`, `over`, `under`), the
+spheres put in 4,096 to a message (`insert_caps`) and the smallest search graph. Questions on the 10 GiB program, the native
+build on the same machine, each answer the same as 4.1's line for line:
+
+| Question | 4.1 | 4.2 | Memory (4.2) |
+|---|---:|---:|---:|
+| `ask water` | 42.6 s | 13.6 s | 542 MiB at most |
+| `ask dog` | 16.4 s | 8.2 s | 492 MiB at most |
+| `ask Paris` | 6.8 s | 6.0 s | 472 MiB at most |
+| `impact water` | 11.6 s | 5.8 s | 412 MiB at most |
+| `path dog animal` | 2.4-2.8 s | 2.6-3.4 s | 412 MiB at most |
+| `findings` | 2,858.5 s | 228.1 s | 774 MiB at most |
+
+4.1's `findings` ran for part of its time beside other runs on the same 4 processors. With the default search graph
+(`ef_construction` 200), stack samples of `ask water` were mostly the space building that graph for each sphere, which no
+question searches (56.3 s, one sphere a message); with the smallest graph and batches, mostly Conforma linking each sphere
+to the smallest spheres that hold it.
+
 ## Build and test
 
 Everything is built and tested through the Dockerfile (`git submodule update --init` first):
