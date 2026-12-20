@@ -1,16 +1,17 @@
 # meaning
 
-Text in, a thousandth of it out. The meaning engine reads text and keeps only what it means: the names of the things it names
-and the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence).
-No sentence, no word and no wording is kept. What it keeps is one program file per branch, at most a thousandth of the text it
-read; running the program expands it into what follows from it.
+Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
+the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
+sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no
+budget is enforced: 10 GiB of FineWeb-Edu gives a program of 1/668.7 of the text); running the program expands it into what
+follows from it, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.2.0, program format 1, built with Conforma 0.10.0.
+Release 4.3.0, program format 2 (format 1 is still read), built with Conforma 0.11.0.
 
 ## How it works
 
@@ -19,18 +20,21 @@ Release 4.2.0, program format 1, built with Conforma 0.10.0.
    cross from C++ to Conforma in Conforma's packed form and are read with `unpack`.
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
-   by. The facts held in memory follow the file's budget: as many as a thousandth of the text read so far could hold, at 8
-   bytes a fact, never fewer than 131,072 and never more than `--track-max` (8,388,608 by default, as much as the budget of 67 GB of text; the page holds at most
-   1,048,576, as its WebAssembly memory stops at 2 GiB). Past twice that, however long the source, the facts that come first
-   in a fixed order are kept.
+   by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (8,388,608
+   by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
+   fixed order are kept. That cap is the only reason a fact is let go. With a budget (`--ratio N`), the facts held follow
+   it instead: as many as 1/N of the text read so far could hold, at 8 bytes a fact, never fewer than 131,072.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
    fact was first read. A fact read again is the fact already held: nothing is counted.
 4. **Write.** The file is Conforma's binary format: a header, then records of packed values, each framed by a kind, a length
    and a CRC-32; the names and facts are columns compressed with DEFLATE; a SHA-256 digest ends it, and an Ed25519 signature
-   when a key is given. It is the smallest file that holds every fact read, and at most a thousandth of the text read (never
-   under 4 KiB): when every fact does not fit, the facts that come first in the program's order are kept, the rest let go
-   and counted. That order puts first the facts that add no name to the file (both their names are named by other facts),
-   so the budget goes to what is said about names rather than to names said once.
+   when a key is given. It holds every fact read, each with the byte offset of its sentence: no budget is enforced, so that
+   meaning and reasoning have all the text said. A budget can be asked for (`--ratio N`: at most 1/N of the text, never under
+   4 KiB). Then the offsets are made coarser first: the file stores the 2^g-byte window a sentence starts in (its grain g,
+   the least that fits, at most 12: 4 KiB, about a page), since an offset's low bits are a fifth of a file DEFLATE cannot
+   shrink. Only when every fact does not fit even so are the facts that come first in the program's order kept, the rest
+   let go and counted. That order puts first the facts that add no name to the file (both their names are named by other
+   facts), so a budget goes to what is said about names rather than to names said once.
 5. **Run.** Running a program places its names in a Conforma space of nested spheres
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
    code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
@@ -48,15 +52,15 @@ Release 4.2.0, program format 1, built with Conforma 0.10.0.
 | Record | Holds |
 |---|---|
 | `CFMEANING`, format | the header |
-| `H` | the ratio held to; the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest |
+| `H` | the ratio held to (0: no budget); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
 | `S` | each source: the SHA-1 of its text and its length |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
-| `F` | the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates |
+| `F` | the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
-whole. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
+whole. Files of format 1 (releases 4.0-4.2: varint columns, offsets to the byte) are read, and written again as format 2. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
 
 ## The executable
@@ -68,13 +72,16 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
                               or /filter) and its source the texts of its rows
   info | verify | sources | facts [N] | entities [N] | findings [N]
-  ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N]
+  ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   keygen [FILE] | version
 ```
 
 The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`), one `<branch>.meaning` per branch and nothing else.
-`--threads` is the threads parts are read on (default 8). Findings are: a fact stated and denied; a denial of what follows in
+`--threads` is the threads parts are read on (default 8). `space` gives the space a question about NAME runs in (every name
+without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, depth, radius, top
+layer of the search graph, and the spheres the space links it into), the names that hold nothing in each, and the search
+graph's links on each layer; the page draws it. Findings are: a fact stated and denied; a denial of what follows in
 the space; two figures or two dates for one thing; an individual placed in two places that lie apart; names on a cycle.
 
 ```
@@ -95,11 +102,13 @@ through `meaning.js`, which only moves strings and bytes across. A source is fed
 engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
-`"text"` values). Each branch's program file is kept in the browser's IndexedDB.
+`"text"` values). Each branch's program file is kept in the browser's IndexedDB. The page draws the space a question runs in
+(`space`): the spheres inside one another by the links Conforma's space keeps, and its search graph a band for each layer;
+clicking a sphere shows what holds it (`over`) and what it holds (`under`). It draws the example text when it loads.
 
 ## Measured
 
-Native build (`docker build --target tools`), a machine of 4 processors:
+Native build (`docker build --target tools`), a machine of 4 processors. Release 4.0, with the 1/1000 budget it enforced:
 
 | Text | Text bytes | Program bytes | Facts kept | Time | Peak memory |
 |---|---:|---:|---:|---:|---:|
@@ -108,7 +117,7 @@ Native build (`docker build --target tools`), a machine of 4 processors:
 | FineWeb-Edu samples (28 documents) | 536,134 | 1,228 | 54 | - | - |
 
 Reading 10 MiB of the dense text took 3.2 s on no extra thread and 2.3 s with `--threads 8`. Peak memory grows with the facts
-held, which follow the budget (at most twice `--track-max`), not with the text. Larger inputs (50 GB) were not run: not
+held (at most twice `--track-max`), not with the text. Larger inputs (50 GB) were not run: not
 verified.
 
 1 GiB of FineWeb-Edu (the first 225,303 documents of sample-10BT, 1,073,743,240 bytes of text as JSON lines, `--rows`), the
@@ -162,6 +171,39 @@ build on the same machine, each answer the same as 4.1's line for line:
 (`ef_construction` 200), stack samples of `ask water` were mostly the space building that graph for each sphere, which no
 question searches (56.3 s, one sphere a message); with the smallest graph and batches, mostly Conforma linking each sphere
 to the smallest spheres that hold it.
+
+Release 4.3: no budget unless one is asked for (`--ratio N`), so every fact read is kept; the facts held in memory are capped
+at 8,388,608 by the executable (a fact is let go only past twice that) and 1,048,576 by the page. The file is format 2: the
+columns of objects, subjects and offsets stored a byte plane at a time, and offsets made coarser (`grain`) only when a budget
+needs it. FineWeb-Edu as above, the same machine, built on Conforma 0.10.0:
+
+| Text | Program bytes | Facts kept | Names | Let go | Time | Memory |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 GiB, executable | 1,994,850 (1/538) | 183,677 | 157,639 | 0 | 51.5 s | 114 MiB at most |
+| 10 GiB, executable | 16,057,321 (1/668.7) | 1,576,916 | 1,003,531 | 0 | 513.3 s | 294 MiB reading, 730 MiB at most (writing) |
+| 10 GiB re-fit with `import --ratio 1000` | 10,737,406 (1/1000) | 1,366,254 | 689,089 | 210,662 | 74.7 s | 1,148 MiB at most |
+
+Every fact of the 10 GiB took 16,378,279 bytes in format 1 (4.1, `--ratio 1`) and takes 16,057,321 in format 2. Held to
+1/1000, 4.3 keeps 1,366,254 facts where 4.2 kept 1,184,744 in the same bytes, the offsets of provenance made coarser to a
+4 KiB window (grain 12) before any fact was let go. The page's engine was not run on the 10 GiB for 4.3: not verified; past
+1,048,576 different facts the page lets some go.
+
+Questions on the 10 GiB program of every fact (1,576,916 facts, 1,003,531 names; 4.2's held 1,184,744 and 502,608), built
+on Conforma 0.11.0, the same machine:
+
+| Question | 4.2 | 4.3 | Memory (4.3) |
+|---|---:|---:|---:|
+| `ask water` | 13.6 s | 12.2 s | 676 MiB at most |
+| `ask dog` | 8.2 s | 8.6 s | 606 MiB at most |
+| `ask Paris` | 6.0 s | 8.8 s | 583 MiB at most |
+| `impact water` | 5.8 s | 7.6 s | 583 MiB at most |
+| `path dog animal` | 2.6-3.4 s | 4.2 s | 583 MiB at most |
+| `findings` | 228.1 s | 162.5-181.6 s (three runs) | 955 MiB at most |
+
+The answers differ from 4.2's: the program holds a third more facts. Built on Conforma 0.10.0, `findings` on this program
+did its work and never exited: an actor of the space gave up its turn as a message came in and left it unrun (fixed in
+Conforma 0.11.0). The asks gave the same answers line for line on both; on 0.11.0, `ask water` took 9.6-11.0 s where it took
+16.4-17.8 s on 0.10.0 (three runs each, taking turns), a new sphere looking for what it holds from the sphere that holds it.
 
 ## Build and test
 

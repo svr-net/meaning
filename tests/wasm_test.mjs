@@ -12,7 +12,7 @@ const check = (what, ok, why = '') => { console.log((ok ? 'ok ' : 'FAIL ') + wha
 const has = (what, text, part) => check(what, text.includes(part), JSON.stringify(text));
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', meaning.version(), 'meaning 4.2.0');
+has('version', meaning.version(), 'meaning 4.3.0');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
@@ -36,6 +36,8 @@ has('facts', meaning.facts('main'), 'poodle is_a dog');
 check('facts: no text', !meaning.facts('main').includes('Remarkably'));
 has('ask: follows', meaning.ask('main', 'Marie Curie'), 'Marie Curie born_in Poland');
 has('ask: is', meaning.ask('main', 'poodle'), 'is         dog');
+has('space: the spheres of a question', meaning.space('main', 'Poland'), '\tPoland\t');
+has('space: every name, and the layers', meaning.space('main'), '\nlayers\t');
 has('path', meaning.path('main', 'Marie Curie', 'Europe'), 'Poland located_in Europe');
 has('impact', meaning.impact('main', 'Poland'), 'Warsaw');
 has('findings', meaning.findings('main'), 'placed apart');

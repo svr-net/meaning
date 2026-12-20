@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Meaning: text in, a thousandth of it out</title>
-<meta name="description" content="The meaning engine: a Conforma program that reads text, keeps only the names it names and the facts it states, in a file a thousandth of the text, and expands them into a space of caps when it runs.">
+<title>Meaning: text in, its meaning out</title>
+<meta name="description" content="The meaning engine: a Conforma program that reads text, keeps only the names it names and every fact it states between them, with where each was read, and expands them into a space of caps when it runs.">
 <style>
 :root{color-scheme:dark;--bg:#0a2540;--band:#0d2e4f;--deep:#071b30;--line:#21486f;--ink:#fff;--soft:#b9cde0;--sky:#8fd3ff;--pink:#ff5c8a;--gold:#ffd27a;--green:#7fe0a8;
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
@@ -52,6 +52,14 @@ details{margin:10px 0}summary{cursor:pointer;color:var(--sky)}
 .tag{display:inline-block;font:12px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:4px;color:var(--soft)}
 .tag.may{color:var(--gold);border-color:var(--gold)}.tag.not{color:var(--pink);border-color:var(--pink)}.tag.der{color:var(--green);border-color:var(--green)}
 footer{color:var(--soft);font-size:14px}
+/* the space */
+svg.space{width:100%;height:auto;background:var(--deep);border:1px solid var(--line);border-radius:6px;display:block}
+svg.space text{font:12px var(--sans);fill:var(--soft);pointer-events:none}svg.space text.big{fill:var(--ink)}
+svg.space .sph{fill:transparent;stroke-width:1.5;cursor:pointer}svg.space .sph:hover{stroke-width:3}
+svg.space .t1{stroke:var(--sky)}svg.space .t2{stroke:var(--gold)}svg.space .t3{stroke:var(--green)}svg.space .grp{stroke-dasharray:4 3}
+svg.space .sel{stroke:var(--pink);stroke-width:3.5}svg.space .up{fill:color-mix(in srgb,var(--pink) 16%,transparent)}svg.space .down{fill:color-mix(in srgb,var(--green) 20%,transparent)}
+svg.space .leaf{fill:var(--soft)}svg.space .edge{stroke:var(--line);stroke-width:1.2;fill:none}svg.space .edge.on{stroke:var(--pink);stroke-width:2.2}
+svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:pointer;fill:var(--deep);stroke-width:2}
 
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:0 32px;counter-reset:c}
 .steps>div{border-top:1px solid var(--line);padding:12px 0 14px 40px;position:relative;counter-increment:c}
@@ -60,11 +68,11 @@ footer{color:var(--soft);font-size:14px}
 </style></head>
 <body>
 <header class="top"><div class="bar"><a class="brand" href="#">Meaning <span class="ver" id="version">loading</span></a><span id="status"></span>
-<nav class="toc"><a href="#how">How it works</a><a href="#file">The file</a><a href="#run">Running it</a><a href="#try">Try it</a><a href="#measured">Measured</a></nav></div></header>
+<nav class="toc"><a href="#how">How it works</a><a href="#file">The file</a><a href="#run">Running it</a><a href="#try">Try it</a><a href="#space">The space</a><a href="#measured">Measured</a></nav></div></header>
 
 <section class="band"><div class="in">
-<h1>Text in, a thousandth of it out</h1>
-<p class="lede">The meaning engine reads text and keeps only what it means: the names of the things it names and the facts it states between them. No sentence, no word and no wording is kept. What it keeps is a program file at most a thousandth of the text it read, and running the program expands it again into what follows from it.</p>
+<h1>Text in, its meaning out</h1>
+<p class="lede">The meaning engine reads text and keeps only what it means: the names of the things it names and the facts it states between them. No sentence, no word and no wording is kept. It keeps every fact it reads, with where it read it, in one program file; running the program expands it into what follows from the facts, which is never stored.</p>
 <p class="sub">The engine is written in <a href="https://github.com/svr-net/conforma">Conforma</a>, a statically typed language compiled ahead of time to native code and to WebAssembly. This page runs the same Conforma program, compiled to WebAssembly, in your browser: nothing leaves it.</p>
 </div></section>
 
@@ -74,7 +82,7 @@ footer{color:var(--soft);font-size:14px}
 <div><b>Read</b><em>src/prose.cpp, through extern</em><p>The prose reader finds facts in sentences: a relation of a fixed schema (is_a, located_in, born_in, a quantity, a date...) between two ends, denied or hedged as the sentence says. It is C++, called from Conforma through an <code>extern</code> block; facts cross in Conforma's packed form.</p></div>
 <div><b>Stream</b><em>src/engine/ingest.conforma</em><p>A source is read 64 KiB at a time and cut into parts at line and sentence ends; parts are read on every thread (<code>par_collect</code>). The source is known by the SHA-1 of its text, worked out as it streams by. At most a fixed number of facts is held in memory, however long the source.</p></div>
 <div><b>Keep</b><em>src/engine/program.conforma</em><p>A program holds names (each an individual or a kind), facts between them, and where each fact was first read: its source's SHA-1 and the offset of its sentence. A fact read again is the fact already held: nothing is counted.</p></div>
-<div><b>Write</b><em>src/engine/file.conforma</em><p>The file is Conforma's binary format: packed records, each with a CRC-32, the columns compressed with DEFLATE, a SHA-256 digest, and an Ed25519 signature when a key is given. When every fact does not fit in a thousandth of the text, the facts that come first in a fixed order are kept and the rest let go, and counted.</p></div>
+<div><b>Write</b><em>src/engine/file.conforma</em><p>The file is Conforma's binary format: packed records, each with a CRC-32, the columns compressed with DEFLATE, a SHA-256 digest, and an Ed25519 signature when a key is given. Every fact read is kept: no size is enforced. A budget can be asked for (<code>--ratio N</code>, at most 1/N of the text); then the offsets of where facts were read are made coarser first, to a window of 4 KiB at most, and only then are facts let go, those first in a fixed order kept and the rest counted.</p></div>
 <div><b>Run</b><em>src/engine/expand.conforma</em><p>Running a program places its names in a Conforma space of nested spheres on the 15-sphere: what holds something is a sphere inside the spheres of what holds it, and the space links each sphere to the smallest that hold it. What follows is walked along those links: <code>over</code> gives every kind a thing is and every place it lies in.</p></div>
 </div>
 </div></section>
@@ -83,11 +91,11 @@ footer{color:var(--soft);font-size:14px}
 <h2>The file</h2>
 <p>One file per branch, <code>&lt;branch&gt;.meaning</code>, and nothing else in the store. It is written whole beside the old one and renamed over it, so a reader sees one version or the next; each version names the digest of the one it replaced.</p>
 <div class="tw"><table><thead><tr><th>Record</th><th>Holds</th></tr></thead><tbody>
-<tr><td><code>CFMEANING</code> + format</td><td>the header: the magic word and the format's number (1)</td></tr>
-<tr><td><code>H</code></td><td>the ratio held to, the bytes of text read, the parts, the facts read and let go, the counts that follow, the previous version's digest</td></tr>
+<tr><td><code>CFMEANING</code> + format</td><td>the header: the magic word and the format's number (2; files of format 1 are still read)</td></tr>
+<tr><td><code>H</code></td><td>the ratio asked for (0: none), how coarse the offsets are (the grain), the bytes of text read, the parts, the facts read and let go, the counts that follow, the previous version's digest</td></tr>
 <tr><td><code>S</code></td><td>each source: the SHA-1 of its text and its length</td></tr>
 <tr><td><code>N</code></td><td>the names in byte order, front-coded, each marked kind or individual</td></tr>
-<tr><td><code>F</code></td><td>the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates</td></tr>
+<tr><td><code>F</code></td><td>the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset (to the byte; to a window of 2<sup>grain</sup> bytes under a budget), values and dates; whole numbers stored as byte planes</td></tr>
 <tr><td><code>E</code></td><td>the SHA-256 of every byte before it</td></tr>
 <tr><td><code>K</code></td><td>(signed versions) the signer's Ed25519 public key and its signature of the digest</td></tr>
 </tbody></table></div>
@@ -116,31 +124,38 @@ Springfield is located in Illinois. Springfield is located in Missouri. Illinois
 <pre id="out" class="out" aria-live="polite"></pre>
 </div></section>
 
-<section class="band b2" id="measured"><div class="in">
-<h2>Measured</h2>
-<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors, and the last row with this page's engine under Node.js. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Not verified beyond these sizes: 50 GB has not been run.</p>
-<div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Facts kept</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
-<tr><td>synthetic, dense with distinct facts</td><td class="n">52,428,828</td><td class="n">52,411</td><td class="n">6,165</td><td class="n">8.0 s</td><td class="n">171 MB</td></tr>
-<tr><td>synthetic, tests/cli.sh</td><td class="n">9,980,298</td><td class="n">9,952</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
-<tr><td>FineWeb-Edu samples (28 documents)</td><td class="n">536,134</td><td class="n">1,228</td><td class="n">54</td><td class="n">-</td><td class="n">-</td></tr>
-<tr><td>FineWeb-Edu, 1 GiB (225,303 documents)</td><td class="n">1,073,743,240</td><td class="n">1,072,498</td><td class="n">115,420</td><td class="n">52.1 s</td><td class="n">114 MiB</td></tr>
-<tr><td>FineWeb-Edu, 10 GiB (2,247,425 documents)</td><td class="n">10,737,421,946</td><td class="n">10,737,250</td><td class="n">1,184,744</td><td class="n">564.4 s</td><td class="n">782 MiB (299 MiB reading)</td></tr>
-<tr><td>the same 10 GiB, this page's engine</td><td class="n">10,737,421,946</td><td class="n">the same file</td><td class="n">1,184,744</td><td class="n">1,098.5 s</td><td class="n">1,109 MiB</td></tr>
-</tbody></table></div>
-<p class="sub">The 10 GiB program keeps 1,184,744 of the 1,576,916 different facts read. Against a program of every fact read (16,378,279 bytes), it holds a median of 90% of the facts about each of 15 common names (water, dog, cancer, DNA, Paris and others; 81-100%). The page's engine took 1.2-1.9 s for each 16 MiB from the first to the last.</p>
-<p class="sub">Questions on the 10 GiB program, native build, each answer the same as release 4.1's line for line:</p>
-<div class="tw"><table><thead><tr><th>Question</th><th class="n">4.1</th><th class="n">4.2</th><th class="n">Peak memory (4.2)</th></tr></thead><tbody>
-<tr><td><code>ask water</code></td><td class="n">42.6 s</td><td class="n">13.6 s</td><td class="n">542 MiB</td></tr>
-<tr><td><code>ask dog</code></td><td class="n">16.4 s</td><td class="n">8.2 s</td><td class="n">492 MiB</td></tr>
-<tr><td><code>ask Paris</code></td><td class="n">6.8 s</td><td class="n">6.0 s</td><td class="n">472 MiB</td></tr>
-<tr><td><code>impact water</code></td><td class="n">11.6 s</td><td class="n">5.8 s</td><td class="n">412 MiB</td></tr>
-<tr><td><code>findings</code></td><td class="n">2,858.5 s</td><td class="n">228.1 s</td><td class="n">774 MiB</td></tr>
-</tbody></table></div>
-<p class="sub">4.2 walks containment along the links Conforma's space keeps (<code>over</code>, <code>under</code>) where 4.1 passed over every cap, puts the spheres in 4,096 to a message, and builds the smallest search graph, which nothing searches. 4.1's <code>findings</code> ran for part of its time beside other runs on the same 4 processors.</p>
-<p class="sub">A program is never held under 4 KiB, so a small text's program is larger than a thousandth of it. The facts held in memory follow the budget, a thousandth of the text read at 8 bytes a fact (at least 131,072; at most 1,048,576 on this page, whose memory stops at 2 GiB), not the text.</p>
+<section class="band b2" id="space"><div class="in">
+<h2>The space, drawn</h2>
+<p>Running a program builds a Conforma space: a sphere for each name that holds something, inside the spheres of what holds it, on the 15-sphere in 16 dimensions. Conforma keeps the space as an EC-HNSW index with a router channel for each grade. The spheres are its entries of grade 4. The space links each sphere to the smallest spheres that hold it (<code>meets</code>, inside), and over the spheres it keeps the layered search graph of HNSW. What a question finds is walked along those links: <code>over</code> up, <code>under</code> down.</p>
+<p class="sub">Left, the spheres inside one another, from the links the space keeps; right, its search graph, a band for each layer, the top layer first. Click a sphere in either: pink is what holds it (<code>over</code>), green what it holds (<code>under</code>). Where a sphere stands is a layout, not a projection of the 16 dimensions; which sphere lies inside which, and every link, is read from the space (<code>space</code> in src/engine/query.conforma). A name that holds nothing, such as a poodle, is no sphere: it is a dot in the spheres of what holds it.</p>
+<div><button id="draw-example">Draw the example</button><button id="draw-name">Draw the space of the name above</button><button id="draw-branch">Draw the whole branch above</button></div>
+<div class="cols"><figure><svg id="nest" class="space" viewBox="0 0 1000 540" role="img" aria-label="Spheres inside spheres"></svg><figcaption>Spheres inside spheres, by the links Conforma's space keeps.</figcaption></figure>
+<figure><svg id="graph" class="space" viewBox="0 0 1000 540" role="img" aria-label="The search graph by layer"></svg><figcaption>The search graph over the spheres, a band for each layer.</figcaption></figure></div>
+<p id="space-pick" class="live">Drawing the example...</p>
 </div></section>
 
-<footer class="band" style="padding-block:24px"><div class="in">Meaning <span id="version-foot"></span> <span id="build"></span> · a Conforma program in WebAssembly · one program file per branch · nothing leaves this browser · <a href="https://github.com/svr-net/meaning">source</a> · <a href="codemap.html" target="_blank" rel="noopener">code map</a> · <output id="selfcheck" hidden></output></div></footer>
+<section class="band" id="measured"><div class="in">
+<h2>Measured</h2>
+<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Release 4.3 keeps every fact read: no size is enforced. Not verified beyond these sizes: 50 GB has not been run.</p>
+<div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Facts kept</th><th class="n">Names</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
+<tr><td>FineWeb-Edu, 1 GiB (225,303 documents)</td><td class="n">1,073,743,240</td><td class="n">1,994,850 (1/538)</td><td class="n">183,677</td><td class="n">157,639</td><td class="n">51.5 s</td><td class="n">114 MiB</td></tr>
+<tr><td>FineWeb-Edu, 10 GiB (2,247,425 documents)</td><td class="n">10,737,421,946</td><td class="n">16,057,321 (1/668.7)</td><td class="n">1,576,916</td><td class="n">1,003,531</td><td class="n">513.3 s</td><td class="n">730 MiB (294 MiB reading)</td></tr>
+<tr><td>the same 10 GiB held to 1/1000 (<code>import --ratio 1000</code>)</td><td class="n">10,737,421,946</td><td class="n">10,737,406</td><td class="n">1,366,254</td><td class="n">689,089</td><td class="n">74.7 s</td><td class="n">1,148 MiB</td></tr>
+</tbody></table></div>
+<p class="sub">No fact was let go in the first two rows. Held to 1/1000, release 4.3 keeps 1,366,254 facts where 4.2 kept 1,184,744 in the same bytes: the offsets of provenance are made coarser, to a 4 KiB window, before any fact is let go. This page's engine was not run on the 10 GiB for 4.3: not verified. It holds at most 1,048,576 different facts in memory (a page's memory stops at 2 GiB) and lets facts go past that.</p>
+<p class="sub">Questions on the 10 GiB program of every fact, native build on Conforma 0.11.0. The answers differ from 4.2's, whose program held a quarter fewer facts:</p>
+<div class="tw"><table><thead><tr><th>Question</th><th class="n">4.2</th><th class="n">4.3</th><th class="n">Peak memory (4.3)</th></tr></thead><tbody>
+<tr><td><code>ask water</code></td><td class="n">13.6 s</td><td class="n">12.2 s</td><td class="n">676 MiB</td></tr>
+<tr><td><code>ask dog</code></td><td class="n">8.2 s</td><td class="n">8.6 s</td><td class="n">606 MiB</td></tr>
+<tr><td><code>ask Paris</code></td><td class="n">6.0 s</td><td class="n">8.8 s</td><td class="n">583 MiB</td></tr>
+<tr><td><code>impact water</code></td><td class="n">5.8 s</td><td class="n">7.6 s</td><td class="n">583 MiB</td></tr>
+<tr><td><code>path dog animal</code></td><td class="n">2.6-3.4 s</td><td class="n">4.2 s</td><td class="n">583 MiB</td></tr>
+<tr><td><code>findings</code></td><td class="n">228.1 s</td><td class="n">162.5-181.6 s</td><td class="n">955 MiB</td></tr>
+</tbody></table></div>
+<p class="sub">On Conforma 0.10.0, <code>findings</code> on this program did its work and never exited: an actor of the space gave up its turn as a message came in and left it unrun. Conforma 0.11.0 fixes it, and a new sphere there looks for what it holds from the sphere that holds it: <code>ask water</code> took 9.6-11.0 s on 0.11.0 and 16.4-17.8 s on 0.10.0, three runs each, taking turns, with the same answer.</p>
+</div></section>
+
+<footer class="band b2" style="padding-block:24px"><div class="in">Meaning <span id="version-foot"></span> <span id="build"></span> · a Conforma program in WebAssembly · one program file per branch · nothing leaves this browser · <a href="https://github.com/svr-net/meaning">source</a> · <a href="codemap.html" target="_blank" rel="noopener">code map</a> · <output id="selfcheck" hidden></output></div></footer>
 
 <script type="module">
 import { loadMeaning } from './meaning.js';
@@ -203,6 +218,119 @@ $('import-in').onchange = e => busy('import', async () => {
   if (f) { await meaning.importProgram(branch(), new Uint8Array(await f.arrayBuffer())); show(meaning.info(branch()), 'import ' + f.name); listBranches(); }
 });
 
+// The space a question runs in, drawn from the lines `space` gives: the spheres inside one another, by the links
+// Conforma's space keeps (meets, inside), and its search graph, a band for each layer.
+const NS = 'http://www.w3.org/2000/svg';
+const el = (parent, tag, attrs, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  parent.append(e);
+  return e;
+};
+function parseSpace(text) {
+  const sp = [], leaves = {}, links = {};
+  let placed = 0, layers = 0;
+  for (const line of text.split('\n')) {
+    const f = line.split('\t');
+    if (f[0] === 'sphere') sp[+f[1]] = { n: +f[1], tree: f[2], label: f[3], depth: +f[4], radius: +f[5], top: +f[6], inside: f[7] ? f[7].split(',').map(Number) : [], kids: [] };
+    else if (f[0] === 'name') (leaves[+f[1]] ||= []).push(f[2]);
+    else if (f[0] === 'links') (links[+f[1]] ||= {})[+f[2]] = f[3].split(',').map(Number);
+    else if (f[0] === 'spheres') placed = +f[1];
+    else if (f[0] === 'layers') layers = +f[1];
+  }
+  if (!sp.length) throw new Error(text.trim() || 'no sphere to draw');
+  const trees = [...new Set(sp.map(s => s.tree))];
+  for (const s of sp) { s.t = trees.indexOf(s.tree) + 1; if (s.inside.length) sp[s.inside[0]].kids.push(s.n); }
+  return { sp, leaves, links, placed, layers, trees };
+}
+// over: what holds a sphere, by the links up; under: what it holds, by the links down
+const overOf = (sp, n) => { const out = new Set(), todo = [...sp[n].inside]; while (todo.length) { const m = todo.pop(); if (!out.has(m)) { out.add(m); todo.push(...sp[m].inside); } } return out; };
+const underOf = (sp, n) => new Set(sp.filter(s => s.n !== n && overOf(sp, s.n).has(n)).map(s => s.n));
+let drawn = null;
+function drawSpace(text) {
+  const d = drawn = parseSpace(text), { sp, leaves, links } = d;
+  const nest = $('nest'), graph = $('graph');
+  nest.replaceChildren(); graph.replaceChildren();
+  // nesting: the spheres no link holds side by side, each sphere's own inside it, below its label: one a little low, more
+  // around a ring whose top is left to the label
+  const roots = sp.filter(s => !s.inside.length), pos = {}, order = [];
+  const W = 1000, H = 540, R0 = Math.min(H / 2 - 10, W / (2 * roots.length) - 10);
+  const place = (n, x, y, r) => {
+    pos[n] = { x, y, r }; order.push(n);
+    const kids = sp[n].kids, m = kids.length;
+    if (m === 1) { place(kids[0], x, y + 0.15 * r, 0.6 * r); return; }
+    const cy = y + 0.1 * r, ring = 0.5 * r, kr = Math.min(0.36 * r, ring * Math.sin(Math.PI / m) * 0.94);
+    kids.forEach((k, i) => { const a = -Math.PI / 2 + Math.PI / m + 2 * Math.PI * i / m; place(k, x + ring * Math.cos(a), cy + ring * Math.sin(a), kr); });
+  };
+  roots.forEach((s, i) => place(s.n, W * (i + 0.5) / roots.length, H / 2, R0));
+  const circles = {};
+  for (const n of order) {
+    const s = sp[n], p = pos[n];
+    const c = circles[n] = el(nest, 'circle', { cx: p.x, cy: p.y, r: p.r, class: 'sph t' + s.t + (s.label === 'group' ? ' grp' : '') });
+    el(c, 'title', {}, s.label + ' (' + s.tree + ')');
+    c.onclick = () => pick(n);
+    if (p.r > 14) el(nest, 'text', { x: p.x, y: p.y - p.r + Math.min(16, p.r * 0.42), 'text-anchor': 'middle', class: p.r > 60 ? 'big' : '' }, s.label === 'world' ? s.tree : s.label);
+    // the names in it that hold nothing: in the middle of a sphere that holds no sphere, else along its bottom
+    const ls = (leaves[n] || []).slice(0, Math.max(0, Math.floor(p.r / 14) - 1)), low = s.kids.length > 0;
+    ls.forEach((nm, i) => {
+      const y = low ? p.y + 0.86 * p.r - (ls.length - 1 - i) * 12 : p.y + 2 + i * 12, x = p.x - Math.min(30, p.r * 0.35);
+      el(nest, 'circle', { cx: x, cy: y - 3, r: 2.5, class: 'leaf' }); el(nest, 'text', { x: x + 6, y: y + 1 }, nm);
+    });
+  }
+  // the search graph: a band for each layer, the top first; a sphere stands at the same x on every layer it is on
+  const L = Math.max(1, ...sp.map(s => s.top + 1)), band = (H - 30) / L, xs = {};
+  order.forEach((n, i) => { xs[n] = 30 + (W - 60) * (order.length === 1 ? 0.5 : i / (order.length - 1)); });
+  const yOf = l => 20 + (L - 1 - l) * band + band * 0.62;
+  for (let l = L - 1; l >= 0; l--) el(graph, 'text', { x: 8, y: yOf(l) - band * 0.45 }, 'layer ' + l);
+  const edges = [];
+  for (const s of sp) for (const [l, ns] of Object.entries(links[s.n] || {})) for (const m of ns) {
+    if (m === s.n || xs[m] === undefined) continue;
+    const x1 = xs[s.n], x2 = xs[m], y = yOf(+l), h = Math.min(band * 0.5, 8 + Math.abs(x2 - x1) * 0.25);
+    edges.push({ a: s.n, b: m, e: el(graph, 'path', { d: `M${x1},${y} Q${(x1 + x2) / 2},${y - h} ${x2},${y}`, class: 'edge' }) });
+  }
+  const nodes = {};
+  for (const n of order) {
+    const s = sp[n];
+    if (s.top > 0) el(graph, 'line', { x1: xs[n], x2: xs[n], y1: yOf(s.top), y2: yOf(0), class: 'lane' });
+    nodes[n] = [];
+    for (let l = 0; l <= s.top; l++) {
+      const c = el(graph, 'circle', { cx: xs[n], cy: yOf(l), r: 6, class: 'node sph t' + s.t });
+      el(c, 'title', {}, (s.label === 'world' ? s.tree + ' world' : s.label) + ', layer ' + l);
+      c.onclick = () => pick(n);
+      nodes[n].push(c);
+    }
+  }
+  d.circles = circles; d.nodes = nodes; d.edges = edges;
+  const shown = d.placed > sp.length ? ` (the first ${sp.length} of ${d.placed})` : '';
+  $('space-pick').textContent = `${sp.length} spheres${shown} in ${d.trees.length} trees; the search graph has ${L} layer${L === 1 ? '' : 's'}. Click a sphere.`;
+}
+function pick(n) {
+  const d = drawn, { sp } = d, up = overOf(sp, n), down = underOf(sp, n);
+  const mark = (e, m) => {
+    e.classList.toggle('sel', m === n); e.classList.toggle('up', up.has(m)); e.classList.toggle('down', down.has(m));
+  };
+  for (const [m, c] of Object.entries(d.circles)) mark(c, +m);
+  for (const [m, cs] of Object.entries(d.nodes)) for (const c of cs) mark(c, +m);
+  for (const { a, b, e } of d.edges) e.classList.toggle('on', a === n || b === n);
+  const s = sp[n], nm = m => sp[m].label === 'world' ? sp[m].tree + ' world' : sp[m].label;
+  const list = set => [...set].map(nm).join(', ') || 'nothing';
+  const linked = Object.entries(d.links[n] || {}).map(([l, ns]) => 'layer ' + l + ': ' + ns.map(nm).join(', ')).join('; ');
+  $('space-pick').textContent = `${nm(n)} (${s.tree}, depth ${s.depth}, radius ${s.radius.toFixed(4)}, top layer ${s.top}). ` +
+    `Held by (over): ${list(up)}. Holds (under): ${list(down)}.` + ((d.leaves[n] || []).length ? ` Names in it that hold nothing: ${d.leaves[n].join(', ')}.` : '') +
+    (linked ? ` Search graph links: ${linked}.` : '');
+}
+const drawExample = async () => {
+  await meaning.put('space-example', $('text').defaultValue);
+  const text = meaning.space('space-example');
+  await meaning.deleteBranch('space-example');
+  drawSpace(text);
+  listBranches();
+};
+$('draw-example').onclick = () => busy('drawing', drawExample);
+$('draw-name').onclick = () => busy('drawing', async () => drawSpace(meaning.space(branch(), $('name').value.trim())));
+$('draw-branch').onclick = () => busy('drawing', async () => drawSpace(meaning.space(branch(), '')));
+
 // The page checks itself once loaded: the example put into a branch of its own, asked, and the answer must hold what follows.
 await busy('checking', async () => {
   await meaning.put('page-check', 'Marie Curie was born in Warsaw. Warsaw is located in Poland.');
@@ -211,5 +339,6 @@ await busy('checking', async () => {
   $('selfcheck').textContent = a.includes('Marie Curie born_in Poland') ? 'ok' : 'failed';
   listBranches();
 });
+await busy('drawing the example', drawExample);
 </script>
 </body></html>

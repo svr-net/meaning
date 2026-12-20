@@ -2,23 +2,36 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte), then the records
+//   file      "CFMEANING", the format (one byte: 2; files of format 1 are read too), then the records
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): the ratio the file was held to, what was read (text bytes, parts, facts the reader gave, facts let
-//             go), how many names, facts and sources follow, and the digest of the version this one replaced
+//             go), how many names, facts and sources follow, the digest of the version this one replaced, and the grain of
+//             the offsets (below; format 1 has no grain: its offsets are to the byte)
 //   'S'       deflate(pack(List<Source>)): each source's SHA-1 (20 bytes) and the bytes of its text
 //   'N'       deflate(pack(NameCols)): the names in the order of their bytes, each the bytes it shares with the one before,
 //             the bytes it adds, and whether it names a kind; a name's number is its place in this order
-//   'F'       deflate(pack(FactCols)): the facts ordered by relation, object and subject, as columns: the runs of one
-//             relation; per fact what its object is, the object (a name as the difference from the one before in its run),
-//             the subject (the difference from the one before where the object is the same), the flags (1 denied, 2 hedged),
-//             the source (the difference from the one before) and where in the source; the values and dates in order
+//   'F'       deflate(FactCols): the facts ordered by relation, object and subject, as columns: the runs of one relation;
+//             per fact what its object is, the object (a name as the difference from the one before in its run), the subject
+//             (the difference from the one before where the object is the same), the flags (1 denied, 2 hedged), the source
+//             (the difference from the one before) and where in the source; the values and dates in order. The objects, the
+//             subjects and the offsets are byte planes (format 1: varints, as `pack` writes a list of Int): the count, the
+//             width w (the bytes of the column's largest number), then w planes of one byte per number, the lowest byte
+//             first, so that DEFLATE sees each byte place of the numbers apart
 //   'E'       the SHA-256 of every byte before this record: the version's digest
 //   'K'       (when the version is signed) the signer's Ed25519 public key (32 bytes) and its signature of the digest (64)
 //
-// A program is written whole, beside its file and renamed over it, so a reader sees one version or the next. The file is at
-// most a thousandth of the text read (`ratio`), and never held under 4 KiB: when every fact does not fit, the facts that
-// come first in the program's order (program.conforma) are kept and the others let go.
+// A program is written whole, beside its file and renamed over it, so a reader sees one version or the next. It holds every
+// fact its program holds: no budget is enforced (`ratio` 0), so that what is kept is all the text said. A budget can be
+// asked for (`ratio` N: the file at most 1/N of the text read, never held under 4 KiB); then, when every fact does not
+// fit, the facts that come first in the program's order (program.conforma) are kept and the others let go.
+//
+// Where in its source a fact was read is the offset of its sentence: to the byte (grain 0), or, when a budget would
+// otherwise let facts go, the window of 2^grain bytes it starts in (the file stores offset >> grain, and a reader takes the
+// window's first byte). An offset's low bits carry no pattern DEFLATE can find, so each bit of grain saves about an eighth
+// of a byte a fact: the grain is the least that fits every fact, and at most MAX_GRAIN (4 KiB, about a page of text, where
+// a reader still finds the sentence by reading) when they do not all fit; at 10 GiB of text it holds about a fifth more
+// facts in the same bytes. A program keeps the grain of the file it was read from (Program.grain): a file is never more
+// precise than the offsets it was made from.
 
 import "std:deflate" as deflate;
 import "std:hash" as hash;
@@ -27,11 +40,26 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 1;
+const FORMAT = 2;
 const FLOOR = 4096;
+const MAX_GRAIN = 12;          // the coarsest offsets: the 4 KiB window a sentence starts in
 const SIGNATURE_BYTES = 102;   // a K record: kind, length, key and signature, CRC-32
 
 struct Head {
+  ratio: Int,
+  text_bytes: Int,
+  parts: Int,
+  read: Int,
+  let_go: Int,
+  names: Int,
+  facts: Int,
+  sources: Int,
+  previous: Bytes,
+  grain: Int,
+}
+
+// The head of a file of format 1: no grain (its offsets are to the byte).
+struct Head1 {
   ratio: Int,
   text_bytes: Int,
   parts: Int,
@@ -205,6 +233,28 @@ def put_floats(inout out: Bytes, xs: List<Float>) {
   }
 }
 
+// A column of numbers of at least 0 as byte planes: the count, the width (the bytes of the largest), then a plane of one
+// byte per number for each byte place, the lowest first.
+def put_planes(inout out: Bytes, xs: List<Int>) {
+  put_varint(inout out, len(xs));
+  var most = 0;
+  for x in xs {
+    most = max(most, x);
+  }
+  var width = 0;
+  while (most > 0) {
+    width += 1;
+    most = most >> 8;
+  }
+  out.append(u8(width));
+  for k in 0 .. width {
+    let shift = 8 * k;
+    for x in xs {
+      out.append(u8((x >> shift) & 0xff));
+    }
+  }
+}
+
 // pack(nc), item by item.
 def pack_names(nc: NameCols) -> Bytes {
   var out: Bytes = [];
@@ -214,16 +264,17 @@ def pack_names(nc: NameCols) -> Bytes {
   return out;
 }
 
-// pack(fc), item by item.
+// The facts' columns as format 2 writes them: as pack(fc) item by item, but the objects, subjects and offsets (each at
+// least 0: differences in a sorted order, or offsets) as byte planes.
 def pack_facts(fc: FactCols) -> Bytes {
   var out: Bytes = [];
   put_ints(inout out, fc.runs);
   put_raw(inout out, fc.kinds);
-  put_ints(inout out, fc.objs);
-  put_ints(inout out, fc.subs);
+  put_planes(inout out, fc.objs);
+  put_planes(inout out, fc.subs);
   put_raw(inout out, fc.flags);
   put_ints(inout out, fc.srcs);
-  put_ints(inout out, fc.ats);
+  put_planes(inout out, fc.ats);
   put_floats(inout out, fc.vals);
   put_raw(inout out, fc.units);
   put_raw(inout out, fc.attrs);
@@ -255,9 +306,9 @@ def squeezed(data: Bytes) -> Bytes {
   return out;
 }
 
-// The bytes of a program as a file, holding every fact and name it has.
+// The bytes of a program as a file, holding every fact and name it has, its offsets as precise as the program's.
 def encode(p: Program, ratio: Int) -> Bytes {
-  return encode_kept(p, [], -1, ratio);
+  return encode_kept(p, [], -1, ratio, p.grain);
 }
 
 // The fact's row in the file, its names numbered by `renum`.
@@ -286,8 +337,9 @@ def row_of(g: Gate, w: Where, renum: List<Int>) -> Row {
 }
 
 // The bytes of the file of `p.keeping(order, keep)` - the first `keep` facts of `order` and the names they use - made from
-// `p` itself, without that program; every fact and name of `p` when `keep` < 0.
-def encode_kept(p: Program, order: List<Gate>, keep: Int, ratio: Int) -> Bytes {
+// `p` itself, without that program; every fact and name of `p` when `keep` < 0. Its offsets are stored >> `grain` (at
+// least p.grain).
+def encode_kept(p: Program, order: List<Gate>, keep: Int, ratio: Int, grain: Int) -> Bytes {
   let every = keep < 0;
   let kept = match (every) { true => len(p.facts), false => min(keep, len(order)), };
   // the names the file holds, in the order of their bytes: a name's number in the file is its place there
@@ -384,7 +436,7 @@ def encode_kept(p: Program, order: List<Gate>, keep: Int, ratio: Int) -> Bytes {
     fc.flags.append(u8(r.flags));
     fc.srcs.append(r.src - prev_src);
     prev_src = r.src;
-    fc.ats.append(r.at);
+    fc.ats.append(r.at >> grain);
     prev_same = r;
   }
   if (run_n > 0) {
@@ -396,7 +448,7 @@ def encode_kept(p: Program, order: List<Gate>, keep: Int, ratio: Int) -> Bytes {
   let let_go = match (every) { true => p.let_go, false => p.let_go + len(order) - kept, };
   var out: Bytes = bytes(MAGIC);
   out.append(u8(FORMAT));
-  put_record(inout out, "H", pack(Head(ratio, p.text_bytes, p.parts, p.read, let_go, names, kept, len(p.sources), p.previous)));
+  put_record(inout out, "H", pack(Head(ratio, p.text_bytes, p.parts, p.read, let_go, names, kept, len(p.sources), p.previous, grain)));
   put_record(inout out, "S", squeezed(pack(p.sources)));
   put_record(inout out, "N", squeezed(pack_names(nc)));
   put_record(inout out, "F", squeezed(pack_facts(fc)));
@@ -417,43 +469,65 @@ def signed(file: Bytes, seed: Bytes) -> Bytes {
   return out;
 }
 
-// A program fitted to its budget: the bytes of its file, and which facts it holds: every one (`keep` < 0), or the first
-// `keep` of `order` (Program.keeping gives the program the file holds).
+// A program fitted to its budget: the bytes of its file, which facts it holds (every one, `keep` < 0, or the first `keep`
+// of `order`: Program.keeping gives the program the file holds), and the grain of its offsets.
 struct Fitted {
   file: Bytes,
   order: List<Gate>,
   keep: Int,
+  grain: Int,
 }
 
 def budget_of(text_bytes: Int, ratio: Int) -> Int {
   return max(FLOOR, text_bytes / max(1, ratio));
 }
 
-// The program as a file of at most a `ratio`th of the text it read: every fact when they fit; otherwise the most facts, in
-// the program's order, that fit (found by trying counts, each new count worked out from the bytes the last one took).
-// `reserve` bytes of the budget are kept for what follows the file (a signature: SIGNATURE_BYTES).
+// The program as a file: without a budget (`ratio` 0), every fact with its offsets as precise as the program's. With one, a
+// file of at most a `ratio`th of the text it read: every fact, with the least grain (from the program's
+// own, the program's grain tried first, up to MAX_GRAIN) that fits them; else, at MAX_GRAIN, the most facts, in the
+// program's order, that fit (found by trying counts, each new count worked out from the bytes the last one took).
+// Facts come before precision: an offset is made coarser before a fact is let go. `reserve` bytes of the budget are kept
+// for what follows the file (a signature: SIGNATURE_BYTES).
 def fit(p: Program, ratio: Int, reserve: Int) -> Fitted {
+  if (ratio <= 0) {
+    return Fitted(encode_kept(p, [], -1, 0, p.grain), [], -1, p.grain);
+  }
   let budget = budget_of(p.text_bytes, ratio) - reserve;
-  // A fact takes a few bytes of the file (about 6 measured); when every fact could fit, try them all first.
-  var hi = len(p.facts);         // a count that does not fit (or, past the estimate, is not known to)
-  var hi_bytes = 6 * len(p.facts) + 64;
-  if (len(p.facts) * 3 <= budget) {
-    let whole = encode(p, ratio);
-    if (len(whole) <= budget) {
-      return Fitted(whole, [], -1);
+  let coarsest = max(p.grain, MAX_GRAIN);
+  // every fact at the coarsest grain first: whether every fact can be kept, and the bytes of every fact for the counts
+  let coarse = encode_kept(p, [], -1, ratio, coarsest);
+  var hi = len(p.facts);         // a count that does not fit
+  var hi_bytes = len(coarse);
+  if (len(coarse) <= budget) {
+    if (p.grain == coarsest) {
+      return Fitted(coarse, [], -1, coarsest);
     }
-    hi_bytes = len(whole);
+    // the least grain that fits every fact: between one that does not (lo_g) and one that does (hi_g)
+    var lo_g = p.grain - 1;
+    var hi_g = coarsest;
+    var best = coarse;
+    while (hi_g - lo_g > 1) {
+      let mid = match (lo_g < p.grain) { true => p.grain, false => (lo_g + hi_g) / 2, };
+      let f = encode_kept(p, [], -1, ratio, mid);
+      if (len(f) <= budget) {
+        hi_g = mid;
+        best = f;
+      } else {
+        lo_g = mid;
+      }
+    }
+    return Fitted(best, [], -1, hi_g);
   }
   let order = p.ranked();
   var lo = 0;                    // a count that fits
-  var lo_file = encode_kept(p, order, 0, ratio);
+  var lo_file = encode_kept(p, order, 0, ratio, coarsest);
   var tries = 0;
   while (hi - lo > max(1, lo / 256) && tries < 24) {
     tries += 1;
     // the bytes are about proportional to the facts: aim a little below the budget, inside (lo, hi)
     var k = lo + int(float(hi - lo) * float(budget - len(lo_file)) / float(max(1, hi_bytes - len(lo_file))) * 0.995);
     k = max(lo + 1, min(hi - 1, k));
-    let f = encode_kept(p, order, k, ratio);
+    let f = encode_kept(p, order, k, ratio, coarsest);
     if (len(f) <= budget) {
       lo = k;
       lo_file = f;
@@ -462,7 +536,7 @@ def fit(p: Program, ratio: Int, reserve: Int) -> Fitted {
       hi_bytes = len(f);
     }
   }
-  return Fitted(lo_file, order, lo);
+  return Fitted(lo_file, order, lo, coarsest);
 }
 
 // ---------------------------------------------------------------- reading
@@ -576,6 +650,42 @@ def Cursor.floats(inout c: Cursor) -> Result<List<Float>, String> {
   return Ok(out);
 }
 
+// A column written by put_planes.
+def Cursor.planes(inout c: Cursor) -> Result<List<Int>, String> {
+  let n = try c.varint();
+  if (c.at >= len(c.data)) {
+    return Err("a column ends before its width");
+  }
+  let width = int(c.data[c.at]);
+  c.at += 1;
+  if (width > 7) {
+    return Err("a column's numbers are wider than 7 bytes");
+  }
+  if (width > 0 && n > (len(c.data) - c.at) / width) {
+    return Err("a column counts more items than it holds");
+  }
+  var out: List<Int> = [];
+  for i in 0 .. n {
+    out.append(0);
+  }
+  for k in 0 .. width {
+    let shift = 8 * k;
+    for i in 0 .. n {
+      out[i] = out[i] | (int(c.data[c.at + i]) << shift);
+    }
+    c.at += n;
+  }
+  return Ok(out);
+}
+
+// A column of numbers: byte planes (format 2) or varints (format 1).
+def Cursor.numbers(inout c: Cursor, planes: Bool) -> Result<List<Int>, String> {
+  if (planes) {
+    return c.planes();
+  }
+  return c.ints();
+}
+
 def Cursor.ended(c: Cursor, what: String) -> Result<Unit, String> {
   if (c.at != len(c.data)) {
     return Err(what + " holds more than its columns");
@@ -593,16 +703,17 @@ def read_name_cols(data: Bytes) -> Result<NameCols, String> {
   return Ok(NameCols(shared, rest, kinds));
 }
 
-// unpack(data) as FactCols, item by item.
-def read_fact_cols(data: Bytes) -> Result<FactCols, String> {
+// The facts' columns of a file of `format`: as pack_facts writes them (format 2), or as `pack` (format 1).
+def read_fact_cols(data: Bytes, format: Int) -> Result<FactCols, String> {
   var c = Cursor(data, 0);
+  let planes = format >= 2;
   let runs = try c.ints();
   let kinds = try c.raw();
-  let objs = try c.ints();
-  let subs = try c.ints();
+  let objs = try c.numbers(planes);
+  let subs = try c.numbers(planes);
   let flags = try c.raw();
   let srcs = try c.ints();
-  let ats = try c.ints();
+  let ats = try c.numbers(planes);
   let vals = try c.floats();
   let units = try c.raw();
   let attrs = try c.raw();
@@ -625,8 +736,9 @@ def records(data: Bytes) -> Result<List<Record>, String> {
   if (len(data) < len(head) + 1 || slice(data, 0, len(head)) != head) {
     return Err("not a meaning program (no CFMEANING header)");
   }
-  if (int(data[len(head)]) != FORMAT) {
-    return Err("format " + str(data[len(head)]) + " is not read by this build (it reads format " + str(FORMAT) + ")");
+  let format = int(data[len(head)]);
+  if (format < 1 || format > FORMAT) {
+    return Err("format " + str(format) + " is not read by this build (it reads formats 1 to " + str(FORMAT) + ")");
   }
   var c = Cursor(data, len(head) + 1);
   var out: List<Record> = [];
@@ -708,12 +820,22 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     }
     signer = slice(k, 0, 32);
   }
-  let head: Head = try unpack(rs[0].payload);
+  let format = int(data[len(bytes(MAGIC))]);
+  var head = Head(0, 0, 0, 0, 0, 0, 0, 0, [], 0);
+  if (format == 1) {
+    let h: Head1 = try unpack(rs[0].payload);
+    head = Head(h.ratio, h.text_bytes, h.parts, h.read, h.let_go, h.names, h.facts, h.sources, h.previous, 0);
+  } else {
+    head = try unpack(rs[0].payload);
+  }
   let sources: List<Source> = try unpack(try inflated(rs[1], data));
   let nc = try read_name_cols(try inflated(rs[2], data));
-  let fc = try read_fact_cols(try inflated(rs[3], data));
+  let fc = try read_fact_cols(try inflated(rs[3], data), format);
   if (len(head.previous) != 32) {
     return Err("the head's previous digest is not 32 bytes");
+  }
+  if (head.grain < 0 || head.grain > MAX_GRAIN) {
+    return Err("the head's grain " + str(head.grain) + " is not one a file holds (0 to " + str(MAX_GRAIN) + ")");
   }
   for src in sources {
     if (len(src.sha1) != 20 || src.bytes < 0) {
@@ -731,6 +853,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   p.parts = head.parts;
   p.read = head.read;
   p.let_go = head.let_go;
+  p.grain = head.grain;
   if (len(nc.shared) != len(nc.rest) || len(nc.shared) != len(nc.kinds) || len(nc.shared) != head.names) {
     return Err("the names' columns do not hold " + str(head.names) + " names");
   }
@@ -817,14 +940,14 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
         return Err("fact " + str(i) + " names a subject that is not among the names");
       }
       src += fc.srcs[i];
-      if (src < 0 || src >= len(sources) || fc.ats[i] < 0) {
+      if (src < 0 || src >= len(sources) || fc.ats[i] < 0 || fc.ats[i] > (9223372036854775807 >> head.grain)) {
         return Err("fact " + str(i) + " is placed in no source");
       }
       let g = Gate(s, u16(rel), o, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
       if (has(p.facts, g)) {
         return Err("fact " + str(i) + " is written twice");
       }
-      p.facts[g] = Where(src, fc.ats[i]);
+      p.facts[g] = Where(src, fc.ats[i] << head.grain);
       prev_o = o;
       prev_s = s;
       first = false;

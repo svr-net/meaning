@@ -81,7 +81,59 @@ def strings_of(file: Bytes) -> String {
   return all;
 }
 
-def main() -> Result<Unit, String> with io, actor_io {
+// The file of format 1 that holds what the format 2 file `f` (of grain 0) holds: its head without a grain, its facts'
+// columns as `pack` writes them, and its digest made anew.
+def format1_of(f: Bytes) -> Bytes {
+  var out: Bytes = bytes(MAGIC);
+  out.append(u8(1));
+  match (records(f)) {
+    Ok(rs) => {
+      for r in rs {
+        if (r.kind == "H") {
+          let read_head: Result<Head, String> = unpack(r.payload);
+          match (read_head) {
+            Ok(head) => {
+              put_record(inout out, "H", pack(Head1(head.ratio, head.text_bytes, head.parts, head.read, head.let_go, head.names, head.facts,
+                                                    head.sources, head.previous)));
+            }
+            Err(e) => {}
+          }
+        } else if (r.kind == "F") {
+          match (deflate.inflate(r.payload, 1 << 26)) {
+            Ok(b) => {
+              match (read_fact_cols(b, 2)) {
+                Ok(fc) => {
+                  put_record(inout out, "F", squeezed(pack(fc)));
+                }
+                Err(e) => {}
+              }
+            }
+            Err(e) => {}
+          }
+        } else if (r.kind == "E") {
+          let digest = sha256(out);
+          put_record(inout out, "E", digest);
+        } else {
+          put_record(inout out, r.kind, r.payload);
+        }
+      }
+    }
+    Err(e) => {}
+  }
+  return out;
+}
+
+// Each fact of `p` as a line with where it was read.
+def placed_lines(p: Program) -> List<String> {
+  var out: List<String> = [];
+  for g in keys(p.facts) {
+    out.append(p.gate_str(g) + "\t" + p.where_str(p.facts[g]));
+  }
+  sort(inout out);
+  return out;
+}
+
+def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let o = Options.standard();
 
   // ---- the reader
@@ -176,6 +228,20 @@ def main() -> Result<Unit, String> with io, actor_io {
   }
   check("a truncated file is refused", is_err(decode(slice(f, 0, len(f) - 1))), "decoded");
   check("not a program is refused", is_err(decode(bytes("hello"))), "decoded");
+  let old = format1_of(f);
+  match (decode(old)) {
+    Ok(l) => {
+      check("a file of format 1 is still read", old[len(bytes(MAGIC))] == 1 && placed_lines(l.program) == placed_lines(p) && l.program.grain == 0,
+            "differs");
+      check("a file of format 1 is written again as format 2", encode(l.program, 1000) == f, "differs");
+    }
+    Err(e) => {
+      check("a file of format 1 is still read", false, e);
+    }
+  }
+  var later = f;
+  later[len(bytes(MAGIC))] = u8(FORMAT + 1);
+  check("a later format is refused", is_err(decode(later)), "decoded");
 
   // ---- signatures
   let seed = sha256(bytes("a test key, never a real one"));
@@ -192,25 +258,39 @@ def main() -> Result<Unit, String> with io, actor_io {
   forged[len(forged) - 10] = forged[len(forged) - 10] ^ 1;
   check("a forged signature is refused", is_err(decode(forged)), "decoded");
 
-  // ---- the columns, written and read item by item as `pack` and `unpack` do
+  // ---- the columns, written and read item by item: the names as `pack` writes them; the facts as `pack` writes them in
+  // format 1, and in format 2 with the objects, subjects and offsets as byte planes
   let nc = NameCols(shared: [0, 3, 127, 128, 300000], rest: ["Paris", "\u{C9}cole", "", "x"], kinds: [u8(0), u8(1), u8(1)]);
-  let fc = FactCols(runs: [1, 5, 61, 2], kinds: [u8(0), u8(1), u8(2)], objs: [0, -1, 64, -65, 9223372036854775807, -9223372036854775807 - 1],
-                    subs: [], flags: [u8(3)], srcs: [0, -3], ats: [0, 1 << 40], vals: [0.0, -0.0, -2.5, 1e300], units: [u8(255)], attrs: [],
-                    years: [-44, 2024], months: [u8(12)], days: [u8(31)]);
-  check("the columns are written as pack writes them", pack_names(nc) == pack(nc) && pack_facts(fc) == pack(fc), "differs");
+  let fc1 = FactCols(runs: [1, 5, 61, 2], kinds: [u8(0), u8(1), u8(2)], objs: [0, -1, 64, -65, 9223372036854775807, -9223372036854775807 - 1],
+                     subs: [], flags: [u8(3)], srcs: [0, -3], ats: [0, 1 << 40], vals: [0.0, -0.0, -2.5, 1e300], units: [u8(255)], attrs: [],
+                     years: [-44, 2024], months: [u8(12)], days: [u8(31)]);
+  let fc2 = FactCols(runs: [1, 5, 61, 2], kinds: [u8(0), u8(1), u8(2)], objs: [0, 255, 256, 65535, 72057594037927935], subs: [], flags: [u8(3)],
+                     srcs: [0, -3], ats: [0, 1 << 40], vals: [0.0, -0.0, -2.5, 1e300], units: [u8(255)], attrs: [], years: [-44, 2024],
+                     months: [u8(12)], days: [u8(31)]);
+  check("the names' columns are written as pack writes them", pack_names(nc) == pack(nc), "differs");
   var cols_read = false;
   match (read_name_cols(pack(nc))) {
     Ok(n2) => {
-      match (read_fact_cols(pack(fc))) {
-        Ok(f2) => {
-          cols_read = n2 == nc && f2 == fc;
+      match (read_fact_cols(pack(fc1), 1)) {
+        Ok(f1) => {
+          match (read_fact_cols(pack_facts(fc2), 2)) {
+            Ok(f2) => {
+              cols_read = n2 == nc && f1 == fc1 && f2 == fc2;
+            }
+            Err(e) => {}
+          }
         }
         Err(e) => {}
       }
     }
     Err(e) => {}
   }
-  check("the columns are read as unpack reads them", cols_read && is_err(read_fact_cols(slice(pack(fc), 0, 20))), "differs");
+  check("the columns are read as they are written, in both formats",
+        cols_read && is_err(read_fact_cols(slice(pack(fc1), 0, 20), 1)) && is_err(read_fact_cols(slice(pack_facts(fc2), 0, 20), 2)), "differs");
+  var planes: Bytes = [];
+  put_planes(inout planes, [1, 2, 3, 258]);
+  check("a column of byte planes: the count, the width, the low bytes, then the high", planes == [u8(4), u8(2), u8(1), u8(2), u8(3), u8(2), u8(0), u8(0), u8(0), u8(1)],
+        str(planes));
 
   // ---- the budget: a thousandth of the text, never under 4 KiB
   let big = dense(30000);
@@ -229,9 +309,52 @@ def main() -> Result<Unit, String> with io, actor_io {
       check("the file holds the facts kept", false, e);
     }
   }
-  check("the file of the facts kept is made without their program", fitted.file == encode(kept, 1000), "differs");
+  check("the file of the facts kept is made without their program", fitted.file == encode_kept(kept, [], -1, 1000, fitted.grain), "differs");
   let whole = fit(bp, 1, 0);
   check("a budget that holds every fact keeps every fact", whole.keep < 0, str(whole.keep));
+  let free = fit(bp, 0, 0);
+  check("no budget: every fact kept, offsets to the byte", free.keep < 0 && free.grain == 0 && free.file == encode(bp, 0), str(free.keep));
+
+  // ---- the grain: offsets made coarser before a fact is let go
+  check("every fact fits: offsets to the byte", whole.grain == 0, str(whole.grain));
+  check("facts let go: offsets to the 4 KiB window first", fitted.grain == 12, str(fitted.grain));
+  match (decode(fitted.file)) {
+    Ok(l) => {
+      var exact: Map<String, Int> = map();
+      for g in keys(bp.facts) {
+        exact[bp.gate_str(g)] = bp.facts[g].at;
+      }
+      var windows = true;
+      for g in keys(l.program.facts) {
+        let at = l.program.facts[g].at;
+        windows = windows && at % 4096 == 0 && at == (exact[l.program.gate_str(g)] >> 12) << 12;
+      }
+      check("an offset of a coarse file is its window's first byte", windows && l.program.grain == 12 && l.head.grain == 12, "differs");
+      check("a program read from a coarse file is written as coarse", encode(l.program, 1000) == fitted.file, "differs");
+      let some = keys(l.program.facts)[0];
+      let w = l.program.facts[some];
+      check("where a fact was read, in a coarse file: its window",
+            l.program.where_str(w) == text(slice(bytes(hex(bp.sources[0].sha1)), 0, 12)) + ":" + str(w.at) + "-" + str(w.at + 4095),
+            l.program.where_str(w));
+    }
+    Err(e) => {
+      check("an offset of a coarse file is its window's first byte", false, e);
+    }
+  }
+  // a budget between the bytes of every fact at grain 0 and at grain 12: every fact kept, with the least grain that fits
+  let b0 = len(encode_kept(bp, [], -1, 1000, 0));
+  let b12 = len(encode_kept(bp, [], -1, 1000, 12));
+  let between = bp.text_bytes / ((b0 + b12) / 2);
+  let mid = fit(bp, between, 0);
+  let fits = budget_of(bp.text_bytes, between);
+  check("every fact kept with the least grain that fits them",
+        mid.keep < 0 && mid.grain > 0 && mid.grain < 12 && len(mid.file) <= fits && len(encode_kept(bp, [], -1, between, mid.grain - 1)) > fits,
+        str(mid.keep) + " kept, grain " + str(mid.grain) + ", " + str(b0) + " and " + str(b12) + " bytes at grains 0 and 12");
+  var merged = Program.empty();
+  var coarse_p = bp;
+  coarse_p.grain = 7;
+  merged.merge(coarse_p);
+  check("a program merged with a coarser one takes its grain", merged.grain == 7, str(merged.grain));
   check("bytes per fact", len(whole.file) * 10 < len(bp.facts) * 80, str(len(whole.file)) + " bytes for " + str(len(bp.facts)) + " facts");
 
   // ---- the memory bound and the order facts are kept in
@@ -240,9 +363,12 @@ def main() -> Result<Unit, String> with io, actor_io {
   let bb = try read_text(big, bounded);
   check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
   let all = try read_text(big, o);
-  check("the facts held follow the budget, not a fixed number",
-        all.let_go == 0 && o.held(0) == 131072 && o.held(10737418240) == 10737418240 / 1000 / 8 && o.held(1 << 50) == o.track_max,
-        str(all.let_go) + " let go, " + str(o.held(10737418240)) + " held for 10 GiB");
+  var budgeted = o;
+  budgeted.ratio = 1000;
+  check("no budget by default: memory holds track_max facts; with a budget, the facts held follow it",
+        all.let_go == 0 && o.ratio == 0 && o.held(0) == o.track_max && o.held(1 << 50) == o.track_max && budgeted.held(0) == 131072 &&
+        budgeted.held(10737418240) == 10737418240 / 1000 / 8 && budgeted.held(1 << 50) == o.track_max,
+        str(all.let_go) + " let go, " + str(budgeted.held(10737418240)) + " held for 10 GiB with a budget");
   let costs = try read_text("Smoking causes cancer. Smoking causes asthma. A cancer is a disease. A zebra is a horse.", o);
   var ranked: List<String> = [];
   for g in costs.ranked() {
@@ -363,6 +489,29 @@ def main() -> Result<Unit, String> with io, actor_io {
         path);
   let impact = try impact_text(p, "Poland", 2, 50);
   check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
+
+  // ---- the space a question runs in, as Conforma holds it
+  let drawn = try space_text(p, "Poland", 200);
+  var sphere_of: Map<String, String> = map();   // a sphere's number, by its label
+  var inside_of: Map<String, String> = map();   // the spheres the space links it into
+  var spheres = 0;
+  for line in lines(drawn) {
+    let f = split(line, "\t");
+    if (f[0] == "sphere") {
+      spheres += 1;
+      sphere_of[f[3]] = f[1];
+      inside_of[f[3]] = f[7];
+    }
+  }
+  check("space: a sphere lies inside what holds it, by the space's links",
+        has(sphere_of, "Poland") && has(sphere_of, "Europe") && contains(split(inside_of["Poland"], ","), sphere_of["Europe"]), drawn);
+  check("space: a name that holds nothing lies in the sphere of what holds it",
+        has(sphere_of, "Poland") && contains_text(drawn, "name\t" + sphere_of["Poland"] + "\tWarsaw\n"), drawn);
+  check("space: the search graph's layers, and every sphere given", contains_text(drawn, "\nlayers\t") && contains_text(drawn, "\nlinks\t") &&
+        contains_text(drawn, "spheres\t" + str(spheres) + "\t" + str(spheres) + "\n"), drawn);
+  let few = try space_text(p, "", 2);
+  check("space: at most as many spheres as asked", len(split(few, "\nsphere\t")) == 2 && starts_with(few, "sphere\t0\t"), few);
+  check("space: a name not in the program", is_err(space_text(p, "Atlantis", 200)), "");
   print("done");
   return Ok();
 }

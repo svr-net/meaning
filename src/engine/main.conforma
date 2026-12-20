@@ -9,18 +9,22 @@
 //     --key FILE         sign each version written with the Ed25519 key whose seed FILE holds (as keygen writes it);
 //                        default $MEANING_KEY
 //     --trust KEYS       public keys (hexadecimal, separated by commas) that info reports as trusted; default $MEANING_TRUST
-//     --ratio N          a program file is at most 1/N of the text it read (default 1000), never under 4 KiB
+//     --ratio N          hold a program file to at most 1/N of the text it read, never under 4 KiB (default: no budget,
+//                        every fact read is kept)
 //
 //   Reading sources into the branch (nothing of their text is kept):
 //     put [FILE|-]       one source
 //     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]
 //                        sources streamed 64 KiB at a time, cut into parts of at most N bytes (65536), N parts read
-//                        together (64); at most N facts held in memory (131072; twice as many while reading); the branch written after each N bytes of
+//                        together (64); at most N facts held in memory (8388608; twice as many while reading); the branch written after each N bytes of
 //                        text (64 MiB) and at the end. With --rows each FILE is a datasets-server answer (FineWeb-Edu's
 //                        /rows or /filter), and its source the texts of its rows
 //   Reading the branch's program:
 //     info | verify | sources | facts [N] | entities [N] | findings [N]
 //     ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N]
+//     space [NAME] [--limit N]
+//                        the space a question about NAME runs in (every name, without one), as Conforma holds it: the
+//                        spheres, the links it keeps between them and its search graph's layers, at most N spheres (200)
 //   Branches:
 //     branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
 //   Keys:
@@ -51,8 +55,8 @@ def usage() -> String {
   return "usage: meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] [--ratio N] COMMAND [ARGS]\n" +
          "  put [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]\n" +
          "  info | verify | sources | facts [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
-         "  impact NAME [HOPS] [--limit N] | branches | branch NAME [FROM] | delete-branch NAME | merge NAME\n" +
-         "  export [FILE] | import [FILE|-] | keygen [FILE] | version";
+         "  impact NAME [HOPS] [--limit N] | space [NAME] [--limit N] | branches | branch NAME [FROM] | delete-branch NAME\n" +
+         "  merge NAME | export [FILE] | import [FILE|-] | keygen [FILE] | version";
 }
 
 def env_or(name: String, otherwise: String) -> String with io {
@@ -126,7 +130,7 @@ def parse_cli() -> Result<Cli, String> with io {
   var file = "";
   var key_path = env_or("MEANING_KEY", "");
   var trust_list = env_or("MEANING_TRUST", "");
-  var ratio = 1000;
+  var ratio = 0;
   var i = 0;
   while (i < len(a)) {
     let f = a[i];
@@ -321,7 +325,7 @@ def read_input(path: String) -> Result<Bytes, String> with io {
 
 // ---------------------------------------------------------------- the commands
 
-def run(c: Cli) -> Result<Unit, String> with io, actor_io {
+def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   if (len(c.rest) == 0) {
     return Err(usage());
   }
@@ -342,7 +346,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io {
   } else if (cmd == "verify") {
     let l = try c.loaded();
     let size = try c.file_bytes();
-    if (size > budget_of(l.program.text_bytes, l.head.ratio)) {
+    if (l.head.ratio > 0 && size > budget_of(l.program.text_bytes, l.head.ratio)) {
       return Err("the file is " + str(size) + " bytes, over its budget of " + str(budget_of(l.program.text_bytes, l.head.ratio)));
     }
     print("ok: " + str(size) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest));
@@ -382,6 +386,14 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io {
     let hops = match (len(f.rest) == 2) { true => try number(f.rest[1], "HOPS"), false => 2, };
     let l = try c.loaded();
     print(try impact_text(l.program, f.rest[0], hops, f.value));
+  } else if (cmd == "space") {
+    let f = try flag_number(a, "--limit", 200);
+    if (len(f.rest) > 1) {
+      return Err("space [NAME] [--limit N]");
+    }
+    let name = match (len(f.rest) == 1) { true => f.rest[0], false => "", };
+    let l = try c.loaded();
+    print(try space_text(l.program, name, f.value));
   } else if (cmd == "branches") {
     for b in try branches(c.store.repo) {
       print(match (b == c.store.branch) { true => "* ", false => "  ", } + b);
@@ -440,7 +452,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io {
   return Ok();
 }
 
-def main() -> Result<Unit, String> with io, actor_io {
+def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let c = try parse_cli();
   return run(c);
 }
