@@ -17,13 +17,14 @@
 - "Make budget adaptive and the smallest possible which guarantee optimum meaning extraction"
 - "Can we make kind links generic and try to delegate to conforma"
 - "conforma  should  build graph on grade level router channels in hnsw already"
+- "Let's drop enforced compression in order to achieve better quality meaning and reasoning"
 
 The specification these add up to, as confirmed with the owner:
 
-1. One output: the store holds only program files, one per branch (`<branch>.meaning`), in Conforma's own binary format (packed records, CRC-32, DEFLATE, SHA-256). The engine is a Conforma program (svr-net/conforma, the `conforma/` submodule) compiled ahead of time, so a program just loads and runs. No `.syn`, no `.synprog`, no local conformal geometry and no local fused kernels: Conforma's spaces, kernels and runtime are used instead (the last instruction above, which replaced the `.synprog` and QPU-circuit form of this item).
+1. One output: the store holds only program files, one per branch (`<branch>.meaning`), in Conforma's own binary format (packed records, CRC-32, DEFLATE, SHA-256). The engine is a Conforma program (svr-net/conforma, the `conforma/` submodule) compiled ahead of time, so a program just loads and runs. No `.syn`, no `.synprog`, no local conformal geometry and no local fused kernels: Conforma's spaces, kernels and runtime are used instead (the instruction "Remove .syn and .synprog ...", which replaced the `.synprog` and QPU-circuit form of this item).
 2. No text in any form: no words, no word codes, no sentence hashes, no wording hashes. Only entities' names. Provenance is the source's SHA-1 plus where in it.
-3. Meaning is at most 1/1000 of the source: 50 GB of source -> at most 50 MB of meaning, through exponential expansion compression (small circuits stored, expanded to the knowledge when run). The budget adapts (the instruction "Make budget adaptive ..."): the file is the smallest that holds every fact read, never more than 1/1000; when not every fact fits, the facts that carry the most meaning for their bytes are kept first, and the facts held in memory while reading follow the budget.
-4. Incremental without limits, in bounded memory.
+3. No compression is enforced (the instruction "Let's drop enforced compression ..." replaced the 1/1000 budget and its adaptive form): the file holds every fact read, so that meaning and reasoning have all the text said. What follows from the facts is still not stored: it is expanded when the program runs (exponential expansion compression). A budget can still be asked for (`--ratio N`: at most 1/N of the text); then the offsets of provenance are made coarser (to a 4 KiB window at most) before any fact is let go, and the facts that carry the most meaning for their bytes are kept first.
+4. Incremental without limits, in bounded memory: the facts held in memory are capped, and without a budget that cap is the only reason a fact is let go.
 
 Working rules:
 - The specification comes before keeping existing behaviour or existing tests. Behaviour that conflicts with it is removed and rebuilt; tests that lock in the old behaviour are rewritten to test the specification (never skipped), and each one changed is listed.

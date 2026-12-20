@@ -1,10 +1,10 @@
 // Reading sources into a program, in bounded memory however large a source is. A source is read 64 KiB at a time; its text
 // is cut into parts of at most `max_segment` bytes, each ending where a line or a sentence ends when there is one; parts are
 // read by the prose reader `batch` at a time, on every thread of the machine (`par_collect`), and their facts added to the
-// program in the order of the text. The facts held in memory follow the budget (Options.held): as many as the file could
-// keep for the text read so far, so that the bound lets go only what the file could not keep, and never more than
-// `track_max`, so that memory stays bounded however much text comes (Program.bound). Nothing of the
-// text is kept: a part is let go once read. The source is known by the SHA-1 of its text, worked out as it streams by.
+// program in the order of the text. Every fact read is kept, but memory stays bounded however much text comes: past twice
+// `track_max` facts the program keeps the first `track_max` in its order (Program.bound). With a budget (a ratio above 0,
+// asked for) the facts held follow it instead: as many as the file could keep for the text read so far (Options.held), so
+// that the bound lets go only what the file could not keep. Nothing of the text is kept: a part is let go once read. The source is known by the SHA-1 of its text, worked out as it streams by.
 //
 // A datasets-server answer (`rows`: FineWeb-Edu's /rows or /filter) is read the same way; its source's text is the texts
 // of its rows, each after a blank line but the first.
@@ -18,11 +18,11 @@ struct Options {
   max_segment: Int,   // the bytes of a part, at most
   batch: Int,         // the parts read together
   track_max: Int,     // the most facts held in memory: past twice as many, the first this many are kept
-  ratio: Int,         // the budget of the file: at most 1/ratio of the text read
+  ratio: Int,         // the budget of the file, when one is asked for: at most 1/ratio of the text read; 0, none
 }
 
 def Options.standard() -> Options {
-  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 8388608, ratio: 1000);
+  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 8388608, ratio: 0);
 }
 
 // The least bytes of the file a fact takes (its subject, object, flags and place, with names shared): a budget holds at
@@ -31,9 +31,12 @@ const FACT_BYTES = 8;
 // The facts held however little text was read.
 const HELD_FLOOR = 131072;
 
-// The facts the program holds in memory once `text` bytes were read: as many as the file's budget for that text could
-// keep (and at least HELD_FLOOR), at most `track_max`.
+// The facts the program holds in memory once `text` bytes were read: `track_max` without a budget; with one, as many as
+// the file's budget for that text could keep (and at least HELD_FLOOR), at most `track_max`.
 def Options.held(o: Options, text: Int) -> Int {
+  if (o.ratio <= 0) {
+    return o.track_max;
+  }
   let budget = max(4096, text / max(1, o.ratio));
   return min(o.track_max, max(HELD_FLOOR, budget / FACT_BYTES));
 }

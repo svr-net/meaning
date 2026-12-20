@@ -12,9 +12,14 @@ def kind_word(n: Named) -> String {
   return match (n.kind) { true => "kind", false => "individual", };
 }
 
-// Where a fact was read: the first 12 hexadecimal digits of its source's SHA-1, and the offset of its sentence there.
+// Where a fact was read: the first 12 hexadecimal digits of its source's SHA-1, and the offset of its sentence there (or,
+// in a program whose offsets have a grain, the window of bytes the sentence starts in).
 def Program.where_str(p: Program, w: Where) -> String {
-  return text(slice(bytes(hex(p.sources[w.source].sha1)), 0, 12)) + ":" + str(w.at);
+  let sha = text(slice(bytes(hex(p.sources[w.source].sha1)), 0, 12));
+  if (p.grain == 0) {
+    return sha + ":" + str(w.at);
+  }
+  return sha + ":" + str(w.at) + "-" + str(w.at + (1 << p.grain) - 1);
 }
 
 // The names called `name`: as given, the individual first, then in lower case (the reader keeps kinds in lower case).
@@ -80,9 +85,14 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
   }
   var out = "bytes      " + str(file_bytes) + "\n";
   out += "text       " + str(p.text_bytes) + " bytes read from " + str(len(p.sources)) + " sources in " + str(p.parts) + " parts\n";
-  out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + ", never under " + str(FLOOR) + " bytes)\n";
+  if (l.head.ratio > 0) {
+    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + ", never under " + str(FLOOR) + " bytes)\n";
+  } else {
+    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (no budget: every fact read is kept)\n";
+  }
   out += "facts      " + str(len(p.facts)) + " kept of " + str(p.read) + " read (" + str(p.let_go) + " let go)\n";
   out += "names      " + str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)\n";
+  out += "offsets    " + match (l.head.grain == 0) { true => "to the byte", false => "to " + str(1 << l.head.grain) + " bytes (grain " + str(l.head.grain) + ")", } + "\n";
   out += "digest     " + hex(l.digest) + "\n";
   var zero = true;
   for b in p.previous {
@@ -599,4 +609,91 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
     out += "... " + str(len(lines) - limit) + " more\n";
   }
   return out;
+}
+
+// ---------------------------------------------------------------- the space
+
+// A name as a field of a line: its tabs and line ends made spaces.
+def field_str(s: String) -> String {
+  return replace(replace(replace(s, "\t", " "), "\r", " "), "\n", " ");
+}
+
+// The space a question runs in, as Conforma holds it, in lines of text for the page to draw (fields separated by tabs): for
+// `name`, the names a question about it needs (focus_of); with no name, every name. The spheres are numbered across the
+// trees in the order they were placed; at most `most` are given:
+//   sphere <number> <tree> <label> <depth> <radius> <top layer> <inside>
+// where the label is the name (a group sphere: "group"; a tree's world: "world"), the radius is the space's (cap_radius),
+// and inside is the spheres the space links it into directly (meets, "inside"), by number, separated by commas. A name
+// that holds nothing is no sphere: it lies in the spheres of what holds it, a line each (at most 12 a sphere):
+//   name <number> <name>
+// Then the search graph the space keeps over the spheres, a line for each sphere and layer it has links on:
+//   links <number> <layer> <numbers>
+// and last: `spheres <placed> <given>` and `layers <the space's layers>`.
+def space_text(p: Program, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
+  let sc = Schema.read();
+  var focus: Map<Int, Bool> = map();
+  if (name != "") {
+    let ids = p.find(name);
+    if (len(ids) == 0) {
+      return Err("no name " + name + " in the program");
+    }
+    focus = focus_of(p, sc, ids);
+  }
+  let run = expand(p, focus);
+  var number: Map<String, Int> = map();
+  var placed = 0;
+  for g in run.trees {
+    for s in g.slots {
+      if (placed < most) {
+        number[s.name] = placed;
+      }
+      placed += 1;
+    }
+  }
+  let numbers_of = fn(names: List<String>) -> String {
+    var nums: List<String> = [];
+    for nm in names {
+      if (has(number, nm)) {
+        nums.append(str(number[nm]));
+      }
+    }
+    return join(nums, ",");
+  };
+  var out = "";
+  var leaves = "";
+  var links = "";
+  var at = 0;
+  for g in run.trees {
+    for s in g.slots {
+      if (at >= most) {
+        break;
+      }
+      var label = "world";
+      if (s.node >= 0) {
+        label = field_str(p.names[s.node].name);
+        var shown = 0;
+        for ch in g.tree.children_of(s.node) {
+          if (!has(g.tree.children, ch) && shown < 12) {
+            leaves += "name\t" + str(at) + "\t" + field_str(p.names[ch].name) + "\n";
+            shown += 1;
+          }
+        }
+      } else if (s.node == -1) {
+        label = "group";
+      }
+      let top = layer(Meaning, s.name);
+      out += "sphere\t" + str(at) + "\t" + g.tree.name + "\t" + label + "\t" + str(s.depth) + "\t" +
+             str(cap_radius(Meaning, s.name)) + "\t" + str(top) + "\t" + numbers_of(meets(Meaning, s.name, "inside")) + "\n";
+      for l in 0 .. top + 1 {
+        let ns = numbers_of(neighbors(Meaning, s.name, l));
+        if (ns != "") {
+          links += "links\t" + str(at) + "\t" + str(l) + "\t" + ns + "\n";
+        }
+      }
+      at += 1;
+    }
+  }
+  let layers_n = layers(Meaning);
+  run.clear();
+  return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\n");
 }

@@ -38,7 +38,7 @@ struct Pending {
 
 def store_of(branch: String) -> Store {
   assert(valid_branch(branch), "not a branch name: " + branch);
-  return Store(REPO, branch, 1000, []);
+  return Store(REPO, branch, 0, []);
 }
 
 def loaded(branch: String) -> Loaded with io {
@@ -110,7 +110,7 @@ def held(inout prog: Program) -> Bytes {
     zeros.append(0);
   }
   prog.sources.append(Source(zeros, 0));
-  return encode(prog, 1000);
+  return encode(prog, 0);
 }
 
 // The program read into, brought up to date: the parts of the log added, in order, as the executable adds them.
@@ -244,6 +244,11 @@ export def findings(branch: String, limit: Int) -> String with io, actor_io {
 
 export def ask(branch: String, name: String, limit: Int) -> String with io, actor_io {
   return ok_or_fail(ask_text(loaded(branch).program, name, limit));
+}
+
+// The space a question about `name` runs in (every name, when `name` is empty), as lines the page draws (space_text).
+export def space_lines(branch: String, name: String, most: Int) -> String with io, actor_io, approx_route {
+  return ok_or_fail(space_text(loaded(branch).program, name, most));
 }
 
 export def path(branch: String, a: String, b: String) -> String with io {

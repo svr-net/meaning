@@ -11,7 +11,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "4.2.0";
+const RELEASE: String = "4.3.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -61,6 +61,8 @@ struct Program {
   read: Int,         // the facts the reader gave, repeats included
   let_go: Int,       // the facts let go: past the memory's bound while reading, or past the file's budget when written
   previous: Bytes,   // the digest of the version this one replaced: 32 zero bytes for the first
+  grain: Int,        // how precise its offsets are: 0 to the byte; g, the window of 2^g bytes a sentence starts in (a
+                     // program read from a file holds that file's offsets: file.conforma)
 }
 
 def Program.empty() -> Program {
@@ -68,7 +70,8 @@ def Program.empty() -> Program {
   for i in 0 .. 32 {
     zero.append(0);
   }
-  return Program(names: [], ids: map(), facts: map(), sources: [], text_bytes: 0, parts: 0, read: 0, let_go: 0, previous: zero);
+  return Program(names: [], ids: map(), facts: map(), sources: [], text_bytes: 0, parts: 0, read: 0, let_go: 0, previous: zero,
+                 grain: 0);
 }
 
 // The number of a name, made when the program does not hold it yet.
@@ -216,7 +219,7 @@ def Program.ranked(p: Program) -> List<Gate> {
 // The program with only the first `keep` facts of `order` (the others let go), and only the names they use, numbered anew.
 def Program.keeping(p: Program, order: List<Gate>, keep: Int) -> Program {
   var q = Program(names: [], ids: map(), facts: map(), sources: p.sources, text_bytes: p.text_bytes, parts: p.parts, read: p.read,
-                  let_go: p.let_go + len(order) - min(keep, len(order)), previous: p.previous);
+                  let_go: p.let_go + len(order) - min(keep, len(order)), previous: p.previous, grain: p.grain);
   for i in 0 .. min(keep, len(order)) {
     let g = order[i];
     let s = q.name_id(p.names[g.s]);
@@ -300,6 +303,7 @@ def Program.merge(inout p: Program, other: Program) {
   p.parts += other.parts;
   p.read += other.read;
   p.let_go += other.let_go;
+  p.grain = max(p.grain, other.grain);
 }
 
 // A fact as a line: "Marie Curie born_in Warsaw", "whale not is_a fish", "Paris has population 2100000".

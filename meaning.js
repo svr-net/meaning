@@ -9,6 +9,7 @@
 //     datasets-server answer, or JSON lines). progress(bytes) is called after each piece. fold (a test's): the bytes of
 //     facts the engine logs before it brings its program up to date (0: its own). Gives the line the engine wrote.
 //   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text.
+//   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and puts the
 //   files back when the engine loads; null keeps them in memory only.
@@ -112,6 +113,7 @@ export async function loadMeaning(opts = {}) {
     ask: (branch, name, limit = 20) => m.ask(branch, name, limit),
     path: (branch, a, b) => m.path(branch, a, b),
     impact: (branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit),
+    space: (branch, name = '', most = 200) => m.space_lines(branch, name, most),
     branches: () => m.list_branches().split('\n').filter(Boolean),
     merge: (branch, other) => inOrder(async () => { const line = m.merge_branch(branch, other); await keep(branch); return line; }),
     deleteBranch: branch => inOrder(async () => { m.delete_branch(branch); if (db) await db.del(branch); }),

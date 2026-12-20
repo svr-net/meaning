@@ -43,6 +43,12 @@ try {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
   }
+  await page.waitForFunction(() => document.querySelectorAll('#nest circle.sph').length > 0, null, { timeout: 60000 }).catch(() => {});
+  const spheres = await page.evaluate(() => document.querySelectorAll('#nest circle.sph').length);
+  check('the example space is drawn', spheres >= 5, spheres + ' ' + await page.textContent('#space-pick'));
+  await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('dog ('))?.dispatchEvent(new MouseEvent('click')));
+  const picked = await page.textContent('#space-pick');
+  check('a sphere picked shows what holds it, by the links', picked.includes('Held by (over): mammal, animal') && picked.includes('poodle'), picked);
   const run = async (button, part) => {
     await page.evaluate(() => { document.getElementById('out').textContent = ''; });
     await page.click('#' + button);
