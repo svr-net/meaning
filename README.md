@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.3.0, program format 2 (format 1 is still read), built with Conforma 0.11.0.
+Release 4.4.0, program format 2 (format 1 is still read), built with Conforma 0.12.0.
 
 ## How it works
 
@@ -39,11 +39,15 @@ Release 4.3.0, program format 2 (format 1 is still read), built with Conforma 0.
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
    code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
    places its subject in a tree or none (capital_of and part_of place in the places), and a mark follows its object up one
-   (born_in, died_in, lives_in, found_in). Each tree lies in a world sphere on its own axis; whatever holds something is a
-   sphere inside the spheres of what holds it, siblings in directions at least 45 degrees apart so that they are disjoint.
-   The links are Conforma's: the space keeps a router channel for each grade and links each sphere to the smallest spheres
-   that hold it, and `over` and `under` walk those links up and down without scanning the space; `cap_relation` says whether
-   two places lie apart. The spheres go in 4,096 to a message (`insert_caps`) and come out the same way (`remove_all`), and
+   (born_in, died_in, lives_in, found_in). Each tree lies in a world sphere on its own axis; whatever holds something is one
+   sphere, proposed inside the sphere of its first holder, siblings in directions at least 45 degrees apart. A conformal
+   map cannot keep every pair of spheres nested or apart, so spheres may cross: the spheres of names that share a member
+   lean toward one another until they cross (mammal and pet share dog), and Conforma puts a name with two holders where
+   they cross (`fit_caps`); a holder it cannot be put in is followed by the stated edge, so none is lost. The links are
+   Conforma's: the space keeps a router channel for each grade, links each sphere to the smallest spheres that hold it and
+   to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
+   scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
+   spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal; born in
    Warsaw, which lies in Poland, is born in Poland.
 
@@ -80,8 +84,10 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
 The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`), one `<branch>.meaning` per branch and nothing else.
 `--threads` is the threads parts are read on (default 8). `space` gives the space a question about NAME runs in (every name
 without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, depth, radius, top
-layer of the search graph, and the spheres the space links it into), the names that hold nothing in each, and the search
-graph's links on each layer; the page draws it. Findings are: a fact stated and denied; a denial of what follows in
+layer of the search graph, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
+spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, and how many spheres lie
+where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
+the page draws it. Findings are: a fact stated and denied; a denial of what follows in
 the space; two figures or two dates for one thing; an individual placed in two places that lie apart; names on a cycle.
 
 ```
@@ -204,6 +210,34 @@ The answers differ from 4.2's: the program holds a third more facts. Built on Co
 did its work and never exited: an actor of the space gave up its turn as a message came in and left it unrun (fixed in
 Conforma 0.11.0). The asks gave the same answers line for line on both; on 0.11.0, `ask water` took 9.6-11.0 s where it took
 16.4-17.8 s on 0.10.0 (three runs each, taking turns), a new sphere looking for what it holds from the sphere that holds it.
+
+Release 4.4: one sphere for each name that holds something, built on Conforma 0.12.0. A name with two holders lies where
+they cross (`fit_caps`) and a holder it does not lie in is followed by the stated edge; through 4.3 it was placed again
+under each holder, and past some limits not at all. The same program of every fact of the 10 GiB, the same machine:
+
+| | 4.3 | 4.4 |
+|---|---:|---:|
+| Spheres | 622,647 (copies counted) | 194,190 |
+| Names in the lens of their holders | - | 1,797 |
+| Holders followed by the stated edge | - | 33,455 |
+| Names that found no place (answered by their stated edges) | - | 828 |
+| Every sphere placed (`space`) | - | 23.6-24.0 s, 853 MiB at most |
+
+| Question | 4.3 | 4.4 | Memory (4.4) |
+|---|---:|---:|---:|
+| `ask water` | 12.2 s | 7.4 s | 624 MiB at most |
+| `ask dog` | 8.6 s | 6.2 s | 592 MiB at most |
+| `ask Paris` | 8.8 s | 7.6 s | 583 MiB at most |
+| `impact water` | 7.6 s | 5.2 s | 583 MiB at most |
+| `path dog animal` | 4.2 s | 3.2 s | 583 MiB at most |
+| `findings` | 162.5-181.6 s | 65.6 s | 745 MiB at most |
+
+What follows is now whole: `ask water` gives 651 lines where 4.3 gave 343 (312 new, 4 gone), each new one through stated
+facts (water found_in Africa: water found_in food, food located_in Korea, Korea located_in Asia, and on to Africa through
+places the reader misread). `findings` gives 7,753 where 4.3 gave 8,602: 860 fewer "placed apart", whose two places share
+another name (Asia and South Asia share 814), 3 more, and 8 more "denied, yet follows". With Conforma 0.12.0's first walk
+(from the spheres nothing holds, 450 directions) placing every sphere took 118.1 s. The 828 names that found no place each
+lie in a sphere that a larger sphere, placed later and crossing it, almost covers.
 
 ## Build and test
 

@@ -53,9 +53,13 @@ ok trees: the marks that follow a place up
 ok caps: what a poodle is follows
 ok caps: where Warsaw lies follows
 ok caps: what lies in mammal
-ok caps: places that lie apart
+ok caps: places that share nothing but one name lie apart but for it
+ok caps: places that share a name do not lie apart
 ok caps: places that hold one another do not lie apart
 ok caps: the facts on a cycle place nothing
+ok caps: one sphere for each name that holds something
+ok caps: a name with two holders lies in their lens
+ok caps: holders that share a name cross
 ok caps: concepts that cross
 ok caps: below a cycle, what is on it does not follow
 ok ask: a mark follows its place up

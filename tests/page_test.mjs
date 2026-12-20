@@ -48,7 +48,17 @@ try {
   check('the example space is drawn', spheres >= 5, spheres + ' ' + await page.textContent('#space-pick'));
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('dog ('))?.dispatchEvent(new MouseEvent('click')));
   const picked = await page.textContent('#space-pick');
-  check('a sphere picked shows what holds it, by the links', picked.includes('Held by (over): mammal, animal') && picked.includes('poodle'), picked);
+  check('a sphere picked shows what holds it, by the links', picked.includes('Held by (over): mammal, animal') && /Held by \(over\):[^.]*pet/.test(picked) && picked.includes('poodle'), picked);
+  // dog lies in mammal and in pet: drawn inside both circles, where they cross
+  const lens = await page.evaluate(() => {
+    const c = Object.fromEntries([...document.querySelectorAll('#nest circle.sph')].map(e => [e.textContent.split(' (')[0], { x: +e.getAttribute('cx'), y: +e.getAttribute('cy'), r: +e.getAttribute('r') }]));
+    const inside = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) + a.r <= b.r + 0.5;
+    return c.dog && c.mammal && c.pet ? [inside(c.dog, c.mammal), inside(c.dog, c.pet), inside(c.pet, c.mammal) || inside(c.mammal, c.pet)].join(' ') : 'missing';
+  });
+  check('a sphere in two holders is drawn where they cross', lens === 'true true false', lens);
+  await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('pet ('))?.dispatchEvent(new MouseEvent('click')));
+  const pet = await page.textContent('#space-pick');
+  check('a sphere picked shows what it crosses', /Crosses: [^.]*mammal/.test(pet) && /Crosses: [^.]*animal/.test(pet), pet);
   const run = async (button, part) => {
     await page.evaluate(() => { document.getElementById('out').textContent = ''; });
     await page.click('#' + button);

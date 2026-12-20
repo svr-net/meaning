@@ -446,15 +446,41 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("caps: what lies in mammal", under == ["dog", "dolphin", "poodle", "shark"], str(under));
   let illinois = p.ids[Named("Illinois", false)];
   let missouri = p.ids[Named("Missouri", false)];
-  check("caps: places that lie apart", run.tree(place).apart(illinois, missouri), "they meet");
+  let springfield = p.ids[Named("Springfield", false)];
+  check("caps: places that share nothing but one name lie apart but for it", run.tree(place).apart(illinois, missouri, springfield),
+        "they share more");
+  check("caps: places that share a name do not lie apart", !run.tree(place).apart(illinois, missouri, -1), "apart");
   let europe = p.ids[Named("Europe", false)];
   let poland = p.ids[Named("Poland", false)];
-  check("caps: places that hold one another do not lie apart", !run.tree(place).apart(europe, poland), "apart");
+  check("caps: places that hold one another do not lie apart", !run.tree(place).apart(europe, poland, -1), "apart");
+  let pet = p.ids[Named("pet", true)];
   let cat = p.ids[Named("cat", true)];
   let feline = p.ids[Named("feline", true)];
   check("caps: the facts on a cycle place nothing", len(run.tree(kind).above(cat)) == 0 && len(run.tree(kind).above(feline)) == 0 &&
-        len(run.tree(kind).refused) == 0, str(len(run.tree(kind).above(cat))) + " above cat");
-  let pet = p.ids[Named("pet", true)];
+        !has(run.tree(kind).of, cat) && !has(run.tree(kind).of, feline), str(len(run.tree(kind).above(cat))) + " above cat");
+  // One sphere for each name that holds something, and none for another: no copies.
+  var one_each = true;
+  for t in 1 .. sc.count() + 1 {
+    let g = run.tree(t);
+    var named = 0;
+    for sl in g.slots {
+      if (sl.node >= 0) {
+        named += 1;
+        one_each = one_each && has(g.tree.children, sl.node) && g.of[sl.node] == g.by_name[sl.name];
+      }
+    }
+    one_each = one_each && named == len(keys(g.tree.children)) - g.unplaced && named == len(g.of);
+  }
+  check("caps: one sphere for each name that holds something", one_each, "");
+  // A dog is a mammal and a pet: one sphere, in the lens of the two, which cross.
+  let dog = p.ids[Named("dog", true)];
+  let g_kind = run.tree(kind);
+  let dog_in = meets(Meaning, g_kind.slots[g_kind.of[dog]].name, "inside");
+  check("caps: a name with two holders lies in their lens",
+        contains(dog_in, g_kind.slots[g_kind.of[mammal]].name) && contains(dog_in, g_kind.slots[g_kind.of[pet]].name) && g_kind.lens >= 1 &&
+        len(g_kind.links_of(dog)) == 0, str(dog_in));
+  check("caps: holders that share a name cross",
+        contains(meets(Meaning, g_kind.slots[g_kind.of[pet]].name, "overlaps"), g_kind.slots[g_kind.of[mammal]].name), "");
   var crosses: List<String> = [];
   for k in run.tree(kind).crosses(mammal, 10) {
     crosses.append(p.names[k].name);
