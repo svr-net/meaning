@@ -59,6 +59,7 @@ svg.space .sph{fill:transparent;stroke-width:1.5;cursor:pointer}svg.space .sph:h
 svg.space .t1{stroke:var(--sky)}svg.space .t2{stroke:var(--gold)}svg.space .t3{stroke:var(--green)}svg.space .grp{stroke-dasharray:4 3}
 svg.space .sel{stroke:var(--pink);stroke-width:3.5}svg.space .up{fill:color-mix(in srgb,var(--pink) 16%,transparent)}svg.space .down{fill:color-mix(in srgb,var(--green) 20%,transparent)}
 svg.space .leaf{fill:var(--soft)}svg.space .edge{stroke:var(--line);stroke-width:1.2;fill:none}svg.space .edge.on{stroke:var(--pink);stroke-width:2.2}
+svg.space .cross{fill:color-mix(in srgb,var(--gold) 18%,transparent)}svg.space .stated{stroke:var(--soft);stroke-dasharray:3 3;stroke-width:1}
 svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:pointer;fill:var(--deep);stroke-width:2}
 
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:0 32px;counter-reset:c}
@@ -104,8 +105,8 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 
 <section class="band b2" id="run"><div class="in">
 <h2>Running it</h2>
-<p>A program stores what the text stated; what follows is not stored but expanded when the program runs. The trees come from the reader's schema, not from the engine's code: kinds (stated by is_a) and places (stated by located_in, and placed by capital_of and part_of too), each in a world sphere of its own, in one Conforma space with a router channel for each grade. A child's cap lies inside its parent's (centre at 0.7 of the parent's radius, radius 0.23 of it) and siblings take directions at least 45 degrees apart, so they are disjoint. A name with a second parent is placed again under it; an edge that would put a name inside itself is refused, and reported as a cycle.</p>
-<p>So "a poodle is a dog", "dogs are pets" and "a dog is a mammal" give, without being stated, that a poodle is a pet, a mammal and an animal; "Marie Curie was born in Warsaw" and "Warsaw is in Poland" give that she was born in Poland. Places whose caps are disjoint lie apart, so a town said to lie in both is a finding.</p>
+<p>A program stores what the text stated; what follows is not stored but expanded when the program runs. The trees come from the reader's schema, not from the engine's code: kinds (stated by is_a) and places (stated by located_in, and placed by capital_of and part_of too), each in a world sphere of its own, in one Conforma space with a router channel for each grade. Each name that holds something is one sphere. A child's cap is proposed inside its parent's (centre at 0.7 of the parent's radius, radius 0.23 of it), siblings in directions at least 45 degrees apart. A conformal map cannot keep every pair of spheres nested or apart, so spheres may cross: the spheres of names that share a member lean toward one another until they cross (mammal and pet share dog), Conforma links them (<code>meets</code>, overlaps), and Conforma's <code>fit_caps</code> puts a name with two holders where they cross. A holder it cannot be put in is followed by the stated edge, so no holder is lost. The edges on a cycle (a is a b, b is a a) are left out when the program runs, and reported as a cycle.</p>
+<p>So "a poodle is a dog", "dogs are pets" and "a dog is a mammal" give, without being stated, that a poodle is a pet, a mammal and an animal; "Marie Curie was born in Warsaw" and "Warsaw is in Poland" give that she was born in Poland. Two places lie apart when neither holds the other and nothing lies in both, whether or not their spheres touch; so a town said to lie in two places that share nothing else is a finding.</p>
 </div></section>
 
 <section class="band" id="try"><div class="in">
@@ -126,8 +127,8 @@ Springfield is located in Illinois. Springfield is located in Missouri. Illinois
 
 <section class="band b2" id="space"><div class="in">
 <h2>The space, drawn</h2>
-<p>Running a program builds a Conforma space: a sphere for each name that holds something, inside the spheres of what holds it, on the 15-sphere in 16 dimensions. Conforma keeps the space as an EC-HNSW index with a router channel for each grade. The spheres are its entries of grade 4. The space links each sphere to the smallest spheres that hold it (<code>meets</code>, inside), and over the spheres it keeps the layered search graph of HNSW. What a question finds is walked along those links: <code>over</code> up, <code>under</code> down.</p>
-<p class="sub">Left, the spheres inside one another, from the links the space keeps; right, its search graph, a band for each layer, the top layer first. Click a sphere in either: pink is what holds it (<code>over</code>), green what it holds (<code>under</code>). Where a sphere stands is a layout, not a projection of the 16 dimensions; which sphere lies inside which, and every link, is read from the space (<code>space</code> in src/engine/query.conforma). A name that holds nothing, such as a poodle, is no sphere: it is a dot in the spheres of what holds it.</p>
+<p>Running a program builds a Conforma space: a sphere for each name that holds something, inside the spheres of what holds it, on the 15-sphere in 16 dimensions. Conforma keeps the space as an EC-HNSW index with a router channel for each grade. The spheres are its entries of grade 4. The space links each sphere to the smallest spheres that hold it (<code>meets</code>, inside) and to the spheres it crosses (<code>meets</code>, overlaps), and over the spheres it keeps the layered search graph of HNSW. A name with two holders is one sphere, where its holders cross. What a question finds is walked along those links: <code>over</code> up, <code>under</code> down.</p>
+<p class="sub">Left, the spheres inside one another, from the links the space keeps; right, its search graph, a band for each layer, the top layer first. Click a sphere in either: pink is what holds it (<code>over</code>), green what it holds (<code>under</code>), gold what it crosses. A dashed line goes to a holder a sphere is not drawn in. Where a sphere stands is a layout, not a projection of the 16 dimensions; which sphere lies inside which, and every link, is read from the space (<code>space</code> in src/engine/query.conforma). A name that holds nothing, such as a poodle, is no sphere: it is a dot in the spheres of what holds it.</p>
 <div><button id="draw-example">Draw the example</button><button id="draw-name">Draw the space of the name above</button><button id="draw-branch">Draw the whole branch above</button></div>
 <div class="cols"><figure><svg id="nest" class="space" viewBox="0 0 1000 540" role="img" aria-label="Spheres inside spheres"></svg><figcaption>Spheres inside spheres, by the links Conforma's space keeps.</figcaption></figure>
 <figure><svg id="graph" class="space" viewBox="0 0 1000 540" role="img" aria-label="The search graph by layer"></svg><figcaption>The search graph over the spheres, a band for each layer.</figcaption></figure></div>
@@ -136,22 +137,23 @@ Springfield is located in Illinois. Springfield is located in Missouri. Illinois
 
 <section class="band" id="measured"><div class="in">
 <h2>Measured</h2>
-<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Release 4.3 keeps every fact read: no size is enforced. Not verified beyond these sizes: 50 GB has not been run.</p>
+<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Since release 4.3 every fact read is kept: no size is enforced. Not verified beyond these sizes: 50 GB has not been run.</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Facts kept</th><th class="n">Names</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
 <tr><td>FineWeb-Edu, 1 GiB (225,303 documents)</td><td class="n">1,073,743,240</td><td class="n">1,994,850 (1/538)</td><td class="n">183,677</td><td class="n">157,639</td><td class="n">51.5 s</td><td class="n">114 MiB</td></tr>
 <tr><td>FineWeb-Edu, 10 GiB (2,247,425 documents)</td><td class="n">10,737,421,946</td><td class="n">16,057,321 (1/668.7)</td><td class="n">1,576,916</td><td class="n">1,003,531</td><td class="n">513.3 s</td><td class="n">730 MiB (294 MiB reading)</td></tr>
 <tr><td>the same 10 GiB held to 1/1000 (<code>import --ratio 1000</code>)</td><td class="n">10,737,421,946</td><td class="n">10,737,406</td><td class="n">1,366,254</td><td class="n">689,089</td><td class="n">74.7 s</td><td class="n">1,148 MiB</td></tr>
 </tbody></table></div>
 <p class="sub">No fact was let go in the first two rows. Held to 1/1000, release 4.3 keeps 1,366,254 facts where 4.2 kept 1,184,744 in the same bytes: the offsets of provenance are made coarser, to a 4 KiB window, before any fact is let go. This page's engine was not run on the 10 GiB for 4.3: not verified. It holds at most 1,048,576 different facts in memory (a page's memory stops at 2 GiB) and lets facts go past that.</p>
-<p class="sub">Questions on the 10 GiB program of every fact, native build on Conforma 0.11.0. The answers differ from 4.2's, whose program held a quarter fewer facts:</p>
-<div class="tw"><table><thead><tr><th>Question</th><th class="n">4.2</th><th class="n">4.3</th><th class="n">Peak memory (4.3)</th></tr></thead><tbody>
-<tr><td><code>ask water</code></td><td class="n">13.6 s</td><td class="n">12.2 s</td><td class="n">676 MiB</td></tr>
-<tr><td><code>ask dog</code></td><td class="n">8.2 s</td><td class="n">8.6 s</td><td class="n">606 MiB</td></tr>
-<tr><td><code>ask Paris</code></td><td class="n">6.0 s</td><td class="n">8.8 s</td><td class="n">583 MiB</td></tr>
-<tr><td><code>impact water</code></td><td class="n">5.8 s</td><td class="n">7.6 s</td><td class="n">583 MiB</td></tr>
-<tr><td><code>path dog animal</code></td><td class="n">2.6-3.4 s</td><td class="n">4.2 s</td><td class="n">583 MiB</td></tr>
-<tr><td><code>findings</code></td><td class="n">228.1 s</td><td class="n">162.5-181.6 s</td><td class="n">955 MiB</td></tr>
+<p class="sub">Questions on the 10 GiB program of every fact, native build: 4.3 on Conforma 0.11.0, 4.4 (one sphere for each name, a name with two holders where they cross) on 0.12.0:</p>
+<div class="tw"><table><thead><tr><th>Question</th><th class="n">4.2</th><th class="n">4.3</th><th class="n">4.4</th><th class="n">Peak memory (4.4)</th></tr></thead><tbody>
+<tr><td><code>ask water</code></td><td class="n">13.6 s</td><td class="n">12.2 s</td><td class="n">7.4 s</td><td class="n">624 MiB</td></tr>
+<tr><td><code>ask dog</code></td><td class="n">8.2 s</td><td class="n">8.6 s</td><td class="n">6.2 s</td><td class="n">592 MiB</td></tr>
+<tr><td><code>ask Paris</code></td><td class="n">6.0 s</td><td class="n">8.8 s</td><td class="n">7.6 s</td><td class="n">583 MiB</td></tr>
+<tr><td><code>impact water</code></td><td class="n">5.8 s</td><td class="n">7.6 s</td><td class="n">5.2 s</td><td class="n">583 MiB</td></tr>
+<tr><td><code>path dog animal</code></td><td class="n">2.6-3.4 s</td><td class="n">4.2 s</td><td class="n">3.2 s</td><td class="n">583 MiB</td></tr>
+<tr><td><code>findings</code></td><td class="n">228.1 s</td><td class="n">162.5-181.6 s</td><td class="n">65.6 s</td><td class="n">745 MiB</td></tr>
 </tbody></table></div>
+<p class="sub">4.4 places 194,190 spheres where 4.3 placed 622,647 with its copies: 1,797 names lie where their holders cross, 33,455 holders are followed by the stated edge, and 828 names found no place and are answered by their stated edges. What follows is whole: <code>ask water</code> gives 651 lines where 4.3 gave 343, each new one through stated facts; <code>findings</code> gives 860 fewer "placed apart", whose places share another name (Asia and South Asia share 814).</p>
 <p class="sub">On Conforma 0.10.0, <code>findings</code> on this program did its work and never exited: an actor of the space gave up its turn as a message came in and left it unrun. Conforma 0.11.0 fixes it, and a new sphere there looks for what it holds from the sphere that holds it: <code>ask water</code> took 9.6-11.0 s on 0.11.0 and 16.4-17.8 s on 0.10.0, three runs each, taking turns, with the same answer.</p>
 </div></section>
 
@@ -229,41 +231,96 @@ const el = (parent, tag, attrs, text) => {
   return e;
 };
 function parseSpace(text) {
-  const sp = [], leaves = {}, links = {};
-  let placed = 0, layers = 0;
+  const sp = [], leaves = {}, links = {}, nums = x => x ? x.split(',').map(Number) : [];
+  let placed = 0, layers = 0, lens = { lens: 0, edges: 0, unplaced: 0 };
   for (const line of text.split('\n')) {
     const f = line.split('\t');
-    if (f[0] === 'sphere') sp[+f[1]] = { n: +f[1], tree: f[2], label: f[3], depth: +f[4], radius: +f[5], top: +f[6], inside: f[7] ? f[7].split(',').map(Number) : [], kids: [] };
+    if (f[0] === 'sphere') sp[+f[1]] = { n: +f[1], tree: f[2], label: f[3], depth: +f[4], radius: +f[5], top: +f[6], inside: nums(f[7]), stated: nums(f[8]), cross: nums(f[9]), kids: [] };
     else if (f[0] === 'name') (leaves[+f[1]] ||= []).push(f[2]);
     else if (f[0] === 'links') (links[+f[1]] ||= {})[+f[2]] = f[3].split(',').map(Number);
     else if (f[0] === 'spheres') placed = +f[1];
     else if (f[0] === 'layers') layers = +f[1];
+    else if (f[0] === 'lens') lens = { lens: +f[1], edges: +f[2], unplaced: +f[3] };
   }
   if (!sp.length) throw new Error(text.trim() || 'no sphere to draw');
   const trees = [...new Set(sp.map(s => s.tree))];
   for (const s of sp) { s.t = trees.indexOf(s.tree) + 1; if (s.inside.length) sp[s.inside[0]].kids.push(s.n); }
-  return { sp, leaves, links, placed, layers, trees };
+  return { sp, leaves, links, placed, layers, trees, lens };
 }
 // over: what holds a sphere, by the links up; under: what it holds, by the links down
 const overOf = (sp, n) => { const out = new Set(), todo = [...sp[n].inside]; while (todo.length) { const m = todo.pop(); if (!out.has(m)) { out.add(m); todo.push(...sp[m].inside); } } return out; };
 const underOf = (sp, n) => new Set(sp.filter(s => s.n !== n && overOf(sp, s.n).has(n)).map(s => s.n));
 let drawn = null;
+// The spheres laid out: those no link holds side by side; inside each, its spheres around a ring below its label, those
+// that cross one another sharing a place on the ring as a Venn diagram, and a place on the ring nearest what they cross
+// outside; a sphere in two holders or more, where its holders cross. A layout, not a projection of the 16 dimensions.
+function layoutSpace(sp, W, H) {
+  const pos = {}, order = [], queue = [], lens = s => s.inside.length > 1;
+  const put = (n, x, y, r) => { pos[n] = { x, y, r }; order.push(n); queue.push(n); };
+  const toward = (p, q, dist) => { const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return { x: p.x + dx / l * dist, y: p.y + dy / l * dist }; };
+  const kidsOf = n => {
+    const p = pos[n], kids = sp[n].kids.filter(k => !lens(sp[k]));
+    if (!kids.length) return;
+    const seen = new Set(), clusters = [];
+    for (const k of kids) {
+      if (seen.has(k)) continue;
+      const c = [k]; seen.add(k);
+      for (let i = 0; i < c.length; i++) for (const m of sp[c[i]].cross) if (kids.includes(m) && !seen.has(m)) { seen.add(m); c.push(m); }
+      clusters.push(c);
+    }
+    // what a cluster crosses outside, already laid out: the middle of it
+    const target = c => {
+      const ts = c.flatMap(k => sp[k].cross).filter(t => pos[t] && !c.includes(t));
+      return ts.length ? { x: ts.reduce((a, t) => a + pos[t].x, 0) / ts.length, y: ts.reduce((a, t) => a + pos[t].y, 0) / ts.length } : null;
+    };
+    const m = clusters.length;
+    let slots;
+    if (m === 1) {
+      const t = target(clusters[0]), r = 0.6 * p.r;
+      slots = [t ? { ...toward(p, t, 0.4 * p.r - 2), r } : { x: p.x, y: p.y + 0.15 * p.r, r }];
+    } else {
+      const cy = p.y + 0.1 * p.r, ring = 0.5 * p.r, kr = Math.min(0.36 * p.r, ring * Math.sin(Math.PI / m) * 0.94);
+      slots = clusters.map((_, i) => { const a = -Math.PI / 2 + Math.PI / m + 2 * Math.PI * i / m; return { x: p.x + ring * Math.cos(a), y: cy + ring * Math.sin(a), r: kr }; });
+      // clusters that cross something outside take the free place nearest it; the others the places left, in order
+      const free = slots.map((_, i) => i), at = [];
+      clusters.forEach((c, i) => { const t = target(c); if (!t) return; let best = 0; free.forEach((s, j) => { if (Math.hypot(slots[s].x - t.x, slots[s].y - t.y) < Math.hypot(slots[free[best]].x - t.x, slots[free[best]].y - t.y)) best = j; }); at[i] = free.splice(best, 1)[0]; });
+      clusters.forEach((_, i) => { if (at[i] === undefined) at[i] = free.shift(); });
+      slots = clusters.map((_, i) => slots[at[i]]);
+    }
+    clusters.forEach((c, i) => {
+      const s = slots[i];
+      if (c.length === 1) { put(c[0], s.x, s.y, s.r); return; }
+      c.forEach((k, j) => { const a = Math.PI + 2 * Math.PI * j / c.length; put(k, s.x + 0.38 * s.r * Math.cos(a), s.y + 0.38 * s.r * Math.sin(a), 0.62 * s.r); });
+    });
+  };
+  const roots = sp.filter(s => !s.inside.length), R0 = Math.min(H / 2 - 10, W / (2 * roots.length) - 10);
+  roots.forEach((s, i) => put(s.n, W * (i + 0.5) / roots.length, H / 2, R0));
+  const away = {};
+  for (;;) {
+    while (queue.length) kidsOf(queue.shift());
+    // a sphere in two holders or more: in the middle of its holders, as large as lies in each of them
+    const ready = sp.filter(s => lens(s) && !pos[s.n] && s.inside.every(h => pos[h]));
+    const left = sp.filter(s => lens(s) && !pos[s.n]);
+    const go = ready.length ? ready : left.slice(0, 1);
+    if (!go.length) break;
+    for (const s of go) {
+      const hs = s.inside.filter(h => pos[h]);
+      const c = { x: hs.reduce((a, h) => a + pos[h].x, 0) / hs.length, y: hs.reduce((a, h) => a + pos[h].y, 0) / hs.length };
+      const r = 0.85 * Math.min(...hs.map(h => pos[h].r - Math.hypot(c.x - pos[h].x, c.y - pos[h].y)));
+      if (r >= 4) { put(s.n, c.x, c.y, Math.min(r, 0.6 * Math.min(...hs.map(h => pos[h].r)))); continue; }
+      // its holders, as laid out, do not cross: in its first holder, toward the others, a dashed line to each of those
+      const h0 = pos[hs[0]], q = toward(h0, c, 0.5 * h0.r);
+      put(s.n, q.x, q.y, 0.3 * h0.r);
+      away[s.n] = hs.slice(1);
+    }
+  }
+  return { pos, order, away };
+}
 function drawSpace(text) {
   const d = drawn = parseSpace(text), { sp, leaves, links } = d;
   const nest = $('nest'), graph = $('graph');
   nest.replaceChildren(); graph.replaceChildren();
-  // nesting: the spheres no link holds side by side, each sphere's own inside it, below its label: one a little low, more
-  // around a ring whose top is left to the label
-  const roots = sp.filter(s => !s.inside.length), pos = {}, order = [];
-  const W = 1000, H = 540, R0 = Math.min(H / 2 - 10, W / (2 * roots.length) - 10);
-  const place = (n, x, y, r) => {
-    pos[n] = { x, y, r }; order.push(n);
-    const kids = sp[n].kids, m = kids.length;
-    if (m === 1) { place(kids[0], x, y + 0.15 * r, 0.6 * r); return; }
-    const cy = y + 0.1 * r, ring = 0.5 * r, kr = Math.min(0.36 * r, ring * Math.sin(Math.PI / m) * 0.94);
-    kids.forEach((k, i) => { const a = -Math.PI / 2 + Math.PI / m + 2 * Math.PI * i / m; place(k, x + ring * Math.cos(a), cy + ring * Math.sin(a), kr); });
-  };
-  roots.forEach((s, i) => place(s.n, W * (i + 0.5) / roots.length, H / 2, R0));
+  const W = 1000, H = 540, { pos, order, away } = layoutSpace(sp, W, H);
   const circles = {};
   for (const n of order) {
     const s = sp[n], p = pos[n];
@@ -278,6 +335,8 @@ function drawSpace(text) {
       el(nest, 'circle', { cx: x, cy: y - 3, r: 2.5, class: 'leaf' }); el(nest, 'text', { x: x + 6, y: y + 1 }, nm);
     });
   }
+  // a holder a sphere is not drawn in: by the stated edge alone, or not crossed in the layout: a dashed line to it
+  for (const n of order) for (const h of [...sp[n].stated, ...(away[n] || [])]) if (pos[h]) el(nest, 'line', { x1: pos[n].x, y1: pos[n].y, x2: pos[h].x, y2: pos[h].y, class: 'stated' });
   // the search graph: a band for each layer, the top first; a sphere stands at the same x on every layer it is on
   const L = Math.max(1, ...sp.map(s => s.top + 1)), band = (H - 30) / L, xs = {};
   order.forEach((n, i) => { xs[n] = 30 + (W - 60) * (order.length === 1 ? 0.5 : i / (order.length - 1)); });
@@ -303,12 +362,14 @@ function drawSpace(text) {
   }
   d.circles = circles; d.nodes = nodes; d.edges = edges;
   const shown = d.placed > sp.length ? ` (the first ${sp.length} of ${d.placed})` : '';
-  $('space-pick').textContent = `${sp.length} spheres${shown} in ${d.trees.length} trees; the search graph has ${L} layer${L === 1 ? '' : 's'}. Click a sphere.`;
+  const crossing = sp.filter(s => s.cross.length).length, lens = d.lens.lens;
+  $('space-pick').textContent = `${sp.length} spheres${shown} in ${d.trees.length} trees; ${crossing} cross another, ${lens} lie${lens === 1 ? 's' : ''} where ${lens === 1 ? 'its' : 'their'} holders cross` +
+    (d.lens.edges ? `, ${d.lens.edges} holder${d.lens.edges === 1 ? ' is' : 's are'} followed by the stated edge alone` : '') + `; the search graph has ${L} layer${L === 1 ? '' : 's'}. Click a sphere.`;
 }
 function pick(n) {
-  const d = drawn, { sp } = d, up = overOf(sp, n), down = underOf(sp, n);
+  const d = drawn, { sp } = d, up = overOf(sp, n), down = underOf(sp, n), cross = new Set(sp[n].cross);
   const mark = (e, m) => {
-    e.classList.toggle('sel', m === n); e.classList.toggle('up', up.has(m)); e.classList.toggle('down', down.has(m));
+    e.classList.toggle('sel', m === n); e.classList.toggle('up', up.has(m)); e.classList.toggle('down', down.has(m)); e.classList.toggle('cross', cross.has(m));
   };
   for (const [m, c] of Object.entries(d.circles)) mark(c, +m);
   for (const [m, cs] of Object.entries(d.nodes)) for (const c of cs) mark(c, +m);
@@ -317,7 +378,9 @@ function pick(n) {
   const list = set => [...set].map(nm).join(', ') || 'nothing';
   const linked = Object.entries(d.links[n] || {}).map(([l, ns]) => 'layer ' + l + ': ' + ns.map(nm).join(', ')).join('; ');
   $('space-pick').textContent = `${nm(n)} (${s.tree}, depth ${s.depth}, radius ${s.radius.toFixed(4)}, top layer ${s.top}). ` +
-    `Held by (over): ${list(up)}. Holds (under): ${list(down)}.` + ((d.leaves[n] || []).length ? ` Names in it that hold nothing: ${d.leaves[n].join(', ')}.` : '') +
+    `Held by (over): ${list(up)}. Holds (under): ${list(down)}. Crosses: ${list(cross)}.` +
+    (s.stated.length ? ` Lies in by the stated edge alone: ${list(s.stated)}.` : '') +
+    ((d.leaves[n] || []).length ? ` Names in it that hold nothing: ${d.leaves[n].join(', ')}.` : '') +
     (linked ? ` Search graph links: ${linked}.` : '');
 }
 const drawExample = async () => {

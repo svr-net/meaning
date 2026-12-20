@@ -5,20 +5,26 @@
 // kinds; Warsaw located_in Poland: places), each relation of the schema places its subject in a tree or none, and a mark
 // follows its object up one (born in Warsaw: born in Poland). This file names no relation.
 //
-// Every name that holds something is a sphere of the space `Meaning`, a cap on the 15-sphere, placed inside the spheres of
-// what holds it: a child's centre lies at 0.7 of its parent's radius from the parent's centre and its radius is 0.23 of
-// the parent's, so it lies inside, and siblings (ordered by name) take directions at least 45 degrees apart in the tangent
-// space of the parent's centre, so they are disjoint. Past 450 siblings, they are shared out among group spheres. A name
-// with a second parent is placed again under it (a copy, with what lies in it) while the space holds at most four spheres
-// a name. The edges on a cycle (a is a b, b is a a: the strongly connected components of a tree, Tree.components) are left
-// out: what lies on a cycle names one thing twice or misreads the text, and placing it would put every kind on the cycle
-// above every name below any of them. Findings still list the cycles as stated. Each tree lies in a world sphere of its
-// own, on its own axis of the space.
+// Every name that holds something is one sphere of the space `Meaning`, a cap on the 15-sphere, placed after the spheres
+// of what holds it. A name is proposed in its first holder: its centre at 0.7 of the holder's radius from the holder's
+// centre, its radius 0.23 of the holder's, and siblings (ordered by name) in directions at least 45 degrees apart in the
+// tangent space of the holder's centre, so they are disjoint; past 450 siblings, they are shared out among group spheres.
+// A name with two holders or more is to lie in each, and the spheres of what shares a name lean toward one another so
+// that they cross: a conformal map cannot keep every pair of spheres nested or apart, and two kinds that share a member
+// (mammal and pet) cross, as do two places that share a town. Conforma puts each sphere where it fits (`fit_caps`): in
+// the lens of as many of its holders as can hold it, inside no sphere but those and what holds them, and holding no
+// sphere. A holder its sphere does not lie in is followed by the stated edge, so no holder is lost. The edges on a cycle
+// (a is a b, b is a a: the strongly connected components of a tree, Tree.components) are left out: what lies on a cycle
+// names one thing twice or misreads the text, and placing it would put every kind on the cycle above every name below
+// any of them. Findings still list the cycles as stated. Each tree lies in a world sphere of its own, on its own axis of
+// the space.
 //
 // The links are Conforma's: the space keeps a router channel for each grade (`channels: grade`), and links each sphere to
 // the smallest spheres that hold it as it comes in. `over` walks those links up (every kind a name is, every place it lies
-// in, the most specific first) and `under` down (what lies in it), without scanning the space; `cap_relation` says whether
-// two places lie apart. A name that holds nothing (an individual, a town) is not a sphere: it lies in its parents'.
+// in, the most specific first) and `under` down (what lies in it), without scanning the space; `meets(..., "overlaps")`
+// gives the spheres that cross. Whether two places lie apart is read from what they hold (Geometry.apart), not from
+// whether their spheres touch. A name that holds nothing (an individual, a town) is not a sphere: it lies in its
+// parents'.
 
 import "std:list";
 import "std:map";
@@ -379,149 +385,432 @@ def focus_of(p: Program, s: Schema, seeds: List<Int>) -> Map<Int, Bool> {
 struct Slot {
   node: Int,          // the name; -1 a group sphere; -2 the tree's world
   name: String,       // its name in the space
-  centre: Vec,
+  centre: Vec,        // where it was proposed, then where the space put it (read back when something goes in it)
   radius: Float,
   depth: Int,
-  up: Int,            // the slot it lies in; -1 for the world
+  up: Int,            // the slot it was proposed in (a group's, a name's first holder's); -1 for the world
   kids: List<Int>,    // a group's names, and the world's
 }
 
 struct Geometry {
   tree: Tree,
   slots: List<Slot>,
-  of: Map<Int, List<Int>>,       // a name's slots, the first placed first
+  of: Map<Int, Int>,             // a name's slot
   by_name: Map<String, Int>,     // a slot by its name in the space
-  refused: List<Int>,            // edges refused as cycles: child, parent, child, parent ...
-  too_deep: Int,                 // names past the deepest level
-  not_copied: Int,               // second parents not placed under (the space's budget spent)
+  holders: Map<Int, List<Int>>,  // a name's holders, less those above another of them, by name
+  links: Map<Int, List<Int>>,    // the holders a name lies in by the stated edge alone: its sphere is not in theirs
+  lens: Int,                     // names whose sphere lies in two of its holders or more
+  unplaced: Int,                 // names that hold something and are no sphere: too deep, or no place found
 }
 
 def Geometry.slot_name(g: Geometry, node: Int) -> String {
-  let copies = match (has(g.of, node)) { true => len(g.of[node]), false => 0, };
-  return match (copies == 0) { true => g.tree.name + str(node), false => g.tree.name + str(node) + "." + str(copies), };
+  return g.tree.name + str(node);
 }
 
-// Whether `node` is the name of slot `s` or of a slot it lies in.
-def Geometry.within(g: Geometry, s: Int, node: Int) -> Bool {
-  var at = s;
-  while (at >= 0) {
-    if (g.slots[at].node == node) {
-      return true;
-    }
-    at = g.slots[at].up;
-  }
-  return false;
+def Geometry.links_of(g: Geometry, n: Int) -> List<Int> {
+  return match (has(g.links, n)) { true => g.links[n], false => [], };
 }
 
-// A slot placed: kept here, and put in the space with the others once the tree is placed (`place`).
+// A slot placed: kept here once the space has put its sphere in.
 def Geometry.put(inout g: Geometry, node: Int, name: String, centre: Vec, radius: Float, depth: Int, up: Int, kids: List<Int>) {
   let s = len(g.slots);
   g.slots.append(Slot(node, name, centre, radius, depth, up, kids));
   g.by_name[name] = s;
   if (node >= 0) {
-    add_to(inout g.of, node, s);
+    g.of[node] = s;
   }
 }
 
-// The tree placed in the space, from its world: a sphere on its own axis (the first tree on the first axis's positive end,
-// the second on its negative end, then the next axis), apart from the worlds of the other trees (`count` in all).
-def place(t: Tree, p: Program, count: Int) -> Geometry with actor_io {
-  var g = Geometry(tree: t, slots: [], of: map(), by_name: map(), refused: [], too_deep: 0, not_copied: 0);
-  // the names that hold something, and of those the ones that lie in nothing
-  var roots: List<Int> = [];
-  for n in keys(t.children) {
-    if (len(t.parents_of(n)) == 0) {
-      roots.append(n);
+// The point `dist` from the unit point `a` toward `b`, on the arc between them.
+def toward(a: Vec, b: Vec, dist: Float) -> Vec {
+  let along = b - a * dot(a, b);
+  let n = norm(along);
+  if (n < 1e-12) {
+    return a;
+  }
+  return a * cos(dist) + along * (sin(dist) / n);
+}
+
+def angle(a: Vec, b: Vec) -> Float {
+  return acos(max(-1.0, min(1.0, dot(a, b))));
+}
+
+// Where a sphere of radius `r` proposed at `slot` in the sphere about `centre` of `radius` goes to cross a sphere it shares
+// a name with (about `target`, of radius `tr`): from the slot toward it, until its centre is on the boundary of the larger
+// of the two (half of it in the other, neither in the other), as far as it stays in its own.
+def leaning(slot: Vec, target: Vec, tr: Float, r: Float, centre: Vec, radius: Float) -> Vec {
+  let d = angle(slot, target);
+  let stop = max(tr, r);
+  if (d <= stop) {
+    return slot;
+  }
+  var lo = 0.0;
+  var hi = d - stop;
+  var steps = 0;
+  while (steps < 12) {
+    steps += 1;
+    let mid = (lo + hi) / 2.0;
+    if (angle(centre, toward(slot, target, mid)) + r <= radius * 0.98) {
+      lo = mid;
+    } else {
+      hi = mid;
     }
   }
+  return toward(slot, target, lo);
+}
+
+// A sphere to put in the space: its slot, and the spheres it is to lie in (the first is the one it is proposed in).
+struct Ask {
+  node: Int,
+  name: String,
+  centre: Vec,
+  radius: Float,
+  depth: Int,
+  up: Int,
+  within: List<String>,
+}
+
+// The tree placed in the space, one sphere for each name that holds something: from its world (a sphere on its own axis,
+// the first tree on the first axis's positive end, the second on its negative end, then the next axis, apart from the
+// worlds of the other trees, `count` in all), each name after its holders. A name is proposed in its first holder (or in
+// a group sphere in it), where it crosses the spheres it shares a name with, and Conforma puts it where it fits
+// (`fit_caps`): in the lens of as many of its holders as can hold it, inside no other sphere, holding none. A holder its
+// sphere does not lie in is followed by the stated edge (`links`).
+def place(t: Tree, p: Program, count: Int) -> Geometry with actor_io {
+  var g = Geometry(tree: t, slots: [], of: map(), by_name: map(), holders: map(), links: map(), lens: 0, unplaced: 0);
   let names = p.names;
   let by_name = fn(a: Int, b: Int) -> Bool => names[a].name < names[b].name || (names[a].name == names[b].name && !names[a].kind && names[b].kind);
-  sort_by(inout roots, by_name);
+  // Each name's holders, less those above another of them (they follow from it), and the names each is first holder of.
+  var kids_of: Map<Int, List<Int>> = map();
+  var caps: List<Int> = keys(t.children);
+  sort_by(inout caps, by_name);
+  for n in caps {
+    let ps = t.parents_of(n);
+    if (len(ps) == 0) {
+      continue;
+    }
+    var hs: List<Int> = ps;
+    if (len(ps) > 1) {
+      var above: Map<Int, Bool> = map();
+      var todo: List<Int> = [];
+      for q in ps {
+        todo = concat(todo, t.parents_of(q));
+      }
+      var at = 0;
+      while (at < len(todo)) {
+        let a = todo[at];
+        at += 1;
+        if (!has(above, a)) {
+          above[a] = true;
+          todo = concat(todo, t.parents_of(a));
+        }
+      }
+      hs = [];
+      for q in ps {
+        if (!has(above, q)) {
+          hs.append(q);
+        }
+      }
+    }
+    sort_by(inout hs, by_name);
+    g.holders[n] = hs;
+    add_to(inout kids_of, hs[0], n);
+  }
+  // The names in levels, each after all of its holders.
+  var waiting: Map<Int, Int> = map();
+  var level: List<Int> = [];
+  for n in caps {
+    if (has(g.holders, n)) {
+      waiting[n] = len(g.holders[n]);
+    } else {
+      level.append(n);
+    }
+  }
+  var under: Map<Int, List<Int>> = map();
+  for n in caps {
+    if (has(g.holders, n)) {
+      for h in g.holders[n] {
+        add_to(inout under, h, n);
+      }
+    }
+  }
+  var levels: List<List<Int>> = [];
+  while (len(level) > 0) {
+    levels.append(level);
+    var next: List<Int> = [];
+    for n in level {
+      if (has(under, n)) {
+        for c in under[n] {
+          waiting[c] = waiting[c] - 1;
+          if (waiting[c] == 0) {
+            next.append(c);
+          }
+        }
+      }
+    }
+    sort_by(inout next, by_name);
+    level = next;
+  }
+  // What each name shares a name with: the other holders of a name it holds, and, for the names that lie in nothing, the
+  // top of each other holder's first holders.
+  var top_of: Map<Int, Int> = map();
+  for lv in levels {
+    for n in lv {
+      top_of[n] = match (has(g.holders, n)) { true => top_of[g.holders[n][0]], false => n, };
+    }
+  }
+  var partners: Map<Int, List<Int>> = map();
+  for n in caps {
+    if (!has(g.holders, n) || len(g.holders[n]) < 2) {
+      continue;
+    }
+    let hs = g.holders[n];
+    for i in 0 .. len(hs) {
+      for j in 0 .. len(hs) {
+        if (i != j) {
+          add_to(inout partners, hs[i], hs[j]);
+          if (top_of[hs[i]] != top_of[hs[j]]) {
+            add_to(inout partners, top_of[hs[i]], top_of[hs[j]]);
+          }
+        }
+      }
+    }
+  }
+  // The world, then the names that lie in nothing: those that share a name next to each other (a walk of what they share),
+  // in group spheres when there are more than the directions.
   var world: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
   world[((t.index - 1) / 2) % DIM] = match ((t.index - 1) % 2 == 0) { true => 1.0, false => -1.0, };
   let world_radius = match (count <= 2) { true => WORLD_RADIUS, false => WORLD_RADIUS_MANY, };
-  let budget = 4 * len(t.children) + 1024;
-  g.put(-2, t.name + "world", world, world_radius, 0, -1, roots);
-  var at = 0;
-  while (at < len(g.slots)) {
-    let s = g.slots[at];
-    var kids: List<Int> = [];
-    if (s.node < 0) {
-      kids = s.kids;
-    } else {
-      for ch in t.children_of(s.node) {
-        if (!has(t.children, ch)) {
-          continue;   // holds nothing: not a cap
-        }
-        if (g.within(at, ch)) {
-          g.refused.append(ch);
-          g.refused.append(s.node);
-          continue;
-        }
-        kids.append(ch);
+  var roots: List<Int> = [];
+  var listed: Map<Int, Bool> = map();
+  if (len(levels) > 0) {
+    for r in levels[0] {
+      if (has(listed, r)) {
+        continue;
       }
-      sort_by(inout kids, by_name);
-    }
-    // the kids placed here: each name the first time, and again while the budget holds
-    var go: List<Int> = [];
-    for ch in kids {
-      if (!has(g.of, ch) || len(g.slots) + len(go) < budget) {
-        go.append(ch);
-      } else {
-        g.not_copied += 1;
-      }
-    }
-    if (len(go) > 0 && s.depth >= MAX_DEPTH) {
-      g.too_deep += len(go);
-      at += 1;
-      continue;
-    }
-    let dirs = direction_count();
-    if (len(go) > 0) {
-      let basis = tangent_basis(s.centre);
-      let rho = RHO * s.radius;
-      let r = SHRINK * s.radius;
-      if (len(go) <= dirs) {
-        for i in 0 .. len(go) {
-          let c = s.centre * cos(rho) + direction(basis, i) * sin(rho);
-          let nm = g.slot_name(go[i]);
-          g.put(go[i], nm, c, r, s.depth + 1, at, []);
-        }
-      } else {
-        // more than the directions: groups of at most as many, each a sphere of its own
-        let per = (len(go) + dirs - 1) / dirs;
-        var i = 0;
-        var k = 0;
-        while (i < len(go)) {
-          let part = slice(go, i, min(len(go), i + per));
-          let c = s.centre * cos(rho) + direction(basis, k) * sin(rho);
-          let nm = t.name + "g" + str(len(g.slots));
-          g.put(-1, nm, c, r, s.depth + 1, at, part);
-          i += per;
-          k += 1;
+      listed[r] = true;
+      var walk: List<Int> = [r];
+      var at = 0;
+      while (at < len(walk)) {
+        let x = walk[at];
+        at += 1;
+        roots.append(x);
+        if (has(partners, x)) {
+          var ns: List<Int> = [];
+          for y in partners[x] {
+            if (!has(g.holders, y) && !has(listed, y)) {
+              ns.append(y);
+            }
+          }
+          sort_by(inout ns, by_name);
+          for y in ns {
+            if (!has(listed, y)) {
+              listed[y] = true;
+              walk.append(y);
+            }
+          }
         }
       }
     }
-    at += 1;
   }
-  // The spheres put in the space in batches of BATCH (`insert_caps`, one message each), each after the one that holds it
-  // (the slots are in the order they were placed), so the space links each to the smallest spheres that hold it as it
-  // comes in. A batch is small enough for the space's reply to come within the ask timeout.
-  var at_slot = 0;
-  while (at_slot < len(g.slots)) {
-    let end_slot = min(len(g.slots), at_slot + BATCH);
-    var slot_names: List<String> = [];
-    var centres: List<Vec> = [];
-    var radii: List<Float> = [];
-    for i in at_slot .. end_slot {
-      slot_names.append(g.slots[i].name);
-      centres.append(g.slots[i].centre);
-      radii.append(g.slots[i].radius);
+  if (len(levels) > 0) {
+    levels[0] = roots;
+  }
+  insert_caps(Meaning, [t.name + "world"], [world], [world_radius]);
+  g.put(-2, t.name + "world", world, world_radius, 0, -1, roots);
+  let dirs = direction_count();
+  var next_dir: Map<Int, Int> = map();
+  var bases: Map<Int, List<Vec>> = map();
+  // the slot each name is proposed in, when it is not its first holder's own: the world's, or a group's
+  var first_of: Map<Int, Int> = map();
+  g.grouped(0, roots, inout first_of);
+  // Level by level: each name proposed in its first holder's slot, leaning toward what it shares a name with.
+  for lv in levels {
+    var asks: List<Ask> = [];
+    var proposed: Map<Int, Vec> = map();
+    var proposed_r: Map<Int, Float> = map();
+    for n in lv {
+      var within: List<String> = [];
+      var f = -1;
+      if (has(first_of, n)) {
+        f = first_of[n];
+        within.append(g.slots[f].name);
+      }
+      if (has(g.holders, n)) {
+        for h in g.holders[n] {
+          for s in g.lifted(h) {
+            let nm = g.slots[s].name;
+            if (f < 0) {
+              f = s;
+            }
+            if (!contains(within, nm)) {
+              within.append(nm);
+            }
+          }
+        }
+      }
+      let fs = g.slots[f];
+      if (fs.depth + 1 > MAX_DEPTH) {
+        g.unplaced += 1;
+        continue;
+      }
+      if (!has(bases, f)) {
+        bases[f] = tangent_basis(fs.centre);
+      }
+      let i = match (has(next_dir, f)) { true => next_dir[f], false => 0, };
+      next_dir[f] = i + 1;
+      let r = SHRINK * fs.radius;
+      var c = fs.centre * cos(RHO * fs.radius) + direction(bases[f], i % dirs) * sin(RHO * fs.radius);
+      // toward the first sphere it shares a name with that is placed already
+      if (has(partners, n)) {
+        var leaned = false;
+        for q in partners[n] {
+          if (leaned) {
+            break;
+          }
+          if (has(proposed, q)) {
+            c = leaning(c, proposed[q], proposed_r[q], r, fs.centre, fs.radius);
+            leaned = true;
+          } else if (has(g.of, q)) {
+            let qs = g.slots[g.of[q]];
+            c = leaning(c, qs.centre, qs.radius, r, fs.centre, fs.radius);
+            leaned = true;
+          }
+        }
+      }
+      proposed[n] = c;
+      proposed_r[n] = r;
+      asks.append(Ask(n, g.slot_name(n), c, r, fs.depth + 1, f, within));
     }
-    insert_caps(Meaning, slot_names, centres, radii);
-    at_slot = end_slot;
+    let start = len(g.slots);
+    g.fit(asks);
+    // where the space put each sphere a name will be proposed in, and the groups of one with more than the directions
+    for s in start .. len(g.slots) {
+      let n = g.slots[s].node;
+      if (has(kids_of, n)) {
+        g.slots[s].centre = lookup(Meaning, g.slots[s].name).vec;
+        g.slots[s].radius = cap_radius(Meaning, g.slots[s].name);
+        if (len(kids_of[n]) > dirs) {
+          var members = kids_of[n];
+          sort_by(inout members, by_name);
+          g.grouped(s, members, inout first_of);
+        }
+      }
+    }
   }
   return g;
+}
+
+// The names to be proposed in slot `f`: in it when they fit in its directions, else shared out among group spheres in
+// it, at most as many as the directions in each, in the order given. Gives, in `first_of`, the slot each is proposed in.
+def Geometry.grouped(inout g: Geometry, f: Int, members: List<Int>, inout first_of: Map<Int, Int>) with actor_io {
+  let dirs = direction_count();
+  if (len(members) <= dirs) {
+    for m in members {
+      first_of[m] = f;
+    }
+    return;
+  }
+  let fs = g.slots[f];
+  let per = (len(members) + dirs - 1) / dirs;
+  let basis = tangent_basis(fs.centre);
+  var asks: List<Ask> = [];
+  var k = 0;
+  while (k * per < len(members)) {
+    let c = fs.centre * cos(RHO * fs.radius) + direction(basis, k) * sin(RHO * fs.radius);
+    asks.append(Ask(-1, g.tree.name + "g" + str(f) + "." + str(k), c, SHRINK * fs.radius, fs.depth + 1, f, [fs.name]));
+    k += 1;
+  }
+  g.fit(asks);
+  for j in 0 .. k {
+    let nm = g.tree.name + "g" + str(f) + "." + str(j);
+    var s = f;
+    if (has(g.by_name, nm)) {
+      s = g.by_name[nm];
+      g.slots[s].centre = lookup(Meaning, nm).vec;
+      g.slots[s].radius = cap_radius(Meaning, nm);
+    }
+    for m in slice(members, j * per, min(len(members), (j + 1) * per)) {
+      first_of[m] = s;
+    }
+  }
+}
+
+// The slots a name's sphere stands for as a holder: its own, or, when it is no sphere, those of its holders (the world
+// when it has none).
+def Geometry.lifted(g: Geometry, n: Int) -> List<Int> {
+  if (has(g.of, n)) {
+    return [g.of[n]];
+  }
+  var out: List<Int> = [];
+  if (has(g.holders, n)) {
+    for h in g.holders[n] {
+      for s in g.lifted(h) {
+        if (!contains(out, s)) {
+          out.append(s);
+        }
+      }
+    }
+  }
+  if (len(out) == 0) {
+    out.append(0);
+  }
+  return out;
+}
+
+// The spheres asked for put in the space by Conforma, BATCH at a time (`fit_caps`, one message each). A sphere that
+// found a place is kept; for a name, the holders its sphere does not lie in are followed by the stated edge, and a name
+// that found none is followed by the stated edges alone.
+def Geometry.fit(inout g: Geometry, asks: List<Ask>) with actor_io {
+  var at = 0;
+  while (at < len(asks)) {
+    let end = min(len(asks), at + BATCH);
+    var names: List<String> = [];
+    var centres: List<Vec> = [];
+    var radii: List<Float> = [];
+    var withins: List<List<String>> = [];
+    for i in at .. end {
+      names.append(asks[i].name);
+      centres.append(asks[i].centre);
+      radii.append(asks[i].radius);
+      withins.append(asks[i].within);
+    }
+    let lies = fit_caps(Meaning, names, centres, radii, withins);
+    for i in at .. end {
+      let a = asks[i];
+      let held = lies[i - at];
+      if (len(held) == 0) {
+        if (a.node >= 0) {
+          g.unplaced += 1;
+        }
+        continue;
+      }
+      g.put(a.node, a.name, a.centre, a.radius, a.depth, a.up, []);
+      if (a.node < 0) {
+        continue;
+      }
+      // the names it lies in: a group stands for the name it is in
+      var in_names: List<Int> = [];
+      for nm in held {
+        let s = g.slots[g.by_name[nm]];
+        let n = match (s.node == -1) { true => g.slots[s.up].node, false => s.node, };
+        if (n >= 0 && !contains(in_names, n)) {
+          in_names.append(n);
+        }
+      }
+      if (len(in_names) >= 2) {
+        g.lens += 1;
+      }
+      if (has(g.holders, a.node)) {
+        for h in g.holders[a.node] {
+          if (!contains(in_names, h)) {
+            add_to(inout g.links, a.node, h);
+          }
+        }
+      }
+    }
+    at = end;
+  }
 }
 
 // The space emptied of a geometry's spheres, its world too, so that the next run starts from nothing.
@@ -540,8 +829,9 @@ def Geometry.clear(g: Geometry) with actor_io {
 
 // ---------------------------------------------------------------- reading the space
 
-// The names whose spheres hold `node`, as `over` walks the space's links up (and those of its parents when it is no sphere
-// itself): what it is, or where it lies, everything that follows, each once.
+// What holds `node`: the names whose spheres hold its sphere, as `over` walks the space's links up, and the holders it
+// and each of those lie in by the stated edge alone, with what holds them; the holders of a name that is no sphere, by
+// the stated edges. What it is, or where it lies, everything that follows, each once.
 def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
@@ -550,71 +840,99 @@ def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
   while (at < len(todo)) {
     let n = todo[at];
     at += 1;
+    var stated: List<Int> = [];
     if (has(g.of, n)) {
-      for s in g.of[n] {
-        for h in over(Meaning, g.slots[s].name) {
-          let up = g.slots[g.by_name[h.name]].node;
-          if (up >= 0 && !has(seen, up)) {
-            seen[up] = true;
-            out.append(up);
-          }
+      stated = g.links_of(n);
+      for h in over(Meaning, g.slots[g.of[n]].name) {
+        let up = g.slots[g.by_name[h.name]].node;
+        if (up >= 0 && !has(seen, up)) {
+          seen[up] = true;
+          out.append(up);
+          stated = concat(stated, g.links_of(up));
         }
       }
     } else {
-      // no sphere: it lies where its parents are
-      for pa in g.tree.parents_of(n) {
-        if (!has(seen, pa)) {
-          seen[pa] = true;
-          out.append(pa);
-          todo.append(pa);
-        }
+      stated = g.tree.parents_of(n);
+    }
+    for pa in stated {
+      if (!has(seen, pa)) {
+        seen[pa] = true;
+        out.append(pa);
+        todo.append(pa);
       }
     }
   }
   return out;
 }
 
-// What lies in `node`, as `under` walks the space's links down (nearest the centre first), with the names that hold nothing
-// in each: at most `limit`.
+// What lies in `node`, at most `limit`: the spheres in its sphere, as `under` walks the space's links down (nearest the
+// centre first), the names in each of those and in it by the stated edge, and what lies in those in turn.
 def Geometry.below(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
   seen[node] = true;
-  var holders: List<Int> = [node];
-  if (has(g.of, node)) {
-    for s in g.of[node] {
-      for h in under(Meaning, g.slots[s].name) {
+  var todo: List<Int> = [node];
+  var at = 0;
+  while (at < len(todo) && len(out) < limit) {
+    let x = todo[at];
+    at += 1;
+    var inside: List<Int> = [x];
+    var held: Map<Int, Bool> = map();
+    if (has(g.of, x)) {
+      for h in under(Meaning, g.slots[g.of[x]].name) {
         let n = g.slots[g.by_name[h.name]].node;
-        if (n >= 0 && !has(seen, n)) {
-          seen[n] = true;
-          out.append(n);
-          holders.append(n);
+        if (n >= 0) {
+          held[n] = true;
+          inside.append(n);
+          if (!has(seen, n)) {
+            seen[n] = true;
+            out.append(n);
+          }
         }
       }
     }
-  }
-  for n in holders {
-    for ch in g.tree.children_of(n) {
-      if (!has(seen, ch)) {
-        seen[ch] = true;
-        out.append(ch);
+    for y in inside {
+      for ch in g.tree.children_of(y) {
+        if (!has(seen, ch)) {
+          seen[ch] = true;
+          out.append(ch);
+          if (has(g.tree.children, ch) && !has(held, ch)) {
+            todo.append(ch);
+          }
+        }
       }
     }
   }
   return slice(out, 0, min(limit, len(out)));
 }
 
-// Whether two names' spheres lie apart: no sphere of one meets a sphere of the other (`cap_relation`). False when either is
-// no sphere.
-def Geometry.apart(g: Geometry, a: Int, b: Int) -> Bool with actor_io {
-  if (!has(g.of, a) || !has(g.of, b)) {
+// Whether two names lie apart, but for `but` (-1 for none): neither lies in the other, and nothing lies in both other
+// than `but` and what lies in it. Whether their spheres meet does not decide it: spheres that hold nothing in common may
+// still cross, as a conformal map keeps no two directions exactly orthogonal. False when either is no name of the tree.
+def Geometry.apart(g: Geometry, a: Int, b: Int, but: Int) -> Bool with actor_io {
+  if (!has(g.of, a) && !has(g.tree.children, a) && !has(g.tree.parents, a)) {
     return false;
   }
-  for x in g.of[a] {
-    for y in g.of[b] {
-      if (cap_relation(Meaning, g.slots[x].name, g.slots[y].name) != "disjoint") {
-        return false;
-      }
+  if (!has(g.of, b) && !has(g.tree.children, b) && !has(g.tree.parents, b)) {
+    return false;
+  }
+  if (contains(g.above(a), b) || contains(g.above(b), a)) {
+    return false;
+  }
+  var left_out: Map<Int, Bool> = map();
+  if (but >= 0) {
+    left_out[but] = true;
+    for n in g.below(but, 1 << 20) {
+      left_out[n] = true;
+    }
+  }
+  var in_a: Map<Int, Bool> = map();
+  for n in g.below(a, 1 << 20) {
+    in_a[n] = true;
+  }
+  for n in g.below(b, 1 << 20) {
+    if (has(in_a, n) && !has(left_out, n)) {
+      return false;
     }
   }
   return true;

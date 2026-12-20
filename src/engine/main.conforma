@@ -41,7 +41,9 @@ import "expand.conforma";
 import "query.conforma";
 import "store.conforma";
 
-system { threads: 8 }
+// A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s on a slow machine
+// or in the page's WebAssembly: an answer may take 300 s.
+system { threads: 8, ask_timeout: 300s }
 
 
 struct Cli {

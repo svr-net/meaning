@@ -17,6 +17,10 @@ import "expand.conforma";
 import "query.conforma";
 import "store.conforma";
 
+// A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s in WebAssembly:
+// an answer may take 300 s.
+system { ask_timeout: 300s }
+
 const REPO: String = "/store";
 const STATE: String = "/work/reading";    // the reading between calls (Pending), packed
 const LOG: String = "/work/pieces";       // the parts read since the program was brought up to date: pack(Piece), each after its length

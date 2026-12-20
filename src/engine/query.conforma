@@ -577,14 +577,14 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       _ => {}
     }
   }
-  // an individual placed in two names of an exclusive tree that lie apart (two places)
+  // an individual placed in two names of an exclusive tree that lie apart but for it (two places that share nothing else)
   for key in keys(located) {
     let s = key / (sc.count() + 1);
     let t = key % (sc.count() + 1);
     let ps = located[key];
     for i in 0 .. len(ps) {
       for j in i + 1 .. len(ps) {
-        if (run.tree(t).apart(ps[i], ps[j])) {
+        if (run.tree(t).apart(ps[i], ps[j], s)) {
           lines.append("placed apart\t" + p.names[s].name + " " + relation_name(sc.rels[t]) + " " + p.names[ps[i]].name + " and " +
                        p.names[ps[j]].name + ", which lie apart");
         }
@@ -682,8 +682,18 @@ def space_text(p: Program, name: String, most: Int) -> Result<String, String> wi
         label = "group";
       }
       let top = layer(Meaning, s.name);
+      // the holders it lies in by the stated edge alone (its sphere is not in theirs)
+      var stated: List<String> = [];
+      if (s.node >= 0) {
+        for h in g.links_of(s.node) {
+          if (has(g.of, h)) {
+            stated.append(g.slots[g.of[h]].name);
+          }
+        }
+      }
       out += "sphere\t" + str(at) + "\t" + g.tree.name + "\t" + label + "\t" + str(s.depth) + "\t" +
-             str(cap_radius(Meaning, s.name)) + "\t" + str(top) + "\t" + numbers_of(meets(Meaning, s.name, "inside")) + "\n";
+             str(cap_radius(Meaning, s.name)) + "\t" + str(top) + "\t" + numbers_of(meets(Meaning, s.name, "inside")) + "\t" +
+             numbers_of(stated) + "\t" + numbers_of(meets(Meaning, s.name, "overlaps")) + "\n";
       for l in 0 .. top + 1 {
         let ns = numbers_of(neighbors(Meaning, s.name, l));
         if (ns != "") {
@@ -694,6 +704,17 @@ def space_text(p: Program, name: String, most: Int) -> Result<String, String> wi
     }
   }
   let layers_n = layers(Meaning);
+  var lens = 0;
+  var stated_n = 0;
+  var unplaced = 0;
+  for g in run.trees {
+    lens += g.lens;
+    unplaced += g.unplaced;
+    for n in keys(g.links) {
+      stated_n += len(g.links[n]);
+    }
+  }
   run.clear();
-  return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\n");
+  return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\nlens\t" + str(lens) +
+            "\t" + str(stated_n) + "\t" + str(unplaced) + "\n");
 }
