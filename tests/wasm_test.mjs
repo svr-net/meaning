@@ -12,7 +12,7 @@ const check = (what, ok, why = '') => { console.log((ok ? 'ok ' : 'FAIL ') + wha
 const has = (what, text, part) => check(what, text.includes(part), JSON.stringify(text));
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', meaning.version(), 'meaning 4.1.0');
+has('version', meaning.version(), 'meaning 4.1.1');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come

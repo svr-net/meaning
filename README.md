@@ -10,7 +10,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.1.0, program format 1.
+Release 4.1.1, program format 1, built with Conforma 0.9.0.
 
 ## How it works
 
