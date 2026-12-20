@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.4.0, program format 2 (format 1 is still read), built with Conforma 0.12.0.
+Release 4.4.1, program format 2 (format 1 is still read), built with Conforma 0.12.1.
 
 ## How it works
 
@@ -238,6 +238,33 @@ places the reader misread). `findings` gives 7,753 where 4.3 gave 8,602: 860 few
 another name (Asia and South Asia share 814), 3 more, and 8 more "denied, yet follows". With Conforma 0.12.0's first walk
 (from the spheres nothing holds, 450 directions) placing every sphere took 118.1 s. The 828 names that found no place each
 lie in a sphere that a larger sphere, placed later and crossing it, almost covers.
+
+Release 4.4.1, built on Conforma 0.12.1: every name finds its place. Conforma's `fit_caps` puts a sphere where it crosses
+no sphere past its centre (neither holds the centre of the other), so a sphere crossed by a larger one placed later keeps
+room for what it holds. The same program, the same machine:
+
+| | 4.4.0 | 4.4.1 |
+|---|---:|---:|
+| Spheres | 194,190 | 195,018 |
+| Names that found no place | 828 | 0 |
+| Names in the lens of their holders | 1,797 | 1,728 |
+| Holders followed by the stated edge | 33,455 | 39,006 |
+| Every sphere placed (`space`) | 23.6-24.0 s, 853 MiB at most | 19.2 s, 839 MiB at most |
+
+| Question (one run each) | 4.4.0 | 4.4.1 | Memory (4.4.1) |
+|---|---:|---:|---:|
+| `ask water` | 7.4 s | 6.6 s | 620 MiB at most |
+| `ask dog` | 6.2 s | 5.8 s | 592 MiB at most |
+| `ask Paris` | 7.6 s | 6.6 s | 583 MiB at most |
+| `impact water` | 5.2 s | 4.4 s | 583 MiB at most |
+| `path dog animal` | 3.2 s | 3.2 s | 583 MiB at most |
+| `findings` | 65.6 s | 62.0 s | 756 MiB at most |
+
+The answers hold the same facts as 4.4.0's: `ask water`, `ask Paris`, `impact water`, `path dog animal` and every one of
+the 7,753 findings are the same line for line, and `ask dog` gives the same lines in another order (what follows is listed
+in the order of the spheres). The 828 names were answered through their stated edges before; now their spheres carry
+them. More holders are followed by the stated edge (39,006 where 4.4.0 had 33,455): a sphere that may not cross another
+past its centre fits in the lens of fewer of its holders.
 
 ## Build and test
 
