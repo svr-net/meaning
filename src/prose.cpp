@@ -82,6 +82,26 @@ uint16_t rel_code(const std::string& s) {
   return R_NONE;
 }
 
+// The schema's trees: the hierarchies a program expands into nested spheres when it runs. A tree is stated by its relation
+// (a poodle is_a dog: the poodle lies in the dog) and what holds a name reads as `above` ("is", "lies in"). In an exclusive
+// tree two names neither of which holds the other share nothing (two places lie apart); in the others they may cross (some
+// mammals are pets). A relation places its subject in a tree, and a mark follows its object up one (born in Warsaw: born
+// in Poland). The engine knows no relation by name: it reads these tables.
+struct TreeInfo { const char* name; uint16_t rel; const char* above; bool exclusive; };
+const TreeInfo kTrees[] = {{"", R_NONE, "", false}, {"kind", R_IS_A, "is", false}, {"place", R_LOCATED_IN, "lies in", true}};
+constexpr uint8_t kTreeN = sizeof kTrees / sizeof kTrees[0];
+struct RelTree { uint16_t rel; uint8_t places_in, lifts_in; };   // a relation, the tree it places its subject in, the tree its object follows up
+const RelTree kRelTrees[] = {{R_IS_A, 1, 0},     {R_LOCATED_IN, 2, 0}, {R_CAPITAL_OF, 2, 0}, {R_PART_OF, 2, 0},
+                             {R_BORN_IN, 0, 2},  {R_DIED_IN, 0, 2},    {R_LIVES_IN, 0, 2},   {R_FOUND_IN, 0, 2}};
+uint8_t rel_places_in(uint16_t r) {
+  for (const RelTree& t : kRelTrees) if (t.rel == r) return t.places_in;
+  return 0;
+}
+uint8_t rel_lifts_in(uint16_t r) {
+  for (const RelTree& t : kRelTrees) if (t.rel == r) return t.lifts_in;
+  return 0;
+}
+
 // Attributes of a value, and units.
 const char* const kAttrs[] = {"", "population", "area", "length", "height", "width", "depth", "mass", "temperature", "speed",
                               "age", "distance", "duration", "volume", "diameter", "cost", "percentage", "elevation", "density",

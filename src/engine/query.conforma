@@ -159,6 +159,15 @@ def entities_text(p: Program, most: Int) -> String {
 
 // ---------------------------------------------------------------- one name
 
+// `s` and spaces after it, `width` characters in all (and one space at least): a label of a column.
+def padded(s: String, width: Int) -> String {
+  var out = s + " ";
+  while (len(out) < width) {
+    out += " ";
+  }
+  return out;
+}
+
 // What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space
 // the program expands into: what it is, where it lies, what lies in it, what it crosses, and the facts that follow.
 def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> with actor_io {
@@ -166,11 +175,11 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let c = Codes.read();
+  let sc = Schema.read();
   var seeds = ids;
   var marks: List<Gate> = [];
   for g in keys(p.facts) {
-    if (contains(ids, g.s) && !g.neg && !g.hedged && contains(c.marks, int(g.rel))) {
+    if (contains(ids, g.s) && sc.lift_of(g) > 0) {
       match (g.o) {
         Ent(o) => {
           seeds.append(o);
@@ -180,15 +189,14 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       }
     }
   }
-  let run = expand(p, focus_of(p, c, seeds));
+  let run = expand(p, focus_of(p, sc, seeds));
   var out = "";
   for id in ids {
     out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
     // stated
     var stated = "";
     var n = 0;
-    var direct_k: List<Int> = [];
-    var direct_p: List<Int> = [];
+    var direct: Map<Int, List<Int>> = map();   // by tree: what the facts place it in directly
     for f in p.in_text_order() {
       var mine = f.fact.s == id;
       match (f.fact.o) {
@@ -196,14 +204,9 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
           if (o == id) {
             mine = true;
           }
-          if (f.fact.s == id && !f.fact.neg && !f.fact.hedged) {
-            let t = c.tree_of(f.fact);
-            if (t == "k") {
-              direct_k.append(o);
-            }
-            if (t == "p") {
-              direct_p.append(o);
-            }
+          let t = sc.tree_of(f.fact);
+          if (f.fact.s == id && t > 0) {
+            add_to(inout direct, t, o);
           }
         }
         _ => {}
@@ -214,18 +217,17 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       }
     }
     out += "  stated\n" + stated;
-    // follows
-    let is = run.kinds.above(id);
-    let lies = run.places.above(id);
+    // follows: in each tree, what holds it that no fact states, then what its marks say of what holds their objects
+    var above: List<List<Int>> = [];
     var follows = "";
-    for k in is {
-      if (!contains(direct_k, k)) {
-        follows += "    " + p.names[id].name + " is_a " + p.names[k].name + "\n";
-      }
-    }
-    for k in lies {
-      if (!contains(direct_p, k)) {
-        follows += "    " + p.names[id].name + " located_in " + p.names[k].name + "\n";
+    for t in 1 .. sc.count() + 1 {
+      let up = run.tree(t).above(id);
+      above.append(up);
+      let stated_in = match (has(direct, t)) { true => direct[t], false => [], };
+      for k in up {
+        if (!contains(stated_in, k)) {
+          follows += "    " + p.names[id].name + " " + relation_name(sc.rels[t]) + " " + p.names[k].name + "\n";
+        }
       }
     }
     for m in marks {
@@ -234,7 +236,7 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       }
       match (m.o) {
         Ent(o) => {
-          for k in run.places.above(o) {
+          for k in run.tree(sc.lift_of(m)).above(o) {
             let g = Gate(id, m.rel, Ent(k), false, false);
             if (!has(p.facts, g)) {
               follows += "    " + p.gate_str(g) + "\n";
@@ -247,23 +249,27 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
     if (follows != "") {
       out += "  follows\n" + follows;
     }
-    if (len(is) > 0) {
-      out += "  is         " + p.names_str(slice(is, 0, min(limit, len(is)))) + "\n";
+    for t in 1 .. sc.count() + 1 {
+      let up = above[t - 1];
+      if (len(up) > 0) {
+        out += "  " + padded(sc.above[t], 11) + p.names_str(slice(up, 0, min(limit, len(up)))) + "\n";
+      }
     }
-    if (len(lies) > 0) {
-      out += "  lies in    " + p.names_str(slice(lies, 0, min(limit, len(lies)))) + "\n";
+    for t in 1 .. sc.count() + 1 {
+      let held = run.tree(t).below(id, limit);
+      if (len(held) > 0) {
+        out += "  holds      " + p.names_str(held) + "\n";
+      }
     }
-    let kinds_in = run.kinds.below(id, limit);
-    if (len(kinds_in) > 0) {
-      out += "  holds      " + p.names_str(kinds_in) + "\n";
-    }
-    let places_in = run.places.below(id, limit);
-    if (len(places_in) > 0) {
-      out += "  holds      " + p.names_str(places_in) + "\n";
-    }
-    let crosses = run.kinds.crosses(id, limit);
-    if (len(crosses) > 0) {
-      out += "  crosses    " + p.names_str(crosses) + "\n";
+    // what crosses it, in the trees whose names may cross (in an exclusive tree they share nothing)
+    for t in 1 .. sc.count() + 1 {
+      if (sc.exclusive[t]) {
+        continue;
+      }
+      let crosses = run.tree(t).crosses(id, limit);
+      if (len(crosses) > 0) {
+        out += "  crosses    " + p.names_str(crosses) + "\n";
+      }
     }
   }
   run.clear();
@@ -371,8 +377,7 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let c = Codes.read();
-  let run = expand(p, focus_of(p, c, ids));
+  let run = expand(p, focus_of(p, Schema.read(), ids));
   var pointing: Map<Int, List<Gate>> = map();
   for g in keys(p.facts) {
     match (g.o) {
@@ -394,8 +399,16 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
   var out = "";
   var count = 0;
   var front: List<Int> = ids;
+  var below: Map<Int, List<Int>> = map();
   for i in ids {
-    for n in concat(run.kinds.below(i, limit), run.places.below(i, limit)) {
+    var held: List<Int> = [];
+    for g in run.trees {
+      held = concat(held, g.below(i, limit));
+    }
+    below[i] = held;
+  }
+  for i in ids {
+    for n in below[i] {
       if (!has(seen, n) && count < limit) {
         seen[n] = true;
         front.append(n);
@@ -482,10 +495,10 @@ def Tree.cyclic(t: Tree) -> List<Int> {
 // figures or two dates for one thing; an individual placed in two places that lie apart; names on a cycle (each lies in
 // another that lies in it), which the space refuses to place.
 def findings_text(p: Program, limit: Int) -> String with actor_io {
-  let c = Codes.read();
+  let sc = Schema.read();
   var lines: List<String> = [];
   var seeds: List<Int> = [];
-  var located: Map<Int, List<Int>> = map();
+  var located: Map<Int, List<Int>> = map();   // an individual, and where an exclusive tree's relation places it, by tree and name
   var figures: Map<String, Gate> = map();
   for f in p.in_text_order() {
     let g = f.fact;
@@ -498,15 +511,16 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       if (has(p.facts, pos)) {
         lines.append("contradiction\t" + p.gate_str(pos) + "\t" + p.where_str(p.facts[pos]) + "\t" + p.gate_str(g) + "\t" +
                      p.where_str(f.where));
-      } else if (c.tree_of(pos) != "") {
+      } else if (sc.tree_of(pos) > 0) {
         seeds.append(g.s);
       }
       continue;
     }
     match (g.o) {
       Ent(o) => {
-        if (int(g.rel) == c.located_in && !p.names[g.s].kind) {
-          add_to(inout located, g.s, o);
+        let t = sc.tree_of(g);
+        if (t > 0 && sc.exclusive[t] && int(g.rel) == sc.rels[t] && !p.names[g.s].kind) {
+          add_to(inout located, g.s * (sc.count() + 1) + t, o);
           seeds.append(g.s);
         }
       }
@@ -532,7 +546,7 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       }
     }
   }
-  let run = expand(p, focus_of(p, c, seeds));
+  let run = expand(p, focus_of(p, sc, seeds));
   // denials of what the space places
   for f in p.in_text_order() {
     let g = f.fact;
@@ -540,39 +554,40 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       continue;
     }
     let pos = Gate(g.s, g.rel, g.o, false, false);
-    let t = c.tree_of(pos);
-    if (t == "" || has(p.facts, pos)) {
+    let t = sc.tree_of(pos);
+    if (t == 0 || has(p.facts, pos)) {
       continue;
     }
     match (g.o) {
       Ent(o) => {
-        let up = match (t == "k") { true => run.kinds.above(g.s), false => run.places.above(g.s), };
-        if (contains(up, o)) {
+        if (contains(run.tree(t).above(g.s), o)) {
           lines.append("denied, yet follows\t" + p.gate_str(g) + "\t" + p.where_str(f.where) + "\t" + p.gate_str(pos) + " follows");
         }
       }
       _ => {}
     }
   }
-  // an individual in places that lie apart
-  for s in keys(located) {
-    let ps = located[s];
+  // an individual placed in two names of an exclusive tree that lie apart (two places)
+  for key in keys(located) {
+    let s = key / (sc.count() + 1);
+    let t = key % (sc.count() + 1);
+    let ps = located[key];
     for i in 0 .. len(ps) {
       for j in i + 1 .. len(ps) {
-        if (run.places.apart(ps[i], ps[j])) {
-          lines.append("placed apart\t" + p.names[s].name + " located_in " + p.names[ps[i]].name + " and " + p.names[ps[j]].name +
-                       ", which lie apart");
+        if (run.tree(t).apart(ps[i], ps[j])) {
+          lines.append("placed apart\t" + p.names[s].name + " " + relation_name(sc.rels[t]) + " " + p.names[ps[i]].name + " and " +
+                       p.names[ps[j]].name + ", which lie apart");
         }
       }
     }
   }
   run.clear();
   // cycles, as stated (a run leaves their edges out: Tree.cycle_free)
-  let ts = stated_trees(p, c, map());
+  let ts = stated_trees(p, sc, map());
   for t in ts {
     let cyc = t.cyclic();
     if (len(cyc) > 0) {
-      let rel = match (t.name == "k") { true => "is_a", false => "located_in", };
+      let rel = relation_name(sc.rels[t.index]);
       lines.append("cycle\t" + rel + " among " + p.names_str(slice(cyc, 0, min(limit, len(cyc)))));
     }
   }

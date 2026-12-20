@@ -10,7 +10,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.1.1, program format 1, built with Conforma 0.9.0.
+Release 4.2.0, program format 1, built with Conforma 0.10.0.
 
 ## How it works
 
@@ -31,11 +31,17 @@ Release 4.1.1, program format 1, built with Conforma 0.9.0.
    under 4 KiB): when every fact does not fit, the facts that come first in the program's order are kept, the rest let go
    and counted. That order puts first the facts that add no name to the file (both their names are named by other facts),
    so the budget goes to what is said about names rather than to names said once.
-5. **Run.** Running a program places its names in a Conforma space of caps (`space Meaning { dim: 16, model: spherical }`):
-   kinds (is_a) in one half of the sphere, places (located_in, capital_of, part_of) in the other; whatever holds something is
-   a cap inside the caps of what holds it, siblings in directions at least 45 degrees apart so that they are disjoint. What
-   follows is read off the geometry with `caps_over`, `caps_under` and `cap_relation`: a poodle is a dog, a dog a mammal and
-   a pet, so a poodle is a pet, a mammal and an animal; born in Warsaw, which lies in Poland, is born in Poland.
+5. **Run.** Running a program places its names in a Conforma space of nested spheres
+   (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
+   code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
+   places its subject in a tree or none (capital_of and part_of place in the places), and a mark follows its object up one
+   (born_in, died_in, lives_in, found_in). Each tree lies in a world sphere on its own axis; whatever holds something is a
+   sphere inside the spheres of what holds it, siblings in directions at least 45 degrees apart so that they are disjoint.
+   The links are Conforma's: the space keeps a router channel for each grade and links each sphere to the smallest spheres
+   that hold it, and `over` and `under` walk those links up and down without scanning the space; `cap_relation` says whether
+   two places lie apart. The spheres go in 4,096 to a message (`insert_caps`) and come out the same way (`remove_all`), and
+   the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal; born in
+   Warsaw, which lies in Poland, is born in Poland.
 
 ## The file
 

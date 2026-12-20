@@ -1,75 +1,108 @@
-// Running a program: its facts expanded into a Conforma space of caps, and what follows read off the space. A program stores
-// only what the text stated; what follows from it is not stored but expanded when the program runs.
+// Running a program: its facts expanded into a Conforma space of nested spheres, and what follows read off the space. A
+// program stores only what the text stated; what follows from it is not stored but expanded when the program runs.
 //
-// Two trees are built: kinds (is_a: a poodle is a dog, a dog is a mammal) and places (located_in, capital_of, part_of:
-// Warsaw lies in Poland). Every name that holds something is a cap of the space `Meaning`, a ball on the 15-sphere, placed
-// inside the caps of what holds it: a child's centre lies at 0.7 of its parent's radius from the parent's centre and its
-// radius is 0.23 of the parent's, so it lies inside, and siblings (ordered by name) take directions at least 45 degrees apart
-// in the tangent space of the parent's centre, so they are disjoint. Past 450 siblings, they are shared out among group caps.
-// A name with a second parent is placed again under it (a copy, with what lies in it) while the space holds at most four
-// caps a name. The edges on a cycle (a is a b, b is a a: the strongly connected components of a tree, Tree.components) are
-// left out: what lies on a cycle names one thing twice or misreads the text, and placing it would put every kind on the
-// cycle above every name below any of them. Findings still list the cycles as stated. Kinds lie in one half of the sphere
-// and places in the other.
+// The trees are the reader's (src/prose.cpp, kTrees), not this file's: a tree is stated by a relation (a poodle is_a dog:
+// kinds; Warsaw located_in Poland: places), each relation of the schema places its subject in a tree or none, and a mark
+// follows its object up one (born in Warsaw: born in Poland). This file names no relation.
 //
-// Then a containment is a fact of the geometry: `caps_over` gives every kind a name is, every place it lies in, the most
-// specific first; `caps_under` what lies in it; `cap_relation` whether two places lie apart. A name that holds nothing (an
-// individual, a town) is not a cap: it lies in its parents' caps. Marks (born_in, died_in, lives_in, found_in) follow their
-// object up: born in Warsaw is born in Poland.
+// Every name that holds something is a sphere of the space `Meaning`, a cap on the 15-sphere, placed inside the spheres of
+// what holds it: a child's centre lies at 0.7 of its parent's radius from the parent's centre and its radius is 0.23 of
+// the parent's, so it lies inside, and siblings (ordered by name) take directions at least 45 degrees apart in the tangent
+// space of the parent's centre, so they are disjoint. Past 450 siblings, they are shared out among group spheres. A name
+// with a second parent is placed again under it (a copy, with what lies in it) while the space holds at most four spheres
+// a name. The edges on a cycle (a is a b, b is a a: the strongly connected components of a tree, Tree.components) are left
+// out: what lies on a cycle names one thing twice or misreads the text, and placing it would put every kind on the cycle
+// above every name below any of them. Findings still list the cycles as stated. Each tree lies in a world sphere of its
+// own, on its own axis of the space.
+//
+// The links are Conforma's: the space keeps a router channel for each grade (`channels: grade`), and links each sphere to
+// the smallest spheres that hold it as it comes in. `over` walks those links up (every kind a name is, every place it lies
+// in, the most specific first) and `under` down (what lies in it), without scanning the space; `cap_relation` says whether
+// two places lie apart. A name that holds nothing (an individual, a town) is not a sphere: it lies in its parents'.
 
 import "std:list";
 import "std:map";
 import "program.conforma";
 
-space Meaning { dim: 16, model: spherical, seed: 1 }
+space Meaning { dim: 16, model: spherical, seed: 1, channels: grade, M: 2, M_max: 2, ef_construction: 2 }
 
 const DIM = 16;
 const MAX_DEPTH = 20;
 const RHO = 0.7;
 const SHRINK = 0.23;
-const WORLD_RADIUS = 1.2;
+const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart
+const WORLD_RADIUS_MANY = 0.7;   // more: worlds on axes a quarter turn apart lie apart
+const BATCH = 4096;              // spheres put in the space in one message
 
-// The codes of the relations the geometry reads, from the reader's schema.
-struct Codes {
-  is_a: Int,
-  located_in: Int,
-  capital_of: Int,
-  part_of: Int,
-  marks: List<Int>,
+// The reader's trees (src/prose.cpp, kTrees). Tree t, from 1, is stated by the relation `rels[t]`, and what holds a name in
+// it reads as `above[t]`; in an exclusive tree two names neither of which holds the other share nothing (two places lie
+// apart), in the others they may cross. A relation places its subject in tree `places[code]`, and its object follows tree
+// `lifts[code]` up (0: none). Index 0 of each list is no tree, or no relation.
+struct Schema {
+  names: List<String>,
+  rels: List<Int>,
+  above: List<String>,
+  exclusive: List<Bool>,
+  places: List<Int>,
+  lifts: List<Int>,
 }
 
-def code_of(name: String) -> Int {
-  for c in 1 .. relation_count() {
-    if (relation_name(c) == name) {
-      return c;
+def Schema.read() -> Schema {
+  var s = Schema(names: [], rels: [], above: [], exclusive: [], places: [], lifts: []);
+  for t in 0 .. tree_count() {
+    s.names.append(tree_name(t));
+    s.rels.append(tree_relation(t));
+    s.above.append(tree_above(t));
+    s.exclusive.append(tree_exclusive(t));
+  }
+  for c in 0 .. relation_count() {
+    s.places.append(relation_tree(c));
+    s.lifts.append(relation_lift(c));
+  }
+  return s;
+}
+
+// The number of trees; they are 1 .. count.
+def Schema.count(s: Schema) -> Int {
+  return len(s.names) - 1;
+}
+
+// The tree of that name (0: none).
+def Schema.named(s: Schema, name: String) -> Int {
+  for t in 1 .. len(s.names) {
+    if (s.names[t] == name) {
+      return t;
     }
   }
-  return -1;
+  return 0;
 }
 
-def Codes.read() -> Codes {
-  return Codes(is_a: code_of("is_a"), located_in: code_of("located_in"), capital_of: code_of("capital_of"), part_of: code_of("part_of"),
-               marks: [code_of("born_in"), code_of("died_in"), code_of("lives_in"), code_of("found_in")]);
-}
-
-// Which tree a fact places its subject in: "k" (kinds), "p" (places) or "" (none). Only what is asserted places anything.
-def Codes.tree_of(c: Codes, g: Gate) -> String {
+// The tree a fact places its subject in (0: none). Only what is asserted between two names places anything.
+def Schema.tree_of(s: Schema, g: Gate) -> Int {
   if (g.neg || g.hedged) {
-    return "";
+    return 0;
   }
   match (g.o) {
     Ent(id) => {
-      let r = int(g.rel);
-      if (r == c.is_a) {
-        return "k";
-      }
-      if (r == c.located_in || r == c.capital_of || r == c.part_of) {
-        return "p";
-      }
-      return "";
+      return s.places[int(g.rel)];
     }
     _ => {
-      return "";
+      return 0;
+    }
+  }
+}
+
+// The tree a fact's object follows up (0: none): the fact holds of what holds its object, as asserted.
+def Schema.lift_of(s: Schema, g: Gate) -> Int {
+  if (g.neg || g.hedged) {
+    return 0;
+  }
+  match (g.o) {
+    Ent(id) => {
+      return s.lifts[int(g.rel)];
+    }
+    _ => {
+      return 0;
     }
   }
 }
@@ -133,13 +166,14 @@ def direction(b: List<Vec>, i: Int) -> Vec {
 
 // One tree's stated containment, between names (their numbers in the program).
 struct Tree {
-  name: String,                    // "k" or "p"
+  index: Int,                      // the tree, from 1
+  name: String,                    // its name, which names its spheres
   parents: Map<Int, List<Int>>,
   children: Map<Int, List<Int>>,
 }
 
-def Tree.empty(name: String) -> Tree {
-  return Tree(name: name, parents: map(), children: map());
+def Tree.empty(index: Int, name: String) -> Tree {
+  return Tree(index: index, name: name, parents: map(), children: map());
 }
 
 def add_to(inout m: Map<Int, List<Int>>, k: Int, v: Int) {
@@ -164,30 +198,28 @@ def Tree.children_of(t: Tree, n: Int) -> List<Int> {
   return match (has(t.children, n)) { true => t.children[n], false => [], };
 }
 
-// The program's two trees as stated, with only the names in `focus` (every name when `focus` is empty).
-def stated_trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
-  var k = Tree.empty("k");
-  var pl = Tree.empty("p");
+// The program's trees as stated, the first tree first, with only the names in `focus` (every name when `focus` is empty).
+def stated_trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
   let all = len(focus) == 0;
-  for g in keys(p.facts) {
-    let t = c.tree_of(g);
-    if (t == "") {
-      continue;
-    }
-    match (g.o) {
-      Ent(o) => {
-        if (all || (has(focus, g.s) && has(focus, o))) {
-          if (t == "k") {
-            k.add(g.s, o);
-          } else {
-            pl.add(g.s, o);
+  var out: List<Tree> = [];
+  for t in 1 .. s.count() + 1 {
+    var tree = Tree.empty(t, s.names[t]);
+    for g in keys(p.facts) {
+      if (s.tree_of(g) != t) {
+        continue;
+      }
+      match (g.o) {
+        Ent(o) => {
+          if (all || (has(focus, g.s) && has(focus, o))) {
+            tree.add(g.s, o);
           }
         }
+        _ => {}
       }
-      _ => {}
     }
+    out.append(tree);
   }
-  return [k, pl];
+  return out;
 }
 
 // The tree's strongly connected components (Tarjan's, without recursion): a name's component, by number. Names on one
@@ -257,7 +289,7 @@ def Tree.components(t: Tree) -> Map<Int, Int> {
 // What is left has no cycle; the names on one keep their edges to the rest.
 def Tree.cycle_free(t: Tree) -> Tree {
   let comp = t.components();
-  var out = Tree.empty(t.name);
+  var out = Tree.empty(t.index, t.name);
   for child in keys(t.parents) {
     for parent in t.parents[child] {
       if (comp[child] != comp[parent]) {
@@ -270,7 +302,7 @@ def Tree.cycle_free(t: Tree) -> Tree {
 
 // The tree with only the edges between names in `focus`.
 def Tree.within(t: Tree, focus: Map<Int, Bool>) -> Tree {
-  var out = Tree.empty(t.name);
+  var out = Tree.empty(t.index, t.name);
   for child in keys(t.parents) {
     if (!has(focus, child)) {
       continue;
@@ -286,9 +318,9 @@ def Tree.within(t: Tree, focus: Map<Int, Bool>) -> Tree {
 
 // The trees a run places: as stated, less the edges on a cycle (Tree.cycle_free), with only the names in `focus` (every
 // name when `focus` is empty).
-def trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
+def trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
   var out: List<Tree> = [];
-  for t in stated_trees(p, c, map()) {
+  for t in stated_trees(p, s, map()) {
     let free = t.cycle_free();
     if (len(focus) == 0) {
       out.append(free);
@@ -299,9 +331,9 @@ def trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
   return out;
 }
 
-// The names a question about `seeds` needs: what they lie in, what lies in them, and what that lies in, in either tree.
-def focus_of(p: Program, c: Codes, seeds: List<Int>) -> Map<Int, Bool> {
-  let ts = trees(p, c, map());
+// The names a question about `seeds` needs: what they lie in, what lies in them, and what that lies in, in each tree.
+def focus_of(p: Program, s: Schema, seeds: List<Int>) -> Map<Int, Bool> {
+  let ts = trees(p, s, map());
   var focus: Map<Int, Bool> = map();
   for s in seeds {
     focus[s] = true;
@@ -345,7 +377,7 @@ def focus_of(p: Program, c: Codes, seeds: List<Int>) -> Map<Int, Bool> {
 // ---------------------------------------------------------------- placing
 
 struct Slot {
-  node: Int,          // the name; -1 a group cap; -2 the world
+  node: Int,          // the name; -1 a group sphere; -2 the tree's world
   name: String,       // its name in the space
   centre: Vec,
   radius: Float,
@@ -381,18 +413,19 @@ def Geometry.within(g: Geometry, s: Int, node: Int) -> Bool {
   return false;
 }
 
-def Geometry.put(inout g: Geometry, node: Int, name: String, centre: Vec, radius: Float, depth: Int, up: Int, kids: List<Int>) with actor_io {
+// A slot placed: kept here, and put in the space with the others once the tree is placed (`place`).
+def Geometry.put(inout g: Geometry, node: Int, name: String, centre: Vec, radius: Float, depth: Int, up: Int, kids: List<Int>) {
   let s = len(g.slots);
   g.slots.append(Slot(node, name, centre, radius, depth, up, kids));
   g.by_name[name] = s;
   if (node >= 0) {
     add_to(inout g.of, node, s);
   }
-  insert_cap(Meaning, name, centre, radius);
 }
 
-// The tree placed in the space, from the world cap of its half of the sphere.
-def place(t: Tree, p: Program) -> Geometry with actor_io {
+// The tree placed in the space, from its world: a sphere on its own axis (the first tree on the first axis's positive end,
+// the second on its negative end, then the next axis), apart from the worlds of the other trees (`count` in all).
+def place(t: Tree, p: Program, count: Int) -> Geometry with actor_io {
   var g = Geometry(tree: t, slots: [], of: map(), by_name: map(), refused: [], too_deep: 0, not_copied: 0);
   // the names that hold something, and of those the ones that lie in nothing
   var roots: List<Int> = [];
@@ -405,9 +438,10 @@ def place(t: Tree, p: Program) -> Geometry with actor_io {
   let by_name = fn(a: Int, b: Int) -> Bool => names[a].name < names[b].name || (names[a].name == names[b].name && !names[a].kind && names[b].kind);
   sort_by(inout roots, by_name);
   var world: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-  world[0] = match (t.name == "k") { true => 1.0, false => -1.0, };
+  world[((t.index - 1) / 2) % DIM] = match ((t.index - 1) % 2 == 0) { true => 1.0, false => -1.0, };
+  let world_radius = match (count <= 2) { true => WORLD_RADIUS, false => WORLD_RADIUS_MANY, };
   let budget = 4 * len(t.children) + 1024;
-  g.slots.append(Slot(-2, t.name + "world", world, WORLD_RADIUS, 0, -1, roots));
+  g.put(-2, t.name + "world", world, world_radius, 0, -1, roots);
   var at = 0;
   while (at < len(g.slots)) {
     let s = g.slots[at];
@@ -454,7 +488,7 @@ def place(t: Tree, p: Program) -> Geometry with actor_io {
           g.put(go[i], nm, c, r, s.depth + 1, at, []);
         }
       } else {
-        // more than the directions: groups of at most as many, each a cap of its own
+        // more than the directions: groups of at most as many, each a sphere of its own
         let per = (len(go) + dirs - 1) / dirs;
         var i = 0;
         var k = 0;
@@ -470,23 +504,44 @@ def place(t: Tree, p: Program) -> Geometry with actor_io {
     }
     at += 1;
   }
+  // The spheres put in the space in batches of BATCH (`insert_caps`, one message each), each after the one that holds it
+  // (the slots are in the order they were placed), so the space links each to the smallest spheres that hold it as it
+  // comes in. A batch is small enough for the space's reply to come within the ask timeout.
+  var at_slot = 0;
+  while (at_slot < len(g.slots)) {
+    let end_slot = min(len(g.slots), at_slot + BATCH);
+    var slot_names: List<String> = [];
+    var centres: List<Vec> = [];
+    var radii: List<Float> = [];
+    for i in at_slot .. end_slot {
+      slot_names.append(g.slots[i].name);
+      centres.append(g.slots[i].centre);
+      radii.append(g.slots[i].radius);
+    }
+    insert_caps(Meaning, slot_names, centres, radii);
+    at_slot = end_slot;
+  }
   return g;
 }
 
-// The space emptied of a geometry's caps, so that the next run starts from nothing.
+// The space emptied of a geometry's spheres, its world too, so that the next run starts from nothing.
 def Geometry.clear(g: Geometry) with actor_io {
-  for s in g.slots {
-    if (s.up >= 0) {
-      remove(Meaning, s.name);
+  var at = 0;
+  while (at < len(g.slots)) {
+    var names: List<String> = [];
+    for i in at .. min(len(g.slots), at + BATCH) {
+      names.append(g.slots[i].name);
     }
+    remove_all(Meaning, names);
+    at += BATCH;
   }
   compact(Meaning);
 }
 
 // ---------------------------------------------------------------- reading the space
 
-// The names whose caps hold `node`, as `caps_over` gives them (and those of its parents when it is not a cap itself): what
-// it is, or where it lies, everything that follows, each once.
+// The names whose spheres hold `node`, as `over` walks the space's links up (and those of its parents when it is no sphere
+// itself): what it is, or where it lies, everything that follows, each once.
 def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
@@ -497,7 +552,7 @@ def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
     at += 1;
     if (has(g.of, n)) {
       for s in g.of[n] {
-        for h in caps_over(Meaning, g.slots[s].name) {
+        for h in over(Meaning, g.slots[s].name) {
           let up = g.slots[g.by_name[h.name]].node;
           if (up >= 0 && !has(seen, up)) {
             seen[up] = true;
@@ -506,7 +561,7 @@ def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
         }
       }
     } else {
-      // not a cap: it lies where its parents are
+      // no sphere: it lies where its parents are
       for pa in g.tree.parents_of(n) {
         if (!has(seen, pa)) {
           seen[pa] = true;
@@ -519,8 +574,8 @@ def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
   return out;
 }
 
-// What lies in `node`, as `caps_under` gives the caps (nearest the centre first), with the names that hold nothing in each:
-// at most `limit`.
+// What lies in `node`, as `under` walks the space's links down (nearest the centre first), with the names that hold nothing
+// in each: at most `limit`.
 def Geometry.below(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
@@ -528,7 +583,7 @@ def Geometry.below(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_i
   var holders: List<Int> = [node];
   if (has(g.of, node)) {
     for s in g.of[node] {
-      for h in caps_under(Meaning, g.slots[s].name) {
+      for h in under(Meaning, g.slots[s].name) {
         let n = g.slots[g.by_name[h.name]].node;
         if (n >= 0 && !has(seen, n)) {
           seen[n] = true;
@@ -549,7 +604,8 @@ def Geometry.below(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_i
   return slice(out, 0, min(limit, len(out)));
 }
 
-// Whether two names' caps lie apart: no cap of one meets a cap of the other (`cap_relation`). False when either is no cap.
+// Whether two names' spheres lie apart: no sphere of one meets a sphere of the other (`cap_relation`). False when either is
+// no sphere.
 def Geometry.apart(g: Geometry, a: Int, b: Int) -> Bool with actor_io {
   if (!has(g.of, a) || !has(g.of, b)) {
     return false;
@@ -590,22 +646,28 @@ def Geometry.crosses(g: Geometry, node: Int, limit: Int) -> List<Int> with actor
   return slice(out, 0, min(limit, len(out)));
 }
 
-// What a run expands: both trees placed.
+// What a run expands: every tree placed, the first tree first.
 struct Run {
-  codes: Codes,
-  kinds: Geometry,
-  places: Geometry,
+  schema: Schema,
+  trees: List<Geometry>,
 }
 
 def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
-  let c = Codes.read();
-  let ts = trees(p, c, focus);
-  let k = place(ts[0], p);
-  let pl = place(ts[1], p);
-  return Run(c, k, pl);
+  let s = Schema.read();
+  var placed: List<Geometry> = [];
+  for t in trees(p, s, focus) {
+    placed.append(place(t, p, s.count()));
+  }
+  return Run(s, placed);
+}
+
+// The geometry of tree `t` (from 1).
+def Run.tree(r: Run, t: Int) -> Geometry {
+  return r.trees[t - 1];
 }
 
 def Run.clear(r: Run) with actor_io {
-  r.kinds.clear();
-  r.places.clear();
+  for g in r.trees {
+    g.clear();
+  }
 }
