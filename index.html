@@ -118,12 +118,16 @@ Springfield is located in Illinois. Springfield is located in Missouri. Illinois
 
 <section class="band b2" id="measured"><div class="in">
 <h2>Measured</h2>
-<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors. Not verified beyond these sizes.</p>
+<p>Measured with the native build (<code>docker build --target tools</code>) on a machine of 4 processors, and the last row with this page's engine under Node.js. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Not verified beyond these sizes: 50 GB has not been run.</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Facts kept</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
 <tr><td>synthetic, dense with distinct facts</td><td class="n">52,428,828</td><td class="n">52,411</td><td class="n">6,165</td><td class="n">8.0 s</td><td class="n">171 MB</td></tr>
 <tr><td>synthetic, tests/cli.sh</td><td class="n">9,980,298</td><td class="n">9,952</td><td class="n">-</td><td class="n">-</td><td class="n">-</td></tr>
 <tr><td>FineWeb-Edu samples (28 documents)</td><td class="n">536,134</td><td class="n">1,228</td><td class="n">54</td><td class="n">-</td><td class="n">-</td></tr>
+<tr><td>FineWeb-Edu, 1 GiB (225,303 documents)</td><td class="n">1,073,743,240</td><td class="n">1,072,498</td><td class="n">115,420</td><td class="n">52.1 s</td><td class="n">114 MiB</td></tr>
+<tr><td>FineWeb-Edu, 10 GiB (2,247,425 documents)</td><td class="n">10,737,421,946</td><td class="n">10,737,250</td><td class="n">1,184,744</td><td class="n">564.4 s</td><td class="n">782 MiB (299 MiB reading)</td></tr>
+<tr><td>the same 10 GiB, this page's engine</td><td class="n">10,737,421,946</td><td class="n">the same file</td><td class="n">1,184,744</td><td class="n">1,098.5 s</td><td class="n">1,109 MiB</td></tr>
 </tbody></table></div>
+<p class="sub">The 10 GiB program keeps 1,184,744 of the 1,576,916 different facts read. Against a program of every fact read (16,378,279 bytes), it holds a median of 90% of the facts about each of 15 common names (water, dog, cancer, DNA, Paris and others; 81-100%). The page's engine took 1.2-1.9 s for each 16 MiB from the first to the last.</p>
 <p class="sub">A program is never held under 4 KiB, so a small text's program is larger than a thousandth of it. The facts held in memory follow the budget, a thousandth of the text read at 8 bytes a fact (at least 131,072; at most 1,048,576 on this page, whose memory stops at 2 GiB), not the text.</p>
 </div></section>
 
