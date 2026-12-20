@@ -7,7 +7,7 @@
 // before it: the reading's state (packed; never more than a part of text), the facts of the parts read since the program was
 // last brought up to date (a log, appended to), and the program read into (as a program file), brought up to date from the
 // log once the log holds FOLD bytes. Its parts are added as the executable adds them (Program.add_piece), so both keep the
-// same facts.
+// same facts while the page's bound (PAGE_HELD) is not reached.
 
 import "std:hash";
 import "program.conforma";
@@ -22,6 +22,8 @@ const STATE: String = "/work/reading";    // the reading between calls (Pending)
 const LOG: String = "/work/pieces";       // the parts read since the program was brought up to date: pack(Piece), each after its length
 const PROG: String = "/work/program";     // the program read into (a program file), when last brought up to date
 const FOLD = 16 << 20;                    // the log's bytes past which the program is brought up to date (by default)
+// The most facts the page holds while reading (Options.track_max): the memory of a WebAssembly library grows to 2 GiB at most.
+const PAGE_HELD = 1048576;
 
 // A reading between calls: its branch, its options, where it stands, the digest of the branch's version it began from, the
 // facts the program had read then, and the log's bytes past which the program is brought up to date.
@@ -127,7 +129,7 @@ def program_now(source: Int, o: Options) -> Result<Program, String> with io {
     }
     let piece: Piece = try unpack(slice(c.data, c.at, c.at + n));
     c.at += n;
-    try prog.add_piece(piece, source, o.track_max);
+    try prog.add_piece(piece, source, o);
   }
   return Ok(prog);
 }
@@ -136,6 +138,8 @@ def start_reading(branch: String, rows: Bool, fold: Int) -> Result<Unit, String>
   let s = store_of(branch);
   var o = Options.standard();
   o.rows = rows;
+  o.ratio = s.ratio;
+  o.track_max = PAGE_HELD;
   var prog = Program.empty();
   let previous = try s.load_into(inout prog);
   let source = len(prog.sources);
@@ -256,7 +260,7 @@ export def list_branches() -> String with io {
   match (branches(REPO)) {
     Ok(bs) => {
       for b in bs {
-        out = out + b + "\n";
+        out += b + "\n";
       }
     }
     Err(e) => {

@@ -209,6 +209,7 @@ def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagge
 
 def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io {
   var o = Options.standard();
+  o.ratio = c.store.ratio;
   var commit_bytes = 64 << 20;
   var inputs: List<String> = [];
   var i = 0;

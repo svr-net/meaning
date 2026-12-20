@@ -29,6 +29,8 @@ ok the file of the facts kept is made without their program
 ok a budget that holds every fact keeps every fact
 ok bytes per fact
 ok memory holds at most twice track_max facts
+ok the facts held follow the budget, not a fixed number
+ok the facts kept first are those that add no name, whatever their relation
 ok the order kept does not depend on the order read
 ok what is kept does not depend on how parts are read together
 ok a source read again into its program is one source
@@ -39,8 +41,9 @@ ok caps: where Warsaw lies follows
 ok caps: what lies in mammal
 ok caps: places that lie apart
 ok caps: places that hold one another do not lie apart
-ok caps: a cycle is refused
+ok caps: the facts on a cycle place nothing
 ok caps: concepts that cross
+ok caps: below a cycle, what is on it does not follow
 ok ask: a mark follows its place up
 ok findings: figures differ
 ok findings: placed apart
