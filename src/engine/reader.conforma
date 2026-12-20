@@ -8,6 +8,13 @@ extern "../bridge.hpp", "../bridge.cpp" {
   def relation_name(code: Int) -> String = "bridge::relation_name";
   def relation_inverse(code: Int) -> String = "bridge::relation_inverse";
   def relation_count() -> Int = "bridge::relation_count";
+  def relation_tree(code: Int) -> Int = "bridge::relation_tree";
+  def relation_lift(code: Int) -> Int = "bridge::relation_lift";
+  def tree_count() -> Int = "bridge::tree_count";
+  def tree_name(t: Int) -> String = "bridge::tree_name";
+  def tree_relation(t: Int) -> Int = "bridge::tree_relation";
+  def tree_above(t: Int) -> String = "bridge::tree_above";
+  def tree_exclusive(t: Int) -> Bool = "bridge::tree_exclusive";
   def unit_name(code: Int) -> String = "bridge::unit_name";
   def attribute_name(code: Int) -> String = "bridge::attribute_name";
 }

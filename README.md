@@ -10,7 +10,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.1.1, program format 1, built with Conforma 0.9.0.
+Release 4.2.0, program format 1, built with Conforma 0.10.0.
 
 ## How it works
 
@@ -31,11 +31,17 @@ Release 4.1.1, program format 1, built with Conforma 0.9.0.
    under 4 KiB): when every fact does not fit, the facts that come first in the program's order are kept, the rest let go
    and counted. That order puts first the facts that add no name to the file (both their names are named by other facts),
    so the budget goes to what is said about names rather than to names said once.
-5. **Run.** Running a program places its names in a Conforma space of caps (`space Meaning { dim: 16, model: spherical }`):
-   kinds (is_a) in one half of the sphere, places (located_in, capital_of, part_of) in the other; whatever holds something is
-   a cap inside the caps of what holds it, siblings in directions at least 45 degrees apart so that they are disjoint. What
-   follows is read off the geometry with `caps_over`, `caps_under` and `cap_relation`: a poodle is a dog, a dog a mammal and
-   a pet, so a poodle is a pet, a mammal and an animal; born in Warsaw, which lies in Poland, is born in Poland.
+5. **Run.** Running a program places its names in a Conforma space of nested spheres
+   (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
+   code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
+   places its subject in a tree or none (capital_of and part_of place in the places), and a mark follows its object up one
+   (born_in, died_in, lives_in, found_in). Each tree lies in a world sphere on its own axis; whatever holds something is a
+   sphere inside the spheres of what holds it, siblings in directions at least 45 degrees apart so that they are disjoint.
+   The links are Conforma's: the space keeps a router channel for each grade and links each sphere to the smallest spheres
+   that hold it, and `over` and `under` walk those links up and down without scanning the space; `cap_relation` says whether
+   two places lie apart. The spheres go in 4,096 to a message (`insert_caps`) and come out the same way (`remove_all`), and
+   the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal; born in
+   Warsaw, which lies in Poland, is born in Poland.
 
 ## The file
 
@@ -138,6 +144,24 @@ in 1,578,155 bytes (1/6803): the facts held were bound at 131,072 whatever the t
 something, so the budget went on names said once. Against a program of every fact read from the 10 GiB (`--ratio 1`,
 16,378,279 bytes), the 4.1 program holds 81-100% of the facts about each of 15 common names (water, dog, cancer, DNA, Paris
 and others; median 90%); a program of the same bytes in the 4.0 order held 51-89% (median 59%).
+
+Release 4.2: the trees from the reader's schema, the links Conforma's space keeps (`channels: grade`, `over`, `under`), the
+spheres put in 4,096 to a message (`insert_caps`) and the smallest search graph. Questions on the 10 GiB program, the native
+build on the same machine, each answer the same as 4.1's line for line:
+
+| Question | 4.1 | 4.2 | Memory (4.2) |
+|---|---:|---:|---:|
+| `ask water` | 42.6 s | 13.6 s | 542 MiB at most |
+| `ask dog` | 16.4 s | 8.2 s | 492 MiB at most |
+| `ask Paris` | 6.8 s | 6.0 s | 472 MiB at most |
+| `impact water` | 11.6 s | 5.8 s | 412 MiB at most |
+| `path dog animal` | 2.4-2.8 s | 2.6-3.4 s | 412 MiB at most |
+| `findings` | 2,858.5 s | 228.1 s | 774 MiB at most |
+
+4.1's `findings` ran for part of its time beside other runs on the same 4 processors. With the default search graph
+(`ef_construction` 200), stack samples of `ask water` were mostly the space building that graph for each sphere, which no
+question searches (56.3 s, one sphere a message); with the smallest graph and batches, mostly Conforma linking each sphere
+to the smallest spheres that hold it.
 
 ## Build and test
 

@@ -217,6 +217,13 @@ std::vector<std::uint8_t> read_facts(const std::string& text) {
 std::string relation_name(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::kRels[code].name : ""; }
 std::string relation_inverse(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::kRels[code].inverse : ""; }
 std::int64_t relation_count() { return pr::kRelN; }
+std::int64_t relation_tree(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::rel_places_in(code) : 0; }
+std::int64_t relation_lift(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::rel_lifts_in(code) : 0; }
+std::int64_t tree_count() { return pr::kTreeN; }
+std::string tree_name(std::int64_t t) { return t > 0 && t < pr::kTreeN ? pr::kTrees[t].name : ""; }
+std::int64_t tree_relation(std::int64_t t) { return t > 0 && t < pr::kTreeN ? pr::kTrees[t].rel : 0; }
+std::string tree_above(std::int64_t t) { return t > 0 && t < pr::kTreeN ? pr::kTrees[t].above : ""; }
+bool tree_exclusive(std::int64_t t) { return t > 0 && t < pr::kTreeN && pr::kTrees[t].exclusive; }
 std::string unit_name(std::int64_t code) { return code > 0 && code < pr::kUnitN ? pr::kUnits[code] : ""; }
 std::string attribute_name(std::int64_t code) { return code > 0 && code < pr::kAttrN ? pr::kAttrs[code] : ""; }
 

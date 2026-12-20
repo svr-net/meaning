@@ -26,6 +26,16 @@ const WORLD: String = "Paris is the capital of France. Remarkably, the weather h
                       "The population of Paris is 2,100,000. The population of Paris is 2,200,000.\n" +
                       "A shark is not a mammal. A shark is a dolphin. A dolphin is a mammal. A cat is a feline. A feline is a cat.";
 
+// A relation's code by its name in the reader's schema (-1: none). The engine itself names no relation.
+def code_of(name: String) -> Int {
+  for c in 1 .. relation_count() {
+    if (relation_name(c) == name) {
+      return c;
+    }
+  }
+  return -1;
+}
+
 def lines_of(p: Program) -> List<String> {
   var out: List<String> = [];
   for g in keys(p.facts) {
@@ -274,11 +284,22 @@ def main() -> Result<Unit, String> with io, actor_io {
   check("a source merged twice is one source", len(m.sources) == 2, str(len(m.sources)));
 
   // ---- the geometry
-  let c = Codes.read();
+  let sc = Schema.read();
+  let kind = sc.named("kind");
+  let place = sc.named("place");
+  check("trees: the reader's schema names them", sc.count() == 2 && kind == 1 && place == 2 && relation_name(sc.rels[kind]) == "is_a" &&
+        relation_name(sc.rels[place]) == "located_in" && !sc.exclusive[kind] && sc.exclusive[place], str(sc.names));
+  var lifting: List<String> = [];
+  for code in 1 .. relation_count() {
+    if (sc.lifts[code] == place) {
+      lifting.append(relation_name(code));
+    }
+  }
+  check("trees: the marks that follow a place up", lifting == ["lives_in", "found_in", "born_in", "died_in"], str(lifting));
   let run = expand(p, map());
   let poodle = p.ids[Named("poodle", true)];
   var is: List<String> = [];
-  for k in run.kinds.above(poodle) {
+  for k in run.tree(kind).above(poodle) {
     is.append(p.names[k].name);
   }
   sort(inout is);
@@ -286,30 +307,30 @@ def main() -> Result<Unit, String> with io, actor_io {
   let curie = p.ids[Named("Marie Curie", false)];
   let warsaw = p.ids[Named("Warsaw", false)];
   var where: List<String> = [];
-  for k in run.places.above(warsaw) {
+  for k in run.tree(place).above(warsaw) {
     where.append(p.names[k].name);
   }
   check("caps: where Warsaw lies follows", where == ["Poland", "Europe"], str(where));
   let mammal = p.ids[Named("mammal", true)];
   var under: List<String> = [];
-  for k in run.kinds.below(mammal, 100) {
+  for k in run.tree(kind).below(mammal, 100) {
     under.append(p.names[k].name);
   }
   sort(inout under);
   check("caps: what lies in mammal", under == ["dog", "dolphin", "poodle", "shark"], str(under));
   let illinois = p.ids[Named("Illinois", false)];
   let missouri = p.ids[Named("Missouri", false)];
-  check("caps: places that lie apart", run.places.apart(illinois, missouri), "they meet");
+  check("caps: places that lie apart", run.tree(place).apart(illinois, missouri), "they meet");
   let europe = p.ids[Named("Europe", false)];
   let poland = p.ids[Named("Poland", false)];
-  check("caps: places that hold one another do not lie apart", !run.places.apart(europe, poland), "apart");
+  check("caps: places that hold one another do not lie apart", !run.tree(place).apart(europe, poland), "apart");
   let cat = p.ids[Named("cat", true)];
   let feline = p.ids[Named("feline", true)];
-  check("caps: the facts on a cycle place nothing", len(run.kinds.above(cat)) == 0 && len(run.kinds.above(feline)) == 0 &&
-        len(run.kinds.refused) == 0, str(len(run.kinds.above(cat))) + " above cat");
+  check("caps: the facts on a cycle place nothing", len(run.tree(kind).above(cat)) == 0 && len(run.tree(kind).above(feline)) == 0 &&
+        len(run.tree(kind).refused) == 0, str(len(run.tree(kind).above(cat))) + " above cat");
   let pet = p.ids[Named("pet", true)];
   var crosses: List<String> = [];
-  for k in run.kinds.crosses(mammal, 10) {
+  for k in run.tree(kind).crosses(mammal, 10) {
     crosses.append(p.names[k].name);
   }
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
@@ -317,11 +338,11 @@ def main() -> Result<Unit, String> with io, actor_io {
   let below_cycle = try read_text("A kitten is a cat. A cat is a feline. A feline is a cat. A feline is an animal.", o);
   let run2 = expand(below_cycle, map());
   var kitten_is: List<String> = [];
-  for k in run2.kinds.above(below_cycle.ids[Named("kitten", true)]) {
+  for k in run2.tree(kind).above(below_cycle.ids[Named("kitten", true)]) {
     kitten_is.append(below_cycle.names[k].name);
   }
   var feline_is: List<String> = [];
-  for k in run2.kinds.above(below_cycle.ids[Named("feline", true)]) {
+  for k in run2.tree(kind).above(below_cycle.ids[Named("feline", true)]) {
     feline_is.append(below_cycle.names[k].name);
   }
   run2.clear();

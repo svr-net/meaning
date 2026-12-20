@@ -25,6 +25,17 @@ std::vector<std::uint8_t> row_texts(const std::vector<std::uint8_t>& data, bool 
 std::string relation_name(std::int64_t code);
 std::string relation_inverse(std::int64_t code);
 std::int64_t relation_count();
+
+// The schema's trees (src/prose.cpp, kTrees): the tree a relation places its subject in and the tree its object follows up
+// (0: none); the number of trees (tree 0 is none); a tree's name, the relation that states it, how what holds a name reads,
+// and whether names in it that neither holds share nothing.
+std::int64_t relation_tree(std::int64_t code);
+std::int64_t relation_lift(std::int64_t code);
+std::int64_t tree_count();
+std::string tree_name(std::int64_t t);
+std::int64_t tree_relation(std::int64_t t);
+std::string tree_above(std::int64_t t);
+bool tree_exclusive(std::int64_t t);
 std::string unit_name(std::int64_t code);
 std::string attribute_name(std::int64_t code);
 

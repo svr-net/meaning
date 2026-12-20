@@ -36,6 +36,8 @@ ok what is kept does not depend on how parts are read together
 ok a source read again into its program is one source
 ok merge joins the facts
 ok a source merged twice is one source
+ok trees: the reader's schema names them
+ok trees: the marks that follow a place up
 ok caps: what a poodle is follows
 ok caps: where Warsaw lies follows
 ok caps: what lies in mammal

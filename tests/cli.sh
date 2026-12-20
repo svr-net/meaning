@@ -14,7 +14,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 4.1.1, program format 1"
+out=$("$M" version); has "version" "$out" "meaning 4.2.0, program format 1"
 out=$("$M" --repo "$R" put tests/texts/world.txt); has "put" "$out" "wrote $R/main.meaning"
 sha=$(sha1sum tests/texts/world.txt | cut -c1-40)
 out=$("$M" --repo "$R" sources); has "provenance: the source is its SHA-1" "$out" "$sha"
