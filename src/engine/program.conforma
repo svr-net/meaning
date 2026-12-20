@@ -11,7 +11,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "4.0.0";
+const RELEASE: String = "4.1.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -119,10 +119,11 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
 
 // ---------------------------------------------------------------- the order facts are kept in
 // When memory or the file's budget does not hold every fact, the program keeps the ones that come first in an order fixed
-// by the facts alone (never by how often one was read: nothing is counted): first those that place something in the
-// geometry (src/engine/expand.conforma), then the other relations between two names, then values and dates; within each,
-// first a fact that shares a name with another fact (it joins what is there) before one that stands alone; then by the
-// fact's identity, a hash of its names and codes, so that the order does not depend on the order the text came in.
+// by the facts alone (never by how often one was read: nothing is counted), the most meaning for the bytes first: first
+// the facts whose names are all named by other facts too (they add no name to the file), then those that add one name,
+// then those that add two; within each, first those that place something in the geometry (src/engine/expand.conforma),
+// then the other relations between two names, then values and dates; then by the fact's identity, a hash of its names and
+// codes, so that the order does not depend on the order the text came in.
 
 // Whether a relation places its subject in a space when running the program (expand.conforma reads the same list).
 def places(rel: U16) -> Bool {
@@ -153,18 +154,18 @@ def Program.identity(p: Program, g: Gate) -> U64 {
 }
 
 struct Rank {
+  adds: Int,   // the names only this fact names: what it adds to the file besides itself
   tier: Int,
-  alone: Int,
   id: U64,
   at: Int,
 }
 
 def rank_less(a: Rank, b: Rank) -> Bool {
+  if (a.adds != b.adds) {
+    return a.adds < b.adds;
+  }
   if (a.tier != b.tier) {
     return a.tier < b.tier;
-  }
-  if (a.alone != b.alone) {
-    return a.alone < b.alone;
   }
   if (a.id != b.id) {
     return a.id < b.id;
@@ -191,20 +192,17 @@ def Program.ranked(p: Program) -> List<Gate> {
   var ranks: List<Rank> = [];
   for g in keys(p.facts) {
     var tier = 2;
-    var alone = 1;
-    if (uses[g.s] > 1) {
-      alone = 0;
-    }
+    var adds = match (uses[g.s] > 1) { true => 0, false => 1, };
     match (g.o) {
       Ent(id) => {
         tier = match (places(g.rel)) { true => 0, false => 1, };
-        if (uses[id] > 1) {
-          alone = 0;
+        if (uses[id] <= 1) {
+          adds += 1;
         }
       }
       _ => {}
     }
-    ranks.append(Rank(tier, alone, p.identity(g), len(gates)));
+    ranks.append(Rank(adds, tier, p.identity(g), len(gates)));
     gates.append(g);
   }
   list.sort_by(inout ranks, rank_less);
@@ -314,7 +312,7 @@ def Program.end_str(p: Program, o: Obj) -> String {
       let v = float_from_bits(bits);
       var out = match (v == floor(v) && abs(v) < 1e15) { true => str(int(v)), false => shortest(v), };
       if (unit != 0) {
-        out = out + " " + unit_name(int(unit));
+        out += " " + unit_name(int(unit));
       }
       if (attr != 0) {
         out = attribute_name(int(attr)) + " " + out;
@@ -324,9 +322,9 @@ def Program.end_str(p: Program, o: Obj) -> String {
     When(y, m, d) => {
       var out = str(y);
       if (m != 0) {
-        out = out + "-" + pad2(int(m));
+        out += "-" + pad2(int(m));
         if (d != 0) {
-          out = out + "-" + pad2(int(d));
+          out += "-" + pad2(int(d));
         }
       }
       return out;

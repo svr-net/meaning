@@ -10,7 +10,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.0.0, program format 1.
+Release 4.1.0, program format 1.
 
 ## How it works
 
@@ -19,14 +19,18 @@ Release 4.0.0, program format 1.
    cross from C++ to Conforma in Conforma's packed form and are read with `unpack`.
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
-   by. At most twice `--track-max` facts are held in memory, however long the source: past that, the facts that come first
+   by. The facts held in memory follow the file's budget: as many as a thousandth of the text read so far could hold, at 8
+   bytes a fact, never fewer than 131,072 and never more than `--track-max` (8,388,608 by default, as much as the budget of 67 GB of text; the page holds at most
+   1,048,576, as its WebAssembly memory stops at 2 GiB). Past twice that, however long the source, the facts that come first
    in a fixed order are kept.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
    fact was first read. A fact read again is the fact already held: nothing is counted.
 4. **Write.** The file is Conforma's binary format: a header, then records of packed values, each framed by a kind, a length
    and a CRC-32; the names and facts are columns compressed with DEFLATE; a SHA-256 digest ends it, and an Ed25519 signature
-   when a key is given. It is at most a thousandth of the text read (never under 4 KiB): when every fact does not fit, the
-   facts that come first in the program's order are kept, the rest let go and counted.
+   when a key is given. It is the smallest file that holds every fact read, and at most a thousandth of the text read (never
+   under 4 KiB): when every fact does not fit, the facts that come first in the program's order are kept, the rest let go
+   and counted. That order puts first the facts that add no name to the file (both their names are named by other facts),
+   so the budget goes to what is said about names rather than to names said once.
 5. **Run.** Running a program places its names in a Conforma space of caps (`space Meaning { dim: 16, model: spherical }`):
    kinds (is_a) in one half of the sphere, places (located_in, capital_of, part_of) in the other; whatever holds something is
    a cap inside the caps of what holds it, siblings in directions at least 45 degrees apart so that they are disjoint. What
@@ -98,7 +102,8 @@ Native build (`docker build --target tools`), a machine of 4 processors:
 | FineWeb-Edu samples (28 documents) | 536,134 | 1,228 | 54 | - | - |
 
 Reading 10 MiB of the dense text took 3.2 s on no extra thread and 2.3 s with `--threads 8`. Peak memory grows with the facts
-held (at most twice `--track-max`, 131072 by default), not with the text. Larger inputs (50 GB) were not run: not verified.
+held, which follow the budget (at most twice `--track-max`), not with the text. Larger inputs (50 GB) were not run: not
+verified.
 
 1 GiB of FineWeb-Edu (the first 225,303 documents of sample-10BT, 1,073,743,240 bytes of text as JSON lines, `--rows`), the
 same machine: a program of 1,073,737 bytes (1/1000), 83,977 facts kept of 213,746 read, 91,346 names; the same file on every
@@ -117,7 +122,22 @@ For the executable, the most memory the process held (getrusage); for the page's
 when the source was in (a WebAssembly memory only grows, so it holds the engine's most). The names' and facts' columns are
 written and read item by item, in the bytes `pack` gives them: Conforma's `pack` makes a value of every item first, about 50
 bytes of memory for each byte written (the facts' columns, 2.1 MB here, took 110 MB). Loading the 1 MB program (`verify`)
-took 78 MiB and 0.4 s with `unpack`, 56 MiB and 0.2 s now.
+took 78 MiB and 0.4 s with `unpack`, 56 MiB and 0.2 s now. The runs above are before release 4.1.
+
+Release 4.1: the facts held follow the budget, and the facts kept first are those that add no name. FineWeb-Edu as above
+(1 GiB) and its first 2,247,425 documents (shards 0000-0003, 10,737,421,946 bytes of text, 10 GiB), the same machine:
+
+| Text, path | Program bytes | Facts kept of distinct | Names | Time | Memory |
+|---|---:|---:|---:|---:|---:|
+| 1 GiB, executable | 1,072,498 (1/1001) | 115,420 of 183,677 | 65,613 | 52.1 s | 114 MiB at most |
+| 10 GiB, executable | 10,737,250 (1/1000) | 1,184,744 of 1,576,916 | 502,608 | 564.4 s | 299 MiB reading, 782 MiB at most (writing) |
+| 10 GiB, page's engine under Node.js | the same file | the same | the same | 1,098.5 s (1.2-1.9 s per 16 MiB) | 1,109 MiB at the end |
+
+Before 4.1 the 1 GiB gave 83,977 facts and 91,346 names in 1,073,737 bytes, and the 10 GiB 133,705 facts and 118,194 names
+in 1,578,155 bytes (1/6803): the facts held were bound at 131,072 whatever the text, and the order kept first what places
+something, so the budget went on names said once. Against a program of every fact read from the 10 GiB (`--ratio 1`,
+16,378,279 bytes), the 4.1 program holds 81-100% of the facts about each of 15 common names (water, dog, cancer, DNA, Paris
+and others; median 90%); a program of the same bytes in the 4.0 order held 51-89% (median 59%).
 
 ## Build and test
 

@@ -229,6 +229,17 @@ def main() -> Result<Unit, String> with io, actor_io {
   bounded.track_max = 500;
   let bb = try read_text(big, bounded);
   check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
+  let all = try read_text(big, o);
+  check("the facts held follow the budget, not a fixed number",
+        all.let_go == 0 && o.held(0) == 131072 && o.held(10737418240) == 10737418240 / 1000 / 8 && o.held(1 << 50) == o.track_max,
+        str(all.let_go) + " let go, " + str(o.held(10737418240)) + " held for 10 GiB");
+  let costs = try read_text("Smoking causes cancer. Smoking causes asthma. A cancer is a disease. A zebra is a horse.", o);
+  var ranked: List<String> = [];
+  for g in costs.ranked() {
+    ranked.append(costs.gate_str(g));
+  }
+  check("the facts kept first are those that add no name, whatever their relation",
+        ranked == ["smoking causes cancer", "cancer is_a disease", "smoking causes asthma", "zebra is_a horse"], str(ranked));
   let ab2 = try read_text("A poodle is a dog. Paris is the capital of France. Warsaw is located in Poland.", o);
   let ba2 = try read_text("Warsaw is located in Poland. Paris is the capital of France. A poodle is a dog.", o);
   check("the order kept does not depend on the order read", ab2.ranked() == ab2.ranked() && lines_of(ab2) == lines_of(ba2), "differs");
@@ -292,7 +303,10 @@ def main() -> Result<Unit, String> with io, actor_io {
   let europe = p.ids[Named("Europe", false)];
   let poland = p.ids[Named("Poland", false)];
   check("caps: places that hold one another do not lie apart", !run.places.apart(europe, poland), "apart");
-  check("caps: a cycle is refused", len(run.kinds.refused) > 0 || !has(run.kinds.of, p.ids[Named("cat", true)]), "placed");
+  let cat = p.ids[Named("cat", true)];
+  let feline = p.ids[Named("feline", true)];
+  check("caps: the facts on a cycle place nothing", len(run.kinds.above(cat)) == 0 && len(run.kinds.above(feline)) == 0 &&
+        len(run.kinds.refused) == 0, str(len(run.kinds.above(cat))) + " above cat");
   let pet = p.ids[Named("pet", true)];
   var crosses: List<String> = [];
   for k in run.kinds.crosses(mammal, 10) {
@@ -300,6 +314,19 @@ def main() -> Result<Unit, String> with io, actor_io {
   }
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
   run.clear();
+  let below_cycle = try read_text("A kitten is a cat. A cat is a feline. A feline is a cat. A feline is an animal.", o);
+  let run2 = expand(below_cycle, map());
+  var kitten_is: List<String> = [];
+  for k in run2.kinds.above(below_cycle.ids[Named("kitten", true)]) {
+    kitten_is.append(below_cycle.names[k].name);
+  }
+  var feline_is: List<String> = [];
+  for k in run2.kinds.above(below_cycle.ids[Named("feline", true)]) {
+    feline_is.append(below_cycle.names[k].name);
+  }
+  run2.clear();
+  check("caps: below a cycle, what is on it does not follow", kitten_is == ["cat"] && feline_is == ["animal"],
+        str(kitten_is) + " " + str(feline_is));
 
   // ---- the questions
   let asked = try ask_text(p, "Marie Curie", 20);

@@ -7,8 +7,10 @@
 // radius is 0.23 of the parent's, so it lies inside, and siblings (ordered by name) take directions at least 45 degrees apart
 // in the tangent space of the parent's centre, so they are disjoint. Past 450 siblings, they are shared out among group caps.
 // A name with a second parent is placed again under it (a copy, with what lies in it) while the space holds at most four
-// caps a name; an edge that would place a name inside itself is refused (a cycle). Kinds lie in one half of the sphere and
-// places in the other.
+// caps a name. The edges on a cycle (a is a b, b is a a: the strongly connected components of a tree, Tree.components) are
+// left out: what lies on a cycle names one thing twice or misreads the text, and placing it would put every kind on the
+// cycle above every name below any of them. Findings still list the cycles as stated. Kinds lie in one half of the sphere
+// and places in the other.
 //
 // Then a containment is a fact of the geometry: `caps_over` gives every kind a name is, every place it lies in, the most
 // specific first; `caps_under` what lies in it; `cap_relation` whether two places lie apart. A name that holds nothing (an
@@ -162,8 +164,8 @@ def Tree.children_of(t: Tree, n: Int) -> List<Int> {
   return match (has(t.children, n)) { true => t.children[n], false => [], };
 }
 
-// The program's two trees, with only the names in `focus` (every name when `focus` is empty).
-def trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
+// The program's two trees as stated, with only the names in `focus` (every name when `focus` is empty).
+def stated_trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
   var k = Tree.empty("k");
   var pl = Tree.empty("p");
   let all = len(focus) == 0;
@@ -186,6 +188,115 @@ def trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
     }
   }
   return [k, pl];
+}
+
+// The tree's strongly connected components (Tarjan's, without recursion): a name's component, by number. Names on one
+// cycle (each lies in the other through the tree) share one; every other name has one of its own.
+def Tree.components(t: Tree) -> Map<Int, Int> {
+  var index: Map<Int, Int> = map();
+  var low: Map<Int, Int> = map();
+  var stacked: Map<Int, Bool> = map();
+  var comp: Map<Int, Int> = map();
+  var stack: List<Int> = [];
+  var next = 0;
+  var count = 0;
+  for root in keys(t.parents) {
+    if (has(index, root)) {
+      continue;
+    }
+    var work: List<Int> = [root];   // the names being walked, each with the next of its parents to look at
+    var pos: List<Int> = [0];
+    index[root] = next;
+    low[root] = next;
+    next += 1;
+    stack.append(root);
+    stacked[root] = true;
+    while (len(work) > 0) {
+      let v = work[len(work) - 1];
+      let i = pos[len(pos) - 1];
+      let ps = t.parents_of(v);
+      if (i < len(ps)) {
+        pos[len(pos) - 1] = i + 1;
+        let w = ps[i];
+        if (!has(index, w)) {
+          index[w] = next;
+          low[w] = next;
+          next += 1;
+          stack.append(w);
+          stacked[w] = true;
+          work.append(w);
+          pos.append(0);
+        } else if (stacked[w]) {
+          low[v] = min(low[v], index[w]);
+        }
+      } else {
+        work.pop();
+        pos.pop();
+        if (len(work) > 0) {
+          let u = work[len(work) - 1];
+          low[u] = min(low[u], low[v]);
+        }
+        if (low[v] == index[v]) {
+          var w = -1;
+          while (w != v) {
+            w = stack[len(stack) - 1];
+            stack.pop();
+            stacked[w] = false;
+            comp[w] = count;
+          }
+          count += 1;
+        }
+      }
+    }
+  }
+  return comp;
+}
+
+// The tree less the edges between two names of one cycle. On a cycle every name lies in every other, which cannot all hold
+// (one of its facts at least is wrong), and a run would make all of it, and all above it, follow for every name below it.
+// What is left has no cycle; the names on one keep their edges to the rest.
+def Tree.cycle_free(t: Tree) -> Tree {
+  let comp = t.components();
+  var out = Tree.empty(t.name);
+  for child in keys(t.parents) {
+    for parent in t.parents[child] {
+      if (comp[child] != comp[parent]) {
+        out.add(child, parent);
+      }
+    }
+  }
+  return out;
+}
+
+// The tree with only the edges between names in `focus`.
+def Tree.within(t: Tree, focus: Map<Int, Bool>) -> Tree {
+  var out = Tree.empty(t.name);
+  for child in keys(t.parents) {
+    if (!has(focus, child)) {
+      continue;
+    }
+    for parent in t.parents[child] {
+      if (has(focus, parent)) {
+        out.add(child, parent);
+      }
+    }
+  }
+  return out;
+}
+
+// The trees a run places: as stated, less the edges on a cycle (Tree.cycle_free), with only the names in `focus` (every
+// name when `focus` is empty).
+def trees(p: Program, c: Codes, focus: Map<Int, Bool>) -> List<Tree> {
+  var out: List<Tree> = [];
+  for t in stated_trees(p, c, map()) {
+    let free = t.cycle_free();
+    if (len(focus) == 0) {
+      out.append(free);
+    } else {
+      out.append(free.within(focus));
+    }
+  }
+  return out;
 }
 
 // The names a question about `seeds` needs: what they lie in, what lies in them, and what that lies in, in either tree.

@@ -32,9 +32,9 @@ def Program.names_str(p: Program, ids: List<Int>) -> String {
   var out = "";
   for i in 0 .. len(ids) {
     if (i > 0) {
-      out = out + ", ";
+      out += ", ";
     }
-    out = out + p.names[ids[i]].name;
+    out += p.names[ids[i]].name;
   }
   return out;
 }
@@ -79,23 +79,23 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
     }
   }
   var out = "bytes      " + str(file_bytes) + "\n";
-  out = out + "text       " + str(p.text_bytes) + " bytes read from " + str(len(p.sources)) + " sources in " + str(p.parts) + " parts\n";
-  out = out + "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + ", never under " + str(FLOOR) + " bytes)\n";
-  out = out + "facts      " + str(len(p.facts)) + " kept of " + str(p.read) + " read (" + str(p.let_go) + " let go)\n";
-  out = out + "names      " + str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)\n";
-  out = out + "digest     " + hex(l.digest) + "\n";
+  out += "text       " + str(p.text_bytes) + " bytes read from " + str(len(p.sources)) + " sources in " + str(p.parts) + " parts\n";
+  out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + ", never under " + str(FLOOR) + " bytes)\n";
+  out += "facts      " + str(len(p.facts)) + " kept of " + str(p.read) + " read (" + str(p.let_go) + " let go)\n";
+  out += "names      " + str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)\n";
+  out += "digest     " + hex(l.digest) + "\n";
   var zero = true;
   for b in p.previous {
     if (b != 0) {
       zero = false;
     }
   }
-  out = out + "previous   " + match (zero) { true => "none (the first version)", false => hex(p.previous), } + "\n";
+  out += "previous   " + match (zero) { true => "none (the first version)", false => hex(p.previous), } + "\n";
   if (len(l.signer) == 0) {
-    out = out + "signer     none (unsigned)\n";
+    out += "signer     none (unsigned)\n";
   } else {
     let standing = match (contains(trusted, l.signer)) { true => "trusted", false => "not trusted", };
-    out = out + "signer     " + hex(l.signer) + " (" + standing + ")\n";
+    out += "signer     " + hex(l.signer) + " (" + standing + ")\n";
   }
   return out;
 }
@@ -103,7 +103,7 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
 def sources_text(p: Program) -> String {
   var out = "";
   for i in 0 .. len(p.sources) {
-    out = out + str(i) + "\t" + hex(p.sources[i].sha1) + "\t" + str(p.sources[i].bytes) + "\n";
+    out += str(i) + "\t" + hex(p.sources[i].sha1) + "\t" + str(p.sources[i].bytes) + "\n";
   }
   return out;
 }
@@ -113,10 +113,10 @@ def facts_text(p: Program, limit: Int) -> String {
   var n = 0;
   for f in p.in_text_order() {
     if (n >= limit) {
-      out = out + "... " + str(len(p.facts) - n) + " more\n";
+      out += "... " + str(len(p.facts) - n) + " more\n";
       break;
     }
-    out = out + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
+    out += p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
     n += 1;
   }
   return out;
@@ -152,7 +152,7 @@ def entities_text(p: Program, most: Int) -> String {
   sort_by(inout cs, fn(a: Count, b: Count) -> Bool => a.n > b.n || (a.n == b.n && names[a.id].name < names[b.id].name));
   var out = "";
   for i in 0 .. min(most, len(cs)) {
-    out = out + str(cs[i].n) + "\t" + p.names[cs[i].id].name + "\t" + kind_word(p.names[cs[i].id]) + "\n";
+    out += str(cs[i].n) + "\t" + p.names[cs[i].id].name + "\t" + kind_word(p.names[cs[i].id]) + "\n";
   }
   return out;
 }
@@ -183,7 +183,7 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
   let run = expand(p, focus_of(p, c, seeds));
   var out = "";
   for id in ids {
-    out = out + p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
+    out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
     // stated
     var stated = "";
     var n = 0;
@@ -209,23 +209,23 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
         _ => {}
       }
       if (mine && n < limit) {
-        stated = stated + "    " + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
+        stated += "    " + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
         n += 1;
       }
     }
-    out = out + "  stated\n" + stated;
+    out += "  stated\n" + stated;
     // follows
     let is = run.kinds.above(id);
     let lies = run.places.above(id);
     var follows = "";
     for k in is {
       if (!contains(direct_k, k)) {
-        follows = follows + "    " + p.names[id].name + " is_a " + p.names[k].name + "\n";
+        follows += "    " + p.names[id].name + " is_a " + p.names[k].name + "\n";
       }
     }
     for k in lies {
       if (!contains(direct_p, k)) {
-        follows = follows + "    " + p.names[id].name + " located_in " + p.names[k].name + "\n";
+        follows += "    " + p.names[id].name + " located_in " + p.names[k].name + "\n";
       }
     }
     for m in marks {
@@ -237,7 +237,7 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
           for k in run.places.above(o) {
             let g = Gate(id, m.rel, Ent(k), false, false);
             if (!has(p.facts, g)) {
-              follows = follows + "    " + p.gate_str(g) + "\n";
+              follows += "    " + p.gate_str(g) + "\n";
             }
           }
         }
@@ -245,25 +245,25 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       }
     }
     if (follows != "") {
-      out = out + "  follows\n" + follows;
+      out += "  follows\n" + follows;
     }
     if (len(is) > 0) {
-      out = out + "  is         " + p.names_str(slice(is, 0, min(limit, len(is)))) + "\n";
+      out += "  is         " + p.names_str(slice(is, 0, min(limit, len(is)))) + "\n";
     }
     if (len(lies) > 0) {
-      out = out + "  lies in    " + p.names_str(slice(lies, 0, min(limit, len(lies)))) + "\n";
+      out += "  lies in    " + p.names_str(slice(lies, 0, min(limit, len(lies)))) + "\n";
     }
     let kinds_in = run.kinds.below(id, limit);
     if (len(kinds_in) > 0) {
-      out = out + "  holds      " + p.names_str(kinds_in) + "\n";
+      out += "  holds      " + p.names_str(kinds_in) + "\n";
     }
     let places_in = run.places.below(id, limit);
     if (len(places_in) > 0) {
-      out = out + "  holds      " + p.names_str(places_in) + "\n";
+      out += "  holds      " + p.names_str(places_in) + "\n";
     }
     let crosses = run.kinds.crosses(id, limit);
     if (len(crosses) > 0) {
-      out = out + "  crosses    " + p.names_str(crosses) + "\n";
+      out += "  crosses    " + p.names_str(crosses) + "\n";
     }
   }
   run.clear();
@@ -355,7 +355,7 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> {
   var out = "";
   var i = len(chain) - 1;
   while (i >= 0) {
-    out = out + chain[i] + "\n";
+    out += chain[i] + "\n";
     i -= 1;
   }
   if (out == "") {
@@ -399,7 +399,7 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
       if (!has(seen, n) && count < limit) {
         seen[n] = true;
         front.append(n);
-        out = out + "0\t" + p.names[n].name + "\tlies in " + p.names[i].name + "\n";
+        out += "0\t" + p.names[n].name + "\tlies in " + p.names[i].name + "\n";
         count += 1;
       }
     }
@@ -414,7 +414,7 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
         if (!has(seen, g.s) && count < limit) {
           seen[g.s] = true;
           next.append(g.s);
-          out = out + str(hop) + "\t" + p.names[g.s].name + "\t" + p.gate_str(g) + "\n";
+          out += str(hop) + "\t" + p.names[g.s].name + "\t" + p.gate_str(g) + "\n";
           count += 1;
         }
       }
@@ -567,8 +567,8 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
     }
   }
   run.clear();
-  // cycles
-  let ts = trees(p, c, map());
+  // cycles, as stated (a run leaves their edges out: Tree.cycle_free)
+  let ts = stated_trees(p, c, map());
   for t in ts {
     let cyc = t.cyclic();
     if (len(cyc) > 0) {
@@ -578,10 +578,10 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
   }
   var out = "";
   for i in 0 .. min(limit, len(lines)) {
-    out = out + lines[i] + "\n";
+    out += lines[i] + "\n";
   }
   if (len(lines) > limit) {
-    out = out + "... " + str(len(lines) - limit) + " more\n";
+    out += "... " + str(len(lines) - limit) + " more\n";
   }
   return out;
 }
