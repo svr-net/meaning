@@ -11,7 +11,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "4.5.0";
+const RELEASE: String = "4.6.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -59,7 +59,8 @@ struct Program {
   text_bytes: Int,   // the bytes of text read, every source together
   parts: Int,        // the parts the text was read in
   read: Int,         // the facts the reader gave, repeats included
-  let_go: Int,       // the facts let go: past the memory's bound while reading, or past the file's budget when written
+  let_go: Int,       // the facts let go: past the memory's bound while reading (and, in files of releases before 4.6,
+                     // past a size the file was held to)
   previous: Bytes,   // the digest of the version this one replaced: 32 zero bytes for the first
   grain: Int,        // how precise its offsets are: 0 to the byte; g, the window of 2^g bytes a sentence starts in (a
                      // program read from a file holds that file's offsets: file.conforma)
@@ -121,7 +122,7 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
 }
 
 // ---------------------------------------------------------------- the order facts are kept in
-// When memory or the file's budget does not hold every fact, the program keeps the ones that come first in an order fixed
+// When memory does not hold every fact, the program keeps the ones that come first in an order fixed
 // by the facts alone (never by how often one was read: nothing is counted), the most meaning for the bytes first: first
 // the facts whose names are all named by other facts too (they add no name to the file), then those that add one name,
 // then those that add two; within each, first those that place something in the geometry (src/engine/expand.conforma),

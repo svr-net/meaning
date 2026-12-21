@@ -9,7 +9,6 @@ import "file.conforma";
 struct Store {
   repo: String,
   branch: String,
-  ratio: Int,     // a program file is at most this fraction of the text it read (1/ratio)
   key: Bytes,     // the secret seed of the Ed25519 key versions are signed with: none, unsigned
 }
 
@@ -118,20 +117,14 @@ def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io
   }
 }
 
-// A new version of the branch: the program within its budget, after the version whose digest is `previous`, signed when
-// the store has a key, written whole. The program becomes the one the file holds (the facts let go are gone from it, and
-// counted); what is given back is the file.
+// A new version of the branch: every fact of the program, after the version whose digest is `previous`, signed when the
+// store has a key, written whole; what is given back is the file.
 def Store.commit(s: Store, inout p: Program, previous: Bytes) -> Result<Bytes, String> with io {
   if (!is_dir(s.repo)) {
     try make_dir(s.repo);
   }
   p.previous = previous;
-  let reserve = match (len(s.key) > 0) { true => SIGNATURE_BYTES, false => 0, };
-  let f = fit(p, s.ratio, reserve);
-  if (f.keep >= 0) {
-    p = p.keeping(f.order, f.keep);
-  }
-  var file = f.file;
+  var file = encode(p);
   if (len(s.key) > 0) {
     file = signed(file, s.key);
   }

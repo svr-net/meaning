@@ -25,23 +25,15 @@ ok a forged signature is refused
 ok the names' columns are written as pack writes them
 ok the columns are read as they are written, in both formats
 ok a column of byte planes: the count, the width, the low bytes, then the high
-ok the file holds to 1/1000 of its text
-ok facts past the budget are let go
-ok the file holds the facts kept
-ok let go is counted
-ok the file of the facts kept is made without their program
-ok a budget that holds every fact keeps every fact
-ok no budget: every fact kept, offsets to the byte
-ok every fact fits: offsets to the byte
-ok facts let go: offsets to the 4 KiB window first
+ok no limit: the file holds every fact read
+ok no limit: offsets to the byte
 ok an offset of a coarse file is its window's first byte
 ok a program read from a coarse file is written as coarse
 ok where a fact was read, in a coarse file: its window
-ok every fact kept with the least grain that fits them
 ok a program merged with a coarser one takes its grain
 ok bytes per fact
 ok memory holds at most twice track_max facts
-ok no budget by default: memory holds track_max facts; with a budget, the facts held follow it
+ok memory holds track_max facts, and nothing else lets a fact go
 ok the facts kept first are those that add no name, whatever their relation
 ok the order kept does not depend on the order read
 ok what is kept does not depend on how parts are read together
