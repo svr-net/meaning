@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.9.0, program format 3 (formats 1 and 2 are still read), built with Conforma 0.15.0. Every release passes the quality
+Release 4.9.0, program format 3 (formats 1 and 2 are still read), built with Conforma 1.0.0. Every release passes the quality
 gate of `tests/quality` (below), and carries its report.
 
 ## How it works
