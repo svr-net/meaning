@@ -24,6 +24,9 @@
 //     space [NAME] [--limit N]
 //                        the space a question about NAME runs in (every name, without one), as Conforma holds it: the
 //                        spheres, the links it keeps between them and its search graph's layers, at most N spheres (200)
+//     serve              questions on the standard input, one a line, their fields separated by tabs (ask NAME [LIMIT],
+//                        impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B, space [NAME [LIMIT]]), each answered
+//                        and followed by a line ".": the program is read, and its stored space loaded, once for them all
 //   Branches:
 //     branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
 //   Keys:
@@ -39,6 +42,7 @@ import "ingest.conforma";
 import "expand.conforma";
 import "query.conforma";
 import "store.conforma";
+import "held.conforma";
 
 // A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s on a slow machine
 // or in the page's WebAssembly: an answer may take 300 s.
@@ -56,7 +60,7 @@ def usage() -> String {
   return "usage: meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n" +
          "  put [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]\n" +
          "  info | verify | sources | facts [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
-         "  impact NAME [HOPS] [--limit N] | space [NAME] [--limit N] | branches | branch NAME [FROM] | delete-branch NAME\n" +
+         "  impact NAME [HOPS] [--limit N] | space [NAME] [--limit N] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
          "  merge NAME | export [FILE] | import [FILE|-] | keygen [FILE] | version";
 }
 
@@ -70,6 +74,9 @@ def env_or(name: String, otherwise: String) -> String with io {
     }
   }
 }
+
+// The most facts a program written by this command is compiled with (Store.commit): 1.8 million took 3 GB at the peak.
+const COMPILE_MOST: Int = 2097152;
 
 def number(s: String, what: String) -> Result<Int, String> {
   match (parse_int(s)) {
@@ -163,7 +170,7 @@ def parse_cli() -> Result<Cli, String> with io {
       trust.append(try from_hex(t));
     }
   }
-  return Ok(Cli(Store(repo, branch, key), file, trust, slice(a, i, len(a))));
+  return Ok(Cli(Store(repo, branch, key, COMPILE_MOST), file, trust, slice(a, i, len(a))));
 }
 
 // The program the reading commands read: --file's, or the branch's.
@@ -256,7 +263,7 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     since += src.bytes;
     read += src.bytes;
     if (since >= commit_bytes) {
-      file = try c.store.commit(inout p, previous);
+      file = try c.store.checkpoint(inout p, previous);
       previous = file_digest(file);
       since = 0;
     }
@@ -388,6 +395,11 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     let name = match (len(f.rest) == 1) { true => f.rest[0], false => "", };
     let l = try c.loaded();
     print(try space_text(l.program, l.compiled, name, f.value));
+  } else if (cmd == "serve") {
+    if (len(a) != 0) {
+      return Err("serve takes its questions on the standard input, one a line");
+    }
+    return serve(c);
   } else if (cmd == "branches") {
     for b in try branches(c.store.repo) {
       print(match (b == c.store.branch) { true => "* ", false => "  ", } + b);
@@ -444,6 +456,68 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     return Err("no command " + cmd + "\n" + usage());
   }
   return Ok();
+}
+
+// ---------------------------------------------------------------- serve
+
+// Questions read from the standard input, one a line, its fields separated by tabs, each answered from the branch's program
+// (or --file's) held from one question to the next (held.conforma): the file is decoded, and its stored space loaded, once
+// for as long as it stays as it is. After each answer a line that holds only "."; an error is one line "error: ..." before it.
+def serve(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
+  let path = match (c.file != "") { true => c.file, false => c.store.path(), };
+  let input = stdin();
+  let out = stdout();
+  while (true) {
+    match (try read_line(input)) {
+      None => {
+        break;
+      }
+      Some(line) => {
+        if (trim(line) == "") {
+          continue;
+        }
+        match (served(path, split(line, "\t"))) {
+          Ok(answer) => {
+            try write(out, answer);
+            if (len(answer) > 0 && !ends_with(answer, "\n")) {
+              try write(out, "\n");
+            }
+          }
+          Err(e) => {
+            try write(out, "error: " + e + "\n");
+          }
+        }
+        try write(out, ".\n");
+        try flush(out);
+      }
+    }
+  }
+  return Ok();
+}
+
+// One question of serve, its fields: ask NAME [LIMIT] | impact NAME [HOPS [LIMIT]] | findings [LIMIT] | path A B |
+// space [NAME [LIMIT]].
+def served(path: String, f: List<String>) -> Result<String, String> with actor_io, approx_route {
+  let cmd = f[0];
+  let n = len(f);
+  if (cmd == "ask" && (n == 2 || n == 3)) {
+    let limit = match (n == 3) { true => try number(f[2], "LIMIT"), false => 20, };
+    return await Held("main") ? Ask(path, f[1], limit);
+  } else if (cmd == "impact" && n >= 2 && n <= 4) {
+    let hops = match (n >= 3) { true => try number(f[2], "HOPS"), false => 2, };
+    let limit = match (n == 4) { true => try number(f[3], "LIMIT"), false => 50, };
+    return await Held("main") ? Impact(path, f[1], hops, limit);
+  } else if (cmd == "findings" && n <= 2) {
+    let limit = match (n == 2) { true => try number(f[1], "LIMIT"), false => 50, };
+    return await Held("main") ? Findings(path, limit);
+  } else if (cmd == "path" && n == 3) {
+    return await Held("main") ? Path(path, f[1], f[2]);
+  } else if (cmd == "space" && n <= 3) {
+    let name = match (n >= 2) { true => f[1], false => "", };
+    let limit = match (n == 3) { true => try number(f[2], "LIMIT"), false => 200, };
+    return await Held("main") ? Draw(path, name, limit);
+  }
+  return Err("a question is ask, impact, findings, path or space, its fields separated by tabs: " + join(f, " "));
 }
 
 def main() -> Result<Unit, String> with io, actor_io, approx_route {

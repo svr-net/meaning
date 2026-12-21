@@ -1045,7 +1045,8 @@ def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
   return Run(s, placed);
 }
 
-// The geometry of tree `t` (from 1).
+// A copy of the geometry of tree `t` (from 1), every slot and map of it: a question reads `r.trees[t - 1]` in place,
+// which costs nothing, as a copy of the whole program's geometry costs tens of milliseconds.
 def Run.tree(r: Run, t: Int) -> Geometry {
   return r.trees[t - 1];
 }

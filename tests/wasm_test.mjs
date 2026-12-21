@@ -47,8 +47,17 @@ let threw = '';
 try { meaning.ask('main', 'Atlantis'); } catch (e) { threw = e.message; }
 has('an unknown name throws', threw, 'no name Atlantis');
 
+// the program read once and kept between questions: the same answer again, after another branch's, and a merge seen
+const curie = meaning.ask('main', 'Marie Curie');
+check('kept: the same question answers the same again', meaning.ask('main', 'Marie Curie') === curie);
 await meaning.put('second', readFileSync('tests/texts/second.txt', 'utf8'));
+has('kept: another branch answers from its own program', meaning.ask('second', 'Albert Einstein'), 'Albert Einstein born_in Germany');
+check('kept: and the first again from its own', meaning.ask('main', 'Marie Curie') === curie);
+threw = '';
+try { meaning.ask('main', 'Albert Einstein'); } catch (e) { threw = e.message; }
+has('kept: a name of the other branch is not in this one', threw, 'no name Albert Einstein');
 has('merge', await meaning.merge('main', 'second'), 'wrote');
+has('kept: a merge is seen by the next question', meaning.ask('main', 'Albert Einstein'), 'Albert Einstein born_in Germany');
 check('branches', meaning.branches().join(',') === 'main,second', meaning.branches().join(','));
 const file = meaning.exportProgram('main');
 await meaning.importProgram('copy', file);

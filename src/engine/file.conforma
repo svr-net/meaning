@@ -650,6 +650,29 @@ def records(data: Bytes) -> Result<List<Record>, String> {
   return scan_records(data, true);
 }
 
+// The digest a file's E record holds, read without checking anything (empty when it holds none): what tells one version of
+// a file from another, at the cost of reading each record's head.
+def digest_of(data: Bytes) -> Result<Bytes, String> {
+  let head = bytes(MAGIC);
+  if (len(data) < len(head) + 1 || slice(data, 0, len(head)) != head) {
+    return Ok([]);
+  }
+  var c = Cursor(data, len(head) + 1);
+  while (c.at < len(data)) {
+    let kind = data[c.at];
+    c.at += 1;
+    let n = try c.varint();
+    if (n > len(data) - c.at) {
+      return Ok([]);
+    }
+    if (kind == 69) {   // 'E'
+      return Ok(slice(data, c.at, c.at + n));
+    }
+    c.at += n + 4;
+  }
+  return Ok([]);
+}
+
 // The records of a file; with `every` false, the CRC-32 of the records only the digest record E and the signature K are
 // checked: what comes before E is checked by its SHA-256 (decode_into), and their CRC-32s are read when it does not match,
 // to name the record that was damaged.

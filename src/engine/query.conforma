@@ -183,6 +183,11 @@ def padded(s: String, width: Int) -> String {
 // What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space
 // the program expands into: what it is, where it lies, what lies in it, what it crosses, and the facts that follow.
 def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<String, String> with actor_io {
+  return ask_in(p, Expanded.of(compiled), name, limit);
+}
+
+// ask_text, in the run `x` gives (Expanded): one kept between questions (Held), or one made for this question.
+def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
@@ -201,7 +206,7 @@ def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<St
       }
     }
   }
-  let run = try question_run(p, compiled, seeds);
+  let run = try question_run(p, x, seeds);
   var out = "";
   for id in ids {
     out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
@@ -240,7 +245,7 @@ def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<St
     var above: List<List<Int>> = [];
     var follows = "";
     for t in 1 .. sc.count() + 1 {
-      let up = run.tree(t).above(id);
+      let up = run.trees[t - 1].above(id);
       above.append(up);
       let stated_in = match (has(direct, t)) { true => direct[t], false => [], };
       for k in up {
@@ -255,7 +260,7 @@ def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<St
       }
       match (m.o) {
         Ent(o) => {
-          for k in run.tree(sc.lift_of(m)).above(o) {
+          for k in run.trees[sc.lift_of(m) - 1].above(o) {
             let g = Gate(id, m.rel, Ent(k), false, false);
             if (!has(p.facts, g)) {
               follows += "    " + p.gate_str(g) + "\n";
@@ -275,7 +280,7 @@ def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<St
       }
     }
     for t in 1 .. sc.count() + 1 {
-      let held = run.tree(t).below(id, limit);
+      let held = run.trees[t - 1].below(id, limit);
       if (len(held) > 0) {
         out += "  holds      " + p.names_str(held) + "\n";
       }
@@ -285,13 +290,13 @@ def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<St
       if (sc.exclusive[t]) {
         continue;
       }
-      let crosses = run.tree(t).crosses(id, limit);
+      let crosses = run.trees[t - 1].crosses(id, limit);
       if (len(crosses) > 0) {
         out += "  crosses    " + p.names_str(crosses) + "\n";
       }
     }
   }
-  run.clear();
+  x.done(run);
   return Ok(out);
 }
 
@@ -392,11 +397,16 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> {
 // What depends on `name`, up to `hops` away: what lies in it (in the space, hop 0), then what names it or those in a fact,
 // then what names those, and so on: each with the hop it was reached at and the fact that reached it.
 def impact_text(p: Program, compiled: Bytes, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
+  return impact_in(p, Expanded.of(compiled), name, hops, limit);
+}
+
+// impact_text, in the run `x` gives.
+def impact_in(p: Program, x: Expanded, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let run = try question_run(p, compiled, ids);
+  let run = try question_run(p, x, ids);
   var pointing: Map<Int, List<Gate>> = map();
   for g in keys(p.facts) {
     match (g.o) {
@@ -453,7 +463,7 @@ def impact_text(p: Program, compiled: Bytes, name: String, hops: Int, limit: Int
     }
     front = next;
   }
-  run.clear();
+  x.done(run);
   return Ok(out);
 }
 
@@ -518,6 +528,11 @@ const LIFETIME: Int = 125;
 // figures or two dates for one thing (one date written to two precisions agrees; dates a lifetime apart are listed as such); an individual placed in two places that lie apart; names on a cycle (each lies in
 // another that lies in it), which the space refuses to place.
 def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, String> with actor_io {
+  return findings_in(p, Expanded.of(compiled), limit);
+}
+
+// findings_text, in the run `x` gives.
+def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> with actor_io {
   let sc = Schema.read();
   var lines: List<String> = [];
   var seeds: List<Int> = [];
@@ -586,7 +601,7 @@ def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, Str
       }
     }
   }
-  let run = try question_run(p, compiled, seeds);
+  let run = try question_run(p, x, seeds);
   // denials of what the space places
   for f in ordered {
     let g = f.fact;
@@ -600,7 +615,7 @@ def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, Str
     }
     match (g.o) {
       Ent(o) => {
-        if (contains(run.tree(t).above(g.s), o)) {
+        if (contains(run.trees[t - 1].above(g.s), o)) {
           lines.append("denied, yet follows\t" + p.gate_str(g) + "\t" + p.where_str(f.where) + "\t" + p.gate_str(pos) + " follows");
         }
       }
@@ -614,14 +629,14 @@ def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, Str
     let ps = located[key];
     for i in 0 .. len(ps) {
       for j in i + 1 .. len(ps) {
-        if (run.tree(t).apart(ps[i], ps[j], s)) {
+        if (run.trees[t - 1].apart(ps[i], ps[j], s)) {
           lines.append("placed apart\t" + p.names[s].name + " " + relation_name(sc.rels[t]) + " " + p.names[ps[i]].name + " and " +
                        p.names[ps[j]].name + ", which lie apart");
         }
       }
     }
   }
-  run.clear();
+  x.done(run);
   // cycles, as stated (a run leaves their edges out: Tree.cycle_free)
   let ts = stated_trees(p, sc, map());
   for t in ts {
@@ -660,6 +675,12 @@ def field_str(s: String) -> String {
 //   links <number> <layer> <numbers>
 // and last: `spheres <placed> <given>` and `layers <the space's layers>`.
 def space_text(p: Program, compiled: Bytes, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
+  return space_in(p, Expanded.of(compiled), name, most);
+}
+
+// space_text, in the run `x` gives when it draws every name; the space a question about a name runs in is made for it, so
+// `x` must keep no run then (Held lets its run go first).
+def space_in(p: Program, x: Expanded, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
   let sc = Schema.read();
   var focus: Map<Int, Bool> = map();
   if (name != "") {
@@ -669,12 +690,18 @@ def space_text(p: Program, compiled: Bytes, name: String, most: Int) -> Result<S
     }
     focus = focus_of(p, sc, ids);
   }
-  // every name: the stored space, when the file holds one; for a name, the names a question about it needs, expanded
-  var stored: Option<Run> = None;
+  // every name: the run kept or the stored space, when there is one, else every name expanded (an empty focus); for a name,
+  // the names a question about it needs, expanded
+  var made = Expanded.of([]);
   if (name == "") {
-    stored = try stored_run(p, compiled);
+    made = x;
   }
-  let run = match (stored) { Some(r) => r, None => expand(p, focus), };
+  var run = Run(sc, []);
+  if (name == "") {
+    run = try question_run(p, x, []);
+  } else {
+    run = expand(p, focus);
+  }
   var number: Map<String, Int> = map();
   var placed = 0;
   for g in run.trees {
@@ -749,7 +776,7 @@ def space_text(p: Program, compiled: Bytes, name: String, most: Int) -> Result<S
       stated_n += len(g.links[n]);
     }
   }
-  run.clear();
+  made.done(run);
   return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\nlens\t" + str(lens) +
             "\t" + str(stated_n) + "\t" + str(unplaced) + "\n");
 }

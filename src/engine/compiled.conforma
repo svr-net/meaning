@@ -76,14 +76,42 @@ def stored_run(p: Program, compiled: Bytes) -> Result<Option<Run>, String> with 
   return Ok(Some(Run(s, c.trees)));
 }
 
-// The run a question about `seeds` walks: the stored space when the file holds one, else the program expanded around the
-// seeds (focus_of), as for a file without one.
-def question_run(p: Program, compiled: Bytes, seeds: List<Int>) -> Result<Run, String> with actor_io {
-  match (try stored_run(p, compiled)) {
+// How a question gets its run: one kept loaded between questions (Held), the program's stored space, or, when its file holds
+// none, the part of the program the question names, expanded for it.
+struct Expanded {
+  kept: Option<Run>,   // a run kept loaded: used as it is, and left loaded after the question
+  compiled: Bytes,     // the program's stored space (its G record); empty when the file holds none
+}
+
+// A run made for one question, from a file's stored space (or from its facts when it holds none), and cleared after it.
+def Expanded.of(compiled: Bytes) -> Expanded {
+  return Expanded(None, compiled);
+}
+
+// The run a question about `seeds` walks: the run kept, else the stored space, else the program expanded around the seeds
+// (focus_of; every name when there are none).
+def question_run(p: Program, x: Expanded, seeds: List<Int>) -> Result<Run, String> with actor_io {
+  match (x.kept) {
+    Some(r) => {
+      return Ok(r);
+    }
+    None => {}
+  }
+  match (try stored_run(p, x.compiled)) {
     Some(r) => {
       return Ok(r);
     }
     None => {}
   }
   return Ok(expand(p, focus_of(p, Schema.read(), seeds)));
+}
+
+// The run a question walked, put away: cleared when it was made for the question, left loaded when it is kept.
+def Expanded.done(x: Expanded, run: Run) with actor_io {
+  match (x.kept) {
+    Some(_) => {}
+    None => {
+      run.clear();
+    }
+  }
 }

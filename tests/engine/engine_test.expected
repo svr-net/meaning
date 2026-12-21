@@ -90,4 +90,23 @@ ok compiled: another form is expanded again
 ok compiled: a space that does not fit the program is an error
 ok compiled: a file of format 2 reads, with no compiled space
 ok compiled: a G record in a file of format 2 is refused
+ok store: a program within the bound is written with its space
+ok store: a program past the bound is written without it
+ok held: ask Marie Curie answers as the file read alone, round 1
+ok held: ask Poland answers as the file read alone, round 1
+ok held: ask Springfield answers as the file read alone, round 1
+ok held: ask Marie Curie answers as the file read alone, round 2
+ok held: ask Poland answers as the file read alone, round 2
+ok held: ask Springfield answers as the file read alone, round 2
+ok held: impact answers as the file read alone
+ok held: findings answer as the file read alone
+ok held: a path answers as the file read alone
+ok held: the whole space drawn is the stored one
+ok held: a name's space is drawn as the file read alone
+ok held: a file changed at the same path is read again
+ok held: a file that is not there is an error
+ok held: after an error the next question reads its file
+ok held: the stored file read again after another
+ok held: what is held is let go
+ok held: once let go, a program compiles into the emptied space
 done
