@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.4.1, program format 2 (format 1 is still read), built with Conforma 0.12.1.
+Release 4.5.0, program format 2 (format 1 is still read), built with Conforma 0.13.0.
 
 ## How it works
 
@@ -40,10 +40,12 @@ Release 4.4.1, program format 2 (format 1 is still read), built with Conforma 0.
    code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
    places its subject in a tree or none (capital_of and part_of place in the places), and a mark follows its object up one
    (born_in, died_in, lives_in, found_in). Each tree lies in a world sphere on its own axis; whatever holds something is one
-   sphere, proposed inside the sphere of its first holder, siblings in directions at least 45 degrees apart. A conformal
-   map cannot keep every pair of spheres nested or apart, so spheres may cross: the spheres of names that share a member
-   lean toward one another until they cross (mammal and pet share dog), and Conforma puts a name with two holders where
-   they cross (`fit_caps`); a holder it cannot be put in is followed by the stated edge, so none is lost. The links are
+   sphere. A name with one holder is proposed inside it, siblings in directions at least 45 degrees apart; a name with
+   more has no first holder: it is proposed among them all. A conformal map cannot keep every pair of spheres nested or
+   apart, so spheres may cross: a sphere leans toward the nearest of the spheres it shares a member with (mammal and
+   pet share dog), and Conforma puts a name with two holders or more where as many of them as can cross
+   (`fit_caps`), which ones decided by where they lie, never by their order; a holder it cannot be put in is followed by
+   the stated edge, so none is lost. Nothing is counted and no holder is ranked above another. The links are
    Conforma's: the space keeps a router channel for each grade, links each sphere to the smallest spheres that hold it and
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
    scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
@@ -265,6 +267,37 @@ the 7,753 findings are the same line for line, and `ask dog` gives the same line
 in the order of the spheres). The 828 names were answered through their stated edges before; now their spheres carry
 them. More holders are followed by the stated edge (39,006 where 4.4.0 had 33,455): a sphere that may not cross another
 past its centre fits in the lens of fewer of its holders.
+
+Release 4.5.0, built on Conforma 0.13.0: no holder comes first. A name with one holder is proposed inside it; a name with
+more has none first, and is proposed among them all, in the sphere of theirs it lies deepest in. A sphere leans toward the
+nearest of the spheres it shares a member with. Conforma's `fit_caps` takes the spheres a name is to lie in as a set: it
+puts the name where as many of them as can cross, the one left out first being the one that meets the fewest of the
+rest, so which holders the name lies in is decided by where they lie, never by their order. Before, a name had to lie in
+its first holder in alphabetical order (whale lay in "adult", of its 25 kinds). Nothing is counted and no holder is ranked
+above another. The same program, the same machine, the two releases in turns:
+
+| | 4.4.1 | 4.5.0 |
+|---|---:|---:|
+| Spheres | 195,018 | 195,018 |
+| Names that found no place | 0 | 0 |
+| Names in the lens of their holders | 1,728 | 4,131 |
+| Holders followed by the stated edge | 39,006 | 32,905 |
+| Every sphere placed (`space`) | 20.8 s, 849 MiB at most | 23.2 s, 901 MiB at most |
+
+| Question (one run each) | 4.4.1 | 4.5.0 | Memory (4.5.0) |
+|---|---:|---:|---:|
+| `ask water` | 7.0 s | 7.4 s | 629 MiB at most |
+| `ask dog` | 6.6 s | 6.6 s | 593 MiB at most |
+| `ask Paris` | 7.6 s | 7.4 s | 583 MiB at most |
+| `impact water` | 4.8 s | 4.8 s | 584 MiB at most |
+| `path dog animal` | 3.4 s | 3.6 s | 583 MiB at most |
+| `findings` | 67.3 s | 70.6 s | 759 MiB at most |
+
+The answers hold the same facts as 4.4.1's: every fact line of `ask water`, `ask dog`, `ask Paris` and `path dog animal`,
+every one of the 83,283 lines of `impact water --limit 100000` and every one of the 7,754 findings. What follows is
+listed in the order of the spheres, so the lines come in another order, and the summary lines of `ask` (the first 20 of
+what a name is, lies in, holds and crosses) and the first 50 of `impact` show others of the same facts. 6,101 more of
+the holders (15.6%) are now carried by the space; the rest are followed by their stated edges, as before.
 
 ## Build and test
 
