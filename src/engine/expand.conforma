@@ -85,14 +85,20 @@ def Schema.named(s: Schema, name: String) -> Int {
   return 0;
 }
 
-// The tree a fact places its subject in (0: none). Only what is asserted between two names places anything.
-def Schema.tree_of(s: Schema, g: Gate) -> Int {
+// The tree a fact places its subject in (0: none). Only what is asserted between two names places anything, and a tree in
+// which each thing lies in one other (the places: exclusive) holds individuals only: "Paris is part of France" places Paris,
+// but "wheels are part of a car" or "plants are part of the holidays" speak of kinds, which lie in no one place.
+def Schema.tree_of(s: Schema, p: Program, g: Gate) -> Int {
   if (g.neg || g.hedged) {
     return 0;
   }
   match (g.o) {
     Ent(id) => {
-      return s.places[int(g.rel)];
+      let t = s.places[int(g.rel)];
+      if (t > 0 && s.exclusive[t] && (p.names[g.s].kind || p.names[id].kind)) {
+        return 0;
+      }
+      return t;
     }
     _ => {
       return 0;
@@ -226,7 +232,7 @@ def stated_trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
   for t in 1 .. s.count() + 1 {
     var tree = Tree.empty(t, s.names[t]);
     for g in keys(p.facts) {
-      if (s.tree_of(g) != t) {
+      if (s.tree_of(p, g) != t) {
         continue;
       }
       match (g.o) {

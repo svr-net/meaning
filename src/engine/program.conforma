@@ -11,7 +11,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "4.6.0";
+const RELEASE: String = "4.7.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -75,15 +75,54 @@ def Program.empty() -> Program {
                  grain: 0);
 }
 
-// The number of a name, made when the program does not hold it yet.
+// Names that differ only in case are one name ("INDIA" in a headline, "India" in the text under it): the program keys a
+// name by its folded form (`ids`), and spells it the one way, of those it has read, with the most lower-case letters, then
+// the first in byte order. The spelling is decided by the spellings alone, never by the order the text came in.
+def Named.folded(n: Named) -> Named {
+  return Named(lower(n.name), n.kind);
+}
+
+def lower_letters(s: String) -> Int {
+  var c = 0;
+  for x in bytes(s) {
+    let b = int(x);
+    if (b >= 97 && b <= 122) {
+      c += 1;
+    }
+  }
+  return c;
+}
+
+// Whether `a` is the better spelling of one name than `b`.
+def spelled_better(a: String, b: String) -> Bool {
+  let la = lower_letters(a);
+  let lb = lower_letters(b);
+  if (la != lb) {
+    return la > lb;
+  }
+  return a < b;
+}
+
+// The number of a name, made when the program does not hold it yet; a better spelling of a name it holds becomes its
+// spelling.
 def Program.name_id(inout p: Program, n: Named) -> Int {
-  if (has(p.ids, n)) {
-    return p.ids[n];
+  let key = n.folded();
+  if (has(p.ids, key)) {
+    let id = p.ids[key];
+    if (n.name != p.names[id].name && spelled_better(n.name, p.names[id].name)) {
+      p.names[id] = n;
+    }
+    return id;
   }
   let id = len(p.names);
   p.names.append(n);
-  p.ids[n] = id;
+  p.ids[key] = id;
   return id;
+}
+
+// The number of a name the program holds, however it is spelled.
+def Program.id_of(p: Program, n: Named) -> Int {
+  return p.ids[n.folded()];
 }
 
 // A fact the reader gave, read at `base` + its sentence's offset in `source`. A fact whose subject is not a name, or that

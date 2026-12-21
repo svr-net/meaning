@@ -9,6 +9,9 @@ ok incremental reading gives the same facts
 ok parts are cut at most max_segment
 ok rows: the source is the rows' texts
 ok rows: facts
+ok names: one name in any case
+ok names: the spelling does not depend on the order read
+ok names: two spellings in an older file become one
 ok file round trip
 ok file is deterministic
 ok file has no signer
@@ -59,6 +62,11 @@ ok findings: figures differ
 ok findings: placed apart
 ok findings: denied, yet follows
 ok findings: cycle
+ok findings: one date written to two precisions agrees
+ok findings: dates a lifetime apart are two of one name
+ok findings: dates that differ
+ok trees: a kind's part is stated
+ok trees: a kind lies in no place
 ok path: the fewest facts between two names
 ok impact: what depends on a name
 ok space: a sphere lies inside what holds it, by the space's links

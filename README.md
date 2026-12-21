@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10 GiB of FineWeb-Edu gives a program of 1/668.7 of the text); running the program expands it into what
+is put on its size: 10 GiB of FineWeb-Edu gives a program of 1/582.7 of the text); running the program expands it into what
 follows from it, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -11,7 +11,8 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.6.0, program format 2 (format 1 is still read), built with Conforma 0.13.0.
+Release 4.7.0, program format 2 (format 1 is still read), built with Conforma 0.13.0. Every release passes the quality
+gate of `tests/quality` (below), and carries its report.
 
 ## How it works
 
@@ -24,7 +25,9 @@ Release 4.6.0, program format 2 (format 1 is still read), built with Conforma 0.
    by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
    fixed order are kept. That cap is the only reason a fact is let go.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
-   fact was first read. A fact read again is the fact already held: nothing is counted.
+   fact was first read. A fact read again is the fact already held: nothing is counted. Names that differ only in case are
+   one name ("INDIA" in a headline, "India" in the text): it is spelled the way, of those read, with the most lower-case
+   letters (then the first in byte order), whatever order the text came in, and a question finds it in any case.
 4. **Write.** The file is Conforma's binary format: a header, then records of packed values, each framed by a kind, a length
    and a CRC-32; the names and facts are columns compressed with DEFLATE; a SHA-256 digest ends it, and an Ed25519 signature
    when a key is given. It holds every fact read, each with the byte offset of its sentence: no limit is put on its size,
@@ -35,7 +38,8 @@ Release 4.6.0, program format 2 (format 1 is still read), built with Conforma 0.
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
    code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
    places its subject in a tree or none (capital_of and part_of place in the places), and a mark follows its object up one
-   (born_in, died_in, lives_in, found_in). Each tree lies in a world sphere on its own axis; whatever holds something is one
+   (born_in, died_in, lives_in, found_in). Places hold individuals only: "wheels are part of cars" is a stated fact, and
+   places neither in the other. Each tree lies in a world sphere on its own axis; whatever holds something is one
    sphere. A name with one holder is proposed inside it, siblings in directions at least 45 degrees apart; a name with
    more has no first holder: it is proposed among them all. A conformal map cannot keep every pair of spheres nested or
    apart, so spheres may cross: a sphere leans toward the nearest of the spheres it shares a member with (mammal and
@@ -301,6 +305,64 @@ each with the byte offset of its sentence, and is as small as those facts make i
 measured for 4.3: what is read and written is unchanged since). Memory's bound while reading (`--track-max`) is the only
 reason a fact is let go; at 10 GiB it let none go. A file an earlier release held to a size is still read.
 
+Release 4.7.0: the four fixes of the quality assessment, and the quality gate. The reader no longer turns a statement about
+one thing ("the drug is a powerful muscle relaxant", "each cell", a relative clause) or a figure ("a vehicle to deliver",
+"a melting pot") into a statement about a whole kind, nor "used as" into a kind; it reads lists after "like" and
+"countless other", "Xs of the Z, including", a role before a name ("telegraph worker Joseph May") and names written with
+particles, capitals or a possessive ("Cirque du Monde", "CMYK", "Lincoln's"). Places hold individuals only. Two dates of
+one name in the same year, one written more fully, agree; two more than 125 years apart are "dates a lifetime apart", two
+people of one name. Names that differ only in case are one name. The same 10 GiB of FineWeb-Edu, one run each:
+
+| | 4.6.0 | 4.7.0 |
+|---|---:|---:|
+| Program | 16,057,321 bytes (1/668.7) | 18,425,716 bytes (1/582.7) |
+| Facts | 1,576,916 | 1,831,210 |
+| Names | 1,003,531 | 1,165,597 |
+| Names that differ only in case from another | 10,636 | 28 |
+| Ingest | 513.3 s (measured for 4.3) | 775.0 s, 849.7 MiB at most |
+| Kinds on the is_a cycle | 1,610 | 1,513 |
+| Names on the located_in cycle | 74 | 10 |
+| Findings | 7,753 | 6,180 |
+| of which "dates differ" | 3,220 | 1,320, and 283 "dates a lifetime apart" |
+
+The 1 GiB, read today twice by each: 69.1-71.5 s for 4.6.0, 72.3-77.1 s for 4.7.0 (and 72.3-83.9 s for 4.7.0 without
+names in any case): the machine was slower than when 4.3 was measured, and the two releases read at about one speed.
+The 28 names left are capitals that are not ASCII ("BRONTË", "Brontë"): Conforma's `lower` folds ASCII only.
+
+What follows changed most for kinds. `ask water` on 4.6.0 gave 621 lines of what follows; 503 of them are gone, all of
+them a kind placed in a place ("water located_in consistency", "water found_in Alcohol Awareness Month"): of 50 drawn
+at random, 11 are true only as water is found everywhere ("water found_in France") and 39 are false or mean nothing.
+What follows by is_a is still mostly wrong, from figures the reader takes at their word ("treatment is a blunt weapon",
+"molecules are lazy creatures") and the cycle of 1,513 kinds they make: of 40 drawn from what water is, 3 are right.
+
+| Question (one run each, this machine today) | 4.6.0 | 4.7.0 | Memory (4.7.0) |
+|---|---:|---:|---:|
+| `ask water` | 9.4 s | 12.6 s | 836 MiB at most |
+| `ask dog` | 7.4 s | 13.6 s | 768 MiB at most |
+| `ask Paris` | 7.8 s | 10.6 s | 803 MiB at most |
+| `impact water` | 5.6 s | 8.2 s | 717 MiB at most |
+| `path dog animal` | 3.6 s | 5.2 s | 717 MiB at most |
+| `findings` | 87.6 s | 90.9 s | 899 MiB at most |
+
+A question costs more: the program holds 16% more facts and names, and every question still decodes the whole program
+and builds its trees before it places the spheres it needs.
+
+## Quality
+
+Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 33 constructed
+checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
+carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
+
+| Set | Sentences | Precision 4.6.0 | Precision 4.7.0 | Recall 4.6.0 | Recall 4.7.0 |
+|---|---:|---:|---:|---:|---:|
+| Development (sentences with a fact, chosen to annotate) | 279 | 82.0% (277 of 338) | 85.6% (297 of 347) | 70.6% (238 of 337) | 76.0% (256 of 337) |
+| Held out (100 drawn at random, annotated blind) | 100 | 0 of 2 | 14.3% (1 of 7) | 0 of 28 | 3.6% (1 of 28) |
+
+The development set was used to make the fixes; the held-out set was not, and its recall shows how little of what
+ordinary sentences state the reader finds. On it, 4.7.0 reads one wrong list ("various other islands" after a list of
+countries gives five countries as islands, 5 of its 6 wrong facts), left as it is: the set is not fixed against.
+
 ## Build and test
 
 Everything is built and tested through the Dockerfile (`git submodule update --init` first):
@@ -310,6 +372,7 @@ make test        # docker build --target test: tests/engine (Conforma) and tests
 make wasm-test   # docker build --target wasm-test: the WebAssembly library under Node.js
 make site        # docker build --target site -o _site
 make tools       # the meaning executable, into build/tools
+make quality     # docker build --target quality: the quality gate, its report in build/quality/quality.md
 ```
 
 `make fineweb-cache` downloads the FineWeb-Edu samples once into `.cache/fineweb`; the builds pass them in when present.
@@ -323,5 +386,5 @@ every pull request and on the deployed site.
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, expand, query, main (the executable), lib (the page's library) |
 | `src/prose.cpp`, `src/bridge.*` | the prose reader, and the C++ the engine calls through `extern` |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
-| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `texts/`, `prose_tool.cpp` |
+| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/`, `prose_tool.cpp` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

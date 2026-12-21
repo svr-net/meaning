@@ -653,6 +653,7 @@ struct NP {
                            // "Best disease", "such languages"): some things of the kind, or one named after something
   int first = -1, words = 0;  // the first word after the determiners, and how many words from it to the end
   std::string as_written;  // when ambiguous: the word as written
+  std::string role;        // a proper name's role written right before it ("astronauts Rick Mastracchio", "Judges Brett Kavanaugh")
 };
 // A word that marks its owner ("Pasteur's", "India’s").
 bool possessive(const std::string& w) {
@@ -801,6 +802,30 @@ bool verb_as_noun(const std::vector<Tok>& ts, int k, int end, int first) {
 }
 // The noun phrase that starts at i: determiners, adverbs, then content words; inside a proper name "of", "the" or "de" between
 // capitalized words ("Bank of England", "Gulf of Mexico").
+int month_of(const std::string& lo);
+// Words that lead into a sentence and are no part of a name after them ("Nearby Kiplin Hall is ...").
+const std::unordered_set<std::string> kLeadWords = {"nearby", "today", "yesterday", "tomorrow", "here", "there", "then", "now", "meanwhile",
+                                                  "also", "still", "finally", "recently", "currently", "previously", "formerly",
+                                                  "originally", "eventually", "later", "earlier", "afterwards", "afterward", "similarly",
+                                                  "likewise", "instead", "however", "moreover", "furthermore", "additionally", "next"};
+// What a person is, written before the person's name as a title or role ("astronauts Rick Mastracchio", "Judges Brett
+// Kavanaugh", "physicist Lise Meitner").
+const std::unordered_set<std::string> kPersonRoleWords = {
+    "astronaut", "cosmonaut", "judge", "justice", "senator", "governor", "mayor", "president", "professor", "physicist", "chemist",
+    "biologist", "scientist", "engineer", "architect", "artist", "painter", "sculptor", "illustrator", "cartoonist", "writer",
+    "author", "novelist", "poet", "playwright", "screenwriter", "journalist", "reporter", "blogger", "editor", "photographer",
+    "designer", "historian", "philosopher", "economist", "mathematician", "astronomer", "explorer", "inventor", "entrepreneur",
+    "businessman", "businesswoman", "industrialist", "coach", "athlete", "footballer", "cyclist", "boxer", "wrestler", "swimmer",
+    "soldier", "general", "admiral", "commander", "colonel", "lieutenant", "sergeant", "captain", "pilot", "sailor", "king",
+    "queen", "emperor", "empress", "pope", "bishop", "archbishop", "cardinal", "priest", "rabbi", "imam", "monk", "nun",
+    "missionary", "minister", "chancellor", "diplomat", "lawyer", "attorney", "prosecutor", "sheriff", "detective", "researcher",
+    "scholar", "teacher", "chef", "farmer", "actor", "actress", "singer", "musician", "composer", "conductor", "guitarist",
+    "drummer", "pianist", "violinist", "rapper", "dancer", "comedian", "filmmaker", "director", "producer", "surgeon",
+    "physician", "psychologist", "psychiatrist", "geologist", "ecologist", "zoologist", "botanist", "anthropologist",
+    "archaeologist", "sociologist", "linguist", "theologian", "activist", "campaigner", "politician", "legislator", "lawmaker",
+    "congressman", "congresswoman", "commissioner", "spokesman", "spokeswoman", "spokesperson", "worker", "nurse", "doctor"};
+const std::unordered_set<std::string> kNameParticleWords = {"del", "de", "la", "le", "von", "van", "da", "di", "du", "des", "der", "den",
+                                                            "al", "el", "bin", "ibn", "ap", "y", "dos", "das", "do"};
 NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   NP np;
   int k = i;
@@ -838,8 +863,11 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
       }
       break;
     }
-    if ((t.lo == "of" || t.lo == "the" || t.lo == "de" || t.lo == "von" || t.lo == "van" || t.lo == "del" || t.lo == "da" || t.lo == "for" || t.lo == "on") &&
+    // "Joseph May", "Will Smith": a capitalized word read as a modal, right after a name's word, is the name's
+    if (t.t == T_MODAL && t.cap && last >= 0 && last == k - 1 && ts[last].cap && ts[last].t == T_WORD) { last = k; k++; continue; }
+    if ((t.lo == "of" || t.lo == "the" || t.lo == "for" || t.lo == "on" || kNameParticleWords.count(t.lo)) &&
         last >= 0 && ts[last].cap && k + 1 < end && ts[k + 1].cap && (ts[k + 1].t == T_WORD || ts[k + 1].t == T_VERB) && !t.cap &&
+        !month_of(ts[k + 1].lo) &&
         !(last == 0 && singular(ts[0].lo) != ts[0].lo)) {
       if (t.lo == "the" && !(k > 0 && ts[k - 1].lo == "of")) break;
       last = k; k++;
@@ -851,7 +879,7 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   if (last < first) return np;
   np.a = i; np.b = last + 1;
   while (np.b > first && (ts[np.b - 1].lo == "of" || ts[np.b - 1].lo == "the" || ts[np.b - 1].lo == "for" || ts[np.b - 1].lo == "on" ||
-                          ts[np.b - 1].lo == "de" || ts[np.b - 1].lo == "van" || ts[np.b - 1].lo == "von" || ts[np.b - 1].lo == "da" || ts[np.b - 1].lo == "del")) np.b--;
+                          (!ts[np.b - 1].cap && kNameParticleWords.count(ts[np.b - 1].lo)))) np.b--;
   if (np.b <= first) { np.a = np.b = -1; return np; }
   np.first = first;
   np.words = np.b - first;
@@ -859,12 +887,31 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
   // a participle after a noun starts a reduced relative clause ("an organization dedicated to"): not part of the name
   while (np.b - 1 > first && !ts[np.b - 1].cap && ts[np.b - 1].lo.size() > 4 && ts[np.b - 1].lo.compare(ts[np.b - 1].lo.size() - 2, 2, "ed") == 0 &&
          ts[np.b - 2].t == T_WORD) np.b--;
+  // so does one in "-ing" with what it acts on after it ("a position paper analysing the market")
+  if (np.b - 1 > first && np.b < end && !ts[np.b - 1].cap && ts[np.b - 1].lo.size() > 5 && ts[np.b - 1].lo.compare(ts[np.b - 1].lo.size() - 3, 3, "ing") == 0 &&
+      !participle_adjective(ts[np.b - 1].lo) && ts[np.b - 2].t == T_WORD &&
+      (ts[np.b].t == T_DET || ts[np.b].t == T_PRON || ts[np.b].t == T_NUM || ts[np.b].t == T_WORD))
+    np.b--;
   for (int x = first; x < np.b - 1; x++) if (kLex.qual.count(ts[x].lo) || (ts[x].lo.size() > 4 && ts[x].lo.compare(ts[x].lo.size() - 3, 3, "est") == 0)) np.qual = true;
   // proper: the run of capitalized words at the end, with a lowercase "of"/"the"/"de" inside it; a sentence's first word
   // capitalized alone may be any word, so it is read as a concept
   int pa = np.b;
-  while (pa > first && (ts[pa - 1].cap || ((ts[pa - 1].lo == "of" || ts[pa - 1].lo == "the" || ts[pa - 1].lo == "de" || ts[pa - 1].lo == "for" || ts[pa - 1].lo == "on") && pa - 2 >= first && ts[pa - 2].cap))) pa--;
+  while (pa > first && (ts[pa - 1].cap || ((ts[pa - 1].lo == "of" || ts[pa - 1].lo == "the" || ts[pa - 1].lo == "for" || ts[pa - 1].lo == "on" ||
+                                             (!ts[pa - 1].cap && kNameParticleWords.count(ts[pa - 1].lo))) && pa - 2 >= first && ts[pa - 2].cap))) pa--;
   while (pa < np.b && !ts[pa].cap) pa++;
+  // a sentence's first word that only leads into it ("Nearby Kiplin Hall", "Today Paris"): no part of the name
+  if (pa == 0 && np.b - pa >= 2 && kLeadWords.count(ts[0].lo)) pa++;
+  // a role written right before a name, in the plural before names ("Judges Brett Kavanaugh and ...") or in lower case
+  // ("astronauts Rick Mastracchio", "English telegraph worker Joseph May"): the role, and the name without it
+  if (np.b - pa >= 3 && ts[pa].cap && singular(ts[pa].lo) != ts[pa].lo && kPersonRoleWords.count(singular(ts[pa].lo))) {
+    np.role = singular(ts[pa].lo);
+    pa++;
+  } else if (pa > first && np.b - pa >= 1 && !ts[pa - 1].cap && ts[pa - 1].t == T_WORD && kPersonRoleWords.count(singular(ts[pa - 1].lo))) {
+    np.role = singular(ts[pa - 1].lo);
+    if (pa - 2 >= first && !ts[pa - 2].cap && ts[pa - 2].t == T_WORD && !kLex.qual.count(ts[pa - 2].lo) && !adjectives().count(ts[pa - 2].lo) &&
+        letters_word(ts[pa - 2].lo) && singular(ts[pa - 2].lo) == ts[pa - 2].lo)
+      np.role = ts[pa - 2].lo + " " + np.role;
+  }
   const int nproper = np.b - pa;
   const bool sentence_first = pa == 0 || (ts[pa - 1].t == T_PUNCT && (ts[pa - 1].w == "\"" || ts[pa - 1].w == "(" || ts[pa - 1].w == ":"));
   bool named_elsewhere = false, unknown_first = false;
@@ -873,6 +920,13 @@ NP noun_phrase(const std::vector<Tok>& ts, int i, int end) {
     const bool up = t_caps && t_caps->upper.count(lo), low = t_caps && t_caps->lower.count(lo);
     named_elsewhere = up && !low;
     unknown_first = !up && !low;
+    int letters = 0;
+    bool upper_only = true;
+    for (unsigned char c : ts[pa].w) if (isalpha(c)) { letters++; if (islower(c)) upper_only = false; }
+    // in capitals only, or with a capital inside ("EADIS", "CMYK", "WikiLeaks", "iRecord"): a name as written
+    bool inner = false;
+    for (size_t x = 1; x < ts[pa].w.size(); x++) if (isupper((unsigned char)ts[pa].w[x]) && islower((unsigned char)ts[pa].w[x - 1])) inner = true;
+    if ((upper_only && letters >= 2) || inner) { named_elsewhere = true; unknown_first = false; }
   }
   if (nproper >= 1 && (!(nproper == 1 && sentence_first) || named_elsewhere)) {
     // more than one capitalized word right before a lowercase head is a heading run into a sentence: no name
@@ -1180,8 +1234,20 @@ const std::unordered_set<std::string> kNameGenusWords = {
     "engineer", "architect", "inventor", "explorer", "sailor", "singer", "actor", "actress", "dancer", "director", "producer",
     "founder", "thinker", "reformer", "warrior", "traveller", "traveler", "father", "mother", "son", "daughter", "wife",
     "husband", "brother", "sister"};
+// Heads that say what a thing is like, said of anything: figures, never kinds.
+const std::unordered_set<std::string> kFigureHeadWords = {
+    "dance", "journey", "roller coaster", "rollercoaster", "minefield", "maze", "labyrinth", "puzzle", "jigsaw", "marathon",
+    "battlefield", "battleground", "playground", "goldmine", "gold mine", "melting pot", "hotbed", "breeding ground", "powerhouse",
+    "treasure trove", "double-edged sword", "game changer", "game-changer", "wake-up call", "balancing act", "juggling act",
+    "lottery", "gamble", "rollercoaster ride", "uphill battle", "two-way street", "slippery slope", "work in progress", "magnet",
+    "beacon", "catalyst", "springboard", "launchpad", "stepping stone", "linchpin", "lynchpin", "bedrock", "hub", "heartbeat"};
+// Heads that, with "to", "for", "into" or "of" after them, say what a thing leads to or opens: a figure ("the key to
+// success", "a vehicle for change", "a window into the past", "a recipe for disaster").
+const std::unordered_set<std::string> kFigureTowardHeadWords = {
+    "vehicle", "key", "gateway", "window", "door", "doorway", "passport", "ticket", "recipe", "roadmap", "blueprint", "bridge",
+    "path", "pathway", "road", "route", "avenue", "engine", "lens", "mirror", "seed", "root", "fuel", "weapon", "tool"};
 const std::unordered_set<std::string> kRolePersonWords = {
-    "leader", "follower", "reformer", "facilitator", "enabler", "customer", "client", "user", "buyer", "seller", "patron",
+    "leader", "player", "follower", "reformer", "facilitator", "enabler", "customer", "client", "user", "buyer", "seller", "patron",
     "sponsor", "partner", "ally", "enemy", "foe", "rival", "competitor", "friend", "neighbor", "neighbour", "guest", "host",
     "victim", "beneficiary", "recipient", "advocate", "champion", "defender", "servant", "slave", "master", "guardian",
     "steward", "keeper", "gatekeeper", "caretaker", "provider", "contributor", "participant", "stakeholder", "learner",
@@ -1240,8 +1306,6 @@ const std::unordered_set<std::string> kListCountWords = {
     "set", "selection", "collection", "list", "dozen", "hundred", "thousand", "million", "plenty", "couple", "handful",
     "majority", "example"};
 // A name's particles, as written inside a name ("Museo del Sitio", "Ludwig van Beethoven"), and titles that stand before one.
-const std::unordered_set<std::string> kNameParticleWords = {"del", "de", "la", "le", "von", "van", "da", "di", "du", "des", "der", "den",
-                                                            "al", "el", "bin", "ibn", "ap", "y", "dos", "das", "do"};
 const std::unordered_set<std::string> kTitleWords = {"maj", "gen", "col", "lt", "capt", "sgt", "cpl", "pvt", "adm", "cmdr", "dr", "mr", "mrs", "ms",
                                                      "prof", "rev", "st", "sr", "jr", "hon", "gov", "sen", "rep", "pres", "supt", "msgr", "fr"};
 // Said with a doubt.
@@ -1310,8 +1374,10 @@ class Reader {
     a.particular = np.ntype == N_CONCEPT && (np.det == "the" || np.poss);
     a.ambiguous = np.ambiguous;
     a.as_written = np.as_written;
+    // "each" goes through the things at hand one by one ("Each vehicle was a medallion", "Each cell is a life factory"): what
+    // it says is of them, not of the kind
     a.narrowed = np.ntype == N_CONCEPT && (np.qual || np.lead_qual || np.det == "most" || np.det == "many" || np.det == "some" || np.det == "certain" ||
-                                           np.det == "various" || np.det == "numerous" || np.det == "few" || np.det == "several");
+                                           np.det == "various" || np.det == "numerous" || np.det == "few" || np.det == "several" || np.det == "each");
     // a possessive ("the world's"): the name is of the owner, not of what the phrase names
     const char last = np.name.back();
     if (last == '\'' || (np.name.size() >= 3 && np.name.compare(np.name.size() - 3, 3, "\xE2\x80\x99") == 0)) return Arg();
@@ -1371,15 +1437,42 @@ class Reader {
       if (np.a < 0 || np.b <= k) break;
       v.push_back(np);
       k = np.b;
-      if (k + 1 < end && ts[k].lo == "and") { k++; continue; }
-      if (k + 1 < end && ts[k].lo == "or") { k++; continue; }
-      if (k + 2 < end && ts[k].w == "," && (ts[k + 1].lo == "and" || ts[k + 1].lo == "or")) { k += 2; continue; }
+      // ", and" after one phrase, before a phrase with a verb of its own: a new clause ("part of the game, and prices
+      // constantly rise"); a list of three or more has its commas before ("A, B, and C will ...")
+      const bool comma_and = k + 2 < end && ts[k].w == "," && (ts[k + 1].lo == "and" || ts[k + 1].lo == "or");
+      const int j = k + 1 < end && (ts[k].lo == "and" || ts[k].lo == "or") ? k + 1 : comma_and ? k + 2 : -1;
+      if (j >= 0) {
+        const NP nx = noun_phrase(ts, j, end);
+        // "a Combined Heat and Power (CHP) analysis tool", "the Food and Drug Administration's rules": two names joined
+        // into the words before a noun they say which of; neither is an object
+        if (!comma_and && np.ntype == N_PROPER && nx.a >= 0 && nx.ntype == N_PROPER && nx.b < end &&
+            (ts[nx.b].w == "(" || (ts[nx.b].t == T_WORD && !ts[nx.b].cap && letters_word(ts[nx.b].w)))) {
+          v.pop_back();
+          break;
+        }
+        if (comma_and && v.size() == 1 && nx.a >= 0 && nx.b < end) {
+          int x = nx.b;
+          while (x < end && ts[x].t == T_ADV) x++;
+          if (x < end && !ts[x].cap && (ts[x].t == T_BE || ts[x].t == T_MODAL || ts[x].t == T_HAVE || ts[x].t == T_DO ||
+                                        (ts[x].t == T_VERB && x > nx.b) || (ts[x].t == T_VERB && nx.plural && !ends(ts[x].lo, "ing") && !ends(ts[x].lo, "ed"))))
+            break;
+        }
+        k = j;
+        continue;
+      }
       if (k + 1 < end && ts[k].w == "," && (ts[k + 1].t == T_WORD || ts[k + 1].t == T_DET)) {
         // a list goes on only while its next item is followed by another comma or by and/or
         NP nx = noun_phrase(ts, k + 1, end);
         if (nx.a >= 0 && nx.b < end && (ts[nx.b].w == "," || ts[nx.b].lo == "and" || ts[nx.b].lo == "or")) { k++; continue; }
       }
       break;
+    }
+    // "the Ganges Delta, Brahmaputra and Meghna rivers": the last item's noun is the earlier ones' too, so a lone name before
+    // it is only the first word of one
+    if (v.size() >= 2) {
+      const NP& last = v.back();
+      if (last.ntype == N_CONCEPT && last.plural && last.first > 0 && ts[last.first].cap)
+        v.erase(std::remove_if(v.begin(), v.end() - 1, [](const NP& m) { return m.ntype == N_PROPER && m.name.find(' ') == std::string::npos; }), v.end() - 1);
     }
     if (stop) *stop = k;
     return v;
@@ -1417,6 +1510,7 @@ class Reader {
           w == "typically" || w == "generally" || w == "mostly" || w == "partly" || w == "partially")
         freq_ = true;
     }
+    roles(ts, a, e);
     // a leading "If/Unless ..." clause is a condition: no fact
     const std::string& w0 = ts[a].lo;
     if (w0 == "if" || w0 == "unless" || w0 == "suppose" || w0 == "imagine" || w0 == "when" || w0 == "although" || w0 == "while" ||
@@ -1433,6 +1527,33 @@ class Reader {
       if (n) { when = d.year; i += 1 + n; if (i < e && ts[i].w == ",") i++; }
     }
     clause(ts, i, e, when);
+  }
+  // A role written before a person's name ("astronauts Rick Mastracchio and Mike Hopkins", "Judges Brett Kavanaugh and
+  // Janice Rogers Brown", "English telegraph worker Joseph May"): the person is one, whatever the clause says. A role in the
+  // plural before names joined by "and" is each one's.
+  void roles(const std::vector<Tok>& ts, int a, int e) {
+    for (int x = a; x + 1 < e; x++) {
+      if (ts[x].t != T_WORD || !letters_word(ts[x].w) || !ts[x + 1].cap || !kPersonRoleWords.count(singular(ts[x].lo))) continue;
+      if (x - 1 >= a && possessive(ts[x - 1].w)) continue;  // "Germany's chancellor Merkel" says whose, which the role is too
+      NP np = noun_phrase(ts, ts[x].cap ? x : std::max(a, x - 1), e);
+      if (np.a < 0 || np.ntype != N_PROPER || np.role.empty() || np.b <= x + 1) np = noun_phrase(ts, x, e);
+      if (np.a < 0 || np.ntype != N_PROPER || np.role.empty()) continue;
+      Arg role;
+      role.kind = A_NAME; role.ntype = N_CONCEPT; role.kind_name = true; role.name = np.role;
+      Arg who = name_arg(np);
+      who.ambiguous = false;
+      emit(who, R_IS_A, role, false, false, 0);
+      int k = np.b;
+      if (singular(ts[x].lo) != ts[x].lo)
+        while (k + 1 < e && (ts[k].lo == "and" || ts[k].w == ",")) {
+          const int j = ts[k].w == "," && k + 2 < e && ts[k + 1].lo == "and" ? k + 2 : k + 1;
+          NP more = noun_phrase(ts, j, e);
+          if (more.a != j || more.ntype != N_PROPER || !more.det.empty()) break;
+          emit(name_arg(more), R_IS_A, role, false, false, 0);
+          k = more.b;
+        }
+      x = k - 1;
+    }
   }
   // Where the clause starts after a connective and its comma: a closed list of words that only join ("however", "moreover",
   // "thus", "in addition", "for example"). None of them hedges, denies or supposes ("otherwise", "perhaps", "instead" do).
@@ -1497,7 +1618,7 @@ class Reader {
            kListAdjectivalWords.count(w) > 0;
   }
   // The kind named right before a list's "such as" or "including" (loose): the phrase ends at gb; comma: a comma stood between.
-  static bool kind_before(const std::vector<Tok>& ts, int a, int gb, bool comma, bool loose, Arg& kind, std::string& head) {
+  static bool kind_before(const std::vector<Tok>& ts, int a, int gb, bool comma, bool loose, Arg& kind, std::string& head, int* hang = nullptr) {
     if (gb - 1 < a) return false;
     const Tok& h = ts[gb - 1];
     if (h.t != T_WORD || !letters_word(h.w) || (h.cap && gb - 1 != 0)) return false;
@@ -1505,7 +1626,18 @@ class Reader {
     // a sentence's first word that the text writes only with a capital names a people ("Wampanoags, including ...")
     if (h.cap && t_caps && t_caps->upper.count(h.lo) && !t_caps->lower.count(h.lo)) return false;
     head = singular(h.lo);
-    if (head == h.lo || names_no_kind(head)) return false;  // a plural names the kind's things
+    if (head == h.lo) {
+      // "all stages of child development, including infancy": the things are named in the plural before "of", and what follows
+      // says which ones
+      int x = gb - 2, n = 0;
+      while (x >= a && n < 2 && ts[x].t == T_WORD && !ts[x].cap && singular(ts[x].lo) == ts[x].lo) { x--; n++; }
+      if (x >= a && (ts[x].lo == "the" || ts[x].lo == "a" || ts[x].lo == "an")) x--;
+      if (n < 2 && x - 1 >= a && ts[x].lo == "of" && ts[x - 1].t == T_WORD && !ts[x - 1].cap && singular(ts[x - 1].lo) != ts[x - 1].lo &&
+          !counts_or_sorts(ts[x - 1]))
+        return kind_before(ts, a, x, false, loose, kind, head, hang);
+      return false;
+    }
+    if (names_no_kind(head)) return false;  // a plural names the kind's things
     std::string mod;
     if (gb - 2 >= a) {
       const Tok& m = ts[gb - 2];
@@ -1526,6 +1658,10 @@ class Reader {
       const bool participle = t.t == T_VERB && (ends(t.lo, "ed") || ends(t.lo, "ing"));
       if (!(t.t == T_WORD || t.t == T_DET || t.t == T_ADV || t.t == T_NUM || participle)) break;
     }
+    // "countries in these waters such as the United States": a phrase that points back names things the text spoke of, and
+    // the list may be of something else before it
+    for (int x = std::max(gb - 3, a); x < gb - 1; x++)
+      if (ts[x].lo == "these" || ts[x].lo == "those" || ts[x].lo == "this" || ts[x].lo == "that") return false;
     // "45 states that operate lotteries, including Puerto Rico": after a comma the list may hang on what the clause is about
     if (comma)
       for (int x = a; x <= p; x++)
@@ -1542,6 +1678,7 @@ class Reader {
     kind = Arg();
     kind.kind = A_NAME; kind.ntype = N_CONCEPT; kind.kind_name = true;
     kind.name = mod.empty() ? head : mod + " " + head;
+    if (hang) *hang = p;
     return true;
   }
   // Whether a list's item, read forwards from the list's start or its last comma, names what it seems to.
@@ -1662,14 +1799,28 @@ class Reader {
   void lists(const std::vector<Tok>& ts, int a, int e) {
     for (int k = a + 1; k + 1 < e; k++) {
       int from = -1;
+      const bool like = ts[k].lo == "like" && ts[k - 1].w != ",";
       if (ts[k].lo == "such" && ts[k + 1].lo == "as") from = k + 2;
-      else if (ts[k].lo == "including") from = k + 1;
+      else if (ts[k].lo == "including" || like) from = k + 1;
       if (from >= 0) {
         const bool comma = ts[k - 1].w == ",";
         Arg kind;
         std::string head;
-        if (!kind_before(ts, a, comma ? k - 1 : k, comma, from == k + 1, kind, head)) continue;
-        const std::vector<NP> items = objects(ts, from, e);
+        int hang = a - 1;
+        if (!kind_before(ts, a, comma ? k - 1 : k, comma, from == k + 1, kind, head, &hang)) continue;
+        int stop = from;
+        const std::vector<NP> items = objects(ts, from, e, &stop);
+        // "like" is as often a verb ("Students like pizza"): read as "such as" only where it cannot be one, after a word that
+        // starts the phrase of an object ("send data to devices like the Fitbit", "uses gaits like trotting"), or when the
+        // phrase is the clause's subject and its verb comes after the list ("Fitness devices like the Fitbit send data")
+        if (like) {
+          const bool object = hang >= a && (ts[hang].t == T_PREP || ts[hang].t == T_TO || article(ts[hang].lo) || ts[hang].t == T_BE ||
+                                            ts[hang].t == T_HAVE || (ts[hang].t == T_VERB && hang > a));
+          int x = stop;
+          while (x < e && ts[x].t == T_ADV) x++;
+          const bool subject = hang < a && x < e && (ts[x].t == T_VERB || ts[x].t == T_BE || ts[x].t == T_MODAL || ts[x].t == T_HAVE);
+          if (!object && !subject) continue;
+        }
         // "speakers, including those using Amharic": the list starts with something else than a name
         if (items.empty() || items[0].a != from) continue;
         // "cancers including colon, breast and ovarian cancers": the list ends in the kind's own noun, and its items say
@@ -1681,8 +1832,12 @@ class Reader {
           if (list_item(ts, m, e)) list_fact(m, kind, head);
         continue;
       }
-      if ((ts[k].lo == "and" || ts[k].lo == "or") && ts[k + 1].lo == "other" && k + 2 < e) {
-        const NP g = noun_phrase(ts, k + 1, e);
+      // "and other Ys", "and countless other Ys", "and many other Ys"
+      const bool many_other = k + 3 < e && ts[k + 2].lo == "other" &&
+                              (ts[k + 1].lo == "countless" || ts[k + 1].lo == "many" || ts[k + 1].lo == "several" || ts[k + 1].lo == "numerous" ||
+                               ts[k + 1].lo == "various" || ts[k + 1].lo == "innumerable" || ts[k + 1].lo == "myriad");
+      if ((ts[k].lo == "and" || ts[k].lo == "or") && (ts[k + 1].lo == "other" || many_other) && k + 2 < e) {
+        const NP g = noun_phrase(ts, many_other ? k + 2 : k + 1, e);
         if (g.a < 0 || g.ntype != N_CONCEPT || !g.plural || g.poss || g.first < 0 || g.b - g.first > 3 || names_no_kind(g.head)) continue;
         bool whole = ts[g.b - 1].t == T_WORD;
         for (int x = g.first; x < g.b - 1; x++) whole = whole && ts[x].t == T_WORD && !lower_plural(ts[x]) && !doubts(ts[x].lo);
@@ -1739,6 +1894,7 @@ class Reader {
     if (k + 1 < end && ts[k].lo == "of" && !snp.pron) { of_np = noun_phrase(ts, k + 1, end); if (of_np.a >= 0) k = of_np.b; else return; }
     // an appositive: "Marie Curie, a Polish physicist, discovered ..."; any other text between commas is passed over
     NP appos;
+    bool relative = false;
     if (k + 1 < end && ts[k].w == ",") {
       int c = k + 1;
       while (c < end && ts[c].w != ",") c++;
@@ -1747,6 +1903,9 @@ class Reader {
           appos = noun_phrase(ts, k + 1, c);
           if (appos.b != c) appos = NP();
         }
+        // "Drugs, which suppose to affect the brain, are muscle relaxants": a clause set off after a kind's name says which
+        // of its things the writer means as often as it adds to them, and the sentence does not say which
+        relative = ts[k + 1].t == T_WH;
         k = c + 1;
       } else return;
     }
@@ -1774,7 +1933,12 @@ class Reader {
         bool bare = tail_part_;
         for (int x = c + 1; x < end; x++) bare = bare && ts[x].t == T_PUNCT;
         if (bare) { d1 = Arg(); d2 = Arg(); }
-        const Arg s = name_arg(snp);
+        Arg s = name_arg(snp);
+        // "Roy Lichtenstein's (1923-1997) paintings": the years are the owner's
+        for (const char* ps : {"'s", "\xE2\x80\x99s"}) {
+          const size_t n = strlen(ps);
+          if (s.kind == A_NAME && s.name.size() > n + 1 && s.name.compare(s.name.size() - n, n, ps) == 0) s.name.resize(s.name.size() - n);
+        }
         if (d1.kind == A_DATE) emit(s, R_BORN, d1, false, false, 0);
         if (d2.kind == A_DATE) emit(s, R_DIED, d2, false, false, 0);
         k = c + 1;
@@ -1782,6 +1946,7 @@ class Reader {
     }
     Arg s = subject(snp);
     if (s.kind != A_NAME) return;
+    if (relative && s.kind_name) s.narrowed = true;
     cur_ = s;
     if (appos.a >= 0 && appos.ntype == N_CONCEPT && !appos.vague && !appos.adjlike && snp.ntype == N_PROPER) emit(s, R_IS_A, name_arg(appos), false, false, 0);
     // coordinated subjects: "Paris and Lyon are cities"
@@ -1988,6 +2153,12 @@ class Reader {
       return true;
     const std::string oh = singular(o.head);
     if (role_head(o.head) || role_head(oh)) return true;
+    // a figure: "Safeguarding property is an intricate dance", "Life is a journey", "The region is a melting pot"; and what a
+    // thing is a way toward ("A product is a vehicle to deliver value", "Education is the key to success", "a gateway to")
+    if (kFigureHeadWords.count(oh) || kFigureHeadWords.count(o.name)) return true;
+    if (k < end && (ts[k].lo == "to" || ts[k].lo == "for" || ts[k].lo == "into" || ts[k].lo == "of") && kFigureTowardHeadWords.count(oh)) return true;
+    // "Petrarch is a world apart from Dante"
+    if (at(k, "apart") || at(k, "unto")) return true;
     // a verb's phrase, not a noun's: "were summarized using ...", "are issued quotas", "were aware teenagers change ..."
     if (o.first >= 0 && clause_word(ts[o.first].lo)) return true;
     for (int x = std::max(o.first, 0); x < o.b; x++) if (takes_object(ts[x].lo)) return true;
@@ -2114,6 +2285,9 @@ class Reader {
       return;  // "X is a feature of Y": what X is named only with Y
     }
     if (!kind_complement(o, snp, one_of)) return;
+    // "Scientists are hopeful green energy jobs will be included": a verb of its own right after Y; Y is the subject of a
+    // clause the first one says something of, and no kind of the subject
+    if (k < end && (ts[k].t == T_MODAL || ts[k].t == T_BE || ts[k].t == T_HAVE || ts[k].t == T_DO)) return;
     if (k + 1 < end && (ts[k].lo == "and" || ts[k].lo == "or") && ts[k + 1].t == T_WORD && !ts[k + 1].cap) return;
     // "a deliberate but simplified representation": the phrase goes on past "but", so Y was an adjective
     if (k + 1 < end && (ts[k].lo == "but" || ts[k].lo == "yet") && ts[k + 1].t == T_WORD && !ts[k + 1].cap && !(k + 2 < end && ts[k + 2].t == T_PUNCT)) return;
@@ -2219,9 +2393,9 @@ class Reader {
           if (rel == R_NONE) continue;
           if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
           if (rel == R_IS_A && says_no_kind(ts, o, snp, s, o.a, o.b, end, g.future, false)) continue;  // "is regarded as the great teacher"
-          // "Twigs are used as toothbrushes", "Tall grasses serve as a refuge": a role things of the kind are put to, not their
-          // kind ("Craft served as a delegate": one person, who was one)
-          if (rel == R_IS_A && (lemma == "use" || lemma == "serve") && s.kind_name && !s.ambiguous) continue;
+          // "Twigs are used as toothbrushes", "Tall grasses serve as a refuge", "The DNA was used as a template", "Craft served
+          // as a delegate": a role a thing is put to or plays for a while, not its kind
+          if (rel == R_IS_A && (lemma == "use" || lemma == "serve")) continue;
           if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;  // "is not used just as a last resort"
           if (rev) emit(oa, rel, s, neg, hedged, when); else emit(s, rel, oa, neg, hedged, when);
         }
@@ -2255,7 +2429,7 @@ class Reader {
       if (!good_object(ts, o, end)) continue;
       if (rel == R_IS_A && !kind_complement(o, snp, false)) continue;
       if (rel == R_IS_A && says_no_kind(ts, o, snp, s, o.a, o.b, end, g.future, false)) continue;
-      if (rel == R_IS_A && (lemma == "use" || lemma == "serve") && s.kind_name && !s.ambiguous) continue;
+      if (rel == R_IS_A && (lemma == "use" || lemma == "serve")) continue;
       if (rel == R_IS_A && neg && !denies_kind(ts, o, g.verb + 1, g.verb + 1, end)) continue;
       if ((rel == R_CAUSES || rel == R_PREVENTS) && o.b < end && ts[o.b].t == T_TO) continue;  // "causes the oil to pass"
       const Arg oa = name_arg(o);
@@ -2289,6 +2463,8 @@ std::vector<Fact> extract(const std::string& text) {
         while (j < text.size() && (isalnum((unsigned char)text[j]) || text[j] == '-' || text[j] == '\'')) j++;
         if (!start && j - i >= 2 && j - i <= 40) {
           std::string w = lower(text.substr(i, j - i));
+          if (w.size() > 3 && w.compare(w.size() - 2, 2, "'s") == 0) w.resize(w.size() - 2);
+          else if (w.size() > 2 && w.back() == '\'') w.pop_back();
           (isupper(c) ? caps.upper : caps.lower).insert(std::move(w));
         }
         start = false;

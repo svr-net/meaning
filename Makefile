@@ -4,8 +4,9 @@
 #   make tools       the `meaning` executable, into build/tools
 #   make wasm-test   the WebAssembly library under Node.js
 #   make site        the page, into _site
+#   make quality     the quality gate (tests/quality): its report into build/quality/quality.md
 #   make check       all of them
-.PHONY: test tools wasm-test site check fineweb-cache prose-tool
+.PHONY: test tools wasm-test site quality check fineweb-cache prose-tool
 
 # The FineWeb-Edu samples, as the datasets server answers, downloaded once into .cache/fineweb (git-ignored) and reused from
 # then on by every docker build (passed as the Dockerfile's fineweb stage) and by CI (which keeps them in the Actions cache).
@@ -36,4 +37,6 @@ site: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target site --build-arg BUILD_ID=local -o _site .
 prose-tool:
 	docker build --target prose-tool -o build/prose-tool .
-check: test wasm-test site
+quality:
+	docker build --target quality -o build/quality .
+check: test wasm-test site quality
