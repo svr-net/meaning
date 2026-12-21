@@ -19,6 +19,7 @@
 - "conforma  should  build graph on grade level router channels in hnsw already"
 - "Let's drop enforced compression in order to achieve better quality meaning and reasoning"
 - "Do not limit compression rate"
+- "Fix all four, open PR and merge on green bit inside quality assessment as mandatory on every release"
 
 The specification these add up to, as confirmed with the owner:
 
@@ -32,3 +33,6 @@ Working rules:
 - Report only measured results; say "not verified" for anything not measured. Never claim something about the store without checking it.
 - Do not ask the owner questions while doing this work; state decisions and their reasons instead.
 - Build and test only through the Dockerfile and docker.
+- Every release passes the quality gate (`tests/quality`, the Dockerfile's `quality` target): CI deploys and releases only
+  after it, and the release carries its report. A change that lowers a number in `tests/quality/baseline.txt` says which
+  sentences got worse and why.

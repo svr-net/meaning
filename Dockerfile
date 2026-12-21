@@ -9,6 +9,7 @@
 #   docker build --target tools -o out .    the `meaning` executable alone (Ubuntu 24.04, glibc 2.39)
 #   docker build --target wasm-test -o out . the WebAssembly library under Node.js (tests/wasm_test.mjs)
 #   docker build --target site -o _site .   the page, the WebAssembly library and the samples
+#   docker build --target quality -o out .  the quality gate: tests/quality scored, the report in out/quality.md
 FROM mirror.gcr.io/emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11 AS toolchain
 # make, g++ 13, cmake, em++ and Node.js are in this image.
 WORKDIR /app
@@ -68,6 +69,16 @@ RUN mkdir -p /out \
  && { sh tests/cli.sh build/meaning > /out/cli.txt 2>&1; s=$?; cat /out/cli.txt; [ $s -eq 0 ]; }
 FROM scratch AS test
 COPY --from=test-run /out/ /
+
+# The quality gate (tests/quality, see its README.md): the executable measured on two gold sets of FineWeb-Edu sentences
+# (precision and recall of the facts read) and on constructed checks (what is read, what follows, what is found), as a
+# report in Markdown (/quality.md). It fails when a number falls below tests/quality/baseline.txt or a check fails, and every
+# deploy and release waits for it (.github/workflows/pages.yml).
+FROM engine-build AS quality-run
+COPY tests/quality/ tests/quality/
+RUN mkdir -p /out && { node tests/quality/score.mjs build/meaning tests/quality > /out/quality.md; s=$?; cat /out/quality.md; [ $s -eq 0 ]; }
+FROM scratch AS quality
+COPY --from=quality-run /out/ /
 
 # The prose reader alone (src/prose.cpp, standard library only): what it reads from FineWeb pages, with a sample of facts and
 # their sentences to judge by hand. docker build --target prose-tool -o build/prose-tool .; then build/prose-tool/prose PAGE.json...

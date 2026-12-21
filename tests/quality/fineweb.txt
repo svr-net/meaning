@@ -1,0 +1,1314 @@
+# The development set of the quality gate (tests/quality/README.md): 279 sentences of FineWeb-Edu, each with the facts
+# a careful reader states from it alone. P blocks are sentences the reader of 4.6.0 read a fact from (a random sample of
+# its facts at 10 GiB); R blocks are random sentences of random documents. The number after the id is the sentence's byte
+# offset in the text of the first 10 GiB of FineWeb-Edu sample-10BT (its rows' texts, each after a blank line).
+#   + a fact required (recall), with its acceptable forms after |
+#   ~ a fact acceptable but not required
+# Any other fact read from the sentence is wrong (precision).
+
+== P000 2364349
+HUD and ORNL have now produced a Level 2 Combined Heat and Power (CHP) analysis tool for more detailed analysis of the potential for installing combined heat and power (cogeneration) in multifamily buildings.
+~ HUD produces analysis tool
+~ ORNL produces analysis tool
+
+== P001 28794940
+Its function is to reject or discharge offensive-tasting food from the mouth (and/or the stomach), and its fundamental indicator, the "gape" or tongue extension, has been observed in a number of animals, including birds and mammals.
++ bird member_of animal
++ mammal member_of animal
+
+== P002 58344937
+Iodine deficiency disorders include mental retardation, hypothyroidism, goiter (thyroid enlargement) and other growth and development abnormalities.
++ mental retardation member_of iodine deficiency disorder | mental retardation member_of deficiency disorder | mental retardation member_of disorder
++ hypothyroidism member_of iodine deficiency disorder | hypothyroidism member_of deficiency disorder | hypothyroidism member_of disorder
++ goiter member_of iodine deficiency disorder | goiter member_of deficiency disorder | goiter member_of disorder
+
+== P003 101003982
+Hybrid seeds include corn, peppers, watermelons, pumpkins, beans, and melons.
++ corn member_of hybrid seed
++ pepper member_of hybrid seed
++ watermelon member_of hybrid seed
++ pumpkin member_of hybrid seed
++ bean member_of hybrid seed
++ melon member_of hybrid seed
+
+== P004 125860397
+Vampire Economics leads to recessions, depressions and even to the death of a Society and/or Nation.
++ Vampire Economics causes recession
++ Vampire Economics causes depression
+
+== P005 157229539
+C Viral genomes usually contain fewer genes than cellular genomes.
+~ viral genome may has_part gene
+
+== P006 284855717
+Age detail primarily will cause technology space.
+~ age detail causes technology space
+
+== P007 292184755
+Dystonia can cause pain, but not always.
++ dystonia may causes pain
+
+== P008 386759151
+These large solids combined with other solid wastes such as cigarette butts, paper towels, etc. should be disposed of in the garbage.
++ cigarette butt member_of solid waste
++ paper towel member_of solid waste
+
+== P009 392724604
+Fructose is found mainly in fruits, honey, corn syrup, and table sugar.
++ fructose found_in fruit
++ fructose found_in honey
++ fructose found_in corn syrup
++ fructose found_in table sugar
+
+== P010 528724465
+The Cardinal Tetra is a community fish and you can keep it in groups of at least six individuals with peaceful tank-mates.
++ Cardinal Tetra is_a community fish | Cardinal Tetra is_a fish
+
+== P011 579625358
+Governments can influence future population growth through policies that increase human well-being and ensure that people can exercise their reproductive rights, thus expanding individual choices and opportunities.
++ government may influenced population growth | government may affects population growth
+
+== P012 772443291
+Swift has successfully built many iOS apps, including Siri, Keynote, Pages, Numbers, and many more.
++ Siri member_of app | Siri member_of iOS app
++ Keynote member_of app | Keynote member_of iOS app
++ Pages member_of app | Pages member_of iOS app
++ Numbers member_of app | Numbers member_of iOS app
+
+== P013 922485816
+EADIS will use a virtual work environment called the Digital Innovation Studio to train and develop professional designers in the automotive industry in the impact and application of ‘vehicle telematics’ so that they may integrate new technologies into future products within the automotive industry.
++ EADIS uses virtual work environment
+~ Digital Innovation Studio is_a virtual work environment
+
+== P014 983527343
+Owners cause excessive barking, home alone problems, and even many biting cases, fear, and phobias.
++ owner causes excessive barking
++ owner causes fear
++ owner causes phobia
+~ owner causes home alone problem
+~ owner causes biting case
+
+== P015 1012312360
+The Alliance raises awareness, mobilizes leaders and people, impacts public health, and implements programs proven to work.
++ Alliance increases awareness
+~ Alliance affects public health
+
+== P016 1099584512
+Edward Laurence Doheny (August 10, 1856 - September 8, 1935) was a Californian oil tycoon who, in 1892, drilled the first successful oil well in the Los Angeles City Oil Field.
++ Edward Laurence Doheny born 1856-08-10
++ Edward Laurence Doheny died 1935-09-08
++ Edward Laurence Doheny is_a californian oil tycoon | Edward Laurence Doheny is_a oil tycoon | Edward Laurence Doheny is_a tycoon
+
+== P017 1112302990
+Roses can store water in their roots. That means that they can survive a few days without water.
++ rose may stores water | rose stores water
+
+== P018 1129505601
+CMYK, or 4-color printing, is used for business cards, books, magazines, billboards and most other physical items.
++ CMYK used_for business card
++ CMYK used_for book
++ CMYK used_for magazine
++ CMYK used_for billboard
+~ CMYK used_for physical item
+~ CMYK same_as 4-color printing
+
+== P019 1192009209
+Wikileaks primarily relies on volunteers from United States, Taiwan, Europe, Australia, and South Africa.
++ Wikileaks requires volunteer | Wikileaks uses volunteer
+
+== P020 1209597078
+Bee pollen contains allergens that may interact adversely with asthma.
++ bee pollen has_part allergen
+
+== P021 1213386090
+Malware developers are fast movers, so the only way to win at their game is to stay one step ahead, whether it’s with your anti-virus software or operating system.
+~ malware developer is_a fast mover
+
+== P022 1266071098
+Likewise, Martha was married to John Wadson, and thus had no reason to stake her claim on her father's land.
++ Martha spouse_of John Wadson
+
+== P023 1266808240
+It is a major dry river, which drains from the Red Sea hills to the Nile Valley.
+
+== P024 1369965312
+Euler also discovered the formula V − E + F = 2 relating the number of vertices, edges, and faces of a convex polyhedron, and hence of a planar graph (for a planar graph, V − E + F = 1).
+~ Euler discovered formula
+
+== P025 1444473435
+Davison is located in Genesee County Michigan.
++ Davison located_in Genesee County Michigan | Davison located_in Genesee County
+
+== P026 1477242099
+Rapists use weapons, violence, and threats to control their victims.
++ rapist uses weapon
++ rapist uses violence
++ rapist uses threat
+
+== P027 1501639136
+William died at sea in a hurricane en route to Jamaica in 1880.
++ William died 1880
+~ William died_in sea
+
+== P028 1520231633
+It also contains inscribed tortoise shells and bones, ancient manuscripts, and block-printed volumes, as well as books from the Ch’ing dynasty, imperial colleges, and private collectors.
+
+== P029 1611977852
+Blue orchard bees can pollinate a variety of crops, including almond, peach, plum, cherry, and apple, and they're extremely efficient.
++ almond member_of crop
++ peach member_of crop
++ plum member_of crop
++ cherry member_of crop
++ apple member_of crop
+
+== P030 1643734636
+Shiitake is a traditional delicacy mushroom.
++ Shiitake is_a traditional delicacy mushroom | Shiitake is_a delicacy mushroom | Shiitake is_a mushroom
+
+== P031 1689382809
+It developed from how to sing punk-influenced styles such as protopunk and pub rock, out of which came garage bands like The Ramones, Steve Jones of Sex Pistols fame was a bass player before he decided to start singing for his band; just some examples of how to sing punk.
++ protopunk member_of style | protopunk member_of punk-influenced style
++ pub rock member_of style | pub rock member_of punk-influenced style
++ The Ramones member_of garage band | Ramones member_of garage band | Ramones member_of band
+
+== P032 1771914899
+Copernicus uses computer modeling data to monitor planetary climate at almost the same time, compared to surface weather stations that are relied on by NASA and NOAA, which tend to be prone to biases involving precise siting, and other problems.
++ Copernicus uses computer modeling data
+
+== P033 1790848480
+Damping-off is a fungus that typically appears when the soil is to wet or you have too much nitrogen in your soil.
++ Damping-off is_a fungus
+~ Damping-off may is_a fungus
+
+== P034 1840906243
+partial weapons, including muskets, swords, firepots, cannons, and pole arms.
++ musket member_of partial weapon | musket member_of weapon
++ sword member_of partial weapon | sword member_of weapon
++ firepot member_of partial weapon | firepot member_of weapon
++ cannon member_of partial weapon | cannon member_of weapon
++ pole arm member_of partial weapon | pole arm member_of weapon
+
+== P035 1888896098
+Nearby settlements such as El Pueblo de Santa Fe (LA 1051) and LA 3333 reflect populations for whom chronic nutritional deficiencies and notable infant mortality were commonplace.
++ El Pueblo de Santa Fe member_of settlement
+~ LA 3333 member_of settlement
+
+== P036 1952793873
+Walt Palmer worked for ABC News in Washington.
++ Walt Palmer works_for ABC News
+
+== P037 2342880024
+It contains large amounts of organic and inorganic material, including a number of refractory organics such as aromatic compounds and humus; inorganic salts such as ammoniacal nitrogen, carbonate, and sulfate; and metal ions such as chromium, lead, and copper [5, 6].
++ ammoniacal nitrogen member_of salt | ammoniacal nitrogen member_of inorganic salt
++ carbonate member_of salt | carbonate member_of inorganic salt
++ sulfate member_of salt | sulfate member_of inorganic salt
++ chromium member_of metal ion | chromium member_of ion
++ lead member_of metal ion | lead member_of ion
++ copper member_of metal ion | copper member_of ion
+~ aromatic compound member_of refractory organic
+~ humus member_of refractory organic
+
+== P038 2496372762
+A counterforce brace is a type of arm brace that is most often used for tennis elbow, golfer's elbow, and similar tendon strain and inflammation problems.
++ counterforce brace is_a arm brace
+~ counterforce brace may is_a arm brace
+
+== P039 2557305149
+Lugduname is one of the most potent sweetening agents known and is estimated to be between 200,000-300,000 times as sweet as sucrose.
++ Lugduname is_a potent sweetening agent | Lugduname is_a sweetening agent
+
+== P040 2570331713
+In addition to our TeethToday implant practice, we provide highly specialized dental treatments including preventative dentistry and periodontal care.
++ preventative dentistry member_of treatment | preventative dentistry member_of dental treatment
++ periodontal care member_of treatment | periodontal care member_of dental treatment
+
+== P041 2605661775
+Faraday was born on 22 September 1791 in England and lived his whole life there before dying on 25 August 1867.
++ Faraday born 1791-09-22
++ Faraday died 1867-08-25
++ Faraday born_in England
+
+== P042 2715149450
+Key features of the site include a searchable database of campus profiles that document a range of campus policies such as housing, records and documentation, healthcare, safety, and curricula.
++ housing member_of campus policy
++ healthcare member_of campus policy
++ safety member_of campus policy
++ curricula member_of campus policy | curriculum member_of campus policy
+~ record member_of campus policy
+~ documentation member_of campus policy
+
+== P043 2891558248
+We also know that stress causes physical illnesses such as headaches, heartburn, and even a weakened immune system.
++ headache member_of physical illness
++ heartburn member_of physical illness
++ stress causes physical illness
+~ weakened immune system member_of physical illness
+
+== P044 2896225082
+In contrast, mass data collection typically produces raster datasets.
++ mass data collection may produces raster dataset | mass data collection produces raster dataset
+
+== P045 2911884780
+A fertility clinic is a medical facility that specializes in reproductive health care including fertility treatments such as IVF, egg or sperm donation services, embryo transfer, and implantation.
++ fertility clinic is_a medical facility
++ IVF member_of fertility treatment
++ embryo transfer member_of fertility treatment
++ implantation member_of fertility treatment
+~ sperm donation service member_of fertility treatment
+~ egg donation service member_of fertility treatment
+
+== P046 2974817767
+Recommended bedding includes shredded paper, wood shavings or cellulose, with appropriate amounts to aid in keeping the animals dry and clean.
++ shredded paper member_of recommended bedding | shredded paper member_of bedding
++ wood shaving member_of recommended bedding | wood shaving member_of bedding
++ cellulose member_of recommended bedding | cellulose member_of bedding
+
+== P047 3125880530
+Madurai is a vibrant city settled on the banks of the river Vaigai in Tamil Nadu, India.
++ Madurai is_a vibrant city | Madurai is_a city
++ Madurai located_in Tamil Nadu
+~ Madurai located_in India
+~ Madurai located_in Tamil Nadu India
+
+== P048 3236395891
+Glitter is made from aluminium or plastic coated in paint or metal and it’s everywhere.
++ glitter made_of aluminium
++ glitter made_of plastic
+
+== P049 3278230212
+Gendron discovered a jadeite sample with a composition suggesting it was formed 80 to 90 km underground, much more than the expected 20 km, around which jadeite is usually known to form. - CONAP.
+~ Gendron discovered jadeite sample
+
+== P050 3286088151
+Chelonians, or turtles and tortoises, may be herbivores, omnivores, or carnivores.
++ chelonian may is_a herbivore
++ chelonian may is_a omnivore
++ chelonian may is_a carnivore
+~ chelonian same_as turtle
+
+== P051 3383107833
+Many middle-skill jobs, such as sales, office administration, production, and repair work, are often considered routine -- and easily automated or moved offshore.
++ office administration member_of middle-skill job | office administration member_of job
++ production member_of middle-skill job | production member_of job
++ repair work member_of middle-skill job | repair work member_of job
+~ sale member_of job
+~ sales member_of job
+~ sale member_of middle-skill job
+~ sales member_of middle-skill job
+
+== P052 3385995300
+Onesiphorus Marsh (1630 - 1713)* Created by: Linda Mac Record added: May 02, 2009 Find A Grave Memorial# 36657712
++ Onesiphorus Marsh born 1630
++ Onesiphorus Marsh died 1713
+
+== P053 3405556028
+Theories include Drake's plate and jewels, Captain Kidd's bloodstained pirate gold, an army payroll left there for safety by the French or British military engineers, priceless ancient manuscripts, the body of an Arif or other religious refugee leader, the lost treasure of the Templars, and part of the ancient, semi-legendary Acadian Treasure linked to the mystery of Glozel and Rennes-le-Chateau in France.
+
+== P054 3492905880
+Support Vector Machine is a powerful algorithm used, In high dimensional space Support Vector Machine are very effective, Can deal with any data type via altering the kernel.
++ Support Vector Machine is_a powerful algorithm | Support Vector Machine is_a algorithm
+
+== P055 3523078022
+B12 deficiency can cause optic neuropathy and vision loss in autistics; B12 raises cysteine and glutathione levels.
++ B12 deficiency may causes optic neuropathy | b12 deficiency may causes optic neuropathy
++ B12 deficiency may causes vision loss | b12 deficiency may causes vision loss
++ B12 increases cysteine | B12 increases cysteine level
+~ B12 increases glutathione
+~ B12 increases glutathione level
+
+== P056 3530641146
+Tufts Medical Center is an exceptional, not-for-profit, 415-bed academic medical center that is home to both a full-service hospital for adults and Floating Hospital for Children.
++ Tufts Medical Center is_a academic medical center | Tufts Medical Center is_a medical center
+
+== P057 3783083124
+Pat Cleburne was born in Ovens, County Cork, Ireland, on March 16, 1828, at Bride Park Cottage to Joseph Cleburne, a doctor, and Mary Anne Ronayne Cleburne.
++ Pat Cleburne born_in Ovens
++ Pat Cleburne born_in County Cork
++ Pat Cleburne born_in Ireland
++ Pat Cleburne born 1828-03-16
+~ Joseph Cleburne is_a doctor
+
+== P058 3787950989
+A detached retina is a medical emergency.
++ detached retina is_a medical emergency
+
+== P059 3820518315
+According to yogic tradition, postures such as twists and forward bends as well as breathwork that engages the abdominal muscles can improve the overall health of the pancreas and digestive system.
++ twist member_of posture
++ forward bend member_of posture
+
+== P060 3849100209
+The Trieste was a special kind of ship called a “bathyscaphe,” invented by Jacques and Auguste Piccard.
++ Trieste is_a ship | Trieste is_a special kind
+~ Trieste is_a bathyscaphe
+
+== P061 3882099899
+Most drowning incidents result from getting a leg or ankle caught in an underwater rock ledge or between boulders.
+
+== P062 4066453331
+Ramsey Lewis and Hanna Gracz to use an integrated approach to further understand biosyntheses of artemisinin and other medicinal metabolites in this medicinal plant.
++ artemisinin member_of medicinal metabolite | artemisinin member_of metabolite
+
+== P063 4086650689
+One of the reasons A. prostrata is salt-tolerant is that it accumulates osmoprotectants such as glycine betaine in the cytosol and sequesters Na+ and Cl- into the vacuoles.
++ glycine betaine member_of osmoprotectant
+
+== P064 4148843544
+Death is usually caused by respiratory or heart failure within days after the appearance of symptoms.
++ respiratory failure may causes death | respiratory failure causes death
++ heart failure may causes death | heart failure causes death
+
+== P065 4158837946
+The Bailes Black were orientated towards playing American imports by artists such as James Brown, Funkadelic and Parliament.
++ James Brown member_of artist
++ Funkadelic member_of artist
++ Parliament member_of artist
+
+== P066 4191808738
+Extraversion is a construct). This analysis should tell you that the constructs relate together in the way predicted (e.g. that Introversion and Extraversion can be viewed as opposite ends of a Analysis - this analysis should be conducted using a large group of people who have taken the test, and (using a variety of techniques) their results should be compared to assess test performance All of the
+~ Extraversion is_a construct
+
+== P067 4234873792
+CPEC is a long-term well-grounded project to develop a strong collaboration between the two neighbouring countries of Pakistan & China for the mutual benefits of China, Central, West, & South Asia.
++ CPEC is_a long-term well-grounded project | CPEC is_a well-grounded project | CPEC is_a project
+
+== P068 4530187064
+In 1825 they joined the Yaqui and Mayo in battles against the forces of the newly formed republic.
+
+== P069 4630953979
+Known for her beauty and appearances in films such as Samson and Delilah, she quickly settled into life in Beverly Hills, California.
++ Samson and Delilah member_of film
+
+== P070 4754699027
+Nevertheless, Catiline was defeated by Cicero and Antonius Hybrida in the consular election, largely because the Roman aristocracy feared Catiline and his economic plan.
++ Cicero defeated Catiline
++ Antonius Hybrida defeated Catiline
+
+== P071 4763917414
+Kristen Ferries is an undergraduate student studying financial economics at the University of Rochester.11/23/12 (c) 2012 Rochester Business Journal.
++ Kristen Ferries is_a undergraduate student | Kristen Ferries is_a student
+~ Kristen Ferries studied_at University of Rochester
+
+== P072 4804309301
+Full Form Of FIFA is Federation Internationale de Football Association, in French.
++ FIFA same_as Federation Internationale de Football Association | Federation Internationale de Football Association same_as FIFA
+
+== P073 4851490246
+Common skarn minerals include calcite and dolomite, and many Ca-, Mg-, and Ca-Mg-silicates.
++ calcite member_of skarn mineral
++ dolomite member_of skarn mineral
+
+== P074 4930298710
+Peter is an open science advocate collaborating with the Open Knowledge Foundation (http://science.okfn.org/) and the Open Access Network Austria (http://oana.at/en/home/).
++ Peter is_a open science advocate | Peter is_a science advocate
+
+== P075 4947690077
+The Air Quality Flag Program is an initiative in which people in the neighborhood raise a flag that correlates to how clean or polluted the air is.
++ Air Quality Flag Program is_a initiative
+
+== P076 5037860996
+Water quality can affect the plants, soils, livestock, irrigation equipment, domestic use and general farm activities.
++ water quality may affects plant
++ water quality may affects soil
++ water quality may affects livestock
++ water quality may affects irrigation equipment
+~ water quality may affects domestic use
+~ water quality may affects general farm activity
+
+== P077 5340493936
+Tampons can cause vaginal dryness or ulcerations, when too absorbent tampon is used for the menstrual flow.
++ tampon may causes vaginal dryness
++ tampon may causes ulceration
+
+== P078 5355421331
+Taranaki was formerly known as Pukeonaki and Pukehaupapa and stood in the area around Lake Rotoaira near Tūrangi, with Ruapehu, Tongariro, and Pihanga.
++ Taranaki same_as Pukeonaki
++ Taranaki same_as Pukehaupapa
+
+== P079 5365039568
+Afterwards he studied at the Gregorian University, the University of Rome La Sapienza and, at the request of Giuseppe Pizzardo at the Accademia dei Nobili Ecclesiastici.
+
+== P080 5408195002
+Through appropriate siting, windows, insulation, thermal mass, and other techniques, passive solar design works with the local climate and geography to collect and distribute heat in cool seasons and block heat in warm seasons.
++ window member_of technique
++ insulation member_of technique
++ thermal mass member_of technique
+~ siting member_of technique
+
+== P081 5410171010
+F1 seed is the result of breeding two seed lines to create progeny with particular traits.
++ breeding causes f1 seed | breeding causes F1 seed | breeding produces F1 seed | breeding produces f1 seed
+
+== P082 5546217400
+Gangsters, beggars, prostitutes and other inhabitants of Jewish Odessa.
+~ prostitute member_of inhabitant
+~ beggar member_of inhabitant
+~ gangster member_of inhabitant
+
+== P083 5673915327
+Eastern Sonora is a mountainous region with a mixed semiarid and subhumid climate.
++ Eastern Sonora is_a mountainous region | Eastern Sonora is_a region
+
+== P084 5684420914
+Visual impairment, reduced work capacity, reduced manual dexterity, poor learning ability and difficulty in performing complex tasks are all associated with exposure to carbon monoxide.
+
+== P085 5707860498
+Pragmatist thinkers such as Jane Addams, Charles Cooley, John Dewey, George Herbert Mead, Charles Sanders Peirce, and Josiah Royce both feared the flattening effects of modern social life and celebrated the ethical and political potentials of communication.
++ Jane Addams member_of thinker | Jane Addams member_of pragmatist thinker
++ Charles Cooley member_of thinker | Charles Cooley member_of pragmatist thinker
++ John Dewey member_of thinker | John Dewey member_of pragmatist thinker
++ George Herbert Mead member_of thinker | George Herbert Mead member_of pragmatist thinker
++ Charles Sanders Peirce member_of thinker | Charles Sanders Peirce member_of pragmatist thinker
++ Josiah Royce member_of thinker | Josiah Royce member_of pragmatist thinker
+
+== P086 5750490295
+Hearing loss is a rather surprising risk factor for neurodegenerative disease.
+
+== P087 5755260616
+This means that, on paper, glass and other subpar envelopes look good enough.
+~ glass member_of subpar envelope
+
+== P088 5812202778
+Math materials include golden beads representing units, tens, hundreds and thousands, colored bead bars and chains, colored tiles called stamps, and bead frames to teach progressive abstract concepts in math operations.
++ golden bead member_of math material
++ colored bead bar member_of math material
++ colored tile member_of math material
++ bead frame member_of math material
+~ chain member_of math material
+
+== P089 5864442075
+The movement was short-lived, lasting only a few decades, but it had a significant impact on the development of modern art and design, paving the way for later movements such as Art Deco and Modernism.
++ Art Deco member_of movement
++ Modernism member_of movement
+
+== P090 5882656532
+There are copper and zinc, magnesium and other dissolved minerals.
++ copper member_of dissolved mineral | copper member_of mineral
++ zinc member_of dissolved mineral | zinc member_of mineral
++ magnesium member_of dissolved mineral | magnesium member_of mineral
+
+== P091 5948384709
+Petrarch is a world apart from Dante and his Divina Commedia.
+
+== P092 5984441101
+kitchen is typically connected with a cable that has three conductors, in addition to ground.
+
+== P093 6104965207
+Hiroshima was a major industrial city with an estimated population of almost 400,000 people.
++ Hiroshima is_a industrial city | Hiroshima is_a major industrial city | Hiroshima is_a city
+~ Hiroshima quantity population 400000 person
+
+== P094 6108860036
+Shiraishi is one of the scholars who most firmly supported the hypotesis that Tingatinga's art is connected to traditional Makua wall paintings.
++ Shiraishi is_a scholar
+
+== P095 6133323851
+Cilantro is a cool-season annual herb that will bolt, or form a flower stalk, quickly in warm weather, if it becomes too dry or if the roots are disturbed.
++ cilantro is_a cool-season annual herb | Cilantro is_a cool-season annual herb | cilantro is_a annual herb | Cilantro is_a annual herb | cilantro is_a herb | Cilantro is_a herb
+
+== P096 6158820012
+Spitting spiders produce a silk and venom compound which is spat in zigzag or longitudinal strands to capture prey.
++ spitting spider produces silk
++ spitting spider produces venom compound | spitting spider produces venom
+
+== P097 6213927238
+Millas and Violatos were partners since 1889 and they were the main suppliers of flour to England.
+~ Violatos is_a partner
+~ Millas is_a partner
+
+== P098 6224558956
+Bourassa also supported Canadian economic autonomy.
++ Bourassa supports canadian economic autonomy | Bourassa supports Canadian economic autonomy | Bourassa supports economic autonomy
+
+== P099 6228457351
+Detailed analysis has been published by Wilfried Schröder (1992) and J.
+~ Wilfried Schröder wrote detailed analysis
+
+== P100 6236653907
+It was built in 1620 by George Calvert, who was the Secretary of state to James I and the founder of Maryland USA.
+~ George Calvert founded Maryland
+
+== P101 6281129519
+IFFO has published a position paper analysing the forage fish dependency ratio (FFDR) to provide clear information on this complex debate.
+~ IFFO wrote position paper
+
+== P102 6363867385
+Paul was part of a riverside prayer meeting in Philippi.
+~ Paul member_of riverside prayer meeting
+
+== P103 6405871585
+An EML is mainly used for higher speeds (>25Gbps), and longer reaches (10-40km) in telecom applications.
+~ EML used_for higher speed
+~ EML used_for speed
+
+== P105 6458052468
+Pamela Lackey is the president of AT&T in South Carolina.
++ Pamela Lackey leader_of AT&T
+
+== P106 6544786141
+Andhra Pradesh borders Maharashtra, Chhattisgarh and Orissa in the north, the Bay of Bengal in the East, Tamil Nadu to the south and Karnataka to the west.
++ Andhra Pradesh borders Maharashtra
++ Andhra Pradesh borders Chhattisgarh
++ Andhra Pradesh borders Orissa
++ Andhra Pradesh borders Bay of Bengal
++ Andhra Pradesh borders Tamil Nadu
++ Andhra Pradesh borders Karnataka
+
+== P107 6548709460
+Prince Albert wrote conveying his deep interest in the objects of the Association.
+
+== P108 6549409482
+Mr. Davis was born in Hastings, England, on November 16, 1815.
++ Mr. Davis born_in Hastings
++ Mr. Davis born_in England
++ Mr. Davis born 1815-11-16
+
+== P109 6597112030
+If we add up all the economic losses including flooding, business interruption, and infrastructure we are going to see damages and financial loss well over 100 billion dollars.
+~ flooding member_of economic loss
+~ business interruption member_of economic loss
+~ infrastructure member_of economic loss
+
+== P110 6644211129
+Wageningue University is located in Wageningue, the Netherlands.
++ Wageningue University located_in Wageningue
+~ Wageningue located_in Netherlands
+~ Wageningue University located_in Netherlands
+
+== P111 6703869958
+Military usage includes attacking enemy surface ships (merchant and military), submarines, aircraft carrier protection, blockade running, ballistic missile submarines as part of a nuclear strike force, reconnaissance, conventional land attack (for example using a cruise missile), and covert insertion of special forces.
+
+== P112 6716997185
+PCOS has additional metabolic derangements, such as insulin resistance (IR), impaired glucose tolerance, and dyslipidemia.
++ insulin resistance member_of metabolic derangement | insulin resistance member_of derangement
++ impaired glucose tolerance member_of metabolic derangement | impaired glucose tolerance member_of derangement
++ dyslipidemia member_of metabolic derangement | dyslipidemia member_of derangement
+~ PCOS has_part metabolic derangement
+
+== P113 6727008467
+Popular attractions include Fogher Cliffs, Geokaun Mountain, Glanleam House, sub-tropical gardens, a slate quarry, and a heritage center.
++ Fogher Cliffs member_of attraction | Fogher Cliffs member_of popular attraction
++ Geokaun Mountain member_of attraction | Geokaun Mountain member_of popular attraction
++ Glanleam House member_of attraction | Glanleam House member_of popular attraction
++ sub-tropical garden member_of attraction | sub-tropical garden member_of popular attraction
++ slate quarry member_of attraction | slate quarry member_of popular attraction
++ heritage center member_of attraction | heritage center member_of popular attraction
+
+== P114 6728939260
+In cases where the curb radius of a given intersection has resulted in an unwieldy or unsafe crossing distance, but where funding is not available to reconstruct the curb immediately, a city may delineate the appropriate curb radius using interim materials such as epoxied gravel, planters, and bollards.
++ epoxied gravel member_of material | epoxied gravel member_of interim material
++ planter member_of material | planter member_of interim material
++ bollard member_of material | bollard member_of interim material
+
+== P115 6742533888
+Russula vesca, also known as The Flirt, is a medium to large Russula with a cap that varies from violet to buff in colour.
+~ Russula vesca is_a Russula
+~ Russula vesca same_as The Flirt
+
+== P116 6820629894
+Migraine headaches often cause light sensitivity, nausea, and vomiting.
++ migraine headache may causes light sensitivity
++ migraine headache may causes nausea
++ migraine headache may causes vomiting
+
+== P117 6840637540
+By October 1680 Ludwell had married Frances, Lady Berkeley, the widow of Sir William Berkeley and previously the widow of Samuel Stephens, the second governor of North Carolina.
++ Ludwell spouse_of Frances | Ludwell spouse_of Lady Berkeley | Ludwell spouse_of Frances Lady Berkeley
+~ Frances same_as Lady Berkeley
+
+== P118 6841250710
+Blood Vessel are tubes which carry blood.
++ blood vessel is_a tube | Blood Vessel is_a tube
+
+== P119 6887786021
+Tiberias was chiefly built by the tetrarch Herodes Antipas, and called by him after the Emperor Tiberius.
++ Herodes Antipas built Tiberias
+~ Herodes Antipas is_a tetrarch
+
+== P120 6896892030
+Mowgli, a young orphan boy, is found in a basket in the deep jungles of Madhya Pradesh, India.
++ Mowgli is_a young orphan boy | Mowgli is_a orphan boy | Mowgli is_a boy
+~ Mowgli found_in basket
+~ Mowgli found_in jungle
+
+== P121 6955621265
+Harold E Anderson was 18 years old when Munich massacre: Nine Israeli athletes die (along with a German policeman) at the hands of the Palestinian "Black September" terrorist group after being taken hostage at the Munich Olympic Games.
++ Harold E Anderson quantity age 18 year
+
+== P122 7025770010
+These states overlay major shale formations such as the Bakken, Eagle Ford, Greater Green River, Mancos, Marcellus, Niobrara, Permian, Piceance, Powder River, San Juan, and Uinta.
++ Bakken member_of formation | Bakken member_of shale formation
++ Eagle Ford member_of formation | Eagle Ford member_of shale formation
++ Greater Green River member_of formation | Greater Green River member_of shale formation
++ Mancos member_of formation | Mancos member_of shale formation
++ Marcellus member_of formation | Marcellus member_of shale formation
++ Niobrara member_of formation | Niobrara member_of shale formation
++ Permian member_of formation | Permian member_of shale formation
++ Piceance member_of formation | Piceance member_of shale formation
++ Powder River member_of formation | Powder River member_of shale formation
++ San Juan member_of formation | San Juan member_of shale formation
++ Uinta member_of formation | Uinta member_of shale formation
+
+== P123 7034070930
+SQL expertise are advantageous in a number of professions such as database developers, report writers, business analysts, computer programmers, web developers, testers and data analysts.
++ database developer member_of profession
++ report writer member_of profession
++ business analyst member_of profession
++ computer programmer member_of profession
++ web developer member_of profession
++ tester member_of profession
++ data analyst member_of profession
+
+== P124 7052508069
+Oral contraceptives are the most common form of hormonal birth control in the United States, and while research shows that they are safe and effective, the pill can carry risks like any other prescription medication.
++ oral contraceptive is_a hormonal birth control | oral contraceptive is_a birth control
+
+== P125 7063786602
+Talinghaga is part of Filipino holistic thinking.
+~ talinghaga part_of filipino holistic thinking
+~ Talinghaga part_of Filipino holistic thinking
+
+== P126 7087540115
+Sam Walton is the founder of Wal-Mart. He opened his first store called Wal-Mart Discount City in Rogers, Arkansas in July of 1962.
++ Sam Walton founded Wal-Mart
+~ Wal-Mart Discount City located_in Rogers
+
+== P127 7125075618
+John Leak was born in Portsmouth, Hampshire, England.
++ John Leak born_in Portsmouth
++ John Leak born_in Hampshire
++ John Leak born_in England
+
+== P128 7202381244
+It reduces inflammation, rectifies pancreas functions and prevents gallbladder stone formation.
+
+== P129 7207288862
+Ethereum uses an encrypted messaging protocol on top of TCP/IP called RLPx for communications between nodes, including the exchange of transactions.
++ Ethereum uses encrypted messaging protocol
+~ RLPx is_a encrypted messaging protocol
+
+== P130 7226218571
+Therefore, other areas dependent on the apple economy need to ensure that pollination is well understood as a key limiting factor in productivity and that steps are taken to manage it in sustainable ways that maintain populations of pollinators and their habitats rather than adopting unsustainable techniques such as human pollinators.
+~ human pollinator member_of technique
+~ human pollinator member_of unsustainable technique
+
+== P131 7430370390
+Frederic Ozanam was born on April 23, 1813 in Milan, Italy, the fifth of fourteen children.
++ Frederic Ozanam born 1813-04-23
++ Frederic Ozanam born_in Milan
++ Frederic Ozanam born_in Italy
+
+== P132 7544880756
+The author Mr. Madsen is the president of greatest civil drafting and drawing firm named Madsendesign.com .
++ Mr. Madsen leader_of Madsendesign.com
+~ Mr. Madsen is_a author
+
+== P133 7547342667
+- Video drones – Video drones such as the DJI Mavic Air are bigger, thicker, and designed to catch high-quality video.
++ DJI Mavic Air member_of video drone | DJI Mavic Air member_of drone
+
+== P134 7556222399
+- Use strategies to teach advanced language skills, such as sentence complexity, conversation fluency or social problem.-solving. - Objective data collection techniques are needed to better track, analyse, and understand language learning achievements and areas. in You will need support and instruction. - Apply behavior analysis methods to the therapy team in order to support learners’ language advancement.
++ sentence complexity member_of language skill | sentence complexity member_of skill
++ conversation fluency member_of language skill | conversation fluency member_of skill
+~ social problem member_of skill
+
+== P135 7557887159
+Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents from the court’s denial of rehearing.
++ Brett Kavanaugh is_a judge
++ Janice Rogers Brown is_a judge
+~ Brett Kavanaugh wrote separate dissent
+~ Janice Rogers Brown wrote separate dissent
+
+== P136 7574574889
+Since 1880, the LCA has represented the U.S.-flag Great Lakes fleet, which today can move more than 90 million tons of cargos annually, including iron ore, stone, coal, cement, and other dry bulk materials such as grain, salt, and sand.
++ iron ore member_of dry bulk material | iron ore member_of cargo
++ stone member_of dry bulk material | stone member_of cargo
++ coal member_of dry bulk material | coal member_of cargo
++ cement member_of dry bulk material | cement member_of cargo
++ grain member_of dry bulk material
++ salt member_of dry bulk material
++ sand member_of dry bulk material
+
+== P137 7578676603
+Nod is an app that has been in development for over a year, originally designed to help college students form connections and combat loneliness.
++ Nod is_a app
+
+== P138 7676806293
+Bill Cody was born in 1847 on a farm outside Le Claire, Iowa to Isaac and Mary Ann Cody.
++ Bill Cody born 1847
+~ Bill Cody born_in Le Claire
+
+== P139 7706163176
+The British had ruled Egypt formally in the past, and they did so up until 1952 first, by controlling the country's economy and financial institutions.
+~ British leader_of Egypt
+
+== P140 7721330833
+Advantages: good indicator of residential construction activity; timely; coverage includes U.S., states, metropolitan areas and counties.
+
+== P141 7727555685
+John Webber was an expedition artist noted for his images of early Alaska and Hawaii, which he created while serving as official artist on Captain James Cook's exploration of the Northwest and the Pacific.
++ John Webber is_a expedition artist | John Webber is_a artist
+
+== P142 7760318025
+He won a victory over the occupying Israelites, who were still clearly a major thorn in the side of the Moabites.
+
+== P143 7817324482
+Literary illustrators such as Walter Biggs, Charles Chambers, Dean Cornwell, James Montgomery Flagg, became celebrities in the process.
++ Walter Biggs member_of literary illustrator | Walter Biggs member_of illustrator
++ Charles Chambers member_of literary illustrator | Charles Chambers member_of illustrator
++ Dean Cornwell member_of literary illustrator | Dean Cornwell member_of illustrator
++ James Montgomery Flagg member_of literary illustrator | James Montgomery Flagg member_of illustrator
+
+== P144 7947265519
+Other Huron settled among tribes such as the Erie, who were themselves later destroyed by the Iroquois.
++ Erie member_of tribe
+
+== P145 7975651834
+Even if there are special communities such as middle classes, small producers, retailers, artisans, peasants, social conflict goes through two main classes.
+~ middle class member_of community
+~ small producer member_of community
+~ retailer member_of community
+~ artisan member_of community
+~ peasant member_of community
+
+== P146 7994206060
+Turquoise was used for currency in many areas of Tibet.
++ turquoise used_for currency
+
+== P147 8022645517
+Western orchestra instruments, on the other hand, use side-blown instruments.
+
+== P148 8072974992
+The EPL was a party to the peace agreements concluded during the Barco administration and, under the present administration, its members have rejoined civilian life and its name has been changed to Esperanza, Paz y Libertad (Hope, Peace and Liberty).
+~ EPL same_as Esperanza
+
+== P149 8111905555
+Kizzy, a devoted mother, regards her son as the descendant of “the African,” not as the son of Tom Lea.
++ Kizzy is_a devoted mother | Kizzy is_a mother
+
+== P150 8148850559
+For early disease diagnosis of pathogenic bacterial species and to understand bacteria in the context of their natural community, it would be advantageous to subtype directly from clinical specimens such as blood and sputum.
++ blood member_of clinical specimen
++ sputum member_of clinical specimen
+
+== P151 8159795302
+Treatment may include corticosteroid treatments (cream, tape, or injections).
++ corticosteroid treatment may member_of treatment | corticosteroid treatment member_of treatment
+
+== P152 8184051277
+Privacy leads to Security Privacy is the user right and security is the safeguard, to ensure the internet privacy is not compromised all the internet users must adopt and implement some security measures to protect their privacy and keep your private and confidential data intact without anyone’s access whether it is the ISP, NSA, hackers, spammers etc or any other intruder with whatever purpose.
++ privacy causes security | privacy causes Security
+~ privacy is_a user right
+
+== P153 8327873228
+Bronchodilators are drugs that help to keep the bronchi (tubes leading into the lungs) open to ease the patient's breathing.
++ bronchodilator is_a drug
+
+== P154 8341097916
+Rear end collisions can lead to life-altering severe injuries.
++ rear end collision may causes life-altering severe injury | rear end collision may causes severe injury | rear end collision may causes injury
+
+== P155 8368320144
+Makaton is a form of signing language used extensively to help our children develop speech.
++ Makaton is_a signing language
+
+== P156 8378499145
+Knee sleeves are made from elastic, stretchable material and offer either mild or moderate support and compression to the knee.
++ knee sleeve made_of elastic
++ knee sleeve made_of stretchable material
+
+== P157 8518890778
+The argument for our moral superiority thus breaks down, Devries told me: “The presumption that nonhuman animals' interests are less important than human interests could be merely a prejudice—similar in kind to prejudices against groups of humans such as racism—termed speciesism.” I guess I am a speciesist.
+~ racism member_of prejudice
+
+== P158 8581550454
+Improper fractions contain a numerator that is equal to or greater than the denominator.
++ improper fraction has_part numerator
+
+== P159 8689645496
+It has a number of major lakes, including Lake Baikal, Lake Onega, and Lake Ladoga.
++ Lake Baikal member_of lake | Lake Baikal member_of major lake
++ Lake Onega member_of lake | Lake Onega member_of major lake
++ Lake Ladoga member_of lake | Lake Ladoga member_of major lake
+
+== P160 8694818469
+Computational statistics generates evidence through theoretical considerations, simulations, and artificial datasets.
++ computational statistics produces evidence
+
+== P161 8706139399
+Toxic waste can pollute groundwater, soil, surface water and air which can cause many problems for humans as well as for environmental health.
++ toxic waste may affects groundwater
++ toxic waste may affects soil
++ toxic waste may affects surface water
++ toxic waste may affects air
+
+== P162 8773628008
+Second, DoS defence is increasingly offered as an on-demand data-scrubbing service from vendors such as Akamai (via its Prolexic acquisition), Neustar, Black Lotus and DOSarrest.
++ Akamai member_of vendor
++ Neustar member_of vendor
++ Black Lotus member_of vendor
++ DOSarrest member_of vendor
+
+== P163 8908636551
+A secure coprocessor is a hardware module containing (1) a CPU, (2) ROM, and (3) NVM (non-volatile memory).
++ secure coprocessor is_a hardware module
+~ secure coprocessor has_part CPU
+~ secure coprocessor has_part ROM
+~ secure coprocessor has_part NVM
+
+== P164 8939038979
+Legal entities include limited partnerships, corporations, societies, co-operatives, First Nations Bands and local governments.
++ limited partnership member_of legal entity
++ corporation member_of legal entity
++ society member_of legal entity
++ co-operative member_of legal entity
++ First Nations Band member_of legal entity | First Nations Bands member_of legal entity
++ local government member_of legal entity
+
+== P165 9049688434
+SOHO Network contains LAN as just a switch with a few devices connected.
++ SOHO Network has_part LAN | SOHO network has_part LAN
+
+== P166 9080417357
+Berlin has two commercial airports. Berlin Tegel Airport (TXL), which lies within the city limits, and Schönefeld Airport (SXF), which is situated just outside Berlin's south-eastern border in the state of Brandenburg.
++ Berlin has_part commercial airport
+~ Berlin Tegel Airport located_in Berlin
+~ Schönefeld Airport located_in Brandenburg
+
+== P167 9086320032
+Prince Philip, the Duke of Edinburgh, married Queen Elizabeth in 1947.
++ Prince Philip spouse_of Queen Elizabeth
+~ Prince Philip same_as Duke of Edinburgh
+
+== P168 9108264283
+Of course, Orion is an amazing target; it’s loaded with stars, gas clouds, dark clouds, and other beasties of the night.
+~ star member_of beasty
+~ gas cloud member_of beasty
+~ dark cloud member_of beasty
+
+== P169 9217223651
+They invented the bow and arrow. They traded and store food. 3: In Virginia there are three Native American tribes that spoke 3 different languages.
+~ Native American tribe located_in Virginia
+
+== P170 9351909484
+The Islands are part of the Galapagos National Park and have a lot of restrictions to preserve the ecosystem.
+
+== P171 9362599181
+Now BMI is an international standard for measuring obesity and body fat.
++ BMI is_a international standard | BMI is_a standard
+
+== P172 9420250756
+Jacques Alexander César Charles (1746-1823) - The French scientist after which is named the Charles's Law which made the connection that a rise in temperature expanded the volume of gas.
++ Jacques Alexander César Charles born 1746
++ Jacques Alexander César Charles died 1823
+~ Jacques Alexander César Charles is_a french scientist
+~ Jacques Alexander César Charles is_a scientist
+
+== P173 9440864495
+Roger Williams founded the first Baptist church in America in 1639 in Providence, Rhode Island.
+~ Roger Williams founded Baptist church
+~ Roger Williams founded first Baptist church
+
+== P174 9452976764
+Contrary to the assumption of a non-serious wound made previously , the depressed fracture of Qafzeh 11 skull that can be considered as at least a moderate traumatic brain injury (TBI) , actually presents a high level of risk for brain damages (intra-cranial haemorrhages, diverse types of central nervous system lesions such as concussion, contusion, laceration, which can lead to destruction of brain tissue or cerebral scar).
++ concussion member_of lesion | concussion member_of central nervous system lesion | concussion member_of nervous system lesion
++ contusion member_of lesion | contusion member_of central nervous system lesion | contusion member_of nervous system lesion
++ laceration member_of lesion | laceration member_of central nervous system lesion | laceration member_of nervous system lesion
+
+== P175 9509502927
+The toxins captured by the zeolites are then eliminated from the body through natural bodily processes, primarily through urine and other elimination pathways.
+~ urine member_of elimination pathway
+
+== P176 9590018781
+Parasites may rarely cause irritation that can lead to ulcers in the hindgut of the horse.
++ parasite may causes irritation
+
+== P177 9679325198
+Ductal carcinoma usually occurs in patients that have breast cancer and in this experiment, patients that were undergoing lumpectomy and radiotherapy were chosen.
+~ ductal carcinoma may found_in patient
+
+== P178 9741063193
+Even event loop programs require programmers to write a lot of code that should not need to be written separately for every application.
+~ event loop program requires programmer
+
+== P179 9747923269
+The journal Science Express has just published online the scientists’ study, revealing how to use their newly discovered compounds to interrupt the enzyme neuraminidase’s facilitation of influenza’s spread.
+
+== P180 9796700791
+ABA is a flexible treatment and is adapted to meet the needs of each unique person.
++ ABA is_a flexible treatment | ABA is_a treatment
+
+== P181 9798110747
+Roy Lichtenstein's (1923–1997) paintings are not pointillist, despite his uses of dots, because they are not aligned with the original proponents of Pointillism.
++ Roy Lichtenstein born 1923
++ Roy Lichtenstein died 1997
+
+== P182 9884841894
+Giant cell arteritis causes inflammation in the arteries in a person’s head.
++ giant cell arteritis causes inflammation
+
+== P183 9925334269
+Poisonous chemicals such as Tree and Blackberry Weed Killer, Blackberry and Brush Killer will contaminate your garden and may spread to kill other plants.
+~ Blackberry Weed Killer member_of poisonous chemical
+~ Brush Killer member_of poisonous chemical
+~ Tree and Blackberry Weed Killer member_of poisonous chemical
+~ Blackberry and Brush Killer member_of poisonous chemical
+
+== P184 9973735844
+Angola is the second-biggest oil producer in Africa, behind Nigeria.
++ Angola is_a oil producer | Angola is_a second-biggest oil producer
+
+== P185 9985616084
+Cirque du Monde is a social circus program created by Cirque du Soleil and Jeunesse du Monde, which targets at-risk youth.
++ Cirque du Monde is_a social circus program | Cirque du Monde is_a program
+
+== P186 10081673102
+Safeguarding intellectual property is an intricate dance that demands unwavering commitment, legal acumen, technological prowess, and ethical steadfastness.
+
+== P187 10144112870
+The Bronze Age, from c. 3300 BC, witnessed the intensification of agriculture in civilizations such as Mesopotamian Sumer, ancient Egypt, the Indus Valley Civilisation of the Indian subcontinent, ancient China, and ancient Greece.
++ Mesopotamian Sumer member_of civilization | Sumer member_of civilization
++ Egypt member_of civilization | ancient Egypt member_of civilization
++ China member_of civilization | ancient China member_of civilization
++ Greece member_of civilization | ancient Greece member_of civilization
+~ Indus Valley Civilisation member_of civilization
+
+== P188 10172972167
+Transitioning requires patience, care, and research.
+~ transitioning requires patience
+~ transitioning requires care
+~ transitioning requires research
+
+== P189 10174303563
+It is a big task, but we know we can do it together.
+
+== P190 10185961101
+A program is an executable code, which serves some computational purpose.
++ program is_a executable code | program is_a code
+
+== P191 10236708393
+The Mural Pavilion contains new intensive care units, surgery rooms, clinics, imaging spaces and an emergency department.
++ Mural Pavilion has_part intensive care unit
++ Mural Pavilion has_part surgery room
++ Mural Pavilion has_part clinic
++ Mural Pavilion has_part imaging space
++ Mural Pavilion has_part emergency department
+
+== P192 10279048637
+Canadian Airways established an airmail route, Moar was the first to fly the Lethbridge-eastbound run.
+~ Canadian Airways founded airmail route
+
+== P193 10357334129
+Dr. Marren is a member of the Wilderness Medicine Society, a group dedicated to teaching tips and tricks for survival in extreme situations.
++ Dr. Marren member_of Wilderness Medicine Society | Marren member_of Wilderness Medicine Society
+~ Wilderness Medicine Society is_a group
+
+== P194 10397117762
+We will submit our findings, such as species records, to online platforms like the National Biodiversity Plan Atlas and iRecord and DASSH.
+~ species record member_of finding
++ National Biodiversity Plan Atlas member_of online platform | National Biodiversity Plan Atlas member_of platform
++ iRecord member_of online platform | iRecord member_of platform
++ DASSH member_of online platform | DASSH member_of platform
+
+== P195 10639757557
+Spikerushes grow from robust rhizomes that are a food source for a number of animals including Magpie Geese (Anseranas semipalmata) and it grows in waters up to 2 m deep.
++ Magpie Geese member_of animal | Magpie Goose member_of animal | magpie goose member_of animal
+
+== P196 10663839689
+Goat milk is used for making cheese, yogurt and ice cream, and can be fed to other animals.
++ goat milk used_for making cheese | goat milk used_for cheese
+~ goat milk used_for yogurt
+~ goat milk used_for ice cream
+
+== P197 10709080344
+Cooked asparagus also increases bowel evacuations.” So the moral of the story is believe no one and educate yourself enough so you will want to try anything with common sense!!
++ cooked asparagus increases bowel evacuation | asparagus increases bowel evacuation
+
+== P198 10723414746
+Trilliums are perennial plants that grow in spring.
++ trillium is_a perennial plant
+
+== P199 10736255665
+One prominent theme that often appears is how one experiences and faces a time of tribulation and other walls that stand in one’s path.
+
+== R000 287974618
+In his Entretiens he suggested similarities between iron structures and Gothic systems, and proposed new techniques to design framed buildings that would be a modern equivalent of Gothic.
+
+== R001 287973204
+The fine illustrations helped to create an international taste for French Gothic, especially of the early period.
+
+== R002 414936478
+In the first part of each session, they work on getting to know each other.
+
+== R003 414938748
+Many of the skills practiced in each session give the student lifelong abilities to be a confident public speaker and techniques to handle many an unfamiliar situation.
+
+== R004 515786646
+Congress had already decided not to send the United Nations flag.
+
+== R005 515788036
+By 0537 BST the laser reflector was deployed, but considerable levelling difficulties with the seismometer ate into the precious EVA time and Houston was becoming decidedly edgy.
+
+== R006 520045190
+For more accuracy, some GPS receivers include Differential GPS or WAAS (Wide Area Augmentation System) technology, both of which compensate for variations in radio signals due to atmospheric interface or obstructions such as mountains or buildings.
++ mountain member_of obstruction
++ building member_of obstruction
+~ GPS receiver has_part WAAS
+~ GPS receiver has_part Differential GPS
+~ WAAS same_as Wide Area Augmentation System
+
+== R007 520045743
+Units with greater storage capacity or expandable memory are available, but at a higher price point.
+
+== R008 687499248
+- Last night’s leftovers can be a convenient option for today’s lunchbox.
+
+== R009 687498353
+One portion equals: 6 baby carrots, one pear or ¼ cup of raisins.
+
+== R010 906091823
+- Offer specific attachment-focused caregiving approaches to birth, foster, kinship and adoptive parents that are targeted for all stages of child development, including infancy, early childhood, school age and adolescence.
++ infancy member_of stage | infancy member_of stage of child development
++ early childhood member_of stage | early childhood member_of stage of child development
++ school age member_of stage | school age member_of stage of child development
++ adolescence member_of stage | adolescence member_of stage of child development
+
+== R011 906092047
+- Utilize a range of resources that support secure attachment between caregivers and youth.
+
+== R012 962460386
+“I would love to see a standardized, industry code of ethics.
+
+== R013 962458860
+Considering the growing scourge of hacking and cybercrime, developers especially need to conduct themselves in an honest and forthright manner.
+
+== R014 1028574901
+Herbs with simple, alternate, opposite or whorled leaves.
+
+== R015 1028575830
+Grey-Wilson of the Royal Botanic Gardens, Kew and Mr.
+
+== R016 1386789569
+The course is designed to help students gain knowledge and confidence in presenting themselves professionally to others.
+
+== R017 1386789406
+Along with the life changing opportunities students receive from this expedition, they are also required to take part in a pre-trip life skills/leadership course.
+
+== R018 1461995804
+The only requirement that the government must show is that the taking is for a “public” purpose.
+
+== R019 1461995609
+Unlike many English language constitutions, the United States Constitution specifically provides for a mechanism for the government to involuntarily take private real property from its citizens.
+~ United States Constitution is_a constitution
+
+== R020 1683586332
+Users without a subscription are not able to see the full
+
+== R021 1683585389
+Principle 33 focuses on the obligation of the State to publicize ‘ad hoc procedures’ for the distribution of reparations.
+
+== R022 2124600715
+without Christ (v.12) — without Christ as Messiah — while the Jews were waiting and hoping for Christ, the Gentiles had no connection to Him — they had no covenant connection.
+
+== R023 2124600343
+The rite, when its spiritual significance and use are in view, is spoken of with honor by Paul (Romans 4:11).
+
+== R024 2432802977
+“Whenever I hear anyone arguing for slavery, I feel a strong impulse to see it tried on him personally.” – Abraham Lincoln
+
+== R025 2432802354
+- Aim: Talk about equality, slavery, and human rights.
+
+== R026 2589204687
+You should have received a copy of the GNU General Public License along with Math-NumSeq.
+
+== R027 2589203780
+Newton's method is applied to solve for i,
+
+== R028 2712771564
+Examples are sodium, cobalt, chromium, iodine, selenium, and vanadium.
+~ sodium member_of element
+~ cobalt member_of element
+
+== R029 2712769043
+Plants take up more elements than they need
+
+== R030 2759764821
+It is only when we are aware of our own darkness and seeking light that we’ll catch a tiny glimmer now and then.
+
+== R031 2759770245
+Another illustration will suffice to make my point: the tens of millions who run to government for food stamps, social security, “free education,” golf courses, medicare, parks, and countless other handouts.
++ food stamp member_of handout
++ social security member_of handout
++ free education member_of handout
++ golf course member_of handout
++ medicare member_of handout
++ park member_of handout
+
+== R032 2976592015
+Following three chapters in which this framework is set forth and illustrated with concrete examples there are five case studies named after the protagonists of the plays in question: Aias, Pentheus, Tereus, Bellerophontes, Herakles.
+~ Aias member_of case study
+~ Pentheus member_of case study
+
+== R033 2976592249
+Hence the other meaning of "figures of play" as stage figures.
+
+== R034 3084841136
+Both can be of value for caregivers and for loved ones who are facing advanced illness.
+
+== R035 3084841528
+Music can change the nature of routine tasks, facilitating more meaningful connections.
+
+== R036 3210450164
+But Krulwich also points out that Tim De Chant, tree lover, blogger, and senior digital editor at NOVA, has already said that this concept won't work as advertised.
++ Tim De Chant is_a tree lover
++ Tim De Chant is_a blogger
++ Tim De Chant is_a senior digital editor | Tim De Chant is_a editor | Tim De Chant works_for NOVA
+
+== R037 3210451107
+In a separate post, De Chant also says that, according to the architect, the cost of adding trees to Bosco Verticale is about $4.25 million, which gets you the equivalent of 2.5 acres of greenery.
+~ Bosco Verticale is_a building
+
+== R038 3215678862
+Acupressure --It is based on the concept of life energy which flows through "meridians" in the body.
+
+== R039 3215679373
+It also is used on back, neck, shoulder and other musculoskeletal conditions.
+
+== R040 3424717264
+Lang of the University of Erlangen-Nuremberg in Germany, said the findings revealed being overly optimistic in predicting a better future was associated with a greater risk of disability and death within the following decade, the Daily Telegraph reported.
++ Lang works_for University of Erlangen-Nuremberg
+~ University of Erlangen-Nuremberg located_in Germany
+
+== R041 3424717080
+28 (UPI) -- A study of 40,000 adults over 10 years found those with low expectations, or the pessimists, are more likely to live longer, German researchers say.
+
+== R042 3477088034
+This action gave Brant a reputation for brutality and the nickname “Monster Brant;” however, this reputation was entirely undeserved.
+~ Brant same_as Monster Brant
+
+== R043 3477087945
+During the attack, Seneca forces sought out innocents killing at least thirty civilians.
+
+== R044 3730829314
+The short answer is that the debate over federal debt levels would be entirely different.
+
+== R045 3730831042
+But even with all of that, when one adds back the foregone revenue from the Bush tax cuts to the actual revenue collections over the past 10 years, the debt picture suddenly becomes markedly better.
+
+== R046 3778587953
+Comprehension, visualizing, and text to text connections are just a few of the skills addressed in this activity.
++ comprehension member_of skill
++ visualizing member_of skill
++ text to text connection member_of skill
+
+== R047 3778588169
+Please check them out and remember to leave feedback to earn your TPT credits!
+
+== R048 3916702465
+This allows you to reach all the different muscle groups in your body continually.
+
+== R049 3916681277
+Not to mention, having all the necessary equipment at home can be equally challenging, physically and financially.
+
+== R050 3942625360
+Committed moderators monitor PopJam 24-hour a day as well as are energetic members of the community.
+
+== R051 3942624117
+Among hope, hype, panic and euphoria around social media sites, this publication clears the means– with proof, as well as an engaging creating design.
+
+== R052 4143723908
+What ever you decide should be listed in your birth plan.
+
+== R053 4143726610
+Jaundice- as the liver is working harder to process a foreign substance
+
+== R054 4372945691
+Some didn’t even need to raise their eyes to the banks: they could tell their location from the color of the river surface alone.
+
+== R055 4372946529
+The marshes were crowded with countless squabbling crowds of wading birds.
+~ wading bird found_in marsh
+
+== R056 4664360853
+It occasionally swallows other big storms that wander too close, adding their energy to its own — helping sustain this giant storm on a giant planet.
+
+== R057 4664360236
+Jupiter, on the other hand, is the largest body in the solar system other than the Sun — about 40 times the diameter of the Moon.
++ Jupiter is_a body | Jupiter is_a largest body
+
+== R058 5452875828
+After all, if technology is just the tool, then what is really the focus?
+
+== R059 5452874590
+They could recite the Periodic Table or concisely explain the difference between preterit and imperfect past tense verbs in Spanish.
+
+== R060 5812593722
+*Participants are required to bring their own laptop*
+
+== R061 5812594423
+Teachers can also receive 4 hours of professional development credits through the Arkansas Department of Education.
+
+== R062 6075333652
+A recent paper published in the Journal of Medical Ethics warns of the dangers of DIY transcranial direct current stimulation (tDCS).
+~ tDCS same_as transcranial direct current stimulation
+~ Journal of Medical Ethics is_a journal
+
+== R063 6075334466
+Fecteau and colleagues suggesting tDCS can actually make people better liars, or less empathetic, both qualities that could encourage unscrupulous conduct.
+
+== R064 6121970535
+“González and [colleagues] have derived a simple formula, which indicates the study has achieved a very deep understanding of the phenomena and that it has predictive power.
+
+== R065 6121971641
+So for a single flexible trip (three locations total), only three of five possible trip configurations are used.
+
+== R066 6521772990
+At home she trains in rubber boots with her husband.
+
+== R067 6521772291
+The ending was filmed by a group of documentary filmmakers.
+
+== R068 6557983901
+Officials say if customers don't start to conserve, rates could start to go up.
+
+== R069 6557982655
+Much of California is under near-drought conditions, thanks to the lack of winter rainfall over the past two years.
+
+== R070 6728411788
+Imagine if your toaster, for example, could sense exactly what type and quantity of bread you ate every morning (and of course it could.
+
+== R071 6728410925
+Fitness devices like the Fitbit send data like steps taken, flights of stairs climbed, and heartrate to their proprietary apps, claiming that this information can be collated and analyzed to provide insights and health advice.
++ Fitbit member_of fitness device | Fitbit is_a fitness device | Fitbit member_of device
+~ step taken member_of data
+~ heartrate member_of data
+
+== R072 6947218401
+Indeed, philosophers who believe there are good reasons for distinguishing morally between Trolley and Bridge are unlikely to be convinced by the above debunking explanation, for the following reason.
+
+== R073 6947261405
+- Hamilton, W.D., 1964, “The Genetical Evolution of Social Behavior,” I and II, Journal of Theoretical Biology, 7: 1–52.
+~ Hamilton wrote The Genetical Evolution of Social Behavior
+
+== R074 7076676192
+The issue cropped up earlier in the month, on December 11, and was remedied by two spacewalks carried out by astronauts Rick Mastracchio and Mike Hopkins on December 21 and 25.
++ Rick Mastracchio is_a astronaut
++ Mike Hopkins is_a astronaut
+
+== R075 7076678135
+With weather permitting, the launch will be visible to residents along the U.S.
+
+== R076 7530399748
+weighted blanket, data revealed that 63% of participants experienced lower anxiety after use and 78% of participants preferred it as a calming solution.
+
+== R077 7530399116
+The average score jumped to 51 out of 100, which was a five-point increase since the previous year.
+
+== R078 7799260159
+provide essential pollination services to agriculture which are valued at more than $9 billion annually," said Lee-Mäder.
+
+== R079 7799260364
+"We have already seen incredible leadership from the agricultural community in restoring and protecting hundreds of thousands of acres of habitat for the rusty patched bumblebee and other native pollinators," Lee-Mäder said.
++ rusty patched bumblebee member_of native pollinator | rusty patched bumblebee member_of pollinator

@@ -22,12 +22,13 @@ def Program.where_str(p: Program, w: Where) -> String {
   return sha + ":" + str(w.at) + "-" + str(w.at + (1 << p.grain) - 1);
 }
 
-// The names called `name`: as given, the individual first, then in lower case (the reader keeps kinds in lower case).
+// The names called `name`, in any case: the individual first, then the kind.
 def Program.find(p: Program, name: String) -> List<Int> {
   var out: List<Int> = [];
-  for n in [Named(name, false), Named(name, true), Named(lower(name), false), Named(lower(name), true)] {
-    if (has(p.ids, n) && !contains(out, p.ids[n])) {
-      out.append(p.ids[n]);
+  for n in [Named(name, false), Named(name, true)] {
+    let key = n.folded();
+    if (has(p.ids, key) && !contains(out, p.ids[key])) {
+      out.append(p.ids[key]);
     }
   }
   return out;
@@ -214,7 +215,7 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
           if (o == id) {
             mine = true;
           }
-          let t = sc.tree_of(f.fact);
+          let t = sc.tree_of(p, f.fact);
           if (f.fact.s == id && t > 0) {
             add_to(inout direct, t, o);
           }
@@ -501,8 +502,12 @@ def Tree.cyclic(t: Tree) -> List<Int> {
   return out;
 }
 
+// Years beyond which two dates of one name are taken for two people or things that share it, not for one date the texts
+// disagree on: longer than people live.
+const LIFETIME: Int = 125;
+
 // What the program's facts say against each other: a fact stated and denied; a denial of what follows in the space; two
-// figures or two dates for one thing; an individual placed in two places that lie apart; names on a cycle (each lies in
+// figures or two dates for one thing (one date written to two precisions agrees; dates a lifetime apart are listed as such); an individual placed in two places that lie apart; names on a cycle (each lies in
 // another that lies in it), which the space refuses to place.
 def findings_text(p: Program, limit: Int) -> String with actor_io {
   let sc = Schema.read();
@@ -521,14 +526,14 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       if (has(p.facts, pos)) {
         lines.append("contradiction\t" + p.gate_str(pos) + "\t" + p.where_str(p.facts[pos]) + "\t" + p.gate_str(g) + "\t" +
                      p.where_str(f.where));
-      } else if (sc.tree_of(pos) > 0) {
+      } else if (sc.tree_of(p, pos) > 0) {
         seeds.append(g.s);
       }
       continue;
     }
     match (g.o) {
       Ent(o) => {
-        let t = sc.tree_of(g);
+        let t = sc.tree_of(p, g);
         if (t > 0 && sc.exclusive[t] && int(g.rel) == sc.rels[t] && !p.names[g.s].kind) {
           add_to(inout located, g.s * (sc.count() + 1) + t, o);
           seeds.append(g.s);
@@ -548,8 +553,24 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
         let k = str(g.s) + "/" + str(g.rel) + "/date";
         if (has(figures, k) && figures[k] != g) {
           let other = figures[k];
-          lines.append("dates differ\t" + p.gate_str(other) + "\t" + p.where_str(p.facts[other]) + "\t" + p.gate_str(g) + "\t" +
-                       p.where_str(f.where));
+          match (other.o) {
+            When(y2, m2, d2) => {
+              if (y2 == y && (m == 0 || m2 == 0 || (m == m2 && (d == 0 || d2 == 0)))) {
+                // one date written to two precisions ("1867", "7 November 1867"): they agree, and the finer one stands for both
+                if (m2 == 0 || (m != 0 && d2 == 0 && d != 0)) {
+                  figures[k] = g;
+                }
+              } else if (int(y) - int(y2) > LIFETIME || int(y2) - int(y) > LIFETIME) {
+                // more than a lifetime apart: as a rule two people, or two things, that share one name
+                lines.append("dates a lifetime apart\t" + p.gate_str(other) + "\t" + p.where_str(p.facts[other]) + "\t" +
+                             p.gate_str(g) + "\t" + p.where_str(f.where));
+              } else {
+                lines.append("dates differ\t" + p.gate_str(other) + "\t" + p.where_str(p.facts[other]) + "\t" + p.gate_str(g) + "\t" +
+                             p.where_str(f.where));
+              }
+            }
+            _ => {}
+          }
         } else {
           figures[k] = g;
         }
@@ -564,7 +585,7 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       continue;
     }
     let pos = Gate(g.s, g.rel, g.o, false, false);
-    let t = sc.tree_of(pos);
+    let t = sc.tree_of(p, pos);
     if (t == 0 || has(p.facts, pos)) {
       continue;
     }

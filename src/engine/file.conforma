@@ -752,7 +752,11 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   if (len(nc.shared) != len(nc.rest) || len(nc.shared) != len(nc.kinds) || len(nc.shared) != head.names) {
     return Err("the names' columns do not hold " + str(head.names) + " names");
   }
+  // A file written before names were one in any case may hold two spellings of one name: they become one (`remap`, from a
+  // name's number in the file to its number in the program), and so may two of its facts.
   var before: Bytes = [];
+  var remap: List<Int> = [];
+  var prev = Named("", false);
   for k in 0 .. len(nc.shared) {
     if (nc.shared[k] < 0 || nc.shared[k] > len(before) || nc.kinds[k] > 1) {
       return Err("name " + str(k) + " is not written as a name");
@@ -762,13 +766,15 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
       b.append(x);
     }
     let n = Named(text(b), nc.kinds[k] == 1);
-    if (k > 0 && !name_less(p.names[k - 1], n)) {
+    if (k > 0 && !name_less(prev, n)) {
       return Err("name " + str(k) + " is out of order or written twice");
     }
-    p.names.append(n);
-    p.ids[n] = k;
+    let id = p.name_id(n);
+    remap.append(id);
+    prev = n;
     before = b;
   }
+  let merged = len(p.names) < len(remap);
 
   // the facts' columns
   let total = head.facts;
@@ -782,7 +788,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   var vi = 0;
   var di = 0;
   var src = 0;
-  var prev_o = Ent(-1);
+  var prev_o = Ent(-1);   // the previous fact's object as the file numbers its names
   var prev_s = -1;
   var prev_rel = -1;
   var r = 0;
@@ -805,7 +811,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
           }
           let id = match (prev_name < 0) { true => fc.objs[oi], false => prev_name + fc.objs[oi], };
           oi += 1;
-          if (id < 0 || id >= len(p.names)) {
+          if (id < 0 || id >= len(remap)) {
             return Err("fact " + str(i) + " names an object that is not among the names");
           }
           prev_name = id;
@@ -831,18 +837,34 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
       }
       let same = !first && o == prev_o;
       let s = match (same) { true => prev_s + fc.subs[i], false => fc.subs[i], };
-      if (s < 0 || s >= len(p.names) || fc.flags[i] > 3) {
+      if (s < 0 || s >= len(remap) || fc.flags[i] > 3) {
         return Err("fact " + str(i) + " names a subject that is not among the names");
       }
       src += fc.srcs[i];
       if (src < 0 || src >= len(sources) || fc.ats[i] < 0 || fc.ats[i] > (9223372036854775807 >> head.grain)) {
         return Err("fact " + str(i) + " is placed in no source");
       }
-      let g = Gate(s, u16(rel), o, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
-      if (has(p.facts, g)) {
-        return Err("fact " + str(i) + " is written twice");
+      var mo = o;
+      match (o) {
+        Ent(id) => {
+          mo = Ent(remap[id]);
+        }
+        _ => {}
       }
-      p.facts[g] = Where(src, fc.ats[i] << head.grain);
+      let g = Gate(remap[s], u16(rel), mo, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
+      let w = Where(src, fc.ats[i] << head.grain);
+      if (has(p.facts, g)) {
+        if (!merged) {
+          return Err("fact " + str(i) + " is written twice");
+        }
+        // one fact of two spellings: it keeps the first place it was read, by source and offset
+        let had = p.facts[g];
+        if (w.source < had.source || (w.source == had.source && w.at < had.at)) {
+          p.facts[g] = w;
+        }
+      } else {
+        p.facts[g] = w;
+      }
       prev_o = o;
       prev_s = s;
       first = false;
