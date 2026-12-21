@@ -1,7 +1,9 @@
 // The page in a real browser: the site (a directory, served here on a loopback port, or a deployed URL) opened in Chrome
 // without a window. Once loaded, the page checks itself: it puts an example into a branch of its own, asks it, and writes "ok"
 // in #selfcheck when what follows is in the answer. Then this test uses the page as a reader would: puts its text, asks,
-// finds, and puts a FineWeb-Edu sample when the site has one. With EXPECT_BUILD, the footer must name that commit.
+// finds, and puts a FineWeb-Edu sample when the site has one. With EXPECT_BUILD, the footer must name that commit. Then the
+// page again with ?math=gpu, where the browser's WebGPU runs the engine's kernels if it has one (EXPECT_WEBGPU=1: it must):
+// the page checks itself the same, and an answer is the CPU's.
 //   node tests/page_test.mjs SITE_DIR|URL      (playwright-core; CHROME: the browser's path, else the installed Chrome)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -30,7 +32,9 @@ if (!/^https?:/.test(target)) {
 }
 let failed = 0;
 const check = (what, ok, why = '') => { console.log((ok ? 'ok ' : 'FAIL ') + what + (ok ? '' : ': ' + why)); if (!ok) failed = 1; };
-const browser = await pw.chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+// --enable-unsafe-webgpu: WebGPU, which a browser without a window keeps behind the flag.
+const browser = await pw.chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }),
+                                           args: ['--enable-unsafe-webgpu'] });
 try {
   const page = await browser.newPage();
   const errors = [];
@@ -59,22 +63,43 @@ try {
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('pet ('))?.dispatchEvent(new MouseEvent('click')));
   const pet = await page.textContent('#space-pick');
   check('a sphere picked shows what it crosses', /Crosses: [^.]*mammal/.test(pet) && /Crosses: [^.]*animal/.test(pet), pet);
+  const press = async (on, button) => {
+    await on.evaluate(() => { document.getElementById('out').textContent = ''; });
+    await on.click('#' + button);
+    await on.waitForFunction(() => document.getElementById('out').textContent !== '' && document.getElementById('status').textContent === '', null, { timeout: 120000 });
+    return on.textContent('#out');
+  };
   const run = async (button, part) => {
-    await page.evaluate(() => { document.getElementById('out').textContent = ''; });
-    await page.click('#' + button);
-    await page.waitForFunction(() => document.getElementById('out').textContent !== '' && document.getElementById('status').textContent === '', null, { timeout: 60000 });
-    const out = await page.textContent('#out');
+    const out = await press(page, button);
     check(button, out.includes(part), out.slice(0, 400));
+    return out;
   };
   await page.fill('#branch', 'page-test');
   await run('put', 'wrote');
-  await run('ask', 'Marie Curie born_in Poland');
+  const cpuAsk = await run('ask', 'Marie Curie born_in Poland');
   await run('path', 'Poland located_in Europe');
   await run('findings', 'placed apart');
   await run('verify', 'ok: ');
   const sample = await (await fetch(url.replace(/index\.html.*$/, 'fineweb/rows.json'))).text();
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));
+
+  // The same page with the engine's kernels on the gpu chain.
+  const gpu = await browser.newPage();
+  const gpuErrors = [];
+  gpu.on('pageerror', e => gpuErrors.push(e.message));
+  await gpu.goto(url.replace(/index\.html.*$/, 'index.html?math=gpu'));
+  await gpu.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 120000 }).catch(() => {});
+  check('math gpu: the page checked itself', await gpu.textContent('#selfcheck') === 'ok', (await gpu.textContent('#selfcheck')) + ' ' + gpuErrors.join('; '));
+  const level = (await gpu.textContent('#version-foot')).replace(/^.*math /, '');
+  console.log('measured: math gpu ran on ' + level);
+  check('math gpu: a level of the gpu chain', /^gpu /.test(level), level);
+  if (process.env.EXPECT_WEBGPU === '1') check('math gpu: the browser\'s WebGPU', level.startsWith('gpu (WebGPU'), level);
+  await gpu.fill('#branch', 'page-test');
+  await press(gpu, 'put');
+  const gpuAsk = await press(gpu, 'ask');
+  check('math gpu: ask answers as on the CPU', gpuAsk === cpuAsk, gpuAsk.slice(0, 400));
+  check('math gpu: no error on the page', gpuErrors.length === 0, gpuErrors.join('; '));
 } finally {
   await browser.close();
   if (server) server.close();

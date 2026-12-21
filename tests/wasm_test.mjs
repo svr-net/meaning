@@ -13,13 +13,13 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', meaning.version(), 'meaning 4.9.0');
+has('version', (await meaning.version()), 'meaning 4.9.0');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
 async function* chunks() { for (let at = 0; at < world.length; at += 100) yield world.subarray(at, at + 100); }
 has('put', await meaning.put('main', chunks()), 'sha1 ' + sha);
-has('sources: the SHA-1 of the text', meaning.sources('main'), sha);
+has('sources: the SHA-1 of the text', (await meaning.sources('main')), sha);
 let fed = 0;
 await meaning.put('progress', world, { progress: n => { fed = n; } });
 check('put reports the bytes it fed', fed === world.length, String(fed));
@@ -30,67 +30,67 @@ await meaning.put('folded', readFileSync('tests/texts/second.txt'));
 await meaning.put('unfolded', readFileSync('tests/texts/second.txt'));
 await meaning.put('folded', long, { fold: 1 });
 await meaning.put('unfolded', long);
-check('a reading brought up to date as it goes gives the same program', meaning.verify('folded') === meaning.verify('unfolded'),
-      meaning.verify('folded') + ' against ' + meaning.verify('unfolded'));
+check('a reading brought up to date as it goes gives the same program', (await meaning.verify('folded')) === (await meaning.verify('unfolded')),
+      (await meaning.verify('folded')) + ' against ' + (await meaning.verify('unfolded')));
 for (const b of ['progress', 'folded', 'unfolded']) await meaning.deleteBranch(b);
-has('facts', meaning.facts('main'), 'poodle is_a dog');
-check('facts: no text', !meaning.facts('main').includes('Remarkably'));
-has('ask: follows', meaning.ask('main', 'Marie Curie'), 'Marie Curie born_in Poland');
-has('ask: is', meaning.ask('main', 'poodle'), 'is         dog');
-has('space: the spheres of a question', meaning.space('main', 'Poland'), '\tPoland\t');
-has('space: every name, and the layers', meaning.space('main'), '\nlayers\t');
-has('path', meaning.path('main', 'Marie Curie', 'Europe'), 'Poland located_in Europe');
-has('impact', meaning.impact('main', 'Poland'), 'Warsaw');
-has('findings', meaning.findings('main'), 'placed apart');
-has('info', meaning.info('main'), 'facts      ');
-has('verify', meaning.verify('main'), 'ok: ');
+has('facts', (await meaning.facts('main')), 'poodle is_a dog');
+check('facts: no text', !(await meaning.facts('main')).includes('Remarkably'));
+has('ask: follows', (await meaning.ask('main', 'Marie Curie')), 'Marie Curie born_in Poland');
+has('ask: is', (await meaning.ask('main', 'poodle')), 'is         dog');
+has('space: the spheres of a question', (await meaning.space('main', 'Poland')), '\tPoland\t');
+has('space: every name, and the layers', (await meaning.space('main')), '\nlayers\t');
+has('path', (await meaning.path('main', 'Marie Curie', 'Europe')), 'Poland located_in Europe');
+has('impact', (await meaning.impact('main', 'Poland')), 'Warsaw');
+has('findings', (await meaning.findings('main')), 'placed apart');
+has('info', (await meaning.info('main')), 'facts      ');
+has('verify', (await meaning.verify('main')), 'ok: ');
 
 // The engine's kernels on the math backend the host chose (Conforma's chains, each taking the first of its levels that is
 // there): the level is named, and the program file and the answers are the CPU's. The QPU's circuit gives a dot product
 // digits of its own, so the space it stores differs in its last digits: its facts and its answers are the CPU's.
 const levels = { shared: 'shared', gpu: 'gpu simulated on the CPU', qpu: 'qpu simulated on the gpu simulated on the CPU' };
-has('math: the CPU when the host chose none', meaning.version(), 'math cpu');
+has('math: the CPU when the host chose none', (await meaning.version()), 'math cpu');
 for (const [math, level] of Object.entries(levels)) {
   const on = await loadMeaning({ base: dir, persist: null, math });
-  has('math ' + math + ': the level that ran', on.version(), 'math ' + level);
+  has('math ' + math + ': the level that ran', (await on.version()), 'math ' + level);
   await on.put('main', world);
-  if (math === 'qpu') check('math qpu: the facts are the CPU\'s', on.facts('main', 100000) === meaning.facts('main', 100000));
-  else check('math ' + math + ': the same program file', Buffer.compare(Buffer.from(on.exportProgram('main')), Buffer.from(meaning.exportProgram('main'))) === 0);
+  if (math === 'qpu') check('math qpu: the facts are the CPU\'s', (await on.facts('main', 100000)) === (await meaning.facts('main', 100000)));
+  else check('math ' + math + ': the same program file', Buffer.compare(Buffer.from((await on.exportProgram('main'))), Buffer.from((await meaning.exportProgram('main')))) === 0);
   for (const name of ['Marie Curie', 'poodle', 'Poland', 'dog']) {
-    const answer = on.ask('main', name, 100);
-    check('math ' + math + ': ask ' + name + ' as on the CPU', answer === meaning.ask('main', name, 100), answer);
+    const answer = (await on.ask('main', name, 100));
+    check('math ' + math + ': ask ' + name + ' as on the CPU', answer === (await meaning.ask('main', name, 100)), answer);
   }
-  check('math ' + math + ': findings as on the CPU', on.findings('main', 1000) === meaning.findings('main', 1000), on.findings('main', 1000));
+  check('math ' + math + ': findings as on the CPU', (await on.findings('main', 1000)) === (await meaning.findings('main', 1000)), (await on.findings('main', 1000)));
 }
 threw = '';
 try { await loadMeaning({ base: dir, persist: null, math: 'nowhere' }); } catch (e) { threw = e.message; }
 has('math: a backend that is not there is refused', threw, 'no math backend named `nowhere`');
 threw = '';
-try { meaning.ask('main', 'Atlantis'); } catch (e) { threw = e.message; }
+try { (await meaning.ask('main', 'Atlantis')); } catch (e) { threw = e.message; }
 has('an unknown name throws', threw, 'no name Atlantis');
 
 // the program read once and kept between questions: the same answer again, after another branch's, and a merge seen
-const curie = meaning.ask('main', 'Marie Curie');
-check('kept: the same question answers the same again', meaning.ask('main', 'Marie Curie') === curie);
+const curie = (await meaning.ask('main', 'Marie Curie'));
+check('kept: the same question answers the same again', (await meaning.ask('main', 'Marie Curie')) === curie);
 await meaning.put('second', readFileSync('tests/texts/second.txt', 'utf8'));
-has('kept: another branch answers from its own program', meaning.ask('second', 'Albert Einstein'), 'Albert Einstein born_in Germany');
-check('kept: and the first again from its own', meaning.ask('main', 'Marie Curie') === curie);
+has('kept: another branch answers from its own program', (await meaning.ask('second', 'Albert Einstein')), 'Albert Einstein born_in Germany');
+check('kept: and the first again from its own', (await meaning.ask('main', 'Marie Curie')) === curie);
 threw = '';
-try { meaning.ask('main', 'Albert Einstein'); } catch (e) { threw = e.message; }
+try { (await meaning.ask('main', 'Albert Einstein')); } catch (e) { threw = e.message; }
 has('kept: a name of the other branch is not in this one', threw, 'no name Albert Einstein');
 has('merge', await meaning.merge('main', 'second'), 'wrote');
-has('kept: a merge is seen by the next question', meaning.ask('main', 'Albert Einstein'), 'Albert Einstein born_in Germany');
-check('branches', meaning.branches().join(',') === 'main,second', meaning.branches().join(','));
-const file = meaning.exportProgram('main');
+has('kept: a merge is seen by the next question', (await meaning.ask('main', 'Albert Einstein')), 'Albert Einstein born_in Germany');
+check('branches', (await meaning.branches()).join(',') === 'main,second', (await meaning.branches()).join(','));
+const file = (await meaning.exportProgram('main'));
 await meaning.importProgram('copy', file);
-check('export and restore', meaning.facts('copy') === meaning.facts('main'));
+check('export and restore', (await meaning.facts('copy')) === (await meaning.facts('main')));
 const bad = file.slice();
 bad[bad.length >> 1] ^= 0x40;
 threw = '';
 try { await meaning.importProgram('bad', bad); } catch (e) { threw = e.message; }
 check('a damaged file is refused', /damaged|digest/.test(threw), threw);
 await meaning.deleteBranch('copy');
-check('delete a branch', !meaning.branches().includes('copy'), meaning.branches().join(','));
+check('delete a branch', !(await meaning.branches()).includes('copy'), (await meaning.branches()).join(','));
 
 // a datasets-server answer, streamed as rows
 const answer = JSON.stringify({ rows: [{ row_idx: 0, row: { text: 'A poodle is a dog.' } }, { row_idx: 1, row: { text: 'Warsaw is located in Poland.' } }] });

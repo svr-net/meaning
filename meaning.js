@@ -8,13 +8,14 @@
 //     takes as long however much came before it. With rows, the source is JSON whose "text" values are the text (a
 //     datasets-server answer, or JSON lines). progress(bytes) is called after each piece. fold (a test's): the bytes of
 //     facts the engine logs before it brings its program up to date (0: its own). Gives the line the engine wrote.
-//   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text.
+//   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text (each a Promise).
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and puts the
 //   files back when the engine loads; null keeps them in memory only.
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
-//   levels that are there); version() ends with the level that took them.
+//   levels that are there); version() ends with the level that took them. In a browser with WebGPU, 'gpu' and 'qpu' run them
+//   on the browser's GPU, and the engine's functions give Promises: so every method here gives a Promise, whatever runs.
 const PIECE = 1 << 20;
 
 async function* pieces(source) {
@@ -87,39 +88,40 @@ export async function loadMeaning(opts = {}) {
   const m = await load(opts.math ? { ...(opts.moduleOptions || {}), math: opts.math } : (opts.moduleOptions || {}));
   const persist = opts.persist === undefined ? (typeof indexedDB !== 'undefined' ? 'idb' : null) : opts.persist;
   const db = persist === 'idb' ? idb() : null;
-  if (db) for (const [branch, data] of await db.all()) m.restore(branch, data);
-  const keep = async branch => { if (db) await db.put(branch, m.export_program(branch)); };
+  if (db) for (const [branch, data] of await db.all()) await m.restore(branch, data);
+  const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
   let queue = Promise.resolve();
   const inOrder = fn => (queue = queue.then(fn, fn));  // one write at a time, in the order asked
 
   return {
-    version: () => m.version(),
+    gpu: !!m.async,  // the kernels run on the browser's GPU (WebGPU)
+    version: async () => m.version(),
     put: (branch, source, { rows = false, progress = null, fold = 0 } = {}) => inOrder(async () => {
-      m.reading_start(branch, rows, fold);
+      await m.reading_start(branch, rows, fold);
       let fed = 0;
       for await (const piece of pieces(source)) {
-        m.reading_feed(piece);
+        await m.reading_feed(piece);
         fed += piece.length;
         if (progress) progress(fed);
       }
-      const line = m.reading_end();
+      const line = await m.reading_end();
       await keep(branch);
       return line;
     }),
-    info: branch => m.info(branch),
-    verify: branch => m.verify(branch),
-    sources: branch => m.sources(branch),
-    facts: (branch, limit = 1000) => m.facts(branch, limit),
-    entities: (branch, most = 20) => m.entities(branch, most),
-    findings: (branch, limit = 50) => m.findings(branch, limit),
-    ask: (branch, name, limit = 20) => m.ask(branch, name, limit),
-    path: (branch, a, b) => m.path(branch, a, b),
-    impact: (branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit),
-    space: (branch, name = '', most = 200) => m.space_lines(branch, name, most),
-    branches: () => m.list_branches().split('\n').filter(Boolean),
-    merge: (branch, other) => inOrder(async () => { const line = m.merge_branch(branch, other); await keep(branch); return line; }),
-    deleteBranch: branch => inOrder(async () => { m.delete_branch(branch); if (db) await db.del(branch); }),
-    exportProgram: branch => m.export_program(branch),
-    importProgram: (branch, data) => inOrder(async () => { m.restore(branch, data); await keep(branch); }),
+    info: async branch => m.info(branch),
+    verify: async branch => m.verify(branch),
+    sources: async branch => m.sources(branch),
+    facts: async (branch, limit = 1000) => m.facts(branch, limit),
+    entities: async (branch, most = 20) => m.entities(branch, most),
+    findings: async (branch, limit = 50) => m.findings(branch, limit),
+    ask: async (branch, name, limit = 20) => m.ask(branch, name, limit),
+    path: async (branch, a, b) => m.path(branch, a, b),
+    impact: async (branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit),
+    space: async (branch, name = '', most = 200) => m.space_lines(branch, name, most),
+    branches: async () => (await m.list_branches()).split('\n').filter(Boolean),
+    merge: (branch, other) => inOrder(async () => { const line = await m.merge_branch(branch, other); await keep(branch); return line; }),
+    deleteBranch: branch => inOrder(async () => { await m.delete_branch(branch); if (db) await db.del(branch); }),
+    exportProgram: async branch => m.export_program(branch),
+    importProgram: (branch, data) => inOrder(async () => { await m.restore(branch, data); await keep(branch); }),
   };
 }

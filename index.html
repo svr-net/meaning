@@ -183,53 +183,53 @@ const busy = async (what, fn) => {
 };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID;
 const meaning = await loadMeaning({ suffix: V, math: new URLSearchParams(location.search).get('math') || undefined });
-const v = meaning.version();
+const v = await meaning.version();
 $('version').textContent = v.split(',')[0].replace('meaning ', '');
 $('version-foot').textContent = v.replace('meaning ', '');
 if (BUILD_ID !== 'dev') $('build').textContent = '· commit ' + BUILD_ID.slice(0, 7);
 const branch = () => $('branch').value.trim() || 'main';
-function listBranches() {
-  const bs = meaning.branches(), sel = $('branches');
+async function listBranches() {
+  const bs = await meaning.branches(), sel = $('branches');
   sel.replaceChildren(...bs.map(b => Object.assign(document.createElement('option'), { value: b, textContent: b, selected: b === branch() })));
 }
 $('branches').onchange = () => { $('branch').value = $('branches').value; };
-listBranches();
+await listBranches();
 
-$('put').onclick = () => busy('reading', async () => { show(await meaning.put(branch(), $('text').value), 'put'); listBranches(); });
+$('put').onclick = () => busy('reading', async () => { show(await meaning.put(branch(), $('text').value), 'put'); await listBranches(); });
 $('file-in').onchange = e => busy('reading', async () => {
   const f = e.target.files[0];
   const mib = n => (n / 1048576).toFixed(0) + ' MiB';
   const progress = fed => { $('status').textContent = 'reading ' + f.name + ': ' + mib(fed) + ' of ' + mib(f.size); };
   if (f) show(await meaning.put(branch(), f, { rows: /\.jsonl?$/i.test(f.name), progress }), 'put ' + f.name);
-  listBranches();
+  await listBranches();
 });
 for (const [id, file] of [['fw-rows', 'rows.json'], ['fw-large', 'large.json']]) {
   $(id).onclick = () => busy('streaming ' + file, async () => {
     const r = await fetch('./fineweb/' + file);
     if (!r.ok || Number(r.headers.get('content-length') || 100) < 100) throw new Error('this build has no FineWeb-Edu sample');
     show(await meaning.put(branch(), r.body, { rows: true }), 'put ' + file);
-    listBranches();
+    await listBranches();
   });
 }
 const answer = (id, fn) => { $(id).onclick = () => busy(id, async () => show(await fn(), id)); };
 answer('ask', () => meaning.ask(branch(), $('name').value.trim()));
 answer('path', () => meaning.path(branch(), $('name').value.trim(), $('name2').value.trim()));
 answer('impact', () => meaning.impact(branch(), $('name').value.trim()));
-answer('findings', () => meaning.findings(branch()) || 'no findings');
+answer('findings', async () => (await meaning.findings(branch())) || 'no findings');
 answer('facts', () => meaning.facts(branch()));
 answer('entities', () => meaning.entities(branch()));
 answer('sources', () => meaning.sources(branch()));
 answer('info', () => meaning.info(branch()));
 answer('verify', () => meaning.verify(branch()));
 $('export').onclick = () => busy('export', async () => {
-  const bytes = meaning.exportProgram(branch());
+  const bytes = await meaning.exportProgram(branch());
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([bytes])), download: branch() + '.meaning' });
   a.click();
   show(bytes.length + ' bytes', 'export');
 });
 $('import-in').onchange = e => busy('import', async () => {
   const f = e.target.files[0];
-  if (f) { await meaning.importProgram(branch(), new Uint8Array(await f.arrayBuffer())); show(meaning.info(branch()), 'import ' + f.name); listBranches(); }
+  if (f) { await meaning.importProgram(branch(), new Uint8Array(await f.arrayBuffer())); show(await meaning.info(branch()), 'import ' + f.name); await listBranches(); }
 });
 
 // The space a question runs in, drawn from the lines `space` gives: the spheres inside one another, by the links
@@ -397,22 +397,22 @@ function pick(n) {
 }
 const drawExample = async () => {
   await meaning.put('space-example', $('text').defaultValue);
-  const text = meaning.space('space-example');
+  const text = await meaning.space('space-example');
   await meaning.deleteBranch('space-example');
   drawSpace(text);
-  listBranches();
+  await listBranches();
 };
 $('draw-example').onclick = () => busy('drawing', drawExample);
-$('draw-name').onclick = () => busy('drawing', async () => drawSpace(meaning.space(branch(), $('name').value.trim())));
-$('draw-branch').onclick = () => busy('drawing', async () => drawSpace(meaning.space(branch(), '')));
+$('draw-name').onclick = () => busy('drawing', async () => drawSpace(await meaning.space(branch(), $('name').value.trim())));
+$('draw-branch').onclick = () => busy('drawing', async () => drawSpace(await meaning.space(branch(), '')));
 
 // The page checks itself once loaded: the example put into a branch of its own, asked, and the answer must hold what follows.
 await busy('checking', async () => {
   await meaning.put('page-check', 'Marie Curie was born in Warsaw. Warsaw is located in Poland.');
-  const a = meaning.ask('page-check', 'Marie Curie');
+  const a = await meaning.ask('page-check', 'Marie Curie');
   await meaning.deleteBranch('page-check');
   $('selfcheck').textContent = a.includes('Marie Curie born_in Poland') ? 'ok' : 'failed';
-  listBranches();
+  await listBranches();
 });
 await busy('drawing the example', drawExample);
 </script>
