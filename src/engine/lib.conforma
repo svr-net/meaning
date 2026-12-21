@@ -169,7 +169,7 @@ def feed_reading(data: Bytes) -> Result<Unit, String> with io {
   return write_all(STATE, pack(p));
 }
 
-def end_reading() -> Result<String, String> with io {
+def end_reading() -> Result<String, String> with io, actor_io {
   var p = try load_pending();
   try remove_file(STATE);
   let o = p.options;
@@ -206,7 +206,7 @@ export def reading_feed(data: Bytes) -> Bool with io {
 }
 
 // The source read to its end and added to the branch: a new version. What was read and written, one line.
-export def reading_end() -> String with io {
+export def reading_end() -> String with io, actor_io {
   return ok_or_fail(end_reading());
 }
 
@@ -242,16 +242,19 @@ export def entities(branch: String, most: Int) -> String with io {
 }
 
 export def findings(branch: String, limit: Int) -> String with io, actor_io {
-  return findings_text(loaded(branch).program, limit);
+  let l = loaded(branch);
+  return ok_or_fail(findings_text(l.program, l.compiled, limit));
 }
 
 export def ask(branch: String, name: String, limit: Int) -> String with io, actor_io {
-  return ok_or_fail(ask_text(loaded(branch).program, name, limit));
+  let l = loaded(branch);
+  return ok_or_fail(ask_text(l.program, l.compiled, name, limit));
 }
 
 // The space a question about `name` runs in (every name, when `name` is empty), as lines the page draws (space_text).
 export def space_lines(branch: String, name: String, most: Int) -> String with io, actor_io, approx_route {
-  return ok_or_fail(space_text(loaded(branch).program, name, most));
+  let l = loaded(branch);
+  return ok_or_fail(space_text(l.program, l.compiled, name, most));
 }
 
 export def path(branch: String, a: String, b: String) -> String with io {
@@ -259,7 +262,8 @@ export def path(branch: String, a: String, b: String) -> String with io {
 }
 
 export def impact(branch: String, name: String, hops: Int, limit: Int) -> String with io, actor_io {
-  return ok_or_fail(impact_text(loaded(branch).program, name, hops, limit));
+  let l = loaded(branch);
+  return ok_or_fail(impact_text(l.program, l.compiled, name, hops, limit));
 }
 
 // The branches, one a line.
@@ -284,13 +288,13 @@ export def delete_branch(branch: String) -> Bool with io {
 }
 
 // The program of `other` added to `branch`'s: a new version of `branch`.
-export def merge_branch(branch: String, other: String) -> String with io {
+export def merge_branch(branch: String, other: String) -> String with io, actor_io {
   let s = store_of(branch);
   let o = loaded(other);
   return ok_or_fail(merged(s, o.program));
 }
 
-def merged(s: Store, other: Program) -> Result<String, String> with io {
+def merged(s: Store, other: Program) -> Result<String, String> with io, actor_io {
   var prog = Program.empty();
   let previous = try s.load_into(inout prog);
   prog.merge(other);

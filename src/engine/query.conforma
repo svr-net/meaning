@@ -7,6 +7,7 @@ import "std:text";
 import "program.conforma";
 import "file.conforma";
 import "expand.conforma";
+import "compiled.conforma";
 
 def kind_word(n: Named) -> String {
   return match (n.kind) { true => "kind", false => "individual", };
@@ -181,7 +182,7 @@ def padded(s: String, width: Int) -> String {
 
 // What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space
 // the program expands into: what it is, where it lies, what lies in it, what it crosses, and the facts that follow.
-def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> with actor_io {
+def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
@@ -200,32 +201,39 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       }
     }
   }
-  let run = expand(p, focus_of(p, sc, seeds));
+  let run = try question_run(p, compiled, seeds);
   var out = "";
   for id in ids {
     out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
     // stated
-    var stated = "";
-    var n = 0;
+    // the facts that name it, put in text order: only they are sorted, not every fact the program holds (a merge sort
+    // keeps facts read at one place in the order the program holds them, as a sort of every fact would)
+    var mine: List<Placed> = [];
     var direct: Map<Int, List<Int>> = map();   // by tree: what the facts place it in directly
-    for f in p.in_text_order() {
-      var mine = f.fact.s == id;
-      match (f.fact.o) {
+    for g in keys(p.facts) {
+      var named = g.s == id;
+      match (g.o) {
         Ent(o) => {
           if (o == id) {
-            mine = true;
+            named = true;
           }
-          let t = sc.tree_of(p, f.fact);
-          if (f.fact.s == id && t > 0) {
-            add_to(inout direct, t, o);
+          if (g.s == id) {
+            let t = sc.tree_of(p, g);
+            if (t > 0) {
+              add_to(inout direct, t, o);
+            }
           }
         }
         _ => {}
       }
-      if (mine && n < limit) {
-        stated += "    " + p.gate_str(f.fact) + "\t" + p.where_str(f.where) + "\n";
-        n += 1;
+      if (named) {
+        mine.append(Placed(g, p.facts[g]));
       }
+    }
+    sort_by(inout mine, placed_less);
+    var stated = "";
+    for i in 0 .. min(limit, len(mine)) {
+      stated += "    " + p.gate_str(mine[i].fact) + "\t" + p.where_str(mine[i].where) + "\n";
     }
     out += "  stated\n" + stated;
     // follows: in each tree, what holds it that no fact states, then what its marks say of what holds their objects
@@ -383,12 +391,12 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> {
 
 // What depends on `name`, up to `hops` away: what lies in it (in the space, hop 0), then what names it or those in a fact,
 // then what names those, and so on: each with the hop it was reached at and the fact that reached it.
-def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
+def impact_text(p: Program, compiled: Bytes, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let run = expand(p, focus_of(p, Schema.read(), ids));
+  let run = try question_run(p, compiled, ids);
   var pointing: Map<Int, List<Gate>> = map();
   for g in keys(p.facts) {
     match (g.o) {
@@ -509,13 +517,14 @@ const LIFETIME: Int = 125;
 // What the program's facts say against each other: a fact stated and denied; a denial of what follows in the space; two
 // figures or two dates for one thing (one date written to two precisions agrees; dates a lifetime apart are listed as such); an individual placed in two places that lie apart; names on a cycle (each lies in
 // another that lies in it), which the space refuses to place.
-def findings_text(p: Program, limit: Int) -> String with actor_io {
+def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, String> with actor_io {
   let sc = Schema.read();
   var lines: List<String> = [];
   var seeds: List<Int> = [];
   var located: Map<Int, List<Int>> = map();   // an individual, and where an exclusive tree's relation places it, by tree and name
   var figures: Map<String, Gate> = map();
-  for f in p.in_text_order() {
+  let ordered = p.in_text_order();   // sorted once, read twice
+  for f in ordered {
     let g = f.fact;
     if (g.hedged) {
       continue;
@@ -577,9 +586,9 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
       }
     }
   }
-  let run = expand(p, focus_of(p, sc, seeds));
+  let run = try question_run(p, compiled, seeds);
   // denials of what the space places
-  for f in p.in_text_order() {
+  for f in ordered {
     let g = f.fact;
     if (!g.neg || g.hedged) {
       continue;
@@ -629,7 +638,7 @@ def findings_text(p: Program, limit: Int) -> String with actor_io {
   if (len(lines) > limit) {
     out += "... " + str(len(lines) - limit) + " more\n";
   }
-  return out;
+  return Ok(out);
 }
 
 // ---------------------------------------------------------------- the space
@@ -650,7 +659,7 @@ def field_str(s: String) -> String {
 // Then the search graph the space keeps over the spheres, a line for each sphere and layer it has links on:
 //   links <number> <layer> <numbers>
 // and last: `spheres <placed> <given>` and `layers <the space's layers>`.
-def space_text(p: Program, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
+def space_text(p: Program, compiled: Bytes, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
   let sc = Schema.read();
   var focus: Map<Int, Bool> = map();
   if (name != "") {
@@ -660,7 +669,12 @@ def space_text(p: Program, name: String, most: Int) -> Result<String, String> wi
     }
     focus = focus_of(p, sc, ids);
   }
-  let run = expand(p, focus);
+  // every name: the stored space, when the file holds one; for a name, the names a question about it needs, expanded
+  var stored: Option<Run> = None;
+  if (name == "") {
+    stored = try stored_run(p, compiled);
+  }
+  let run = match (stored) { Some(r) => r, None => expand(p, focus), };
   var number: Map<String, Int> = map();
   var placed = 0;
   for g in run.trees {

@@ -209,7 +209,7 @@ def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagge
 
 // ---------------------------------------------------------------- reading sources
 
-def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io {
+def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   var o = Options.standard();
   var commit_bytes = 64 << 20;
   var inputs: List<String> = [];
@@ -273,7 +273,7 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io {
 
 // ---------------------------------------------------------------- branches
 
-def merge_into(c: Cli, other: Program) -> Result<Unit, String> with io {
+def merge_into(c: Cli, other: Program) -> Result<Unit, String> with io, actor_io {
   var p = Program.empty();
   let previous = try c.store.load_into(inout p);
   p.merge(other);
@@ -358,14 +358,14 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   } else if (cmd == "findings") {
     let l = try c.loaded();
     let n = match (len(a) > 0) { true => try number(a[0], "findings"), false => 50, };
-    print(findings_text(l.program, n));
+    print(try findings_text(l.program, l.compiled, n));
   } else if (cmd == "ask") {
     let f = try flag_number(a, "--limit", 20);
     if (len(f.rest) != 1) {
       return Err("ask NAME [--limit N]");
     }
     let l = try c.loaded();
-    print(try ask_text(l.program, f.rest[0], f.value));
+    print(try ask_text(l.program, l.compiled, f.rest[0], f.value));
   } else if (cmd == "path") {
     if (len(a) != 2) {
       return Err("path A B");
@@ -379,7 +379,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     }
     let hops = match (len(f.rest) == 2) { true => try number(f.rest[1], "HOPS"), false => 2, };
     let l = try c.loaded();
-    print(try impact_text(l.program, f.rest[0], hops, f.value));
+    print(try impact_text(l.program, l.compiled, f.rest[0], hops, f.value));
   } else if (cmd == "space") {
     let f = try flag_number(a, "--limit", 200);
     if (len(f.rest) > 1) {
@@ -387,7 +387,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     }
     let name = match (len(f.rest) == 1) { true => f.rest[0], false => "", };
     let l = try c.loaded();
-    print(try space_text(l.program, name, f.value));
+    print(try space_text(l.program, l.compiled, name, f.value));
   } else if (cmd == "branches") {
     for b in try branches(c.store.repo) {
       print(match (b == c.store.branch) { true => "* ", false => "  ", } + b);

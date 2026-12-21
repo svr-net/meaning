@@ -893,20 +893,6 @@ def Geometry.fit(inout g: Geometry, asks: List<Ask>) with actor_io {
   }
 }
 
-// The space emptied of a geometry's spheres, its world too, so that the next run starts from nothing.
-def Geometry.clear(g: Geometry) with actor_io {
-  var at = 0;
-  while (at < len(g.slots)) {
-    var names: List<String> = [];
-    for i in at .. min(len(g.slots), at + BATCH) {
-      names.append(g.slots[i].name);
-    }
-    remove_all(Meaning, names);
-    at += BATCH;
-  }
-  compact(Meaning);
-}
-
 // ---------------------------------------------------------------- reading the space
 
 // What holds `node`: the names whose spheres hold its sphere, as `over` walks the space's links up, and the holders it
@@ -1064,8 +1050,8 @@ def Run.tree(r: Run, t: Int) -> Geometry {
   return r.trees[t - 1];
 }
 
+// The space put back as declared (`renew`): empty, its labels and its random state as at the start, so that the next run
+// places its spheres as a fresh program would, and the same program always expands to the same space.
 def Run.clear(r: Run) with actor_io {
-  for g in r.trees {
-    g.clear();
-  }
+  renew(Meaning);
 }

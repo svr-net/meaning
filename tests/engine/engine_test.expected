@@ -74,4 +74,20 @@ ok space: a name that holds nothing lies in the sphere of what holds it
 ok space: the search graph's layers, and every sphere given
 ok space: at most as many spheres as asked
 ok space: a name not in the program
+ok compiled: the file holds its space in a G record before its digest
+ok compiled: the file gives back its compiled space
+ok compiled: the same program compiles to the same bytes
+ok compiled: ask Marie Curie walks the stored space to the same answer
+ok compiled: ask Poland walks the stored space to the same answer
+ok compiled: ask Warsaw walks the stored space to the same answer
+ok compiled: ask shark walks the stored space to the same answer
+ok compiled: ask Springfield walks the stored space to the same answer
+ok compiled: impact walks the stored space to the same answer
+ok compiled: findings walk the stored space to the same answer
+ok compiled: the whole space drawn is the stored one
+ok compiled: a question leaves the space empty for the next
+ok compiled: another form is expanded again
+ok compiled: a space that does not fit the program is an error
+ok compiled: a file of format 2 reads, with no compiled space
+ok compiled: a G record in a file of format 2 is refused
 done

@@ -5,6 +5,7 @@
 import "std:hash";
 import "program.conforma";
 import "file.conforma";
+import "compiled.conforma";
 
 struct Store {
   repo: String,
@@ -117,14 +118,19 @@ def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io
   }
 }
 
-// A new version of the branch: every fact of the program, after the version whose digest is `previous`, signed when the
-// store has a key, written whole; what is given back is the file.
-def Store.commit(s: Store, inout p: Program, previous: Bytes) -> Result<Bytes, String> with io {
+// A new version of the branch: every fact of the program, after the version whose digest is `previous`, compiled (the
+// space its facts expand to, stored with them: compiled.conforma), signed when the store has a key, written whole; what is
+// given back is the file. `p` becomes the program the file decodes to, its names numbered as the file numbers them: the
+// compiled space names them by those numbers.
+def Store.commit(s: Store, inout p: Program, previous: Bytes) -> Result<Bytes, String> with io, actor_io {
   if (!is_dir(s.repo)) {
     try make_dir(s.repo);
   }
   p.previous = previous;
-  var file = encode(p);
+  let body = encode_body(p);
+  p = Program.empty();
+  let d = try decode_into(sealed(body, []), inout p);
+  var file = sealed(body, compile(p));
   if (len(s.key) > 0) {
     file = signed(file, s.key);
   }
@@ -134,7 +140,7 @@ def Store.commit(s: Store, inout p: Program, previous: Bytes) -> Result<Bytes, S
 
 // The digest of a file as written (its E record): what the next version names.
 def file_digest(file: Bytes) -> Bytes {
-  match (records(file)) {
+  match (scan_records(file, false)) {
     Ok(rs) => {
       for r in rs {
         if (r.kind == "E") {

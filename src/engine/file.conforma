@@ -2,7 +2,7 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 2; files of format 1 are read too), then the records
+//   file      "CFMEANING", the format (one byte: 3; files of formats 1 and 2 are read too), then the records
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
 //             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts and sources follow,
@@ -18,6 +18,11 @@
 //             subjects and the offsets are byte planes (format 1: varints, as `pack` writes a list of Int): the count, the
 //             width w (the bytes of the column's largest number), then w planes of one byte per number, the lowest byte
 //             first, so that DEFLATE sees each byte place of the numbers apart
+//   'G'       (format 3, when the program was compiled as it was written) deflate(pack(Compiled)): the program compiled - its
+//             facts expanded into the space `Meaning` (expand.conforma), the space as Conforma saves it into bytes
+//             (`save_bytes`) and the geometry the engine keeps beside it (compiled.conforma) - so that a question loads the
+//             space and walks it rather than building it. It names the names by their number in this file. It is what
+//             the facts above compile to, not a fact: a reader that cannot use it still has every fact
 //   'E'       the SHA-256 of every byte before this record: the version's digest
 //   'K'       (when the version is signed) the signer's Ed25519 public key (32 bytes) and its signature of the digest (64)
 //
@@ -37,7 +42,7 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 2;
+const FORMAT = 3;
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
 
 struct Head {
@@ -329,6 +334,11 @@ def row_of(g: Gate, w: Where, renum: List<Int>) -> Row {
 // The bytes of a program as a file, holding every fact and name it has, its offsets as precise as the program's (stored
 // >> p.grain).
 def encode(p: Program) -> Bytes {
+  return sealed(encode_body(p), []);
+}
+
+// The file of a program up to its compiled space and its digest: the magic word, the format, H, S, N and F.
+def encode_body(p: Program) -> Bytes {
   let grain = p.grain;
   // the names the file holds, in the order of their bytes: a name's number in the file is its place there
   var named: List<NameAt> = [];
@@ -417,6 +427,16 @@ def encode(p: Program) -> Bytes {
   put_record(inout out, "S", squeezed(pack(p.sources)));
   put_record(inout out, "N", squeezed(pack_names(nc)));
   put_record(inout out, "F", squeezed(pack_facts(fc)));
+  return out;
+}
+
+// A file from its body (encode_body): then its compiled space, when `compiled` holds one (a G record's payload), and its
+// digest.
+def sealed(body: Bytes, compiled: Bytes) -> Bytes {
+  var out = body;
+  if (len(compiled) > 0) {
+    put_record(inout out, "G", compiled);
+  }
   let digest = hash.sha256(out);
   put_record(inout out, "E", digest);
   return out;
@@ -627,6 +647,13 @@ struct Record {
 
 // The records of a file, each checked against its CRC-32, after its header.
 def records(data: Bytes) -> Result<List<Record>, String> {
+  return scan_records(data, true);
+}
+
+// The records of a file; with `every` false, the CRC-32 of the records only the digest record E and the signature K are
+// checked: what comes before E is checked by its SHA-256 (decode_into), and their CRC-32s are read when it does not match,
+// to name the record that was damaged.
+def scan_records(data: Bytes, every: Bool) -> Result<List<Record>, String> {
   let head = bytes(MAGIC);
   if (len(data) < len(head) + 1 || slice(data, 0, len(head)) != head) {
     return Err("not a meaning program (no CFMEANING header)");
@@ -647,10 +674,12 @@ def records(data: Bytes) -> Result<List<Record>, String> {
     }
     let payload = slice(data, c.at, c.at + n);
     c.at += n;
-    var crc = hash.crc32_more(0, slice(data, start, c.at));
-    let stored = u32(data[c.at]) | (u32(data[c.at + 1]) << 8) | (u32(data[c.at + 2]) << 16) | (u32(data[c.at + 3]) << 24);
-    if (crc != stored) {
-      return Err("record " + kind + " at byte " + str(start) + " is damaged: its CRC-32 does not match");
+    if (every || kind == "E" || kind == "K") {
+      let crc = hash.crc32_more(0, slice(data, start, c.at));
+      let stored = u32(data[c.at]) | (u32(data[c.at + 1]) << 8) | (u32(data[c.at + 2]) << 16) | (u32(data[c.at + 3]) << 24);
+      if (crc != stored) {
+        return Err("record " + kind + " at byte " + str(start) + " is damaged: its CRC-32 does not match");
+      }
     }
     c.at += 4;
     out.append(Record(kind, start, payload));
@@ -669,19 +698,21 @@ def inflated(r: Record, data: Bytes) -> Result<Bytes, String> {
   }
 }
 
-// What a file holds: the program, the head it was written with, its digest and the public key of its signer (none when
-// it is not signed; a signature that does not hold is an error of the file).
+// What a file holds: the program, the head it was written with, its digest, the public key of its signer (none when
+// it is not signed; a signature that does not hold is an error of the file) and its compiled space (the G record's
+// payload, still deflated; none when the file holds none).
 struct Loaded {
   program: Program,
   head: Head,
   digest: Bytes,
   signer: Bytes,
+  compiled: Bytes,
 }
 
 def decode(data: Bytes) -> Result<Loaded, String> {
   var p = Program.empty();
   let d = try decode_into(data, inout p);
-  return Ok(Loaded(p, d.head, d.digest, d.signer));
+  return Ok(Loaded(p, d.head, d.digest, d.signer, d.compiled));
 }
 
 // What a file holds besides its program.
@@ -689,33 +720,62 @@ struct Decoded {
   head: Head,
   digest: Bytes,
   signer: Bytes,
+  compiled: Bytes,
 }
 
 // A file's program decoded into `p` (which it replaces), so that a caller that keeps the program holds it once.
 def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
-  let rs = try records(data);
-  let kinds = ["H", "S", "N", "F", "E", "K"];
-  if (len(rs) != 5 && len(rs) != 6) {
-    return Err("a program has 5 records (H, S, N, F, E), and a sixth (K) when signed; this file has " + str(len(rs)));
+  // Every record's CRC-32 is read only when something does not hold, so that what is reported is what a check of each record
+  // finds first: the SHA-256 of the file checks what comes before E at once.
+  var rs: List<Record> = [];
+  match (scan_records(data, false)) {
+    Ok(r) => {
+      rs = r;
+    }
+    Err(why) => {
+      try records(data);
+      return Err(why);
+    }
+  }
+  let format = int(data[len(bytes(MAGIC))]);
+  // H, S, N, F; then G when the program was compiled (format 3 on); then E; then K when signed
+  let compiled_at = 4;
+  let has_compiled = len(rs) > compiled_at && rs[compiled_at].kind == "G" && format >= 3;
+  var kinds = ["H", "S", "N", "F"];
+  if (has_compiled) {
+    kinds.append("G");
+  }
+  let e = len(kinds);
+  kinds.append("E");
+  kinds.append("K");
+  if (len(rs) != e + 1 && len(rs) != e + 2) {
+    try records(data);
+    return Err("a program has the records H, S, N, F, then G when it is compiled, then E, then K when signed; this file has " +
+               str(len(rs)) + " records");
   }
   for i in 0 .. len(rs) {
     if (rs[i].kind != kinds[i]) {
+      try records(data);
       return Err("record " + str(i + 1) + " is " + rs[i].kind + ", not " + kinds[i]);
     }
   }
-  let digest = rs[4].payload;
-  if (hash.sha256(slice(data, 0, rs[4].start)) != digest) {
+  let digest = rs[e].payload;
+  if (hash.sha256(slice(data, 0, rs[e].start)) != digest) {
+    try records(data);
     return Err("the digest does not match the file: it was changed after it was written");
   }
+  var compiled: Bytes = [];
+  if (has_compiled) {
+    compiled = rs[compiled_at].payload;
+  }
   var signer: Bytes = [];
-  if (len(rs) == 6) {
-    let k = rs[5].payload;
+  if (len(rs) == e + 2) {
+    let k = rs[e + 1].payload;
     if (len(k) != 96 || !sign.ed25519_verify(slice(k, 0, 32), digest, slice(k, 32, 96))) {
       return Err("the signature does not hold: the version is not the one its signer signed");
     }
     signer = slice(k, 0, 32);
   }
-  let format = int(data[len(bytes(MAGIC))]);
   var head = Head(0, 0, 0, 0, 0, 0, 0, 0, [], 0);
   if (format == 1) {
     let h: Head1 = try unpack(rs[0].payload);
@@ -874,5 +934,8 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   if (i != total || oi != len(fc.objs) || vi != len(fc.vals) || di != len(fc.years)) {
     return Err("the facts' columns hold more than the head counts");
   }
-  return Ok(Decoded(head, digest, signer));
+  if (merged) {  // the space names the names by their number in the file; only an older file, which has no space, merges
+    compiled = [];
+  }
+  return Ok(Decoded(head, digest, signer, compiled));
 }
