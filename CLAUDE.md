@@ -36,3 +36,13 @@ Working rules:
 - Every release passes the quality gate (`tests/quality`, the Dockerfile's `quality` target): CI deploys and releases only
   after it, and the release carries its report. A change that lowers a number in `tests/quality/baseline.txt` says which
   sentences got worse and why.
+
+The border with Conforma (agreed with the owner):
+- Meaning is a program written in Conforma (the `conforma/` submodule). Conforma owns the language, its runtime, compiling to native
+  code and WebAssembly, and spaces: spheres, the search graph, grade channels, how entries meet, fitting, saving and loading.
+  Meaning owns reading text into facts, names, sources and offsets, the `.meaning` file, branches and merges, what each relation
+  means, questions, findings and the quality gate.
+- What meaning needs from Conforma goes into Conforma only when a program that has nothing to do with meaning would use it too, and
+  Conforma can explain and test it without mentioning meaning. Otherwise it is written here, in Conforma.
+- Meaning pins a released Conforma version (a `vX.Y.Z` tag), never a branch or an unreleased commit, so that each is tested and
+  released on its own.
