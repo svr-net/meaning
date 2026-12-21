@@ -86,9 +86,9 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
   var out = "bytes      " + str(file_bytes) + "\n";
   out += "text       " + str(p.text_bytes) + " bytes read from " + str(len(p.sources)) + " sources in " + str(p.parts) + " parts\n";
   if (l.head.ratio > 0) {
-    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + ", never under " + str(FLOOR) + " bytes)\n";
+    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (held to 1/" + str(l.head.ratio) + " by a release before 4.6)\n";
   } else {
-    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (no budget: every fact read is kept)\n";
+    out += "ratio      " + ratio_str(p.text_bytes, file_bytes) + " (no limit: every fact read is kept)\n";
   }
   out += "facts      " + str(len(p.facts)) + " kept of " + str(p.read) + " read (" + str(p.let_go) + " let go)\n";
   out += "names      " + str(len(p.names)) + " (" + str(kinds) + " kinds, " + str(len(p.names) - kinds) + " individuals)\n";

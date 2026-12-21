@@ -45,7 +45,7 @@ def lines_of(p: Program) -> List<String> {
   return out;
 }
 
-// A text of many distinct facts, for the budget: `n` sentences.
+// A text of many distinct facts, for the file and the memory bound: `n` sentences.
 def dense(n: Int) -> String {
   var out = "";
   for i in 0 .. n {
@@ -201,11 +201,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("rows: facts", contains(lines_of(rp), "Warsaw located_in Poland") && contains(lines_of(rp), "poodle is_a dog"), str(lines_of(rp)));
 
   // ---- the file
-  let f = encode(p, 1000);
+  let f = encode(p);
   match (decode(f)) {
     Ok(l) => {
       check("file round trip", lines_of(l.program) == ls && l.program.sources == p.sources && len(l.program.names) == len(p.names), "differs");
-      check("file is deterministic", encode(l.program, 1000) == f, "re-encoded bytes differ");
+      check("file is deterministic", encode(l.program) == f, "re-encoded bytes differ");
       check("file has no signer", len(l.signer) == 0, "signed");
     }
     Err(e) => {
@@ -233,7 +233,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     Ok(l) => {
       check("a file of format 1 is still read", old[len(bytes(MAGIC))] == 1 && placed_lines(l.program) == placed_lines(p) && l.program.grain == 0,
             "differs");
-      check("a file of format 1 is written again as format 2", encode(l.program, 1000) == f, "differs");
+      check("a file of format 1 is written again as format 2", encode(l.program) == f, "differs");
     }
     Err(e) => {
       check("a file of format 1 is still read", false, e);
@@ -292,33 +292,27 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("a column of byte planes: the count, the width, the low bytes, then the high", planes == [u8(4), u8(2), u8(1), u8(2), u8(3), u8(2), u8(0), u8(0), u8(0), u8(1)],
         str(planes));
 
-  // ---- the budget: a thousandth of the text, never under 4 KiB
+  // ---- no limit on the file: every fact read is kept, its offsets to the byte
   let big = dense(30000);
   let bp = try read_text(big, o);
-  let fitted = fit(bp, 1000, 0);
-  let budget = max(4096, len(bytes(big)) / 1000);
-  check("the file holds to 1/1000 of its text", len(fitted.file) <= budget, str(len(fitted.file)) + " > " + str(budget));
-  check("facts past the budget are let go", fitted.keep >= 0 && fitted.keep < len(bp.facts), str(fitted.keep));
-  let kept = bp.keeping(fitted.order, fitted.keep);
-  match (decode(fitted.file)) {
+  let whole = encode(bp);
+  match (decode(whole)) {
     Ok(l) => {
-      check("the file holds the facts kept", len(l.program.facts) == fitted.keep && lines_of(l.program) == lines_of(kept), "differs");
-      check("let go is counted", l.program.let_go == len(bp.facts) - fitted.keep, str(l.program.let_go));
+      check("no limit: the file holds every fact read",
+            len(l.program.facts) == len(bp.facts) && lines_of(l.program) == lines_of(bp) && l.program.let_go == 0 && l.head.ratio == 0,
+            str(len(l.program.facts)) + " of " + str(len(bp.facts)) + ", " + str(l.program.let_go) + " let go");
+      check("no limit: offsets to the byte", l.head.grain == 0 && l.program.grain == 0, str(l.head.grain));
     }
     Err(e) => {
-      check("the file holds the facts kept", false, e);
+      check("no limit: the file holds every fact read", false, e);
     }
   }
-  check("the file of the facts kept is made without their program", fitted.file == encode_kept(kept, [], -1, 1000, fitted.grain), "differs");
-  let whole = fit(bp, 1, 0);
-  check("a budget that holds every fact keeps every fact", whole.keep < 0, str(whole.keep));
-  let free = fit(bp, 0, 0);
-  check("no budget: every fact kept, offsets to the byte", free.keep < 0 && free.grain == 0 && free.file == encode(bp, 0), str(free.keep));
 
-  // ---- the grain: offsets made coarser before a fact is let go
-  check("every fact fits: offsets to the byte", whole.grain == 0, str(whole.grain));
-  check("facts let go: offsets to the 4 KiB window first", fitted.grain == 12, str(fitted.grain));
-  match (decode(fitted.file)) {
+  // ---- a file whose offsets are windows (as releases before 4.6 wrote under a size limit) is still read
+  var coarse_p = bp;
+  coarse_p.grain = 12;
+  let coarse_file = encode(coarse_p);
+  match (decode(coarse_file)) {
     Ok(l) => {
       var exact: Map<String, Int> = map();
       for g in keys(bp.facts) {
@@ -329,8 +323,9 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         let at = l.program.facts[g].at;
         windows = windows && at % 4096 == 0 && at == (exact[l.program.gate_str(g)] >> 12) << 12;
       }
-      check("an offset of a coarse file is its window's first byte", windows && l.program.grain == 12 && l.head.grain == 12, "differs");
-      check("a program read from a coarse file is written as coarse", encode(l.program, 1000) == fitted.file, "differs");
+      check("an offset of a coarse file is its window's first byte",
+            windows && l.program.grain == 12 && l.head.grain == 12 && len(l.program.facts) == len(bp.facts), "differs");
+      check("a program read from a coarse file is written as coarse", encode(l.program) == coarse_file, "differs");
       let some = keys(l.program.facts)[0];
       let w = l.program.facts[some];
       check("where a fact was read, in a coarse file: its window",
@@ -341,21 +336,12 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
       check("an offset of a coarse file is its window's first byte", false, e);
     }
   }
-  // a budget between the bytes of every fact at grain 0 and at grain 12: every fact kept, with the least grain that fits
-  let b0 = len(encode_kept(bp, [], -1, 1000, 0));
-  let b12 = len(encode_kept(bp, [], -1, 1000, 12));
-  let between = bp.text_bytes / ((b0 + b12) / 2);
-  let mid = fit(bp, between, 0);
-  let fits = budget_of(bp.text_bytes, between);
-  check("every fact kept with the least grain that fits them",
-        mid.keep < 0 && mid.grain > 0 && mid.grain < 12 && len(mid.file) <= fits && len(encode_kept(bp, [], -1, between, mid.grain - 1)) > fits,
-        str(mid.keep) + " kept, grain " + str(mid.grain) + ", " + str(b0) + " and " + str(b12) + " bytes at grains 0 and 12");
   var merged = Program.empty();
-  var coarse_p = bp;
-  coarse_p.grain = 7;
-  merged.merge(coarse_p);
+  var grain7 = bp;
+  grain7.grain = 7;
+  merged.merge(grain7);
   check("a program merged with a coarser one takes its grain", merged.grain == 7, str(merged.grain));
-  check("bytes per fact", len(whole.file) * 10 < len(bp.facts) * 80, str(len(whole.file)) + " bytes for " + str(len(bp.facts)) + " facts");
+  check("bytes per fact", len(whole) * 10 < len(bp.facts) * 80, str(len(whole)) + " bytes for " + str(len(bp.facts)) + " facts");
 
   // ---- the memory bound and the order facts are kept in
   var bounded = o;
@@ -363,12 +349,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let bb = try read_text(big, bounded);
   check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
   let all = try read_text(big, o);
-  var budgeted = o;
-  budgeted.ratio = 1000;
-  check("no budget by default: memory holds track_max facts; with a budget, the facts held follow it",
-        all.let_go == 0 && o.ratio == 0 && o.held(0) == o.track_max && o.held(1 << 50) == o.track_max && budgeted.held(0) == 131072 &&
-        budgeted.held(10737418240) == 10737418240 / 1000 / 8 && budgeted.held(1 << 50) == o.track_max,
-        str(all.let_go) + " let go, " + str(budgeted.held(10737418240)) + " held for 10 GiB with a budget");
+  check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 8388608,
+        str(all.let_go) + " let go");
   let costs = try read_text("Smoking causes cancer. Smoking causes asthma. A cancer is a disease. A zebra is a horse.", o);
   var ranked: List<String> = [];
   for g in costs.ranked() {

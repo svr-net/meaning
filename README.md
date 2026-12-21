@@ -2,8 +2,8 @@
 
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
-sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no
-budget is enforced: 10 GiB of FineWeb-Edu gives a program of 1/668.7 of the text); running the program expands it into what
+sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
+is put on its size: 10 GiB of FineWeb-Edu gives a program of 1/668.7 of the text); running the program expands it into what
 follows from it, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.5.0, program format 2 (format 1 is still read), built with Conforma 0.13.0.
+Release 4.6.0, program format 2 (format 1 is still read), built with Conforma 0.13.0.
 
 ## How it works
 
@@ -22,19 +22,15 @@ Release 4.5.0, program format 2 (format 1 is still read), built with Conforma 0.
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (8,388,608
    by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
-   fixed order are kept. That cap is the only reason a fact is let go. With a budget (`--ratio N`), the facts held follow
-   it instead: as many as 1/N of the text read so far could hold, at 8 bytes a fact, never fewer than 131,072.
+   fixed order are kept. That cap is the only reason a fact is let go.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
    fact was first read. A fact read again is the fact already held: nothing is counted.
 4. **Write.** The file is Conforma's binary format: a header, then records of packed values, each framed by a kind, a length
    and a CRC-32; the names and facts are columns compressed with DEFLATE; a SHA-256 digest ends it, and an Ed25519 signature
-   when a key is given. It holds every fact read, each with the byte offset of its sentence: no budget is enforced, so that
-   meaning and reasoning have all the text said. A budget can be asked for (`--ratio N`: at most 1/N of the text, never under
-   4 KiB). Then the offsets are made coarser first: the file stores the 2^g-byte window a sentence starts in (its grain g,
-   the least that fits, at most 12: 4 KiB, about a page), since an offset's low bits are a fifth of a file DEFLATE cannot
-   shrink. Only when every fact does not fit even so are the facts that come first in the program's order kept, the rest
-   let go and counted. That order puts first the facts that add no name to the file (both their names are named by other
-   facts), so a budget goes to what is said about names rather than to names said once.
+   when a key is given. It holds every fact read, each with the byte offset of its sentence: no limit is put on its size,
+   and none can be asked for, so that meaning and reasoning have all the text said; the file is as small as those facts make
+   it. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
+   grain g, at most 12: 4 KiB); they are read, and written again with that grain.
 5. **Run.** Running a program places its names in a Conforma space of nested spheres
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
    code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
@@ -58,7 +54,7 @@ Release 4.5.0, program format 2 (format 1 is still read), built with Conforma 0.
 | Record | Holds |
 |---|---|
 | `CFMEANING`, format | the header |
-| `H` | the ratio held to (0: no budget); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
+| `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
 | `S` | each source: the SHA-1 of its text and its length |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `F` | the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
@@ -72,7 +68,7 @@ next; each version names the digest of the one it replaced.
 ## The executable
 
 ```
-meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] [--ratio N] COMMAND [ARGS]
+meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
   put [FILE|-]                one source into the branch
   ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
@@ -298,6 +294,12 @@ every one of the 83,283 lines of `impact water --limit 100000` and every one of 
 listed in the order of the spheres, so the lines come in another order, and the summary lines of `ask` (the first 20 of
 what a name is, lies in, holds and crosses) and the first 50 of `impact` show others of the same facts. 6,101 more of
 the holders (15.6%) are now carried by the space; the rest are followed by their stated edges, as before.
+
+Release 4.6.0: no limit on a program's size. The option that held a file to a size (`--ratio N`, at most 1/N of the text
+read) is gone, so no fact is ever let go to make a file smaller, and no offset is made coarser: a file holds every fact read,
+each with the byte offset of its sentence, and is as small as those facts make it (1/668.7 of the text at 10 GiB, as
+measured for 4.3: what is read and written is unchanged since). Memory's bound while reading (`--track-max`) is the only
+reason a fact is let go; at 10 GiB it let none go. A file an earlier release held to a size is still read.
 
 ## Build and test
 
