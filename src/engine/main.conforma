@@ -336,7 +336,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let cmd = c.rest[0];
   let a = slice(c.rest, 1, len(c.rest));
   if (cmd == "version") {
-    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", " + str(relation_count() - 1) + " relations");
+    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", " + str(relation_count() - 1) + " relations, math " + math_backend());
   } else if (cmd == "put") {
     if (len(a) > 1) {
       return Err("put takes one source: put [FILE|-] (ingest takes several)");

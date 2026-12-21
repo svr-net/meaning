@@ -13,6 +13,8 @@
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and puts the
 //   files back when the engine loads; null keeps them in memory only.
+//   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
+//   levels that are there); version() ends with the level that took them.
 const PIECE = 1 << 20;
 
 async function* pieces(source) {
@@ -82,7 +84,7 @@ function idb() {
 export async function loadMeaning(opts = {}) {
   const base = opts.base || './';
   const load = opts.loader || await loader(base, opts.suffix || '');
-  const m = await load(opts.moduleOptions || {});
+  const m = await load(opts.math ? { ...(opts.moduleOptions || {}), math: opts.math } : (opts.moduleOptions || {}));
   const persist = opts.persist === undefined ? (typeof indexedDB !== 'undefined' ? 'idb' : null) : opts.persist;
   const db = persist === 'idb' ? idb() : null;
   if (db) for (const [branch, data] of await db.all()) m.restore(branch, data);

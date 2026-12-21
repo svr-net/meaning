@@ -14,7 +14,29 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 4.8.0, program format 3"
+out=$("$M" version); has "version" "$out" "meaning 4.9.0, program format 3"; has "math: the CPU when the host chose none" "$out" "math cpu"
+# The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
+# levels that is there): the level is named, and the program file and the answers are the CPU's.
+"$M" --repo "$T/cpu" put tests/texts/world.txt > /dev/null
+for math in shared gpu qpu; do
+  out=$(CONFORMA_MATH=$math "$M" version); has "math $math: the level that ran" "$out" "math $math"
+  CONFORMA_MATH=$math "$M" --repo "$T/$math" put tests/texts/world.txt > /dev/null
+  if [ "$math" = qpu ]; then
+    # The QPU's circuit gives a dot product digits of its own (a few units of 2^-52 of the lengths' product), so the space
+    # stored with the program differs in its last digits: the facts are the CPU's, and the file, read on the CPU, answers
+    # as the CPU's does.
+    "$M" --repo "$T/cpu" facts > "$T/cpu.txt"; "$M" --repo "$T/qpu" facts > "$T/on.txt"
+    if cmp -s "$T/cpu.txt" "$T/on.txt"; then ok "math qpu: the facts are the CPU's"; else bad "math qpu: the facts differ from the CPU's"; fi
+    "$M" --repo "$T/cpu" ask dog > "$T/cpu.txt"; "$M" --repo "$T/qpu" ask dog > "$T/on.txt"
+    if cmp -s "$T/cpu.txt" "$T/on.txt"; then ok "math qpu: its file, read on the CPU, answers as the CPU's"; else bad "math qpu: its file, read on the CPU, answers otherwise"; fi
+  elif cmp -s "$T/cpu/main.meaning" "$T/$math/main.meaning"; then ok "math $math: the same program file"; else bad "math $math: the program file differs from the CPU's"; fi
+  for q in "ask poodle" "ask dog" "ask Poland" "path poodle animal" "findings"; do
+    # shellcheck disable=SC2086
+    CONFORMA_MATH=$math "$M" --repo "$T/$math" $q > "$T/on.txt" 2>&1; "$M" --repo "$T/cpu" $q > "$T/cpu.txt" 2>&1
+    if cmp -s "$T/cpu.txt" "$T/on.txt"; then ok "math $math: $q as on the CPU"; else bad "math $math: $q differs from the CPU's"; diff "$T/cpu.txt" "$T/on.txt" | head -5; fi
+  done
+done
+out=$(CONFORMA_MATH=nowhere "$M" version 2>&1); has "math: a backend that is not there is refused" "$out" "no math backend named \`nowhere\`"
 out=$("$M" --repo "$R" put tests/texts/world.txt); has "put" "$out" "wrote $R/main.meaning"
 sha=$(sha1sum tests/texts/world.txt | cut -c1-40)
 out=$("$M" --repo "$R" sources); has "provenance: the source is its SHA-1" "$out" "$sha"
