@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.8.0, program format 3 (formats 1 and 2 are still read), built with Conforma 0.14.0. Every release passes the quality
+Release 4.9.0, program format 3 (formats 1 and 2 are still read), built with Conforma 1.0.0. Every release passes the quality
 gate of `tests/quality` (below), and carries its report.
 
 ## How it works
@@ -59,6 +59,15 @@ gate of `tests/quality` (below), and carries its report.
    takes) is written without its space, and a question places only the part it names; so are the versions written on the
    way while a source is read. The page and `meaning serve` keep a program and its loaded space between questions (a
    pinned Conforma actor, `Held`): only the first question reads the file, and a question after it only walks the space.
+7. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
+   fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
+   `CONFORMA_MATH=gpu meaning ...` chooses it for the executable, and the page takes `?math=gpu` (`loadMeaning({ math })`);
+   without a choice, Conforma's compiled loops run on the CPU. `gpu` takes the host's GPU device, else a Vulkan GPU (in a
+   Conforma built with it), else the GPU simulated on the CPU; `qpu` takes the host's QPU device, else the QPU simulated on
+   the level `gpu` took. `version` ends with the level that ran (`math qpu simulated on the gpu simulated on the CPU`). Every
+   level of `gpu` gives the CPU's digits, so the program file and the answers are the CPU's, byte for byte. The QPU's
+   circuit gives a dot product digits of its own (a few units of 2^-52), so the space a program stores differs in its last
+   digits: its facts are the CPU's, and the tests check that its answers are too.
 
 ## The file
 
@@ -97,6 +106,8 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
 ```
 
 The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`), one `<branch>.meaning` per branch and nothing else.
+`CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
+those stops it.
 `--threads` is the threads parts are read on (default 8). `space` gives the space a question about NAME runs in (every name
 without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, depth, radius, top
 layer of the search graph, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
@@ -126,7 +137,8 @@ came before it. The page shows how much of a file it has read. A file named `.js
 `"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program and its stored space
 are loaded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps, and its search graph a band for each layer;
-clicking a sphere shows what holds it (`over`) and what it holds (`under`). It draws the example text when it loads.
+clicking a sphere shows what holds it (`over`) and what it holds (`under`). It draws the example text when it loads. `?math=gpu` (or `shared`, `qpu`) runs the engine's kernels on that math
+backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 

@@ -85,6 +85,7 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 <div><b>Keep</b><em>src/engine/program.conforma</em><p>A program holds names (each an individual or a kind), facts between them, and where each fact was first read: its source's SHA-1 and the offset of its sentence. A fact read again is the fact already held: nothing is counted.</p></div>
 <div><b>Write</b><em>src/engine/file.conforma</em><p>The file is Conforma's binary format: packed records, each with a CRC-32, the columns compressed with DEFLATE, a SHA-256 digest, and an Ed25519 signature when a key is given. Every fact read is kept, each with the byte offset of its sentence: no limit is put on a file's size, and none can be asked for, so a file is as small as its facts make it. Only memory's bound while reading lets a fact go.</p></div>
 <div><b>Run</b><em>src/engine/expand.conforma</em><p>Running a program places its names in a Conforma space of nested spheres on the 15-sphere: what holds something is a sphere inside the spheres of what holds it, and the space links each sphere to the smallest that hold it. What follows is walked along those links: <code>over</code> gives every kind a thing is and every place it lies in.</p></div>
+<div><b>Math</b><em>Conforma's fused kernels</em><p>Every vector, distance and fit is one of Conforma's fused kernels, a description each math backend reads alike; the host injects the backend. This page takes <code>?math=gpu</code>, <code>shared</code> or <code>qpu</code> (the executable, <code>CONFORMA_MATH</code>): <code>gpu</code> falls back to the GPU simulated on the CPU, and <code>qpu</code> to the QPU simulated on that. The version at the foot names the level that ran.</p></div>
 </div>
 </div></section>
 
@@ -181,7 +182,7 @@ const busy = async (what, fn) => {
   try { await fn(); } catch (e) { show(String(e.message || e), 'error'); } finally { $('status').textContent = ''; }
 };
 const V = BUILD_ID === 'dev' ? '' : '?v=' + BUILD_ID;
-const meaning = await loadMeaning({ suffix: V });
+const meaning = await loadMeaning({ suffix: V, math: new URLSearchParams(location.search).get('math') || undefined });
 const v = meaning.version();
 $('version').textContent = v.split(',')[0].replace('meaning ', '');
 $('version-foot').textContent = v.replace('meaning ', '');

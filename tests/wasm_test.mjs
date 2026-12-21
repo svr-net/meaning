@@ -10,9 +10,10 @@ const dir = resolve(process.argv[2] || 'build/wasm') + '/';
 let failed = 0;
 const check = (what, ok, why = '') => { console.log((ok ? 'ok ' : 'FAIL ') + what + (ok ? '' : ': ' + why)); if (!ok) failed = 1; };
 const has = (what, text, part) => check(what, text.includes(part), JSON.stringify(text));
+let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', meaning.version(), 'meaning 4.8.0');
+has('version', meaning.version(), 'meaning 4.9.0');
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
 // in pieces of 100 bytes, as a stream would come
@@ -43,7 +44,28 @@ has('impact', meaning.impact('main', 'Poland'), 'Warsaw');
 has('findings', meaning.findings('main'), 'placed apart');
 has('info', meaning.info('main'), 'facts      ');
 has('verify', meaning.verify('main'), 'ok: ');
-let threw = '';
+
+// The engine's kernels on the math backend the host chose (Conforma's chains, each taking the first of its levels that is
+// there): the level is named, and the program file and the answers are the CPU's. The QPU's circuit gives a dot product
+// digits of its own, so the space it stores differs in its last digits: its facts and its answers are the CPU's.
+const levels = { shared: 'shared', gpu: 'gpu simulated on the CPU', qpu: 'qpu simulated on the gpu simulated on the CPU' };
+has('math: the CPU when the host chose none', meaning.version(), 'math cpu');
+for (const [math, level] of Object.entries(levels)) {
+  const on = await loadMeaning({ base: dir, persist: null, math });
+  has('math ' + math + ': the level that ran', on.version(), 'math ' + level);
+  await on.put('main', world);
+  if (math === 'qpu') check('math qpu: the facts are the CPU\'s', on.facts('main', 100000) === meaning.facts('main', 100000));
+  else check('math ' + math + ': the same program file', Buffer.compare(Buffer.from(on.exportProgram('main')), Buffer.from(meaning.exportProgram('main'))) === 0);
+  for (const name of ['Marie Curie', 'poodle', 'Poland', 'dog']) {
+    const answer = on.ask('main', name, 100);
+    check('math ' + math + ': ask ' + name + ' as on the CPU', answer === meaning.ask('main', name, 100), answer);
+  }
+  check('math ' + math + ': findings as on the CPU', on.findings('main', 1000) === meaning.findings('main', 1000), on.findings('main', 1000));
+}
+threw = '';
+try { await loadMeaning({ base: dir, persist: null, math: 'nowhere' }); } catch (e) { threw = e.message; }
+has('math: a backend that is not there is refused', threw, 'no math backend named `nowhere`');
+threw = '';
 try { meaning.ask('main', 'Atlantis'); } catch (e) { threw = e.message; }
 has('an unknown name throws', threw, 'no name Atlantis');
 
