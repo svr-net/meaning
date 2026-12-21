@@ -1,0 +1,117 @@
+// A program compiled: its facts expanded into the space `Meaning` once, as the program is written, and stored in its file
+// (the G record), so that a question loads the space and walks it instead of building it ("THE PROGRAM MUST BE
+// PRE-COMPILED AND STORED, SO IT IS JUST LOAD AND RUN."). What is stored is where the spheres lie (the space as Conforma
+// saves it into bytes, `save_bytes`) and the geometry the engine keeps beside the space (expand.conforma: the trees, the
+// slots, the holders a name lies in by the stated edge alone). No fact that follows from the stated ones is stored: a
+// question still reads what follows off the space.
+//
+// The stored space names the names by their numbers in the file, so it is compiled from the program a reader decodes
+// (Store.commit). It holds the form of the expansion that made it (FORM): a file compiled by a release that expands
+// another way is expanded again, from its facts, as files without a G record are.
+
+import "std:deflate" as deflate;
+import "program.conforma";
+import "file.conforma";
+import "expand.conforma";
+
+// The form of the expansion a stored space holds. A release whose expansion gives other spheres or another geometry (the
+// trees of the schema, how spheres are placed, what Geometry keeps) makes it one more.
+const FORM = 1;
+
+struct Compiled {
+  form: Int,
+  trees: List<Geometry>,  // every tree placed, the first tree first, as `expand` gives them
+  saved: Bytes,           // the space `Meaning` holding them, from `save_bytes`
+}
+
+// The program compiled, as a G record's payload: every name expanded (an empty focus), the space saved, and the space
+// emptied again. `p` is numbered as its file numbers it.
+def compile(p: Program) -> Bytes with actor_io {
+  let run = expand(p, map());
+  let saved = save_bytes(Meaning);
+  run.clear();
+  return squeezed(pack(Compiled(FORM, run.trees, saved)));
+}
+
+// The run a stored space gives: its space loaded into `Meaning` (which is empty between questions) and its geometry.
+// None when there is no stored space or it holds another form; an error when it does not fit the program.
+def stored_run(p: Program, compiled: Bytes) -> Result<Option<Run>, String> with actor_io {
+  if (len(compiled) == 0) {
+    return Ok(None);
+  }
+  var data: Bytes = [];
+  match (deflate.inflate(compiled, 1100 * len(compiled) + 4096)) {
+    Ok(b) => {
+      data = b;
+    }
+    Err(e) => {
+      return Err("the compiled space: " + e);
+    }
+  }
+  let c: Compiled = try unpack(data);
+  data = [];
+  let s = Schema.read();
+  if (c.form != FORM || len(c.trees) != s.count()) {
+    return Ok(None);
+  }
+  let names = len(p.names);
+  for g in c.trees {
+    for slot in g.slots {
+      if (slot.node >= names || slot.node < -2) {
+        return Err("the compiled space names a name the program does not have");
+      }
+    }
+    for n in keys(g.tree.parents) {
+      if (n < 0 || n >= names) {
+        return Err("the compiled space names a name the program does not have");
+      }
+    }
+  }
+  match (load_bytes(Meaning, c.saved)) {
+    Ok(_) => {}
+    Err(e) => {
+      return Err("the compiled space: " + e);
+    }
+  }
+  return Ok(Some(Run(s, c.trees)));
+}
+
+// How a question gets its run: one kept loaded between questions (Held), the program's stored space, or, when its file holds
+// none, the part of the program the question names, expanded for it.
+struct Expanded {
+  kept: Option<Run>,   // a run kept loaded: used as it is, and left loaded after the question
+  compiled: Bytes,     // the program's stored space (its G record); empty when the file holds none
+}
+
+// A run made for one question, from a file's stored space (or from its facts when it holds none), and cleared after it.
+def Expanded.of(compiled: Bytes) -> Expanded {
+  return Expanded(None, compiled);
+}
+
+// The run a question about `seeds` walks: the run kept, else the stored space, else the program expanded around the seeds
+// (focus_of; every name when there are none).
+def question_run(p: Program, x: Expanded, seeds: List<Int>) -> Result<Run, String> with actor_io {
+  match (x.kept) {
+    Some(r) => {
+      return Ok(r);
+    }
+    None => {}
+  }
+  match (try stored_run(p, x.compiled)) {
+    Some(r) => {
+      return Ok(r);
+    }
+    None => {}
+  }
+  return Ok(expand(p, focus_of(p, Schema.read(), seeds)));
+}
+
+// The run a question walked, put away: cleared when it was made for the question, left loaded when it is kept.
+def Expanded.done(x: Expanded, run: Run) with actor_io {
+  match (x.kept) {
+    Some(_) => {}
+    None => {
+      run.clear();
+    }
+  }
+}

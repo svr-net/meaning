@@ -14,7 +14,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 4.7.0, program format 2"
+out=$("$M" version); has "version" "$out" "meaning 4.8.0, program format 3"
 out=$("$M" --repo "$R" put tests/texts/world.txt); has "put" "$out" "wrote $R/main.meaning"
 sha=$(sha1sum tests/texts/world.txt | cut -c1-40)
 out=$("$M" --repo "$R" sources); has "provenance: the source is its SHA-1" "$out" "$sha"
@@ -31,6 +31,32 @@ has "findings: denied" "$out" "denied, yet follows	shark not is_a mammal"
 out=$("$M" --repo "$R" entities 3); has "entities" "$out" "	"
 out=$("$M" --repo "$R" verify); has "verify" "$out" "ok: "
 if "$M" --repo "$R" ask Atlantis > /dev/null 2>&1; then bad "an unknown name is an error"; else ok "an unknown name is an error"; fi
+
+# serve: the program read once, then each question of the standard input answered, as the command alone answers it,
+# each answer ended by a line ".", and read while the input is still open
+printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tPoland\nask\tAtlantis\nask\tMarie Curie\n' \
+  | "$M" --repo "$R" serve > "$T/served.txt" 2>&1
+awk -v dir="$T" 'BEGIN { n = 1; f = dir "/answer.1" } /^\.$/ { close(f); n++; f = dir "/answer." n; next } { print > f }' "$T/served.txt"
+same() { if [ "$2" = "$(cat "$T/answer.$1")" ]; then ok "serve: $3"; else bad "serve: $3:"; sed 's/^/    /' "$T/answer.$1"; fi; }
+same 1 "$("$M" --repo "$R" ask "Marie Curie")" "ask answers as the command does"
+same 2 "$("$M" --repo "$R" ask poodle --limit 5)" "ask with a limit"
+same 3 "$("$M" --repo "$R" impact Poland)" "impact"
+same 4 "$("$M" --repo "$R" path "Marie Curie" Europe)" "path"
+same 5 "$("$M" --repo "$R" findings)" "findings"
+same 6 "$("$M" --repo "$R" space)" "the whole space"
+same 7 "$("$M" --repo "$R" space Poland)" "a name's space"
+has "serve: an unknown name is an error, and serving goes on" "$(cat "$T/answer.8")" "error: "
+same 9 "$("$M" --repo "$R" ask "Marie Curie")" "the next question after an error"
+mkfifo "$T/questions"
+"$M" --repo "$R" serve < "$T/questions" > "$T/live.txt" 2>&1 &
+serving=$!
+exec 3> "$T/questions"
+printf 'ask\tpoodle\n' >&3
+waited=0
+until grep -qxF "." "$T/live.txt" 2> /dev/null || [ "$waited" -ge 300 ]; do sleep 0.1; waited=$((waited + 1)); done
+has "serve: an answer is out while the input is still open" "$(cat "$T/live.txt")" "is         dog"
+exec 3>&-
+wait "$serving"
 
 # a second source: a new version that names the first
 d1=$("$M" --repo "$R" info | sed -n 's/^digest *//p')

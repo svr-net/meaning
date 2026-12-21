@@ -16,6 +16,7 @@ import "ingest.conforma";
 import "expand.conforma";
 import "query.conforma";
 import "store.conforma";
+import "held.conforma";
 
 // A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s in WebAssembly:
 // an answer may take 300 s.
@@ -42,7 +43,7 @@ struct Pending {
 
 def store_of(branch: String) -> Store {
   assert(valid_branch(branch), "not a branch name: " + branch);
-  return Store(REPO, branch, []);
+  return Store(REPO, branch, [], PAGE_HELD);
 }
 
 def loaded(branch: String) -> Loaded with io {
@@ -169,7 +170,7 @@ def feed_reading(data: Bytes) -> Result<Unit, String> with io {
   return write_all(STATE, pack(p));
 }
 
-def end_reading() -> Result<String, String> with io {
+def end_reading() -> Result<String, String> with io, actor_io {
   var p = try load_pending();
   try remove_file(STATE);
   let o = p.options;
@@ -183,6 +184,7 @@ def end_reading() -> Result<String, String> with io {
   try remove_file(LOG);
   try remove_file(PROG);
   let src = try p.reading.finish(inout prog, o);
+  forget_held();
   let file = try store_of(p.branch).commit(inout prog, p.previous);
   return Ok("read " + str(src.bytes) + " bytes, " + str(prog.read - p.read_before) + " facts read, sha1 " + hex(src.sha1) + "; wrote " +
             str(len(file)) + " bytes, " + str(len(prog.facts)) + " facts, " + str(len(prog.names)) + " names");
@@ -206,7 +208,7 @@ export def reading_feed(data: Bytes) -> Bool with io {
 }
 
 // The source read to its end and added to the branch: a new version. What was read and written, one line.
-export def reading_end() -> String with io {
+export def reading_end() -> String with io, actor_io {
   return ok_or_fail(end_reading());
 }
 
@@ -241,25 +243,27 @@ export def entities(branch: String, most: Int) -> String with io {
   return entities_text(loaded(branch).program, most);
 }
 
+// The questions: answered by Held, which keeps a branch's program decoded and its stored space loaded from one question to
+// the next for as long as the branch's file stays as it is (held.conforma).
 export def findings(branch: String, limit: Int) -> String with io, actor_io {
-  return findings_text(loaded(branch).program, limit);
+  return ok_or_fail(await Held("main") ? Findings(branch_path(REPO, branch), limit));
 }
 
 export def ask(branch: String, name: String, limit: Int) -> String with io, actor_io {
-  return ok_or_fail(ask_text(loaded(branch).program, name, limit));
+  return ok_or_fail(await Held("main") ? Ask(branch_path(REPO, branch), name, limit));
 }
 
 // The space a question about `name` runs in (every name, when `name` is empty), as lines the page draws (space_text).
 export def space_lines(branch: String, name: String, most: Int) -> String with io, actor_io, approx_route {
-  return ok_or_fail(space_text(loaded(branch).program, name, most));
+  return ok_or_fail(await Held("main") ? Draw(branch_path(REPO, branch), name, most));
 }
 
-export def path(branch: String, a: String, b: String) -> String with io {
-  return ok_or_fail(path_text(loaded(branch).program, a, b));
+export def path(branch: String, a: String, b: String) -> String with io, actor_io {
+  return ok_or_fail(await Held("main") ? Path(branch_path(REPO, branch), a, b));
 }
 
 export def impact(branch: String, name: String, hops: Int, limit: Int) -> String with io, actor_io {
-  return ok_or_fail(impact_text(loaded(branch).program, name, hops, limit));
+  return ok_or_fail(await Held("main") ? Impact(branch_path(REPO, branch), name, hops, limit));
 }
 
 // The branches, one a line.
@@ -284,16 +288,17 @@ export def delete_branch(branch: String) -> Bool with io {
 }
 
 // The program of `other` added to `branch`'s: a new version of `branch`.
-export def merge_branch(branch: String, other: String) -> String with io {
+export def merge_branch(branch: String, other: String) -> String with io, actor_io {
   let s = store_of(branch);
   let o = loaded(other);
   return ok_or_fail(merged(s, o.program));
 }
 
-def merged(s: Store, other: Program) -> Result<String, String> with io {
+def merged(s: Store, other: Program) -> Result<String, String> with io, actor_io {
   var prog = Program.empty();
   let previous = try s.load_into(inout prog);
   prog.merge(other);
+  forget_held();
   let file = try s.commit(inout prog, previous);
   return Ok("wrote " + str(len(file)) + " bytes, " + str(len(prog.facts)) + " facts");
 }

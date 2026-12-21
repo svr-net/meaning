@@ -20,12 +20,13 @@
 - "Let's drop enforced compression in order to achieve better quality meaning and reasoning"
 - "Do not limit compression rate"
 - "Fix all four, open PR and merge on green bit inside quality assessment as mandatory on every release"
+- "Go ahead with storing the expanded space"
 
 The specification these add up to, as confirmed with the owner:
 
 1. One output: the store holds only program files, one per branch (`<branch>.meaning`), in Conforma's own binary format (packed records, CRC-32, DEFLATE, SHA-256). The engine is a Conforma program (svr-net/conforma, the `conforma/` submodule) compiled ahead of time, so a program just loads and runs. No `.syn`, no `.synprog`, no local conformal geometry and no local fused kernels: Conforma's spaces, kernels and runtime are used instead (the instruction "Remove .syn and .synprog ...", which replaced the `.synprog` and QPU-circuit form of this item).
 2. No text in any form: no words, no word codes, no sentence hashes, no wording hashes. Only entities' names. Provenance is the source's SHA-1 plus where in it.
-3. No compression is enforced, and no limit can be put on a program's size (the instruction "Let's drop enforced compression ..." replaced the 1/1000 budget and its adaptive form; "Do not limit compression rate" removed the budget that could still be asked for, `--ratio N`): the file holds every fact read, each offset to the byte, so that meaning and reasoning have all the text said. What follows from the facts is still not stored: it is expanded when the program runs (exponential expansion compression).
+3. No compression is enforced, and no limit can be put on a program's size (the instruction "Let's drop enforced compression ..." replaced the 1/1000 budget and its adaptive form; "Do not limit compression rate" removed the budget that could still be asked for, `--ratio N`): the file holds every fact read, each offset to the byte, so that meaning and reasoning have all the text said. What follows from the facts is still not stored: it is read off the space the facts expand into when the program runs (exponential expansion compression). That space is compiled when the program is written and stored in its file (the instruction "Go ahead with storing the expanded space"), so that the program is loaded and run: where each name's sphere lies is stored, never a fact that follows.
 4. Incremental without limits, in bounded memory: the facts held in memory are capped, and that cap is the only reason a fact is let go.
 
 Working rules:
@@ -36,3 +37,13 @@ Working rules:
 - Every release passes the quality gate (`tests/quality`, the Dockerfile's `quality` target): CI deploys and releases only
   after it, and the release carries its report. A change that lowers a number in `tests/quality/baseline.txt` says which
   sentences got worse and why.
+
+The border with Conforma (agreed with the owner):
+- Meaning is a program written in Conforma (the `conforma/` submodule). Conforma owns the language, its runtime, compiling to native
+  code and WebAssembly, and spaces: spheres, the search graph, grade channels, how entries meet, fitting, saving and loading.
+  Meaning owns reading text into facts, names, sources and offsets, the `.meaning` file, branches and merges, what each relation
+  means, questions, findings and the quality gate.
+- What meaning needs from Conforma goes into Conforma only when a program that has nothing to do with meaning would use it too, and
+  Conforma can explain and test it without mentioning meaning. Otherwise it is written here, in Conforma.
+- Meaning pins a released Conforma version (a `vX.Y.Z` tag), never a branch or an unreleased commit, so that each is tested and
+  released on its own.

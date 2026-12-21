@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.7.0, program format 2 (format 1 is still read), built with Conforma 0.13.0. Every release passes the quality
+Release 4.8.0, program format 3 (formats 1 and 2 are still read), built with Conforma 0.14.0. Every release passes the quality
 gate of `tests/quality` (below), and carries its report.
 
 ## How it works
@@ -52,6 +52,13 @@ gate of `tests/quality` (below), and carries its report.
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal; born in
    Warsaw, which lies in Poland, is born in Poland.
+6. **Store the run.** The space is placed when a program is written, not when it is asked: every name of the program is
+   placed and the space saved with it (`save_bytes`), in the file's `G` record, so a question loads it (`load_bytes`) and
+   walks it. Where each name's sphere lies is stored, never a fact that follows: those are still read off the space. A
+   program of more facts than a bound (2,097,152 by the executable, 1,048,576 by the page, for the memory placing them
+   takes) is written without its space, and a question places only the part it names; so are the versions written on the
+   way while a source is read. The page and `meaning serve` keep a program and its loaded space between questions (a
+   pinned Conforma actor, `Held`): only the first question reads the file, and a question after it only walks the space.
 
 ## The file
 
@@ -62,11 +69,14 @@ gate of `tests/quality` (below), and carries its report.
 | `S` | each source: the SHA-1 of its text and its length |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `F` | the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
+| `G` | (compiled programs) the space compiled: each tree's spheres (its slots: name, depth, radius, holders, the holders followed by the stated edge alone) and the space `Meaning` as Conforma saves it (`save_bytes`), compressed with DEFLATE |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
-whole. Files of format 1 (releases 4.0-4.2: varint columns, offsets to the byte) are read, and written again as format 2. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
+whole; so is a `G` record whose space does not fit the program's names. Files of format 1 (releases 4.0-4.2: varint
+columns, offsets to the byte) and format 2 (4.3-4.7: no `G` record, a question places what it names) are read, and written
+again as format 3. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
 
 ## The executable
@@ -79,6 +89,9 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               or /filter) and its source the texts of its rows
   info | verify | sources | facts [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
+  serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
+                              impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
+                              answered from the program read once, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   keygen [FILE] | version
 ```
@@ -110,7 +123,8 @@ through `meaning.js`, which only moves strings and bytes across. A source is fed
 engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
-`"text"` values). Each branch's program file is kept in the browser's IndexedDB. The page draws the space a question runs in
+`"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program and its stored space
+are loaded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps, and its search graph a band for each layer;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`). It draws the example text when it loads.
 
@@ -346,6 +360,59 @@ What follows by is_a is still mostly wrong, from figures the reader takes at the
 
 A question costs more: the program holds 16% more facts and names, and every question still decodes the whole program
 and builds its trees before it places the spheres it needs.
+
+Release 4.8.0: the space stored with the program (format 3). A program is placed when it is written, and its space saved
+in the file's `G` record; a question loads it and walks it. The page and `meaning serve` keep the program and its space
+loaded between questions. Two costs every question paid are gone too: a question sorts only the facts of the names it
+asks about (it sorted every fact), and code that read a tree's spheres no longer copies them (`findings` copied the whole
+program's spheres for each denial it checked). The same 10 GiB program (4.7.0's facts, 1,831,210), one run each:
+
+| | 4.7.0 | 4.8.0 |
+|---|---:|---:|
+| Program file | 18,425,716 bytes | 41,609,606 bytes (23,183,890 of them the space) |
+| Writing it (`import` of the 4.7.0 file) | 21.6 s, 1,197 MiB at most | 68.4 s, 2,961 MiB at most |
+
+| Question, a process each (this machine today) | 4.8.0, space stored | 4.8.0, 4.7.0's file (placed on demand) | Memory (stored) |
+|---|---:|---:|---:|
+| `ask water` | 7.0 s | 7.2 s | 1,588 MiB at most |
+| `ask dog` | 7.2 s | 7.2 s | 1,588 MiB at most |
+| `ask Paris` | 6.6 s | 6.6 s | 1,588 MiB at most |
+| `impact water` | 7.2 s | 6.0 s | 1,588 MiB at most |
+| `path dog animal` | 4.2 s | 3.8 s | 771 MiB at most |
+| `findings` | 16.4 s | 20.8 s | 1,708 MiB at most |
+
+(4.7.0 took 12.6, 13.6, 10.6, 8.2, 5.2 and 90.9 s for these on another day, in the table above.) A question in a process
+of its own gains little from the stored space: it reads the whole space (about 4 s) where placing the part it names costs
+about as much. The stored space pays when it stays loaded. `meaning serve`, the same program, one process:
+
+| Question, in order | Time |
+|---|---:|
+| `ask water` (the program read and its space loaded) | 6.59 s |
+| `ask water` | 0.59 s |
+| `ask dog` | 0.50 s |
+| `ask Paris` | 0.59 s |
+| `impact water` | 0.64 s |
+| `path dog animal` | 1.06 s |
+| `findings` | 6.62 s |
+| `ask water` | 0.46 s |
+| `space water 20` (a space made for the name) | 5.44 s |
+
+2,162 MiB at most. Every fact line of these answers is the one a process of its own gives. Against placing on demand,
+`impact`, `path` and `findings` are the same lines, and `ask` gives every stated and following fact the same with no
+limit (3,005 lines for water); its summary lines (the first 20 of what a name is, holds and crosses) can show others:
+the order of the spheres, and which ones a sphere crosses, depend on what else is placed.
+
+The page compiles a program of up to 1,048,576 facts. Its engine (`meaning.js` over the WebAssembly module, under Node),
+fed FineWeb-Edu a mebibyte at a time:
+
+| Text | Facts | Program | Time | Memory |
+|---|---:|---:|---:|---:|
+| 5,659,429,277 bytes | 1,025,364 | 23,685,753 bytes, with its space | 481.8 s (about 23 s to place and write) | 1,359 MiB after it |
+| 5,970,175,135 bytes | 1,076,244 (past the bound) | 11,002,429 bytes, no space | 495.5 s | 955 MiB after it |
+
+Reading took 1.3 s for every 16 MiB from the first to the last. WebAssembly memory never shrinks, so the memory after is
+about the most the page reached; its limit is 2 GiB. On the compiled program the first question (`ask water`) took 3.6 s
+and the next (`ask dog`) 0.3 s. Not verified: a page in a browser tab at these sizes, and 50 GB.
 
 ## Quality
 
