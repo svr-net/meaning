@@ -63,7 +63,7 @@ gate of `tests/quality` (below), and carries its report.
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
    `CONFORMA_MATH=gpu meaning ...` chooses it for the executable, and the page takes `?math=gpu` (`loadMeaning({ math })`);
    without a choice, Conforma's compiled loops run on the CPU. `gpu` takes the host's GPU device, else a Vulkan GPU (in a
-   Conforma built with it), else the GPU simulated on the CPU; `qpu` takes the host's QPU device, else the QPU simulated on
+   Conforma built with it), else the browser's WebGPU (on the page), else the GPU simulated on the CPU; `qpu` takes the host's QPU device, else the QPU simulated on
    the level `gpu` took. `version` ends with the level that ran (`math qpu simulated on the gpu simulated on the CPU`). Every
    level of `gpu` gives the CPU's digits, so the program file and the answers are the CPU's, byte for byte. The QPU's
    circuit gives a dot product digits of its own (a few units of 2^-52), so the space a program stores differs in its last
