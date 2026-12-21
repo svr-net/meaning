@@ -154,6 +154,7 @@ Springfield is located in Illinois. Springfield is located in Missouri. Illinois
 <tr><td><code>findings</code></td><td class="n">228.1 s</td><td class="n">162.5-181.6 s</td><td class="n">65.6 s</td><td class="n">745 MiB</td></tr>
 </tbody></table></div>
 <p class="sub">4.4 places 194,190 spheres where 4.3 placed 622,647 with its copies: 1,797 names lie where their holders cross, 33,455 holders are followed by the stated edge, and 828 names found no place and are answered by their stated edges. 4.4.1, on Conforma 0.12.1, puts a sphere where it crosses no sphere past its centre, and every name finds its place: 195,018 spheres, 1,728 names in a lens, 39,006 holders followed by the stated edge, no name without a place, in 19.2 s, with the same facts in every answer. What follows is whole: <code>ask water</code> gives 651 lines where 4.3 gave 343, each new one through stated facts; <code>findings</code> gives 860 fewer "placed apart", whose places share another name (Asia and South Asia share 814).</p>
+<p class="sub">4.5, on Conforma 0.13.0, puts no holder first: a name with several holders is proposed among them all, a sphere leans toward the nearest sphere it shares a member with, and <code>fit_caps</code> takes the holders as a set, so which of them the name lies in is decided by where they lie, never by their order (before, it was the first in alphabetical order). Nothing is counted and no holder is ranked above another. At 10 GiB: 4,131 names in the lens of their holders where 4.4.1 had 1,728, 32,905 holders followed by the stated edge where it had 39,006, every name placed, in 23.2 s where it took 20.8 s, and the same facts in every answer.</p>
 <p class="sub">On Conforma 0.10.0, <code>findings</code> on this program did its work and never exited: an actor of the space gave up its turn as a message came in and left it unrun. Conforma 0.11.0 fixes it, and a new sphere there looks for what it holds from the sphere that holds it: <code>ask water</code> took 9.6-11.0 s on 0.11.0 and 16.4-17.8 s on 0.10.0, three runs each, taking turns, with the same answer.</p>
 </div></section>
 
@@ -308,10 +309,10 @@ function layoutSpace(sp, W, H) {
       const c = { x: hs.reduce((a, h) => a + pos[h].x, 0) / hs.length, y: hs.reduce((a, h) => a + pos[h].y, 0) / hs.length };
       const r = 0.85 * Math.min(...hs.map(h => pos[h].r - Math.hypot(c.x - pos[h].x, c.y - pos[h].y)));
       if (r >= 4) { put(s.n, c.x, c.y, Math.min(r, 0.6 * Math.min(...hs.map(h => pos[h].r)))); continue; }
-      // its holders, as laid out, do not cross: in its first holder, toward the others, a dashed line to each of those
-      const h0 = pos[hs[0]], q = toward(h0, c, 0.5 * h0.r);
-      put(s.n, q.x, q.y, 0.3 * h0.r);
-      away[s.n] = hs.slice(1);
+      // its holders, as laid out, do not cross: in the widest, toward the others, a dashed line to each of those
+      const h0 = hs.reduce((a, h) => (pos[h].r > pos[a].r ? h : a), hs[0]), p0 = pos[h0], q = toward(p0, c, 0.5 * p0.r);
+      put(s.n, q.x, q.y, 0.3 * p0.r);
+      away[s.n] = hs.filter(h => h !== h0);
     }
   }
   return { pos, order, away };
