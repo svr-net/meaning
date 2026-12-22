@@ -12,7 +12,7 @@ the page. It reads text with a grammar of English that Conforma learns from the 
 built (`grammar/`, `std:grammar`). The only C++ of its own splits a datasets-server answer into its texts (`src/bridge.cpp`,
 through Conforma's `extern`).
 
-Release 5.1.0, program format 4, built with Conforma 1.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 5.2.0, program format 5, built with Conforma 1.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -87,7 +87,7 @@ and carries its report.
 |---|---|
 | `CFMEANING`, format | the header |
 | `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
-| `S` | each source: the SHA-1 of its text and its length |
+| `S` | each source: the SHA-1 of its text, its length and the SHA-256 of the grammar that read it |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
@@ -96,19 +96,21 @@ and carries its report.
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
-whole; so is a `G` record whose space does not fit the program's names. Files of formats 1 to 3 (releases 4.0-4.10) hold
-the relations of the rule reader those releases had; this release has none of them, and refuses such a file with the advice
-to read its sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
+whole; so is a `G` record whose space does not fit the program's names. A file of format 4 is read: its sources name no
+grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
+advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
 
 ## The executable
 
 ```
 meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
-  put [FILE|-]                one source into the branch
-  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]
+  put [--grammar SHA256] [FILE|-]
+                              one source into the branch
+  ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [--grammar SHA256] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
-                              or /filter) and its source the texts of its rows
+                              or /filter) and its source the texts of its rows; with --grammar, read by the grammar the
+                              store keeps under that SHA-256
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
@@ -118,9 +120,13 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
   keygen [FILE] | version
 ```
 
-The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`), one `<branch>.meaning` per branch and nothing else.
-`MEANING_GRAMMAR` names the grammar the reader reads with (else `/app/build/en.grammar`, where the Dockerfile puts it; `make
-tools` gives it beside the executable). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
+The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`): one `<branch>.meaning` per branch, and the grammars
+that read their sources, each once as `<SHA-256>.grammar`, and nothing else. The program files hold no words; a grammar
+does, and is kept so that a source can be read again by the grammar that read it. Each source names its grammar (`sources`,
+`info`), and `verify` checks that the store keeps each grammar the branch's sources name and that its bytes are what its
+name says. `MEANING_GRAMMAR` names the grammar the reader reads with (else `/app/build/en.grammar`, where the Dockerfile
+puts it; `make tools` gives it beside the executable; without either, the one the store keeps that read the branch's last
+source); `--grammar SHA256` reads with one the store keeps. `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
 object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
@@ -181,6 +187,11 @@ the executable, 4 processors, one run each. 1,660,970 facts, 437,699 names; the 
 A question in 5.1.0 loads the whole space, edges and all, where 5.0.0 loaded the spheres and read the facts it needed; of the
 149 MB the space and its trees take unpacked, the entries are 87 MB (198 bytes each) and the edges 21 MB. Not measured: the
 page's engine, and the 1 GiB.
+
+Release 5.2.0, which keeps the grammar in the store: the same 99,291,292 bytes, one run, read and compiled in 184.5 s at a
+peak of 2,184 MiB, into a program of 89,576,450 bytes (35 more than 5.1.0's: the source names its grammar) with the same
+1,660,970 facts and 437,699 names, and the grammar, 24,315,256 bytes, kept once beside it. Hashing and keeping the grammar
+added 0.25 to 0.31 s to a `put` of a small text (462 and 512 ms in 5.1.0, 715 and 820 ms in 5.2.0, two runs each).
 
 Native build (`docker build --target tools`), a machine of 4 processors. Release 4.0, with the 1/1000 budget it enforced:
 

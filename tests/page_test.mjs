@@ -85,7 +85,9 @@ try {
   check('no error on the page', errors.length === 0, errors.join('; '));
 
   // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, handed to
-  // the engine when it is first asked.
+  // the engine when it is first asked; the grammar comes from IndexedDB, kept under its SHA-256, not downloaded again.
+  const fetched = [];
+  page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
   await page.reload();
   await page.waitForFunction(() => /^5\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
@@ -96,6 +98,8 @@ try {
   await page.fill('#branch', 'page-test');
   const again = await press(page, 'ask');
   check('a saved branch answers after a reload as before', again === cpuAsk, again.slice(0, 400));
+  check('the grammar is not downloaded again after a reload', fetched.includes('en.grammar.sha256') && !fetched.includes('en.grammar'),
+        fetched.filter(f => f.startsWith('en.grammar')).join(' ') || 'neither en.grammar.sha256 nor en.grammar asked for');
   check('no error on the page after a reload', errors.length === 0, errors.join('; '));
 
   // The same page with the engine's kernels on the gpu chain.

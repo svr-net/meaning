@@ -1,8 +1,13 @@
-// The store: a directory that holds one program file per branch, <repo>/<branch>.meaning (file.conforma), and nothing else.
-// A branch's file is replaced whole: written beside it, forced to the device and renamed over it, so a reader sees one
-// version or the next. Each version names the digest of the one it replaced.
+// The store: a directory that holds one program file per branch, <repo>/<branch>.meaning (file.conforma), and the grammars
+// that read their sources, each once under its SHA-256, <repo>/<SHA-256 in hexadecimal>.grammar, and nothing else. A
+// branch's file is replaced whole: written beside it, forced to the device and renamed over it, so a reader sees one version
+// or the next. Each version names the digest of the one it replaced, and each of its sources the grammar that read it
+// (Source.grammar). A grammar is written once and never over: a name is its bytes. The program files hold no words; a grammar
+// does (the forms and base forms of the words it learned), and is kept so that a source can be read again by the grammar
+// that read it.
 
 import "std:hash";
+import "std:text";
 import "program.conforma";
 import "file.conforma";
 import "compiled.conforma";
@@ -62,6 +67,86 @@ def write_all(path: String, data: Bytes) -> Result<Unit, String> with io {
   try sync(out);
   try close(out);
   return rename_file(part, path);
+}
+
+// Where the store keeps the grammar whose SHA-256 is `digest`.
+def grammar_file(repo: String, digest: Bytes) -> String {
+  return repo + "/" + hex(digest) + ".grammar";
+}
+
+// The grammar of these bytes, whose SHA-256 is `digest`, kept in the store: written when the store does not hold it yet.
+def keep_grammar(repo: String, data: Bytes, digest: Bytes) -> Result<Unit, String> with io {
+  if (!is_dir(repo)) {
+    try make_dir(repo);
+  }
+  let path = grammar_file(repo, digest);
+  if (file_exists(path)) {
+    return Ok();
+  }
+  return write_all(path, data);
+}
+
+// The grammar the store keeps under `digest`, checked against it.
+def stored_grammar(repo: String, digest: Bytes) -> Result<Bytes, String> with io {
+  let path = grammar_file(repo, digest);
+  if (!file_exists(path)) {
+    return Err("the store holds no grammar " + hex(digest) + " (" + path + ")");
+  }
+  let data = try read_all(path);
+  if (sha256(data) != digest) {
+    return Err(path + ": its bytes are not the grammar its name says: their SHA-256 is " + hex(sha256(data)));
+  }
+  return Ok(data);
+}
+
+// The grammars the store keeps: their SHA-256s, in the order of their names.
+def grammars(repo: String) -> Result<List<Bytes>, String> with io {
+  if (!is_dir(repo)) {
+    return Ok([]);
+  }
+  var out: List<Bytes> = [];
+  for n in try list_dir(repo) {
+    let b = bytes(n);
+    if (len(b) == 64 + 8 && text(slice(b, 64, len(b))) == ".grammar") {
+      match (from_hex(text(slice(b, 0, 64)))) {
+        Ok(d) => {
+          out.append(d);
+        }
+        Err(_) => {}
+      }
+    }
+  }
+  return Ok(out);
+}
+
+def from_hex(s: String) -> Result<Bytes, String> {
+  let b = bytes(trim(s));
+  if (len(b) % 2 != 0) {
+    return Err("not hexadecimal: " + s);
+  }
+  var out: Bytes = [];
+  var i = 0;
+  while (i < len(b)) {
+    var v = 0;
+    for k in 0 .. 2 {
+      let c = int(b[i + k]);
+      var d = -1;
+      if (c >= 48 && c <= 57) {
+        d = c - 48;
+      } else if (c >= 97 && c <= 102) {
+        d = c - 87;
+      } else if (c >= 65 && c <= 70) {
+        d = c - 55;
+      }
+      if (d < 0) {
+        return Err("not hexadecimal: " + s);
+      }
+      v = v * 16 + d;
+    }
+    out.append(u8(v));
+    i += 2;
+  }
+  return Ok(out);
 }
 
 // The branches: the names of the program files in the store, in the order of their bytes.

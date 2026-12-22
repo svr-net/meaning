@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 5.1.0, program format 4, reading by a grammar');
+has('version', (await meaning.version()), 'meaning 5.2.0, program format 5, reading by a grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
@@ -21,6 +21,9 @@ const sha = createHash('sha1').update(world).digest('hex');
 async function* chunks() { for (let at = 0; at < world.length; at += 100) yield world.subarray(at, at + 100); }
 has('put', await meaning.put('main', chunks()), 'sha1 ' + sha);
 has('sources: the SHA-1 of the text', (await meaning.sources('main')), sha);
+const grammarSha = createHash('sha256').update(readFileSync(dir + 'en.grammar')).digest('hex');
+has('sources: the SHA-256 of the grammar that read it', (await meaning.sources('main')), sha + '\t' + world.length + '\t' + grammarSha);
+has('info: the grammar that read the sources', (await meaning.info('main')), 'grammar    ' + grammarSha + ' (read 1 source)');
 let fed = 0;
 await meaning.put('progress', world, { progress: n => { fed = n; } });
 check('put reports the bytes it fed', fed === world.length, String(fed));

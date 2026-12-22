@@ -91,11 +91,11 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 
 <section class="band" id="file"><div class="in">
 <h2>The file</h2>
-<p>One file per branch, <code>&lt;branch&gt;.meaning</code>, and nothing else in the store. It is written whole beside the old one and renamed over it, so a reader sees one version or the next; each version names the digest of the one it replaced.</p>
+<p>One file per branch, <code>&lt;branch&gt;.meaning</code>, and the grammars that read their sources, each once under its SHA-256 (<code>&lt;SHA-256&gt;.grammar</code>), and nothing else in the store. A program file holds no words; a grammar does, and is kept so that a source can be read again by the grammar that read it. A program file is written whole beside the old one and renamed over it, so a reader sees one version or the next; each version names the digest of the one it replaced.</p>
 <div class="tw"><table><thead><tr><th>Record</th><th>Holds</th></tr></thead><tbody>
-<tr><td><code>CFMEANING</code> + format</td><td>the header: the magic word and the format's number (4; a file of another format is refused, with the advice to read its sources again)</td></tr>
+<tr><td><code>CFMEANING</code> + format</td><td>the header: the magic word and the format's number (5; a file of format 4 is read, its sources naming no grammar; one of another format is refused, with the advice to read its sources again)</td></tr>
 <tr><td><code>H</code></td><td>how coarse the offsets are (the grain: 0, to the byte), the bytes of text read, the parts, the facts read and let go, the counts that follow, the previous version's digest</td></tr>
-<tr><td><code>S</code></td><td>each source: the SHA-1 of its text and its length</td></tr>
+<tr><td><code>S</code></td><td>each source: the SHA-1 of its text, its length and the SHA-256 of the grammar that read it</td></tr>
 <tr><td><code>N</code></td><td>the names in byte order, front-coded, each marked kind or individual</td></tr>
 <tr><td><code>R</code></td><td>the kinds of fact, each once: the grammar's path and words</td></tr>
 <tr><td><code>F</code></td><td>the facts as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset (to the byte), values and dates; whole numbers stored as byte planes</td></tr>
@@ -114,7 +114,7 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 
 <section class="band" id="try"><div class="in">
 <h2>Try it</h2>
-<p class="sub">Your branches are kept in this browser (IndexedDB) between visits; only the program files, never the text.</p>
+<p class="sub">Your branches are kept in this browser (IndexedDB) between visits: only the program files, never the text, and the grammar that read them, under its SHA-256, so that it is downloaded once, not on every visit.</p>
 <div class="row"><label>Branch<input id="branch" value="main"></label><label>Branches<select id="branches"></select></label></div>
 <textarea id="text" aria-label="Text to put">Paris is the capital of France. France is located in Europe. Marie Curie was born in Warsaw in 1867. Warsaw is located in Poland. Poland is located in Europe.
 A poodle is a dog. A dog is a mammal. A mammal is an animal. Dogs are pets. A whale is a mammal. A whale is not an animal.
@@ -142,10 +142,10 @@ The population of Paris is 2,100,000. The population of Paris is 2,165,000.</tex
 <h2>Measured</h2>
 <p>The native build (<code>docker build --target tools</code>) on a machine of 4 processors. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Every fact read is kept, and no limit is put on a file's size. Not verified beyond these sizes: 50 GB has not been run.</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Facts</th><th class="n">Names</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
-<tr><td>FineWeb-Edu, the first 99 MB, compiled with its space</td><td class="n">99,291,292</td><td class="n">89,576,415</td><td class="n">1,660,970</td><td class="n">437,699</td><td class="n">160.4 s</td><td class="n">2,129 MiB</td></tr>
+<tr><td>FineWeb-Edu, the first 99 MB, compiled with its space</td><td class="n">99,291,292</td><td class="n">89,576,450</td><td class="n">1,660,970</td><td class="n">437,699</td><td class="n">184.5 s</td><td class="n">2,184 MiB</td></tr>
 <tr><td>FineWeb-Edu, 1 GiB (225,303 documents), without its space</td><td class="n">1,073,743,240</td><td class="n">128,482,600</td><td class="n">15,513,228</td><td class="n">3,015,042</td><td class="n">1,159 s</td><td class="n">not measured</td></tr>
 </tbody></table></div>
-<p class="sub">The 99 MB program's space holds 438,150 entries, one for every name, and its facts between names as edges. A question in a process of its own loads it whole: <code>ask</code>, <code>path</code> and <code>impact</code> took 7.6 to 9.0 s each, at 1,598 MiB. Of the 1 GiB's facts, nearly half are a noun's prepositional phrase ("X of Y", "X in Y"); a program of more than 2,097,152 facts is written without its space, and a question places what it names. The 1 GiB was read with the same reader by release 5.0.0; release 5.1.0 has not been run on it, nor this page's engine at these sizes.</p>
+<p class="sub">The 99 MB program's space holds 438,150 entries, one for every name, and its facts between names as edges. A question in a process of its own loads it whole: <code>ask</code>, <code>path</code> and <code>impact</code> took 7.6 to 9.0 s each, at 1,598 MiB. Of the 1 GiB's facts, nearly half are a noun's prepositional phrase ("X of Y", "X in Y"); a program of more than 2,097,152 facts is written without its space, and a question places what it names. The store also keeps the grammar that read the text, once: 24,315,256 bytes, whatever the text. The 1 GiB was read with the same reader by release 5.0.0; this release has not been run on it, nor this page's engine at these sizes.</p>
 <p class="sub">This page's engine holds at most 1,048,576 different facts in memory (a page's memory stops at 2 GiB) and lets facts go past that. A program is kept loaded between questions here, as by <code>meaning serve</code>: only the first question reads the file.</p>
 <h3>Quality</h3>
 <p>Every release passes the quality gate (<code>docker build --target quality</code>, <code>tests/quality</code>): the engine reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 22 constructed checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and each release carries its report. A fact read counts as right when it joins the two names the gold set does (and is denied when it is).</p>

@@ -109,13 +109,25 @@ def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
     let standing = match (contains(trusted, l.signer)) { true => "trusted", false => "not trusted", };
     out += "signer     " + hex(l.signer) + " (" + standing + ")\n";
   }
+  for g in grammars_of(p) {
+    var n = 0;
+    for s in p.sources {
+      if (s.grammar == g) {
+        n += 1;
+      }
+    }
+    out += "grammar    " + hex(g) + " (read " + str(n) + match (n == 1) { true => " source)", false => " sources)", } + "\n";
+  }
   return out;
 }
 
+// The sources: each one's number, the SHA-1 of its text, its bytes and the SHA-256 of the grammar that read it ("-" for none).
 def sources_text(p: Program) -> String {
   var out = "";
   for i in 0 .. len(p.sources) {
-    out += str(i) + "\t" + hex(p.sources[i].sha1) + "\t" + str(p.sources[i].bytes) + "\n";
+    let s = p.sources[i];
+    out += str(i) + "\t" + hex(s.sha1) + "\t" + str(s.bytes) + "\t" + match (len(s.grammar) > 0) { true => hex(s.grammar), false => "-", } +
+           "\n";
   }
   return out;
 }

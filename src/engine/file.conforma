@@ -2,14 +2,16 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 4), then the records. Formats 1 to 3 held the relations of the rule reader
-//             of releases before 5.0, which this one does not have: their sources are to be read again
+//   file      "CFMEANING", the format (one byte: 5), then the records. Format 4 is read too: its sources name no grammar.
+//             Formats 1 to 3 held the relations of the rule reader of releases before 5.0, which this one does not have:
+//             their sources are to be read again
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
 //             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts and sources follow,
 //             the digest of the version this one replaced, and the grain of the offsets (below; format 1 has no grain: its
 //             offsets are to the byte)
-//   'S'       deflate(pack(List<Source>)): each source's SHA-1 (20 bytes) and the bytes of its text
+//   'S'       deflate(pack(List<Source>)): each source's SHA-1 (20 bytes), the bytes of its text and the SHA-256 of the
+//             grammar that read it (32 bytes, or none; the store keeps that grammar: store.conforma)
 //   'N'       deflate(pack(NameCols)): the names in the order of their bytes, each the bytes it shares with the one before,
 //             the bytes it adds, and whether it names a kind; a name's number is its place in this order
 //   'R'       deflate(pack(List<Kind>)): the kinds of relation the facts are of (reader.conforma), each once, in the order of
@@ -45,7 +47,8 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 4;
+const FORMAT = 5;
+const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name no grammar
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
 
 struct Head {
@@ -705,12 +708,12 @@ def scan_records(data: Bytes, every: Bool) -> Result<List<Record>, String> {
     return Err("not a meaning program (no CFMEANING header)");
   }
   let format = int(data[len(head)]);
-  if (format >= 1 && format < FORMAT) {
+  if (format >= 1 && format < FIRST_FORMAT) {
     return Err("format " + str(format) + " holds the relations of the reader of releases before 5.0, which this build does not " +
                "have: read its sources again");
   }
-  if (format != FORMAT) {
-    return Err("format " + str(format) + " is not read by this build (it reads format " + str(FORMAT) + ")");
+  if (format > FORMAT || format < 1) {
+    return Err("format " + str(format) + " is not read by this build (it reads formats " + str(FIRST_FORMAT) + " to " + str(FORMAT) + ")");
   }
   var c = Cursor(data, len(head) + 1);
   var out: List<Record> = [];
@@ -763,6 +766,25 @@ def decode(data: Bytes) -> Result<Loaded, String> {
   var p = Program.empty();
   let d = try decode_into(data, inout p);
   return Ok(Loaded(p, d.head, d.digest, d.signer, d.compiled));
+}
+
+// A source as format 4 wrote it: no grammar.
+struct Source4 {
+  sha1: Bytes,
+  bytes: Int,
+}
+
+// The sources of an S record's payload, as the file's format wrote them.
+def sources_of(data: Bytes, format: Int) -> Result<List<Source>, String> {
+  if (format >= 5) {
+    return unpack(data);
+  }
+  let old: List<Source4> = try unpack(data);
+  var out: List<Source> = [];
+  for s in old {
+    out.append(Source(s.sha1, s.bytes, []));
+  }
+  return Ok(out);
 }
 
 // What a file holds besides its program.
@@ -827,7 +849,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     signer = slice(k, 0, 32);
   }
   let head: Head = try unpack(rs[0].payload);
-  let sources: List<Source> = try unpack(try inflated(rs[1], data));
+  let sources = try sources_of(try inflated(rs[1], data), format);
   let nc = try read_name_cols(try inflated(rs[2], data));
   let file_kinds: List<Kind> = try unpack(try inflated(rs[3], data));
   let fc = try read_fact_cols(try inflated(rs[4], data), format);
@@ -840,6 +862,9 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   for src in sources {
     if (len(src.sha1) != 20 || src.bytes < 0) {
       return Err("a source without a SHA-1 of 20 bytes");
+    }
+    if (len(src.grammar) != 0 && len(src.grammar) != 32) {
+      return Err("a source whose grammar is not named by a SHA-256 of 32 bytes");
     }
   }
   if (len(sources) != head.sources) {

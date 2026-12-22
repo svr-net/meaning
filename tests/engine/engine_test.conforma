@@ -81,7 +81,7 @@ def dated(s: String, y: Int, m: Int, d: Int, at: Int) -> Read {
 // A program of the facts given, read from one source `text`, in the order given.
 def program_of(rs: List<Read>, text: String) -> Program {
   var p = Program.empty();
-  p.sources = [Source(sha1(bytes(text)), len(bytes(text)))];
+  p.sources = [Source(sha1(bytes(text)), len(bytes(text)), [])];
   p.text_bytes = len(bytes(text));
   for r in rs {
     p.add(r, 0, 0);
@@ -320,7 +320,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
             len(l.program.kinds) == len(p.kinds), "differs");
       check("file is deterministic", encode(l.program) == f, "re-encoded bytes differ");
       check("file has no signer", len(l.signer) == 0, "signed");
-      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == FORMAT && FORMAT == 4, "");
+      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == FORMAT && FORMAT == 5, "");
     }
     Err(e) => {
       check("file round trip", false, e);
@@ -360,6 +360,55 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   var later = f;
   later[len(bytes(MAGIC))] = u8(FORMAT + 1);
   check("a later format is refused", is_err(decode(later)), "decoded");
+
+  // ---- the grammar each source was read by
+  var pg = p;
+  let grammar_digest = sha256(bytes("the bytes of a grammar"));
+  pg.sources = [Source(p.sources[0].sha1, p.sources[0].bytes, grammar_digest)];
+  match (decode(encode(pg))) {
+    Ok(l) => {
+      check("grammar: a source names the grammar that read it", l.program.sources == pg.sources && grammars_of(l.program) == [grammar_digest],
+            str(len(l.program.sources)));
+    }
+    Err(e) => {
+      check("grammar: a source names the grammar that read it", false, e);
+    }
+  }
+  var pw = pg;
+  pw.sources = [Source(p.sources[0].sha1, p.sources[0].bytes, [u8(1), u8(2)])];
+  match (decode(encode(pw))) {
+    Ok(_) => {
+      check("grammar: a grammar not named by 32 bytes is refused", false, "decoded");
+    }
+    Err(e) => {
+      check("grammar: a grammar not named by 32 bytes is refused", contains_text(e, "SHA-256 of 32 bytes"), e);
+    }
+  }
+  // a file of format 4, whose sources name no grammar: read, its sources read by no grammar the store keeps
+  let rs = try records(f);
+  var old_sources: List<Source4> = [];
+  for s in p.sources {
+    old_sources.append(Source4(s.sha1, s.bytes));
+  }
+  var f4: Bytes = bytes(MAGIC);
+  f4.append(u8(4));
+  put_record(inout f4, "H", rs[0].payload);
+  put_record(inout f4, "S", squeezed(pack(old_sources)));
+  for k in 2 .. 5 {
+    put_record(inout f4, rs[k].kind, rs[k].payload);
+  }
+  let digest4 = sha256(f4);
+  put_record(inout f4, "E", digest4);
+  match (decode(f4)) {
+    Ok(l) => {
+      check("grammar: a file of format 4 is read, its sources naming no grammar",
+            lines_of(l.program) == ls && len(l.program.sources) == len(p.sources) && len(l.program.sources[0].grammar) == 0 &&
+            len(grammars_of(l.program)) == 0, str(len(l.program.sources)));
+    }
+    Err(e) => {
+      check("grammar: a file of format 4 is read, its sources naming no grammar", false, e);
+    }
+  }
 
   // ---- signatures
   let seed = sha256(bytes("a test key, never a real one"));

@@ -18,10 +18,11 @@ struct Options {
   max_segment: Int,   // the bytes of a part, at most
   batch: Int,         // the parts read together
   track_max: Int,     // the most facts held in memory: past twice as many, the first this many are kept
+  grammar: Bytes,     // the SHA-256 of the grammar reading (Source.grammar): none when it is not one the store keeps
 }
 
 def Options.standard() -> Options {
-  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 8388608);
+  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 8388608, grammar: []);
 }
 
 // A source being read: its text cut into parts as it comes, not read yet. What the parts give goes into a program the
@@ -180,11 +181,12 @@ def Reading.feed_into(inout r: Reading, inout p: Program, data: Bytes, last: Boo
   return Ok();
 }
 
-// The end of the source: the rest of its text cut, and the source it was (the SHA-1 of its text and its bytes).
+// The end of the source: the rest of its text cut, and the source it was (the SHA-1 of its text, its bytes and the grammar
+// that read it).
 def Reading.end(inout r: Reading, o: Options) -> Source {
   r.cut(o.max_segment, true);
   let sha1 = r.sha.finish();
-  return Source(sha1, r.sha.taken);
+  return Source(sha1, r.sha.taken, o.grammar);
 }
 
 // The source read to its end into the program: its last parts read and the source placed among the program's sources.

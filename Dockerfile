@@ -54,6 +54,8 @@ ADD --checksum=sha256:a049fc40822e21593ff89ccd0a4b081443f09fae71b61f813c624aa598
     https://raw.githubusercontent.com/UniversalDependencies/UD_English-EWT/r2.15/en_ewt-ud-train.conllu /treebank/train.conllu
 COPY grammar/learn.conforma grammar/
 RUN /opt/conforma/bin/conforma run grammar/learn.conforma -- /treebank/train.conllu /en.grammar
+# Its SHA-256, beside it on the site: the page keeps the grammar in IndexedDB under it and downloads it only when it changes.
+RUN sha256sum /en.grammar | cut -c1-64 > /en.grammar.sha256
 
 # ---------------------------------------------------------------- the engine
 # The executable reads its grammar from MEANING_GRAMMAR, else from en.grammar beside where it was built (/app/build).
@@ -118,6 +120,6 @@ RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#B
 
 FROM scratch AS site
 COPY --from=wasm-build /app/build/wasm/ /
-COPY --from=grammar /en.grammar /en.grammar
+COPY --from=grammar /en.grammar /en.grammar.sha256 /
 COPY --from=fineweb / /fineweb/
 COPY --from=pages /pages/ /
