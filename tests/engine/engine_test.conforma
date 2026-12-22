@@ -615,7 +615,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("findings: dates a lifetime apart are two of one name", contains_text(dates, "dates a lifetime apart\tJohn Smith be born in 1580") &&
         !contains_text(dates, "dates differ\tJohn Smith"), dates);
   check("findings: dates that differ", contains_text(dates, "dates differ\tIsaac Newton be born in 1642"), dates);
-  let path = try path_text(p, "Marie Curie", "Europe");
+  let path = try path_text(p, [], "Marie Curie", "Europe");
   check("path: the fewest facts between two names", contains_text(path, "Marie Curie be born in Warsaw") &&
         contains_text(path, "Poland be located in Europe"), path);
   let impact = try impact_text(p, [], "Poland", 2, 50);
@@ -656,12 +656,55 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let l = try decode(file);
   check("compiled: the file gives back its compiled space", l.compiled == compiled && len(l.program.facts) == len(p.facts), "");
   check("compiled: the same program compiles to the same bytes", compile(q) == compiled, "");
+  // Every name an entry of the stored space (a sphere, or a point), every fact between two names an edge of it, and a
+  // name that holds nothing a point in the sphere of what holds it.
+  match (try stored_run(q, compiled)) {
+    Some(r) => {
+      var between = 0;
+      for g in keys(q.facts) {
+        match (g.o) {
+          Ent(o) => {
+            if (o != g.s) {
+              between += 1;
+            }
+          }
+          _ => {}
+        }
+      }
+      check("compiled: every fact between two names is an edge of the space", edge_count(Meaning) == between,
+            str(edge_count(Meaning)) + " " + str(between));
+      var entries = 0;
+      for n in 0 .. len(q.names) {
+        if (grade(Meaning, r.entry(n)) > 0) {
+          entries += 1;
+        }
+      }
+      check("compiled: every name is an entry of the space", entries == len(q.names), str(entries) + " " + str(len(q.names)));
+      let poodle_at = r.entry(q.find("poodle")[0]);
+      let dog_at = r.entry(q.find("dog")[0]);
+      check("compiled: a name that holds nothing is a point in the sphere of what holds it",
+            grade(Meaning, poodle_at) == 1 && contains(meets(Meaning, poodle_at, "inside"), dog_at),
+            str(meets(Meaning, poodle_at, "inside")));
+      let curie = r.entry(q.find("Marie Curie")[0]);
+      check("compiled: a name in no tree is a point in no sphere", grade(Meaning, curie) == 1 && len(meets(Meaning, curie, "inside")) == 0,
+            str(meets(Meaning, curie, "inside")));
+      r.clear();
+    }
+    None => {
+      check("compiled: the stored space loads", false, "");
+    }
+  }
   for who in ["Marie Curie", "poodle", "mammal", "shark", "Poland"] {
     check("compiled: ask " + who + " walks the stored space to the same answer",
           try ask_text(q, compiled, who, 50) == try ask_text(q, [], who, 50), try ask_text(q, compiled, who, 50));
   }
   check("compiled: impact walks the stored space to the same answer",
         try impact_text(q, compiled, "mammal", 2, 50) == try impact_text(q, [], "mammal", 2, 50), "");
+  check("compiled: impact through the space's edges gives what the facts give",
+        try impact_text(q, compiled, "Poland", 2, 50) == try impact_text(q, [], "Poland", 2, 50), try impact_text(q, compiled, "Poland", 2, 50));
+  check("compiled: path through the space's edges gives what the facts give",
+        try path_text(q, compiled, "Marie Curie", "Europe") == try path_text(q, [], "Marie Curie", "Europe"),
+        try path_text(q, compiled, "Marie Curie", "Europe"));
   check("compiled: findings walk the stored space to the same answer",
         try findings_text(q, compiled, 50) == try findings_text(q, [], 50), try findings_text(q, compiled, 50));
   check("compiled: the whole space drawn is the stored one",
@@ -704,7 +747,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   let alone_impact = try impact_text(q, compiled, "mammal", 2, 50);
   let alone_findings = try findings_text(q, compiled, 50);
-  let alone_path = try path_text(q, "Marie Curie", "Europe");
+  let alone_path = try path_text(q, compiled, "Marie Curie", "Europe");
   let alone_space = try space_text(q, compiled, "", 500);
   let alone_drawn = try space_text(q, compiled, "mammal", 50);
   for round in 0 .. 2 {

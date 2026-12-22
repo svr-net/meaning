@@ -84,6 +84,20 @@ try {
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));
 
+  // The page again in the same browser: the branch saved in IndexedDB is listed at once and answers as before, handed to
+  // the engine when it is first asked.
+  const t0 = Date.now();
+  await page.reload();
+  await page.waitForFunction(() => /^5\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
+  console.log('measured: reloaded with a saved branch, the version shown in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
+  await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
+  const listed = await page.evaluate(() => [...document.querySelectorAll('#branches option')].map(o => o.value));
+  check('a saved branch is listed after a reload', listed.includes('page-test'), listed.join(' '));
+  await page.fill('#branch', 'page-test');
+  const again = await press(page, 'ask');
+  check('a saved branch answers after a reload as before', again === cpuAsk, again.slice(0, 400));
+  check('no error on the page after a reload', errors.length === 0, errors.join('; '));
+
   // The same page with the engine's kernels on the gpu chain.
   const gpu = await browser.newPage();
   const gpuErrors = [];

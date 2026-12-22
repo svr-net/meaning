@@ -12,7 +12,7 @@ the page. It reads text with a grammar of English that Conforma learns from the 
 built (`grammar/`, `std:grammar`). The only C++ of its own splits a datasets-server answer into its texts (`src/bridge.cpp`,
 through Conforma's `extern`).
 
-Release 5.0.0, program format 4, built with Conforma 1.2.0. Every release passes the quality gate of `tests/quality` (below),
+Release 5.1.0, program format 4, built with Conforma 1.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -58,12 +58,18 @@ and carries its report.
    scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
+   When the whole program is placed (as it is compiled), every name is an entry of the space and every fact between two
+   names is an edge of it. A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps`
+   with a radius of 0: Conforma chooses where by the spheres, not by their order); a name in no tree is a point on the
+   band between the worlds, inside no sphere. Each fact between two names is an edge from its subject's entry to its
+   object's, tagged with its kind (and whether it is denied or only possible), found from either end (`edges_of`).
+   `path` and `impact` walk those edges.
 6. **Store the run.** The space is placed when a program is written, not when it is asked: every name of the program is
    placed and the space saved with it (`save_bytes`), in the file's `G` record, so a question loads it (`load_bytes`) and
-   walks it. Where each name's sphere lies is stored, never a fact that follows: those are still read off the space. A
-   program of more facts than a bound (2,097,152 by the executable, 1,048,576 by the page, for the memory placing them
-   takes) is written without its space, and a question places only the part it names; so are the versions written on the
-   way while a source is read. The page and `meaning serve` keep a program and its loaded space between questions (a
+   walks it. Where each name's sphere or point lies is stored, and the facts between names as its edges, never a fact that
+   follows: those are still read off the space. A program of more facts than a bound (2,097,152 by the executable, 1,048,576 by the page, for the memory placing them
+   takes) is written without its space, and a question places only the part it names, and `path` and `impact` read the
+   facts themselves; so are the versions written on the way while a source is read. The page and `meaning serve` keep a program and its loaded space between questions (a
    pinned Conforma actor, `Held`): only the first question reads the file, and a question after it only walks the space.
 7. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
@@ -161,6 +167,20 @@ processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes 
 "in" 116,438, "for" 66,671), 251,894 a verb's object, 215,721 appositions and 383,318 a verb's other phrases. The container
 held 1.89 GiB when looked at 18 minutes in; its peak was not measured. A program of more than 2,097,152 facts is written
 without its space, so this one is. Not measured: the page's engine at this size, and the 10 GiB.
+
+Release 5.1.0, which stores every name as an entry of the space and every fact between two names as an edge of it: the first
+99,291,292 bytes of the same text (`ingest --rows --commit-bytes 2000000000`, so the program is compiled once, at the end),
+the executable, 4 processors, one run each. 1,660,970 facts, 437,699 names; the answers of `ask student`, `ask dog`,
+`path dog student`, `path water plant`, `impact water` and `impact child` are the same from both releases.
+
+| Release | Read and compiled | Peak memory | Program bytes | Entries of the space | A question | Its peak memory |
+|---|---:|---:|---:|---:|---:|---:|
+| 5.0.0 | 150.5 s | 1,238 MiB | 30,154,340 | 89,404 (the spheres) | 2.4 to 5.0 s | 484 to 739 MiB |
+| 5.1.0 | 160.4 s | 2,129 MiB | 89,576,415 | 438,150 (every name) | 7.6 to 9.0 s | 1,598 MiB |
+
+A question in 5.1.0 loads the whole space, edges and all, where 5.0.0 loaded the spheres and read the facts it needed; of the
+149 MB the space and its trees take unpacked, the entries are 87 MB (198 bytes each) and the edges 21 MB. Not measured: the
+page's engine, and the 1 GiB.
 
 Native build (`docker build --target tools`), a machine of 4 processors. Release 4.0, with the 1/1000 budget it enforced:
 
