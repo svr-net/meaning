@@ -1,26 +1,40 @@
-// What the prose reader reads in a text: facts, each a relation of a fixed schema between two ends (a name, a value or a
-// date), negated or hedged as the sentence says, with the offset of the sentence it was read from. The reader is C++
-// (src/prose.cpp); it hands its facts over in Conforma's packed form (src/bridge.cpp), and `unpack` reads them back.
+// What a text states between the things it names, read by a grammar (Conforma's std:grammar, learned from the English Web
+// Treebank: grammar/README.md). Each sentence is read into words, each with its part of speech and the word it depends on,
+// and a fact is two names the grammar joins. The kinds of relation are the grammar's: a kind is the path of grammar relations
+// between the two names and the base forms of the words on it that are no name ("be", "die in", "be capital of", "such as");
+// this file holds no list of relations or of words.
+//
+// A name is a noun or a proper noun with the parts the grammar joins to it as one name (compound, flat, fixed): a proper
+// noun as written, one individual; a noun by its base form, a kind of thing. A fact is read where the grammar joins two names:
+//   cop      X is a Y           X the subject of Y, which has a copula; and what Y holds by a case ("is the capital of Z")
+//   appos    X, a Y             Y names the same thing as X
+//   nmod     Y such as X        X a nominal modifier of Y, by its case words ("such as", "of", "in")
+//   verb     X invented Y       X the subject of a predicate that is no name, Y its object, or an oblique by its case words
+// An item of a list stands where the list's first item stands ("tennis, golf and soccer"). The subject of a relative clause
+// ("Einstein, who was born in Ulm") is the name the clause hangs from, and a participle that hangs from a name ("a city
+// located in France") has that name for its subject. A predicate with a dependent the grammar marks negative (Polarity=Neg,
+// PronType=Neg) denies the fact; one with a modal (the tag MD) only says it may hold, and the modal is a word of its kind.
+// A number the grammar reads as one (NUM) can be the object: "Homer died in 1910"; and a figure is a number a name is said to
+// be, or one its modifier is ("the population of Paris is 2,100,000": Paris, population of be, 2100000).
+//
+// The C++ that remains (src/bridge.cpp) splits a datasets-server answer into the texts of its rows.
 
 extern "../bridge.hpp", "../bridge.cpp" {
-  def read_facts_packed(text: String) -> Bytes = "bridge::read_facts";
   def row_texts_packed(data: Bytes, last: Bool) -> Bytes = "bridge::row_texts";
-  def relation_name(code: Int) -> String = "bridge::relation_name";
-  def relation_inverse(code: Int) -> String = "bridge::relation_inverse";
-  def relation_count() -> Int = "bridge::relation_count";
-  def relation_tree(code: Int) -> Int = "bridge::relation_tree";
-  def relation_lift(code: Int) -> Int = "bridge::relation_lift";
-  def tree_count() -> Int = "bridge::tree_count";
-  def tree_name(t: Int) -> String = "bridge::tree_name";
-  def tree_relation(t: Int) -> Int = "bridge::tree_relation";
-  def tree_above(t: Int) -> String = "bridge::tree_above";
-  def tree_exclusive(t: Int) -> Bool = "bridge::tree_exclusive";
-  def unit_name(code: Int) -> String = "bridge::unit_name";
-  def attribute_name(code: Int) -> String = "bridge::attribute_name";
 }
 
-// An end of a fact as the reader gives it: a name and whether it names a kind of thing (a dog) rather than one individual
-// (Rex); a value with its unit and attribute; a date (year, month, day; 0 where the text does not say).
+import "std:grammar";
+import "std:list";
+import "std:text";
+
+// The grammar the reader reads with, loaded once under this name (`load_grammar`).
+const GRAMMAR = "en";
+
+// The grammar loaded under GRAMMAR, from its bytes; loading the same bytes again does nothing.
+def load_grammar(bytes: Bytes) -> Result<Unit, String> with io {
+  return grammar_load(GRAMMAR, bytes);
+}
+
 enum End {
   Nothing,
   Name(String, Bool),
@@ -28,21 +42,397 @@ enum End {
   Day(I32, U8, U8),
 }
 
-// A fact as the reader gives it. `at` is the offset of its sentence in the text the reader was given.
+// A kind of relation: the grammar's path between the two names, and the words on it.
+struct Kind {
+  path: String,
+  words: String,
+}
+
+// A fact as the reader gives it: the subject, the kind, the object (a name, or a value: the number, then 0 and 0), whether it
+// is denied or only said to be possible, and `at`, the offset of its sentence in the text the reader was given.
 struct Read {
   s: End,
-  rel: U16,
+  kind: Kind,
   o: End,
   neg: Bool,
   hedged: Bool,
-  year: I32,
-  count: U32,
   at: U32,
 }
 
-// The facts of a text. The reader is pure: the same text gives the same facts, on any thread.
+// A sentence as the reader walks it: its words, and each word's head (-1 for the root) and dependents.
+struct Parse {
+  words: List<Word>,
+  heads: List<Int>,
+  kids: List<List<Int>>,
+}
+
+def Parse.of(s: Sentence) -> Parse {
+  var heads: List<Int> = [];
+  var kids: List<List<Int>> = [];
+  for w in s.words {
+    heads.append(w.head - 1);
+    kids.append([]);
+  }
+  for i in 0 .. len(heads) {
+    if (heads[i] >= 0) {
+      kids[heads[i]].append(i);
+    }
+  }
+  return Parse(words: s.words, heads: heads, kids: kids);
+}
+
+// The relation without its subtype: "nsubj" of "nsubj:pass".
+def base_rel(r: String) -> String {
+  match (find_text(r, ":")) {
+    Some(k) => {
+      return slice(r, 0, k);
+    }
+    None => {
+      return r;
+    }
+  }
+}
+
+def is_part(r: String) -> Bool {
+  let b = base_rel(r);
+  return (b == "compound" && r != "compound:prt") || b == "flat" || b == "fixed";
+}
+
+def Parse.is_name(t: Parse, i: Int) -> Bool {
+  let u = t.words[i].upos;
+  return (u == "NOUN" || u == "PROPN") && !is_part(t.words[i].rel);
+}
+
+// The words of a name: the word and the parts joined to it, in the order of the text. A proper noun's modifier that is a
+// proper noun, or written with a capital letter where the sentence does not begin, is part of the name too ("the United
+// States", but not "Nearby" in "Nearby Kiplin Hall").
+def Parse.parts(t: Parse, i: Int, inout out: List<Int>) {
+  out.append(i);
+  for k in t.kids[i] {
+    let u = t.words[k].upos;
+    let r = t.words[k].rel;
+    let capital = k > 0 && len(bytes(t.words[k].form)) > 0 && bytes(t.words[k].form)[0] >= 65 && bytes(t.words[k].form)[0] <= 90;
+    if ((is_part(r) && (u == "NOUN" || u == "PROPN" || u == "ADJ" || u == "NUM" || u == "X")) ||
+        (base_rel(r) == "amod" && t.words[i].upos == "PROPN" && (u == "PROPN" || (u == "ADJ" && capital)))) {
+      t.parts(k, inout out);
+    }
+  }
+}
+
+// A name as the reader gives it: a proper noun and its parts as written, an individual; a noun by its base form and its
+// parts in lower case, a kind of thing.
+def Parse.name(t: Parse, i: Int) -> End {
+  var ps: List<Int> = [];
+  t.parts(i, inout ps);
+  sort(inout ps);
+  var out: List<String> = [];
+  for k in ps {
+    let w = t.words[k];
+    if (w.upos == "PROPN" || (k != i && t.words[i].upos == "PROPN")) {
+      out.append(w.form);
+    } else if (k == i) {
+      out.append(lower(w.lemma));
+    } else {
+      out.append(lower(w.form));
+    }
+  }
+  return Name(join(out, " "), t.words[i].upos == "NOUN");
+}
+
+// Where an item of a list stands: the list's first item.
+def Parse.stand(t: Parse, i: Int) -> Int {
+  var k = i;
+  while (base_rel(t.words[k].rel) == "conj" && t.heads[k] >= 0) {
+    k = t.heads[k];
+  }
+  return k;
+}
+
+// The items of the list a word begins: the word and its conjuncts.
+def Parse.items(t: Parse, i: Int) -> List<Int> {
+  var out: List<Int> = [i];
+  for k in t.kids[i] {
+    if (base_rel(t.words[k].rel) == "conj") {
+      for x in t.items(k) {
+        out.append(x);
+      }
+    }
+  }
+  return out;
+}
+
+// The case words of a word ("such as", "of", "'s"), base forms in the order of the text.
+def Parse.case_words(t: Parse, i: Int) -> String {
+  var ws: List<Int> = [];
+  for k in t.kids[i] {
+    if (base_rel(t.words[k].rel) == "case") {
+      ws.append(k);
+      for f in t.kids[k] {
+        if (base_rel(t.words[f].rel) == "fixed") {
+          ws.append(f);
+        }
+      }
+    }
+  }
+  sort(inout ws);
+  var out: List<String> = [];
+  for k in ws {
+    out.append(lower(t.words[k].lemma));
+  }
+  return join(out, " ");
+}
+
+def Parse.has_kid(t: Parse, i: Int, rel: String) -> Bool {
+  for k in t.kids[i] {
+    if (base_rel(t.words[k].rel) == rel) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a predicate is denied: a dependent the grammar marks negative.
+def Parse.denied(t: Parse, i: Int) -> Bool {
+  for k in t.kids[i] {
+    let f = t.words[k].feats;
+    if (contains_text(f, "Polarity=Neg") || contains_text(f, "PronType=Neg")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The modals of a predicate (the tag MD), base forms.
+def Parse.modals(t: Parse, i: Int) -> List<String> {
+  var out: List<String> = [];
+  for k in t.kids[i] {
+    if (t.words[k].xpos == "MD") {
+      out.append(lower(t.words[k].lemma));
+    }
+  }
+  return out;
+}
+
+// A number a word writes ("1879", "2,100"), as a value.
+def Parse.number(t: Parse, i: Int) -> End {
+  match (parse_float(replace(t.words[i].form, ",", ""))) {
+    Some(v) => {
+      return Value(v, u8(0), u8(0));
+    }
+    None => {
+      return Nothing;
+    }
+  }
+}
+
+// What an object word is: a name, a number, or nothing.
+def Parse.end_of(t: Parse, i: Int) -> End {
+  if (t.is_name(i)) {
+    return t.name(i);
+  }
+  if (t.words[i].upos == "NUM") {
+    return t.number(i);
+  }
+  return Nothing;
+}
+
+def joined(parts: List<String>) -> String {
+  var out: List<String> = [];
+  for p in parts {
+    if (p != "") {
+      out.append(p);
+    }
+  }
+  return join(out, " ");
+}
+
+// The facts of one sentence, at `at`.
+def Parse.facts(t: Parse, at: Int) -> List<Read> {
+  var out: List<Read> = [];
+  let n = len(t.words);
+  for i in 0 .. n {
+    if (!t.is_name(i)) {
+      continue;
+    }
+    let s = t.stand(i);
+    let r = t.words[s].rel;
+    let b = base_rel(r);
+    let h = t.heads[s];
+    if (h < 0) {
+      continue;
+    }
+    // Y, a X: the head is what the appositive names
+    if (b == "appos" && t.is_name(h)) {
+      out.append(Read(t.name(h), Kind("appos", "be"), t.name(i), false, false, u32(at)));
+    }
+    // Y such as X, Y of X
+    if (b == "nmod" && t.is_name(h)) {
+      let c = t.case_words(s);
+      if (c != "") {
+        out.append(Read(t.name(h), Kind("nmod", c), t.name(i), false, false, u32(at)));
+      }
+    }
+  }
+  // predicates: a word with a subject that is a name
+  for p in 0 .. n {
+    var subjects: List<Int> = [];
+    var passive = false;
+    for k in t.kids[p] {
+      let r = t.words[k].rel;
+      if (base_rel(r) == "nsubj") {
+        if (t.is_name(k)) {
+          subjects = t.items(k);
+        } else if (contains_text(t.words[k].feats, "PronType=Rel") && base_rel(t.words[p].rel) == "acl" && t.heads[p] >= 0 &&
+                   t.is_name(t.heads[p])) {
+          subjects = [t.heads[p]];
+        }
+        passive = r == "nsubj:pass";
+      }
+    }
+    // a participle that modifies a name: "a city located in France"
+    if (len(subjects) == 0 && base_rel(t.words[p].rel) == "acl" && t.words[p].xpos == "VBN" && t.heads[p] >= 0 && t.is_name(t.heads[p])) {
+      subjects = [t.heads[p]];
+      passive = true;
+    }
+    if (len(subjects) == 0) {
+      continue;
+    }
+    let neg = t.denied(p);
+    let modals = t.modals(p);
+    let hedged = len(modals) > 0;
+    let pw = t.words[p];
+    let copula = t.has_kid(p, "cop");
+    // X is a Y (and a Z), X is the capital of Z
+    if (copula && t.is_name(p)) {
+      var cop = "be";
+      for k in t.kids[p] {
+        if (base_rel(t.words[k].rel) == "cop") {
+          cop = lower(t.words[k].lemma);
+        }
+      }
+      let mw = join(modals, " ");
+      for y in t.items(p) {
+        if (!t.is_name(y)) {
+          continue;
+        }
+        for x in subjects {
+          out.append(Read(t.name(x), Kind("cop", joined([mw, cop])), t.name(y), neg, hedged, u32(at)));
+        }
+        for m in t.kids[y] {
+          if (base_rel(t.words[m].rel) == "nmod" && t.is_name(m)) {
+            let c = t.case_words(m);
+            if (c != "") {
+              for z in t.items(m) {
+                for x in subjects {
+                  out.append(Read(t.name(x), Kind("cop nmod", joined([mw, cop, lower(t.words[y].lemma), c])), t.name(z), neg, hedged, u32(at)));
+                }
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (t.is_name(p)) {
+      continue;
+    }
+    // X is 2,100,000; the population of X is 2,100,000: a figure of X, by the words between
+    if (copula && pw.upos == "NUM") {
+      let v = t.number(p);
+      match (v) {
+        Nothing => {
+          continue;
+        }
+        _ => {}
+      }
+      var cop = "be";
+      for k in t.kids[p] {
+        if (base_rel(t.words[k].rel) == "cop") {
+          cop = lower(t.words[k].lemma);
+        }
+      }
+      let mw = join(modals, " ");
+      for x in subjects {
+        var of_name = false;
+        for m in t.kids[x] {
+          let c = t.case_words(m);
+          if (base_rel(t.words[m].rel) == "nmod" && t.is_name(m) && c != "") {
+            for z in t.items(m) {
+              out.append(Read(t.name(z), Kind("nmod nsubj cop NUM", joined([lower(t.words[x].lemma), c, mw, cop])), v, neg, hedged, u32(at)));
+            }
+            of_name = true;
+          }
+        }
+        if (!of_name) {
+          out.append(Read(t.name(x), Kind("nsubj cop NUM", joined([mw, cop])), v, neg, hedged, u32(at)));
+        }
+      }
+      continue;
+    }
+    // the words of the predicate: its modals, "be" and the participle for a passive, its copula and base form otherwise
+    var head: List<String> = [];
+    for m in modals {
+      head.append(m);
+    }
+    if (copula) {
+      head.append("be");
+      head.append(lower(pw.lemma));
+    } else if (passive) {
+      head.append("be");
+      head.append(lower(pw.form));
+    } else {
+      head.append(lower(pw.lemma));
+    }
+    let path = match (passive) { true => "nsubj:pass ", false => "nsubj ", } + pw.upos;
+    for k in t.kids[p] {
+      let rk = t.words[k].rel;
+      let bk = base_rel(rk);
+      if (bk != "obj" && bk != "iobj" && bk != "obl") {
+        continue;
+      }
+      let c = t.case_words(k);
+      if (bk == "obl" && c == "") {
+        continue;
+      }
+      for o in t.items(k) {
+        let e = t.end_of(o);
+        match (e) {
+          Nothing => {
+            continue;
+          }
+          _ => {}
+        }
+        for x in subjects {
+          out.append(Read(t.name(x), Kind(path + " " + bk, joined([join(head, " "), c])), e, neg, hedged, u32(at)));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// The facts of a text, read by the grammar loaded under GRAMMAR. The same text gives the same facts, on any thread.
 def read_facts(text: String) -> Result<List<Read>, String> {
-  return unpack(read_facts_packed(text));
+  let found = try sentences(GRAMMAR, text);
+  var out: List<Read> = [];
+  for s in found {
+    for f in Parse.of(s).facts(s.start) {
+      out.append(f);
+    }
+  }
+  return Ok(out);
+}
+
+def read_facts_packed(text: String) -> Bytes {
+  match (read_facts(text)) {
+    Ok(fs) => {
+      return pack(fs);
+    }
+    Err(_) => {
+      var none: List<Read> = [];
+      return pack(none);
+    }
+  }
 }
 
 // The texts of a piece of a datasets-server answer (src/bridge.hpp, row_texts): the bytes of the piece used, and the texts.

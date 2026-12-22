@@ -1,12 +1,12 @@
 # Everything is built and tested by docker build, through the targets of the Dockerfile (the meaning engine is a Conforma
 # program compiled by the Conforma compiler of the conforma/ submodule: git submodule update --init first).
 #   make test        the engine's tests (tests/engine, tests/cli.sh), with the FineWeb-Edu samples when they are cached
-#   make tools       the `meaning` executable, into build/tools
+#   make tools       the `meaning` executable and its grammar (en.grammar), into build/tools
 #   make wasm-test   the WebAssembly library under Node.js
 #   make site        the page, into _site
 #   make quality     the quality gate (tests/quality): its report into build/quality/quality.md
 #   make check       all of them
-.PHONY: test tools wasm-test site quality check fineweb-cache prose-tool
+.PHONY: test tools wasm-test site quality check fineweb-cache
 
 # The FineWeb-Edu samples, as the datasets server answers, downloaded once into .cache/fineweb (git-ignored) and reused from
 # then on by every docker build (passed as the Dockerfile's fineweb stage) and by CI (which keeps them in the Actions cache).
@@ -35,8 +35,6 @@ wasm-test:
 	docker build --target wasm-test -o build/wasm-test .
 site: fineweb-cache
 	docker build $(DOCKER_FINEWEB) --target site --build-arg BUILD_ID=local -o _site .
-prose-tool:
-	docker build --target prose-tool -o build/prose-tool .
 quality:
 	docker build --target quality -o build/quality .
 check: test wasm-test site quality

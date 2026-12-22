@@ -76,9 +76,9 @@ try {
   };
   await page.fill('#branch', 'page-test');
   await run('put', 'wrote');
-  const cpuAsk = await run('ask', 'Marie Curie born_in Poland');
-  await run('path', 'Poland located_in Europe');
-  await run('findings', 'placed apart');
+  const cpuAsk = await run('ask', 'Marie Curie be born in Warsaw');
+  await run('path', 'Poland be located in Europe');
+  await run('findings', 'denied, yet follows');
   await run('verify', 'ok: ');
   const sample = await (await fetch(url.replace(/index\.html.*$/, 'fineweb/rows.json'))).text();
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');

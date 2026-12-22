@@ -1,9 +1,9 @@
 // Running a program: its facts expanded into a Conforma space of nested spheres, and what follows read off the space. A
 // program stores only what the text stated; what follows from it is not stored but expanded when the program runs.
 //
-// The trees are the reader's (src/prose.cpp, kTrees), not this file's: a tree is stated by a relation (a poodle is_a dog:
-// kinds; Warsaw located_in Poland: places), each relation of the schema places its subject in a tree or none, and a mark
-// follows its object up one (born in Warsaw: born in Poland). This file names no relation.
+// The trees come from the grammar's relations (Schema.of): the kinds tree is stated by the copula and the apposition ("a
+// poodle is a dog", "Rex, a poodle"), each kind of the program places its subject in a tree or none, and a kind may make its
+// object follow a tree up (born in Warsaw: born in Poland). This file names no relation of a text.
 //
 // Every name that holds something is one sphere of the space `Meaning`, a cap on the 15-sphere, placed after the spheres
 // of what holds it. A name with one holder is proposed in it: its centre at 0.7 of the holder's radius from the holder's
@@ -42,30 +42,27 @@ const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of 
 const WORLD_RADIUS_MANY = 0.7;   // more: worlds on axes a quarter turn apart lie apart
 const BATCH = 4096;              // spheres put in the space in one message
 
-// The reader's trees (src/prose.cpp, kTrees). Tree t, from 1, is stated by the relation `rels[t]`, and what holds a name in
-// it reads as `above[t]`; in an exclusive tree two names neither of which holds the other share nothing (two places lie
-// apart), in the others they may cross. A relation places its subject in tree `places[code]`, and its object follows tree
-// `lifts[code]` up (0: none). Index 0 of each list is no tree, or no relation.
+// The trees of a program. Tree t, from 1, is stated by kinds whose words are `says[t]`, and what holds a name in it reads as
+// `above[t]`; in an exclusive tree two names neither of which holds the other share nothing (two places lie apart), in the
+// others they may cross. The program's kind k places its subject in tree `places[k]`, and its object follows tree `lifts[k]`
+// up (0: none). Index 0 of the trees' lists is no tree.
+//
+// One tree, the kinds: stated by the grammar's copula and apposition (Kind.places). No kind is read as placing things in
+// places or as lifting its object: which kinds do is to be found from the facts, not listed here.
 struct Schema {
   names: List<String>,
-  rels: List<Int>,
+  says: List<String>,
   above: List<String>,
   exclusive: List<Bool>,
   places: List<Int>,
   lifts: List<Int>,
 }
 
-def Schema.read() -> Schema {
-  var s = Schema(names: [], rels: [], above: [], exclusive: [], places: [], lifts: []);
-  for t in 0 .. tree_count() {
-    s.names.append(tree_name(t));
-    s.rels.append(tree_relation(t));
-    s.above.append(tree_above(t));
-    s.exclusive.append(tree_exclusive(t));
-  }
-  for c in 0 .. relation_count() {
-    s.places.append(relation_tree(c));
-    s.lifts.append(relation_lift(c));
+def Schema.of(p: Program) -> Schema {
+  var s = Schema(names: ["", "kind"], says: ["", "be"], above: ["", "is"], exclusive: [false, false], places: [], lifts: []);
+  for k in p.kinds {
+    s.places.append(match (k.places()) { true => 1, false => 0, });
+    s.lifts.append(0);
   }
   return s;
 }
@@ -94,7 +91,7 @@ def Schema.tree_of(s: Schema, p: Program, g: Gate) -> Int {
   }
   match (g.o) {
     Ent(id) => {
-      let t = s.places[int(g.rel)];
+      let t = s.places[g.rel];
       if (t > 0 && s.exclusive[t] && (p.names[g.s].kind || p.names[id].kind)) {
         return 0;
       }
@@ -113,7 +110,7 @@ def Schema.lift_of(s: Schema, g: Gate) -> Int {
   }
   match (g.o) {
     Ent(id) => {
-      return s.lifts[int(g.rel)];
+      return s.lifts[g.rel];
     }
     _ => {
       return 0;
@@ -1037,7 +1034,7 @@ struct Run {
 }
 
 def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
-  let s = Schema.read();
+  let s = Schema.of(p);
   var placed: List<Geometry> = [];
   for t in trees(p, s, focus) {
     placed.append(place(t, p, s.count()));

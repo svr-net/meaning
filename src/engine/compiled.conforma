@@ -50,7 +50,7 @@ def stored_run(p: Program, compiled: Bytes) -> Result<Option<Run>, String> with 
   }
   let c: Compiled = try unpack(data);
   data = [];
-  let s = Schema.read();
+  let s = Schema.of(p);
   if (c.form != FORM || len(c.trees) != s.count()) {
     return Ok(None);
   }
@@ -103,7 +103,7 @@ def question_run(p: Program, x: Expanded, seeds: List<Int>) -> Result<Run, Strin
     }
     None => {}
   }
-  return Ok(expand(p, focus_of(p, Schema.read(), seeds)));
+  return Ok(expand(p, focus_of(p, Schema.of(p), seeds)));
 }
 
 // The run a question walked, put away: cleared when it was made for the question, left loaded when it is kept.

@@ -1,0 +1,27 @@
+// Learns the English grammar the reader reads with (src/engine/reader.conforma) and writes it: learn TREEBANK OUT.
+// TREEBANK is the training sentences of the English Web Treebank in CoNLL-U (grammar/README.md); OUT receives the grammar's
+// bytes, the same bytes from the same treebank on every machine.
+
+def main(args: List<String>) -> Result<Unit, String> with io {
+  if (len(args) != 2) {
+    return Err("learn TREEBANK OUT");
+  }
+  let f = try open(args[0]);
+  var treebank: Bytes = [];
+  while (true) {
+    let chunk = try read(f, 1 << 20);
+    if (len(chunk) == 0) {
+      break;
+    }
+    for b in chunk {
+      treebank.append(b);
+    }
+  }
+  try close(f);
+  let grammar = try grammar_learn(text(treebank), "");
+  let out = try create(args[1]);
+  try write(out, grammar);
+  try close(out);
+  print("grammar: " + str(len(grammar)) + " bytes from " + args[0]);
+  return Ok();
+}

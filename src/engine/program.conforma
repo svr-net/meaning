@@ -1,7 +1,8 @@
-// The meaning program: what the engine keeps of every text it reads, and nothing else. No text, no word, no wording: the
-// names of the things the text names (each one individual or a kind of thing), the facts the text states between them, as
-// relations of the reader's schema (src/prose.cpp), and for each fact where it was first read: the source (by the SHA-1 of
-// its text) and the offset of its sentence there. A fact read again is the fact already held: nothing is counted.
+// The meaning program: what the engine keeps of every text it reads, and nothing else. No text and no wording of it: the
+// names of the things the text names (each one individual or a kind of thing), the kinds of relation the grammar joins them
+// by (reader.conforma: a path of the grammar's relations and the base forms of the words on it, each kind kept once), the
+// facts the text states between names, each of one kind, and for each fact where it was first read: the source (by the
+// SHA-1 of its text) and the offset of its sentence there. A fact read again is the fact already held: nothing is counted.
 //
 // In memory a program is a table of facts keyed by the fact itself; on disk it is a file of packed records
 // (src/engine/file.conforma), at most a thousandth of the text it read. Running it expands it (src/engine/expand.conforma).
@@ -11,7 +12,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "4.10.0";
+const RELEASE: String = "5.0.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -20,19 +21,19 @@ struct Named {
   kind: Bool,
 }
 
-// The other end of a fact: a name (by its number among the program's names), a value (the bits of the Float, its unit and
-// its attribute, codes of the reader's schema) or a date (year, month, day; 0 where not said).
+// The other end of a fact: a name (by its number among the program's names), a value (the bits of the Float; the two codes
+// after it are 0, kept for a unit and an attribute) or a date (year, month, day; 0 where not said).
 enum Obj {
   Ent(Int),
   Val(U64, U8, U8),
   When(I32, U8, U8),
 }
 
-// A fact: who or what, a relation, whom or what, and whether it is denied or only said to be possible. All of it is its
-// identity: the same fact read twice is one fact.
+// A fact: who or what, a kind of relation (by its number among the program's kinds), whom or what, and whether it is denied
+// or only said to be possible. All of it is its identity: the same fact read twice is one fact.
 struct Gate {
   s: Int,
-  rel: U16,
+  rel: Int,
   o: Obj,
   neg: Bool,
   hedged: Bool,
@@ -54,6 +55,8 @@ struct Source {
 struct Program {
   names: List<Named>,
   ids: Map<Named, Int>,
+  kinds: List<Kind>,
+  kind_ids: Map<Kind, Int>,
   facts: Map<Gate, Where>,
   sources: List<Source>,
   text_bytes: Int,   // the bytes of text read, every source together
@@ -71,8 +74,8 @@ def Program.empty() -> Program {
   for i in 0 .. 32 {
     zero.append(0);
   }
-  return Program(names: [], ids: map(), facts: map(), sources: [], text_bytes: 0, parts: 0, read: 0, let_go: 0, previous: zero,
-                 grain: 0);
+  return Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), sources: [], text_bytes: 0, parts: 0, read: 0,
+                 let_go: 0, previous: zero, grain: 0);
 }
 
 // Names that differ only in case are one name ("INDIA" in a headline, "India" in the text under it): the program keys a
@@ -120,6 +123,17 @@ def Program.name_id(inout p: Program, n: Named) -> Int {
   return id;
 }
 
+// The number of a kind of relation, made when the program does not hold it yet.
+def Program.kind_id(inout p: Program, k: Kind) -> Int {
+  if (has(p.kind_ids, k)) {
+    return p.kind_ids[k];
+  }
+  let id = len(p.kinds);
+  p.kinds.append(k);
+  p.kind_ids[k] = id;
+  return id;
+}
+
 // The number of a name the program holds, however it is spelled.
 def Program.id_of(p: Program, n: Named) -> Int {
   return p.ids[n.folded()];
@@ -154,7 +168,8 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
       return;
     }
   }
-  let g = Gate(s, r.rel, o, r.neg, r.hedged);
+  let k = p.kind_id(r.kind);
+  let g = Gate(s, k, o, r.neg, r.hedged);
   if (!has(p.facts, g)) {
     p.facts[g] = Where(source, base + int(r.at));
   }
@@ -168,17 +183,17 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
 // then the other relations between two names, then values and dates; then by the fact's identity, a hash of its names and
 // codes, so that the order does not depend on the order the text came in.
 
-// Whether a relation places its subject in a space when running the program (expand.conforma reads the same list).
-def places(rel: U16) -> Bool {
-  let name = relation_name(int(rel));
-  return name == "is_a" || name == "located_in" || name == "capital_of" || name == "part_of" || name == "born_in" ||
-         name == "died_in" || name == "lives_in" || name == "found_in";
+// Whether a kind places its subject in a space when running the program: the copula and the apposition of the grammar, "X
+// is a Y" and "X, a Y" (expand.conforma, Schema.of).
+def Kind.places(k: Kind) -> Bool {
+  return (k.path == "cop" || k.path == "appos") && k.words == "be";
 }
 
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.
 def Program.identity(p: Program, g: Gate) -> U64 {
   var h = hash.fnv1a(bytes(p.names[g.s].name));
-  h = hash.fnv1a_more(h, [match (p.names[g.s].kind) { true => u8(1), false => u8(0), }, u8(g.rel), u8(int(g.rel) >> 8)]);
+  h = hash.fnv1a_more(h, [match (p.names[g.s].kind) { true => u8(1), false => u8(0), }]);
+  h = hash.fnv1a_more(h, bytes(p.kinds[g.rel].path + "\t" + p.kinds[g.rel].words + "\t"));
   match (g.o) {
     Ent(id) => {
       h = hash.fnv1a_more(h, bytes(p.names[id].name));
@@ -238,7 +253,7 @@ def Program.ranked(p: Program) -> List<Gate> {
     var adds = match (uses[g.s] > 1) { true => 0, false => 1, };
     match (g.o) {
       Ent(id) => {
-        tier = match (places(g.rel)) { true => 0, false => 1, };
+        tier = match (p.kinds[g.rel].places()) { true => 0, false => 1, };
         if (uses[id] <= 1) {
           adds += 1;
         }
@@ -258,8 +273,9 @@ def Program.ranked(p: Program) -> List<Gate> {
 
 // The program with only the first `keep` facts of `order` (the others let go), and only the names they use, numbered anew.
 def Program.keeping(p: Program, order: List<Gate>, keep: Int) -> Program {
-  var q = Program(names: [], ids: map(), facts: map(), sources: p.sources, text_bytes: p.text_bytes, parts: p.parts, read: p.read,
-                  let_go: p.let_go + len(order) - min(keep, len(order)), previous: p.previous, grain: p.grain);
+  var q = Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), sources: p.sources, text_bytes: p.text_bytes,
+                  parts: p.parts, read: p.read, let_go: p.let_go + len(order) - min(keep, len(order)), previous: p.previous,
+                  grain: p.grain);
   for i in 0 .. min(keep, len(order)) {
     let g = order[i];
     let s = q.name_id(p.names[g.s]);
@@ -271,7 +287,8 @@ def Program.keeping(p: Program, order: List<Gate>, keep: Int) -> Program {
       }
       _ => {}
     }
-    q.facts[Gate(s, g.rel, o, g.neg, g.hedged)] = p.facts[g];
+    let k = q.kind_id(p.kinds[g.rel]);
+    q.facts[Gate(s, k, o, g.neg, g.hedged)] = p.facts[g];
   }
   return q;
 }
@@ -335,7 +352,8 @@ def Program.merge(inout p: Program, other: Program) {
       }
       _ => {}
     }
-    let mine = Gate(s, g.rel, o, g.neg, g.hedged);
+    let k = p.kind_id(other.kinds[g.rel]);
+    let mine = Gate(s, k, o, g.neg, g.hedged);
     if (!has(p.facts, mine)) {
       p.facts[mine] = Where(source_of[w.source], w.at);
     }
@@ -346,7 +364,8 @@ def Program.merge(inout p: Program, other: Program) {
   p.grain = max(p.grain, other.grain);
 }
 
-// A fact as a line: "Marie Curie born_in Warsaw", "whale not is_a fish", "Paris has population 2100000".
+// A fact as a line: its subject, its kind's words and its object: "Marie Curie be born in Warsaw", "whale not be fish",
+// "Homer die in 1910".
 def Program.end_str(p: Program, o: Obj) -> String {
   match (o) {
     Ent(id) => {
@@ -354,14 +373,7 @@ def Program.end_str(p: Program, o: Obj) -> String {
     }
     Val(bits, unit, attr) => {
       let v = float_from_bits(bits);
-      var out = match (v == floor(v) && abs(v) < 1e15) { true => str(int(v)), false => shortest(v), };
-      if (unit != 0) {
-        out += " " + unit_name(int(unit));
-      }
-      if (attr != 0) {
-        out = attribute_name(int(attr)) + " " + out;
-      }
-      return out;
+      return match (v == floor(v) && abs(v) < 1e15) { true => str(int(v)), false => shortest(v), };
     }
     When(y, m, d) => {
       var out = str(y);
@@ -381,10 +393,7 @@ def pad2(n: Int) -> String {
 }
 
 def Program.gate_str(p: Program, g: Gate) -> String {
-  var mid = relation_name(int(g.rel));
-  if (g.hedged) {
-    mid = "may " + mid;
-  }
+  var mid = p.kinds[g.rel].words;
   if (g.neg) {
     mid = "not " + mid;
   }

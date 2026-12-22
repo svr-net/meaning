@@ -1,6 +1,6 @@
 // Reading sources into a program, in bounded memory however large a source is. A source is read 64 KiB at a time; its text
 // is cut into parts of at most `max_segment` bytes, each ending where a line or a sentence ends when there is one; parts are
-// read by the prose reader `batch` at a time, on every thread of the machine (`par_collect`), and their facts added to the
+// read by the grammar's reader `batch` at a time, on every thread of the machine (`par_collect`), and their facts added to the
 // program in the order of the text. Every fact read is kept, but memory stays bounded however much text comes: past twice
 // `track_max` facts the program keeps the first `track_max` in its order (Program.bound): that bound is the only reason a
 // fact is let go, as no limit is put on the file. Nothing of the text is kept: a part is let go once read. The source is
@@ -93,7 +93,7 @@ def Reading.cut(inout r: Reading, max_segment: Int, last: Bool) {
   }
 }
 
-// A part read: where it starts in its source's text, and the facts the prose reader gave for it (packed: List<Read>).
+// A part read: where it starts in its source's text, and the facts the reader gave for it (packed: List<Read>).
 struct Piece {
   base: Int,
   facts: Bytes,

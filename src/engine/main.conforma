@@ -1,5 +1,6 @@
 // meaning: the meaning engine from a shell. A Conforma program, compiled ahead of time by `conforma build` into one native
-// executable; the prose reader it calls is C++ (src/prose.cpp, through src/bridge.cpp).
+// executable. It reads text with a grammar of English (grammar/README.md): the file MEANING_GRAMMAR names, else the
+// en.grammar the Dockerfile puts beside it.
 //
 //   meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
 //     --threads N        the threads parts are read on (default 8); a runtime option, so it comes first
@@ -19,7 +20,7 @@
 //                        text (64 MiB) and at the end. With --rows each FILE is a datasets-server answer (FineWeb-Edu's
 //                        /rows or /filter), and its source the texts of its rows
 //   Reading the branch's program:
-//     info | verify | sources | facts [N] | entities [N] | findings [N]
+//     info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
 //     ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N]
 //     space [NAME] [--limit N]
 //                        the space a question about NAME runs in (every name, without one), as Conforma holds it: the
@@ -59,7 +60,7 @@ struct Cli {
 def usage() -> String {
   return "usage: meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n" +
          "  put [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]\n" +
-         "  info | verify | sources | facts [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
+         "  info | verify | sources | facts [--fields] [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
          "  impact NAME [HOPS] [--limit N] | space [NAME] [--limit N] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
          "  merge NAME | export [FILE] | import [FILE|-] | keygen [FILE] | version";
 }
@@ -216,6 +217,17 @@ def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagge
 
 // ---------------------------------------------------------------- reading sources
 
+// The grammar the reader reads with (grammar/README.md): the file MEANING_GRAMMAR names, else the one the Dockerfile puts
+// beside the executable it builds.
+def grammar_bytes() -> Result<Bytes, String> with io {
+  let path = env_or("MEANING_GRAMMAR", "/app/build/en.grammar");
+  if (!file_exists(path)) {
+    return Err("no grammar at " + path + ": the reader needs en.grammar (docker build --target tools); set MEANING_GRAMMAR " +
+               "to where it is");
+  }
+  return read_all(path);
+}
+
 def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   var o = Options.standard();
   var commit_bytes = 64 << 20;
@@ -248,6 +260,7 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     inputs = ["-"];
   }
   let start = clock_ns();
+  try load_grammar(try grammar_bytes());
   var p = Program.empty();
   var previous = try c.store.load_into(inout p);
   var since = 0;
@@ -336,7 +349,8 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let cmd = c.rest[0];
   let a = slice(c.rest, 1, len(c.rest));
   if (cmd == "version") {
-    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", " + str(relation_count() - 1) + " relations, math " + math_backend());
+    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by a grammar of the English Web Treebank, math " +
+          math_backend());
   } else if (cmd == "put") {
     if (len(a) > 1) {
       return Err("put takes one source: put [FILE|-] (ingest takes several)");
@@ -356,8 +370,10 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     print(sources_text(l.program));
   } else if (cmd == "facts") {
     let l = try c.loaded();
-    let n = match (len(a) > 0) { true => try number(a[0], "facts"), false => 1 << 40, };
-    print(facts_text(l.program, n));
+    let fields = len(a) > 0 && a[0] == "--fields";
+    let rest = match (fields) { true => slice(a, 1, len(a)), false => a, };
+    let n = match (len(rest) > 0) { true => try number(rest[0], "facts"), false => 1 << 40, };
+    print(match (fields) { true => fields_text(l.program, n), false => facts_text(l.program, n), });
   } else if (cmd == "entities") {
     let l = try c.loaded();
     let n = match (len(a) > 0) { true => try number(a[0], "entities"), false => 20, };

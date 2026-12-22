@@ -2,7 +2,8 @@
 // `conforma build --target wasm --lib src/engine/lib.conforma`). It only moves strings and bytes across, in order: every
 // question is answered by the engine, a Conforma program. Used by index.html and tests/wasm_test.mjs.
 //
-// loadMeaning({ base, persist }) -> the engine:
+// loadMeaning({ base, persist, grammar }) -> the engine. The engine reads text with a grammar of English (en.grammar beside
+// meaning-core.js, grammar/README.md), fetched the first time a source is read, or given as bytes (grammar).
 //   put(branch, source, { rows, progress }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async)
 //     iterable of pieces), a mebibyte at a time: the engine keeps what it read between pieces, never the text, and a piece
 //     takes as long however much came before it. With rows, the source is JSON whose "text" values are the text (a
@@ -53,6 +54,17 @@ async function loader(base, suffix) {
   return globalThis.conformaLoad;
 }
 
+// The grammar's bytes: en.grammar beside the library, from the file under Node.js and fetched in a browser.
+async function grammarBytes(base, suffix) {
+  if (typeof window === 'undefined') {
+    const { readFile } = await import('node:fs/promises');
+    return new Uint8Array(await readFile(base + 'en.grammar'));
+  }
+  const r = await fetch(base + 'en.grammar' + suffix);
+  if (!r.ok) throw new Error('cannot load ' + base + 'en.grammar: ' + r.status);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
 // IndexedDB: one store of program files, keyed by branch.
 function idb() {
   const open = () => new Promise((ok, no) => {
@@ -90,6 +102,11 @@ export async function loadMeaning(opts = {}) {
   const db = persist === 'idb' ? idb() : null;
   if (db) for (const [branch, data] of await db.all()) await m.restore(branch, data);
   const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
+  let grammar = null;  // loaded into the engine once, before the first source is read
+  const withGrammar = async () => {
+    if (!grammar) grammar = (async () => m.grammar(opts.grammar || await grammarBytes(base, opts.suffix || '')))();
+    try { await grammar; } catch (e) { grammar = null; throw e; }
+  };
   let queue = Promise.resolve();
   const inOrder = fn => (queue = queue.then(fn, fn));  // one write at a time, in the order asked
 
@@ -97,6 +114,7 @@ export async function loadMeaning(opts = {}) {
     gpu: !!m.async,  // the kernels run on the browser's GPU (WebGPU)
     version: async () => m.version(),
     put: (branch, source, { rows = false, progress = null, fold = 0 } = {}) => inOrder(async () => {
+      await withGrammar();
       await m.reading_start(branch, rows, fold);
       let fed = 0;
       for await (const piece of pieces(source)) {

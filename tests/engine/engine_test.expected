@@ -1,27 +1,49 @@
-ok reader reads names and relations
-ok reader schema
+read capital | nmod | of | France*
+read Paris* | cop | be | capital
+read Paris* | cop nmod | be capital of | France*
+read Marie Curie* | nsubj:pass VERB obl | be born in | Warsaw*
+read poodle | cop | be | dog
+read dog | cop | be | mammal
+read whale | cop | not be | fish
+read sport | nmod | such as | tennis
+read sport | nmod | such as | golf
+read sport | nsubj:pass VERB obj | be played | outdoor
+read Thomas Edison* | nsubj VERB obj | invent | phonograph
+read Einstein* | appos | be | physicist
+read Einstein* | nsubj VERB obl | die in | Princeton*
+ok reader: a copula joins two kinds of thing
+ok reader: a denied copula
+ok reader: the case words of a nominal modifier
+ok reader: a passive verb as written, and its oblique
+ok reader: a verb and its object
+ok reader: an apposition names one thing twice
+ok reader: a sentence without two names gives nothing
+ok reader: a fact is placed at its sentence
 ok facts read
+ok the kinds are the grammar's
 ok source is the SHA-1 of the text
 ok a fact read again is one fact
-ok provenance is the offset of the sentence
 ok incremental reading gives the same SHA-1
 ok incremental reading gives the same facts
 ok parts are cut at most max_segment
 ok rows: the source is the rows' texts
 ok rows: facts
+ok facts given
+ok provenance is the offset of the sentence
 ok names: one name in any case
 ok names: the spelling does not depend on the order read
-ok names: two spellings in an older file become one
+ok kinds: one kind for each path and words
 ok file round trip
 ok file is deterministic
 ok file has no signer
-ok no text: a word that is not a name is not in the file
-ok only names: a name is in the file
+ok file holds its kinds in an R record
+ok file: the same facts read in another order give the same file
+ok no text: a word joined to no name is not in the file
+ok only names and kinds: a name is in the file
 ok a damaged file is refused
 ok a truncated file is refused
 ok not a program is refused
-ok a file of format 1 is still read
-ok a file of format 1 is written again as format 2
+ok a file of an older format is refused: its sources are read again
 ok a later format is refused
 ok a signed file names its signer
 ok a forged signature is refused
@@ -35,38 +57,32 @@ ok a program read from a coarse file is written as coarse
 ok where a fact was read, in a coarse file: its window
 ok a program merged with a coarser one takes its grain
 ok bytes per fact
-ok memory holds at most twice track_max facts
 ok memory holds track_max facts, and nothing else lets a fact go
-ok the facts kept first are those that add no name, whatever their relation
+ok memory holds at most twice track_max facts
+ok the facts kept first are those that add no name, whatever their kind
 ok the order kept does not depend on the order read
 ok what is kept does not depend on how parts are read together
 ok a source read again into its program is one source
-ok merge joins the facts
+ok merge joins the facts and their kinds
 ok a source merged twice is one source
-ok trees: the reader's schema names them
-ok trees: the marks that follow a place up
+ok trees: one, of kinds, stated by the copula and the apposition
+ok trees: no kind is read as following a tree up
 ok caps: what a poodle is follows
-ok caps: where Warsaw lies follows
 ok caps: what lies in mammal
-ok caps: places that share nothing but one name lie apart but for it
-ok caps: places that share a name do not lie apart
-ok caps: places that hold one another do not lie apart
+ok caps: a fact of no tree places nothing
 ok caps: the facts on a cycle place nothing
 ok caps: one sphere for each name that holds something
 ok caps: a name with two holders lies in their lens
 ok caps: holders that share a name cross
 ok caps: concepts that cross
 ok caps: below a cycle, what is on it does not follow
-ok ask: a mark follows its place up
+ok ask: what a poodle is follows
 ok findings: figures differ
-ok findings: placed apart
 ok findings: denied, yet follows
 ok findings: cycle
 ok findings: one date written to two precisions agrees
 ok findings: dates a lifetime apart are two of one name
 ok findings: dates that differ
-ok trees: a kind's part is stated
-ok trees: a kind lies in no place
 ok path: the fewest facts between two names
 ok impact: what depends on a name
 ok space: a sphere lies inside what holds it, by the space's links
@@ -78,26 +94,24 @@ ok compiled: the file holds its space in a G record before its digest
 ok compiled: the file gives back its compiled space
 ok compiled: the same program compiles to the same bytes
 ok compiled: ask Marie Curie walks the stored space to the same answer
-ok compiled: ask Poland walks the stored space to the same answer
-ok compiled: ask Warsaw walks the stored space to the same answer
+ok compiled: ask poodle walks the stored space to the same answer
+ok compiled: ask mammal walks the stored space to the same answer
 ok compiled: ask shark walks the stored space to the same answer
-ok compiled: ask Springfield walks the stored space to the same answer
+ok compiled: ask Poland walks the stored space to the same answer
 ok compiled: impact walks the stored space to the same answer
 ok compiled: findings walk the stored space to the same answer
 ok compiled: the whole space drawn is the stored one
 ok compiled: a question leaves the space empty for the next
 ok compiled: another form is expanded again
 ok compiled: a space that does not fit the program is an error
-ok compiled: a file of format 2 reads, with no compiled space
-ok compiled: a G record in a file of format 2 is refused
 ok store: a program within the bound is written with its space
 ok store: a program past the bound is written without it
 ok held: ask Marie Curie answers as the file read alone, round 1
-ok held: ask Poland answers as the file read alone, round 1
-ok held: ask Springfield answers as the file read alone, round 1
+ok held: ask mammal answers as the file read alone, round 1
+ok held: ask poodle answers as the file read alone, round 1
 ok held: ask Marie Curie answers as the file read alone, round 2
-ok held: ask Poland answers as the file read alone, round 2
-ok held: ask Springfield answers as the file read alone, round 2
+ok held: ask mammal answers as the file read alone, round 2
+ok held: ask poodle answers as the file read alone, round 2
 ok held: impact answers as the file read alone
 ok held: findings answer as the file read alone
 ok held: a path answers as the file read alone
