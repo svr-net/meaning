@@ -1,12 +1,13 @@
-// The prose reader for the engine: see bridge.hpp. Compiled with the engine's program by `conforma build` (natively and by
-// em++ for the page), which names it in the program's `extern` block (src/engine/reader.conforma).
+// The C++ the engine calls: see bridge.hpp. Compiled with the engine's program by `conforma build` (natively and by em++
+// for the page), which names it in the program's `extern` block (src/engine/reader.conforma).
 #include "bridge.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
-#include "prose.cpp"
+#include <string>
+#include <vector>
 
 namespace bridge {
 namespace {
@@ -29,38 +30,6 @@ void put_s(std::vector<std::uint8_t>& o, const std::string& s) {
   put_u(o, s.size());
   o.insert(o.end(), s.begin(), s.end());
 }
-void put_f(std::vector<std::uint8_t>& o, double v) {
-  std::uint64_t bits;
-  std::memcpy(&bits, &v, 8);
-  for (int k = 0; k < 8; k++) o.push_back(static_cast<std::uint8_t>(bits >> (8 * k)));
-}
-// An end of a fact, as the enum `End` of src/engine/reader.conforma: Nothing, Name(name, names a kind), Value(value, unit,
-// attribute), Day(year, month, day). Only what the reader hands on as meaning crosses: not how it told a name from a word.
-void put_end(std::vector<std::uint8_t>& o, const pr::Arg& a) {
-  switch (a.kind) {
-    case pr::A_NAME:
-      put_u(o, 1);
-      put_s(o, a.name);
-      o.push_back(a.kind_name ? 1 : 0);
-      break;
-    case pr::A_VALUE:
-      put_u(o, 2);
-      put_f(o, a.value);
-      o.push_back(a.unit);
-      o.push_back(a.attr);
-      break;
-    case pr::A_DATE:
-      put_u(o, 3);
-      put_i(o, a.year);
-      o.push_back(a.month);
-      o.push_back(a.day);
-      break;
-    default:
-      put_u(o, 0);
-  }
-}
-
-// The UTF-8 bytes of a code point.
 void put_utf8(std::string& o, std::uint32_t c) {
   if (c < 0x80) {
     o += static_cast<char>(c);
@@ -195,36 +164,5 @@ std::vector<std::uint8_t> row_texts(const std::vector<std::uint8_t>& d, bool las
   for (const std::string& t : texts) put_s(o, t);
   return o;
 }
-
-std::vector<std::uint8_t> read_facts(const std::string& text) {
-  const std::vector<pr::Fact> facts = pr::extract(text);
-  std::vector<std::uint8_t> o;
-  o.reserve(facts.size() * 32 + 8);
-  put_u(o, facts.size());
-  for (const pr::Fact& f : facts) {
-    put_end(o, f.s);
-    put_u(o, f.rel);
-    put_end(o, f.o);
-    o.push_back(f.neg ? 1 : 0);
-    o.push_back(f.hedged ? 1 : 0);
-    put_i(o, f.year);
-    put_u(o, f.count);
-    put_u(o, f.off);
-  }
-  return o;
-}
-
-std::string relation_name(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::kRels[code].name : ""; }
-std::string relation_inverse(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::kRels[code].inverse : ""; }
-std::int64_t relation_count() { return pr::kRelN; }
-std::int64_t relation_tree(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::rel_places_in(code) : 0; }
-std::int64_t relation_lift(std::int64_t code) { return code > 0 && code < pr::kRelN ? pr::rel_lifts_in(code) : 0; }
-std::int64_t tree_count() { return pr::kTreeN; }
-std::string tree_name(std::int64_t t) { return t > 0 && t < pr::kTreeN ? pr::kTrees[t].name : ""; }
-std::int64_t tree_relation(std::int64_t t) { return t > 0 && t < pr::kTreeN ? pr::kTrees[t].rel : 0; }
-std::string tree_above(std::int64_t t) { return t > 0 && t < pr::kTreeN ? pr::kTrees[t].above : ""; }
-bool tree_exclusive(std::int64_t t) { return t > 0 && t < pr::kTreeN && pr::kTrees[t].exclusive; }
-std::string unit_name(std::int64_t code) { return code > 0 && code < pr::kUnitN ? pr::kUnits[code] : ""; }
-std::string attribute_name(std::int64_t code) { return code > 0 && code < pr::kAttrN ? pr::kAttrs[code] : ""; }
 
 }  // namespace bridge

@@ -12,20 +12,30 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
 ## What is measured
 
 - **Facts read: precision and recall, on two gold sets.** Each sentence is put alone into a store of its own, and the facts
-  it gives (`meaning facts`) are compared with the facts its block lists.
-  - A fact is right when the block lists it, as a required fact (`+`, in any of its forms after `|`) or an acceptable one
-    (`~`). Any other fact is wrong. Precision is right facts over facts read.
-  - A required fact is found when one of its forms was read. Recall is required facts found over required facts.
+  it gives (`meaning facts --fields`) are compared with the facts its block lists, by the two names a fact joins and whether
+  it is denied, not by its kind: the kinds are the grammar's words, which the gold sets written before release 5.0 do not
+  use.
+  - A fact is right when the block lists a fact joining the same two names (in either order), denied as it is, as a required
+    fact (`+`, in any of its forms after `|`) or an acceptable one (`~`). Any other fact is wrong. Precision is right facts
+    over facts read.
+  - A required fact is found when a fact read joins the names of one of its forms. Recall is required facts found over
+    required facts.
 - **`fineweb.txt`, the development set:** 279 sentences of FineWeb-Edu.
   - P blocks: a random sample of the facts release 4.6.0 read from the first 10 GiB, one sentence each.
   - R blocks: random sentences of random documents.
-  - The reader was changed while looking at this set, so its numbers flatter the reader.
+  - The rule reader of releases before 5.0 was changed while looking at this set. Its gold lists only facts of that reader's
+    relations, so the precision measured on it counts every other fact the grammar joins as wrong, right or not: it
+    understates the grammar's reader, and is kept as a floor that no release may fall below.
 - **`heldout.txt`, the held-out set:** 100 sentences of FineWeb-Edu.
   - Annotated before release 4.7.0's reader was run on them, and never used to change it.
   - Half are random sentences of random documents; half random sentences holding a word that the reader's relations start
     from.
-  - Its numbers are the ones to trust. When it is used to change the reader, its sentences are moved to the development
-    set and new held-out sentences are drawn and annotated first.
+  - Its required facts (`+`) were annotated before any reader was run on its sentences: recall on it is the number to trust.
+  - Its acceptable facts in the grammar's form (`~ NAME -- WORDS -- NAME`) were added by judging, one by one, the facts
+    release 5.0.0 read from it: each that the sentence states is listed, and the other 63 of the 261 are not. So its
+    precision is that judgment of release 5.0.0, and a later release's new facts count as wrong until judged.
+  - When it is used to change the reader, its sentences are moved to the development set and new held-out sentences are
+    drawn and annotated first.
 - **`checks.txt`, constructed checks:** short texts and the commands run on them (`facts`, `ask`, `path`, `findings`), with
   what their output must and must not hold. They cover:
   - what is read from a sentence;
@@ -37,8 +47,9 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
 
 ## How the gold sets are annotated
 
-A block lists the facts a careful reader states from the sentence alone, within the reader's relations (`meaning version`
-counts them; `src/prose.cpp` names them):
+A block lists the facts a careful reader states from the sentence alone. The facts written before release 5.0 are in the rule
+reader's relations ("Marie Curie born_in Warsaw"); those written since, in the grammar's form ("Marie Curie -- be born in --
+Warsaw"). Both are compared by the names they join:
 
 - Names as the text writes them; kinds in the singular, in lower case.
 - A fact that holds only of the things the text speaks of ("the drug", "each cell") is not listed.

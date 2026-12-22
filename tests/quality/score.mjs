@@ -4,10 +4,13 @@
 //   node tests/quality/score.mjs MEANING [DIR]          DIR is tests/quality by default
 //   node tests/quality/score.mjs MEANING DIR --baseline  prints the measured numbers in baseline.txt's form, and fails nothing
 //
-// Each sentence of a gold set is put alone into a store of its own (`meaning put`), and the facts it gave (`meaning facts`)
-// are compared with the block's: a fact is right when the block lists it (+ or ~), wrong otherwise (precision); a + line is
-// found when one of its forms was read (recall). Each check puts its text the same way and runs its commands: every + line
-// must be in the command's output and no - line may be.
+// Each sentence of a gold set is put alone into a store of its own (`meaning put`), and the facts it gave (`meaning facts
+// --fields`) are compared with the block's by the two names a fact joins and whether it is denied, not by its kind: the
+// reader's kinds are the grammar's words, and the gold sets were annotated in the relations of the reader of releases before
+// 5.0 (GOLD_RELATIONS), or in the grammar's form "NAME -- WORDS -- NAME" ("not" before the words when denied). A fact read is right when it joins the two names of a fact the block lists (+ or ~), in either order,
+// denied as that one is; wrong otherwise (precision). A + line is found when a fact read joins the names of one of its forms
+// (recall). Each check puts its text the same way and runs its commands: every + line must be in the command's output and no
+// - line may be.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,11 +63,47 @@ function blocks(file, marks) {
   return out;
 }
 
+// The relations the gold sets are written in ("Marie Curie born_in Warsaw", "whale not is_a fish", "Homer died 1910"): those
+// of the reader of releases before 5.0, and their inverses. A gold fact is its subject, "not" when denied, the relation and
+// its object.
+const GOLD_RELATIONS = new Set(('is_a same_as part_of has_part member_of made_of located_in capital_of seat_of borders flows_into ' +
+  'lives_in found_in born_in died_in born died child_of parent_of spouse_of leader_of founded wrote created invented discovered ' +
+  'built designed developed works_for studied_at won defeated causes prevents increases decreases affects requires uses produces ' +
+  'converts absorbs releases eats protects controls transports stores used_for connects treats infects orbits named_after ' +
+  'occurred supports opposes influenced quantity count owns has_kind material_of location_of has_capital has_seat receives home_of ' +
+  'has_in_it birthplace_of deathplace_of birth_of death_of led_by founded_by written_by created_by invented_by discovered_by ' +
+  'built_by designed_by developed_by employs alma_mater_of won_by defeated_by caused_by prevented_by increased_by decreased_by ' +
+  'affected_by required_by used_by produced_by converted_by absorbed_by released_by eaten_by protected_by controlled_by ' +
+  'transported_by stored_by done_with treated_by infected_by orbited_by namesake_of time_of supported_by opposed_by ' +
+  'influenced_by quantity_of count_of owned_by').split(' '));
+
+// What a fact joins: its two names, in lower case and in the order of their bytes, and whether it is denied.
+const joins = (a, b, neg) => [a.toLowerCase(), b.toLowerCase()].sort().join('\t') + (neg ? '\tnot' : '');
+
+function goldJoins(fact) {
+  const parts = fact.split(' -- ');
+  if (parts.length === 3) {
+    const neg = /^not( |$)/.test(parts[1].trim());
+    return joins(parts[0].trim(), parts[2].trim(), neg);
+  }
+  if (parts.length !== 1) throw new Error(`a gold fact of ${parts.length} parts: "${fact}"`);
+  const w = fact.split(/\s+/);
+  const k = w.findIndex((x, i) => i > 0 && (x === 'not' || GOLD_RELATIONS.has(x)));
+  if (k < 0) throw new Error(`a gold fact with no relation: "${fact}"`);
+  const neg = w[k] === 'not';
+  const o = w.slice(k + (neg ? 2 : 1)).join(' ');
+  return joins(w.slice(0, k).join(' '), o, neg);
+}
+
+// The facts read: each as a line, and as what it joins.
 function facts(store) {
-  return run(['--repo', store, 'facts'])
+  return run(['--repo', store, 'facts', '--fields'])
     .split('\n')
     .filter((l) => l.trim() !== '')
-    .map((l) => l.split('\t')[0].trim());
+    .map((l) => {
+      const [s, not, may, , words, o] = l.split('\t');
+      return { line: [s, not, may, words, o].filter((x) => x).join(' '), joins: joins(s, o, not === 'not') };
+    });
 }
 
 // A gold set scored: its numbers, the wrong facts and the required facts missed.
@@ -73,22 +112,23 @@ function score(file) {
   let read = 0, right = 0, required = 0, found = 0;
   const wrong = [], missed = [];
   for (const b of set) {
-    const got = [...new Set(facts(storeOf(b.text)))];
+    const got = facts(storeOf(b.text));
+    const joined = new Set(got.map((g) => g.joins));
     const forms = new Set();
     const req = [];
     for (const l of b.lines) {
       const alts = l.rest.split('|').map((s) => s.trim()).filter((s) => s);
-      for (const a of alts) forms.add(a);
+      for (const a of alts) forms.add(goldJoins(a));
       if (l.mark === '+') req.push(alts);
     }
     read += got.length;
     for (const g of got) {
-      if (forms.has(g)) right++;
-      else wrong.push({ id: b.id, fact: g, text: b.text });
+      if (forms.has(g.joins)) right++;
+      else wrong.push({ id: b.id, fact: g.line, text: b.text });
     }
     required += req.length;
     for (const alts of req) {
-      if (alts.some((a) => got.includes(a))) found++;
+      if (alts.some((a) => joined.has(goldJoins(a)))) found++;
       else missed.push({ id: b.id, fact: alts[0], text: b.text });
     }
   }

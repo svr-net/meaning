@@ -1,12 +1,12 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The meaning engine is a Conforma program (src/engine/*.conforma), compiled ahead of time by the Conforma compiler of the
-# conforma/ submodule (svr-net/conforma, pinned by its commit). The prose reader it calls is C++ (src/prose.cpp, through
-# src/bridge.cpp). Layers are ordered from least to most often changed; each stage copies only the files it reads.
-# Inputs are pinned: the frontend (above) and the base image by digest, through mirror.gcr.io; nothing is installed from
-# package mirrors.
+# conforma/ submodule (svr-net/conforma, pinned by its release). It reads text with a grammar of English that Conforma learns
+# from the English Web Treebank (the `grammar` stage, grammar/README.md). Layers are ordered from least to most often
+# changed; each stage copies only the files it reads. Inputs are pinned: the frontend (above) and the base image by digest,
+# through mirror.gcr.io, and the treebank by its SHA-256; nothing is installed from package mirrors.
 #
 #   docker build --target test -o out .     the engine's tests: tests/engine (Conforma) and tests/cli.sh (the executable)
-#   docker build --target tools -o out .    the `meaning` executable alone (Ubuntu 24.04, glibc 2.39)
+#   docker build --target tools -o out .    the `meaning` executable and its grammar, en.grammar (Ubuntu 24.04, glibc 2.39)
 #   docker build --target wasm-test -o out . the WebAssembly library under Node.js (tests/wasm_test.mjs)
 #   docker build --target site -o _site .   the page, the WebAssembly library and the samples
 #   docker build --target quality -o out .  the quality gate: tests/quality scored, the report in out/quality.md
@@ -45,14 +45,27 @@ RUN mkdir -p /wasm \
       'em++ -std=c++20 -O2 -ffp-contract=off -fwasm-exceptions -Iconforma/include -Iconforma/src -c {} -o /wasm/$(basename {} .cpp).o' \
  && emar rcs /wasm/libconforma.a /wasm/*.o
 
+# ---------------------------------------------------------------- the grammar
+# The English grammar the reader reads with: learned by Conforma (grammar/learn.conforma, std:grammar) from the training
+# sentences of the English Web Treebank, UD_English-EWT release 2.15 (CC BY-SA 4.0; grammar/README.md), pinned by their
+# SHA-256. The same treebank gives the same bytes on every machine. Learning takes some minutes; the layer is cached.
+FROM conforma AS grammar
+ADD --checksum=sha256:a049fc40822e21593ff89ccd0a4b081443f09fae71b61f813c624aa598f6c566 \
+    https://raw.githubusercontent.com/UniversalDependencies/UD_English-EWT/r2.15/en_ewt-ud-train.conllu /treebank/train.conllu
+COPY grammar/learn.conforma grammar/
+RUN /opt/conforma/bin/conforma run grammar/learn.conforma -- /treebank/train.conllu /en.grammar
+
 # ---------------------------------------------------------------- the engine
+# The executable reads its grammar from MEANING_GRAMMAR, else from en.grammar beside where it was built (/app/build).
 FROM conforma AS engine-build
-COPY src/prose.cpp src/bridge.hpp src/bridge.cpp src/
+COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
 RUN mkdir -p build && /opt/conforma/bin/conforma build src/engine/main.conforma -o build/meaning
+COPY --from=grammar /en.grammar build/en.grammar
 
 FROM scratch AS tools
 COPY --from=engine-build /app/build/meaning /meaning
+COPY --from=engine-build /app/build/en.grammar /en.grammar
 
 # The engine's tests: the modules checked one by one (tests/engine/engine_test.conforma against its .expected), then the
 # executable as a user runs it (tests/cli.sh), on the built-in texts and the FineWeb-Edu samples.
@@ -80,25 +93,17 @@ RUN mkdir -p /out && { node tests/quality/score.mjs build/meaning tests/quality 
 FROM scratch AS quality
 COPY --from=quality-run /out/ /
 
-# The prose reader alone (src/prose.cpp, standard library only): what it reads from FineWeb pages, with a sample of facts and
-# their sentences to judge by hand. docker build --target prose-tool -o build/prose-tool .; then build/prose-tool/prose PAGE.json...
-FROM toolchain AS prose-tool-build
-COPY src/prose.cpp src/
-COPY tests/prose_tool.cpp tests/
-RUN mkdir -p build && g++ -std=c++17 -O2 -Wall tests/prose_tool.cpp -o build/prose
-FROM scratch AS prose-tool
-COPY --from=prose-tool-build /app/build/prose /
-
 # ---------------------------------------------------------------- the page
 # The engine as a WebAssembly library (`export def` in src/engine/lib.conforma): meaning-core.js and meaning-core.wasm.
 FROM conforma AS wasm-build
 COPY --from=conforma-wasm /wasm/libconforma.a /opt/conforma/lib/wasm/libconforma.a
-COPY src/prose.cpp src/bridge.hpp src/bridge.cpp src/
+COPY src/bridge.hpp src/bridge.cpp src/
 COPY src/engine/ src/engine/
 RUN mkdir -p build/wasm && /opt/conforma/bin/conforma build --target wasm --lib src/engine/lib.conforma -o build/wasm/meaning-core
 
 # The library under Node.js through meaning.js, as the page calls it.
 FROM wasm-build AS wasm-run
+COPY --from=grammar /en.grammar build/wasm/en.grammar
 COPY meaning.js ./
 COPY tests/wasm_test.mjs tests/
 COPY tests/texts/ tests/texts/
@@ -113,5 +118,6 @@ RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#B
 
 FROM scratch AS site
 COPY --from=wasm-build /app/build/wasm/ /
+COPY --from=grammar /en.grammar /en.grammar
 COPY --from=fineweb / /fineweb/
 COPY --from=pages /pages/ /

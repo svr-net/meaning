@@ -1,5 +1,9 @@
 // The engine's modules checked one by one. Each check prints "ok <what>" or "FAIL <what>: <why>"; the output is compared with
 // engine_test.expected, so a check that fails, or one that goes missing, fails the build (Dockerfile, target test).
+//
+// The reader is checked on sentences read by the grammar the build learned (MEANING_GRAMMAR, else /app/build/en.grammar).
+// The rest of the engine is checked on facts given as the reader gives them (`said`), so that what it does with facts does
+// not depend on how a grammar reads a sentence.
 
 import "std:deflate" as deflate;
 import "std:hash";
@@ -39,21 +43,63 @@ def check(what: String, ok: Bool, why: String) {
   }
 }
 
-const WORLD: String = "Paris is the capital of France. Remarkably, the weather held. France is located in Europe. Marie Curie was born in Warsaw in 1867. " +
-                      "Warsaw is located in Poland. Poland is located in Europe. A dog is a mammal. A poodle is a dog. A mammal is an animal. " +
-                      "Dogs are pets. A whale is not a fish. Springfield is located in Illinois. Springfield is located in Missouri. " +
-                      "Illinois is located in the United States. Missouri is located in the United States. " +
-                      "The population of Paris is 2,100,000. The population of Paris is 2,200,000.\n" +
-                      "A shark is not a mammal. A shark is a dolphin. A dolphin is a mammal. A cat is a feline. A feline is a cat.";
+// A text the reader reads, for the checks of reading: sources, pieces, rows and what is said in it.
+const WORLD: String = "Paris is the capital of France. Remarkably, the weather held. Marie Curie was born in Warsaw. " +
+                      "A poodle is a dog. A dog is a mammal. A whale is not a fish. Sports such as tennis and golf are played " +
+                      "outdoors.\nThomas Edison invented the phonograph. Einstein, a physicist, died in Princeton.";
 
-// A relation's code by its name in the reader's schema (-1: none). The engine itself names no relation.
-def code_of(name: String) -> Int {
-  for c in 1 .. relation_count() {
-    if (relation_name(c) == name) {
-      return c;
-    }
+// A name as the reader gives it: one that starts in a capital letter is an individual, another a kind of thing.
+def named(n: String) -> End {
+  let b = bytes(n);
+  return Name(n, !(len(b) > 0 && b[0] >= 65 && b[0] <= 90));
+}
+
+// A fact as the reader gives it, of the kind of `path` and `words`, read at `at`.
+def said(s: String, path: String, words: String, o: String, at: Int) -> Read {
+  return Read(named(s), Kind(path, words), named(o), false, false, u32(at));
+}
+
+// "s is a o", as the grammar's copula gives it.
+def is_a(s: String, o: String, at: Int) -> Read {
+  return said(s, "cop", "be", o, at);
+}
+
+def denied(r: Read) -> Read {
+  var d = r;
+  d.neg = true;
+  return d;
+}
+
+def figure(s: String, words: String, v: Float, at: Int) -> Read {
+  return Read(named(s), Kind("nsubj VERB obj", words), Value(v, u8(0), u8(0)), false, false, u32(at));
+}
+
+def dated(s: String, y: Int, m: Int, d: Int, at: Int) -> Read {
+  return Read(named(s), Kind("nsubj:pass VERB obl", "be born in"), Day(i32(y), u8(m), u8(d)), false, false, u32(at));
+}
+
+// A program of the facts given, read from one source `text`, in the order given.
+def program_of(rs: List<Read>, text: String) -> Program {
+  var p = Program.empty();
+  p.sources = [Source(sha1(bytes(text)), len(bytes(text)))];
+  p.text_bytes = len(bytes(text));
+  for r in rs {
+    p.add(r, 0, 0);
   }
-  return -1;
+  p.parts = 1;
+  return p;
+}
+
+// The facts the checks of the engine use: kinds of things, places and a person, figures, a denial that the kinds contradict
+// and a cycle.
+def facts_of_world() -> List<Read> {
+  return [said("Paris", "cop nmod", "be capital of", "France", 0), is_a("poodle", "dog", 40), is_a("dog", "mammal", 60),
+          is_a("mammal", "animal", 80), is_a("dog", "pet", 100), denied(is_a("whale", "fish", 120)),
+          said("Marie Curie", "nsubj:pass VERB obl", "be born in", "Warsaw", 140),
+          said("Warsaw", "nsubj:pass VERB obl", "be located in", "Poland", 180),
+          said("Poland", "nsubj:pass VERB obl", "be located in", "Europe", 220), figure("Paris", "have population", 2100000.0, 260),
+          figure("Paris", "have population", 2200000.0, 300), denied(is_a("shark", "mammal", 340)), is_a("shark", "dolphin", 360),
+          is_a("dolphin", "mammal", 380), is_a("cat", "feline", 400), is_a("feline", "cat", 420)];
 }
 
 def lines_of(p: Program) -> List<String> {
@@ -65,13 +111,57 @@ def lines_of(p: Program) -> List<String> {
   return out;
 }
 
-// A text of many distinct facts, for the file and the memory bound: `n` sentences.
+// The facts a text gives, as lines, as the reader reads them: "<subject> [not ]<words> <object>" and their kinds' paths.
+def read_lines(text: String) -> Result<List<String>, String> {
+  var out: List<String> = [];
+  for r in try read_facts(text) {
+    var line = end_name(r.s) + " | " + r.kind.path + " | ";
+    if (r.neg) {
+      line += "not ";
+    }
+    if (r.hedged) {
+      line += "may ";
+    }
+    out.append(line + r.kind.words + " | " + end_name(r.o));
+  }
+  return Ok(out);
+}
+
+def end_name(e: End) -> String {
+  match (e) {
+    Name(n, k) => {
+      return match (k) { true => n, false => n + "*", };
+    }
+    Value(v, a, b) => {
+      return str(v);
+    }
+    Day(y, m, d) => {
+      return str(y) + "-" + str(m) + "-" + str(d);
+    }
+    Nothing => {
+      return "?";
+    }
+  }
+}
+
+// A text of many distinct facts, for the memory bound: `n` sentences of two facts each.
 def dense(n: Int) -> String {
   var out = "";
   for i in 0 .. n {
-    out = out + "Town" + str(i) + " is located in Region" + str(i % 97) + ". A kind" + str(i) + " is a kind" + str(i % 89) + ". ";
+    out = out + "The town of Town" + str(i) + " is located in Region" + str(i % 97) + ". A kind" + str(i) + " is a kind" +
+          str(i % 89) + ". ";
   }
   return out;
+}
+
+// A program of `n` distinct facts given, for the file: towns in regions and kinds in kinds.
+def dense_program(n: Int) -> Program {
+  var rs: List<Read> = [];
+  for i in 0 .. n {
+    rs.append(said("Town" + str(i), "nsubj:pass VERB obl", "be located in", "Region" + str(i % 97), 30 * i));
+    rs.append(is_a("kind" + str(i), "kind" + str(i % 89), 30 * i + 15));
+  }
+  return program_of(rs, "dense " + str(n));
 }
 
 // Every string a file's records hold, decompressed, as one text: what the file says in words.
@@ -80,7 +170,7 @@ def strings_of(file: Bytes) -> String {
   match (records(file)) {
     Ok(rs) => {
       for r in rs {
-        if (r.kind == "S" || r.kind == "N" || r.kind == "F") {
+        if (r.kind == "S" || r.kind == "N" || r.kind == "R" || r.kind == "F") {
           match (deflate.inflate(r.payload, 1 << 26)) {
             Ok(b) => {
               all = all + text(b);
@@ -101,48 +191,6 @@ def strings_of(file: Bytes) -> String {
   return all;
 }
 
-// The file of format 1 that holds what the format 2 file `f` (of grain 0) holds: its head without a grain, its facts'
-// columns as `pack` writes them, and its digest made anew.
-def format1_of(f: Bytes) -> Bytes {
-  var out: Bytes = bytes(MAGIC);
-  out.append(u8(1));
-  match (records(f)) {
-    Ok(rs) => {
-      for r in rs {
-        if (r.kind == "H") {
-          let read_head: Result<Head, String> = unpack(r.payload);
-          match (read_head) {
-            Ok(head) => {
-              put_record(inout out, "H", pack(Head1(head.ratio, head.text_bytes, head.parts, head.read, head.let_go, head.names, head.facts,
-                                                    head.sources, head.previous)));
-            }
-            Err(e) => {}
-          }
-        } else if (r.kind == "F") {
-          match (deflate.inflate(r.payload, 1 << 26)) {
-            Ok(b) => {
-              match (read_fact_cols(b, 2)) {
-                Ok(fc) => {
-                  put_record(inout out, "F", squeezed(pack(fc)));
-                }
-                Err(e) => {}
-              }
-            }
-            Err(e) => {}
-          }
-        } else if (r.kind == "E") {
-          let digest = sha256(out);
-          put_record(inout out, "E", digest);
-        } else {
-          put_record(inout out, r.kind, r.payload);
-        }
-      }
-    }
-    Err(e) => {}
-  }
-  return out;
-}
-
 // Each fact of `p` as a line with where it was read.
 def placed_lines(p: Program) -> List<String> {
   var out: List<String> = [];
@@ -153,113 +201,140 @@ def placed_lines(p: Program) -> List<String> {
   return out;
 }
 
-def main() -> Result<Unit, String> with io, actor_io, approx_route {
-  let o = Options.standard();
-
-  // ---- the reader
-  let rs = try read_facts("Marie Curie was born in Warsaw in 1867. A poodle is a dog.");
-  var seen: List<String> = [];
-  for r in rs {
-    match (r.s) {
-      Name(n, k) => {
-        seen.append(n);
-      }
-      _ => {}
+def grammar_path() -> String with io {
+  match (env("MEANING_GRAMMAR")) {
+    Some(p) => {
+      return p;
+    }
+    None => {
+      return "/app/build/en.grammar";
     }
   }
-  check("reader reads names and relations", contains(seen, "Marie Curie") && contains(seen, "poodle"), str(len(rs)) + " facts");
-  check("reader schema", relation_name(code_of("is_a")) == "is_a" && relation_count() > 10, "no is_a");
+}
 
-  // ---- a program
-  let p = try read_text(WORLD, o);
-  let ls = lines_of(p);
-  check("facts read", contains(ls, "Paris capital_of France") && contains(ls, "whale not is_a fish") && contains(ls, "poodle is_a dog"),
-        str(ls));
-  check("source is the SHA-1 of the text", len(p.sources) == 1 && p.sources[0].sha1 == sha1(bytes(WORLD)) && p.text_bytes == len(bytes(WORLD)),
-        hex(p.sources[0].sha1));
+// The number of a kind in a program (-1: none).
+def kind_of(p: Program, path: String, words: String) -> Int {
+  let k = Kind(path, words);
+  return match (has(p.kind_ids, k)) { true => p.kind_ids[k], false => -1, };
+}
+
+def main() -> Result<Unit, String> with io, actor_io, approx_route {
+  let o = Options.standard();
+  try load_grammar(try read_all(grammar_path()));
+
+  // ---- the reader: what the grammar joins
+  let rl = try read_lines(WORLD);
+  for line in rl {
+    print("read " + line);
+  }
+  check("reader: a copula joins two kinds of thing", contains(rl, "poodle | cop | be | dog"), str(rl));
+  check("reader: a denied copula", contains(rl, "whale | cop | not be | fish"), str(rl));
+  check("reader: the case words of a nominal modifier", contains(rl, "sport | nmod | such as | tennis") &&
+        contains(rl, "sport | nmod | such as | golf"), str(rl));
+  check("reader: a passive verb as written, and its oblique", contains(rl, "Marie Curie* | nsubj:pass VERB obl | be born in | Warsaw*"),
+        str(rl));
+  check("reader: a verb and its object", contains(rl, "Thomas Edison* | nsubj VERB obj | invent | phonograph"), str(rl));
+  check("reader: an apposition names one thing twice", contains(rl, "Einstein* | appos | be | physicist"), str(rl));
+  check("reader: a sentence without two names gives nothing", len(try read_facts("Remarkably, the weather held.")) == 0,
+        str(try read_lines("Remarkably, the weather held.")));
+  let at = try read_facts("A dog is a mammal. A poodle is a dog.");
+  var offsets: List<Int> = [];
+  for r in at {
+    offsets.append(int(r.at));
+  }
+  check("reader: a fact is placed at its sentence", offsets == [0, 19], str(offsets));
+
+  // ---- a program read from a text
+  let p0 = try read_text(WORLD, o);
+  let ls0 = lines_of(p0);
+  check("facts read", contains(ls0, "poodle be dog") && contains(ls0, "whale not be fish"), str(ls0));
+  check("the kinds are the grammar's", len(p0.kinds) > 0 && kind_of(p0, "cop", "be") >= 0, str(p0.kinds));
+  check("source is the SHA-1 of the text", len(p0.sources) == 1 && p0.sources[0].sha1 == sha1(bytes(WORLD)) && p0.text_bytes == len(bytes(WORLD)),
+        hex(p0.sources[0].sha1));
   let twice = try read_text(WORLD + " " + WORLD, o);
-  check("a fact read again is one fact", len(twice.facts) == len(p.facts), str(len(twice.facts)) + " against " + str(len(p.facts)));
-  let first = p.facts[Gate(p.id_of(Named("Paris", false)), u16(code_of("capital_of")), Ent(p.id_of(Named("France", false))), false, false)];
-  check("provenance is the offset of the sentence", first.source == 0 && first.at == 0, str(first.at));
+  check("a fact read again is one fact", len(twice.facts) == len(p0.facts), str(len(twice.facts)) + " against " + str(len(p0.facts)));
 
   // ---- read in pieces as read whole: the same facts, places and SHA-1
   var r = Reading.start(0);
   var pieces = Program.empty();
   let b = bytes(WORLD);
-  var at = 0;
+  var pos = 0;
   var small = o;
   small.max_segment = 300;
   small.batch = 2;
-  while (at < len(b)) {
-    let to = min(len(b), at + 7);
-    try r.feed_into(inout pieces, slice(b, at, to), false, small);
-    at = to;
+  while (pos < len(b)) {
+    let to = min(len(b), pos + 7);
+    try r.feed_into(inout pieces, slice(b, pos, to), false, small);
+    pos = to;
   }
   let got = try r.finish(inout pieces, small);
-  check("incremental reading gives the same SHA-1", got.sha1 == p.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
-  check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p), str(lines_of(pieces)));
+  check("incremental reading gives the same SHA-1", got.sha1 == p0.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
+  check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p0), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
 
   // ---- rows, a datasets-server answer streamed
   let answer = "{\"features\":[{\"name\":\"text\"}],\"rows\":[{\"row_idx\":0,\"row\":{\"text\":\"A poodle is a dog.\\nIt \\\"barks\\\".\",\"id\":\"x\"}}," +
-               "{\"row_idx\":1,\"row\":{\"text\":\"Warsaw is located in Poland. \\u00c9cole\"}}]}";
+               "{\"row_idx\":1,\"row\":{\"text\":\"A dog is a mammal. \\u00c9cole\"}}]}";
   var rows = o;
   rows.rows = true;
   var rr = Reading.start(0);
   var rp = Program.empty();
   let ab = bytes(answer);
-  at = 0;
-  while (at < len(ab)) {
-    let to = min(len(ab), at + 5);
-    try rr.feed_into(inout rp, slice(ab, at, to), false, rows);
-    at = to;
+  pos = 0;
+  while (pos < len(ab)) {
+    let to = min(len(ab), pos + 5);
+    try rr.feed_into(inout rp, slice(ab, pos, to), false, rows);
+    pos = to;
   }
   try rr.feed_into(inout rp, [], true, rows);
   let rsrc = try rr.finish(inout rp, rows);
-  let joined = "A poodle is a dog.\nIt \"barks\".\n\nWarsaw is located in Poland. \u{C9}cole";
+  let joined = "A poodle is a dog.\nIt \"barks\".\n\nA dog is a mammal. \u{C9}cole";
   check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rr.texts == 2, str(rr.texts) + " texts");
-  check("rows: facts", contains(lines_of(rp), "Warsaw located_in Poland") && contains(lines_of(rp), "poodle is_a dog"), str(lines_of(rp)));
+  check("rows: facts", contains(lines_of(rp), "dog be mammal") && contains(lines_of(rp), "poodle be dog"), str(lines_of(rp)));
 
-  // ---- names in any case
-  let cased = try read_text("INDIA is a country. Delhi lies in India. India is located in Asia.", o);
+  // ---- the facts the rest is checked on
+  let world_text = "the facts of the world";
+  let p = program_of(facts_of_world(), world_text);
+  let ls = lines_of(p);
+  check("facts given", contains(ls, "Paris be capital of France") && contains(ls, "whale not be fish") && contains(ls, "poodle be dog") &&
+        len(ls) == 16 && len(p.kinds) == 5, str(ls));
+  let first = p.facts[Gate(p.id_of(Named("Paris", false)), kind_of(p, "cop nmod", "be capital of"), Ent(p.id_of(Named("France", false))), false,
+                           false)];
+  check("provenance is the offset of the sentence", first.source == 0 && first.at == 0, str(first.at));
+
+  // ---- names in any case, and kinds kept once
+  let cased = program_of([is_a("INDIA", "country", 0), said("India", "nsubj:pass VERB obl", "be located in", "Asia", 20)], "india");
   let india = cased.find("india");
-  check("names: one name in any case", len(india) == 1 && cased.names[india[0]].name == "India" &&
-        contains(lines_of(cased), "India is_a country") && contains(lines_of(cased), "India located_in Asia"), str(lines_of(cased)));
-  let backwards = try read_text("India is located in Asia. Delhi lies in India. INDIA is a country.", o);
+  check("names: one name in any case", len(india) == 1 && contains(lines_of(cased), "India be country") &&
+        contains(lines_of(cased), "India be located in Asia"), str(lines_of(cased)));
+  let backwards = program_of([said("India", "nsubj:pass VERB obl", "be located in", "Asia", 0), is_a("INDIA", "country", 20)], "india");
   check("names: the spelling does not depend on the order read", lines_of(backwards) == lines_of(cased), str(lines_of(backwards)));
-  // a file written before: two spellings of one name, and one fact read under each
-  var two = Program.empty();
-  two.sources = [Source(sha1(bytes("x")), 1)];
-  two.names = [Named("INDIA", false), Named("India", false), Named("country", true)];
-  two.facts[Gate(0, u16(code_of("is_a")), Ent(2), false, false)] = Where(0, 7);
-  two.facts[Gate(1, u16(code_of("is_a")), Ent(2), false, false)] = Where(0, 3);
-  match (decode(encode(two))) {
-    Ok(l) => {
-      check("names: two spellings in an older file become one", len(l.program.names) == 2 && len(l.program.facts) == 1 &&
-            l.program.facts[Gate(l.program.id_of(Named("INDIA", false)), u16(code_of("is_a")), Ent(l.program.id_of(Named("country", true))), false, false)] == Where(0, 3),
-            str(lines_of(l.program)));
-    }
-    Err(e) => {
-      check("names: two spellings in an older file become one", false, e);
-    }
-  }
+  check("kinds: one kind for each path and words", len(program_of([is_a("a", "b", 0), is_a("c", "d", 1), said("a", "cop", "may be", "d", 2)],
+                                                                   "k").kinds) == 2, "");
 
   // ---- the file
   let f = encode(p);
   match (decode(f)) {
     Ok(l) => {
-      check("file round trip", lines_of(l.program) == ls && l.program.sources == p.sources && len(l.program.names) == len(p.names), "differs");
+      check("file round trip", lines_of(l.program) == ls && l.program.sources == p.sources && len(l.program.names) == len(p.names) &&
+            len(l.program.kinds) == len(p.kinds), "differs");
       check("file is deterministic", encode(l.program) == f, "re-encoded bytes differ");
       check("file has no signer", len(l.signer) == 0, "signed");
+      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == FORMAT && FORMAT == 4, "");
     }
     Err(e) => {
       check("file round trip", false, e);
     }
   }
-  let words = strings_of(f);
-  check("no text: a word that is not a name is not in the file", !contains_text(words, "Remarkably") && !contains_text(words, "population"),
-        "found");
-  check("only names: a name is in the file", contains_text(words, "Marie Curie"), "no name");
+  let given_in_order = encode(program_of(facts_of_world(), world_text));
+  var reversed = facts_of_world();
+  reverse(inout reversed);
+  check("file: the same facts read in another order give the same file", encode(program_of(reversed, world_text)) == given_in_order, "");
+  let pf = encode(p0);
+  let words = strings_of(pf);
+  check("no text: a word joined to no name is not in the file", !contains_text(words, "Remarkably") && !contains_text(words, "weather") &&
+        !contains_text(words, "outdoors"), "found");
+  check("only names and kinds: a name is in the file", contains_text(words, "Marie Curie"), "no name");
   var damaged = f;
   damaged[len(damaged) / 2] = damaged[len(damaged) / 2] ^ 0x40;
   match (decode(damaged)) {
@@ -272,15 +347,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   check("a truncated file is refused", is_err(decode(slice(f, 0, len(f) - 1))), "decoded");
   check("not a program is refused", is_err(decode(bytes("hello"))), "decoded");
-  let old = format1_of(f);
-  match (decode(old)) {
-    Ok(l) => {
-      check("a file of format 1 is still read", old[len(bytes(MAGIC))] == 1 && placed_lines(l.program) == placed_lines(p) && l.program.grain == 0,
-            "differs");
-      check("a file of format 1 is written again as format 2", encode(l.program) == f, "differs");
+  var older = f;
+  older[len(bytes(MAGIC))] = u8(3);
+  match (decode(older)) {
+    Ok(_) => {
+      check("a file of an older format is refused: its sources are read again", false, "decoded");
     }
     Err(e) => {
-      check("a file of format 1 is still read", false, e);
+      check("a file of an older format is refused: its sources are read again", contains_text(e, "read its sources again"), e);
     }
   }
   var later = f;
@@ -336,16 +410,16 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("a column of byte planes: the count, the width, the low bytes, then the high", planes == [u8(4), u8(2), u8(1), u8(2), u8(3), u8(2), u8(0), u8(0), u8(0), u8(1)],
         str(planes));
 
-  // ---- no limit on the file: every fact read is kept, its offsets to the byte
-  let big = dense(30000);
-  let bp = try read_text(big, o);
+  // ---- no limit on the file: every fact given is kept, its offsets to the byte
+  let bp = dense_program(30000);
   let whole = encode(bp);
   match (decode(whole)) {
     Ok(l) => {
       check("no limit: the file holds every fact read",
             len(l.program.facts) == len(bp.facts) && lines_of(l.program) == lines_of(bp) && l.program.let_go == 0 && l.head.ratio == 0,
             str(len(l.program.facts)) + " of " + str(len(bp.facts)) + ", " + str(l.program.let_go) + " let go");
-      check("no limit: offsets to the byte", l.head.grain == 0 && l.program.grain == 0, str(l.head.grain));
+      check("no limit: offsets to the byte", l.head.grain == 0 && l.program.grain == 0 && placed_lines(l.program) == placed_lines(bp),
+            str(l.head.grain));
     }
     Err(e) => {
       check("no limit: the file holds every fact read", false, e);
@@ -388,23 +462,35 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("bytes per fact", len(whole) * 10 < len(bp.facts) * 80, str(len(whole)) + " bytes for " + str(len(bp.facts)) + " facts");
 
   // ---- the memory bound and the order facts are kept in
+  let big = dense(3000);
+  let all = try read_text(big, o);
+  check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 8388608 && len(all.facts) > 1000,
+        str(all.let_go) + " let go of " + str(len(all.facts)));
   var bounded = o;
   bounded.track_max = 500;
   let bb = try read_text(big, bounded);
   check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
-  let all = try read_text(big, o);
-  check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 8388608,
-        str(all.let_go) + " let go");
-  let costs = try read_text("Smoking causes cancer. Smoking causes asthma. A cancer is a disease. A zebra is a horse.", o);
+  let costs = program_of([said("smoking", "nsubj VERB obj", "cause", "cancer", 0), said("smoking", "nsubj VERB obj", "cause", "asthma", 20),
+                          is_a("cancer", "disease", 40), is_a("zebra", "horse", 60)], "costs");
   var ranked: List<String> = [];
   for g in costs.ranked() {
     ranked.append(costs.gate_str(g));
   }
-  check("the facts kept first are those that add no name, whatever their relation",
-        ranked == ["smoking causes cancer", "cancer is_a disease", "smoking causes asthma", "zebra is_a horse"], str(ranked));
-  let ab2 = try read_text("A poodle is a dog. Paris is the capital of France. Warsaw is located in Poland.", o);
-  let ba2 = try read_text("Warsaw is located in Poland. Paris is the capital of France. A poodle is a dog.", o);
-  check("the order kept does not depend on the order read", ab2.ranked() == ab2.ranked() && lines_of(ab2) == lines_of(ba2), "differs");
+  check("the facts kept first are those that add no name, whatever their kind",
+        ranked == ["smoking cause cancer", "cancer be disease", "smoking cause asthma", "zebra be horse"], str(ranked));
+  var ba2_facts = facts_of_world();
+  reverse(inout ba2_facts);
+  let ab2 = program_of(facts_of_world(), "order");
+  let ba2 = program_of(ba2_facts, "order");
+  var ab2_ranked: List<String> = [];
+  for g in ab2.ranked() {
+    ab2_ranked.append(ab2.gate_str(g));
+  }
+  var ba2_ranked: List<String> = [];
+  for g in ba2.ranked() {
+    ba2_ranked.append(ba2.gate_str(g));
+  }
+  check("the order kept does not depend on the order read", ab2_ranked == ba2_ranked, str(ba2_ranked));
   var one = bounded;
   one.max_segment = 2000;
   one.batch = 1;
@@ -428,26 +514,25 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         str(len(again.sources)) + " sources, " + str(elsewhere) + " facts placed elsewhere");
 
   // ---- merge
-  var m = try read_text("A poodle is a dog. A dog is a mammal.", o);
-  let other = try read_text("A dog is a mammal. A cat is a mammal.", o);
+  var m = program_of([is_a("poodle", "dog", 0), is_a("dog", "mammal", 20)], "m1");
+  let other = program_of([is_a("dog", "mammal", 0), is_a("cat", "mammal", 20), said("cat", "nsubj VERB obj", "chase", "mouse", 40)], "m2");
   m.merge(other);
-  check("merge joins the facts", lines_of(m) == ["cat is_a mammal", "dog is_a mammal", "poodle is_a dog"], str(lines_of(m)));
+  check("merge joins the facts and their kinds", lines_of(m) == ["cat be mammal", "cat chase mouse", "dog be mammal", "poodle be dog"] &&
+        len(m.kinds) == 2, str(lines_of(m)));
   m.merge(other);
-  check("a source merged twice is one source", len(m.sources) == 2, str(len(m.sources)));
+  check("a source merged twice is one source", len(m.sources) == 2 && len(m.facts) == 4, str(len(m.sources)));
 
   // ---- the geometry
-  let sc = Schema.read();
+  let sc = Schema.of(p);
   let kind = sc.named("kind");
-  let place = sc.named("place");
-  check("trees: the reader's schema names them", sc.count() == 2 && kind == 1 && place == 2 && relation_name(sc.rels[kind]) == "is_a" &&
-        relation_name(sc.rels[place]) == "located_in" && !sc.exclusive[kind] && sc.exclusive[place], str(sc.names));
-  var lifting: List<String> = [];
-  for code in 1 .. relation_count() {
-    if (sc.lifts[code] == place) {
-      lifting.append(relation_name(code));
-    }
+  check("trees: one, of kinds, stated by the copula and the apposition", sc.count() == 1 && kind == 1 && sc.says[kind] == "be" &&
+        !sc.exclusive[kind] && sc.places[kind_of(p, "cop", "be")] == kind && sc.places[kind_of(p, "cop nmod", "be capital of")] == 0 &&
+        Kind("appos", "be").places() && !Kind("cop", "may be").places(), str(sc.names));
+  var lifting = 0;
+  for l in sc.lifts {
+    lifting += l;
   }
-  check("trees: the marks that follow a place up", lifting == ["lives_in", "found_in", "born_in", "died_in"], str(lifting));
+  check("trees: no kind is read as following a tree up", lifting == 0, str(lifting));
   let run = expand(p, map());
   let poodle = p.id_of(Named("poodle", true));
   var is: List<String> = [];
@@ -456,13 +541,6 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   sort(inout is);
   check("caps: what a poodle is follows", is == ["animal", "dog", "mammal", "pet"], str(is));
-  let curie = p.id_of(Named("Marie Curie", false));
-  let warsaw = p.id_of(Named("Warsaw", false));
-  var where: List<String> = [];
-  for k in run.tree(place).above(warsaw) {
-    where.append(p.names[k].name);
-  }
-  check("caps: where Warsaw lies follows", where == ["Poland", "Europe"], str(where));
   let mammal = p.id_of(Named("mammal", true));
   var under: List<String> = [];
   for k in run.tree(kind).below(mammal, 100) {
@@ -470,15 +548,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   sort(inout under);
   check("caps: what lies in mammal", under == ["dog", "dolphin", "poodle", "shark"], str(under));
-  let illinois = p.id_of(Named("Illinois", false));
-  let missouri = p.id_of(Named("Missouri", false));
-  let springfield = p.id_of(Named("Springfield", false));
-  check("caps: places that share nothing but one name lie apart but for it", run.tree(place).apart(illinois, missouri, springfield),
-        "they share more");
-  check("caps: places that share a name do not lie apart", !run.tree(place).apart(illinois, missouri, -1), "apart");
-  let europe = p.id_of(Named("Europe", false));
-  let poland = p.id_of(Named("Poland", false));
-  check("caps: places that hold one another do not lie apart", !run.tree(place).apart(europe, poland, -1), "apart");
+  let warsaw = p.id_of(Named("Warsaw", false));
+  check("caps: a fact of no tree places nothing", len(run.tree(kind).above(warsaw)) == 0 && !has(run.tree(kind).of, warsaw), "");
   let pet = p.id_of(Named("pet", true));
   let cat = p.id_of(Named("cat", true));
   let feline = p.id_of(Named("feline", true));
@@ -488,14 +559,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   var one_each = true;
   for t in 1 .. sc.count() + 1 {
     let g = run.tree(t);
-    var named = 0;
+    var nspheres = 0;
     for sl in g.slots {
       if (sl.node >= 0) {
-        named += 1;
+        nspheres += 1;
         one_each = one_each && has(g.tree.children, sl.node) && g.of[sl.node] == g.by_name[sl.name];
       }
     }
-    one_each = one_each && named == len(keys(g.tree.children)) - g.unplaced && named == len(g.of);
+    one_each = one_each && nspheres == len(keys(g.tree.children)) - g.unplaced && nspheres == len(g.of);
   }
   check("caps: one sphere for each name that holds something", one_each, "");
   // A dog is a mammal and a pet: one sphere, in the lens of the two, which cross.
@@ -513,7 +584,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));
   run.clear();
-  let below_cycle = try read_text("A kitten is a cat. A cat is a feline. A feline is a cat. A feline is an animal.", o);
+  let below_cycle = program_of([is_a("kitten", "cat", 0), is_a("cat", "feline", 20), is_a("feline", "cat", 40), is_a("feline", "animal", 60)],
+                               "cycle");
   let run2 = expand(below_cycle, map());
   var kitten_is: List<String> = [];
   for k in run2.tree(kind).above(below_cycle.id_of(Named("kitten", true))) {
@@ -528,51 +600,44 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         str(kitten_is) + " " + str(feline_is));
 
   // ---- the questions
-  let asked = try ask_text(p, [], "Marie Curie", 20);
-  check("ask: a mark follows its place up", contains_text(asked, "Marie Curie born_in Poland") && contains_text(asked, "Marie Curie born_in Europe"),
+  let asked = try ask_text(p, [], "poodle", 20);
+  check("ask: what a poodle is follows", contains_text(asked, "animal") && contains_text(asked, "mammal") && contains_text(asked, "poodle be dog"),
         asked);
   let found = try findings_text(p, [], 50);
-  check("findings: figures differ", contains_text(found, "figures differ"), found);
-  check("findings: placed apart", contains_text(found, "placed apart\tSpringfield"), found);
-  check("findings: denied, yet follows", contains_text(found, "denied, yet follows\tshark not is_a mammal"), found);
-  check("findings: cycle", contains_text(found, "cycle\tis_a among"), found);
-  let dated = try read_text("Ada Lovelace was born in 1815. Ada Lovelace was born on 10 December 1815. John Smith was born in 1580. " +
-                            "John Smith was born in 1920. Isaac Newton was born in 1642. Isaac Newton was born in 1643.", o);
-  let dates = try findings_text(dated, [], 50);
+  check("findings: figures differ", contains_text(found, "figures differ\tParis have population 2100000"), found);
+  check("findings: denied, yet follows", contains_text(found, "denied, yet follows\tshark not be mammal"), found);
+  check("findings: cycle", contains_text(found, "cycle\tbe among"), found);
+  let days = program_of([dated("Ada Lovelace", 1815, 0, 0, 0), dated("Ada Lovelace", 1815, 12, 10, 20), dated("John Smith", 1580, 0, 0, 40),
+                         dated("John Smith", 1920, 0, 0, 60), dated("Isaac Newton", 1642, 0, 0, 80), dated("Isaac Newton", 1643, 0, 0, 100)],
+                        "dates");
+  let dates = try findings_text(days, [], 50);
   check("findings: one date written to two precisions agrees", !contains_text(dates, "Ada Lovelace"), dates);
-  check("findings: dates a lifetime apart are two of one name", contains_text(dates, "dates a lifetime apart\tJohn Smith born 1580") &&
+  check("findings: dates a lifetime apart are two of one name", contains_text(dates, "dates a lifetime apart\tJohn Smith be born in 1580") &&
         !contains_text(dates, "dates differ\tJohn Smith"), dates);
-  check("findings: dates that differ", contains_text(dates, "dates differ\tIsaac Newton born 1642"), dates);
-  // Lyon is written mid-sentence once, so the reader knows it for a name and not a kind written first in a sentence.
-  let kinds = try read_text("Wheels are part of cars. France is part of Europe. The museum is in Lyon. Lyon is part of France.", o);
-  check("trees: a kind's part is stated", contains_text(facts_text(kinds, 50), "wheel part_of car"), facts_text(kinds, 50));
-  let kinds_run = expand(kinds, map());
-  check("trees: a kind lies in no place", len(kinds_run.tree(place).above(kinds.id_of(Named("wheel", true)))) == 0 &&
-        len(kinds_run.tree(place).above(kinds.id_of(Named("Lyon", false)))) == 2, "");
-  kinds_run.clear();
+  check("findings: dates that differ", contains_text(dates, "dates differ\tIsaac Newton be born in 1642"), dates);
   let path = try path_text(p, "Marie Curie", "Europe");
-  check("path: the fewest facts between two names", contains_text(path, "Marie Curie born_in Warsaw") && contains_text(path, "Poland located_in Europe"),
-        path);
+  check("path: the fewest facts between two names", contains_text(path, "Marie Curie be born in Warsaw") &&
+        contains_text(path, "Poland be located in Europe"), path);
   let impact = try impact_text(p, [], "Poland", 2, 50);
   check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
 
   // ---- the space a question runs in, as Conforma holds it
-  let drawn = try space_text(p, [], "Poland", 200);
+  let drawn = try space_text(p, [], "mammal", 200);
   var sphere_of: Map<String, String> = map();   // a sphere's number, by its label
   var inside_of: Map<String, String> = map();   // the spheres the space links it into
   var spheres = 0;
   for line in lines(drawn) {
-    let f = split(line, "\t");
-    if (f[0] == "sphere") {
+    let fs = split(line, "\t");
+    if (fs[0] == "sphere") {
       spheres += 1;
-      sphere_of[f[3]] = f[1];
-      inside_of[f[3]] = f[7];
+      sphere_of[fs[3]] = fs[1];
+      inside_of[fs[3]] = fs[7];
     }
   }
   check("space: a sphere lies inside what holds it, by the space's links",
-        has(sphere_of, "Poland") && has(sphere_of, "Europe") && contains(split(inside_of["Poland"], ","), sphere_of["Europe"]), drawn);
+        has(sphere_of, "mammal") && has(sphere_of, "animal") && contains(split(inside_of["mammal"], ","), sphere_of["animal"]), drawn);
   check("space: a name that holds nothing lies in the sphere of what holds it",
-        has(sphere_of, "Poland") && contains_text(drawn, "name\t" + sphere_of["Poland"] + "\tWarsaw\n"), drawn);
+        has(sphere_of, "dog") && contains_text(drawn, "name\t" + sphere_of["dog"] + "\tpoodle\n"), drawn);
   check("space: the search graph's layers, and every sphere given", contains_text(drawn, "\nlayers\t") && contains_text(drawn, "\nlinks\t") &&
         contains_text(drawn, "spheres\t" + str(spheres) + "\t" + str(spheres) + "\n"), drawn);
   let few = try space_text(p, [], "", 2);
@@ -586,42 +651,37 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let compiled = compile(q);
   let file = sealed(body, compiled);
   let crs = try records(file);
-  check("compiled: the file holds its space in a G record before its digest", len(crs) == 6 && crs[4].kind == "G" && crs[5].kind == "E" &&
-        int(file[len(bytes(MAGIC))]) == 3, str(len(crs)));
+  check("compiled: the file holds its space in a G record before its digest", len(crs) == 7 && crs[5].kind == "G" && crs[6].kind == "E" &&
+        int(file[len(bytes(MAGIC))]) == FORMAT, str(len(crs)));
   let l = try decode(file);
   check("compiled: the file gives back its compiled space", l.compiled == compiled && len(l.program.facts) == len(p.facts), "");
   check("compiled: the same program compiles to the same bytes", compile(q) == compiled, "");
-  for who in ["Marie Curie", "Poland", "Warsaw", "shark", "Springfield"] {
+  for who in ["Marie Curie", "poodle", "mammal", "shark", "Poland"] {
     check("compiled: ask " + who + " walks the stored space to the same answer",
           try ask_text(q, compiled, who, 50) == try ask_text(q, [], who, 50), try ask_text(q, compiled, who, 50));
   }
   check("compiled: impact walks the stored space to the same answer",
-        try impact_text(q, compiled, "Poland", 2, 50) == try impact_text(q, [], "Poland", 2, 50), "");
+        try impact_text(q, compiled, "mammal", 2, 50) == try impact_text(q, [], "mammal", 2, 50), "");
   check("compiled: findings walk the stored space to the same answer",
         try findings_text(q, compiled, 50) == try findings_text(q, [], 50), try findings_text(q, compiled, 50));
   check("compiled: the whole space drawn is the stored one",
         try space_text(q, compiled, "", 500) == try space_text(q, [], "", 500), "");
   check("compiled: a question leaves the space empty for the next",
-        is_ok(ask_text(q, compiled, "Poland", 5)) && size(Meaning) == 0 && is_ok(ask_text(q, compiled, "Poland", 5)), "");
+        is_ok(ask_text(q, compiled, "mammal", 5)) && size(Meaning) == 0 && is_ok(ask_text(q, compiled, "mammal", 5)), "");
   // A space compiled by another form of the expansion is not used: the question expands the facts again.
   let other_form = squeezed(pack(Compiled(FORM + 1, [], [])));
   check("compiled: another form is expanded again", is_none(try stored_run(q, other_form)) &&
-        try ask_text(q, other_form, "Poland", 50) == try ask_text(q, [], "Poland", 50), "");
+        try ask_text(q, other_form, "mammal", 50) == try ask_text(q, [], "mammal", 50), "");
   // A space that names a name the program does not have is an error, not an answer.
   var wrong: List<Geometry> = [];
-  let s = Schema.read();
+  let s = Schema.of(q);
   for t in 1 .. s.count() + 1 {
     var g = Geometry(tree: Tree.empty(t, "t" + str(t)), slots: [], of: map(), by_name: map(), holders: map(), links: map(), lens: 0, unplaced: 0);
     g.slots.append(Slot(len(q.names) + 5, "x", [], 0.1, 0, -1, []));
     wrong.append(g);
   }
-  check("compiled: a space that does not fit the program is an error", is_err(ask_text(q, squeezed(pack(Compiled(FORM, wrong, []))), "Poland", 5)), "");
-  // A file of format 2 has no compiled space and is read, its questions expanding the facts.
-  var body2 = body;
-  body2[len(bytes(MAGIC))] = u8(2);
-  let l2 = try decode(sealed(body2, []));
-  check("compiled: a file of format 2 reads, with no compiled space", len(l2.compiled) == 0 && len(l2.program.facts) == len(p.facts), "");
-  check("compiled: a G record in a file of format 2 is refused", is_err(decode(sealed(body2, compiled))), "");
+  check("compiled: a space that does not fit the program is an error", is_err(ask_text(q, squeezed(pack(Compiled(FORM, wrong, []))), "mammal", 5)),
+        "");
 
   // ---- a store writes a program compiled up to a bound of facts, and without its space past it
   let held_dir = "engine_test_store";
@@ -638,22 +698,22 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let held_path = held_dir + "/held.meaning";
   try write_all(held_path, file);
   var alone: List<String> = [];
-  let held_asked = ["Marie Curie", "Poland", "Springfield"];
+  let held_asked = ["Marie Curie", "mammal", "poodle"];
   for who in held_asked {
     alone.append(try ask_text(q, compiled, who, 50));
   }
-  let alone_impact = try impact_text(q, compiled, "Poland", 2, 50);
+  let alone_impact = try impact_text(q, compiled, "mammal", 2, 50);
   let alone_findings = try findings_text(q, compiled, 50);
   let alone_path = try path_text(q, "Marie Curie", "Europe");
   let alone_space = try space_text(q, compiled, "", 500);
-  let alone_drawn = try space_text(q, compiled, "Poland", 50);
+  let alone_drawn = try space_text(q, compiled, "mammal", 50);
   for round in 0 .. 2 {
     for i in 0 .. len(held_asked) {
       let kept = try await Held("main") ? Ask(held_path, held_asked[i], 50);
       check("held: ask " + held_asked[i] + " answers as the file read alone, round " + str(round + 1), kept == alone[i], kept);
     }
   }
-  let kept_impact = try await Held("main") ? Impact(held_path, "Poland", 2, 50);
+  let kept_impact = try await Held("main") ? Impact(held_path, "mammal", 2, 50);
   check("held: impact answers as the file read alone", kept_impact == alone_impact, kept_impact);
   let kept_findings = try await Held("main") ? Findings(held_path, 50);
   check("held: findings answer as the file read alone", kept_findings == alone_findings, kept_findings);
@@ -661,27 +721,28 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("held: a path answers as the file read alone", kept_path == alone_path, kept_path);
   let kept_space = try await Held("main") ? Draw(held_path, "", 500);
   check("held: the whole space drawn is the stored one", kept_space == alone_space, "");
-  let kept_drawn = try await Held("main") ? Draw(held_path, "Poland", 50);
+  let kept_drawn = try await Held("main") ? Draw(held_path, "mammal", 50);
   check("held: a name's space is drawn as the file read alone", kept_drawn == alone_drawn, kept_drawn);
   // another file at the same path is read again: a program of other facts, with no space stored
   renew(Meaning);
-  let k = try decode(sealed(encode_body(kinds), []));
-  let kinds_alone = try ask_text(k.program, [], "Lyon", 50);
-  try write_all(held_path, sealed(encode_body(kinds), []));
-  let kinds_kept = try await Held("main") ? Ask(held_path, "Lyon", 50);
-  check("held: a file changed at the same path is read again", kinds_kept == kinds_alone && kinds_kept != alone[1], kinds_kept);
-  check("held: a file that is not there is an error", is_err(await Held("main") ? Ask(held_dir + "/none.meaning", "Lyon", 50)), "");
-  let after_error = try await Held("main") ? Ask(held_path, "Lyon", 50);
-  check("held: after an error the next question reads its file", after_error == kinds_alone, after_error);
+  let others = program_of([is_a("kitten", "cat", 0), is_a("cat", "mammal", 20)], "other");
+  let k = try decode(sealed(encode_body(others), []));
+  let others_alone = try ask_text(k.program, [], "mammal", 50);
+  try write_all(held_path, sealed(encode_body(others), []));
+  let others_kept = try await Held("main") ? Ask(held_path, "mammal", 50);
+  check("held: a file changed at the same path is read again", others_kept == others_alone && others_kept != alone[1], others_kept);
+  check("held: a file that is not there is an error", is_err(await Held("main") ? Ask(held_dir + "/none.meaning", "mammal", 50)), "");
+  let after_error = try await Held("main") ? Ask(held_path, "mammal", 50);
+  check("held: after an error the next question reads its file", after_error == others_alone, after_error);
   // a stored space held, then let go: the space is emptied, and a program compiles into it as into a new one
   try write_all(held_path, file);
-  let held_again = try await Held("main") ? Ask(held_path, "Poland", 50);
+  let held_again = try await Held("main") ? Ask(held_path, "mammal", 50);
   check("held: the stored file read again after another", held_again == alone[1], held_again);
   check("held: what is held is let go", await Held("main") ? Forget(), "");
   check("held: once let go, a program compiles into the emptied space", compile(q) == compiled, "");
   renew(Meaning);
-  for f in try list_dir(held_dir) {
-    try remove_file(held_dir + "/" + f);
+  for fname in try list_dir(held_dir) {
+    try remove_file(held_dir + "/" + fname);
   }
   try remove_dir(held_dir);
   print("done");

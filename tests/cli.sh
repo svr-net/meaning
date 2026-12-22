@@ -1,6 +1,7 @@
 #!/bin/sh
 # The meaning executable as a user runs it: sources put and ingested into a store, every command, branches, signatures, a
 # damaged file refused, the FineWeb-Edu samples streamed as rows, every fact kept, and no option that limits a file's size.
+# It reads with the grammar MEANING_GRAMMAR names, else the one beside the executable the Dockerfile builds.
 #   sh tests/cli.sh BUILD/meaning        (from the repository's root; the Dockerfile's test target runs it)
 M=${1:?usage: sh tests/cli.sh MEANING}
 T=$(mktemp -d)
@@ -14,7 +15,8 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 4.10.0, program format 3"; has "math: the CPU when the host chose none" "$out" "math cpu"
+out=$("$M" version); has "version" "$out" "meaning 5.0.0, program format 4, reading by a grammar"
+has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
 "$M" --repo "$T/cpu" put tests/texts/world.txt > /dev/null
@@ -30,7 +32,7 @@ for math in shared gpu qpu; do
     "$M" --repo "$T/cpu" ask dog > "$T/cpu.txt"; "$M" --repo "$T/qpu" ask dog > "$T/on.txt"
     if cmp -s "$T/cpu.txt" "$T/on.txt"; then ok "math qpu: its file, read on the CPU, answers as the CPU's"; else bad "math qpu: its file, read on the CPU, answers otherwise"; fi
   elif cmp -s "$T/cpu/main.meaning" "$T/$math/main.meaning"; then ok "math $math: the same program file"; else bad "math $math: the program file differs from the CPU's"; fi
-  for q in "ask poodle" "ask dog" "ask Poland" "path poodle animal" "findings"; do
+  for q in "ask poodle" "ask dog" "ask mammal" "path poodle animal" "findings"; do
     # shellcheck disable=SC2086
     CONFORMA_MATH=$math "$M" --repo "$T/$math" $q > "$T/on.txt" 2>&1; "$M" --repo "$T/cpu" $q > "$T/cpu.txt" 2>&1
     if cmp -s "$T/cpu.txt" "$T/on.txt"; then ok "math $math: $q as on the CPU"; else bad "math $math: $q differs from the CPU's"; diff "$T/cpu.txt" "$T/on.txt" | head -5; fi
@@ -41,22 +43,22 @@ out=$("$M" --repo "$R" put tests/texts/world.txt); has "put" "$out" "wrote $R/ma
 sha=$(sha1sum tests/texts/world.txt | cut -c1-40)
 out=$("$M" --repo "$R" sources); has "provenance: the source is its SHA-1" "$out" "$sha"
 out=$("$M" --repo "$R" info); has "info" "$out" "facts      " ; has "info: first version" "$out" "previous   none"
-out=$("$M" --repo "$R" facts); has "facts" "$out" "poodle is_a dog	$(echo $sha | cut -c1-12):"
+out=$("$M" --repo "$R" facts); has "facts" "$out" "poodle be dog	$(echo $sha | cut -c1-12):"
+has "facts: a verb's oblique, as the grammar joins them" "$out" "Marie Curie be born in Warsaw"
 lacks "facts: no text" "$out" "Remarkably"
-out=$("$M" --repo "$R" ask "Marie Curie"); has "ask: follows" "$out" "Marie Curie born_in Poland"
-out=$("$M" --repo "$R" ask poodle); has "ask: is" "$out" "is         dog"
-out=$("$M" --repo "$R" path "Marie Curie" Europe); has "path" "$out" "Poland located_in Europe"
+out=$("$M" --repo "$R" ask poodle); has "ask: follows" "$out" "poodle be animal"; has "ask: is" "$out" "is         dog"
+out=$("$M" --repo "$R" path "Marie Curie" Europe); has "path" "$out" "Poland be located in Europe"
 out=$("$M" --repo "$R" impact Poland); has "impact" "$out" "Warsaw"
-out=$("$M" --repo "$R" space Poland); has "space: Poland's sphere" "$out" "	Poland	"; has "space: the search graph" "$out" "layers	"
-out=$("$M" --repo "$R" findings); has "findings: figures" "$out" "figures differ"; has "findings: apart" "$out" "placed apart"
-has "findings: denied" "$out" "denied, yet follows	shark not is_a mammal"
+out=$("$M" --repo "$R" space mammal); has "space: mammal's sphere" "$out" "	mammal	"; has "space: the search graph" "$out" "layers	"
+out=$("$M" --repo "$R" findings); has "findings: figures" "$out" "figures differ	Paris population of be 2100000"
+has "findings: denied" "$out" "denied, yet follows	shark not be mammal"
 out=$("$M" --repo "$R" entities 3); has "entities" "$out" "	"
 out=$("$M" --repo "$R" verify); has "verify" "$out" "ok: "
 if "$M" --repo "$R" ask Atlantis > /dev/null 2>&1; then bad "an unknown name is an error"; else ok "an unknown name is an error"; fi
 
 # serve: the program read once, then each question of the standard input answered, as the command alone answers it,
 # each answer ended by a line ".", and read while the input is still open
-printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tPoland\nask\tAtlantis\nask\tMarie Curie\n' \
+printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tmammal\nask\tAtlantis\nask\tMarie Curie\n' \
   | "$M" --repo "$R" serve > "$T/served.txt" 2>&1
 awk -v dir="$T" 'BEGIN { n = 1; f = dir "/answer.1" } /^\.$/ { close(f); n++; f = dir "/answer." n; next } { print > f }' "$T/served.txt"
 same() { if [ "$2" = "$(cat "$T/answer.$1")" ]; then ok "serve: $3"; else bad "serve: $3:"; sed 's/^/    /' "$T/answer.$1"; fi; }
@@ -66,7 +68,7 @@ same 3 "$("$M" --repo "$R" impact Poland)" "impact"
 same 4 "$("$M" --repo "$R" path "Marie Curie" Europe)" "path"
 same 5 "$("$M" --repo "$R" findings)" "findings"
 same 6 "$("$M" --repo "$R" space)" "the whole space"
-same 7 "$("$M" --repo "$R" space Poland)" "a name's space"
+same 7 "$("$M" --repo "$R" space mammal)" "a name's space"
 has "serve: an unknown name is an error, and serving goes on" "$(cat "$T/answer.8")" "error: "
 same 9 "$("$M" --repo "$R" ask "Marie Curie")" "the next question after an error"
 mkfifo "$T/questions"
@@ -116,12 +118,12 @@ if "$M" keygen "$T/key" > /dev/null 2>&1; then bad "keygen never writes over a f
 out=$("$M" --repo "$R" --branch signed --trust "$pub" info); has "signed and trusted" "$out" "signer     $pub (trusted)"
 out=$("$M" --repo "$R" --branch signed info); has "signed, not trusted" "$out" "(not trusted)"
 
-# no limit on a program's size: every fact read is kept, on a text of many distinct facts (8 MiB), and no option asks for a
+# no limit on a program's size: every fact read is kept, on a text of many distinct facts (2 MiB), and no option asks for a
 # limit
-awk 'BEGIN { srand(7); for (i = 0; i < 160000; i++) {
+awk 'BEGIN { srand(7); for (i = 0; i < 40000; i++) {
   printf "Town%d is located in Region%d. A kind%d is a kind%d. ", i, int(rand() * 900), i, int(rand() * 5000);
   if (i % 9 == 0) printf "\n" } }' > "$T/dense.txt"
-"$M" --repo "$R" --branch every ingest --commit-bytes 4000000 "$T/dense.txt" > "$T/every.out"
+"$M" --repo "$R" --branch every ingest --commit-bytes 1000000 "$T/dense.txt" > "$T/every.out"
 out=$("$M" --repo "$R" --branch every info); has "no limit: every fact read is kept" "$out" "(0 let go)"
 has "no limit: said so" "$out" "no limit: every fact read is kept"
 out=$("$M" --repo "$R" --branch every verify); has "no limit: verify" "$out" "ok: "

@@ -8,17 +8,24 @@ follows from it, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
-the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
-(`src/bridge.cpp`).
+the page. It reads text with a grammar of English that Conforma learns from the English Web Treebank when the engine is
+built (`grammar/`, `std:grammar`). The only C++ of its own splits a datasets-server answer into its texts (`src/bridge.cpp`,
+through Conforma's `extern`).
 
-Release 4.10.0, program format 3 (formats 1 and 2 are still read), built with Conforma 1.1.0. Every release passes the quality
-gate of `tests/quality` (below), and carries its report.
+Release 5.0.0, program format 4, built with Conforma 1.2.0. Every release passes the quality gate of `tests/quality` (below),
+and carries its report.
 
 ## How it works
 
-1. **Read.** The prose reader finds facts in sentences: a relation of a fixed schema (is_a, located_in, capital_of, part_of,
-   born_in, a quantity, a date, ...) between two ends (a name, a value, a date), denied or hedged as the sentence says. Facts
-   cross from C++ to Conforma in Conforma's packed form and are read with `unpack`.
+1. **Read.** A grammar reads each sentence into words, each with its part of speech, its base form and the word it depends
+   on by which relation of Universal Dependencies (`grammar/README.md`). The reader (`src/engine/reader.conforma`) takes a
+   fact wherever the grammar joins two names: a noun (a kind of thing, by its base form) or a proper noun (an individual,
+   as written), with the words the grammar makes part of it. Its kind is the grammar's: the path of relations between the
+   two names and the base forms of the words on it ("Paris is the capital of France": `cop nmod`, "be capital of"; "Marie
+   Curie was born in Warsaw": `nsubj:pass VERB obl`, "be born in"; "sports such as tennis": `nmod`, "such as"). The
+   engine holds no list of relations or of words: each kind is kept once, in the program, as the text gives it. A
+   dependent the grammar marks negative denies a fact; a modal says it may hold. A number the grammar reads as one can be
+   the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (8,388,608
@@ -35,11 +42,11 @@ gate of `tests/quality` (below), and carries its report.
    it. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
    grain g, at most 12: 4 KiB); they are read, and written again with that grain.
 5. **Run.** Running a program places its names in a Conforma space of nested spheres
-   (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The trees are the reader's schema, not the engine's
-   code (`kTrees` in `src/prose.cpp`): a tree is stated by a relation (kinds by is_a, places by located_in), each relation
-   places its subject in a tree or none (capital_of and part_of place in the places), and a mark follows its object up one
-   (born_in, died_in, lives_in, found_in). Places hold individuals only: "wheels are part of cars" is a stated fact, and
-   places neither in the other. Each tree lies in a world sphere on its own axis; whatever holds something is one
+   (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds: stated by the grammar's
+   copula and apposition ("a poodle is a dog", "Rex, a poodle"). No other kind of fact places a name or makes its object
+   follow up: which kinds do (as "be located in" holds of what holds a place) is to be found from the facts, not listed by
+   the engine; until then such a fact is stated, asked and walked by `path`, and places nothing. The tree lies in a world
+   sphere on its own axis; whatever holds something is one
    sphere. A name with one holder is proposed inside it, siblings in directions at least 45 degrees apart; a name with
    more has no first holder: it is proposed among them all. A conformal map cannot keep every pair of spheres nested or
    apart, so spheres may cross: a sphere leans toward the nearest of the spheres it shares a member with (mammal and
@@ -50,8 +57,7 @@ gate of `tests/quality` (below), and carries its report.
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
    scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
-   the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal; born in
-   Warsaw, which lies in Poland, is born in Poland.
+   the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
 6. **Store the run.** The space is placed when a program is written, not when it is asked: every name of the program is
    placed and the space saved with it (`save_bytes`), in the file's `G` record, so a question loads it (`load_bytes`) and
    walks it. Where each name's sphere lies is stored, never a fact that follows: those are still read off the space. A
@@ -77,15 +83,16 @@ gate of `tests/quality` (below), and carries its report.
 | `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
 | `S` | each source: the SHA-1 of its text and its length |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
-| `F` | the facts as columns: runs of one relation, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
+| `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
+| `F` | the facts as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
 | `G` | (compiled programs) the space compiled: each tree's spheres (its slots: name, depth, radius, holders, the holders followed by the stated edge alone) and the space `Meaning` as Conforma saves it (`save_bytes`), compressed with DEFLATE |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
-whole; so is a `G` record whose space does not fit the program's names. Files of format 1 (releases 4.0-4.2: varint
-columns, offsets to the byte) and format 2 (4.3-4.7: no `G` record, a question places what it names) are read, and written
-again as format 3. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
+whole; so is a `G` record whose space does not fit the program's names. Files of formats 1 to 3 (releases 4.0-4.10) hold
+the relations of the rule reader those releases had; this release has none of them, and refuses such a file with the advice
+to read its sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
 
 ## The executable
@@ -96,7 +103,7 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
   ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]
                               sources streamed in; with --rows each FILE is a datasets-server answer (FineWeb-Edu's /rows
                               or /filter) and its source the texts of its rows
-  info | verify | sources | facts [N] | entities [N] | findings [N]
+  info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
                               impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
@@ -106,6 +113,9 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
 ```
 
 The store is `--repo` (default `$MEANING_REPO`, else `./.meaning`), one `<branch>.meaning` per branch and nothing else.
+`MEANING_GRAMMAR` names the grammar the reader reads with (else `/app/build/en.grammar`, where the Dockerfile puts it; `make
+tools` gives it beside the executable). `facts --fields` gives each fact's subject, denial, hedge, kind path, kind words,
+object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
 `--threads` is the threads parts are read on (default 8). `space` gives the space a question about NAME runs in (every name
@@ -114,17 +124,19 @@ layer of the search graph, the spheres the space links it into, the holders it l
 spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, and how many spheres lie
 where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
 the page draws it. Findings are: a fact stated and denied; a denial of what follows in
-the space; two figures or two dates for one thing; an individual placed in two places that lie apart; names on a cycle.
+the space; two figures or two dates of one kind for one thing; names on a cycle.
 
 ```
 $ meaning put tests/texts/world.txt
-$ meaning ask "Marie Curie"
-Marie Curie (individual)
+$ meaning ask poodle
+poodle (kind)
   stated
-    Marie Curie born_in Warsaw	...
+    poodle be dog	0289e1ca65ff:235
   follows
-    Marie Curie born_in Poland
-    Marie Curie born_in Europe
+    poodle be mammal
+    poodle be animal
+    poodle be pet
+  is         dog, mammal, animal, pet
 ```
 
 ## The page
@@ -141,6 +153,14 @@ clicking a sphere shows what holds it (`over`) and what it holds (`under`). It d
 backend; the version at the foot of the page names the level that took them.
 
 ## Measured
+
+Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
+processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of
+20,427,246 read, none let go, 3,015,042 names (1,827,639 kinds, 1,187,403 individuals). Release 4.3 read the same text in
+51.5 s into 183,677 facts (1/538). Of 2,000,000 of the facts, 945,783 are a noun's prepositional phrase (`nmod`: "of" 381,109,
+"in" 116,438, "for" 66,671), 251,894 a verb's object, 215,721 appositions and 383,318 a verb's other phrases. The container
+held 1.89 GiB when looked at 18 minutes in; its peak was not measured. A program of more than 2,097,152 facts is written
+without its space, so this one is. Not measured: the page's engine at this size, and the 10 GiB.
 
 Native build (`docker build --target tools`), a machine of 4 processors. Release 4.0, with the 1/1000 budget it enforced:
 
@@ -436,7 +456,7 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 33 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 22 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
@@ -448,6 +468,23 @@ carries its report (`quality-<version>.md`). It fails when a check fails or a nu
 The development set was used to make the fixes; the held-out set was not, and its recall shows how little of what
 ordinary sentences state the reader finds. On it, 4.7.0 reads one wrong list ("various other islands" after a list of
 countries gives five countries as islands, 5 of its 6 wrong facts), left as it is: the set is not fixed against.
+
+Release 5.0.0 reads with the grammar, and its scores compare the two names a fact joins (and whether it is denied), as its
+kinds are the grammar's words and not the old relations the gold sets were written in:
+
+| Set | Sentences | Precision 5.0.0 | Recall 5.0.0 |
+|---|---:|---:|---:|
+| Development | 279 | 15.7% (153 of 976) | 39.5% (133 of 337) |
+| Held out | 100 | 75.9% (198 of 261) | 39.3% (11 of 28) |
+
+- **Held out:** 11 of the 28 facts annotated before any reader saw the sentences are found, where 4.7.0 to 4.10.0 found 1.
+  Its precision is a judgment: each of the 261 facts 5.0.0 read was judged against its sentence, and the 198 it states were
+  added to the set as acceptable (`~`). The 63 judged wrong are mostly parses the grammar gets wrong (a word taken for a
+  noun, "Wake" cut from "Wake Forest Universities") and lists read past their end.
+- **Development:** its gold lists only facts of the old reader's relations, and that reader was tuned on these sentences;
+  every other fact the grammar joins counts as wrong. Of the 200 required facts not found, 57 join the same names but for a
+  modifier the reader leaves out of a kind's name ("hybrid seed" read as "seed", "solid waste" as "waste"), 110 share one
+  of their two names with a fact read, and 33 share neither.
 
 ## Build and test
 
@@ -470,7 +507,8 @@ every pull request and on the deployed site.
 | Path | What it is |
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, expand, query, main (the executable), lib (the page's library) |
-| `src/prose.cpp`, `src/bridge.*` | the prose reader, and the C++ the engine calls through `extern` |
+| `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
+| `grammar/` | the English grammar: how it is learned (`learn.conforma`), from what, and its license |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
-| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/`, `prose_tool.cpp` |
+| `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

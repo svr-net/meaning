@@ -3,204 +3,140 @@
 #   $ COMMAND ARGS   a command of the meaning executable on the text's store (an "_" in a word is a space: ask Marie_Curie)
 #   + TEXT           TEXT is in the command's output (^TEXT: a line of it starts with TEXT)
 #   - TEXT           TEXT is not
-# The checks marked "derived" are on what a program works out (ask, path); "findings" on what it reports against itself.
+# A fact is its subject, the words of its kind (the grammar's words that join the two names, by their base forms) and its
+# object. The checks marked "derived" are on what a program works out (ask, path); "findings" on what it reports against
+# itself.
 
-# ---- what is said of one thing, or as a figure, is not said of a kind
-== specific-the
-The drug is a powerful muscle relaxant. Aspirin is a drug.
+# ---- what the grammar joins
+== copula
+Poodles are dogs. Paris is the capital of France.
 $ facts
-+ Aspirin is_a drug
-- muscle relaxant
-$ ask Aspirin
-- muscle relaxant
++ poodle be dog
++ Paris be capital of France
 
-== relative-clause
-Drugs, which suppose to affect activities of the brain, are powerful muscle relaxants. Aspirin is a drug.
-$ facts
-- drug is_a
-$ ask Aspirin
-- muscle relaxant
-
-== used-as
-The genomic DNA was used as a template. Craft served as a delegate.
-$ facts
-- is_a template
-- is_a delegate
-
-== figure-toward
-A product is a vehicle to deliver value. Education is the key to success.
-$ facts
-- is_a vehicle
-- is_a key
-
-== figure
-Safeguarding intellectual property is an intricate dance. The region is a melting pot of cultures.
-$ facts
-- is_a intricate dance
-- is_a melting pot
-
-== role-of-kind
-Cities are important players in the economy.
-$ facts
-- is_a player
-
-== embedded-clause
-Scientists are hopeful green energy jobs will be included.
-$ facts
-- scientist is_a
-
-== each
-Each cell is a life factory. Each vehicle was a medallion.
-$ facts
-- is_a life factory
-- is_a medallion
-
-== list-after-these
-Many countries in these waters such as the United States and France fish there.
-$ facts
-- member_of water
-
-== list-new-clause
-Speculation is also part of the game, and prices constantly rise and fall.
-$ facts
-- price
-
-== shared-head
-Bangladesh is situated in the low-lying Ganges Delta, Brahmaputra and Meghna rivers.
-$ facts
-+ Bangladesh located_in Ganges Delta
-- located_in Brahmaputra
-
-# ---- derived: places hold individuals only, so a kind's part spreads nothing
-== kind-part-derived
-Plants are an important part of the Holidays. The Holidays are part of Winter. A rose is a plant.
-$ ask rose
-- Winter
-- Holidays
-
-== place-derived
-Marie Curie was born in Warsaw. Warsaw is located in Poland. Poland is located in Europe.
-$ ask Marie_Curie
-+ Marie Curie born_in Poland
-+ Marie Curie born_in Europe
-$ path Marie_Curie Europe
-+ Poland located_in Europe
-
-== kind-derived
-Poodles are dogs. Dogs are mammals. Mammals are animals.
-$ ask poodle
-+ mammal
-+ animal
-
-== denied
+== denied-and-possible
 Sharks are not mammals. Coffee may cause insomnia.
 $ facts
-+ shark not is_a mammal
-+ coffee may causes insomnia
++ shark not be mammal
++ coffee may cause insomnia
 
-# ---- recall: lists and roles
-== like-subject
-Fitness devices like the Fitbit send data to their apps.
+== passive-oblique
+Marie Curie was born in Warsaw. Warsaw is located in Poland.
 $ facts
-+ Fitbit member_of device
++ Marie Curie be born in Warsaw
++ Warsaw be located in Poland
 
-== like-object
-The dog paddle differs from terrestrial gaits like trotting.
+== verb-object
+Thomas Edison invented the phonograph. Students like pizza and pasta.
 $ facts
-+ trotting member_of terrestrial gait
++ Thomas Edison invent phonograph
++ student like pizza
++ student like pasta
 
-== like-verb
-Students like pizza and pasta.
+== apposition
+Einstein, a physicist, died in Princeton.
 $ facts
-- member_of student
++ Einstein be physicist
++ Einstein die in Princeton
 
-== countless-other
-They run to government for food stamps, social security, parks, and countless other handouts.
+== such-as
+Sports such as tennis and golf are played outdoors.
 $ facts
-+ park member_of handout
-+ social security member_of handout
-+ food stamp member_of handout
++ sport such as tennis
++ sport such as golf
 
-== including-of
+== including
 They study the major religions of the world, including Islam, Hinduism and Buddhism.
 $ facts
-+ Islam member_of religion
-+ Buddhism member_of religion
++ religion include Islam
++ religion include Hinduism
++ religion include Buddhism
 
 == role-before-names
 The issue was remedied by two spacewalks carried out by astronauts Rick Mastracchio and Mike Hopkins.
 $ facts
-+ Rick Mastracchio is_a astronaut
-+ Mike Hopkins is_a astronaut
++ astronaut be Rick Mastracchio
++ astronaut be Mike Hopkins
 
-== title-before-names
-Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents.
+== figure
+The population of Paris is 2,100,000.
 $ facts
-+ Brett Kavanaugh is_a judge
-+ Janice Rogers Brown is_a judge
-- ^Judges Brett
++ Paris population of be 2100000
 
-== role-with-modifier
-In 1872, English telegraph worker Joseph May realized that a selenium wire was varying.
+== list-new-clause
+Speculation is also part of the game, and prices constantly rise and fall.
 $ facts
-+ Joseph May is_a telegraph worker
++ speculation be part of game
+- be rise
+
+== embedded-clause
+Scientists are hopeful green energy jobs will be included.
+$ facts
+- scientist be
 
 # ---- names: one case, whole names
 == one-case
 Berlin has two commercial airports. Flights leave Berlin's airports daily.
 $ facts
-+ Berlin has_part commercial airport
++ Berlin have airport
 - berlin
 
-== particles
-Cirque du Monde is a social circus program created by Cirque du Soleil.
+== whole-name
+Illinois is located in the United States. Cirque du Monde is a social circus program created by Cirque du Soleil.
 $ facts
-+ Cirque du Monde is_a social circus program
-- ^Monde is_a
++ Illinois be located in United States
++ circus program be created by Cirque du Soleil
+- ^Soleil
+
+== title-before-names
+Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents.
+$ facts
++ Brett Kavanaugh write dissent
+- ^Judges Brett
 
 == capitals-first
 EADIS will use a virtual work environment.
 $ facts
-+ EADIS uses virtual work environment
++ EADIS will use work environment
 
-== lead-word
-Nearby Kiplin Hall is a Jacobean house.
-$ facts
-+ Kiplin Hall is_a
-- Nearby Kiplin
+# ---- derived: what follows through the spheres of kinds
+== kind-derived
+Poodles are dogs. Dogs are mammals. Mammals are animals.
+$ ask poodle
++ poodle be mammal
++ poodle be animal
 
-== possessive-years
-Roy Lichtenstein's (1923–1997) paintings are not pointillist.
-$ facts
-+ Roy Lichtenstein born 1923
-+ Roy Lichtenstein died 1997
-- Lichtenstein's
+== no-tree-of-places
+Marie Curie was born in Warsaw. Warsaw is located in Poland. Poland is located in Europe.
+$ ask Marie_Curie
++ Marie Curie be born in Warsaw
+- be born in Poland
+$ path Marie_Curie Europe
++ Poland be located in Europe
 
-== joined-names
-HUD and ORNL have now produced a Level 2 Combined Heat and Power (CHP) analysis tool.
-$ facts
-- produces Power
-- produces Combined Heat
+== part-is-no-kind
+Plants are an important part of the Holidays. The Holidays are part of Winter. A rose is a plant.
+$ ask rose
+- Winter
+- Holidays
 
 # ---- findings
-== same-date
-Ada Lovelace was born in 1815. Ada Lovelace was born on 10 December 1815.
-$ findings
-- dates differ
-- Ada Lovelace
-
-== lifetime-apart
-John Smith was born in 1580. John Smith was born in 1920.
-$ findings
-+ dates a lifetime apart	John Smith born 1580
-- dates differ
-
-== dates-differ
+== figures-differ
 Isaac Newton was born in 1642. Isaac Newton was born in 1643.
 $ findings
-+ dates differ	Isaac Newton born 1642
++ figures differ	Isaac Newton be born in 1642
+
+== same-figure
+Ada Lovelace was born in 1815. Ada Lovelace was born in 1815.
+$ findings
+- Ada Lovelace
 
 == denied-follows
 Whales are mammals. Mammals are animals. Whales are not animals.
 $ findings
-+ denied, yet follows	whale not is_a animal
++ denied, yet follows	whale not be animal
+
+== cycle
+A cat is a feline. A feline is a cat.
+$ findings
++ cycle	be among

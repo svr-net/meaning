@@ -193,7 +193,15 @@ def end_reading() -> Result<String, String> with io, actor_io {
 // The last part is the level of math backend the engine's kernels run on: the one the page's host chose
 // (conformaLoad({ math })), else the CPU's compiled loops.
 export def version() -> String {
-  return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", " + str(relation_count() - 1) + " relations, math " + math_backend();
+  return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by a grammar of the English Web Treebank, math " +
+         math_backend();
+}
+
+// The grammar the reader reads with (grammar/README.md, en.grammar beside the page), given once before any reading: true
+// when it is loaded.
+export def grammar(data: Bytes) -> Bool with io {
+  done(load_grammar(data));
+  return true;
 }
 
 // A source begins: its text (or, with rows, a datasets-server answer) follows in pieces. `fold`: the log's bytes past which

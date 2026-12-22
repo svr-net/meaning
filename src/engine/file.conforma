@@ -2,7 +2,8 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 3; files of formats 1 and 2 are read too), then the records
+//   file      "CFMEANING", the format (one byte: 4), then the records. Formats 1 to 3 held the relations of the rule reader
+//             of releases before 5.0, which this one does not have: their sources are to be read again
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
 //             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts and sources follow,
@@ -11,7 +12,9 @@
 //   'S'       deflate(pack(List<Source>)): each source's SHA-1 (20 bytes) and the bytes of its text
 //   'N'       deflate(pack(NameCols)): the names in the order of their bytes, each the bytes it shares with the one before,
 //             the bytes it adds, and whether it names a kind; a name's number is its place in this order
-//   'F'       deflate(FactCols): the facts ordered by relation, object and subject, as columns: the runs of one relation;
+//   'R'       deflate(pack(List<Kind>)): the kinds of relation the facts are of (reader.conforma), each once, in the order of
+//             their path and words; a kind's number is its place in this order
+//   'F'       deflate(FactCols): the facts ordered by kind, object and subject, as columns: the runs of one kind;
 //             per fact what its object is, the object (a name as the difference from the one before in its run), the subject
 //             (the difference from the one before where the object is the same), the flags (1 denied, 2 hedged), the source
 //             (the difference from the one before) and where in the source; the values and dates in order. The objects, the
@@ -42,7 +45,7 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 3;
+const FORMAT = 4;
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
 
 struct Head {
@@ -59,18 +62,6 @@ struct Head {
 }
 
 // The head of a file of format 1: no grain (its offsets are to the byte).
-struct Head1 {
-  ratio: Int,
-  text_bytes: Int,
-  parts: Int,
-  read: Int,
-  let_go: Int,
-  names: Int,
-  facts: Int,
-  sources: Int,
-  previous: Bytes,
-}
-
 struct NameCols {
   shared: List<Int>,
   rest: List<String>,
@@ -128,7 +119,7 @@ def name_less(a: Named, b: Named) -> Bool {
   return !a.kind && b.kind;
 }
 
-// A fact as the file orders it: by relation, then its object (names first, by number; then values, by their bits; then
+// A fact as the file orders it: by kind, then its object (names first, by number; then values, by their bits; then
 // dates), then its subject and flags. It carries the object and the place it was read, so that writing it needs nothing else.
 struct Row {
   rel: Int,
@@ -306,8 +297,8 @@ def squeezed(data: Bytes) -> Bytes {
   return out;
 }
 
-// The fact's row in the file, its names numbered by `renum`.
-def row_of(g: Gate, w: Where, renum: List<Int>) -> Row {
+// The fact's row in the file, its names numbered by `renum` and its kind by `krenum`.
+def row_of(g: Gate, w: Where, renum: List<Int>, krenum: List<Int>) -> Row {
   var okind = 0;
   var okey: U64 = 0;
   var okey2 = 0;
@@ -328,7 +319,7 @@ def row_of(g: Gate, w: Where, renum: List<Int>) -> Row {
     }
   }
   let flags = match (g.neg) { true => 1, false => 0, } + match (g.hedged) { true => 2, false => 0, };
-  return Row(int(g.rel), okind, okey, okey2, renum[g.s], flags, o, w.source, w.at);
+  return Row(krenum[g.rel], okind, okey, okey2, renum[g.s], flags, o, w.source, w.at);
 }
 
 // The bytes of a program as a file, holding every fact and name it has, its offsets as precise as the program's (stored
@@ -337,7 +328,14 @@ def encode(p: Program) -> Bytes {
   return sealed(encode_body(p), []);
 }
 
-// The file of a program up to its compiled space and its digest: the magic word, the format, H, S, N and F.
+def kind_less(a: Kind, b: Kind) -> Bool {
+  if (a.path != b.path) {
+    return a.path < b.path;
+  }
+  return a.words < b.words;
+}
+
+// The file of a program up to its compiled space and its digest: the magic word, the format, H, S, N, R and F.
 def encode_body(p: Program) -> Bytes {
   let grain = p.grain;
   // the names the file holds, in the order of their bytes: a name's number in the file is its place there
@@ -364,10 +362,34 @@ def encode_body(p: Program) -> Bytes {
   let names = len(named);
   named = [];
 
-  // the facts, ordered by relation, object and subject
+  // the kinds the facts are of, in the order of their path and words: a kind's number in the file is its place there
+  var used: List<Bool> = [];
+  for k in p.kinds {
+    used.append(false);
+  }
+  for g in keys(p.facts) {
+    used[g.rel] = true;
+  }
+  var kinds: List<Kind> = [];
+  for k in 0 .. len(p.kinds) {
+    if (used[k]) {
+      kinds.append(p.kinds[k]);
+    }
+  }
+  list.sort_by(inout kinds, kind_less);
+  var file_kind: Map<Kind, Int> = map();
+  for k in 0 .. len(kinds) {
+    file_kind[kinds[k]] = k;
+  }
+  var krenum: List<Int> = [];
+  for k in 0 .. len(p.kinds) {
+    krenum.append(match (used[k]) { true => file_kind[p.kinds[k]], false => -1, });
+  }
+
+  // the facts, ordered by kind, object and subject
   var rows: List<Row> = [];
   for g in keys(p.facts) {
-    rows.append(row_of(g, p.facts[g], renum));
+    rows.append(row_of(g, p.facts[g], renum, krenum));
   }
   list.sort_by(inout rows, row_less);
 
@@ -426,6 +448,7 @@ def encode_body(p: Program) -> Bytes {
                                        grain)));
   put_record(inout out, "S", squeezed(pack(p.sources)));
   put_record(inout out, "N", squeezed(pack_names(nc)));
+  put_record(inout out, "R", squeezed(pack(kinds)));
   put_record(inout out, "F", squeezed(pack_facts(fc)));
   return out;
 }
@@ -682,8 +705,12 @@ def scan_records(data: Bytes, every: Bool) -> Result<List<Record>, String> {
     return Err("not a meaning program (no CFMEANING header)");
   }
   let format = int(data[len(head)]);
-  if (format < 1 || format > FORMAT) {
-    return Err("format " + str(format) + " is not read by this build (it reads formats 1 to " + str(FORMAT) + ")");
+  if (format >= 1 && format < FORMAT) {
+    return Err("format " + str(format) + " holds the relations of the reader of releases before 5.0, which this build does not " +
+               "have: read its sources again");
+  }
+  if (format != FORMAT) {
+    return Err("format " + str(format) + " is not read by this build (it reads format " + str(FORMAT) + ")");
   }
   var c = Cursor(data, len(head) + 1);
   var out: List<Record> = [];
@@ -761,10 +788,10 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     }
   }
   let format = int(data[len(bytes(MAGIC))]);
-  // H, S, N, F; then G when the program was compiled (format 3 on); then E; then K when signed
-  let compiled_at = 4;
-  let has_compiled = len(rs) > compiled_at && rs[compiled_at].kind == "G" && format >= 3;
-  var kinds = ["H", "S", "N", "F"];
+  // H, S, N, R, F; then G when the program was compiled; then E; then K when signed
+  let compiled_at = 5;
+  let has_compiled = len(rs) > compiled_at && rs[compiled_at].kind == "G";
+  var kinds = ["H", "S", "N", "R", "F"];
   if (has_compiled) {
     kinds.append("G");
   }
@@ -773,7 +800,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   kinds.append("K");
   if (len(rs) != e + 1 && len(rs) != e + 2) {
     try records(data);
-    return Err("a program has the records H, S, N, F, then G when it is compiled, then E, then K when signed; this file has " +
+    return Err("a program has the records H, S, N, R, F, then G when it is compiled, then E, then K when signed; this file has " +
                str(len(rs)) + " records");
   }
   for i in 0 .. len(rs) {
@@ -799,16 +826,11 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     }
     signer = slice(k, 0, 32);
   }
-  var head = Head(0, 0, 0, 0, 0, 0, 0, 0, [], 0);
-  if (format == 1) {
-    let h: Head1 = try unpack(rs[0].payload);
-    head = Head(h.ratio, h.text_bytes, h.parts, h.read, h.let_go, h.names, h.facts, h.sources, h.previous, 0);
-  } else {
-    head = try unpack(rs[0].payload);
-  }
+  let head: Head = try unpack(rs[0].payload);
   let sources: List<Source> = try unpack(try inflated(rs[1], data));
   let nc = try read_name_cols(try inflated(rs[2], data));
-  let fc = try read_fact_cols(try inflated(rs[3], data), format);
+  let file_kinds: List<Kind> = try unpack(try inflated(rs[3], data));
+  let fc = try read_fact_cols(try inflated(rs[4], data), format);
   if (len(head.previous) != 32) {
     return Err("the head's previous digest is not 32 bytes");
   }
@@ -858,6 +880,14 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     before = b;
   }
   let merged = len(p.names) < len(remap);
+  var kremap: List<Int> = [];
+  for k in 0 .. len(file_kinds) {
+    if (k > 0 && !kind_less(file_kinds[k - 1], file_kinds[k])) {
+      return Err("kind " + str(k) + " is out of order or written twice");
+    }
+    let id = p.kind_id(file_kinds[k]);
+    kremap.append(id);
+  }
 
   // the facts' columns
   let total = head.facts;
@@ -879,8 +909,8 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     let rel = fc.runs[r];
     let n = fc.runs[r + 1];
     r += 2;
-    if (rel <= 0 || rel >= relation_count() || rel <= prev_rel || n <= 0 || n > total - i) {
-      return Err("a run of relation " + str(rel) + " is not one the file can hold");
+    if (rel < 0 || rel >= len(file_kinds) || rel <= prev_rel || n <= 0 || n > total - i) {
+      return Err("a run of kind " + str(rel) + " is not one the file can hold");
     }
     prev_rel = rel;
     var prev_name = -1;
@@ -934,7 +964,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
         }
         _ => {}
       }
-      let g = Gate(remap[s], u16(rel), mo, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
+      let g = Gate(remap[s], kremap[rel], mo, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
       let w = Where(src, fc.ats[i] << head.grain);
       if (has(p.facts, g)) {
         if (!merged) {

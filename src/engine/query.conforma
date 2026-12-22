@@ -134,6 +134,25 @@ def facts_text(p: Program, limit: Int) -> String {
   return out;
 }
 
+// The facts as fields, for programs to read: subject, "not" or "", "may" or "", the kind's path, its words, object and where it
+// was read, separated by tabs (names have no tab: field_str).
+def fields_text(p: Program, limit: Int) -> String {
+  var out = "";
+  var n = 0;
+  for f in p.in_text_order() {
+    if (n >= limit) {
+      break;
+    }
+    let g = f.fact;
+    let k = p.kinds[g.rel];
+    out += field_str(p.names[g.s].name) + "\t" + match (g.neg) { true => "not", false => "", } + "\t" +
+           match (g.hedged) { true => "may", false => "", } + "\t" + k.path + "\t" + k.words + "\t" + field_str(p.end_str(g.o)) + "\t" +
+           p.where_str(f.where) + "\n";
+    n += 1;
+  }
+  return out;
+}
+
 struct Count {
   id: Int,
   n: Int,
@@ -192,7 +211,7 @@ def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, 
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let sc = Schema.read();
+  let sc = Schema.of(p);
   var seeds = ids;
   var marks: List<Gate> = [];
   for g in keys(p.facts) {
@@ -250,7 +269,7 @@ def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, 
       let stated_in = match (has(direct, t)) { true => direct[t], false => [], };
       for k in up {
         if (!contains(stated_in, k)) {
-          follows += "    " + p.names[id].name + " " + relation_name(sc.rels[t]) + " " + p.names[k].name + "\n";
+          follows += "    " + p.names[id].name + " " + sc.says[t] + " " + p.names[k].name + "\n";
         }
       }
     }
@@ -533,7 +552,7 @@ def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, Str
 
 // findings_text, in the run `x` gives.
 def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> with actor_io {
-  let sc = Schema.read();
+  let sc = Schema.of(p);
   var lines: List<String> = [];
   var seeds: List<Int> = [];
   var located: Map<Int, List<Int>> = map();   // an individual, and where an exclusive tree's relation places it, by tree and name
@@ -558,7 +577,7 @@ def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> w
     match (g.o) {
       Ent(o) => {
         let t = sc.tree_of(p, g);
-        if (t > 0 && sc.exclusive[t] && int(g.rel) == sc.rels[t] && !p.names[g.s].kind) {
+        if (t > 0 && sc.exclusive[t] && sc.places[g.rel] == t && !p.names[g.s].kind) {
           add_to(inout located, g.s * (sc.count() + 1) + t, o);
           seeds.append(g.s);
         }
@@ -630,7 +649,7 @@ def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> w
     for i in 0 .. len(ps) {
       for j in i + 1 .. len(ps) {
         if (run.trees[t - 1].apart(ps[i], ps[j], s)) {
-          lines.append("placed apart\t" + p.names[s].name + " " + relation_name(sc.rels[t]) + " " + p.names[ps[i]].name + " and " +
+          lines.append("placed apart\t" + p.names[s].name + " " + sc.says[t] + " " + p.names[ps[i]].name + " and " +
                        p.names[ps[j]].name + ", which lie apart");
         }
       }
@@ -642,7 +661,7 @@ def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> w
   for t in ts {
     let cyc = t.cyclic();
     if (len(cyc) > 0) {
-      let rel = relation_name(sc.rels[t.index]);
+      let rel = sc.says[t.index];
       lines.append("cycle\t" + rel + " among " + p.names_str(slice(cyc, 0, min(limit, len(cyc)))));
     }
   }
@@ -681,7 +700,7 @@ def space_text(p: Program, compiled: Bytes, name: String, most: Int) -> Result<S
 // space_text, in the run `x` gives when it draws every name; the space a question about a name runs in is made for it, so
 // `x` must keep no run then (Held lets its run go first).
 def space_in(p: Program, x: Expanded, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
-  let sc = Schema.read();
+  let sc = Schema.of(p);
   var focus: Map<Int, Bool> = map();
   if (name != "") {
     let ids = p.find(name);
