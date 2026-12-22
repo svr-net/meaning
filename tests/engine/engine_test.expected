@@ -93,12 +93,18 @@ ok space: a name not in the program
 ok compiled: the file holds its space in a G record before its digest
 ok compiled: the file gives back its compiled space
 ok compiled: the same program compiles to the same bytes
+ok compiled: every fact between two names is an edge of the space
+ok compiled: every name is an entry of the space
+ok compiled: a name that holds nothing is a point in the sphere of what holds it
+ok compiled: a name in no tree is a point in no sphere
 ok compiled: ask Marie Curie walks the stored space to the same answer
 ok compiled: ask poodle walks the stored space to the same answer
 ok compiled: ask mammal walks the stored space to the same answer
 ok compiled: ask shark walks the stored space to the same answer
 ok compiled: ask Poland walks the stored space to the same answer
 ok compiled: impact walks the stored space to the same answer
+ok compiled: impact through the space's edges gives what the facts give
+ok compiled: path through the space's edges gives what the facts give
 ok compiled: findings walk the stored space to the same answer
 ok compiled: the whole space drawn is the stored one
 ok compiled: a question leaves the space empty for the next

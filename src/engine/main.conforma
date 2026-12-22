@@ -266,7 +266,8 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   var since = 0;
   var read = 0;
   var file: Bytes = [];
-  for path in inputs {
+  for k in 0 .. len(inputs) {
+    let path = inputs[k];
     let facts_before = len(p.facts);
     let read_before = p.read;
     let parts_before = p.parts;
@@ -275,15 +276,14 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
           " facts read, " + str(len(p.facts) - facts_before) + " new, sha1 " + hex(src.sha1));
     since += src.bytes;
     read += src.bytes;
-    if (since >= commit_bytes) {
+    // a version on the way, not compiled; the last is written after the loop, compiled
+    if (since >= commit_bytes && k + 1 < len(inputs)) {
       file = try c.store.checkpoint(inout p, previous);
       previous = file_digest(file);
       since = 0;
     }
   }
-  if (since > 0 || len(file) == 0) {
-    file = try c.store.commit(inout p, previous);
-  }
+  file = try c.store.commit(inout p, previous);
   let ms = (clock_ns() - start) / 1000000;
   print("wrote " + c.store.path() + ": " + str(len(file)) + " bytes for " + str(p.text_bytes) + " bytes of text (" + ratio_str(p.text_bytes, len(file)) +
         "), " + str(len(p.facts)) + " facts, " + str(len(p.names)) + " names, " + str(p.let_go) + " let go; " + str(read) + " bytes read in " +
@@ -394,7 +394,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
       return Err("path A B");
     }
     let l = try c.loaded();
-    print(try path_text(l.program, a[0], a[1]));
+    print(try path_text(l.program, l.compiled, a[0], a[1]));
   } else if (cmd == "impact") {
     let f = try flag_number(a, "--limit", 50);
     if (len(f.rest) < 1 || len(f.rest) > 2) {

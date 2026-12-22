@@ -321,8 +321,91 @@ def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, 
 
 // ---------------------------------------------------------------- between names
 
-// The fewest stated facts between two names, read either way.
-def path_text(p: Program, a: String, b: String) -> Result<String, String> {
+// The name an entry of the space stands for: the number its label ends in (a sphere's, a point's); -1 for none.
+def entry_name(label: String) -> Int {
+  let b = bytes(label);
+  var i = 0;
+  while (i < len(b) && !is_digit(b[i])) {
+    i += 1;
+  }
+  return match (parse_int(text(slice(b, i, len(b))))) { Some(v) => v, None => -1, };
+}
+
+// The fact an edge of the space stands for, from the name `s` to the name `o`, with its tag (edge_tag).
+def edge_gate(s: Int, tag: String, o: Int) -> Gate {
+  let b = bytes(tag);
+  var i = 0;
+  while (i < len(b) && is_digit(b[i])) {
+    i += 1;
+  }
+  let rel = match (parse_int(text(slice(b, 0, i)))) { Some(v) => v, None => 0, };
+  let flags = text(slice(b, i, len(b)));
+  return Gate(s, rel, Ent(o), contains_text(flags, "n"), contains_text(flags, "h"));
+}
+
+// A name's edges in the run's space, each as the fact it stands for and the name at its other end, those out of it first.
+struct Edge {
+  fact: Gate,
+  other: Int,
+}
+
+def edges_of_name(r: Run, n: Int) -> List<Edge> with actor_io {
+  var out: List<Edge> = [];
+  for e in edges_of(Meaning, r.entry(n)) {
+    let a = entry_name(e[0]);
+    let b = entry_name(e[2]);
+    out.append(Edge(edge_gate(a, e[1], b), match (a == n) { true => b, false => a, }));
+  }
+  return out;
+}
+
+// The edges of the facts between names, by name, as the space gives them (edges_of_name), for a program whose space is
+// not stored: each name's facts out of it, then those into it, in the order the program holds them.
+def edges_by_name(p: Program) -> Map<Int, List<Edge>> {
+  var outs: Map<Int, List<Edge>> = map();
+  var ins: Map<Int, List<Edge>> = map();
+  for g in keys(p.facts) {
+    match (g.o) {
+      Ent(o) => {
+        if (o != g.s) {
+          if (!has(outs, g.s)) {
+            outs[g.s] = [];
+          }
+          outs[g.s].append(Edge(g, o));
+          if (!has(ins, o)) {
+            ins[o] = [];
+          }
+          ins[o].append(Edge(g, g.s));
+        }
+      }
+      _ => {}
+    }
+  }
+  for n in keys(ins) {
+    if (!has(outs, n)) {
+      outs[n] = [];
+    }
+    outs[n] = concat(outs[n], ins[n]);
+  }
+  return outs;
+}
+
+// A name's edges: from the space when it holds the program (`run`), else from `links` (edges_by_name).
+def edges_from(stored: Bool, run: Run, links: Map<Int, List<Edge>>, n: Int) -> List<Edge> with actor_io {
+  if (stored) {
+    return edges_of_name(run, n);
+  }
+  return match (has(links, n)) { true => links[n], false => [], };
+}
+
+// The fewest stated facts between two names, read either way: a walk of the edges of the space when the program's space is
+// stored, else of its facts.
+def path_text(p: Program, compiled: Bytes, a: String, b: String) -> Result<String, String> with actor_io {
+  return path_in(p, Expanded.of(compiled), a, b);
+}
+
+// path_text, in the run `x` gives.
+def path_in(p: Program, x: Expanded, a: String, b: String) -> Result<String, String> with actor_io {
   let from = p.find(a);
   let to = p.find(b);
   if (len(from) == 0) {
@@ -331,20 +414,16 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> {
   if (len(to) == 0) {
     return Err("no name " + b + " in the program");
   }
-  var links: Map<Int, List<Gate>> = map();
-  for g in keys(p.facts) {
-    match (g.o) {
-      Ent(o) => {
-        if (!has(links, g.s)) {
-          links[g.s] = [];
-        }
-        if (!has(links, o)) {
-          links[o] = [];
-        }
-        links[g.s].append(g);
-        links[o].append(g);
-      }
-      _ => {}
+  var stored = false;
+  var run = Run(Schema.of(p), []);
+  var links: Map<Int, List<Edge>> = map();
+  match (try space_run(p, x)) {
+    Some(r) => {
+      stored = true;
+      run = r;
+    }
+    None => {
+      links = edges_by_name(p);
     }
   }
   var came: Map<Int, Gate> = map();
@@ -362,25 +441,16 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> {
       found = n;
       break;
     }
-    if (!has(links, n)) {
-      continue;
-    }
-    for g in links[n] {
-      var other = g.s;
-      match (g.o) {
-        Ent(o) => {
-          if (g.s == n) {
-            other = o;
-          }
-        }
-        _ => {}
-      }
-      if (!has(seen, other)) {
-        seen[other] = true;
-        came[other] = g;
-        todo.append(other);
+    for e in edges_from(stored, run, links, n) {
+      if (!has(seen, e.other)) {
+        seen[e.other] = true;
+        came[e.other] = e.fact;
+        todo.append(e.other);
       }
     }
+  }
+  if (stored) {
+    x.done(run);
   }
   if (found < 0) {
     return Err("no path between " + a + " and " + b);
@@ -425,19 +495,17 @@ def impact_in(p: Program, x: Expanded, name: String, hops: Int, limit: Int) -> R
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let run = try question_run(p, x, ids);
-  var pointing: Map<Int, List<Gate>> = map();
-  for g in keys(p.facts) {
-    match (g.o) {
-      Ent(o) => {
-        if (!g.neg) {
-          if (!has(pointing, o)) {
-            pointing[o] = [];
-          }
-          pointing[o].append(g);
-        }
-      }
-      _ => {}
+  var stored = false;
+  var run = Run(Schema.of(p), []);
+  var links: Map<Int, List<Edge>> = map();
+  match (try space_run(p, x)) {
+    Some(r) => {
+      stored = true;
+      run = r;
+    }
+    None => {
+      links = edges_by_name(p);
+      run = try question_run(p, x, ids);
     }
   }
   var seen: Map<Int, Bool> = map();
@@ -468,10 +536,11 @@ def impact_in(p: Program, x: Expanded, name: String, hops: Int, limit: Int) -> R
   for hop in 1 .. hops + 1 {
     var next: List<Int> = [];
     for n in front {
-      if (!has(pointing, n)) {
-        continue;
-      }
-      for g in pointing[n] {
+      for e in edges_from(stored, run, links, n) {
+        let g = e.fact;
+        if (g.s == n || g.neg) {
+          continue;
+        }
         if (!has(seen, g.s) && count < limit) {
           seen[g.s] = true;
           next.append(g.s);

@@ -96,7 +96,7 @@ actor Held [pinned: true] {
         return Err(e);
       }
     }
-    return path_text(kept.program, a, b);
+    return path_in(kept.program, kept.x, a, b);
   }
 
   // The space drawn: every name in the run kept; for a name, a space made for it, after the run kept is let go.
