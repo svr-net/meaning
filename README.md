@@ -154,6 +154,14 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
+Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
+processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of
+20,427,246 read, none let go, 3,015,042 names (1,827,639 kinds, 1,187,403 individuals). Release 4.3 read the same text in
+51.5 s into 183,677 facts (1/538). Of 2,000,000 of the facts, 945,783 are a noun's prepositional phrase (`nmod`: "of" 381,109,
+"in" 116,438, "for" 66,671), 251,894 a verb's object, 215,721 appositions and 383,318 a verb's other phrases. The container
+held 1.89 GiB when looked at 18 minutes in; its peak was not measured. A program of more than 2,097,152 facts is written
+without its space, so this one is. Not measured: the page's engine at this size, and the 10 GiB.
+
 Native build (`docker build --target tools`), a machine of 4 processors. Release 4.0, with the 1/1000 budget it enforced:
 
 | Text | Text bytes | Program bytes | Facts kept | Time | Peak memory |
