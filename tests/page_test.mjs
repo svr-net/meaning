@@ -42,7 +42,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   check('the page checked itself', await page.textContent('#selfcheck') === 'ok', (await page.textContent('#selfcheck')) + ' ' + errors.join('; '));
-  check("the engine's version is shown", /^4\./.test(await page.textContent('#version')), await page.textContent('#version'));
+  check("the engine's version is shown", /^5\./.test(await page.textContent('#version')), await page.textContent('#version'));
   if (process.env.EXPECT_BUILD) {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
