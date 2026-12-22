@@ -327,7 +327,21 @@ export def export_program(branch: String) -> Bytes with io {
   return [];
 }
 
-// A program file put back as a branch's, as it was (the page's own copy, after a reload). Checked whole first.
+// A program file the page wrote itself handed back as a branch's, as it was, when the branch is first used after a reload.
+// Not read through here: the question that loads it reads it and checks it (its records' CRC-32 and its digest), so that
+// handing back a large branch costs only its copy.
+export def put_back(branch: String, data: Bytes) -> Bool with io {
+  let s = store_of(branch);
+  match (make_dir(REPO)) {
+    Ok() => {}
+    Err(e) => {
+      assert(false, e);
+    }
+  }
+  return is_ok(write_all(s.path(), data));
+}
+
+// A program file put back as a branch's, as it was (a file imported). Checked whole first.
 export def restore(branch: String, data: Bytes) -> Bool with io {
   let s = store_of(branch);
   match (decode(data)) {

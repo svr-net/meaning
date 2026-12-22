@@ -12,8 +12,8 @@
 //   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text (each a Promise).
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
-//   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and puts the
-//   files back when the engine loads; null keeps them in memory only.
+//   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and hands a
+//   file back to the engine when its branch is first used after a reload; null keeps them in memory only.
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
 //   levels that are there); version() ends with the level that took them. In a browser with WebGPU, 'gpu' and 'qpu' run them
 //   on the browser's GPU, and the engine's functions give Promises: so every method here gives a Promise, whatever runs.
@@ -84,11 +84,8 @@ function idb() {
     } finally { db.close(); }
   };
   return {
-    all: async () => {
-      const keys = await run('readonly', s => s.getAllKeys()), out = [];
-      for (const k of keys) out.push([k, await run('readonly', s => s.get(k))]);
-      return out;
-    },
+    keys: () => run('readonly', s => s.getAllKeys()),
+    get: k => run('readonly', s => s.get(k)),
     put: (k, v) => run('readwrite', s => s.put(v, k)),
     del: k => run('readwrite', s => s.delete(k)),
   };
@@ -100,7 +97,18 @@ export async function loadMeaning(opts = {}) {
   const m = await load(opts.math ? { ...(opts.moduleOptions || {}), math: opts.math } : (opts.moduleOptions || {}));
   const persist = opts.persist === undefined ? (typeof indexedDB !== 'undefined' ? 'idb' : null) : opts.persist;
   const db = persist === 'idb' ? idb() : null;
-  if (db) for (const [branch, data] of await db.all()) await m.restore(branch, data);
+  // The branches saved in IndexedDB are handed to the engine when each is first used, not when the engine loads: loading
+  // stays as quick however large they are, and a branch never used is never read.
+  const saved = new Set(db ? await db.keys() : []), handing = new Map();
+  const ready = async (...branches) => {
+    for (const b of branches) {
+      if (saved.has(b) && !handing.has(b)) {
+        handing.set(b, (async () => { const data = await db.get(b); if (data) await m.put_back(b, data); saved.delete(b); })());
+      }
+      if (handing.has(b)) await handing.get(b);
+    }
+  };
+  const on = fn => async (branch, ...rest) => { await ready(branch); return fn(branch, ...rest); };
   const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
   let grammar = null;  // loaded into the engine once, before the first source is read
   const withGrammar = async () => {
@@ -114,6 +122,7 @@ export async function loadMeaning(opts = {}) {
     gpu: !!m.async,  // the kernels run on the browser's GPU (WebGPU)
     version: async () => m.version(),
     put: (branch, source, { rows = false, progress = null, fold = 0 } = {}) => inOrder(async () => {
+      await ready(branch);
       await withGrammar();
       await m.reading_start(branch, rows, fold);
       let fed = 0;
@@ -126,20 +135,35 @@ export async function loadMeaning(opts = {}) {
       await keep(branch);
       return line;
     }),
-    info: async branch => m.info(branch),
-    verify: async branch => m.verify(branch),
-    sources: async branch => m.sources(branch),
-    facts: async (branch, limit = 1000) => m.facts(branch, limit),
-    entities: async (branch, most = 20) => m.entities(branch, most),
-    findings: async (branch, limit = 50) => m.findings(branch, limit),
-    ask: async (branch, name, limit = 20) => m.ask(branch, name, limit),
-    path: async (branch, a, b) => m.path(branch, a, b),
-    impact: async (branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit),
-    space: async (branch, name = '', most = 200) => m.space_lines(branch, name, most),
-    branches: async () => (await m.list_branches()).split('\n').filter(Boolean),
-    merge: (branch, other) => inOrder(async () => { const line = await m.merge_branch(branch, other); await keep(branch); return line; }),
-    deleteBranch: branch => inOrder(async () => { await m.delete_branch(branch); if (db) await db.del(branch); }),
-    exportProgram: async branch => m.export_program(branch),
-    importProgram: (branch, data) => inOrder(async () => { await m.restore(branch, data); await keep(branch); }),
+    info: on(branch => m.info(branch)),
+    verify: on(branch => m.verify(branch)),
+    sources: on(branch => m.sources(branch)),
+    facts: on((branch, limit = 1000) => m.facts(branch, limit)),
+    entities: on((branch, most = 20) => m.entities(branch, most)),
+    findings: on((branch, limit = 50) => m.findings(branch, limit)),
+    ask: on((branch, name, limit = 20) => m.ask(branch, name, limit)),
+    path: on((branch, a, b) => m.path(branch, a, b)),
+    impact: on((branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit)),
+    space: on((branch, name = '', most = 200) => m.space_lines(branch, name, most)),
+    branches: async () => [...new Set([...(await m.list_branches()).split('\n').filter(Boolean), ...saved])].sort(),
+    merge: (branch, other) => inOrder(async () => {
+      await ready(branch, other);
+      const line = await m.merge_branch(branch, other);
+      await keep(branch);
+      return line;
+    }),
+    deleteBranch: branch => inOrder(async () => {
+      if (handing.has(branch)) await handing.get(branch);
+      saved.delete(branch);
+      await m.delete_branch(branch);
+      if (db) await db.del(branch);
+    }),
+    exportProgram: on(branch => m.export_program(branch)),
+    importProgram: (branch, data) => inOrder(async () => {
+      if (handing.has(branch)) await handing.get(branch);
+      saved.delete(branch);
+      await m.restore(branch, data);
+      await keep(branch);
+    }),
   };
 }
