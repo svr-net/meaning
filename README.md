@@ -11,7 +11,7 @@ the Conforma compiler of the `conforma/` submodule into one native executable, `
 the page. The one part in C++ is the prose reader (`src/prose.cpp`), which the program calls through Conforma's `extern`
 (`src/bridge.cpp`).
 
-Release 4.9.0, program format 3 (formats 1 and 2 are still read), built with Conforma 1.0.0. Every release passes the quality
+Release 4.10.0, program format 3 (formats 1 and 2 are still read), built with Conforma 1.1.0. Every release passes the quality
 gate of `tests/quality` (below), and carries its report.
 
 ## How it works
@@ -63,7 +63,7 @@ gate of `tests/quality` (below), and carries its report.
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
    `CONFORMA_MATH=gpu meaning ...` chooses it for the executable, and the page takes `?math=gpu` (`loadMeaning({ math })`);
    without a choice, Conforma's compiled loops run on the CPU. `gpu` takes the host's GPU device, else a Vulkan GPU (in a
-   Conforma built with it), else the GPU simulated on the CPU; `qpu` takes the host's QPU device, else the QPU simulated on
+   Conforma built with it), else the browser's WebGPU (on the page), else the GPU simulated on the CPU; `qpu` takes the host's QPU device, else the QPU simulated on
    the level `gpu` took. `version` ends with the level that ran (`math qpu simulated on the gpu simulated on the CPU`). Every
    level of `gpu` gives the CPU's digits, so the program file and the answers are the CPU's, byte for byte. The QPU's
    circuit gives a dot product digits of its own (a few units of 2^-52), so the space a program stores differs in its last
@@ -425,6 +425,13 @@ fed FineWeb-Edu a mebibyte at a time:
 Reading took 1.3 s for every 16 MiB from the first to the last. WebAssembly memory never shrinks, so the memory after is
 about the most the page reached; its limit is 2 GiB. On the compiled program the first question (`ask water`) took 3.6 s
 and the next (`ask dog`) 0.3 s. Not verified: a page in a browser tab at these sizes, and 50 GB.
+
+Release 4.10.0, built on Conforma 1.1.0: the page on the browser's WebGPU. With `?math=gpu` (or `qpu`), in a browser
+that has WebGPU, the engine's kernels run on the browser's GPU; WGSL has no 64-bit float, so Conforma works out each
+double `+`, `-`, `*` and `/` exactly on 32-bit integers, and the digits are the CPU's. Every call of `meaning.js` then
+gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium's headless shell on its software GPU
+(SwiftShader), the page with `?math=gpu` named its level `gpu (WebGPU: google swiftshader)`, checked itself, and `ask`
+gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
 
