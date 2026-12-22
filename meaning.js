@@ -3,7 +3,9 @@
 // question is answered by the engine, a Conforma program. Used by index.html and tests/wasm_test.mjs.
 //
 // loadMeaning({ base, persist, grammar }) -> the engine. The engine reads text with a grammar of English (en.grammar beside
-// meaning-core.js, grammar/README.md), fetched the first time a source is read, or given as bytes (grammar).
+// meaning-core.js, grammar/README.md), or given as bytes (grammar); each source it reads names the grammar's SHA-256. In a
+// browser the grammar is kept in IndexedDB under its SHA-256 (en.grammar.sha256 beside it names the one the site has), so it
+// is downloaded once per grammar, not once a visit.
 //   put(branch, source, { rows, progress }) streams a source in (a string, Uint8Array, Blob, ReadableStream or (async)
 //     iterable of pieces), a mebibyte at a time: the engine keeps what it read between pieces, never the text, and a piece
 //     takes as long however much came before it. With rows, the source is JSON whose "text" values are the text (a
@@ -13,7 +15,8 @@
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and hands a
-//   file back to the engine when its branch is first used after a reload; null keeps them in memory only.
+//   file back to the engine when its branch is first used after a reload, and keeps the grammar that read their sources;
+//   null keeps them in memory only.
 //   math names the backend the engine's kernels run on ('cpu', 'shared', 'gpu' or 'qpu'; Conforma's chains fall back to the
 //   levels that are there); version() ends with the level that took them. In a browser with WebGPU, 'gpu' and 'qpu' run them
 //   on the browser's GPU, and the engine's functions give Promises: so every method here gives a Promise, whatever runs.
@@ -54,40 +57,51 @@ async function loader(base, suffix) {
   return globalThis.conformaLoad;
 }
 
-// The grammar's bytes: en.grammar beside the library, from the file under Node.js and fetched in a browser.
-async function grammarBytes(base, suffix) {
+// The grammar's bytes: en.grammar beside the library, from the file under Node.js; in a browser the one kept in IndexedDB
+// under the SHA-256 en.grammar.sha256 names, else fetched. Gives the bytes, the SHA-256 they should have (hexadecimal; null
+// when not known) and whether they came from IndexedDB.
+async function grammarBytes(base, suffix, db) {
   if (typeof window === 'undefined') {
     const { readFile } = await import('node:fs/promises');
-    return new Uint8Array(await readFile(base + 'en.grammar'));
+    return { bytes: new Uint8Array(await readFile(base + 'en.grammar')), want: null, kept: false };
+  }
+  let want = null;
+  const named = await fetch(base + 'en.grammar.sha256' + suffix).catch(() => null);
+  if (named && named.ok) want = (await named.text()).trim();
+  if (want && db) {
+    const kept = await db.get(want, 'grammars');
+    if (kept) return { bytes: kept, want, kept: true };
   }
   const r = await fetch(base + 'en.grammar' + suffix);
   if (!r.ok) throw new Error('cannot load ' + base + 'en.grammar: ' + r.status);
-  return new Uint8Array(await r.arrayBuffer());
+  return { bytes: new Uint8Array(await r.arrayBuffer()), want, kept: false };
 }
 
-// IndexedDB: one store of program files, keyed by branch.
+// IndexedDB: the program files, keyed by branch ('programs'), and the grammars, keyed by their SHA-256 ('grammars').
 function idb() {
   const open = () => new Promise((ok, no) => {
-    const r = indexedDB.open('meaning', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('programs');
+    const r = indexedDB.open('meaning', 2);
+    r.onupgradeneeded = () => {
+      for (const s of ['programs', 'grammars']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s);
+    };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
   });
-  const run = async (mode, fn) => {
+  const run = async (store, mode, fn) => {
     const db = await open();
     try {
       return await new Promise((ok, no) => {
-        const t = db.transaction('programs', mode), q = fn(t.objectStore('programs'));
+        const t = db.transaction(store, mode), q = fn(t.objectStore(store));
         t.oncomplete = () => ok(q && q.result);
         t.onerror = () => no(t.error);
       });
     } finally { db.close(); }
   };
   return {
-    keys: () => run('readonly', s => s.getAllKeys()),
-    get: k => run('readonly', s => s.get(k)),
-    put: (k, v) => run('readwrite', s => s.put(v, k)),
-    del: k => run('readwrite', s => s.delete(k)),
+    keys: () => run('programs', 'readonly', s => s.getAllKeys()),
+    get: (k, store = 'programs') => run(store, 'readonly', s => s.get(k)),
+    put: (k, v, store = 'programs') => run(store, 'readwrite', s => s.put(v, k)),
+    del: k => run('programs', 'readwrite', s => s.delete(k)),
   };
 }
 
@@ -110,10 +124,19 @@ export async function loadMeaning(opts = {}) {
   };
   const on = fn => async (branch, ...rest) => { await ready(branch); return fn(branch, ...rest); };
   const keep = async branch => { if (db) await db.put(branch, await m.export_program(branch)); };
-  let grammar = null;  // loaded into the engine once, before the first source is read
+  let grammar = null;  // loaded into the engine once, before the first source is read, and kept in IndexedDB
   const withGrammar = async () => {
-    if (!grammar) grammar = (async () => m.grammar(opts.grammar || await grammarBytes(base, opts.suffix || '')))();
-    try { await grammar; } catch (e) { grammar = null; throw e; }
+    if (!grammar) {
+      grammar = (async () => {
+        if (opts.grammar) return m.grammar(opts.grammar);
+        const g = await grammarBytes(base, opts.suffix || '', db);
+        const digest = await m.grammar(g.bytes);
+        if (g.want && digest !== g.want) throw new Error('en.grammar is not the grammar en.grammar.sha256 names: its SHA-256 is ' + digest);
+        if (db && !g.kept) await db.put(digest, g.bytes, 'grammars');
+        return digest;
+      })();
+    }
+    try { return await grammar; } catch (e) { grammar = null; throw e; }
   };
   let queue = Promise.resolve();
   const inOrder = fn => (queue = queue.then(fn, fn));  // one write at a time, in the order asked

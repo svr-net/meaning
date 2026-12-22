@@ -27,6 +27,7 @@ const STATE: String = "/work/reading";    // the reading between calls (Pending)
 const LOG: String = "/work/pieces";       // the parts read since the program was brought up to date: pack(Piece), each after its length
 const PROG: String = "/work/program";     // the program read into (a program file), when last brought up to date
 const FOLD = 16 << 20;                    // the log's bytes past which the program is brought up to date (by default)
+const GRAMMAR_DIGEST: String = "/work/grammar";  // the SHA-256 of the grammar given (`grammar`): what the sources read name
 // The most facts the page holds while reading (Options.track_max): the memory of a WebAssembly library grows to 2 GiB at most.
 const PAGE_HELD = 1048576;
 
@@ -114,7 +115,7 @@ def held(inout prog: Program) -> Bytes {
   for i in 0 .. 20 {
     zeros.append(0);
   }
-  prog.sources.append(Source(zeros, 0));
+  prog.sources.append(Source(zeros, 0, []));
   return encode(prog);
 }
 
@@ -144,6 +145,9 @@ def start_reading(branch: String, rows: Bool, fold: Int) -> Result<Unit, String>
   var o = Options.standard();
   o.rows = rows;
   o.track_max = PAGE_HELD;
+  if (file_exists(GRAMMAR_DIGEST)) {
+    o.grammar = try read_all(GRAMMAR_DIGEST);
+  }
   var prog = Program.empty();
   let previous = try s.load_into(inout prog);
   let source = len(prog.sources);
@@ -197,11 +201,14 @@ export def version() -> String {
          math_backend();
 }
 
-// The grammar the reader reads with (grammar/README.md, en.grammar beside the page), given once before any reading: true
-// when it is loaded.
-export def grammar(data: Bytes) -> Bool with io {
+// The grammar the reader reads with (grammar/README.md, en.grammar beside the page), given once before any reading: its
+// SHA-256 in hexadecimal, which each source it reads names (Source.grammar). The page keeps the grammar under it (meaning.js).
+export def grammar(data: Bytes) -> String with io {
   done(load_grammar(data));
-  return true;
+  let digest = sha256(data);
+  done(make_dir("/work"));
+  done(write_all(GRAMMAR_DIGEST, digest));
+  return hex(digest);
 }
 
 // A source begins: its text (or, with rows, a datasets-server answer) follows in pieces. `fold`: the log's bytes past which

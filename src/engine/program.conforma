@@ -12,7 +12,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "5.1.0";
+const RELEASE: String = "5.2.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -46,10 +46,15 @@ struct Where {
   at: Int,
 }
 
-// A source the program read: the SHA-1 of its text (what a reader of the source checks first) and the bytes of its text.
+// A source the program read: the SHA-1 of its text (what a reader of the source checks first), the bytes of its text, and the
+// SHA-256 of the grammar that read it (32 bytes; none for a source read before the store kept grammars, or read without a
+// grammar of the store's, as a test reads). The store keeps that grammar (store.conforma), so a source can be read again by
+// the grammar that read it, and the sources a newer grammar has not read are known. The same text read by two grammars is
+// two sources.
 struct Source {
   sha1: Bytes,
   bytes: Int,
+  grammar: Bytes,
 }
 
 struct Program {
@@ -67,6 +72,17 @@ struct Program {
   previous: Bytes,   // the digest of the version this one replaced: 32 zero bytes for the first
   grain: Int,        // how precise its offsets are: 0 to the byte; g, the window of 2^g bytes a sentence starts in (a
                      // program read from a file holds that file's offsets: file.conforma)
+}
+
+// The grammars a program's sources were read by, each once, in the order of the sources that first name them.
+def grammars_of(p: Program) -> List<Bytes> {
+  var out: List<Bytes> = [];
+  for s in p.sources {
+    if (len(s.grammar) > 0 && !contains(out, s.grammar)) {
+      out.append(s.grammar);
+    }
+  }
+  return out;
 }
 
 def Program.empty() -> Program {

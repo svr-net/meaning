@@ -12,9 +12,13 @@
 //     --trust KEYS       public keys (hexadecimal, separated by commas) that info reports as trusted; default $MEANING_TRUST
 //   No limit is put on a program file's size: it holds every fact read (only memory's bound, --track-max, lets one go).
 //
-//   Reading sources into the branch (nothing of their text is kept):
-//     put [FILE|-]       one source
-//     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]
+//   Reading sources into the branch (nothing of their text is kept), by the grammar MEANING_GRAMMAR names, else the one
+//   beside the executable, else the one the store keeps that read the branch's last source; with --grammar SHA256, the one
+//   the store keeps under that SHA-256. The grammar is kept in the store (<DIR>/<SHA-256>.grammar), once, and each source
+//   names it:
+//     put [--grammar SHA256] [FILE|-]
+//                        one source
+//     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [--grammar SHA256] [FILE...|-]
 //                        sources streamed 64 KiB at a time, cut into parts of at most N bytes (65536), N parts read
 //                        together (64); at most N facts held in memory (8388608; twice as many while reading); the branch written after each N bytes of
 //                        text (64 MiB) and at the end. With --rows each FILE is a datasets-server answer (FineWeb-Edu's
@@ -59,7 +63,8 @@ struct Cli {
 
 def usage() -> String {
   return "usage: meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]\n" +
-         "  put [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [FILE...|-]\n" +
+         "  put [--grammar SHA256] [FILE|-] | ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N]\n" +
+         "    [--grammar SHA256] [FILE...|-]\n" +
          "  info | verify | sources | facts [--fields] [N] | entities [N] | findings [N] | ask NAME [--limit N] | path A B\n" +
          "  impact NAME [HOPS] [--limit N] | space [NAME] [--limit N] | serve | branches | branch NAME [FROM] | delete-branch NAME\n" +
          "  merge NAME | export [FILE] | import [FILE|-] | keygen [FILE] | version";
@@ -91,36 +96,6 @@ def number(s: String, what: String) -> Result<Int, String> {
       return Err(what + " must be a positive number, not " + s);
     }
   }
-}
-
-def from_hex(s: String) -> Result<Bytes, String> {
-  let b = bytes(trim(s));
-  if (len(b) % 2 != 0) {
-    return Err("not hexadecimal: " + s);
-  }
-  var out: Bytes = [];
-  var i = 0;
-  while (i < len(b)) {
-    var v = 0;
-    for k in 0 .. 2 {
-      let c = int(b[i + k]);
-      var d = -1;
-      if (c >= 48 && c <= 57) {
-        d = c - 48;
-      } else if (c >= 97 && c <= 102) {
-        d = c - 87;
-      } else if (c >= 65 && c <= 70) {
-        d = c - 55;
-      }
-      if (d < 0) {
-        return Err("not hexadecimal: " + s);
-      }
-      v = v * 16 + d;
-    }
-    out.append(u8(v));
-    i += 2;
-  }
-  return Ok(out);
 }
 
 def read_key(path: String) -> Result<Bytes, String> with io {
@@ -217,20 +192,53 @@ def flag_number(xs: List<String>, flag: String, otherwise: Int) -> Result<Flagge
 
 // ---------------------------------------------------------------- reading sources
 
-// The grammar the reader reads with (grammar/README.md): the file MEANING_GRAMMAR names, else the one the Dockerfile puts
-// beside the executable it builds.
-def grammar_bytes() -> Result<Bytes, String> with io {
-  let path = env_or("MEANING_GRAMMAR", "/app/build/en.grammar");
-  if (!file_exists(path)) {
-    return Err("no grammar at " + path + ": the reader needs en.grammar (docker build --target tools); set MEANING_GRAMMAR " +
-               "to where it is");
+// A grammar's bytes and their SHA-256.
+struct GrammarFile {
+  data: Bytes,
+  digest: Bytes,
+}
+
+// The grammar the reader reads with (grammar/README.md): the one the store keeps under `chosen` (a SHA-256 in hexadecimal),
+// when one is chosen; else the file MEANING_GRAMMAR names, else the one the Dockerfile puts beside the executable it builds;
+// without either, the grammar the store keeps that read the last of the branch's sources read by one (`p`: the branch's
+// program).
+def reading_grammar(repo: String, p: Program, chosen: String) -> Result<GrammarFile, String> with io {
+  if (chosen != "") {
+    var digest: Bytes = [];
+    match (from_hex(chosen)) {
+      Ok(d) => {
+        digest = d;
+      }
+      Err(_) => {}
+    }
+    if (len(digest) != 32) {
+      return Err("--grammar takes a grammar's SHA-256 (64 hexadecimal digits), not " + chosen);
+    }
+    return Ok(GrammarFile(try stored_grammar(repo, digest), digest));
   }
-  return read_all(path);
+  let path = env_or("MEANING_GRAMMAR", "/app/build/en.grammar");
+  if (file_exists(path)) {
+    let data = try read_all(path);
+    return Ok(GrammarFile(data, sha256(data)));
+  }
+  let kept = grammars_of(p);
+  if (is_none(env("MEANING_GRAMMAR")) && len(kept) > 0) {
+    var last = kept[0];
+    for s in p.sources {
+      if (len(s.grammar) > 0) {
+        last = s.grammar;
+      }
+    }
+    return Ok(GrammarFile(try stored_grammar(repo, last), last));
+  }
+  return Err("no grammar at " + path + ": the reader needs en.grammar (docker build --target tools); set MEANING_GRAMMAR " +
+             "to where it is");
 }
 
 def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   var o = Options.standard();
   var commit_bytes = 64 << 20;
+  var chosen = "";
   var inputs: List<String> = [];
   var i = 0;
   while (i < len(a)) {
@@ -251,6 +259,9 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     } else if (f == "--track-max" && has_value) {
       o.track_max = try number(a[i + 1], f);
       i += 2;
+    } else if (f == "--grammar" && has_value) {
+      chosen = a[i + 1];
+      i += 2;
     } else {
       inputs.append(f);
       i += 1;
@@ -260,9 +271,13 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     inputs = ["-"];
   }
   let start = clock_ns();
-  try load_grammar(try grammar_bytes());
   var p = Program.empty();
   var previous = try c.store.load_into(inout p);
+  // the grammar kept in the store before any version names it
+  let g = try reading_grammar(c.store.repo, p, chosen);
+  try load_grammar(g.data);
+  try keep_grammar(c.store.repo, g.data, g.digest);
+  o.grammar = g.digest;
   var since = 0;
   var read = 0;
   var file: Bytes = [];
@@ -352,8 +367,9 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by a grammar of the English Web Treebank, math " +
           math_backend());
   } else if (cmd == "put") {
-    if (len(a) > 1) {
-      return Err("put takes one source: put [FILE|-] (ingest takes several)");
+    let sources = match (len(a) >= 2 && a[0] == "--grammar") { true => len(a) - 2, false => len(a), };
+    if (sources > 1) {
+      return Err("put takes one source: put [--grammar SHA256] [FILE|-] (ingest takes several)");
     }
     return ingest(c, a);
   } else if (cmd == "ingest") {
@@ -365,6 +381,17 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     let l = try c.loaded();
     let size = try c.file_bytes();
     print("ok: " + str(size) + " bytes, " + str(len(l.program.facts)) + " facts, digest " + hex(l.digest));
+    // the grammars its sources were read by: kept in the store, their bytes what their names say
+    for g in grammars_of(l.program) {
+      match (stored_grammar(c.store.repo, g)) {
+        Ok(_) => {
+          print("grammar " + hex(g) + ": kept in the store");
+        }
+        Err(e) => {
+          print("grammar " + hex(g) + ": " + e);
+        }
+      }
+    }
   } else if (cmd == "sources") {
     let l = try c.loaded();
     print(sources_text(l.program));

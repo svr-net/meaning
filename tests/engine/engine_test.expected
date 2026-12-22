@@ -45,6 +45,9 @@ ok a truncated file is refused
 ok not a program is refused
 ok a file of an older format is refused: its sources are read again
 ok a later format is refused
+ok grammar: a source names the grammar that read it
+ok grammar: a grammar not named by 32 bytes is refused
+ok grammar: a file of format 4 is read, its sources naming no grammar
 ok a signed file names its signer
 ok a forged signature is refused
 ok the names' columns are written as pack writes them
