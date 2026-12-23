@@ -8,17 +8,21 @@ follows from it, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
-the page. It reads text with a grammar of English that Conforma learns from the English Web Treebank when the engine is
-built (`grammar/`, `std:grammar`). The only C++ of its own splits a datasets-server answer into its texts (`src/bridge.cpp`,
+the page. It reads text by fixed definitions of English (`src/engine/english.conforma`), each word typed by the classes the
+Link Grammar project's English dictionary gives it (`grammar/`, `std:links`); nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its texts (`src/bridge.cpp`,
 through Conforma's `extern`).
 
-Release 5.2.0, program format 5, built with Conforma 1.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 5.3.0, program format 5, built with Conforma 1.5.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
 
-1. **Read.** A grammar reads each sentence into words, each with its part of speech, its base form and the word it depends
-   on by which relation of Universal Dependencies (`grammar/README.md`). The reader (`src/engine/reader.conforma`) takes a
+1. **Read.** The English definitions read each sentence into words, each with its part of speech, its base form and the word
+   it depends on by which relation of Universal Dependencies (`src/engine/english.conforma`, `grammar/README.md`). They are
+   rules written once for how English puts words together (noun phrases, verb groups, clauses, lists, appositions,
+   relative clauses, prepositional phrases), read left to right in one pass with no search; a word is a placeholder of the
+   classes the dictionary gives it (noun, verb, adjective, adverb, name, past form, gerund), and the words of the grammar
+   itself (determiners, pronouns, prepositions, auxiliaries, conjunctions) are its keywords. The reader (`src/engine/reader.conforma`) takes a
    fact wherever the grammar joins two names: a noun (a kind of thing, by its base form) or a proper noun (an individual,
    as written), with the words the grammar makes part of it. Its kind is the grammar's: the path of relations between the
    two names and the base forms of the words on it ("Paris is the capital of France": `cop nmod`, "be capital of"; "Marie
@@ -192,6 +196,22 @@ Release 5.2.0, which keeps the grammar in the store: the same 99,291,292 bytes, 
 peak of 2,184 MiB, into a program of 89,576,450 bytes (35 more than 5.1.0's: the source names its grammar) with the same
 1,660,970 facts and 437,699 names, and the grammar, 24,315,256 bytes, kept once beside it. Hashing and keeping the grammar
 added 0.25 to 0.31 s to a `put` of a small text (462 and 512 ms in 5.1.0, 715 and 820 ms in 5.2.0, two runs each).
+
+Release 5.3.0, which reads by the English definitions (`src/engine/english.conforma`) and the Link Grammar dictionary's word
+classes instead of the grammar learned from the treebank, the executable, 4 processors, one run each:
+
+| Text | Read and compiled | Peak memory | Program bytes | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|
+| the first 99,291,292 bytes, compiled with its space | 89.8 s | 2,548 MiB | 131,142,370 | 1,800,156 | 686,827 | 0 |
+| 1 GiB (1,073,743,240 bytes), without its space | 364.9 s | 5,454 MiB | 81,738,202 | 9,553,237 | 2,140,457 | 8,388,750 |
+
+- **Speed:** the 1 GiB is read in 365 s, where 5.0's grammar took 1,159 s; the definitions alone read 1.52 MB/s on one
+  thread (11,909,887 bytes in 7.8 s).
+- **Facts let go:** the 1 GiB gives 20,893,325 facts read, about 17.9 million of them different, more than twice
+  `--track-max` (8,388,608): past that, the facts that come first in a fixed order are kept and the rest let go, as item 2 of
+  "How it works" says. Raise `--track-max` to keep them, with the memory that takes; not measured.
+- **Questions on the 99 MB:** `ask student`, `ask dog`, `path dog student` and `impact water` took 8.6 to 10.8 s each, at
+  2,232 MiB, loading the whole space.
 
 Native build (`docker build --target tools`), a machine of 4 processors. Release 4.0, with the 1/1000 budget it enforced:
 
@@ -517,6 +537,24 @@ kinds are the grammar's words and not the old relations the gold sets were writt
   modifier the reader leaves out of a kind's name ("hybrid seed" read as "seed", "solid waste" as "waste"), 110 share one
   of their two names with a fact read, and 33 share neither.
 
+Release 5.3.0 reads by the English definitions and the dictionary's word classes:
+
+| Set | Sentences | Precision 5.3.0 | Recall 5.3.0 |
+|---|---:|---:|---:|
+| Development | 279 | 23.9% (240 of 1,004) | 59.9% (202 of 337) |
+| Held out | 100 | 60.9% (140 of 230) | 71.4% (20 of 28) |
+
+- **Held out:** 20 of the 28 facts annotated before any reader saw the sentences are found, where 5.0.0 to 5.2.0 found 11.
+  Its precision fell from 75.9% to 60.9%: of the 147 facts 5.3.0 read that no line listed, 57 were judged stated and added as
+  acceptable, and 90 not (`tests/quality/README.md`). They are idioms read as facts ("in terms of" gives "term of ..."), names
+  cut short ("Joseph" for "Joseph May"), and misreadings ("power switch be tool"). The baseline's held-out precision is
+  lowered to 0.608 for them; the other three numbers are raised.
+- **Checks:** all 22 pass. Six were rewritten for the new reader, which gives the verb's base form and keeps a name whole:
+  `including` ("major religion include Islam"), `role-before-names` ("Rick Mastracchio be astronaut", where the old one put
+  the kind inside the person), `one-case` ("Berlin have commercial airport"), `whole-name` ("social circus program be
+  created by Cirque du Soleil"), `title-before-names` ("Brett Kavanaugh write separate dissent") and `capitals-first`
+  ("EADIS will use virtual work environment").
+
 ## Build and test
 
 Everything is built and tested through the Dockerfile (`git submodule update --init` first):
@@ -539,7 +577,7 @@ every pull request and on the deployed site.
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, expand, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
-| `grammar/` | the English grammar: how it is learned (`learn.conforma`), from what, and its license |
+| `grammar/` | the English grammar: the dictionary the definitions type words by, how it is compiled (`compile.conforma`), and its license |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
 | `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

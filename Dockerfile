@@ -1,9 +1,9 @@
 # syntax=mirror.gcr.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # The meaning engine is a Conforma program (src/engine/*.conforma), compiled ahead of time by the Conforma compiler of the
-# conforma/ submodule (svr-net/conforma, pinned by its release). It reads text with a grammar of English that Conforma learns
-# from the English Web Treebank (the `grammar` stage, grammar/README.md). Layers are ordered from least to most often
-# changed; each stage copies only the files it reads. Inputs are pinned: the frontend (above) and the base image by digest,
-# through mirror.gcr.io, and the treebank by its SHA-256; nothing is installed from package mirrors.
+# conforma/ submodule (svr-net/conforma, pinned by its release). It reads text by fixed English definitions, each word
+# typed by the Link Grammar project's English dictionary (the `grammar` stage, grammar/README.md). Layers are ordered from
+# least to most often changed; each stage copies only the files it reads. Inputs are pinned: the frontend (above) and the
+# base image by digest, through mirror.gcr.io, and the dictionary by its SHA-256; nothing is installed from package mirrors.
 #
 #   docker build --target test -o out .     the engine's tests: tests/engine (Conforma) and tests/cli.sh (the executable)
 #   docker build --target tools -o out .    the `meaning` executable and its grammar, en.grammar (Ubuntu 24.04, glibc 2.39)
@@ -46,14 +46,16 @@ RUN mkdir -p /wasm \
  && emar rcs /wasm/libconforma.a /wasm/*.o
 
 # ---------------------------------------------------------------- the grammar
-# The English grammar the reader reads with: learned by Conforma (grammar/learn.conforma, std:grammar) from the training
-# sentences of the English Web Treebank, UD_English-EWT release 2.15 (CC BY-SA 4.0; grammar/README.md), pinned by their
-# SHA-256. The same treebank gives the same bytes on every machine. Learning takes some minutes; the layer is cached.
+# The dictionary the reader's English definitions look words up in: the English dictionary of the Link Grammar project,
+# release 5.12.5 (LGPL 2.1; grammar/README.md), pinned by the SHA-256 of its source archive, compiled by Conforma
+# (grammar/compile.conforma, std:links). The same dictionary gives the same bytes on every machine.
 FROM conforma AS grammar
-ADD --checksum=sha256:a049fc40822e21593ff89ccd0a4b081443f09fae71b61f813c624aa598f6c566 \
-    https://raw.githubusercontent.com/UniversalDependencies/UD_English-EWT/r2.15/en_ewt-ud-train.conllu /treebank/train.conllu
-COPY grammar/learn.conforma grammar/
-RUN /opt/conforma/bin/conforma run grammar/learn.conforma -- /treebank/train.conllu /en.grammar
+ADD --checksum=sha256:04d04c6017a99f38e1cef1fee8238d2c444fffc90989951cfd64331f156d0340 \
+    https://codeload.github.com/opencog/link-grammar/tar.gz/refs/tags/link-grammar-5.12.5 /link-grammar.tar.gz
+RUN mkdir -p /dictionary && tar -xzf /link-grammar.tar.gz -C /dictionary --strip-components=2 \
+      link-grammar-link-grammar-5.12.5/data/en
+COPY grammar/compile.conforma grammar/
+RUN /opt/conforma/bin/conforma run grammar/compile.conforma -- /dictionary en /en.grammar
 # Its SHA-256, beside it on the site: the page keeps the grammar in IndexedDB under it and downloads it only when it changes.
 RUN sha256sum /en.grammar | cut -c1-64 > /en.grammar.sha256
 

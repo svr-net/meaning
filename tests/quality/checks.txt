@@ -48,15 +48,15 @@ $ facts
 == including
 They study the major religions of the world, including Islam, Hinduism and Buddhism.
 $ facts
-+ religion include Islam
-+ religion include Hinduism
-+ religion include Buddhism
++ major religion include Islam
++ major religion include Hinduism
++ major religion include Buddhism
 
 == role-before-names
 The issue was remedied by two spacewalks carried out by astronauts Rick Mastracchio and Mike Hopkins.
 $ facts
-+ astronaut be Rick Mastracchio
-+ astronaut be Mike Hopkins
++ Rick Mastracchio be astronaut
++ Mike Hopkins be astronaut
 
 == figure
 The population of Paris is 2,100,000.
@@ -78,26 +78,26 @@ $ facts
 == one-case
 Berlin has two commercial airports. Flights leave Berlin's airports daily.
 $ facts
-+ Berlin have airport
++ Berlin have commercial airport
 - berlin
 
 == whole-name
 Illinois is located in the United States. Cirque du Monde is a social circus program created by Cirque du Soleil.
 $ facts
 + Illinois be located in United States
-+ circus program be created by Cirque du Soleil
++ social circus program be created by Cirque du Soleil
 - ^Soleil
 
 == title-before-names
 Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents.
 $ facts
-+ Brett Kavanaugh write dissent
++ Brett Kavanaugh write separate dissent
 - ^Judges Brett
 
 == capitals-first
 EADIS will use a virtual work environment.
 $ facts
-+ EADIS will use work environment
++ EADIS will use virtual work environment
 
 # ---- derived: what follows through the spheres of kinds
 == kind-derived

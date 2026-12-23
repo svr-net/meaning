@@ -1,6 +1,7 @@
-// What a text states between the things it names, read by a grammar (Conforma's std:grammar, learned from the English Web
-// Treebank: grammar/README.md). Each sentence is read into words, each with its part of speech and the word it depends on,
-// and a fact is two names the grammar joins. The kinds of relation are the grammar's: a kind is the path of grammar relations
+// What a text states between the things it names, read by the English definitions of english.conforma: each word's class
+// from the Link Grammar project's English dictionary (the grammar the store keeps; grammar/README.md), and fixed rules for
+// how English puts words together. Each sentence is read into words, each with its part of speech and the word it depends
+// on, and a fact is two names the grammar joins. The kinds of relation are the grammar's: a kind is the path of grammar relations
 // between the two names and the base forms of the words on it that are no name ("be", "die in", "be capital of", "such as");
 // this file holds no list of relations or of words.
 //
@@ -15,7 +16,8 @@
 // located in France") has that name for its subject. A predicate with a dependent the grammar marks negative (Polarity=Neg,
 // PronType=Neg) denies the fact; one with a modal (the tag MD) only says it may hold, and the modal is a word of its kind.
 // A number the grammar reads as one (NUM) can be the object: "Homer died in 1910"; and a figure is a number a name is said to
-// be, or one its modifier is ("the population of Paris is 2,100,000": Paris, population of be, 2100000).
+// be, or one its modifier is ("the population of Paris is 2,100,000": Paris, population of be, 2100000). A name with its
+// life in brackets, "Edward Doheny (August 10, 1856 - September 8, 1935)", gives the day it was born and the day it died.
 //
 // The C++ that remains (src/bridge.cpp) splits a datasets-server answer into the texts of its rows.
 
@@ -23,16 +25,18 @@ extern "../bridge.hpp", "../bridge.cpp" {
   def row_texts_packed(data: Bytes, last: Bool) -> Bytes = "bridge::row_texts";
 }
 
+import "std:links";
 import "std:grammar";
 import "std:list";
 import "std:text";
+import "english.conforma";
 
-// The grammar the reader reads with, loaded once under this name (`load_grammar`).
-const GRAMMAR = "en";
+// The grammar the reader reads with (the dictionary english.conforma looks words up in), loaded once under this name.
+const GRAMMAR = G;
 
 // The grammar loaded under GRAMMAR, from its bytes; loading the same bytes again does nothing.
 def load_grammar(bytes: Bytes) -> Result<Unit, String> with io {
-  return grammar_load(GRAMMAR, bytes);
+  return links_load(GRAMMAR, bytes);
 }
 
 enum End {
@@ -113,7 +117,7 @@ def Parse.parts(t: Parse, i: Int, inout out: List<Int>) {
     let r = t.words[k].rel;
     let capital = k > 0 && len(bytes(t.words[k].form)) > 0 && bytes(t.words[k].form)[0] >= 65 && bytes(t.words[k].form)[0] <= 90;
     if ((is_part(r) && (u == "NOUN" || u == "PROPN" || u == "ADJ" || u == "NUM" || u == "X")) ||
-        (base_rel(r) == "amod" && t.words[i].upos == "PROPN" && (u == "PROPN" || (u == "ADJ" && capital)))) {
+        (base_rel(r) == "amod" && k < i && (u == "ADJ" || u == "VERB" || u == "PROPN"))) {
       t.parts(k, inout out);
     }
   }
@@ -246,9 +250,127 @@ def joined(parts: List<String>) -> String {
   return join(out, " ");
 }
 
+// The month a word names, 1 to 12, or 0.
+def month_number(w: String) -> Int {
+  let names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+               "december"];
+  let shorts = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  let l = lower(replace(w, ".", ""));
+  for k in 0 .. 12 {
+    if (l == names[k] || l == shorts[k] || (k == 8 && l == "sept")) {
+      return k + 1;
+    }
+  }
+  return 0;
+}
+
+// Whether a word is an en dash or an em dash.
+def is_long_dash(w: String) -> Bool {
+  let b = bytes(w);
+  return len(b) == 3 && b[0] == u8(226) && b[1] == u8(128) && (b[2] == u8(147) || b[2] == u8(148));
+}
+
+// A whole number a word writes, or -1.
+def whole_of(w: String) -> Int {
+  if (len(w) == 0 || len(w) > 4) {
+    return -1;
+  }
+  var v = 0;
+  for b in bytes(w) {
+    if (b < 48 || b > 57) {
+      return -1;
+    }
+    v = v * 10 + int(b) - 48;
+  }
+  return v;
+}
+
+// The date that begins at word k ("August 10, 1856", "10 August 1856", "1856", "c. 1630"), and the word after it; Nothing
+// when none begins there.
+struct DateAt {
+  e: End,
+  next: Int,
+}
+
+def Parse.date_at(t: Parse, k0: Int) -> DateAt {
+  let n = len(t.words);
+  var k = k0;
+  if (k < n && (lower(t.words[k].form) == "c." || lower(t.words[k].form) == "ca." || lower(t.words[k].form) == "b." ||
+                lower(t.words[k].form) == "d.")) {
+    k += 1;
+  }
+  var month = 0;
+  var day = 0;
+  if (k < n && month_number(t.words[k].form) > 0) {
+    month = month_number(t.words[k].form);
+    k += 1;
+    if (k < n && whole_of(t.words[k].form) >= 1 && whole_of(t.words[k].form) <= 31 && len(t.words[k].form) <= 2) {
+      day = whole_of(t.words[k].form);
+      k += 1;
+      if (k < n && t.words[k].form == ",") {
+        k += 1;
+      }
+    }
+  } else if (k + 1 < n && whole_of(t.words[k].form) >= 1 && whole_of(t.words[k].form) <= 31 && len(t.words[k].form) <= 2 &&
+             month_number(t.words[k + 1].form) > 0) {
+    day = whole_of(t.words[k].form);
+    month = month_number(t.words[k + 1].form);
+    k += 2;
+  }
+  if (k < n && len(t.words[k].form) >= 3 && whole_of(t.words[k].form) >= 100) {
+    return DateAt(Day(i32(whole_of(t.words[k].form)), u8(month), u8(day)), k + 1);
+  }
+  return DateAt(Nothing, k0);
+}
+
+// A name followed by its life in brackets, "Edward Doheny (August 10, 1856 - September 8, 1935)", "Onesiphorus Marsh
+// (1630 - 1713)": the day the one named was born, and the day they died.
+def Parse.lifespan(t: Parse, at: Int) -> List<Read> {
+  var out: List<Read> = [];
+  let n = len(t.words);
+  for p in 1 .. n {
+    if (t.words[p].form != "(" || !t.is_name(p - 1) || t.words[p - 1].upos != "PROPN") {
+      continue;
+    }
+    var h = p - 1;
+    while (t.heads[h] > h && is_part(t.words[h].rel)) {
+      h = t.heads[h];
+    }
+    let first = t.date_at(p + 1);
+    let born = first.e;
+    let k = first.next;
+    var died: End = Nothing;
+    var end = k;
+    if (k < n && (t.words[k].form == "-" || t.words[k].form == "--" || is_long_dash(t.words[k].form) ||
+                  lower(t.words[k].form) == "to")) {
+      let second = t.date_at(k + 1);
+      died = second.e;
+      end = second.next;
+    }
+    // one date alone is a lifespan only when it says so ("b. 1856"): "Schröder (1992)" names a year of something else
+    let marked = p + 1 < n && (lower(t.words[p + 1].form) == "b." || lower(t.words[p + 1].form) == "born");
+    if (end >= n || t.words[end].form != ")" || (end == k && !marked)) {
+      continue;
+    }
+    match (born) {
+      Day(_, _, _) => {
+        out.append(Read(t.name(h), Kind("life", "be born"), born, false, false, u32(at)));
+      }
+      _ => {}
+    }
+    match (died) {
+      Day(_, _, _) => {
+        out.append(Read(t.name(h), Kind("life", "die"), died, false, false, u32(at)));
+      }
+      _ => {}
+    }
+  }
+  return out;
+}
+
 // The facts of one sentence, at `at`.
 def Parse.facts(t: Parse, at: Int) -> List<Read> {
-  var out: List<Read> = [];
+  var out: List<Read> = t.lifespan(at);
   let n = len(t.words);
   for i in 0 .. n {
     if (!t.is_name(i)) {
@@ -261,9 +383,14 @@ def Parse.facts(t: Parse, at: Int) -> List<Read> {
     if (h < 0) {
       continue;
     }
-    // Y, a X: the head is what the appositive names
+    // Y, a X: the head is what the appositive names; each item of a list it heads too ("astronauts Rick Mastracchio and
+    // Mike Hopkins")
     if (b == "appos" && t.is_name(h)) {
-      out.append(Read(t.name(h), Kind("appos", "be"), t.name(i), false, false, u32(at)));
+      for x in t.items(h) {
+        if (t.is_name(x)) {
+          out.append(Read(t.name(x), Kind("appos", "be"), t.name(i), false, false, u32(at)));
+        }
+      }
     }
     // Y such as X, Y of X
     if (b == "nmod" && t.is_name(h)) {
@@ -411,9 +538,10 @@ def Parse.facts(t: Parse, at: Int) -> List<Read> {
   return out;
 }
 
-// The facts of a text, read by the grammar loaded under GRAMMAR. The same text gives the same facts, on any thread.
+// The facts of a text, read by the English definitions with the grammar loaded under GRAMMAR. The same text gives the same
+// facts, on any thread.
 def read_facts(text: String) -> Result<List<Read>, String> {
-  let found = try sentences(GRAMMAR, text);
+  let found = english(text, lexicon());
   var out: List<Read> = [];
   for s in found {
     for f in Parse.of(s).facts(s.start) {

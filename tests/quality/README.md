@@ -32,8 +32,9 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     from.
   - Its required facts (`+`) were annotated before any reader was run on its sentences: recall on it is the number to trust.
   - Its acceptable facts in the grammar's form (`~ NAME -- WORDS -- NAME`) were added by judging, one by one, the facts
-    release 5.0.0 read from it: each that the sentence states is listed, and the other 63 of the 261 are not. So its
-    precision is that judgment of release 5.0.0, and a later release's new facts count as wrong until judged.
+    a release read from it that no line listed: release 5.0.0's (each that the sentence states is listed, the other 63
+    of 261 are not), then release 5.3.0's, read by the English definitions (57 of 147 listed, 90 not). So its precision
+    is that judgment, and a later release's new facts count as wrong until judged.
   - When it is used to change the reader, its sentences are moved to the development set and new held-out sentences are
     drawn and annotated first.
 - **`checks.txt`, constructed checks:** short texts and the commands run on them (`facts`, `ask`, `path`, `findings`), with

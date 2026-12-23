@@ -197,7 +197,7 @@ def end_reading() -> Result<String, String> with io, actor_io {
 // The last part is the level of math backend the engine's kernels run on: the one the page's host chose
 // (conformaLoad({ math })), else the CPU's compiled loops.
 export def version() -> String {
-  return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by a grammar of the English Web Treebank, math " +
+  return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by English definitions and the Link Grammar dictionary, math " +
          math_backend();
 }
 
