@@ -513,7 +513,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   // ---- the memory bound and the order facts are kept in
   let big = dense(3000);
   let all = try read_text(big, o);
-  check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 8388608 && len(all.facts) > 1000,
+  check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 16777216 && len(all.facts) > 1000,
         str(all.let_go) + " let go of " + str(len(all.facts)));
   var bounded = o;
   bounded.track_max = 500;

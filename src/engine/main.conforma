@@ -20,7 +20,7 @@
 //                        one source
 //     ingest [--rows] [--commit-bytes N] [--max-segment N] [--batch N] [--track-max N] [--grammar SHA256] [FILE...|-]
 //                        sources streamed 64 KiB at a time, cut into parts of at most N bytes (65536), N parts read
-//                        together (64); at most N facts held in memory (8388608; twice as many while reading); the branch written after each N bytes of
+//                        together (64); at most N facts held in memory (16777216; twice as many while reading); the branch written after each N bytes of
 //                        text (64 MiB) and at the end. With --rows each FILE is a datasets-server answer (FineWeb-Edu's
 //                        /rows or /filter), and its source the texts of its rows
 //   Reading the branch's program:

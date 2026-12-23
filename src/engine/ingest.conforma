@@ -22,7 +22,7 @@ struct Options {
 }
 
 def Options.standard() -> Options {
-  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 8388608, grammar: []);
+  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 16777216, grammar: []);
 }
 
 // A source being read: its text cut into parts as it comes, not read yet. What the parts give goes into a program the

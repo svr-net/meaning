@@ -32,7 +32,7 @@ and carries its report.
    the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
-   by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (8,388,608
+   by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
    by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
    fixed order are kept. That cap is the only reason a fact is let go.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
