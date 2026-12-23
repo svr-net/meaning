@@ -1,20 +1,24 @@
 # The English grammar
 
-The reader (`src/engine/reader.conforma`) reads text with a grammar of English: each sentence into words, each with its
-part of speech, its base form and the word it depends on by which relation. The grammar is learned by Conforma
-(`std:grammar`, `grammar_learn`) when the engine is built (the Dockerfile's `grammar` stage), by `learn.conforma`, from:
+The reader (`src/engine/reader.conforma`) reads text by the English definitions of `src/engine/english.conforma`: fixed
+rules, written once, for how English puts words together (noun phrases, verb groups, clauses, lists, appositions, relative
+clauses, prepositional phrases), in which each word is a placeholder of its classes. A word's classes (noun, verb,
+adjective, adverb, name; past or participle, gerund) are those a dictionary people wrote gives it. Nothing is learned and
+nothing is counted.
 
-- **UD_English-EWT**, release 2.15: the English Web Treebank of Universal Dependencies, the training sentences
-  (`en_ewt-ud-train.conllu`, 12,544 sentences), pinned by their SHA-256
-  (a049fc40822e21593ff89ccd0a4b081443f09fae71b61f813c624aa598f6c566).
-  https://github.com/UniversalDependencies/UD_English-EWT, licensed under CC BY-SA 4.0
-  (https://creativecommons.org/licenses/by-sa/4.0/). The grammar learned from it (`en.grammar`, shipped with the
-  executable and the page) is a work adapted from it and is under the same license.
+The dictionary is compiled by Conforma (`std:links`, `links_compile`) when the engine is built (the Dockerfile's `grammar`
+stage), by `compile.conforma`, from:
 
-  Natalia Silveira, Timothy Dozat, Marie-Catherine de Marneffe, Samuel Bowman, Miriam Connor, John Bauer and Christopher
-  D. Manning. A Gold Standard Dependency Corpus for English. Proceedings of the Ninth International Conference on Language
-  Resources and Evaluation (LREC 2014).
+- **The English dictionary of the Link Grammar project**, release 5.12.5 (`data/en/` of
+  https://github.com/opencog/link-grammar, tag `link-grammar-5.12.5`), pinned by the SHA-256 of its source archive
+  (04d04c6017a99f38e1cef1fee8238d2c444fffc90989951cfd64331f156d0340). It is licensed under the GNU Lesser General
+  Public License, version 2.1 (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). The compiled grammar
+  (`en.grammar`, shipped with the executable and the page, and kept in each store under its SHA-256) is a work based on
+  it and is under the same license.
 
-The relations the grammar gives are those of Universal Dependencies (https://universaldependencies.org/u/dep/): the
-kinds of relation the reader stores are paths of them and the base forms of the words on those paths, not a list of this
+  Daniel Sleator and Davy Temperley. Parsing English with a Link Grammar. Third International Workshop on Parsing
+  Technologies, 1993.
+
+The relations the reader gives are those of Universal Dependencies (https://universaldependencies.org/u/dep/): the kinds
+of relation the reader stores are paths of them and the base forms of the words on those paths, not a list of this
 project's.

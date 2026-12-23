@@ -1,0 +1,41 @@
+// Compiles the English link grammar: compile ROOT LANGUAGE OUT. ROOT holds the dictionary's directory LANGUAGE
+// (4.0.dict, 4.0.affix, 4.0.regex, 4.0.dialect, 4.0.knowledge and words/); OUT receives the grammar's bytes.
+def whole(path: String) -> Result<String, String> with io {
+  let f = try open(path);
+  var all: Bytes = [];
+  while (true) {
+    let chunk = try read(f, 1 << 20);
+    if (len(chunk) == 0) {
+      break;
+    }
+    for b in chunk {
+      all.append(b);
+    }
+  }
+  try close(f);
+  return Ok(text(all));
+}
+
+def main(args: List<String>) -> Result<Unit, String> with io {
+  if (len(args) != 3) {
+    return Err("compile ROOT LANGUAGE OUT");
+  }
+  let root = args[0];
+  let language = args[1];
+  var files: Map<String, String> = map();
+  for name in ["4.0.dict", "4.0.affix", "4.0.regex", "4.0.dialect", "4.0.knowledge"] {
+    let path = root + "/" + language + "/" + name;
+    if (file_exists(path)) {
+      files[language + "/" + name] = try whole(path);
+    }
+  }
+  for name in try list_dir(root + "/" + language + "/words") {
+    files[language + "/words/" + name] = try whole(root + "/" + language + "/words/" + name);
+  }
+  let grammar = try links_compile(files, language);
+  let out = try create(args[2]);
+  try write(out, grammar);
+  try close(out);
+  print("grammar: " + str(len(grammar)) + " bytes from " + str(len(files)) + " files");
+  return Ok();
+}

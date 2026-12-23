@@ -7,7 +7,6 @@ read dog | cop | be | mammal
 read whale | cop | not be | fish
 read sport | nmod | such as | tennis
 read sport | nmod | such as | golf
-read sport | nsubj:pass VERB obj | be played | outdoor
 read Thomas Edison* | nsubj VERB obj | invent | phonograph
 read Einstein* | appos | be | physicist
 read Einstein* | nsubj VERB obl | die in | Princeton*

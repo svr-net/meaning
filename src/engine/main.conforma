@@ -364,7 +364,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let cmd = c.rest[0];
   let a = slice(c.rest, 1, len(c.rest));
   if (cmd == "version") {
-    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by a grammar of the English Web Treebank, math " +
+    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by English definitions and the Link Grammar dictionary, math " +
           math_backend());
   } else if (cmd == "put") {
     let sources = match (len(a) >= 2 && a[0] == "--grammar") { true => len(a) - 2, false => len(a), };
