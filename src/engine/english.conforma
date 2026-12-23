@@ -35,6 +35,7 @@ struct Lex {
   kw: Map<String, Tag>,
   abbrev: Map<String, Bool>,
   irregular: Map<String, String>,
+  multi: Map<String, List<List<String>>>,
 }
 
 def add_words(inout m: Map<String, Tag>, words: String, upos: String, xpos: String, lemma: String, feats: String) {
@@ -77,6 +78,27 @@ def lexicon() -> Lex {
     ab[a] = true;
   }
   kw["including"] = Tag("ADP", "IN", "include", "");
+  // the prepositions English writes in more than one word, and the conjunction "as well as": each is one word, so that its
+  // nouns ("terms" in "in terms of") are no names; by their first word, the longest first
+  let phrases = ["for the sake of", "in the face of", "in the event of", "with the exception of", "on the part of",
+                 "in the case of", "as a result of", "in addition to", "in case of", "in charge of", "in favor of",
+                 "in favour of", "in front of", "in light of", "in place of", "in spite of", "in terms of", "in view of",
+                 "on behalf of", "on top of", "with regard to", "with respect to", "in accordance with", "in connection with",
+                 "in relation to", "in response to", "in comparison with", "in comparison to", "in contrast to",
+                 "in contrast with", "in line with", "in search of", "by means of", "by way of", "according to", "ahead of",
+                 "apart from", "aside from", "as of", "as to", "because of", "due to", "except for", "instead of",
+                 "owing to", "prior to", "regardless of", "irrespective of", "thanks to", "along with", "together with",
+                 "contrary to", "close to", "next to", "out of", "up to", "as well as"];
+  var multi: Map<String, List<List<String>>> = map();
+  for p in phrases {
+    let ws = split(p, " ");
+    var known: List<List<String>> = [];
+    if (has(multi, ws[0])) {
+      known = multi[ws[0]];
+    }
+    known.append(ws);
+    multi[ws[0]] = known;
+  }
   var irr: Map<String, String> = map();
   // the irregular verbs of English: each past form and participle, then its base form
   let table = "arose arise arisen arise awoke awake awoken awake bore bear born born borne bear beat beat beaten beat " +
@@ -108,7 +130,7 @@ def lexicon() -> Lex {
     irr[ws[q]] = ws[q + 1];
     q += 2;
   }
-  return Lex(kw, ab, irr);
+  return Lex(kw, ab, irr, multi);
 }
 
 // ---------- words of a text
@@ -518,14 +540,78 @@ def is_particle(w: String) -> Bool {
   return false;
 }
 
+// The words of a multiword preposition that begins at k ("in terms of"), or none.
+def multiword_at(ts: List<Tok>, k: Int, to: Int, low: String, lex: Lex) -> Int {
+  if (!has(lex.multi, low)) {
+    return 0;
+  }
+  for ws in lex.multi[low] {
+    let m = len(ws);
+    if (k + m > to) {
+      continue;
+    }
+    var all = true;
+    for i in 1 .. m {
+      if (lower(ts[k + i].form) != ws[i]) {
+        all = false;
+        break;
+      }
+    }
+    if (all) {
+      return m;
+    }
+  }
+  return 0;
+}
+
+// Whether a sentence is written in title case, as a headline is: every word that is no keyword begins with a capital,
+// there are two or more, and it does not end with a full stop. Its capitals then say nothing of names, and its words are
+// typed as written in lower case.
+def title_case(ts: List<Tok>, from: Int, to: Int, lex: Lex) -> Bool {
+  if (ends_with(ts[to - 1].form, ".")) {
+    return false;
+  }
+  var words = 0;
+  for k in from .. to {
+    let f = ts[k].form;
+    let b = bytes(f)[0];
+    if (!is_letter_byte(b) || has(lex.kw, lower(f))) {
+      continue;
+    }
+    if (!is_upper_byte(b)) {
+      return false;
+    }
+    words += 1;
+  }
+  return words >= 2;
+}
+
 def items_of(ts: List<Tok>, from: Int, to: Int, lex: Lex) -> List<Item> {
   let quote: List<U8> = [u8(226), u8(128), u8(153)];
   let curly = text(quote);
+  let title = title_case(ts, from, to, lex);
   var out: List<Item> = [];
+  var skip_to = from;
   for k in from .. to {
+    if (k < skip_to) {
+      continue;
+    }
     let t = ts[k];
     let low = lower(replace(t.form, curly, "'"));
     let capital = is_upper_byte(bytes(t.form)[0]);
+    let m = multiword_at(ts, k, to, low, lex);
+    if (m > 0) {
+      var form = t.form;
+      var lemma = low;
+      for i in 1 .. m {
+        form = form + " " + ts[k + i].form;
+        lemma = lemma + " " + lower(ts[k + i].form);
+      }
+      let tag = match (lemma == "as well as") { true => Tag("CCONJ", "CC", lemma, ""), false => Tag("ADP", "IN", lemma, ""), };
+      out.append(Item(form, lemma, t.start, ts[k + m - 1].end, 0, capital, true, tag));
+      skip_to = k + m;
+      continue;
+    }
     if (has(lex.kw, low)) {
       out.append(Item(t.form, low, t.start, t.end, 0, capital, true, lex.kw[low]));
       continue;
@@ -543,14 +629,15 @@ def items_of(ts: List<Tok>, from: Int, to: Int, lex: Lex) -> List<Item> {
     var c = classes(low);
     if (capital) {
       let cc = classes(t.form);
-      if ((cc & PROPER) != 0 || (c == 0 && cc != 0) || k > from) {
+      if ((cc & PROPER) != 0 || (c == 0 && cc != 0) || (k > from && !title)) {
         c = c | cc | PROPER;
       }
     }
     if (c == BARE) {
       c = ADV;
     }
-    if (len(t.form) > 1 && t.form == upper(t.form) && !has_digit(t.form) && is_upper_byte(bytes(t.form)[0])) {
+    if (len(t.form) > 1 && t.form == upper(t.form) && !has_digit(t.form) && is_upper_byte(bytes(t.form)[0]) &&
+        !(title && (c & ~(BARE | PROPER)) != 0)) {
       c = PROPER;
     }
     c = c & ~BARE;
@@ -558,7 +645,9 @@ def items_of(ts: List<Tok>, from: Int, to: Int, lex: Lex) -> List<Item> {
       // a word the dictionary does not list, or one with a digit in it, by its form
       c = guessed(low, capital);
     }
-    out.append(Item(t.form, low, t.start, t.end, c, capital, false, Tag("", "", low, "")));
+    // in a headline a capital marks a name only where the word is one
+    let named = match (title) { true => capital && (c & PROPER) != 0, false => capital, };
+    out.append(Item(t.form, low, t.start, t.end, c, named, false, Tag("", "", low, "")));
   }
   return out;
 }
@@ -597,6 +686,9 @@ def object_starts(xs: List<Item>, k: Int) -> Bool {
     return false;
   }
   let u = xs[k].tag.upos;
+  if (xs[k].low == "such" && k + 1 < len(xs) && xs[k + 1].low == "as") {
+    return false;
+  }
   return (u == "DET" && xs[k].low != "that") || xs[k].tag.xpos == "PRP$" || u == "NUM";
 }
 
@@ -611,6 +703,41 @@ def object_at(xs: List<Item>, k: Int) -> Bool {
     return u == "DET" || (u == "PRON" && x.tag.xpos != "WDT") || u == "NUM";
   }
   return (x.cls & (NOUN | ADJ | PROPER | NUMBER)) != 0;
+}
+
+// Whether an auxiliary of the same clause comes after k ("postures such as twists and forward bends can improve"): then
+// the word at k, a noun or a verb, is a noun of the subject. A clause ends at a conjunction, a relative pronoun, "that"
+// before a clause, and ";", ":", ".", "?", "!", an em dash or a parenthesis.
+def aux_later(xs: List<Item>, k: Int) -> Bool {
+  let n = len(xs);
+  for j in k + 1 .. n {
+    let x = xs[j];
+    if (!x.key) {
+      continue;
+    }
+    let u = x.tag.upos;
+    let low = x.low;
+    if (u == "AUX" && low != "'s") {
+      return true;
+    }
+    if (u == "SCONJ" || (u == "CCONJ" && low != "as well as") || x.tag.xpos == "WRB" || low == "which" || low == "who" ||
+        low == "whom") {
+      return false;
+    }
+    if (low == "that") {
+      // "that" between a noun and a verb begins a relative clause, which the clause goes on after
+      let relative = !xs[j - 1].key && (xs[j - 1].cls & (NOUN | PROPER)) != 0 && j + 1 < n && is_open(xs[j + 1], VERB) &&
+                     !is_open(xs[j + 1], NOUN | ADJ);
+      if (!relative) {
+        return false;
+      }
+    }
+    if (u == "PUNCT" && (low == ";" || low == ":" || low == "." || low == "?" || low == "!" || low == "(" || low == ")" ||
+                         mark_code(low) == 148)) {
+      return false;
+    }
+  }
+  return false;
 }
 
 // The part of speech each word of a sentence has: a keyword its own; another word the one of its classes the words around
@@ -737,7 +864,8 @@ def tag_words(inout xs: List<Item>, lex: Lex) {
                                        (xs[k + 1].cls & (PAST | ING)) == 0 && singular(low) != low));
         if ((c & VERB) != 0 && (c & NOUN) == 0 && ((c & ADJ) == 0 || !verb_seen || (c & PAST) != 0)) {
           u = "VERB";
-        } else if (both && !verb_seen && !verb_next && (prev == "PRON" || agrees(xs[k - 1], xs[k]) || object_starts(xs, k + 1))) {
+        } else if (both && !verb_seen && !verb_next &&
+                   (prev == "PRON" || object_starts(xs, k + 1) || (agrees(xs[k - 1], xs[k]) && !aux_later(xs, k)))) {
           u = "VERB";
         } else if ((c & ADV) != 0 && verb_seen && (k + 1 >= n || xs[k + 1].tag.upos == "PUNCT")) {
           // a word that may be an adverb, after the object, where the clause ends ("leave Berlin's airports daily")
