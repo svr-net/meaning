@@ -41,9 +41,16 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | An adjective before a compound noun costs what the compound does | "general farm activities" |
 | A verb's "-ing" form stands before a noun as a noun does | "imaging spaces" |
 | A heading's noun has what follows it as any other noun has | "Tropical areas including India and Burma." |
+| "and even" and "or rather" join what follows a preposition | "such as fever, chills and even a cough" |
+| "etc." ends a list as its last word | "butter, cheese, etc. are sold" |
+| A noun may stand without its determiner | "used for tennis elbow" |
+| The plural of a listed noun that the dictionary knows as a verb alone is a noun too; sciences and materials it lacks are listed ("mechanics", "statistics", "healthcare", …) | "plants, soils and livestock" |
+| A word it does not list is one thing when it ends in -is, and says what a thing is like when it is two words ending in -ing | "sepsis", "life-altering" |
+| "of" between two proper names makes them one name | "Journal of Medical Ethics" |
+| What is done to a thing may end in "of" | "disposed of in the garbage" |
+| "to" stands before a noun when no object follows the word as a verb | "Torah is compared to water" |
 | What someone is stands before a given name as before any other; a proper name may have "the" | "worker Joseph May", "the Bakken" |
 | A day or a year belongs to the verb before it belongs to the name between | "born in Warsaw in 1867" |
-| What follows a participle after a noun hangs from the participle, and from the noun | "a program created by them" |
 | A word the dictionary does not list is seldom a verb | |
 | A question that begins with a name has a comma after it | "Scientists are hopeful" is no question |
 | A year after the comma of a date; "hopeful" as "happy"; the adjectives of animals are nouns too | "April 23, 1813", "a cat is a feline" |

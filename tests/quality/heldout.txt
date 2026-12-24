@@ -1,549 +1,954 @@
-# The held-out set of the quality gate (tests/quality/README.md): 100 random sentences of random documents of FineWeb-Edu,
+# The held-out set of the quality gate (tests/quality/README.md): 150 random sentences of random documents of FineWeb-Edu,
 # annotated before any reader was run on them. The number after the id is the byte offset of the document's line in the JSON
 # lines of the first 10 GiB of FineWeb-Edu sample-10BT.
 #   + a fact required (recall), with its acceptable forms after |: each that a clause of the sentence states between two names
 #   ~ a fact acceptable but not required
 # Any other fact read from the sentence is wrong (precision).
-== N000 10710382053
-The general aim is to repeat the 'targeted' approach for a host of key proteins now known to be switched on or off inappropriately in subtypes of cancer.
-
-== N001 1184134132
-Of course, this is all conjecture.
-
-== N002 728955902
-In some cases, the alcoholic's behavior may be similar to his or her peers—it's hard for them to understand that anything is wrong.
-+ behavior -- may be similar to -- peer | alcoholic behavior -- may be similar to -- peer
-~ behavior -- 's -- alcoholic
-~ behavior -- may be similar in -- case
-
-== N003 3722802563
-The university research team is led by Dr.
-
-== N004 4187647599
-That means it will stay at the same level if it is destroyed at the same rate it is released.
-
-== N005 8177464280
-VA:Cr2.1.6: Demonstrate openness in trying new ideas, materials, methods, and approaches in making works of art and design.
-~ openness -- in -- trying new idea
-~ work -- of -- art
-~ approach -- in -- making
-~ making -- of -- art
-~ making -- of -- design
-
-== N006 3175690672
-The villagers even collected their abandoned belongings and returned them later.
-+ villager -- collect -- abandoned belonging | villager -- collect -- belonging
-
-== N007 1380526316
-WTAMU does not maintain a collection of older bills, however they can be obtained through Interlibrary Loan.
-+ WTAMU -- not maintain -- collection | WTAMU -- not maintain -- older bill | WTAMU -- not maintain -- bill
-~ collection -- of -- older bill
-
-== N008 4853836319
-Society of New York Hospital. ” Wikipedia.
-~ society -- of -- New York Hospital
-
-== N009 157019911
-I then glued the layers together, and smoothed the edges first by trimming with a craft knife, then using sand paper.
-
-== N010 1059447375
-The results suggest a core deficit in attending to biological motion in ASD.
-+ result -- suggest -- core deficit | result -- suggest -- deficit
-
-== N011 5674035547
-It is at this point in the Torah, Parashat Vayechi, that we leave behind the story of the first Jewish family.
-~ point -- in -- Torah
-~ story -- of -- first Jewish family
-
-== N012 878057785
-And while addition and subtraction may come easily to us, they are actually complex operations as they require two levels of processing.
-~ level -- of -- processing
-
-== N013 4684221070
-These events also claimed more than 1,100 lives.
-+ event -- claim -- life
-~ event -- claim -- lives
-
-== N014 5716002664
-Approximately 90% of all cases of diabetes worldwide are of this type.
-~ case -- of -- diabetes
-
-== N015 10415227802
-As it’s Valentine’s Day on Sunday, we thought we would share with you some interesting facts about Valentine’s Day.
-
-== N016 9382564137
-One of the most famous wars during “the wild west” is one that has been dubbed “Custard’s Last Stand”.
-+ Custard's Last Stand -- be -- war | Custard's Last Stand -- be -- famous war | Last Stand -- be -- war | Last Stand -- be -- famous war | Custard 's Last Stand -- be -- war | Custard 's Last Stand -- be -- famous war
-~ Last Stand -- 's -- custard
-~ Last Stand -- 's -- Custard
-
-== N017 5263872562
-From this data ventricular function curves were constructed.
-+ ventricular function curve -- be constructed from -- data
-
-== N018 6099428778
-This report is the first major Canadian research of its kind in 20 years to assess the potential impact of a major seismic event in British Columbia and the Quebec City-Montreal-Ottawa corridor.
-+ report -- be -- first major Canadian research | report -- be -- major Canadian research | report -- be -- Canadian research | report -- be -- research
-+ report -- assess -- potential impact | report -- assess -- impact | research -- assess -- potential impact | research -- assess -- impact | major Canadian research -- assess -- potential impact | major Canadian research -- assess -- impact | first major Canadian research -- assess -- potential impact | first major Canadian research -- assess -- impact
-~ first major Canadian research -- of -- kind
-~ potential impact -- of -- major seismic event
-~ report -- be research of -- kind
-
-== N019 8587083054
-Indian Journal of Science and Technology. 2015 Aug; 8(9):1–6.
-~ Journal -- of -- Science
-~ Indian Journal -- of -- Science
-~ Indian Journal -- of -- Technology
-
-== N020 6555569392
-Different states sharing no previous political unity were brought together in the face of colonialism.
-+ state -- not share -- political unity | state -- not share -- previous political unity | different state -- not share -- political unity | different state -- not share -- previous political unity
-~ face -- of -- colonialism
-~ different state -- be brought together in -- face
-~ different state -- be brought in -- face
-
-== N021 7847294726
-This appointment also gives you a chance to ask your questions about the study.
-+ appointment -- give -- chance
-~ question -- about -- study
-
-== N022 8178609501
-An organization called TEALS (Technology Education and Literacy in Schools) works at the high school level to provide tech-savvy volunteers, curriculum for teachers, and computer lab lesson plans.
-+ organization -- be called -- TEALS
-+ TEALS -- work at -- high school level | organization -- work at -- high school level
-~ curriculum -- for -- teacher
-~ Literacy -- in -- Schools
-
-== N023 5429152244
-For those engaged in work at sea, and their families, it is helpful to be familiar with maritime law and the important set of protections it provides for maritime workers.
-~ important set -- of -- protection
-~ work -- at -- sea
-
-== N024 1362082604
-Essays, Literature, Poetry, maybe argumentative writing?
-
-== N025 9835366068
-I am a married woman with a husband who has recetly been diagnosed with HIV.
-+ husband -- be diagnosed with -- HIV
-~ married woman -- with -- husband
-
-== N026 7903820487
-The assembly of consumer electronics today still requires a tremendous amount of manual labor or highly precise robotics.
-+ assembly -- require -- manual labor | assembly -- require -- tremendous amount
-+ assembly -- require -- highly precise robotics | assembly -- require -- precise robotics | assembly -- require -- robotics
-~ assembly -- of -- consumer electronics
-
-== N027 5109794223
-A typical example is in how cyclone ‘Jawad’, just final 7 days, sped its way originally in the direction of the East Coastline only to change track later on.
-+ Jawad -- be -- cyclone
-~ direction -- of -- East Coastline
-
-== N028 493768491
-The devices we build are meant to be as inexpensive as possible, so folks might have access to them without having to worry about the cost, or their difficulty of use.
-~ worry -- about -- cost
-~ worry -- about -- difficulty
-~ difficulty -- of -- use
-~ folk -- might have -- access
-
-== N029 3877885102
-Kids Activities Blog is a great tool for moms and teachers to find kid-friendly activities that create memories and sneak learning into the fun.
-+ Kids Activities Blog -- be -- great tool | Kids Activities Blog -- be -- tool
-+ activity -- create -- memory | kid-friendly activity -- create -- memory
-+ activity -- sneak -- learning | kid-friendly activity -- sneak -- learning
-~ great tool -- for -- mom
-~ great tool -- for -- teacher
-~ Kids Activities Blog -- be tool for -- mom
-~ Kids Activities Blog -- be tool for -- teacher
-
-== N030 7482350838
-It makes use, throughout, of sense perception and attributes greater importance to the ear than to the intellect, as Plato says.
-~ use -- of -- sense perception
-
-== N031 1140610730
-No photos or videos of library users are saved, and data are recorded in 15 minute blocks.
-+ data -- be recorded in -- 15 minute block | data -- be recorded in -- minute block | data -- be recorded in -- block
-~ photo -- of -- library user
-~ video -- of -- library user
-
-== N032 3111609103
-Situated where it was, it was often one of the first planets to be pulled into major conflicts and during the Old Sith Wars the planet was the site of numerous battles.
-+ planet -- be site of -- battle | planet -- be site of -- numerous battle
-~ site -- of -- numerous battle
-~ planet -- be -- site
-
-== N033 10079094693
-It became the most widely distributed nutrition advice ever published.
-
-== N034 10434330223
-This is the final of a three-part blog series by Chris Betcher.
-+ blog series -- by -- Chris Betcher | three-part blog series -- by -- Chris Betcher | part blog series -- by -- Chris Betcher
-~ final -- of -- three-part blog series
-
-== N035 9672459421
-These efforts aim to restore local identity, and establish a strong foundation for future generations of Jamaican Taino Peoples, ensuring their freedom, equality, and protection from any form of discrimination based on their Indigenous origin or identity.
-+ effort -- aim to restore -- local identity
-+ effort -- establish -- strong foundation
-~ strong foundation -- for -- future generation
-~ protection -- from -- discrimination
-~ discrimination -- be based on -- Indigenous origin
-~ future generation -- of -- Jamaican Taino Peoples
-~ discrimination -- be based on -- identity
-
-== N036 6716768364
-Here there is a logical flow, although we may not have a good grasp on what each stage truly means we can grasp that it moves in a logical way.
-
-== N037 9086286015
-Question types: Why is answer choice (D) never the correct answer to a Quantitative Comparison that has real numbers in both quantities?
-+ Quantitative Comparison -- have -- real number
-~ answer choice -- be -- D
-~ correct answer -- to -- Quantitative Comparison
-~ Quantitative Comparison -- have -- number
-~ Quantitative Comparison -- have in -- quantity
-
-== N038 5566994273
-But the cancellation of the meeting is a blow to the trilateral engagement.
-+ cancellation -- be -- blow
-~ cancellation -- of -- meeting
-~ blow -- to -- trilateral engagement
-~ cancellation -- be blow to -- trilateral engagement
-
-== N039 10754072096
-It is quite possible that your hydrangea will bloom again in the fall putting it back on schedule with nature.
-+ hydrangea -- will bloom in -- fall
-
-== N040 6727596267
-We need to turn the spotlight onto international governments to take legislative action and onto OEMs to finance this work," added Roberts.
-~ spotlight -- onto -- international government
-
-== N041 7659154075
-This study adds to growing evidence of the important link between autism and motor skill deficits.
-+ study -- add to -- growing evidence | study -- add to -- evidence
-~ evidence -- of -- important link
-~ growing evidence -- of -- important link
-
-== N042 4082875735
-We’ve also seen successful medicine deliveries to remote locations.
-~ successful medicine delivery -- to -- remote location
-
-== N043 4677986295
-We could then compare observations within each pile or sub-pile, looking for similarities or differences within the data.
-~ difference -- within -- data
-~ similarity -- within -- data
-~ observation -- within -- pile
-
-== N044 1806393771
-These are the numerous birds that are associated with the water.
-+ bird -- be associated with -- water | numerous bird -- be associated with -- water
-
-== N045 7281339486
-However, when the condition worsens or persists, it is perfectly in order to seek a doctor’s opinion.
-~ opinion -- 's -- doctor
-
-== N046 9540671308
-Our children are able to generate personal ideas and are given the opportunity to experiment with a range of media, such as pastels, charcoal and chalk.
-+ child -- generate -- personal idea
-+ child -- be given -- opportunity
-+ media -- such as -- pastel | medium -- such as -- pastel
-+ media -- such as -- charcoal | medium -- such as -- charcoal
-+ media -- such as -- chalk | medium -- such as -- chalk
-
-== N047 7078050824
-It is not just the amount of overall rise that is of concern.
-
-== N048 6374616417
-Two current field projects of Carnegie Museum of Natural History aim to help fill in gaps in our knowledge of Clarkforkian and early Wasatchian mammals in North America.
-~ gap -- in -- knowledge
-~ current field project -- of -- Carnegie Museum
-~ knowledge -- of -- early Wasatchian mammal
-
-== N049 3398057545
-According to scientists, this slowdown is caused by the influence of tidal forces from the side of the star.
-+ slowdown -- be caused by -- influence
-~ side -- of -- star
-~ influence -- of -- tidal force
-
-== N050 5061860158
-One of the major problems in the development of Phase-Change Memory has been the amount of data it can store.
-+ major problem -- be -- amount | problem -- be -- amount
-~ major problem -- in -- development
-~ development -- of -- Phase-Change Memory
-
-== N051 3326658246
-In 1955, Louis Armstrong transformed Fats Waller’s song of unrequited love, “(What Did I Do To Be So) Black and Blue,” into a civil rights anthem.
-+ Louis Armstrong -- transform -- song | Louis Armstrong -- transform -- Fats Waller song | Louis Armstrong -- transform -- Black and Blue
-+ Louis Armstrong -- transform into -- civil rights anthem | Louis Armstrong -- transform into -- civil right anthem
-+ Louis Armstrong -- transform in -- 1955
-~ song -- of -- unrequited love
-~ song -- 's -- Fats Waller
-
-== N052 2122420120
-Another important application of CAD software is carrying out engineering analysis.
-~ important application -- of -- CAD software
-~ important application -- carry out -- engineering analysis
-
-== N053 7948818191
-Transactions of the Connecticut Academy of Sciences 5(6):259-446, 33 pls.
-~ transaction -- of -- Connecticut Academy
-
-== N054 87132396
-Even before the pandemic wrought havoc on the construction business, California was constructing only about 100,000 new homes per year, way below the minimum 180,000 per year that analysts say the state desperately needs.
-+ California -- construct -- new home | California -- construct -- home
-+ pandemic -- wreak -- havoc
-+ pandemic -- wreak on -- construction business
-~ havoc -- on -- construction business
-~ state -- need -- minimum 180,000
-
-== N055 848575025
-Eq. 3) and by the decomposition of formic acid does not result in any CO.The decomposition of formic acid results in an equimolaric mixture of CO2 and H2.
-+ decomposition -- result in -- equimolaric mixture | decomposition -- result in -- mixture
-+ decomposition -- not result in -- CO
-~ equimolaric mixture -- of -- CO2
-~ equimolaric mixture -- of -- H2
-~ decomposition -- of -- formic acid
-
-== N056 10558955590
-Fear of the coronavirus spreading prevents us from using our public spaces.
-~ fear -- of -- coronavirus
-~ fear -- prevent from -- using
-
-== N057 7784909602
-One example of an important scene type, arguably the most important of all, is the climax, also known as the must-have, or, do-or-die scene.
-+ climax -- be -- example | climax -- be -- important scene type | climax -- be -- scene type
-~ example -- of -- important scene type
-~ important scene type -- be -- important
-
-== N058 1213128918
-Malware as a Service (MaaS) uses the public cloud to help organizations guard against common attacks, such as ransomware and distributed denial of service (DDoS).
-+ Malware as a Service -- use -- public cloud | Service -- use -- public cloud | MaaS -- use -- public cloud | Malware -- use -- public cloud
-+ Malware as a Service -- be -- MaaS | Service -- be -- MaaS | Malware -- be -- MaaS
-+ common attack -- such as -- ransomware | attack -- such as -- ransomware
-+ common attack -- such as -- distributed denial of service | common attack -- such as -- distributed denial | common attack -- such as -- denial of service | common attack -- such as -- denial | common attack -- such as -- DDoS | attack -- such as -- distributed denial of service | attack -- such as -- distributed denial | attack -- such as -- denial of service | attack -- such as -- denial | attack -- such as -- DDoS
-+ distributed denial of service -- be -- DDoS | distributed denial -- be -- DDoS | denial of service -- be -- DDoS | denial -- be -- DDoS | service -- be -- DDoS
-~ distributed denial -- of -- service
-~ malware -- as -- Service
-~ denial -- of -- service
-
-== N059 4871037289
-What is the fingering for middle C?
-~ fingering -- for -- C
-
-== N060 3332698254
-Has a bluish-green stem which later becomes deep green.
-+ bluish-green stem -- become -- deep green | stem -- become -- deep green
-
-== N061 7035018051
-Now you can start asking questions and click the send button.
-
-== N062 9239125844
-If left unchecked, other undesirable changes can occur such as bone loss from the jaw.
-+ other undesirable change -- such as -- bone loss | undesirable change -- such as -- bone loss | change -- such as -- bone loss
-
-== N063 4944272686
-In this article, we’ll take a look at five major benefits of using gamification in the classroom-learning environment.
-~ look -- at -- major benefit
-~ major benefit -- of -- using gamification
-
-== N064 10105579006
-I didn't want to hurt your feelings → Je ne voulais pas vous blesser.
-
-== N065 7572486958
-That then begs the question is he Polish or is he German?
-
-== N066 2653070196
-Vitamin D supplements are also available with many other nutrients essential for bone health, including calcium and magnesium.
-+ Vitamin D supplement -- be available with -- many other nutrient | Vitamin D supplement -- be available with -- other nutrient | Vitamin D supplement -- be available with -- nutrient
-+ many other nutrient -- include -- calcium | other nutrient -- include -- calcium | nutrient -- include -- calcium
-+ many other nutrient -- include -- magnesium | other nutrient -- include -- magnesium | nutrient -- include -- magnesium
-+ many other nutrient -- be essential for -- bone health | other nutrient -- be essential for -- bone health | nutrient -- be essential for -- bone health
-~ supplement -- be available with -- nutrient
-~ D -- be -- vitamin
-
-== N067 4607206375
-Have the child sit at one end of the table and try to bounce the balls into the container or cup.
-~ ball -- into -- container
-~ ball -- into -- cup
-~ end -- of -- table
-~ child -- sit at -- end
-
-== N068 3861016795
-These strategies can help you avoid over-facing your horse and also help them through when environmental challenges occur unexpectedly.
-
-== N069 4653463396
-Secondly, ichthyosis can affect the body metabolism and growth development.
-+ ichthyosis -- can affect -- body metabolism
-+ ichthyosis -- can affect -- growth development
-
-== N070 8543997291
-This approach takes advantage of the fact that both IGF-1 and FGF signaling are crucial for the early stage of hair cell induction when embryonic cells first enter the inner ear cell lineage.
-+ IGF-1 -- be crucial for -- early stage | IGF-1 signaling -- be crucial for -- early stage
-+ FGF signaling -- be crucial for -- early stage
-+ embryonic cell -- enter -- inner ear cell lineage
-~ advantage -- of -- fact
-~ approach -- take -- advantage
-~ FGF -- be crucial for -- early stage
-~ early stage -- of -- hair cell induction
-
-== N071 9950606463
-I had seen many doctors including Neurologists and had much testing including blood, MRI and CAT scans.
-+ doctor -- include -- neurologist | many doctor -- include -- neurologist
-+ testing -- include -- blood | much testing -- include -- blood
-+ testing -- include -- MRI | testing -- include -- MRI scan | much testing -- include -- MRI | much testing -- include -- MRI scan
-+ testing -- include -- CAT scan | much testing -- include -- CAT scan
-~ doctor -- include -- Neurologists
-
-== N072 3279264914
-Changes in a child’s environment, stress and an over anxious or over protective parent can also be causes of a child experiencing separation anxiety.
-+ change -- can be -- cause
-+ stress -- can be -- cause
-+ parent -- can be -- cause | over protective parent -- can be -- cause | protective parent -- can be -- cause | over anxious parent -- can be -- cause | anxious parent -- can be -- cause
-~ cause -- of -- child
-~ environment -- 's -- child
-~ change -- in -- environment
-
-== N073 7214105171
-A low level of physical activity is zero days in a typical week of exercise that causes rapid breathing, perspiration and a rapid heartbeat for 20 continuous minutes or more.
-+ exercise -- cause -- rapid breathing | typical week -- cause -- rapid breathing
-+ exercise -- cause -- perspiration | typical week -- cause -- perspiration
-+ exercise -- cause -- rapid heartbeat | typical week -- cause -- rapid heartbeat
-~ perspiration -- for -- continuous minute
-~ rapid breathing -- for -- continuous minute
-~ rapid heartbeat -- for -- continuous minute
-~ day -- in -- typical week
-~ low level -- of -- physical activity
-~ low level -- be -- zero day
-~ low level -- be day in -- typical week
-~ zero day -- in -- typical week
-~ typical week -- of -- exercise
-
-== N074 8232891027
-Today is one of those sort-of holidays.
-
-== N075 3291244118
-These facts should be taken into account not only when writing animation logic, but in fps counters, time countdowns, and everywhere time measurement is crucial.
-
-== N076 9248201575
-It’s believed that they grow no longer than 21 feet long, which makes it the smallest of all the baleen whales.
-~ smallest -- of -- baleen whale
-
-== N077 678819507
-If they want animal matter, they will eat termites, insect larvae, and ants.
-
-== N078 1535352825
-The inflammation tends to affect the coronary arteries, which supply blood to the heart muscle.
-+ inflammation -- affect -- coronary artery
-+ coronary artery -- supply -- blood
-+ coronary artery -- supply to -- heart muscle
-~ blood -- to -- heart muscle
-
-== N079 5185999440
-The Financial Accounting Standards Board (FASB), which is responsible for establishing and governing GAAP, and the Securities and Exchange Commission (SEC), which regulates the financial reporting format and content of publicly-traded companies, are divided over which is the correct method.
-+ Financial Accounting Standards Board -- be -- FASB
-+ Financial Accounting Standards Board -- establish -- GAAP | FASB -- establish -- GAAP
-+ Securities and Exchange Commission -- be -- SEC | Exchange Commission -- be -- SEC
-+ Securities and Exchange Commission -- regulate -- financial reporting format | Securities and Exchange Commission -- regulate -- reporting format | Securities and Exchange Commission -- regulate -- format | Exchange Commission -- regulate -- financial reporting format | Exchange Commission -- regulate -- reporting format | Exchange Commission -- regulate -- format | SEC -- regulate -- financial reporting format | SEC -- regulate -- reporting format | SEC -- regulate -- format
-+ Securities and Exchange Commission -- regulate -- content | Exchange Commission -- regulate -- content | SEC -- regulate -- content
-~ content -- of -- publicly-traded company
-~ Financial Accounting Standards Board FASB -- be responsible for -- establishing and governing GAAP
-~ Financial Accounting Standards Board -- be responsible for -- establishing
-
-== N080 9184892465
-When grown outdoors, petunias only need watering about once a week.
-+ petunia -- need -- watering
-
-== N081 3654450266
-They come in a variety of shapes, as indicated by these three spooky structures.
-
-== N082 5732249642
-Granola bars, yogurts, and many pre-made meals or energy bars are often loaded with sugar, which can be bad for your dental health.
-+ granola bar -- be loaded with -- sugar
-+ yogurt -- be loaded with -- sugar
-+ pre-made meal -- be loaded with -- sugar | many pre-made meal -- be loaded with -- sugar | meal -- be loaded with -- sugar
-+ energy bar -- be loaded with -- sugar
-+ sugar -- can be bad for -- dental health
-~ bar -- be loaded with -- sugar
-
-== N083 8751085093
-It takes a determined attempt to be successful in anything worthwhile.
-
-== N084 9277818869
-Commercial and industrial electronic equipment installers and repairers, also known as field technicians, install and maintain a variety of electrical systems, which includes making sure that they are in working order and performing repair work where necessary.
-+ electronic equipment installer -- be known as -- field technician | industrial electronic equipment installer -- be known as -- field technician | commercial electronic equipment installer -- be known as -- field technician | commercial and industrial electronic equipment installer -- be known as -- field technician | installer -- be known as -- field technician | equipment installer -- be known as -- field technician | repairer -- be known as -- field technician | commercial repairer -- be known as -- field technician | industrial repairer -- be known as -- field technician
-+ electronic equipment installer -- install -- electrical system | electronic equipment installer -- install -- variety | industrial electronic equipment installer -- install -- electrical system | industrial electronic equipment installer -- install -- variety | commercial electronic equipment installer -- install -- electrical system | commercial electronic equipment installer -- install -- variety | commercial and industrial electronic equipment installer -- install -- electrical system | commercial and industrial electronic equipment installer -- install -- variety | installer -- install -- electrical system | installer -- install -- variety | equipment installer -- install -- electrical system | equipment installer -- install -- variety | repairer -- install -- electrical system | repairer -- install -- variety | field technician -- install -- electrical system | field technician -- install -- variety
-
-== N085 2462729525
-Many other themes can also be identified here.
-
-== N086 4344077872
-Exposure to dogs and cats in the first year of life and risk of allergic sensitization at 6 to 7 years of age.
-~ exposure -- to -- dog
-~ year -- of -- age
-~ risk -- of -- allergic sensitization
-~ first year -- of -- life
-
-== N087 237152172
-Follow any responses to this post through RSS 2.0.
-~ response -- to -- post
-
-== N088 8565280060
-So 12 is somewhere between 10 and r.
-
-== N089 2619565914
-Don’t think that you are special.
-
-== N090 1504668154
-I discovered that daily exposure to problem-solving practices did impact the students’ overall abilities and achievement (though sometimes not positively) and similarly the students’ attitudes showed slight changes as well.
-+ daily exposure -- impact -- overall ability | daily exposure -- impact -- ability | exposure -- impact -- overall ability | exposure -- impact -- ability
-+ daily exposure -- impact -- achievement | exposure -- impact -- achievement
-+ attitude -- show -- slight change | attitude -- show -- change | student attitude -- show -- slight change | student attitude -- show -- change
-~ achievement -- 's -- student
-~ attitude -- 's -- student
-~ overall ability -- 's -- student
-~ daily exposure -- to -- problem-solving practice
-
-== N091 1672021268
-Every January, thousands of people across the UK spend an hour of their weekend watching the comings and goings in their garden or local park.
-+ people -- spend -- hour | person -- spend -- hour | thousand -- spend -- hour
-+ people -- watch -- coming | person -- watch -- coming | thousand -- watch -- coming
-~ person -- across -- UK
-~ hour -- of -- weekend
-
-== N092 5194777186
-In some reports, men tied their hair into buns, while others stated that men shaved their head with the exception of one lock.
-+ man -- tie -- hair
-+ man -- tie into -- bun
-+ man -- shave -- head
-~ hair -- into -- bun
-~ exception -- of -- lock
-~ head -- with -- exception
-~ man -- shave with -- exception
-~ man -- tie in -- report
-
-== N093 4161503557
-The unconscious is that part of the mind we are unaware of.
-+ unconscious -- be -- part
-+ unconscious -- be part of -- mind
-~ part -- of -- mind
-
-== N094 8129808732
-The outer layer of banana stem is used as threads.
-+ outer layer -- be used as -- thread | layer -- be used as -- thread
-~ outer layer -- of -- banana stem
-
-== N095 7063272556
-Do you want to join the Doctors Lounge online medical community?
-
-== N096 2585274820
-So what exactly is Bard and how is it unique from other AI chatbots?
-
-== N097 2950664075
-But if you want to do something truly Jewish, find out how you can help save giraffes on the Wildlife Conservation Society website and sate yourself with animal crackers.
-
-== N098 8812331340
-The first findings suggest some remarkable new ideas about bird evolution.
-+ first finding -- suggest -- remarkable new idea | first finding -- suggest -- new idea | first finding -- suggest -- idea | finding -- suggest -- remarkable new idea | finding -- suggest -- new idea | finding -- suggest -- idea
-~ remarkable new idea -- about -- bird evolution
-
-== N099 6612521820
-The sportfishing fleet's back from a charity tournament with a haul of striped bass.
-+ sportfishing fleet -- be back from -- charity tournament | fleet -- be back from -- charity tournament
-~ haul -- of -- striped bass
+== S000 1242078768
+I want you to talk about childhood Apraxia of speech. ” Definition of Apraxia , Apraxia types and what is childhood apraxia of speech mean”. and use this video to talk about.. write what does the kids problem and what are the letters that they can not pronounce and comment on the father speech too.
+~ childhood apraxia -- of -- speech
+~ definition -- of -- Apraxia
+~ Apraxia -- of -- speech
+
+== S001 8859994712
+Take care not to overstuff.
+
+== S002 9853155019
+First Families Collection (accessed October 3, 2016).
+
+== S003 833887531
+- UN condemns Brazil’s “attack” on indigenous peoples June 9, 2017
++ UN -- condemn -- attack
+~ attack -- on -- indigenous people
+~ attack -- 's -- Brazil
+
+== S004 4011593422
+Irish, Italian and German followed employment opportunities to “Beekman Town.”
++ Irish -- follow -- employment opportunity
++ Italian -- follow -- employment opportunity
++ German -- follow -- employment opportunity
+~ employment opportunity -- to -- Beekman Town
+~ Irish -- follow to -- Beekman Town
+~ Italian -- follow to -- Beekman Town
+~ German -- follow to -- Beekman Town
+
+== S005 5976502019
+Once again the falling leaves of autumn are a poignant reminder of the toll of warfare - lest we forget.
++ falling leaf -- be -- poignant reminder | falling leaf -- be -- reminder | leaf -- be -- poignant reminder | leaf -- be -- reminder
+~ falling leaf -- of -- autumn | leaf -- of -- autumn
+~ poignant reminder -- of -- toll | reminder -- of -- toll
+~ toll -- of -- warfare
+~ falling leaf -- be reminder of -- toll | leaf -- be reminder of -- toll
+~ falling leaves -- be reminder of -- toll
+~ falling leaves -- be -- poignant reminder
+~ falling leaves -- of -- autumn
+
+== S006 7389308193
+Therefore, electromagnetic induction serves as the basis for how a three-phase induction motor operates.
++ electromagnetic induction -- serve as -- basis | induction -- serve as -- basis
+
+== S007 10786966600
+Using location data from the app, epidemiologists mapping the outbreak would very quickly determine the location of the outbreak and how it might be spreading.
++ epidemiologist -- map -- outbreak
++ epidemiologist -- would determine -- location
+~ location -- of -- outbreak
+~ location data -- from -- app
+~ epidemiologist -- use -- location data
+
+== S008 9994249153
+♦The Internet is the global worldwide tech enabled system of closely interconnected computer networks(LAN,MAN and WAN) that make use of the Internet protocol suite (such as TCP/IP) to link devices(“PDA’s:Personal Digital Assistant”) worldwide♦
++ Internet -- be -- system | Internet -- be -- global worldwide tech enabled system
++ computer network -- make use of -- Internet protocol suite | interconnected computer network -- make use of -- Internet protocol suite | system -- make use of -- Internet protocol suite
++ Internet protocol suite -- such as -- TCP/IP
+~ system -- of -- computer network | system -- of -- interconnected computer network
+~ Internet -- be system of -- computer network | Internet -- be system of -- interconnected computer network
+~ LAN -- be -- computer network
+~ MAN -- be -- computer network
+~ WAN -- be -- computer network
+~ use -- of -- Internet protocol suite
+
+== S009 1211487665
+Lennart Moller in his book, The Exodus Case, and further explored in the 2001 documentary The Exodus Revealed.
+~ documentary -- be -- The Exodus Revealed | documentary -- be -- Exodus Revealed | 2001 documentary -- be -- The Exodus Revealed
+~ Lennart Moller -- in -- book
+~ book -- be -- The Exodus Case | book -- be -- Exodus Case
+
+== S010 3964305484
+includes data on the racial characteristics of the Hispanic population.
+~ data -- on -- racial characteristic
+~ racial characteristic -- of -- Hispanic population
+
+== S011 8471518067
+Stanford Medicine will use the data to improve how it treats patients with cancer, as well as to diagnose children with mysterious, rare diseases that have a genetic cause.
++ Stanford Medicine -- will use -- data
++ rare disease -- have -- genetic cause | disease -- have -- genetic cause | mysterious rare disease -- have -- genetic cause | rare disease -- have -- cause | disease -- have -- cause
+~ patient -- with -- cancer
+~ Stanford Medicine -- will use to diagnose -- child
+~ child -- with -- rare disease | child -- with -- disease | child -- with -- mysterious rare disease
+~ Stanford Medicine -- treat -- patient
+
+== S012 991560705
+The northern boundary is along the Karakash valley.
++ northern boundary -- be along -- Karakash valley | boundary -- be along -- Karakash valley
+
+== S013 8992716817
+That’s the year that two European bumblebee species—large garden bumblebees (B. ruderatus) and buff-tailed bumblebees (B. terrestris)—were imported to Chile for the purpose of pollinating greenhouse agricultural crops.
++ bumblebee species -- be imported to -- Chile | European bumblebee species -- be imported to -- Chile | species -- be imported to -- Chile
+~ large garden bumblebee -- be -- bumblebee species | garden bumblebee -- be -- bumblebee species | large garden bumblebee -- be -- European bumblebee species
+~ buff-tailed bumblebee -- be -- bumblebee species | buff-tailed bumblebee -- be -- European bumblebee species
+~ large garden bumblebee -- be -- B. ruderatus
+~ buff-tailed bumblebee -- be -- B. terrestris
+~ large garden bumblebee -- be imported to -- Chile
+~ buff-tailed bumblebee -- be imported to -- Chile
+~ bumblebee species -- be imported for -- purpose | European bumblebee species -- be imported for -- purpose
+~ purpose -- of pollinate -- greenhouse agricultural crop
+
+== S014 2311940512
+The risk of deep vein thrombosis is higher in people who do not move the legs for a long time such as during air travel or after a surgery.
++ risk -- be higher in -- person
++ person -- not move -- leg
+~ risk -- of -- deep vein thrombosis
+~ person -- not move during -- air travel
+~ person -- not move after -- surgery
+~ person -- not move for -- long time
+
+== S015 8489583602
+While a dual-core system has twice the processing power of a single-processor machine, it does not always perform twice as fast.
++ dual-core system -- have -- processing power | system -- have -- processing power | dual-core system -- have -- power
+~ processing power -- of -- single-processor machine
+~ power -- of -- single-processor machine
+
+== S016 2536818511
+November 1960, Captain Robert Rushworth and Neil Armstrong made their first flights in the X-15-1, and Scott Crossfield piloted the first X-15 flight powered by the XLR-99 engine.
++ Robert Rushworth -- make -- first flight | Captain Robert Rushworth -- make -- first flight | Robert Rushworth -- make -- flight | Captain Robert Rushworth -- make -- flight
++ Neil Armstrong -- make -- first flight | Neil Armstrong -- make -- flight
++ Scott Crossfield -- pilot -- first X-15 flight | Scott Crossfield -- pilot -- X-15 flight | Scott Crossfield -- pilot -- flight | Scott Crossfield -- pilot -- first flight
++ X-15 flight -- be powered by -- XLR-99 engine | first X-15 flight -- be powered by -- XLR-99 engine | flight -- be powered by -- XLR-99 engine
+~ first flight -- in -- X-15-1 | flight -- in -- X-15-1
+~ Robert Rushworth -- make in -- X-15-1 | Captain Robert Rushworth -- make in -- X-15-1
+~ Neil Armstrong -- make in -- X-15-1
+~ Robert Rushworth -- be -- Captain
+
+== S017 5138852994
+So how could we create an algorithmic random number generator?
+
+== S018 7091105638
+After the break, check out a video of the Tek 520A Oscilloclock.
+~ video -- of -- Tek 520A Oscilloclock
+
+== S019 10421187319
+When the European Space Agency’s (ESA) Philae lander plopped onto a comet late last year it was a big deal.
++ Philae lander -- plop onto -- comet | Philae -- plop onto -- comet | lander -- plop onto -- comet
+~ Philae lander -- 's -- European Space Agency | lander -- 's -- European Space Agency | Philae -- 's -- European Space Agency
+
+== S020 724527151
+The virus remains hard to catch with most human infections linked to contact with infected poultry, but scientists fear it could mutate and spread rapidly among people, potentially sparking a pandemic,” reads a statement from the AP.
++ human infection -- be linked to -- contact | infection -- be linked to -- contact
+~ contact -- with -- infected poultry | contact -- with -- poultry
+~ statement -- from -- AP
+~ virus -- could spread among -- person
+
+== S021 10456473290
+His scientific awards include the Revelle Medal of the American Geophysical Union and Fellowship in the Union and the first Agassiz Medal of the European Geosciences Union.
++ scientific award -- include -- Revelle Medal | award -- include -- Revelle Medal | scientific award -- include -- Revelle Medal of the American Geophysical Union
++ scientific award -- include -- Fellowship | award -- include -- Fellowship
++ scientific award -- include -- Agassiz Medal | award -- include -- Agassiz Medal | scientific award -- include -- first Agassiz Medal | scientific award -- include -- Agassiz Medal of the European Geosciences Union
+~ Revelle Medal -- of -- American Geophysical Union
+~ Fellowship -- in -- Union
+~ Agassiz Medal -- of -- European Geosciences Union | first Agassiz Medal -- of -- European Geosciences Union
+
+== S022 3794788205
+They can be memories in the form of reference experiences, whether that person has done it directly, or has seen or heard someone else do it.
+~ memory -- in -- form
+~ form -- of -- reference experience
+
+== S023 7083592706
+Augustine of Hippo, and also brought to light many theories, such as In this essay, I will be discussing the theory of Double Effect, and how it justifies killing another person in war or otherwise, the effect of situational ethics on the.
+~ theory -- of -- Double Effect
+~ effect -- of -- situational ethics
+~ Augustine -- of -- Hippo
+
+== S024 1057458120
+Accordingly, Sun ascended to the thirty-third Heaven, where was the palace of the god.
++ Sun -- ascend to -- thirty-third Heaven | Sun -- ascend to -- Heaven
+~ palace -- of -- god
+~ palace -- be in -- Heaven | palace -- be in -- thirty-third Heaven
+
+== S025 4336734966
+At Walcheske & Luzi, LLC it is our pledge to provide open and honest advice, taking the time to listen, counsel, and advise.
+~ pledge -- be to provide -- open and honest advice | pledge -- be to provide -- advice | pledge -- be to provide -- honest advice
+
+== S026 3493698667
+They also require less maintenance compared to other types of conveyors, which can result in long-term cost savings.
+~ other type -- of -- conveyor | type -- of -- conveyor
+~ maintenance -- be compared to -- type
+~ maintenance -- be compared to -- conveyor
+
+== S027 7496728219
+Over the years, European countries have slowly been working to reduce fatalities from heatwaves.
++ European country -- work to reduce -- fatality | country -- work to reduce -- fatality
+~ fatality -- from -- heatwave
+
+== S028 1845490916
+More than 2 million once roamed a vast swath of central Africa, estimates In Defense of Animals, a Portland-based animal welfare group that started the sanctuary in 1999.
++ In Defense of Animals -- be -- animal welfare group | In Defense of Animals -- be -- Portland-based animal welfare group | In Defense of Animals -- be -- group
++ In Defense of Animals -- start -- sanctuary | animal welfare group -- start -- sanctuary | Portland-based animal welfare group -- start -- sanctuary | group -- start -- sanctuary
+~ vast swath -- of -- central Africa | swath -- of -- central Africa | vast swath -- of -- Africa
+~ animal welfare group -- start in -- 1999 | Portland-based animal welfare group -- start in -- 1999 | In Defense of Animals -- start in -- 1999
+
+== S029 4321070952
+As the air flows over the top surface of the wing, at some point it detaches or separates from smoothly flowing along the wing surface.
++ air -- flow over -- top surface | air -- flow over -- surface
+~ top surface -- of -- wing | surface -- of -- wing
+
+== S030 3927709668
+Supportive caregivers may play an important role in treatment.
++ supportive caregiver -- may play -- important role | caregiver -- may play -- important role | supportive caregiver -- may play -- role | caregiver -- may play -- role
+~ important role -- in -- treatment | role -- in -- treatment
+~ supportive caregiver -- may play in -- treatment | caregiver -- may play in -- treatment
+
+== S031 3262583882
+While the task for OGE will be to convert the required gas pipelines to hydrogen and construct new pipelines, RWE will expand its electrolyser capacity and import green hydrogen in addition.
++ RWE -- will expand -- electrolyser capacity | RWE -- will expand -- capacity
++ RWE -- will import -- green hydrogen | RWE -- will import -- hydrogen
++ task -- will be to convert -- gas pipeline | task -- will be to convert -- required gas pipeline | task -- will be to convert -- pipeline
+~ task -- will be to construct -- new pipeline | task -- will be to construct -- pipeline
+~ task -- for -- OGE
+~ gas pipeline -- to -- hydrogen | required gas pipeline -- to -- hydrogen
+~ task -- will be to convert to -- hydrogen
+
+== S032 8253261716
+The 2nd Southern Expeditionary Fleet of the Japanese navy commanded by Vice Admiral Yaichiro Shibata and the Mixed Defense Brigade of the Japanese army commanded by Major General Shigeo Iwabe were stationed in Surabaya.
++ 2nd Southern Expeditionary Fleet -- be commanded by -- Yaichiro Shibata | 2nd Southern Expeditionary Fleet -- be commanded by -- Vice Admiral Yaichiro Shibata | Southern Expeditionary Fleet -- be commanded by -- Yaichiro Shibata | Southern Expeditionary Fleet -- be commanded by -- Vice Admiral Yaichiro Shibata | Japanese navy -- be commanded by -- Vice Admiral Yaichiro Shibata
++ Mixed Defense Brigade -- be commanded by -- Shigeo Iwabe | Mixed Defense Brigade -- be commanded by -- Major General Shigeo Iwabe | Japanese army -- be commanded by -- Major General Shigeo Iwabe
++ 2nd Southern Expeditionary Fleet -- be stationed in -- Surabaya | Southern Expeditionary Fleet -- be stationed in -- Surabaya
++ Mixed Defense Brigade -- be stationed in -- Surabaya
+~ 2nd Southern Expeditionary Fleet -- of -- Japanese navy | Southern Expeditionary Fleet -- of -- Japanese navy
+~ Mixed Defense Brigade -- of -- Japanese army
+~ Yaichiro Shibata -- be -- Vice Admiral
+~ Shigeo Iwabe -- be -- Major General
+
+== S033 1463773854
+For each article below, identify whether it uses a descriptive or anecdotal lead:
+
+== S034 3057831256
+Mozart died before finishing the Requiem; one of his students, Franz Xaver Süssmayr, completed the Requiem using Mozart’s notes and sketches.
++ Franz Xaver Süssmayr -- complete -- Requiem | student -- complete -- Requiem
++ Franz Xaver Süssmayr -- be -- student
+~ Mozart -- die before finish -- Requiem
+~ note -- 's -- Mozart
+~ sketch -- 's -- Mozart
+~ Franz Xaver Süssmayr -- use -- note | student -- use -- note
+~ Franz Xaver Süssmayr -- use -- sketch | student -- use -- sketch
+
+== S035 9174030359
+Thus if Stojkovic and colleagues are correct then astronomers might be able to use quasars as standard clocks.
++ astronomer -- might be able to use -- quasar
+~ quasar -- as -- standard clock | quasar -- as -- clock
+~ astronomer -- might be able to use as -- standard clock | astronomer -- might be able to use as -- clock
+
+== S036 9407946189
+Berkeley George, Canbe, existence, Logic (modal see Modality), Nomenclature (see also Notation Terminology), meaning of Real, Reality, Reasoning (probable see also Probability), Tendency, Wouldbe
+
+== S037 663779874
+glumes and lower lemma herbaceous; glumes 5-7-veined, awned just below apex, shorter than spikelet,
+
+== S038 9569059549
+Many people use the word “depression” when speaking about these feelings.
++ person -- use -- word | person -- use -- depression | person -- use -- word depression | person -- use -- word “depression”
+~ person -- speak about -- feeling
+~ word -- be -- depression
+
+== S039 8692149761
+sharecroppers – people who farm someone elses land and are paid with a share of the crops But most people were sharecroppers.
++ sharecropper -- be -- person
++ person -- farm -- land | person -- farm -- someone elses land | sharecropper -- farm -- land
+~ person -- be paid with -- share | sharecropper -- be paid with -- share
+~ share -- of -- crop
+
+== S040 5337197228
+This story about preschool coaching was produced by The Hechinger Report, a nonprofit, impartial information group centered on inequality and innovation in schooling.
++ story -- be produced by -- The Hechinger Report | story -- be produced by -- Hechinger Report
++ The Hechinger Report -- be -- information group | Hechinger Report -- be -- information group | The Hechinger Report -- be -- impartial information group | Hechinger Report -- be -- impartial information group | The Hechinger Report -- be -- nonprofit impartial information group | Hechinger Report -- be -- group
+~ The Hechinger Report -- be -- nonprofit | Hechinger Report -- be -- nonprofit
+~ impartial information group -- center on -- inequality | information group -- center on -- inequality
+~ impartial information group -- center on -- innovation | information group -- center on -- innovation
+~ innovation -- in -- schooling
+~ story -- about -- preschool coaching
+~ story -- be produced by -- nonprofit impartial information group
+~ inequality -- in -- schooling
+~ nonprofit impartial information group -- be centered on -- inequality
+
+== S041 9683209436
+A variety of products and strategies are typically required and are always best administered by licensed professionals.
++ product -- be administered by -- licensed professional | product -- be administered by -- professional | variety -- be administered by -- licensed professional | variety -- be administered by -- professional
++ strategy -- be administered by -- licensed professional | strategy -- be administered by -- professional
+~ variety -- of -- product
+~ variety -- of -- strategy
+
+== S042 8235678663
+In fact, the report, published in The Journal of Geophysical Research-Atmospheres, says black carbon contributes to global warming two to three times faster than what was previously estimated by the United Nations' Intergovernmental Panel on Climate Change in 2007.
++ report -- be published in -- The Journal of Geophysical Research-Atmospheres | report -- be published in -- Journal of Geophysical Research-Atmospheres | report -- be published in -- Journal
++ black carbon -- contribute to -- global warming | carbon -- contribute to -- global warming | black carbon -- contribute to -- warming
+~ Journal -- of -- Geophysical Research-Atmospheres
+~ Intergovernmental Panel -- 's -- United Nations | Intergovernmental Panel on Climate Change -- 's -- United Nations
+~ Intergovernmental Panel -- on -- Climate Change
+~ report -- be published in -- The Journal
+
+== S043 5396751508
+Last year, Brooker was chosen to participate in a series of Library of Congress Teaching with Primary Sources Summer Teacher Institutes from May to August.
++ Brooker -- be chosen to participate in -- series
+~ series -- of -- Library of Congress | series -- of -- Library
+
+== S044 7093149989
+Boardman, The History of Greek Vases (2006) = GV
+
+== S045 7105579098
+The Grebo are known for their carved wooden masks, which were worn in ceremonies to mediate or propitiate the spirits.
++ Grebo -- be known for -- carved wooden mask | Grebo -- be known for -- wooden mask | Grebo -- be known for -- mask
++ carved wooden mask -- be worn in -- ceremony | wooden mask -- be worn in -- ceremony | mask -- be worn in -- ceremony
+~ ceremony -- mediate -- spirit
+~ carved wooden mask -- be worn to mediate -- spirit | wooden mask -- be worn to mediate -- spirit | mask -- be worn to mediate -- spirit
+
+== S046 8468183023
+I understand asking professionals to Google themselves to see what our students can see, but we should already know our students are doing this.
+
+== S047 6279664599
+Put it into context on our outline map of North America with these location worksheets.
+~ outline map -- of -- North America
+
+== S048 1129342947
+The "New Woman" fully emerged with the third generation in the early twentieth century, due to the political, and social reform efforts of the previous two generations, which the third continued.1.
++ New Woman -- emerge with -- third generation | New Woman -- emerge with -- generation
+~ New Woman -- emerge in -- twentieth century | New Woman -- emerge in -- early twentieth century
+~ third generation -- in -- early twentieth century | third generation -- in -- twentieth century
+~ social reform effort -- of -- previous two generation | social reform effort -- of -- previous generation | social reform effort -- of -- generation
+~ New Woman -- emerge due to -- social reform effort | New Woman -- emerge due to -- political and social reform effort
+~ political and social reform effort -- of -- generation
+
+== S049 6089050573
+- Freedom of speech is fundamental —
+~ freedom -- of -- speech
+
+== S050 768393576
+In fact, international diabetes organizations now say that surgery for weight loss should become a more routine treatment option for people with type 2 diabetes—even those who are only mildly obese.
++ surgery -- should become -- routine treatment option | surgery -- should become -- treatment option | surgery -- should become -- more routine treatment option
+~ surgery -- for -- weight loss
+~ routine treatment option -- for -- person | treatment option -- for -- person | more routine treatment option -- for -- person
+~ person -- with -- type 2 diabetes | person -- with -- diabetes
+
+== S051 8018139384
+I found some great resources to use.
+
+== S052 9914072583
+Many voices sing along: rednecks and beatniks, rappers and hipsters, metalheads and natty dreads.
+
+== S053 6543369284
+All amendments on Fast-Tracked FTAs are banned and debate is limited, including in the Senate.”
+~ amendment -- on -- Fast-Tracked FTAs | amendment -- on -- Fast-Tracked FTA
+~ debate -- be limited in -- Senate
+
+== S054 9931985859
+You are being given a loan, which means all the regulations and laws that govern lending come into play and those laws are a lot more friendly, shall we say, to the borrower than the laws that govern electronic transactions in general, which is what governs a debit card."
++ regulation -- govern -- lending
++ law -- govern -- lending
++ law -- be friendly to -- borrower
++ law -- govern -- electronic transaction | law -- govern -- transaction
+~ law -- govern -- debit card
+
+== S055 2673195466
+Ground Chocolate: This is a blend of cocoa, chocolate, sugar and vanilla, and is occasionally used in recipes.
+~ Ground Chocolate -- be -- blend
+~ blend -- of -- cocoa
+~ blend -- of -- chocolate
+~ blend -- of -- sugar
+~ blend -- of -- vanilla
+~ Ground Chocolate -- be used in -- recipe
+
+== S056 1074486140
+In Science we will learn about different habitats and the creatures that live in them.
+~ creature -- live in -- different habitat | creature -- live in -- habitat
+
+== S057 5789985423
+Researchers and specialists are trying to find the right answer to what could be the main reason for this significant drop.
++ researcher -- try to find -- right answer | researcher -- try to find -- answer
++ specialist -- try to find -- right answer | specialist -- try to find -- answer
+~ main reason -- for -- significant drop | reason -- for -- drop | main reason -- for -- drop
+~ reason -- for -- significant drop
+
+== S058 574376513
+Add Dong Bian Lang Develop Area,
+
+== S059 10318959210
+What is the genotype of a person who is a carrier for a disease?heterozygous
++ person -- be -- carrier
+~ carrier -- for -- disease
+~ genotype -- of -- person
+~ person -- be carrier for -- disease
+
+== S060 3235794221
+Today's modern round brilliant cut is a result of the evolution of diamond cutting.
++ round brilliant cut -- be -- result | modern round brilliant cut -- be -- result | brilliant cut -- be -- result | cut -- be -- result
+~ result -- of -- evolution
+~ evolution -- of -- diamond cutting
+~ modern round brilliant cut -- be result of -- evolution | round brilliant cut -- be result of -- evolution | brilliant cut -- be result of -- evolution
+
+== S061 5376679042
+Thomas’ enjoyed a popularity among the people.
++ Thomas’ -- enjoy -- popularity | Thomas -- enjoy -- popularity
+~ popularity -- among -- person
+~ Thomas’ -- enjoy among -- person | Thomas -- enjoy among -- person
+
+== S062 7016277347
+On this week's habitat podcast we sit down with Tyler Ross to discuss the management of public lands.
+~ management -- of -- public land
+
+== S063 1956455386
+The crawler has tank-like tracks instead of wheels and tires, and is powered by two 2750-horse diesel engines.
++ crawler -- have -- tank-like track | crawler -- have -- track
++ crawler -- be powered by -- diesel engine | crawler -- be powered by -- 2750-horse diesel engine | crawler -- be powered by -- engine
+~ tank-like track -- instead of -- wheel | track -- instead of -- wheel
+~ tank-like track -- instead of -- tire | track -- instead of -- tire
+~ crawler -- have instead of -- wheel
+~ crawler -- have instead of -- tire
+
+== S064 9371469962
+At the household of Elizabeth Ann Fitzpatrick, the Indians killed and scalped Mrs.
+~ household -- of -- Elizabeth Ann Fitzpatrick
+
+== S065 8525829560
+But in reality, the skin is the body's largest organ and part of the integumentary system alongside our hair, nails, oil, and sweat glands.
++ skin -- be -- largest organ | skin -- be -- organ
++ skin -- be part of -- integumentary system
+~ largest organ -- 's -- body | organ -- 's -- body
+~ part -- of -- integumentary system
+~ skin -- be -- part
+~ integumentary system -- alongside -- hair
+~ integumentary system -- alongside -- nail
+~ integumentary system -- alongside -- oil
+~ integumentary system -- alongside -- sweat gland
+~ skin -- be part alongside -- hair
+~ skin -- be part alongside -- nail
+~ skin -- be part alongside -- oil
+~ skin -- be part alongside -- sweat gland
+
+== S066 2435091961
+Onions are a very good source of vitamin C, B6, biotin, chromium, calcium and dietary fibre.
++ onion -- be -- good source | onion -- be -- source | onion -- be -- very good source
++ onion -- be source of -- vitamin c
++ onion -- be source of -- B6
++ onion -- be source of -- biotin
++ onion -- be source of -- chromium
++ onion -- be source of -- calcium
++ onion -- be source of -- dietary fibre | onion -- be source of -- fibre
+~ good source -- of -- vitamin c
+~ good source -- of -- B6
+~ good source -- of -- biotin
+~ good source -- of -- chromium
+~ good source -- of -- calcium
+~ good source -- of -- dietary fibre
+
+== S067 2627068622
+"Most sea turtle species are nocturnal nesters and thus affected by artificial night-light activity, so these results would apply in areas where nesting beaches are close by to cities and human activities," she said.
++ sea turtle species -- be -- nocturnal nester | turtle species -- be -- nocturnal nester | species -- be -- nocturnal nester | sea turtle species -- be -- nester
++ sea turtle species -- be affected by -- artificial night-light activity | sea turtle species -- be affected by -- night-light activity | species -- be affected by -- artificial night-light activity | turtle species -- be affected by -- artificial night-light activity
+~ result -- would apply in -- area
+~ nesting beach -- be close to -- city | beach -- be close to -- city
+~ nesting beach -- be close to -- human activity | beach -- be close to -- human activity
+
+== S068 6064344018
+Misconception: Postnasal drip often produces oral malodour
++ postnasal drip -- produce -- oral malodour | postnasal drip -- produce -- malodour | drip -- produce -- oral malodour
+
+== S069 2371096990
+Europe Business Class replaced Europe Select on 27 March 2011 ...
++ Europe Business Class -- replace -- Europe Select
+~ Europe Business Class -- replace on -- 2011-03-27
+
+== S070 9751502193
+Learn More in these related Britannica articles:
+
+== S071 10642321062
+The Wyoming Game and Fish Department has considerably reduced its annual moose harvest in the region, no longer allowing cow moose hunting in the northwest and significantly limiting bull moose tags.
++ Wyoming Game and Fish Department -- reduce -- annual moose harvest | Wyoming Game and Fish Department -- reduce -- moose harvest | Wyoming Game and Fish Department -- reduce -- harvest
++ Wyoming Game and Fish Department -- limit -- bull moose tag | Wyoming Game and Fish Department -- limit -- tag
+~ annual moose harvest -- in -- region | moose harvest -- in -- region
+~ cow moose hunting -- in -- northwest
+~ Wyoming Game and Fish Department -- reduce in -- region
+
+== S072 1178226170
+Between the 17th and 19th centuries, the capital operated an extensive system of toll gates known as ‘turnpikes’ which were responsible for monitoring horse-drawn traffic and imposing substantial charges upon any traveller wishing to make use of the route ahead.
++ capital -- operate -- extensive system | capital -- operate -- system
++ toll gate -- be known as -- turnpike | gate -- be known as -- turnpike | system -- be known as -- turnpike
++ toll gate -- be responsible for monitor -- horse-drawn traffic | turnpike -- be responsible for monitor -- horse-drawn traffic | toll gate -- be responsible for monitor -- traffic | turnpike -- be responsible for monitor -- traffic
+~ toll gate -- be responsible for impose -- substantial charge | turnpike -- be responsible for impose -- substantial charge | toll gate -- impose -- charge
+~ extensive system -- of -- toll gate | system -- of -- toll gate
+~ substantial charge -- upon -- traveller | charge -- upon -- traveller
+
+== S073 2474318285
+I also couldn’t grab the photo directly.
+
+== S074 7574612123
+Young children often exhibit only nonspecific symptoms, such as irritability, drowsiness, or poor feeding.
++ young child -- exhibit -- nonspecific symptom | young child -- exhibit -- symptom | child -- exhibit -- nonspecific symptom | child -- exhibit -- symptom
++ nonspecific symptom -- such as -- irritability | symptom -- such as -- irritability
++ nonspecific symptom -- such as -- drowsiness | symptom -- such as -- drowsiness
++ nonspecific symptom -- such as -- poor feeding | symptom -- such as -- poor feeding | nonspecific symptom -- such as -- feeding | symptom -- such as -- feeding
+
+== S075 1174596650
+Alvarez integrated a professional team that completed a Vulnerability Assessment study for a major local hospital in Southeast Florida [For a summary description of the study please click of the following link CONSULTING25], to assist in consultations between the hospital and Miami-Dade County Emergency Management officials relative to hurricane evacuation criteria.
++ Alvarez -- integrate -- professional team | Alvarez -- integrate -- team
++ professional team -- complete -- Vulnerability Assessment study | team -- complete -- Vulnerability Assessment study | professional team -- complete -- study | team -- complete -- study
+~ Vulnerability Assessment study -- for -- major local hospital | Vulnerability Assessment study -- for -- local hospital | Vulnerability Assessment study -- for -- hospital | study -- for -- hospital
+~ major local hospital -- in -- Southeast Florida | local hospital -- in -- Southeast Florida | hospital -- in -- Southeast Florida
+~ summary description -- of -- study
+~ consultation -- between -- hospital
+~ professional team -- complete for -- major local hospital
+~ CONSULTING25 -- be -- link
+~ consultation -- between -- Miami-Dade County Emergency Management official
+
+== S076 9925331673
+Minneapolis, MN: Lerner Publications Co., 1989.
+
+== S077 2608023569
+The ability of Glasspool and Gastaldo to date wildfires has generated the headlines, but a significant element of their research is what the presence of that fire means—that atmospheric oxygen levels were higher many millions of years ago than previously known, supporting naturally occurring wildfires and life itself.
++ ability -- generate -- headline
+~ Glasspool -- date -- wildfire
+~ Gastaldo -- date -- wildfire
+~ ability -- of -- Glasspool
+~ ability -- of -- Gastaldo
+~ significant element -- of -- research | element -- of -- research
+~ presence -- of -- fire
+~ atmospheric oxygen level -- support -- naturally occurring wildfire | atmospheric oxygen level -- support -- wildfire | oxygen level -- support -- wildfire
+~ atmospheric oxygen level -- support -- life
+
+== S078 6726633791
+- A bronze looped-socketed spearhead in the collection dates to the Bronze Age between 1,400 – 900 BC.
++ bronze looped-socketed spearhead -- date to -- Bronze Age | looped-socketed spearhead -- date to -- Bronze Age | spearhead -- date to -- Bronze Age
+~ bronze looped-socketed spearhead -- in -- collection | looped-socketed spearhead -- in -- collection | spearhead -- in -- collection
+
+== S079 9743077614
+A cardholder can have a zero balance by paying off her balance in full each month, or by not using the card and therefore, never having a balance to pay.
++ cardholder -- can have -- zero balance | cardholder -- can have -- balance
+~ cardholder -- not use -- card
+
+== S080 5631375879
+While the country is now veering toward legalization of cannabis.
++ country -- veer toward -- legalization
+~ legalization -- of -- cannabis
+
+== S081 9377235945
+You will explore an appropriate "focus company" in each chapter, applying accounting principles in the context of that company's specific financial information and business strategy, giving you the real-world experience with financial data you need to succeed in business.
+~ appropriate focus company -- in -- chapter
+~ specific financial information -- 's -- company
+~ real-world experience -- with -- financial data
+~ context -- of -- specific financial information
+
+== S082 1036577105
+In the shallow scenario, the jets result from thunderstorms and other sun-driven events on the visible surface of the gas giant.
++ jet -- result from -- thunderstorm
++ jet -- result from -- sun-driven event | jet -- result from -- other sun-driven event | jet -- result from -- event
+~ visible surface -- of -- gas giant | surface -- of -- gas giant
+~ sun-driven event -- on -- visible surface | event -- on -- visible surface | event -- on -- surface
+~ jet -- result in -- shallow scenario | jet -- result in -- scenario
+~ thunderstorm -- on -- visible surface
+~ thunderstorm -- be -- sun-driven event
+
+== S083 1155788319
+- Roll the pieces of newspaper or tissue paper into a tube and secure with a piece of tape.
+~ piece -- of -- newspaper
+~ piece -- of -- tissue paper
+~ piece -- of -- tape
+
+== S084 5860953436
+In addition to cost, though, reliability and scalability are big issues.
++ reliability -- be -- big issue | reliability -- be -- issue
++ scalability -- be -- big issue | scalability -- be -- issue
+
+== S085 2843447389
+In this course you'll learn goal-focused intervals and over 50 dynamic exercises and drills to create extensive and intensive training formats.
+
+== S086 7222121722
+Hardin was born June 2, 1831 to John Larue Helm and Lucinda Barbour Hardin in Bardstown, Kentucky.
++ Hardin -- be born -- 1831-06-02
++ Hardin -- be born in -- Bardstown | Hardin -- be born in -- Bardstown, Kentucky | Hardin -- be born in -- Bardstown Kentucky
++ Hardin -- be born to -- John Larue Helm
++ Hardin -- be born to -- Lucinda Barbour Hardin
+~ Bardstown -- in -- Kentucky
+~ Hardin -- be born in -- Kentucky
+
+== S087 6331809939
+As you read these examples from my files, slightly modified, think about whether you would use parentheses or another kind of punctuation to set off the information.
+~ example -- from -- file
+~ kind -- of -- punctuation | other kind -- of -- punctuation
+
+== S088 9321302864
+The margin of error associated with this temperature is ±0.13°F (0.07°C).
+~ margin -- be -- 0.13
+~ margin -- of -- error
+~ margin -- be associated with -- temperature | error -- be associated with -- temperature
+~ margin -- be -- ±0.13°f
+~ ±0.13°f -- be -- 0.07°c
+
+== S089 6947243592
+the ollowing words: "Same Sign, Add and keep, Different
+
+== S090 7035482955
+More sensitive than an X-ray, an MRI can detect changes in the bone that may indicate a fracture.
++ MRI -- can detect -- change
++ change -- may indicate -- fracture
+~ change -- in -- bone
+~ MRI -- can detect in -- bone
+~ MRI -- be sensitive than -- X-ray
+
+== S091 10791687060
+Computer graphics make the site easier to understand by presenting archaeological findings in an easily comprehensible, but historically accurate format.
++ computer graphics -- make -- site | computer graphic -- make -- site
+~ computer graphics -- make by present -- archaeological finding | computer graphic -- make by present -- archaeological finding
+~ computer graphics -- present in -- accurate format | computer graphic -- present in -- format
+
+== S092 1855462577
+So, they don’t escape the cats when exposed to cat odour later on,” said lead researcher Vera Voznesenskaya.
+~ Vera Voznesenskaya -- be -- lead researcher | Vera Voznesenskaya -- be -- researcher
+
+== S093 7400201826
+- No real connection to Indigenous culture/ loss of cultural identity.
+~ real connection -- to -- Indigenous culture | connection -- to -- Indigenous culture | connection -- to -- culture
+~ loss -- of -- cultural identity
+
+== S094 2112985763
+Phrasal verb dictionaries typically try to be comprehensive, and this results in a very large number of phrasal verbs being listed, which does not help practitioners in selecting the most important ones to teach or test.
+~ large number -- of -- phrasal verb | number -- of -- phrasal verb
+
+== S095 4071863694
+This could have potentially affected 25,000 acres between the two counties it was presented in.
+~ acre -- between -- county
+
+== S096 7740159861
+The discovery eventually came to be published in the Neotropical Biodiversity Journal in August of 2015, an achievement which still stands as a source of great pride for the Mashpi family.
++ discovery -- be published in -- Neotropical Biodiversity Journal
++ achievement -- stand as -- source | discovery -- stand as -- source
+~ discovery -- be published in -- 2015-08
+~ source -- of -- great pride | source -- of -- pride
+~ great pride -- for -- Mashpi family | pride -- for -- Mashpi family
+
+== S097 5159516376
+Repentance means turning from sin to the finished work of Christ by faith.
++ repentance -- mean turn from -- sin
+~ repentance -- mean -- turning
+~ finished work -- of -- Christ | work -- of -- Christ
+~ repentance -- mean turn to -- finished work | repentance -- mean turn to -- work
+
+== S098 1537115557
+This effort uses a systems approach across a broad array of spatial scales, timescales, and scientific disciplines.
++ effort -- use -- systems approach | effort -- use -- approach | effort -- use -- system approach
+~ broad array -- of -- spatial scale | array -- of -- spatial scale
+~ broad array -- of -- timescale | array -- of -- timescale
+~ broad array -- of -- scientific discipline | array -- of -- scientific discipline
+~ systems approach -- across -- spatial scale
+~ effort -- use across -- scientific discipline
+~ systems approach -- across -- timescale
+~ effort -- use across -- spatial scale
+~ systems approach -- across -- scientific discipline
+~ effort -- use across -- timescale
+
+== S099 3343652097
+In terms of expenditure, the direct economic impact of these diseases is high.
+~ direct economic impact -- of -- disease | economic impact -- of -- disease | impact -- of -- disease
+
+== S100 1898025192
+It has been stated that upwards of 70-80% of the US population has food intolerance.
++ US population -- have -- food intolerance | population -- have -- food intolerance | US population -- have -- intolerance
+
+== S101 9014942295
+Data on tobacco sales were first available at the end of the last century, and estimates of the consumption of tobacco by men and women have been made since 1905.
+~ data -- on -- tobacco sale
+~ consumption -- of -- tobacco
+~ estimate -- of -- consumption
+~ consumption -- by -- man
+~ consumption -- by -- woman
+~ estimate -- be made since -- 1905
+~ data -- be available at -- end
+
+== S102 3994882213
+O. macropus grows to 15 cm in mantle length with the long arms exceeding 1 m.
+~ O. macropus -- grow to -- 15
+~ long arm -- exceed -- 1
+
+== S103 9423024773
+Exif was prepared by the Technical Standardization Committee on AV & IT Storage Systems and Equipment and is Published by the Japan Electronics and Information Technology Industries Association (JEITA ).
++ Exif -- be prepared by -- Technical Standardization Committee | Exif -- be prepared by -- Technical Standardization Committee on AV
++ Exif -- be published by -- Japan Electronics and Information Technology Industries Association | Exif -- be published by -- Japan Electronics
+~ Technical Standardization Committee -- on -- AV & IT Storage Systems
+~ Technical Standardization Committee -- on -- Equipment
+
+== S104 3057679267
+- Impassionate about the job
+
+== S105 1945102255
+Therefore one could carry more cows on the same land and wean heavier calves with a smaller amount of feed to the calves.
+~ cow -- on -- land | more cow -- on -- same land | cow -- on -- same land
+~ smaller amount -- of -- feed | small amount -- of -- feed | amount -- of -- feed
+~ feed -- to -- calves
+
+== S106 5109072833
+But what’s the story behind this trend?
+~ story -- behind -- trend
+
+== S107 10018458285
+This data suggests people can have asymptomatic infections even after being vaccinated.
++ person -- can have -- asymptomatic infection | person -- can have -- infection
+
+== S108 7586318234
+BPoD is also available in Catalan at www.bpod.cat with translations by the University of Valencia.
++ BPoD -- be available in -- Catalan
+~ BPoD -- be available at -- www.bpod.cat
+~ translation -- by -- University of Valencia | translation -- by -- University
+~ BPoD -- be available with -- translation
+~ University -- of -- Valencia
+~ www.bpod.cat -- with -- translation
+
+== S109 5158716090
+First of all, this is a woven pattern.
+
+== S110 4835138291
+Point forming the W side of the entrance to Alice Creek in Port Lockroy, lying on the W side of Wiencke Island, in the Palmer Archipelago.
+~ point -- form -- W side | point -- form -- side
+~ W side -- of -- entrance | side -- of -- entrance
+~ entrance -- to -- Alice Creek
+~ Alice Creek -- in -- Port Lockroy
+~ W side -- of -- Wiencke Island | side -- of -- Wiencke Island
+~ Wiencke Island -- in -- Palmer Archipelago
+~ point -- lie on -- W side | point -- lie on -- side
+
+== S111 5580804359
+Alexander Turnbull Library, Masterton Historical Society Collection
+
+== S112 3035834678
+The leader of this group, Richard D.
+~ Richard D -- be -- leader | Richard D. -- be -- leader
+~ leader -- of -- group
+
+== S113 7320746431
+But the eyes still feel dry.
+
+== S114 3095446737
+He later sued for the loss of his property and received $19,605 as compensation.
+~ loss -- of -- property
+
+== S115 7365765621
+Protection of civilians in armed conflict
+~ protection -- of -- civilian
+~ civilian -- in -- armed conflict | civilian -- in -- conflict
+~ protection -- in -- armed conflict | protection -- in -- conflict
+
+== S116 8137761577
+- slide 3 of 4
+
+== S117 8484196768
+From early afternoon until about 15:30 they move from the eastern basin to the western end of the lake.
+~ western end -- of -- lake | end -- of -- lake
+
+== S118 3862011218
+”One of the major tasks now is to explore whether astrocytes are also converted to neurons in the human brain following damage or disease.
++ astrocyte -- be converted to -- neuron
+~ neuron -- in -- human brain | neuron -- in -- brain
+~ astrocyte -- be converted in -- human brain | astrocyte -- be converted in -- brain
+~ astrocyte -- be converted follow -- damage
+~ astrocyte -- be converted follow -- disease
+
+== S119 9064528658
+The system of assigned service was replaced by chain gangs in 1826.
++ system -- be replaced by -- chain gang
+~ system -- of -- assigned service | system -- of -- service
+~ system -- be replaced in -- 1826
+
+== S120 3108850065
+Diet: seeds, nuts, berries, insects, underground fungi
+~ diet -- be -- seed
+~ diet -- be -- nut
+~ diet -- be -- berry
+~ diet -- be -- insect
+~ diet -- be -- underground fungus | diet -- be -- underground fungi
+
+== S121 5295638781
+Salts Mill was designed as a ‘vertical mill’ – able to take in raw materials, scour and wash, comb, draw, spin and weave, design and finish these materials into high quality cloth.
++ Salts Mill -- be designed as -- vertical mill | Salts Mill -- be designed as -- ‘vertical mill | Salts Mill -- be designed as -- mill
+~ vertical mill -- take in -- raw material | Salts Mill -- take in -- raw material
+~ material -- into -- high quality cloth
+
+== S122 3435087867
+This will enable him or her gather the raw materials that make up the news.
++ raw material -- make up -- news | material -- make up -- news
+
+== S123 1787105411
+To detect a bed bug infestation, try using double sided carpet tape around the edges and posts of the bed.
+~ edge -- of -- bed
+~ post -- of -- bed
+~ carpet tape -- around -- edge
+
+== S124 1238582346
+"Like many such direct actions, it was both practical and improbable.
+
+== S125 4395820825
+The depression was over and prosperity had returned.
+
+== S126 7840278267
+- Why was it called Debit and Credit?
+
+== S127 7679185908
+It is 183 kilometres (114 mi) long at longest, 83 kilometres (52 mi) wide at widest, has 1,000 kilometres (620 mi) of coastline, more than 200 beaches, and is very mountainous, with Monte Cinto as the highest peak at 2,706 metres (8,878 ft) and around 120 other summits of more than 2,000 metres (6,600 ft).
+~ Monte Cinto -- be -- highest peak | Monte Cinto -- as -- highest peak | Monte Cinto -- as -- peak
+
+== S128 5899573055
+Each of these studies can be made by creating grids of values that can be imported into a spreadsheet and
++ grid -- can be imported into -- spreadsheet | value -- can be imported into -- spreadsheet
+~ grid -- of -- value
+~ study -- can be made by create -- grid
+
+== S129 4527558654
+This class will start by describing the process of using CAD software, from concept to printing, as well as how it has been used in many of Vivian Beer's own past projects.
+~ class -- will start by describe -- process
+~ process -- of use -- CAD software
+~ own past project -- 's -- Vivian Beer | past project -- 's -- Vivian Beer | project -- 's -- Vivian Beer
+
+== S130 5853517093
+- Implementing Plans with Derrel Martin, UNL Extension Irrigation Specialist (17 minutes).
++ Derrel Martin -- be -- UNL Extension Irrigation Specialist | Derrel Martin -- be -- Irrigation Specialist | Derrel Martin -- be -- Specialist
+~ plan -- with -- Derrel Martin
+
+== S131 1252374641
+During the process of churning, the mount Meru started sinking.
+~ process -- of -- churning
+~ Meru -- be -- mount
+
+== S132 6222897147
+Woodworking has undergone a significant transformation over the years thanks to CNC technology.
++ woodworking -- undergo -- significant transformation | woodworking -- undergo -- transformation
+~ woodworking -- undergo thanks to -- CNC technology | woodworking -- undergo thanks to -- technology
+~ woodworking -- undergo over -- year
+~ significant transformation -- over -- year
+
+== S133 2647217637
+The research suggests that the way individuals view time can determine economic success and spending habits.
++ individual -- view -- time
++ way -- can determine -- economic success | way -- can determine -- success
++ way -- can determine -- spending habit | way -- can determine -- habit
+
+== S134 8954089696
+To learn more about the Nokota Horse and its history, visit NokotaHorse.org.
+
+== S135 6109652180
+For purposes of this book, a “secure program” is a program that sits on a security boundary, taking input from a source that does not have the same access rights as the program.
++ secure program -- be -- program | “secure program -- be -- program | “secure program” -- be -- program
++ program -- sit on -- security boundary | program -- sit on -- boundary
++ program -- take -- input
++ source -- not have -- same access right | source -- not have -- access right | source -- not have -- right
+~ input -- from -- source
+~ program -- take from -- source
+~ purpose -- of -- book
+
+== S136 9626338188
+While funding for projects is easier to come by, some foundations are not as willing to invest in operating costs and infrastructure development.
++ foundation -- not be willing to invest in -- operating cost | foundation -- not be willing to invest in -- cost
++ foundation -- not be willing to invest in -- infrastructure development | foundation -- not be willing to invest in -- development
+~ funding -- for -- project
+
+== S137 10672659370
+Together, these represent much-needed reforms to regulation in the country: their actual effectiveness depends on the design, and willingness among industries, regulators and the public to engage with their implementation.
++ actual effectiveness -- depend on -- design | effectiveness -- depend on -- design
++ actual effectiveness -- depend on -- willingness | effectiveness -- depend on -- willingness
+~ much-needed reform -- to -- regulation | reform -- to -- regulation
+~ willingness -- among -- industry
+~ willingness -- among -- regulator
+~ willingness -- among -- public
+~ regulation -- in -- country
+
+== S138 2391678937
+In this paper, the authors have developed a queuing model for the ATM networks in which three types of traffic e.g. voice, data, and video are considered.
++ author -- develop -- queuing model | author -- develop -- model
+~ queuing model -- for -- ATM network | model -- for -- ATM network
+~ author -- develop for -- ATM network
+~ author -- develop in -- paper
+~ type -- of -- traffic
+~ voice -- be -- traffic
+~ data -- be -- traffic
+~ video -- be -- traffic
+
+== S139 6896555315
+Instructors may choose to use the interactive version in class before detailing the protocol for DNA extraction.
++ instructor -- may choose to use -- interactive version | instructor -- may choose to use -- version
+~ interactive version -- in -- class | instructor -- may choose to use in -- class
+~ protocol -- for -- DNA extraction
+~ instructor -- may choose to use before detail -- protocol
+
+== S140 2146666501
+By way of some explanation Jordan Noone, USC Viterbi alumni, former lead of the USC Rocket Propulsion Lab, and CTO and co-founder of 3D printing-powered space exploration technology startup Relativity Space, says, “Traditional manufacturing relies on fixed tooling – think of casting molds or forging equipment.
++ Jordan Noone -- be -- former lead | Jordan Noone -- be -- lead
++ Jordan Noone -- be -- CTO
++ Jordan Noone -- be -- co-founder
++ traditional manufacturing -- rely on -- fixed tooling | manufacturing -- rely on -- fixed tooling | traditional manufacturing -- rely on -- tooling | manufacturing -- rely on -- tooling
+~ Jordan Noone -- be -- USC Viterbi alumni | Jordan Noone -- be -- alumni | Jordan Noone -- be -- USC Viterbi
+~ former lead -- of -- USC Rocket Propulsion Lab | lead -- of -- USC Rocket Propulsion Lab
+~ co-founder -- of -- Relativity Space | CTO -- of -- Relativity Space
+~ Relativity Space -- be -- 3d printing-powered space exploration technology startup
+
+== S141 4925344809
+A predominant religion in Shanghai is Mahayana Buddhism, and Taoism is also followed by many Shanghai residents.
++ predominant religion -- be -- Mahayana Buddhism | religion -- be -- Mahayana Buddhism | religion -- be -- Buddhism
++ Taoism -- be followed by -- Shanghai resident | Taoism -- be followed by -- resident
+~ predominant religion -- in -- Shanghai | religion -- in -- Shanghai
+
+== S142 9922595313
+This study increases our integrated understanding of sRNA evolution and its potential link to genomic architecture (e.g., sRNA derivation from genome and sRNA-mediated genomic events) and organismal complexity (e.g., association between different sRNA expression and their functionality).
++ study -- increase -- integrated understanding | study -- increase -- understanding
+~ integrated understanding -- of -- sRNA evolution | understanding -- of -- sRNA evolution
+~ potential link -- to -- genomic architecture | link -- to -- genomic architecture
+~ potential link -- to -- organismal complexity | link -- to -- organismal complexity
+~ integrated understanding -- of -- potential link | understanding -- of -- potential link
+~ sRNA derivation -- from -- genome
+~ association -- between -- sRNA expression | association -- between -- different sRNA expression
+
+== S143 3898846433
+He is a part-time doctor, medical writer, and novelist.
+
+== S144 2295236499
+Read bilingual books written in English and your native language.
++ bilingual book -- be written in -- English | book -- be written in -- English
+~ bilingual book -- be written in -- native language | bilingual book -- be written in -- language
+
+== S145 6632900577
+He was renowned for morphing his cool jazz into fusion and
+~ cool jazz -- into -- fusion | jazz -- into -- fusion
+
+== S146 7721090689
+With 2016 as the hottest year on record, vulnerable populations, such as youth and the elderly, are at greater risk of illness or death due to extreme heat.
++ vulnerable population -- such as -- youth | population -- such as -- youth
++ vulnerable population -- such as -- elderly | population -- such as -- elderly | vulnerable population -- such as -- the elderly
++ vulnerable population -- be at -- greater risk | vulnerable population -- be at -- risk | population -- be at -- greater risk | population -- be at -- risk | vulnerable population -- be at -- great risk
+~ greater risk -- of -- illness | risk -- of -- illness | great risk -- of -- illness
+~ greater risk -- of -- death | risk -- of -- death | great risk -- of -- death
+~ death -- due to -- extreme heat
+~ illness -- due to -- extreme heat
+
+== S147 6927668942
+This self-medication can, unfortunately, escalate into dependency, underscoring the critical need for early diagnosis and appropriate treatment strategies for ADHD to prevent this risky pathway to substance abuse.
++ self-medication -- can escalate into -- dependency
++ self-medication -- underscore -- critical need | self-medication -- underscore -- need | dependency -- underscore -- critical need
+~ critical need -- for -- early diagnosis | critical need -- for -- diagnosis | need -- for -- diagnosis | need -- for -- early diagnosis
+~ critical need -- for -- appropriate treatment strategy | critical need -- for -- treatment strategy | need -- for -- appropriate treatment strategy
+~ appropriate treatment strategy -- for -- ADHD | treatment strategy -- for -- ADHD
+~ risky pathway -- to -- substance abuse | pathway -- to -- substance abuse
+
+== S148 9125929594
+Temptations to majoritarian democracy will crop up periodically.
+~ temptation -- to -- majoritarian democracy | temptation -- to -- democracy
+
+== S149 600395341
+This kind of map has certain advantages for navigation (I don’t want to go into those details here) but it has a huge problem: the nearer you get to the poles, the more the areas are stretched As a result, land areas near the poles appear much larger than land areas near the equator.
++ kind -- have -- certain advantage | kind -- have -- advantage | map -- have -- certain advantage | map -- have -- advantage
+~ certain advantage -- for -- navigation | advantage -- for -- navigation
+~ kind -- of -- map
+~ land area -- near -- pole
+~ land area -- near -- equator
+~ map -- have for -- navigation

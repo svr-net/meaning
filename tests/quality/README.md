@@ -20,20 +20,22 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     over facts read.
   - A required fact is found when a fact read joins the names of one of its forms. Recall is required facts found over
     required facts.
-- **`fineweb.txt`, the development set:** 379 sentences of FineWeb-Edu.
+- **`fineweb.txt`, the development set:** 479 sentences of FineWeb-Edu.
   - P blocks: a random sample of the facts release 4.6.0 read from the first 10 GiB, one sentence each.
   - R blocks: random sentences of random documents.
   - H blocks: the held-out set of releases 4.7.0 to 5.3.0, moved here when release 6.0.0's reader was written with it.
+  - N blocks: the held-out set of releases 6.0.0 and 6.1.0, moved here when its sentences were looked at while release 6.2.0
+    was measured.
   - The readers were changed while looking at this set. The gold of its P and R blocks lists only facts of the relations of
     the reader before 5.0, so the precision measured on it counts every other fact read as wrong, right or not: it
     understates the reader, and is kept as a floor that no release may fall below.
-- **`heldout.txt`, the held-out set:** 100 sentences of FineWeb-Edu, drawn for release 6.0.0.
-  - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 52 of them state a fact
-    between two names (101 required facts); the others state none that a reader must find.
+- **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, drawn for release 6.2.0.
+  - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact
+    between two names that a reader must find (150 required facts); the others state none.
   - Its required facts (`+`) were annotated before any reader was run on its sentences: recall on it is the number to trust.
-  - Its acceptable facts (`~`) were added by judging, one by one and without seeing which reader gave each, the 270 facts
-    that no line listed and that release 5.3.0's reader or release 6.0.0's read: the 143 the sentence states are listed, the
-    other 127 are not. So its precision is that judgment, and a later release's new facts count as wrong until judged.
+  - Its acceptable facts (`~`) were added by judging, one by one and without seeing which reader gave each, the 210 facts
+    that no line listed and that release 6.1.0's reader or release 6.2.0's read: the 48 the sentence states are listed, the
+    other 162 are not. So its precision is that judgment, and a later release's new facts count as wrong until judged.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
 - **`checks.txt`, constructed checks:** short texts and the commands run on them (`facts`, `ask`, `path`, `findings`), with
@@ -64,5 +66,6 @@ required.
 The sentences are quoted from FineWeb-Edu (HuggingFaceFW/fineweb-edu, sample-10BT), released under the Open Data Commons
 Attribution License (ODC-By) 1.0 and subject to Common Crawl's terms of use. The number after each id locates the sentence:
 - in `fineweb.txt`, its byte offset in the text of the first 10 GiB of sample-10BT (its rows' texts, each after a blank line);
-  an H block's is the byte offset of its document's line in the JSON lines of the first 225,303 documents;
+  an H block's is the byte offset of its document's line in the JSON lines of the first 225,303 documents, an N block's
+  the byte offset of its document's line in the JSON lines of the first 10 GiB;
 - in `heldout.txt`, the byte offset of its document's line in the JSON lines of the first 10 GiB.

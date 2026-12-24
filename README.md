@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.1 MB, 1/5.2 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.2 MB, 1/5.0 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.1.0, program format 5, built with Conforma 3.2.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.2.0, program format 5, built with Conforma 3.3.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -166,16 +166,16 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.1.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.2.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
-| Text | Read and written | Peak memory | Program bytes | Of the text | The same with its space | Facts kept | Names | Let go |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 16.8 s | 603 MiB | 418,805 | 1/4.8 | 4,029,325 | 37,752 | 24,227 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 102.1 s | 647 MiB | 2,054,601 | 1/5.2 | 17,786,481 | 200,568 | 102,835 | 0 |
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 19.4 s | 605 MiB | 437,361 | 1/4.6 | 38,994 | 24,775 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 102.5 s | 763 MiB | 2,156,143 | 1/5.0 | 207,767 | 105,735 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.3 to 0.8 s
-and 94 to 118 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
-does to a question was measured with it, on the same program and on one of 1,800,156 facts read by 5.3.0's reader from
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.4 to 0.8 s
+and 94 to 121 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
+does to a question was measured with it, on the program it read from the same 10.7 MB and on one of 1,800,156 facts read by 5.3.0's reader from
 99,291,292 bytes (131,142,370 bytes with its space, 16,619,508 without):
 
 | Program | With the space stored | Without |
@@ -190,11 +190,11 @@ does to a question was measured with it, on the same program and on one of 1,800
   the first took 0.08 to 0.22 s with and 0.09 to 0.58 s without.
 - **The answers are the same:** `ask` of eight names with no limit, `path`, `impact` and `findings` gave the same lines as
   a build of the same reader that stored the space, on a file it wrote; `ask` lists some in another order.
-- **Speed:** 105 to 120 KB/s on the 4 processors (6.0.0 read 60 KB/s, into the same program byte for byte). At that rate
+- **Speed:** about 105 KB/s on the 4 processors (6.0.0 read 60 KB/s). At that rate
   50 GB would take five to six days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 39.1 s at 537 MiB.
+  Node.js) read 1,000,000 bytes in 37.5 s at 525 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
-  reading it alone takes 8 s and 603 MiB.
+  reading it alone takes 8 s and 605 MiB.
 
 Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
 processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of
@@ -533,11 +533,32 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 23 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 36 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 6.0.0 reads by link grammar. Both readers below read the same two sets, as they stand in this release, and were
+Releases 6.2.0 and 6.1.0 on the same two sets, as they stand in this release, scored the same way:
+
+| Set | Sentences | Precision 6.2.0 | Precision 6.1.0 | Recall 6.2.0 | Recall 6.1.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 67.4% (269 of 399) | 64.8% (258 of 398) | 60.7% (91 of 150) | 60.0% (90 of 150) |
+| Development | 479 | 37.3% (633 of 1,697) | 35.0% (554 of 1,585) | 78.5% (366 of 466) | 67.8% (316 of 466) |
+
+- **Held out:** a new set, drawn at random and annotated before either reader saw it. On it the two releases find about as
+  much: 91 and 90 of the 150 facts required, and one fact read in three is wrong. What 6.2.0 adds shows on the development
+  set, whose sentences it was written with.
+- **The set before it** (100 sentences, now in the development set) had been looked at while 6.2.0 was measured. On it
+  6.2.0 read 64.5% (147 of 228) and 45.5% (46 of 101), and 6.1.0 67.5% and 42.6%: 6.2.0 finds three facts more, and
+  reads more wrong ones in three long sentences (N022, N035 and N079) that it now links otherwise.
+- **What 6.2.0 reads that 6.1.0 did not:** lists that end in "etc.", are numbered, or follow a comma after a name; "such as"
+  after the plural right before it; a lifetime in brackets after a name; names with "of" or "for" kept whole; sciences and
+  other nouns that take no article; the verb after a preposition ("used for making cheese"); and what an opening participle
+  is about ("Built in 1889, the Eiffel Tower ...").
+- **What is missed:** sentences that are not grammatical, brackets inside lists, an acronym in brackets after the name it
+  shortens, and what no linkage of a sentence says for sure: of several readings that cost the same, only the facts all of
+  them agree on are kept.
+
+Release 6.0.0 reads by link grammar. Both readers below read the same two sets, as they stood in that release, and were
 scored the same way:
 
 | Set | Sentences | Precision 6.0.0 | The rules of 5.3.0 | Recall 6.0.0 | The rules of 5.3.0 |
@@ -555,9 +576,6 @@ scored the same way:
   knowing which reader gave them; 143 are stated and were added as acceptable, 127 are not.
 - **Development:** its gold lists only some of what a sentence states, so every other fact read counts as wrong. Its
   recall is what the sentences the reader was written with give, not what others will.
-- **What is missed:** sentences that are not grammatical, parentheses inside lists, adverbs inside names, lists that end in
-  "etc.", and what no linkage of a sentence says for sure: of several readings that cost the same, only the facts all of
-  them agree on are kept.
 
 | Set | Sentences | Precision 4.6.0 | Precision 4.7.0 | Recall 4.6.0 | Recall 4.7.0 |
 |---|---:|---:|---:|---:|---:|
