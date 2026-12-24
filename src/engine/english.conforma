@@ -231,6 +231,12 @@ def does_it_itself(base: String) -> Bool {
   return list.contains(["use", "need", "take", "spend", "promise", "have", "employ"], base);
 }
 
+// Whether a verb says what its first object is, by its second: "elected Anna president", "call the lion a king".
+def is_naming(base: String) -> Bool {
+  return list.contains(["elect", "name", "appoint", "call", "consider", "declare", "crown", "dub", "label", "term", "proclaim",
+    "deem", "designate", "nominate", "christen"], base);
+}
+
 def is_modal(w: String) -> Bool {
   return list.contains(["can", "could", "may", "might", "must", "shall", "should", "will", "would"], w);
 }
@@ -336,16 +342,4 @@ def whole_of(w: String) -> Int {
     v = v * 10 + int(b) - 48;
   }
   return v;
-}
-
-// Whether a preposition says how what is done goes on: whence and whereto, when, with what, by whom.
-def is_of_doing(w: String) -> Bool {
-  return list.contains(["to", "into", "onto", "toward", "towards", "from", "at", "with", "by", "during", "after", "before", "until",
-                        "since"], w);
-}
-
-// Whether a noun is a stretch of time or a way of doing: after a preposition it says when or how something is done.
-def is_time_or_way(w: String) -> Bool {
-  return list.contains(["time", "second", "minute", "hour", "day", "night", "morning", "afternoon", "evening", "week", "weekend", "month",
-                        "season", "spring", "summer", "autumn", "winter", "year", "decade", "century", "way", "manner", "order"], w);
 }

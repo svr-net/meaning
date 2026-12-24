@@ -34,9 +34,23 @@ ok reader: a list after a colon says the sorts of the noun before it, one noun d
 ok reader: what someone is bidden to do is said of them
 ok reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it
 ok reader: a preposition right after a noun is the noun's, and a clause after "that" is of the nearest noun
-ok reader: where something goes to, when and in what way it is done stay with the verb
+ok reader: a preposition that one linkage joins to the verb and to the noun before it is said of both
 ok reader: "was" before an "-ing" is its verb's
 ok reader: a noun before a noun is no clause without "that"; a species' name
+ok reader: a word the dictionary does not list is a noun where it is linked as one; a list of sorts is of the many, not of the one
+ok reader: of readings that cost the same the one whose links are the shortest: each preposition with the nearest word
+ok reader: quotation marks join nothing and an apostrophe stays
+ok reader: what brackets hold is read by itself, a name in them is what the name before it is, and a place to look up none
+ok reader: what brackets hold is placed where it is written
+ok reader: what a noun is to do; "first" is a part of the name
+ok reader: "nor" denies each, what one is elected, and what is compared
+ok reader: "it was", "what" and "there are" stand for what they are said to be
+ok reader: "as well as" and "and" between proper names make a list
+ok reader: what an "-ing" after a comma says goes back up to the clause, out of one that hangs from a noun
+ok reader: up to "it", which names nothing; what was done to a noun stays with it
+ok reader: "using" says how something is done
+ok reader: what stands between two dashes is a level of its own
+ok reader: an item of a list is a sentence of its own
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's

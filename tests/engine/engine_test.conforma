@@ -294,15 +294,75 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains(ash, "ash | M J | in | Mongolia*") && !contains(ash, "layer | M J | in | Mongolia*") &&
         contains(ash, "exercise | B O | cause | rapid breathing") && !contains(ash, "week | B O | cause | rapid breathing"), str(ash));
   let visits = try read_lines(g, "The nurse keeps a record of visits after lunch. The company moved the head of the office to Berlin. The museum shows a set of drawings in this way.");
-  check("reader: where something goes to, when and in what way it is done stay with the verb",
-        !contains(visits, "visit | M J | after | lunch") && !contains(visits, "office | M J | to | Berlin*") &&
-        !contains(visits, "drawing | M J | in | way") && contains(visits, "record | M J | of | visit"), str(visits));
+  check("reader: a preposition that one linkage joins to the verb and to the noun before it is said of both",
+        contains(visits, "nurse | S MV J | keep after | lunch") && contains(visits, "visit | M J | after | lunch") &&
+        contains(visits, "company | S MV J | move to | Berlin*") && contains(visits, "museum | S MV J | show in | way") &&
+        contains(visits, "record | M J | of | visit") && !contains(visits, "record | M J | after | lunch"), str(visits));
   let homes = try read_lines(g, "California was constructing only about 100,000 new homes per year.");
   check("reader: \"was\" before an \"-ing\" is its verb's", contains(homes, "California* | S P O | construct | new home"), str(homes));
   let job = try read_lines(g, "A clear job analysis is important for the company. The wolf (Canis lupus) lives in packs.");
   check("reader: a noun before a noun is no clause without \"that\"; a species' name",
         contains(job, "clear job analysis | S P MV J | be important for | company") &&
-        contains(job, "Canis lupus* | MX | be | wolf"), str(job));
+        contains(job, "wolf | MX | be | Canis lupus"), str(job));
+  let unlisted = try read_lines(g, "The dog has lupus. They study the major religions of the world, including Islam and Buddhism.");
+  check("reader: a word the dictionary does not list is a noun where it is linked as one; a list of sorts is of the many, not of the one",
+        contains(unlisted, "dog | S O | have | lupus") && contains(unlisted, "major religion | MX J | include | Islam*") &&
+        contains(unlisted, "major religion | MX J | include | Buddhism*") && !contains(unlisted, "world | MX J | include | Islam*"),
+        str(unlisted));
+  let near = try read_lines(g, "The dog chased a cat in the park on a hill. The house is near the bridge over the river of the town.");
+  check("reader: of readings that cost the same the one whose links are the shortest: each preposition with the nearest word",
+        contains(near, "park | M J | on | hill") && !contains(near, "cat | M J | on | hill") &&
+        contains(near, "bridge | M J | over | river") && contains(near, "river | M J | of | town") &&
+        !contains(near, "bridge | M J | of | town"), str(near));
+  let quoted = try read_lines(g, "The “Treaty of Paris” ended the war. He visited the \"old town\" of Lagos. The dog's owner likes the dogs' food.");
+  check("reader: quotation marks join nothing and an apostrophe stays", contains(quoted, "Treaty of Paris* | S O | end | war") &&
+        contains(quoted, "old town | M J | of | Lagos*") && contains(quoted, "owner | YS | 's | dog") && contains(quoted, "owner | S O | like | food"),
+        str(quoted));
+  let bracket = try read_lines(g, "Iodine prevents goitre (thyroid enlargement). The museum (the building was once a bank) displays coins. Homer (Odyssey 9.1) praised wine.");
+  check("reader: what brackets hold is read by itself, a name in them is what the name before it is, and a place to look up none",
+        contains(bracket, "goitre | MX | be | thyroid enlargement") && contains(bracket, "iodine | S O | prevent | goitre") &&
+        contains(bracket, "building | S O | be | bank") && contains(bracket, "museum | S O | display | coin") &&
+        contains(bracket, "Homer* | S O | praise | wine") && len(bracket) == 5, str(bracket));
+  let placed = try read_facts(g, "Iodine helps. The museum (the building was once a bank) displays coins.");
+  var places: List<Int> = [];
+  for r in placed {
+    places.append(int(r.at));
+  }
+  sort(inout places);
+  check("reader: what brackets hold is placed where it is written", places == [14, 26], str(places));
+  let plan = try read_lines(g, "The company made an effort to reform customs. Darwin published the first theory of evolution.");
+  check("reader: what a noun is to do; \"first\" is a part of the name", contains(plan, "effort | TO O | to reform | custom") &&
+        contains(plan, "first theory | M J | of | evolution"), str(plan));
+  let nor = try read_lines(g, "Neither Anna nor Peter likes fish. The committee elected Anna president. Mount Everest is taller than K2.");
+  check("reader: \"nor\" denies each, what one is elected, and what is compared", contains(nor, "Anna* | S O | not like | fish") &&
+        contains(nor, "Peter* | S O | not like | fish") && contains(nor, "Anna* | O O | be elected | president") &&
+        contains(nor, "Mount Everest* | S P MV J | be taller than | K2*"), str(nor));
+  let cleft = try read_lines(g, "It was Fleming who discovered penicillin. What the company sells is furniture. In Finland there are many lakes.");
+  check("reader: \"it was\", \"what\" and \"there are\" stand for what they are said to be", contains(cleft, "Fleming* | B O | discover | penicillin") &&
+        contains(cleft, "company | S B | sell | furniture") && contains(cleft, "lake | SI PF J | be in | Finland*"), str(cleft));
+  let both = try read_lines(g, "Bees as well as butterflies pollinate flowers. Maria visited Rome and Paris.");
+  check("reader: \"as well as\" and \"and\" between proper names make a list", contains(both, "bee | S O | pollinate | flower") &&
+        contains(both, "butterfly | S O | pollinate | flower") && contains(both, "Maria* | S O | visit | Rome*") &&
+        contains(both, "Maria* | S O | visit | Paris*"), str(both));
+  let upward = try read_lines(g, "Music can change the nature of routine tasks, facilitating new connections. Governments can influence growth through policies that help people exercise their rights, thus expanding the choices.");
+  check("reader: what an \"-ing\" after a comma says goes back up to the clause, out of one that hangs from a noun",
+        contains(upward, "music | MV O | facilitate | new connection") &&
+        !contains(upward, "routine task | MX O | facilitate | new connection") &&
+        contains(upward, "government | MV O | expand | choice") && !contains(upward, "person | MV O | expand | choice"), str(upward));
+  let nobody = try read_lines(g, "It swallows other storms that wander too close, adding their energy to its own. The town, built by Romans, is old.");
+  check("reader: up to \"it\", which names nothing; what was done to a noun stays with it",
+        !contains(nobody, "storm | MV O | add | energy") && !contains(nobody, "other storm | MV O | add | energy") &&
+        contains(nobody, "town | MX MV J | be built by | Romans*"), str(nobody));
+  let bricks = try read_lines(g, "The wall was built using bricks. The city may show the radius using cheap materials.");
+  check("reader: \"using\" says how something is done", contains(bricks, "wall | S P MV O | be built using | brick") &&
+        contains(bricks, "city | S I MV O | may may show using | cheap material") &&
+        !contains(bricks, "radius | M O | use | cheap material"), str(bricks));
+  let dashes = try read_lines(g, "Mayim Hayyim—living waters—is an old association. The company owes one of its successes - a tax on drinking water - to Kromko.");
+  check("reader: what stands between two dashes is a level of its own", contains(dashes, "Mayim Hayyim* | S O | be | old association") &&
+        contains(dashes, "company | S MV J | owe to | Kromko*") && !contains(dashes, "drinking water | M J | to | Kromko*"), str(dashes));
+  let items = try read_lines(g, "Check the blade. - The guard holds the sword. • The room has a wall.");
+  check("reader: an item of a list is a sentence of its own", contains(items, "guard | S O | hold | sword") &&
+        contains(items, "room | S O | have | wall"), str(items));
   let at = try read_facts(g, "A dog is a mammal. A poodle is a dog.");
   var offsets: List<Int> = [];
   for r in at {

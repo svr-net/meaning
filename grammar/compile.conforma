@@ -150,6 +150,14 @@ def amended(dict: String) -> Result<String, String> {
   s = try written(s, "  or ((Xd- & TY- & Xc+) or TY-)", "  or ((Xd- & TY- & {Xc+}) or TY-)", 1);
   // A question that begins with a name has a comma after the name: "Scientists are hopeful" is none
   s = try written(s, "(Xc+ or [()]1.2) & (Qd+ or Wq+)", "(Xc+ or [()]3.2) & (Qd+ or Wq+)", 1);
+  // What is done after a comma goes back up to the clause, not to the last word before the comma: "Music changes the nature of
+  // routine tasks, facilitating connections"
+  for x in ["\n<verb-ge-nos>:", "\n<verb-pg,ge>:", "\n<verb-x-pg,ge>:"] {
+    s = try written_in(s, x, ";", "    <MX-PHRASE>\n", "    (Xd- & (Xc+ or Xp+ or RW+) & ([MX*p-]0.15 or MVg-))\n", 1);
+  }
+  // "using" says how something is done, before it says anything of the noun before it: "shows the radius using cheap materials"
+  s = try written(s, " using.v prompting.v", " prompting.v", 1);
+  s = try written(s, "\nusing.g:", "\nusing.v: {@E-} & (Pg- or [Mg-]0.15 or Wg-) & <vc-design>;\nusing.g:", 1);
   // A comma before "and" opens a clause before it joins another verb: "It is a game, and prices rise and fall"
   s = try written_in(s, "\n<verb-conjunction>:", "\nand.j-v or.j-v:", "(({Xd-} & hVJl", "(({[Xd-]1.5} & hVJl", 5);
   // "only about 100,000 homes" counts them as "just over 100,000" does

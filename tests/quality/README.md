@@ -33,7 +33,9 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     understates the reader, and is kept as a floor that no release may fall below. The 105 facts that only one of the
     readers of 6.4.0 and 6.5.0 gave and no line listed were judged one by one, shuffled and without the reader's name: the
     47 the sentence states are listed. Release 6.6.0's were judged the same way: of 44 facts that only its reader or only
-    6.5.0's gave, the 33 the sentence states are listed.
+    6.5.0's gave, the 33 the sentence states are listed. So were release
+    6.7.0's: of 414 facts that only its reader or only 6.6.0's gave, the sentences state 179, which are listed. The 25 its last
+    rules added after that were judged knowing whose they were: 16 are listed.
 - **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, drawn for release 6.2.0.
   - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact
     between two names that a reader must find (150 required facts); the others state none.
@@ -43,7 +45,10 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     other 162 are not. When release 6.3.0's reader was finished, the 32 facts that only it or only 6.2.0's gave were judged
     the same way: the 6 the sentence states are listed. Release 6.4.0's reader gave no fact here that 6.3.0's had not.
     When release 6.5.0's was finished, the 9 facts that only it or only 6.4.0's gave were judged: 4 are listed. Of the
-    5 judged for release 6.6.0 the sentence states none. So its precision is that judgment, and a later release's new facts
+    5 judged for release 6.6.0 the sentence states none. When release 6.7.0's was finished but for its
+    last rules, the 96 facts that only it or only 6.6.0's gave were judged: 11 are listed. Its rule for what a comma adds was
+    written after that, on the development set and on other sentences; of the 4 facts the rule added here, judged knowing whose
+    they were, 3 are listed. So its precision is that judgment, and a later release's new facts
     count as wrong until judged.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.

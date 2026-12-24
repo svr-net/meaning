@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.2 MB, 1/5.0 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.8 MB, 1/3.8 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.6.0, program format 5, built with Conforma 3.3.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.7.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -20,9 +20,14 @@ and carries its report.
 1. **Read.** Each sentence is read by the English dictionary of the Link Grammar project (`grammar/README.md`), linked by
    Conforma's `std:links`. The dictionary is a fixed set of definitions written by people: a word is a placeholder of the
    links it may make to its left and to its right (a verb wants a subject to its left and may take an object to its right),
-   and a sentence is read by linking its words so that every definition is met. Every linkage of the least cost is kept,
-   and none is put before another: a fact is what all of them say. The reader (`src/engine/reader.conforma`) takes a fact
-   wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
+   and a sentence is read by linking its words so that every definition is met. Where linkages overlap, which one holds has
+   an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
+   from; of those still equal none is put before another, and a fact is what all of them say. The reader
+   (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
+   from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
+   the nature of routine tasks, facilitating new connections": the music facilitates them), and between levels: quotation
+   marks join nothing, an item of a list is a sentence of its own, and what brackets or a pair of dashes hold is read by
+   itself. It takes a fact wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
    written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
    Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
@@ -166,20 +171,20 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.6.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.7.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 18.2 s | 605 MiB | 490,362 | 1/4.1 | 43,784 | 26,821 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 107.9 s | 785 MiB | 2,434,530 | 1/4.4 | 232,326 | 114,491 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 19.2 s | 605 MiB | 571,890 | 1/3.5 | 51,669 | 28,896 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 110.7 s | 736 MiB | 2,840,302 | 1/3.8 | 274,654 | 123,102 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.4 to 0.8 s
-and 101 to 136 MiB on the 10.7 MB program. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.2 s
+and 131 to 159 MiB on the 10.7 MB program. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
 728 MiB, `impact` 4.6 s and `findings` 17.2 s; with `meaning serve`, which reads the program once, a question after the first
 takes 1.2 to 2.5 s there, and `findings` 14.9 s (measured with 6.0.0).
 
 - **Speed:** about 100 KB/s on the 4 processors. At that rate 50 GB would take about six days. Not run beyond 10.7 MB: not
-  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 39.4 s at 538 MiB.
+  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 41.0 s at 542 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -188,32 +193,37 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 70 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 82 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.6.0 and 6.5.0 on the same two sets, as they stand in this release, scored the same way:
+Releases 6.7.0 and 6.6.0 on the same two sets, as they stand in this release, scored the same way:
 
-| Set | Sentences | Precision 6.6.0 | Precision 6.5.0 | Recall 6.6.0 | Recall 6.5.0 |
+| Set | Sentences | Precision 6.7.0 | Precision 6.6.0 | Recall 6.7.0 | Recall 6.6.0 |
 |---|---:|---:|---:|---:|---:|
-| Held out | 150 | 68.4% (296 of 433) | 68.4% (290 of 424) | 64.0% (96 of 150) | 64.0% (96 of 150) |
-| Development | 579 | 45.2% (914 of 2,023) | 44.4% (878 of 1,978) | 80.2% (442 of 551) | 79.9% (440 of 551) |
+| Held out | 150 | 64.0% (332 of 519) | 68.6% (297 of 433) | 70.0% (105 of 150) | 64.0% (96 of 150) |
+| Development | 579 | 47.7% (1,095 of 2,295) | 46.8% (947 of 2,023) | 82.2% (453 of 551) | 80.2% (442 of 551) |
 
-- **Held out:** neither release was written with these sentences. Both find the same 96 of the 150 facts required, and one
-  fact read in three is wrong. 6.6.0 reads 9 more facts here, 6 of them right, and leaves none out. So it reads a little more,
-  as often right, and finds no more of what this set requires.
-- **What the precisions say:** on the held-out set each fact read was judged against its sentence. On the development set a
-  fact that no line lists counts as wrong, right or not, so the reader is better than that number. The facts that only one
-  of the two readers gave and no line listed were judged, shuffled and without the reader's name: the 33 of the development
-  set that its sentences state are listed as acceptable; of the held-out set's none was.
-- **What 6.6.0 reads that 6.5.0 did not:**
-  - of what a preposition right after a noun says something: "a layer of ash in Mongolia" says that the ash is there. "To",
-    "from", "at", "with", "by" and the prepositions of time are left out of this, as they mostly belong to what is done;
-  - of what a clause after "that", "which" or "who" says something, the nearest noun: "a week of exercise that causes rapid
-    breathing";
-  - "was" before an "-ing" as its verb: "California was constructing homes".
-- **What is missed:** sentences that are not grammatical, and what no linkage of a sentence says for sure: of several readings
-  that cost the same, only the facts all of them agree on are kept.
+- **Held out:** 6.7.0 reads 86 more facts, 35 of them right, and finds 9 more of the 150 required: 12 found that 6.6.0 missed,
+  3 lost (one each in S045, S074 and S140). So it finds more, and a smaller share of what it reads is right: the baseline's held-out
+  precision is lowered from 0.683 to 0.639, and the other three are raised.
+- **Which sentences got worse, and why:** 26 of the 150 give more wrong facts than before, S140 11 more, S081 4, S103, S101 and
+  S032 3 each, the rest 1 or 2. Most are of one kind: what a preposition after a noun says of it, as in "the office in Berlin"
+  (link types `M J`). 6.6.0 left out "to", "from", "at", "with", "by" and the prepositions of time there; 6.7.0 takes the
+  noun wherever the reading links it. On this set 14 more of these facts are right and 14 more wrong. Leaving out those with
+  "to", "into", "from", "at" and of time was tried: of 30 facts it dropped on other sentences about half were right, so it was not kept.
+- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for 3 that the last
+  rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not, so the reader
+  is better than that number.
+- **The held-out sentences were seen:** those facts were judged, with their sentences, before the rule for what a comma adds was
+  written. That rule was written and chosen on the development set and on other sentences, and it found none of the 9.
+- **What 6.7.0 reads that 6.6.0 did not:**
+  - of readings that cost the same, those with the shortest links, so that fewer facts are lost to a disagreement;
+  - what brackets or a pair of dashes hold, and each item of a list, as sentences of their own; names in quotation marks;
+  - who does what a comma adds: "Music can change the nature of routine tasks, facilitating new connections";
+  - "neither ... nor", "elected Anna president", "taller than", "it was ... that", and words the dictionary does not list.
+- **What is missed:** 45 of the 150 required facts; among them those of sentences that are not grammatical, and those the
+  readings that are still equal do not agree on. "No longer" does not yet deny a fact.
 
 ## Build and test
 

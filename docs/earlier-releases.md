@@ -5,6 +5,16 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 6.6.0, the native executable, 4 processors, `ingest --rows`, one run each:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 18.2 s | 605 MiB | 490,362 | 1/4.1 | 43,784 | 26,821 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 107.9 s | 785 MiB | 2,434,530 | 1/4.4 | 232,326 | 114,491 | 0 |
+
+A question on the 10.7 MB program took 0.4 to 0.8 s at 101 to 136 MiB; the page's engine under Node.js read 1,000,000 bytes in
+39.4 s at 538 MiB.
+
 Release 6.0.0 stopped storing the space a program's facts expand into; what that
 does to a question was measured with it, on the program it read from the same 10.7 MB and on one of 1,800,156 facts read by 5.3.0's reader from
 99,291,292 bytes (131,142,370 bytes with its space, 16,619,508 without):
@@ -357,6 +367,29 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Releases 6.6.0 and 6.5.0 on the same two sets, as they stood in 6.6.0, scored the same way:
+
+| Set | Sentences | Precision 6.6.0 | Precision 6.5.0 | Recall 6.6.0 | Recall 6.5.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 68.4% (296 of 433) | 68.4% (290 of 424) | 64.0% (96 of 150) | 64.0% (96 of 150) |
+| Development | 579 | 45.2% (914 of 2,023) | 44.4% (878 of 1,978) | 80.2% (442 of 551) | 79.9% (440 of 551) |
+
+- **Held out:** neither release was written with these sentences. Both find the same 96 of the 150 facts required, and one
+  fact read in three is wrong. 6.6.0 reads 9 more facts here, 6 of them right, and leaves none out. So it reads a little more,
+  as often right, and finds no more of what this set requires.
+- **What the precisions say:** on the held-out set each fact read was judged against its sentence. On the development set a
+  fact that no line lists counts as wrong, right or not, so the reader is better than that number. The facts that only one
+  of the two readers gave and no line listed were judged, shuffled and without the reader's name: the 33 of the development
+  set that its sentences state are listed as acceptable; of the held-out set's none was.
+- **What 6.6.0 reads that 6.5.0 did not:**
+  - of what a preposition right after a noun says something: "a layer of ash in Mongolia" says that the ash is there. "To",
+    "from", "at", "with", "by" and the prepositions of time are left out of this, as they mostly belong to what is done;
+  - of what a clause after "that", "which" or "who" says something, the nearest noun: "a week of exercise that causes rapid
+    breathing";
+  - "was" before an "-ing" as its verb: "California was constructing homes".
+- **What is missed:** sentences that are not grammatical, and what no linkage of a sentence says for sure: of several readings
+  that cost the same, only the facts all of them agree on are kept.
 
 Release 6.0.0 reads by link grammar. Both readers below read the same two sets, as they stood in that release, and were
 scored the same way:

@@ -9,6 +9,7 @@ I want you to talk about childhood Apraxia of speech. ” Definition of Apraxia 
 ~ childhood apraxia -- of -- speech
 ~ definition -- of -- Apraxia
 ~ Apraxia -- of -- speech
+~ definition -- of -- Apraxia type
 
 == S001 8859994712
 Take care not to overstuff.
@@ -66,6 +67,8 @@ Using location data from the app, epidemiologists mapping the outbreak would ver
 ~ MAN -- be -- computer network
 ~ WAN -- be -- computer network
 ~ use -- of -- Internet protocol suite
+~ WAN -- be -- network
+~ ♦The Internet -- be -- global worldwide tech enabled system
 
 == S009 1211487665
 Lennart Moller in his book, The Exodus Case, and further explored in the 2001 documentary The Exodus Revealed.
@@ -102,6 +105,8 @@ That’s the year that two European bumblebee species—large garden bumblebees 
 ~ buff-tailed bumblebee -- be imported to -- Chile
 ~ bumblebee species -- be imported for -- purpose | European bumblebee species -- be imported for -- purpose
 ~ purpose -- of pollinate -- greenhouse agricultural crop
+~ European bumblebee specie -- be imported to -- Chile
+~ buff-tailed bumblebee -- be -- terrestris
 
 == S014 2311940512
 The risk of deep vein thrombosis is higher in people who do not move the legs for a long time such as during air travel or after a surgery.
@@ -148,6 +153,7 @@ The virus remains hard to catch with most human infections linked to contact wit
 ~ contact -- with -- infected poultry | contact -- with -- poultry
 ~ statement -- from -- AP
 ~ virus -- could spread among -- person
+~ virus -- spark -- pandemic
 
 == S021 10456473290
 His scientific awards include the Revelle Medal of the American Geophysical Union and Fellowship in the Union and the first Agassiz Medal of the European Geosciences Union.
@@ -357,6 +363,8 @@ You are being given a loan, which means all the regulations and laws that govern
 + law -- be friendly to -- borrower
 + law -- govern -- electronic transaction | law -- govern -- transaction
 ~ law -- govern -- debit card
+~ regulation -- come into -- play
+~ law -- come into -- play
 
 == S055 2673195466
 Ground Chocolate: This is a blend of cocoa, chocolate, sugar and vanilla, and is occasionally used in recipes.
@@ -512,6 +520,7 @@ Alvarez integrated a professional team that completed a Vulnerability Assessment
 ~ professional team -- complete for -- major local hospital
 ~ CONSULTING25 -- be -- link
 ~ consultation -- between -- Miami-Dade County Emergency Management official
+~ CONSULTING25 -- be -- following link
 
 == S076 9925331673
 Minneapolis, MN: Lerner Publications Co., 1989.
@@ -527,6 +536,7 @@ The ability of Glasspool and Gastaldo to date wildfires has generated the headli
 ~ presence -- of -- fire
 ~ atmospheric oxygen level -- support -- naturally occurring wildfire | atmospheric oxygen level -- support -- wildfire | oxygen level -- support -- wildfire
 ~ atmospheric oxygen level -- support -- life
+~ ability -- to date -- wildfire
 
 == S078 6726633791
 - A bronze looped-socketed spearhead in the collection dates to the Bronze Age between 1,400 – 900 BC.
@@ -855,6 +865,8 @@ For purposes of this book, a “secure program” is a program that sits on a se
 ~ input -- from -- source
 ~ program -- take from -- source
 ~ purpose -- of -- book
+~ secure program -- take -- input
+~ secure program -- take from -- source
 
 == S136 9626338188
 While funding for projects is easier to come by, some foundations are not as willing to invest in operating costs and infrastructure development.
@@ -939,6 +951,7 @@ With 2016 as the hottest year on record, vulnerable populations, such as youth a
 ~ death -- due to -- extreme heat
 ~ illness -- due to -- extreme heat
 ~ year -- on -- record
+~ hottest year -- on -- record
 
 == S147 6927668942
 This self-medication can, unfortunately, escalate into dependency, underscoring the critical need for early diagnosis and appropriate treatment strategies for ADHD to prevent this risky pathway to substance abuse.
@@ -949,6 +962,7 @@ This self-medication can, unfortunately, escalate into dependency, underscoring 
 ~ appropriate treatment strategy -- for -- ADHD | treatment strategy -- for -- ADHD
 ~ risky pathway -- to -- substance abuse | pathway -- to -- substance abuse
 ~ early diagnosis -- for -- ADHD
+~ critical need -- to prevent -- risky pathway
 
 == S148 9125929594
 Temptations to majoritarian democracy will crop up periodically.
