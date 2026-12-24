@@ -267,6 +267,32 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let north = try read_lines(g, "In the north, Arab culture dominates. Paul bought the house Anna owned.");
   check("reader: a clause takes a name out of it only where it follows a common noun", contains(north, "Anna* | S B | own | house") &&
         !contains(north, "culture | S B | dominate | Arab*"), str(north));
+  let lived = try read_lines(g, "The house that Jack lived in was old. The drugs, which doctors had prescribed, cause pain.");
+  check("reader: what a clause after \"that\" or \"which\" takes from it is the noun before",
+        contains(lived, "Jack* | S MV B | live in | house") && contains(lived, "doctor | S PP B | prescribe | drug") &&
+        contains(lived, "drug | S O | cause | pain"), str(lived));
+  let died = try read_lines(g, "Rome, where Caesar died, is old. The rate at which the system grows is high.");
+  check("reader: where and in which something happens", contains(died, "Caesar* | S CV | die where | Rome*") &&
+        contains(died, "system | S CV | grow at | rate"), str(died));
+  let eating = try read_lines(g, "Eating fruit reduces the risk of cancer.");
+  check("reader: an activity that is the subject is named with what it is done to",
+        contains(eating, "eating fruit | S O | reduce | risk"), str(eating));
+  let three = try read_lines(g, "The recipe needs three things: flour, sugar and butter. Quincy likes whales: two new teachers.");
+  check("reader: a list after a colon says the sorts of the noun before it, one noun does not",
+        contains(three, "thing | M J | include | flour") && contains(three, "thing | M J | include | butter") &&
+        !contains(three, "whale | M J | include | new teacher"), str(three));
+  let law = try read_lines(g, "The law requires companies to publish reports. The report calls on governments to introduce a tax.");
+  check("reader: what someone is bidden to do is said of them", contains(law, "company | O TO O | be required to publish | report") &&
+        contains(law, "government | O TO O | be called on to introduce | tax") &&
+        !contains(law, "law | S TO O | require to publish | report"), str(law));
+  let juba = try read_lines(g, "The accumulation of plaques in the brains of patients is slow. The parts include Judea (Israel).");
+  check("reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it",
+        contains(juba, "plaque | M J | in | brain") && !contains(juba, "accumulation | M J | in | brain") &&
+        contains(juba, "Judea* | MX | be | Israel*"), str(juba));
+  let job = try read_lines(g, "A clear job analysis is important for the company. The wolf (Canis lupus) lives in packs.");
+  check("reader: a noun before a noun is no clause without \"that\"; a species' name",
+        contains(job, "clear job analysis | S P MV J | be important for | company") &&
+        contains(job, "Canis lupus* | MX | be | wolf"), str(job));
   let at = try read_facts(g, "A dog is a mammal. A poodle is a dog.");
   var offsets: List<Int> = [];
   for r in at {

@@ -1,10 +1,11 @@
-# The development set of the quality gate (tests/quality/README.md): 479 sentences of FineWeb-Edu, each with the facts
+# The development set of the quality gate (tests/quality/README.md): 579 sentences of FineWeb-Edu, each with the facts
 # a careful reader states from it alone. P blocks are sentences the reader of 4.6.0 read a fact from (a random sample of
 # its facts at 10 GiB); R blocks are random sentences of random documents; the number after their id is the sentence's byte
 # offset in the text of the first 10 GiB of FineWeb-Edu sample-10BT (its rows' texts, each after a blank line). H blocks
 # are the held-out set of releases 4.7.0 to 5.3.0, used to write the reader of 6.0.0; their number is the byte offset of
 # their document's line in the JSON lines of the first 225,303 documents. N blocks are the held-out set of releases 6.0.0
-# and 6.1.0; their number is the byte offset of their document's line in the JSON lines of the first 10 GiB.
+# and 6.1.0; their number is the byte offset of their document's line in the JSON lines of the first 10 GiB. T blocks are
+# 100 random sentences of random documents drawn the same way for release 6.5.0; their number is as an N block's.
 #   + a fact required (recall), with its acceptable forms after |
 #   ~ a fact acceptable but not required
 # Any other fact read from the sentence is wrong (precision).
@@ -89,6 +90,7 @@ Swift has successfully built many iOS apps, including Siri, Keynote, Pages, Numb
 EADIS will use a virtual work environment called the Digital Innovation Studio to train and develop professional designers in the automotive industry in the impact and application of ‘vehicle telematics’ so that they may integrate new technologies into future products within the automotive industry.
 + EADIS uses virtual work environment
 ~ Digital Innovation Studio is_a virtual work environment
+~ virtual work environment -- be used to develop -- professional designer
 
 == P014 983527343
 Owners cause excessive barking, home alone problems, and even many biting cases, fear, and phobias.
@@ -146,6 +148,9 @@ It is a major dry river, which drains from the Red Sea hills to the Nile Valley.
 == P024 1369965312
 Euler also discovered the formula V − E + F = 2 relating the number of vertices, edges, and faces of a convex polyhedron, and hence of a planar graph (for a planar graph, V − E + F = 1).
 ~ Euler discovered formula
+~ vertices -- of -- convex polyhedron
+~ face -- of -- convex polyhedron
+~ edge -- of -- convex polyhedron
 
 == P025 1444473435
 Davison is located in Genesee County Michigan.
@@ -156,6 +161,9 @@ Rapists use weapons, violence, and threats to control their victims.
 + rapist uses weapon
 + rapist uses violence
 + rapist uses threat
+~ violence -- be used to control -- victim
+~ threat -- be used to control -- victim
+~ weapon -- be used to control -- victim
 
 == P027 1501639136
 William died at sea in a hurricane en route to Jamaica in 1880.
@@ -187,6 +195,7 @@ It developed from how to sing punk-influenced styles such as protopunk and pub r
 Copernicus uses computer modeling data to monitor planetary climate at almost the same time, compared to surface weather stations that are relied on by NASA and NOAA, which tend to be prone to biases involving precise siting, and other problems.
 + Copernicus uses computer modeling data
 ~ bias -- involve -- precise siting
+~ computer modeling data -- be used to monitor -- planetary climate
 
 == P033 1790848480
 Damping-off is a fungus that typically appears when the soil is to wet or you have too much nitrogen in your soil.
@@ -205,6 +214,7 @@ partial weapons, including muskets, swords, firepots, cannons, and pole arms.
 Nearby settlements such as El Pueblo de Santa Fe (LA 1051) and LA 3333 reflect populations for whom chronic nutritional deficiencies and notable infant mortality were commonplace.
 + El Pueblo de Santa Fe member_of settlement
 ~ LA 3333 member_of settlement
+~ El Pueblo de Santa Fe -- be -- LA 1051
 
 == P036 1952793873
 Walt Palmer worked for ABC News in Washington.
@@ -220,6 +230,8 @@ It contains large amounts of organic and inorganic material, including a number 
 + copper member_of metal ion | copper member_of ion
 ~ aromatic compound member_of refractory organic
 ~ humus member_of refractory organic
+~ organic and inorganic material -- include -- humus
+~ organic and inorganic material -- include -- aromatic compound
 
 == P038 2496372762
 A counterforce brace is a type of arm brace that is most often used for tennis elbow, golfer's elbow, and similar tendon strain and inflammation problems.
@@ -361,6 +373,8 @@ Most drowning incidents result from getting a leg or ankle caught in an underwat
 == P062 4066453331
 Ramsey Lewis and Hanna Gracz to use an integrated approach to further understand biosyntheses of artemisinin and other medicinal metabolites in this medicinal plant.
 + artemisinin member_of medicinal metabolite | artemisinin member_of metabolite
+~ integrated approach -- be used to understand in -- medicinal plant
+~ integrated approach -- be used to understand -- biosyntheses
 
 == P063 4086650689
 One of the reasons A. prostrata is salt-tolerant is that it accumulates osmoprotectants such as glycine betaine in the cytosol and sequesters Na+ and Cl- into the vacuoles.
@@ -418,6 +432,7 @@ Peter is an open science advocate collaborating with the Open Knowledge Foundati
 == P075 4947690077
 The Air Quality Flag Program is an initiative in which people in the neighborhood raise a flag that correlates to how clean or polluted the air is.
 + Air Quality Flag Program is_a initiative
+~ person -- raise in -- initiative
 
 == P076 5037860996
 Water quality can affect the plants, soils, livestock, irrigation equipment, domestic use and general farm activities.
@@ -598,6 +613,7 @@ Wageningue University is located in Wageningue, the Netherlands.
 
 == P111 6703869958
 Military usage includes attacking enemy surface ships (merchant and military), submarines, aircraft carrier protection, blockade running, ballistic missile submarines as part of a nuclear strike force, reconnaissance, conventional land attack (for example using a cruise missile), and covert insertion of special forces.
+~ conventional land attack -- use -- cruise missile
 
 == P112 6716997185
 PCOS has additional metabolic derangements, such as insulin resistance (IR), impaired glucose tolerance, and dyslipidemia.
@@ -636,6 +652,7 @@ Migraine headaches often cause light sensitivity, nausea, and vomiting.
 By October 1680 Ludwell had married Frances, Lady Berkeley, the widow of Sir William Berkeley and previously the widow of Samuel Stephens, the second governor of North Carolina.
 + Ludwell spouse_of Frances | Ludwell spouse_of Lady Berkeley | Ludwell spouse_of Frances Lady Berkeley
 ~ Frances same_as Lady Berkeley
+~ Samuel Stephens -- be -- second governor
 
 == P118 6841250710
 Blood Vessel are tubes which carry blood.
@@ -707,6 +724,7 @@ It reduces inflammation, rectifies pancreas functions and prevents gallbladder s
 Ethereum uses an encrypted messaging protocol on top of TCP/IP called RLPx for communications between nodes, including the exchange of transactions.
 + Ethereum uses encrypted messaging protocol
 ~ RLPx is_a encrypted messaging protocol
+~ exchange -- of -- transaction
 
 == P130 7226218571
 Therefore, other areas dependent on the apple economy need to ensure that pollination is well understood as a key limiting factor in productivity and that steps are taken to manage it in sustainable ways that maintain populations of pollinators and their habitats rather than adopting unsustainable techniques such as human pollinators.
@@ -757,6 +775,7 @@ Since 1880, the LCA has represented the U.S.-flag Great Lakes fleet, which today
 == P137 7578676603
 Nod is an app that has been in development for over a year, originally designed to help college students form connections and combat loneliness.
 + Nod is_a app
+~ college student -- be helped to form -- connection
 
 == P138 7676806293
 Bill Cody was born in 1847 on a farm outside Le Claire, Iowa to Isaac and Mary Ann Cody.
@@ -773,6 +792,7 @@ Advantages: good indicator of residential construction activity; timely; coverag
 == P141 7727555685
 John Webber was an expedition artist noted for his images of early Alaska and Hawaii, which he created while serving as official artist on Captain James Cook's exploration of the Northwest and the Pacific.
 + John Webber is_a expedition artist | John Webber is_a artist
+~ exploration -- of -- Northwest
 
 == P142 7760318025
 He won a victory over the occupying Israelites, who were still clearly a major thorn in the side of the Moabites.
@@ -812,6 +832,7 @@ The EPL was a party to the peace agreements concluded during the Barco administr
 == P149 8111905555
 Kizzy, a devoted mother, regards her son as the descendant of “the African,” not as the son of Tom Lea.
 + Kizzy is_a devoted mother | Kizzy is_a mother
+~ descendant -- of -- African
 
 == P150 8148850559
 For early disease diagnosis of pathogenic bacterial species and to understand bacteria in the context of their natural community, it would be advantageous to subtype directly from clinical specimens such as blood and sputum.
@@ -830,6 +851,7 @@ Privacy leads to Security Privacy is the user right and security is the safeguar
 == P153 8327873228
 Bronchodilators are drugs that help to keep the bronchi (tubes leading into the lungs) open to ease the patient's breathing.
 + bronchodilator is_a drug
+~ bronchi -- be -- tube
 
 == P154 8341097916
 Rear end collisions can lead to life-altering severe injuries.
@@ -838,6 +860,7 @@ Rear end collisions can lead to life-altering severe injuries.
 == P155 8368320144
 Makaton is a form of signing language used extensively to help our children develop speech.
 + Makaton is_a signing language
+~ child -- be helped to develop -- speech
 
 == P156 8378499145
 Knee sleeves are made from elastic, stretchable material and offer either mild or moderate support and compression to the knee.
@@ -959,9 +982,11 @@ Ductal carcinoma usually occurs in patients that have breast cancer and in this 
 == P178 9741063193
 Even event loop programs require programmers to write a lot of code that should not need to be written separately for every application.
 ~ event loop program requires programmer
+~ programmer -- be required to write -- code
 
 == P179 9747923269
 The journal Science Express has just published online the scientists’ study, revealing how to use their newly discovered compounds to interrupt the enzyme neuraminidase’s facilitation of influenza’s spread.
+~ discovered compound -- be used to interrupt -- facilitation
 
 == P180 9796700791
 ABA is a flexible treatment and is adapted to meet the needs of each unique person.
@@ -1043,6 +1068,7 @@ We will submit our findings, such as species records, to online platforms like t
 == P195 10639757557
 Spikerushes grow from robust rhizomes that are a food source for a number of animals including Magpie Geese (Anseranas semipalmata) and it grows in waters up to 2 m deep.
 + Magpie Geese member_of animal | Magpie Goose member_of animal | magpie goose member_of animal
+~ Magpie Geese -- be -- Anseranas semipalmata
 
 == P196 10663839689
 Goat milk is used for making cheese, yogurt and ice cream, and can be fed to other animals.
@@ -1124,9 +1150,12 @@ Grey-Wilson of the Royal Botanic Gardens, Kew and Mr.
 
 == R016 1386789569
 The course is designed to help students gain knowledge and confidence in presenting themselves professionally to others.
+~ student -- be helped to gain -- knowledge
+~ student -- be helped to gain -- confidence
 
 == R017 1386789406
 Along with the life changing opportunities students receive from this expedition, they are also required to take part in a pre-trip life skills/leadership course.
+~ student -- receive from -- expedition
 
 == R018 1461995804
 The only requirement that the government must show is that the taking is for a “public” purpose.
@@ -1140,6 +1169,7 @@ Users without a subscription are not able to see the full
 
 == R021 1683585389
 Principle 33 focuses on the obligation of the State to publicize ‘ad hoc procedures’ for the distribution of reparations.
+~ distribution -- of -- reparation
 
 == R022 2124600715
 without Christ (v.12) — without Christ as Messiah — while the Jews were waiting and hoping for Christ, the Gentiles had no connection to Him — they had no covenant connection.
@@ -1186,6 +1216,7 @@ Following three chapters in which this framework is set forth and illustrated wi
 
 == R033 2976592249
 Hence the other meaning of "figures of play" as stage figures.
+~ figure -- of -- play
 
 == R034 3084841136
 Both can be of value for caregivers and for loved ones who are facing advanced illness.
@@ -1203,6 +1234,8 @@ But Krulwich also points out that Tim De Chant, tree lover, blogger, and senior 
 In a separate post, De Chant also says that, according to the architect, the cost of adding trees to Bosco Verticale is about $4.25 million, which gets you the equivalent of 2.5 acres of greenery.
 ~ Bosco Verticale is_a building
 ~ De Chant -- say in -- separate post
+~ acre -- of -- greenery
+~ cost -- of add to -- Bosco Verticale
 
 == R038 3215678862
 Acupressure --It is based on the concept of life energy which flows through "meridians" in the body.
@@ -1423,6 +1456,8 @@ Mental Health and Student Engagement - Discussions about school safety are often
 == H015 1078621181
 This Informational Text Mini-lesson is perfect for Reading and Language Arts teachers to use to teach students to read informational text or for Social Studies teachers to teach reading strategies though content area text!
 ~ Informational Text Mini-lesson -- be perfect for -- Language Arts teacher
+~ student -- be taught to read -- informational text
+~ Informational Text Mini-lesson -- be perfect to use to teach to read -- informational text
 
 == H016 93988178
 Click below to find out more about those species.
@@ -1431,6 +1466,7 @@ Click below to find out more about those species.
 Our next project ... using our seven parent functions to create a work of art in Desmos!
 ~ work -- of -- art
 ~ next project -- use -- parent function
+~ parent function -- be used to create -- work
 
 == H018 1000787767
 In 1872, while investigating materials for use in the transatlantic cable, English telegraph worker Joseph May realized that a selenium wire was varying in its electrical conductivity.
@@ -1562,6 +1598,7 @@ Out of Focus: This category of people can be easily identified when you will del
 
 == H038 774344442
 As I mentioned above, you need Sketchup Pro to be able to export AutoCAD files.
+~ Sketchup Pro -- be needed to be able to export -- AutoCAD file
 
 == H039 257977939
 You should also test for soybean cyst nematode to rule out other competitors for your plants.
@@ -1851,6 +1888,7 @@ This is a very rough estimate, based on a speaking rate of half a second every t
 == H080 267001697
 Names that most people don’t know, but names that some people do, like Alexanderson for example.
 ~ name -- like -- Alexanderson
+~ person -- not know -- name
 
 == H081 841663408
 The tea pots used in the show are exact replicas of those found in the Famen temple in Xi’an, dating back to the Tang dynasty.
@@ -1874,6 +1912,7 @@ The popularity of the new OpenAI system is rapidly increasing, particularly amon
 ~ popularity -- of -- openai system
 ~ popularity -- increase among -- student
 ~ popularity -- of -- new OpenAI system
+~ technology -- be used to submit -- assignment
 
 == H085 735482055
 Reginald Evans, principal of Harlan Community Academy High School, where 89 percent of students are economically disadvantaged, raised his hand.
@@ -2224,6 +2263,7 @@ Two current field projects of Carnegie Museum of Natural History aim to help fil
 ~ current field project -- of -- Carnegie Museum
 ~ knowledge -- of -- early Wasatchian mammal
 ~ current field project -- of -- Carnegie Museum of Natural History
+~ current field project -- aim to help fill in -- gap
 
 == N049 3398057545
 According to scientists, this slowdown is caused by the influence of tidal forces from the side of the star.
@@ -2307,6 +2347,7 @@ Now you can start asking questions and click the send button.
 == N062 9239125844
 If left unchecked, other undesirable changes can occur such as bone loss from the jaw.
 + other undesirable change -- such as -- bone loss | undesirable change -- such as -- bone loss | change -- such as -- bone loss
+~ bone loss -- from -- jaw
 
 == N063 4944272686
 In this article, we’ll take a look at five major benefits of using gamification in the classroom-learning environment.
@@ -2452,6 +2493,7 @@ Exposure to dogs and cats in the first year of life and risk of allergic sensiti
 ~ year -- of -- age
 ~ risk -- of -- allergic sensitization
 ~ first year -- of -- life
+~ allergic sensitization -- at -- year
 
 == N087 237152172
 Follow any responses to this post through RSS 2.0.
@@ -2520,3 +2562,561 @@ The first findings suggest some remarkable new ideas about bird evolution.
 The sportfishing fleet's back from a charity tournament with a haul of striped bass.
 + sportfishing fleet -- be back from -- charity tournament | fleet -- be back from -- charity tournament
 ~ haul -- of -- striped bass
+
+== T000 2454224604
+This, thus, led to the division of the sick, who were admitted to hospitals and those in need of medical care and attention were placed in residential houses.
++ sick -- be admitted to -- hospital
+~ sick -- be placed in -- residential house
+~ division -- of -- sick
+~ need -- of -- medical care
+~ need -- of -- attention
+
+== T001 7658770984
+passphrase=$(pwgen -s 12 -1)
+
+== T002 7450923770
+- Malta, Mediterranean Bridge
+~ Malta -- be -- Mediterranean Bridge
+
+== T003 8980859757
+Domain knowledge is put into the formation of feature extractors to lessen the intricacy of the data and create patterns more noticeable to study the process.
++ domain knowledge -- be put into -- formation | domain knowledge -- be put into formation of -- feature extractor
+~ formation -- of -- feature extractor
+~ intricacy -- of -- data
+
+== T004 8499104693
+Having been imprisoned for 25 years, Charles was never able to see his wife’s reaction to the letter.
++ Charles -- not see -- reaction | Charles -- not see -- wife's reaction
+~ Charles -- be imprisoned for -- year
+~ Charles -- 's -- wife
+~ wife -- 's -- reaction
+~ reaction -- to -- letter
+
+== T005 4572961373
+The disease I’m talking about is PESSIMISM.
++ disease -- be -- pessimism
+
+== T006 2235566424
+• Bicycles – strewn with lakes, the Camp vicinity is a perfect setting for short and long bike trips.
++ Camp vicinity -- be -- perfect setting | Camp vicinity -- be -- setting | vicinity -- be -- perfect setting | vicinity -- be -- setting
+~ perfect setting -- for -- bike trip
+~ perfect setting -- for -- long bike trip
+~ perfect setting -- for -- short and long bike trip
+~ setting -- for -- bike trip
+~ Camp vicinity -- be setting for -- short and long bike trip
+~ Camp vicinity -- be setting for -- bike trip
+
+== T007 7283723709
+For the services brought to the country during World War II, the USS Marathon received 2 battle stars.
++ USS Marathon -- receive -- battle star | USS Marathon -- receive -- 2 battle star
+~ USS Marathon -- receive for -- service
+~ service -- be brought to -- country
+~ service -- be brought during -- World War II
+
+== T008 7858965007
+Add auxiliary lines to properly position the ears, eyes, and nostrils.
+
+== T009 1621780663
+Though not mentioned in the context of the “12 disciples,” she is considered to have been involved in Jesus’ ministry from the beginning to his death and after.
+~ Jesus -- 's -- ministry
+
+== T010 8135544471
+The inner coating connects with the machine; the outer coating with the jars to be charged.
++ inner coating -- connect with -- machine | coating -- connect with -- machine
+~ outer coating -- connect with -- jar
+~ outer coating -- with -- jar
+
+== T011 5864983105
+There is no question in our minds that its even more critical today and most likely is going to become part of the elementary school curriculum in many districts, once school opens.
+~ question -- in -- mind
+~ part -- of -- elementary school curriculum
+~ elementary school curriculum -- in -- district
+
+== T012 467087138
+The submerged structure, known in English as the Yonaguni Monument, lies just south of the island.
++ submerged structure -- lie south of -- island | structure -- lie south of -- island
++ submerged structure -- be known as -- Yonaguni Monument | structure -- be known as -- Yonaguni Monument
+~ submerged structure -- be known in -- English
+
+== T013 2298119171
+Targeting laws towards ethnic studies, specifically Chicano Studies, is targeting a specific racial subgroup—an ethnic group—within large multitude of American identities—not mention racist.
++ racial subgroup -- be -- ethnic group | specific racial subgroup -- be -- ethnic group
+~ ethnic study -- be -- Chicano Studies
+~ law -- towards -- ethnic study
+~ multitude -- of -- American identity
+~ large multitude -- of -- American identity
+~ targeting laws -- target -- specific racial subgroup
+
+== T014 5458771254
+Giordano has gathered images from a variety of sources, including the U.S.
++ Giordano -- gather -- image
++ Giordano -- gather from -- source | Giordano -- gather from -- variety | image -- from -- source | image -- from -- variety
+~ source -- include -- U.S.
+~ variety -- of -- source
+
+== T015 4617555074
+Keep the baby's room off-limits by using a barrier that the cat cannot just jump over.
++ cat -- not jump over -- barrier
+~ baby -- 's -- room
+
+== T016 968567936
+III.Resource-oriented Raw materials Employees Financial resources IV.Geographic
+
+== T017 3184413170
+A spur of the main track ran into nearby Cedar Run, where gravel pits were located in the vicinity of Route 9 and Green Street.
++ spur -- run into -- Cedar Run | spur -- run into -- nearby Cedar Run
++ gravel pit -- be located in -- vicinity | gravel pit -- be located in vicinity of -- Route 9
+~ spur -- of -- main track
+~ gravel pit -- be located in -- Cedar Run
+~ vicinity -- of -- Route 9
+~ vicinity -- of -- Green Street
+
+== T018 3865811790
+- What really makes you happy?
+
+== T019 921152208
+Creation biologists view the age of the earth in terms of only thousands of years.
++ creation biologist -- view -- age | biologist -- view -- age
+~ age -- of -- earth
+~ creation biologist -- view in -- term
+~ term -- of -- year
+
+== T020 128800853
+Four contemporary Northern Irish families who presented with gigantism, acromegaly, or prolactinoma have the same mutation and haplotype associated with the mutated gene.
++ family -- have -- same mutation | contemporary Northern Irish family -- have -- same mutation | family -- have -- mutation | contemporary Northern Irish family -- have -- mutation | Northern Irish family -- have -- same mutation
++ family -- have -- haplotype | contemporary Northern Irish family -- have -- haplotype | family -- have -- same haplotype | contemporary Northern Irish family -- have -- same haplotype | Northern Irish family -- have -- haplotype
++ family -- present with -- gigantism | contemporary Northern Irish family -- present with -- gigantism | Northern Irish family -- present with -- gigantism
++ family -- present with -- acromegaly | contemporary Northern Irish family -- present with -- acromegaly | Northern Irish family -- present with -- acromegaly
++ family -- present with -- prolactinoma | contemporary Northern Irish family -- present with -- prolactinoma | Northern Irish family -- present with -- prolactinoma
++ haplotype -- be associated with -- mutated gene | haplotype -- be associated with -- gene | same haplotype -- be associated with -- mutated gene
+~ same mutation -- be associated with -- mutated gene
+
+== T021 5900415245
+Answer: More than 170 trillion pieces, according to a new study published in early March 2023.
+~ new study -- be published in -- 2023-03-00
+~ new study -- be published in -- March 2023
+
+== T022 7593661887
+The plants do not have the obvious falcate-secund leaves that in other Dicranums lead to the descriptive terms “broom moss”.
++ plant -- not have -- leaf | plant -- not have -- falcate-secund leaf | plant -- not have -- obvious falcate-secund leaf
++ leaf -- lead to -- descriptive term | falcate-secund leaf -- lead to -- descriptive term | obvious falcate-secund leaf -- lead to -- descriptive term | leaf -- lead to -- term
+~ leaf -- lead in -- Dicranums
+~ obvious falcate-secund leaf -- lead in -- Dicranums
+~ descriptive term -- be -- broom moss
+
+== T023 1790879120
+(Note: Depending on their age, the frequency of the feeding will vary).
+~ frequency -- of -- feeding
+
+== T024 4586948428
+- CAS REGISTRY and CAS Registry Number FAQs: [http://www.cas.org/content/chemical-substances/faqs]
+
+== T025 7759477947
+Al Jazeera English.
+
+== T026 4528994820
+Viewing patents from the standpoint of technology codes, fears of slowing innovation reduce to a simple question: Given that new technology codes don’t come along too often, how much further can we go by just combining existing technologies?
+~ standpoint -- of -- technology code
+~ fear -- of -- slowing innovation
+~ fear -- reduce to -- question
+
+== T027 9488070027
+Legal consideration: A proper prepared job analysis is important for supporting the legal requirements of employment practices.
++ job analysis -- be important for support -- legal requirement | proper prepared job analysis -- be important for support -- legal requirement | prepared job analysis -- be important for support -- legal requirement | job analysis -- support -- requirement
+~ legal requirement -- of -- employment practice
+~ analysis -- be important for support -- legal requirement
+
+== T028 7622979236
+Geographical information systems Search in UNESDOC
+
+== T029 5634980944
+It isn’t a picture-book of classic computers, and it isn’t a repair manual.
+
+== T030 9344112953
+Would you like to explore fantastic worlds in miniature?
+
+== T031 9492634629
+When another onlooker asked a teenage boy to pose with the bouquet he was carrying, he hid his face behind the flora in an embarrassed fashion.
++ onlooker -- ask -- teenage boy | onlooker -- ask -- boy
+~ onlooker -- ask to pose with -- bouquet
+~ teenage boy -- pose with -- bouquet
+
+== T032 4218670990
+Picrotoxin, the active ingredient of fishberry seeds, acts as a noncompetitive GABAA receptor antagonist.
++ Picrotoxin -- be -- active ingredient | Picrotoxin -- be -- ingredient
++ Picrotoxin -- act as -- noncompetitive GABAA receptor antagonist | Picrotoxin -- act as -- GABAA receptor antagonist | Picrotoxin -- act as -- antagonist | Picrotoxin -- act as -- receptor antagonist
+~ active ingredient -- of -- fishberry seed
+~ ingredient -- of -- fishberry seed
+
+== T033 3605960877
+The stone is allowed to heat up the meat or other food placed right on top to cook.
++ stone -- heat up -- meat
++ stone -- heat up -- food
+~ food -- be placed on -- top
+
+== T034 5921835570
+umm just want to ask about the basic data types....
+
+== T035 7252735062
+It controls appetite, produces sexual arousal and energy, motivates the person and makes him feel happy.
+
+== T036 4383887264
+- Linus Pauling Institute: Vitamin A
+~ Linus Pauling Institute -- be -- Vitamin A
+
+== T037 1254798641
+Today most Buddhist countries have temples there and the place is visited by thousands of pilgrims and tourists every year.
++ Buddhist country -- have -- temple | country -- have -- temple
++ place -- be visited by -- pilgrim
++ place -- be visited by -- tourist
+
+== T038 178910834
+The standard sections contain the same variables in the same positions for all countries.
++ standard section -- contain -- variable | standard section -- contain -- same variable | section -- contain -- variable | section -- contain -- same variable
+~ standard section -- contain in -- position
+~ standard section -- contain in -- same position
+~ standard section -- contain for -- country
+~ same variable -- in -- same position
+
+== T039 455072218
+Iohanna Nicenboim (MA, Hons) is a designer and researcher, focused on creating meaningful interactions with connected devices.
++ Iohanna Nicenboim -- be -- designer
++ Iohanna Nicenboim -- be -- researcher
+~ Iohanna Nicenboim -- be focused on create -- meaningful interaction
+~ Iohanna Nicenboim -- be focused on create -- interaction
+~ designer -- be focused on create -- meaningful interaction
+~ researcher -- be focused on create -- meaningful interaction
+~ meaningful interaction -- with -- connected device
+~ interaction -- with -- connected device
+
+== T040 2894917539
+It is simultaneously interpreted into English.
+
+== T041 7697602865
+This glossary is designed to explain some of the jargon and gobbledygook used by some people when they talk about autism or research..
++ glossary -- be designed to explain -- jargon
++ glossary -- be designed to explain -- gobbledygook
+~ jargon -- be used by -- person
+~ gobbledygook -- be used by -- person
+~ jargon -- be used by -- people
+~ gobbledygook -- be used by -- people
+~ person -- talk about -- autism
+~ person -- talk about -- research
+
+== T042 2813130955
+These three tips for choosing books for kids with Dyslexia should provide opportunities to encourage your child to read.
++ tip -- should provide -- opportunity
+~ tip -- for choose -- book
+~ book -- for -- kid
+~ kid -- with -- Dyslexia
+
+== T043 5060611353
+Fossil fuels are so named because they are the long term result of deposition, decay, burial, compression, heating and chemical alteration of plant material laid down over a very long period of time.
++ fossil fuel -- be -- result | fossil fuel -- be -- long term result | fossil fuel -- be result of -- deposition
+~ result -- of -- deposition
+~ result -- of -- decay
+~ result -- of -- burial
+~ result -- of -- compression
+~ result -- of -- heating
+~ result -- of -- chemical alteration
+~ long term result -- of -- deposition
+~ long term result -- of -- decay
+~ long term result -- of -- burial
+~ long term result -- of -- compression
+~ long term result -- of -- heating
+~ long term result -- of -- chemical alteration
+~ fossil fuel -- be result of -- decay
+~ fossil fuel -- be result of -- burial
+~ fossil fuel -- be result of -- compression
+~ fossil fuel -- be result of -- heating
+~ fossil fuel -- be result of -- chemical alteration
+~ chemical alteration -- of -- plant material
+~ decay -- of -- plant material
+~ heating -- of -- plant material
+~ compression -- of -- plant material
+~ burial -- of -- plant material
+
+== T044 4872378777
+Ori has indicated an interest in oceans and waterways (although his current focus is Pokeman) and Quincy wants to talk about marine mammals: two new teachers in the making.
++ Ori -- indicate -- interest | Ori -- indicate interest in -- ocean
++ Quincy -- want to talk about -- marine mammal
++ current focus -- be -- Pokeman | focus -- be -- Pokeman | Ori -- 's -- focus
+~ interest -- in -- ocean
+~ interest -- in -- waterway
+~ teacher -- in -- making
+~ new teacher -- in -- making
+
+== T045 6678419867
+If you’re always on the go, you probably have a reusable mug that you carry around with you.
+
+== T046 552972746
+We believe that each person has a unique story to tell – and that’s why we always put the patient first.
++ person -- have -- story | person -- have -- unique story
+
+== T047 5058017516
+In 2000
+
+== T048 1419418861
+ANS VII.
+
+== T049 2851113429
+If you feel the information is incorrect, please send us an email to webmaster at computeruser dot com.
+
+== T050 10586871703
+Comprehensive Reviews in Food science and Food safety, 19, 2647-2648.
+
+== T051 5988525337
+Watering the battery during charging will also lead to the same problems.
++ watering -- lead to -- problem | watering the battery -- lead to -- problem | watering battery -- lead to -- problem | watering -- lead to -- same problem | watering battery -- lead to -- same problem
+~ battery -- during -- charging
+
+== T052 921833133
+- The Fish & Wildlife section of the official U.S. website RestoreTheGulf.gov
++ RestoreTheGulf.gov -- be -- website | RestoreTheGulf.gov -- be -- official U.S. website | RestoreTheGulf.gov -- be -- U.S. website | RestoreTheGulf.gov -- be -- official website
+~ Fish & Wildlife section -- of -- website
+~ Fish & Wildlife section -- of -- official U.S. website
+~ Fish & Wildlife section -- of -- RestoreTheGulf.gov
+
+== T053 2593074575
+Get a look at what your custom image will look like.
+
+== T054 5950861673
+BERGERON, Élisabeth (baptized Elizabeth), named Saint-Joseph, founder of the Sœurs de Saint-Joseph de Saint-Hyacinthe; b.
++ Élisabeth BERGERON -- be -- founder | BERGERON -- be -- founder | Élisabeth -- be -- founder | Saint-Joseph -- be -- founder | BERGERON, Élisabeth -- be -- founder
+~ founder -- of -- Sœurs de Saint-Joseph de Saint-Hyacinthe
+
+== T055 5470841396
+"It is phenomenally well preserved.
+
+== T056 7839679181
+Make sure windows and door screens are closed in order to keep mosquitoes outside.
+~ window -- be closed to keep -- mosquito
+
+== T057 9264244803
+And at St.
+
+== T058 2599712823
+These are an economic solution as they are cheaper than lithium or silver oxide batteries.
+
+== T059 1969864053
+- Technical Assistance to help partner site staff develop captivating children's literacy programs.
++ partner site staff -- develop -- literacy program | staff -- develop -- literacy program | partner site staff -- develop -- children's literacy program | partner site staff -- develop -- captivating children's literacy program | staff -- develop -- children's literacy program
+~ Technical Assistance -- help -- partner site staff
+
+== T060 9785621823
+Find out what could put you at risk of a dandruff flare-up:
+
+== T061 6735402991
+He was one of 19 senators (all Democrats) to sign the Southern Manifesto opposing integration.
++ senator -- sign -- Southern Manifesto
++ Southern Manifesto -- oppose -- integration
+
+== T062 2418959187
+Now the priest of Midian had seven daughters, and they came and drew water and filled the troughs to water their father’s flock.
++ priest -- have -- daughter | priest of Midian -- have -- daughter
+~ priest -- of -- Midian
+~ father -- 's -- flock
+
+== T063 2556769814
+Poe is responsible for the first detective fiction with his short story, The Murders in the Rue Morgue and the first horror fiction.
++ Poe -- be responsible for -- detective fiction | Poe -- be responsible for -- first detective fiction
++ The Murders in the Rue Morgue -- be -- short story | Murders in the Rue Morgue -- be -- short story | The Murders in the Rue Morgue -- be -- story | Murders in the Rue Morgue -- be -- story | The Murders -- be -- short story | Murders -- be -- short story
+~ Poe -- 's -- short story
+~ Poe -- be responsible for -- first horror fiction
+
+== T064 8233104978
+The registers are among the tools that the SHPO uses to identify historically significant properties across New York State.
++ register -- be among -- tool | register -- be -- tool
++ SHPO -- use -- tool
+~ SHPO -- use to identify -- property
+~ SHPO -- use to identify -- significant property
+~ SHPO -- use to identify -- historically significant property
+~ significant property -- across -- New York State
+~ property -- across -- New York State
+
+== T065 7887286140
+Calico Cat's Patchwork Fur May Help Humans Beat Obesity in Genetics Study
++ Patchwork Fur -- may help -- human | Calico Cat -- 's -- Patchwork Fur
+
+== T066 10672814862
+A small area of depression banksia woodland occurs near Fern Bay, with old man banksia common, and a range of under-story shrub and herb species which are rare in the remainder of the WCL.
++ area -- occur near -- Fern Bay | small area -- occur near -- Fern Bay
+~ small area -- of -- depression banksia woodland
+~ area -- of -- depression banksia woodland
+~ under-story shrub -- be rare in -- remainder
+~ herb species -- be rare in -- remainder
+~ range -- of -- herb species
+~ range -- of -- under-story shrub
+~ remainder -- of -- WCL
+
+== T067 7429350516
+In the bright morning of life My liberty, alas! was lost: These chains are the reward Of true and open speaking.
++ chain -- be -- reward
+~ morning -- of -- life
+~ bright morning -- of -- life
+~ reward -- of -- speaking
+
+== T068 10307194886
+1) It Improves performance as it saves the results of all requests for a certain amount of time
+~ result -- of -- request
+
+== T069 2203112412
+Constantly pushed around and ridiculed, Elijah found comfort in the graphic novels.
++ Elijah -- find -- comfort | Elijah -- find comfort in -- graphic novel
+~ Elijah -- find in -- graphic novel
+~ comfort -- in -- graphic novel
+
+== T070 7630119143
+Building an elevated bed for use in shelter cat housing
+~ elevated bed -- for -- use
+
+== T071 8616228333
+Some astronomers are calling this combination of maximum moonlight and the Northern Hemisphere’s longest day a rare event.
++ astronomer -- call -- combination
+~ combination -- be -- rare event
+~ combination -- of -- maximum moonlight
+~ combination -- of -- moonlight
+~ combination -- of -- day
+~ Northern Hemisphere -- 's -- long day
+
+== T072 9602365434
+Wind turbines tend to be most active at night when the wind blows the hardest, but demand for electricity is at its lowest.
++ wind turbine -- be active at -- night
+~ demand -- for -- electricity
+
+== T073 4762831244
+Meaning of Old Norse word "hljóð-læti" in English.
+~ meaning -- of -- hljóð-læti
+
+== T074 9032280755
+Low symbol rate helps manage time-domain spreading of the signal (such as multipath propagation) by allowing the use of a guard interval between symbols.
++ low symbol rate -- help manage -- spreading | low symbol rate -- help manage -- time-domain spreading | symbol rate -- help manage -- time-domain spreading | symbol rate -- help manage -- spreading
+~ time-domain spreading -- of -- signal
+~ spreading -- of -- signal
+~ use -- of -- guard interval
+~ guard interval -- between -- symbol
+
+== T075 4870938
+It was the Italians, God bless 'em, who took the tomato to its greatest culinary heights, without even knowing about the benefits of lycopene.
++ Italian -- take -- tomato
+~ benefit -- of -- lycopene
+
+== T076 10390677756
+CitEc Project, subscribe to its RSS feed for this item.
+
+== T077 8148886047
+Plot No.
+
+== T078 7770888947
+Symbols in this category:
+
+== T079 6326758723
+- In Brasil, Friday 13 August (agosto) is considered to be especially filled with sorrow (desgosto)
++ Friday -- be filled with -- sorrow | Friday 13 August -- be filled with -- sorrow
+
+== T080 3192006923
+United States and can be serious and costly, a new study has
+
+== T081 8441301357
+While no research exists, restoring proper joint function is hoped to at least slow this degenerative process.
++ joint function -- slow -- degenerative process | proper joint function -- slow -- degenerative process | restoring joint function -- slow -- degenerative process | restoring -- slow -- degenerative process | restoring proper joint function -- slow -- degenerative process
+
+== T082 3131251765
+Illinois, Atlas of Historical County Boundaries.
+~ Atlas -- of -- Historical County Boundaries
+
+== T083 1139289141
+For teleworkers, whose main concern is the blurring between working time and personal time, the report calls on governments to introduce a “right to disconnect,” to ensure respect for that boundary.
++ report -- call on -- government
++ government -- introduce -- right to disconnect | government -- introduce -- right | report -- call on to introduce -- right to disconnect | report -- call on to introduce -- right
++ main concern -- be -- blurring | concern -- be -- blurring
+~ blurring -- between -- working time
+~ blurring -- between -- personal time
+~ respect -- for -- boundary
+
+== T084 2251086634
+- Lipid transport (carries out old cholesterol)
+
+== T085 3061616847
+You’re the one who’s upset so it’s going to have to be you!
+
+== T086 5710513341
+Location: US 231 at Kankakee River, northern Jasper County.
+~ US 231 -- at -- Kankakee River
+
+== T087 10106928378
+I love a good chart and I hope you enjoy this one as much as I do.
+
+== T088 3062724828
+In fact, we have no evidence that exercise and sex cause miscarriages.
+
+== T089 5438804083
+This pressure increase is felt not only in the surrounding sediment, but also passes through the screens and into the hydraulic tubes.
++ pressure increase -- pass through -- screen | increase -- pass through -- screen
++ pressure increase -- be felt in -- surrounding sediment | pressure increase -- be felt in -- sediment
++ pressure increase -- pass into -- hydraulic tube | pressure increase -- pass into -- tube
+
+== T090 5758747553
+In addition, we investigate the conductivity and electrochemical of the composite solid electrolyte with polyethylene oxide-NaClO4.
+~ conductivity -- of -- composite solid electrolyte
+~ composite solid electrolyte -- with -- polyethylene oxide-NaClO4
+~ electrochemical -- of -- composite solid electrolyte
+
+== T091 8165161781
+Geothermal energy (Heat from the subsurface)
++ geothermal energy -- be -- heat
+~ heat -- from -- subsurface
+
+== T092 6475823630
+You can even simulate strange conditions; very fast or very high temperatures.
+
+== T093 3734240814
+Maybe you should talk to educators in Luxembourg, where the starting salary of lower secondary teachers is $79,000 in equivalent U.S. dollars.
+~ salary -- of -- teacher
+~ starting salary -- of -- teacher
+~ starting salary -- of -- lower secondary teacher
+~ starting salary -- of -- secondary teacher
+~ educator -- in -- Luxembourg
+
+== T094 8745167581
+When compared to the ungrounded participants in the same study, the grounded ones showed significant changes in key biomarkers including serum sodium, potassium, magnesium, iron, total protein and others.
++ biomarker -- include -- serum sodium | key biomarker -- include -- serum sodium
++ biomarker -- include -- potassium | key biomarker -- include -- potassium
++ biomarker -- include -- magnesium | key biomarker -- include -- magnesium
++ biomarker -- include -- iron | key biomarker -- include -- iron
++ biomarker -- include -- total protein | key biomarker -- include -- total protein | key biomarker -- include -- protein
++ one -- show -- change | grounded one -- show -- significant change | one -- show -- significant change | grounded one -- show -- change
+~ significant change -- in -- key biomarker
+~ change -- in -- key biomarker
+~ ungrounded participant -- in -- same study
+~ participant -- in -- same study
+
+== T095 3218522667
+Bumper music from Wednesday July 06, 2005
+~ Bumper music -- from -- 2005-07-06
+
+== T096 9775861325
+In broader terms, a career can be defined as employment that showcases our educational, social, economic, political and spiritual skills and reflects our personality characteristics and basic life values.
++ career -- be defined as -- employment
++ employment -- showcase -- skill | employment -- showcase -- spiritual skill
++ employment -- reflect -- personality characteristic
++ employment -- reflect -- life value | employment -- reflect -- basic life value
+
+== T097 10679395448
+The Portuguese responded with instant persecution, but some of it was also sheer bewilderment—bewilderment of the variety shared by Indians of a certain persuasion today as they propagate a regrettable political cause.
++ Portuguese -- respond with -- persecution | Portuguese -- respond with -- instant persecution
+~ bewilderment -- of -- variety
+~ Indian -- propagate -- political cause
+~ Indian -- of -- certain persuasion
+
+== T098 6006869694
+Think of clothing you might wear occasionally — like ski gear or a tuxedo.
++ clothing -- like -- ski gear
++ clothing -- like -- tuxedo
+
+== T099 14359723
+Once you have developed the habit of repeating this phrase during practice to the point where it is automatic, start expanding the dialogue so that you have familiar and comfortable statements for a variety of situations during your sport.
+~ habit -- of repeat -- phrase
+~ statement -- for -- variety
+~ variety -- of -- situation
+~ comfortable statement -- for -- variety

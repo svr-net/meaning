@@ -27,6 +27,13 @@ ok reader: what follows a list is said of the last item alone where that has a d
 ok reader: "such as" says the sorts of the noun before it alone
 ok reader: one thing after a list is the last item's other name, and after "not" it is none
 ok reader: a clause takes a name out of it only where it follows a common noun
+ok reader: what a clause after "that" or "which" takes from it is the noun before
+ok reader: where and in which something happens
+ok reader: an activity that is the subject is named with what it is done to
+ok reader: a list after a colon says the sorts of the noun before it, one noun does not
+ok reader: what someone is bidden to do is said of them
+ok reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it
+ok reader: a noun before a noun is no clause without "that"; a species' name
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's

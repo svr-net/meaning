@@ -36,8 +36,11 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | "such as" and "including" hang from a noun, by a link of their own (`Mz`), and from a verb only after a comma | "many sports exist, including tennis" |
 | "various other", "numerous other", "certain other" and "countless other" count a noun as "most other" does | "and various other islands" |
 | A name in a list may have another in brackets; between commas "or" gives another name | "insulin resistance (IR), …", "CMYK, or 4-color printing, is used" |
+| A colon after a noun says what sorts it has, as "such as" does, and holds its list by a link of its own (`ZL`) | "three things: flour, sugar and butter" |
 | "or" joins the objects of a verb as "and" does | "can cause dryness or ulcerations" |
 | After a comma "which" says more of the noun before it, before it asks a question | "arteries, which supply blood" |
+| What a clause takes its object from is the participle, not "had" | "the drugs, which doctors had prescribed" |
+| A clause without "that" after a noun is the last way to read one noun before another | "a pressure increase", but "the bread you ate" |
 | "only about", "only around" and "only some" count as "just over" does | "only about 100,000 homes" |
 | "his or her" is one determiner, "he or she" and "him or her" one pronoun | "each student read his or her book" |
 | A comma before "and" opens a clause before it joins a verb | "It is a game, and prices rise and fall" |
@@ -50,6 +53,8 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | The plural of a listed noun that the dictionary knows as a verb alone is a noun too; sciences and materials it lacks are listed ("mechanics", "statistics", "healthcare", …) | "plants, soils and livestock" |
 | A word it does not list is one thing when it ends in -is, and says what a thing is like when it is two words ending in -ing | "sepsis", "life-altering" |
 | "of" between two proper names makes them one name | "Journal of Medical Ethics" |
+| A word that may be a preposition is one before it is part of the verb | "the report calls on governments" |
+| "because of" is one preposition; "ran" and "drove" are no participles; a name is no verb | "a spur of the track ran into the river" |
 | What is done to a thing may end in "of" | "disposed of in the garbage" |
 | "to" stands before a noun when no object follows the word as a verb | "Torah is compared to water" |
 | What someone is stands before a given name as before any other; a proper name may have "the" | "worker Joseph May", "the Bakken" |

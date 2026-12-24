@@ -319,6 +319,56 @@ $ facts
 + Aristotle die 322 BC
 + Aristotle be philosopher
 
+== clause-with-that
+The house that Jack lived in was old.
+$ facts
++ Jack live in house
+
+== clause-where
+Rome, where Caesar died, is old.
+$ facts
++ Caesar die where Rome
+
+== activity-as-subject
+Eating fruit reduces the risk of cancer.
+$ facts
++ eating fruit reduce risk
+
+== colon-list
+The recipe needs three things: flour, sugar and butter.
+$ facts
++ thing include flour
++ thing include sugar
++ thing include butter
+
+== colon-no-list
+A key point: job analysis is important for the company.
+$ facts
++ job analysis be important for company
+- point include
+
+== bidden
+The law does not permit companies to publish reports.
+$ facts
++ company not be permitted to publish report
+- permit to publish
+
+== nearest-noun
+The accumulation of plaques in the brains of patients is slow.
+$ facts
++ plaque in brain
+- accumulation in brain
+
+== compound-not-clause
+Citizen initiatives have been kicked off the ballot.
+$ facts
++ citizen initiative be kicked off ballot
+
+== species-in-brackets
+The wolf (Canis lupus) lives in packs.
+$ facts
++ Canis lupus be wolf
+
 # ---- derived: what follows through the spheres of kinds
 == kind-derived
 Poodles are dogs. Dogs are mammals. Mammals are animals.

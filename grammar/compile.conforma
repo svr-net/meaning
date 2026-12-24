@@ -71,7 +71,7 @@ def amended(dict: String) -> Result<String, String> {
   // A noun may stand without its determiner: "data collection produces maps", "used for tennis elbow"
   s = try written(s, "<no-det-null>: [()]headline;", "<no-det-null>: [()]2.0;", 1);
   // A list is as long as it is: the object of a preposition may be a list that ends far to its right
-  s = try written(s, "UNLIMITED-CONNECTORS:\n      S+ & O+ &", "UNLIMITED-CONNECTORS:\n      S+ & O+ & J+ &", 1);
+  s = try written(s, "UNLIMITED-CONNECTORS:\n      S+ & O+ &", "UNLIMITED-CONNECTORS:\n      S+ & O+ & J+ & ZL+ &", 1);
   // A noun after a comma is one of a list before it is another name of the noun before it
   for x in ["x", "s", "p", "u"] {
     s = try written_in(s, "<post-nominal-" + x + ">:\n", "\n\n", "]0.1;", "]0.5;", 1);
@@ -82,13 +82,18 @@ def amended(dict: String) -> Result<String, String> {
   s = try written(s, "etc etc.: {Xi-} & Xd- & Xc+ & (MX- or MVa-);",
                   "etc etc.: ({Xi-} & Xd- & Xc+ & (MX- or MVa-)) or ({Xi-} & {Xd-} & hSJl- & {Xc+} & (Jl- or Ju- or Op- or SIp- or Wa- or dSJl+ or (Spx+ & <CLAUSE>)));", 1);
   // Two nouns with a comma between and no "and" after are rather two names of one thing than a list: "sepsis, a response"
-  s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "or [hSJl- & J- & hSJr+]0.5", "or [hSJl- & J- & hSJr+]2.0", 1);
+  s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "or [hSJl- & J- & hSJr+]0.5", "or [hSJl- & J- & hSJr+]2.0\n  or [hSJl- & ZL- & hSJr+]0.2", 1);
   // "such as" and "including" say what sorts a noun has: they hang from a noun (by Mz, not Mp: the list that follows is of
   // what the sorts are, not of the noun and them), and from a verb only after a comma: "many sports exist, including tennis"
   s = try written(s, "such_as:\n  (J+ & (\n    MVa-\n    or Mp-\n    or (Xc+ & Xd- & (MVx- or MX*x-))))\n",
                   "such_as including.r:\n  ((Jl+ or [J+ or Mgp+]0.4) & (\n    Mz-\n    or ({Xc+} & Xd- & (MXpx- or [MX*x-]0.1 or [MVx-]0.5))))\n", 1);
+  // A colon after a noun says what sorts it has, by a list, which it holds by a link of its own (ZL), so that a comma heads a
+  // list there and nowhere else: "three things: flour, sugar and butter", "Topics: history, art"
+  s = try written(s, "\":.v\":\n  <verb-x-s> & <vc-be>;", "\":.v\":\n  [<verb-x-s> & <vc-be>]0.5;\n\n\":.l\":\n  [ZL+ & Mz-]1.05;", 1);
+  s = try written(s, "    ((Xx- & (<sent-start> or J+ or",
+                  "    ((Xx- & (((<wi-wall> or [<wo-wall>]0.5) & {[Xx+]0.06 or Xo- or Xp+ or Xs+} & {RW+ or Xp+}) or [J+]0.5 or", 1);
   // They take a whole list where there is one (Jl: what "and" and "or" join): "crops, including almond, peach, and apple"
-  s = try written(s, "<noun-conj-head>: Ju- or", "<noun-conj-head>: Ju- or Jl- or", 1);
+  s = try written(s, "<noun-conj-head>: Ju- or", "<noun-conj-head>: Ju- or Jl- or ZL- or", 1);
   // A name in a list may have another name in brackets: "insulin resistance (IR), impaired tolerance, and dyslipidemia"
   for x in ["s", "p", "u"] {
     s = try written_in(s, "<noun-and-" + x + ">:", ";", " & dSJ", " & {[MX" + match (x == "u") { true => "s", false => x, } + "+]0.1} & dSJ", 2);
@@ -97,6 +102,16 @@ def amended(dict: String) -> Result<String, String> {
     s = try written_in(s, "<noun-and-p,u>:", ";", " & dSJl" + x + "+", " & {[MXs+]0.1} & dSJl" + x + "+", 1);
     s = try written_in(s, "<noun-and-p,u>:", ";", " & dSJr" + x + "-", " & {[MXs+]0.1} & dSJr" + x + "-", 1);
   }
+  // What a clause takes its object from is the participle, not "had": "the drugs, which doctors had prescribed"
+  s = try written_in(s, "\n<vc-have>:\n", "\nhave.v:", "({N+} & (B- or (O+ & <verb-wall>)) & {@MV+} & {[I*j+ or Pv+]})",
+                     "({N+} & B- & {@MV+} & {[[I*j+ or Pv+]]})\n  or ({N+} & O+ & <verb-wall> & {@MV+} & {[I*j+ or Pv+]})", 1);
+  // A clause without "that" after a noun ("the bread you ate") is the last way to read one noun before another: "job analysis is
+  // important", "a pressure increase"
+  s = try written(s, "<CLAUSE>:   {<clause-head> or [Rn-]};", "<CLAUSE>:   {<clause-head> or [Rn-]1.7};", 1);
+  // "because of" is one preposition
+  s = try written(s, "  or (OF+ & (({Xc+ & {Xd-}} & dCO+) or BIh- or ({Xd- & Xc+} & <adv-as>)))\n", "", 1);
+  // "ran" and "drove" are no participles: "a spur of the track ran into the river"
+  s = try written(s, "ran.v-d caught.v-d drove.v-d struck.v-d:", "ran.v-d drove.v-d:\n  ((<verb-sp,pp> & (<vc-run>)) or\n  (<verb-and-sp-i-> & ([<vc-run>]0.2 or ())) or\n  ((<vc-run>) & <verb-and-sp-i+>) or\n  <verb-and-sp-t>)\n  or <verb-si>;\n\ncaught.v-d struck.v-d:", 1);
   // Between commas "or" gives another name: "CMYK, or 4-color printing, is used"
   s = try written_in(s, "<noun-conj-dep-s>:", "<noun-conj-head>:", " & {[[Xc+]]})", " & {[[Xc+]] or [Xc+]0.3})", 6);
   // A heading's noun has what follows it as any other: "Tropical areas including India and Burma."
@@ -142,6 +157,9 @@ def amended(dict: String) -> Result<String, String> {
   // "Hopeful they will come", as "happy they came"
   s = try written(s, "doubtful.a grateful.a mad.a mistaken.a hopeful.a:", "doubtful.a grateful.a mad.a mistaken.a:", 1);
   s = try written(s, "unlucky.a happy.a sad.a\n", "unlucky.a happy.a hopeful.a sad.a\n", 1);
+  // A word that may be a preposition is one before it is part of the verb: "The report calls on governments"
+  s = try written_in(s, "\n% K-: \"it wicks the moisture through\"", "\nflat_out:", "  or K-\n", "  or [K-]0.05\n", 4);
+  s = try written_in(s, "\nby:\n", "\n  or (Yd- & Pp-);", "  or K-\n", "  or [K-]0.05\n", 4);
   return Ok(s);
 }
 
@@ -150,7 +168,9 @@ def amended(dict: String) -> Result<String, String> {
 def amended_words(name: String, words: String) -> String {
   var out: List<String> = [];
   for w in split(words, "\n") {
-    if (w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
+    // a name is no verb: the medical lists have "Marathon.v"
+    let named = starts_with(name, "words-medical.v") && len(w) > 0 && slice(w, 0, 1) != lower(slice(w, 0, 1));
+    if (!named && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
       out.append(w);
     }
   }
