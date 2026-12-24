@@ -117,7 +117,15 @@ FROM scratch AS wasm-test
 COPY --from=wasm-run /out/ /
 
 FROM toolchain AS pages
+COPY Dockerfile index.html meaning.js /count/
+COPY src/ /count/src/
+COPY grammar/ /count/grammar/
+COPY tests/ /count/tests/
 COPY index.html codemap.html meaning.js /pages/
+# The code map's line counts are counted here, so that none can be out of date.
+RUN cd /count && grep -o 'data-lines="[^"]*"' /pages/codemap.html | sed 's/^data-lines="//; s/"$//' | while read -r files; do \
+      n=$(cat $files | wc -l) && [ "$n" -gt 0 ] && sed -i "s#data-lines=\"$files\">-<#>$n<#" /pages/codemap.html || exit 1; \
+    done && ! grep -q 'data-lines' /pages/codemap.html
 ARG BUILD_ID=dev
 RUN sed -i "s#'./meaning.js'#'./meaning.js?v=${BUILD_ID}'#; s#BUILD_ID = 'dev'#BUILD_ID = '${BUILD_ID}'#" /pages/index.html
 
