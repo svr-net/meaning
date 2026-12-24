@@ -294,6 +294,7 @@ Madurai is a vibrant city settled on the banks of the river Vaigai in Tamil Nadu
 + Madurai located_in Tamil Nadu
 ~ Madurai located_in India
 ~ Madurai located_in Tamil Nadu India
+~ Vaigai -- in -- Tamil Nadu
 
 == P048 3236395891
 Glitter is made from aluminium or plastic coated in paint or metal and it’s everywhere.
@@ -344,6 +345,8 @@ B12 deficiency can cause optic neuropathy and vision loss in autistics; B12 rais
 == P056 3530641146
 Tufts Medical Center is an exceptional, not-for-profit, 415-bed academic medical center that is home to both a full-service hospital for adults and Floating Hospital for Children.
 + Tufts Medical Center is_a academic medical center | Tufts Medical Center is_a medical center
+~ exceptional not-for-profit 415-bed academic medical center -- be home to -- Floating Hospital
+~ exceptional not-for-profit 415-bed academic medical center -- be home to -- full-service hospital
 
 == P057 3783083124
 Pat Cleburne was born in Ovens, County Cork, Ireland, on March 16, 1828, at Bride Park Cottage to Joseph Cleburne, a doctor, and Mary Anne Ronayne Cleburne.
@@ -379,6 +382,7 @@ Ramsey Lewis and Hanna Gracz to use an integrated approach to further understand
 == P063 4086650689
 One of the reasons A. prostrata is salt-tolerant is that it accumulates osmoprotectants such as glycine betaine in the cytosol and sequesters Na+ and Cl- into the vacuoles.
 + glycine betaine member_of osmoprotectant
+~ glycine betaine -- in -- cytosol
 
 == P064 4148843544
 Death is usually caused by respiratory or heart failure within days after the appearance of symptoms.
@@ -473,6 +477,7 @@ Through appropriate siting, windows, insulation, thermal mass, and other techniq
 == P081 5410171010
 F1 seed is the result of breeding two seed lines to create progeny with particular traits.
 + breeding causes f1 seed | breeding causes F1 seed | breeding produces F1 seed | breeding produces f1 seed
+~ progeny -- with -- particular trait
 
 == P082 5546217400
 Gangsters, beggars, prostitutes and other inhabitants of Jewish Odessa.
@@ -527,6 +532,7 @@ Petrarch is a world apart from Dante and his Divina Commedia.
 
 == P092 5984441101
 kitchen is typically connected with a cable that has three conductors, in addition to ground.
+~ cable -- have -- conductor
 
 == P093 6104965207
 Hiroshima was a major industrial city with an estimated population of almost 400,000 people.
@@ -567,10 +573,12 @@ It was built in 1620 by George Calvert, who was the Secretary of state to James 
 IFFO has published a position paper analysing the forage fish dependency ratio (FFDR) to provide clear information on this complex debate.
 ~ IFFO wrote position paper
 ~ FFDR -- be -- forage fish dependency ratio
+~ clear information -- on -- complex debate
 
 == P102 6363867385
 Paul was part of a riverside prayer meeting in Philippi.
 ~ Paul member_of riverside prayer meeting
+~ riverside prayer meeting -- in -- Philippi
 
 == P103 6405871585
 An EML is mainly used for higher speeds (>25Gbps), and longer reaches (10-40km) in telecom applications.
@@ -580,6 +588,7 @@ An EML is mainly used for higher speeds (>25Gbps), and longer reaches (10-40km) 
 == P105 6458052468
 Pamela Lackey is the president of AT&T in South Carolina.
 + Pamela Lackey leader_of AT&T
+~ AT&T -- in -- South Carolina
 
 == P106 6544786141
 Andhra Pradesh borders Maharashtra, Chhattisgarh and Orissa in the north, the Bay of Bengal in the East, Tamil Nadu to the south and Karnataka to the west.
@@ -700,6 +709,7 @@ SQL expertise are advantageous in a number of professions such as database devel
 == P124 7052508069
 Oral contraceptives are the most common form of hormonal birth control in the United States, and while research shows that they are safe and effective, the pill can carry risks like any other prescription medication.
 + oral contraceptive is_a hormonal birth control | oral contraceptive is_a birth control
+~ hormonal birth control -- in -- United States
 
 == P125 7063786602
 Talinghaga is part of Filipino holistic thinking.
@@ -725,12 +735,15 @@ Ethereum uses an encrypted messaging protocol on top of TCP/IP called RLPx for c
 + Ethereum uses encrypted messaging protocol
 ~ RLPx is_a encrypted messaging protocol
 ~ exchange -- of -- transaction
+~ communication -- between -- node
+~ RLPx -- for -- communication
 
 == P130 7226218571
 Therefore, other areas dependent on the apple economy need to ensure that pollination is well understood as a key limiting factor in productivity and that steps are taken to manage it in sustainable ways that maintain populations of pollinators and their habitats rather than adopting unsustainable techniques such as human pollinators.
 ~ human pollinator member_of technique
 ~ human pollinator member_of unsustainable technique
 ~ area -- be dependent on -- apple economy
+~ key limiting factor -- in -- productivity
 
 == P131 7430370390
 Frederic Ozanam was born on April 23, 1813 in Milan, Italy, the fifth of fourteen children.
@@ -776,6 +789,7 @@ Since 1880, the LCA has represented the U.S.-flag Great Lakes fleet, which today
 Nod is an app that has been in development for over a year, originally designed to help college students form connections and combat loneliness.
 + Nod is_a app
 ~ college student -- be helped to form -- connection
+~ app -- be in -- development
 
 == P138 7676806293
 Bill Cody was born in 1847 on a farm outside Le Claire, Iowa to Isaac and Mary Ann Cody.
@@ -966,6 +980,7 @@ Contrary to the assumption of a non-serious wound made previously , the depresse
 + contusion member_of lesion | contusion member_of central nervous system lesion | contusion member_of nervous system lesion
 + laceration member_of lesion | laceration member_of central nervous system lesion | laceration member_of nervous system lesion
 ~ TBI -- be -- traumatic brain injury
+~ risk -- for -- brain damage
 
 == P175 9509502927
 The toxins captured by the zeolites are then eliminated from the body through natural bodily processes, primarily through urine and other elimination pathways.
@@ -1026,6 +1041,7 @@ The Bronze Age, from c. 3300 BC, witnessed the intensification of agriculture in
 + China member_of civilization | ancient China member_of civilization
 + Greece member_of civilization | ancient Greece member_of civilization
 ~ Indus Valley Civilisation member_of civilization
+~ agriculture -- in -- civilization
 
 == P188 10172972167
 Transitioning requires patience, care, and research.
@@ -1057,6 +1073,8 @@ Canadian Airways established an airmail route, Moar was the first to fly the Let
 Dr. Marren is a member of the Wilderness Medicine Society, a group dedicated to teaching tips and tricks for survival in extreme situations.
 + Dr. Marren member_of Wilderness Medicine Society | Marren member_of Wilderness Medicine Society
 ~ Wilderness Medicine Society is_a group
+~ tip -- for -- survival
+~ trick -- for -- survival
 
 == P194 10397117762
 We will submit our findings, such as species records, to online platforms like the National Biodiversity Plan Atlas and iRecord and DASSH.
@@ -1132,6 +1150,7 @@ One portion equals: 6 baby carrots, one pear or ¼ cup of raisins.
 
 == R011 906092047
 - Utilize a range of resources that support secure attachment between caregivers and youth.
+~ secure attachment -- between -- caregiver
 
 == R012 962460386
 “I would love to see a standardized, industry code of ethics.
@@ -1213,6 +1232,7 @@ Another illustration will suffice to make my point: the tens of millions who run
 Following three chapters in which this framework is set forth and illustrated with concrete examples there are five case studies named after the protagonists of the plays in question: Aias, Pentheus, Tereus, Bellerophontes, Herakles.
 ~ Aias member_of case study
 ~ Pentheus member_of case study
+~ framework -- illustrate with -- concrete example
 
 == R033 2976592249
 Hence the other meaning of "figures of play" as stage figures.
@@ -1381,6 +1401,8 @@ provide essential pollination services to agriculture which are valued at more t
 "We have already seen incredible leadership from the agricultural community in restoring and protecting hundreds of thousands of acres of habitat for the rusty patched bumblebee and other native pollinators," Lee-Mäder said.
 + rusty patched bumblebee member_of native pollinator | rusty patched bumblebee member_of pollinator
 ~ acre -- of -- habitat
+~ habitat -- for -- native pollinator
+~ habitat -- for -- rusty patched bumblebee
 
 == H000 142662581
 Like students, instructors are also exposed to new thoughts they may not have considered before.
@@ -1445,6 +1467,7 @@ This is to transmit vertical load along the long axis of the tooth and not in an
 Researchers at the Johns Hopkins and Wake Forest Universities have found that golfers, especially those who are not in good shape, have a higher risk of suffering from heart strain.
 ~ researcher -- at -- Johns Hopkins
 ~ researcher -- at -- Wake Forest Universities
+~ suffering -- from -- heart strain
 
 == H014 423467024
 Mental Health and Student Engagement - Discussions about school safety are often focused on the hardening of schools in order to provide protection for students.
@@ -1467,6 +1490,7 @@ Our next project ... using our seven parent functions to create a work of art in
 ~ work -- of -- art
 ~ next project -- use -- parent function
 ~ parent function -- be used to create -- work
+~ art -- in -- Desmos
 
 == H018 1000787767
 In 1872, while investigating materials for use in the transatlantic cable, English telegraph worker Joseph May realized that a selenium wire was varying in its electrical conductivity.
@@ -1674,6 +1698,7 @@ This is a much shortened and amended version of a short article on Lesser Kestre
 ~ version -- of -- article
 ~ article -- on -- Lesser Kestrels
 ~ quarterly magazine -- 's -- Andalucian Bird Society
+~ short article -- on -- Lesser Kestrels
 
 == H051 282741390
 An message regarding the elections was sent to a part of the site’s users, which generated a series of interactions and raised interest on the election, having a positive effect on turnout.
@@ -1776,6 +1801,7 @@ This may include mastery of the language, complexity of the project and language
 In 1825, he argued strongly in favor of the Anti-Sacrilege Act, including its prescription of the death penalty under certain conditions.
 ~ prescription -- of -- death penalty
 ~ prescription -- under -- condition
+~ death penalty -- under -- condition
 
 == H066 134632484
 Hashemi-Nezhad also says thorium is a highly abundant resource "550 times more abundant in nature than uranium-235".
@@ -2094,6 +2120,8 @@ This report is the first major Canadian research of its kind in 20 years to asse
 ~ first major Canadian research -- of -- kind
 ~ potential impact -- of -- major seismic event
 ~ report -- be research of -- kind
+~ major seismic event -- in -- Quebec City-Montreal-Ottawa corridor
+~ major seismic event -- in -- British Columbia
 
 == N019 8587083054
 Indian Journal of Science and Technology. 2015 Aug; 8(9):1–6.
@@ -2227,6 +2255,8 @@ This study adds to growing evidence of the important link between autism and mot
 + study -- add to -- growing evidence | study -- add to -- evidence
 ~ evidence -- of -- important link
 ~ growing evidence -- of -- important link
+~ important link -- between -- motor skill deficit
+~ important link -- between -- autism
 
 == N042 4082875735
 We’ve also seen successful medicine deliveries to remote locations.
@@ -2270,6 +2300,7 @@ According to scientists, this slowdown is caused by the influence of tidal force
 + slowdown -- be caused by -- influence
 ~ side -- of -- star
 ~ influence -- of -- tidal force
+~ tidal force -- from -- side
 
 == N050 5061860158
 One of the major problems in the development of Phase-Change Memory has been the amount of data it can store.
@@ -2301,6 +2332,7 @@ Even before the pandemic wrought havoc on the construction business, California 
 + pandemic -- wreak on -- construction business
 ~ havoc -- on -- construction business
 ~ state -- need -- minimum 180,000
+~ California -- construct below -- minimum 180,000
 
 == N055 848575025
 Eq. 3) and by the decomposition of formic acid does not result in any CO.The decomposition of formic acid results in an equimolaric mixture of CO2 and H2.
@@ -2354,6 +2386,7 @@ In this article, we’ll take a look at five major benefits of using gamificatio
 ~ look -- at -- major benefit
 ~ major benefit -- of -- using gamification
 ~ major benefit -- of use -- gamification
+~ gamification -- in -- classroom-learning environment
 
 == N064 10105579006
 I didn't want to hurt your feelings → Je ne voulais pas vous blesser.

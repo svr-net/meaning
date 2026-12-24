@@ -416,6 +416,9 @@ def Sent.always(t: Sent, l: Int) -> Bool {
   for k in t.rights[left] {
     same = same || (k != l && t.s.links[k].right == right && t.up[k] == u);
   }
+  if (t.of_nearest(l)) {
+    return true;
+  }
   if (u != "M" && u != "MX" && u != "MV") {
     return same;
   }
@@ -429,7 +432,8 @@ def Sent.always(t: Sent, l: Int) -> Bool {
     }
   }
   // what may hang from any of several nouns hangs from the nearest: "plaques in the brains" in "the accumulation of plaques in
-  // the brains", "the town of Juba, the capital"; and "of" from a noun rather than from a verb
+  // the brains", "the town of Juba, the capital"; and "of" from a noun rather than from a verb, as do most prepositions from the
+  // noun right before them: "a layer of ash in Mongolia"
   if (u == "M" && !t.is_participle(right) && t.s.links[l].left == t.nearest(right)) {
     return true;
   }
@@ -452,12 +456,74 @@ def Sent.always(t: Sent, l: Int) -> Bool {
   return same || others;
 }
 
-// The nearest of the nouns a word may hang from, or the list that ends with it; -1 where it may hang from a verb as well.
+// Whether a link is the one a relative clause ("that", "which", "who") hangs by from the nearest of the nouns it may be of:
+// "days in a week of exercise that causes rapid breathing" are not what causes it.
+def Sent.of_nearest(t: Sent, l: Int) -> Bool {
+  let left = t.s.links[l].left;
+  if (t.up[l] == "R") {
+    return t.is_relative(t.s.links[l].right) && left == t.nearest_clause(t.s.links[l].right);
+  }
+  if (t.up[l] != "B") {
+    return false;
+  }
+  for k in t.rights[left] {
+    let q = t.s.links[k].right;
+    if (t.up[k] == "R" && q < t.s.links[l].right && t.is_relative(q)) {
+      return left == t.nearest_clause(q);
+    }
+  }
+  return false;
+}
+
+def Sent.is_relative(t: Sent, w: Int) -> Bool {
+  return list.contains(["that", "which", "who", "whom"], lower(t.form(w)));
+}
+
+// The nearest noun, or list that ends with it, that the relative clause of `w` may be of; -1 where `w` may open no such clause.
+def Sent.nearest_clause(t: Sent, w: Int) -> Int {
+  var near = -1;
+  for k in t.lefts[w] {
+    if (t.up[k] == "R") {
+      near = max(near, t.s.links[k].left);
+    } else if (t.up[k] != "MX" && t.up[k] != "CO") {
+      return -1;
+    }
+  }
+  for k in t.lefts[w] {
+    let x = t.s.links[k].left;
+    if (t.up[k] == "R" && x != near && t.is_top(x) && list.contains(t.items(x), near)) {
+      return x;
+    }
+  }
+  return near;
+}
+
+// Whether a word may hang from the noun right before it, and is no preposition that says how, when or whereto something is done:
+// "the mixing of paint with water", "a record of visits after lunch", "a set of drawings in this way".
+def Sent.after_noun(t: Sent, w: Int) -> Bool {
+  if (is_of_doing(lower(t.form(w)))) {
+    return false;
+  }
+  for k in t.rights[w] {
+    if (t.up[k] == "J" && is_time_or_way(singular(lower(t.form(t.s.links[k].right))))) {
+      return false;
+    }
+  }
+  for k in t.lefts[w] {
+    if (t.up[k] == "M" && t.s.links[k].left == w - 1 && !t.is_participle(w)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The nearest of the nouns a word may hang from, or the list that ends with it; -1 where it may hang from a verb as well and
+// from no noun right before it.
 def Sent.nearest(t: Sent, w: Int) -> Int {
   var near = -1;
   for k in t.lefts[w] {
     let v = t.up[k];
-    if (v == "MV" && lower(t.form(w)) != "of") {
+    if (v == "MV" && lower(t.form(w)) != "of" && !t.after_noun(w)) {
       return -1;
     }
     if (v == "M" || v == "MX" || v == "MG") {
@@ -477,7 +543,7 @@ def Sent.nearest(t: Sent, w: Int) -> Int {
 // and B" is by A whether the "and" joins B to A or to the program, and by B only in one of the two.
 def Sent.agreed(t: Sent, l: Int, zs: List<Int>, right: Bool) -> List<Int> {
   let to = t.s.links[l];
-  if (to.sure || (right && t.is_sorts(to.left))) {
+  if (to.sure || (right && t.is_sorts(to.left)) || t.of_nearest(l)) {
     return zs;
   }
   var others: List<Int> = [];

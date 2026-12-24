@@ -33,6 +33,9 @@ ok reader: an activity that is the subject is named with what it is done to
 ok reader: a list after a colon says the sorts of the noun before it, one noun does not
 ok reader: what someone is bidden to do is said of them
 ok reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it
+ok reader: a preposition right after a noun is the noun's, and a clause after "that" is of the nearest noun
+ok reader: where something goes to, when and in what way it is done stay with the verb
+ok reader: "was" before an "-ing" is its verb's
 ok reader: a noun before a noun is no clause without "that"; a species' name
 ok reader: a fact is placed at its sentence
 ok facts read

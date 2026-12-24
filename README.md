@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.5.0, program format 5, built with Conforma 3.3.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.6.0, program format 5, built with Conforma 3.3.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -166,15 +166,15 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.5.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.6.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 17.8 s | 605 MiB | 484,790 | 1/4.2 | 42,860 | 26,573 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 103.7 s | 753 MiB | 2,394,972 | 1/4.5 | 227,367 | 113,373 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 18.2 s | 605 MiB | 490,362 | 1/4.1 | 43,784 | 26,821 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 107.9 s | 785 MiB | 2,434,530 | 1/4.4 | 232,326 | 114,491 | 0 |
 
 A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.4 to 0.8 s
-and 100 to 134 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
+and 101 to 136 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
 does to a question was measured with it, on the program it read from the same 10.7 MB and on one of 1,800,156 facts read by 5.3.0's reader from
 99,291,292 bytes (131,142,370 bytes with its space, 16,619,508 without):
 
@@ -192,7 +192,7 @@ does to a question was measured with it, on the program it read from the same 10
   a build of the same reader that stored the space, on a file it wrote; `ask` lists some in another order.
 - **Speed:** about 100 KB/s on the 4 processors (6.0.0 read 60 KB/s). At that rate
   50 GB would take about six days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 40.7 s at 521 MiB.
+  Node.js) read 1,000,000 bytes in 39.4 s at 538 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -533,38 +533,30 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 67 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 70 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.5.0 and 6.4.0 on the same two sets, as they stand in this release, scored the same way:
+Releases 6.6.0 and 6.5.0 on the same two sets, as they stand in this release, scored the same way:
 
-| Set | Sentences | Precision 6.5.0 | Precision 6.4.0 | Recall 6.5.0 | Recall 6.4.0 |
+| Set | Sentences | Precision 6.6.0 | Precision 6.5.0 | Recall 6.6.0 | Recall 6.5.0 |
 |---|---:|---:|---:|---:|---:|
-| Held out | 150 | 68.4% (290 of 424) | 68.5% (281 of 410) | 64.0% (96 of 150) | 64.0% (96 of 150) |
-| Development | 579 | 44.4% (878 of 1,978) | 42.9% (813 of 1,897) | 79.9% (440 of 551) | 78.4% (432 of 551) |
+| Held out | 150 | 68.4% (296 of 433) | 68.4% (290 of 424) | 64.0% (96 of 150) | 64.0% (96 of 150) |
+| Development | 579 | 45.2% (914 of 2,023) | 44.4% (878 of 1,978) | 80.2% (442 of 551) | 79.9% (440 of 551) |
 
 - **Held out:** neither release was written with these sentences. Both find the same 96 of the 150 facts required, and one
-  fact read in three is wrong. So what 6.5.0 adds shows on the sentences it was written with and in how many facts it reads
-  elsewhere, not in the facts this set requires: each construction below is rare, and 150 facts hold few of them.
-- **100 new sentences**, annotated before any reader saw them: 6.4.0 found 44 of their 85 required facts (51.8%). They were then used
-  to write 6.5.0, which finds 52, and are now in the development set.
+  fact read in three is wrong. 6.6.0 reads 9 more facts here, 6 of them right, and leaves none out. So it reads a little more,
+  as often right, and finds no more of what this set requires.
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence. On the development set a
   fact that no line lists counts as wrong, right or not, so the reader is better than that number. The facts that only one
-  of the two readers gave and no line listed were judged, shuffled and without the reader's name: 47 of 105 on the
-  development set and 4 of 9 on the held-out set are stated, and are listed as acceptable.
-- **What 6.5.0 reads that 6.4.0 did not:**
-  - what a clause after "that" or "which" takes from it ("the drugs, which doctors had prescribed"), and where or in which
-    something happens ("Rome, where Caesar died");
-  - a list after a colon ("three things: flour, sugar and butter");
-  - what someone is bidden, let or helped to do, said of them: "the law requires companies to publish reports" gives
-    "company be required to publish report", and no longer "law require to publish report";
-  - an activity as the subject ("eating fruit reduces the risk of cancer");
-  - a species' name in brackets ("the wolf (Canis lupus)").
-- **What it reads otherwise:**
-  - Where a preposition may hang from several nouns and from no verb, it hangs from the nearest: "the accumulation of plaques
-    in the brains" says that the plaques are in the brains.
-  - A noun before a noun is no clause without "that": "a clear job analysis", "citizen initiatives".
+  of the two readers gave and no line listed were judged, shuffled and without the reader's name: the 33 of the development
+  set that its sentences state are listed as acceptable; of the held-out set's none was.
+- **What 6.6.0 reads that 6.5.0 did not:**
+  - of what a preposition right after a noun says something: "a layer of ash in Mongolia" says that the ash is there. "To",
+    "from", "at", "with", "by" and the prepositions of time are left out of this, as they mostly belong to what is done;
+  - of what a clause after "that", "which" or "who" says something, the nearest noun: "a week of exercise that causes rapid
+    breathing";
+  - "was" before an "-ing" as its verb: "California was constructing homes".
 - **What is missed:** sentences that are not grammatical, and what no linkage of a sentence says for sure: of several readings
   that cost the same, only the facts all of them agree on are kept.
 
