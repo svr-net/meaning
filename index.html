@@ -54,9 +54,9 @@ details{margin:10px 0}summary{cursor:pointer;color:var(--sky)}
 footer{color:var(--soft);font-size:14px}
 /* the space */
 svg.space{width:100%;height:auto;background:var(--deep);border:1px solid var(--line);border-radius:6px;display:block}
-svg.space text{font:12px var(--sans);fill:var(--soft);pointer-events:none}svg.space text.big{fill:var(--ink)}
+svg.space text{font:14px var(--sans);fill:var(--soft);pointer-events:none}svg.space text.big{fill:var(--ink)}
 svg.space .sph{fill:transparent;stroke-width:1.5;cursor:pointer}svg.space .sph:hover{stroke-width:3}
-svg.space .t1{stroke:var(--sky)}svg.space .t2{stroke:var(--gold)}svg.space .t3{stroke:var(--green)}svg.space .grp{stroke-dasharray:4 3}
+svg.space .t1{stroke:var(--sky)}svg.space .t2{stroke:var(--gold)}svg.space .t3{stroke:var(--green)}
 svg.space .sel{stroke:var(--pink);stroke-width:3.5}svg.space .up{fill:color-mix(in srgb,var(--pink) 16%,transparent)}svg.space .down{fill:color-mix(in srgb,var(--green) 20%,transparent)}
 svg.space .leaf{fill:var(--soft)}svg.space .edge{stroke:var(--line);stroke-width:1.2;fill:none}svg.space .edge.on{stroke:var(--pink);stroke-width:2.2}
 svg.space .cross{fill:color-mix(in srgb,var(--gold) 18%,transparent)}svg.space .stated{stroke:var(--soft);stroke-dasharray:3 3;stroke-width:1}
@@ -80,7 +80,7 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 <section class="band b2" id="how"><div class="in">
 <h2>How it works</h2>
 <div class="steps">
-<div><b>Read</b><em>src/engine/reader.conforma, std:links, grammar/</em><p>Each sentence is read by the Link Grammar project's English dictionary, linked by Conforma: a word is a placeholder of the links it may make to its left and right, and a sentence is read by linking its words so that every definition is met. Where linkages overlap the cheapest hold, then those with the shortest links, so that a word hangs from the nearest word it can hang from; a fact is what all that are still equal say; nothing is learned or counted. The links are walked in every direction: along lists, down from a verb to its objects, up from what a comma adds to the one that does it, and between levels, as what brackets or a pair of dashes hold is read by itself. Where the dictionary lacks a link that says what sorts a thing has, one is added: after "such as", "including" and a colon ("three things: flour, sugar and butter"). A fact is taken wherever the links join two names, and its kind is the grammar's: the link types between the two and the base forms of the words on the way ("was born in" is <code>be born in</code>). The engine lists no relations of its own; "not" denies a fact and a modal says it may hold.</p></div>
+<div><b>Read</b><em>src/engine/reader.conforma, std:links, grammar/</em><p>Each sentence is read by the Link Grammar project's English dictionary, linked by Conforma: a word is a placeholder of the links it may make to its left and right, and a sentence is read by linking its words so that every definition is met. Where linkages overlap the cheapest hold, then those with the shortest links, so that a word hangs from the nearest word it can hang from; a fact is what all that are still equal say; nothing is learned or counted. The links are walked in every direction: along lists, down from a verb to its objects, up from what a comma adds, or a clause without a subject says, to the one that does it, and between levels, as what brackets or a pair of dashes hold is read by itself. Where the dictionary lacks a link that says what sorts a thing has, one is added: after "such as", "including" and a colon ("three things: flour, sugar and butter"). A fact is taken wherever the links join two names, and its kind is the grammar's: the link types between the two and the base forms of the words on the way ("was born in" is <code>be born in</code>). The engine lists no relations of its own; "not", "no longer", "without" and the like deny a fact, and a modal says it may hold.</p></div>
 <div><b>Stream</b><em>src/engine/ingest.conforma</em><p>A source is read 64 KiB at a time and cut into parts at line and sentence ends; parts are read on every thread (<code>par_collect</code>). The source is known by the SHA-1 of its text, worked out as it streams by. At most a fixed number of facts is held in memory, however long the source.</p></div>
 <div><b>Keep</b><em>src/engine/program.conforma</em><p>A program holds names (each an individual or a kind), facts between them, and where each fact was first read: its source's SHA-1 and the offset of its sentence. A fact read again is the fact already held: nothing is counted.</p></div>
 <div><b>Write</b><em>src/engine/file.conforma</em><p>The file is Conforma's binary format: packed records, each with a CRC-32, the columns compressed with DEFLATE, a SHA-256 digest, and an Ed25519 signature when a key is given. Every fact read is kept, each with the byte offset of its sentence: no limit is put on a file's size, and none can be asked for, so a file is as small as its facts make it. Only memory's bound while reading lets a fact go.</p></div>
@@ -130,10 +130,10 @@ The population of Paris is 2,100,000. The population of Paris is 2,165,000.</tex
 <section class="band b2" id="space"><div class="in">
 <h2>The space, drawn</h2>
 <p>Running a program builds a Conforma space: a sphere for each name that holds something, inside the spheres of what holds it, on the 15-sphere in 16 dimensions. Conforma keeps the space as an EC-HNSW index with a router channel for each grade. The spheres are its entries of grade 4. The space links each sphere to the smallest spheres that hold it (<code>meets</code>, inside) and to the spheres it crosses (<code>meets</code>, overlaps), and over the spheres it keeps the layered search graph of HNSW. A name with two holders is one sphere, where its holders cross. What a question finds is walked along those links: <code>over</code> up, <code>under</code> down.</p>
-<p class="sub">Left, the spheres inside one another, from the links the space keeps; right, its search graph, a band for each layer, the top layer first. Click a sphere in either: pink is what holds it (<code>over</code>), green what it holds (<code>under</code>), gold what it crosses. A dashed line goes to a holder a sphere is not drawn in. Where a sphere stands is a layout, not a projection of the 16 dimensions; which sphere lies inside which, and every link, is read from the space (<code>space</code> in src/engine/query.conforma). A name that holds nothing, such as a poodle, is no sphere: it is a dot in the spheres of what holds it.</p>
+<p class="sub">Left, the spheres inside one another, from the links the space keeps; right, its search graph, a band for each layer, the top layer first. Click a sphere in either: pink is what holds it (<code>over</code>), green what it holds (<code>under</code>), gold what it crosses. A dashed line goes to a holder a sphere is not drawn in. Where a sphere stands is a layout, not a projection of the 16 dimensions; which sphere lies inside which, and every link, is read from the space (<code>space</code> in src/engine/query.conforma). A name that holds nothing, such as a poodle, is no sphere: it is a dot in the spheres of what holds it. Of a branch with more spheres than can be told apart, the picture shows those that lie inside the most others, each with all that holds it; click one and draw its own space to go on from there.</p>
 <div><button id="draw-example">Draw the example</button><button id="draw-name">Draw the space of the name above</button><button id="draw-branch">Draw the whole branch above</button></div>
-<div class="cols"><figure><svg id="nest" class="space" viewBox="0 0 1000 540" role="img" aria-label="Spheres inside spheres"></svg><figcaption>Spheres inside spheres, by the links Conforma's space keeps.</figcaption></figure>
-<figure><svg id="graph" class="space" viewBox="0 0 1000 540" role="img" aria-label="The search graph by layer"></svg><figcaption>The search graph over the spheres, a band for each layer.</figcaption></figure></div>
+<div class="cols"><figure><svg id="nest" class="space" viewBox="0 0 1000 800" role="img" aria-label="Spheres inside spheres"></svg><figcaption>Spheres inside spheres, by the links Conforma's space keeps.</figcaption></figure>
+<figure><svg id="graph" class="space" viewBox="0 0 1000 800" role="img" aria-label="The search graph by layer"></svg><figcaption>The search graph over the spheres, a band for each layer.</figcaption></figure></div>
 <p id="space-pick" class="live">Drawing the example...</p>
 </div></section>
 
@@ -141,16 +141,16 @@ The population of Paris is 2,100,000. The population of Paris is 2,165,000.</tex
 <h2>Measured</h2>
 <p>The native build (<code>docker build --target tools</code>) on a machine of 4 processors, one run each. FineWeb-Edu is sample-10BT from its first document, as JSON lines read with <code>--rows</code>. Every fact read is kept, and no limit is put on a file's size. Not verified beyond these sizes: 50 GB has not been run.</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">Text bytes</th><th class="n">Program bytes</th><th class="n">Of the text</th><th class="n">Facts</th><th class="n">Names</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
-<tr><td>FineWeb-Edu, the first 2 MB</td><td class="n">2,021,245</td><td class="n">571,890</td><td class="n">1/3.5</td><td class="n">51,669</td><td class="n">28,896</td><td class="n">19.2 s</td><td class="n">605 MiB</td></tr>
-<tr><td>FineWeb-Edu, the first 10.7 MB</td><td class="n">10,700,241</td><td class="n">2,840,302</td><td class="n">1/3.8</td><td class="n">274,654</td><td class="n">123,102</td><td class="n">110.7 s</td><td class="n">736 MiB</td></tr>
+<tr><td>FineWeb-Edu, the first 2 MB</td><td class="n">2,021,245</td><td class="n">573,689</td><td class="n">1/3.5</td><td class="n">51,864</td><td class="n">28,915</td><td class="n">15.8 s</td><td class="n">606 MiB</td></tr>
+<tr><td>FineWeb-Edu, the first 10.7 MB</td><td class="n">10,700,241</td><td class="n">2,850,675</td><td class="n">1/3.8</td><td class="n">275,687</td><td class="n">123,184</td><td class="n">81.9 s</td><td class="n">756 MiB</td></tr>
 </tbody></table></div>
-<p class="sub">Reading by link grammar takes most of the time: about 100 KB of text a second on the 4 processors. At that rate 50 GB would take about six days. A question on the 10.7 MB, in a process of its own, took 0.6 to 1.2 s at 131 to 159 MiB; on a program of 1,800,156 facts, <code>ask</code>, <code>path</code> and <code>impact</code> took 3.4 to 4.6 s and <code>findings</code> 17.2 s, at 492 to 779 MiB. The store also keeps the grammar that read the text, once: 3,135,600 bytes, whatever the text.</p>
-<p class="sub">This page's engine is the same program as WebAssembly, on one thread: under Node.js it read 1,000,000 bytes in 41.0 s, at 542 MiB. It holds at most 1,048,576 different facts in memory (a page's memory stops at 2 GiB) and lets facts go past that. A program is kept loaded between questions here, as by <code>meaning serve</code>: only the first question reads the file.</p>
+<p class="sub">Reading by link grammar takes most of the time: 100 to 130 KB of text a second on the 4 processors, as the shared machine allows. At those rates 50 GB would take four and a half to six days. A question on the 10.7 MB, in a process of its own, took 0.4 to 0.8 s at 129 to 159 MiB; on a program of 1,800,156 facts, <code>ask</code>, <code>path</code> and <code>impact</code> took 3.4 to 4.6 s and <code>findings</code> 17.2 s, at 492 to 779 MiB. The store also keeps the grammar that read the text, once: 3,137,342 bytes, whatever the text.</p>
+<p class="sub">This page's engine is the same program as WebAssembly, on one thread: under Node.js it read 1,000,000 bytes in 26.0 s, at 572 MiB. It holds at most 1,048,576 different facts in memory (a page's memory stops at 2 GiB) and lets facts go past that. A program is kept loaded between questions here, as by <code>meaning serve</code>: only the first question reads the file.</p>
 <h3>Quality</h3>
-<p>Every release passes the quality gate (<code>docker build --target quality</code>, <code>tests/quality</code>): the engine reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 82 constructed checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and each release carries its report. A fact read counts as right when it joins the two names the gold set does (and is denied when it is).</p>
+<p>Every release passes the quality gate (<code>docker build --target quality</code>, <code>tests/quality</code>): the engine reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 87 constructed checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and each release carries its report. A fact read counts as right when it joins the two names the gold set does (and is denied when it is).</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
-<tr><td>Held out (drawn at random, annotated before any reader saw them)</td><td class="n">150</td><td class="n">64.0% (332 of 519)</td><td class="n">70.0% (105 of 150)</td></tr>
-<tr><td>Development</td><td class="n">579</td><td class="n">47.7% (1,095 of 2,295)</td><td class="n">82.2% (453 of 551)</td></tr>
+<tr><td>Held out (drawn at random, annotated before any reader saw them)</td><td class="n">150</td><td class="n">63.8% (335 of 525)</td><td class="n">70.2% (106 of 151)</td></tr>
+<tr><td>Development</td><td class="n">580</td><td class="n">47.7% (1,099 of 2,302)</td><td class="n">82.1% (454 of 553)</td></tr>
 </tbody></table></div>
 <p class="sub">The held-out set is never used to make a fix. Its precision is a judgment: each fact read was judged against its sentence. So of what ordinary sentences state, seven in ten of the required facts are found, and more than one fact read in three is wrong. What is missed most: sentences that are not grammatical, and what the readings of a sentence do not agree on, as only the facts all of them share are kept. The development set's gold lists only some of what a sentence states, so every other fact read counts against its precision.</p>
 </div></section>
@@ -249,7 +249,16 @@ function parseSpace(text) {
 const overOf = (sp, n) => { const out = new Set(), todo = [...sp[n].inside]; while (todo.length) { const m = todo.pop(); if (!out.has(m)) { out.add(m); todo.push(...sp[m].inside); } } return out; };
 const underOf = (sp, n) => new Set(sp.filter(s => s.n !== n && overOf(sp, s.n).has(n)).map(s => s.n));
 let drawn = null;
-// The spheres laid out: those no link holds side by side; inside each, its spheres around a ring below its label, those
+const DRAWN = 60;   // as many spheres as can be told apart in the picture
+// `m` equal circles side by side in a circle: the places of a honeycomb nearest its middle, scaled so that they fill it.
+function packed(m, x, y, R) {
+  const at = [], k = Math.ceil(Math.sqrt(m)) + 1;
+  for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) at.push({ x: 2 * i + (j & 1), y: j * Math.sqrt(3) });
+  at.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y) || a.y - b.y || a.x - b.x);
+  const use = at.slice(0, m), one = R / (1 + Math.hypot(use[m - 1].x, use[m - 1].y));
+  return use.map(q => ({ x: x + q.x * one, y: y + q.y * one, r: one * 0.94 }));
+}
+// The spheres laid out: those no link holds side by side; inside each, its spheres around a ring below its label (many: packed), those
 // that cross one another sharing a place on the ring as a Venn diagram, and a place on the ring nearest what they cross
 // outside; a sphere in two holders or more, where its holders cross. A layout, not a projection of the 16 dimensions.
 function layoutSpace(sp, W, H) {
@@ -278,7 +287,8 @@ function layoutSpace(sp, W, H) {
       slots = [t ? { ...toward(p, t, 0.4 * p.r - 2), r } : { x: p.x, y: p.y + 0.15 * p.r, r }];
     } else {
       const cy = p.y + 0.1 * p.r, ring = 0.5 * p.r, kr = Math.min(0.36 * p.r, ring * Math.sin(Math.PI / m) * 0.94);
-      slots = clusters.map((_, i) => { const a = -Math.PI / 2 + Math.PI / m + 2 * Math.PI * i / m; return { x: p.x + ring * Math.cos(a), y: cy + ring * Math.sin(a), r: kr }; });
+      if (m > 8) slots = packed(m, p.x, p.y + 0.06 * p.r, 0.92 * p.r);
+      else slots = clusters.map((_, i) => { const a = -Math.PI / 2 + Math.PI / m + 2 * Math.PI * i / m; return { x: p.x + ring * Math.cos(a), y: cy + ring * Math.sin(a), r: kr }; });
       // clusters that cross something outside take the free place nearest it; the others the places left, in order
       const free = slots.map((_, i) => i), at = [];
       clusters.forEach((c, i) => { const t = target(c); if (!t) return; let best = 0; free.forEach((s, j) => { if (Math.hypot(slots[s].x - t.x, slots[s].y - t.y) < Math.hypot(slots[free[best]].x - t.x, slots[free[best]].y - t.y)) best = j; }); at[i] = free.splice(best, 1)[0]; });
@@ -314,25 +324,37 @@ function layoutSpace(sp, W, H) {
   }
   return { pos, order, away };
 }
-function drawSpace(text) {
-  const d = drawn = parseSpace(text), { sp, leaves, links } = d;
+function drawSpace(text, from = '', name = '') {
+  const d = drawn = { ...parseSpace(text), from, name }, { sp, leaves, links } = d;
   const nest = $('nest'), graph = $('graph');
   nest.replaceChildren(); graph.replaceChildren();
-  const W = 1000, H = 540, { pos, order, away } = layoutSpace(sp, W, H);
-  const circles = {};
+  const W = 1000, H = 800, { pos, order, away } = layoutSpace(sp, W, H);
+  const circles = {}, boxes = [];
+  // a text about `x`, cut to `room`, at the first of the heights where no other text stands; none when there is none
+  const write = (text, x, room, heights, cls, left) => {
+    const most = Math.floor(room / 7.2), t = text.length <= most ? text : text.slice(0, most - 1).trimEnd() + '…', w = t.length * 7.2;
+    if (most < 3) return;
+    const x0 = left ? x : x - w / 2, y = heights.find(h => !boxes.some(b => x0 < b.x + b.w && b.x < x0 + w && Math.abs(b.y - h) < 14));
+    if (y === undefined) return;
+    boxes.push({ x: x0, w, y });
+    el(nest, 'text', { x, y, 'text-anchor': left ? 'start' : 'middle', class: cls }, t);
+    return y;
+  };
+  const wait = [];
   for (const n of order) {
     const s = sp[n], p = pos[n];
-    const c = circles[n] = el(nest, 'circle', { cx: p.x, cy: p.y, r: p.r, class: 'sph t' + s.t + (s.label === 'group' ? ' grp' : '') });
+    const c = circles[n] = el(nest, 'circle', { cx: p.x, cy: p.y, r: p.r, class: 'sph t' + s.t });
     el(c, 'title', {}, s.label + ' (' + s.tree + ')');
     c.onclick = () => pick(n);
-    if (p.r > 14) el(nest, 'text', { x: p.x, y: p.y - p.r + Math.min(16, p.r * 0.42), 'text-anchor': 'middle', class: p.r > 60 ? 'big' : '' }, s.label === 'world' ? s.tree : s.label);
+    if (p.r > 14) wait.push(() => write(s.label === 'world' ? s.tree : s.label, p.x, Math.max(2 * p.r, 60), [p.y - p.r + Math.min(18, p.r * 0.42), p.y + p.r - 6, p.y - p.r - 4], p.r > 60 ? 'big' : ''));
     // the names in it that hold nothing: in the middle of a sphere that holds no sphere, else along its bottom
     const ls = (leaves[n] || []).slice(0, Math.max(0, Math.floor(p.r / 14) - 1)), low = s.kids.length > 0;
-    ls.forEach((nm, i) => {
-      const y = low ? p.y + 0.86 * p.r - (ls.length - 1 - i) * 12 : p.y + 2 + i * 12, x = p.x - Math.min(30, p.r * 0.35);
-      el(nest, 'circle', { cx: x, cy: y - 3, r: 2.5, class: 'leaf' }); el(nest, 'text', { x: x + 6, y: y + 1 }, nm);
-    });
+    wait.push(() => ls.forEach((nm, i) => {
+      const y = low ? p.y + 0.86 * p.r - (ls.length - 1 - i) * 15 : p.y + 4 + i * 15, x = p.x - Math.min(36, p.r * 0.4);
+      if (write(nm, x + 7, p.x + p.r - x - 7, [y], '', true) !== undefined) el(nest, 'circle', { cx: x, cy: y - 5, r: 2.5, class: 'leaf' });
+    }));
   }
+  for (const f of wait) f();
   // a holder a sphere is not drawn in: by the stated edge alone, or not crossed in the layout: a dashed line to it
   for (const n of order) for (const h of [...sp[n].stated, ...(away[n] || [])]) if (pos[h]) el(nest, 'line', { x1: pos[n].x, y1: pos[n].y, x2: pos[h].x, y2: pos[h].y, class: 'stated' });
   // the search graph: a band for each layer, the top first; a sphere stands at the same x on every layer it is on
@@ -359,10 +381,11 @@ function drawSpace(text) {
     }
   }
   d.circles = circles; d.nodes = nodes; d.edges = edges;
-  const shown = d.placed > sp.length ? ` (the first ${sp.length} of ${d.placed})` : '';
-  const crossing = sp.filter(s => s.cross.length).length, lens = d.lens.lens;
-  $('space-pick').textContent = `${sp.length} spheres${shown} in ${d.trees.length} trees; ${crossing} cross another, ${lens} lie${lens === 1 ? 's' : ''} where ${lens === 1 ? 'its' : 'their'} holders cross` +
-    (d.lens.edges ? `, ${d.lens.edges} holder${d.lens.edges === 1 ? ' is' : 's are'} followed by the stated edge alone` : '') + `; the search graph has ${L} layer${L === 1 ? '' : 's'}. Click a sphere.`;
+  const many = (n, one, more) => n + ' ' + (n === 1 ? one : more), crossing = sp.filter(s => s.cross.length).length, { lens, edges: alone } = d.lens;
+  $('space-pick').textContent = (d.placed > sp.length ? `${sp.length} of the ${d.placed} spheres of this space: ${from && d.name ? d.name + ', what lies in it, and then ' : ''}those that lie inside the most others, each with all that holds it. ` : many(sp.length, 'sphere', 'spheres') + '. ') +
+    (crossing ? `${crossing} of them cross another. ` : '') + (lens ? `${many(lens, 'name of the space lies', 'names of the space lie')} where the holders cross. ` : '') +
+    (alone ? `${many(alone, 'holder is', 'holders are')} followed by the stated edge alone. ` : '') +
+    `The search graph has ${many(L, 'layer', 'layers')}${d.placed > sp.length ? '; a link to a sphere not drawn is left out' : ''}. Click a sphere.`;
 }
 function pick(n) {
   const d = drawn, { sp } = d, up = overOf(sp, n), down = underOf(sp, n), cross = new Set(sp[n].cross);
@@ -380,6 +403,11 @@ function pick(n) {
     (s.stated.length ? ` Lies in by the stated edge alone: ${list(s.stated)}.` : '') +
     ((d.leaves[n] || []).length ? ` Names in it that hold nothing: ${d.leaves[n].join(', ')}.` : '') +
     (linked ? ` Search graph links: ${linked}.` : '');
+  if (d.from && s.label !== 'world') {
+    const go = Object.assign(document.createElement('button'), { textContent: 'Draw the space of ' + s.label });
+    go.onclick = () => busy('drawing', async () => drawSpace(await meaning.space(d.from, s.label, DRAWN), d.from, s.label));
+    $('space-pick').append(' ', go);
+  }
 }
 const drawExample = async () => {
   await meaning.put('space-example', $('text').defaultValue);
@@ -389,8 +417,8 @@ const drawExample = async () => {
   await listBranches();
 };
 $('draw-example').onclick = () => busy('drawing', drawExample);
-$('draw-name').onclick = () => busy('drawing', async () => drawSpace(await meaning.space(branch(), $('name').value.trim())));
-$('draw-branch').onclick = () => busy('drawing', async () => drawSpace(await meaning.space(branch(), '')));
+$('draw-name').onclick = () => busy('drawing', async () => drawSpace(await meaning.space(branch(), $('name').value.trim(), DRAWN), branch(), $('name').value.trim()));
+$('draw-branch').onclick = () => busy('drawing', async () => drawSpace(await meaning.space(branch(), '', DRAWN), branch()));
 
 // The page checks itself once loaded: the example put into a branch of its own, asked, and the answer must hold what follows.
 await busy('checking', async () => {

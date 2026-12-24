@@ -480,14 +480,6 @@ Europe Business Class replaced Europe Select on 27 March 2011 ...
 == S070 9751502193
 Learn More in these related Britannica articles:
 
-== S071 10642321062
-The Wyoming Game and Fish Department has considerably reduced its annual moose harvest in the region, no longer allowing cow moose hunting in the northwest and significantly limiting bull moose tags.
-+ Wyoming Game and Fish Department -- reduce -- annual moose harvest | Wyoming Game and Fish Department -- reduce -- moose harvest | Wyoming Game and Fish Department -- reduce -- harvest
-+ Wyoming Game and Fish Department -- limit -- bull moose tag | Wyoming Game and Fish Department -- limit -- tag
-~ annual moose harvest -- in -- region | moose harvest -- in -- region
-~ cow moose hunting -- in -- northwest
-~ Wyoming Game and Fish Department -- reduce in -- region
-
 == S072 1178226170
 Between the 17th and 19th centuries, the capital operated an extensive system of toll gates known as ‘turnpikes’ which were responsible for monitoring horse-drawn traffic and imposing substantial charges upon any traveller wishing to make use of the route ahead.
 + capital -- operate -- extensive system | capital -- operate -- system
@@ -976,3 +968,13 @@ This kind of map has certain advantages for navigation (I don’t want to go int
 ~ land area -- near -- pole
 ~ land area -- near -- equator
 ~ map -- have for -- navigation
+
+== S150 3652176329
+Even Firdausī's (940–1020) celebrated Shāhnāma (Book of Kings), the national epic of Persian, was written in verse—some 50,000 couplets!
++ Shāhnāma -- be -- Book of Kings | celebrated Shāhnāma -- be -- Book of Kings | Firdausī's celebrated Shāhnāma -- be -- Book of Kings
++ Shāhnāma -- be -- national epic | celebrated Shāhnāma -- be -- national epic | Firdausī's celebrated Shāhnāma -- be -- national epic
++ Shāhnāma -- be written in -- verse | celebrated Shāhnāma -- be written in -- verse | Firdausī's celebrated Shāhnāma -- be written in -- verse
+~ Shāhnāma -- of -- Firdausī | celebrated Shāhnāma -- of -- Firdausī
+~ national epic -- of -- Persian
+~ Firdausī -- be born -- 940
+~ Firdausī -- die -- 1020

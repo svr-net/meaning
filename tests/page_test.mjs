@@ -80,6 +80,16 @@ try {
   await run('path', 'Poland be located in Europe');
   await run('findings', 'denied, yet follows');
   await run('verify', 'ok: ');
+  // the whole branch drawn: only names (and a tree's world), and from one of them on into its own space
+  const drawn = () => page.waitForFunction(() => document.getElementById('status').textContent === '' && document.getElementById('space-pick').textContent !== '', null, { timeout: 60000 });
+  await page.evaluate(() => { document.getElementById('space-pick').textContent = ''; });
+  await page.click('#draw-branch'); await drawn();
+  const labels = await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].map(e => e.textContent.split(' (')[0]));
+  check('the whole branch is drawn by its names', labels.includes('mammal') && labels.length <= 100 && !labels.includes('group'), labels.join(', '));
+  await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('mammal ('))?.dispatchEvent(new MouseEvent('click')));
+  const on = await page.textContent('#space-pick button').catch(() => '');
+  await page.click('#space-pick button'); await drawn();
+  check('a sphere picked leads on to its own space', on === 'Draw the space of mammal' && /^\d+ (sphere|of the)/.test(await page.textContent('#space-pick')), on);
   const sample = await (await fetch(url.replace(/index\.html.*$/, 'fineweb/rows.json'))).text();
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));

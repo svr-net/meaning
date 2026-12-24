@@ -3348,3 +3348,12 @@ Once you have developed the habit of repeating this phrase during practice to th
 ~ comfortable statement -- for -- variety
 ~ habit -- of repeat during -- practice
 ~ situation -- during -- sport
+
+== S071 10642321062
+The Wyoming Game and Fish Department has considerably reduced its annual moose harvest in the region, no longer allowing cow moose hunting in the northwest and significantly limiting bull moose tags.
++ Wyoming Game and Fish Department -- reduce -- annual moose harvest | Wyoming Game and Fish Department -- reduce -- moose harvest | Wyoming Game and Fish Department -- reduce -- harvest
++ Wyoming Game and Fish Department -- limit -- bull moose tag | Wyoming Game and Fish Department -- limit -- tag
+~ annual moose harvest -- in -- region | moose harvest -- in -- region
+~ cow moose hunting -- in -- northwest
+~ Wyoming Game and Fish Department -- reduce in -- region
+~ Wyoming Game and Fish Department -- not allow -- cow moose hunting

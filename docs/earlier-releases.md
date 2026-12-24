@@ -5,6 +5,17 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 6.7.0, the native executable, 4 processors, `ingest --rows`, one run each:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 19.2 s | 605 MiB | 571,890 | 1/3.5 | 51,669 | 28,896 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 110.7 s | 736 MiB | 2,840,302 | 1/3.8 | 274,654 | 123,102 | 0 |
+
+Run again on the day 6.8.0 was measured, the 10.7 MB took it 82.3 s: the machine is shared, and its speed differs by that much from
+one day to another. A question on the 10.7 MB program took 0.6 to 1.2 s at 131 to 159 MiB; the page's engine under Node.js read
+1,000,000 bytes in 41.0 s at 542 MiB.
+
 Release 6.6.0, the native executable, 4 processors, `ingest --rows`, one run each:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -367,6 +378,34 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Releases 6.7.0 and 6.6.0 on the same two sets, as they stand in this release, scored the same way:
+
+| Set | Sentences | Precision 6.7.0 | Precision 6.6.0 | Recall 6.7.0 | Recall 6.6.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 64.0% (332 of 519) | 68.6% (297 of 433) | 70.0% (105 of 150) | 64.0% (96 of 150) |
+| Development | 579 | 47.7% (1,095 of 2,295) | 46.8% (947 of 2,023) | 82.2% (453 of 551) | 80.2% (442 of 551) |
+
+- **Held out:** 6.7.0 reads 86 more facts, 35 of them right, and finds 9 more of the 150 required: 12 found that 6.6.0 missed,
+  3 lost (one each in S045, S074 and S140). So it finds more, and a smaller share of what it reads is right: the baseline's held-out
+  precision is lowered from 0.683 to 0.639, and the other three are raised.
+- **Which sentences got worse, and why:** 26 of the 150 give more wrong facts than before, S140 11 more, S081 4, S103, S101 and
+  S032 3 each, the rest 1 or 2. Most are of one kind: what a preposition after a noun says of it, as in "the office in Berlin"
+  (link types `M J`). 6.6.0 left out "to", "from", "at", "with", "by" and the prepositions of time there; 6.7.0 takes the
+  noun wherever the reading links it. On this set 14 more of these facts are right and 14 more wrong. Leaving out those with
+  "to", "into", "from", "at" and of time was tried: of 30 facts it dropped on other sentences about half were right, so it was not kept.
+- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for 3 that the last
+  rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not, so the reader
+  is better than that number.
+- **The held-out sentences were seen:** those facts were judged, with their sentences, before the rule for what a comma adds was
+  written. That rule was written and chosen on the development set and on other sentences, and it found none of the 9.
+- **What 6.7.0 reads that 6.6.0 did not:**
+  - of readings that cost the same, those with the shortest links, so that fewer facts are lost to a disagreement;
+  - what brackets or a pair of dashes hold, and each item of a list, as sentences of their own; names in quotation marks;
+  - who does what a comma adds: "Music can change the nature of routine tasks, facilitating new connections";
+  - "neither ... nor", "elected Anna president", "taller than", "it was ... that", and words the dictionary does not list.
+- **What is missed:** 45 of the 150 required facts; among them those of sentences that are not grammatical, and those the
+  readings that are still equal do not agree on. "No longer" does not yet deny a fact.
 
 Releases 6.6.0 and 6.5.0 on the same two sets, as they stood in 6.6.0, scored the same way:
 

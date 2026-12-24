@@ -349,6 +349,29 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         contains(upward, "music | MV O | facilitate | new connection") &&
         !contains(upward, "routine task | MX O | facilitate | new connection") &&
         contains(upward, "government | MV O | expand | choice") && !contains(upward, "person | MV O | expand | choice"), str(upward));
+  let opened = try read_lines(g, "The village fights drought by creating artificial glaciers. After forcing the army from the north, the separatists seized Timbuktu. The vaccine prevents disease without causing inflammation.");
+  check("reader: a clause a preposition opens without a subject is said of who does what it hangs from, denied after \"without\"",
+        contains(opened, "village | M O | create | artificial glacier") && contains(opened, "separatist | M O | force | army") &&
+        contains(opened, "vaccine | M O | not cause | inflammation"), str(opened));
+  let unsaid = try read_lines(g, "The wall was built by laying bricks. The law keeps people from selling fireworks. Engineers design processes for cleaning water. By mixing solvents, results can be improved.");
+  check("reader: of nobody when the verb is said of what it is done to, or when the preposition is the verb's",
+        !contains(unsaid, "wall | M O | lay | brick") && !contains(unsaid, "law | M O | sell | firework") &&
+        !contains(unsaid, "person | M O | sell | firework") && !contains(unsaid, "engineer | M O | clean | water") &&
+        !contains(unsaid, "result | M O | mix | solvent"), str(unsaid));
+  let none = try read_lines(g, "Dogs are no longer wolves. Cats are by no means dogs. The company in no way supports the plan. None of the farmers sell cars. No village sells cars. A longer arm has a longer reach.");
+  check("reader: \"no longer\", \"by no means\", \"in no way\", \"none of\" and \"no\" before the subject deny",
+        contains(none, "dog | S O | not be | wolf") && contains(none, "cat | S O | not be | dog") &&
+        contains(none, "company | S O | not support | plan") && contains(none, "farmer | S O | not sell | car") &&
+        contains(none, "village | S O | not sell | car") && contains(none, "longer arm | S O | have | longer reach"), str(none));
+  let ahead = try read_lines(g, "Shackleton died before reaching Rome. Anna sold the car rather than selling the house.");
+  check("reader: what a clause after \"before\" or \"than\" says need not have come about", !contains(ahead, "Shackleton* | M O | reach | Rome*") &&
+        contains(ahead, "Anna* | S O | sell | car") && !contains(ahead, "Anna* | M O | sell | house"), str(ahead));
+  let kinds_of_dash = try read_lines(g, "In our reign (1952 - ....) the Duke, her husband, has improved the gardens – redesigning the borders and adding a water garden.");
+  check("reader: a dash closes what one of its own kind opens", contains(kinds_of_dash, "Duke* | S PP O | improve | garden") &&
+        contains(kinds_of_dash, "Duke* | MX | be | husband") && !contains_text(str(kinds_of_dash), "\"1952"), str(kinds_of_dash));
+  let but = try read_lines(g, "A whale is not a fish but a mammal.");
+  check("reader: \"not a fish but a mammal\" denies the first alone", contains(but, "whale | S O | not be | fish") &&
+        !contains(but, "whale | S O | be | fish") && contains(but, "whale | S O | be | mammal"), str(but));
   let nobody = try read_lines(g, "It swallows other storms that wander too close, adding their energy to its own. The town, built by Romans, is old.");
   check("reader: up to \"it\", which names nothing; what was done to a noun stays with it",
         !contains(nobody, "storm | MV O | add | energy") && !contains(nobody, "other storm | MV O | add | energy") &&
@@ -818,6 +841,19 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let few = try space_text(p, "", 2);
   check("space: at most as many spheres as asked", len(split(few, "\nsphere\t")) == 2 && starts_with(few, "sphere\t0\t"), few);
   check("space: a name not in the program", is_err(space_text(p, "Atlantis", 200)), "");
+  // more names side by side than the directions of a sphere, which are shared out among group spheres
+  var crowded = [is_a("pup", "poodle", 0), is_a("poodle", "dog", 1), is_a("dog", "mammal", 2)];
+  for i in 0 .. 460 {
+    crowded.append(is_a("thing " + str(i), "kind " + str(i), 3 + i));
+  }
+  let crowd = program_of(crowded, "crowd");
+  let all_of_them = try space_text(crowd, "", 1000);
+  check("space: a group of many is no name's sphere", !contains_text(all_of_them, "\tgroup") && contains_text(all_of_them, "\nspheres\t464\t464\n") &&
+        contains_text(all_of_them, "\tkind 459\t1\t"), slice(all_of_them, 0, 600));
+  let nested = try space_text(crowd, "", 4);
+  check("space: with less room than names, those that lie inside the most others and what holds them",
+        contains_text(nested, "\tpoodle\t3\t") && contains_text(nested, "\tdog\t2\t") && contains_text(nested, "\tmammal\t1\t") &&
+        contains_text(nested, "\tworld\t0\t") && contains_text(nested, "\nspheres\t464\t4\n"), nested);
 
   // ---- the whole program expanded: every name an entry of the space, every fact between two names an edge of it, and a
   // name that holds nothing a point in the sphere of what holds it

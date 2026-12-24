@@ -170,6 +170,12 @@ def amended(dict: String) -> Result<String, String> {
   // A word that may be a preposition is one before it is part of the verb: "The report calls on governments"
   s = try written_in(s, "\n% K-: \"it wicks the moisture through\"", "\nflat_out:", "  or K-\n", "  or [K-]0.05\n", 4);
   s = try written_in(s, "\nby:\n", "\n  or (Yd- & Pp-);", "  or K-\n", "  or [K-]0.05\n", 4);
+  // "by no means" and "in no way" deny as "no longer" does, and "no longer" does before "longer" says how long a thing is: "Dogs
+  // are no longer wolves"
+  s = try written(s, "necessarily no_longer: E+ or EBm-;", "necessarily no_longer by_no_means in_no_way: E+ or EBm-;", 1);
+  s = try written_in(s, "\nlonger.a-c:", "\n  or (DG- &", "({ECa- or Yt-} & (", "([{ECa- or Yt-}]0.05 & (", 1);
+  // "No" says none of what stands right after it before it answers a question: "No company sells cars", but "No, it does not"
+  s = try written(s, "  ({Xc+ & {Xd-}} & dCO+);\n\n% EB-: \"Would they", "  (((Xc+ & {Xd-}) or [()]0.1) & dCO+);\n\n% EB-: \"Would they", 1);
   return Ok(s);
 }
 

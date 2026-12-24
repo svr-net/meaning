@@ -47,6 +47,12 @@ ok reader: "nor" denies each, what one is elected, and what is compared
 ok reader: "it was", "what" and "there are" stand for what they are said to be
 ok reader: "as well as" and "and" between proper names make a list
 ok reader: what an "-ing" after a comma says goes back up to the clause, out of one that hangs from a noun
+ok reader: a clause a preposition opens without a subject is said of who does what it hangs from, denied after "without"
+ok reader: of nobody when the verb is said of what it is done to, or when the preposition is the verb's
+ok reader: "no longer", "by no means", "in no way", "none of" and "no" before the subject deny
+ok reader: what a clause after "before" or "than" says need not have come about
+ok reader: a dash closes what one of its own kind opens
+ok reader: "not a fish but a mammal" denies the first alone
 ok reader: up to "it", which names nothing; what was done to a noun stays with it
 ok reader: "using" says how something is done
 ok reader: what stands between two dashes is a level of its own
@@ -126,6 +132,8 @@ ok space: a name that holds nothing lies in the sphere of what holds it
 ok space: the search graph's layers, and every sphere given
 ok space: at most as many spheres as asked
 ok space: a name not in the program
+ok space: a group of many is no name's sphere
+ok space: with less room than names, those that lie inside the most others and what holds them
 ok expanded: every fact between two names is an edge of the space
 ok expanded: every name is an entry of the space
 ok expanded: a name that holds nothing is a point in the sphere of what holds it

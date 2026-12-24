@@ -249,7 +249,7 @@ def is_contraction(w: String) -> Bool {
 
 // The words that deny what they stand with.
 def is_not(w: String) -> Bool {
-  return list.contains(["not", "never", "no", "n't", "cannot", "nor", "neither"], w) || (ends_with(w, "n't") && len(w) > 3);
+  return list.contains(["not", "never", "no", "none", "n't", "cannot", "nor", "neither"], w) || (ends_with(w, "n't") && len(w) > 3);
 }
 
 // The adjectives that say which ones are meant, not what sort: no part of a name.
