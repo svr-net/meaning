@@ -188,6 +188,109 @@ $ facts
 + program be created by engineer
 + program solve puzzle
 
+== which-after-comma
+Arteries are vessels, which supply blood.
+$ facts
++ vessel supply blood
+
+== preposition-of-a-participle
+It is the energy released when an electron is added to an atom.
+$ facts
++ electron be added to atom
+- energy be released to atom
+
+== adjective-after-its-noun
+Nutrients essential for bone health include calcium.
+$ facts
++ nutrient be essential for bone health
++ nutrient include calcium
+
+== opener-says-when
+In 1955, Louis Armstrong recorded the song.
+$ facts
++ Louis Armstrong record song
++ Louis Armstrong record in 1955
+
+== opener-says-nothing
+In contrast, Louis Armstrong recorded the song.
+$ facts
++ Louis Armstrong record song
+- contrast
+
+== plural-in-ves
+Wolves hunt calves.
+$ facts
++ wolf hunt calf
+
+== short-name-in-brackets
+The Climate Action Fund (CAF) supports farmers.
+$ facts
++ Climate Action Fund be CAF
++ Climate Action Fund support farmer
+
+== name-written-out-in-brackets
+TEALS (Technology Education and Literacy in Schools) trains teachers.
+$ facts
++ Technology Education and Literacy in Schools be TEALS
++ TEALS train teacher
+
+== only-about
+The country has only about 5,000 doctors.
+$ facts
++ country have doctor
+
+== his-or-her
+Each student read his or her book.
+$ facts
++ student read book
+
+== activity-is-a-thing
+The new plants need watering.
+$ facts
++ new plant need watering
+
+== the-poor
+The charity helps the poor.
+$ facts
++ charity help poor
+
+== part-of-a-place-name
+Madurai is a city in Tamil Nadu.
+$ facts
++ Madurai be city in Tamil Nadu
+- Nadu be Tamil
+
+== president-is-no-name
+President Lincoln signed the law.
+$ facts
++ Lincoln be president
++ Lincoln sign law
+
+== named-twice
+The disease is a form of sepsis, a systemic response to infection.
+$ facts
++ sepsis be systemic response
+- systemic response of sepsis
+
+== done-in-order-to
+Settlers traveled to Oregon to establish farms.
+$ facts
++ settler travel to Oregon
++ settler travel to establish farm
+
+== year-before-christ
+In 37 B.C., Antony returned to Rome.
+$ facts
++ Antony return in 37 BC
+- B.C.
+
+== life-before-christ
+Aristotle (384-322 BC) was a philosopher.
+$ facts
++ Aristotle be born 384 BC
++ Aristotle die 322 BC
++ Aristotle be philosopher
+
 # ---- derived: what follows through the spheres of kinds
 == kind-derived
 Poodles are dogs. Dogs are mammals. Mammals are animals.

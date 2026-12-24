@@ -76,6 +76,14 @@ def singular(w: String) -> String {
     return "mouse";
   }
   let n = len(w);
+  if (n > 4 && ends_with(w, "ves")) {
+    if (list.contains(["knives", "lives", "wives", "midwives"], w)) {
+      return slice(w, 0, n - 3) + "fe";
+    }
+    if (list.contains(["calves", "elves", "halves", "leaves", "loaves", "scarves", "shelves", "thieves", "wolves"], w)) {
+      return slice(w, 0, n - 3) + "f";
+    }
+  }
   if (n > 4 && ends_with(w, "ies") && noun_class(slice(w, 0, n - 3) + "y")) {
     return slice(w, 0, n - 3) + "y";
   }
@@ -219,6 +227,29 @@ def names_nothing(w: String) -> Bool {
     "others", "another", "each", "some", "any", "none", "all", "both", "many", "much", "few", "more", "most", "someone",
     "something", "anyone", "anything", "everyone", "everything", "nobody", "nothing", "here", "there", "'s", "for", "like",
     "near", "behind", "opposite"], w);
+}
+
+// The prepositions that say where, when, how or why what follows is done, when they open a sentence.
+def is_setting(w: String) -> Bool {
+  return list.contains(["in", "on", "at", "during", "since", "until", "till", "by", "through", "throughout", "within", "with",
+    "without", "under", "from", "after", "before", "over", "around", "across", "near", "inside", "outside", "above", "below",
+    "between", "beneath", "beyond", "along", "despite", "because of", "due to", "prior to"], w);
+}
+
+// The nouns that say nothing of where or how with a preposition that opens a sentence: "in contrast", "in some cases".
+def says_nothing(w: String) -> Bool {
+  return list.contains(["contrast", "case", "cases", "return", "result", "addition", "fact", "turn", "comparison", "conclusion",
+    "example", "instance", "instances", "general", "particular", "short", "way", "ways", "respect", "respects", "view", "sum",
+    "event", "same", "time", "end", "beginning", "first", "last", "least", "most", "once"], w);
+}
+
+// The words that say how a year is counted: "37 B.C.", "A.D. 79".
+def is_before_christ(w: String) -> Bool {
+  return list.contains(["B.C.", "BC", "B.C.E.", "BCE", "B.C", "bc", "b.c."], w);
+}
+
+def is_era(w: String) -> Bool {
+  return is_before_christ(w) || list.contains(["A.D.", "AD", "A.D", "C.E.", "CE"], w);
 }
 
 // The words of quantity and sort: with "of" they stand for what they are of ("a number of animals", "one of the scholars").

@@ -21,6 +21,8 @@ ok reader: a year is the verb's, not the name's before it
 ok reader: "that" stands for the noun before it
 ok reader: a pronoun names nothing
 ok reader: a verb with "not" written into it, or cut short, by either apostrophe
+ok reader: a year before Christ, and a life before Christ
+ok reader: a short name in brackets names the same thing
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's

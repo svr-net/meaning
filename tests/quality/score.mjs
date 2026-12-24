@@ -39,14 +39,17 @@ async function storeOf(text) {
   return d;
 }
 
-// The stores of the blocks' texts, in the order of the blocks, as many made at a time as the machine has processors.
-async function storesOf(set) {
+// What `use` gives of each block's store, in the order of the blocks, as many at a time as the machine has processors. A store
+// is removed once it is used: each holds the grammar, and hundreds of them would hold gigabytes.
+async function ofStores(set, use) {
   const out = [];
   let next = 0;
   const worker = async () => {
     while (next < set.length) {
       const i = next++;
-      out[i] = await storeOf(set[i].text);
+      const store = await storeOf(set[i].text);
+      out[i] = use(store, set[i]);
+      rmSync(store, { recursive: true, force: true });
     }
   };
   await Promise.all(Array.from({ length: availableParallelism() }, worker));
@@ -125,11 +128,11 @@ function facts(store) {
 // A gold set scored: its numbers, the wrong facts and the required facts missed.
 async function score(file) {
   const set = blocks(file, ['+', '~']);
-  const where = await storesOf(set);
+  const given = await ofStores(set, facts);
   let read = 0, right = 0, required = 0, found = 0;
   const wrong = [], missed = [];
   for (const [i, b] of set.entries()) {
-    const got = facts(where[i]);
+    const got = given[i];
     const joined = new Set(got.map((g) => g.joins));
     const forms = new Set();
     const req = [];
@@ -156,11 +159,7 @@ async function score(file) {
 
 // The checks: each one's text in a store, its commands run, every expectation met.
 async function checks(file) {
-  const out = [];
-  const set = blocks(file, ['$', '+', '-']);
-  const where = await storesOf(set);
-  for (const [i, b] of set.entries()) {
-    const store = where[i];
+  return ofStores(blocks(file, ['$', '+', '-']), (store, b) => {
     const fails = [];
     let cmd = null, output = '';
     for (const l of b.lines) {
@@ -178,9 +177,8 @@ async function checks(file) {
       if (l.mark === '+' && !has) fails.push(`\`${cmd}\` lacks "${l.rest}"`);
       if (l.mark === '-' && has) fails.push(`\`${cmd}\` has "${l.rest}"`);
     }
-    out.push({ id: b.id, fails });
-  }
-  return out;
+    return { id: b.id, fails };
+  });
 }
 
 function baseline() {

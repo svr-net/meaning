@@ -140,6 +140,7 @@ After the break, check out a video of the Tek 520A Oscilloclock.
 When the European Space Agency’s (ESA) Philae lander plopped onto a comet late last year it was a big deal.
 + Philae lander -- plop onto -- comet | Philae -- plop onto -- comet | lander -- plop onto -- comet
 ~ Philae lander -- 's -- European Space Agency | lander -- 's -- European Space Agency | Philae -- 's -- European Space Agency
+~ European Space Agency’s Philae lander -- plop onto -- comet
 
 == S020 724527151
 The virus remains hard to catch with most human infections linked to contact with infected poultry, but scientists fear it could mutate and spread rapidly among people, potentially sparking a pandemic,” reads a statement from the AP.
@@ -188,6 +189,7 @@ They also require less maintenance compared to other types of conveyors, which c
 Over the years, European countries have slowly been working to reduce fatalities from heatwaves.
 + European country -- work to reduce -- fatality | country -- work to reduce -- fatality
 ~ fatality -- from -- heatwave
+~ European country -- work over -- year
 
 == S028 1845490916
 More than 2 million once roamed a vast swath of central Africa, estimates In Defense of Animals, a Portland-based animal welfare group that started the sanctuary in 1999.
@@ -415,6 +417,8 @@ The crawler has tank-like tracks instead of wheels and tires, and is powered by 
 == S064 9371469962
 At the household of Elizabeth Ann Fitzpatrick, the Indians killed and scalped Mrs.
 ~ household -- of -- Elizabeth Ann Fitzpatrick
+~ Indians -- kill at -- household
+~ Indians -- scalp at -- household
 
 == S065 8525829560
 But in reality, the skin is the body's largest organ and part of the integumentary system alongside our hair, nails, oil, and sweat glands.
@@ -484,6 +488,7 @@ Between the 17th and 19th centuries, the capital operated an extensive system of
 ~ toll gate -- be responsible for impose -- substantial charge | turnpike -- be responsible for impose -- substantial charge | toll gate -- impose -- charge
 ~ extensive system -- of -- toll gate | system -- of -- toll gate
 ~ substantial charge -- upon -- traveller | charge -- upon -- traveller
+~ capital -- operate between -- 17th and 19th century
 
 == S073 2474318285
 I also couldn’t grab the photo directly.
@@ -690,6 +695,7 @@ Therefore one could carry more cows on the same land and wean heavier calves wit
 ~ cow -- on -- land | more cow -- on -- same land | cow -- on -- same land
 ~ smaller amount -- of -- feed | small amount -- of -- feed | amount -- of -- feed
 ~ feed -- to -- calves
+~ feed -- to -- calf
 
 == S106 5109072833
 But what’s the story behind this trend?
