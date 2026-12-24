@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.0.0, program format 5, built with Conforma 3.0.1. Every release passes the quality gate of `tests/quality` (below),
+Release 6.1.0, program format 5, built with Conforma 3.2.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -130,7 +130,7 @@ source); `--grammar SHA256` reads with one the store keeps. `facts --fields` giv
 object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
-`--threads` is the threads parts are read on (default 8). `space` gives the space a question about NAME runs in (every name
+`--threads` is the threads the text is read on (default: one for each processor of the machine). `space` gives the space a question about NAME runs in (every name
 without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, depth, radius, top
 layer of the search graph, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
 spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, how many entries and
@@ -166,17 +166,17 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.0.0, which reads by link grammar and no longer stores the space a program's facts expand into, the native
-executable, 4 processors, `ingest --rows --threads 8`, one run each with nothing else running:
+Release 6.1.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | The same with its space | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 33.0 s | 603 MiB | 418,805 | 1/4.8 | 4,029,325 | 37,752 | 24,227 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 177.9 s | 871 MiB | 2,054,601 | 1/5.2 | 17,786,481 | 200,568 | 102,835 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.8 s | 603 MiB | 418,805 | 1/4.8 | 4,029,325 | 37,752 | 24,227 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 102.1 s | 647 MiB | 2,054,601 | 1/5.2 | 17,786,481 | 200,568 | 102,835 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`), on the 10.7 MB
-program and on one of 1,800,156 facts read by 5.3.0's reader from 99,291,292 bytes (131,142,370 bytes with its space,
-16,619,508 without):
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.3 to 0.8 s
+and 94 to 118 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
+does to a question was measured with it, on the same program and on one of 1,800,156 facts read by 5.3.0's reader from
+99,291,292 bytes (131,142,370 bytes with its space, 16,619,508 without):
 
 | Program | With the space stored | Without |
 |---|---:|---:|
@@ -190,11 +190,11 @@ program and on one of 1,800,156 facts read by 5.3.0's reader from 99,291,292 byt
   the first took 0.08 to 0.22 s with and 0.09 to 0.58 s without.
 - **The answers are the same:** `ask` of eight names with no limit, `path`, `impact` and `findings` gave the same lines as
   a build of the same reader that stored the space, on a file it wrote; `ask` lists some in another order.
-- **Speed:** 60 KB/s, about a tenth of what the rules of release 5.3.0 read (3.4 s for the 2 MB). At that rate 50 GB would
-  take over nine days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under Node.js) read
-  1,000,000 bytes in 70.1 s at 538 MiB, measured before the space was taken out.
+- **Speed:** 105 to 120 KB/s on the 4 processors (6.0.0 read 60 KB/s, into the same program byte for byte). At that rate
+  50 GB would take five to six days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 39.1 s at 537 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
-  reading it alone takes 12 s and 595 MiB.
+  reading it alone takes 8 s and 603 MiB.
 
 Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
 processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of
