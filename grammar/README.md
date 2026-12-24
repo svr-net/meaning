@@ -57,6 +57,8 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | A word that may be a preposition is one before it is part of the verb | "the report calls on governments" |
 | "because of" is one preposition; "ran" and "drove" are no participles; a name is no verb | "a spur of the track ran into the river" |
 | What is done to a thing may end in "of" | "disposed of in the garbage" |
+| An "-ing" after a comma hangs from the verb before it hangs from the noun before the comma | "Music changes the nature of routine tasks, facilitating connections" |
+| "using" says how something is done before it says anything of the noun before it | "The wall was built using bricks" |
 | "to" stands before a noun when no object follows the word as a verb | "Torah is compared to water" |
 | What someone is stands before a given name as before any other; a proper name may have "the" | "worker Joseph May", "the Bakken" |
 | A day or a year belongs to the verb before it belongs to the name between | "born in Warsaw in 1867" |

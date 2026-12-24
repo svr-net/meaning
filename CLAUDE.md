@@ -28,6 +28,9 @@
 - "Kind of but the words are just placeholders / variables and the program is always one." (answering: the grammar is one fixed program and a sentence's words only fill its placeholders)
 - "Remove meaning it's own rule reader and use link-grammar implementation from conforma"
 - "Yes, stop storing the expanded space"
+- "We need to fix the rest in the holistic way not just case by case at the point of failure"
+- "If we need to overlap the links then we need some kind of priority when overlay" (settled as: the least cost by the grammar, then the shortest links; of those still equal, what all of them say)
+- "When I mention link-grammar recursion I thought that would apply to all links directions (left, right, up, down)"
 
 The specification these add up to, as confirmed with the owner:
 

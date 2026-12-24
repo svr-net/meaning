@@ -21,11 +21,16 @@ HUD and ORNL have now produced a Level 2 Combined Heat and Power (CHP) analysis 
 ~ Level 2 Combined Heat and Power analysis tool -- for -- detailed analysis
 ~ ORNL -- produce -- Level 2 Combined Heat and Power CHP analysis tool
 ~ ORNL -- produce -- Level 2 Combined Heat and Power analysis tool
+~ potential -- for -- installing
+~ ORNL -- produce for -- detailed analysis
+~ HUD -- produce for -- detailed analysis
 
 == P001 28794940
 Its function is to reject or discharge offensive-tasting food from the mouth (and/or the stomach), and its fundamental indicator, the "gape" or tongue extension, has been observed in a number of animals, including birds and mammals.
 + bird member_of animal
 + mammal member_of animal
+~ fundamental indicator -- be observed in -- animal
+~ "gape" -- be observed in -- animal
 
 == P002 58344937
 Iodine deficiency disorders include mental retardation, hypothyroidism, goiter (thyroid enlargement) and other growth and development abnormalities.
@@ -78,6 +83,8 @@ The Cardinal Tetra is a community fish and you can keep it in groups of at least
 == P011 579625358
 Governments can influence future population growth through policies that increase human well-being and ensure that people can exercise their reproductive rights, thus expanding individual choices and opportunities.
 + government may influenced population growth | government may affects population growth
+~ government -- expand -- individual choice
+~ government -- expand -- opportunity
 
 == P012 772443291
 Swift has successfully built many iOS apps, including Siri, Keynote, Pages, Numbers, and many more.
@@ -91,6 +98,12 @@ EADIS will use a virtual work environment called the Digital Innovation Studio t
 + EADIS uses virtual work environment
 ~ Digital Innovation Studio is_a virtual work environment
 ~ virtual work environment -- be used to develop -- professional designer
+~ EADIS -- will use to develop in -- application
+~ EADIS -- will use to develop in -- impact
+~ virtual work environment -- be used to develop in -- automotive industry
+~ virtual work environment -- be used to develop in -- application
+~ virtual work environment -- be used to develop in -- impact
+~ EADIS -- will use to develop in -- automotive industry
 
 == P014 983527343
 Owners cause excessive barking, home alone problems, and even many biting cases, fear, and phobias.
@@ -131,14 +144,20 @@ Wikileaks primarily relies on volunteers from United States, Taiwan, Europe, Aus
 == P020 1209597078
 Bee pollen contains allergens that may interact adversely with asthma.
 + bee pollen has_part allergen
+~ allergen -- may interact with -- asthma
 
 == P021 1213386090
 Malware developers are fast movers, so the only way to win at their game is to stay one step ahead, whether it’s with your anti-virus software or operating system.
 ~ malware developer is_a fast mover
+~ only way -- to win at -- game
+~ only way -- be to stay -- step
+~ way -- be to stay -- step
 
 == P022 1266071098
 Likewise, Martha was married to John Wadson, and thus had no reason to stake her claim on her father's land.
 + Martha spouse_of John Wadson
+~ reason -- to stake -- claim
+~ reason -- to stake on -- land
 
 == P023 1266808240
 It is a major dry river, which drains from the Red Sea hills to the Nile Valley.
@@ -196,6 +215,8 @@ Copernicus uses computer modeling data to monitor planetary climate at almost th
 + Copernicus uses computer modeling data
 ~ bias -- involve -- precise siting
 ~ computer modeling data -- be used to monitor -- planetary climate
+~ surface weather station -- be relied on by -- NASA
+~ surface weather station -- be relied on by -- NOAA
 
 == P033 1790848480
 Damping-off is a fungus that typically appears when the soil is to wet or you have too much nitrogen in your soil.
@@ -215,6 +236,9 @@ Nearby settlements such as El Pueblo de Santa Fe (LA 1051) and LA 3333 reflect p
 + El Pueblo de Santa Fe member_of settlement
 ~ LA 3333 member_of settlement
 ~ El Pueblo de Santa Fe -- be -- LA 1051
+~ nearby settlement -- such as -- LA 3333
+~ nearby settlement -- such as -- El Pueblo de Santa Fe
+~ nearby settlement -- reflect -- population
 
 == P036 1952793873
 Walt Palmer worked for ABC News in Washington.
@@ -281,6 +305,11 @@ A fertility clinic is a medical facility that specializes in reproductive health
 + implantation member_of fertility treatment
 ~ sperm donation service member_of fertility treatment
 ~ egg donation service member_of fertility treatment
+~ reproductive health care -- include -- embryo transfer
+~ reproductive health care -- include -- IVF
+~ reproductive health care -- include -- implantation
+~ reproductive health care -- include -- sperm donation service
+~ medical facility -- specialize in -- reproductive health care
 
 == P046 2974817767
 Recommended bedding includes shredded paper, wood shavings or cellulose, with appropriate amounts to aid in keeping the animals dry and clean.
@@ -326,9 +355,17 @@ Many middle-skill jobs, such as sales, office administration, production, and re
 Onesiphorus Marsh (1630 - 1713)* Created by: Linda Mac Record added: May 02, 2009 Find A Grave Memorial# 36657712
 + Onesiphorus Marsh born 1630
 + Onesiphorus Marsh died 1713
+~ Marsh -- die -- 1713
+~ Marsh -- be born -- 1630
 
 == P053 3405556028
 Theories include Drake's plate and jewels, Captain Kidd's bloodstained pirate gold, an army payroll left there for safety by the French or British military engineers, priceless ancient manuscripts, the body of an Arif or other religious refugee leader, the lost treasure of the Templars, and part of the ancient, semi-legendary Acadian Treasure linked to the mystery of Glozel and Rennes-le-Chateau in France.
+~ Rennes-le-Chateau -- in -- France
+~ army payroll -- be left for -- safety
+~ jewel -- 's -- Drake
+~ ancient semi-legendary Acadian Treasure -- be linked to -- mystery
+~ mystery -- of -- Rennes-le-Chateau
+~ Glozel -- in -- France
 
 == P054 3492905880
 Support Vector Machine is a powerful algorithm used, In high dimensional space Support Vector Machine are very effective, Can deal with any data type via altering the kernel.
@@ -364,11 +401,14 @@ A detached retina is a medical emergency.
 According to yogic tradition, postures such as twists and forward bends as well as breathwork that engages the abdominal muscles can improve the overall health of the pancreas and digestive system.
 + twist member_of posture
 + forward bend member_of posture
+~ overall health -- of -- digestive system
 
 == P060 3849100209
 The Trieste was a special kind of ship called a “bathyscaphe,” invented by Jacques and Auguste Piccard.
 + Trieste is_a ship | Trieste is_a special kind
 ~ Trieste is_a bathyscaphe
+~ bathyscaphe -- be invented by -- Jacques
+~ bathyscaphe -- be invented by -- Auguste Piccard
 
 == P061 3882099899
 Most drowning incidents result from getting a leg or ankle caught in an underwater rock ledge or between boulders.
@@ -378,6 +418,8 @@ Ramsey Lewis and Hanna Gracz to use an integrated approach to further understand
 + artemisinin member_of medicinal metabolite | artemisinin member_of metabolite
 ~ integrated approach -- be used to understand in -- medicinal plant
 ~ integrated approach -- be used to understand -- biosyntheses
+~ medicinal metabolite -- in -- medicinal plant
+~ biosyntheses -- of -- medicinal metabolite
 
 == P063 4086650689
 One of the reasons A. prostrata is salt-tolerant is that it accumulates osmoprotectants such as glycine betaine in the cytosol and sequesters Na+ and Cl- into the vacuoles.
@@ -398,6 +440,7 @@ The Bailes Black were orientated towards playing American imports by artists suc
 == P066 4191808738
 Extraversion is a construct). This analysis should tell you that the constructs relate together in the way predicted (e.g. that Introversion and Extraversion can be viewed as opposite ends of a Analysis - this analysis should be conducted using a large group of people who have taken the test, and (using a variety of techniques) their results should be compared to assess test performance All of the
 ~ Extraversion is_a construct
+~ large group -- of -- person
 
 == P067 4234873792
 CPEC is a long-term well-grounded project to develop a strong collaboration between the two neighbouring countries of Pakistan & China for the mutual benefits of China, Central, West, & South Asia.
@@ -432,6 +475,7 @@ Common skarn minerals include calcite and dolomite, and many Ca-, Mg-, and Ca-Mg
 == P074 4930298710
 Peter is an open science advocate collaborating with the Open Knowledge Foundation (http://science.okfn.org/) and the Open Access Network Austria (http://oana.at/en/home/).
 + Peter is_a open science advocate | Peter is_a science advocate
+~ open science advocate -- collaborate with -- Open Access Network Austria
 
 == P075 4947690077
 The Air Quality Flag Program is an initiative in which people in the neighborhood raise a flag that correlates to how clean or polluted the air is.
@@ -473,11 +517,17 @@ Through appropriate siting, windows, insulation, thermal mass, and other techniq
 ~ passive solar design -- work through -- thermal mass
 ~ passive solar design -- work through -- window
 ~ passive solar design -- work to distribute -- heat
+~ passive solar design -- work to block in -- warm season
+~ passive solar design -- work to distribute in -- cool season
 
 == P081 5410171010
 F1 seed is the result of breeding two seed lines to create progeny with particular traits.
 + breeding causes f1 seed | breeding causes F1 seed | breeding produces F1 seed | breeding produces f1 seed
 ~ progeny -- with -- particular trait
+~ F1 seed -- be result of breed to create -- progeny
+~ F1 seed -- be result of breed to create with -- particular trait
+~ result -- of breed to create with -- particular trait
+~ result -- of breed to create -- progeny
 
 == P082 5546217400
 Gangsters, beggars, prostitutes and other inhabitants of Jewish Odessa.
@@ -515,11 +565,17 @@ Math materials include golden beads representing units, tens, hundreds and thous
 + colored tile member_of math material
 + bead frame member_of math material
 ~ chain member_of math material
+~ progressive abstract concept -- in -- math operation
+~ tile -- be called -- stamp
 
 == P089 5864442075
 The movement was short-lived, lasting only a few decades, but it had a significant impact on the development of modern art and design, paving the way for later movements such as Art Deco and Modernism.
 + Art Deco member_of movement
 + Modernism member_of movement
+~ development -- of -- design
+~ movement -- last -- decade
+~ movement -- pave -- way
+~ movement -- pave for -- later movement
 
 == P090 5882656532
 There are copper and zinc, magnesium and other dissolved minerals.
@@ -546,6 +602,7 @@ Shiraishi is one of the scholars who most firmly supported the hypotesis that Ti
 == P095 6133323851
 Cilantro is a cool-season annual herb that will bolt, or form a flower stalk, quickly in warm weather, if it becomes too dry or if the roots are disturbed.
 + cilantro is_a cool-season annual herb | Cilantro is_a cool-season annual herb | cilantro is_a annual herb | Cilantro is_a annual herb | cilantro is_a herb | Cilantro is_a herb
+~ cool-season annual herb -- will form -- flower stalk
 
 == P096 6158820012
 Spitting spiders produce a silk and venom compound which is spat in zigzag or longitudinal strands to capture prey.
@@ -556,6 +613,8 @@ Spitting spiders produce a silk and venom compound which is spat in zigzag or lo
 Millas and Violatos were partners since 1889 and they were the main suppliers of flour to England.
 ~ Violatos is_a partner
 ~ Millas is_a partner
+~ main supplier -- of -- flour
+~ supplier -- of -- flour
 
 == P098 6224558956
 Bourassa also supported Canadian economic autonomy.
@@ -574,6 +633,8 @@ IFFO has published a position paper analysing the forage fish dependency ratio (
 ~ IFFO wrote position paper
 ~ FFDR -- be -- forage fish dependency ratio
 ~ clear information -- on -- complex debate
+~ position paper -- analyse to provide -- clear information
+~ position paper -- analyse to provide on -- complex debate
 
 == P102 6363867385
 Paul was part of a riverside prayer meeting in Philippi.
@@ -584,6 +645,8 @@ Paul was part of a riverside prayer meeting in Philippi.
 An EML is mainly used for higher speeds (>25Gbps), and longer reaches (10-40km) in telecom applications.
 ~ EML used_for higher speed
 ~ EML used_for speed
+~ higher speed -- be -- >25gbp
+~ higher speed -- in -- telecom application
 
 == P105 6458052468
 Pamela Lackey is the president of AT&T in South Carolina.
@@ -645,11 +708,15 @@ In cases where the curb radius of a given intersection has resulted in an unwiel
 + epoxied gravel member_of material | epoxied gravel member_of interim material
 + planter member_of material | planter member_of interim material
 + bollard member_of material | bollard member_of interim material
+~ city -- may delineate using -- interim material
 
 == P115 6742533888
 Russula vesca, also known as The Flirt, is a medium to large Russula with a cap that varies from violet to buff in colour.
 ~ Russula vesca is_a Russula
 ~ Russula vesca same_as The Flirt
+~ cap -- vary to -- buff
+~ cap -- vary in -- colour
+~ cap -- vary from -- violet
 
 == P116 6820629894
 Migraine headaches often cause light sensitivity, nausea, and vomiting.
@@ -662,6 +729,7 @@ By October 1680 Ludwell had married Frances, Lady Berkeley, the widow of Sir Wil
 + Ludwell spouse_of Frances | Ludwell spouse_of Lady Berkeley | Ludwell spouse_of Frances Lady Berkeley
 ~ Frances same_as Lady Berkeley
 ~ Samuel Stephens -- be -- second governor
+~ Ludwell -- marry by -- 1680-10-00
 
 == P118 6841250710
 Blood Vessel are tubes which carry blood.
@@ -765,6 +833,7 @@ The author Mr. Madsen is the president of greatest civil drafting and drawing fi
 + sentence complexity member_of language skill | sentence complexity member_of skill
 + conversation fluency member_of language skill | conversation fluency member_of skill
 ~ social problem member_of skill
+~ strategy -- be used to teach -- skill
 
 == P135 7557887159
 Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents from the court’s denial of rehearing.
@@ -799,6 +868,7 @@ Bill Cody was born in 1847 on a farm outside Le Claire, Iowa to Isaac and Mary A
 == P139 7706163176
 The British had ruled Egypt formally in the past, and they did so up until 1952 first, by controlling the country's economy and financial institutions.
 ~ British leader_of Egypt
+~ financial institution -- 's -- country
 
 == P140 7721330833
 Advantages: good indicator of residential construction activity; timely; coverage includes U.S., states, metropolitan areas and counties.
@@ -807,6 +877,7 @@ Advantages: good indicator of residential construction activity; timely; coverag
 John Webber was an expedition artist noted for his images of early Alaska and Hawaii, which he created while serving as official artist on Captain James Cook's exploration of the Northwest and the Pacific.
 + John Webber is_a expedition artist | John Webber is_a artist
 ~ exploration -- of -- Northwest
+~ image -- of -- Hawaii
 
 == P142 7760318025
 He won a victory over the occupying Israelites, who were still clearly a major thorn in the side of the Moabites.
@@ -831,6 +902,8 @@ Even if there are special communities such as middle classes, small producers, r
 ~ retailer member_of community
 ~ artisan member_of community
 ~ peasant member_of community
+~ conflict -- go through -- main class
+~ social conflict -- go through -- main class
 
 == P146 7994206060
 Turquoise was used for currency in many areas of Tibet.
@@ -842,6 +915,7 @@ Western orchestra instruments, on the other hand, use side-blown instruments.
 == P148 8072974992
 The EPL was a party to the peace agreements concluded during the Barco administration and, under the present administration, its members have rejoined civilian life and its name has been changed to Esperanza, Paz y Libertad (Hope, Peace and Liberty).
 ~ EPL same_as Esperanza
+~ member -- rejoin -- civilian life
 
 == P149 8111905555
 Kizzy, a devoted mother, regards her son as the descendant of “the African,” not as the son of Tom Lea.
@@ -861,11 +935,15 @@ Treatment may include corticosteroid treatments (cream, tape, or injections).
 Privacy leads to Security Privacy is the user right and security is the safeguard, to ensure the internet privacy is not compromised all the internet users must adopt and implement some security measures to protect their privacy and keep your private and confidential data intact without anyone’s access whether it is the ISP, NSA, hackers, spammers etc or any other intruder with whatever purpose.
 + privacy causes security | privacy causes Security
 ~ privacy is_a user right
+~ spammer -- be -- intruder
+~ NSA -- be -- intruder
+~ hacker -- be -- intruder
 
 == P153 8327873228
 Bronchodilators are drugs that help to keep the bronchi (tubes leading into the lungs) open to ease the patient's breathing.
 + bronchodilator is_a drug
 ~ bronchi -- be -- tube
+~ drug -- help to keep -- bronchi
 
 == P154 8341097916
 Rear end collisions can lead to life-altering severe injuries.
@@ -875,6 +953,7 @@ Rear end collisions can lead to life-altering severe injuries.
 Makaton is a form of signing language used extensively to help our children develop speech.
 + Makaton is_a signing language
 ~ child -- be helped to develop -- speech
+~ language -- be used to help -- child
 
 == P156 8378499145
 Knee sleeves are made from elastic, stretchable material and offer either mild or moderate support and compression to the knee.
@@ -884,6 +963,8 @@ Knee sleeves are made from elastic, stretchable material and offer either mild o
 == P157 8518890778
 The argument for our moral superiority thus breaks down, Devries told me: “The presumption that nonhuman animals' interests are less important than human interests could be merely a prejudice—similar in kind to prejudices against groups of humans such as racism—termed speciesism.” I guess I am a speciesist.
 ~ racism member_of prejudice
+~ interest -- be less important than -- human interest
+~ prejudice -- be termed -- speciesism
 
 == P158 8581550454
 Improper fractions contain a numerator that is equal to or greater than the denominator.
@@ -912,6 +993,7 @@ Second, DoS defence is increasingly offered as an on-demand data-scrubbing servi
 + Neustar member_of vendor
 + Black Lotus member_of vendor
 + DOSarrest member_of vendor
+~ Akamai -- via -- Prolexic acquisition
 
 == P163 8908636551
 A secure coprocessor is a hardware module containing (1) a CPU, (2) ROM, and (3) NVM (non-volatile memory).
@@ -920,6 +1002,8 @@ A secure coprocessor is a hardware module containing (1) a CPU, (2) ROM, and (3)
 ~ secure coprocessor has_part ROM
 ~ secure coprocessor has_part NVM
 ~ NVM -- be -- non-volatile memory
+~ hardware module -- contain -- ROM
+~ hardware module -- contain -- NVM
 
 == P164 8939038979
 Legal entities include limited partnerships, corporations, societies, co-operatives, First Nations Bands and local governments.
@@ -939,6 +1023,9 @@ Berlin has two commercial airports. Berlin Tegel Airport (TXL), which lies withi
 + Berlin has_part commercial airport
 ~ Berlin Tegel Airport located_in Berlin
 ~ Schönefeld Airport located_in Brandenburg
+~ Berlin Tegel Airport -- lie within -- city limit
+~ Berlin Tegel Airport -- be -- TXL
+~ Schönefeld Airport -- be -- SXF
 
 == P167 9086320032
 Prince Philip, the Duke of Edinburgh, married Queen Elizabeth in 1947.
@@ -968,6 +1055,7 @@ Jacques Alexander César Charles (1746-1823) - The French scientist after which 
 + Jacques Alexander César Charles died 1823
 ~ Jacques Alexander César Charles is_a french scientist
 ~ Jacques Alexander César Charles is_a scientist
+~ rise -- expand -- volume
 
 == P173 9440864495
 Roger Williams founded the first Baptist church in America in 1639 in Providence, Rhode Island.
@@ -981,6 +1069,8 @@ Contrary to the assumption of a non-serious wound made previously , the depresse
 + laceration member_of lesion | laceration member_of central nervous system lesion | laceration member_of nervous system lesion
 ~ TBI -- be -- traumatic brain injury
 ~ risk -- for -- brain damage
+~ central nervous system lesion -- can lead to -- destruction
+~ brain damage -- be -- central nervous system lesion
 
 == P175 9509502927
 The toxins captured by the zeolites are then eliminated from the body through natural bodily processes, primarily through urine and other elimination pathways.
@@ -989,6 +1079,7 @@ The toxins captured by the zeolites are then eliminated from the body through na
 == P176 9590018781
 Parasites may rarely cause irritation that can lead to ulcers in the hindgut of the horse.
 + parasite may causes irritation
+~ irritation -- can lead to -- ulcer
 
 == P177 9679325198
 Ductal carcinoma usually occurs in patients that have breast cancer and in this experiment, patients that were undergoing lumpectomy and radiotherapy were chosen.
@@ -998,6 +1089,7 @@ Ductal carcinoma usually occurs in patients that have breast cancer and in this 
 Even event loop programs require programmers to write a lot of code that should not need to be written separately for every application.
 ~ event loop program requires programmer
 ~ programmer -- be required to write -- code
+~ code -- be written for -- application
 
 == P179 9747923269
 The journal Science Express has just published online the scientists’ study, revealing how to use their newly discovered compounds to interrupt the enzyme neuraminidase’s facilitation of influenza’s spread.
@@ -1011,6 +1103,8 @@ ABA is a flexible treatment and is adapted to meet the needs of each unique pers
 Roy Lichtenstein's (1923–1997) paintings are not pointillist, despite his uses of dots, because they are not aligned with the original proponents of Pointillism.
 + Roy Lichtenstein born 1923
 + Roy Lichtenstein died 1997
+~ Lichtenstein -- die -- 1997
+~ Lichtenstein -- be born -- 1923
 
 == P182 9884841894
 Giant cell arteritis causes inflammation in the arteries in a person’s head.
@@ -1022,6 +1116,7 @@ Poisonous chemicals such as Tree and Blackberry Weed Killer, Blackberry and Brus
 ~ Brush Killer member_of poisonous chemical
 ~ Tree and Blackberry Weed Killer member_of poisonous chemical
 ~ Blackberry and Brush Killer member_of poisonous chemical
+~ poisonous chemical -- will may spread to kill -- plant
 
 == P184 9973735844
 Angola is the second-biggest oil producer in Africa, behind Nigeria.
@@ -1033,6 +1128,10 @@ Cirque du Monde is a social circus program created by Cirque du Soleil and Jeune
 
 == P186 10081673102
 Safeguarding intellectual property is an intricate dance that demands unwavering commitment, legal acumen, technological prowess, and ethical steadfastness.
+~ intricate dance -- demand -- technological prowess
+~ intricate dance -- demand -- unwavering commitment
+~ intricate dance -- demand -- ethical steadfastness
+~ intricate dance -- demand -- legal acumen
 
 == P187 10144112870
 The Bronze Age, from c. 3300 BC, witnessed the intensification of agriculture in civilizations such as Mesopotamian Sumer, ancient Egypt, the Indus Valley Civilisation of the Indian subcontinent, ancient China, and ancient Greece.
@@ -1101,9 +1200,11 @@ Cooked asparagus also increases bowel evacuations.” So the moral of the story 
 == P198 10723414746
 Trilliums are perennial plants that grow in spring.
 + trillium is_a perennial plant
+~ perennial plant -- grow in -- spring
 
 == P199 10736255665
 One prominent theme that often appears is how one experiences and faces a time of tribulation and other walls that stand in one’s path.
+~ tribulation -- be -- wall
 
 == R000 287974618
 In his Entretiens he suggested similarities between iron structures and Gothic systems, and proposed new techniques to design framed buildings that would be a modern equivalent of Gothic.
@@ -1116,6 +1217,7 @@ In the first part of each session, they work on getting to know each other.
 
 == R003 414938748
 Many of the skills practiced in each session give the student lifelong abilities to be a confident public speaker and techniques to handle many an unfamiliar situation.
+~ lifelong ability -- to be -- confident public speaker
 
 == R004 515786646
 Congress had already decided not to send the United Nations flag.
@@ -1137,6 +1239,7 @@ Units with greater storage capacity or expandable memory are available, but at a
 
 == R008 687499248
 - Last night’s leftovers can be a convenient option for today’s lunchbox.
+~ leftover -- 's -- last night
 
 == R009 687498353
 One portion equals: 6 baby carrots, one pear or ¼ cup of raisins.
@@ -1151,6 +1254,7 @@ One portion equals: 6 baby carrots, one pear or ¼ cup of raisins.
 == R011 906092047
 - Utilize a range of resources that support secure attachment between caregivers and youth.
 ~ secure attachment -- between -- caregiver
+~ secure attachment -- between -- youth
 
 == R012 962460386
 “I would love to see a standardized, industry code of ethics.
@@ -1178,6 +1282,7 @@ Along with the life changing opportunities students receive from this expedition
 
 == R018 1461995804
 The only requirement that the government must show is that the taking is for a “public” purpose.
+~ taking -- be for -- public purpose
 
 == R019 1461995609
 Unlike many English language constitutions, the United States Constitution specifically provides for a mechanism for the government to involuntarily take private real property from its citizens.
@@ -1189,6 +1294,7 @@ Users without a subscription are not able to see the full
 == R021 1683585389
 Principle 33 focuses on the obligation of the State to publicize ‘ad hoc procedures’ for the distribution of reparations.
 ~ distribution -- of -- reparation
+~ obligation -- to publicize for -- distribution
 
 == R022 2124600715
 without Christ (v.12) — without Christ as Messiah — while the Jews were waiting and hoping for Christ, the Gentiles had no connection to Him — they had no covenant connection.
@@ -1227,6 +1333,7 @@ Another illustration will suffice to make my point: the tens of millions who run
 + golf course member_of handout
 + medicare member_of handout
 + park member_of handout
+~ illustration -- will suffice to make -- point
 
 == R032 2976592015
 Following three chapters in which this framework is set forth and illustrated with concrete examples there are five case studies named after the protagonists of the plays in question: Aias, Pentheus, Tereus, Bellerophontes, Herakles.
@@ -1240,9 +1347,11 @@ Hence the other meaning of "figures of play" as stage figures.
 
 == R034 3084841136
 Both can be of value for caregivers and for loved ones who are facing advanced illness.
+~ value -- for -- caregiver
 
 == R035 3084841528
 Music can change the nature of routine tasks, facilitating more meaningful connections.
+~ music -- facilitate -- meaningful connection
 
 == R036 3210450164
 But Krulwich also points out that Tim De Chant, tree lover, blogger, and senior digital editor at NOVA, has already said that this concept won't work as advertised.
@@ -1259,6 +1368,8 @@ In a separate post, De Chant also says that, according to the architect, the cos
 
 == R038 3215678862
 Acupressure --It is based on the concept of life energy which flows through "meridians" in the body.
+~ meridian -- in -- body
+~ "meridians" -- in -- body
 
 == R039 3215679373
 It also is used on back, neck, shoulder and other musculoskeletal conditions.
@@ -1267,6 +1378,9 @@ It also is used on back, neck, shoulder and other musculoskeletal conditions.
 Lang of the University of Erlangen-Nuremberg in Germany, said the findings revealed being overly optimistic in predicting a better future was associated with a greater risk of disability and death within the following decade, the Daily Telegraph reported.
 + Lang works_for University of Erlangen-Nuremberg
 ~ University of Erlangen-Nuremberg located_in Germany
+~ greater risk -- of -- death
+~ death -- within -- following decade
+~ disability -- within -- following decade
 
 == R041 3424717080
 28 (UPI) -- A study of 40,000 adults over 10 years found those with low expectations, or the pessimists, are more likely to live longer, German researchers say.
@@ -1278,12 +1392,15 @@ This action gave Brant a reputation for brutality and the nickname “Monster Br
 == R043 3477087945
 During the attack, Seneca forces sought out innocents killing at least thirty civilians.
 ~ Seneca force -- seek out during -- attack
+~ Seneca force -- seek out -- innocent
 
 == R044 3730829314
 The short answer is that the debate over federal debt levels would be entirely different.
 
 == R045 3730831042
 But even with all of that, when one adds back the foregone revenue from the Bush tax cuts to the actual revenue collections over the past 10 years, the debt picture suddenly becomes markedly better.
+~ actual revenue collection -- over -- past year
+~ actual revenue collection -- over -- year
 
 == R046 3778587953
 Comprehension, visualizing, and text to text connections are just a few of the skills addressed in this activity.
@@ -1325,6 +1442,8 @@ It occasionally swallows other big storms that wander too close, adding their en
 == R057 4664360236
 Jupiter, on the other hand, is the largest body in the solar system other than the Sun — about 40 times the diameter of the Moon.
 + Jupiter is_a body | Jupiter is_a largest body
+~ body -- in -- solar system
+~ largest body -- in -- solar system
 
 == R058 5452875828
 After all, if technology is just the tool, then what is really the focus?
@@ -1334,6 +1453,8 @@ They could recite the Periodic Table or concisely explain the difference between
 
 == R060 5812593722
 *Participants are required to bring their own laptop*
+~ participant -- be required to bring -- own laptop*
+~ participant -- be required to bring -- laptop*
 
 == R061 5812594423
 Teachers can also receive 4 hours of professional development credits through the Arkansas Department of Education.
@@ -1348,6 +1469,7 @@ Fecteau and colleagues suggesting tDCS can actually make people better liars, or
 
 == R064 6121970535
 “González and [colleagues] have derived a simple formula, which indicates the study has achieved a very deep understanding of the phenomena and that it has predictive power.
+~ study -- achieve -- deep understanding
 
 == R065 6121971641
 So for a single flexible trip (three locations total), only three of five possible trip configurations are used.
@@ -1363,6 +1485,7 @@ Officials say if customers don't start to conserve, rates could start to go up.
 
 == R069 6557982655
 Much of California is under near-drought conditions, thanks to the lack of winter rainfall over the past two years.
+~ winter rainfall -- over -- year
 
 == R070 6728411788
 Imagine if your toaster, for example, could sense exactly what type and quantity of bread you ate every morning (and of course it could.
@@ -1375,6 +1498,8 @@ Fitness devices like the Fitbit send data like steps taken, flights of stairs cl
 
 == R072 6947218401
 Indeed, philosophers who believe there are good reasons for distinguishing morally between Trolley and Bridge are unlikely to be convinced by the above debunking explanation, for the following reason.
+~ reason -- for distinguish between -- Trolley
+~ reason -- for distinguish between -- Bridge
 
 == R073 6947261405
 - Hamilton, W.D., 1964, “The Genetical Evolution of Social Behavior,” I and II, Journal of Theoretical Biology, 7: 1–52.
@@ -1384,12 +1509,17 @@ Indeed, philosophers who believe there are good reasons for distinguishing moral
 The issue cropped up earlier in the month, on December 11, and was remedied by two spacewalks carried out by astronauts Rick Mastracchio and Mike Hopkins on December 21 and 25.
 + Rick Mastracchio is_a astronaut
 + Mike Hopkins is_a astronaut
+~ spacewalk -- be carried out by -- Rick Mastracchio
+~ spacewalk -- be carried out by -- Mike Hopkins
+~ issue -- be remedied by -- spacewalk
 
 == R075 7076678135
 With weather permitting, the launch will be visible to residents along the U.S.
 
 == R076 7530399748
 weighted blanket, data revealed that 63% of participants experienced lower anxiety after use and 78% of participants preferred it as a calming solution.
+~ anxiety -- after -- use
+~ lower anxiety -- after -- use
 
 == R077 7530399116
 The average score jumped to 51 out of 100, which was a five-point increase since the previous year.
@@ -1439,6 +1569,7 @@ When using a wireless router as a bridge, it is important that your antennas hav
 Louis was transferred to Santa Croce and is now in the museum attached to the church.
 ~ museum -- be attached to -- church
 ~ Louis -- be transferred to -- Santa Croce
+~ Louis -- be in -- museum
 
 == H008 589595789
 We believe that our work will transform lives, create a more just America and, ultimately, a better world.
@@ -1449,6 +1580,7 @@ We believe that our work will transform lives, create a more just America and, u
 Those who do take this on (such as Spong) stress that it was only a later generation, removed by time, culture, and location, which started to misinterpret the New Testament, literalizing it.
 ~ generation -- be removed by -- culture
 ~ generation -- be removed by -- time
+~ later generation -- start to misinterpret -- New Testament
 
 == H010 389201869
 As a result, season to season, fluctuations are more moderate and gradual than in the past.
@@ -1462,6 +1594,7 @@ This is to transmit vertical load along the long axis of the tooth and not in an
 ~ load -- along -- axis
 ~ axis -- of -- tooth
 ~ long axis -- of -- tooth
+~ vertical load -- along -- long axis
 
 == H013 136247448
 Researchers at the Johns Hopkins and Wake Forest Universities have found that golfers, especially those who are not in good shape, have a higher risk of suffering from heart strain.
@@ -1475,6 +1608,7 @@ Mental Health and Student Engagement - Discussions about school safety are often
 ~ hardening -- of -- school
 ~ Discussions -- about -- school safety
 ~ Discussions -- be focused on -- hardening
+~ discussion -- be focused on -- hardening
 
 == H015 1078621181
 This Informational Text Mini-lesson is perfect for Reading and Language Arts teachers to use to teach students to read informational text or for Social Studies teachers to teach reading strategies though content area text!
@@ -1491,6 +1625,7 @@ Our next project ... using our seven parent functions to create a work of art in
 ~ next project -- use -- parent function
 ~ parent function -- be used to create -- work
 ~ art -- in -- Desmos
+~ parent function -- be used to create in -- Desmos
 
 == H018 1000787767
 In 1872, while investigating materials for use in the transatlantic cable, English telegraph worker Joseph May realized that a selenium wire was varying in its electrical conductivity.
@@ -1523,6 +1658,7 @@ Not surprising, one of the favorite motifs was of maple leaves floating in the e
 ~ maple leaves -- float in -- eddy
 ~ motif -- be of -- maple leaf
 ~ motif -- be of -- maple leaves
+~ favorite motif -- be of -- maple leaf
 
 == H022 721107979
 After reading a few pages into the chapter, I suggested that we make a list on the board of all of the clues that Tolkien gives us about the final moments in Balin’s life.
@@ -1530,6 +1666,7 @@ After reading a few pages into the chapter, I suggested that we make a list on t
 ~ moment -- in -- life
 ~ page -- into -- chapter
 ~ Tolkien -- give about -- moment
+~ Tolkien -- give about -- final moment
 
 == H023 368599320
 In 1984, however, Brian MULRONEY's Conservatives won 58 of 75 seats in Québec, breaking the Liberal stronghold in the province.
@@ -1538,6 +1675,8 @@ In 1984, however, Brian MULRONEY's Conservatives won 58 of 75 seats in Québec, 
 ~ seat -- in -- Québec
 ~ Conservatives -- win -- 58
 ~ Conservatives -- win in -- 1984
+~ Conservatives -- break -- Liberal stronghold
+~ Conservatives -- break in -- province
 
 == H024 739790605
 “My next set of experiments will determine whether or not MLL1’s enzymatic activity is necessary to block Polycomb,” Rickels said.
@@ -1606,6 +1745,7 @@ Jefferson's Women, describes this statement as Jefferson's most candid reference
 ~ reference -- on -- subject
 ~ Jefferson Women -- describe -- statement
 ~ candid reference -- 's -- Jefferson
+~ subject -- of -- public role
 
 == H035 821696616
 Sodium or potassium hydroxide electrolyte are obtained from external source 28.
@@ -1660,6 +1800,7 @@ Genet. 53: 62-70, 1993. [PubMed: 8317500, related citations]
 == H046 1064064024
 As well, there were a higher proportion of minority children who were transitioned to seat belts prematurely.
 ~ proportion -- of -- minority child
+~ minority child -- be transitioned to -- seat belt
 
 == H047 598225862
 TSH is produced by the pituitary gland and is part of the body's feedback system to maintain stable amounts of the thyroid hormones T4 and T3 in the blood.
@@ -1709,10 +1850,14 @@ An message regarding the elections was sent to a part of the site’s users, whi
 ~ effect -- on -- turnout
 ~ message -- regard -- election
 ~ message -- be sent to -- part
+~ message -- have -- positive effect
+~ message -- have on -- turnout
 
 == H052 568823409
 On top of the core English and Maths, boys are taught the following subjects to give breadth and variety to their curriculum.
 ~ boy -- be taught -- subject
+~ variety -- to -- curriculum
+~ boy -- be taught -- following subject
 
 == H053 40167127
 On Lincoln's 100th birthday, Feb. 12, 1909, they joined with DuBois and other remnants of the Niagara Movement to issue a call for a conference on race.
@@ -1744,6 +1889,8 @@ Speculation is also part of the game, and prices constantly rise and fall based 
 ~ price -- rise base on -- environment
 ~ price -- rise base on -- rumor
 ~ price -- rise base on -- speculation
+~ fall -- be based on -- general economic environment
+~ rise -- be based on -- general economic environment
 
 == H058 152085464
 Diet is one part of a larger picture."
@@ -1768,6 +1915,9 @@ You can find metric conversion tables for SI units, as well as English units, cu
 ~ conversion table -- for -- SI unit
 ~ conversion table -- for -- currency
 ~ conversion table -- for -- unit
+~ unit -- as well as -- data
+~ unit -- as well as -- english unit
+~ unit -- as well as -- currency
 
 == H061 942151699
 The Samba dance is very different from other formal dance forms.
@@ -1796,16 +1946,21 @@ This may include mastery of the language, complexity of the project and language
 ~ complexity -- of -- project
 ~ help -- can be gotten in -- time
 ~ help -- can be gotten in -- short time
+~ help -- can be gotten where -- support group
+~ help -- can be gotten where -- platform
+~ language support -- by -- library
 
 == H065 373015021
 In 1825, he argued strongly in favor of the Anti-Sacrilege Act, including its prescription of the death penalty under certain conditions.
 ~ prescription -- of -- death penalty
 ~ prescription -- under -- condition
 ~ death penalty -- under -- condition
+~ Anti-Sacrilege Act -- include -- prescription
 
 == H066 134632484
 Hashemi-Nezhad also says thorium is a highly abundant resource "550 times more abundant in nature than uranium-235".
 + thorium is_a resource | thorium is_a highly abundant resource | thorium is_a abundant resource
+~ highly abundant resource -- be more abundant than -- uranium-235
 
 == H067 437534883
 Climate change and other contemporary disturbances are now having cascading effects on vulnerable alpine ecosystems, including those in the La Sals.
@@ -2034,6 +2189,7 @@ Also, while the movements that make up terrestrial gaits like trotting can vary 
 ~ dog paddle gait -- show among -- breed
 ~ movement -- can vary from -- dog breed
 ~ dog paddle gait -- show -- little variation
+~ little variation -- among -- different breed
 
 == N000 10710382053
 The general aim is to repeat the 'targeted' approach for a host of key proteins now known to be switched on or off inappropriately in subtypes of cancer.
@@ -2061,6 +2217,7 @@ VA:Cr2.1.6: Demonstrate openness in trying new ideas, materials, methods, and ap
 ~ approach -- in -- making
 ~ making -- of -- art
 ~ making -- of -- design
+~ work -- of -- design
 
 == N006 3175690672
 The villagers even collected their abandoned belongings and returned them later.
@@ -2086,6 +2243,7 @@ The results suggest a core deficit in attending to biological motion in ASD.
 It is at this point in the Torah, Parashat Vayechi, that we leave behind the story of the first Jewish family.
 ~ point -- in -- Torah
 ~ story -- of -- first Jewish family
+~ point -- in -- Parashat Vayechi
 
 == N012 878057785
 And while addition and subtraction may come easily to us, they are actually complex operations as they require two levels of processing.
@@ -2122,6 +2280,8 @@ This report is the first major Canadian research of its kind in 20 years to asse
 ~ report -- be research of -- kind
 ~ major seismic event -- in -- Quebec City-Montreal-Ottawa corridor
 ~ major seismic event -- in -- British Columbia
+~ report -- be to assess in -- Quebec City-Montreal-Ottawa corridor
+~ report -- be to assess in -- British Columbia
 
 == N019 8587083054
 Indian Journal of Science and Technology. 2015 Aug; 8(9):1–6.
@@ -2140,6 +2300,8 @@ Different states sharing no previous political unity were brought together in th
 This appointment also gives you a chance to ask your questions about the study.
 + appointment -- give -- chance
 ~ question -- about -- study
+~ chance -- to ask -- question
+~ chance -- to ask about -- study
 
 == N022 8178609501
 An organization called TEALS (Technology Education and Literacy in Schools) works at the high school level to provide tech-savvy volunteers, curriculum for teachers, and computer lab lesson plans.
@@ -2172,6 +2334,8 @@ The assembly of consumer electronics today still requires a tremendous amount of
 A typical example is in how cyclone ‘Jawad’, just final 7 days, sped its way originally in the direction of the East Coastline only to change track later on.
 + Jawad -- be -- cyclone
 ~ direction -- of -- East Coastline
+~ Jawad -- speed to -- change track
+~ Jawad -- speed in -- direction
 
 == N028 493768491
 The devices we build are meant to be as inexpensive as possible, so folks might have access to them without having to worry about the cost, or their difficulty of use.
@@ -2193,6 +2357,7 @@ Kids Activities Blog is a great tool for moms and teachers to find kid-friendly 
 == N030 7482350838
 It makes use, throughout, of sense perception and attributes greater importance to the ear than to the intellect, as Plato says.
 ~ use -- of -- sense perception
+~ greater importance -- to -- ear
 
 == N031 1140610730
 No photos or videos of library users are saved, and data are recorded in 15 minute blocks.
@@ -2223,6 +2388,7 @@ These efforts aim to restore local identity, and establish a strong foundation f
 ~ discrimination -- be based on -- Indigenous origin
 ~ future generation -- of -- Jamaican Taino Peoples
 ~ discrimination -- be based on -- identity
+~ effort -- establish for -- future generation
 
 == N036 6716768364
 Here there is a logical flow, although we may not have a good grasp on what each stage truly means we can grasp that it moves in a logical way.
@@ -2234,6 +2400,7 @@ Question types: Why is answer choice (D) never the correct answer to a Quantitat
 ~ correct answer -- to -- Quantitative Comparison
 ~ Quantitative Comparison -- have -- number
 ~ Quantitative Comparison -- have in -- quantity
+~ real number -- in -- quantity
 
 == N038 5566994273
 But the cancellation of the meeting is a blow to the trilateral engagement.
@@ -2283,6 +2450,7 @@ Our children are able to generate personal ideas and are given the opportunity t
 + media -- such as -- pastel | medium -- such as -- pastel
 + media -- such as -- charcoal | medium -- such as -- charcoal
 + media -- such as -- chalk | medium -- such as -- chalk
+~ opportunity -- to experiment with -- media
 
 == N047 7078050824
 It is not just the amount of overall rise that is of concern.
@@ -2294,6 +2462,7 @@ Two current field projects of Carnegie Museum of Natural History aim to help fil
 ~ knowledge -- of -- early Wasatchian mammal
 ~ current field project -- of -- Carnegie Museum of Natural History
 ~ current field project -- aim to help fill in -- gap
+~ early Wasatchian mammal -- in -- North America
 
 == N049 3398057545
 According to scientists, this slowdown is caused by the influence of tidal forces from the side of the star.
@@ -2387,6 +2556,7 @@ In this article, we’ll take a look at five major benefits of using gamificatio
 ~ major benefit -- of -- using gamification
 ~ major benefit -- of use -- gamification
 ~ gamification -- in -- classroom-learning environment
+~ major benefit -- of use in -- classroom-learning environment
 
 == N064 10105579006
 I didn't want to hurt your feelings → Je ne voulais pas vous blesser.
@@ -2444,6 +2614,7 @@ Changes in a child’s environment, stress and an over anxious or over protectiv
 ~ cause -- of -- child
 ~ environment -- 's -- child
 ~ change -- in -- environment
+~ child -- experience -- separation anxiety
 
 == N073 7214105171
 A low level of physical activity is zero days in a typical week of exercise that causes rapid breathing, perspiration and a rapid heartbeat for 20 continuous minutes or more.
@@ -2459,6 +2630,7 @@ A low level of physical activity is zero days in a typical week of exercise that
 ~ low level -- be day in -- typical week
 ~ zero day -- in -- typical week
 ~ typical week -- of -- exercise
+~ exercise -- cause for -- continuous minute
 
 == N074 8232891027
 Today is one of those sort-of holidays.
@@ -2554,6 +2726,10 @@ Every January, thousands of people across the UK spend an hour of their weekend 
 + people -- watch -- coming | person -- watch -- coming | thousand -- watch -- coming
 ~ person -- across -- UK
 ~ hour -- of -- weekend
+~ coming -- in -- local park
+~ going -- in -- local park
+~ coming -- in -- garden
+~ going -- in -- garden
 
 == N092 5194777186
 In some reports, men tied their hair into buns, while others stated that men shaved their head with the exception of one lock.
@@ -2616,6 +2792,7 @@ Domain knowledge is put into the formation of feature extractors to lessen the i
 + domain knowledge -- be put into -- formation | domain knowledge -- be put into formation of -- feature extractor
 ~ formation -- of -- feature extractor
 ~ intricacy -- of -- data
+~ pattern -- be more noticeable to study -- process
 
 == T004 8499104693
 Having been imprisoned for 25 years, Charles was never able to see his wife’s reaction to the letter.
@@ -2638,6 +2815,7 @@ The disease I’m talking about is PESSIMISM.
 ~ setting -- for -- bike trip
 ~ Camp vicinity -- be setting for -- short and long bike trip
 ~ Camp vicinity -- be setting for -- bike trip
+~ Camp vicinity -- be setting for -- long bike trip
 
 == T007 7283723709
 For the services brought to the country during World War II, the USS Marathon received 2 battle stars.
@@ -2652,6 +2830,7 @@ Add auxiliary lines to properly position the ears, eyes, and nostrils.
 == T009 1621780663
 Though not mentioned in the context of the “12 disciples,” she is considered to have been involved in Jesus’ ministry from the beginning to his death and after.
 ~ Jesus -- 's -- ministry
+~ context -- of -- disciple
 
 == T010 8135544471
 The inner coating connects with the machine; the outer coating with the jars to be charged.
@@ -2703,6 +2882,7 @@ A spur of the main track ran into nearby Cedar Run, where gravel pits were locat
 ~ gravel pit -- be located in -- Cedar Run
 ~ vicinity -- of -- Route 9
 ~ vicinity -- of -- Green Street
+~ spur -- of -- track
 
 == T018 3865811790
 - What really makes you happy?
@@ -2821,6 +3001,10 @@ Iohanna Nicenboim (MA, Hons) is a designer and researcher, focused on creating m
 ~ researcher -- be focused on create -- meaningful interaction
 ~ meaningful interaction -- with -- connected device
 ~ interaction -- with -- connected device
+~ designer -- be focused on create with -- connected device
+~ Iohanna Nicenboim MA -- be -- researcher
+~ Iohanna Nicenboim MA -- be -- designer
+~ researcher -- be focused on create with -- connected device
 
 == T040 2894917539
 It is simultaneously interpreted into English.
@@ -2842,6 +3026,7 @@ These three tips for choosing books for kids with Dyslexia should provide opport
 ~ tip -- for choose -- book
 ~ book -- for -- kid
 ~ kid -- with -- Dyslexia
+~ opportunity -- to encourage -- child
 
 == T043 5060611353
 Fossil fuels are so named because they are the long term result of deposition, decay, burial, compression, heating and chemical alteration of plant material laid down over a very long period of time.
@@ -2868,6 +3053,8 @@ Fossil fuels are so named because they are the long term result of deposition, d
 ~ heating -- of -- plant material
 ~ compression -- of -- plant material
 ~ burial -- of -- plant material
+~ plant material -- be laid over -- long period
+~ deposition -- of -- plant material
 
 == T044 4872378777
 Ori has indicated an interest in oceans and waterways (although his current focus is Pokeman) and Quincy wants to talk about marine mammals: two new teachers in the making.
@@ -3011,6 +3198,8 @@ Some astronomers are calling this combination of maximum moonlight and the North
 ~ combination -- of -- moonlight
 ~ combination -- of -- day
 ~ Northern Hemisphere -- 's -- long day
+~ day -- 's -- Northern Hemisphere
+~ longest day -- 's -- Northern Hemisphere
 
 == T072 9602365434
 Wind turbines tend to be most active at night when the wind blows the hardest, but demand for electricity is at its lowest.
@@ -3028,6 +3217,7 @@ Low symbol rate helps manage time-domain spreading of the signal (such as multip
 ~ spreading -- of -- signal
 ~ use -- of -- guard interval
 ~ guard interval -- between -- symbol
+~ low symbol rate -- help manage by allow -- use
 
 == T075 4870938
 It was the Italians, God bless 'em, who took the tomato to its greatest culinary heights, without even knowing about the benefits of lycopene.
@@ -3046,6 +3236,7 @@ Symbols in this category:
 == T079 6326758723
 - In Brasil, Friday 13 August (agosto) is considered to be especially filled with sorrow (desgosto)
 + Friday -- be filled with -- sorrow | Friday 13 August -- be filled with -- sorrow
+~ sorrow -- be -- desgosto
 
 == T080 3192006923
 United States and can be serious and costly, a new study has
@@ -3069,6 +3260,7 @@ For teleworkers, whose main concern is the blurring between working time and per
 
 == T084 2251086634
 - Lipid transport (carries out old cholesterol)
+~ lipid transport -- carry out -- old cholesterol
 
 == T085 3061616847
 You’re the one who’s upset so it’s going to have to be you!
@@ -3141,6 +3333,7 @@ The Portuguese responded with instant persecution, but some of it was also sheer
 ~ bewilderment -- of -- variety
 ~ Indian -- propagate -- political cause
 ~ Indian -- of -- certain persuasion
+~ variety -- be shared by -- Indians
 
 == T098 6006869694
 Think of clothing you might wear occasionally — like ski gear or a tuxedo.
@@ -3153,3 +3346,5 @@ Once you have developed the habit of repeating this phrase during practice to th
 ~ statement -- for -- variety
 ~ variety -- of -- situation
 ~ comfortable statement -- for -- variety
+~ habit -- of repeat during -- practice
+~ situation -- during -- sport

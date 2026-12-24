@@ -45,8 +45,9 @@ $ facts
 == clause-without-that
 In the north, Arab culture dominates. Paul bought the house Anna owned.
 $ facts
++ Arab culture dominate in north
 + Anna own house
-- culture dominate
+- culture dominate Arab
 
 == contractions
 Whales aren't fish. Cats don’t eat grass. Tom’s a doctor. The dog’s owner lives in Rome.
@@ -384,7 +385,76 @@ $ facts
 == species-in-brackets
 The wolf (Canis lupus) lives in packs.
 $ facts
-+ Canis lupus be wolf
++ wolf be Canis lupus
+
+== nearest-word
+The house is near the bridge over the river of the town.
+$ facts
++ bridge over river
++ river of town
+- bridge of town
+
+== quoted-name
+The "Treaty of Paris" ended the war.
+$ facts
++ Treaty of Paris end war
+
+== bracket-is-its-own-sentence
+The museum (the building was once a bank) displays coins.
+$ facts
++ museum display coin
++ building be bank
+- museum be bank
+
+== bracket-names-the-same
+Iodine prevents goitre (thyroid enlargement).
+$ facts
++ goitre be thyroid enlargement
++ iodine prevent goitre
+
+== neither-nor
+Neither Anna nor Peter likes fish.
+$ facts
++ Anna not like fish
++ Peter not like fish
+
+== elected-president
+The committee elected Anna president.
+$ facts
++ Anna be elected president
+- committee elect president
+
+== compared
+Mount Everest is taller than K2.
+$ facts
++ Mount Everest be taller than K2
+
+== it-was
+It was Fleming who discovered penicillin.
+$ facts
++ Fleming discover penicillin
+
+== effort-to-reform
+The company made an effort to reform customs.
+$ facts
++ effort to reform custom
+
+== comma-goes-back-up
+Music can change the nature of routine tasks, facilitating new connections.
+$ facts
++ music facilitate new connection
+- routine task facilitate
+
+== using-says-how
+The wall was built using bricks.
+$ facts
++ wall be built using brick
+
+== between-dashes
+The company owes one of its successes - a tax on drinking water - to Kromko.
+$ facts
++ company owe to Kromko
+- drinking water to Kromko
 
 # ---- derived: what follows through the spheres of kinds
 == kind-derived
