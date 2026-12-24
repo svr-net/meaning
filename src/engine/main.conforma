@@ -3,7 +3,7 @@
 // en.grammar the Dockerfile puts beside it.
 //
 //   meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [--trust KEYS] COMMAND [ARGS]
-//     --threads N        the threads parts are read on (default 8); a runtime option, so it comes first
+//     --threads N        the threads the text is read on (default: one for each processor); a runtime option, so it comes first
 //     --repo DIR         the store (default $MEANING_REPO, else ./.meaning; made when first written)
 //     --branch NAME      the branch commands act on (default main): <DIR>/<NAME>.meaning
 //     --file FILE        a program file read in place of the branch (the commands that only read)
@@ -51,7 +51,7 @@ import "held.conforma";
 
 // A message to the space fits up to 4,096 spheres (fit_caps), which can take more than the default 5 s on a slow machine
 // or in the page's WebAssembly: an answer may take 300 s.
-system { threads: 8, ask_timeout: 300s }
+system { threads: all, ask_timeout: 300s }
 
 
 struct Cli {

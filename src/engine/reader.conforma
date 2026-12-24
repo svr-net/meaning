@@ -602,7 +602,8 @@ def Sent.end_of(t: Sent, i: Int) -> End {
 // ---------------------------------------------------------------- predicates
 
 // A predicate: the words that say it by their base forms, the links between them, the words its objects hang from, and
-// whether it is denied or only said to be possible.
+// whether it is denied or only said to be possible. `sure`: every kept linkage says it. What is not sure is no fact, nor is
+// anything that is said by way of it: no walk below goes on from it, so none follows the links of one linkage into another's.
 struct Pred {
   words: List<String>,
   path: List<String>,
@@ -650,7 +651,7 @@ def Sent.denied(t: Sent, i: Int) -> Bool {
 // helps (PP, P, I), and a verb with an infinitive (TO) says itself and "want to eat".
 def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
   var out: List<Pred> = [];
-  if (deep > 12) {
+  if (deep > 12 || !p.sure) {
     return out;
   }
   var joins = false;
@@ -749,7 +750,7 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
 // "be" and a participle or an adjective: "be born"; a list of them (VJ, AJ) each.
 def Sent.participles(t: Sent, w: Int, p: Pred, deep: Int) -> List<Pred> {
   var out: List<Pred> = [];
-  if (deep > 12) {
+  if (deep > 12 || !p.sure) {
     return out;
   }
   var joins = false;
@@ -806,14 +807,11 @@ def Sent.participles(t: Sent, w: Int, p: Pred, deep: Int) -> List<Pred> {
   return out;
 }
 
-// A fact found, and whether every kept linkage says it.
-struct Found {
-  read: Read,
-  sure: Bool,
-}
-
-// A fact kept, once: between two different things, the first of them a name.
-def Sent.say(t: Sent, x: End, p: Pred, o: End, denied: Bool, inout out: List<Found>) {
+// A fact kept, once: said by every kept linkage, between two different things, the first of them a name.
+def Sent.say(t: Sent, x: End, p: Pred, o: End, denied: Bool, inout out: List<Read>) {
+  if (!p.sure) {
+    return;
+  }
   match (x) {
     Name(_, _) => {}
     _ => {
@@ -832,13 +830,9 @@ def Sent.say(t: Sent, x: End, p: Pred, o: End, denied: Bool, inout out: List<Fou
     return;
   }
   let r = Read(x, k, o, p.neg || denied, p.hedged, u32(t.s.start));
-  for i in 0 .. len(out) {
-    if (out[i].read == r) {
-      out[i].sure = out[i].sure || p.sure;
-      return;
-    }
+  if (!list.contains(out, r)) {
+    out.append(r);
   }
-  out.append(Found(r, p.sure));
 }
 
 // The words of a preposition: an idiom's ("such as", "because of"), and the word itself.
@@ -867,8 +861,8 @@ def Sent.prep_words(t: Sent, w: Int) -> String {
 
 // What a preposition joins its left side to, `p` said before it: its objects (J), a year or a date (IN, ON), and what a
 // gerund after it does ("for installing heat"); a list of prepositions (MJ) each.
-def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: List<Found>) {
-  if (deep > 8 || list.contains(p.via, w)) {
+def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: List<Read>) {
+  if (deep > 8 || !p.sure || list.contains(p.via, w)) {
     return;
   }
   var joins = false;
@@ -906,8 +900,8 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
 
 // What a predicate joins its subjects to: its objects (O), what its prepositions hold (MV, OF, Pp), and, for "be", what the
 // name it gives holds by a preposition ("is the capital of France").
-def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Found>) {
-  if (deep > 8) {
+def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>) {
+  if (deep > 8 || !p.sure) {
     return;
   }
   let be = len(p.words) > 0 && p.words[len(p.words) - 1] == "be";
@@ -965,7 +959,7 @@ def Sent.part_of(t: Sent, z: Int) -> String {
 }
 
 // What the name a copula gives holds by its prepositions: "is the capital of France".
-def Sent.holds(t: Sent, xs: List<Int>, y: Int, p: Pred, deep: Int, inout out: List<Found>) {
+def Sent.holds(t: Sent, xs: List<Int>, y: Int, p: Pred, deep: Int, inout out: List<Read>) {
   let q = p.and_word(singular(lower(t.form(y))));
   for l in t.rights[y] {
     if (t.up[l] == "OF" || (t.up[l] == "M" && !starts_with(t.sub[l], "v") && !starts_with(t.sub[l], "g"))) {
@@ -975,7 +969,7 @@ def Sent.holds(t: Sent, xs: List<Int>, y: Int, p: Pred, deep: Int, inout out: Li
 }
 
 // A figure: "the population of Paris is 2,100,000" says it of Paris, by the words between.
-def Sent.figure(t: Sent, xs: List<Int>, v: Int, p: Pred, inout out: List<Found>) {
+def Sent.figure(t: Sent, xs: List<Int>, v: Int, p: Pred, inout out: List<Read>) {
   for x in xs {
     var of_name = false;
     for l in t.rights[x] {
@@ -1024,9 +1018,9 @@ def Sent.subjects(t: Sent, w: Int) -> List<Int> {
   return out;
 }
 
-// Every fact the links of a sentence state.
-def Sent.found(t: Sent) -> List<Found> {
-  var out: List<Found> = [];
+// Every fact the links that all kept linkages of a sentence have state.
+def Sent.found(t: Sent) -> List<Read> {
+  var out: List<Read> = [];
   let n = len(t.s.words);
   for v in 0 .. n {
     if (v + 1 < n && t.form(v + 1) == "(" && (t.can[v] & PROPER) != 0) {
@@ -1247,7 +1241,7 @@ def Sent.is_there(t: Sent, v: Int) -> Bool {
 
 // The life in brackets after a name, "Edward Doheny (August 10, 1856 - September 8, 1935)": the days the one named was born
 // and died. `k` is the word before the bracket.
-def Sent.life(t: Sent, k: Int, inout out: List<Found>) {
+def Sent.life(t: Sent, k: Int, inout out: List<Read>) {
   let n = len(t.s.words);
   let b = t.date_at(k + 2);
   var end = b.next;
@@ -1335,14 +1329,13 @@ def Sent.list_of(t: Sent, i: Int) -> List<Int> {
   return match (len(out) == 0) { true => [i], false => out, };
 }
 
-// The facts of a text. The same text gives the same facts, on any thread.
+// The facts of a text, its sentences shared out among the threads that are free. The same text gives the same facts, on any
+// thread.
 def read_facts(reader: LinkReader, text: String) -> Result<List<Read>, String> {
   var out: List<Read> = [];
-  for s in try read_links(reader, text) {
-    for f in Sent.of(s).found() {
-      if (f.sure) {
-        out.append(f.read);
-      }
+  for fs in list.par_collect(try read_links(reader, text), fn(s) => Sent.of(s).found()) {
+    for f in fs {
+      out.append(f);
     }
   }
   return Ok(out);
