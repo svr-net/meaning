@@ -23,6 +23,10 @@ ok reader: a pronoun names nothing
 ok reader: a verb with "not" written into it, or cut short, by either apostrophe
 ok reader: a year before Christ, and a life before Christ
 ok reader: a short name in brackets names the same thing
+ok reader: what follows a list is said of the last item alone where that has a determiner, else of each
+ok reader: "such as" says the sorts of the noun before it alone
+ok reader: one thing after a list is the last item's other name, and after "not" it is none
+ok reader: a clause takes a name out of it only where it follows a common noun
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's

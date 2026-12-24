@@ -20,6 +20,34 @@ $ facts
 + shark not be mammal
 + coffee may cause insomnia
 
+== list-then-of
+Farmers grow the wheat and the grapes of the valley. The museum shows the type and quantity of grain.
+$ facts
++ grape of valley
+- wheat of valley
++ type of grain
++ quantity of grain
+
+== list-then-such-as
+The country has roads, and features such as hills and lakes.
+$ facts
++ feature such as hill
++ feature such as lake
+- road such as
+
+== list-then-other-name
+Farmers feared the storms, floods and drought, a danger to crops.
+$ facts
++ drought be danger
+- storm be danger
+- flood be danger
+
+== clause-without-that
+In the north, Arab culture dominates. Paul bought the house Anna owned.
+$ facts
++ Anna own house
+- culture dominate
+
 == contractions
 Whales aren't fish. Cats don’t eat grass. Tom’s a doctor. The dog’s owner lives in Rome.
 $ facts
