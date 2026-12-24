@@ -645,6 +645,89 @@ def Sent.is_given(t: Sent, i: Int) -> Bool {
   return false;
 }
 
+// Whether a name after another is no other name of it, though it is linked as one: "in Rome; feast day March 15", "Venus, not
+// the moon", "banks, other lenders".
+def Sent.is_apart(t: Sent, y: Int) -> Bool {
+  if (t.has_other(y)) {
+    return true;
+  }
+  for l in t.lefts[y] {
+    if (t.up[l] == "X") {
+      let mark = t.s.links[l].left;
+      if (t.form(mark) == ";") {
+        return true;
+      }
+      for k in t.rights[mark] {
+        if (t.up[k] == "EB" && lower(t.form(t.s.links[k].right)) == "not") {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+// Whether a clause with subject `s` and predicate `p` is one that a name is taken out of: "the clues that Tolkien gives", and
+// without "that" only where its subject comes right after a common noun that is no part of it ("the steps industry takes", not
+// "Arab culture dominates" nor "sense data, because our language uses ..."). "What he is" says nothing of a name.
+def Sent.is_taken(t: Sent, w: Int, s: Int, p: Pred) -> Bool {
+  if (p.words[len(p.words) - 1] == "be") {
+    return false;
+  }
+  for l in t.rights[w] {
+    if (t.up[l] == "R" && list.contains(["that", "which", "who", "whom"], lower(t.form(t.s.links[l].right)))) {
+      return true;
+    }
+  }
+  var last = w;
+  for x in t.items(w) {
+    if (x > last) {
+      last = x;
+    }
+  }
+  if ((t.can[last] & PROPER) != 0 || last >= s) {
+    return false;
+  }
+  for l in t.rights[last] {
+    if (t.up[l] != "R" && t.s.links[l].right <= s) {
+      return false;
+    }
+  }
+  if (last + 1 == s) {
+    return true;
+  }
+  for l in t.rights[last + 1] {
+    if (t.s.links[l].right <= s) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The items of a list that what comes after it is said of: all of them, "the type and quantity of bread", but the last alone
+// where it says what sorts there are ("roads, and features such as hills"), where the last has a determiner of its own ("coal
+// and the effects of smoke"), and not one that has something of its own said of it ("the power of ideas and love of truth").
+def Sent.sharing(t: Sent, xs: List<Int>, w: Int) -> List<Int> {
+  if (len(xs) < 2) {
+    return xs;
+  }
+  let last = xs[len(xs) - 1];
+  if (t.is_sorts(w) || t.determined(last)) {
+    return [last];
+  }
+  var out: List<Int> = [];
+  for x in xs {
+    var own = false;
+    for l in t.rights[x] {
+      own = own || (t.sure[l] && t.s.links[l].right != w && list.contains(["M", "MX", "OF", "R", "TO"], t.up[l]));
+    }
+    if (x == last || !own) {
+      out.append(x);
+    }
+  }
+  return out;
+}
+
 // Whether a word has a determiner ("a", "the") of its own.
 def Sent.determined(t: Sent, i: Int) -> Bool {
   for l in t.lefts[i] {
@@ -1321,7 +1404,8 @@ def Sent.subjects(t: Sent, w: Int) -> List<Int> {
   }
   if (len(out) == 0) {
     for l in t.lefts[w] {
-      if (t.up[l] == "R" || (t.up[l] == "MX" && ends_with(t.sub[l], "r"))) {
+      // "who" and "that" are the name before them; "you" in "the bread you ate" is not
+      if ((t.up[l] == "R" && !starts_with(t.sub[l], "n")) || (t.up[l] == "MX" && ends_with(t.sub[l], "r"))) {
         for i in t.members(t.s.links[l].left) {
           if (t.is_name(i)) {
             out.append(i);
@@ -1400,7 +1484,7 @@ def Sent.found(t: Sent) -> List<Read> {
           if (t.up[k] == "S") {
             for p in t.preds(v, Pred([], ["S"], [], false, false, sure && t.sure[k], []), 0) {
               // "the steps industry takes to prepare for storms" are taken, not prepared
-              for x in match (list.contains(p.path, "MV")) { true => [], false => t.subjects(t.s.links[k].left), } {
+              for x in match (list.contains(p.path, "MV") || !t.is_taken(w, t.s.links[k].left, p)) { true => [], false => t.subjects(t.s.links[k].left), } {
                 for y in t.subjects(w) {
                   t.say(t.name(x), p.and_link("B", sure), t.name(y), false, inout out);
                 }
@@ -1468,12 +1552,13 @@ def Sent.found(t: Sent) -> List<Read> {
         if (u != "MG" && t.holder(w) != v && t.is_participle(t.holder(w))) {
           continue;
         }
-        t.prep(xs, w, Pred([], [match (u == "MG") { true => "M", false => u, }], [], false, false, sure, []), 0, inout out);
+        t.prep(t.sharing(xs, w), w, Pred([], [match (u == "MG") { true => "M", false => u, }], [], false, false, sure, []), 0, inout out);
       } else if (u == "MX" && !t.is_sorts(w)) {
         // X, a Y
         for y in t.members(w) {
-          if (t.is_name(y)) {
-            for x in xs {
+          if (t.is_name(y) && !t.is_apart(y)) {
+            // after a list one thing is another name of the last alone: "sodium and potassium, a metal"
+            for x in match (t.is_plural(y)) { true => xs, false => slice(xs, len(xs) - 1, len(xs)), } {
               let alike = (t.can[x] & PROPER == 0) == (t.can[y] & PROPER == 0);
               if (alike && !t.determined(y) && !t.bracketed(w)) {
                 continue;

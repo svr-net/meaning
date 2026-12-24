@@ -36,7 +36,8 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
   - Its acceptable facts (`~`) were added by judging, one by one and without seeing which reader gave each, the 210 facts
     that no line listed and that release 6.1.0's reader or release 6.2.0's read: the 48 the sentence states are listed, the
     other 162 are not. When release 6.3.0's reader was finished, the 32 facts that only it or only 6.2.0's gave were judged
-    the same way: the 6 the sentence states are listed. So its precision is that judgment, and a later release's new facts
+    the same way: the 6 the sentence states are listed. Release 6.4.0's reader gave no fact here that 6.3.0's had not, so
+    there was nothing to judge. So its precision is that judgment, and a later release's new facts
     count as wrong until judged.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.

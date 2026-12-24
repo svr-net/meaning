@@ -253,6 +253,20 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let fund = try read_lines(g, "The Climate Action Fund (CAF) supports farmers.");
   check("reader: a short name in brackets names the same thing", contains(fund, "Climate Action Fund* | MX | be | CAF*") &&
         contains(fund, "Climate Action Fund* | S O | support | farmer") && len(fund) == 2, str(fund));
+  let grown = try read_lines(g, "Farmers grow the wheat and the grapes of the valley. The museum shows the type and quantity of grain.");
+  check("reader: what follows a list is said of the last item alone where that has a determiner, else of each",
+        contains(grown, "grape | M J | of | valley") && !contains(grown, "wheat | M J | of | valley") &&
+        contains(grown, "type | M J | of | grain") && contains(grown, "quantity | M J | of | grain"), str(grown));
+  let sorts = try read_lines(g, "The country has roads, and features such as hills and lakes.");
+  check("reader: \"such as\" says the sorts of the noun before it alone", contains(sorts, "feature | M J | such as | hill") &&
+        contains(sorts, "feature | M J | such as | lake") && !contains(sorts, "road | M J | such as | hill"), str(sorts));
+  let crops = try read_lines(g, "Farmers feared the storms, floods and drought, a danger to crops. Mercury, not the Moon, is a planet.");
+  check("reader: one thing after a list is the last item's other name, and after \"not\" it is none",
+        contains(crops, "drought | MX | be | danger") && !contains(crops, "storm | MX | be | danger") &&
+        !contains(crops, "Moon* | MX | be | mercury"), str(crops));
+  let north = try read_lines(g, "In the north, Arab culture dominates. Paul bought the house Anna owned.");
+  check("reader: a clause takes a name out of it only where it follows a common noun", contains(north, "Anna* | S B | own | house") &&
+        !contains(north, "culture | S B | dominate | Arab*"), str(north));
   let at = try read_facts(g, "A dog is a mammal. A poodle is a dog.");
   var offsets: List<Int> = [];
   for r in at {
