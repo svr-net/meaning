@@ -337,3 +337,15 @@ def whole_of(w: String) -> Int {
   }
   return v;
 }
+
+// Whether a preposition says how what is done goes on: whence and whereto, when, with what, by whom.
+def is_of_doing(w: String) -> Bool {
+  return list.contains(["to", "into", "onto", "toward", "towards", "from", "at", "with", "by", "during", "after", "before", "until",
+                        "since"], w);
+}
+
+// Whether a noun is a stretch of time or a way of doing: after a preposition it says when or how something is done.
+def is_time_or_way(w: String) -> Bool {
+  return list.contains(["time", "second", "minute", "hour", "day", "night", "morning", "afternoon", "evening", "week", "weekend", "month",
+                        "season", "spring", "summer", "autumn", "winter", "year", "decade", "century", "way", "manner", "order"], w);
+}

@@ -289,6 +289,16 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("reader: what may hang from several nouns hangs from the nearest, and a bracket from the noun before it",
         contains(juba, "plaque | M J | in | brain") && !contains(juba, "accumulation | M J | in | brain") &&
         contains(juba, "Judea* | MX | be | Israel*"), str(juba));
+  let ash = try read_lines(g, "Doctors found a layer of ash in Mongolia. The guide describes a week of exercise that causes rapid breathing.");
+  check("reader: a preposition right after a noun is the noun's, and a clause after \"that\" is of the nearest noun",
+        contains(ash, "ash | M J | in | Mongolia*") && !contains(ash, "layer | M J | in | Mongolia*") &&
+        contains(ash, "exercise | B O | cause | rapid breathing") && !contains(ash, "week | B O | cause | rapid breathing"), str(ash));
+  let visits = try read_lines(g, "The nurse keeps a record of visits after lunch. The company moved the head of the office to Berlin. The museum shows a set of drawings in this way.");
+  check("reader: where something goes to, when and in what way it is done stay with the verb",
+        !contains(visits, "visit | M J | after | lunch") && !contains(visits, "office | M J | to | Berlin*") &&
+        !contains(visits, "drawing | M J | in | way") && contains(visits, "record | M J | of | visit"), str(visits));
+  let homes = try read_lines(g, "California was constructing only about 100,000 new homes per year.");
+  check("reader: \"was\" before an \"-ing\" is its verb's", contains(homes, "California* | S P O | construct | new home"), str(homes));
   let job = try read_lines(g, "A clear job analysis is important for the company. The wolf (Canis lupus) lives in packs.");
   check("reader: a noun before a noun is no clause without \"that\"; a species' name",
         contains(job, "clear job analysis | S P MV J | be important for | company") &&

@@ -359,6 +359,23 @@ $ facts
 + plaque in brain
 - accumulation in brain
 
+== noun-before-preposition
+Doctors found a layer of ash in Inner Mongolia.
+$ facts
++ ash in Inner Mongolia
+- layer in Inner Mongolia
+
+== clause-of-nearest-noun
+The guide describes a week of exercise that causes rapid breathing.
+$ facts
++ exercise cause rapid breathing
+- week cause rapid breathing
+
+== was-ing
+California was constructing only about 100,000 new homes per year.
+$ facts
++ California construct new home
+
 == compound-not-clause
 Citizen initiatives have been kicked off the ballot.
 $ facts

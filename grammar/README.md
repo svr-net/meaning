@@ -42,6 +42,7 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | What a clause takes its object from is the participle, not "had" | "the drugs, which doctors had prescribed" |
 | A clause without "that" after a noun is the last way to read one noun before another | "a pressure increase", but "the bread you ate" |
 | "only about", "only around" and "only some" count as "just over" does | "only about 100,000 homes" |
+| "is" and "was" before an "-ing" are its verb's | "California was constructing homes" |
 | "his or her" is one determiner, "he or she" and "him or her" one pronoun | "each student read his or her book" |
 | A comma before "and" opens a clause before it joins a verb | "It is a game, and prices rise and fall" |
 | An adjective before a compound noun costs what the compound does | "general farm activities" |

@@ -68,6 +68,8 @@ def amended(dict: String) -> Result<String, String> {
   s = try written_in(s, "\n<S-WORDS>.v:", "\n<S-WORDS>.n:", "]0.1;", "]0.4;", 1);
   s = try written(s, "  & {O+ or <b-minus>} & <mv-coord>;\n\n% Add a minuscule cost",
                   "  & {O+ or <b-minus>} & <mv-coord> & [()]0.3;\n\n% Add a minuscule cost", 1);
+  // "is" and "was" before an "-ing" are its verb's: "California was constructing homes"
+  s = try written(s, "  or (({N+} or {Pp+}) & Pg*b+ & <verb-wall>);", "  or (({N+} or {Pp+}) & [Pg*b+]-0.05 & <verb-wall>);", 1);
   // A noun may stand without its determiner: "data collection produces maps", "used for tennis elbow"
   s = try written(s, "<no-det-null>: [()]headline;", "<no-det-null>: [()]2.0;", 1);
   // A list is as long as it is: the object of a preposition may be a list that ends far to its right
