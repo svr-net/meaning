@@ -13,6 +13,13 @@
 HUD and ORNL have now produced a Level 2 Combined Heat and Power (CHP) analysis tool for more detailed analysis of the potential for installing combined heat and power (cogeneration) in multifamily buildings.
 ~ HUD produces analysis tool
 ~ ORNL produces analysis tool
+~ Combined Heat and Power -- be -- CHP
+~ HUD -- produce -- Level 2 Combined Heat and Power CHP analysis tool
+~ HUD -- produce -- Level 2 Combined Heat and Power analysis tool
+~ Level 2 Combined Heat and Power CHP analysis tool -- for -- detailed analysis
+~ Level 2 Combined Heat and Power analysis tool -- for -- detailed analysis
+~ ORNL -- produce -- Level 2 Combined Heat and Power CHP analysis tool
+~ ORNL -- produce -- Level 2 Combined Heat and Power analysis tool
 
 == P001 28794940
 Its function is to reject or discharge offensive-tasting food from the mouth (and/or the stomach), and its fundamental indicator, the "gape" or tongue extension, has been observed in a number of animals, including birds and mammals.
@@ -133,6 +140,8 @@ Likewise, Martha was married to John Wadson, and thus had no reason to stake her
 
 == P023 1266808240
 It is a major dry river, which drains from the Red Sea hills to the Nile Valley.
+~ major dry river -- drain from -- Red Sea hill
+~ major dry river -- drain to -- Nile Valley
 
 == P024 1369965312
 Euler also discovered the formula V − E + F = 2 relating the number of vertices, edges, and faces of a convex polyhedron, and hence of a planar graph (for a planar graph, V − E + F = 1).
@@ -177,6 +186,7 @@ It developed from how to sing punk-influenced styles such as protopunk and pub r
 == P032 1771914899
 Copernicus uses computer modeling data to monitor planetary climate at almost the same time, compared to surface weather stations that are relied on by NASA and NOAA, which tend to be prone to biases involving precise siting, and other problems.
 + Copernicus uses computer modeling data
+~ bias -- involve -- precise siting
 
 == P033 1790848480
 Damping-off is a fungus that typically appears when the soil is to wet or you have too much nitrogen in your soil.
@@ -422,6 +432,7 @@ Water quality can affect the plants, soils, livestock, irrigation equipment, dom
 Tampons can cause vaginal dryness or ulcerations, when too absorbent tampon is used for the menstrual flow.
 + tampon may causes vaginal dryness
 + tampon may causes ulceration
+~ absorbent tampon -- be used for -- menstrual flow
 
 == P078 5355421331
 Taranaki was formerly known as Pukeonaki and Pukehaupapa and stood in the area around Lake Rotoaira near Tūrangi, with Ruapehu, Tongariro, and Pihanga.
@@ -437,6 +448,12 @@ Through appropriate siting, windows, insulation, thermal mass, and other techniq
 + insulation member_of technique
 + thermal mass member_of technique
 ~ siting member_of technique
+~ passive solar design -- work through -- appropriate siting
+~ passive solar design -- work through -- insulation
+~ passive solar design -- work through -- technique
+~ passive solar design -- work through -- thermal mass
+~ passive solar design -- work through -- window
+~ passive solar design -- work to distribute -- heat
 
 == P081 5410171010
 F1 seed is the result of breeding two seed lines to create progeny with particular traits.
@@ -534,6 +551,7 @@ It was built in 1620 by George Calvert, who was the Secretary of state to James 
 == P101 6281129519
 IFFO has published a position paper analysing the forage fish dependency ratio (FFDR) to provide clear information on this complex debate.
 ~ IFFO wrote position paper
+~ FFDR -- be -- forage fish dependency ratio
 
 == P102 6363867385
 Paul was part of a riverside prayer meeting in Philippi.
@@ -694,6 +712,7 @@ Ethereum uses an encrypted messaging protocol on top of TCP/IP called RLPx for c
 Therefore, other areas dependent on the apple economy need to ensure that pollination is well understood as a key limiting factor in productivity and that steps are taken to manage it in sustainable ways that maintain populations of pollinators and their habitats rather than adopting unsustainable techniques such as human pollinators.
 ~ human pollinator member_of technique
 ~ human pollinator member_of unsustainable technique
+~ area -- be dependent on -- apple economy
 
 == P131 7430370390
 Frederic Ozanam was born on April 23, 1813 in Milan, Italy, the fifth of fourteen children.
@@ -722,6 +741,7 @@ Judges Brett Kavanaugh and Janice Rogers Brown wrote separate dissents from the 
 + Janice Rogers Brown is_a judge
 ~ Brett Kavanaugh wrote separate dissent
 ~ Janice Rogers Brown wrote separate dissent
+~ denial -- of -- rehearing
 
 == P136 7574574889
 Since 1880, the LCA has represented the U.S.-flag Great Lakes fleet, which today can move more than 90 million tons of cargos annually, including iron ore, stone, coal, cement, and other dry bulk materials such as grain, salt, and sand.
@@ -732,6 +752,7 @@ Since 1880, the LCA has represented the U.S.-flag Great Lakes fleet, which today
 + grain member_of dry bulk material
 + salt member_of dry bulk material
 + sand member_of dry bulk material
+~ LCA -- represent since -- 1880
 
 == P137 7578676603
 Nod is an app that has been in development for over a year, originally designed to help college students form connections and combat loneliness.
@@ -766,6 +787,8 @@ Literary illustrators such as Walter Biggs, Charles Chambers, Dean Cornwell, Jam
 == P144 7947265519
 Other Huron settled among tribes such as the Erie, who were themselves later destroyed by the Iroquois.
 + Erie member_of tribe
+~ Huron -- settle among -- tribe
+~ tribe -- be destroyed by -- Iroquois
 
 == P145 7975651834
 Even if there are special communities such as middle classes, small producers, retailers, artisans, peasants, social conflict goes through two main classes.
@@ -859,6 +882,7 @@ A secure coprocessor is a hardware module containing (1) a CPU, (2) ROM, and (3)
 ~ secure coprocessor has_part CPU
 ~ secure coprocessor has_part ROM
 ~ secure coprocessor has_part NVM
+~ NVM -- be -- non-volatile memory
 
 == P164 8939038979
 Legal entities include limited partnerships, corporations, societies, co-operatives, First Nations Bands and local governments.
@@ -918,6 +942,7 @@ Contrary to the assumption of a non-serious wound made previously , the depresse
 + concussion member_of lesion | concussion member_of central nervous system lesion | concussion member_of nervous system lesion
 + contusion member_of lesion | contusion member_of central nervous system lesion | contusion member_of nervous system lesion
 + laceration member_of lesion | laceration member_of central nervous system lesion | laceration member_of nervous system lesion
+~ TBI -- be -- traumatic brain injury
 
 == P175 9509502927
 The toxins captured by the zeolites are then eliminated from the body through natural bodily processes, primarily through urine and other elimination pathways.
@@ -989,6 +1014,7 @@ It is a big task, but we know we can do it together.
 == P190 10185961101
 A program is an executable code, which serves some computational purpose.
 + program is_a executable code | program is_a code
+~ executable code -- serve -- computational purpose
 
 == P191 10236708393
 The Mural Pavilion contains new intensive care units, surgery rooms, clinics, imaging spaces and an emergency department.
@@ -1060,6 +1086,7 @@ For more accuracy, some GPS receivers include Differential GPS or WAAS (Wide Are
 ~ GPS receiver has_part WAAS
 ~ GPS receiver has_part Differential GPS
 ~ WAAS same_as Wide Area Augmentation System
+~ GPS receiver -- include -- WAAS technology
 
 == R007 520045743
 Units with greater storage capacity or expandable memory are available, but at a higher price point.
@@ -1085,9 +1112,12 @@ One portion equals: 6 baby carrots, one pear or ¼ cup of raisins.
 
 == R013 962458860
 Considering the growing scourge of hacking and cybercrime, developers especially need to conduct themselves in an honest and forthright manner.
+~ scourge -- of -- hacking
 
 == R014 1028574901
 Herbs with simple, alternate, opposite or whorled leaves.
+~ herb -- with -- whorled leaf
+~ herb -- with -- whorled leaves
 
 == R015 1028575830
 Grey-Wilson of the Royal Botanic Gardens, Kew and Mr.
@@ -1172,6 +1202,7 @@ But Krulwich also points out that Tim De Chant, tree lover, blogger, and senior 
 == R037 3210451107
 In a separate post, De Chant also says that, according to the architect, the cost of adding trees to Bosco Verticale is about $4.25 million, which gets you the equivalent of 2.5 acres of greenery.
 ~ Bosco Verticale is_a building
+~ De Chant -- say in -- separate post
 
 == R038 3215678862
 Acupressure --It is based on the concept of life energy which flows through "meridians" in the body.
@@ -1193,6 +1224,7 @@ This action gave Brant a reputation for brutality and the nickname “Monster Br
 
 == R043 3477087945
 During the attack, Seneca forces sought out innocents killing at least thirty civilians.
+~ Seneca force -- seek out during -- attack
 
 == R044 3730829314
 The short answer is that the debate over federal debt levels would be entirely different.
@@ -1315,6 +1347,7 @@ provide essential pollination services to agriculture which are valued at more t
 == R079 7799260364
 "We have already seen incredible leadership from the agricultural community in restoring and protecting hundreds of thousands of acres of habitat for the rusty patched bumblebee and other native pollinators," Lee-Mäder said.
 + rusty patched bumblebee member_of native pollinator | rusty patched bumblebee member_of pollinator
+~ acre -- of -- habitat
 
 == H000 142662581
 Like students, instructors are also exposed to new thoughts they may not have considered before.
@@ -1419,12 +1452,17 @@ His approach to religion can be found in occasional notes in his writings.
 In the mountains around the southbound tunnel brown coal has been extracted from deep and unpleasantly low mines since the 1770-ties.
 ~ mountain -- around -- tunnel
 ~ coal -- be extracted in -- mountain
+~ brown coal -- be extracted in -- mountain
 
 == H021 327791701
 Not surprising, one of the favorite motifs was of maple leaves floating in the eddies of a stream, a motif seen repeatedly in Japanese textiles and kimono garments.
 ~ eddy -- of -- stream
 ~ motif -- see in -- kimono garment
 ~ motif -- see in -- textile
+~ maple leaf -- float in -- eddy
+~ maple leaves -- float in -- eddy
+~ motif -- be of -- maple leaf
+~ motif -- be of -- maple leaves
 
 == H022 721107979
 After reading a few pages into the chapter, I suggested that we make a list on the board of all of the clues that Tolkien gives us about the final moments in Balin’s life.
@@ -1695,6 +1733,7 @@ This may include mastery of the language, complexity of the project and language
 ~ number -- of -- library
 ~ complexity -- of -- project
 ~ help -- can be gotten in -- time
+~ help -- can be gotten in -- short time
 
 == H065 373015021
 In 1825, he argued strongly in favor of the Anti-Sacrilege Act, including its prescription of the death penalty under certain conditions.
@@ -2041,6 +2080,7 @@ An organization called TEALS (Technology Education and Literacy in Schools) work
 + TEALS -- work at -- high school level | organization -- work at -- high school level
 ~ curriculum -- for -- teacher
 ~ Literacy -- in -- Schools
+~ Technology Education and Literacy in Schools -- be -- TEALS
 
 == N023 5429152244
 For those engaged in work at sea, and their families, it is helpful to be familiar with maritime law and the important set of protections it provides for maritime workers.
@@ -2377,6 +2417,7 @@ The Financial Accounting Standards Board (FASB), which is responsible for establ
 ~ Financial Accounting Standards Board FASB -- be responsible for -- establishing and governing GAAP
 ~ Financial Accounting Standards Board -- be responsible for -- establishing
 ~ financial reporting format -- of -- publicly-traded company
+~ Financial Accounting Standards Board -- be responsible for -- establishing and governing GAAP
 
 == N080 9184892465
 When grown outdoors, petunias only need watering about once a week.

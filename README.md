@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.2.0, program format 5, built with Conforma 3.3.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.3.0, program format 5, built with Conforma 3.3.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -166,15 +166,15 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.2.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.3.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 19.4 s | 605 MiB | 437,361 | 1/4.6 | 38,994 | 24,775 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 102.5 s | 763 MiB | 2,156,143 | 1/5.0 | 207,767 | 105,735 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 20.0 s | 607 MiB | 466,205 | 1/4.3 | 41,241 | 25,714 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 107.2 s | 787 MiB | 2,300,191 | 1/4.7 | 218,892 | 109,386 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.4 to 0.8 s
-and 94 to 121 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.0 s
+and 98 to 126 MiB on the 10.7 MB program. Release 6.0.0 stopped storing the space a program's facts expand into; what that
 does to a question was measured with it, on the program it read from the same 10.7 MB and on one of 1,800,156 facts read by 5.3.0's reader from
 99,291,292 bytes (131,142,370 bytes with its space, 16,619,508 without):
 
@@ -190,11 +190,11 @@ does to a question was measured with it, on the program it read from the same 10
   the first took 0.08 to 0.22 s with and 0.09 to 0.58 s without.
 - **The answers are the same:** `ask` of eight names with no limit, `path`, `impact` and `findings` gave the same lines as
   a build of the same reader that stored the space, on a file it wrote; `ask` lists some in another order.
-- **Speed:** about 105 KB/s on the 4 processors (6.0.0 read 60 KB/s). At that rate
-  50 GB would take five to six days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 37.5 s at 525 MiB.
+- **Speed:** about 100 KB/s on the 4 processors (6.0.0 read 60 KB/s). At that rate
+  50 GB would take about six days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 42.3 s at 537 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
-  reading it alone takes 8 s and 605 MiB.
+  reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
 Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
 processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of
@@ -533,30 +533,33 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 36 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 54 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.2.0 and 6.1.0 on the same two sets, as they stand in this release, scored the same way:
+Releases 6.3.0 and 6.2.0 on the same two sets, as they stand in this release, scored the same way:
 
-| Set | Sentences | Precision 6.2.0 | Precision 6.1.0 | Recall 6.2.0 | Recall 6.1.0 |
+| Set | Sentences | Precision 6.3.0 | Precision 6.2.0 | Recall 6.3.0 | Recall 6.2.0 |
 |---|---:|---:|---:|---:|---:|
-| Held out | 150 | 67.4% (269 of 399) | 64.8% (258 of 398) | 60.7% (91 of 150) | 60.0% (90 of 150) |
-| Development | 479 | 37.3% (633 of 1,697) | 35.0% (554 of 1,585) | 78.5% (366 of 466) | 67.8% (316 of 466) |
+| Held out | 150 | 67.5% (282 of 418) | 67.4% (269 of 399) | 64.0% (96 of 150) | 60.7% (91 of 150) |
+| Development | 479 | 39.8% (701 of 1,762) | 37.8% (641 of 1,697) | 83.3% (388 of 466) | 78.5% (366 of 466) |
 
-- **Held out:** a new set, drawn at random and annotated before either reader saw it. On it the two releases find about as
-  much: 91 and 90 of the 150 facts required, and one fact read in three is wrong. What 6.2.0 adds shows on the development
-  set, whose sentences it was written with.
-- **The set before it** (100 sentences, now in the development set) had been looked at while 6.2.0 was measured. On it
-  6.2.0 read 64.5% (147 of 228) and 45.5% (46 of 101), and 6.1.0 67.5% and 42.6%: 6.2.0 finds three facts more, and
-  reads more wrong ones in three long sentences (N022, N035 and N079) that it now links otherwise.
-- **What 6.2.0 reads that 6.1.0 did not:** lists that end in "etc.", are numbered, or follow a comma after a name; "such as"
-  after the plural right before it; a lifetime in brackets after a name; names with "of" or "for" kept whole; sciences and
-  other nouns that take no article; the verb after a preposition ("used for making cheese"); and what an opening participle
-  is about ("Built in 1889, the Eiffel Tower ...").
-- **What is missed:** sentences that are not grammatical, brackets inside lists, an acronym in brackets after the name it
-  shortens, and what no linkage of a sentence says for sure: of several readings that cost the same, only the facts all of
-  them agree on are kept.
+- **Held out:** neither release was written with these sentences. Of what they state, 6.3.0 finds 96 of the 150 facts
+  required and 6.2.0 finds 91; one fact read in three is wrong in both.
+- **Both precisions are a judgment.** The facts that only one of the two readers gave and no line listed were judged one by
+  one, shuffled and without the reader's name: 41 of 119 on the development set and 6 of 32 on the held-out set are stated
+  by their sentences, and were added as acceptable. The held-out ones were judged after the reader was finished.
+- **What 6.3.0 reads that 6.2.0 did not:**
+  - a name and its short form in brackets, either way round ("the Climate Action Fund (CAF)"), and the long name whole;
+  - when, where or how at the head of a sentence ("In 1955, Louis Armstrong recorded the song");
+  - what follows an adjective or a participle ("nutrients essential for bone health"), and hangs from it alone;
+  - what ", which" says of the noun before it, and what is done in order to do something ("traveled to Oregon to
+    establish farms");
+  - an activity as a thing ("need watering"), "the poor", "Tamil Nadu" as one name, "his or her", "only about 5,000", and
+    plurals in -ves;
+  - years before Christ ("In 37 B.C."), kept as dates and shown as "37 BC".
+- **What is missed:** sentences that are not grammatical, brackets inside lists, and what no linkage of a sentence says for
+  sure: of several readings that cost the same, only the facts all of them agree on are kept.
 
 Release 6.0.0 reads by link grammar. Both readers below read the same two sets, as they stood in that release, and were
 scored the same way:

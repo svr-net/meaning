@@ -53,6 +53,8 @@ def written_in(s: String, begin: String, end: String, from: String, to: String, 
 // sentence that shows it.
 def amended(dict: String) -> Result<String, String> {
   var s = dict;
+  // What a comma goes on with is seldom a question of its own: "arteries, which supply blood"
+  s = try written(s, "  or [<semicol>];\n\n% ,.j", "  or [{@Xca-} & Xx- & (<wo-wall> or ((hWd+ or hWp+ or hWr+ or hWc+ or hWe+ or hWt+ or hWo+ or hWv+ or hQd+ or [hWq+ or hWs+ or hWj+]2.0) & <WALL>)) & {Xx+}];\n\n% ,.j", 1);
   // A comma of a list of nouns costs nothing, and a comma after an adjective a little: "fruits, honey, corn syrup and sugar"
   s = try written(s, "  or (hSJl- & hSJr+ & dSJl+)\n  or (Xj- & hWl+ & {Xj+})]0.05;",
                   "  or (Xj- & hWl+ & {Xj+})]0.05\n  or (hSJl- & hSJr+ & dSJl+);", 1);
@@ -133,6 +135,10 @@ def amended(dict: String) -> Result<String, String> {
   s = try written(s, "(Xc+ or [()]1.2) & (Qd+ or Wq+)", "(Xc+ or [()]3.2) & (Qd+ or Wq+)", 1);
   // A comma before "and" opens a clause before it joins another verb: "It is a game, and prices rise and fall"
   s = try written_in(s, "\n<verb-conjunction>:", "\nand.j-v or.j-v:", "(({Xd-} & hVJl", "(({[Xd-]1.5} & hVJl", 5);
+  // "only about 100,000 homes" counts them as "just over 100,000" does
+  s = try written(s, "\njust_over just_under well_over: EN+;", "\njust_over just_under well_over only_about only_around only_some: EN+;", 1);
+  // "his or her" is one determiner, and "he or she" one pronoun
+  s = try written(s, "\nhis:\n", "\nhis_or_her her_or_his: DP+ or ({AL-} & {@L+} & (D+ or DD+));\nhe_or_she she_or_he: (Ss+ & <CLAUSE>) or SIs- or dSJls+;\nhim_or_her her_or_him: J- or O-;\n\nhis:\n", 1);
   // "Hopeful they will come", as "happy they came"
   s = try written(s, "doubtful.a grateful.a mad.a mistaken.a hopeful.a:", "doubtful.a grateful.a mad.a mistaken.a:", 1);
   s = try written(s, "unlucky.a happy.a sad.a\n", "unlucky.a happy.a hopeful.a sad.a\n", 1);

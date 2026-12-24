@@ -12,7 +12,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "6.2.0";
+const RELEASE: String = "6.3.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -392,7 +392,7 @@ def Program.end_str(p: Program, o: Obj) -> String {
       return match (v == floor(v) && abs(v) < 1e15) { true => str(int(v)), false => shortest(v), };
     }
     When(y, m, d) => {
-      var out = str(y);
+      var out = match (y < 0) { true => str(-y) + " BC", false => str(y), };
       if (m != 0) {
         out += "-" + pad2(int(m));
         if (d != 0) {

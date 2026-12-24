@@ -37,6 +37,9 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | "various other", "numerous other", "certain other" and "countless other" count a noun as "most other" does | "and various other islands" |
 | A name in a list may have another in brackets; between commas "or" gives another name | "insulin resistance (IR), …", "CMYK, or 4-color printing, is used" |
 | "or" joins the objects of a verb as "and" does | "can cause dryness or ulcerations" |
+| After a comma "which" says more of the noun before it, before it asks a question | "arteries, which supply blood" |
+| "only about", "only around" and "only some" count as "just over" does | "only about 100,000 homes" |
+| "his or her" is one determiner, "he or she" and "him or her" one pronoun | "each student read his or her book" |
 | A comma before "and" opens a clause before it joins a verb | "It is a game, and prices rise and fall" |
 | An adjective before a compound noun costs what the compound does | "general farm activities" |
 | A verb's "-ing" form stands before a noun as a noun does | "imaging spaces" |
