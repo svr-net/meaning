@@ -1047,7 +1047,7 @@ def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
     placed.append(place(t, p, s.count()));
   }
   let r = Run(s, placed);
-  // the whole program (as it is compiled): every name an entry and every fact between two an edge; the part a question
+  // the whole program (`space` with no name): every name an entry and every fact between two an edge; the part a question
   // names is expanded for its trees alone
   if (len(focus) == 0) {
     r.points(p);

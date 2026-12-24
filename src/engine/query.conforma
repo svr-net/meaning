@@ -7,7 +7,6 @@ import "std:text";
 import "program.conforma";
 import "file.conforma";
 import "expand.conforma";
-import "compiled.conforma";
 
 def kind_word(n: Named) -> String {
   return match (n.kind) { true => "kind", false => "individual", };
@@ -71,14 +70,18 @@ def Program.in_text_order(p: Program) -> List<Placed> {
 // ---------------------------------------------------------------- summary
 
 def ratio_str(text_bytes: Int, file_bytes: Int) -> String {
-  if (file_bytes == 0) {
+  if (file_bytes == 0 || text_bytes == 0) {
     return "-";
   }
-  if (file_bytes > text_bytes && text_bytes > 0) {
-    let tenths = (file_bytes * 10 + text_bytes / 2) / text_bytes;
-    return str(tenths / 10) + "." + str(tenths % 10) + "/1";
+  if (file_bytes > text_bytes) {
+    return tenths_str((file_bytes * 10 + text_bytes / 2) / text_bytes) + "/1";
   }
-  return "1/" + str(text_bytes / file_bytes);
+  return "1/" + tenths_str((text_bytes * 10 + file_bytes / 2) / file_bytes);
+}
+
+// A number of tenths as a number with one decimal.
+def tenths_str(tenths: Int) -> String {
+  return str(tenths / 10) + "." + str(tenths % 10);
 }
 
 def info_text(l: Loaded, file_bytes: Int, trusted: List<Bytes>) -> String {
@@ -217,12 +220,7 @@ def padded(s: String, width: Int) -> String {
 
 // What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space
 // the program expands into: what it is, where it lies, what lies in it, what it crosses, and the facts that follow.
-def ask_text(p: Program, compiled: Bytes, name: String, limit: Int) -> Result<String, String> with actor_io {
-  return ask_in(p, Expanded.of(compiled), name, limit);
-}
-
-// ask_text, in the run `x` gives (Expanded): one kept between questions (Held), or one made for this question.
-def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, String> with actor_io {
+def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
@@ -241,7 +239,7 @@ def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, 
       }
     }
   }
-  let run = try question_run(p, x, seeds);
+  let run = expand(p, focus_of(p, sc, seeds));
   var out = "";
   for id in ids {
     out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
@@ -331,52 +329,20 @@ def ask_in(p: Program, x: Expanded, name: String, limit: Int) -> Result<String, 
       }
     }
   }
-  x.done(run);
+  run.clear();
   return Ok(out);
 }
 
 // ---------------------------------------------------------------- between names
 
-// The name an entry of the space stands for: the number its label ends in (a sphere's, a point's); -1 for none.
-def entry_name(label: String) -> Int {
-  let b = bytes(label);
-  var i = 0;
-  while (i < len(b) && !is_digit(b[i])) {
-    i += 1;
-  }
-  return match (parse_int(text(slice(b, i, len(b))))) { Some(v) => v, None => -1, };
-}
-
-// The fact an edge of the space stands for, from the name `s` to the name `o`, with its tag (edge_tag).
-def edge_gate(s: Int, tag: String, o: Int) -> Gate {
-  let b = bytes(tag);
-  var i = 0;
-  while (i < len(b) && is_digit(b[i])) {
-    i += 1;
-  }
-  let rel = match (parse_int(text(slice(b, 0, i)))) { Some(v) => v, None => 0, };
-  let flags = text(slice(b, i, len(b)));
-  return Gate(s, rel, Ent(o), contains_text(flags, "n"), contains_text(flags, "h"));
-}
-
-// A name's edges in the run's space, each as the fact it stands for and the name at its other end, those out of it first.
+// A fact between two names, seen from one of them: the fact and the name at its other end.
 struct Edge {
   fact: Gate,
   other: Int,
 }
 
-def edges_of_name(r: Run, n: Int) -> List<Edge> with actor_io {
-  var out: List<Edge> = [];
-  for e in edges_of(Meaning, r.entry(n)) {
-    let a = entry_name(e[0]);
-    let b = entry_name(e[2]);
-    out.append(Edge(edge_gate(a, e[1], b), match (a == n) { true => b, false => a, }));
-  }
-  return out;
-}
-
-// The edges of the facts between names, by name, as the space gives them (edges_of_name), for a program whose space is
-// not stored: each name's facts out of it, then those into it, in the order the program holds them.
+// The edges of the facts between names, by name: each name's facts out of it, then those into it, in the order the program
+// holds them.
 def edges_by_name(p: Program) -> Map<Int, List<Edge>> {
   var outs: Map<Int, List<Edge>> = map();
   var ins: Map<Int, List<Edge>> = map();
@@ -406,22 +372,13 @@ def edges_by_name(p: Program) -> Map<Int, List<Edge>> {
   return outs;
 }
 
-// A name's edges: from the space when it holds the program (`run`), else from `links` (edges_by_name).
-def edges_from(stored: Bool, run: Run, links: Map<Int, List<Edge>>, n: Int) -> List<Edge> with actor_io {
-  if (stored) {
-    return edges_of_name(run, n);
-  }
+// A name's edges in `links` (edges_by_name).
+def edges_from(links: Map<Int, List<Edge>>, n: Int) -> List<Edge> {
   return match (has(links, n)) { true => links[n], false => [], };
 }
 
-// The fewest stated facts between two names, read either way: a walk of the edges of the space when the program's space is
-// stored, else of its facts.
-def path_text(p: Program, compiled: Bytes, a: String, b: String) -> Result<String, String> with actor_io {
-  return path_in(p, Expanded.of(compiled), a, b);
-}
-
-// path_text, in the run `x` gives.
-def path_in(p: Program, x: Expanded, a: String, b: String) -> Result<String, String> with actor_io {
+// The fewest stated facts between two names, read either way: a walk of the facts, which are the edges between names.
+def path_text(p: Program, a: String, b: String) -> Result<String, String> {
   let from = p.find(a);
   let to = p.find(b);
   if (len(from) == 0) {
@@ -430,18 +387,7 @@ def path_in(p: Program, x: Expanded, a: String, b: String) -> Result<String, Str
   if (len(to) == 0) {
     return Err("no name " + b + " in the program");
   }
-  var stored = false;
-  var run = Run(Schema.of(p), []);
-  var links: Map<Int, List<Edge>> = map();
-  match (try space_run(p, x)) {
-    Some(r) => {
-      stored = true;
-      run = r;
-    }
-    None => {
-      links = edges_by_name(p);
-    }
-  }
+  let links = edges_by_name(p);
   var came: Map<Int, Gate> = map();
   var seen: Map<Int, Bool> = map();
   var todo: List<Int> = from;
@@ -457,16 +403,13 @@ def path_in(p: Program, x: Expanded, a: String, b: String) -> Result<String, Str
       found = n;
       break;
     }
-    for e in edges_from(stored, run, links, n) {
+    for e in edges_from(links, n) {
       if (!has(seen, e.other)) {
         seen[e.other] = true;
         came[e.other] = e.fact;
         todo.append(e.other);
       }
     }
-  }
-  if (stored) {
-    x.done(run);
   }
   if (found < 0) {
     return Err("no path between " + a + " and " + b);
@@ -501,29 +444,13 @@ def path_in(p: Program, x: Expanded, a: String, b: String) -> Result<String, Str
 
 // What depends on `name`, up to `hops` away: what lies in it (in the space, hop 0), then what names it or those in a fact,
 // then what names those, and so on: each with the hop it was reached at and the fact that reached it.
-def impact_text(p: Program, compiled: Bytes, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
-  return impact_in(p, Expanded.of(compiled), name, hops, limit);
-}
-
-// impact_text, in the run `x` gives.
-def impact_in(p: Program, x: Expanded, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
+def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  var stored = false;
-  var run = Run(Schema.of(p), []);
-  var links: Map<Int, List<Edge>> = map();
-  match (try space_run(p, x)) {
-    Some(r) => {
-      stored = true;
-      run = r;
-    }
-    None => {
-      links = edges_by_name(p);
-      run = try question_run(p, x, ids);
-    }
-  }
+  let links = edges_by_name(p);
+  let run = expand(p, focus_of(p, Schema.of(p), ids));
   var seen: Map<Int, Bool> = map();
   for i in ids {
     seen[i] = true;
@@ -552,7 +479,7 @@ def impact_in(p: Program, x: Expanded, name: String, hops: Int, limit: Int) -> R
   for hop in 1 .. hops + 1 {
     var next: List<Int> = [];
     for n in front {
-      for e in edges_from(stored, run, links, n) {
+      for e in edges_from(links, n) {
         let g = e.fact;
         if (g.s == n || g.neg) {
           continue;
@@ -567,7 +494,7 @@ def impact_in(p: Program, x: Expanded, name: String, hops: Int, limit: Int) -> R
     }
     front = next;
   }
-  x.done(run);
+  run.clear();
   return Ok(out);
 }
 
@@ -631,12 +558,7 @@ const LIFETIME: Int = 125;
 // What the program's facts say against each other: a fact stated and denied; a denial of what follows in the space; two
 // figures or two dates for one thing (one date written to two precisions agrees; dates a lifetime apart are listed as such); an individual placed in two places that lie apart; names on a cycle (each lies in
 // another that lies in it), which the space refuses to place.
-def findings_text(p: Program, compiled: Bytes, limit: Int) -> Result<String, String> with actor_io {
-  return findings_in(p, Expanded.of(compiled), limit);
-}
-
-// findings_text, in the run `x` gives.
-def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> with actor_io {
+def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_io {
   let sc = Schema.of(p);
   var lines: List<String> = [];
   var seeds: List<Int> = [];
@@ -705,7 +627,11 @@ def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> w
       }
     }
   }
-  let run = try question_run(p, x, seeds);
+  // the space is asked only of the names above: with none, nothing is expanded
+  var run = Run(sc, []);
+  if (len(seeds) > 0) {
+    run = expand(p, focus_of(p, sc, seeds));
+  }
   // denials of what the space places
   for f in ordered {
     let g = f.fact;
@@ -740,7 +666,7 @@ def findings_in(p: Program, x: Expanded, limit: Int) -> Result<String, String> w
       }
     }
   }
-  x.done(run);
+  run.clear();
   // cycles, as stated (a run leaves their edges out: Tree.cycle_free)
   let ts = stated_trees(p, sc, map());
   for t in ts {
@@ -777,14 +703,10 @@ def field_str(s: String) -> String {
 //   name <number> <name>
 // Then the search graph the space keeps over the spheres, a line for each sphere and layer it has links on:
 //   links <number> <layer> <numbers>
-// and last: `spheres <placed> <given>` and `layers <the space's layers>`.
-def space_text(p: Program, compiled: Bytes, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
-  return space_in(p, Expanded.of(compiled), name, most);
-}
-
-// space_text, in the run `x` gives when it draws every name; the space a question about a name runs in is made for it, so
-// `x` must keep no run then (Held lets its run go first).
-def space_in(p: Program, x: Expanded, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
+// and last: `spheres <placed> <given>`, `layers <the space's layers>`, `entries <all the space holds: spheres and points>
+// <its edges>` (with no name: every name an entry, every fact between two names an edge) and `lens`, the counts of names that lie
+// where holders cross, of holders followed by the stated edge alone and of names that found no place.
+def space_text(p: Program, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
   let sc = Schema.of(p);
   var focus: Map<Int, Bool> = map();
   if (name != "") {
@@ -794,18 +716,7 @@ def space_in(p: Program, x: Expanded, name: String, most: Int) -> Result<String,
     }
     focus = focus_of(p, sc, ids);
   }
-  // every name: the run kept or the stored space, when there is one, else every name expanded (an empty focus); for a name,
-  // the names a question about it needs, expanded
-  var made = Expanded.of([]);
-  if (name == "") {
-    made = x;
-  }
-  var run = Run(sc, []);
-  if (name == "") {
-    run = try question_run(p, x, []);
-  } else {
-    run = expand(p, focus);
-  }
+  let run = expand(p, focus);   // with no name, an empty focus: every name
   var number: Map<String, Int> = map();
   var placed = 0;
   for g in run.trees {
@@ -870,6 +781,8 @@ def space_in(p: Program, x: Expanded, name: String, most: Int) -> Result<String,
     }
   }
   let layers_n = layers(Meaning);
+  let entries = size(Meaning);
+  let edges = edge_count(Meaning);
   var lens = 0;
   var stated_n = 0;
   var unplaced = 0;
@@ -880,7 +793,8 @@ def space_in(p: Program, x: Expanded, name: String, most: Int) -> Result<String,
       stated_n += len(g.links[n]);
     }
   }
-  made.done(run);
-  return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\nlens\t" + str(lens) +
+  run.clear();
+  return Ok(out + leaves + links + "spheres\t" + str(placed) + "\t" + str(at) + "\nlayers\t" + str(layers_n) + "\nentries\t" + str(entries) + "\t" + str(edges) +
+            "\nlens\t" + str(lens) +
             "\t" + str(stated_n) + "\t" + str(unplaced) + "\n");
 }

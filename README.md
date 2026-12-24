@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives 2.1 MB of names and facts, and 15.7 MB of the space they expand into);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.1 MB, 1/5.2 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -61,19 +61,16 @@ and carries its report.
    scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
-   When the whole program is placed (as it is compiled), every name is an entry of the space and every fact between two
+   When the whole program is placed (`space` with no name), every name is an entry of the space and every fact between two
    names is an edge of it. A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps`
    with a radius of 0: Conforma chooses where by the spheres, not by their order); a name in no tree is a point on the
    band between the worlds, inside no sphere. Each fact between two names is an edge from its subject's entry to its
    object's, tagged with its kind (and whether it is denied or only possible), found from either end (`edges_of`).
-   `path` and `impact` walk those edges.
-6. **Store the run.** The space is placed when a program is written, not when it is asked: every name of the program is
-   placed and the space saved with it (`save_bytes`), in the file's `G` record, so a question loads it (`load_bytes`) and
-   walks it. Where each name's sphere or point lies is stored, and the facts between names as its edges, never a fact that
-   follows: those are still read off the space. A program of more facts than a bound (2,097,152 by the executable, 1,048,576 by the page, for the memory placing them
-   takes) is written without its space, and a question places only the part it names, and `path` and `impact` read the
-   facts themselves; so are the versions written on the way while a source is read. The page and `meaning serve` keep a program and its loaded space between questions (a
-   pinned Conforma actor, `Held`): only the first question reads the file, and a question after it only walks the space.
+6. **Expand what is asked.** The space is not stored: a question places the names it needs, those that hold what it names and
+   those they hold, walks the space, and leaves it empty for the next. `path` and `impact` follow the facts between names
+   from the program itself. A file holds the facts and nothing worked out from them, so it is as small as they are and
+   never disagrees with the release that runs it. The page and `meaning serve` keep a program decoded between questions (a
+   pinned Conforma actor, `Held`): only the first question reads the file.
 7. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
    `CONFORMA_MATH=gpu meaning ...` chooses it for the executable, and the page takes `?math=gpu` (`loadMeaning({ math })`);
@@ -81,8 +78,8 @@ and carries its report.
    Conforma built with it), else the browser's WebGPU (on the page), else the GPU simulated on the CPU; `qpu` takes the host's QPU device, else the QPU simulated on
    the level `gpu` took. `version` ends with the level that ran (`math qpu simulated on the gpu simulated on the CPU`). Every
    level of `gpu` gives the CPU's digits, so the program file and the answers are the CPU's, byte for byte. The QPU's
-   circuit gives a dot product digits of its own (a few units of 2^-52), so the space a program stores differs in its last
-   digits: its facts are the CPU's, and the tests check that its answers are too.
+   circuit gives a dot product digits of its own (a few units of 2^-52), so a space differs in its last digits: the file is the
+   CPU's, and the tests check that the answers are too.
 
 ## The file
 
@@ -94,12 +91,12 @@ and carries its report.
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
 | `F` | the facts as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
-| `G` | (compiled programs) the space compiled: each tree's spheres (its slots: name, depth, radius, holders, the holders followed by the stated edge alone) and the space `Meaning` as Conforma saves it (`save_bytes`), compressed with DEFLATE |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
-whole; so is a `G` record whose space does not fit the program's names. A file of format 4 is read: its sources name no
+whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
+gone when the branch is next written. A file of format 4 is read: its sources name no
 grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
@@ -136,8 +133,8 @@ those stops it.
 `--threads` is the threads parts are read on (default 8). `space` gives the space a question about NAME runs in (every name
 without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, depth, radius, top
 layer of the search graph, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
-spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, and how many spheres lie
-where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
+spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, how many entries and
+edges the space holds, and how many spheres lie where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
 the page draws it. Findings are: a fact stated and denied; a denial of what follows in
 the space; two figures or two dates of one kind for one thing; names on a cycle.
 
@@ -161,32 +158,43 @@ through `meaning.js`, which only moves strings and bytes across. A source is fed
 engine keeps what it read, never the text: a small state, a log of the facts of the parts read since its program was last
 brought up to date, and that program, brought up to date once the log holds 16 MiB. So a piece takes as long however much
 came before it. The page shows how much of a file it has read. A file named `.json` or `.jsonl` is read as rows (the
-`"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program and its stored space
-are loaded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
+`"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program is
+decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps, and its search graph a band for each layer;
 clicking a sphere shows what holds it (`over`) and what it holds (`under`). It draws the example text when it loads. `?math=gpu` (or `shared`, `qpu`) runs the engine's kernels on that math
 backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.0.0, which reads by link grammar, the native executable, 4 processors, `ingest --rows --threads 8`, one run each
-with nothing else running:
+Release 6.0.0, which reads by link grammar and no longer stores the space a program's facts expand into, the native
+executable, 4 processors, `ingest --rows --threads 8`, one run each with nothing else running:
 
-| Text | Read and compiled | Peak memory | Program bytes | Of them the space | Facts kept | Names | Let go |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 40.1 s | 611 MiB | 4,029,325 | 3,610,520 | 37,752 | 24,227 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 194.8 s | 972 MiB | 17,786,481 | 15,731,880 | 200,568 | 102,835 | 0 |
+| Text | Read and written | Peak memory | Program bytes | Of the text | The same with its space | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 33.0 s | 603 MiB | 418,805 | 1/4.8 | 4,029,325 | 37,752 | 24,227 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 177.9 s | 871 MiB | 2,054,601 | 1/5.2 | 17,786,481 | 200,568 | 102,835 | 0 |
 
-- **Speed:** 50 to 55 KB/s, about a twelfth of what the rules of release 5.3.0 read (3.4 s for the 2 MB). At that rate 50 GB
-  would take over ten days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under Node.js)
-  read 1,000,000 bytes in 70.1 s at 538 MiB.
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`), on the 10.7 MB
+program and on one of 1,800,156 facts read by 5.3.0's reader from 99,291,292 bytes (131,142,370 bytes with its space,
+16,619,508 without):
+
+| Program | With the space stored | Without |
+|---|---:|---:|
+| 200,568 facts, every question | 1.6 to 1.8 s, 328 to 342 MiB | 0.4 to 1.0 s, 94 to 119 MiB |
+| 1,800,156 facts, `ask` and `path` | 11.2 to 14.0 s, 2,234 to 2,236 MiB | 3.4 to 4.0 s, 492 to 728 MiB |
+| 1,800,156 facts, `impact`, `findings` | not measured | 4.6 s, 17.2 s |
+
+- **What is lost:** speed on a large program when one process answers many questions. With `meaning serve` on the 1,800,156
+  facts the first question took 9.8 s with the space and 3.4 s without, but each `ask`, `path` or `impact` after it 0.6 to
+  1.5 s with and 1.2 to 2.5 s without, and `findings` 6.3 s with and 14.9 s without. On the 200,568 facts the questions after
+  the first took 0.08 to 0.22 s with and 0.09 to 0.58 s without.
+- **The answers are the same:** `ask` of eight names with no limit, `path`, `impact` and `findings` gave the same lines as
+  a build of the same reader that stored the space, on a file it wrote; `ask` lists some in another order.
+- **Speed:** 60 KB/s, about a tenth of what the rules of release 5.3.0 read (3.4 s for the 2 MB). At that rate 50 GB would
+  take over nine days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under Node.js) read
+  1,000,000 bytes in 70.1 s at 538 MiB, measured before the space was taken out.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 12 s and 595 MiB.
-- **Size:** the program is 1.7 to 2 times the text, and nine tenths of it are the space the facts expand into. The names, kinds
-  and facts of the 10.7 MB are 2,054,601 bytes, 1/5.2 of the text.
-- **What storing the space gives at this size:** a question on the 10.7 MB (`ask`, `path`, `impact`, `findings`), in a process
-  of its own, took 1.6 to 1.8 s and 328 to 342 MiB with the space, and 0.4 to 1.0 s and 94 to 119 MiB on the same file with its
-  space taken out. The facts answered are the same; `ask` lists some in another order.
 
 Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
 processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of

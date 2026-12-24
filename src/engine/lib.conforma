@@ -46,7 +46,7 @@ struct Pending {
 
 def store_of(branch: String) -> Store {
   assert(valid_branch(branch), "not a branch name: " + branch);
-  return Store(REPO, branch, [], PAGE_HELD);
+  return Store(REPO, branch, []);
 }
 
 def loaded(branch: String) -> Loaded with io {
@@ -295,8 +295,8 @@ export def entities(branch: String, most: Int) -> String with io {
   return entities_text(loaded(branch).program, most);
 }
 
-// The questions: answered by Held, which keeps a branch's program decoded and its stored space loaded from one question to
-// the next for as long as the branch's file stays as it is (held.conforma).
+// The questions: answered by Held, which keeps a branch's program decoded from one question to the next for as long as the
+// branch's file stays as it is (held.conforma).
 export def findings(branch: String, limit: Int) -> String with io, actor_io {
   return ok_or_fail(await Held("main") ? Findings(branch_path(REPO, branch), limit));
 }

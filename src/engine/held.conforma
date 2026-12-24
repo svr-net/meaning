@@ -1,47 +1,34 @@
 // Questions answered from a program held between them: the page and `meaning serve` answer many questions in one process,
-// and ask Held, which keeps the program file a question names decoded and its stored space loaded for as long as the file
-// stays as it is. A process that answers one question (each other command of `meaning`) reads the file itself.
+// and ask Held, which keeps the program file a question names decoded for as long as the file stays as it is. A process
+// that answers one question (each other command of `meaning`) reads the file itself.
 
 import "program.conforma";
 import "file.conforma";
-import "expand.conforma";
-import "compiled.conforma";
 import "store.conforma";
 import "query.conforma";
 
-// A program file read once, with its run, for the questions that follow it: a process that answers many (the page,
-// `meaning serve`) asks Held, which decodes the file again only when it is no longer the file held (its digest differs), and
-// loads its stored space only then. While it holds a stored space, the space `Meaning` holds that run: whoever compiles a
-// program in the same process tells Held to let go first (forget_held), which empties the space.
+// A program file read once for the questions that follow it: decoded again only when it is no longer the file held (its
+// digest differs). What a question asks of the space is expanded for that question (expand.conforma), and the space
+// `Meaning` is empty between questions.
 struct Kept {
   path: String,
   digest: Bytes,       // the digest the file held was written with; empty when nothing is held
   program: Program,
-  x: Expanded,         // its stored space loaded and kept; when the file holds none, the part a question names is expanded
 }
 
 def Kept.none() -> Kept {
-  return Kept("", [], Program.empty(), Expanded.of([]));
+  return Kept("", [], Program.empty());
 }
 
-// The program file at `path` held: `k` itself when it holds that file as it is now, else the file read and its stored
-// space loaded into `Meaning`.
-def Kept.of(k: Kept, path: String) -> Result<Kept, String> with io, actor_io {
+// The program file at `path` held: `k` itself when it holds that file as it is now, else the file read.
+def Kept.of(k: Kept, path: String) -> Result<Kept, String> with io {
   let data = try read_all(path);
   let digest = try digest_of(data);
   if (path == k.path && len(digest) > 0 && digest == k.digest) {
     return Ok(k);
   }
-  renew(Meaning);
   let l = try decode_at(data, path);
-  var x = Expanded.of([]);
-  match (try stored_run(l.program, l.compiled)) {
-    Some(r) => {
-      x = Expanded(Some(r), []);
-    }
-    None => {}
-  }
-  return Ok(Kept(path, l.digest, l.program, x));
+  return Ok(Kept(path, l.digest, l.program));
 }
 
 actor Held [pinned: true] {
@@ -57,7 +44,7 @@ actor Held [pinned: true] {
         return Err(e);
       }
     }
-    return ask_in(kept.program, kept.x, name, limit);
+    return ask_text(kept.program, name, limit);
   }
 
   on Impact(path: String, name: String, hops: Int, limit: Int) -> Result<String, String> with io, actor_io {
@@ -70,7 +57,7 @@ actor Held [pinned: true] {
         return Err(e);
       }
     }
-    return impact_in(kept.program, kept.x, name, hops, limit);
+    return impact_text(kept.program, name, hops, limit);
   }
 
   on Findings(path: String, limit: Int) -> Result<String, String> with io, actor_io {
@@ -83,10 +70,10 @@ actor Held [pinned: true] {
         return Err(e);
       }
     }
-    return findings_in(kept.program, kept.x, limit);
+    return findings_text(kept.program, limit);
   }
 
-  on Path(path: String, a: String, b: String) -> Result<String, String> with io, actor_io {
+  on Path(path: String, a: String, b: String) -> Result<String, String> with io {
     match (kept.of(path)) {
       Ok(k) => {
         kept = k;
@@ -96,17 +83,11 @@ actor Held [pinned: true] {
         return Err(e);
       }
     }
-    return path_in(kept.program, kept.x, a, b);
+    return path_text(kept.program, a, b);
   }
 
-  // The space drawn: every name in the run kept; for a name, a space made for it, after the run kept is let go.
+  // The space drawn: of every name, or the part a question about `name` runs in.
   on Draw(path: String, name: String, most: Int) -> Result<String, String> with io, actor_io, approx_route {
-    if (name != "") {
-      kept = Kept.none();
-      renew(Meaning);
-      let l = try load_file(path);
-      return space_text(l.program, l.compiled, name, most);
-    }
     match (kept.of(path)) {
       Ok(k) => {
         kept = k;
@@ -116,18 +97,18 @@ actor Held [pinned: true] {
         return Err(e);
       }
     }
-    return space_in(kept.program, kept.x, "", most);
+    return space_text(kept.program, name, most);
   }
 
-  // What is held let go, and the space it was loaded into emptied, for a program to be compiled into it.
-  on Forget() -> Bool with actor_io {
+  // What is held let go.
+  on Forget() -> Bool {
     kept = Kept.none();
-    renew(Meaning);
     return true;
   }
 }
 
-// Held told to let go of what it holds and empty the space `Meaning`: called before a program is compiled into it.
+// Held told to let go of what it holds: called before a program is written in the same process, so that a page does not
+// hold both in memory.
 def forget_held() with actor_io {
   let _ = await Held("main") ? Forget();
 }
