@@ -1,13 +1,12 @@
 # The English grammar
 
-The reader (`src/engine/reader.conforma`) reads text by the English definitions of `src/engine/english.conforma`: fixed
-rules, written once, for how English puts words together (noun phrases, verb groups, clauses, lists, appositions, relative
-clauses, prepositional phrases), in which each word is a placeholder of its classes. A word's classes (noun, verb,
-adjective, adverb, name; past or participle, gerund) are those a dictionary people wrote gives it. Nothing is learned and
-nothing is counted.
+The reader (`src/engine/reader.conforma`) reads text by the English dictionary of the Link Grammar project. The dictionary is
+a fixed set of definitions, written by people: each word is a placeholder of the links it may make to its left and to its
+right, and a sentence is read by linking its words so that every definition is met. Conforma's `std:links` does the linking;
+it keeps every linkage of the least cost that keeps the dictionary's rules. Nothing is learned from text and nothing is
+counted.
 
-The dictionary is compiled by Conforma (`std:links`, `links_compile`) when the engine is built (the Dockerfile's `grammar`
-stage), by `compile.conforma`, from:
+The dictionary is compiled when the engine is built (the Dockerfile's `grammar` stage), by `compile.conforma`, from:
 
 - **The English dictionary of the Link Grammar project**, release 5.12.5 (`data/en/` of
   https://github.com/opencog/link-grammar, tag `link-grammar-5.12.5`), pinned by the SHA-256 of its source archive
@@ -19,6 +18,36 @@ stage), by `compile.conforma`, from:
   Daniel Sleator and Davy Temperley. Parsing English with a Link Grammar. Third International Workshop on Parsing
   Technologies, 1993.
 
-The relations the reader gives are those of Universal Dependencies (https://universaldependencies.org/u/dep/): the kinds
-of relation the reader stores are paths of them and the base forms of the words on those paths, not a list of this
-project's.
+The grammar file holds the dictionary compiled and the parser's tables, both compressed with DEFLATE
+(`src/engine/grammar.conforma`). The same dictionary gives the same bytes on every machine.
+
+## What is amended
+
+Where the dictionary costs a common reading more than a rare one, leaves one out, or marks no difference the reader needs, it
+is amended. Each amendment is written in `compile.conforma` beside a sentence that shows it, and says how many times the
+definition it changes stands in the dictionary: the build stops when a dictionary has another number.
+
+| What | Example |
+|---|---|
+| A comma of a list of nouns costs nothing, a comma after an adjective a little | "fruits, honey, corn syrup and sugar" |
+| Two nouns with only a comma between are rather two names of one thing than a list | "sepsis, a response" |
+| A noun after a comma is one of a list before it is another name | "tea, coffee, milk and juice" |
+| A list may be as long as it is after a preposition, and "such as" and "including" take all of it | "crops, including almond, peach, and apple" |
+| "such as" and "including" hang from a noun, by a link of their own (`Mz`), and from a verb only after a comma | "many sports exist, including tennis" |
+| "various other", "numerous other", "certain other" and "countless other" count a noun as "most other" does | "and various other islands" |
+| A name in a list may have another in brackets; between commas "or" gives another name | "insulin resistance (IR), …", "CMYK, or 4-color printing, is used" |
+| "or" joins the objects of a verb as "and" does | "can cause dryness or ulcerations" |
+| A comma before "and" opens a clause before it joins a verb | "It is a game, and prices rise and fall" |
+| An adjective before a compound noun costs what the compound does | "general farm activities" |
+| A verb's "-ing" form stands before a noun as a noun does | "imaging spaces" |
+| A heading's noun has what follows it as any other noun has | "Tropical areas including India and Burma." |
+| What someone is stands before a given name as before any other; a proper name may have "the" | "worker Joseph May", "the Bakken" |
+| A day or a year belongs to the verb before it belongs to the name between | "born in Warsaw in 1867" |
+| What follows a participle after a noun hangs from the participle, and from the noun | "a program created by them" |
+| A word the dictionary does not list is seldom a verb | |
+| A question that begins with a name has a comma after it | "Scientists are hopeful" is no question |
+| A year after the comma of a date; "hopeful" as "happy"; the adjectives of animals are nouns too | "April 23, 1813", "a cat is a feline" |
+
+The kinds of relation the reader stores are paths of the dictionary's link types (`S O`, `S P MV J`, `M J`, `MX`, …) and the
+base forms of the words on those paths. What each link type says is described at
+https://www.link.cs.cmu.edu/link/dict/summarize-links.html.

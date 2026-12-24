@@ -42,7 +42,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   check('the page checked itself', await page.textContent('#selfcheck') === 'ok', (await page.textContent('#selfcheck')) + ' ' + errors.join('; '));
-  check("the engine's version is shown", /^5\./.test(await page.textContent('#version')), await page.textContent('#version'));
+  check("the engine's version is shown", /^6\./.test(await page.textContent('#version')), await page.textContent('#version'));
   if (process.env.EXPECT_BUILD) {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
@@ -90,7 +90,7 @@ try {
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
   await page.reload();
-  await page.waitForFunction(() => /^5\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /^6\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
   console.log('measured: reloaded with a saved branch, the version shown in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   const listed = await page.evaluate(() => [...document.querySelectorAll('#branches option')].map(o => o.value));

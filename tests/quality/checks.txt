@@ -20,6 +20,14 @@ $ facts
 + shark not be mammal
 + coffee may cause insomnia
 
+== contractions
+Whales aren't fish. Cats don’t eat grass. Tom’s a doctor. The dog’s owner lives in Rome.
+$ facts
++ whale not be fish
++ cat not eat grass
++ Tom be doctor
++ owner 's dog
+
 == passive-oblique
 Marie Curie was born in Warsaw. Warsaw is located in Poland.
 $ facts

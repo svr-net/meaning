@@ -1,22 +1,26 @@
-read capital | nmod | of | France*
-read Paris* | cop | be | capital
-read Paris* | cop nmod | be capital of | France*
-read Marie Curie* | nsubj:pass VERB obl | be born in | Warsaw*
-read poodle | cop | be | dog
-read dog | cop | be | mammal
-read whale | cop | not be | fish
-read sport | nmod | such as | tennis
-read sport | nmod | such as | golf
-read Thomas Edison* | nsubj VERB obj | invent | phonograph
-read Einstein* | appos | be | physicist
-read Einstein* | nsubj VERB obl | die in | Princeton*
+read Paris* | S O | be | capital
+read Paris* | S O M J | be capital of | France*
+read capital | M J | of | France*
+read Marie Curie* | S P MV J | be born in | Warsaw*
+read poodle | S O | be | dog
+read dog | S O | be | mammal
+read whale | S O | not be | fish
+read sport | M J | such as | tennis
+read sport | M J | such as | golf
+read Thomas Edison* | S O | invent | phonograph
+read Einstein* | MX | be | physicist
+read Einstein* | S MV J | die in | Princeton*
 ok reader: a copula joins two kinds of thing
 ok reader: a denied copula
-ok reader: the case words of a nominal modifier
-ok reader: a passive verb as written, and its oblique
+ok reader: a noun's preposition, and each item of its list
+ok reader: a participle as written, and its preposition
 ok reader: a verb and its object
 ok reader: an apposition names one thing twice
 ok reader: a sentence without two names gives nothing
+ok reader: a year is the verb's, not the name's before it
+ok reader: "that" stands for the noun before it
+ok reader: a pronoun names nothing
+ok reader: a verb with "not" written into it, or cut short, by either apostrophe
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's
@@ -67,7 +71,7 @@ ok what is kept does not depend on how parts are read together
 ok a source read again into its program is one source
 ok merge joins the facts and their kinds
 ok a source merged twice is one source
-ok trees: one, of kinds, stated by the copula and the apposition
+ok trees: one, of kinds, stated by what says one thing is another
 ok trees: no kind is read as following a tree up
 ok caps: what a poodle is follows
 ok caps: what lies in mammal
@@ -92,28 +96,20 @@ ok space: a name that holds nothing lies in the sphere of what holds it
 ok space: the search graph's layers, and every sphere given
 ok space: at most as many spheres as asked
 ok space: a name not in the program
-ok compiled: the file holds its space in a G record before its digest
-ok compiled: the file gives back its compiled space
-ok compiled: the same program compiles to the same bytes
-ok compiled: every fact between two names is an edge of the space
-ok compiled: every name is an entry of the space
-ok compiled: a name that holds nothing is a point in the sphere of what holds it
-ok compiled: a name in no tree is a point in no sphere
-ok compiled: ask Marie Curie walks the stored space to the same answer
-ok compiled: ask poodle walks the stored space to the same answer
-ok compiled: ask mammal walks the stored space to the same answer
-ok compiled: ask shark walks the stored space to the same answer
-ok compiled: ask Poland walks the stored space to the same answer
-ok compiled: impact walks the stored space to the same answer
-ok compiled: impact through the space's edges gives what the facts give
-ok compiled: path through the space's edges gives what the facts give
-ok compiled: findings walk the stored space to the same answer
-ok compiled: the whole space drawn is the stored one
-ok compiled: a question leaves the space empty for the next
-ok compiled: another form is expanded again
-ok compiled: a space that does not fit the program is an error
-ok store: a program within the bound is written with its space
-ok store: a program past the bound is written without it
+ok expanded: every fact between two names is an edge of the space
+ok expanded: every name is an entry of the space
+ok expanded: a name that holds nothing is a point in the sphere of what holds it
+ok expanded: a name in no tree is a point in no sphere
+ok expanded: a fact is found from the name it is of, by the space's edges
+ok expanded: the same program expands to the same space
+ok space: how many entries and edges it holds
+ok space: a question leaves it empty for the next
+ok file: names, kinds and facts, and no space
+ok file: a space stored by an earlier release is passed over
+ok file: its questions are answered from its facts
+ok file: a stored space that was changed is refused with its file
+ok info: a file's size against its text, to a tenth, either way
+ok store: a branch with a stored space is written again without it
 ok held: ask Marie Curie answers as the file read alone, round 1
 ok held: ask mammal answers as the file read alone, round 1
 ok held: ask poodle answers as the file read alone, round 1
@@ -123,12 +119,12 @@ ok held: ask poodle answers as the file read alone, round 2
 ok held: impact answers as the file read alone
 ok held: findings answer as the file read alone
 ok held: a path answers as the file read alone
-ok held: the whole space drawn is the stored one
+ok held: the whole space is drawn as the file read alone
 ok held: a name's space is drawn as the file read alone
 ok held: a file changed at the same path is read again
 ok held: a file that is not there is an error
 ok held: after an error the next question reads its file
-ok held: the stored file read again after another
+ok held: the first file read again after another
 ok held: what is held is let go
-ok held: once let go, a program compiles into the emptied space
+ok held: once let go, the next question reads its file
 done

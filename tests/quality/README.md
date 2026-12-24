@@ -20,23 +20,22 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     over facts read.
   - A required fact is found when a fact read joins the names of one of its forms. Recall is required facts found over
     required facts.
-- **`fineweb.txt`, the development set:** 279 sentences of FineWeb-Edu.
+- **`fineweb.txt`, the development set:** 379 sentences of FineWeb-Edu.
   - P blocks: a random sample of the facts release 4.6.0 read from the first 10 GiB, one sentence each.
   - R blocks: random sentences of random documents.
-  - The rule reader of releases before 5.0 was changed while looking at this set. Its gold lists only facts of that reader's
-    relations, so the precision measured on it counts every other fact the grammar joins as wrong, right or not: it
-    understates the grammar's reader, and is kept as a floor that no release may fall below.
-- **`heldout.txt`, the held-out set:** 100 sentences of FineWeb-Edu.
-  - Annotated before release 4.7.0's reader was run on them, and never used to change it.
-  - Half are random sentences of random documents; half random sentences holding a word that the reader's relations start
-    from.
+  - H blocks: the held-out set of releases 4.7.0 to 5.3.0, moved here when release 6.0.0's reader was written with it.
+  - The readers were changed while looking at this set. The gold of its P and R blocks lists only facts of the relations of
+    the reader before 5.0, so the precision measured on it counts every other fact read as wrong, right or not: it
+    understates the reader, and is kept as a floor that no release may fall below.
+- **`heldout.txt`, the held-out set:** 100 sentences of FineWeb-Edu, drawn for release 6.0.0.
+  - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 52 of them state a fact
+    between two names (101 required facts); the others state none that a reader must find.
   - Its required facts (`+`) were annotated before any reader was run on its sentences: recall on it is the number to trust.
-  - Its acceptable facts in the grammar's form (`~ NAME -- WORDS -- NAME`) were added by judging, one by one, the facts
-    a release read from it that no line listed: release 5.0.0's (each that the sentence states is listed, the other 63
-    of 261 are not), then release 5.3.0's, read by the English definitions (57 of 147 listed, 90 not). So its precision
-    is that judgment, and a later release's new facts count as wrong until judged.
-  - When it is used to change the reader, its sentences are moved to the development set and new held-out sentences are
-    drawn and annotated first.
+  - Its acceptable facts (`~`) were added by judging, one by one and without seeing which reader gave each, the 270 facts
+    that no line listed and that release 5.3.0's reader or release 6.0.0's read: the 143 the sentence states are listed, the
+    other 127 are not. So its precision is that judgment, and a later release's new facts count as wrong until judged.
+  - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
+    sentences are drawn and annotated first.
 - **`checks.txt`, constructed checks:** short texts and the commands run on them (`facts`, `ask`, `path`, `findings`), with
   what their output must and must not hold. They cover:
   - what is read from a sentence;
@@ -57,7 +56,7 @@ Warsaw"). Both are compared by the names they join:
 - Neither is a figure ("is a vehicle to deliver value").
 - Neither is anything the sentence does not say.
 
-The annotations are one person's judgment. Some are arguable, and the arguable ones are marked acceptable (`~`), not
+The annotations are the judgment of one annotator, the one that wrote the reader, and nobody else has checked them. Some are arguable, and the arguable ones are marked acceptable (`~`), not
 required.
 
 ## Sources and license
@@ -65,4 +64,5 @@ required.
 The sentences are quoted from FineWeb-Edu (HuggingFaceFW/fineweb-edu, sample-10BT), released under the Open Data Commons
 Attribution License (ODC-By) 1.0 and subject to Common Crawl's terms of use. The number after each id locates the sentence:
 - in `fineweb.txt`, its byte offset in the text of the first 10 GiB of sample-10BT (its rows' texts, each after a blank line);
-- in `heldout.txt`, the byte offset of its document's line in the JSON lines of the first 225,303 documents.
+  an H block's is the byte offset of its document's line in the JSON lines of the first 225,303 documents;
+- in `heldout.txt`, the byte offset of its document's line in the JSON lines of the first 10 GiB.

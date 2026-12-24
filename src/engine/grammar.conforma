@@ -1,0 +1,100 @@
+// The grammar file (en.grammar, grammar/README.md): what the reader needs to read a language, made when the engine is built
+// (grammar/compile.conforma) and loaded as it is: the link grammar compiled (std:links, links_compile), which says how each
+// word is listed, and the parser's tables read back from the dictionary's space (links_reader), which read a sentence.
+//
+//   "MNGG"    the magic
+//   1 byte    GRAMMAR_FORMAT
+//   twice     the bytes of the part packed (a varint), those of its DEFLATE (a varint), and the DEFLATE: first the link
+//             grammar, then pack(LinkReader)
+
+import "std:deflate" as deflate;
+import "std:links";
+
+const GRAMMAR_FORMAT = 1;
+
+def put_length(inout out: Bytes, n: Int) {
+  var v = n;
+  while (v >= 128) {
+    out.append(u8(v % 128 + 128));
+    v = v / 128;
+  }
+  out.append(u8(v));
+}
+
+def put_part(inout out: Bytes, part: Bytes) {
+  let z = deflate.deflate(part);
+  put_length(inout out, len(part));
+  put_length(inout out, len(z));
+  for b in z {
+    out.append(b);
+  }
+}
+
+def written_grammar(links: Bytes, reader: LinkReader) -> Bytes {
+  var out: Bytes = [77, 78, 71, 71, u8(GRAMMAR_FORMAT)];
+  put_part(inout out, links);
+  put_part(inout out, pack(reader));
+  return out;
+}
+
+// A part of the file, and where the next begins.
+struct Part {
+  data: Bytes,
+  next: Int,
+}
+
+struct Length {
+  n: Int,
+  next: Int,
+}
+
+def length_at(data: Bytes, from: Int) -> Result<Length, String> {
+  var n = 0;
+  var unit = 1;
+  var at = from;
+  while (at < len(data) && at < from + 5) {
+    let b = int(data[at]);
+    n += (b % 128) * unit;
+    unit = unit * 128;
+    at += 1;
+    if (b < 128) {
+      return Ok(Length(n, at));
+    }
+  }
+  return Err("the grammar file ends inside a length");
+}
+
+def part_at(data: Bytes, from: Int) -> Result<Part, String> {
+  let whole = try length_at(data, from);
+  let z = try length_at(data, whole.next);
+  if (z.n > len(data) - z.next) {
+    return Err("the grammar file ends inside a part");
+  }
+  let out = try deflate.inflate(slice(data, z.next, z.next + z.n), whole.n);
+  if (len(out) != whole.n) {
+    return Err("a part of the grammar file has " + str(len(out)) + " bytes, not the " + str(whole.n) + " it says");
+  }
+  return Ok(Part(out, z.next + z.n));
+}
+
+// The link grammar and the parser of a grammar file.
+struct Grammar {
+  links: Bytes,
+  reader: LinkReader,
+}
+
+def grammar_of(data: Bytes) -> Result<Grammar, String> {
+  if (len(data) < 5 || slice(data, 0, 4) != [77, 78, 71, 71]) {
+    return Err("not a grammar file of this engine (en.grammar)");
+  }
+  if (int(data[4]) != GRAMMAR_FORMAT) {
+    return Err("a grammar file of format " + str(int(data[4])) + "; this engine reads format " + str(GRAMMAR_FORMAT));
+  }
+  let links = try part_at(data, 5);
+  let tables = try part_at(data, links.next);
+  if (tables.next != len(data)) {
+    return Err("the grammar file goes on after its parts");
+  }
+  let reader: LinkReader = try unpack(tables.data);
+  return Ok(Grammar(links.data, reader));
+}

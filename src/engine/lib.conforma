@@ -10,7 +10,9 @@
 // same facts while the page's bound (PAGE_HELD) is not reached.
 
 import "std:hash";
+import "std:links";
 import "program.conforma";
+import "reader.conforma";
 import "file.conforma";
 import "ingest.conforma";
 import "expand.conforma";
@@ -44,7 +46,7 @@ struct Pending {
 
 def store_of(branch: String) -> Store {
   assert(valid_branch(branch), "not a branch name: " + branch);
-  return Store(REPO, branch, [], PAGE_HELD);
+  return Store(REPO, branch, []);
 }
 
 def loaded(branch: String) -> Loaded with io {
@@ -87,12 +89,42 @@ def load_pending() -> Result<Pending, String> with io {
   return unpack(try read_all(STATE));
 }
 
-// The parts the reading has cut, read now and their facts added to the log.
-def log_parts(inout r: Reading) -> Result<Unit, String> with io {
-  let pieces = r.read_cut();
-  if (len(pieces) == 0) {
+// The reader of the grammar the page gave, kept between its calls.
+actor Reader [pinned: true] {
+  state reader: Option<LinkReader> = None;
+
+  on Take(data: Bytes) -> Result<Unit, String> with io {
+    reader = Some(try load_grammar(data));
     return Ok();
   }
+
+  // The facts of each part of a text (facts_of).
+  on Facts(parts: List<String>) -> Result<List<Bytes>, String> {
+    match (reader) {
+      Some(g) => {
+        return Ok(facts_of(g, parts));
+      }
+      None => {
+        return Err("no grammar was given (grammar)");
+      }
+    }
+  }
+}
+
+def facts_in(parts: List<String>) -> Result<List<Bytes>, String> with actor_io {
+  if (len(parts) == 0) {
+    return Ok([]);
+  }
+  return await Reader("main") ? Facts(parts);
+}
+
+// The parts the reading has cut, read now and their facts added to the log.
+def log_parts(inout r: Reading) -> Result<Unit, String> with io, actor_io {
+  if (len(r.parts) == 0) {
+    return Ok();
+  }
+  let facts = try facts_in(r.parts);
+  let pieces = r.take_pieces(facts);
   var out: Bytes = [];
   for piece in pieces {
     let b = pack(piece);
@@ -160,7 +192,7 @@ def start_reading(branch: String, rows: Bool, fold: Int) -> Result<Unit, String>
   return write_all(STATE, pack(Pending(s.branch, o, Reading.start(source), previous, read_before, every)));
 }
 
-def feed_reading(data: Bytes) -> Result<Unit, String> with io {
+def feed_reading(data: Bytes) -> Result<Unit, String> with io, actor_io {
   var p = try load_pending();
   let o = p.options;
   try p.reading.feed(data, false, o);
@@ -187,7 +219,10 @@ def end_reading() -> Result<String, String> with io, actor_io {
   var prog = try program_now(p.reading.source, o);
   try remove_file(LOG);
   try remove_file(PROG);
-  let src = try p.reading.finish(inout prog, o);
+  let src = p.reading.end(o);
+  let facts = try facts_in(p.reading.parts);
+  try p.reading.add_facts(inout prog, facts, o);
+  prog.place_source(p.reading.source, src);
   forget_held();
   let file = try store_of(p.branch).commit(inout prog, p.previous);
   return Ok("read " + str(src.bytes) + " bytes, " + str(prog.read - p.read_before) + " facts read, sha1 " + hex(src.sha1) + "; wrote " +
@@ -197,14 +232,14 @@ def end_reading() -> Result<String, String> with io, actor_io {
 // The last part is the level of math backend the engine's kernels run on: the one the page's host chose
 // (conformaLoad({ math })), else the CPU's compiled loops.
 export def version() -> String {
-  return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by English definitions and the Link Grammar dictionary, math " +
+  return "meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by the English link grammar, math " +
          math_backend();
 }
 
 // The grammar the reader reads with (grammar/README.md, en.grammar beside the page), given once before any reading: its
 // SHA-256 in hexadecimal, which each source it reads names (Source.grammar). The page keeps the grammar under it (meaning.js).
-export def grammar(data: Bytes) -> String with io {
-  done(load_grammar(data));
+export def grammar(data: Bytes) -> String with io, actor_io {
+  done(await Reader("main") ? Take(data));
   let digest = sha256(data);
   done(make_dir("/work"));
   done(write_all(GRAMMAR_DIGEST, digest));
@@ -219,7 +254,7 @@ export def reading_start(branch: String, rows: Bool, fold: Int) -> Bool with io 
 }
 
 // A piece of the source: its parts read; the time it takes does not grow with what was read before.
-export def reading_feed(data: Bytes) -> Bool with io {
+export def reading_feed(data: Bytes) -> Bool with io, actor_io {
   done(feed_reading(data));
   return true;
 }
@@ -260,8 +295,8 @@ export def entities(branch: String, most: Int) -> String with io {
   return entities_text(loaded(branch).program, most);
 }
 
-// The questions: answered by Held, which keeps a branch's program decoded and its stored space loaded from one question to
-// the next for as long as the branch's file stays as it is (held.conforma).
+// The questions: answered by Held, which keeps a branch's program decoded from one question to the next for as long as the
+// branch's file stays as it is (held.conforma).
 export def findings(branch: String, limit: Int) -> String with io, actor_io {
   return ok_or_fail(await Held("main") ? Findings(branch_path(REPO, branch), limit));
 }

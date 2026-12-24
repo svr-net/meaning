@@ -10,6 +10,7 @@
 // of its rows, each after a blank line but the first.
 
 import "std:hash";
+import "std:links";
 import "std:list";
 import "program.conforma";
 
@@ -22,7 +23,7 @@ struct Options {
 }
 
 def Options.standard() -> Options {
-  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 8388608, grammar: []);
+  return Options(rows: false, max_segment: 65536, batch: 64, track_max: 16777216, grammar: []);
 }
 
 // A source being read: its text cut into parts as it comes, not read yet. What the parts give goes into a program the
@@ -100,15 +101,16 @@ struct Piece {
   facts: Bytes,
 }
 
-// The parts cut so far, read together (on every thread: `par_collect`), in the order of the text; the reading lets them go.
-def Reading.read_cut(inout r: Reading) -> List<Piece> {
+// The facts of each part of a text (packed: List<Read>), the parts read together (on every thread: `par_collect`).
+def facts_of(g: LinkReader, parts: List<String>) -> List<Bytes> {
+  return par_collect(parts, fn(s: String) -> Bytes => read_facts_packed(g, s));
+}
+
+// The parts cut so far with the facts read in them (facts_of), in the order of the text; the reading lets them go.
+def Reading.take_pieces(inout r: Reading, facts: List<Bytes>) -> List<Piece> {
   var out: List<Piece> = [];
-  if (len(r.parts) == 0) {
-    return out;
-  }
-  let packed = par_collect(r.parts, fn(s: String) -> Bytes => read_facts_packed(s));
-  for i in 0 .. len(packed) {
-    out.append(Piece(r.bases[i], packed[i]));
+  for i in 0 .. len(facts) {
+    out.append(Piece(r.bases[i], facts[i]));
   }
   r.parts = [];
   r.bases = [];
@@ -128,13 +130,19 @@ def Program.add_piece(inout p: Program, piece: Piece, source: Int, o: Options) -
   return Ok();
 }
 
-// The parts cut so far, read and added to the program.
-def Reading.read_parts(inout r: Reading, inout p: Program, o: Options) -> Result<Unit, String> {
-  let pieces = r.read_cut();
+// The facts of the parts cut so far added to the program.
+def Reading.add_facts(inout r: Reading, inout p: Program, facts: List<Bytes>, o: Options) -> Result<Unit, String> {
+  let pieces = r.take_pieces(facts);
   for piece in pieces {
     try p.add_piece(piece, r.source, o);
   }
   return Ok();
+}
+
+// The parts cut so far, read with the grammar's reader and added to the program.
+def Reading.read_parts(inout r: Reading, inout p: Program, g: LinkReader, o: Options) -> Result<Unit, String> {
+  let facts = facts_of(g, r.parts);
+  return r.add_facts(inout p, facts, o);
 }
 
 // Bytes of the source's text.
@@ -147,7 +155,7 @@ def Reading.take(inout r: Reading, data: Bytes, o: Options) {
 }
 
 // A piece of the source as it comes: its text, or with rows, bytes of the answer. It is cut into parts, which wait to be
-// read (Reading.read_parts or Reading.read_cut).
+// read (Reading.read_parts, or facts_of and Reading.take_pieces).
 def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
   if (!o.rows) {
     r.take(data, o);
@@ -173,10 +181,11 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
 }
 
 // A piece of the source fed, and the parts read once there are `batch` of them.
-def Reading.feed_into(inout r: Reading, inout p: Program, data: Bytes, last: Bool, o: Options) -> Result<Unit, String> {
+def Reading.feed_into(inout r: Reading, inout p: Program, g: LinkReader, data: Bytes, last: Bool,
+                      o: Options) -> Result<Unit, String> {
   try r.feed(data, last, o);
   if (len(r.parts) >= o.batch) {
-    try r.read_parts(inout p, o);
+    try r.read_parts(inout p, g, o);
   }
   return Ok();
 }
@@ -190,24 +199,24 @@ def Reading.end(inout r: Reading, o: Options) -> Source {
 }
 
 // The source read to its end into the program: its last parts read and the source placed among the program's sources.
-def Reading.finish(inout r: Reading, inout p: Program, o: Options) -> Result<Source, String> {
+def Reading.finish(inout r: Reading, inout p: Program, g: LinkReader, o: Options) -> Result<Source, String> {
   let src = r.end(o);
-  try r.read_parts(inout p, o);
+  try r.read_parts(inout p, g, o);
   p.place_source(r.source, src);
   return Ok(src);
 }
 
 // A whole source in one string (a test): what it gives, as a program of its own.
-def read_text(source: String, o: Options) -> Result<Program, String> {
+def read_text(g: LinkReader, source: String, o: Options) -> Result<Program, String> {
   var p = Program.empty();
   var r = Reading.start(0);
-  try r.feed_into(inout p, bytes(source), true, o);
-  let src = try r.finish(inout p, o);
+  try r.feed_into(inout p, g, bytes(source), true, o);
+  let src = try r.finish(inout p, g, o);
   return Ok(p);
 }
 
 // A file (or the standard input, "-") read to its end into the program, 64 KiB at a time: the source it was.
-def read_file(inout p: Program, path: String, o: Options) -> Result<Source, String> with io {
+def read_file(inout p: Program, g: LinkReader, path: String, o: Options) -> Result<Source, String> with io {
   var f = stdin();
   if (path != "-") {
     f = try open(path);
@@ -218,10 +227,10 @@ def read_file(inout p: Program, path: String, o: Options) -> Result<Source, Stri
     if (len(chunk) == 0) {
       break;
     }
-    try r.feed_into(inout p, chunk, false, o);
+    try r.feed_into(inout p, g, chunk, false, o);
   }
   if (o.rows) {
-    try r.feed_into(inout p, [], true, o);
+    try r.feed_into(inout p, g, [], true, o);
     if (len(r.raw) > 0) {
       return Err(path + ": the answer ends inside a row's text");
     }
@@ -232,5 +241,5 @@ def read_file(inout p: Program, path: String, o: Options) -> Result<Source, Stri
   if (path != "-") {
     try close(f);
   }
-  return r.finish(inout p, o);
+  return r.finish(inout p, g, o);
 }

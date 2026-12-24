@@ -12,7 +12,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "5.3.0";
+const RELEASE: String = "6.0.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -199,10 +199,10 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
 // then the other relations between two names, then values and dates; then by the fact's identity, a hash of its names and
 // codes, so that the order does not depend on the order the text came in.
 
-// Whether a kind places its subject in a space when running the program: the copula and the apposition of the grammar, "X
-// is a Y" and "X, a Y" (expand.conforma, Schema.of).
+// Whether a kind places its subject in a space when running the program: what says that one thing is another and no more, by
+// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema.of).
 def Kind.places(k: Kind) -> Bool {
-  return (k.path == "cop" || k.path == "appos") && k.words == "be";
+  return k.words == "be";
 }
 
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.

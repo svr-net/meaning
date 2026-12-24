@@ -1,417 +1,58 @@
-// English read by fixed definitions: each word's class from a dictionary people wrote (the Link Grammar project's English
-// dictionary, through std:links), and one set of rules, written once, for how English puts words together: noun phrases,
-// verb groups, clauses, lists, appositions, relative clauses, prepositional phrases. A word is only a placeholder of its
-// class; nothing is learned and nothing is counted. The result is a dependency tree in the form std:grammar gives
-// (Universal Dependencies), so that the facts are read from it as before.
+// The forms of English words: the base form of a noun or a verb as the text writes it, and the closed classes of words the
+// reader asks for (the verbs that help others, the words that deny, those that name nothing). Whether a base form is a noun
+// or a verb is looked up in the dictionary of the link grammar loaded (std:links); what a word is in a sentence, and what
+// it is joined to, is the linkage's to say (reader.conforma).
 
 import "std:links";
-import "std:grammar";
-import "std:list";
+import "std:list" as list;
 import "std:text";
 
+// The link grammar the words are looked up in, loaded once under this name (load_grammar).
 const G = "en";
 
-// The class bits a dictionary entry gives a word.
-const NOUN = 1;
-const VERB = 2;
-const ADJ = 4;
-const ADV = 8;
-const PROPER = 16;
-const PAST = 32;
-const ING = 64;
-const NUMBER = 128;
-const BARE = 256;
-
-struct Tag {
-  upos: String,
-  xpos: String,
-  lemma: String,
-  feats: String,
-}
-
-// The words of the grammar itself (determiners, pronouns, prepositions, auxiliaries, conjunctions), as a language's
-// keywords; every other word is a placeholder of the classes the dictionary gives it.
-struct Lex {
-  kw: Map<String, Tag>,
-  abbrev: Map<String, Bool>,
-  irregular: Map<String, String>,
-}
-
-def add_words(inout m: Map<String, Tag>, words: String, upos: String, xpos: String, lemma: String, feats: String) {
-  for w in split(words, " ") {
-    if (w != "") {
-      let l = match (lemma == "") { true => w, false => lemma, };
-      m[w] = Tag(upos, xpos, l, feats);
-    }
-  }
-}
-
-def lexicon() -> Lex {
-  var kw: Map<String, Tag> = [:];
-  add_words(inout kw, "the a an this these those another every each either neither some any all both such", "DET", "DT", "", "");
-  add_words(inout kw, "no", "DET", "DT", "", "PronType=Neg");
-  add_words(inout kw, "many much few fewer several most more less various other certain", "DET", "JJ", "", "");
-  add_words(inout kw, "my your his its our their whose", "PRON", "PRP$", "", "Poss=Yes");
-  add_words(inout kw, "her", "PRON", "PRP$", "", "Poss=Yes");
-  add_words(inout kw, "i you he she it we they me him us them myself yourself himself herself itself ourselves themselves someone something anyone anything everyone everything nobody nothing what whatever whoever", "PRON", "PRP", "", "");
-  add_words(inout kw, "who whom which", "PRON", "WDT", "", "PronType=Rel");
-  add_words(inout kw, "that", "PRON", "WDT", "", "");
-  add_words(inout kw, "there", "PRON", "EX", "", "");
-  add_words(inout kw, "of in on at by with from to for into onto upon about above across after against along among amongst around before behind below beneath beside besides between beyond during except inside near off out outside over since through throughout toward towards under underneath until unto up via within without like as than including per despite unlike", "ADP", "IN", "", "");
-  add_words(inout kw, "be am is are was were been being", "AUX", "VB", "be", "");
-  add_words(inout kw, "'m 're", "AUX", "VBP", "be", "");
-  add_words(inout kw, "have has had having 've", "AUX", "VB", "have", "");
-  add_words(inout kw, "do does did", "AUX", "VB", "do", "");
-  add_words(inout kw, "can could may might must shall should will would", "AUX", "MD", "", "");
-  add_words(inout kw, "ca", "AUX", "MD", "can", "");
-  add_words(inout kw, "wo 'll", "AUX", "MD", "will", "");
-  add_words(inout kw, "'d", "AUX", "MD", "would", "");
-  add_words(inout kw, "and or but nor", "CCONJ", "CC", "", "");
-  add_words(inout kw, "because although though while whereas if unless whether once whenever wherever", "SCONJ", "IN", "", "");
-  add_words(inout kw, "when where why how", "ADV", "WRB", "", "");
-  add_words(inout kw, "not never", "PART", "RB", "", "Polarity=Neg");
-  add_words(inout kw, "n't", "PART", "RB", "not", "Polarity=Neg");
-  add_words(inout kw, "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion trillion", "NUM", "CD", "", "");
-  var ab: Map<String, Bool> = [:];
-  for a in split("mr mrs ms dr st prof jr sr vs etc e.g i.e inc ltd co corp no fig approx jan feb mar apr jun jul aug sep sept oct nov dec mt ft gen gov sen rep rev u.s u.k a.m p.m c ca", " ") {
-    ab[a] = true;
-  }
-  kw["including"] = Tag("ADP", "IN", "include", "");
-  var irr: Map<String, String> = map();
-  // the irregular verbs of English: each past form and participle, then its base form
-  let table = "arose arise arisen arise awoke awake awoken awake bore bear born born borne bear beat beat beaten beat " +
-              "became become begun begin began begin bent bend bet bet bid bid bit bite bitten bite bled bleed blew blow " +
-              "blown blow broke break broken break bred breed brought bring built build burnt burn burst burst bought buy " +
-              "caught catch chose choose chosen choose clung cling came come cost cost crept creep cut cut dealt deal dug dig " +
-              "did do done do drew draw drawn draw dreamt dream drank drink drunk drink drove drive driven drive ate eat " +
-              "eaten eat fell fall fallen fall fed feed felt feel fought fight found find fled flee flung fling flew fly " +
-              "flown fly forbade forbid forbidden forbid forgot forget forgotten forget forgave forgive forgiven forgive " +
-              "froze freeze frozen freeze got get gotten get gave give given give went go gone go grew grow " +
-              "grown grow hung hang had have heard hear hid hide hidden hide hit hit held hold hurt hurt kept keep knelt kneel " +
-              "knew know known know laid lay led lead leapt leap learnt learn left leave lent lend let let lain lie " +
-              "lit light lost lose made make meant mean met meet mistook mistake mistaken mistake overcame overcome paid pay " +
-              "put put quit quit read read rid rid rode ride ridden ride rang ring rung ring rose rise risen rise ran run " +
-              "said say saw see seen see sought seek sold sell sent send set set sewn sew shook shake shaken shake shed shed " +
-              "shone shine shot shoot shown show shrank shrink shrunk shrink shut shut sang sing sung sing sank sink sunk sink " +
-              "sat sit slept sleep slid slide slung sling spoke speak spoken speak sped speed spent spend spun spin spat spit " +
-              "split split spread spread sprang spring sprung spring stood stand stole steal stolen steal stuck stick stung sting " +
-              "stank stink struck strike strove strive striven strive swore swear sworn swear swept sweep swam swim swum swim " +
-              "swung swing took take taken take taught teach tore tear torn tear told tell thought think threw throw thrown " +
-              "throw thrust thrust trod tread trodden tread understood understand undertook undertake undertaken undertake " +
-              "underwent undergo undergone undergo upset upset woke wake woken wake wore wear worn wear wove weave woven weave " +
-              "wept weep won win withdrew withdraw withdrawn withdraw wrote write written write overtook overtake " +
-              "overtaken overtake foresaw foresee foreseen foresee outgrew outgrow outgrown outgrow rebuilt rebuild retold retell " +
-              "rewrote rewrite rewritten rewrite became become";
-  let ws = split(table, " ");
-  var q = 0;
-  while (q + 1 < len(ws)) {
-    irr[ws[q]] = ws[q + 1];
-    q += 2;
-  }
-  return Lex(kw, ab, irr);
-}
-
-// ---------- words of a text
-
-struct Tok {
-  form: String,
-  start: Int,
-  end: Int,
-  line: Bool,  // a line break stands before it
-}
-
-def is_word_byte(b: U8) -> Bool {
-  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b >= 128;
-}
-
-def is_letter_byte(b: U8) -> Bool {
-  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b >= 128;
-}
-
-def is_digit_byte(b: U8) -> Bool {
-  return b >= 48 && b <= 57;
-}
-
-def is_upper_byte(b: U8) -> Bool {
-  return b >= 65 && b <= 90;
-}
-
-// The last byte of a mark of three bytes of U+2000 .. U+203F (0x94 an em dash, 0x93 an en dash, 0x9D a right double
-// quotation mark, 0x99 a right single one, 0xA6 an ellipsis), 0 for any other word.
-def mark_code(f: String) -> Int {
-  let bs = bytes(f);
-  if (len(bs) == 3 && bs[0] == 226 && bs[1] == 128) {
-    return int(bs[2]);
-  }
-  return 0;
-}
-
-// A punctuation mark of three bytes (U+2000 .. U+206F: dashes, quotation marks, the ellipsis).
-def mark3(bs: List<U8>, i: Int) -> Bool {
-  return i + 2 < len(bs) && bs[i] == 226 && (bs[i + 1] == 128 || bs[i + 1] == 129);
-}
-
-// The bytes of an apostrophe at i: 1 for ', 3 for the right single quotation mark, 0 for none.
-def apostrophe(bs: List<U8>, i: Int) -> Int {
-  if (i < len(bs) && bs[i] == 39) {
-    return 1;
-  }
-  if (i + 2 < len(bs) && bs[i] == 226 && bs[i + 1] == 128 && bs[i + 2] == 153) {
-    return 3;
-  }
-  return 0;
-}
-
-// How many letters stand from i on.
-def letters_from(bs: List<U8>, i: Int) -> Int {
-  var j = i;
-  while (j < len(bs) && is_letter_byte(bs[j]) && !mark3(bs, j)) {
-    j += 1;
-  }
-  return j - i;
-}
-
-// The words and marks of a text, with where each stands.
-def tokens(text: String, lex: Lex) -> List<Tok> {
-  let bs = bytes(text);
-  let n = len(bs);
-  var out: List<Tok> = [];
-  var i = 0;
-  var line = false;
-  while (i < n) {
-    let b = bs[i];
-    if (b == 10) {
-      line = true;
-      i += 1;
-      continue;
-    }
-    if (b <= 32) {
-      i += 1;
-      continue;
-    }
-    if (b == 194 && i + 1 < n && bs[i + 1] == 160) {
-      i += 2;
-      continue;
-    }
-    if (mark3(bs, i)) {
-      out.append(Tok(slice(text, i, i + 3), i, i + 3, line));
-      line = false;
-      i += 3;
-      continue;
-    }
-    if (!is_word_byte(b)) {
-      out.append(Tok(slice(text, i, i + 1), i, i + 1, line));
-      line = false;
-      i += 1;
-      continue;
-    }
-    var j = i;
-    var clitic = 0;  // where a clitic begins after the word ("'s", "n't"), 0 for none
-    var clitic_end = 0;
-    while (j < n) {
-      let c = bs[j];
-      let a = apostrophe(bs, j);
-      if (a > 0 && j > i) {
-        let k = letters_from(bs, j + a);
-        let after = slice(text, j + a, j + a + k);
-        let low = lower(after);
-        if (k > 0 && (low == "s" || low == "re" || low == "ve" || low == "ll" || low == "d" || low == "m")) {
-          clitic = j;
-          clitic_end = j + a + k;
-          break;
-        }
-        if (low == "t" && bs[j - 1] == 110 && j - 1 > i) {
-          clitic = j - 1;
-          clitic_end = j + a + k;
-          break;
-        }
-        if (k > 0) {
-          j += a;
-          continue;
-        }
-        break;
-      }
-      if (mark3(bs, j)) {
-        break;
-      }
-      if (is_word_byte(c)) {
-        j += 1;
-        continue;
-      }
-      if (c == 45 && j > i && j + 1 < n && is_word_byte(bs[j + 1]) && !mark3(bs, j + 1)) {
-        j += 1;
-        continue;
-      }
-      if ((c == 46 || c == 44) && j > i && is_digit_byte(bs[j - 1]) && j + 1 < n && is_digit_byte(bs[j + 1])) {
-        j += 1;
-        continue;
-      }
-      if (c == 46 && j > i && j + 2 < n && is_letter_byte(bs[j + 1]) && bs[j + 2] == 46) {
-        j += 1;
-        continue;
-      }
-      break;
-    }
-    let end = match (clitic > 0) { true => clitic, false => j, };
-    var stop = end;
-    if (clitic == 0 && stop < n && bs[stop] == 46) {
-      let w = lower(slice(text, i, stop));
-      if (has(lex.abbrev, w) || (stop - i == 1 && is_upper_byte(bs[i])) || contains_text(w, ".")) {
-        stop += 1;
-      }
-    }
-    out.append(Tok(slice(text, i, stop), i, stop, line));
-    line = false;
-    if (clitic > 0) {
-      out.append(Tok(slice(text, clitic, clitic_end), clitic, clitic_end, false));
-      i = clitic_end;
-    } else {
-      i = stop;
-    }
-  }
-  return out;
-}
-
-// Where the sentences of the tokens end: after ".", "!", "?" or an ellipsis before a word that may begin a sentence (and the
-// closing marks after it), and at a line break.
-def sentence_ends(ts: List<Tok>) -> List<Int> {
-  var out: List<Int> = [];
-  let n = len(ts);
-  var begin = 0;
-  var k = 0;
-  while (k < n) {
-    if (k > begin && ts[k].line) {
-      out.append(k);
-      begin = k;
-    }
-    let f = ts[k].form;
-    if (f == "." || f == "!" || f == "?" || mark_code(f) == 166) {
-      var e = k + 1;
-      while (e < n && !ts[e].line && (ts[e].form == "\"" || ts[e].form == ")" || ts[e].form == "'" || mark_code(ts[e].form) == 157 || mark_code(ts[e].form) == 153)) {
-        e += 1;
-      }
-      var starts = e >= n || ts[e].line;
-      if (!starts) {
-        let b = bytes(ts[e].form)[0];
-        starts = is_upper_byte(b) || is_digit_byte(b) || b == 34 || b == 40 || b == 226 || b == 91;
-      }
-      if (starts) {
-        out.append(e);
-        begin = e;
-        k = e;
-        continue;
-      }
-    }
-    if (k - begin >= 120) {
-      out.append(k);
-      begin = k;
-    }
-    k += 1;
-  }
-  if (begin < n) {
-    out.append(n);
-  }
-  return out;
-}
-
-// ---------- classes and tags
-
-// The classes the dictionary gives a word as written.
-def classes(w: String) -> Int {
-  var c = 0;
-  var es: List<String> = [];
+// Whether the dictionary lists a word as a common noun.
+def noun_class(w: String) -> Bool {
   match (links_entries(G, w)) {
-    Ok(found) => {
-      es = found;
+    Ok(es) => {
+      for e in es {
+        if (e == w + ".n" || starts_with(e, w + ".n-") || e == w + ".s" || e == w + ".t" || e == w + ".i" || e == w + ".p") {
+          return true;
+        }
+      }
     }
     Err(_) => {}
-  }
-  for e in es {
-    match (find_text(e, ".")) {
-      Some(k) => {
-        if (slice(e, 0, k) != w) {
-          continue;
-        }
-        let sub = slice(e, k + 1, len(e));
-        let f = slice(sub, 0, 1);
-        if (sub == "n" || starts_with(sub, "n-") || sub == "s" || starts_with(sub, "s-") || sub == "p" || sub == "t") {
-          c = c | NOUN;
-        } else if (f == "v" || f == "w" || f == "q") {
-          c = c | VERB;
-          if (contains_text(sub, "-d")) {
-            c = c | PAST;
-          }
-        } else if (f == "g") {
-          c = c | VERB | ING;
-        } else if (f == "a") {
-          c = c | ADJ;
-        } else if (f == "e") {
-          c = c | ADV;
-        } else if (f == "l" || f == "b" || f == "m" || f == "f") {
-          c = c | PROPER;
-        }
-      }
-      None => {
-        if (e == w) {
-          c = c | BARE;
-        }
-      }
-    }
-  }
-  return c;
-}
-
-def has_digit(w: String) -> Bool {
-  for b in bytes(w) {
-    if (is_digit_byte(b)) {
-      return true;
-    }
   }
   return false;
 }
 
-// The classes of a word the dictionary does not list, by its form.
-def guessed(w: String, capital: Bool) -> Int {
-  if (has_digit(w)) {
-    var letters = false;
-    for b in bytes(w) {
-      if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122)) {
-        letters = true;
+// Whether it lists it as a verb.
+def verb_class(w: String) -> Bool {
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      for e in es {
+        if (starts_with(e, w + ".v") || starts_with(e, w + ".q") || starts_with(e, w + ".w")) {
+          return true;
+        }
       }
     }
-    if (!letters) {
-      return NUMBER;
+    Err(_) => {}
+  }
+  return false;
+}
+
+// Whether it lists it at all.
+def listed(w: String) -> Bool {
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      return len(es) > 0;
     }
-    return match (capital) { true => PROPER, false => NOUN, };
+    Err(_) => {
+      return false;
+    }
   }
-  if (capital) {
-    return PROPER;
-  }
-  let n = len(w);
-  if (n > 4 && ends_with(w, "ly") && (classes(slice(w, 0, n - 2)) & (ADJ | NOUN | VERB)) != 0) {
-    return ADV;
-  }
-  if (n > 5 && ends_with(w, "ily") && (classes(slice(w, 0, n - 3) + "y") & (ADJ | NOUN)) != 0) {
-    return ADV;
-  }
-  if (ends_with(w, "ing")) {
-    return VERB | ING | NOUN;
-  }
-  if (ends_with(w, "ed")) {
-    return VERB | PAST | ADJ;
-  }
-  return NOUN | ADJ;
 }
 
-def noun_class(w: String) -> Bool {
-  return (classes(w) & NOUN) != 0;
-}
-
-def verb_class(w: String) -> Bool {
-  return (classes(w) & VERB) != 0;
-}
-
-// The base form of a noun: its singular, when the dictionary lists it as a noun.
+// A noun's base form, by the rules of English plurals and the dictionary: "poodles" is "poodle", "species" itself.
 def singular(w: String) -> String {
   if (w == "children") {
     return "child";
@@ -439,25 +80,29 @@ def singular(w: String) -> String {
     return slice(w, 0, n - 3) + "y";
   }
   if (n > 3 && ends_with(w, "es") && noun_class(slice(w, 0, n - 2)) &&
-      (ends_with(w, "ses") || ends_with(w, "xes") || ends_with(w, "zes") || ends_with(w, "ches") || ends_with(w, "shes") || ends_with(w, "oes"))) {
+      (ends_with(w, "ses") || ends_with(w, "xes") || ends_with(w, "zes") || ends_with(w, "ches") || ends_with(w, "shes") ||
+       ends_with(w, "oes"))) {
     return slice(w, 0, n - 2);
   }
   if (n > 2 && ends_with(w, "s") && !ends_with(w, "ss") && noun_class(slice(w, 0, n - 1))) {
     return slice(w, 0, n - 1);
   }
   // a word the dictionary does not list: its -s taken off, but not of -ss, -us, -is
-  if (n > 3 && classes(w) == 0 && ends_with(w, "s") && !ends_with(w, "ss") && !ends_with(w, "us") && !ends_with(w, "is")) {
+  if (n > 3 && !listed(w) && ends_with(w, "s") && !ends_with(w, "ss") && !ends_with(w, "us") && !ends_with(w, "is")) {
     return slice(w, 0, n - 1);
   }
   return w;
 }
 
-// The base form of a verb, when the dictionary lists it as a verb.
+// A regular verb's base form, by the rules of English endings and the dictionary: "invented" is "invent".
 def base_verb(w: String) -> String {
   let n = len(w);
   var tries: List<String> = [];
   if (ends_with(w, "ied") && n > 4) {
     tries.append(slice(w, 0, n - 3) + "y");
+  }
+  if (ends_with(w, "eed") && verb_class(w)) {
+    return w;
   }
   if (ends_with(w, "ed") && n > 3) {
     tries.append(slice(w, 0, n - 2));
@@ -490,1076 +135,142 @@ def base_verb(w: String) -> String {
   return w;
 }
 
-struct Item {
-  form: String,
-  low: String,
-  start: Int,
-  end: Int,
-  cls: Int,
-  capital: Bool,
-  key: Bool,
-  tag: Tag,
+// The irregular verbs of English: each past form and participle, and its base form ("born" stays as it is, so that a birth
+// keeps its word).
+const TABLE: Map<String, String> = [
+  "am": "be", "is": "be", "are": "be", "was": "be", "were": "be", "been": "be", "being": "be", "'m": "be", "'re": "be",
+  "'s": "be", "ain't": "be", "isn't": "be", "aren't": "be", "has": "have", "had": "have", "having": "have", "'ve": "have",
+  "does": "do", "did": "do", "done": "do", "doing": "do", "ca": "can", "wo": "will", "'ll": "will", "'d": "would",
+  "arose": "arise", "arisen": "arise", "awoke": "awake", "awoken": "awake", "bore": "bear", "born": "born", "borne": "bear",
+  "beat": "beat", "beaten": "beat", "became": "become", "begun": "begin", "began": "begin", "bent": "bend", "bet": "bet",
+  "bid": "bid", "bit": "bite", "bitten": "bite", "bled": "bleed", "blew": "blow", "blown": "blow", "broke": "break",
+  "broken": "break", "bred": "breed", "brought": "bring", "built": "build", "burnt": "burn", "burst": "burst",
+  "bought": "buy", "caught": "catch", "chose": "choose", "chosen": "choose", "clung": "cling", "came": "come", "cost": "cost",
+  "crept": "creep", "cut": "cut", "dealt": "deal", "dug": "dig", "drew": "draw", "drawn": "draw", "dreamt": "dream",
+  "drank": "drink", "drunk": "drink", "drove": "drive", "driven": "drive", "ate": "eat", "eaten": "eat", "fell": "fall",
+  "fallen": "fall", "fed": "feed", "felt": "feel", "fought": "fight", "found": "find", "fled": "flee", "flung": "fling",
+  "flew": "fly", "flown": "fly", "forbade": "forbid", "forbidden": "forbid", "forgot": "forget", "forgotten": "forget",
+  "forgave": "forgive", "forgiven": "forgive", "froze": "freeze", "frozen": "freeze", "got": "get", "gotten": "get",
+  "gave": "give", "given": "give", "went": "go", "gone": "go", "grew": "grow", "grown": "grow", "hung": "hang",
+  "heard": "hear", "hid": "hide", "hidden": "hide", "hit": "hit", "held": "hold", "hurt": "hurt", "kept": "keep",
+  "knelt": "kneel", "knew": "know", "known": "know", "laid": "lay", "led": "lead", "leapt": "leap", "learnt": "learn",
+  "left": "leave", "lent": "lend", "let": "let", "lain": "lie", "lit": "light", "lost": "lose", "made": "make",
+  "meant": "mean", "met": "meet", "mistook": "mistake", "mistaken": "mistake", "overcame": "overcome", "paid": "pay",
+  "put": "put", "quit": "quit", "read": "read", "rid": "rid", "rode": "ride", "ridden": "ride", "rang": "ring",
+  "rung": "ring", "rose": "rise", "risen": "rise", "ran": "run", "said": "say", "saw": "see", "seen": "see", "sought": "seek",
+  "sold": "sell", "sent": "send", "set": "set", "sewn": "sew", "shook": "shake", "shaken": "shake", "shed": "shed",
+  "shone": "shine", "shot": "shoot", "shown": "show", "shrank": "shrink", "shrunk": "shrink", "shut": "shut", "sang": "sing",
+  "sung": "sing", "sank": "sink", "sunk": "sink", "sat": "sit", "slept": "sleep", "slid": "slide", "slung": "sling",
+  "spoke": "speak", "spoken": "speak", "sped": "speed", "spent": "spend", "spun": "spin", "spat": "spit", "split": "split",
+  "spread": "spread", "sprang": "spring", "sprung": "spring", "stood": "stand", "stole": "steal", "stolen": "steal",
+  "stuck": "stick", "stung": "sting", "stank": "stink", "struck": "strike", "strove": "strive", "striven": "strive",
+  "swore": "swear", "sworn": "swear", "swept": "sweep", "swam": "swim", "swum": "swim", "swung": "swing", "took": "take",
+  "taken": "take", "taught": "teach", "tore": "tear", "torn": "tear", "told": "tell", "thought": "think", "threw": "throw",
+  "thrown": "throw", "thrust": "thrust", "trod": "tread", "trodden": "tread", "understood": "understand",
+  "undertook": "undertake", "undertaken": "undertake", "underwent": "undergo", "undergone": "undergo", "upset": "upset",
+  "woke": "wake", "woken": "wake", "wore": "wear", "worn": "wear", "wove": "weave", "woven": "weave", "wept": "weep",
+  "won": "win", "withdrew": "withdraw", "withdrawn": "withdraw", "wrote": "write", "written": "write", "overtook": "overtake",
+  "overtaken": "overtake", "foresaw": "foresee", "foreseen": "foresee", "outgrew": "outgrow", "outgrown": "outgrow",
+  "rebuilt": "rebuild", "retold": "retell", "rewrote": "rewrite", "rewritten": "rewrite"
+];
+
+// A verb without the "not" written into it: "does" of "doesn't".
+def without_not(w: String) -> String {
+  if (ends_with(w, "n't") && len(w) > 3) {
+    return slice(w, 0, len(w) - 3);
+  }
+  return match (w) { "cannot" => "can", _ => w, };
 }
 
-def is_punct(f: String) -> Bool {
-  let b = bytes(f)[0];
-  return !is_word_byte(b) || mark3(bytes(f), 0);
+// A verb's base form.
+def verb_base(form: String) -> String {
+  let w = without_not(form);
+  if (has(TABLE, w)) {
+    return TABLE[w];
+  }
+  return base_verb(w);
 }
 
-// The particles names are written with.
-def is_particle(w: String) -> Bool {
-  let ws = ["du", "de", "des", "la", "le", "von", "van", "der", "den", "da", "di", "del", "dos", "das", "al", "bin", "ibn",
-            "y", "ter", "zu"];
-  for x in ws {
-    if (w == x) {
-      return true;
+def is_modal(w: String) -> Bool {
+  return list.contains(["can", "could", "may", "might", "must", "shall", "should", "will", "would"], w);
+}
+
+// A verb written into the word before it, or with "not" written into it: "'ll", "aren't". ("'s" is a verb or not; the
+// dictionary says which.)
+def is_contraction(w: String) -> Bool {
+  return list.contains(["'m", "'re", "'ve", "'ll", "'d", "cannot"], w) || (ends_with(w, "n't") && len(w) > 3);
+}
+
+// The words that deny what they stand with.
+def is_not(w: String) -> Bool {
+  return list.contains(["not", "never", "no", "n't", "cannot", "nor", "neither"], w) || (ends_with(w, "n't") && len(w) > 3);
+}
+
+// The adjectives that say which ones are meant, not what sort: no part of a name.
+def is_which(w: String) -> Bool {
+  return list.contains(["other", "such", "same", "certain", "various", "several", "own", "even"], w);
+}
+
+// The words the dictionary lists as nouns that name nothing by themselves: pronouns, and a few prepositions.
+def names_nothing(w: String) -> Bool {
+  return list.contains(["i", "me", "my", "mine", "you", "your", "yours", "he", "him", "his", "she", "her", "hers", "it", "its",
+    "we", "us", "our", "ours", "they", "them", "their", "theirs", "myself", "yourself", "himself", "herself", "itself",
+    "ourselves", "themselves", "this", "that", "these", "those", "who", "whom", "whose", "which", "what", "one", "ones", "other",
+    "others", "another", "each", "some", "any", "none", "all", "both", "many", "much", "few", "more", "most", "someone",
+    "something", "anyone", "anything", "everyone", "everything", "nobody", "nothing", "here", "there", "'s", "for", "like",
+    "near", "behind", "opposite"], w);
+}
+
+// The words of quantity and sort: with "of" they stand for what they are of ("a number of animals", "one of the scholars").
+def is_quantity(w: String) -> Bool {
+  return list.contains(["number", "numbers", "variety", "varieties", "range", "lot", "lots", "kind", "kinds", "type", "types",
+    "sort", "sorts", "form", "forms", "amount", "amounts", "majority", "minority", "array", "host", "series", "set", "couple",
+    "pair", "dozen", "dozens", "hundreds", "thousands", "millions", "tens", "one", "some", "any", "many", "most", "all", "each",
+    "both", "none", "few", "several", "half", "plenty", "piece", "pieces", "bit", "handful", "quantity", "quantities",
+    "species"], w);
+}
+
+// Whether a word is listed as the plural of a common noun.
+def is_plural_noun(w: String) -> Bool {
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      return list.contains(es, w + ".n") && singular(w) != w && noun_class(singular(w));
     }
+    Err(_) => {}
   }
   return false;
 }
 
-def items_of(ts: List<Tok>, from: Int, to: Int, lex: Lex) -> List<Item> {
-  let quote: List<U8> = [u8(226), u8(128), u8(153)];
-  let curly = text(quote);
-  var out: List<Item> = [];
-  for k in from .. to {
-    let t = ts[k];
-    let low = lower(replace(t.form, curly, "'"));
-    let capital = is_upper_byte(bytes(t.form)[0]);
-    if (has(lex.kw, low)) {
-      out.append(Item(t.form, low, t.start, t.end, 0, capital, true, lex.kw[low]));
-      continue;
-    }
-    if (is_punct(t.form)) {
-      out.append(Item(t.form, low, t.start, t.end, 0, false, true, Tag("PUNCT", t.form, t.form, "")));
-      continue;
-    }
-    // a particle of a name between two capitalized words ("Cirque du Soleil", "Ludwig van Beethoven") is part of it
-    if (is_particle(low) && k > from && k + 1 < to && is_upper_byte(bytes(ts[k - 1].form)[0]) &&
-        is_upper_byte(bytes(ts[k + 1].form)[0])) {
-      out.append(Item(t.form, low, t.start, t.end, PROPER, true, false, Tag("", "", low, "")));
-      continue;
-    }
-    var c = classes(low);
-    if (capital) {
-      let cc = classes(t.form);
-      if ((cc & PROPER) != 0 || (c == 0 && cc != 0) || k > from) {
-        c = c | cc | PROPER;
-      }
-    }
-    if (c == BARE) {
-      c = ADV;
-    }
-    if (len(t.form) > 1 && t.form == upper(t.form) && !has_digit(t.form) && is_upper_byte(bytes(t.form)[0])) {
-      c = PROPER;
-    }
-    c = c & ~BARE;
-    if (c == 0 || has_digit(low)) {
-      // a word the dictionary does not list, or one with a digit in it, by its form
-      c = guessed(low, capital);
-    }
-    out.append(Item(t.form, low, t.start, t.end, c, capital, false, Tag("", "", low, "")));
-  }
-  return out;
+def is_long_dash(w: String) -> Bool {
+  let b = bytes(w);
+  return len(b) == 3 && b[0] == u8(226) && b[1] == u8(128) && (b[2] == u8(147) || b[2] == u8(148));
 }
 
-def is_open(it: Item, c: Int) -> Bool {
-  return !it.key && (it.cls & c) != 0;
-}
-
-// Whether the word at k is a keyword that may follow a verb (a determiner, a pronoun, a preposition, a mark) or the
-// sentence ends before it.
-def after_verb(xs: List<Item>, k: Int) -> Bool {
-  if (k >= len(xs)) {
-    return true;
-  }
-  let x = xs[k];
-  if (x.key) {
-    let u = x.tag.upos;
-    return u == "DET" || u == "PRON" || u == "ADP" || u == "NUM" || u == "PUNCT" || u == "PART" || u == "SCONJ" || x.low == "that";
-  }
-  return (x.cls & NUMBER) != 0 || x.cls == ADV;
-}
-
-// Whether a verb agrees with the noun before it as its subject: a plural noun and a verb without -s ("dogs chase"), a
-// singular noun and a verb with it ("the dog chases").
-def agrees(subject: Item, verb: Item) -> Bool {
-  let plural = subject.tag.upos == "NOUN" && subject.tag.lemma != subject.low;
-  if (plural) {
-    return !ends_with(verb.low, "s");
-  }
-  return ends_with(verb.low, "s") && base_verb(verb.low) != verb.low;
-}
-
-// Whether a keyword that only begins a noun phrase stands at k: a determiner, a possessive or a number.
-def object_starts(xs: List<Item>, k: Int) -> Bool {
-  if (k >= len(xs) || !xs[k].key) {
-    return false;
-  }
-  let u = xs[k].tag.upos;
-  return (u == "DET" && xs[k].low != "that") || xs[k].tag.xpos == "PRP$" || u == "NUM";
-}
-
-// Whether the word at k may begin an object: a determiner, a pronoun, a number, or a noun or an adjective.
-def object_at(xs: List<Item>, k: Int) -> Bool {
-  if (k >= len(xs)) {
-    return false;
-  }
-  let x = xs[k];
-  if (x.key) {
-    let u = x.tag.upos;
-    return u == "DET" || (u == "PRON" && x.tag.xpos != "WDT") || u == "NUM";
-  }
-  return (x.cls & (NOUN | ADJ | PROPER | NUMBER)) != 0;
-}
-
-// The part of speech each word of a sentence has: a keyword its own; another word the one of its classes the words around
-// it leave, by fixed rules read from left to right.
-def tag_words(inout xs: List<Item>, lex: Lex) {
-  let n = len(xs);
-  var verb_seen = false;
-  for k in 0 .. n {
-    let prev = match (k > 0) { true => xs[k - 1].tag.upos, false => "", };
-    let prev_low = match (k > 0) { true => xs[k - 1].low, false => "", };
-    if (xs[k].key) {
-      let low = xs[k].low;
-      if (low == "that") {
-        var next_verb = false;
-        if (k + 1 < n) {
-          let x = xs[k + 1];
-          next_verb = (x.key && (x.tag.upos == "AUX" || x.tag.upos == "PART")) || (is_open(x, VERB) && !is_open(x, NOUN | ADJ));
-        }
-        if ((prev == "NOUN" || prev == "PROPN") && next_verb) {
-          xs[k].tag = Tag("PRON", "WDT", "that", "PronType=Rel");
-        } else if (prev == "VERB" || prev == "AUX" || prev == "ADJ" || prev == "PUNCT") {
-          xs[k].tag = Tag("SCONJ", "IN", "that", "");
-        } else if (k + 1 < n && (is_open(xs[k + 1], NOUN | ADJ | PROPER) || xs[k + 1].tag.upos == "NUM")) {
-          xs[k].tag = Tag("DET", "DT", "that", "");
-        }
-      } else if (low == "to") {
-        // an infinitive: a word that is only a verb, or a noun and a verb with an object after it ("to play tennis")
-        let after = k + 2 < n && (xs[k + 2].tag.upos == "PUNCT" || xs[k + 2].tag.upos == "ADP");
-        if (k + 1 < n && is_open(xs[k + 1], VERB) && (xs[k + 1].cls & ING) == 0 &&
-            (!is_open(xs[k + 1], NOUN | PROPER) || (k + 2 < n && !after))) {
-          xs[k].tag = Tag("PART", "TO", "to", "");
-        }
-      } else if (low == "such" && k + 1 < n && xs[k + 1].low == "as") {
-        xs[k].tag = Tag("ADP", "IN", "such", "");
-      } else if (low == "her") {
-        if (!(k + 1 < n && (is_open(xs[k + 1], NOUN | ADJ | PROPER) || xs[k + 1].tag.upos == "NUM"))) {
-          xs[k].tag = Tag("PRON", "PRP", "she", "");
-        }
-      } else if (low == "like") {
-        if (!verb_seen && (prev == "PRON" || prev == "NOUN" || prev == "PROPN")) {
-          xs[k].tag = Tag("VERB", "VBP", "like", "");
-          verb_seen = true;
-        }
-      } else if (low == "which" || low == "who" || low == "whom") {
-        if (!(prev == "NOUN" || prev == "PROPN" || prev == "PUNCT" || prev == "ADP" || prev == "NUM")) {
-          xs[k].tag = Tag("PRON", "WP", low, "");
-        }
-      } else if (low == "'s") {
-        if (prev == "NOUN" || prev == "PROPN") {
-          xs[k].tag = Tag("PART", "POS", "'s", "");
-        } else {
-          xs[k].tag = Tag("AUX", "VBZ", "be", "");
-        }
-      } else if ((low == "since" || low == "after" || low == "before" || low == "until" || low == "as") && prev_low != "such") {
-        // a conjunction when a clause follows (a noun phrase and then a verb), a preposition otherwise
-        var j = k + 1;
-        while (j < n && !xs[j].key && (xs[j].cls & (NOUN | ADJ | PROPER | NUMBER)) != 0 && (xs[j].cls & VERB) == 0) {
-          j += 1;
-        }
-        if (j < n && j > k + 1 && ((xs[j].key && xs[j].tag.upos == "AUX") || (!xs[j].key && (xs[j].cls & VERB) != 0))) {
-          xs[k].tag = Tag("SCONJ", "IN", low, "");
-        } else if (k + 1 < n && xs[k + 1].key && xs[k + 1].tag.upos == "PRON" && xs[k + 1].tag.xpos == "PRP") {
-          xs[k].tag = Tag("SCONJ", "IN", low, "");
-        }
-      }
-      let u = xs[k].tag.upos;
-      if (u == "AUX" || u == "VERB") {
-        verb_seen = true;
-      }
-      if (u == "SCONJ" || (u == "PRON" && contains_text(xs[k].tag.feats, "PronType=Rel")) ||
-          (u == "PUNCT" && (xs[k].low == ";" || xs[k].low == ":" || xs[k].low == "." || mark_code(xs[k].low) == 148))) {
-        verb_seen = false;
-      }
-      continue;
-    }
-    let c = xs[k].cls;
-    let low = xs[k].low;
-    var u = "";
-    if ((c & NUMBER) != 0) {
-      u = "NUM";
-    } else if ((c & PROPER) != 0 && xs[k].capital && (k > 0 || (c & (NOUN | VERB | ADJ | ADV)) == 0 ||
-               (k + 1 < n && xs[k + 1].capital && !xs[k + 1].key && singular(low) == low))) {
-      u = "PROPN";
-    } else {
-      let nominal_ctx = prev == "DET" || (prev == "PRON" && xs[k - 1].tag.xpos == "PRP$") || prev == "ADJ" || prev == "NUM" || prev == "ADP" || (prev == "PART" && prev_low == "'s");
-      let verbal_ctx = prev == "AUX" || (prev == "PART" && (prev_low == "to" || prev_low == "not" || prev_low == "n't" || prev_low == "never"));
-      let next_nominal = k + 1 < n && !xs[k + 1].key && (xs[k + 1].cls & (NOUN | ADJ | PROPER)) != 0;
-      if (nominal_ctx) {
-        if ((c & ADJ) != 0 && next_nominal) {
-          u = "ADJ";
-        } else if ((c & NOUN) != 0) {
-          u = "NOUN";
-        } else if ((c & ADJ) != 0 && prev == "DET" && !next_nominal && (k + 1 >= n || xs[k + 1].key)) {
-          u = "NOUN";
-        } else if ((c & ADJ) != 0) {
-          u = "ADJ";
-        } else if ((c & ING) != 0) {
-          u = "NOUN";
-        } else if ((c & VERB) != 0) {
-          u = "VERB";
-        } else {
-          u = "ADV";
-        }
-      } else if (verbal_ctx) {
-        let next_verb = k + 1 < n && ((xs[k + 1].key && xs[k + 1].tag.upos == "AUX") || is_open(xs[k + 1], VERB));
-        let participle = (c & (PAST | ING)) != 0 || (c & (ADJ | NOUN)) == 0 || ends_with(low, "en") || ends_with(low, "wn") ||
-                         low == "born" || low == "borne";
-        if ((c & ADV) != 0 && next_verb) {
-          u = "ADV";
-        } else if ((c & VERB) != 0 && (participle || !after_be(xs, k))) {
-          u = "VERB";
-        } else if ((c & ADJ) != 0) {
-          u = "ADJ";
-        } else if ((c & ADV) != 0) {
-          u = "ADV";
-        } else {
-          u = "NOUN";
-        }
-      } else if (prev == "NOUN" || prev == "PROPN" || prev == "PRON") {
-        let both = (c & VERB) != 0 && (c & NOUN) != 0;
-        let verb_next = k + 1 < n && ((xs[k + 1].key && xs[k + 1].tag.upos == "AUX" && xs[k + 1].low != "'s") ||
-                                      (is_open(xs[k + 1], VERB) && !is_open(xs[k + 1], NOUN | ADJ)) ||
-                                      (is_open(xs[k + 1], VERB) && ends_with(low, "s") && !ends_with(xs[k + 1].low, "s") &&
-                                       (xs[k + 1].cls & (PAST | ING)) == 0 && singular(low) != low));
-        if ((c & VERB) != 0 && (c & NOUN) == 0 && ((c & ADJ) == 0 || !verb_seen || (c & PAST) != 0)) {
-          u = "VERB";
-        } else if (both && !verb_seen && !verb_next && (prev == "PRON" || agrees(xs[k - 1], xs[k]) || object_starts(xs, k + 1))) {
-          u = "VERB";
-        } else if ((c & ADV) != 0 && verb_seen && (k + 1 >= n || xs[k + 1].tag.upos == "PUNCT")) {
-          // a word that may be an adverb, after the object, where the clause ends ("leave Berlin's airports daily")
-          u = "ADV";
-        } else if ((c & NOUN) != 0) {
-          u = "NOUN";
-        } else if ((c & ADV) != 0) {
-          u = "ADV";
-        } else if ((c & VERB) != 0) {
-          u = "VERB";
-        } else {
-          u = "ADJ";
-        }
-      } else {
-        // a noun, an adverb, then a word that may be a verb with no noun after it: the verb ("prices constantly rise")
-        let after_subject_adverb = prev == "ADV" && k >= 2 && (xs[k - 2].tag.upos == "NOUN" || xs[k - 2].tag.upos == "PROPN" ||
-                                                                xs[k - 2].tag.upos == "PRON") && !next_nominal;
-        if ((c & VERB) != 0 && after_subject_adverb) {
-          u = "VERB";
-        } else if ((c & ADV) != 0 && (c & (NOUN | VERB)) == 0 && !(next_nominal && (c & ADJ) != 0)) {
-          u = "ADV";
-        } else if ((c & ADJ) != 0 && next_nominal) {
-          u = "ADJ";
-        } else if ((c & NOUN) != 0) {
-          u = "NOUN";
-        } else if ((c & ADJ) != 0) {
-          u = "ADJ";
-        } else if ((c & VERB) != 0) {
-          u = "VERB";
-        } else {
-          u = "ADV";
-        }
-      }
-    }
-    var xpos = "";
-    var lemma = low;
-    if (u == "NOUN") {
-      xpos = "NN";
-      lemma = singular(low);
-    } else if (u == "PROPN") {
-      xpos = "NNP";
-      lemma = xs[k].form;
-    } else if (u == "VERB") {
-      verb_seen = true;
-      lemma = match (has(lex.irregular, low)) { true => lex.irregular[low], false => base_verb(low), };
-      if ((c & ING) != 0 || ends_with(low, "ing")) {
-        xpos = "VBG";
-      } else if ((c & PAST) != 0 || after_be(xs, k) || after_have(xs, k)) {
-        xpos = "VBN";
-      } else {
-        xpos = "VB";
-      }
-    } else if (u == "ADJ") {
-      xpos = "JJ";
-    } else if (u == "ADV") {
-      xpos = "RB";
-    } else if (u == "NUM") {
-      xpos = "CD";
-    }
-    xs[k].tag = Tag(u, xpos, lemma, "");
-  }
-}
-
-// Whether a be-form stands before the word at k, with only adverbs and negation between.
-def after_be(xs: List<Item>, k: Int) -> Bool {
-  var j = k - 1;
-  while (j >= 0 && (xs[j].tag.upos == "ADV" || contains_text(xs[j].tag.feats, "Polarity=Neg"))) {
-    j -= 1;
-  }
-  return j >= 0 && xs[j].tag.upos == "AUX" && xs[j].tag.lemma == "be";
-}
-
-def after_have(xs: List<Item>, k: Int) -> Bool {
-  var j = k - 1;
-  while (j >= 0 && (xs[j].tag.upos == "ADV" || contains_text(xs[j].tag.feats, "Polarity=Neg"))) {
-    j -= 1;
-  }
-  return j >= 0 && xs[j].tag.upos == "AUX" && xs[j].tag.lemma == "have";
-}
-
-// ---------- the tree
-
-struct Clause {
-  subj: Int,         // the first item of its subject, -1 for none
-  pred: Int,         // its predicate, -1 for none yet
-  cop: Int,          // a copula waiting for its predicate, -1 for none
-  passive: Bool,
-  obj: Int,          // its object, -1 for none
-  last_np: Int,      // the head of the last noun phrase read in it
-  prep: Int,         // a preposition waiting for its noun phrase, -1 for none
-  cc: Int,           // a conjunction waiting for the next item of a list, -1 for none
-  list_head: Int,    // the first item of the list it continues
-  waiting: List<Int>,   // words that hang from the predicate, which is not read yet
-  waiting_rel: List<String>,
-  parent: Int,       // the word the clause hangs from, -1 for the sentence
-  prel: String,      // the relation it hangs by
-  relpron: Int,      // its relative pronoun, -1 for none
-  comma: Bool,       // a comma came since the last noun phrase
-}
-
-def new_clause(parent: Int, prel: String) -> Clause {
-  return Clause(-1, -1, -1, false, -1, -1, -1, -1, -1, [], [], parent, prel, -1, false);
-}
-
-struct Links {
-  heads: List<Int>,
-  rels: List<String>,
-}
-
-// Whether `a` stands under `b` (or is `b`).
-def beneath(t: Links, a: Int, b: Int) -> Bool {
-  var k = a;
-  var steps = 0;
-  while (k >= 0 && steps <= len(t.heads)) {
-    if (k == b) {
-      return true;
-    }
-    k = t.heads[k];
-    steps += 1;
-  }
-  return false;
-}
-
-def attach(inout t: Links, child: Int, head: Int, rel: String) {
-  if (child < 0 || head < 0 || child == head || beneath(t, head, child)) {
-    return;
-  }
-  t.heads[child] = head;
-  t.rels[child] = rel;
-}
-
-// The first item of the list a word stands in.
-def stand(t: Links, i: Int) -> Int {
-  var k = i;
-  while (k >= 0 && t.rels[k] == "conj" && t.heads[k] >= 0) {
-    k = t.heads[k];
-  }
-  return k;
-}
-
-// A noun phrase: from `start` to `end` (excluded), its head word.
-struct Phrase {
-  start: Int,
-  end: Int,
-  head: Int,
-}
-
-def starts_np(x: Item) -> Bool {
-  let u = x.tag.upos;
-  return u == "DET" || u == "NUM" || u == "ADJ" || u == "NOUN" || u == "PROPN" || (u == "PRON" && x.tag.xpos != "WDT" && x.tag.xpos != "WP");
-}
-
-// The noun phrase that begins at k, with the relations inside it set; none when no phrase begins there.
-def phrase(xs: List<Item>, k: Int, inout t: Links) -> Option<Phrase> {
-  let n = len(xs);
-  var j = k;
-  if (xs[k].tag.upos == "ADV" && k + 1 < n && (xs[k + 1].tag.upos == "ADJ" || xs[k + 1].tag.upos == "NUM")) {
-    j = k + 1;
-  } else if (!starts_np(xs[k])) {
-    return None;
-  }
-  if (xs[j].tag.upos == "PRON" && xs[j].tag.xpos != "PRP$") {
-    return Some(Phrase(k, j + 1, j));
-  }
-  var noun_seen = false;
-  var last = j;
-  var role = false;
-  j += 1;
-  if (xs[last].tag.upos == "NOUN" || xs[last].tag.upos == "PROPN") {
-    noun_seen = true;
-  }
-  while (j < n) {
-    let u = xs[j].tag.upos;
-    if (u == "PROPN" && noun_seen && xs[last].tag.upos == "NOUN") {
-      role = true;
-      break;
-    }
-    if (u == "NOUN" || u == "PROPN") {
-      noun_seen = true;
-      last = j;
-      j += 1;
-    } else if (!noun_seen && (u == "ADJ" || u == "NUM" || u == "DET")) {
-      last = j;
-      j += 1;
-    } else if (!noun_seen && u == "ADV" && j + 1 < n && (xs[j + 1].tag.upos == "ADJ" || xs[j + 1].tag.upos == "NUM")) {
-      j += 1;
-    } else if (noun_seen && u == "NUM" && xs[j - 1].tag.upos == "PROPN") {
-      last = j;
-      j += 1;
-    } else {
-      break;
+// The number of the month a word names, 0 for none.
+def month_number(w: String) -> Int {
+  let names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+               "december"];
+  let shorts = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  let l = lower(replace(w, ".", ""));
+  for k in 0 .. 12 {
+    if (l == names[k] || l == shorts[k] || (k == 8 && l == "sept")) {
+      return k + 1;
     }
   }
-  // The head: the last noun; without one, the last word.
-  var head = last;
-  for m in k .. last + 1 {
-    if (m != head) {
-      let u = xs[m].tag.upos;
-      var rel = "dep";
-      if (u == "DET") {
-        rel = "det";
-      } else if (u == "PRON") {
-        rel = "nmod:poss";
-      } else if (u == "ADJ") {
-        rel = "amod";
-      } else if (u == "NUM") {
-        rel = "nummod";
-      } else if (u == "NOUN" || u == "PROPN") {
-        rel = "compound";
-      } else if (u == "ADV") {
-        attach(inout t, m, m + 1, "advmod");
-        continue;
-      }
-      attach(inout t, m, head, rel);
-    }
-  }
-  if (role) {
-    var m = j;
-    while (m < n && (xs[m].tag.upos == "PROPN" || (xs[m].tag.upos == "NUM" && xs[m - 1].tag.upos == "PROPN"))) {
-      m += 1;
-    }
-    for q in j .. m - 1 {
-      attach(inout t, q, m - 1, match (xs[q].tag.upos == "NUM") { true => "nummod", false => "flat", });
-    }
-    attach(inout t, head, m - 1, "appos");
-    return Some(Phrase(k, m, m - 1));
-  }
-  return Some(Phrase(k, last + 1, head));
+  return 0;
 }
 
-def is_month(w: String) -> Bool {
-  return w == "january" || w == "february" || w == "march" || w == "april" || w == "may" || w == "june" || w == "july" ||
-         w == "august" || w == "september" || w == "october" || w == "november" || w == "december";
-}
-
-def is_be(x: Item) -> Bool {
-  return x.tag.upos == "AUX" && x.tag.lemma == "be";
-}
-
-def is_neg(x: Item) -> Bool {
-  return contains_text(x.tag.feats, "Polarity=Neg");
-}
-
-// The adjective that begins the noun phrase a copula takes ("are hopeful green energy jobs"), with no determiner before it,
-// or -1.
-def adjective_after(xs: List<Item>, t: Links, cop: Int, pred: Int) -> Int {
-  if (cop < 0 || pred <= cop + 1 || xs[pred].tag.upos != "NOUN") {
+// The whole number a word writes, -1 for none.
+def whole_of(w: String) -> Int {
+  if (len(w) == 0 || len(w) > 4) {
     return -1;
   }
-  var a = cop + 1;
-  while (a < pred && xs[a].tag.upos == "ADV") {
-    a += 1;
+  var v = 0;
+  for b in bytes(w) {
+    if (b < 48 || b > 57) {
+      return -1;
+    }
+    v = v * 10 + int(b) - 48;
   }
-  if (a < pred && xs[a].tag.upos == "ADJ" && t.heads[a] == pred && a + 1 < pred) {
-    return a;
-  }
-  return -1;
-}
-
-// Whether a verb group (auxiliaries, negation, adverbs and a verb) begins at k.
-def verb_group_at(xs: List<Item>, k: Int) -> Bool {
-  var j = k;
-  while (j < len(xs) && (xs[j].tag.upos == "ADV" || is_neg(xs[j]))) {
-    j += 1;
-  }
-  return j < len(xs) && (xs[j].tag.upos == "AUX" || xs[j].tag.upos == "VERB");
-}
-
-// Sets the predicate of the clause on top, and hangs from it what waits for it.
-def set_pred(inout cs: List<Clause>, inout t: Links, p: Int, subj_rel: String) {
-  let top = len(cs) - 1;
-  cs[top].pred = p;
-  if (cs[top].subj >= 0) {
-    attach(inout t, cs[top].subj, p, subj_rel);
-  } else if (cs[top].relpron >= 0) {
-    attach(inout t, cs[top].relpron, p, subj_rel);
-  }
-  for m in 0 .. len(cs[top].waiting) {
-    attach(inout t, cs[top].waiting[m], p, cs[top].waiting_rel[m]);
-  }
-  cs[top].waiting = [];
-  cs[top].waiting_rel = [];
-  if (cs[top].parent >= 0) {
-    attach(inout t, p, cs[top].parent, cs[top].prel);
-  }
-}
-
-// Leaves the clause on top; its predicate, when it has none, is its subject.
-def close_clause(inout cs: List<Clause>, inout t: Links) {
-  let top = len(cs) - 1;
-  if (top <= 0) {
-    return;
-  }
-  if (cs[top].pred < 0 && cs[top].subj >= 0 && cs[top].parent >= 0) {
-    attach(inout t, cs[top].subj, cs[top].parent, "dep");
-  }
-  pop(cs);
-}
-
-def wait(inout c: Clause, k: Int, rel: String) {
-  c.waiting.append(k);
-  c.waiting_rel.append(rel);
-}
-
-// Whether the phrase that begins at k is an item of a list: after it, more items and then "and", "or" or "but", or one of
-// them at once.
-def list_ahead(xs: List<Item>, k: Int) -> Bool {
-  var j = k;
-  var items = 0;
-  while (j < len(xs) && items < 64) {
-    while (j < len(xs) && (starts_np(xs[j]) || xs[j].tag.upos == "ADV" || (xs[j].tag.upos == "PART" && xs[j].low == "'s"))) {
-      j += 1;
-    }
-    if (j >= len(xs)) {
-      return false;
-    }
-    if (xs[j].tag.upos == "CCONJ") {
-      return true;
-    }
-    if (xs[j].form == "," && j + 1 < len(xs) && xs[j + 1].tag.upos == "CCONJ") {
-      return true;
-    }
-    if (xs[j].form != "," || j + 1 >= len(xs) || !starts_np(xs[j + 1])) {
-      return false;
-    }
-    j += 1;
-    items += 1;
-  }
-  return false;
-}
-
-// A noun phrase read in the clause on top: as what it stands.
-def place_np(xs: List<Item>, inout cs: List<Clause>, inout t: Links, h: Int, det_first: Bool, listed: Bool) {
-  let top = len(cs) - 1;
-  if (cs[top].prep >= 0) {
-    let p = cs[top].prep;
-    attach(inout t, p, h, "case");
-    let w = xs[p].low;
-    cs[top].prep = -1;
-    let last = cs[top].last_np;
-    let pred = cs[top].pred;
-    if ((w == "of" || w == "such" || w == "including" || w == "like") && last >= 0) {
-      var to = last;
-      if (w != "of" && cs[top].comma && t.heads[last] >= 0 && t.rels[last] == "nmod" && xs[t.heads[last]].tag.upos == "NOUN") {
-        to = t.heads[last];
-      }
-      attach(inout t, h, to, "nmod");
-    } else if (pred >= 0) {
-      let pu = xs[pred].tag.upos;
-      if ((pu == "NOUN" || pu == "PROPN" || pu == "PRON" || pu == "NUM") && last >= 0) {
-        attach(inout t, h, last, "nmod");
-      } else {
-        attach(inout t, h, pred, "obl");
-      }
-    } else if (cs[top].cop >= 0) {
-      // "X is in Paris": the phrase is the predicate
-      attach(inout t, cs[top].cop, h, "cop");
-      set_pred(inout cs, inout t, h, "nsubj");
-    } else if (last >= 0 && !cs[top].comma) {
-      attach(inout t, h, last, "nmod");
-    } else {
-      wait(inout cs[top], h, "obl");
-    }
-    cs[top].last_np = h;
-    cs[top].comma = false;
-    return;
-  }
-  if (cs[top].cc >= 0) {
-    let first = cs[top].list_head;
-    attach(inout t, cs[top].cc, h, "cc");
-    attach(inout t, h, first, "conj");
-    cs[top].cc = -1;
-    cs[top].last_np = h;
-    cs[top].comma = false;
-    return;
-  }
-  if (cs[top].pred < 0 && cs[top].cop >= 0) {
-    // the predicate of a copula
-    let c = cs[top].cop;
-    attach(inout t, c, h, "cop");
-    set_pred(inout cs, inout t, h, "nsubj");
-    cs[top].last_np = h;
-    cs[top].comma = false;
-    return;
-  }
-  if (cs[top].pred < 0) {
-    if (cs[top].subj < 0) {
-      cs[top].subj = h;
-    } else if (cs[top].comma && cs[top].last_np >= 0) {
-      if (!listed && (det_first || (xs[h].tag.upos == "PROPN" && xs[cs[top].last_np].tag.upos == "PROPN"))) {
-        attach(inout t, h, cs[top].last_np, "appos");
-      } else {
-        let first = stand(t, cs[top].last_np);
-        attach(inout t, h, first, "conj");
-      }
-    } else {
-      // a second phrase before the verb: the first one was fronted ("In 1990 the city ...")
-      let fronted = cs[top].subj;
-      wait(inout cs[top], fronted, "obl");
-      cs[top].subj = h;
-    }
-    cs[top].last_np = h;
-    cs[top].comma = false;
-    return;
-  }
-  // after the predicate
-  if (cs[top].comma && cs[top].last_np >= 0) {
-    if (!listed && (det_first || (xs[h].tag.upos == "PROPN" && xs[cs[top].last_np].tag.upos == "PROPN"))) {
-      attach(inout t, h, cs[top].last_np, "appos");
-    } else {
-      let first = stand(t, cs[top].last_np);
-      attach(inout t, h, first, "conj");
-    }
-  } else if (cs[top].obj < 0 && cs[top].cop < 0 && (xs[cs[top].pred].tag.upos == "VERB" || xs[cs[top].pred].tag.upos == "AUX") &&
-             !cs[top].passive) {
-    attach(inout t, h, cs[top].pred, "obj");
-    cs[top].obj = h;
-  } else {
-    attach(inout t, h, cs[top].pred, "dep");
-  }
-  cs[top].last_np = h;
-  cs[top].comma = false;
-}
-
-// The dependency tree of a sentence's words.
-def build(xs: List<Item>) -> Links {
-  let n = len(xs);
-  var heads: List<Int> = [];
-  var rels: List<String> = [];
-  for k in 0 .. n {
-    heads.append(-1);
-    rels.append("");
-  }
-  var t = Links(heads, rels);
-  var cs: List<Clause> = [new_clause(-1, "root")];
-  var opened: List<Int> = [];  // for each open parenthesis, how many clauses there were before it
-  var k = 0;
-  while (k < n) {
-    let x = xs[k];
-    let u = x.tag.upos;
-    let top = len(cs) - 1;
-    // a noun phrase
-    match (phrase(xs, k, inout t)) {
-      Some(p) => {
-        // a possessive: "France 's capital"
-        if (p.end < n && xs[p.end].tag.upos == "PART" && xs[p.end].low == "'s" && p.end + 1 < n) {
-          match (phrase(xs, p.end + 1, inout t)) {
-            Some(q) => {
-              attach(inout t, p.end, p.head, "case");
-              attach(inout t, p.head, q.head, "nmod:poss");
-              place_np(xs, inout cs, inout t, q.head, xs[q.start].tag.upos == "DET", list_ahead(xs, p.start));
-              k = q.end;
-              continue;
-            }
-            None => {}
-          }
-        }
-        place_np(xs, inout cs, inout t, p.head, xs[p.start].tag.upos == "DET" || xs[p.start].tag.xpos == "PRP$", list_ahead(xs, p.start));
-        k = p.end;
-        continue;
-      }
-      None => {}
-    }
-    if (u == "ADP") {
-      cs[top].prep = k;
-      if (x.low == "such" && k + 1 < n && xs[k + 1].low == "as") {
-        attach(inout t, k + 1, k, "fixed");
-        k += 2;
-        continue;
-      }
-      k += 1;
-      continue;
-    }
-    if (u == "CCONJ") {
-      // a clause joined to the last one, when a noun phrase and a verb follow or a verb follows; else the next item of a list
-      var j = k + 1;
-      while (j < n && (starts_np(xs[j]) || xs[j].tag.upos == "ADV")) {
-        j += 1;
-      }
-      let clause_follows = cs[top].pred >= 0 && verb_group_at(xs, j);
-      if (clause_follows) {
-        let p = cs[top].pred;
-        while (len(cs) > 1 && cs[len(cs) - 1].pred >= 0 && cs[len(cs) - 1].parent >= 0 && cs[len(cs) - 1].prel != "conj") {
-          close_clause(inout cs, inout t);
-        }
-        let q = cs[len(cs) - 1].pred;
-        var c = new_clause(match (q >= 0) { true => q, false => p, }, "conj");
-        wait(inout c, k, "cc");
-        cs.append(c);
-      } else if (cs[top].last_np >= 0) {
-        cs[top].cc = k;
-        cs[top].list_head = stand(t, cs[top].last_np);
-      }
-      k += 1;
-      continue;
-    }
-    if (u == "SCONJ" || (u == "ADV" && x.tag.xpos == "WRB")) {
-      let p = cs[top].pred;
-      var c = new_clause(p, match (u == "SCONJ" && x.low == "that") { true => "ccomp", false => "advcl", });
-      wait(inout c, k, match (u == "SCONJ") { true => "mark", false => "advmod", });
-      cs.append(c);
-      k += 1;
-      continue;
-    }
-    if (u == "PRON" && contains_text(x.tag.feats, "PronType=Rel")) {
-      var c = new_clause(cs[top].last_np, "acl:relcl");
-      c.relpron = k;
-      cs.append(c);
-      k += 1;
-      continue;
-    }
-    if (u == "PART" && x.low == "to") {
-      // an infinitive: a clause of its own, which hangs from the predicate or the last noun phrase
-      let p = cs[top].pred;
-      var c = new_clause(match (p >= 0) { true => p, false => cs[top].last_np, }, "xcomp");
-      wait(inout c, k, "mark");
-      cs.append(c);
-      k += 1;
-      continue;
-    }
-    if (u == "AUX" || u == "VERB" || u == "ADV" || u == "PART") {
-      // a verb group
-      var j = k;
-      var auxes: List<Int> = [];
-      var main = -1;
-      while (j < n) {
-        let v = xs[j];
-        if (v.tag.upos == "AUX") {
-          auxes.append(j);
-          j += 1;
-        } else if (v.tag.upos == "ADV" || is_neg(v)) {
-          auxes.append(j);
-          j += 1;
-        } else if (v.tag.upos == "VERB") {
-          main = j;
-          j += 1;
-          break;
-        } else {
-          break;
-        }
-      }
-      // a participle right after a noun phrase, in a clause with a predicate or before one that follows: it hangs from the noun
-      let lone = len(auxes) == 0 && main >= 0;
-      if (lone && cs[top].last_np >= 0 && cs[top].last_np == k - 1 && (xs[main].tag.xpos == "VBN" || xs[main].tag.xpos == "VBG") &&
-          (cs[top].pred >= 0 || verb_group_at(xs, j) || has_later_verb(xs, j))) {
-        var c = new_clause(cs[top].last_np, "acl");
-        cs.append(c);
-        set_pred(inout cs, inout t, main, "nsubj");
-        cs[len(cs) - 1].passive = xs[main].tag.xpos == "VBN";
-        k = j;
-        continue;
-      }
-      if (j == k) {
-        k += 1;
-        continue;
-      }
-      if (main < 0 && !has_aux(xs, auxes)) {
-        // adverbs only: they hang from the predicate; a negation after it, after a comma or a conjunction ("but not
-        // always"), from the word before
-        for a in auxes {
-          if (cs[top].pred >= 0 && a > cs[top].pred && is_neg(xs[a]) && k > 0 && (xs[k - 1].tag.upos == "CCONJ" || xs[k - 1].form == ",")) {
-            attach(inout t, a, k - 1, "advmod");
-          } else if (cs[top].pred >= 0) {
-            attach(inout t, a, cs[top].pred, "advmod");
-          } else {
-            wait(inout cs[top], a, "advmod");
-          }
-        }
-        k = j;
-        continue;
-      }
-      // a clause with a predicate already: the group begins another
-      if (cs[top].pred >= 0) {
-        // back to a clause that waits for its predicate
-        var back = len(cs) - 1;
-        while (back > 0 && cs[back].pred >= 0) {
-          back -= 1;
-        }
-        if (cs[back].pred < 0 && back < len(cs) - 1 && cs[back].subj >= 0) {
-          while (len(cs) - 1 > back) {
-            close_clause(inout cs, inout t);
-          }
-        } else {
-          let p = cs[top].pred;
-          let first_adj = adjective_after(xs, t, cs[top].cop, p);
-          if (cs[top].obj >= 0 && cs[top].obj == k - 1) {
-            // "said the dog barked": the object was the subject of a clause
-            let o = cs[top].obj;
-            cs[top].obj = -1;
-            var c = new_clause(p, "ccomp");
-            c.subj = o;
-            cs.append(c);
-          } else if (first_adj >= 0 && p == k - 1) {
-            // "scientists are hopeful green energy jobs will be included": the adjective after the copula is the
-            // predicate, and the noun phrase after it the subject of a clause
-            t.heads[first_adj] = t.heads[p];
-            t.rels[first_adj] = t.rels[p];
-            for q in 0 .. len(xs) {
-              if (t.heads[q] == p && q < first_adj) {
-                t.heads[q] = first_adj;
-              }
-            }
-            t.heads[p] = -1;
-            t.rels[p] = "";
-            cs[top].pred = first_adj;
-            cs[top].last_np = -1;
-            var c = new_clause(first_adj, "ccomp");
-            c.subj = p;
-            cs.append(c);
-          } else {
-            var c = new_clause(p, "conj");
-            cs.append(c);
-          }
-        }
-      }
-      let top2 = len(cs) - 1;
-      // the group's parts
-      var be_last = -1;
-      for a in auxes {
-        if (is_be(xs[a])) {
-          be_last = a;
-        }
-      }
-      if (main >= 0) {
-        let passive = be_last >= 0 && xs[main].tag.xpos == "VBN";
-        cs[top2].passive = passive;
-        for a in auxes {
-          let v = xs[a];
-          var r = "advmod";
-          if (v.tag.upos == "AUX") {
-            r = match (passive && is_be(v) && a == be_last) { true => "aux:pass", false => "aux", };
-          }
-          wait(inout cs[top2], a, r);
-        }
-        set_pred(inout cs, inout t, main, match (passive) { true => "nsubj:pass", false => "nsubj", });
-      } else if (be_last >= 0) {
-        // a copula: its predicate is what follows
-        for a in auxes {
-          if (a != be_last) {
-            wait(inout cs[top2], a, match (xs[a].tag.upos == "AUX") { true => "aux", false => "advmod", });
-          }
-        }
-        cs[top2].cop = be_last;
-      } else {
-        // "has", "do", a modal alone: the last auxiliary is the verb
-        let last = auxes[len(auxes) - 1];
-        var real = last;
-        for a in auxes {
-          if (xs[a].tag.upos == "AUX") {
-            real = a;
-          }
-        }
-        for a in auxes {
-          if (a != real) {
-            wait(inout cs[top2], a, match (xs[a].tag.upos == "AUX") { true => "aux", false => "advmod", });
-          }
-        }
-        set_pred(inout cs, inout t, real, "nsubj");
-      }
-      k = j;
-      continue;
-    }
-    if (u == "PUNCT") {
-      let f = x.form;
-      if (f == ",") {
-        // the end of a clause inside another that has no predicate yet ("Einstein, who was born in Ulm, was ...")
-        if (len(cs) > 1 && cs[top].pred >= 0 && cs[len(cs) - 2].pred < 0) {
-          close_clause(inout cs, inout t);
-        }
-        cs[len(cs) - 1].comma = true;
-      } else if (f == "(" || f == "[") {
-        opened.append(len(cs));
-        let at = match (cs[top].last_np >= 0) { true => cs[top].last_np, false => cs[top].pred, };
-        var c = new_clause(at, "parataxis");
-        cs.append(c);
-      } else if (f == ")" || f == "]") {
-        if (len(opened) > 0) {
-          let keep = opened[len(opened) - 1];
-          pop(opened);
-          while (len(cs) > keep) {
-            let inner = len(cs) - 1;
-            if (cs[inner].pred < 0 && cs[inner].subj >= 0 && cs[inner].parent >= 0) {
-              attach(inout t, cs[inner].subj, cs[inner].parent, "appos");
-            }
-            pop(cs);
-          }
-        }
-      } else if (f == ";" || f == ":" || mark_code(f) == 148 || mark_code(f) == 147 || f == "--") {
-        while (len(cs) > 1) {
-          close_clause(inout cs, inout t);
-        }
-        opened = [];
-        if (cs[0].pred >= 0 || cs[0].subj >= 0) {
-          let root_word = match (cs[0].pred >= 0) { true => cs[0].pred, false => cs[0].subj, };
-          if (cs[0].pred < 0) {
-            cs[0].pred = root_word;
-          }
-          cs.append(new_clause(root_word, "parataxis"));
-        }
-      }
-      k += 1;
-      continue;
-    }
-    k += 1;
-  }
-  while (len(cs) > 1) {
-    close_clause(inout cs, inout t);
-  }
-  return t;
-}
-
-def has_aux(xs: List<Item>, ks: List<Int>) -> Bool {
-  for a in ks {
-    if (xs[a].tag.upos == "AUX") {
-      return true;
-    }
-  }
-  return false;
-}
-
-// Whether a verb group follows later in the clause, before its end.
-def has_later_verb(xs: List<Item>, from: Int) -> Bool {
-  var j = from;
-  while (j < len(xs)) {
-    let u = xs[j].tag.upos;
-    if (u == "AUX" || u == "VERB") {
-      return true;
-    }
-    if (u == "PUNCT" && xs[j].form != "," || u == "SCONJ" || u == "CCONJ" || contains_text(xs[j].tag.feats, "PronType=Rel")) {
-      return false;
-    }
-    j += 1;
-  }
-  return false;
-}
-
-// Nouns that count, measure or sort what follows their "of": "a number of animals", "a type of arm brace". The noun after
-// "of" is what the phrase names; these hang from it, as a determiner does.
-def is_measure(lemma: String) -> Bool {
-  let ws = ["number", "variety", "range", "amount", "kind", "type", "sort", "form", "set", "group", "lot", "lots", "couple",
-            "majority", "minority", "plenty", "host", "series", "array", "multitude", "handful", "dozen", "hundred",
-            "thousand", "million", "billion", "bunch", "pair", "deal", "bit", "mix", "percentage", "proportion",
-            "quantity", "piece", "flood", "wealth", "abundance", "diversity", "assortment", "spectrum", "class", "category",
-            "genus", "family", "species", "style", "breed", "strain", "brand", "version", "means", "way"];
-  for w in ws {
-    if (lemma == w) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// Each measure noun with a noun after its "of" gives its place in the tree to that noun.
-def measures(xs: List<Item>, inout t: Links) {
-  for q in 0 .. len(xs) {
-    let h0 = t.heads[q];
-    if (h0 < 0 || h0 >= q || t.rels[q] != "nmod" || xs[h0].tag.upos != "NOUN" || !is_measure(xs[h0].tag.lemma)) {
-      continue;
-    }
-    var of = false;
-    for c in 0 .. q {
-      if (t.heads[c] == q && t.rels[c] == "case" && xs[c].low == "of") {
-        of = true;
-      }
-    }
-    if (!of || (xs[q].tag.upos != "NOUN" && xs[q].tag.upos != "PROPN")) {
-      continue;
-    }
-    t.heads[q] = t.heads[h0];
-    t.rels[q] = t.rels[h0];
-    for c in 0 .. len(xs) {
-      if (c != q && t.heads[c] == h0) {
-        let r = t.rels[c];
-        let stays = c < h0 && (r == "det" || r == "amod" || r == "nummod" || r == "compound" || r == "nmod:poss" || r == "advmod");
-        if (!stays) {
-          t.heads[c] = q;
-        }
-      }
-    }
-    t.heads[h0] = q;
-    t.rels[h0] = "det";
-  }
-}
-
-// The sentences of a text as std:grammar gives them, read by these definitions.
-def english(text: String, lex: Lex) -> List<Sentence> {
-  let ts = tokens(text, lex);
-  var out: List<Sentence> = [];
-  var begin = 0;
-  for e in sentence_ends(ts) {
-    if (e <= begin) {
-      continue;
-    }
-    var xs = items_of(ts, begin, e, lex);
-    tag_words(inout xs, lex);
-    var t = build(xs);
-    measures(xs, inout t);
-    // the root: the first word that hangs from nothing and is no mark; the others that hang from nothing hang from it
-    var root = -1;
-    for k in 0 .. len(xs) {
-      if (t.heads[k] < 0 && xs[k].tag.upos != "PUNCT" && root < 0) {
-        root = k;
-      }
-    }
-    var words: List<Word> = [];
-    for k in 0 .. len(xs) {
-      let x = xs[k];
-      var h = t.heads[k];
-      var r = t.rels[k];
-      if (k == root) {
-        h = -1;
-        r = "root";
-      } else if (h < 0) {
-        h = match (root >= 0) { true => root, false => -1, };
-        r = match (x.tag.upos == "PUNCT") { true => "punct", false => "dep", };
-      }
-      // an auxiliary that is no auxiliary of another verb ("Berlin has two airports") is the verb
-      let upos = match (x.tag.upos == "AUX" && r != "aux" && r != "aux:pass" && r != "cop") { true => "VERB", false => x.tag.upos, };
-      words.append(Word(x.form, x.tag.lemma, upos, x.tag.xpos, x.tag.feats, h + 1, r, x.start, x.end, -1));
-    }
-    out.append(Sentence(ts[begin].start, ts[e - 1].end, words));
-    begin = e;
-  }
-  return out;
+  return v;
 }
