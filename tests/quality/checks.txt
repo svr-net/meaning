@@ -107,6 +107,87 @@ EADIS will use a virtual work environment.
 $ facts
 + EADIS will use virtual work environment
 
+== list-with-etc
+Dairy products such as butter, cheese, etc. are sold in shops.
+$ facts
++ dairy product such as butter
++ dairy product such as cheese
+
+== sorts-of-the-nearest-plural
+Farmers combine wheat with other cereals such as barley and rye.
+$ facts
++ cereal such as barley
++ cereal such as rye
+- wheat such as
+
+== list-of-another-name
+Metals, including copper, zinc and even gold, conduct heat.
+$ facts
++ metal include copper
++ metal include zinc
++ metal include gold
++ metal conduct heat
+
+== name-with-of
+The Journal of Medical Ethics publishes articles. The Bay of Bengal borders India.
+$ facts
++ Journal of Medical Ethics publish article
++ Bay of Bengal border India
+- Bay border
+
+== lifetime-in-brackets
+Francisco Goya (1746-1828) painted portraits.
+$ facts
++ Francisco Goya be born 1746
++ Francisco Goya die 1828
+
+== numbered-list
+The nurse checks for (1) fever, (2) pain, and (3) swelling.
+$ facts
++ nurse check for fever
++ nurse check for pain
++ nurse check for swelling
+
+== sciences
+Statistics uses mathematics.
+$ facts
++ statistics use mathematics
+
+== what-is-done-to-what-the-clause-is-about
+Built in 1889, the Eiffel Tower attracts tourists.
+$ facts
++ Eiffel Tower be built in 1889
++ Eiffel Tower attract tourist
+
+== verb-after-a-preposition
+Goat milk is used for making cheese. Adams joined Google after leaving Yale. Shackleton died before reaching Rome.
+$ facts
++ goat milk be used for make cheese
++ Adams leave Yale
++ Shackleton die before reach Rome
+- Shackleton reach
+
+== helps
+Exercise helps prevent heart disease.
+$ facts
++ exercise help prevent heart disease
+
+== noun-after-to
+Torah is compared to water.
+$ facts
++ Torah be compared to water
+
+== how-many
+The angle is 25 degrees.
+$ facts
++ angle be degree 25
+
+== participle-between
+A program created by engineers solves puzzles.
+$ facts
++ program be created by engineer
++ program solve puzzle
+
 # ---- derived: what follows through the spheres of kinds
 == kind-derived
 Poodles are dogs. Dogs are mammals. Mammals are animals.

@@ -66,12 +66,19 @@ def amended(dict: String) -> Result<String, String> {
   s = try written_in(s, "\n<S-WORDS>.v:", "\n<S-WORDS>.n:", "]0.1;", "]0.4;", 1);
   s = try written(s, "  & {O+ or <b-minus>} & <mv-coord>;\n\n% Add a minuscule cost",
                   "  & {O+ or <b-minus>} & <mv-coord> & [()]0.3;\n\n% Add a minuscule cost", 1);
+  // A noun may stand without its determiner: "data collection produces maps", "used for tennis elbow"
+  s = try written(s, "<no-det-null>: [()]headline;", "<no-det-null>: [()]2.0;", 1);
   // A list is as long as it is: the object of a preposition may be a list that ends far to its right
   s = try written(s, "UNLIMITED-CONNECTORS:\n      S+ & O+ &", "UNLIMITED-CONNECTORS:\n      S+ & O+ & J+ &", 1);
   // A noun after a comma is one of a list before it is another name of the noun before it
   for x in ["x", "s", "p", "u"] {
     s = try written_in(s, "<post-nominal-" + x + ">:\n", "\n\n", "]0.1;", "]0.5;", 1);
   }
+  // "and even" and "or rather" join what follows a preposition as they do what follows a verb: "such as fever, and even a cold"
+  s = try written(s, "  or (({Xd-} & hSJl- & EB+ & hSJr+ & {Xc+}) & O-);", "  or (({Xd-} & hSJl- & EB+ & hSJr+ & {Xc+}) & (O- or Jl- or Ju-));", 2);
+  // "etc." ends a list as its last word: "cigarette butts, paper towels, etc. should be thrown away"
+  s = try written(s, "etc etc.: {Xi-} & Xd- & Xc+ & (MX- or MVa-);",
+                  "etc etc.: ({Xi-} & Xd- & Xc+ & (MX- or MVa-)) or ({Xi-} & {Xd-} & hSJl- & {Xc+} & (Jl- or Ju- or Op- or SIp- or Wa- or dSJl+ or (Spx+ & <CLAUSE>)));", 1);
   // Two nouns with a comma between and no "and" after are rather two names of one thing than a list: "sepsis, a response"
   s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "or [hSJl- & J- & hSJr+]0.5", "or [hSJl- & J- & hSJr+]2.0", 1);
   // "such as" and "including" say what sorts a noun has: they hang from a noun (by Mz, not Mp: the list that follows is of
@@ -84,11 +91,16 @@ def amended(dict: String) -> Result<String, String> {
   for x in ["s", "p", "u"] {
     s = try written_in(s, "<noun-and-" + x + ">:", ";", " & dSJ", " & {[MX" + match (x == "u") { true => "s", false => x, } + "+]0.1} & dSJ", 2);
   }
+  for x in ["p", "u"] {
+    s = try written_in(s, "<noun-and-p,u>:", ";", " & dSJl" + x + "+", " & {[MXs+]0.1} & dSJl" + x + "+", 1);
+    s = try written_in(s, "<noun-and-p,u>:", ";", " & dSJr" + x + "-", " & {[MXs+]0.1} & dSJr" + x + "-", 1);
+  }
   // Between commas "or" gives another name: "CMYK, or 4-color printing, is used"
   s = try written_in(s, "<noun-conj-dep-s>:", "<noun-conj-head>:", " & {[[Xc+]]})", " & {[[Xc+]] or [Xc+]0.3})", 6);
   // A heading's noun has what follows it as any other: "Tropical areas including India and Burma."
   s = try written(s, "({Dmc-} & Wa-)", "({Dmc-} & <noun-rel-p> & Wa-)", 1);
   s = try written(s, "({Dmu-} & Wa-)", "({Dmu-} & <noun-rel-s> & Wa-)", 2);
+  s = try written(s, "    ({Dm-} & Wa-)\n", "    ({Dm-} & (Wa- or [<noun-rel-p> & Wa-]0.4))\n", 1);
   s = try written(s, "({Ds-} & [Wa-]0.02 & {Mf+})", "({Ds-} & <noun-rel-s> & [Wa-]0.02)", 1);
   // "Various other islands" are counted as "most other islands" are
   s = try written(s, "\nmost_other: ", "\nmost_other various_other numerous_other certain_other countless_other: ", 1);
@@ -96,6 +108,17 @@ def amended(dict: String) -> Result<String, String> {
   s = try written(s, "[GN-]2.1", "[GN-]0.5", 1);
   // A proper name may have "the": "the Bakken"
   s = try written_in(s, "<entity-singular>:\n", "<CAPITALIZED-WORDS>:", "or [{@A-} & {D-}] or", "or [{@A-} & {D-}]0.3 or", 1);
+  // "of" between two proper names makes them one, "Bay of Bengal", and hangs from the last word of the first: "Journal of
+  // Medical Ethics" is no "Journal Ethics"
+  for x in ["  ({NM+} & ({G-} &", "  ({NM+} & {G-} &"] {
+    s = try written(s, x + " {[MG+]} &\n    (({DG- or", x + "\n    (({[MG+]-0.1} & {DG- or", 1);
+  }
+  s = try written(s, "  ({G-} & {[MG+]} & (({DG- or", "  ({G-} & (({[MG+]-0.1} & {DG- or", 1);
+  s = try written(s, "({[[@MX+]]} & [AN+]) or G+", "({[MG+]-0.1} & {[[@MX+]]} & [AN+]) or G+", 1);
+  // What is done to a thing may end in "of": "wastes should be disposed of in the garbage"
+  s = try written(s, "  or ((OFj- or Mp-) & B-)\n", "  or ((OFj- or Mp-) & B-)\n  or [OFj-]1.5\n", 1);
+  // "to" before a word that is a noun and a verb, with no object after it, is before the noun: "Torah is compared to water"
+  s = try written(s, "    or [{Xd- & Xc+} & MVi-]0.9\n", "    or [{Xd- & Xc+} & MVi-]1.1\n", 1);
   // The noun an activity names stands before a noun as any other does: "imaging spaces"
   s = try written_in(s, "<verb-ge-d>:", "<verb-pg,ge>:", "[[AN+]]", "[AN+]0.5", 1);
   // A day or a year says when something was done, before it says anything of the name between: "born in Warsaw in 1867"
@@ -106,13 +129,10 @@ def amended(dict: String) -> Result<String, String> {
   }
   // A year stands after the comma of a date; the comma is no verb there: "April 23, 1813"
   s = try written(s, "  or ((Xd- & TY- & Xc+) or TY-)", "  or ((Xd- & TY- & {Xc+}) or TY-)", 1);
-  // What follows a participle after a noun hangs from the participle, and the noun: "a program created by them"
-  s = try written(s, "  or [Mp-]0.4 or MVp- or [Mp- & MVp-]-0.61\n  or ({EA-} & Pp-)\n  or (Xc+ & {Xd-} & dCOw+)",
-                  "  or [Mp-]0.4 or MVp- or [Mp- & MVp-]-0.61 or [MVp- & Mp-]-0.7\n  or ({EA-} & Pp-)\n  or (Xc+ & {Xd-} & dCOw+)", 1);
   // A question that begins with a name has a comma after the name: "Scientists are hopeful" is none
   s = try written(s, "(Xc+ or [()]1.2) & (Qd+ or Wq+)", "(Xc+ or [()]3.2) & (Qd+ or Wq+)", 1);
   // A comma before "and" opens a clause before it joins another verb: "It is a game, and prices rise and fall"
-  s = try written_in(s, "\n<verb-conjunction>:", "\nand.j-v or.j-v:", "(({Xd-} & hVJl", "(({[Xd-]1.6} & hVJl", 5);
+  s = try written_in(s, "\n<verb-conjunction>:", "\nand.j-v or.j-v:", "(({Xd-} & hVJl", "(({[Xd-]1.5} & hVJl", 5);
   // "Hopeful they will come", as "happy they came"
   s = try written(s, "doubtful.a grateful.a mad.a mistaken.a hopeful.a:", "doubtful.a grateful.a mad.a mistaken.a:", 1);
   s = try written(s, "unlucky.a happy.a sad.a\n", "unlucky.a happy.a hopeful.a sad.a\n", 1);
@@ -124,17 +144,64 @@ def amended(dict: String) -> Result<String, String> {
 def amended_words(name: String, words: String) -> String {
   var out: List<String> = [];
   for w in split(words, "\n") {
-    if (w != "including.v" && w != "including.g") {
+    if (w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
       out.append(w);
     }
   }
   if (name == "words.n.1-const") {
     out.append("bovine.n\ncanine.n\nfeline.n");
   }
+  if (name == "words.n.3-const") {
+    out.append("bioinformatics.n-u\nbroadband.n-u\ndynamics.n-u\nhealthcare.n-u\nlogistics.n-u\nmechanics.n-u\nstatistics.n-u");
+  }
+  if (name == "words.n.3-vowel") {
+    out.append("acoustics.n-u");
+  }
   if (name == "words.n.1-vowel") {
     out.append("avian.n\nequine.n");
   }
   return join(out, "\n");
+}
+
+// The plurals of the nouns the dictionary lists that it knows as verbs alone: "plants, soils and livestock".
+def plurals(files: Map<String, String>, language: String) -> String {
+  var nouns: List<String> = [];
+  var kinds: Map<String, Bool> = map();
+  for f in keys(files) {
+    if (!starts_with(f, language + "/words/")) {
+      continue;
+    }
+    for w in split(replace(files[f], "\n", " "), " ") {
+      match (find_text(w, ".")) {
+        Some(i) if i + 1 < len(w) => {
+          let base = slice(w, 0, i);
+          let noun = slice(w, i + 1, i + 2) == "n";
+          if (noun) {
+            nouns.append(base);
+          }
+          kinds[base] = noun || match (get(kinds, base)) { Some(k) => k, None => false, };
+        }
+        _ => {}
+      }
+    }
+  }
+  var out: List<String> = [];
+  for n in nouns {
+    if (n == lower(n) && match (get(kinds, n + "s")) { Some(k) => !k, None => false, }) {
+      kinds[n + "s"] = true;
+      out.append(n + "s.n");
+    }
+  }
+  return join(out, "\n");
+}
+
+// The forms of words the dictionary does not list: one in -is names one thing ("sepsis"), and one of two words that ends in
+// -ing says what a thing is like ("life-altering").
+def amended_forms(forms: String) -> Result<String, String> {
+  var s = forms;
+  s = try written(s, "<LATIN-ADJ-P-NOUN-WORDS>: ", "<MC-NOUN-WORDS>: /^\\w.+is$/\n<LATIN-ADJ-P-NOUN-WORDS>: ", 1);
+  s = try written(s, "<ING-WORDS>: ", "<ADJ-WORDS>: /^\\w+-\\w+ing$/\n<ING-WORDS>: ", 1);
+  return Ok(s);
 }
 
 def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
@@ -151,9 +218,12 @@ def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
     }
   }
   files[language + "/4.0.dict"] = try amended(files[language + "/4.0.dict"]);
+  files[language + "/4.0.regex"] = try amended_forms(files[language + "/4.0.regex"]);
   for name in try list_dir(root + "/" + language + "/words") {
     files[language + "/words/" + name] = amended_words(name, try whole(root + "/" + language + "/words/" + name));
   }
+  let plural = plurals(files, language);
+  files[language + "/4.0.dict"] = files[language + "/4.0.dict"] + "\n" + plural + ":\n  [<generic-plural-id>]0.5;\n";
   let links = try links_compile(files, language);
   try links_load(language, links);
   try links_space(language);
