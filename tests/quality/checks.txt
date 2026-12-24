@@ -456,6 +456,37 @@ $ facts
 + company owe to Kromko
 - drinking water to Kromko
 
+== clause-without-subject
+The village fights drought by creating artificial glaciers. After forcing the army from the north, the separatists seized Timbuktu.
+$ facts
++ village create artificial glacier
++ separatist force army
+
+== without-denies
+The vaccine prevents disease without causing inflammation.
+$ facts
++ vaccine not cause inflammation
+- vaccine cause inflammation
+
+== no-longer
+The company no longer sells cars. Dogs are no longer wolves.
+$ facts
++ company not sell car
++ dog not be wolf
+
+== none-and-no
+None of the farmers sell cars. No village sells ships.
+$ facts
++ farmer not sell car
++ village not sell ship
+
+== not-but
+A whale is not a fish but a mammal.
+$ facts
++ whale not be fish
++ whale be mammal
+- whale be fish
+
 # ---- derived: what follows through the spheres of kinds
 == kind-derived
 Poodles are dogs. Dogs are mammals. Mammals are animals.

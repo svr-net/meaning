@@ -1004,13 +1004,26 @@ def Sent.is_nor(t: Sent, i: Int, deep: Int) -> Bool {
   return false;
 }
 
-// Whether a word is denied: linked to "not", "never" or their like, or an item of a list "nor" joins.
+// Whether the word at `i` denies: "not", "never" and their like, or "longer", "means" and "way" that end "no longer", "by no
+// means" and "in no way".
+def Sent.says_not(t: Sent, i: Int) -> Bool {
+  let w = lower(t.form(i));
+  return is_not(w) || (i > 0 && list.contains(["longer", "means", "way"], w) && lower(t.form(i - 1)) == "no");
+}
+
+// Whether what joins a list is "but" after a "not": "not a fish but a mammal" denies the first.
+def Sent.is_not_but(t: Sent, i: Int) -> Bool {
+  return list.any(t.lefts[i], fn(l: Int) => t.up[l] == "EB" && starts_with(t.sub[l], "y") && t.says_not(t.s.links[l].left));
+}
+
+// Whether a word is denied: linked to "not", "never" or their like, or an item of a list "nor" joins, or what stands between
+// "not" and "but".
 def Sent.denied(t: Sent, i: Int) -> Bool {
   if (is_not(lower(t.form(i)))) {
     return true;
   }
   for l in t.rights[i] {
-    if (list.contains(["SJ", "VJ", "AJ"], t.up[l]) && starts_with(t.sub[l], "l") && t.is_nor(t.s.links[l].right, 0)) {
+    if (list.contains(["SJ", "VJ", "AJ"], t.up[l]) && starts_with(t.sub[l], "l") && (t.is_nor(t.s.links[l].right, 0) || t.is_not_but(t.s.links[l].right))) {
       return true;
     }
   }
@@ -1019,13 +1032,13 @@ def Sent.denied(t: Sent, i: Int) -> Bool {
     if (list.contains(["SJ", "VJ", "AJ"], u) && starts_with(t.sub[l], "r") && t.is_nor(t.s.links[l].left, 0)) {
       return true;
     }
-    if ((u == "E" || u == "EB" || u == "N" || u == "D") && is_not(lower(t.form(t.s.links[l].left)))) {
+    if ((u == "E" || u == "EB" || u == "N" || u == "D") && t.says_not(t.s.links[l].left)) {
       return true;
     }
   }
   for l in t.rights[i] {
     let u = t.up[l];
-    if ((u == "EB" || u == "N") && is_not(lower(t.form(t.s.links[l].right)))) {
+    if ((u == "EB" || u == "N") && t.says_not(t.s.links[l].right)) {
       return true;
     }
   }
@@ -1570,6 +1583,65 @@ def Sent.doers(t: Sent, v: Int, seen: List<Int>) -> List<Int> {
   return out;
 }
 
+// Whether what verb `v` says is done to its subject, alone or in a list of verbs.
+def Sent.is_done_to(t: Sent, v: Int) -> Bool {
+  return t.is_passive(v) || list.any(t.lefts[v], fn(l: Int) => t.up[l] == "VJ" && t.is_passive(t.s.links[l].left)) || list.any(t.rights[v], fn(l: Int) => t.up[l] == "VJ" && t.is_passive(t.s.links[l].right));
+}
+
+// Whether what verb `v` says, or the verb it helps, is done to its subject: "can" in "can be improved". A participle linked as
+// an adjective ("improved" there, as "tired" in "is tired") may be, so it is taken to be.
+def Sent.ends_passive(t: Sent, v: Int) -> Bool {
+  let f = lower(t.form(v));
+  if (t.is_done_to(v) || (list.any(t.lefts[v], fn(l: Int) => t.up[l] == "P") && participle(verb_base(f)) == f)) {
+    return true;
+  }
+  return list.any(t.rights[v], fn(l: Int) => list.contains(["I", "PP", "P"], t.up[l]) && t.ends_passive(t.s.links[l].right));
+}
+
+// The words to the right of `w` that a link of type `kind` joins to it.
+def Sent.joined_right(t: Sent, w: Int, kind: String) -> List<Int> {
+  var out: List<Int> = [];
+  for l in t.rights[w] {
+    if (t.up[l] == kind) {
+      out.append(t.s.links[l].right);
+    }
+  }
+  return out;
+}
+
+// Who does what the preposition or conjunction `p` opens a clause with, when that clause has no subject of its own: who does
+// what it hangs from, as it says when, how or in spite of what that is done. "The village responds by creating glaciers", "After
+// forcing the army out, the group ...". Nobody when the verb above says what is done to its subject ("The wall was built by
+// laying bricks"), when it hangs from a noun ("a way of measuring time"), or when the preposition belongs to what the verb
+// means ("used as a key for leading", "keep people from smoking", "insist on leaving"): who does it is then the verb's
+// to say, not the grammar's.
+// And nobody when the clause need not have come about: "died before reaching Rome", "rather than selling the house". After a
+// verb, "after", "since", "while" and "when" say when: `preds` has read those.
+def Sent.doers_by(t: Sent, p: Int) -> List<Int> {
+  var out: List<Int> = [];
+  if (list.contains(["of", "for", "from", "into", "to", "in", "with", "about", "as", "before", "until", "till", "than", "unless", "if", "whether",
+                     "against"], lower(t.form(p)))) {
+    return out;
+  }
+  for l in t.rights[p] {
+    if (t.up[l] == "CO") {
+      let y = t.s.links[l].right;
+      let verbs = t.joined_right(y, "S");
+      if (len(verbs) > 0 && !list.any(verbs, fn(v: Int) => t.ends_passive(v))) {
+        out = t.subjects(y);
+      }
+    }
+  }
+  for l in t.lefts[p] {
+    let y = t.s.links[l].left;
+    if (t.up[l] == "MV" && (t.can[y] & VERB) != 0 && !t.is_done_to(y) &&
+        !list.contains(["on", "upon", "at", "after", "since", "while", "when"], lower(t.form(p)))) {
+      out = t.doers(y, []);
+    }
+  }
+  return out;
+}
+
 // Whether a participle is what is done to something: "are called", "a thing called".
 def Sent.is_passive(t: Sent, n: Int) -> Bool {
   for l in t.lefts[n] {
@@ -1909,7 +1981,10 @@ def Sent.found(t: Sent) -> List<Read> {
         ps = t.participles(v, Pred([], [u], [], false, false, []), 0);
       } else if ((u == "M" && starts_with(s, "g")) || (u == "MX" && (t.can[v] & ING) != 0)) {
         xs = t.subjects(w);
-        ps = t.preds(v, Pred([], [u], [], false, false, []), 0);
+        if (len(xs) == 0) {
+          xs = t.doers_by(w);
+        }
+        ps = t.preds(v, Pred([], [u], [], lower(t.form(w)) == "without", false, []), 0);
       } else if (u == "MV" && starts_with(s, "g") && (t.can[v] & ING) != 0 && !t.is_using(v)) {
         // "..., facilitating connections"
         xs = t.doers(match (v > 0 && list.any(t.lefts[v], fn(k: Int) => t.up[k] == "X" && starts_with(t.sub[k], "d"))) { true => t.back_up(w), false => w, }, []);
@@ -2614,12 +2689,13 @@ def dash_at(b: Bytes, i: Int) -> Int {
   return match (i + 1 < n && b[i] == 45 && b[i + 1] == 32) { true => 1, false => 0, };
 }
 
-// Where the dash is that closes what one before `from` opens, in the same sentence; -1 for none.
-def other_dash(b: Bytes, from: Int) -> Int {
+// Where the dash is that closes what the one at `at` opens: the next of its own kind in the same sentence; -1 for none.
+def other_dash(b: Bytes, at: Int) -> Int {
   let n = len(b);
-  var i = from;
+  let long = dash_at(b, at);
+  var i = at + long;
   while (i < n && b[i] != 10 && !(list.contains([33, 46, 58, 59, 63], int(b[i])) && (i + 1 == n || b[i + 1] == 32))) {
-    if (dash_at(b, i) > 0) {
+    if (dash_at(b, i) == long && b[i + long - 1] == b[at + long - 1]) {
       return i;
     }
     i += 1;
@@ -2692,13 +2768,13 @@ def levels(s: String) -> Levels {
     // "Mayim Hayyim—living waters—is a name": what stands between two dashes is a level below, as in brackets
     let dash = dash_at(b, i);
     if (dash > 0 && i > 0) {
-      let end = other_dash(b, i + dash);
+      let end = other_dash(b, i);
       // three and more dashes in one sentence list things
-      let more = end > 0 && other_dash(b, end + dash) > 0;
+      let more = end > 0 && other_dash(b, end) > 0;
       if (more || end < 0) {
         alone = i;
       }
-      if (end > 0 && !more && (alone < 0 || other_dash(b, alone + dash) != i)) {
+      if (end > 0 && !more && (alone < 0 || other_dash(b, alone) != i)) {
         let words = lower_words(b, spans(b, i + dash, end));
         if (len(words) > 1 && hangs(words[0]) && !(words[0] == "for" && words[1] == "example")) {
           for j in 0 .. dash {

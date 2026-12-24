@@ -20,7 +20,7 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     over facts read.
   - A required fact is found when a fact read joins the names of one of its forms. Recall is required facts found over
     required facts.
-- **`fineweb.txt`, the development set:** 579 sentences of FineWeb-Edu.
+- **`fineweb.txt`, the development set:** 580 sentences of FineWeb-Edu.
   - P blocks: a random sample of the facts release 4.6.0 read from the first 10 GiB, one sentence each.
   - R blocks: random sentences of random documents.
   - H blocks: the held-out set of releases 4.7.0 to 5.3.0, moved here when release 6.0.0's reader was written with it.
@@ -28,6 +28,7 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     was measured.
   - T blocks: 100 random sentences of random documents, drawn and annotated before any reader was run on them, and then
     used to write release 6.5.0's. Release 6.4.0, which had not seen them, found 44 of their 85 required facts (51.8%).
+  - S071, a sentence of the held-out set until release 6.8.0, which showed that "no longer" was not read as a denial.
   - The readers were changed while looking at this set. The gold of its P and R blocks lists only facts of the relations of
     the reader before 5.0, so the precision measured on it counts every other fact read as wrong, right or not: it
     understates the reader, and is kept as a floor that no release may fall below. The 105 facts that only one of the
@@ -36,9 +37,10 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     6.5.0's gave, the 33 the sentence states are listed. So were release
     6.7.0's: of 414 facts that only its reader or only 6.6.0's gave, the sentences state 179, which are listed. The 25 its last
     rules added after that were judged knowing whose they were: 16 are listed.
-- **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, drawn for release 6.2.0.
+- **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, 149 drawn for release 6.2.0 and S150 for release 6.8.0,
+  in place of S071.
   - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact
-    between two names that a reader must find (150 required facts); the others state none.
+    between two names that a reader must find (151 required facts); the others state none.
   - Its required facts (`+`) were annotated before any reader was run on its sentences: recall on it is the number to trust.
   - Its acceptable facts (`~`) were added by judging, one by one and without seeing which reader gave each, the 210 facts
     that no line listed and that release 6.1.0's reader or release 6.2.0's read: the 48 the sentence states are listed, the
@@ -48,7 +50,8 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     5 judged for release 6.6.0 the sentence states none. When release 6.7.0's was finished but for its
     last rules, the 96 facts that only it or only 6.6.0's gave were judged: 11 are listed. Its rule for what a comma adds was
     written after that, on the development set and on other sentences; of the 4 facts the rule added here, judged knowing whose
-    they were, 3 are listed. So its precision is that judgment, and a later release's new facts
+    they were, 3 are listed. Of
+    the facts read from S150 (the same by 6.7.0's reader and by 6.8.0's) 2 more are stated and listed. So its precision is that judgment, and a later release's new facts
     count as wrong until judged.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.

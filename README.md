@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.7.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.8.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -25,14 +25,15 @@ and carries its report.
    from; of those still equal none is put before another, and a fact is what all of them say. The reader
    (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
    from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
-   the nature of routine tasks, facilitating new connections": the music facilitates them), and between levels: quotation
+   the nature of routine tasks, facilitating new connections": the music facilitates them) or a clause without a subject says
+   ("The village fights drought by creating glaciers": the village creates them), and between levels: quotation
    marks join nothing, an item of a list is a sentence of its own, and what brackets or a pair of dashes hold is read by
    itself. It takes a fact wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
    written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
    Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
-   list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not" denies a fact;
-   a modal says it may hold. A number can be the object ("Homer died in 1910"), or a figure ("the population of Paris is
+   list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not", "no
+   longer", "by no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold. A number can be the object ("Homer died in 1910"), or a figure ("the population of Paris is
    2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
@@ -166,25 +167,28 @@ came before it. The page shows how much of a file it has read. A file named `.js
 `"text"` values). Each branch's program file is kept in the browser's IndexedDB. A branch's program is
 decoded by its first question and kept for the next ones, until the branch is written again. The page draws the space a question runs in
 (`space`): the spheres inside one another by the links Conforma's space keeps, and its search graph a band for each layer;
-clicking a sphere shows what holds it (`over`) and what it holds (`under`). It draws the example text when it loads. `?math=gpu` (or `shared`, `qpu`) runs the engine's kernels on that math
+clicking a sphere shows what holds it (`over`) and what it holds (`under`), and goes on into its own space. Of a branch with
+more spheres than can be told apart it draws 60: those that lie inside the most others, each with all that holds it. It draws
+the example text when it loads. `?math=gpu` (or `shared`, `qpu`) runs the engine's kernels on that math
 backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.7.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.8.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 19.2 s | 605 MiB | 571,890 | 1/3.5 | 51,669 | 28,896 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 110.7 s | 736 MiB | 2,840,302 | 1/3.8 | 274,654 | 123,102 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 15.8 s | 606 MiB | 573,689 | 1/3.5 | 51,864 | 28,915 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 81.9 s | 756 MiB | 2,850,675 | 1/3.8 | 275,687 | 123,184 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.2 s
-and 131 to 159 MiB on the 10.7 MB program. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.4 to 0.8 s
+and 129 to 159 MiB on the 10.7 MB program. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
 728 MiB, `impact` 4.6 s and `findings` 17.2 s; with `meaning serve`, which reads the program once, a question after the first
 takes 1.2 to 2.5 s there, and `findings` 14.9 s (measured with 6.0.0).
 
-- **Speed:** about 100 KB/s on the 4 processors. At that rate 50 GB would take about six days. Not run beyond 10.7 MB: not
-  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 41.0 s at 542 MiB.
+- **Speed:** about 130 KB/s on the 4 processors on the day it was measured, 100 KB/s on others: the machine is shared, and 6.7.0
+  took as long that day (82.3 s). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
+  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 26.0 s at 572 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -193,37 +197,35 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 82 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 87 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.7.0 and 6.6.0 on the same two sets, as they stand in this release, scored the same way:
+Releases 6.8.0 and 6.7.0 on the same two sets, as they stand in this release, scored the same way:
 
-| Set | Sentences | Precision 6.7.0 | Precision 6.6.0 | Recall 6.7.0 | Recall 6.6.0 |
+| Set | Sentences | Precision 6.8.0 | Precision 6.7.0 | Recall 6.8.0 | Recall 6.7.0 |
 |---|---:|---:|---:|---:|---:|
-| Held out | 150 | 64.0% (332 of 519) | 68.6% (297 of 433) | 70.0% (105 of 150) | 64.0% (96 of 150) |
-| Development | 579 | 47.7% (1,095 of 2,295) | 46.8% (947 of 2,023) | 82.2% (453 of 551) | 80.2% (442 of 551) |
+| Held out | 150 | 63.8% (335 of 525) | 63.7% (334 of 524) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.7% (1,099 of 2,302) | 47.7% (1,098 of 2,300) | 82.1% (454 of 553) | 82.1% (454 of 553) |
 
-- **Held out:** 6.7.0 reads 86 more facts, 35 of them right, and finds 9 more of the 150 required: 12 found that 6.6.0 missed,
-  3 lost (one each in S045, S074 and S140). So it finds more, and a smaller share of what it reads is right: the baseline's held-out
-  precision is lowered from 0.683 to 0.639, and the other three are raised.
-- **Which sentences got worse, and why:** 26 of the 150 give more wrong facts than before, S140 11 more, S081 4, S103, S101 and
-  S032 3 each, the rest 1 or 2. Most are of one kind: what a preposition after a noun says of it, as in "the office in Berlin"
-  (link types `M J`). 6.6.0 left out "to", "from", "at", "with", "by" and the prepositions of time there; 6.7.0 takes the
-  noun wherever the reading links it. On this set 14 more of these facts are right and 14 more wrong. Leaving out those with
-  "to", "into", "from", "at" and of time was tried: of 30 facts it dropped on other sentences about half were right, so it was not kept.
-- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for 3 that the last
-  rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not, so the reader
-  is better than that number.
-- **The held-out sentences were seen:** those facts were judged, with their sentences, before the rule for what a comma adds was
-  written. That rule was written and chosen on the development set and on other sentences, and it found none of the 9.
-- **What 6.7.0 reads that 6.6.0 did not:**
-  - of readings that cost the same, those with the shortest links, so that fewer facts are lost to a disagreement;
-  - what brackets or a pair of dashes hold, and each item of a list, as sentences of their own; names in quotation marks;
-  - who does what a comma adds: "Music can change the nature of routine tasks, facilitating new connections";
-  - "neither ... nor", "elected Anna president", "taller than", "it was ... that", and words the dictionary does not list.
-- **What is missed:** 45 of the 150 required facts; among them those of sentences that are not grammatical, and those the
-  readings that are still equal do not agree on. "No longer" does not yet deny a fact.
+- **What 6.8.0 reads that 6.7.0 did not:**
+  - who does what a clause without a subject says: "The village fights drought by creating artificial glaciers", "After forcing
+    the army from the north, the separatists seized Timbuktu"; and nobody where the clause need not have come about ("died
+    before reaching Rome") or says what is done to a thing ("By mixing solvents, results can be improved");
+  - denials: "no longer", "by no means", "in no way", "none of", "without causing", "not a fish but a mammal". 6.7.0 read
+    "The company no longer sells cars" as selling cars;
+  - a dash closes only what one of its own kind opens: 6.7.0 took "-" and "–" for a pair, and could cut a letter in two.
+- **How much that is:** little. On 1,743 other sentences 6.8.0 reads 6,226 different facts, 18 more than 6.7.0, and loses none.
+  It says who does what more often, and is right about what is denied; it does not find more of the required facts.
+- **The sets changed by one sentence:** S071 of the held-out set showed that "no longer" was not read, so it was moved to the
+  development set, and S150 drawn at random and annotated before any reader read it. For that alone the baseline's
+  held-out precision goes from 0.639 to 0.638 and its development recall from 0.822 to 0.820 (6.7.0 has 0.637 and 0.820 on the
+  same sentences); held-out recall goes from 0.700 to 0.701.
+- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
+  last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
+  so the reader is better than that number.
+- **What is missed:** 45 of the 151 required facts. Of the 99 missed on the development set about a third are items of long
+  lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
 
 ## Build and test
 
