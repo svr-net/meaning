@@ -74,6 +74,10 @@ def ratio_str(text_bytes: Int, file_bytes: Int) -> String {
   if (file_bytes == 0) {
     return "-";
   }
+  if (file_bytes > text_bytes && text_bytes > 0) {
+    let tenths = (file_bytes * 10 + text_bytes / 2) / text_bytes;
+    return str(tenths / 10) + "." + str(tenths % 10) + "/1";
+  }
   return "1/" + str(text_bytes / file_bytes);
 }
 

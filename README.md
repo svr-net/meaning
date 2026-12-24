@@ -3,33 +3,32 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10 GiB of FineWeb-Edu gives a program of 1/582.7 of the text); running the program expands it into what
-follows from it, which is never stored.
+is put on its size: 10.7 MB of FineWeb-Edu gives 2.1 MB of names and facts, and 15.7 MB of the space they expand into);
+running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
 the Conforma compiler of the `conforma/` submodule into one native executable, `meaning`, and into a WebAssembly library for
-the page. It reads text by fixed definitions of English (`src/engine/english.conforma`), each word typed by the classes the
-Link Grammar project's English dictionary gives it (`grammar/`, `std:links`); nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its texts (`src/bridge.cpp`,
-through Conforma's `extern`).
+the page. It reads text by a link grammar: the Link Grammar project's English dictionary (`grammar/`), linked by Conforma's
+`std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
+texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 5.3.0, program format 5, built with Conforma 1.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.0.0, program format 5, built with Conforma 3.0.1. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
 
-1. **Read.** The English definitions read each sentence into words, each with its part of speech, its base form and the word
-   it depends on by which relation of Universal Dependencies (`src/engine/english.conforma`, `grammar/README.md`). They are
-   rules written once for how English puts words together (noun phrases, verb groups, clauses, lists, appositions,
-   relative clauses, prepositional phrases), read left to right in one pass with no search; a word is a placeholder of the
-   classes the dictionary gives it (noun, verb, adjective, adverb, name, past form, gerund), and the words of the grammar
-   itself (determiners, pronouns, prepositions, auxiliaries, conjunctions) are its keywords. The reader (`src/engine/reader.conforma`) takes a
-   fact wherever the grammar joins two names: a noun (a kind of thing, by its base form) or a proper noun (an individual,
-   as written), with the words the grammar makes part of it. Its kind is the grammar's: the path of relations between the
-   two names and the base forms of the words on it ("Paris is the capital of France": `cop nmod`, "be capital of"; "Marie
-   Curie was born in Warsaw": `nsubj:pass VERB obl`, "be born in"; "sports such as tennis": `nmod`, "such as"). The
-   engine holds no list of relations or of words: each kind is kept once, in the program, as the text gives it. A
-   dependent the grammar marks negative denies a fact; a modal says it may hold. A number the grammar reads as one can be
-   the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
+1. **Read.** Each sentence is read by the English dictionary of the Link Grammar project (`grammar/README.md`), linked by
+   Conforma's `std:links`. The dictionary is a fixed set of definitions written by people: a word is a placeholder of the
+   links it may make to its left and to its right (a verb wants a subject to its left and may take an object to its right),
+   and a sentence is read by linking its words so that every definition is met. Every linkage of the least cost is kept,
+   and none is put before another: a fact is what all of them say. The reader (`src/engine/reader.conforma`) takes a fact
+   wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
+   written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
+   names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
+   Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
+   list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not" denies a fact;
+   a modal says it may hold. A number can be the object ("Homer died in 1910"), or a figure ("the population of Paris is
+   2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
@@ -169,6 +168,25 @@ clicking a sphere shows what holds it (`over`) and what it holds (`under`). It d
 backend; the version at the foot of the page names the level that took them.
 
 ## Measured
+
+Release 6.0.0, which reads by link grammar, the native executable, 4 processors, `ingest --rows --threads 8`, one run each
+with nothing else running:
+
+| Text | Read and compiled | Peak memory | Program bytes | Of them the space | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 40.1 s | 611 MiB | 4,029,325 | 3,610,520 | 37,752 | 24,227 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 194.8 s | 972 MiB | 17,786,481 | 15,731,880 | 200,568 | 102,835 | 0 |
+
+- **Speed:** 50 to 55 KB/s, about a twelfth of what the rules of release 5.3.0 read (3.4 s for the 2 MB). At that rate 50 GB
+  would take over ten days. Not run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under Node.js)
+  read 1,000,000 bytes in 70.1 s at 538 MiB.
+- **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
+  reading it alone takes 12 s and 595 MiB.
+- **Size:** the program is 1.7 to 2 times the text, and nine tenths of it are the space the facts expand into. The names, kinds
+  and facts of the 10.7 MB are 2,054,601 bytes, 1/5.2 of the text.
+- **What storing the space gives at this size:** a question on the 10.7 MB (`ask`, `path`, `impact`, `findings`), in a process
+  of its own, took 1.6 to 1.8 s and 328 to 342 MiB with the space, and 0.4 to 1.0 s and 94 to 119 MiB on the same file with its
+  space taken out. The facts answered are the same; `ask` lists some in another order.
 
 Release 5.0.0, which reads with the grammar: the 1 GiB of FineWeb-Edu below (`ingest --rows`, the native executable, 4
 processors, `--threads 8`) took 1,159 s and gave a program of 128,482,600 bytes (1/8 of the text): 15,513,228 facts kept of
@@ -507,9 +525,31 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 22 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 23 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
+
+Release 6.0.0 reads by link grammar. Both readers below read the same two sets, as they stand in this release, and were
+scored the same way:
+
+| Set | Sentences | Precision 6.0.0 | The rules of 5.3.0 | Recall 6.0.0 | The rules of 5.3.0 |
+|---|---:|---:|---:|---:|---:|
+| Development | 379 | 30.2% (417 of 1,379) | 32.8% (405 of 1,234) | 75.3% (275 of 365) | 67.1% (245 of 365) |
+| Held out | 100 | 67.5% (139 of 206) | 68.4% (141 of 206) | 42.6% (43 of 101) | 42.6% (43 of 101) |
+
+- **On sentences neither has seen, the two read about as well:** 43 of the 101 facts required, and one fact read in three
+  is wrong. Link grammar reads what a dictionary people wrote defines, and its kinds are link types rather than the engine's
+  own relations; it does not yet find more of what ordinary sentences state.
+- **Held out:** a new set. The reader was written with the one before, whose 100 sentences are now in the development set;
+  the new 100 were drawn at random and annotated before any reader saw them. It asks for 101 facts where the old one asked
+  for 28, so its recall is not to be compared with that of releases before (71.4%), and the baseline's is lowered to it.
+  Its precision is a judgment: the 270 facts the two readers gave that no line listed were judged one by one, without
+  knowing which reader gave them; 143 are stated and were added as acceptable, 127 are not.
+- **Development:** its gold lists only some of what a sentence states, so every other fact read counts as wrong. Its
+  recall is what the sentences the reader was written with give, not what others will.
+- **What is missed:** sentences that are not grammatical, parentheses inside lists, adverbs inside names, lists that end in
+  "etc.", and what no linkage of a sentence says for sure: of several readings that cost the same, only the facts all of
+  them agree on are kept.
 
 | Set | Sentences | Precision 4.6.0 | Precision 4.7.0 | Recall 4.6.0 | Recall 4.7.0 |
 |---|---:|---:|---:|---:|---:|
@@ -577,7 +617,7 @@ every pull request and on the deployed site.
 |---|---|
 | `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, expand, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
-| `grammar/` | the English grammar: the dictionary the definitions type words by, how it is compiled (`compile.conforma`), and its license |
+| `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), and its license |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |
 | `tests/` | `engine/` (the modules), `cli.sh` (the executable), `wasm_test.mjs`, `page_test.mjs`, `quality/` (the quality gate), `texts/` |
 | `docs/4.0-conforma.md` | why and how the engine moved onto Conforma, and what was removed |

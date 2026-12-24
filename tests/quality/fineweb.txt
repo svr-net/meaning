@@ -1,7 +1,9 @@
-# The development set of the quality gate (tests/quality/README.md): 279 sentences of FineWeb-Edu, each with the facts
+# The development set of the quality gate (tests/quality/README.md): 379 sentences of FineWeb-Edu, each with the facts
 # a careful reader states from it alone. P blocks are sentences the reader of 4.6.0 read a fact from (a random sample of
-# its facts at 10 GiB); R blocks are random sentences of random documents. The number after the id is the sentence's byte
-# offset in the text of the first 10 GiB of FineWeb-Edu sample-10BT (its rows' texts, each after a blank line).
+# its facts at 10 GiB); R blocks are random sentences of random documents; the number after their id is the sentence's byte
+# offset in the text of the first 10 GiB of FineWeb-Edu sample-10BT (its rows' texts, each after a blank line). H blocks
+# are the held-out set of releases 4.7.0 to 5.3.0, used to write the reader of 6.0.0; their number is the byte offset of
+# their document's line in the JSON lines of the first 225,303 documents.
 #   + a fact required (recall), with its acceptable forms after |
 #   ~ a fact acceptable but not required
 # Any other fact read from the sentence is wrong (precision).
@@ -395,8 +397,8 @@ Full Form Of FIFA is Federation Internationale de Football Association, in Frenc
 
 == P073 4851490246
 Common skarn minerals include calcite and dolomite, and many Ca-, Mg-, and Ca-Mg-silicates.
-+ calcite member_of skarn mineral
-+ dolomite member_of skarn mineral
++ calcite member_of skarn mineral | calcite member_of common skarn mineral
++ dolomite member_of skarn mineral | dolomite member_of common skarn mineral
 
 == P074 4930298710
 Peter is an open science advocate collaborating with the Open Knowledge Foundation (http://science.okfn.org/) and the Open Access Network Austria (http://oana.at/en/home/).
@@ -580,9 +582,9 @@ Military usage includes attacking enemy surface ships (merchant and military), s
 
 == P112 6716997185
 PCOS has additional metabolic derangements, such as insulin resistance (IR), impaired glucose tolerance, and dyslipidemia.
-+ insulin resistance member_of metabolic derangement | insulin resistance member_of derangement
-+ impaired glucose tolerance member_of metabolic derangement | impaired glucose tolerance member_of derangement
-+ dyslipidemia member_of metabolic derangement | dyslipidemia member_of derangement
++ insulin resistance member_of metabolic derangement | insulin resistance member_of derangement | insulin resistance member_of additional metabolic derangement
++ impaired glucose tolerance member_of metabolic derangement | impaired glucose tolerance member_of derangement | impaired glucose tolerance member_of additional metabolic derangement
++ dyslipidemia member_of metabolic derangement | dyslipidemia member_of derangement | dyslipidemia member_of additional metabolic derangement
 ~ PCOS has_part metabolic derangement
 
 == P113 6727008467
@@ -637,17 +639,17 @@ Harold E Anderson was 18 years old when Munich massacre: Nine Israeli athletes d
 
 == P122 7025770010
 These states overlay major shale formations such as the Bakken, Eagle Ford, Greater Green River, Mancos, Marcellus, Niobrara, Permian, Piceance, Powder River, San Juan, and Uinta.
-+ Bakken member_of formation | Bakken member_of shale formation
-+ Eagle Ford member_of formation | Eagle Ford member_of shale formation
-+ Greater Green River member_of formation | Greater Green River member_of shale formation
-+ Mancos member_of formation | Mancos member_of shale formation
-+ Marcellus member_of formation | Marcellus member_of shale formation
-+ Niobrara member_of formation | Niobrara member_of shale formation
-+ Permian member_of formation | Permian member_of shale formation
-+ Piceance member_of formation | Piceance member_of shale formation
-+ Powder River member_of formation | Powder River member_of shale formation
-+ San Juan member_of formation | San Juan member_of shale formation
-+ Uinta member_of formation | Uinta member_of shale formation
++ Bakken member_of formation | Bakken member_of shale formation | Bakken member_of major shale formation
++ Eagle Ford member_of formation | Eagle Ford member_of shale formation | Eagle Ford member_of major shale formation
++ Greater Green River member_of formation | Greater Green River member_of shale formation | Greater Green River member_of major shale formation
++ Mancos member_of formation | Mancos member_of shale formation | Mancos member_of major shale formation
++ Marcellus member_of formation | Marcellus member_of shale formation | Marcellus member_of major shale formation
++ Niobrara member_of formation | Niobrara member_of shale formation | Niobrara member_of major shale formation
++ Permian member_of formation | Permian member_of shale formation | Permian member_of major shale formation
++ Piceance member_of formation | Piceance member_of shale formation | Piceance member_of major shale formation
++ Powder River member_of formation | Powder River member_of shale formation | Powder River member_of major shale formation
++ San Juan member_of formation | San Juan member_of shale formation | San Juan member_of major shale formation
++ Uinta member_of formation | Uinta member_of shale formation | Uinta member_of major shale formation
 
 == P123 7034070930
 SQL expertise are advantageous in a number of professions such as database developers, report writers, business analysts, computer programmers, web developers, testers and data analysts.
@@ -1312,3 +1314,618 @@ provide essential pollination services to agriculture which are valued at more t
 == R079 7799260364
 "We have already seen incredible leadership from the agricultural community in restoring and protecting hundreds of thousands of acres of habitat for the rusty patched bumblebee and other native pollinators," Lee-Mäder said.
 + rusty patched bumblebee member_of native pollinator | rusty patched bumblebee member_of pollinator
+
+== H000 142662581
+Like students, instructors are also exposed to new thoughts they may not have considered before.
+~ instructor -- be exposed like -- student
+~ instructor -- be exposed to -- thought
+~ instructor -- be exposed to -- new thought
+
+== H001 230266176
+It is essential to consider the NDRG family in terms of potential clinical application to do this; it could be a significant breakthrough in determining how to treat some cancers.
+
+== H002 587818840
+The 320-ton Savannah became the first steamship to cross the Atlantic.
+~ Savannah is_a steamship
+~ Savannah -- become -- steamship
+
+== H003 381094822
+Importantly, delivering these commitments builds trust between developed and developing countries, who need to work together to solve the problem of climate change.”
+~ trust -- between -- country
+~ problem -- of -- climate change
+
+== H004 310311420
+If they receive services from our Aged and Disability department they can also be put on our Client Heatwave Register so we can check in on them too.
+
+== H005 804485474
+In connection with acids, "hydrogen ions" usually refers to hydrons.
+~ hydrogen ion same_as hydron
+
+== H006 912701403
+When using a wireless router as a bridge, it is important that your antennas have clear, unobstructed line of sight between each other, to maintain a solid, reliable connection.
+~ line -- of -- sight
+~ antenna -- have -- line
+
+== H007 202148599
+Louis was transferred to Santa Croce and is now in the museum attached to the church.
+~ museum -- be attached to -- church
+~ Louis -- be transferred to -- Santa Croce
+
+== H008 589595789
+We believe that our work will transform lives, create a more just America and, ultimately, a better world.
+~ work -- will transform -- life
+~ work -- will transform -- lives
+
+== H009 393123489
+Those who do take this on (such as Spong) stress that it was only a later generation, removed by time, culture, and location, which started to misinterpret the New Testament, literalizing it.
+~ generation -- be removed by -- culture
+~ generation -- be removed by -- time
+
+== H010 389201869
+As a result, season to season, fluctuations are more moderate and gradual than in the past.
+~ fluctuation -- be moderate than in -- past
+
+== H011 409696765
+It’s still safer to avoid these brands until we’re given the go-ahead, but most of us can rest easy now.
+
+== H012 813233422
+This is to transmit vertical load along the long axis of the tooth and not in any other direction.
+~ load -- along -- axis
+~ axis -- of -- tooth
+~ long axis -- of -- tooth
+
+== H013 136247448
+Researchers at the Johns Hopkins and Wake Forest Universities have found that golfers, especially those who are not in good shape, have a higher risk of suffering from heart strain.
+~ researcher -- at -- Johns Hopkins
+~ researcher -- at -- Wake Forest Universities
+
+== H014 423467024
+Mental Health and Student Engagement - Discussions about school safety are often focused on the hardening of schools in order to provide protection for students.
+~ protection -- for -- student
+~ hardening -- of -- school
+~ Discussions -- about -- school safety
+~ Discussions -- be focused on -- hardening
+
+== H015 1078621181
+This Informational Text Mini-lesson is perfect for Reading and Language Arts teachers to use to teach students to read informational text or for Social Studies teachers to teach reading strategies though content area text!
+~ Informational Text Mini-lesson -- be perfect for -- Language Arts teacher
+
+== H016 93988178
+Click below to find out more about those species.
+
+== H017 500371022
+Our next project ... using our seven parent functions to create a work of art in Desmos!
+~ work -- of -- art
+~ next project -- use -- parent function
+
+== H018 1000787767
+In 1872, while investigating materials for use in the transatlantic cable, English telegraph worker Joseph May realized that a selenium wire was varying in its electrical conductivity.
++ Joseph May is_a telegraph worker | Joseph May is_a English telegraph worker | Joseph May is_a worker
+~ material -- for -- use
+~ use -- in -- cable
+~ Joseph May -- realize in -- 1872
+~ selenium wire -- vary in -- conductivity
+~ selenium wire -- vary in -- electrical conductivity
+
+== H019 1067204535
+His approach to religion can be found in occasional notes in his writings.
+~ approach -- to -- religion
+~ approach -- can be found in -- note
+~ approach -- can be found in -- writing
+~ approach -- can be found in -- occasional note
+
+== H020 356055753
+In the mountains around the southbound tunnel brown coal has been extracted from deep and unpleasantly low mines since the 1770-ties.
+~ mountain -- around -- tunnel
+~ coal -- be extracted in -- mountain
+
+== H021 327791701
+Not surprising, one of the favorite motifs was of maple leaves floating in the eddies of a stream, a motif seen repeatedly in Japanese textiles and kimono garments.
+~ eddy -- of -- stream
+~ motif -- see in -- kimono garment
+~ motif -- see in -- textile
+
+== H022 721107979
+After reading a few pages into the chapter, I suggested that we make a list on the board of all of the clues that Tolkien gives us about the final moments in Balin’s life.
+~ life -- 's -- Balin
+~ moment -- in -- life
+~ page -- into -- chapter
+~ Tolkien -- give about -- moment
+
+== H023 368599320
+In 1984, however, Brian MULRONEY's Conservatives won 58 of 75 seats in Québec, breaking the Liberal stronghold in the province.
+~ Brian Mulroney leader_of Conservatives | Brian MULRONEY leader_of Conservatives
+~ Conservatives -- 's -- Brian MULRONEY
+~ seat -- in -- Québec
+~ Conservatives -- win -- 58
+~ Conservatives -- win in -- 1984
+
+== H024 739790605
+“My next set of experiments will determine whether or not MLL1’s enzymatic activity is necessary to block Polycomb,” Rickels said.
+~ set -- of -- experiment
+~ enzymatic activity -- 's -- MLL1
+
+== H025 637760109
+Healthy, viable seeds are the foundation for sustainable crop production, while poorly kept seeds can result in low germination and crop loss.
+~ seed -- be -- foundation
+~ seed -- be foundation for -- crop production
+~ foundation -- for -- crop production
+~ seed -- can result in -- crop loss
+~ seed -- can result in -- germination
+~ foundation -- for -- sustainable crop production
+~ seed -- can result in -- low germination
+
+== H026 698359602
+Rev Panam Salud Publica [online]. 1997, vol.2, n.5, pp. 310-318.
+
+== H027 498414396
+India and Nepal disagree about how to interpret the 1816 Sugauli treaty between the British East India Company and Nepal, which delimited the boundary along the Maha Kali River (Sarda River in India).
+~ Maha Kali River same_as Sarda River
+~ Sugauli treaty -- between -- British East India Company
+~ Sugauli treaty -- between -- Nepal
+~ Sarda River -- in -- India
+
+== H028 419867561
+Sometimes they can have a rash but mostly they have fever and what we call sepsis,” explains Dendle.
+
+== H029 808332206
+The results also show that the total variation in leakage resistance is the predominanant factor affecting low-speed stability, which is evident in comparing Figure 1 to Figure 2.
+~ variation -- be -- factor
+~ variation -- in -- leakage resistance
+~ total variation -- in -- leakage resistance
+~ total variation -- be -- predominanant factor
+
+== H030 872066557
+The major shortfall is expected in natural gas supplies.
+~ shortfall -- be expected in -- gas supplies
+~ major shortfall -- be expected in -- natural gas supply
+
+== H031 93109633
+We need a more useful definition of blowback to explain how and why it’s occurring all over the place.
+~ definition -- of -- blowback
+~ useful definition -- of -- blowback
+
+== H032 693176204
+Today's farmers and agricultural industries must compete for customers on an international level while simultaneously meeting an increased demand for locally grown products.
+~ demand -- for -- product
+~ farmer -- must compete for -- customer
+~ industry -- must compete for -- customer
+~ farmer -- must compete on -- level
+~ industry -- must compete on -- level
+~ agricultural industry -- must compete for -- customer
+~ agricultural industry -- must compete on -- international level
+
+== H033 86198584
+Ensure the power switch is off on the tool before you turn on the main power, and turn it off immediately after use.
+
+== H034 141236520
+Jefferson's Women, describes this statement as Jefferson's most candid reference on the subject of women and their public role.
+~ reference -- 's -- Jefferson
+~ statement -- as -- reference
+~ subject -- of -- woman
+~ reference -- on -- role
+~ reference -- on -- subject
+~ Jefferson Women -- describe -- statement
+~ candid reference -- 's -- Jefferson
+
+== H035 821696616
+Sodium or potassium hydroxide electrolyte are obtained from external source 28.
+~ Sodium hydroxide electrolyte -- be obtained from -- source
+~ sodium -- be obtained from -- external source
+~ potassium hydroxide electrolyte -- be obtained from -- external source
+
+== H036 715846290
+These include cervical cancer, liver cancer, and stomach cancer.
+
+== H037 575189251
+Out of Focus: This category of people can be easily identified when you will deliver them a certain task and they will come up with baseless issues and excuses.
+~ category -- of -- people
+
+== H038 774344442
+As I mentioned above, you need Sketchup Pro to be able to export AutoCAD files.
+
+== H039 257977939
+You should also test for soybean cyst nematode to rule out other competitors for your plants.
+~ competitor -- for -- plant
+
+== H040 432892337
+Phillip Sponenberg, ‘Equine Color Genetics’, 2003) singles out: black, bay, and red as the main stripes.
+
+== H041 200267190
+To schedule a complimentary case evaluation at our Atlanta office, please call 404-760-7400.
+~ case evaluation -- at -- Atlanta office
+
+== H042 527115500
+This not only creates a well-behaved dog, but also helps to strengthen the bond between the dog and owner.
+~ bond -- between -- dog
+~ bond -- between -- owner
+
+== H043 982878783
+According to the researchers, the inhibitors of this pathway are also anti-cancer therapies and are another example where cancer and neurodegeneration cross paths.
+~ inhibitor -- be -- example
+~ inhibitor -- be -- therapy
+~ inhibitor -- of -- pathway
+
+== H044 359752698
+So, instead of engraving our judgments about people in stone, we should view them--and ourselves as well--as flowing, dynamics streams that always have the genuine potential for change and goodness.
+~ judgment -- about -- people
+~ genuine potential -- for -- change
+~ genuine potential -- for -- goodness
+~ dynamics stream -- have -- genuine potential
+~ judgment -- about -- person
+
+== H045 10097432
+Genet. 53: 62-70, 1993. [PubMed: 8317500, related citations]
+
+== H046 1064064024
+As well, there were a higher proportion of minority children who were transitioned to seat belts prematurely.
+~ proportion -- of -- minority child
+
+== H047 598225862
+TSH is produced by the pituitary gland and is part of the body's feedback system to maintain stable amounts of the thyroid hormones T4 and T3 in the blood.
++ pituitary gland produces TSH
+~ TSH part_of feedback system
+~ T4 member_of thyroid hormone
+~ T3 member_of thyroid hormone
+~ feedback system -- 's -- body
+~ part -- of -- feedback system
+~ amount -- of -- t3
+~ amount -- of -- thyroid hormones t4
+~ TSH -- be produced by -- gland
+
+== H048 493686200
+The California Missions Resource Center Store will closed until June 30.
+~ California Missions Resource Center Store -- will close until -- June
+
+== H049 329515826
+A fully qualified domain name (FQDN), sometimes also referred to as an absolute domain name, is a domain name that specifies its exact location in the tree hierarchy of the Domain Name System (DNS) after registering a domain.
++ fully qualified domain name is_a domain name | FQDN is_a domain name
+~ FQDN same_as fully qualified domain name
+~ fully qualified domain name same_as absolute domain name
+~ DNS same_as Domain Name System
+~ domain name -- be -- FQDN
+~ location -- in -- tree hierarchy
+~ tree hierarchy -- of -- Domain name system
+~ name -- specify -- location
+~ qualified domain name -- be -- FQDN
+~ qualified domain name -- refer as -- absolute domain name
+~ domain name -- specify -- exact location
+~ domain name -- specify in -- tree hierarchy
+
+== H050 100672859
+This is a much shortened and amended version of a short article on Lesser Kestrels due to be published in the magazine of the Andalucian Bird Society's quarterly magazine in autumn 2016 (see - www.andaluciabirdsociety.org/)
+~ magazine -- 's -- Andalucian Bird Society
+~ version -- of -- article
+~ article -- on -- Lesser Kestrels
+~ quarterly magazine -- 's -- Andalucian Bird Society
+
+== H051 282741390
+An message regarding the elections was sent to a part of the site’s users, which generated a series of interactions and raised interest on the election, having a positive effect on turnout.
+~ user -- 's -- site
+~ series -- of -- interaction
+~ part -- of -- user
+~ interest -- on -- election
+~ effect -- on -- turnout
+~ message -- regard -- election
+~ message -- be sent to -- part
+
+== H052 568823409
+On top of the core English and Maths, boys are taught the following subjects to give breadth and variety to their curriculum.
+~ boy -- be taught -- subject
+
+== H053 40167127
+On Lincoln's 100th birthday, Feb. 12, 1909, they joined with DuBois and other remnants of the Niagara Movement to issue a call for a conference on race.
+~ 100th birthday -- be -- Feb.
+~ 100th birthday -- 's -- Lincoln
+~ call -- for -- conference
+~ remnant -- of -- Niagara movement
+~ conference -- on -- race
+
+== H054 873889712
+Microorganisms are so small that they can only be seen with the aid of a microscope.
+~ aid -- of -- microscope
+
+== H055 488696995
+Several maps show the borders of Mexico encompassing the “vast space of land unknown” part of which become the Lone Star state.
+~ border -- of -- Mexico
+~ part -- become -- lone Star state
+~ map -- show -- border
+~ vast space -- of -- land
+
+== H056 813928
+He speaks about the various structures that are still preserved and only needing some restoration to be fully exposed.
+
+== H057 665048068
+Speculation is also part of the game, and prices constantly rise and fall based on rumors, speculations and general economic environment.
+~ speculation -- be -- part
+~ speculation -- be part of -- game
+~ part -- of -- game
+~ price -- rise base on -- environment
+~ price -- rise base on -- rumor
+~ price -- rise base on -- speculation
+
+== H058 152085464
+Diet is one part of a larger picture."
+~ Diet -- be -- part
+~ Diet -- be part of -- picture
+~ part -- of -- picture
+~ part -- of -- larger picture
+~ diet -- be part of -- larger picture
+
+== H059 671517907
+However, it grew from foundations of long-term community organisation, high educational achievement at a national level and other communal and social habits of organisation.
+~ achievement -- at -- level
+~ habit -- of -- organisation
+~ foundation -- of -- long-term community organisation
+~ foundation -- of -- high educational achievement
+~ social habit -- of -- organisation
+
+== H060 321309998
+You can find metric conversion tables for SI units, as well as English units, currency, and other data.
+~ currency member_of data
+~ English unit member_of data
+~ conversion table -- for -- SI unit
+~ conversion table -- for -- currency
+~ conversion table -- for -- unit
+
+== H061 942151699
+The Samba dance is very different from other formal dance forms.
+~ Samba dance is_a formal dance form | samba dance is_a formal dance form | Samba dance is_a dance form
+~ Samba dance -- be different from -- dance form
+
+== H062 381106945
+Another important aspect to consider writing an essay on health care behavior is that most of the programs, which are launched endeavor to help mentally, affected people in the society to remain independent.
+~ essay -- on -- health care behavior
+
+== H063 665845417
+They defend civil liberties and rights guaranteed to each individual, including freedom of speech and expression, equal protection under the law, and the right to personal privacy.
++ freedom of speech member_of right | freedom of speech and expression member_of right | freedom of speech member_of civil liberty
++ equal protection member_of right | equal protection under the law member_of right | equal protection member_of civil liberty
++ right to personal privacy member_of right | right member_of right
+~ freedom -- of -- expression
+~ freedom -- of -- speech
+~ right -- to -- privacy
+~ protection -- under -- law
+~ right -- guarantee to -- individual
+
+== H064 897683439
+This may include mastery of the language, complexity of the project and language support by the number of libraries available including the support groups and platforms where help can be gotten in very short time.
+~ mastery -- of -- language
+~ number -- of -- library
+~ complexity -- of -- project
+~ help -- can be gotten in -- time
+
+== H065 373015021
+In 1825, he argued strongly in favor of the Anti-Sacrilege Act, including its prescription of the death penalty under certain conditions.
+~ prescription -- of -- death penalty
+~ prescription -- under -- condition
+
+== H066 134632484
+Hashemi-Nezhad also says thorium is a highly abundant resource "550 times more abundant in nature than uranium-235".
++ thorium is_a resource | thorium is_a highly abundant resource | thorium is_a abundant resource
+
+== H067 437534883
+Climate change and other contemporary disturbances are now having cascading effects on vulnerable alpine ecosystems, including those in the La Sals.
++ climate change member_of contemporary disturbance | climate change member_of disturbance
+~ effect -- on -- alpine ecosystem
+~ Climate change -- have -- effect
+~ contemporary disturbance -- have -- effect
+
+== H068 334850238
+Islam does not have the belief in incarnations of god but they built beautiful architecture known as mosques to offer there pray to God.
+~ belief -- in -- incarnation
+~ incarnation -- of -- god
+~ islam -- not have -- belief
+~ architecture -- be known as -- mosque
+~ beautiful architecture -- be known as -- mosque
+
+== H069 150207024
+Tropical areas including Sri Lanka, India, Burma, Thailand, Malaysia, Indonesia, and various other islands of Oceania.
++ Sri Lanka member_of tropical area | Sri Lanka member_of area
++ India member_of tropical area | India member_of area
++ Burma member_of tropical area | Burma member_of area
++ Thailand member_of tropical area | Thailand member_of area
++ Malaysia member_of tropical area | Malaysia member_of area
++ Indonesia member_of tropical area | Indonesia member_of area
+~ area -- include -- Burma
+~ area -- include -- India
+~ area -- include -- Indonesia
+~ area -- include -- Malaysia
+~ area -- include -- Sri Lanka
+~ area -- include -- Thailand
+~ area -- include -- island
+~ island -- of -- Oceania
+~ tropical area -- include -- island
+
+== H070 116853478
+If dog surveys are conducted, trained dogs shall search all floating sea ice for any ringed seal structures.
+~ dog -- shall search -- sea ice
+~ dog -- shall search -- floating sea ice
+
+== H071 667614335
+Sprints are common in many circuit-training routines; they are suitable for middle school students because they don't require any equipment and help improve the cardio fitness of the young athletes.
+~ cardio fitness -- of -- athlete
+~ sprint -- be common in -- circuit training routine
+~ cardio fitness -- of -- young athlete
+~ sprint -- be common in -- circuit-training routine
+
+== H072 237341179
+Quite often in these areas they are promoted by real estate agents as complementing the period features of the terrace.
+~ period feature -- of -- terrace
+
+== H073 235330123
+Cyberbullying is the name given to bullying by cellphone texting, email or through Internet chatrooms, social networking or other websites.
+~ cyberbullying is_a bullying
+~ Internet chatroom member_of website
+~ social networking member_of website
+~ Cyberbullying -- be -- name
+
+== H074 270890460
+Perhaps media practitioners need to develop an oath like the doctors’ Hippocratic Oath that determines the way we operate and ensures we are not used by anyone who would abuse media tools.
+~ Hippocratic Oath is_a oath
+~ oath -- 's -- doctor
+~ oath -- determine -- way
+
+== H075 404541311
+The scale models include locomotives, rolling stock, streetcars, tracks, signalling and landscapes including: countryside, roads, buildings, vehicles, model figures, lights, and features such as rivers, hills, and canyons.
++ river member_of feature
++ hill member_of feature
++ canyon member_of feature
+~ locomotive member_of scale model
+~ rolling stock member_of scale model
+~ streetcar member_of scale model
+~ track member_of scale model
+~ signalling member_of scale model
+~ landscape member_of scale model
+~ countryside member_of landscape
+~ road member_of landscape
+~ building member_of landscape
+~ vehicle member_of landscape
+~ model figure member_of landscape
+~ light member_of landscape
+~ feature -- such as -- canyon
+~ feature -- such as -- hill
+~ feature -- such as -- river
+~ scale model -- include -- locomotive
+
+== H076 515468199
+If you are a qualified scholar and you wish to write for The Literary Encyclopedia, please click here to contact us.
+
+== H077 967968526
+This was part of the freedom which burgesses and guild members enjoyed from other jurisdictions – for example that of the regality – and was a privilege of craft membership.
+~ privilege -- of -- craft membership
+~ part -- of -- freedom
+~ burgess -- enjoy from -- jurisdiction
+~ guild member -- enjoy from -- jurisdiction
+
+== H078 600941027
+New twigs are densely covered with brown hairs; old stems become reddish-brown to grey.
+~ twig -- be covered with -- hair
+~ new twig -- be covered with -- brown hair
+
+== H079 79721483
+This is a very rough estimate, based on a speaking rate of half a second every third order of magnitude.
+~ order -- of -- magnitude
+~ estimate -- be based on -- rate
+
+== H080 267001697
+Names that most people don’t know, but names that some people do, like Alexanderson for example.
+~ name -- like -- Alexanderson
+
+== H081 841663408
+The tea pots used in the show are exact replicas of those found in the Famen temple in Xi’an, dating back to the Tang dynasty.
+~ Famen temple located_in Xi’an | Famen temple located_in Xi'an
+~ tea pot -- be -- replica
+~ tea pot -- be used in -- show
+~ tea pot -- be -- exact replica
+
+== H082 188126514
+There have been 984 deaths, and 306 suspected cases are still under investigation.
+
+== H083 197871405
+A Hundred Billion Trillion Stars is a charming picture book about the vastness of the universe, but it is also about your own uniqueness and importance.
++ A Hundred Billion Trillion Stars is_a picture book | A Hundred Billion Trillion Stars is_a charming picture book | Hundred Billion Trillion Stars is_a picture book
+~ picture book -- about -- vastness
+~ vastness -- of -- universe
+~ charming picture book -- about -- vastness
+
+== H084 342966929
+The popularity of the new OpenAI system is rapidly increasing, particularly among students who are assigned homework but use technology to submit their assignments.
+~ popularity -- of -- openai system
+~ popularity -- increase among -- student
+~ popularity -- of -- new OpenAI system
+
+== H085 735482055
+Reginald Evans, principal of Harlan Community Academy High School, where 89 percent of students are economically disadvantaged, raised his hand.
++ Reginald Evans is_a principal | Reginald Evans leader_of Harlan Community Academy High School | Reginald Evans works_for Harlan Community Academy High School
+~ Reginald Evans -- be -- principal
+~ principal -- of -- Harlan Community Academy
+~ percent -- of -- student
+~ principal -- of -- Harlan Community Academy High School
+
+== H086 104090987
+A wide variety of sports exist, including ice hockey, basketball, tennis, baseball, soccer, and even karate.
++ ice hockey member_of sport
++ basketball member_of sport
++ tennis member_of sport
++ baseball member_of sport
++ soccer member_of sport
++ karate member_of sport
+~ variety -- include -- baseball
+~ variety -- include -- basketball
+~ variety -- include -- ice hockey
+~ variety -- include -- soccer
+~ variety -- include -- tennis
+
+== H087 912265326
+As “Big Ocean States” persevere through the economic downturn of the COVID-19 pandemic, they are not sitting idly by and waiting for tourists to return.
+~ Big Ocean States -- persevere -- downturn
+~ downturn -- of -- COVID pandemic
+~ economic downturn -- of -- COVID-19 pandemic
+
+== H088 723761913
+Franco-Prussian war – 750,000, including 250,000 military deaths.
+
+== H089 119823422
+In this research, zinc’s activity was studied in the context of sepsis, a devastating systemic response to infection that is a common cause of death in intensive-care unit patients.
++ sepsis is_a systemic response | sepsis is_a devastating systemic response | sepsis is_a response
+~ sepsis causes death
+~ activity -- 's -- zinc
+~ cause -- of -- death
+~ context -- of -- sepsis
+~ response -- to -- infection
+~ activity -- be studied in -- context
+~ activity -- be studied in -- research
+~ common cause -- of -- death
+~ death -- in -- intensive-care unit patient
+
+== H090 909889458
+While there are numerous exceptions to every rule and every has its nuances, these can be considered a starting point for those just beginning to learn about spelling words with double consonants.
+~ exception -- to -- rule
+~ word -- with -- consonant
+~ numerous exception -- to -- rule
+
+== H091 1029683595
+If there is an overload of negative stimuli then the child is sure to have a negative attitude and low self esteem later in life.
+~ overload -- of -- stimuli
+
+== H092 222095095
+She decided to unlock herself instead of putting other people at risk.
+
+== H093 400363281
+You can use that for a test when you are not sure.
+
+== H094 475816574
+Homer died in his Prouts Neck studio in 1910.
++ Homer died 1910
+~ Homer died_in Prouts Neck
+~ Homer -- die in -- Prouts Neck studio
+
+== H095 301713329
+If they are any good they will survive and in course of years become traditions for the generations to come.
+~ tradition -- for -- generation
+
+== H096 50696521
+She has concluded that his health issues are purely psychosomatic due to his failure as a writer.
+~ failure -- as -- writer
+~ health issue -- be psychosomatic due to -- failure
+
+== H097 564421754
+Part of this issue is that transformers are in low supply, with lead times of up to a year for parts.
+~ part -- of -- issue
+
+== H098 534389860
+We have come up with the term Mindd to cover the wide range of illness that shares core causes and can benefit by a similar integrative approach.
+~ range -- of -- illness
+~ Mindd -- cover -- range
+~ illness -- share -- core cause
+~ Mindd -- be -- term
+
+== H099 514989779
+Also, while the movements that make up terrestrial gaits like trotting can vary from one dog breed to another, the dog paddle gait showed very little variation among the different breeds.
++ trotting member_of terrestrial gait | trotting member_of gait
+~ movement -- make -- terrestrial gait
+~ dog paddle gait -- show -- variation
+~ dog paddle gait -- show among -- breed
+~ movement -- can vary from -- dog breed
+~ dog paddle gait -- show -- little variation

@@ -1,5 +1,12 @@
-// Compiles the English link grammar: compile ROOT LANGUAGE OUT. ROOT holds the dictionary's directory LANGUAGE
-// (4.0.dict, 4.0.affix, 4.0.regex, 4.0.dialect, 4.0.knowledge and words/); OUT receives the grammar's bytes.
+// Makes the grammar file (src/engine/grammar.conforma): compile ROOT LANGUAGE OUT. ROOT holds the dictionary's directory
+// LANGUAGE (4.0.dict, 4.0.affix, 4.0.regex, 4.0.dialect, 4.0.knowledge and words/); OUT receives the file. The dictionary is
+// amended (`amended`; grammar/README.md), compiled, put in its space (std:links, links_space), and the parser's tables are
+// read back from the space, so that a program that reads needs neither the dictionary's text nor its space.
+
+import "std:links";
+import "std:text";
+import "../src/engine/grammar.conforma";
+
 def whole(path: String) -> Result<String, String> with io {
   let f = try open(path);
   var all: Bytes = [];
@@ -16,7 +23,121 @@ def whole(path: String) -> Result<String, String> with io {
   return Ok(text(all));
 }
 
-def main(args: List<String>) -> Result<Unit, String> with io {
+// `from`, which stands `times` times in `s`, written as `to`. A dictionary where it stands another number of times is not the
+// one the amendments were written for.
+def written(s: String, from: String, to: String, times: Int) -> Result<String, String> {
+  let n = len(split(s, from)) - 1;
+  if (n != times) {
+    return Err("an amendment expects " + str(times) + " of, and the dictionary has " + str(n) + " of: " + from);
+  }
+  return Ok(replace(s, from, to));
+}
+
+// The same between two places of `s`: after `begin` first stands, up to where `end` next stands.
+def written_in(s: String, begin: String, end: String, from: String, to: String, times: Int) -> Result<String, String> {
+  match (find_text(s, begin)) {
+    Some(i) => {
+      match (find_from(s, end, i + len(begin))) {
+        Some(j) => {
+          return Ok(slice(s, 0, i) + try written(slice(s, i, j), from, to, times) + slice(s, j, len(s)));
+        }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return Err("the dictionary has no place from " + begin + " to " + end);
+}
+
+// The English dictionary (4.0.dict) amended: what its definitions leave open or cost the wrong way about, each with a
+// sentence that shows it.
+def amended(dict: String) -> Result<String, String> {
+  var s = dict;
+  // A comma of a list of nouns costs nothing, and a comma after an adjective a little: "fruits, honey, corn syrup and sugar"
+  s = try written(s, "  or (hSJl- & hSJr+ & dSJl+)\n  or (Xj- & hWl+ & {Xj+})]0.05;",
+                  "  or (Xj- & hWl+ & {Xj+})]0.05\n  or (hSJl- & hSJr+ & dSJl+);", 1);
+  s = try written(s, "{[[@Ec-]]} & {{Xdp-} & Xc+} & A+)", "{[[@Ec-]]} & {[{Xdp-} & Xc+]0.05} & A+)", 7);
+  // An adjective before a compound noun costs what the compound does: "general farm activities"
+  s = try written(s, "  or ([[@AN-].1 & @A-] & {[[@AN-]]})", "  or ([@AN-].1 & @A- & {[[@AN-]]})", 2);
+  // "or" joins the objects of a verb as "and" does: "can cause dryness or ulcerations"
+  s = try written_in(s, "\nor.j-n:", "\nnor.j-n:", "    or [Os-]\n", "    or Os-\n", 1);
+  s = try written_in(s, "\nor.j-n:", "\nnor.j-n:", "    or [Op-]\n", "    or Op-\n", 1);
+  // A word the dictionary does not list is seldom a verb: it lists the verbs
+  s = try written_in(s, "\n<S-WORDS>.v:", "\n<S-WORDS>.n:", "]0.1;", "]0.4;", 1);
+  s = try written(s, "  & {O+ or <b-minus>} & <mv-coord>;\n\n% Add a minuscule cost",
+                  "  & {O+ or <b-minus>} & <mv-coord> & [()]0.3;\n\n% Add a minuscule cost", 1);
+  // A list is as long as it is: the object of a preposition may be a list that ends far to its right
+  s = try written(s, "UNLIMITED-CONNECTORS:\n      S+ & O+ &", "UNLIMITED-CONNECTORS:\n      S+ & O+ & J+ &", 1);
+  // A noun after a comma is one of a list before it is another name of the noun before it
+  for x in ["x", "s", "p", "u"] {
+    s = try written_in(s, "<post-nominal-" + x + ">:\n", "\n\n", "]0.1;", "]0.5;", 1);
+  }
+  // Two nouns with a comma between and no "and" after are rather two names of one thing than a list: "sepsis, a response"
+  s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "or [hSJl- & J- & hSJr+]0.5", "or [hSJl- & J- & hSJr+]2.0", 1);
+  // "such as" and "including" say what sorts a noun has: they hang from a noun (by Mz, not Mp: the list that follows is of
+  // what the sorts are, not of the noun and them), and from a verb only after a comma: "many sports exist, including tennis"
+  s = try written(s, "such_as:\n  (J+ & (\n    MVa-\n    or Mp-\n    or (Xc+ & Xd- & (MVx- or MX*x-))))\n",
+                  "such_as including.r:\n  ((Jl+ or [J+ or Mgp+]0.4) & (\n    Mz-\n    or ({Xc+} & Xd- & (MXpx- or [MX*x-]0.1 or [MVx-]0.5))))\n", 1);
+  // They take a whole list where there is one (Jl: what "and" and "or" join): "crops, including almond, peach, and apple"
+  s = try written(s, "<noun-conj-head>: Ju- or", "<noun-conj-head>: Ju- or Jl- or", 1);
+  // A name in a list may have another name in brackets: "insulin resistance (IR), impaired tolerance, and dyslipidemia"
+  for x in ["s", "p", "u"] {
+    s = try written_in(s, "<noun-and-" + x + ">:", ";", " & dSJ", " & {[MX" + match (x == "u") { true => "s", false => x, } + "+]0.1} & dSJ", 2);
+  }
+  // Between commas "or" gives another name: "CMYK, or 4-color printing, is used"
+  s = try written_in(s, "<noun-conj-dep-s>:", "<noun-conj-head>:", " & {[[Xc+]]})", " & {[[Xc+]] or [Xc+]0.3})", 6);
+  // A heading's noun has what follows it as any other: "Tropical areas including India and Burma."
+  s = try written(s, "({Dmc-} & Wa-)", "({Dmc-} & <noun-rel-p> & Wa-)", 1);
+  s = try written(s, "({Dmu-} & Wa-)", "({Dmu-} & <noun-rel-s> & Wa-)", 2);
+  s = try written(s, "({Ds-} & [Wa-]0.02 & {Mf+})", "({Ds-} & <noun-rel-s> & [Wa-]0.02)", 1);
+  // "Various other islands" are counted as "most other islands" are
+  s = try written(s, "\nmost_other: ", "\nmost_other various_other numerous_other certain_other countless_other: ", 1);
+  // What someone is stands before a given name as before any other: "worker Joseph May"
+  s = try written(s, "[GN-]2.1", "[GN-]0.5", 1);
+  // A proper name may have "the": "the Bakken"
+  s = try written_in(s, "<entity-singular>:\n", "<CAPITALIZED-WORDS>:", "or [{@A-} & {D-}] or", "or [{@A-} & {D-}]0.3 or", 1);
+  // The noun an activity names stands before a noun as any other does: "imaging spaces"
+  s = try written_in(s, "<verb-ge-d>:", "<verb-pg,ge>:", "[[AN+]]", "[AN+]0.5", 1);
+  // A day or a year says when something was done, before it says anything of the name between: "born in Warsaw in 1867"
+  for w in ["in.r:", "on upon:"] {
+    let when = match (w == "in.r:") { true => "IN+", false => "ON+", };
+    s = try written_in(s, "\n" + w + "\n", "or K-", when, "[[" + when + "]]", 1);
+    s = try written_in(s, "\n" + w + "\n", ";", "  <alter-preps>\n", "  <alter-preps>\n  or (" + when + " & (<conjoin-preps> or [Mp-]0.6 or MVp- or ({EA-} & Pp-) or (Xc+ & {Xd-} & dCOw+) or ({EA-} & Xd- & {Xc+} & MVx-) or [{EA-} & Xd- & Xc+ & MX*x-]0.6 or <fronted>))\n", 1);
+  }
+  // A year stands after the comma of a date; the comma is no verb there: "April 23, 1813"
+  s = try written(s, "  or ((Xd- & TY- & Xc+) or TY-)", "  or ((Xd- & TY- & {Xc+}) or TY-)", 1);
+  // What follows a participle after a noun hangs from the participle, and the noun: "a program created by them"
+  s = try written(s, "  or [Mp-]0.4 or MVp- or [Mp- & MVp-]-0.61\n  or ({EA-} & Pp-)\n  or (Xc+ & {Xd-} & dCOw+)",
+                  "  or [Mp-]0.4 or MVp- or [Mp- & MVp-]-0.61 or [MVp- & Mp-]-0.7\n  or ({EA-} & Pp-)\n  or (Xc+ & {Xd-} & dCOw+)", 1);
+  // A question that begins with a name has a comma after the name: "Scientists are hopeful" is none
+  s = try written(s, "(Xc+ or [()]1.2) & (Qd+ or Wq+)", "(Xc+ or [()]3.2) & (Qd+ or Wq+)", 1);
+  // A comma before "and" opens a clause before it joins another verb: "It is a game, and prices rise and fall"
+  s = try written_in(s, "\n<verb-conjunction>:", "\nand.j-v or.j-v:", "(({Xd-} & hVJl", "(({[Xd-]1.6} & hVJl", 5);
+  // "Hopeful they will come", as "happy they came"
+  s = try written(s, "doubtful.a grateful.a mad.a mistaken.a hopeful.a:", "doubtful.a grateful.a mad.a mistaken.a:", 1);
+  s = try written(s, "unlucky.a happy.a sad.a\n", "unlucky.a happy.a hopeful.a sad.a\n", 1);
+  return Ok(s);
+}
+
+// A list of words without "including" as a verb: it says what sorts a noun has (`amended`). The adjectives of animals are
+// nouns too: "a cat is a feline".
+def amended_words(name: String, words: String) -> String {
+  var out: List<String> = [];
+  for w in split(words, "\n") {
+    if (w != "including.v" && w != "including.g") {
+      out.append(w);
+    }
+  }
+  if (name == "words.n.1-const") {
+    out.append("bovine.n\ncanine.n\nfeline.n");
+  }
+  if (name == "words.n.1-vowel") {
+    out.append("avian.n\nequine.n");
+  }
+  return join(out, "\n");
+}
+
+def compile(args: List<String>) -> Result<Unit, String> with io, actor_io {
   if (len(args) != 3) {
     return Err("compile ROOT LANGUAGE OUT");
   }
@@ -29,13 +150,21 @@ def main(args: List<String>) -> Result<Unit, String> with io {
       files[language + "/" + name] = try whole(path);
     }
   }
+  files[language + "/4.0.dict"] = try amended(files[language + "/4.0.dict"]);
   for name in try list_dir(root + "/" + language + "/words") {
-    files[language + "/words/" + name] = try whole(root + "/" + language + "/words/" + name);
+    files[language + "/words/" + name] = amended_words(name, try whole(root + "/" + language + "/words/" + name));
   }
-  let grammar = try links_compile(files, language);
+  let links = try links_compile(files, language);
+  try links_load(language, links);
+  try links_space(language);
+  let file = written_grammar(links, try links_reader(language));
   let out = try create(args[2]);
-  try write(out, grammar);
+  try write(out, file);
   try close(out);
-  print("grammar: " + str(len(grammar)) + " bytes from " + str(len(files)) + " files");
+  print("grammar: " + str(len(file)) + " bytes from " + str(len(files)) + " files");
   return Ok();
+}
+
+def main(args: List<String>) -> Result<Unit, String> with io, actor_io {
+  return compile(args);
 }

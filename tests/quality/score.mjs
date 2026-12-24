@@ -11,9 +11,9 @@
 // denied as that one is; wrong otherwise (precision). A + line is found when a fact read joins the names of one of its forms
 // (recall). Each check puts its text the same way and runs its commands: every + line must be in the command's output and no
 // - line may be.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const [meaning, dirArg, flag] = process.argv.slice(2);
@@ -31,12 +31,26 @@ function run(args) {
 }
 
 // A text alone in a store of its own: the store's directory.
-function storeOf(text) {
+async function storeOf(text) {
   const d = join(work, 's' + stores++);
   const f = d + '.txt';
   writeFileSync(f, text + '\n');
-  run(['--repo', d, 'put', f]);
+  await new Promise((done, failed) => execFile(meaning, ['--threads', '1', '--repo', d, 'put', f], (e) => (e ? failed(e) : done())));
   return d;
+}
+
+// The stores of the blocks' texts, in the order of the blocks, as many made at a time as the machine has processors.
+async function storesOf(set) {
+  const out = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < set.length) {
+      const i = next++;
+      out[i] = await storeOf(set[i].text);
+    }
+  };
+  await Promise.all(Array.from({ length: availableParallelism() }, worker));
+  return out;
 }
 
 // Blocks of a gold or checks file: "== ID [NUMBER]", the text's lines, then lines that start with a mark and a space.
@@ -92,7 +106,9 @@ function goldJoins(fact) {
   if (k < 0) throw new Error(`a gold fact with no relation: "${fact}"`);
   const neg = w[k] === 'not';
   const o = w.slice(k + (neg ? 2 : 1)).join(' ');
-  return joins(w.slice(0, k).join(' '), o, neg);
+  // "dystonia may causes pain": what is only possible is said by a "may" before the relation, no part of the name
+  const n = k > 1 && w[k - 1] === 'may' ? k - 1 : k;
+  return joins(w.slice(0, n).join(' '), o, neg);
 }
 
 // The facts read: each as a line, and as what it joins.
@@ -107,12 +123,13 @@ function facts(store) {
 }
 
 // A gold set scored: its numbers, the wrong facts and the required facts missed.
-function score(file) {
+async function score(file) {
   const set = blocks(file, ['+', '~']);
+  const where = await storesOf(set);
   let read = 0, right = 0, required = 0, found = 0;
   const wrong = [], missed = [];
-  for (const b of set) {
-    const got = facts(storeOf(b.text));
+  for (const [i, b] of set.entries()) {
+    const got = facts(where[i]);
     const joined = new Set(got.map((g) => g.joins));
     const forms = new Set();
     const req = [];
@@ -138,10 +155,12 @@ function score(file) {
 }
 
 // The checks: each one's text in a store, its commands run, every expectation met.
-function checks(file) {
+async function checks(file) {
   const out = [];
-  for (const b of blocks(file, ['$', '+', '-'])) {
-    const store = storeOf(b.text);
+  const set = blocks(file, ['$', '+', '-']);
+  const where = await storesOf(set);
+  for (const [i, b] of set.entries()) {
+    const store = where[i];
     const fails = [];
     let cmd = null, output = '';
     for (const l of b.lines) {
@@ -178,9 +197,9 @@ function baseline() {
 const floor3 = (x) => Math.floor(x * 1000 + 1e-9) / 1000;
 const pct = (x) => (100 * x).toFixed(1) + '%';
 const version = run(['version']).trim();
-const sets = [score('fineweb.txt'), score('heldout.txt')];
+const sets = [await score('fineweb.txt'), await score('heldout.txt')];
 const named = { 'fineweb.txt': 'fineweb', 'heldout.txt': 'heldout' };
-const checked = checks('checks.txt');
+const checked = await checks('checks.txt');
 rmSync(work, { recursive: true, force: true });
 
 if (writeBaseline) {
@@ -226,5 +245,6 @@ for (const s of sets) {
   out.push('', `## ${named[s.file]}: required facts not read (${s.missed.length})`, '');
   for (const m of s.missed) out.push(`- ${m.id}: \`${m.fact}\``);
 }
+// not process.exit: it would end before a pipe has taken the whole report
 console.log(out.join('\n'));
-process.exit(pass ? 0 : 1);
+process.exitCode = pass ? 0 : 1;

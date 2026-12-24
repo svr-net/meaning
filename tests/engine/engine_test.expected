@@ -1,22 +1,26 @@
-read capital | nmod | of | France*
-read Paris* | cop | be | capital
-read Paris* | cop nmod | be capital of | France*
-read Marie Curie* | nsubj:pass VERB obl | be born in | Warsaw*
-read poodle | cop | be | dog
-read dog | cop | be | mammal
-read whale | cop | not be | fish
-read sport | nmod | such as | tennis
-read sport | nmod | such as | golf
-read Thomas Edison* | nsubj VERB obj | invent | phonograph
-read Einstein* | appos | be | physicist
-read Einstein* | nsubj VERB obl | die in | Princeton*
+read Paris* | S O | be | capital
+read Paris* | S O M J | be capital of | France*
+read capital | M J | of | France*
+read Marie Curie* | S P MV J | be born in | Warsaw*
+read poodle | S O | be | dog
+read dog | S O | be | mammal
+read whale | S O | not be | fish
+read sport | M J | such as | tennis
+read sport | M J | such as | golf
+read Thomas Edison* | S O | invent | phonograph
+read Einstein* | MX | be | physicist
+read Einstein* | S MV J | die in | Princeton*
 ok reader: a copula joins two kinds of thing
 ok reader: a denied copula
-ok reader: the case words of a nominal modifier
-ok reader: a passive verb as written, and its oblique
+ok reader: a noun's preposition, and each item of its list
+ok reader: a participle as written, and its preposition
 ok reader: a verb and its object
 ok reader: an apposition names one thing twice
 ok reader: a sentence without two names gives nothing
+ok reader: a year is the verb's, not the name's before it
+ok reader: "that" stands for the noun before it
+ok reader: a pronoun names nothing
+ok reader: a verb with "not" written into it, or cut short, by either apostrophe
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's
@@ -67,7 +71,7 @@ ok what is kept does not depend on how parts are read together
 ok a source read again into its program is one source
 ok merge joins the facts and their kinds
 ok a source merged twice is one source
-ok trees: one, of kinds, stated by the copula and the apposition
+ok trees: one, of kinds, stated by what says one thing is another
 ok trees: no kind is read as following a tree up
 ok caps: what a poodle is follows
 ok caps: what lies in mammal

@@ -1,12 +1,13 @@
 // The engine's modules checked one by one. Each check prints "ok <what>" or "FAIL <what>: <why>"; the output is compared with
 // engine_test.expected, so a check that fails, or one that goes missing, fails the build (Dockerfile, target test).
 //
-// The reader is checked on sentences read by the grammar the build learned (MEANING_GRAMMAR, else /app/build/en.grammar).
+// The reader is checked on sentences read by the link grammar the build compiled (MEANING_GRAMMAR, else /app/build/en.grammar).
 // The rest of the engine is checked on facts given as the reader gives them (`said`), so that what it does with facts does
 // not depend on how a grammar reads a sentence.
 
 import "std:deflate" as deflate;
 import "std:hash";
+import "std:links";
 import "std:list";
 import "std:sign";
 import "../../src/engine/program.conforma";
@@ -59,9 +60,9 @@ def said(s: String, path: String, words: String, o: String, at: Int) -> Read {
   return Read(named(s), Kind(path, words), named(o), false, false, u32(at));
 }
 
-// "s is a o", as the grammar's copula gives it.
+// "s is a o", as the links of "is" give it.
 def is_a(s: String, o: String, at: Int) -> Read {
-  return said(s, "cop", "be", o, at);
+  return said(s, "S O", "be", o, at);
 }
 
 def denied(r: Read) -> Read {
@@ -71,11 +72,11 @@ def denied(r: Read) -> Read {
 }
 
 def figure(s: String, words: String, v: Float, at: Int) -> Read {
-  return Read(named(s), Kind("nsubj VERB obj", words), Value(v, u8(0), u8(0)), false, false, u32(at));
+  return Read(named(s), Kind("S O", words), Value(v, u8(0), u8(0)), false, false, u32(at));
 }
 
 def dated(s: String, y: Int, m: Int, d: Int, at: Int) -> Read {
-  return Read(named(s), Kind("nsubj:pass VERB obl", "be born in"), Day(i32(y), u8(m), u8(d)), false, false, u32(at));
+  return Read(named(s), Kind("S P MV J", "be born in"), Day(i32(y), u8(m), u8(d)), false, false, u32(at));
 }
 
 // A program of the facts given, read from one source `text`, in the order given.
@@ -93,11 +94,11 @@ def program_of(rs: List<Read>, text: String) -> Program {
 // The facts the checks of the engine use: kinds of things, places and a person, figures, a denial that the kinds contradict
 // and a cycle.
 def facts_of_world() -> List<Read> {
-  return [said("Paris", "cop nmod", "be capital of", "France", 0), is_a("poodle", "dog", 40), is_a("dog", "mammal", 60),
+  return [said("Paris", "S O M J", "be capital of", "France", 0), is_a("poodle", "dog", 40), is_a("dog", "mammal", 60),
           is_a("mammal", "animal", 80), is_a("dog", "pet", 100), denied(is_a("whale", "fish", 120)),
-          said("Marie Curie", "nsubj:pass VERB obl", "be born in", "Warsaw", 140),
-          said("Warsaw", "nsubj:pass VERB obl", "be located in", "Poland", 180),
-          said("Poland", "nsubj:pass VERB obl", "be located in", "Europe", 220), figure("Paris", "have population", 2100000.0, 260),
+          said("Marie Curie", "S P MV J", "be born in", "Warsaw", 140),
+          said("Warsaw", "S P MV J", "be located in", "Poland", 180),
+          said("Poland", "S P MV J", "be located in", "Europe", 220), figure("Paris", "have population", 2100000.0, 260),
           figure("Paris", "have population", 2200000.0, 300), denied(is_a("shark", "mammal", 340)), is_a("shark", "dolphin", 360),
           is_a("dolphin", "mammal", 380), is_a("cat", "feline", 400), is_a("feline", "cat", 420)];
 }
@@ -112,9 +113,9 @@ def lines_of(p: Program) -> List<String> {
 }
 
 // The facts a text gives, as lines, as the reader reads them: "<subject> [not ]<words> <object>" and their kinds' paths.
-def read_lines(text: String) -> Result<List<String>, String> {
+def read_lines(g: LinkReader, text: String) -> Result<List<String>, String> {
   var out: List<String> = [];
-  for r in try read_facts(text) {
+  for r in try read_facts(g, text) {
     var line = end_name(r.s) + " | " + r.kind.path + " | ";
     if (r.neg) {
       line += "not ";
@@ -158,7 +159,7 @@ def dense(n: Int) -> String {
 def dense_program(n: Int) -> Program {
   var rs: List<Read> = [];
   for i in 0 .. n {
-    rs.append(said("Town" + str(i), "nsubj:pass VERB obl", "be located in", "Region" + str(i % 97), 30 * i));
+    rs.append(said("Town" + str(i), "S P MV J", "be located in", "Region" + str(i % 97), 30 * i));
     rs.append(is_a("kind" + str(i), "kind" + str(i % 89), 30 * i + 15));
   }
   return program_of(rs, "dense " + str(n));
@@ -220,24 +221,34 @@ def kind_of(p: Program, path: String, words: String) -> Int {
 
 def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let o = Options.standard();
-  try load_grammar(try read_all(grammar_path()));
+  let g = try load_grammar(try read_all(grammar_path()));
 
-  // ---- the reader: what the grammar joins
-  let rl = try read_lines(WORLD);
+  // ---- the reader: what the links of a sentence join
+  let rl = try read_lines(g, WORLD);
   for line in rl {
     print("read " + line);
   }
-  check("reader: a copula joins two kinds of thing", contains(rl, "poodle | cop | be | dog"), str(rl));
-  check("reader: a denied copula", contains(rl, "whale | cop | not be | fish"), str(rl));
-  check("reader: the case words of a nominal modifier", contains(rl, "sport | nmod | such as | tennis") &&
-        contains(rl, "sport | nmod | such as | golf"), str(rl));
-  check("reader: a passive verb as written, and its oblique", contains(rl, "Marie Curie* | nsubj:pass VERB obl | be born in | Warsaw*"),
+  check("reader: a copula joins two kinds of thing", contains(rl, "poodle | S O | be | dog"), str(rl));
+  check("reader: a denied copula", contains(rl, "whale | S O | not be | fish"), str(rl));
+  check("reader: a noun's preposition, and each item of its list", contains(rl, "sport | M J | such as | tennis") &&
+        contains(rl, "sport | M J | such as | golf"), str(rl));
+  check("reader: a participle as written, and its preposition", contains(rl, "Marie Curie* | S P MV J | be born in | Warsaw*"),
         str(rl));
-  check("reader: a verb and its object", contains(rl, "Thomas Edison* | nsubj VERB obj | invent | phonograph"), str(rl));
-  check("reader: an apposition names one thing twice", contains(rl, "Einstein* | appos | be | physicist"), str(rl));
-  check("reader: a sentence without two names gives nothing", len(try read_facts("Remarkably, the weather held.")) == 0,
-        str(try read_lines("Remarkably, the weather held.")));
-  let at = try read_facts("A dog is a mammal. A poodle is a dog.");
+  check("reader: a verb and its object", contains(rl, "Thomas Edison* | S O | invent | phonograph"), str(rl));
+  check("reader: an apposition names one thing twice", contains(rl, "Einstein* | MX | be | physicist"), str(rl));
+  check("reader: a sentence without two names gives nothing", len(try read_facts(g, "Remarkably, the weather held.")) == 0,
+        str(try read_lines(g, "Remarkably, the weather held.")));
+  let once = try read_lines(g, "Marie Curie was born in Warsaw in 1867.");
+  check("reader: a year is the verb's, not the name's before it", contains(once, "Marie Curie* | S P MV IN | be born in | 1867") &&
+        contains(once, "Marie Curie* | S P MV J | be born in | Warsaw*") && len(once) == 2, str(once));
+  let clause = try read_lines(g, "The virus that causes the disease was found in Africa.");
+  check("reader: \"that\" stands for the noun before it", contains(clause, "virus | B O | cause | disease"), str(clause));
+  let several = try read_lines(g, "The program was created by them and the teachers.");
+  check("reader: a pronoun names nothing", several == ["program | S P MV J | be created by | teacher"], str(several));
+  let short = try read_lines(g, "Whales aren't fish. Cats don’t eat grass. Tom’s a doctor.");
+  check("reader: a verb with \"not\" written into it, or cut short, by either apostrophe",
+        short == ["whale | S O | not be | fish", "cat | S I O | not eat | grass", "Tom* | S O | be | doctor"], str(short));
+  let at = try read_facts(g, "A dog is a mammal. A poodle is a dog.");
   var offsets: List<Int> = [];
   for r in at {
     offsets.append(int(r.at));
@@ -245,13 +256,13 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("reader: a fact is placed at its sentence", offsets == [0, 19], str(offsets));
 
   // ---- a program read from a text
-  let p0 = try read_text(WORLD, o);
+  let p0 = try read_text(g, WORLD, o);
   let ls0 = lines_of(p0);
   check("facts read", contains(ls0, "poodle be dog") && contains(ls0, "whale not be fish"), str(ls0));
-  check("the kinds are the grammar's", len(p0.kinds) > 0 && kind_of(p0, "cop", "be") >= 0, str(p0.kinds));
+  check("the kinds are the grammar's", len(p0.kinds) > 0 && kind_of(p0, "S O", "be") >= 0, str(p0.kinds));
   check("source is the SHA-1 of the text", len(p0.sources) == 1 && p0.sources[0].sha1 == sha1(bytes(WORLD)) && p0.text_bytes == len(bytes(WORLD)),
         hex(p0.sources[0].sha1));
-  let twice = try read_text(WORLD + " " + WORLD, o);
+  let twice = try read_text(g, WORLD + " " + WORLD, o);
   check("a fact read again is one fact", len(twice.facts) == len(p0.facts), str(len(twice.facts)) + " against " + str(len(p0.facts)));
 
   // ---- read in pieces as read whole: the same facts, places and SHA-1
@@ -264,10 +275,10 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   small.batch = 2;
   while (pos < len(b)) {
     let to = min(len(b), pos + 7);
-    try r.feed_into(inout pieces, slice(b, pos, to), false, small);
+    try r.feed_into(inout pieces, g, slice(b, pos, to), false, small);
     pos = to;
   }
-  let got = try r.finish(inout pieces, small);
+  let got = try r.finish(inout pieces, g, small);
   check("incremental reading gives the same SHA-1", got.sha1 == p0.sources[0].sha1 && pieces.sources == [got], hex(got.sha1));
   check("incremental reading gives the same facts", lines_of(pieces) == lines_of(p0), str(lines_of(pieces)));
   check("parts are cut at most max_segment", pieces.parts >= len(b) / 300, str(pieces.parts) + " parts");
@@ -283,11 +294,11 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   pos = 0;
   while (pos < len(ab)) {
     let to = min(len(ab), pos + 5);
-    try rr.feed_into(inout rp, slice(ab, pos, to), false, rows);
+    try rr.feed_into(inout rp, g, slice(ab, pos, to), false, rows);
     pos = to;
   }
-  try rr.feed_into(inout rp, [], true, rows);
-  let rsrc = try rr.finish(inout rp, rows);
+  try rr.feed_into(inout rp, g, [], true, rows);
+  let rsrc = try rr.finish(inout rp, g, rows);
   let joined = "A poodle is a dog.\nIt \"barks\".\n\nA dog is a mammal. \u{C9}cole";
   check("rows: the source is the rows' texts", rsrc.sha1 == sha1(bytes(joined)) && rp.sources == [rsrc] && rr.texts == 2, str(rr.texts) + " texts");
   check("rows: facts", contains(lines_of(rp), "dog be mammal") && contains(lines_of(rp), "poodle be dog"), str(lines_of(rp)));
@@ -298,18 +309,18 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let ls = lines_of(p);
   check("facts given", contains(ls, "Paris be capital of France") && contains(ls, "whale not be fish") && contains(ls, "poodle be dog") &&
         len(ls) == 16 && len(p.kinds) == 5, str(ls));
-  let first = p.facts[Gate(p.id_of(Named("Paris", false)), kind_of(p, "cop nmod", "be capital of"), Ent(p.id_of(Named("France", false))), false,
+  let first = p.facts[Gate(p.id_of(Named("Paris", false)), kind_of(p, "S O M J", "be capital of"), Ent(p.id_of(Named("France", false))), false,
                            false)];
   check("provenance is the offset of the sentence", first.source == 0 && first.at == 0, str(first.at));
 
   // ---- names in any case, and kinds kept once
-  let cased = program_of([is_a("INDIA", "country", 0), said("India", "nsubj:pass VERB obl", "be located in", "Asia", 20)], "india");
+  let cased = program_of([is_a("INDIA", "country", 0), said("India", "S P MV J", "be located in", "Asia", 20)], "india");
   let india = cased.find("india");
   check("names: one name in any case", len(india) == 1 && contains(lines_of(cased), "India be country") &&
         contains(lines_of(cased), "India be located in Asia"), str(lines_of(cased)));
-  let backwards = program_of([said("India", "nsubj:pass VERB obl", "be located in", "Asia", 0), is_a("INDIA", "country", 20)], "india");
+  let backwards = program_of([said("India", "S P MV J", "be located in", "Asia", 0), is_a("INDIA", "country", 20)], "india");
   check("names: the spelling does not depend on the order read", lines_of(backwards) == lines_of(cased), str(lines_of(backwards)));
-  check("kinds: one kind for each path and words", len(program_of([is_a("a", "b", 0), is_a("c", "d", 1), said("a", "cop", "may be", "d", 2)],
+  check("kinds: one kind for each path and words", len(program_of([is_a("a", "b", 0), is_a("c", "d", 1), said("a", "S O", "may be", "d", 2)],
                                                                    "k").kinds) == 2, "");
 
   // ---- the file
@@ -512,14 +523,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
 
   // ---- the memory bound and the order facts are kept in
   let big = dense(3000);
-  let all = try read_text(big, o);
+  let all = try read_text(g, big, o);
   check("memory holds track_max facts, and nothing else lets a fact go", all.let_go == 0 && o.track_max == 16777216 && len(all.facts) > 1000,
         str(all.let_go) + " let go of " + str(len(all.facts)));
   var bounded = o;
   bounded.track_max = 500;
-  let bb = try read_text(big, bounded);
+  let bb = try read_text(g, big, bounded);
   check("memory holds at most twice track_max facts", len(bb.facts) <= 1000 && bb.let_go > 0, str(len(bb.facts)));
-  let costs = program_of([said("smoking", "nsubj VERB obj", "cause", "cancer", 0), said("smoking", "nsubj VERB obj", "cause", "asthma", 20),
+  let costs = program_of([said("smoking", "S O", "cause", "cancer", 0), said("smoking", "S O", "cause", "asthma", 20),
                           is_a("cancer", "disease", 40), is_a("zebra", "horse", 60)], "costs");
   var ranked: List<String> = [];
   for g in costs.ranked() {
@@ -545,14 +556,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   one.batch = 1;
   var many = one;
   many.batch = 64;
-  let b1 = try read_text(big, one);
-  let b64 = try read_text(big, many);
+  let b1 = try read_text(g, big, one);
+  let b64 = try read_text(g, big, many);
   check("what is kept does not depend on how parts are read together", b1.let_go > 0 && lines_of(b1) == lines_of(b64),
         str(len(b1.facts)) + " against " + str(len(b64.facts)));
-  var again = try read_text(big, bounded);
+  var again = try read_text(g, big, bounded);
   var r2 = Reading.start(len(again.sources));
-  try r2.feed_into(inout again, bytes(big), true, bounded);
-  let src2 = try r2.finish(inout again, bounded);
+  try r2.feed_into(inout again, g, bytes(big), true, bounded);
+  let src2 = try r2.finish(inout again, g, bounded);
   var elsewhere = 0;
   for g in keys(again.facts) {
     if (again.facts[g].source != 0) {
@@ -564,7 +575,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
 
   // ---- merge
   var m = program_of([is_a("poodle", "dog", 0), is_a("dog", "mammal", 20)], "m1");
-  let other = program_of([is_a("dog", "mammal", 0), is_a("cat", "mammal", 20), said("cat", "nsubj VERB obj", "chase", "mouse", 40)], "m2");
+  let other = program_of([is_a("dog", "mammal", 0), is_a("cat", "mammal", 20), said("cat", "S O", "chase", "mouse", 40)], "m2");
   m.merge(other);
   check("merge joins the facts and their kinds", lines_of(m) == ["cat be mammal", "cat chase mouse", "dog be mammal", "poodle be dog"] &&
         len(m.kinds) == 2, str(lines_of(m)));
@@ -574,9 +585,9 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   // ---- the geometry
   let sc = Schema.of(p);
   let kind = sc.named("kind");
-  check("trees: one, of kinds, stated by the copula and the apposition", sc.count() == 1 && kind == 1 && sc.says[kind] == "be" &&
-        !sc.exclusive[kind] && sc.places[kind_of(p, "cop", "be")] == kind && sc.places[kind_of(p, "cop nmod", "be capital of")] == 0 &&
-        Kind("appos", "be").places() && !Kind("cop", "may be").places(), str(sc.names));
+  check("trees: one, of kinds, stated by what says one thing is another", sc.count() == 1 && kind == 1 && sc.says[kind] == "be" &&
+        !sc.exclusive[kind] && sc.places[kind_of(p, "S O", "be")] == kind && sc.places[kind_of(p, "S O M J", "be capital of")] == 0 &&
+        Kind("MX", "be").places() && !Kind("S O", "may be").places(), str(sc.names));
   var lifting = 0;
   for l in sc.lifts {
     lifting += l;

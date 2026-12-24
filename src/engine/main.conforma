@@ -275,7 +275,7 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
   var previous = try c.store.load_into(inout p);
   // the grammar kept in the store before any version names it
   let g = try reading_grammar(c.store.repo, p, chosen);
-  try load_grammar(g.data);
+  let reader = try load_grammar(g.data);
   try keep_grammar(c.store.repo, g.data, g.digest);
   o.grammar = g.digest;
   var since = 0;
@@ -286,7 +286,7 @@ def ingest(c: Cli, a: List<String>) -> Result<Unit, String> with io, actor_io {
     let facts_before = len(p.facts);
     let read_before = p.read;
     let parts_before = p.parts;
-    let src = try read_file(inout p, path, o);
+    let src = try read_file(inout p, reader, path, o);
     print("read " + path + ": " + str(src.bytes) + " bytes, " + str(p.parts - parts_before) + " parts, " + str(p.read - read_before) +
           " facts read, " + str(len(p.facts) - facts_before) + " new, sha1 " + hex(src.sha1));
     since += src.bytes;
@@ -364,7 +364,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   let cmd = c.rest[0];
   let a = slice(c.rest, 1, len(c.rest));
   if (cmd == "version") {
-    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by English definitions and the Link Grammar dictionary, math " +
+    print("meaning " + RELEASE + ", program format " + str(FORMAT) + ", reading by the English link grammar, math " +
           math_backend());
   } else if (cmd == "put") {
     let sources = match (len(a) >= 2 && a[0] == "--grammar") { true => len(a) - 2, false => len(a), };
