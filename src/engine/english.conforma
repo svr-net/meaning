@@ -199,6 +199,38 @@ def verb_base(form: String) -> String {
   return base_verb(w);
 }
 
+const PARTICIPLES: Map<String, String> = [
+  "let": "let", "make": "made", "tell": "told", "teach": "taught", "have": "made", "lead": "led", "see": "seen", "hear": "heard",
+  "feel": "felt", "get": "got", "bid": "bidden", "forbid": "forbidden", "find": "found", "send": "sent", "bring": "brought",
+  "leave": "left", "choose": "chosen", "show": "shown", "take": "taken", "set": "set", "put": "put", "drive": "driven",
+  "permit": "permitted", "compel": "compelled", "impel": "impelled", "equip": "equipped", "beg": "begged", "prod": "prodded",
+];
+
+// The participle of a verb that bids, lets or helps someone do something, from its base: "tell" -> "told", "permit" ->
+// "permitted", "require" -> "required"; whoever is had to do something is made to.
+def participle(base: String) -> String {
+  match (get(PARTICIPLES, base)) {
+    Some(w) => {
+      return w;
+    }
+    None => {}
+  }
+  let n = len(base);
+  if (ends_with(base, "e")) {
+    return base + "d";
+  }
+  if (n > 2 && ends_with(base, "y") && !list.contains(["a", "e", "o", "u"], slice(base, n - 2, n - 1))) {
+    return slice(base, 0, n - 1) + "ied";
+  }
+  return base + "ed";
+}
+
+// Whether what a verb's infinitive says is done by its subject, though it has an object: "they use the plough to till", "he
+// needs money to live".
+def does_it_itself(base: String) -> Bool {
+  return list.contains(["use", "need", "take", "spend", "promise", "have", "employ"], base);
+}
+
 def is_modal(w: String) -> Bool {
   return list.contains(["can", "could", "may", "might", "must", "shall", "should", "will", "would"], w);
 }

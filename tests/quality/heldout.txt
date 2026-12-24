@@ -489,6 +489,7 @@ Between the 17th and 19th centuries, the capital operated an extensive system of
 ~ extensive system -- of -- toll gate | system -- of -- toll gate
 ~ substantial charge -- upon -- traveller | charge -- upon -- traveller
 ~ capital -- operate between -- 17th and 19th century
+~ use -- of -- route
 
 == S073 2474318285
 I also couldn’t grab the photo directly.
@@ -674,6 +675,7 @@ Data on tobacco sales were first available at the end of the last century, and e
 ~ consumption -- by -- woman
 ~ estimate -- be made since -- 1905
 ~ data -- be available at -- end
+~ end -- of -- last century
 
 == S102 3994882213
 O. macropus grows to 15 cm in mantle length with the long arms exceeding 1 m.
@@ -936,6 +938,7 @@ With 2016 as the hottest year on record, vulnerable populations, such as youth a
 ~ greater risk -- of -- death | risk -- of -- death | great risk -- of -- death
 ~ death -- due to -- extreme heat
 ~ illness -- due to -- extreme heat
+~ year -- on -- record
 
 == S147 6927668942
 This self-medication can, unfortunately, escalate into dependency, underscoring the critical need for early diagnosis and appropriate treatment strategies for ADHD to prevent this risky pathway to substance abuse.
@@ -945,6 +948,7 @@ This self-medication can, unfortunately, escalate into dependency, underscoring 
 ~ critical need -- for -- appropriate treatment strategy | critical need -- for -- treatment strategy | need -- for -- appropriate treatment strategy
 ~ appropriate treatment strategy -- for -- ADHD | treatment strategy -- for -- ADHD
 ~ risky pathway -- to -- substance abuse | pathway -- to -- substance abuse
+~ early diagnosis -- for -- ADHD
 
 == S148 9125929594
 Temptations to majoritarian democracy will crop up periodically.

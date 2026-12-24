@@ -120,6 +120,10 @@ def class_of(form: String, entry: String) -> Int {
   if (sub == "" && is_capital(entry) && !names_nothing(lower(form))) {
     return PROPER;
   }
+  // a degree or a rank after a name: "MA", "Jr."
+  if (sub == "y" && is_capital(entry)) {
+    return PROPER;
+  }
   if (list.contains(["n", "s", "p", "t", "i", "c", "o"], sub) || starts_with(sub, "n-")) {
     return match (is_capital(entry)) { true => PROPER, false => NOUN, };
   }
@@ -267,6 +271,10 @@ def Sent.of(read: Linkage) -> Sent {
         c = 0;
       }
     }
+    // "(Canis lupus)": the second word of a species' name
+    if (i > 2 && list.contains(w.entries, "<LATIN-ADJ-WORDS>.a") && s.words[i - 2].form == "(" && is_capital(s.words[i - 1].form)) {
+      c = PROPER;
+    }
     can.append(c);
   }
   for i in 0 .. len(s.links) {
@@ -276,7 +284,8 @@ def Sent.of(read: Linkage) -> Sent {
     while (n < len(b) && (b[n] >= 65 && b[n] <= 90 || b[n] == 95)) {
       n += 1;
     }
-    up.append(slice(l.label, 0, n));
+    // a colon holds its list by a link of its own (ZL), as "such as" does by J
+    up.append(match (slice(l.label, 0, n) == "ZL") { true => "J", false => slice(l.label, 0, n), });
     sub.append(slice(l.label, n, len(l.label)));
     rights[l.left].append(i);
     lefts[l.right].append(i);
@@ -305,7 +314,8 @@ def Sent.of(read: Linkage) -> Sent {
   for i in 0 .. len(s.links) {
     let w = match (up[i] == "S") { true => s.links[i].left, false => s.links[i].right, };
     if ((up[i] == "S" || up[i] == "O" || up[i] == "J") && (t.can[w] & (NOUN | PROPER)) == 0 &&
-        ((t.is_activity(w) && (up[i] != "O" || verb_base(lower(t.form(s.links[i].left))) != "be")) ||
+        ((up[i] == "S" && t.done_to(w) >= 0) ||
+         (t.is_activity(w) && (up[i] != "O" || verb_base(lower(t.form(s.links[i].left))) != "be")) ||
          (t.can[w] == ADJ && t.is_the_sort(w)))) {
       t.can[w] = t.can[w] | NOUN;
     }
@@ -342,6 +352,27 @@ def Sent.is_activity(t: Sent, w: Int) -> Bool {
     }
   }
   return true;
+}
+
+// The one thing an activity that is a clause's subject is done to: "function" in "Restoring joint function slows the process";
+// -1 for none.
+def Sent.done_to(t: Sent, w: Int) -> Int {
+  if ((t.can[w] & ING) == 0) {
+    return -1;
+  }
+  var does = false;
+  var one = -1;
+  for l in t.rights[w] {
+    let y = t.s.links[l].right;
+    does = does || (t.up[l] == "S" && starts_with(t.sub[l], "s*g"));
+    if (t.up[l] == "O") {
+      if (one >= 0 && one != y) {
+        return -1;
+      }
+      one = y;
+    }
+  }
+  return match (does && one >= 0 && t.is_name(one)) { true => one, false => -1, };
 }
 
 // Whether every linkage joins the two words of a link by a link of its type, as another subscript (a word listed as two
@@ -388,6 +419,25 @@ def Sent.always(t: Sent, l: Int) -> Bool {
   if (u != "M" && u != "MX" && u != "MV") {
     return same;
   }
+  // a name in brackets is another name of what is written right before them: "including Judea (Israel)"
+  if (u == "MX") {
+    let open = t.opener(right);
+    for k in t.lefts[right] {
+      if (open > 0 && t.up[k] == "MX" && t.s.links[k].left == open - 1) {
+        return left == open - 1;
+      }
+    }
+  }
+  // what may hang from any of several nouns hangs from the nearest: "plaques in the brains" in "the accumulation of plaques in
+  // the brains", "the town of Juba, the capital"; and "of" from a noun rather than from a verb
+  if (u == "M" && !t.is_participle(right) && t.s.links[l].left == t.nearest(right)) {
+    return true;
+  }
+  if (u == "MX" && left == t.nearest(right) && (t.can[left] & PROPER) != (t.can[right] & PROPER) &&
+      (t.can[left] & PROPER != 0 || t.can[right] & PROPER != 0) && t.is_name(left) && t.is_name(right) &&
+      (t.determined(right) || (t.can[right] & PROPER) != 0)) {
+    return true;
+  }
   let mine = t.items(left);
   var others = false;
   for k in t.lefts[right] {
@@ -400,6 +450,27 @@ def Sent.always(t: Sent, l: Int) -> Bool {
     }
   }
   return same || others;
+}
+
+// The nearest of the nouns a word may hang from, or the list that ends with it; -1 where it may hang from a verb as well.
+def Sent.nearest(t: Sent, w: Int) -> Int {
+  var near = -1;
+  for k in t.lefts[w] {
+    let v = t.up[k];
+    if (v == "MV" && lower(t.form(w)) != "of") {
+      return -1;
+    }
+    if (v == "M" || v == "MX" || v == "MG") {
+      near = max(near, t.s.links[k].left);
+    }
+  }
+  for k in t.lefts[w] {
+    let x = t.s.links[k].left;
+    if (t.up[k] == "M" && x != near && t.is_top(x) && list.contains(t.items(x), near)) {
+      return x;
+    }
+  }
+  return near;
 }
 
 // Of the names a link leads to, those every linkage leads to from its word by a link of its type: "a program created by A
@@ -437,9 +508,31 @@ def Sent.agreed(t: Sent, l: Int, zs: List<Int>, right: Bool) -> List<Int> {
   return out;
 }
 
-// Whether a word says what sorts the noun before it has: "such as", "including".
+// Whether every linkage has a link between the two words of a link by a link of its type, by whatever subscript.
+def Sent.agrees(t: Sent, l: Int) -> Bool {
+  if (t.sure[l]) {
+    return true;
+  }
+  let to = t.s.links[l];
+  for k in t.lefts[to.right] {
+    if (t.s.links[k].left != to.left || t.up[k] != t.up[l]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Whether a word says what sorts the noun before it has: "such as", "including", a colon before a list.
 def Sent.is_sorts(t: Sent, i: Int) -> Bool {
   let w = lower(t.form(i));
+  if (w == ":") {
+    for l in t.lefts[i] {
+      if (t.up[l] == "M" && starts_with(t.sub[l], "z")) {
+        return t.is_plural(t.s.links[l].left);
+      }
+    }
+    return false;
+  }
   return w == "including" || (w == "as" && i > 0 && lower(t.form(i - 1)) == "such");
 }
 
@@ -651,6 +744,10 @@ def Sent.is_apart(t: Sent, y: Int) -> Bool {
   if (t.has_other(y)) {
     return true;
   }
+  // "(Smith 1992)", "(Exodus 30:17)": where to look it up
+  if (t.bracketed(y) && t.can[y] == PROPER && y + 1 < len(t.can) && whole_of(slice(t.form(y + 1), 0, 1)) >= 0) {
+    return true;
+  }
   for l in t.lefts[y] {
     if (t.up[l] == "X") {
       let mark = t.s.links[l].left;
@@ -674,6 +771,9 @@ def Sent.is_taken(t: Sent, w: Int, s: Int, p: Pred) -> Bool {
   if (p.words[len(p.words) - 1] == "be") {
     return false;
   }
+  if (t.is_which(w)) {
+    return true;
+  }
   for l in t.rights[w] {
     if (t.up[l] == "R" && list.contains(["that", "which", "who", "whom"], lower(t.form(t.s.links[l].right)))) {
       return true;
@@ -694,7 +794,8 @@ def Sent.is_taken(t: Sent, w: Int, s: Int, p: Pred) -> Bool {
     }
   }
   if (last + 1 == s) {
-    return true;
+    // "a wine glass" is one thing, and no wine that a glass does something to
+    return t.is_plural(last) || t.is_plural(s) || (t.can[s] & NOUN) == 0;
   }
   for l in t.rights[last + 1] {
     if (t.s.links[l].right <= s) {
@@ -766,6 +867,11 @@ def Sent.parts(t: Sent, i: Int, inout out: List<Int>) {
     return;
   }
   out.append(i);
+  // an activity is named with what it is done to: "restoring joint function"
+  let one = t.done_to(i);
+  if (one >= 0) {
+    t.parts(one, inout out);
+  }
   for l in t.lefts[i] {
     let u = t.up[l];
     let k = t.s.links[l].left;
@@ -1068,9 +1174,10 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
     }
   }
   out.append(q);
-  // "want to eat", "goes there to study art"
+  // "want to eat", "goes there to study art"; in "the law requires companies to pay" it is the companies that pay (`bidden`)
+  let other = t.has_object(v) && !does_it_itself(base);
   for l in t.rights[v] {
-    if (t.up[l] == "TO" || (t.up[l] == "MV" && starts_with(t.sub[l], "i"))) {
+    if ((t.up[l] == "TO" && !other) || (t.up[l] == "MV" && starts_with(t.sub[l], "i") && len(t.called(v)) == 0)) {
       let to = t.s.links[l].right;
       for k in t.rights[to] {
         if (t.up[k] == "I") {
@@ -1084,6 +1191,64 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
     }
   }
   return out;
+}
+
+// Whom a verb calls on by its preposition, as the links that lead there: "calls on governments to act".
+def Sent.called(t: Sent, v: Int) -> List<Int> {
+  var out: List<Int> = [];
+  let base = verb_base(lower(t.form(v)));
+  for l in t.rights[v] {
+    let w = lower(t.form(t.s.links[l].right));
+    if (t.up[l] == "MV" && t.sure[l] &&
+        ((base == "call" && (w == "on" || w == "upon")) || (base == "appeal" && w == "to") || (base == "wait" && w == "for"))) {
+      for k in t.rights[t.s.links[l].right] {
+        if (t.up[k] == "J") {
+          out.append(k);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// What someone is bidden, let or helped to do is said of them, in the words "are required to publish reports" has: "the law
+// requires companies to publish reports", "helps staff develop programs", "calls on governments to act".
+def Sent.bidden(t: Sent, v: Int, inout out: List<Read>) {
+  var whom = t.called(v);
+  let by = match (len(whom) > 0) { true => lower(t.form(t.s.links[whom[0]].left)), false => "", };
+  for l in t.rights[v] {
+    if (t.up[l] == "O" && by == "") {
+      whom.append(l);
+    }
+  }
+  if (len(whom) == 0) {
+    return;
+  }
+  var p = Pred(["be", participle(verb_base(lower(t.form(v))))], ["O"], [], t.denied(v), false, true, []);
+  if (by != "") {
+    p.words.append(by);
+  }
+  p.words.append("to");
+  for l in t.rights[v] {
+    let w = t.s.links[l].right;
+    var ps: List<Pred> = [];
+    if ((t.up[l] == "TO" && by == "") || (t.up[l] == "MV" && by != "" && starts_with(t.sub[l], "i"))) {
+      for k in t.rights[w] {
+        if (t.up[k] == "I") {
+          for q in t.preds(t.s.links[k].right, p.and_link("TO", t.sure[l]), 0) {
+            ps.append(q);
+          }
+        }
+      }
+    } else if (t.up[l] == "I" && by == "") {
+      ps = t.preds(w, p.and_link("I", t.sure[l]), 0);
+    }
+    for q in ps {
+      for k in whom {
+        t.args(t.agreed(k, t.subjects(t.s.links[k].right), true), q, 0, inout out);
+      }
+    }
+  }
 }
 
 // "be" and a participle or an adjective: "be born"; a list of them (VJ, AJ) each.
@@ -1176,7 +1341,7 @@ def Sent.say(t: Sent, x: End, p: Pred, o: End, denied: Bool, inout out: List<Rea
 
 // The words of a preposition: an idiom's ("such as", "because of"), and the word itself.
 def Sent.prep_words(t: Sent, w: Int) -> String {
-  if (lower(t.form(w)) == "including") {
+  if (lower(t.form(w)) == "including" || t.form(w) == ":") {
     return "include";
   }
   var ps: List<Int> = [w];
@@ -1239,6 +1404,10 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
         t.args(xs, v, deep + 1, inout out);
       }
       continue;
+    }
+    // "north of the river"
+    if (u == "OF" && t.agrees(l)) {
+      t.prep(xs, y, q.and_link(u, true), deep + 1, inout out);
     }
     if (u == "J" || u == "JG" || u == "IN" || u == "ON" || u == "JT") {
       let r = q.and_link(match (u == "JG") { true => "J", false => u, }, true);
@@ -1417,6 +1586,134 @@ def Sent.subjects(t: Sent, w: Int) -> List<Int> {
   return out;
 }
 
+// The links from its subject to the verb that opens the clause a verb is in: "Mary has" for "written" in "that Mary has written",
+// by way of what it helps (I, PP, P), of "to" (TO) and of a list of verbs (VJ).
+def Sent.finite(t: Sent, v: Int) -> List<Int> {
+  var out: List<Int> = [];
+  var xs: List<Int> = [v];
+  var i = 0;
+  while (i < len(xs) && i < 12) {
+    for l in t.lefts[xs[i]] {
+      let u = t.up[l];
+      let w = t.s.links[l].left;
+      if (u == "S") {
+        out.append(l);
+      } else if (list.contains(["I", "PP", "P", "TO"], u) || (u == "VJ" && starts_with(t.sub[l], "r"))) {
+        if (!list.contains(xs, w)) {
+          xs.append(w);
+        }
+      }
+    }
+    for l in t.rights[xs[i]] {
+      if (t.up[l] == "VJ" && starts_with(t.sub[l], "l") && !list.contains(xs, t.s.links[l].right)) {
+        xs.append(t.s.links[l].right);
+      }
+    }
+    i += 1;
+  }
+  return out;
+}
+
+// Whether a word is "which" or its like that says more of a name before it: "the book, which Mary wrote".
+def Sent.is_which(t: Sent, w: Int) -> Bool {
+  for l in t.lefts[w] {
+    if (t.up[l] == "MX" && ends_with(t.sub[l], "r")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// What a clause that a name is taken out of says of it, by link `l` (B) from the name, or its "which", to the verb it is the
+// object of or to the preposition that holds it: "the book that Mary has written", "the house that Jack lived in".
+def Sent.taken(t: Sent, l: Int, inout out: List<Read>) {
+  let w = t.s.links[l].left;
+  let v = t.s.links[l].right;
+  if (!t.opens(w) && !t.is_which(w)) {
+    return;
+  }
+  // the preposition the name is taken from, and the verbs it hangs from
+  var hosts: List<Int> = [v];
+  let by = (t.can[v] & VERB) == 0 && !t.is_top_verb(v);
+  if (by) {
+    hosts = [];
+    for k in t.lefts[v] {
+      if (t.up[k] == "MV" && t.sure[k]) {
+        hosts.append(t.s.links[k].left);
+      }
+    }
+  }
+  for h in hosts {
+    for k in t.finite(h) {
+      let s = t.s.links[k].left;
+      let xs = t.agreed(k, t.subjects(s), false);
+      for p in t.preds(t.s.links[k].right, Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, t.sure[l], []), 0) {
+        // "the steps industry takes to prepare for storms" are taken, not prepared
+        if (p.at[len(p.at) - 1] != h || list.contains(p.path, "MV") || !t.is_taken(w, s, p)) {
+          continue;
+        }
+        let q = match (by) { true => p.and_link("MV", true).and_word(t.prep_words(v)), false => p, };
+        for x in xs {
+          for y in t.subjects(w) {
+            t.say(t.name(x), q.and_link("B", true), t.name(y), false, inout out);
+          }
+        }
+      }
+    }
+  }
+}
+
+// Whether a word joins verbs: "uses and sells".
+def Sent.is_top_verb(t: Sent, v: Int) -> Bool {
+  for l in t.lefts[v] {
+    if (t.up[l] == "VJ") {
+      return true;
+    }
+  }
+  return false;
+}
+
+// What a clause says a name is the place of, by link `l` (CV) to its verb: "the city in which he was born", "Texas, where the
+// plant grows".
+def Sent.placed(t: Sent, l: Int, inout out: List<Read>) {
+  let w = t.s.links[l].left;
+  let v = t.s.links[l].right;
+  var which = false;
+  for k in t.rights[w] {
+    which = which || (t.up[k] == "J" && starts_with(t.sub[k], "w") && lower(t.form(t.s.links[k].right)) == "which");
+  }
+  if (!t.sure[l] || (!which && lower(t.form(w)) != "where")) {
+    return;
+  }
+  for m in t.lefts[w] {
+    if ((t.up[m] != "M" && t.up[m] != "MX") || !t.sure[m]) {
+      continue;
+    }
+    // "a case where" and "the point at which" name no place
+    if (list.contains(["case", "example", "point", "instance", "situation", "extent", "degree", "way", "stage"],
+                      singular(lower(t.form(t.s.links[m].left))))) {
+      continue;
+    }
+    for k in t.finite(v) {
+      let xs = t.agreed(k, t.subjects(t.s.links[k].left), false);
+      let ps = t.preds(t.s.links[k].right, Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, true, []), 0);
+      for p in ps {
+        // of "where Jack wanted to live" no one verb is the one
+        let last = p.words[len(p.words) - 1];
+        if (!list.contains(p.at, v) || len(ps) > 1 || last == "be" || last == "do" || is_modal(last)) {
+          continue;
+        }
+        let q = p.and_word(match (which) { true => t.prep_words(w), false => "where", }).and_link("CV", true);
+        for x in xs {
+          for y in t.subjects(t.s.links[m].left) {
+            t.say(t.name(x), q, t.name(y), false, inout out);
+          }
+        }
+      }
+    }
+  }
+}
+
 // Every fact the links that all kept linkages of a sentence have state.
 def Sent.found(t: Sent) -> List<Read> {
   var out: List<Read> = [];
@@ -1465,7 +1762,7 @@ def Sent.found(t: Sent) -> List<Read> {
       if (u == "S" || (u == "B" && relative)) {
         xs = t.agreed(l, t.subjects(w), false);
         ps = t.preds(v, Pred([], [u], [], list.contains(t.all_denied(xs), true), false, true, []), 0);
-      } else if ((u == "M" && starts_with(s, "v")) || (u == "MX" && (t.can[v] & PAST) != 0)) {
+      } else if ((u == "M" && starts_with(s, "v")) || (u == "MX" && ((t.can[v] & PAST) != 0 || (len(s) > 1 && slice(s, 1, 2) == "p" && (t.can[v] & ING) == 0)))) {
         xs = t.subjects(w);
         ps = t.participles(v, Pred([], [u], [], false, false, sure, []), 0);
       } else if (u == "M" && starts_with(s, "a")) {
@@ -1478,21 +1775,12 @@ def Sent.found(t: Sent) -> List<Read> {
       for p in ps {
         t.args(xs, p, 0, inout out);
       }
-      // what a clause that a name is taken out of says of it: "the book Mary wrote"
-      if (u == "B" && !relative && t.opens(w)) {
-        for k in t.lefts[v] {
-          if (t.up[k] == "S") {
-            for p in t.preds(v, Pred([], ["S"], [], false, false, sure && t.sure[k], []), 0) {
-              // "the steps industry takes to prepare for storms" are taken, not prepared
-              for x in match (list.contains(p.path, "MV") || !t.is_taken(w, t.s.links[k].left, p)) { true => [], false => t.subjects(t.s.links[k].left), } {
-                for y in t.subjects(w) {
-                  t.say(t.name(x), p.and_link("B", sure), t.name(y), false, inout out);
-                }
-              }
-            }
-          }
-        }
+      if (u == "B" && !relative) {
+        t.taken(l, inout out);
       }
+    }
+    if ((t.can[v] & VERB) != 0) {
+      t.bidden(v, inout out);
     }
     // "many sports exist, including tennis": the sorts of the plural nearest before
     if (t.is_sorts(v)) {
@@ -1536,6 +1824,9 @@ def Sent.found(t: Sent) -> List<Read> {
             }
           }
         }
+      }
+      if (u == "CV") {
+        t.placed(l, inout out);
       }
       if (u == "SI" && t.is_there(v)) {
         for p in t.preds(v, Pred([], ["SI"], [], false, false, sure, []), 0) {
@@ -1634,12 +1925,17 @@ def Sent.holder(t: Sent, w: Int) -> Int {
 
 // Whether a word is what a bracket holds: "goiter (thyroid enlargement)".
 def Sent.bracketed(t: Sent, i: Int) -> Bool {
+  return t.opener(i) >= 0;
+}
+
+// The bracket that opens before what a word heads, -1 for none.
+def Sent.opener(t: Sent, i: Int) -> Int {
   for l in t.lefts[i] {
     if (t.form(t.s.links[l].left) == "(") {
-      return true;
+      return t.s.links[l].left;
     }
   }
-  return false;
+  return -1;
 }
 
 // Whether a noun opens a relative clause without "that": "the book Mary wrote".
@@ -1732,7 +2028,7 @@ struct DateAt {
 def Sent.date_at(t: Sent, k0: Int) -> DateAt {
   let n = len(t.s.words);
   var k = k0;
-  if (k < n && list.contains(["c.", "ca.", "b.", "d."], lower(t.form(k)))) {
+  if (k < n && list.contains(["c.", "ca.", "b.", "d.", "born"], lower(t.form(k)))) {
     k += 1;
   }
   var month = 0;
