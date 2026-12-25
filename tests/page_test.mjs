@@ -3,7 +3,8 @@
 // in #selfcheck when what follows is in the answer. Then this test uses the page as a reader would: puts its text, asks,
 // finds, and puts a FineWeb-Edu sample when the site has one. With EXPECT_BUILD, the footer must name that commit. Then the
 // page again with ?math=gpu, where the browser's WebGPU runs the engine's kernels if it has one (EXPECT_WEBGPU=1: it must):
-// the page checks itself the same, and an answer is the CPU's.
+// the page checks itself the same, and an answer is the CPU's. Before that, tandem.html, which replays recorded output: its
+// sentences and questions are put to the site's engine, and what it shows must be what the engine says.
 //   node tests/page_test.mjs SITE_DIR|URL      (playwright-core; CHROME: the browser's path, else the installed Chrome)
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -171,6 +172,38 @@ try {
   check('phone: the page is no wider than the screen', await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '');
   check('phone: no error on the page', phoneErrors.length === 0, phoneErrors.join('; '));
   await phone.close();
+
+  // Meaning and Conforma in tandem: the facts, the answers and the file's size it shows are what the engine gives now.
+  const tandem = await browser.newPage({ viewport: { width: 380, height: 800 } });
+  const tandemErrors = [];
+  tandem.on('pageerror', e => tandemErrors.push(e.message));
+  await tandem.goto(url.replace(/index\.html/, 'tandem.html'));
+  const shown = await tandem.evaluate(() => {
+    const each = (id, read) => [...document.querySelectorAll('#' + id + ' button')].map(b => { b.click(); return { asked: b.textContent, ...read() }; });
+    const said = p => [...p.childNodes].filter(n => n.nodeName !== 'SMALL').map(n => n.textContent).join('') + ' @' + /at byte (\d+)/.exec(p.textContent)[1];
+    return { sentences: each('sentences', () => ({ facts: [...document.querySelectorAll('#facts .fact')].map(said), links: document.querySelectorAll('#links path').length })),
+             questions: each('questions', () => ({ answer: document.getElementById('answer').textContent, drawn: document.querySelectorAll('#drawn circle').length })),
+             bytes: +/The file is (\d+) bytes/.exec(document.body.textContent)[1], wide: document.documentElement.scrollWidth > innerWidth };
+  });
+  const given = await tandem.evaluate(async ({ text, questions }) => {
+    const m = await (await import('./meaning.js')).loadMeaning({ persist: null });
+    await m.put('tandem', text);
+    const answers = [];
+    for (const q of questions) {
+      const [verb, a, ...rest] = q.split(' ');
+      answers.push(verb === 'find' ? await m.find('tandem', a, rest.join(' '), '') : verb === 'ask' ? await m.ask('tandem', a) : await m.path('tandem', a, rest[0]));
+    }
+    return { facts: await m.facts('tandem'), answers, bytes: (await m.exportProgram('tandem')).length };
+  }, { text: shown.sentences.map(s => s.asked).join(' '), questions: shown.questions.map(q => q.asked) });
+  const facts = given.facts.trim().split('\n').map(l => l.replace(/\t[0-9a-f]+:(\d+)$/, ' @$1')).sort().join('; ');
+  const told = shown.sentences.flatMap(s => s.facts).sort().join('; ');
+  check('tandem: the facts shown are those the engine reads', told === facts, 'shown ' + told + ', read ' + facts);
+  const plain = s => s.replace(/\t[0-9a-f]+:\d+/g, '').replace(/\s+/g, ' ').trim();
+  shown.questions.forEach((q, i) => check('tandem: ' + q.asked + ' is answered as shown', plain(q.answer) === plain(given.answers[i]), 'shown ' + plain(q.answer) + ', answered ' + plain(given.answers[i])));
+  check("tandem: the file's size is the one shown", shown.bytes === given.bytes, shown.bytes + ', ' + given.bytes);
+  check('tandem: every sentence and question is drawn', shown.sentences.length === 4 && shown.questions.length === 3 && shown.sentences.every(s => s.links > 3) && shown.questions.every(q => q.drawn > 4), JSON.stringify(shown));
+  check('tandem: no wider than a phone, no error on the page', !shown.wide && tandemErrors.length === 0, tandemErrors.join('; '));
+  await tandem.close();
 
   // The same page with the engine's kernels on the gpu chain.
   const gpu = await browser.newPage();
