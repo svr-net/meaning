@@ -2,8 +2,9 @@
 // program stores only what the text stated; what follows from it is not stored but expanded when the program runs.
 //
 // The trees come from the grammar's relations (Schema.of): the kinds tree is stated by the copula and the apposition ("a
-// poodle is a dog", "Rex, a poodle"), each kind of the program places its subject in a tree or none, and a kind may make its
-// object follow a tree up (born in Warsaw: born in Poland). This file names no relation of a text.
+// poodle is a dog", "Rex, a poodle") and by the kinds' own names (named_kinds: a "smoke detector" is a detector), each kind of
+// the program places its subject in a tree or none, and a kind may make its object follow a tree up (born in Warsaw: born in
+// Poland). This file names no relation of a text.
 //
 // Every name that holds something is one sphere of the space `Meaning`, a cap on the 15-sphere, placed after the spheres
 // of what holds it. A name with one holder is proposed in it: its centre at 0.7 of the holder's radius from the holder's
@@ -31,6 +32,7 @@
 import "std:list";
 import "std:map";
 import "program.conforma";
+import "english.conforma";
 
 space Meaning { dim: 16, model: spherical, seed: 1, channels: grade, M: 2, M_max: 2, ef_construction: 2 }
 
@@ -45,8 +47,8 @@ const EDGE_BATCH = 65536;        // edges put in the space in one message
 
 // The trees of a program. Tree t, from 1, is stated by kinds whose words are `says[t]`, and what holds a name in it reads as
 // `above[t]`; in an exclusive tree two names neither of which holds the other share nothing (two places lie apart), in the
-// others they may cross. The program's kind k places its subject in tree `places[k]`, and its object follows tree `lifts[k]`
-// up (0: none). Index 0 of the trees' lists is no tree.
+// others they may cross. The program's kind k places its subject in tree `places[k]`, or its object in its subject in tree
+// `sorts[k]`, and its object follows tree `lifts[k]` up (0: none). Index 0 of the trees' lists is no tree.
 //
 // One tree, the kinds: stated by the grammar's copula and apposition (Kind.places). No kind is read as placing things in
 // places or as lifting its object: which kinds do is to be found from the facts, not listed here.
@@ -56,13 +58,22 @@ struct Schema {
   above: List<String>,
   exclusive: List<Bool>,
   places: List<Int>,
+  sorts: List<Int>,
   lifts: List<Int>,
 }
 
+// Where a fact places a name: `what` lies in `within`, in the tree `tree` (0: the fact places nothing).
+struct Lies {
+  tree: Int,
+  what: Int,
+  within: Int,
+}
+
 def Schema.of(p: Program) -> Schema {
-  var s = Schema(names: ["", "kind"], says: ["", "be"], above: ["", "is"], exclusive: [false, false], places: [], lifts: []);
+  var s = Schema(names: ["", "kind"], says: ["", "be"], above: ["", "is"], exclusive: [false, false], places: [], sorts: [], lifts: []);
   for k in p.kinds {
     s.places.append(match (k.places()) { true => 1, false => 0, });
+    s.sorts.append(match (k.sorts()) { true => 1, false => 0, });
     s.lifts.append(0);
   }
   return s;
@@ -83,23 +94,26 @@ def Schema.named(s: Schema, name: String) -> Int {
   return 0;
 }
 
-// The tree a fact places its subject in (0: none). Only what is asserted between two names places anything, and a tree in
-// which each thing lies in one other (the places: exclusive) holds individuals only: "Paris is part of France" places Paris,
-// but "wheels are part of a car" or "plants are part of the holidays" speak of kinds, which lie in no one place.
-def Schema.tree_of(s: Schema, p: Program, g: Gate) -> Int {
+// Where a fact places a name. Only what is asserted between two names places anything. In a tree of kinds only a kind holds
+// ("Samaki is Nile perch" gives one thing two names); a tree in which each thing lies in one other (the places: exclusive)
+// holds individuals only: "Paris is part of France" places Paris, but "wheels are part of a car" or "plants are part of the
+// holidays" speak of kinds, which lie in no one place.
+def Schema.lies(s: Schema, p: Program, g: Gate) -> Lies {
+  let none = Lies(0, 0, 0);
   if (g.neg || g.hedged) {
-    return 0;
+    return none;
   }
   match (g.o) {
     Ent(id) => {
-      let t = s.places[g.rel];
-      if (t > 0 && s.exclusive[t] && (p.names[g.s].kind || p.names[id].kind)) {
-        return 0;
+      let l = match (s.places[g.rel] > 0) { true => Lies(s.places[g.rel], g.s, id), false => Lies(s.sorts[g.rel], id, g.s), };
+      if (l.tree == 0) {
+        return none;
       }
-      return t;
+      let kinds = match (s.exclusive[l.tree]) { true => !p.names[l.what].kind && !p.names[l.within].kind, false => p.names[l.within].kind, };
+      return match (kinds) { true => l, false => none, };
     }
     _ => {
-      return 0;
+      return none;
     }
   }
 }
@@ -223,6 +237,67 @@ def Tree.children_of(t: Tree, n: Int) -> List<Int> {
   return match (has(t.children, n)) { true => t.children[n], false => [], };
 }
 
+// Whether a name says what it is by itself: "smoke detector", a detector.
+def names_kind(p: Program, n: Int, of: Int) -> Bool {
+  return p.names[n].kind && contains(wider_names(p.names[n].name), p.names[of].name);
+}
+
+// What a name lies in by what is said of it or by what its name says, and what the names of those say: a "hurricane" that is a
+// "natural disaster" is a "disaster". What is said of those in turn is not here: that follows (Tree.ways_up).
+def Tree.said_of(t: Tree, p: Program, n: Int) -> List<Int> {
+  var out: List<Int> = t.parents_of(n);
+  var at = 0;
+  while (at < len(out)) {
+    for k in t.parents_of(out[at]) {
+      if (k != n && !contains(out, k) && names_kind(p, out[at], k)) {
+        out.append(k);
+      }
+    }
+    at += 1;
+  }
+  return out;
+}
+
+// What lies in a name the same way, at most `limit`: what is said to be one, and what is named as one.
+def Tree.said_in(t: Tree, p: Program, n: Int, limit: Int) -> List<Int> {
+  var out: List<Int> = [];
+  var named: List<Int> = [n];
+  var at = 0;
+  while (at < len(named)) {
+    for k in t.children_of(named[at]) {
+      if (k == n || contains(out, k)) {
+        continue;
+      }
+      out.append(k);
+      if (len(out) >= limit) {
+        return out;
+      }
+      if (names_kind(p, k, named[at])) {
+        named.append(k);
+      }
+    }
+    at += 1;
+  }
+  return out;
+}
+
+// The ways up from a name, the shortest to each: by what is above it, the name before that on its way.
+def Tree.ways_up(t: Tree, n: Int) -> Map<Int, Int> {
+  var before: Map<Int, Int> = map();
+  var todo: List<Int> = [n];
+  var at = 0;
+  while (at < len(todo)) {
+    for k in t.parents_of(todo[at]) {
+      if (k != n && !has(before, k)) {
+        before[k] = todo[at];
+        todo.append(k);
+      }
+    }
+    at += 1;
+  }
+  return before;
+}
+
 // The program's trees as stated, the first tree first, with only the names in `focus` (every name when `focus` is empty).
 def stated_trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
   let all = len(focus) == 0;
@@ -230,16 +305,9 @@ def stated_trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
   for t in 1 .. s.count() + 1 {
     var tree = Tree.empty(t, s.names[t]);
     for g in keys(p.facts) {
-      if (s.tree_of(p, g) != t) {
-        continue;
-      }
-      match (g.o) {
-        Ent(o) => {
-          if (all || (has(focus, g.s) && has(focus, o))) {
-            tree.add(g.s, o);
-          }
-        }
-        _ => {}
+      let l = s.lies(p, g);
+      if (l.tree == t && (all || (has(focus, l.what) && has(focus, l.within)))) {
+        tree.add(l.what, l.within);
       }
     }
     out.append(tree);
@@ -309,16 +377,55 @@ def Tree.components(t: Tree) -> Map<Int, Int> {
   return comp;
 }
 
-// The tree less the edges between two names of one cycle. On a cycle every name lies in every other, which cannot all hold
-// (one of its facts at least is wrong), and a run would make all of it, and all above it, follow for every name below it.
-// What is left has no cycle; the names on one keep their edges to the rest.
-def Tree.cycle_free(t: Tree) -> Tree {
+// The tree less the edges between two names of one cycle, but for those of `sure`, which are on none by themselves (what the
+// names say: each is shorter than the one it widens). On a cycle every name lies in every other, which cannot all hold (one of
+// its facts at least is wrong), and a run would make all of it, and all above it, follow for every name below it. What is left
+// has no cycle; the names on one keep their edges to the rest.
+def Tree.cycle_free(t: Tree, sure: Map<Int, Int>) -> Tree {
   let comp = t.components();
   var out = Tree.empty(t.index, t.name);
   for child in keys(t.parents) {
     for parent in t.parents[child] {
-      if (comp[child] != comp[parent]) {
+      if (comp[child] != comp[parent] || (has(sure, child) && sure[child] == parent)) {
         out.add(child, parent);
+      }
+    }
+  }
+  return out;
+}
+
+// What the names of the program's kinds say they are: by a kind, the narrowest other kind of the program that its name says it
+// is (wider_names), but where the text denies it ("a koala bear is not a bear"). No fact states it and none is stored: it is
+// read off the names when the program runs.
+def named_kinds(p: Program) -> Map<Int, Int> {
+  var kinds: Map<String, Int> = map();
+  for i in 0 .. len(p.names) {
+    if (p.names[i].kind) {
+      kinds[p.names[i].name] = i;
+    }
+  }
+  var denied: Map<Int, Bool> = map();   // a kind and what the text says it is not, as kind * the number of names + the other
+  for g in keys(p.facts) {
+    if (g.neg && !g.hedged && p.kinds[g.rel].places()) {
+      match (g.o) {
+        Ent(o) => {
+          denied[g.s * len(p.names) + o] = true;
+        }
+        _ => {}
+      }
+    }
+  }
+  var out: Map<Int, Int> = map();
+  for i in 0 .. len(p.names) {
+    if (!p.names[i].kind) {
+      continue;
+    }
+    for w in wider_names(p.names[i].name) {
+      if (has(kinds, w)) {
+        if (!has(denied, i * len(p.names) + kinds[w])) {
+          out[i] = kinds[w];
+        }
+        break;
       }
     }
   }
@@ -341,12 +448,21 @@ def Tree.within(t: Tree, focus: Map<Int, Bool>) -> Tree {
   return out;
 }
 
-// The trees a run places: as stated, less the edges on a cycle (Tree.cycle_free), with only the names in `focus` (every
-// name when `focus` is empty).
+// The trees a run places: as stated, and the first, the kinds, as their names say too (named_kinds); less the edges on a cycle
+// (Tree.cycle_free), with only the names in `focus` (every name when `focus` is empty).
 def trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
+  let named = named_kinds(p);
   var out: List<Tree> = [];
-  for t in stated_trees(p, s, map()) {
-    let free = t.cycle_free();
+  for stated in stated_trees(p, s, map()) {
+    var t = stated;
+    var sure: Map<Int, Int> = map();
+    if (t.index == 1) {
+      sure = named;
+      for k in keys(named) {
+        t.add(k, named[k]);
+      }
+    }
+    let free = t.cycle_free(sure);
     if (len(focus) == 0) {
       out.append(free);
     } else {
@@ -356,9 +472,8 @@ def trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
   return out;
 }
 
-// The names a question about `seeds` needs: what they lie in, what lies in them, and what that lies in, in each tree.
-def focus_of(p: Program, s: Schema, seeds: List<Int>) -> Map<Int, Bool> {
-  let ts = trees(p, s, map());
+// The names a question about `seeds` needs: what they lie in, what lies in them, and what that lies in, in each of the trees.
+def focus_of(ts: List<Tree>, seeds: List<Int>) -> Map<Int, Bool> {
   var focus: Map<Int, Bool> = map();
   for s in seeds {
     focus[s] = true;
@@ -1042,11 +1157,7 @@ struct Run {
 
 def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
   let s = Schema.of(p);
-  var placed: List<Geometry> = [];
-  for t in trees(p, s, focus) {
-    placed.append(place(t, p, s.count()));
-  }
-  let r = Run(s, placed);
+  let r = expand_trees(p, s, trees(p, s, focus));
   // the whole program (`space` with no name): every name an entry and every fact between two an edge; the part a question
   // names is expanded for its trees alone
   if (len(focus) == 0) {
@@ -1054,6 +1165,25 @@ def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
     r.edges(p);
   }
   return r;
+}
+
+// The part of the program's trees that a question about `seeds` needs (focus_of), placed.
+def expand_for(p: Program, s: Schema, seeds: List<Int>) -> Run with actor_io {
+  let whole = trees(p, s, map());
+  let focus = focus_of(whole, seeds);
+  var ts: List<Tree> = [];
+  for t in whole {
+    ts.append(t.within(focus));
+  }
+  return expand_trees(p, s, ts);
+}
+
+def expand_trees(p: Program, s: Schema, ts: List<Tree>) -> Run with actor_io {
+  var placed: List<Geometry> = [];
+  for t in ts {
+    placed.append(place(t, p, s.count()));
+  }
+  return Run(s, placed);
 }
 
 // ---------------------------------------------------------------- every name an entry, every fact between two an edge

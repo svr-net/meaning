@@ -12,7 +12,7 @@ import "std:list" as list;
 import "reader.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "6.8.0";
+const RELEASE: String = "6.9.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -200,9 +200,16 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
 // codes, so that the order does not depend on the order the text came in.
 
 // Whether a kind places its subject in a space when running the program: what says that one thing is another and no more, by
-// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema.of).
+// whatever links ("X is a Y"; "X, a Y"; "the astronaut X"; expand.conforma, Schema.of), but not what says it of one of a kind
+// or a few, whose links begin with their determiner's (reader.conforma, Pred.of_these: "the event was a success").
 def Kind.places(k: Kind) -> Bool {
-  return k.words == "be";
+  return k.words == "be" && !starts_with(k.path, "D ");
+}
+
+// Whether a kind places its object in its subject: what says which sorts a thing has ("crops such as almonds"), but not some of
+// one ("values such as life in a town").
+def Kind.sorts(k: Kind) -> Bool {
+  return k.words == "such as" && !starts_with(k.path, "D ");
 }
 
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.

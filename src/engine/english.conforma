@@ -343,3 +343,31 @@ def whole_of(w: String) -> Int {
   }
   return v;
 }
+
+// ---------------------------------------------------------------- what a name says
+
+// The words that say a thing is not what the noun after them names, or is it no longer: "a former president" is no president.
+def unmakes(w: String) -> Bool {
+  return list.contains(["fake", "counterfeit", "fictitious", "imaginary", "mythical", "mock", "pretend", "pretended", "former", "ex",
+                        "would-be", "alleged", "supposed", "so-called", "no", "non"], w);
+}
+
+// The kinds a kind's own name says it is, the narrowest first: an English noun stands after the words that narrow it, so "low
+// air quality" is "air quality", and that is "quality". No more than that is said by a name with a preposition in it, whose
+// noun stands before the preposition ("barrier to trade"), nor past a word that unmakes what follows it ("former president").
+def wider_names(name: String) -> List<String> {
+  let words = split(name, " ");
+  for i in 0 .. len(words) - 1 {
+    if (list.contains(["of", "to", "in", "on", "at", "for", "from", "by", "with", "as"], words[i])) {
+      return [];
+    }
+  }
+  var out: List<String> = [];
+  for i in 1 .. len(words) {
+    if (unmakes(lower(words[i - 1]))) {
+      return out;
+    }
+    out.append(join(slice(words, i, len(words)), " "));
+  }
+  return out;
+}

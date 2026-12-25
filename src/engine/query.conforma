@@ -218,8 +218,24 @@ def padded(s: String, width: Int) -> String {
   return out;
 }
 
-// What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space
-// the program expands into: what it is, where it lies, what lies in it, what it crosses, and the facts that follow.
+// ", by way of dog, mammal": the names between two on a way up (Tree.ways_up), the nearest first.
+def Program.way_str(p: Program, ways: Map<Int, Int>, from: Int, to: Int) -> String {
+  var by: List<String> = [];
+  var at = ways[to];
+  while (at != from) {
+    by.append(p.names[at].name);
+    at = ways[at];
+  }
+  var out: List<String> = [];
+  for i in 0 .. len(by) {
+    out.append(by[len(by) - 1 - i]);
+  }
+  return match (len(out) == 0) { true => "", false => ", by way of " + join(out, ", "), };
+}
+
+// What the program holds about `name`: the facts that name it, in text order; then what follows from them in the space the
+// program expands into, and by way of what; what it is and where it lies, and what lies in it, as a fact or a name says; and
+// what it crosses.
 def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
@@ -239,7 +255,7 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       }
     }
   }
-  let run = expand(p, focus_of(p, sc, seeds));
+  let run = expand_for(p, sc, seeds);
   var out = "";
   for id in ids {
     out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
@@ -255,11 +271,9 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
           if (o == id) {
             named = true;
           }
-          if (g.s == id) {
-            let t = sc.tree_of(p, g);
-            if (t > 0) {
-              add_to(inout direct, t, o);
-            }
+          let l = sc.lies(p, g);
+          if (l.tree > 0 && l.what == id) {
+            add_to(inout direct, l.tree, l.within);
           }
         }
         _ => {}
@@ -274,17 +288,30 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       stated += "    " + p.gate_str(mine[i].fact) + "\t" + p.where_str(mine[i].where) + "\n";
     }
     out += "  stated\n" + stated;
-    // follows: in each tree, what holds it that no fact states, then what its marks say of what holds their objects
-    var above: List<List<Int>> = [];
+    // follows: in each tree, what holds it that neither a fact nor its name says, each with the names it follows by way of,
+    // for a word that is one thing in one text and another in the next makes a wrong turn there; then what its marks say of
+    // what holds their objects
+    var said: List<List<Int>> = [];
     var follows = "";
     for t in 1 .. sc.count() + 1 {
+      let tree = run.trees[t - 1].tree;
       let up = run.trees[t - 1].above(id);
-      above.append(up);
-      let stated_in = match (has(direct, t)) { true => direct[t], false => [], };
+      let near = tree.said_of(p, id);
+      let ways = tree.ways_up(id);
+      said.append(near);
+      var n = 0;
       for k in up {
-        if (!contains(stated_in, k)) {
-          follows += "    " + p.names[id].name + " " + sc.says[t] + " " + p.names[k].name + "\n";
+        if (contains(near, k)) {
+          continue;
         }
+        n += 1;
+        if (n <= limit) {
+          let way = match (has(ways, k)) { true => p.way_str(ways, id, k), false => "", };
+          follows += "    " + p.names[id].name + " " + sc.says[t] + " " + p.names[k].name + way + "\n";
+        }
+      }
+      if (n > limit) {
+        follows += "    ... " + str(n - limit) + " more\n";
       }
     }
     for m in marks {
@@ -307,13 +334,13 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       out += "  follows\n" + follows;
     }
     for t in 1 .. sc.count() + 1 {
-      let up = above[t - 1];
+      let up = said[t - 1];
       if (len(up) > 0) {
         out += "  " + padded(sc.above[t], 11) + p.names_str(slice(up, 0, min(limit, len(up)))) + "\n";
       }
     }
     for t in 1 .. sc.count() + 1 {
-      let held = run.trees[t - 1].below(id, limit);
+      let held = run.trees[t - 1].tree.said_in(p, id, limit);
       if (len(held) > 0) {
         out += "  holds      " + p.names_str(held) + "\n";
       }
@@ -450,7 +477,7 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
     return Err("no name " + name + " in the program");
   }
   let links = edges_by_name(p);
-  let run = expand(p, focus_of(p, Schema.of(p), ids));
+  let run = expand_for(p, Schema.of(p), ids);
   var seen: Map<Int, Bool> = map();
   for i in ids {
     seen[i] = true;
@@ -576,14 +603,14 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
       if (has(p.facts, pos)) {
         lines.append("contradiction\t" + p.gate_str(pos) + "\t" + p.where_str(p.facts[pos]) + "\t" + p.gate_str(g) + "\t" +
                      p.where_str(f.where));
-      } else if (sc.tree_of(p, pos) > 0) {
-        seeds.append(g.s);
+      } else if (sc.lies(p, pos).tree > 0) {
+        seeds.append(sc.lies(p, pos).what);
       }
       continue;
     }
     match (g.o) {
       Ent(o) => {
-        let t = sc.tree_of(p, g);
+        let t = sc.lies(p, g).tree;
         if (t > 0 && sc.exclusive[t] && sc.places[g.rel] == t && !p.names[g.s].kind) {
           add_to(inout located, g.s * (sc.count() + 1) + t, o);
           seeds.append(g.s);
@@ -630,7 +657,7 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
   // the space is asked only of the names above: with none, nothing is expanded
   var run = Run(sc, []);
   if (len(seeds) > 0) {
-    run = expand(p, focus_of(p, sc, seeds));
+    run = expand_for(p, sc, seeds);
   }
   // denials of what the space places
   for f in ordered {
@@ -639,17 +666,11 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
       continue;
     }
     let pos = Gate(g.s, g.rel, g.o, false, false);
-    let t = sc.tree_of(p, pos);
-    if (t == 0 || has(p.facts, pos)) {
-      continue;
-    }
-    match (g.o) {
-      Ent(o) => {
-        if (contains(run.trees[t - 1].above(g.s), o)) {
-          lines.append("denied, yet follows\t" + p.gate_str(g) + "\t" + p.where_str(f.where) + "\t" + p.gate_str(pos) + " follows");
-        }
-      }
-      _ => {}
+    let l = sc.lies(p, pos);
+    if (l.tree > 0 && !has(p.facts, pos) && contains(run.trees[l.tree - 1].above(l.what), l.within)) {
+      let ways = run.trees[l.tree - 1].tree.ways_up(l.what);
+      let way = match (has(ways, l.within)) { true => p.way_str(ways, l.what, l.within), false => "", };
+      lines.append("denied, yet follows\t" + p.gate_str(g) + "\t" + p.where_str(f.where) + "\t" + p.gate_str(pos) + " follows" + way);
     }
   }
   // an individual placed in two names of an exclusive tree that lie apart but for it (two places that share nothing else)
@@ -806,16 +827,16 @@ def chosen_spheres(all: List<Drawn>, first: List<Int>, most: Int) -> List<Bool> 
 // names that lie where holders cross, of holders followed by the stated edge alone and of names that found no place.
 def space_text(p: Program, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
   let sc = Schema.of(p);
-  var focus: Map<Int, Bool> = map();
-  var ids: List<Int> = [];
-  if (name != "") {
-    ids = p.find(name);
-    if (len(ids) == 0) {
-      return Err("no name " + name + " in the program");
-    }
-    focus = focus_of(p, sc, ids);
+  let ids = match (name == "") { true => [], false => p.find(name), };
+  if (name != "" && len(ids) == 0) {
+    return Err("no name " + name + " in the program");
   }
-  let run = expand(p, focus);   // with no name, an empty focus: every name
+  var run = Run(sc, []);
+  if (name == "") {
+    run = expand(p, map());   // an empty focus: every name
+  } else {
+    run = expand_for(p, sc, ids);
+  }
   let all = named_spheres(run);
   let placed = len(all);
   var asked: List<Int> = [];
