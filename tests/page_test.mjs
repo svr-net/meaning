@@ -76,6 +76,7 @@ try {
   };
   await page.fill('#branch', 'page-test');
   await run('put', 'wrote');
+  await run('find', 'Marie Curie be born in Warsaw');   // the fields as the page fills them in
   const cpuAsk = await run('ask', 'Marie Curie be born in Warsaw');
   await page.fill('#name', '?'); await page.fill('#name2', 'Warsaw');
   await run('find', 'Marie Curie be born in Warsaw');
@@ -83,6 +84,21 @@ try {
   await run('path', 'Poland be located in Europe');
   await run('findings', 'denied, yet follows');
   await run('verify', 'ok: ');
+  // the questions beside the example text: a branch of its own, the fields filled in, and an answer
+  const asked = async (label, ...parts) => {
+    await page.evaluate(() => { document.getElementById('out').textContent = ''; });
+    await page.click(`#examples button:text-is("${label}")`);
+    await page.waitForFunction(() => document.getElementById('out').textContent !== '' && document.getElementById('status').textContent === '', null, { timeout: 60000 }).catch(() => {});
+    const out = await page.textContent('#out');
+    check('the question "' + label + '"', parts.every(p => out.includes(p)), out.slice(0, 400));
+  };
+  await asked('What is toxic?', 'lead be toxic to child', 'toxicity of mercury', 'toxicity = toxic + -ity');
+  await asked('Who produces what?', 'Norway produce oil', 'producer = produce + -er');
+  await asked('What is a producer?', 'produce + -er', 'production');
+  await asked('Is a poodle an animal?', 'mammal');
+  await asked('Where was Marie Curie born?', 'Marie Curie be born in Warsaw');
+  await asked('What joins Marie Curie and Europe?', 'Poland be located in Europe');
+  await page.fill('#branch', 'page-test');
   // the whole branch drawn: only names (and a tree's world), and from one of them on into its own space
   const drawn = () => page.waitForFunction(() => document.getElementById('status').textContent === '' && !/^Drawing/.test(document.getElementById('space-note').textContent), null, { timeout: 60000 });
   await page.click('#draw-branch'); await drawn();

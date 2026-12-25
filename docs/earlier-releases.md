@@ -5,6 +5,30 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 7.0.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 16.0 s | 608 MiB | 574,043 | 1/3.5 | 51,834 | 28,912 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 96.4 s | 776 MiB | 2,850,432 | 1/3.8 | 275,387 | 123,144 | 0 |
+
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `find ? cause cancer`, `findings`)
+takes 0.6 to 1.4 s and 144 to 166 MiB on the 10.7 MB program; `space`, which places all of it, 10.6 s and 551 MiB (6.10.0:
+10.4 s and 399 MiB, without the kinds of link).
+
+`meaning serve` keeps the program and what is compiled from it. On the same 10.7 MB, 7.0.0 and 6.10.0 in turn, twice each:
+
+| Question to `serve` | 7.0.0 | 6.10.0 |
+|---|---:|---:|
+| the first, which reads and compiles the program | 531 and 694 ms | 622 and 716 ms |
+| `ask dog`, `ask bacteria`, `ask city` | 28 to 44 ms | 261 to 410 ms |
+| three `path` questions | 5 to 40 ms | 156 to 247 ms |
+| three `impact` questions | 17 to 27 ms | 451 to 620 ms |
+| three `find` questions | 7 to 58 ms | has no `find` |
+| `findings`, and `findings` again | 529 and 595 ms, then 6 ms | 512 to 756 ms |
+
+The page's engine under Node.js read 1,000,000 bytes in 35.6 s at 531 MiB.
+
 Release 6.10.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -408,6 +432,16 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Releases 7.1.0 and 7.0.0 on the same two sets, as they stood in 7.1.0, scored the same way:
+
+| Set | Sentences | Precision 7.1.0 | Precision 7.0.0 | Recall 7.1.0 | Recall 7.0.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.9% (1,102 of 2,302) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+
+- **Nearly the same facts are read;** the one more on the development set is a fact read twice, so no gain. What changes is that
+  what is only supposed or asked is marked as such, and that a question finds what a noun made of its word says.
 
 Releases 7.0.0 and 6.10.0 on the same two sets, as they stood in 7.0.0, scored the same way:
 

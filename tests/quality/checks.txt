@@ -674,6 +674,20 @@ $ find ? is long
 $ find patient is aware
 + nothing says so
 
+== find-by-the-stem-however-it-is-worded
+Brazil produces oil. Bolivia is a producer of oil. Oil is produced by Norway. The production by farmers is low. Cobalt is toxic to children. Zinc is more toxic than tin.
+$ find ? produces oil
++ Brazil produce oil
++ oil be produced by Norway
++ Bolivia be producer of oil
+$ find farmer produces ?
++ production by farmer
+$ ask production
++ family     producer
+$ find ? is toxic
++ cobalt be toxic to child
+- tin
+
 == a-word-and-the-word-it-is-made-of
 The leadership of the party resigned. Leaders lead people. Hospitality is a virtue. Hospitals treat patients. The battleship is a vessel. A battle is a fight.
 $ ask leadership

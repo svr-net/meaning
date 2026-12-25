@@ -13,7 +13,7 @@ import "reader.conforma";
 import "english.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "7.1.0";
+const RELEASE: String = "7.2.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -216,6 +216,7 @@ def Kind.sorts(k: Kind) -> Bool {
 // What a kind of relation says is done, whichever way the text put it.
 struct Doing {
   words: String,    // the verb, in the one form english.conforma's verb_mark gives it, and what goes with it, without "can" or "may"
+  stem: String,     // the word that tells what is done, or what a thing is said to be (doing_stem)
   turned: Bool,     // said from the side of what it is done to: the fact's object does it to its subject
   acts: Bool,       // done to something, so it can be said from either side
 }
@@ -233,7 +234,7 @@ def Kind.doing(k: Kind) -> Doing {
   if (n > 2 && w[0] == "be" && w[n - 1] == "by" && !list.contains(w, "to")) {
     let verb = verb_mark(w[1], true);
     if (verb != "") {
-      return Doing(lead + join(list.concat([verb], slice(w, 2, n - 1)), " "), true, true);
+      return Doing(lead + join(list.concat([verb], slice(w, 2, n - 1)), " "), "v " + verb, true, true);
     }
   }
   // what the subject's own verb has for its object, with no more than helping verbs between ("has eaten the fish"): not what
@@ -245,20 +246,29 @@ def Kind.doing(k: Kind) -> Doing {
     acts = acts && list.contains(["I", "PP", "P"], steps[i]);
   }
   w[0] = verb_mark(w[0], false);
-  return Doing(lead + join(w, " "), false, acts);
+  return Doing(lead + join(w, " "), doing_stem(w), false, acts);
 }
 
-// The verb of a doing, in the form its words give it: of "be located in", the participle's.
-def Doing.verb(d: Doing) -> String {
-  let all = split(d.words, " ");
-  let w = match (all[0] == "D" && len(all) > 1) { true => slice(all, 1, len(all)), false => all, };
+// The word that tells what a doing is, as the key of what is made of it (english.conforma, Made.key): "v" and the verb's mark, that
+// of the participle in "be located in"; "a" and the word after "be" that says what a thing is or how, "a toxic" of "be toxic to".
+def doing_stem(w: List<String>) -> String {
   if (len(w) > 1 && w[0] == verb_mark("be", false)) {
     let done = verb_mark(w[1], true);
     if (done != "") {
-      return done;
+      return "v " + done;
+    }
+    if (says_what(w[1])) {
+      return "a " + w[1];
     }
   }
-  return w[0];
+  return "v " + w[0];
+}
+
+// What a noun made of a word says is done (`turned`: it stands for whom or what it is done to), as the word itself would say it:
+// "production of" what "produce" does, "toxicity of" what "be toxic" does. That is said by the noun, so nothing is acted on.
+def Made.doing(m: Made, turned: Bool) -> Doing {
+  let words = match (m.of) { "a" => verb_mark("be", false) + " " + m.stem, _ => m.stem, };
+  return Doing(words, m.key(), turned, false);
 }
 
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.
