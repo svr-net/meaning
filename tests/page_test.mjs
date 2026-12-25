@@ -42,7 +42,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   check('the page checked itself', await page.textContent('#selfcheck') === 'ok', (await page.textContent('#selfcheck')) + ' ' + errors.join('; '));
-  check("the engine's version is shown", /^6\./.test(await page.textContent('#version')), await page.textContent('#version'));
+  check("the engine's version is shown", /^7\./.test(await page.textContent('#version')), await page.textContent('#version'));
   if (process.env.EXPECT_BUILD) {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
@@ -77,6 +77,9 @@ try {
   await page.fill('#branch', 'page-test');
   await run('put', 'wrote');
   const cpuAsk = await run('ask', 'Marie Curie be born in Warsaw');
+  await page.fill('#name', '?'); await page.fill('#name2', 'Warsaw');
+  await run('find', 'Marie Curie be born in Warsaw');
+  await page.fill('#name', 'Marie Curie'); await page.fill('#name2', 'Europe');
   await run('path', 'Poland be located in Europe');
   await run('findings', 'denied, yet follows');
   await run('verify', 'ok: ');
@@ -86,6 +89,17 @@ try {
   check('what was drawn is told beside the buttons', /^Branch page-test: \d+ spheres/.test(await page.textContent('#space-note')), await page.textContent('#space-note'));
   const labels = await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].map(e => e.textContent.split(' (')[0]));
   check('the whole branch is drawn by its names', labels.includes('mammal') && labels.length <= 100 && !labels.includes('group'), labels.join(', '));
+  check('and by its kinds of link, a world of their own', labels.includes('be') && labels.includes('located'), labels.join(', '));
+  // a kind of link picked shows its wordings, and leads on to the facts that say it
+  await page.evaluate(() => { [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('located ('))?.dispatchEvent(new MouseEvent('click')); });
+  const said = await page.textContent('#space-pick');
+  check('a kind of link picked shows how it is worded', /Wordings in it: [^.]*be located in/.test(said), said);
+  await page.evaluate(() => { document.getElementById('out').textContent = ''; [...document.querySelectorAll('#space-pick button')].find(b => b.textContent === 'Find the facts that say be located in')?.click(); });
+  await page.waitForFunction(() => document.getElementById('out').textContent !== '' && document.getElementById('status').textContent === '', null, { timeout: 60000 }).catch(() => {});
+  check('and leads on to the facts that say it', (await page.textContent('#out')).includes('Warsaw be located in Poland'), (await page.textContent('#out')).slice(0, 300));
+  await page.fill('#name', 'Marie Curie'); await page.fill('#kind', 'is born in'); await page.fill('#name2', 'Europe');
+  // a small sphere picked is drawn from near by; the names are back with the whole picture
+  await page.evaluate(() => [...document.querySelectorAll('#space-pick button')].find(b => b.textContent === 'Show the whole picture')?.click());
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('mammal ('))?.dispatchEvent(new MouseEvent('click')));
   const on = await page.textContent('#space-pick button').catch(() => '');
   await page.click('#space-pick button'); await drawn();
@@ -100,7 +114,7 @@ try {
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
   await page.reload();
-  await page.waitForFunction(() => /^6\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /^7\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
   console.log('measured: reloaded with a saved branch, the version shown in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   const listed = await page.evaluate(() => [...document.querySelectorAll('#branches option')].map(o => o.value));

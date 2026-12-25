@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 6.10.0, program format 5, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 7.0.0, program format 5, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -49,7 +49,12 @@ lacks "facts: no text" "$out" "Remarkably"
 out=$("$M" --repo "$R" ask poodle); has "ask: follows" "$out" "poodle be animal"; has "ask: is" "$out" "is         dog"; has "ask: by way of" "$out" "poodle be animal, by way of dog, mammal"
 out=$("$M" --repo "$R" path "Marie Curie" Europe); has "path" "$out" "Poland be located in Europe"
 out=$("$M" --repo "$R" impact Poland); has "impact" "$out" "Warsaw"
+out=$("$M" --repo "$R" find "?" "is born in" Warsaw); has "find: who it is said of" "$out" "Marie Curie be born in Warsaw"
+out=$("$M" --repo "$R" find "Marie Curie" "born in" 1860..1870); has "find: a stretch of years" "$out" "Marie Curie be born in 1867"
+out=$("$M" --repo "$R" find "Marie Curie" "is born in" 1700..1800); has "find: nothing says so" "$out" "nothing says so"
+if "$M" --repo "$R" find Atlantis "is born in" "?" > /dev/null 2>&1; then bad "find: an unknown name is an error"; else ok "find: an unknown name is an error"; fi
 out=$("$M" --repo "$R" space mammal); has "space: mammal's sphere" "$out" "	mammal	"; has "space: the search graph" "$out" "layers	"
+has "space: the kinds of link are a world of the same space" "$out" "	kind of link	world	0	"
 out=$("$M" --repo "$R" findings); has "findings: figures" "$out" "figures differ	Paris population of be 2100000"
 has "findings: denied" "$out" "denied, yet follows	shark not be mammal"
 out=$("$M" --repo "$R" entities 3); has "entities" "$out" "	"
@@ -91,7 +96,7 @@ out=$("$M" --repo "$T/bad-store" verify); has "grammar: a changed grammar is fou
 
 # serve: the program read once, then each question of the standard input answered, as the command alone answers it,
 # each answer ended by a line ".", and read while the input is still open
-printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tmammal\nask\tAtlantis\nask\tMarie Curie\n' \
+printf 'ask\tMarie Curie\nask\tpoodle\t5\nimpact\tPoland\npath\tMarie Curie\tEurope\nfindings\nspace\nspace\tmammal\nask\tAtlantis\nask\tMarie Curie\nfind\t?\tis born in\tWarsaw\n' \
   | "$M" --repo "$R" serve > "$T/served.txt" 2>&1
 awk -v dir="$T" 'BEGIN { n = 1; f = dir "/answer.1" } /^\.$/ { close(f); n++; f = dir "/answer." n; next } { print > f }' "$T/served.txt"
 same() { if [ "$2" = "$(cat "$T/answer.$1")" ]; then ok "serve: $3"; else bad "serve: $3:"; sed 's/^/    /' "$T/answer.$1"; fi; }
@@ -104,6 +109,7 @@ same 6 "$("$M" --repo "$R" space)" "the whole space"
 same 7 "$("$M" --repo "$R" space mammal)" "a name's space"
 has "serve: an unknown name is an error, and serving goes on" "$(cat "$T/answer.8")" "error: "
 same 9 "$("$M" --repo "$R" ask "Marie Curie")" "the next question after an error"
+same 10 "$("$M" --repo "$R" find "?" "is born in" Warsaw)" "find"
 mkfifo "$T/questions"
 "$M" --repo "$R" serve < "$T/questions" > "$T/live.txt" 2>&1 &
 serving=$!

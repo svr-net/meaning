@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.10.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 7.0.0, program format 5, built with Conforma 3.5.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -71,21 +71,32 @@ and carries its report.
    scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
-   When the whole program is placed (`space` with no name), every name is an entry of the space and every fact between two
-   names is an edge of it. A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps`
-   with a radius of 0: Conforma chooses where by the spheres, not by their order); a name in no tree is a point on the
-   band between the worlds, inside no sphere. Each fact between two names is an edge from its subject's entry to its
-   object's, tagged with its kind (and whether it is denied or only possible), found from either end (`edges_of`).
-6. **Expand what is asked.** The space is not stored: a question places the names it needs, those that hold what it names and
-   those they hold, walks the space, and leaves it empty for the next. `path` and `impact` follow the facts between names
-   from the program itself. A doing is one doing whichever way the text says it: "bacteria cause cholera", "bacteria can cause
-   cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence was built, a modal how sure it is, and
-   a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in `src/engine/program.conforma`; the file keeps
-   each fact as it was read). `ask` gives it on one line, with each wording and where that is said; `findings` sets "cholera is
-   not caused by bacteria" against it; `impact bacteria` reaches the cholera from either. A file holds the facts and nothing worked out from them, so it is as small as they are and
-   never disagrees with the release that runs it. The page and `meaning serve` keep a program decoded between questions (a
-   pinned Conforma actor, `Held`): only the first question reads the file.
-7. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
+   A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
+   chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
+   sphere.
+6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). The kinds of
+   link have a world of their own, across from the names: each verb a sphere, in it a sphere for each thing done that is
+   worded in several ways ("cause", "be born in"), and in that a point for each wording ("cause", "can cause", "be caused by",
+   denied), tagged with the link types the grammar read it by. Where they lie is worked out from the words alone, so it is the
+   same in every program. The figures lie along an arc by their size, the dates along another by their day. Every fact is an
+   edge, from the one that does it to whom or what it is done to, or to a figure or a date, whichever way the text says it
+   ("cholera is caused by bacteria" goes from the bacteria), and the edge's tag is its wording's own entry. So the index
+   routes a question from any side: by who, by the wording, the doing or the verb, by a link type, by to whom, by all that lies
+   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`).
+7. **Expand what is asked.** The space is not stored: a question puts in the names it needs, those that hold what it names and
+   those they hold, and the facts that name them, reads its answer off the space, and leaves it empty for the next. What a
+   question needs of the whole program (what lies in what, the facts by name and by kind, what each kind says is done) is
+   compiled from the facts first (`src/engine/compiled.conforma`), the same every time; no file holds it, and the page and
+   `meaning serve` keep it beside the decoded program for as long as the file stays as it is (a pinned Conforma actor,
+   `Held`), so only the first question reads and compiles. A doing is one doing whichever way the text says it: "bacteria
+   cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence
+   was built, a modal how sure it is, and a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in
+   `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and
+   where that is said; `findings` sets "cholera is not caused by bacteria" against it; `impact bacteria` reaches the cholera from
+   either; `find ? causes cholera` gives what the facts say causes it, and what follows from what is said of what lies in it,
+   with the way. A file holds the facts and nothing worked out from them, so it is as small as they are and never disagrees with
+   the release that runs it.
+8. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
    `CONFORMA_MATH=gpu meaning ...` chooses it for the executable, and the page takes `?math=gpu` (`loadMeaning({ math })`);
    without a choice, Conforma's compiled loops run on the CPU. `gpu` takes the host's GPU device, else a Vulkan GPU (in a
@@ -127,8 +138,11 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               store keeps under that SHA-256
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
+  find SUBJECT KIND OBJECT [--limit N]
+                              the facts that say it, and what follows from what is said of what lies in a name; "?" for
+                              any of the three, and a figure, a year or a stretch (1800..1900) for the object
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
-                              impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
+                              impact NAME [HOPS [LIMIT]], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
                               answered from the program read once, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   keygen [FILE] | version
@@ -186,21 +200,34 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.10.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 7.0.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 13.8 s | 606 MiB | 574,043 | 1/3.5 | 51,834 | 28,912 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 91.1 s | 771 MiB | 2,850,432 | 1/3.8 | 275,387 | 123,144 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.0 s | 608 MiB | 574,043 | 1/3.5 | 51,834 | 28,912 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 96.4 s | 776 MiB | 2,850,432 | 1/3.8 | 275,387 | 123,144 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.2 s
-and 132 to 182 MiB on the 10.7 MB program; `space`, which places all of it, 10.4 s and 399 MiB. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
-728 MiB, `impact` 4.6 s and `findings` 17.2 s; with `meaning serve`, which reads the program once, a question after the first
-takes 1.2 to 2.5 s there, and `findings` 14.9 s (measured with 6.0.0).
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `find ? cause cancer`, `findings`)
+takes 0.6 to 1.4 s and 144 to 166 MiB on the 10.7 MB program; `space`, which places all of it, 10.6 s and 551 MiB (6.10.0:
+10.4 s and 399 MiB, without the kinds of link).
 
-- **Speed:** about 120 KB/s on the 4 processors on the day it was measured, 100 to 130 KB/s on others: the machine is shared (6.9.0
-  took 81.5 s on its day). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
-  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 30.0 s at 518 MiB.
+`meaning serve` keeps the program and what is compiled from it. On the same 10.7 MB, 7.0.0 and 6.10.0 in turn, twice each:
+
+| Question to `serve` | 7.0.0 | 6.10.0 |
+|---|---:|---:|
+| the first, which reads and compiles the program | 531 and 694 ms | 622 and 716 ms |
+| `ask dog`, `ask bacteria`, `ask city` | 28 to 44 ms | 261 to 410 ms |
+| three `path` questions | 5 to 40 ms | 156 to 247 ms |
+| three `impact` questions | 17 to 27 ms | 451 to 620 ms |
+| three `find` questions | 7 to 58 ms | has no `find` |
+| `findings`, and `findings` again | 529 and 595 ms, then 6 ms | 512 to 756 ms |
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 is not measured there.
+
+- **Speed:** about 110 KB/s on the 4 processors on the day it was measured, 100 to 130 KB/s on others: the machine is shared
+  (6.10.0, which reads the same way, took 91.1 s on its day). At those rates 50 GB would take four and a half to six days. Not
+  run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 35.6 s
+  at 531 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -209,25 +236,24 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 96 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 101 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.10.0 and 6.9.0 on the same two sets, scored the same way:
+Release 7.0.0 on the two sets, scored the same way as 6.10.0:
 
-| Set | Sentences | Precision 6.10.0 | Precision 6.9.0 | Recall 6.10.0 | Recall 6.9.0 |
+| Set | Sentences | Precision 7.0.0 | Precision 6.10.0 | Recall 7.0.0 | Recall 6.10.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,099 of 2,298) | 82.3% (455 of 553) | 82.1% (454 of 553) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
-- **What the reader reads differently:** a passive denied by "not" keeps its verb ("cholera is not caused by bacteria", where 6.9.0
-  read "is not by bacteria"), and a verb's base form after a doubled letter or a dropped "e" follows English spelling: "hoped" is
-  "hope", "rated" "rate", where 6.9.0 took "hop" and "rat". The rest of what changed is in the answers.
-- **One doing, whichever way it is said:** on the program of 10.7 MB `findings` gives 35 contradictions where 6.9.0 gave 12, all 12
-  among them. The 23 new ones were read against their sentences: 3 are two statements about the same thing that do oppose each
-  other (does homogenization give milk its soft curd, may jurors ask questions, does a vote make a difference). In the other 20
-  one general word stands for different ones: the people who have diabetes and the people who don't, the government of one
-  country and of another. `impact virus 1` gives 258 lines where 6.9.0 gave 225, `impact vaccine 1` 118 where it gave 93; none is lost.
+- **The facts read are the same;** what changes is where they lie and how a question finds them. The answers of thirteen
+  questions on the program of 10.7 MB were compared line by line: `ask`, `impact` and `findings` say the same, but for the
+  wording shown where several say one thing, one more name found under a kind twice, and one false "dates differ" gone (one
+  date given twice by one sentence); one `path` of two takes another way as short.
+- **Contradictions in web text are mostly not ones:** of the 23 that 6.10.0 added on that program, 3 oppose each other. In the
+  other 20 one general word stands for different ones: the people who have diabetes and the people who don't, the government of
+  one country and of another.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
@@ -258,7 +284,7 @@ every pull request and on the deployed site.
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, expand, query, main (the executable), lib (the page's library) |
+| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world), compiled, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
 | `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), and its license |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |

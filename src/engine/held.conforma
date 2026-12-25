@@ -5,99 +5,102 @@
 import "program.conforma";
 import "file.conforma";
 import "store.conforma";
+import "compiled.conforma";
+import "world.conforma";
 import "query.conforma";
 
-// A program file read once for the questions that follow it: decoded again only when it is no longer the file held (its
-// digest differs). What a question asks of the space is expanded for that question (expand.conforma), and the space
-// `Meaning` is empty between questions.
+// A program file read and compiled (compiled.conforma) once for the questions that follow it: again only when it is no longer
+// the file held (its digest differs), and its findings worked out once, when they are first asked for. What a question asks of
+// the space is put in for that question (world.conforma), and the space `Meaning` is empty between questions.
 struct Kept {
   path: String,
   digest: Bytes,       // the digest the file held was written with; empty when nothing is held
   program: Program,
+  compiled: Compiled,
+  found: Option<List<String>>,
 }
 
 def Kept.none() -> Kept {
-  return Kept("", [], Program.empty());
+  return Kept("", [], Program.empty(), compile_program(Program.empty()), None);
 }
 
-// The program file at `path` held: `k` itself when it holds that file as it is now, else the file read.
-def Kept.of(k: Kept, path: String) -> Result<Kept, String> with io {
+// The program file at `path` read and compiled, unless it is the one held, which was at `held` with the digest `digest`.
+def newer(path: String, held: String, digest: Bytes) -> Result<Option<Kept>, String> with io {
   let data = try program_bytes(path);
-  let digest = try digest_of(data);
-  if (path == k.path && len(digest) > 0 && digest == k.digest) {
-    return Ok(k);
+  let its = try digest_of(data);
+  if (path == held && len(its) > 0 && its == digest) {
+    return Ok(None);
   }
   let l = try decode_at(data, path);
-  return Ok(Kept(path, l.digest, l.program));
+  let c = compile_program(l.program);
+  return Ok(Some(Kept(path, l.digest, l.program, c, None)));
 }
 
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
 
   on Ask(path: String, name: String, limit: Int) -> Result<String, String> with io, actor_io {
-    match (kept.of(path)) {
-      Ok(k) => {
+    match (try newer(path, kept.path, kept.digest)) {
+      Some(k) => {
         kept = k;
       }
-      Err(e) => {
-        kept = Kept.none();
-        return Err(e);
-      }
+      None => {}
     }
-    return ask_text(kept.program, name, limit);
+    return ask_text(kept.program, kept.compiled, name, limit);
+  }
+
+  on Find(path: String, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with io, actor_io {
+    match (try newer(path, kept.path, kept.digest)) {
+      Some(k) => {
+        kept = k;
+      }
+      None => {}
+    }
+    return found_text(kept.program, kept.compiled, subject, kind, object, limit);
   }
 
   on Impact(path: String, name: String, hops: Int, limit: Int) -> Result<String, String> with io, actor_io {
-    match (kept.of(path)) {
-      Ok(k) => {
+    match (try newer(path, kept.path, kept.digest)) {
+      Some(k) => {
         kept = k;
       }
-      Err(e) => {
-        kept = Kept.none();
-        return Err(e);
-      }
+      None => {}
     }
-    return impact_text(kept.program, name, hops, limit);
+    return impact_text(kept.program, kept.compiled, name, hops, limit);
   }
 
   on Findings(path: String, limit: Int) -> Result<String, String> with io, actor_io {
-    match (kept.of(path)) {
-      Ok(k) => {
+    match (try newer(path, kept.path, kept.digest)) {
+      Some(k) => {
         kept = k;
       }
-      Err(e) => {
-        kept = Kept.none();
-        return Err(e);
-      }
+      None => {}
     }
-    return findings_text(kept.program, limit);
+    if (is_none(kept.found)) {
+      kept.found = Some(findings_of(kept.program, kept.compiled));
+    }
+    return Ok(findings_text(kept.program, kept.compiled, unwrap_or(kept.found, []), limit));
   }
 
-  on Path(path: String, a: String, b: String) -> Result<String, String> with io {
-    match (kept.of(path)) {
-      Ok(k) => {
+  on Path(path: String, a: String, b: String) -> Result<String, String> with io, actor_io {
+    match (try newer(path, kept.path, kept.digest)) {
+      Some(k) => {
         kept = k;
       }
-      Err(e) => {
-        kept = Kept.none();
-        return Err(e);
-      }
+      None => {}
     }
-    return path_text(kept.program, a, b);
+    return path_text(kept.program, kept.compiled, a, b);
   }
 
   // The space drawn: of every name, or the part a question about `name` runs in.
   on Draw(path: String, name: String, most: Int) -> Result<String, String> with io, actor_io, approx_route {
-    match (kept.of(path)) {
-      Ok(k) => {
+    match (try newer(path, kept.path, kept.digest)) {
+      Some(k) => {
         kept = k;
       }
-      Err(e) => {
-        kept = Kept.none();
-        return Err(e);
-      }
+      None => {}
     }
-    return space_text(kept.program, name, most);
+    return space_text(kept.program, kept.compiled, name, most);
   }
 
   // What is held let go.

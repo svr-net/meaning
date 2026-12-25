@@ -591,3 +591,42 @@ $ facts
 + town not be located in France
 - be by bacteria
 - be in France
+
+== find-who-does-it-in-any-words
+Bacteria cause cholera. Malaria is caused by parasites. Cholera can be caused by dirty water. Rain causes floods.
+$ find ? causes cholera
++ bacteria cause cholera
++ cholera can be caused by dirty water
+- malaria
+- flood
+
+== find-what-it-does-asked-in-the-passive
+Bacteria cause cholera. Bacteria cause tetanus. Viruses cause measles.
+$ find ? is_caused_by bacteria
++ bacteria cause cholera
++ bacteria cause tetanus
+- measles
+
+== find-what-follows-from-what-lies-in-it
+A poodle is a dog. Poodles eat meat. Cats eat fish.
+$ find dog eat ?
++ follows
++ poodle eat meat
++ poodle be dog
+- fish
+
+== find-a-stretch-of-years
+Marie Curie was born in 1867. Isaac Newton was born in 1643. Alan Turing was born in 1912.
+$ find ? born_in 1800..1900
++ Marie Curie be born in 1867
+- Newton
+- Turing
+
+== find-what-is-denied-apart
+Bacteria cause cholera. Cholera is not caused by viruses.
+$ find ? causes cholera
++ stated
++ denied
++ cholera not be caused by virus
+$ find virus causes cholera
+- stated

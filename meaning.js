@@ -12,6 +12,8 @@
 //     datasets-server answer, or JSON lines). progress(bytes) is called after each piece. fold (a test's): the bytes of
 //     facts the engine logs before it brings its program up to date (0: its own). Gives the line the engine wrote.
 //   info, verify, sources, facts, entities, findings, ask, path, impact: the engine's answers, as text (each a Promise).
+//   find(branch, subject, kind, object): the facts that say it, '?' or '' for any of the three; object may be a figure, a
+//     year, or a stretch of either ('1800..1900').
 //   space(branch, name, most): the space a question about name runs in (every name, when name is ''), as lines.
 //   branches(), merge(branch, other), deleteBranch(branch), exportProgram(branch) -> bytes, importProgram(branch, bytes).
 //   persist 'idb' (the default in a browser) keeps each branch's program file in IndexedDB after every write, and hands a
@@ -175,6 +177,7 @@ export async function loadMeaning(opts = {}) {
     ask: on((branch, name, limit = 20) => m.ask(branch, name, limit)),
     path: on((branch, a, b) => m.path(branch, a, b)),
     impact: on((branch, name, hops = 2, limit = 50) => m.impact(branch, name, hops, limit)),
+    find: on((branch, subject, kind, object, limit = 50) => m.find_facts(branch, subject, kind, object, limit)),
     space: on((branch, name = '', most = 200) => m.space_lines(branch, name, most)),
     branches: async () => [...new Set([...(await m.list_branches()).split('\n').filter(Boolean), ...saved])].sort(),
     merge: (branch, other) => inOrder(async () => {

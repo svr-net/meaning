@@ -1,0 +1,162 @@
+// A program compiled for its questions: what they need of all of it, worked out once and the same every time from its facts
+// alone. The page and `meaning serve` hold it beside the program for as long as the file stays as it is (held.conforma); a
+// command that answers one question compiles it for that one. No file holds it: it follows from the facts.
+//
+//   the trees        what lies in what, as the facts and the names of the kinds say it, without the edges of a cycle
+//                    (expand.conforma)
+//   the facts        numbered, and found by a name at either end, or by their kind
+//   the doings       what each kind says is done (program.conforma, Kind.doing)
+
+import "std:list";
+import "std:map";
+import "program.conforma";
+import "english.conforma";
+import "expand.conforma";
+
+// Numbers in lists, one after another in one: those of the k-th list are at[starts[k] .. starts[k + 1]].
+struct Lists {
+  starts: List<Int>,
+  at: List<Int>,
+}
+
+// The numbers 0 .. len(of), each in the list `of` gives it (-1: in none), in their order.
+def Lists.by(of: List<Int>, count: Int) -> Lists {
+  return Lists.by_two(of, [], count);
+}
+
+// The same, each in the lists `of` and `also` give it.
+def Lists.by_two(of: List<Int>, also: List<Int>, count: Int) -> Lists {
+  var starts: List<Int> = [];
+  for i in 0 .. count + 1 {
+    starts.append(0);
+  }
+  for k in of {
+    if (k >= 0) {
+      starts[k + 1] += 1;
+    }
+  }
+  for k in also {
+    if (k >= 0) {
+      starts[k + 1] += 1;
+    }
+  }
+  for i in 0 .. count {
+    starts[i + 1] += starts[i];
+  }
+  var at: List<Int> = [];
+  for i in 0 .. starts[count] {
+    at.append(0);
+  }
+  var next = starts;
+  for i in 0 .. len(of) {
+    if (of[i] >= 0) {
+      at[next[of[i]]] = i;
+      next[of[i]] += 1;
+    }
+    if (i < len(also) && also[i] >= 0) {
+      at[next[also[i]]] = i;
+      next[also[i]] += 1;
+    }
+  }
+  return Lists(starts, at);
+}
+
+// The numbers of the lists `ks`, each once, in their order.
+def Lists.of(l: Lists, ks: List<Int>) -> List<Int> {
+  var out: List<Int> = [];
+  for k in ks {
+    for i in l.starts[k] .. l.starts[k + 1] {
+      out.append(l.at[i]);
+    }
+  }
+  if (len(ks) > 1) {
+    sort(inout out);
+    var once: List<Int> = [];
+    for i in 0 .. len(out) {
+      if (i == 0 || out[i] != out[i - 1]) {
+        once.append(out[i]);
+      }
+    }
+    return once;
+  }
+  return out;
+}
+
+struct Compiled {
+  schema: Schema,
+  trees: List<Tree>,             // of every name, without cycles
+  cycles: List<List<Int>>,       // the names of each on a cycle, as stated
+  facts: List<Gate>,             // the program's, in its order
+  by_name: Lists,                // those that name each name
+  by_kind: Lists,                // those of each kind
+  doings: List<Doing>,           // of each kind
+}
+
+def compile_program(p: Program) -> Compiled {
+  let sc = Schema.of(p);
+  let facts = keys(p.facts);
+  var stated: List<Tree> = [];
+  for t in 1 .. sc.count() + 1 {
+    stated.append(Tree.empty(t, sc.names[t]));
+  }
+  var subjects: List<Int> = [];
+  var objects: List<Int> = [];
+  var kinds: List<Int> = [];
+  for g in facts {
+    subjects.append(g.s);
+    objects.append(match (g.o) { Ent(o) => match (o == g.s) { true => -1, false => o, }, _ => -1, });
+    kinds.append(g.rel);
+    let l = sc.lies(p, g);
+    if (l.tree > 0) {
+      stated[l.tree - 1].add(l.what, l.within);
+    }
+  }
+  var trees: List<Tree> = [];
+  var cycles: List<List<Int>> = [];
+  let named = named_kinds(p, facts);
+  for one in stated {
+    var t = one;
+    var sure: Map<Int, Int> = map();
+    if (t.index == 1) {
+      sure = named;
+      for k in keys(named) {
+        t.add(k, named[k]);
+      }
+    }
+    let comp = t.components(len(p.names));
+    let looped = t.on_cycles(comp);
+    t.cut_cycles(comp, looped, sure);
+    trees.append(t);
+    // of those, the names on a cycle of what is stated alone
+    var its: Map<Int, Bool> = map();
+    for n in looped {
+      its[n] = true;
+    }
+    let said = one.within(its);
+    cycles.append(said.on_cycles(said.components(len(p.names))));
+  }
+  return Compiled(sc, trees, cycles, facts, Lists.by_two(subjects, objects, len(p.names)), Lists.by(kinds, len(p.kinds)),
+                  par_collect(p.kinds, fn(k: Kind) => k.doing()));
+}
+
+// The facts that name any of `ids`, in the program's order.
+def Compiled.naming(c: Compiled, ids: List<Int>) -> List<Gate> {
+  return collect(c.by_name.of(ids), fn(i: Int) => c.facts[i]);
+}
+
+// The facts whose kinds say one of the doings `said` picks, in the program's order.
+def Compiled.saying(c: Compiled, said: Fn(String) -> Bool) -> List<Gate> {
+  var ks: List<Int> = [];
+  for k in 0 .. len(c.doings) {
+    if (said(c.doings[k].words)) {
+      ks.append(k);
+    }
+  }
+  return collect(c.by_kind.of(ks), fn(i: Int) => c.facts[i]);
+}
+
+// The part of the trees a question about `seeds` needs: them, all that lies in them, and all that any of those lies in.
+def Compiled.part(c: Compiled, seeds: List<Int>) -> List<Tree> {
+  let focus = focus_of(c.trees, seeds);
+  return collect(c.trees, fn(t: Tree) => t.within(focus));
+}

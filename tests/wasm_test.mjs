@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 6.10.0, program format 5, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 7.0.0, program format 5, reading by the English link grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
@@ -45,6 +45,9 @@ has('space: the spheres of a question', (await meaning.space('main', 'mammal')),
 has('space: every name, and the layers', (await meaning.space('main')), '\nlayers\t');
 has('path', (await meaning.path('main', 'Marie Curie', 'Europe')), 'Poland be located in Europe');
 has('impact', (await meaning.impact('main', 'Poland')), 'Warsaw');
+has('find: who', (await meaning.find('main', '?', 'is born in', 'Warsaw')), 'Marie Curie be born in Warsaw');
+has('find: a stretch of years', (await meaning.find('main', '', 'born in', '1860..1870')), 'Marie Curie be born in 1867');
+has('space: the kinds of link', (await meaning.space('main', 'mammal')), '\tkind of link\t');
 has('findings', (await meaning.findings('main')), 'denied, yet follows\tshark not be mammal');
 has('info', (await meaning.info('main')), 'facts      ');
 has('verify', (await meaning.verify('main')), 'ok: ');

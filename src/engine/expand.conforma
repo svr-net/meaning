@@ -43,7 +43,6 @@ const SHRINK = 0.23;
 const WORLD_RADIUS = 1.2;        // two trees: their worlds, on the two ends of one axis, lie apart
 const WORLD_RADIUS_MANY = 0.7;   // more: worlds on axes a quarter turn apart lie apart
 const BATCH = 4096;              // spheres and points put in the space in one message
-const EDGE_BATCH = 65536;        // edges put in the space in one message
 
 // The trees of a program. Tree t, from 1, is stated by kinds whose words are `says[t]`, and what holds a name in it reads as
 // `above[t]`; in an exclusive tree two names neither of which holds the other share nothing (two places lie apart), in the
@@ -298,35 +297,25 @@ def Tree.ways_up(t: Tree, n: Int) -> Map<Int, Int> {
   return before;
 }
 
-// The program's trees as stated, the first tree first, with only the names in `focus` (every name when `focus` is empty).
-def stated_trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
-  let all = len(focus) == 0;
-  var out: List<Tree> = [];
-  for t in 1 .. s.count() + 1 {
-    var tree = Tree.empty(t, s.names[t]);
-    for g in keys(p.facts) {
-      let l = s.lies(p, g);
-      if (l.tree == t && (all || (has(focus, l.what) && has(focus, l.within)))) {
-        tree.add(l.what, l.within);
-      }
-    }
-    out.append(tree);
+// The tree's strongly connected components (Tarjan's, without recursion), by name (the program has `count` of them): a name's
+// component, by number, -1 when the tree does not have it. Names on one cycle (each lies in the other through the tree) share
+// one; every other name has one of its own.
+def Tree.components(t: Tree, count: Int) -> List<Int> {
+  var index: List<Int> = [];
+  var low: List<Int> = [];
+  var stacked: List<Bool> = [];
+  var comp: List<Int> = [];
+  for i in 0 .. count {
+    index.append(-1);
+    low.append(0);
+    stacked.append(false);
+    comp.append(-1);
   }
-  return out;
-}
-
-// The tree's strongly connected components (Tarjan's, without recursion): a name's component, by number. Names on one
-// cycle (each lies in the other through the tree) share one; every other name has one of its own.
-def Tree.components(t: Tree) -> Map<Int, Int> {
-  var index: Map<Int, Int> = map();
-  var low: Map<Int, Int> = map();
-  var stacked: Map<Int, Bool> = map();
-  var comp: Map<Int, Int> = map();
   var stack: List<Int> = [];
   var next = 0;
-  var count = 0;
+  var parts = 0;
   for root in keys(t.parents) {
-    if (has(index, root)) {
+    if (index[root] >= 0) {
       continue;
     }
     var work: List<Int> = [root];   // the names being walked, each with the next of its parents to look at
@@ -343,7 +332,7 @@ def Tree.components(t: Tree) -> Map<Int, Int> {
       if (i < len(ps)) {
         pos[len(pos) - 1] = i + 1;
         let w = ps[i];
-        if (!has(index, w)) {
+        if (index[w] < 0) {
           index[w] = next;
           low[w] = next;
           next += 1;
@@ -367,9 +356,9 @@ def Tree.components(t: Tree) -> Map<Int, Int> {
             w = stack[len(stack) - 1];
             stack.pop();
             stacked[w] = false;
-            comp[w] = count;
+            comp[w] = parts;
           }
-          count += 1;
+          parts += 1;
         }
       }
     }
@@ -377,18 +366,41 @@ def Tree.components(t: Tree) -> Map<Int, Int> {
   return comp;
 }
 
+// The names of a tree that are on a cycle: those whose component is not theirs alone.
+def Tree.on_cycles(t: Tree, comp: List<Int>) -> List<Int> {
+  var sizes: List<Int> = [];
+  for i in 0 .. len(comp) {
+    sizes.append(0);
+  }
+  for c in comp {
+    if (c >= 0) {
+      sizes[c] += 1;
+    }
+  }
+  return keep(keys(t.parents), fn(n: Int) => sizes[comp[n]] > 1);
+}
+
 // The tree less the edges between two names of one cycle, but for those of `sure`, which are on none by themselves (what the
 // names say: each is shorter than the one it widens). On a cycle every name lies in every other, which cannot all hold (one of
 // its facts at least is wrong), and a run would make all of it, and all above it, follow for every name below it. What is left
 // has no cycle; the names on one keep their edges to the rest.
-def Tree.cycle_free(t: Tree, sure: Map<Int, Int>) -> Tree {
-  let comp = t.components();
-  var out = Tree.empty(t.index, t.name);
-  for child in keys(t.parents) {
-    for parent in t.parents[child] {
-      if (comp[child] != comp[parent] || (has(sure, child) && sure[child] == parent)) {
-        out.add(child, parent);
-      }
+def Tree.cut_cycles(inout t: Tree, comp: List<Int>, looped: List<Int>, sure: Map<Int, Int>) {
+  let stays = fn(child: Int, parent: Int) => comp[child] != comp[parent] || match (get(sure, child)) { Some(k) => k == parent, None => false, };
+  for n in looped {
+    t.parents[n] = keep(t.parents[n], fn(k: Int) => stays(n, k));
+    t.children[n] = keep(t.children_of(n), fn(k: Int) => stays(k, n));
+  }
+  if (len(looped) > 0) {
+    t.parents = without_empty(t.parents);
+    t.children = without_empty(t.children);
+  }
+}
+
+def without_empty(m: Map<Int, List<Int>>) -> Map<Int, List<Int>> {
+  var out: Map<Int, List<Int>> = map();
+  for k in keys(m) {
+    if (len(m[k]) > 0) {
+      out[k] = m[k];
     }
   }
   return out;
@@ -397,15 +409,9 @@ def Tree.cycle_free(t: Tree, sure: Map<Int, Int>) -> Tree {
 // What the names of the program's kinds say they are: by a kind, the narrowest other kind of the program that its name says it
 // is (wider_names), but where the text denies it ("a koala bear is not a bear"). No fact states it and none is stored: it is
 // read off the names when the program runs.
-def named_kinds(p: Program) -> Map<Int, Int> {
-  var kinds: Map<String, Int> = map();
-  for i in 0 .. len(p.names) {
-    if (p.names[i].kind) {
-      kinds[p.names[i].name] = i;
-    }
-  }
+def named_kinds(p: Program, facts: List<Gate>) -> Map<Int, Int> {
   var denied: Map<Int, Bool> = map();   // a kind and what the text says it is not, as kind * the number of names + the other
-  for g in keys(p.facts) {
+  for g in facts {
     if (g.neg && !g.hedged && p.kinds[g.rel].places()) {
       match (g.o) {
         Ent(o) => {
@@ -415,58 +421,41 @@ def named_kinds(p: Program) -> Map<Int, Int> {
       }
     }
   }
+  let widest = par_collect(p.names, fn(n: Named) => match (n.kind && contains_text(n.name, " ")) { true => p.first_kind(wider_names(n.name)), false => -1, });
   var out: Map<Int, Int> = map();
   for i in 0 .. len(p.names) {
-    if (!p.names[i].kind) {
-      continue;
-    }
-    for w in wider_names(p.names[i].name) {
-      if (has(kinds, w)) {
-        if (!has(denied, i * len(p.names) + kinds[w])) {
-          out[i] = kinds[w];
-        }
-        break;
-      }
+    if (widest[i] >= 0 && !has(denied, i * len(p.names) + widest[i])) {
+      out[i] = widest[i];
     }
   }
   return out;
+}
+
+// The first of `names` that is a kind of the program (-1: none is).
+def Program.first_kind(p: Program, names: List<String>) -> Int {
+  for w in names {
+    match (get(p.ids, Named(w, true))) {
+      Some(k) => {
+        return k;
+      }
+      None => {}
+    }
+  }
+  return -1;
 }
 
 // The tree with only the edges between names in `focus`.
 def Tree.within(t: Tree, focus: Map<Int, Bool>) -> Tree {
   var out = Tree.empty(t.index, t.name);
-  for child in keys(t.parents) {
-    if (!has(focus, child)) {
-      continue;
+  let of = fn(m: Map<Int, List<Int>>, n: Int) => match (get(m, n)) { Some(ks) => keep(ks, fn(k: Int) => has(focus, k)), None => [], };
+  for n in keys(focus) {
+    let ups = of(t.parents, n);
+    if (len(ups) > 0) {
+      out.parents[n] = ups;
     }
-    for parent in t.parents[child] {
-      if (has(focus, parent)) {
-        out.add(child, parent);
-      }
-    }
-  }
-  return out;
-}
-
-// The trees a run places: as stated, and the first, the kinds, as their names say too (named_kinds); less the edges on a cycle
-// (Tree.cycle_free), with only the names in `focus` (every name when `focus` is empty).
-def trees(p: Program, s: Schema, focus: Map<Int, Bool>) -> List<Tree> {
-  let named = named_kinds(p);
-  var out: List<Tree> = [];
-  for stated in stated_trees(p, s, map()) {
-    var t = stated;
-    var sure: Map<Int, Int> = map();
-    if (t.index == 1) {
-      sure = named;
-      for k in keys(named) {
-        t.add(k, named[k]);
-      }
-    }
-    let free = t.cycle_free(sure);
-    if (len(focus) == 0) {
-      out.append(free);
-    } else {
-      out.append(free.within(focus));
+    let downs = of(t.children, n);
+    if (len(downs) > 0) {
+      out.children[n] = downs;
     }
   }
   return out;
@@ -1147,216 +1136,4 @@ def Geometry.crosses(g: Geometry, node: Int, limit: Int) -> List<Int> with actor
     }
   }
   return slice(out, 0, min(limit, len(out)));
-}
-
-// What a run expands: every tree placed, the first tree first.
-struct Run {
-  schema: Schema,
-  trees: List<Geometry>,
-}
-
-def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
-  let s = Schema.of(p);
-  let r = expand_trees(p, s, trees(p, s, focus));
-  // the whole program (`space` with no name): every name an entry and every fact between two an edge; the part a question
-  // names is expanded for its trees alone
-  if (len(focus) == 0) {
-    r.points(p);
-    r.edges(p);
-  }
-  return r;
-}
-
-// The part of the program's trees that a question about `seeds` needs (focus_of), placed.
-def expand_for(p: Program, s: Schema, seeds: List<Int>) -> Run with actor_io {
-  let whole = trees(p, s, map());
-  let focus = focus_of(whole, seeds);
-  var ts: List<Tree> = [];
-  for t in whole {
-    ts.append(t.within(focus));
-  }
-  return expand_trees(p, s, ts);
-}
-
-def expand_trees(p: Program, s: Schema, ts: List<Tree>) -> Run with actor_io {
-  var placed: List<Geometry> = [];
-  for t in ts {
-    placed.append(place(t, p, s.count()));
-  }
-  return Run(s, placed);
-}
-
-// ---------------------------------------------------------------- every name an entry, every fact between two an edge
-
-// A name's entry in the space: its sphere in the first tree that makes it one, else its point.
-def Run.entry(r: Run, n: Int) -> String {
-  for g in r.trees {
-    if (has(g.of, n)) {
-      return g.slots[g.of[n]].name;
-    }
-  }
-  return "n" + str(n);
-}
-
-// A number in [0, 1) drawn from `n`, the same each time (Knuth's multiplicative hash).
-def spread(n: Int, salt: Int) -> Float {
-  return float((n * 2654435761 + salt * 40503) % 1000003) / 1000003.0;
-}
-
-// The names that are no sphere put in the space as points. A name of a tree is a point where the spheres of what holds it
-// overlap: it is proposed in its holder, off its centre and short of where the spheres it holds are proposed, or, with
-// more holders, where their centres point together, and Conforma puts it where it lies in as many of them as it can
-// (`fit_caps` with a radius of 0), chosen by where they lie. A holder it does not lie in is followed by the stated edge, as
-// for a sphere. Every other name, and a name that found no place, is a point on the band between the trees' worlds, in
-// none of them.
-def Run.points(r: Run, p: Program) with actor_io {
-  var given: Map<Int, Bool> = map();
-  for g in r.trees {
-    for n in keys(g.of) {
-      given[n] = true;
-    }
-  }
-  var free: List<Int> = [];
-  for g in r.trees {
-    var names: List<String> = [];
-    var ids: List<Int> = [];
-    var centres: List<Vec> = [];
-    var withins: List<List<String>> = [];
-    var radii: List<Float> = [];
-    var inside: List<Int> = keys(g.tree.parents);
-    sort(inout inside);
-    for n in inside {
-      if (has(given, n)) {
-        continue;
-      }
-      given[n] = true;
-      var slots: List<Int> = [];
-      for h in g.tree.parents_of(n) {
-        for s in g.lifted(h) {
-          if (!contains(slots, s)) {
-            slots.append(s);
-          }
-        }
-      }
-      if (len(slots) == 0) {
-        slots.append(0);
-      }
-      var c: Vec = g.slots[slots[0]].centre;
-      if (len(slots) == 1) {
-        let fs = g.slots[slots[0]];
-        let b = tangent_basis(fs.centre);
-        let d = direction(b, int(spread(n, 1) * float(direction_count())));
-        let dist = fs.radius * (0.05 + 0.35 * spread(n, 2));
-        c = fs.centre * cos(dist) + d * sin(dist);
-      } else {
-        var sum: Vec = c * 0.0;
-        for sl in slots {
-          sum = sum + g.slots[sl].centre;
-        }
-        let m = norm(sum);
-        if (m > 1e-12) {
-          c = sum * (1.0 / m);
-        }
-      }
-      var within: List<String> = [];
-      for sl in slots {
-        within.append(g.slots[sl].name);
-      }
-      names.append("n" + str(n));
-      ids.append(n);
-      centres.append(c);
-      withins.append(within);
-      radii.append(0.0);
-    }
-    var at = 0;
-    while (at < len(names)) {
-      let end = min(len(names), at + BATCH);
-      let lies = fit_caps(Meaning, slice(names, at, end), slice(centres, at, end), slice(radii, at, end), slice(withins, at, end));
-      for i in at .. end {
-        if (len(lies[i - at]) == 0) {
-          free.append(ids[i]);
-        }
-      }
-      at = end;
-    }
-  }
-  for n in 0 .. len(p.names) {
-    if (!has(given, n)) {
-      free.append(n);
-    }
-  }
-  // the band: no part along the axes the worlds lie on, so each point is a quarter turn from every world's centre
-  let axes = (len(r.trees) + 1) / 2;
-  var at = 0;
-  while (at < len(free)) {
-    let end = min(len(free), at + BATCH);
-    var labels: List<String> = [];
-    var vecs: List<Vec> = [];
-    for n in slice(free, at, end) {
-      var v: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-      for k in axes .. DIM {
-        v[k] = spread(n, k + 3) - 0.5;
-      }
-      if (norm(v) < 1e-9) {
-        v[DIM - 1] = 1.0;
-      }
-      labels.append("n" + str(n));
-      vecs.append(v * (1.0 / norm(v)));
-    }
-    insert_all(Meaning, labels, vecs);
-    at = end;
-  }
-}
-
-// The tag of a fact's edge: its kind's number, then `n` when it is denied and `h` when it is only said to be possible.
-def edge_tag(g: Gate) -> String {
-  var t = str(g.rel);
-  if (g.neg) {
-    t += "n";
-  }
-  if (g.hedged) {
-    t += "h";
-  }
-  return t;
-}
-
-// Every fact between two names an edge of the space, from its subject's entry to its object's, tagged with its kind, in the
-// order the program holds them. A fact of a name with itself is no edge.
-def Run.edges(r: Run, p: Program) with actor_io {
-  var froms: List<String> = [];
-  var tos: List<String> = [];
-  var tags: List<String> = [];
-  for g in keys(p.facts) {
-    match (g.o) {
-      Ent(o) => {
-        if (o != g.s) {
-          froms.append(r.entry(g.s));
-          tos.append(r.entry(o));
-          tags.append(edge_tag(g));
-          if (len(froms) == EDGE_BATCH) {
-            insert_edges(Meaning, froms, tos, tags);
-            froms = [];
-            tos = [];
-            tags = [];
-          }
-        }
-      }
-      _ => {}
-    }
-  }
-  if (len(froms) > 0) {
-    insert_edges(Meaning, froms, tos, tags);
-  }
-}
-
-// A copy of the geometry of tree `t` (from 1), every slot and map of it: a question reads `r.trees[t - 1]` in place,
-// which costs nothing, as a copy of the whole program's geometry costs tens of milliseconds.
-def Run.tree(r: Run, t: Int) -> Geometry {
-  return r.trees[t - 1];
-}
-
-// The space put back as declared (`renew`): empty, its labels and its random state as at the start, so that the next run
-// places its spheres as a fresh program would, and the same program always expands to the same space.
-def Run.clear(r: Run) with actor_io {
-  renew(Meaning);
 }
