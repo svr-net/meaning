@@ -6,8 +6,8 @@
 //                    (expand.conforma)
 //   the facts        numbered, and found by a name at either end, or by their kind
 //   the doings       what each kind says is done (program.conforma, Kind.doing)
-//   the nouns made   the kinds a suffix makes of a verb the facts are said by: "production" and "crop production" of "produce"
-//   of verbs         (english.conforma, made_of)
+//   the nouns made   the kinds a suffix makes of another word the program has: "production" and "crop production" of the verb
+//   of other words   "produce", "toxicity" of the adjective "toxic", "leadership" of the noun "leader" (english.conforma, made_of)
 
 import "std:list";
 import "std:map";
@@ -93,8 +93,8 @@ struct Compiled {
   by_kind: Lists,                // those of each kind
   doings: List<Doing>,           // of each kind
   verbs: Map<String, String>,    // the verbs the facts are said by: each one's mark, and the verb as the text gives it
-  made: Map<Int, Made>,          // the kinds made of one of them
-  makes: Map<String, List<Int>>, // and those of each, by its mark
+  made: Map<Int, Made>,          // the kinds made of one of them, of an adjective or of another kind
+  makes: Map<String, List<Int>>, // and those of each (Made.key)
 }
 
 def compile_program(p: Program) -> Compiled {
@@ -142,16 +142,22 @@ def compile_program(p: Program) -> Compiled {
   }
   let doings = par_collect(p.kinds, fn(k: Kind) => k.doing());
   let verbs = verbs_of(p, doings);
-  let its = par_collect(p.names, fn(n: Named) => match (n.kind) { true => made_of(head_word(n.name), fn(m: String) => has(verbs, m)), false => Made("", ""), });
+  let sorts = sorts_of(p);
+  let its = par_collect(p.names, fn(n: Named) => match (n.kind) {
+    true => made_of(head_word(n.name),
+                    fn(of: String, stem: String) => match (of) { "v" => has(verbs, stem), "a" => has(sorts, stem), _ => has(p.ids, Named(stem, true)), }),
+    false => Made("", "", ""),
+  });
   var made: Map<Int, Made> = map();
   var makes: Map<String, List<Int>> = map();
   for n in 0 .. len(its) {
-    if (its[n].verb != "") {
+    if (its[n].of != "") {
       made[n] = its[n];
-      if (has(makes, its[n].verb)) {
-        makes[its[n].verb].append(n);
+      let key = its[n].key();
+      if (has(makes, key)) {
+        makes[key].append(n);
       } else {
-        makes[its[n].verb] = [n];
+        makes[key] = [n];
       }
     }
   }
@@ -159,9 +165,27 @@ def compile_program(p: Program) -> Compiled {
                   made, makes);
 }
 
+// The words that say of what sort a thing is, as the program's names and kinds have them: "toxic" of "toxic waste" and of "be toxic
+// to". Nouns that narrow another are among them ("oil price"): which it is, the suffix says (made_of).
+def sorts_of(p: Program) -> Map<String, Bool> {
+  var out: Map<String, Bool> = map();
+  for words in par_collect(p.names, fn(n: Named) => match (n.kind && contains_text(n.name, " ")) { true => split(n.name, " "), false => [], }) {
+    for i in 0 .. len(words) - 1 {
+      out[words[i]] = true;
+    }
+  }
+  for k in p.kinds {
+    let words = split(k.words, " ");
+    if (len(words) > 1 && words[0] == "be") {
+      out[words[1]] = true;
+    }
+  }
+  return out;
+}
+
 // The verbs facts are said by, each by its mark with the plainest word the text has for it, the verb itself before its participle
-// ("lead" before "led"): not a preposition that joins two
-// names by itself ("a book about Rome"), nor "be" and "have", which say nothing is done.
+// ("lead" before "led"): not a preposition that joins two names by itself ("a book about Rome"), nor "be" and "have", which say
+// nothing is done.
 def verbs_of(p: Program, doings: List<Doing>) -> Map<String, String> {
   var out: Map<String, String> = map();
   for k in 0 .. len(doings) {
