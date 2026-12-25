@@ -358,7 +358,7 @@ def merged(s: Store, other: Program) -> Result<String, String> with io, actor_io
 // A branch's program file as stored.
 export def export_program(branch: String) -> Bytes with io {
   let s = store_of(branch);
-  match (read_all(s.path())) {
+  match (program_bytes(s.path())) {
     Ok(b) => {
       return b;
     }

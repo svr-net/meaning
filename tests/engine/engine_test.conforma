@@ -228,6 +228,43 @@ def kind_of(p: Program, path: String, words: String) -> Int {
   return match (has(p.kind_ids, k)) { true => p.kind_ids[k], false => -1, };
 }
 
+// One doing, whichever way it is said (program.conforma, Kind.doing), and what the questions make of it.
+def check_doings() -> Result<Unit, String> with actor_io {
+  let doing_of = fn(path: String, words: String) => Kind(path, words).doing();
+  check("doing: a passive with by is its verb, turned round", doing_of("S P MV J", "be caused by").words == doing_of("S O", "cause").words &&
+        doing_of("S P MV J", "be caused by").turned && !doing_of("S O", "cause").turned, doing_of("S P MV J", "be caused by").words);
+  check("doing: so is one with a preposition of its own", doing_of("S P MV MV J", "be looked at by").words == doing_of("S MV J", "look at").words,
+        doing_of("S P MV MV J", "be looked at by").words);
+  var unlike = "";
+  for v in [["make", "made"], ["write", "written"], ["find", "found"], ["found", "founded"], ["cut", "cut"], ["run", "run"],
+            ["stop", "stopped"], ["hope", "hoped"], ["fill", "filled"], ["file", "filed"], ["carry", "carried"], ["permit", "permitted"],
+            ["visit", "visited"], ["equip", "equipped"], ["play", "played"], ["travel", "travelled"], ["uphold", "upheld"]] {
+    if (doing_of("S O", v[0]).words != doing_of("S P MV J", "be " + v[1] + " by").words) {
+      unlike += v[0] + " ";
+    }
+  }
+  check("doing: a verb and its participle are one verb", unlike == "", unlike);
+  check("doing: a modal says how sure it is, not what is done", doing_of("S I O", "can cause").words == doing_of("S O", "cause").words, "");
+  check("doing: a place by a thing is no doing of the thing", !doing_of("S P MV J", "be close by").turned &&
+        !doing_of("S MV J", "stand by").turned, "");
+  check("doing: only what a verb has for its object is acted on", doing_of("S O", "cause").acts && doing_of("S PP O", "eat").acts &&
+        !doing_of("S O", "have").acts && !doing_of("S MV M O", "spread without need").acts && !doing_of("S MV J", "live in").acts, "");
+  let voices = program_of([said("bacteria", "S O", "cause", "infection", 0), said("infection", "S P MV J", "be caused by", "bacteria", 40),
+                           said("bacteria", "S O", "cause", "infection", 80), denied(said("infection", "S P MV J", "be caused by", "wound", 120)),
+                           said("wound", "S I O", "cause", "infection", 160), said("horse", "S P MV J", "be killed by", "earthquake", 200),
+                           said("earthquake", "S O", "destroy", "town", 240), said("earthquake", "S MV J", "occur in", "May", 280)], "voices");
+  let both = try ask_text(voices, "bacteria", 20);
+  check("ask: one doing is one line, with each wording and where it is", contains_text(both,
+        "    bacteria cause infection\t" + voices.where_str(Where(0, 0)) + "\tinfection be caused by bacteria\t" + voices.where_str(Where(0, 40)) + "\n"), both);
+  let against = try findings_text(voices, 20);
+  check("findings: stated one way and denied the other", contains_text(against, "contradiction\twound cause infection\t") &&
+        contains_text(against, "\tinfection not be caused by wound\t"), against);
+  let struck = try impact_text(voices, "earthquake", 1, 20);
+  check("impact: what a thing does something to, said either way", contains_text(struck, "1\thorse\thorse be killed by earthquake\n") &&
+        contains_text(struck, "1\ttown\tearthquake destroy town\n") && !contains_text(struck, "May"), struck);
+  return Ok();
+}
+
 def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let o = Options.standard();
   let g = try load_grammar(try read_all(grammar_path()));
@@ -861,6 +898,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("findings: figures differ", contains_text(found, "figures differ\tParis have population 2100000"), found);
   check("findings: denied, yet follows", contains_text(found, "denied, yet follows\tshark not be mammal"), found);
   check("findings: cycle", contains_text(found, "cycle\tbe among"), found);
+  try check_doings();
   let days = program_of([dated("Ada Lovelace", 1815, 0, 0, 0), dated("Ada Lovelace", 1815, 12, 10, 20), dated("John Smith", 1580, 0, 0, 40),
                          dated("John Smith", 1920, 0, 0, 60), dated("Isaac Newton", 1642, 0, 0, 80), dated("Isaac Newton", 1643, 0, 0, 100)],
                         "dates");

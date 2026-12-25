@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 6.9.0, program format 5, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 6.10.0, program format 5, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -54,6 +54,7 @@ out=$("$M" --repo "$R" findings); has "findings: figures" "$out" "figures differ
 has "findings: denied" "$out" "denied, yet follows	shark not be mammal"
 out=$("$M" --repo "$R" entities 3); has "entities" "$out" "	"
 out=$("$M" --repo "$R" verify); has "verify" "$out" "ok: "
+out=$("$M" --repo "$R" --branch nothing ask poodle 2>&1); has "a branch nothing was put into says what to do" "$out" "put a text or a file into its branch first"
 if "$M" --repo "$R" ask Atlantis > /dev/null 2>&1; then bad "an unknown name is an error"; else ok "an unknown name is an error"; fi
 
 # The grammar that read the sources, kept in the store once under its SHA-256, named by each source; a source can be read

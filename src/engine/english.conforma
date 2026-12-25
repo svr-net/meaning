@@ -102,7 +102,29 @@ def singular(w: String) -> String {
   return w;
 }
 
-// A regular verb's base form, by the rules of English endings and the dictionary: "invented" is "invent".
+// Whether a verb writes its last consonant twice before -ed and -ing: one of one syllable that ends in one vowel and one
+// consonant ("stop", "plan"; not "rain", "help", "show"), and one that is stressed on such a last syllable ("permit").
+def doubles(base: String) -> Bool {
+  let vowels = ["a", "e", "i", "o", "u"];
+  let n = len(base);
+  if (n < 3 || list.contains(["w", "x", "y"], slice(base, n - 1, n))) {
+    return false;
+  }
+  var count = 0;
+  for i in 0 .. n {
+    if (list.contains(vowels, slice(base, i, i + 1)) && !(i > 0 && slice(base, i - 1, i + 1) == "qu")) {
+      count += 1;
+    }
+  }
+  let short = list.contains(vowels, slice(base, n - 2, n - 1)) && !list.contains(vowels, slice(base, n - 1, n));
+  return short && (count == 1 || list.contains(["abhor", "acquit", "admit", "annul", "begin", "commit", "compel", "concur", "confer",
+    "control", "defer", "deter", "dispel", "emit", "equip", "excel", "expel", "forget", "impel", "incur", "infer", "kidnap", "occur",
+    "omit", "patrol", "permit", "prefer", "program", "propel", "rebel", "recur", "refer", "regret", "remit", "repel", "rerun",
+    "submit", "transfer", "transmit", "unplug", "unwrap"], base));
+}
+
+// A regular verb's base form, by the rules of English endings and the dictionary: "invented" is "invent"; "hoped" is "hope", for
+// "hop" would write its -p twice.
 def base_verb(w: String) -> String {
   let n = len(w);
   var tries: List<String> = [];
@@ -113,15 +135,15 @@ def base_verb(w: String) -> String {
     return w;
   }
   if (ends_with(w, "ed") && n > 3) {
-    tries.append(slice(w, 0, n - 2));
-    tries.append(slice(w, 0, n - 1));
+    let stem = slice(w, 0, n - 2);
+    tries = list.concat(tries, match (doubles(stem)) { true => [stem + "e", stem], false => [stem, stem + "e"], });
     if (n > 4 && slice(w, n - 3, n - 2) == slice(w, n - 4, n - 3)) {
       tries.append(slice(w, 0, n - 3));
     }
   }
   if (ends_with(w, "ing") && n > 4) {
-    tries.append(slice(w, 0, n - 3));
-    tries.append(slice(w, 0, n - 3) + "e");
+    let stem = slice(w, 0, n - 3);
+    tries = list.concat(tries, match (doubles(stem)) { true => [stem + "e", stem], false => [stem, stem + "e"], });
     if (n > 5 && slice(w, n - 4, n - 3) == slice(w, n - 5, n - 4)) {
       tries.append(slice(w, 0, n - 4));
     }
@@ -179,7 +201,22 @@ const TABLE: Map<String, String> = [
   "woke": "wake", "woken": "wake", "wore": "wear", "worn": "wear", "wove": "weave", "woven": "weave", "wept": "weep",
   "won": "win", "withdrew": "withdraw", "withdrawn": "withdraw", "wrote": "write", "written": "write", "overtook": "overtake",
   "overtaken": "overtake", "foresaw": "foresee", "foreseen": "foresee", "outgrew": "outgrow", "outgrown": "outgrow",
-  "rebuilt": "rebuild", "retold": "retell", "rewrote": "rewrite", "rewritten": "rewrite"
+  "rebuilt": "rebuild", "retold": "retell", "rewrote": "rewrite", "rewritten": "rewrite",
+  "run": "run", "cast": "cast", "forecast": "forecast", "broadcast": "broadcast", "offset": "offset", "beset": "beset",
+  "overcome": "overcome", "reset": "reset", "input": "input", "slit": "slit", "knit": "knit", "wed": "wed", "wet": "wet",
+  "overrun": "overrun", "overran": "overrun", "proven": "prove", "swollen": "swell", "sown": "sow", "mown": "mow",
+  "hewn": "hew", "spilt": "spill", "spoilt": "spoil", "spelt": "spell", "bound": "bind", "misled": "mislead",
+  "upheld": "uphold", "withheld": "withhold", "withstood": "withstand", "foretold": "foretell", "foregone": "forego",
+  "forgone": "forgo", "undone": "undo", "undid": "undo", "redone": "redo", "redid": "redo", "outdone": "outdo",
+  "overdone": "overdo", "overthrown": "overthrow", "overthrew": "overthrow", "overseen": "oversee", "oversaw": "oversee",
+  "overheard": "overhear", "overridden": "override", "overrode": "override", "misunderstood": "misunderstand",
+  "mislaid": "mislay", "misspelt": "misspell", "unwound": "unwind", "resold": "resell", "remade": "remake",
+  "repaid": "repay", "rethought": "rethink", "underlain": "underlie", "underwritten": "underwrite",
+  "underwrote": "underwrite", "inlaid": "inlay", "interwoven": "interweave", "partook": "partake", "partaken": "partake",
+  "slain": "slay", "slew": "slay", "smitten": "smite", "smote": "smite", "sawn": "saw", "shorn": "shear", "shod": "shoe",
+  "strewn": "strew", "strung": "string", "stricken": "strike", "wrung": "wring", "wrought": "work", "beheld": "behold",
+  "befallen": "befall", "befell": "befall", "begotten": "beget", "bade": "bid", "bidden": "bid", "clad": "clothe",
+  "dwelt": "dwell", "outran": "outrun", "outsold": "outsell"
 ];
 
 // A verb without the "not" written into it: "does" of "doesn't".
@@ -203,7 +240,6 @@ const PARTICIPLES: Map<String, String> = [
   "let": "let", "make": "made", "tell": "told", "teach": "taught", "have": "made", "lead": "led", "see": "seen", "hear": "heard",
   "feel": "felt", "get": "got", "bid": "bidden", "forbid": "forbidden", "find": "found", "send": "sent", "bring": "brought",
   "leave": "left", "choose": "chosen", "show": "shown", "take": "taken", "set": "set", "put": "put", "drive": "driven",
-  "permit": "permitted", "compel": "compelled", "impel": "impelled", "equip": "equipped", "beg": "begged", "prod": "prodded",
 ];
 
 // The participle of a verb that bids, lets or helps someone do something, from its base: "tell" -> "told", "permit" ->
@@ -215,6 +251,11 @@ def participle(base: String) -> String {
     }
     None => {}
   }
+  return regular(base);
+}
+
+// The past form a regular verb has: "caused", "carried", "stopped", "visited".
+def regular(base: String) -> String {
   let n = len(base);
   if (ends_with(base, "e")) {
     return base + "d";
@@ -222,7 +263,29 @@ def participle(base: String) -> String {
   if (n > 2 && ends_with(base, "y") && !list.contains(["a", "e", "o", "u"], slice(base, n - 2, n - 1))) {
     return slice(base, 0, n - 1) + "ied";
   }
-  return base + "ed";
+  return match (doubles(base)) { true => base + slice(base, n - 1, n) + "ed", false => base + "ed", };
+}
+
+// One form for a verb and for its participle, so that "cause" and "caused", "make" and "made" are seen to be one verb where no
+// dictionary is at hand to say which words are verbs, as when a question is asked: the past form it would have were it regular
+// ("caused", "maked"). `done`: the word stands where a participle does ("caused" in "is caused by"); "" when it is none.
+def verb_mark(w: String, done: Bool) -> String {
+  if (!done) {
+    return regular(w);
+  }
+  if (has(TABLE, w)) {
+    return regular(TABLE[w]);
+  }
+  if (ends_with(w, "lled") && list.contains(["cancel", "channel", "counsel", "fuel", "label", "level", "marshal", "model", "panel",
+      "signal", "travel", "tunnel"], slice(w, 0, len(w) - 3))) {
+    return slice(w, 0, len(w) - 3) + "ed";   // British spelling
+  }
+  return match (ends_with(w, "ed")) { true => w, false => "", };
+}
+
+// Whether a verb says what its subject is or has, which is never said from the other side: nothing "is become by" a thing.
+def has_no_passive(base: String) -> Bool {
+  return list.contains(["be", "become", "have", "remain", "seem", "resemble", "lack", "cost", "weigh"], base);
 }
 
 // Whether what a verb's infinitive says is done by its subject, though it has an object: "they use the plough to till", "he

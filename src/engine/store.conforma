@@ -162,9 +162,17 @@ def branches(repo: String) -> Result<List<String>, String> with io {
   return Ok(out);
 }
 
+// The bytes of the program file at `path`; a branch nothing was put into has none, and the error says what to do.
+def program_bytes(path: String) -> Result<Bytes, String> with io {
+  if (!file_exists(path)) {
+    return Err("no program at " + path + " yet: put a text or a file into its branch first");
+  }
+  return read_all(path);
+}
+
 // A program file decoded, with the error naming the file.
 def load_file(path: String) -> Result<Loaded, String> with io {
-  let data = try read_all(path);
+  let data = try program_bytes(path);
   return decode_at(data, path);
 }
 
@@ -180,15 +188,6 @@ def decode_at(data: Bytes, path: String) -> Result<Loaded, String> {
   }
 }
 
-// The branch's program as stored; None when the branch has no file yet.
-def Store.load(s: Store) -> Result<Option<Loaded>, String> with io {
-  if (!file_exists(s.path())) {
-    return Ok(None);
-  }
-  let l = try load_file(s.path());
-  return Ok(Some(l));
-}
-
 // The branch's program put in `p` (the empty program when the branch has no file yet), decoded where the caller holds it;
 // what is given back is the digest a new version names as the one it replaces.
 def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io {
@@ -196,7 +195,7 @@ def Store.load_into(s: Store, inout p: Program) -> Result<Bytes, String> with io
     p = Program.empty();
     return Ok(p.previous);
   }
-  let data = try read_all(s.path());
+  let data = try program_bytes(s.path());
   match (decode_into(data, inout p)) {
     Ok(d) => {
       return Ok(d.digest);

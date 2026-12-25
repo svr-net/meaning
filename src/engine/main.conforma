@@ -148,17 +148,7 @@ def parse_cli() -> Result<Cli, String> with io {
 
 // The program the reading commands read: --file's, or the branch's.
 def Cli.loaded(c: Cli) -> Result<Loaded, String> with io {
-  if (c.file != "") {
-    return load_file(c.file);
-  }
-  match (try c.store.load()) {
-    Some(l) => {
-      return Ok(l);
-    }
-    None => {
-      return Err("branch " + c.store.branch + " has no program yet (" + c.store.path() + "): put or ingest a source first");
-    }
-  }
+  return load_file(match (c.file != "") { true => c.file, false => c.store.path(), });
 }
 
 def Cli.file_bytes(c: Cli) -> Result<Int, String> with io {
@@ -456,7 +446,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     if (!valid_branch(from)) {
       return Err("not a branch name: " + from);
     }
-    let data = try read_all(branch_path(c.store.repo, from));
+    let data = try program_bytes(branch_path(c.store.repo, from));
     try write_all(to, data);
     print("branch " + a[0] + " from " + from);
   } else if (cmd == "delete-branch") {
@@ -472,7 +462,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     let other = try load_file(branch_path(c.store.repo, a[0]));
     return merge_into(c, other.program);
   } else if (cmd == "export") {
-    let data = try read_all(match (c.file != "") { true => c.file, false => c.store.path(), });
+    let data = try program_bytes(match (c.file != "") { true => c.file, false => c.store.path(), });
     if (len(a) > 0) {
       try write_all(a[0], data);
       print("wrote " + a[0] + ": " + str(len(data)) + " bytes");

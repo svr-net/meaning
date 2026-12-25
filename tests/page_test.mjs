@@ -81,15 +81,15 @@ try {
   await run('findings', 'denied, yet follows');
   await run('verify', 'ok: ');
   // the whole branch drawn: only names (and a tree's world), and from one of them on into its own space
-  const drawn = () => page.waitForFunction(() => document.getElementById('status').textContent === '' && document.getElementById('space-pick').textContent !== '', null, { timeout: 60000 });
-  await page.evaluate(() => { document.getElementById('space-pick').textContent = ''; });
+  const drawn = () => page.waitForFunction(() => document.getElementById('status').textContent === '' && !/^Drawing/.test(document.getElementById('space-note').textContent), null, { timeout: 60000 });
   await page.click('#draw-branch'); await drawn();
+  check('what was drawn is told beside the buttons', /^Branch page-test: \d+ spheres/.test(await page.textContent('#space-note')), await page.textContent('#space-note'));
   const labels = await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].map(e => e.textContent.split(' (')[0]));
   check('the whole branch is drawn by its names', labels.includes('mammal') && labels.length <= 100 && !labels.includes('group'), labels.join(', '));
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('mammal ('))?.dispatchEvent(new MouseEvent('click')));
   const on = await page.textContent('#space-pick button').catch(() => '');
   await page.click('#space-pick button'); await drawn();
-  check('a sphere picked leads on to its own space', on === 'Draw the space of mammal' && /^\d+ (sphere|of the)/.test(await page.textContent('#space-pick')), on);
+  check('a sphere picked leads on to its own space', on === 'Draw the space of mammal' && /^Branch page-test, the space of mammal: \d+ (sphere|of the)/.test(await page.textContent('#space-note')), on);
   const sample = await (await fetch(url.replace(/index\.html.*$/, 'fineweb/rows.json'))).text();
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));
@@ -111,6 +111,36 @@ try {
   check('the grammar is not downloaded again after a reload', fetched.includes('en.grammar.sha256') && !fetched.includes('en.grammar'),
         fetched.filter(f => f.startsWith('en.grammar')).join(' ') || 'neither en.grammar.sha256 nor en.grammar asked for');
   check('no error on the page after a reload', errors.length === 0, errors.join('; '));
+
+  // The page on a phone, with a finger: what a button of the space does is seen where it is pressed, names are drawn at a size
+  // that can be read, and a sphere too small for its name is brought closer.
+  const phone = await (await browser.newContext({ viewport: { width: 412, height: 839 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })).newPage();
+  const phoneErrors = [];
+  phone.on('pageerror', e => phoneErrors.push(e.message));
+  await phone.goto(url);
+  await phone.waitForFunction(() => document.querySelectorAll('#nest circle.sph').length > 0 && document.getElementById('status').textContent === '', null, { timeout: 120000 }).catch(() => {});
+  const seen = id => phone.evaluate(i => { const r = document.getElementById(i).getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }, id);
+  const still = () => phone.waitForFunction(() => document.getElementById('status').textContent === '', null, { timeout: 60000 });
+  await phone.tap('#draw-branch'); await still();
+  const empty = await phone.textContent('#space-note');
+  check('phone: a branch with nothing in it is told beside the button', /^Branch main has nothing in it yet/.test(empty) && await seen('space-note'), empty);
+  await phone.tap('#space-note button'); await still();
+  const now = await phone.textContent('#space-note');
+  check('phone: the text there is read and drawn at once', /^Branch main: \d+ spheres/.test(now) && await seen('space-note'), now);
+  const px = await phone.evaluate(() => Math.min(...[...document.querySelectorAll('#nest text, #graph text')].map(t => t.getBoundingClientRect().height)));
+  check('phone: names are drawn at a size that can be read', px >= 13, px + ' px high');
+  const dog = () => phone.evaluate(() => { const c = [...document.querySelectorAll('#nest circle.sph')].find(e => e.textContent.startsWith('dog (')), r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, named: [...document.querySelectorAll('#nest text')].some(t => t.textContent === 'dog') }; });
+  await phone.locator('#nest').scrollIntoViewIfNeeded();
+  const small = await dog();
+  await phone.touchscreen.tap(small.x, small.y);
+  const large = await dog();
+  check('phone: a small sphere tapped is brought closer, with its name', small.w < 60 && large.w > 100 && large.named && /^dog \(/.test(await phone.textContent('#space-pick')),
+        JSON.stringify([small, large]) + ' ' + await phone.textContent('#space-pick'));
+  await phone.tap('#space-pick button:last-child');
+  check('phone: and the whole picture is one tap away', Math.abs((await dog()).w - small.w) < 1, JSON.stringify(await dog()));
+  check('phone: the page is no wider than the screen', await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '');
+  check('phone: no error on the page', phoneErrors.length === 0, phoneErrors.join('; '));
+  await phone.close();
 
   // The same page with the engine's kernels on the gpu chain.
   const gpu = await browser.newPage();
