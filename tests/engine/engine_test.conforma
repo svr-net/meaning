@@ -14,6 +14,7 @@ import "../../src/engine/program.conforma";
 import "../../src/engine/file.conforma";
 import "../../src/engine/ingest.conforma";
 import "../../src/engine/expand.conforma";
+import "../../src/engine/world.conforma";
 import "../../src/engine/query.conforma";
 import "../../src/engine/store.conforma";
 import "../../src/engine/held.conforma";
@@ -228,6 +229,54 @@ def kind_of(p: Program, path: String, words: String) -> Int {
   return match (has(p.kind_ids, k)) { true => p.kind_ids[k], false => -1, };
 }
 
+// The entries of the space that have a tag.
+def entries_tagged(tag: String) -> List<String> with actor_io {
+  var out: List<String> = [];
+  for h in exact_where(Meaning, axis(0, -1.0), 1000, tag) {
+    out.append(h.name);
+  }
+  return out;
+}
+
+// find: the facts that say a doing between two ends.
+def check_find(voices: Program) -> Result<Unit, String> with actor_io {
+  let who = try found_text(voices, "?", "causes", "infection", 20);
+  check("find: who does it, in whatever words the text says it, and what it denies",
+        who == "  stated\n    bacteria cause infection\t" + voices.where_str(Where(0, 0)) + "\tinfection be caused by bacteria\t" +
+               voices.where_str(Where(0, 40)) + "\n    wound cause infection\t" + voices.where_str(Where(0, 160)) +
+               "\n  denied\n    infection not be caused by wound\t" + voices.where_str(Where(0, 120)) + "\n", who);
+  check("find: asked from either side", try found_text(voices, "infection", "is caused by", "?", 20) == who &&
+        try found_text(voices, "infection", "caused by", "", 20) == who, "");
+  let between = try found_text(voices, "earthquake", "?", "town", 20);
+  check("find: what one thing does to another", between == "  stated\n    earthquake destroy town\t" + voices.where_str(Where(0, 240)) + "\n", between);
+  check("find: nothing says so", try found_text(voices, "town", "causes", "?", 20) == "nothing says so\n" &&
+        is_err(found_text(voices, "Atlantis", "causes", "?", 20)) && is_err(found_text(voices, "?", "?", "?", 20)), "");
+  // what is said of what lies in a name follows of the name, with the way
+  let kinds = program_of([is_a("cholera", "disease", 0), is_a("coli", "bacteria", 20), said("coli", "S O", "cause", "cholera", 40),
+                          dated("Marie Curie", 1867, 11, 7, 60), dated("Isaac Newton", 1642, 0, 0, 80), figure("Paris", "have population", 2100000.0, 100),
+                          figure("Rome", "have population", 2800000.0, 120)], "kinds");
+  let far = try found_text(kinds, "bacteria", "cause", "disease", 20);
+  check("find: what is said of what lies in both ends follows, with the way", far == "  follows\n    coli cause cholera\t" +
+        kinds.where_str(Where(0, 40)) + "\tcoli be bacteria\tcholera be disease\n", far);
+  let century = try found_text(kinds, "?", "born in", "1800..1900", 20);
+  check("find: a stretch of years", contains_text(century, "Marie Curie be born in 1867-11-07") && !contains_text(century, "Newton"), century);
+  let year = try found_text(kinds, "?", "?", "1642", 20);
+  check("find: one year", contains_text(year, "Isaac Newton be born in 1642") && !contains_text(year, "Curie"), year);
+  let large = try found_text(kinds, "?", "has population", "2500000..3000000", 20);
+  check("find: a stretch of figures", contains_text(large, "Rome have population 2800000") && !contains_text(large, "Paris"), large);
+  // figures and dates by size along their arcs, any two of them apart
+  var last = -1.0;
+  var in_order = true;
+  for v in [-5000000.0, -3.5, 0.0, 0.25, 1.0, 1867.0, 2100000.0, 2100100.0, 1e12] {
+    in_order = in_order && figure_at(v) > last;
+    last = figure_at(v);
+  }
+  in_order = in_order && date_at(1867, 0, 0) < date_at(1867, 11, 6) && date_at(1867, 11, 6) < date_at(1867, 11, 7) &&
+             date_at(1867, 12, 31) < date_at(1868, 0, 0) && date_at(-384, 0, 0) < date_at(1, 0, 0);
+  check("values: a larger figure, and a later date, lies further along its arc", in_order, "");
+  return Ok();
+}
+
 // One doing, whichever way it is said (program.conforma, Kind.doing), and what the questions make of it.
 def check_doings() -> Result<Unit, String> with actor_io {
   let doing_of = fn(path: String, words: String) => Kind(path, words).doing();
@@ -260,6 +309,38 @@ def check_doings() -> Result<Unit, String> with actor_io {
   check("findings: stated one way and denied the other", contains_text(against, "contradiction\twound cause infection\t") &&
         contains_text(against, "\tinfection not be caused by wound\t"), against);
   let struck = try impact_text(voices, "earthquake", 1, 20);
+  // the kinds of link in the space: a verb a sphere, a doing of several wordings one in it, a wording a point tagged with its links
+  let ran = expand(voices, map());
+  let cause = "v " + doing_of("S O", "cause").verb();
+  let wordings = under(Meaning, cause);
+  var in_cause: List<String> = [];
+  for w in wordings {
+    if (has(ran.wordings, w.name)) {
+      in_cause.append(voices.kinds[ran.wordings[w.name].rel].words + match (ran.wordings[w.name].neg) { true => " denied", false => "", });
+    }
+  }
+  sort(inout in_cause);
+  check("links: the wordings of one doing lie in its sphere, in the sphere of its verb",
+        in_cause == ["be caused by", "be caused by denied", "cause", "cause"] && grade(Meaning, cause) == 4 &&
+        meets(Meaning, "d " + doing_of("S O", "cause").words, "inside") == [cause] && meets(Meaning, cause, "inside") == [LINKS], str(in_cause));
+  let by_a = "w" + str(kind_of(voices, "S P MV J", "be caused by"));
+  check("links: a wording is tagged with the links of the grammar it was read by",
+        contains(entries_tagged("MV"), by_a) && contains(entries_tagged("J"), by_a) && !contains(entries_tagged("O"), by_a), str(entries_tagged("O")));
+  let bacteria = ran.entry(voices.find("bacteria")[0]);
+  let infection = ran.entry(voices.find("infection")[0]);
+  var said_so: List<String> = [];
+  for e in edges_within(Meaning, "", "d " + doing_of("S O", "cause").words, infection) {
+    said_so.append(voices.gate_str(ran.fact(e)));
+  }
+  sort(inout said_so);
+  check("links: a doing finds the facts that say it, in whatever words, from whom it is done to",
+        said_so == ["bacteria cause infection", "infection be caused by bacteria", "infection not be caused by wound", "wound cause infection"],
+        str(said_so));
+  check("links: an edge goes from who does it, whichever way the text says it",
+        ran.edge(Gate(voices.find("infection")[0], kind_of(voices, "S P MV J", "be caused by"), Ent(voices.find("bacteria")[0]), false, false)) ==
+        [bacteria, by_a, infection], "");
+  ran.clear();
+  try check_find(voices);
   check("impact: what a thing does something to, said either way", contains_text(struck, "1\thorse\thorse be killed by earthquake\n") &&
         contains_text(struck, "1\ttown\tearthquake destroy town\n") && !contains_text(struck, "May"), struck);
   return Ok();
@@ -942,33 +1023,30 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   }
   let crowd = program_of(crowded, "crowd");
   let all_of_them = try space_text(crowd, "", 1000);
-  check("space: a group of many is no name's sphere", !contains_text(all_of_them, "\tgroup") && contains_text(all_of_them, "\nspheres\t464\t464\n") &&
+  check("space: a group of many is no name's sphere", !contains_text(all_of_them, "\tgroup") && contains_text(all_of_them, "\nspheres\t466\t466\n") &&
         contains_text(all_of_them, "\tkind 459\t1\t"), slice(all_of_them, 0, 600));
-  let nested = try space_text(crowd, "", 4);
+  let nested = try space_text(crowd, "", 6);
   check("space: with less room than names, those that lie inside the most others and what holds them",
         contains_text(nested, "\tpoodle\t3\t") && contains_text(nested, "\tdog\t2\t") && contains_text(nested, "\tmammal\t1\t") &&
-        contains_text(nested, "\tworld\t0\t") && contains_text(nested, "\nspheres\t464\t4\n"), nested);
+        contains_text(nested, "\tworld\t0\t") && contains_text(nested, "\nspheres\t466\t6\n"), nested);
+  check("space: the kinds of link are a world of their own, each verb a sphere with its wordings",
+        contains_text(nested, "\tkind of link\tworld\t0\t") && contains_text(nested, "\tkind of link\tbe\t1\t") &&
+        contains_text(nested, "\tbe\n"), nested);
 
-  // ---- the whole program expanded: every name an entry of the space, every fact between two names an edge of it, and a
-  // name that holds nothing a point in the sphere of what holds it
+  // ---- the whole program expanded: every name, wording, figure and date an entry of the space, every fact an edge of it, and
+  // a name that holds nothing a point in the sphere of what holds it
   let body = encode_body(p);
   let file = sealed(body);
   let l = try decode(file);
   let q = l.program;                  // numbered as its file numbers it
   let ran = expand(q, map());
-  var between = 0;
+  var facts_between = 0;                     // the facts that are not of a name with itself
   for g in keys(q.facts) {
-    match (g.o) {
-      Ent(o) => {
-        if (o != g.s) {
-          between += 1;
-        }
-      }
-      _ => {}
+    if (g.o != Ent(g.s)) {
+      facts_between += 1;
     }
   }
-  check("expanded: every fact between two names is an edge of the space", edge_count(Meaning) == between,
-        str(edge_count(Meaning)) + " " + str(between));
+  check("expanded: every fact is an edge of the space", edge_count(Meaning) == facts_between, str(edge_count(Meaning)) + " " + str(facts_between));
   var entries = 0;
   for n in 0 .. len(q.names) {
     if (grade(Meaning, ran.entry(n)) > 0) {
@@ -989,7 +1067,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     out_of_curie.append(join([str(e[0]), str(e[1]), str(e[2])], " "));
   }
   check("expanded: a fact is found from the name it is of, by the space's edges",
-        has(q.facts, born) && contains(out_of_curie, curie + " " + edge_tag(born) + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
+        has(q.facts, born) && contains(out_of_curie, curie + " " + edge_label(born) + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
+  check("expanded: and says the fact it is an edge for", ran.fact(ran.edge(born)) == born, str(ran.edge(born)));
   let first_time = save_bytes(Meaning);
   let whole_entries = size(Meaning);
   ran.clear();
@@ -997,7 +1076,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("expanded: the same program expands to the same space", save_bytes(Meaning) == first_time, "");
   twice_over.clear();
   let every = try space_text(q, "", 500);
-  check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(between) + "\n"), every);
+  check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n"), every);
   check("space: a question leaves it empty for the next", is_ok(ask_text(q, "mammal", 5)) && size(Meaning) == 0 &&
         is_ok(ask_text(q, "mammal", 5)) && size(Meaning) == 0, "");
 

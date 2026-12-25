@@ -47,6 +47,19 @@ actor Held [pinned: true] {
     return ask_text(kept.program, name, limit);
   }
 
+  on Find(path: String, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with io, actor_io {
+    match (kept.of(path)) {
+      Ok(k) => {
+        kept = k;
+      }
+      Err(e) => {
+        kept = Kept.none();
+        return Err(e);
+      }
+    }
+    return found_text(kept.program, subject, kind, object, limit);
+  }
+
   on Impact(path: String, name: String, hops: Int, limit: Int) -> Result<String, String> with io, actor_io {
     match (kept.of(path)) {
       Ok(k) => {

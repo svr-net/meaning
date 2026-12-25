@@ -3,9 +3,9 @@
 //
 //   the names        in the worlds of the trees (expand.conforma): what holds something is a sphere, what holds nothing a point
 //                    in the spheres of what holds it, and a name of no tree a point between the worlds
-//   the kinds of     each verb a sphere, in it a sphere for each doing it says (program.conforma, Kind.doing: "cause",
-//   link             "cause ... in"), and in that a point for each wording of the facts ("cause", "be caused by", denied, said to
-//                    be possible), tagged with the link types of the grammar it was read by
+//   the kinds of     each verb a sphere, and in it a point for each wording of the facts ("cause", "be caused by", denied, said to
+//   link             be possible), tagged with the link types of the grammar it was read by; the wordings of one doing
+//                    (program.conforma, Kind.doing) lie in a sphere of the doing's own inside the verb's, once it has several
 //   the figures      points along an arc, by size
 //   the dates        points along an arc, by day
 //   the facts        edges, each from who does it to whom it is done to, or to a figure or date, labelled with its wording's
@@ -31,8 +31,10 @@ const FIGURES = "figures";
 const DATES = "dates";
 const SMALL_WORLD: Float = 0.35;        // the radius of the last two: a quarter turn from the names and the kinds of link
 const ARC: Float = 0.3;                 // how far from its world's centre a figure or a date lies at most
-const VERB_BALL: Float = 0.156;              // the radius of a verb's sphere, 0.84 from the centre of its world
-const DOING_BALL: Float = 0.0156;            // the radius of a doing's, 0.11 from the centre of its verb's
+// The spheres of the kinds of link: so small beside how far apart their centres are drawn that no two meet (two verbs of a
+// million would by a chance of about 1 in 10^7, two doings of one verb by less), and each lies in the one it belongs to.
+const VERB_BALL: Float = 0.03;          // a verb's radius, 0.84 from the centre of its world
+const DOING_BALL: Float = 0.0006;       // a doing's, 0.021 from the centre of its verb's
 const EDGE_BATCH = 65536;               // edges put in the space in one message
 
 // A wording of the program's facts: a kind of the program, denied or not, said to be possible or not, and the doing it says.
@@ -50,18 +52,23 @@ struct Run {
   entries: Map<Int, String>,         // a name's entry
   ends: Map<String, Obj>,            // what an entry a fact ends at is: a name, a figure or a date
   wordings: Map<String, Wording>,    // the wordings put in, by their entries, which are the labels of the edges
-  doings: Map<String, String>,       // the doings put in, by their entries: the words each is drawn with
-  verbs: Map<String, String>,        // and the verbs
+  doings: Map<String, String>,       // the doings put in: a sphere's entry, or that of a doing's only wording
+  verbs: Map<String, Vec>,           // the verbs put in, and where each lies
   facts: Map<Gate, Int>,             // the facts put in, numbered in that order
+  loose: Map<Int, Bool>,             // the names that do not lie in the sphere of every name that holds them
 }
 
 def Run.of(schema: Schema, trees: List<Geometry>) -> Run {
-  var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), verbs: map(), facts: map());
+  var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), verbs: map(), facts: map(),
+              loose: map());
   for t in 0 .. len(trees) {
     for n in keys(trees[t].of) {
       if (!has(r.entries, n)) {
         r.entries[n] = trees[t].slots[trees[t].of[n]].name;
         r.ends[r.entries[n]] = Ent(n);
+      }
+      if (len(trees[t].links_of(n)) > 0) {
+        r.loose[n] = true;
       }
     }
   }
@@ -229,6 +236,9 @@ def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
     }
     let lies = fit_caps(Meaning, labels, slice(centres, at, end), radii, slice(withins, at, end));
     for i in at .. end {
+      if (len(lies[i - at]) < len(withins[i])) {
+        r.loose[names[i]] = true;
+      }
       if (len(lies[i - at]) == 0) {
         free.append(names[i]);
       }
@@ -269,22 +279,17 @@ def Doing.verb(d: Doing) -> String {
   return match (w[0] == "D" && len(w) > 1) { true => w[1], false => w[0], };
 }
 
-// Whether words say a doing more plainly than others do: not turned round, and shorter.
-def plainer(a: String, b: String) -> Bool {
-  return b == "" || len(a) < len(b) || (len(a) == len(b) && a < b);
-}
-
-// The wordings of facts put in, each a point in the sphere of its doing, which lies in the sphere of its verb.
+// The wordings of facts put in: each a point near where its doing lies, in the sphere of the doing when that has several
+// wordings, else in the sphere of its verb.
 def Run.put_links(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
   if (grade(Meaning, LINKS) == 0) {
     insert_caps(Meaning, [LINKS], [axis(0, -1.0)], [WORLD_RADIUS]);
   }
-  let world = axis(0, -1.0);
-  var labels: List<String> = [];
-  var verbs: List<String> = [];
-  var doings: List<String> = [];
-  var verb_of: List<String> = [];
   var by_kind: Map<Int, Doing> = map();
+  var labels: List<String> = [];
+  var of: Map<String, List<String>> = map();   // the new wordings of each doing
+  var verbs: List<String> = [];
+  var verb_centres: List<Vec> = [];
   for g in facts {
     let label = edge_label(g);
     if (has(r.wordings, label)) {
@@ -296,68 +301,65 @@ def Run.put_links(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
     let doing = by_kind[g.rel];
     r.wordings[label] = Wording(g.rel, g.neg, g.hedged, doing);
     labels.append(label);
-    let v = "v " + doing.verb();
-    let d = "d " + doing.words;
+    let d = doing_entry(doing);
+    match (get(of, d)) {
+      Some(ls) => {
+        of[d].append(label);
+      }
+      None => {
+        of[d] = [label];
+      }
+    }
+    let v = verb_entry(doing);
     if (!has(r.verbs, v)) {
-      r.verbs[v] = "";
+      r.verbs[v] = near(axis(0, -1.0), v, 0.7 * WORLD_RADIUS);
       verbs.append(v);
+      verb_centres.append(r.verbs[v]);
     }
-    if (!has(r.doings, d)) {
-      r.doings[d] = "";
-      doings.append(d);
-      verb_of.append(v);
+  }
+  put_in(verbs, verb_centres, VERB_BALL, collect(verbs, fn(v: String) => [LINKS]), []);
+  // the doings that have several wordings now
+  var doings: List<String> = [];
+  var doing_centres: List<Vec> = [];
+  var in_verbs: List<List<String>> = [];
+  var around: List<String> = [];      // those whose first wording is in the space already
+  var around_centres: List<Vec> = [];
+  for d in keys(of) {
+    let v = verb_entry(r.wordings[of[d][0]].doing);
+    match (get(r.doings, d)) {
+      None => {
+        r.doings[d] = of[d][0];
+        if (len(of[d]) > 1) {
+          r.doings[d] = d;
+          doings.append(d);
+          doing_centres.append(near(r.verbs[v], d, 0.7 * VERB_BALL));
+          in_verbs.append([v]);
+        }
+      }
+      Some(e) => {
+        if (e != d) {
+          r.doings[d] = d;
+          around.append(d);
+          around_centres.append(near(r.verbs[v], d, 0.7 * VERB_BALL));
+        }
+      }
     }
-    // the words it is drawn with: the plainest its facts word it in
-    let words = p.kinds[g.rel].words;
-    if (!doing.turned && plainer(words, r.doings[d])) {
-      r.doings[d] = words;
-    }
-    let verb = split(words, " ")[0];
-    if (!doing.turned && !is_modal(verb) && plainer(verb, r.verbs[v])) {
-      r.verbs[v] = verb;
-    }
+  }
+  put_in(doings, doing_centres, DOING_BALL, in_verbs, []);
+  if (len(around) > 0) {
+    insert_caps(Meaning, around, around_centres, collect(around, fn(d: String) => DOING_BALL));
   }
   var centres: List<Vec> = [];
-  var radii: List<Float> = [];
   var withins: List<List<String>> = [];
-  for v in verbs {
-    centres.append(near(world, v, 0.7 * WORLD_RADIUS));
-    radii.append(VERB_BALL);
-    withins.append([LINKS]);
-  }
-  put_in(verbs, centres, radii, withins, []);
-  // the doings in their verbs, about where the space put each verb, and the wordings in their doings
-  var verb_at: Map<String, Vec> = map();
-  var doing_at: Map<String, Vec> = map();
-  centres = [];
-  radii = [];
-  withins = [];
-  for i in 0 .. len(doings) {
-    let v = verb_of[i];
-    if (!has(verb_at, v)) {
-      verb_at[v] = lookup(Meaning, v).vec;
-    }
-    let c = near(verb_at[v], doings[i], 0.7 * VERB_BALL);
-    doing_at[doings[i]] = c;
-    centres.append(c);
-    radii.append(DOING_BALL);
-    withins.append([v]);
-  }
-  put_in(doings, centres, radii, withins, []);
-  centres = [];
-  radii = [];
-  withins = [];
   var tags: List<List<String>> = [];
   for label in labels {
     let w = r.wordings[label];
-    let d = "d " + w.doing.words;
-    if (!has(doing_at, d)) {
-      doing_at[d] = lookup(Meaning, d).vec;
-    }
+    let d = doing_entry(w.doing);
+    let v = verb_entry(w.doing);
     let k = p.kinds[w.rel];
-    centres.append(near(doing_at[d], k.path + "\t" + k.words + "\t" + slice(label, 1, len(label)), 0.5 * DOING_BALL));
-    radii.append(0.0);
-    withins.append([d]);
+    let its_doing = near(r.verbs[v], d, 0.7 * VERB_BALL);
+    centres.append(near(its_doing, k.path + "\t" + k.words + "\t" + slice(label, 1, len(label)), 0.5 * DOING_BALL));
+    withins.append([match (r.doings[d] == d) { true => d, false => v, }]);
     var its: List<String> = [];
     for link in split(k.path, " ") {
       if (link != "" && !contains(its, link)) {
@@ -366,28 +368,41 @@ def Run.put_links(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
     }
     tags.append(its);
   }
-  put_in(labels, centres, radii, withins, tags);
+  put_in(labels, centres, 0.0, withins, tags);
 }
 
-// Spheres and points put where they fit, BATCH at a time.
-def put_in(names: List<String>, centres: List<Vec>, radii: List<Float>, withins: List<List<String>>, tags: List<List<String>>) with actor_io {
+// The entries of a doing's sphere and of its verb's.
+def doing_entry(d: Doing) -> String {
+  return "d " + d.words;
+}
+
+def verb_entry(d: Doing) -> String {
+  return "v " + d.verb();
+}
+
+// Spheres of one radius, or points (0), put where they fit, BATCH at a time.
+def put_in(names: List<String>, centres: List<Vec>, radius: Float, withins: List<List<String>>, tags: List<List<String>>) with actor_io {
   var at = 0;
   while (at < len(names)) {
     let end = min(len(names), at + BATCH);
-    var its: List<List<String>> = [];
-    for i in at .. end {
-      its.append(match (len(tags) == 0) { true => [], false => tags[i], });
-    }
-    for l in fit_caps(Meaning, slice(names, at, end), slice(centres, at, end), slice(radii, at, end), slice(withins, at, end), its) {
+    let radii = collect(slice(names, at, end), fn(n: String) => radius);
+    let its = match (len(tags) == 0) { true => collect(slice(names, at, end), fn(n: String) => no_tags()), false => slice(tags, at, end), };
+    for l in fit_caps(Meaning, slice(names, at, end), slice(centres, at, end), radii, slice(withins, at, end), its) {
       assert(len(l) > 0, "a kind of link found no place in the space");
     }
     at = end;
   }
 }
 
-// The doing of a wording: the smallest sphere that holds it.
+def no_tags() -> List<String> {
+  return [];
+}
+
+// The entry that stands for what a wording says is done: the sphere of its doing, or itself when the doing has no other wording
+// in the space.
 def doing_of(label: String) -> String with actor_io {
-  return meets(Meaning, label, "inside")[0];
+  let d = meets(Meaning, label, "inside")[0];
+  return match (starts_with(d, "d ")) { true => d, false => label, };
 }
 
 // ---------------------------------------------------------------- figures, dates and facts

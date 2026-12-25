@@ -254,6 +254,26 @@ def participle(base: String) -> String {
   return regular(base);
 }
 
+// The forms a question may give a verb in, as the verb's base: "causes" -> "cause" or "caus"; a form that is no verb's stands
+// for nothing, so it does no harm.
+def asked_verbs(form: String) -> List<String> {
+  let w = without_not(lower(form));
+  if (has(TABLE, w)) {
+    return list.dedup([TABLE[w], w]);
+  }
+  var out = [w];
+  let n = len(w);
+  if (ends_with(w, "ies") && n > 4) {
+    out.append(slice(w, 0, n - 3) + "y");
+  } else if (ends_with(w, "s") && !ends_with(w, "ss") && n > 2) {
+    out.append(slice(w, 0, n - 1));
+    if (ends_with(w, "es")) {
+      out.append(slice(w, 0, n - 2));
+    }
+  }
+  return out;
+}
+
 // The past form a regular verb has: "caused", "carried", "stopped", "visited".
 def regular(base: String) -> String {
   let n = len(base);
