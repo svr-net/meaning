@@ -533,6 +533,19 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let all_of_it = try read_lines(g, "They grow crops such as barley. They share values such as life in towns. It is a field that is a job.");
   check("reader: a sort is of its kind where all of it is meant", contains(all_of_it, "crop | M J | such as | barley") &&
         contains(all_of_it, "value | D M J | such as | life") && !contains(all_of_it, "field | B O | be | job"), str(all_of_it));
+  let supposed = try read_lines(g, "A visitor asked whether whales are fish. If a heron were a dog, the vet would treat the heron. The pump fails if dust blocks the valve or water reaches the motor. Boats cross the river unless ice covers the river.");
+  check("reader: what a sentence supposes or asks is only possible", contains(supposed, "whale | S O | may be | fish") &&
+        contains(supposed, "heron | D S O | may be | dog") && contains(supposed, "dust | S O | may block | valve") &&
+        contains(supposed, "water | S O | may reach | motor") && contains(supposed, "ice | S O | may cover | river") &&
+        contains(supposed, "boat | S O | cross | river"), str(supposed));
+  let roles = try read_lines(g, "Marbles, coins and other pieces of the game are lost. The lab stores oxygen and other gases in the tank. This simple lever is a tool.");
+  check("reader: a role is one in a list too, and \"this\" before an adjective is of one thing", contains(roles, "coin | D SJ | be | piece") &&
+        contains(roles, "oxygen | SJ | be | gas") && contains(roles, "simple lever | D S O | be | tool"), str(roles));
+  let endings = try read_lines(g, "A wolf bites the wire. The nurse tapes the wound. The crew passes the bridge. The judge raises the tax. The man goes to Rome. The states agreed to the treaty. The farmer seeds the field. Prices ranging from ten to twenty cents surprised the farmers. The company founded the town.");
+  check("reader: a verb by its base, whatever its ending", contains(endings, "wolf | S O | bite | wire") && contains(endings, "nurse | S O | tape | wound") &&
+        contains(endings, "crew | S O | pass | bridge") && contains(endings, "judge | S O | raise | tax") &&
+        contains(endings, "man | S MV J | go to | Rome*") && contains(endings, "state | S MV J | agree to | treaty") &&
+        contains(endings, "farmer | S O | seed | field") && contains(endings, "company | S O | found | town") && !contains_text(join(endings, "\n"), "| rang "), str(endings));
   let dotted = try read_lines(g, "Dog....is a sign of the Dog. The dog is an animal.");
   check("reader: a name has a letter or a digit", !contains_text(join(dotted, "\n"), "...") && contains(dotted, "dog | D S O | be | animal"),
         str(dotted));
@@ -1039,6 +1052,33 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("space: the kinds of link are a world of their own, each verb a sphere with its wordings",
         contains_text(nested, "\tkind of link\tworld\t0\t") && contains_text(nested, "\tkind of link\tbe\t1\t") &&
         contains_text(nested, "\tbe\n"), nested);
+
+  // ---- the nouns a suffix makes of a verb: other words of it, kept apart from what they mean
+  let nouns_text = "Brazil produces coffee. The production of oil is falling. Producers of oil met. Crop production by farmers is rising. Rome's founder is old. Romulus founded Alba. The hospital treats patients. Hospitality is a virtue. A letter is a text. Owners let houses.";
+  let made = program_of(try read_facts(g, nouns_text), nouns_text);
+  let words_of = compile_program(made);
+  let pair_of = fn(w: String) => match (get(words_of.made, made.find(w)[0])) { Some(m) => words_of.verbs[m.verb] + " " + m.suffix, None => "", };
+  check("made of a verb: by its suffix, where the text has the verb", pair_of("production") == "produce -ion" && pair_of("crop production") == "produce -ion" &&
+        pair_of("producer") == "produce -er" && pair_of("founder") == "found -er" && pair_of("hospitality") == "" && pair_of("letter") == "",
+        pair_of("production") + ", " + pair_of("founder") + ", " + pair_of("letter"));
+  let of_words = expand(made, words_of);
+  let produce = "v " + Kind("S O", "produce").doing().verb();
+  let nouns = collect(edges_within(Meaning, "", MADE_BY, produce), fn(e: List<String>) => made.names[match (of_words.ends[e[0]]) { Ent(n) => n, _ => 0, }].name + e[1]);
+  check("made of a verb: an edge to its verb's sphere, by the suffix's entry", contains(nouns, "production-ion") && contains(nouns, "producer-er") &&
+        contains(nouns, "crop production-ion") && len(nouns) == 3 && meets(Meaning, "-ion", "inside") == [MADE_BY] &&
+        meets(Meaning, MADE_BY, "inside") == [LINKS], str(nouns));
+  check("made of a verb: what a word is made of places nothing", len(names_above(of_words, made, 1, "production")) == 0 &&
+        len(names_above(of_words, made, 1, "producer")) == 0 && names_above(of_words, made, 1, "crop production") == ["production"], "");
+  of_words.clear();
+  let who = try found_text(made, words_of, "?", "produces", "oil", 20);
+  check("find: what is said by a noun made of the verb, apart from what is stated", starts_with(who, "  by a noun made of it\n    production of oil\t") &&
+        contains_text(who, "\tproducer = produce + -er\n") && !contains_text(who, "stated"), who);
+  check("find: \"by\" gives who does it, and \"'s\" of who does it what it is done to",
+        contains_text(try found_text(made, words_of, "farmer", "produces", "?", 20), "crop production by farmer\t") &&
+        contains_text(try found_text(made, words_of, "?", "founded", "Rome", 20), "founder 's Rome\t") &&
+        !contains_text(try found_text(made, words_of, "Rome", "founded", "?", 20), "founder"), "");
+  check("find: a verb asked for in the past", contains_text(try found_text(made, words_of, "hospital", "treated", "?", 20), "hospital treat patient\t") &&
+        contains_text(try found_text(made, words_of, "Romulus", "founded", "?", 20), "Romulus found Alba\t"), "");
 
   // ---- the whole program expanded: every name, wording, figure and date an entry of the space, every fact an edge of it, and
   // a name that holds nothing a point in the sphere of what holds it

@@ -6,6 +6,8 @@
 //                    (expand.conforma)
 //   the facts        numbered, and found by a name at either end, or by their kind
 //   the doings       what each kind says is done (program.conforma, Kind.doing)
+//   the nouns made   the kinds a suffix makes of a verb the facts are said by: "production" and "crop production" of "produce"
+//   of verbs         (english.conforma, made_of)
 
 import "std:list";
 import "std:map";
@@ -90,6 +92,9 @@ struct Compiled {
   by_name: Lists,                // those that name each name
   by_kind: Lists,                // those of each kind
   doings: List<Doing>,           // of each kind
+  verbs: Map<String, String>,    // the verbs the facts are said by: each one's mark, and the verb as the text gives it
+  made: Map<Int, Made>,          // the kinds made of one of them
+  makes: Map<String, List<Int>>, // and those of each, by its mark
 }
 
 def compile_program(p: Program) -> Compiled {
@@ -135,8 +140,55 @@ def compile_program(p: Program) -> Compiled {
     let said = one.within(its);
     cycles.append(said.on_cycles(said.components(len(p.names))));
   }
-  return Compiled(sc, trees, cycles, facts, Lists.by_two(subjects, objects, len(p.names)), Lists.by(kinds, len(p.kinds)),
-                  par_collect(p.kinds, fn(k: Kind) => k.doing()));
+  let doings = par_collect(p.kinds, fn(k: Kind) => k.doing());
+  let verbs = verbs_of(p, doings);
+  let its = par_collect(p.names, fn(n: Named) => match (n.kind) { true => made_of(head_word(n.name), fn(m: String) => has(verbs, m)), false => Made("", ""), });
+  var made: Map<Int, Made> = map();
+  var makes: Map<String, List<Int>> = map();
+  for n in 0 .. len(its) {
+    if (its[n].verb != "") {
+      made[n] = its[n];
+      if (has(makes, its[n].verb)) {
+        makes[its[n].verb].append(n);
+      } else {
+        makes[its[n].verb] = [n];
+      }
+    }
+  }
+  return Compiled(sc, trees, cycles, facts, Lists.by_two(subjects, objects, len(p.names)), Lists.by(kinds, len(p.kinds)), doings, verbs,
+                  made, makes);
+}
+
+// The verbs facts are said by, each by its mark with the plainest word the text has for it, the verb itself before its participle
+// ("lead" before "led"): not a preposition that joins two
+// names by itself ("a book about Rome"), nor "be" and "have", which say nothing is done.
+def verbs_of(p: Program, doings: List<Doing>) -> Map<String, String> {
+  var out: Map<String, String> = map();
+  for k in 0 .. len(doings) {
+    let path = split(p.kinds[k].path, " ");
+    let said = verb_said(p.kinds[k].words);
+    if ((path[len(path) - 1] != "O" && !contains_text(doings[k].words, " ")) || has_no_passive(said)) {
+      continue;
+    }
+    let v = doings[k].verb();
+    let itself = verb_mark(said, false) == v;
+    if (!has(out, v)) {
+      out[v] = said;
+    } else {
+      let had = verb_mark(out[v], false) == v;
+      if ((itself && !had) || (itself == had && (len(said) < len(out[v]) || (len(said) == len(out[v]) && said < out[v])))) {
+        out[v] = said;
+      }
+    }
+  }
+  return out;
+}
+
+// The word a wording has its verb in, as the text wrote it: "located" of "be located in", "cause" of "can cause".
+def verb_said(words: String) -> String {
+  let all = split(words, " ");
+  let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
+  return match (len(w) > 1 && w[0] == "be" && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
 }
 
 // The facts that name any of `ids`, in the program's order.

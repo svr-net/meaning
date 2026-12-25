@@ -248,6 +248,19 @@ def Kind.doing(k: Kind) -> Doing {
   return Doing(lead + join(w, " "), false, acts);
 }
 
+// The verb of a doing, in the form its words give it: of "be located in", the participle's.
+def Doing.verb(d: Doing) -> String {
+  let all = split(d.words, " ");
+  let w = match (all[0] == "D" && len(all) > 1) { true => slice(all, 1, len(all)), false => all, };
+  if (len(w) > 1 && w[0] == verb_mark("be", false)) {
+    let done = verb_mark(w[1], true);
+    if (done != "") {
+      return done;
+    }
+  }
+  return w[0];
+}
+
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.
 def Program.identity(p: Program, g: Gate) -> U64 {
   var h = hash.fnv1a(bytes(p.names[g.s].name));
@@ -452,9 +465,12 @@ def pad2(n: Int) -> String {
 }
 
 def Program.gate_str(p: Program, g: Gate) -> String {
-  var mid = p.kinds[g.rel].words;
-  if (g.neg) {
-    mid = "not " + mid;
-  }
-  return p.names[g.s].name + " " + mid + " " + p.end_str(g.o);
+  return p.names[g.s].name + " " + said_str(p.kinds[g.rel].words, g.neg, g.hedged) + " " + p.end_str(g.o);
+}
+
+// A kind's words as a fact says them: "not" before what is denied, and "may" before what is only possible where the words do not
+// say so themselves, as "whales are fish" in "he asked whether whales are fish".
+def said_str(words: String, neg: Bool, hedged: Bool) -> String {
+  let possible = match (hedged && !is_modal(split(words, " ")[0])) { true => "may ", false => "", };
+  return match (neg) { true => "not ", false => "", } + possible + words;
 }

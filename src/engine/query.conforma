@@ -413,6 +413,15 @@ def ask_text(p: Program, c: Compiled, name: String, limit: Int) -> Result<String
         out += "  holds      " + p.names_str(held) + "\n";
       }
     }
+    // the verb it is made of
+    run.put_made(p, c, [id]);
+    if (has(run.made, id)) {
+      for m in edges_within(Meaning, run.entry(id), MADE_BY, "") {
+        if (m[0] == run.entry(id)) {
+          out += "  made of    " + c.verbs[slice(m[2], 2, len(m[2]))] + " + " + m[1] + "\n";
+        }
+      }
+    }
     // what crosses it, in the trees whose names may cross (in an exclusive tree they share nothing)
     for t in 1 .. sc.count() + 1 {
       if (sc.exclusive[t]) {
@@ -623,8 +632,77 @@ def found_text(p: Program, c: Compiled, subject: String, kind: String, object: S
   if (len(denied) > 0) {
     out += "  denied\n" + run.told(p, denied, limit);
   }
+  if (!any_doing && !a.is_stretch() && !b.is_stretch() && a.any != b.any) {
+    let by_noun = run.found_by_noun(p, c, asked, match (a.any) { true => b, false => a, }, a.any, match (a.any) { true => ends_b, false => ends_a, }, limit);
+    out += by_noun;
+  }
   run.clear();
   return Ok(match (out == "") { true => "nothing says so\n", false => out, });
+}
+
+// What the text says by a noun made of the verb asked for: "production of oil" of "? produces oil", "production by farmers" and
+// "the farmers' production" of "farmers produce ?" (`done_to`: the end asked for is what it is done to). The nouns are read off the
+// space, by the edges that say what they are made of; then the facts that join them to the end `e` or to what lies in it.
+def Run.found_by_noun(inout r: Run, p: Program, c: Compiled, asked: AskedKind, e: Asked, done_to: Bool, ends: Map<Int, Bool>, limit: Int) -> String
+    with actor_io {
+  let verbs = keep(asked.words, fn(d: String) => has(c.makes, d));
+  var facts: List<Gate> = [];
+  for v in verbs {
+    for g in c.naming(c.makes[v]) {
+      match (g.o) {
+        Ent(o) => {
+          if (!g.neg && has(ends, o) &&
+              match (get(c.made, g.s)) { Some(m) => m.verb == v && contains(m.joins(done_to), p.kinds[g.rel].words), None => false, }) {
+            facts.append(g);
+          }
+        }
+        _ => {}
+      }
+    }
+  }
+  if (len(facts) == 0) {
+    return "";
+  }
+  r.put(p, c, facts);
+  r.put_made(p, c, collect(facts, fn(g: Gate) => g.s));
+  var nouns: Map<String, Bool> = map();
+  for v in verbs {
+    for m in edges_within(Meaning, "", MADE_BY, "v " + v) {
+      nouns[m[0]] = true;
+    }
+  }
+  var tags: List<String> = [];
+  for g in facts {
+    let tag = r.doings[doing_entry(c.doings[g.rel])];
+    if (!contains(tags, tag)) {
+      tags.append(tag);
+    }
+  }
+  var edges: Map<List<String>, Bool> = map();
+  for to in r.end_entries(e) {
+    for tag in tags {
+      for found in edges_within(Meaning, "", tag, to) {
+        if (has(nouns, found[0])) {
+          edges[found] = true;
+        }
+      }
+    }
+  }
+  // of the end itself first, then of what lies in it
+  let itself = collect(e.names, fn(n: Int) => r.entry(n));
+  let said = r.said(p, keys(edges));
+  let all = concat(keep(said, fn(f: Said) => contains(itself, r.edge(f.fact)[2])), keep(said, fn(f: Said) => !contains(itself, r.edge(f.fact)[2])));
+  var out = "  by a noun made of it\n";
+  for f in slice(all, 0, min(limit, len(all))) {
+    let line = r.told(p, [f], 1);
+    let made = c.made[f.fact.s];
+    out += slice(line, 0, len(line) - 1) + "\t" + head_word(p.names[f.fact.s].name) + " = " + c.verbs[made.verb] + " + " + made.suffix +
+           r.way_in(p, r.edge(f.fact)[2], e) + "\n";
+  }
+  if (len(all) > limit) {
+    out += "    ... " + str(len(all) - limit) + " more\n";
+  }
+  return out;
 }
 
 // Names, and all that lies in them.
@@ -1119,13 +1197,6 @@ struct Links {
   words: Map<String, List<String>>,
 }
 
-// The word a wording has its verb in, as the text wrote it: "located" of "be located in", "cause" of "can cause".
-def verb_said(words: String) -> String {
-  let all = split(words, " ");
-  let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
-  return match (len(w) > 1 && w[0] == "be" && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
-}
-
 def link_spheres(p: Program, run: Run) -> Links with actor_io {
   var out = Links([], map());
   if (grade(Meaning, LINKS) == 0) {
@@ -1145,7 +1216,7 @@ def link_spheres(p: Program, run: Run) -> Links with actor_io {
       holder = d;
       doings[d] = v;
     }
-    let said = match (w.neg) { true => "not ", false => "", } + words;
+    let said = said_str(words, w.neg, w.hedged);
     match (get(out.words, holder)) {
       None => {
         out.words[holder] = [said];
@@ -1172,6 +1243,10 @@ def link_spheres(p: Program, run: Run) -> Links with actor_io {
   }
   for d in keys(doings) {
     out.spheres.append(Drawn(d, world, called[d], -1, -1, 2, [at[doings[d]]]));
+  }
+  if (grade(Meaning, MADE_BY) > 0) {
+    out.spheres.append(Drawn(MADE_BY, world, "suffix", -1, -1, 1, [0]));
+    out.words[MADE_BY] = suffixes();
   }
   return out;
 }

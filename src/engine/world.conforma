@@ -6,10 +6,14 @@
 //   the kinds of     each verb a sphere, and in it a point for each wording of the facts ("cause", "be caused by", denied, said to
 //   link             be possible), tagged with the link types of the grammar it was read by; the wordings of one doing
 //                    (program.conforma, Kind.doing) lie in a sphere of the doing's own inside the verb's, once it has several
+//   the suffixes     a sphere among the verbs, and in it a point for each suffix that makes a noun of a verb ("-ion", "-er")
 //   the figures      points along an arc, by size
 //   the dates        points along an arc, by day
 //   the facts        edges, each from who does it to whom it is done to, or to a figure or date, labelled with its wording's
 //                    entry
+//   the nouns made   edges, each from the noun to the sphere of its verb, labelled with the suffix's entry: "production" to
+//   of verbs         "produce" by "-ion", so that what is said by the noun is found from the verb. They say how a word is made
+//                    and nothing of the world: nothing follows from them
 //
 // A fact is so found from who does it, from what is done, at the level of the wording, the doing or the verb, and from whom it is
 // done to, or from what any of these lies in (`edges_within`); a wording by a link type, by its tag; a date or a figure by a
@@ -28,6 +32,7 @@ import "expand.conforma";
 import "compiled.conforma";
 
 const LINKS = "links";                  // the world of the kinds of link: across the space from the first tree's
+const MADE_BY = "suffixes";             // the sphere of the suffixes, in the world of the kinds of link
 const FIGURES = "figures";
 const DATES = "dates";
 const SMALL_WORLD: Float = 0.35;        // the radius of the last two: a quarter turn from the names and the kinds of link
@@ -57,11 +62,12 @@ struct Run {
   verbs: Map<String, Vec>,           // the verbs put in, and where each lies
   facts: Map<Gate, Int>,             // the facts put in, numbered in that order
   loose: Map<Int, Bool>,             // the names that do not lie in the sphere of every name that holds them
+  made: Map<Int, Bool>,              // the names put in with the verb they are made of
 }
 
 def Run.of(schema: Schema, trees: List<Geometry>) -> Run {
   var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), verbs: map(), facts: map(),
-              loose: map());
+              loose: map(), made: map());
   for t in 0 .. len(trees) {
     for n in keys(trees[t].of) {
       if (!has(r.entries, n)) {
@@ -81,6 +87,7 @@ def expand(p: Program, c: Compiled) -> Run with actor_io {
   var r = expand_trees(p, c.schema, c.trees);
   r.put_names(p, range(0, len(p.names)));
   r.put(p, c, c.facts);
+  r.put_made(p, c, keys(c.made));
   return r;
 }
 
@@ -261,29 +268,12 @@ def edge_label(g: Gate) -> String {
   return "w" + str(g.rel) + match (g.neg) { true => "n", false => "", } + match (g.hedged) { true => "h", false => "", };
 }
 
-// The verb of a doing, in the form its words give it: of "be located in", the participle's.
-def Doing.verb(d: Doing) -> String {
-  let all = split(d.words, " ");
-  let w = match (all[0] == "D" && len(all) > 1) { true => slice(all, 1, len(all)), false => all, };
-  if (len(w) > 1 && w[0] == verb_mark("be", false)) {
-    let done = verb_mark(w[1], true);
-    if (done != "") {
-      return done;
-    }
-  }
-  return w[0];
-}
-
 // The wordings of facts put in: each a point near where its doing lies, in the sphere of the doing when that has several
 // wordings, else in the sphere of its verb.
 def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor_io {
-  if (grade(Meaning, LINKS) == 0) {
-    insert_caps(Meaning, [LINKS], [axis(0, -1.0)], [WORLD_RADIUS]);
-  }
   var labels: List<String> = [];
   var of: Map<String, List<String>> = map();   // the new wordings of each doing
   var verbs: List<String> = [];
-  var verb_centres: List<Vec> = [];
   for g in facts {
     let label = edge_label(g);
     if (has(r.wordings, label)) {
@@ -301,14 +291,9 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with
         of[d] = [label];
       }
     }
-    let v = verb_entry(doing);
-    if (!has(r.verbs, v)) {
-      r.verbs[v] = near(axis(0, -1.0), v, 0.7 * WORLD_RADIUS);
-      verbs.append(v);
-      verb_centres.append(r.verbs[v]);
-    }
+    verbs.append(verb_entry(doing));
   }
-  put_in(verbs, verb_centres, VERB_BALL, collect(verbs, fn(v: String) => [LINKS]), []);
+  r.put_verbs(verbs);
   // the doings that have several wordings now
   var doings: List<String> = [];
   var doing_centres: List<Vec> = [];
@@ -360,6 +345,49 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with
     tags.append(its);
   }
   put_in(labels, centres, 0.0, withins, tags);
+}
+
+// The spheres of verbs put in, by their entries.
+def Run.put_verbs(inout r: Run, all: List<String>) with actor_io {
+  if (grade(Meaning, LINKS) == 0) {
+    insert_caps(Meaning, [LINKS], [axis(0, -1.0)], [WORLD_RADIUS]);
+  }
+  var verbs: List<String> = [];
+  var centres: List<Vec> = [];
+  for v in all {
+    if (!has(r.verbs, v)) {
+      r.verbs[v] = near(axis(0, -1.0), v, 0.7 * WORLD_RADIUS);
+      verbs.append(v);
+      centres.append(r.verbs[v]);
+    }
+  }
+  put_in(verbs, centres, VERB_BALL, collect(verbs, fn(v: String) => [LINKS]), []);
+}
+
+// The names among `ids` that a suffix makes of a verb put in, each with its edge to the verb.
+def Run.put_made(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with actor_io {
+  let fresh = keep(ids, fn(n: Int) => has(c.made, n) && !has(r.made, n));
+  if (len(fresh) == 0) {
+    return;
+  }
+  r.put_names(p, fresh);
+  r.put_verbs(collect(fresh, fn(n: Int) => "v " + c.made[n].verb));
+  if (grade(Meaning, MADE_BY) == 0) {
+    let centre = near(axis(0, -1.0), MADE_BY, 0.7 * WORLD_RADIUS);
+    let all = suffixes();
+    put_in([MADE_BY], [centre], VERB_BALL, [[LINKS]], []);
+    put_in(all, collect(all, fn(s: String) => near(centre, s, 0.7 * VERB_BALL)), 0.0, collect(all, fn(s: String) => [MADE_BY]), []);
+  }
+  var froms: List<String> = [];
+  var tos: List<String> = [];
+  var labels: List<String> = [];
+  for n in fresh {
+    r.made[n] = true;
+    froms.append(r.entries[n]);
+    tos.append("v " + c.made[n].verb);
+    labels.append(c.made[n].suffix);
+  }
+  insert_edges(Meaning, froms, tos, labels);
 }
 
 // The entries of a doing's sphere and of its verb's.

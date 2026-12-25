@@ -524,6 +524,33 @@ $ ask life
 $ ask barley
 + is         crop
 
+== supposed-or-asked-is-only-possible
+A visitor asked whether whales are fish. If a poodle were a cat, the vet would treat the poodle. Fish are animals.
+$ facts
++ whale may be fish
++ poodle may be cat
+- whale be fish
+- poodle be cat
+$ ask whale
+- is         fish
+- whale be animal
+$ findings
+- whale
+
+== role-in-a-list-places-no-kind
+Marbles, coins and other pieces of the game are lost. A piece is a part. The lab stores oxygen and other gases in the tank.
+$ ask coin
+- is         piece
+- coin be part
+$ ask oxygen
++ is         gas
+
+== this-one-places-no-kind
+This simple lever is a tool. A tool is a product.
+$ ask simple_lever
+- is         tool
+- simple lever be product
+
 == no-tree-of-places
 Marie Curie was born in Warsaw. Warsaw is located in Poland. Poland is located in Europe.
 $ ask Marie_Curie
@@ -614,6 +641,25 @@ $ find dog eat ?
 + poodle eat meat
 + poodle be dog
 - fish
+
+== find-by-a-noun-made-of-the-verb
+Brazil produces coffee. The production of crude oil is falling. Crude oil is an oil. Crop production by farmers is rising. The hospital treats patients. Hospitality is a virtue.
+$ find ? produces oil
++ by a noun made of it
++ production of crude oil
++ production = produce + -ion
++ crude oil be oil
+- stated
+- coffee
+$ find farmer produces ?
++ crop production by farmer
+$ find hospital treated ?
++ stated
++ hospital treat patient
+$ ask production
++ made of    produce + -ion
+$ ask hospitality
+- made of
 
 == find-a-stretch-of-years
 Marie Curie was born in 1867. Isaac Newton was born in 1643. Alan Turing was born in 1912.

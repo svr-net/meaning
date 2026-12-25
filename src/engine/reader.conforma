@@ -756,12 +756,18 @@ def Sent.determined(t: Sent, i: Int) -> Bool {
 }
 
 // Whether a noun is said of its kind, by the word before it: "a poodle", "poodles", "every poodle", "milk", and not "the event",
-// "this website", "his book", "some birds", which speak of one or a few.
+// "this website", "his book", "some birds", which speak of one or a few. "This" may hang from the adjective between: "this
+// linear sensor".
 def Sent.is_any(t: Sent, i: Int) -> Bool {
   for l in t.lefts[i] {
     let u = t.up[l];
+    let w = t.s.links[l].left;
     if ((u == "D" || u == "DG" || u == "L" || u == "DD" || u == "DP" || u == "YS" || u == "YP") &&
-        !list.contains(["a", "an", "any", "every", "each", "all"], lower(t.form(t.s.links[l].left)))) {
+        !list.contains(["a", "an", "any", "every", "each", "all"], lower(t.form(w)))) {
+      return false;
+    }
+    if (u == "A" && list.any(t.lefts[w], fn(k: Int) => t.up[k] == "EA" &&
+                             list.contains(["this", "that"], lower(t.form(t.s.links[k].left))))) {
       return false;
     }
   }
@@ -773,10 +779,27 @@ def Sent.has_the(t: Sent, i: Int) -> Bool {
   return list.any(t.lefts[i], fn(l: Int) => lower(t.form(t.s.links[l].left)) == "the");
 }
 
+// The links to what follows a noun and says more of it: its own, and those of a list it is the last of, which what comes after
+// it hangs from: "activity and indicators of obesity".
+def Sent.follows(t: Sent, i: Int) -> List<Int> {
+  var out = t.rights[i];
+  for l in t.lefts[i] {
+    if (t.up[l] == "SJ" && starts_with(t.sub[l], "r")) {
+      let top = t.s.links[l].left;
+      for m in t.follows(top) {
+        if (t.s.links[m].right > i) {
+          out.append(m);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // Whether a noun is said of only some of its kind by what follows it: "diseases of concern", "a bee on a flower", "training for
 // mediators", "a treaty that bans it".
 def Sent.is_narrowed(t: Sent, i: Int) -> Bool {
-  for l in t.rights[i] {
+  for l in t.follows(i) {
     if (list.contains(["M", "MG", "OF", "R", "RS", "TO", "B"], t.up[l])) {
       return true;
     }
@@ -784,11 +807,11 @@ def Sent.is_narrowed(t: Sent, i: Int) -> Bool {
   return false;
 }
 
-// Whether a noun says what a thing is to another and not what it is: "an example of", "a complement to", "a part in".
-def Sent.is_role(t: Sent, i: Int) -> Bool {
-  for l in t.rights[i] {
-    if ((t.up[l] == "M" || t.up[l] == "OF" || t.up[l] == "MG") &&
-        list.contains(["of", "to", "for", "in"], lower(t.form(t.s.links[l].right)))) {
+// Whether a noun says what a thing is to another and not what it is, by one of `ways` after it: "an example of", "a complement
+// to", "a part in".
+def Sent.is_role(t: Sent, i: Int, ways: List<String>) -> Bool {
+  for l in t.follows(i) {
+    if ((t.up[l] == "M" || t.up[l] == "OF" || t.up[l] == "MG") && list.contains(ways, lower(t.form(t.s.links[l].right)))) {
       return true;
     }
   }
@@ -807,14 +830,15 @@ def Sent.is_general(t: Sent, x: Int, v: Int, y: Int) -> Bool {
   if ((t.can[x] & NOUN) == 0) {
     return true;
   }
-  return v >= 0 && t.is_whole_kind(x) && t.is_any(y) && !t.is_role(y) &&
+  return v >= 0 && t.is_whole_kind(x) && t.is_any(y) && !t.is_role(y, ["of", "to", "for", "in"]) &&
          list.contains(["is", "are", "'s", "'re", "isn't", "aren't"], lower(t.form(v)));
 }
 
 // Whether "Ys such as X" or "X and other Ys" says what every X is: "values such as life in a town" is of some of life, "aspects
-// of a policy such as tax" gives a role, and "the enemy, such as a gang" speaks of one.
+// of a policy such as tax" gives a role, and "the enemy, such as a gang" speaks of one; "oxygen and other gases in the lungs"
+// says where they are, and oxygen is a gas.
 def Sent.is_sort_of(t: Sent, x: Int, y: Int) -> Bool {
-  return t.is_whole_kind(x) && !t.is_role(y) && (t.is_plural(y) || !t.has_the(y));
+  return t.is_whole_kind(x) && !t.is_role(y, ["of"]) && (t.is_plural(y) || !t.has_the(y));
 }
 
 // Whether a word is one of an opener that names nothing: "for instance", "in fact".
@@ -1880,6 +1904,42 @@ def Sent.finite(t: Sent, v: Int) -> List<Int> {
   return out;
 }
 
+// Whether a verb's clause is supposed or asked, by the word that opens it: "if a whale is a fish", "whether aid helps", "unless it
+// rains". The sentence does not say that it is so, only that it may be, as a modal does. The word points at the verb (CV) or at what joins its subject's clause to another (RJ): "if dust
+// blocks the valve or water reaches the motor".
+def Sent.is_supposed(t: Sent, v: Int) -> Bool {
+  for l in t.lefts[v] {
+    if ((t.up[l] == "CV" && t.supposes(l)) || (t.up[l] == "S" && t.is_joined_to_supposed(t.s.links[l].left, 0))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a link is from a word that opens what is supposed or asked.
+def Sent.supposes(t: Sent, l: Int) -> Bool {
+  return list.contains(["if", "whether", "unless", "lest"], lower(t.form(t.s.links[l].left)));
+}
+
+// Whether what joins clause head `w` to another clause, or what joins that one in turn, is opened by such a word.
+def Sent.is_joined_to_supposed(t: Sent, w: Int, deep: Int) -> Bool {
+  if (deep > len(t.s.words)) {
+    return false;
+  }
+  for ends in [t.lefts[w], t.rights[w]] {
+    for l in ends {
+      if (t.up[l] == "RJ") {
+        let top = match (starts_with(t.sub[l], "l")) { true => t.s.links[l].right, false => t.s.links[l].left, };
+        if (top != w && (list.any(t.lefts[top], fn(m: Int) => t.up[m] == "C" && t.supposes(m)) ||
+                         t.is_joined_to_supposed(top, deep + 1))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // Whether a word is "which" or its like that says more of a name before it: "the book, which Mary wrote".
 def Sent.is_which(t: Sent, w: Int) -> Bool {
   for l in t.lefts[w] {
@@ -2066,7 +2126,7 @@ def Sent.found(t: Sent) -> List<Read> {
       var ps: List<Pred> = [];
       if (u == "S" || (u == "B" && relative)) {
         xs = match (u == "B" && t.is_it(w)) { true => t.is_said(w), false => t.subjects(w), };
-        ps = t.preds(v, Pred([], [u], [], list.contains(t.all_denied(xs), true), false, []), 0);
+        ps = t.preds(v, Pred([], [u], [], list.contains(t.all_denied(xs), true), t.is_supposed(v), []), 0);
       } else if ((u == "M" && starts_with(s, "v")) || (u == "MX" && ((t.can[v] & PAST) != 0 || (len(s) > 1 && slice(s, 1, 2) == "p" && (t.can[v] & ING) == 0)))) {
         xs = t.subjects(w);
         ps = t.participles(v, Pred([], [u], [], false, false, []), 0);
@@ -2136,7 +2196,7 @@ def Sent.found(t: Sent) -> List<Read> {
         for k in match (u == "CO") { true => t.rights[w], false => t.lefts[w], } {
           if (t.up[k] == "S") {
             let xs = t.subjects(t.s.links[k].left);
-            let first = Pred([], ["S"], [], list.contains(t.all_denied(xs), true), false, []);
+            let first = Pred([], ["S"], [], list.contains(t.all_denied(xs), true), t.is_supposed(t.s.links[k].right), []);
             for p in t.preds(t.s.links[k].right, first, 0) {
               if (p.words[len(p.words) - 1] != "be" && !list.contains(p.path, "TO") && !list.contains(p.path, "MV")) {
                 t.prep(xs, v, p.and_link(u), 0, inout out);
@@ -2149,7 +2209,7 @@ def Sent.found(t: Sent) -> List<Read> {
         t.placed(l, inout out);
       }
       if (u == "SI" && t.is_there(v)) {
-        for p in t.preds(v, Pred([], ["SI"], [], false, false, []), 0) {
+        for p in t.preds(v, Pred([], ["SI"], [], false, t.is_supposed(v), []), 0) {
           t.args(t.subjects(w), p, 0, inout out);
         }
       }
