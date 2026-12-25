@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 7.0.0, program format 5, built with Conforma 3.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 7.1.0, program format 5, built with Conforma 3.5.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -232,6 +232,8 @@ takes 0.6 to 1.4 s and 144 to 166 MiB on the 10.7 MB program; `space`, which pla
 | three `find` questions | 7 to 58 ms | has no `find` |
 | `findings`, and `findings` again | 529 and 595 ms, then 6 ms | 512 to 756 ms |
 
+7.1.0 reads as fast: 1,500,000 bytes took 12.7 s with either, the faster of two runs each.
+
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 is not measured there.
 
 - **Speed:** about 110 KB/s on the 4 processors on the day it was measured, 100 to 130 KB/s on others: the machine is shared
@@ -250,17 +252,15 @@ the executable reads two gold sets of FineWeb-Edu sentences, each annotated with
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 7.0.0 on the two sets, scored the same way as 6.10.0:
+Release 7.1.0 on the two sets, scored the same way as 7.0.0:
 
-| Set | Sentences | Precision 7.0.0 | Precision 6.10.0 | Recall 7.0.0 | Recall 6.10.0 |
+| Set | Sentences | Precision 7.1.0 | Precision 7.0.0 | Recall 7.1.0 | Recall 7.0.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+| Development | 580 | 47.9% (1,102 of 2,302) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
-- **The facts read are the same;** what changes is where they lie and how a question finds them. The answers of thirteen
-  questions on the program of 10.7 MB were compared line by line: `ask`, `impact` and `findings` say the same, but for the
-  wording shown where several say one thing, one more name found under a kind twice, and one false "dates differ" gone (one
-  date given twice by one sentence); one `path` of two takes another way as short.
+- **Nearly the same facts are read;** the one more on the development set is a fact read twice, so no gain. What changes is that
+  what is only supposed or asked is marked as such, and that a question finds what a noun made of its word says.
 - **Contradictions in web text are mostly not ones:** of the 23 that 6.10.0 added on that program, 3 oppose each other. In the
   other 20 one general word stands for different ones: the people who have diabetes and the people who don't, the government of
   one country and of another.
