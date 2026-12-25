@@ -8,6 +8,7 @@ import "program.conforma";
 import "file.conforma";
 import "english.conforma";
 import "expand.conforma";
+import "compiled.conforma";
 import "world.conforma";
 
 def kind_word(n: Named) -> String {
@@ -235,18 +236,6 @@ def Program.way_str(p: Program, ways: Map<Int, Int>, from: Int, to: Int) -> Stri
   return match (len(out) == 0) { true => "", false => ", by way of " + join(out, ", "), };
 }
 
-// The facts that name any of `ids`.
-def Program.naming(p: Program, ids: List<Int>) -> List<Gate> {
-  var out: List<Gate> = [];
-  for g in keys(p.facts) {
-    let o = match (g.o) { Ent(k) => k, _ => -1, };
-    if (contains(ids, g.s) || contains(ids, o)) {
-      out.append(g);
-    }
-  }
-  return out;
-}
-
 // A fact read off the space: what it says, where the text says it, and its doing (the entry of the sphere that holds its wording).
 struct Said {
   fact: Gate,
@@ -341,15 +330,15 @@ def Run.told(r: Run, p: Program, facts: List<Said>, limit: Int) -> String {
 // What the program holds about `name`: the facts that name it, in text order, each doing once; then what follows from them in the space the
 // program expands into, and by way of what; what it is and where it lies, and what lies in it, as a fact or a name says; and
 // what it crosses.
-def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> with actor_io {
+def ask_text(p: Program, c: Compiled, name: String, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  let sc = Schema.of(p);
+  let sc = c.schema;
   var seeds = ids;
   var marks: List<Gate> = [];
-  let mine = p.naming(ids);
+  let mine = c.naming(ids);
   for g in mine {
     match (g.o) {
       Ent(o) => {
@@ -361,8 +350,8 @@ def ask_text(p: Program, name: String, limit: Int) -> Result<String, String> wit
       _ => {}
     }
   }
-  var run = expand_for(p, sc, seeds);
-  run.put(p, mine);
+  var run = expand_for(p, c, seeds);
+  run.put(p, c, mine);
   var out = "";
   for id in ids {
     out += p.names[id].name + " (" + kind_word(p.names[id]) + ")\n";
@@ -550,7 +539,7 @@ def asked_kind(words: String) -> AskedKind {
 // "find ? "be born in" 1800..1900". Read off the space from whichever of the three narrows it most (`edges_within`): from who
 // does it, from the doing, or from whom it is done to, each standing for what lies in it as well. What the text states of the
 // names asked for comes first; then what it states of what lies in them, which follows of them, with the way; then what it denies.
-def found_text(p: Program, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with actor_io {
+def found_text(p: Program, c: Compiled, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with actor_io {
   let any_doing = trim(kind) == "?" || trim(kind) == "";
   let asked = asked_kind(match (any_doing) { true => "?", false => kind, });
   let a = try asked_end(p, match (asked.turned) { true => object, false => subject, });
@@ -558,11 +547,10 @@ def found_text(p: Program, subject: String, kind: String, object: String, limit:
   if (a.any && b.any && any_doing) {
     return Err("find SUBJECT KIND OBJECT, \"?\" for one or two of them");
   }
-  let sc = Schema.of(p);
   let seeds = concat(a.names, b.names);
-  var run = Run.of(sc, []);
+  var run = Run.of(c.schema, []);
   if (len(seeds) > 0) {
-    run = expand_for(p, sc, seeds);
+    run = expand_for(p, c, seeds);
   }
   // put in: the facts of the names asked for and of what lies in them; with no name asked for, those of the doing or the stretch
   var ends_a: Map<Int, Bool> = map();
@@ -575,30 +563,20 @@ def found_text(p: Program, subject: String, kind: String, object: String, limit:
   }
   // "D" before a doing's words: said of one thing or a few, not of all of a kind
   let said = fn(d: String) => any_doing || contains(asked.words, d) || (starts_with(d, "D ") && contains(asked.words, slice(d, 2, len(d))));
-  var its: Map<Int, Doing> = map();
   var facts: List<Gate> = [];
-  for g in keys(p.facts) {
+  let among = match (len(seeds) > 0) {
+    true => c.naming(keys(match (len(a.names) > 0 && (len(b.names) == 0 || len(ends_a) <= len(ends_b))) { true => ends_a, false => ends_b, })),
+    false => match (any_doing) { true => c.facts, false => c.saying(said), },
+  };
+  for g in among {
     let o = match (g.o) { Ent(k) => k, _ => -1, };
-    if (o == g.s) {
-      continue;
-    }
     // an end may be the fact's subject or its object, as its wording turns it: the space, which has it the right way round, says
-    let named = (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
-                (!a.is_stretch() || a.holds(g.o)) && (!b.is_stretch() || b.holds(g.o));
-    if (!named) {
-      continue;
+    if (o != g.s && (len(a.names) == 0 || has(ends_a, g.s) || has(ends_a, o)) && (len(b.names) == 0 || has(ends_b, g.s) || has(ends_b, o)) &&
+        (!a.is_stretch() || a.holds(g.o)) && (!b.is_stretch() || b.holds(g.o))) {
+      facts.append(g);
     }
-    if (len(seeds) == 0) {
-      if (!has(its, g.rel)) {
-        its[g.rel] = p.kinds[g.rel].doing();
-      }
-      if (!said(its[g.rel].words)) {
-        continue;
-      }
-    }
-    facts.append(g);
   }
-  run.put(p, facts);
+  run.put(p, c, facts);
   // the doings asked for, among those put in: each a sphere of its wordings, or its only wording
   var tags: List<String> = [];
   if (any_doing) {
@@ -728,7 +706,7 @@ def Side.back(s: Side, from: Int) -> List<Gate> {
 
 // The fewest stated facts between two names, read either way: a walk along the edges of the space from both names at once, each
 // time from the side that has reached fewer, the facts of the names reached last put in as it goes.
-def path_text(p: Program, a: String, b: String) -> Result<String, String> with actor_io {
+def path_text(p: Program, c: Compiled, a: String, b: String) -> Result<String, String> with actor_io {
   let from = p.find(a);
   let to = p.find(b);
   if (len(from) == 0) {
@@ -742,7 +720,7 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> with a
       return Ok(p.names[n].name + "\n");
     }
   }
-  var run = Run.of(Schema.of(p), []);
+  var run = Run.of(c.schema, []);
   var sides = [Side.of(from), Side.of(to)];
   var met = -1;
   var by: Gate = Gate(-1, 0, Ent(-1), false, false);   // the fact that joins the two sides, at `met` of the side it was found from
@@ -756,10 +734,10 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> with a
     // the facts of those names; once some join the two sides, those alone
     var touching: List<Gate> = [];
     var joining: List<Gate> = [];
-    for g in keys(p.facts) {
+    for g in c.naming(sides[k].front) {
       match (g.o) {
         Ent(o) => {
-          if ((has(last, g.s) || has(last, o)) && o != g.s) {
+          if (o != g.s) {
             touching.append(g);
             if ((has(last, g.s) && has(sides[1 - k].seen, o)) || (has(last, o) && has(sides[1 - k].seen, g.s))) {
               joining.append(g);
@@ -769,7 +747,7 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> with a
         _ => {}
       }
     }
-    run.put(p, match (len(joining) > 0) { true => joining, false => touching, });
+    run.put(p, c, match (len(joining) > 0) { true => joining, false => touching, });
     var next: List<Int> = [];
     for n in sides[k].front {
       if (run.entry(n) == "") {
@@ -819,12 +797,12 @@ def path_text(p: Program, a: String, b: String) -> Result<String, String> with a
 // and what it or they do something to ("bacteria cause infection" and "infection is caused by bacteria" both lead from the
 // bacteria to the infection), then the same from those, and so on: each with the hop it was reached at and the fact that
 // reached it.
-def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
+def impact_text(p: Program, c: Compiled, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
   let ids = p.find(name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  var run = expand_for(p, Schema.of(p), ids);
+  var run = expand_for(p, c, ids);
   var seen: Map<Int, Bool> = map();
   for i in ids {
     seen[i] = true;
@@ -844,7 +822,6 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
       }
     }
   }
-  var acts: Map<Int, Bool> = map();   // by kind: whether it is done to something
   for hop in 1 .. hops + 1 {
     if (count >= limit) {
       break;
@@ -854,27 +831,18 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
       last[n] = true;
     }
     var touching: List<Gate> = [];
-    for g in keys(p.facts) {
+    for g in c.naming(front) {
       match (g.o) {
         Ent(o) => {
-          if (g.neg || o == g.s) {
-            continue;
-          }
-          var leads = has(last, o);
-          if (!leads && has(last, g.s)) {
-            if (!has(acts, g.rel)) {
-              acts[g.rel] = p.kinds[g.rel].doing().acts;
-            }
-            leads = acts[g.rel];
-          }
-          if (leads) {
+          // the facts that name one of them, and those one of them does something in
+          if (!g.neg && o != g.s && (has(last, o) || c.doings[g.rel].acts)) {
             touching.append(g);
           }
         }
         _ => {}
       }
     }
-    run.put(p, touching);
+    run.put(p, c, touching);
     var next: List<Int> = [];
     for n in front {
       if (count >= limit) {
@@ -908,57 +876,6 @@ def impact_text(p: Program, name: String, hops: Int, limit: Int) -> Result<Strin
 
 // ---------------------------------------------------------------- findings
 
-// The names on a cycle of a tree: those that neither the names lying in nothing reach, going down, nor the names holding
-// nothing reach, going up (Kahn's order both ways).
-def Tree.cyclic(t: Tree) -> List<Int> {
-  var left: Map<Int, Bool> = map();
-  for way in 0 .. 2 {
-    var count: Map<Int, Int> = map();
-    var nodes: List<Int> = [];
-    for n in keys(t.parents) {
-      nodes.append(n);
-    }
-    for n in keys(t.children) {
-      if (!has(t.parents, n)) {
-        nodes.append(n);
-      }
-    }
-    for n in nodes {
-      count[n] = match (way == 0) { true => len(t.parents_of(n)), false => len(t.children_of(n)), };
-    }
-    var todo: List<Int> = [];
-    for n in nodes {
-      if (count[n] == 0) {
-        todo.append(n);
-      }
-    }
-    var at = 0;
-    while (at < len(todo)) {
-      let n = todo[at];
-      at += 1;
-      let next = match (way == 0) { true => t.children_of(n), false => t.parents_of(n), };
-      for m in next {
-        count[m] -= 1;
-        if (count[m] == 0) {
-          todo.append(m);
-        }
-      }
-    }
-    var still: Map<Int, Bool> = map();
-    for n in nodes {
-      if (count[n] > 0 && (way == 0 || has(left, n))) {
-        still[n] = true;
-      }
-    }
-    left = still;
-  }
-  var out: List<Int> = [];
-  for n in keys(left) {
-    out.append(n);
-  }
-  return out;
-}
-
 // Years beyond which two dates of one name are taken for two people or things that share it, not for one date the texts
 // disagree on: longer than people live.
 const LIFETIME: Int = 125;
@@ -973,8 +890,8 @@ def positive(g: Gate) -> Gate {
 // precisions agrees; dates a lifetime apart are listed as such); a denial of what follows in the space; an individual placed in
 // two places that lie apart; names on a cycle (each lies in another that lies in it), which the space refuses to place. Each is
 // read off the space, in which the names, facts, figures and dates this takes are put.
-def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_io {
-  let sc = Schema.of(p);
+def findings_of(p: Program, c: Compiled) -> List<String> with actor_io {
+  let sc = c.schema;
   var lines: List<String> = [];
   var seeds: List<Int> = [];
   var located: Map<Int, List<Int>> = map();   // an individual, and where an exclusive tree's relation places it, by tree and name
@@ -983,7 +900,7 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
   var denied: List<Gate> = [];
   var pairs: Map<Int, Bool> = map();          // the two names of each denied fact
   var picked: List<Gate> = [];                // the facts with a figure or a date
-  for g in keys(p.facts) {
+  for g in c.facts {
     if (g.hedged) {
       continue;
     }
@@ -1010,7 +927,7 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
       }
     }
   }
-  for g in keys(p.facts) {
+  for g in c.facts {
     match (g.o) {
       Ent(o) => {
         if (!g.hedged && has(pairs, pair(g.s, o))) {
@@ -1022,9 +939,9 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
   }
   var run = Run.of(sc, []);
   if (len(seeds) > 0) {
-    run = expand_for(p, sc, seeds);
+    run = expand_for(p, c, seeds);
   }
-  run.put(p, picked);
+  run.put(p, c, picked);
   // stated and denied: for each denial, the edges between the same two ends whose wordings lie in the same doing
   var follows: List<Said> = [];   // the denials nothing states the contrary of
   var denials: List<List<String>> = [];
@@ -1122,13 +1039,16 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
     }
   }
   run.clear();
-  // cycles, as stated (a run leaves their edges out: Tree.cycle_free)
-  let ts = stated_trees(p, sc, map());
-  for t in ts {
-    let cyc = t.cyclic();
+  return lines;
+}
+
+// Those findings, and the cycles as stated (a run leaves their edges out: Tree.cycle_free), as text: at most `limit`.
+def findings_text(p: Program, c: Compiled, found: List<String>, limit: Int) -> String {
+  var lines = found;
+  for t in 0 .. len(c.cycles) {
+    let cyc = c.cycles[t];
     if (len(cyc) > 0) {
-      let rel = sc.says[t.index];
-      lines.append("cycle\t" + rel + " among " + p.names_str(slice(cyc, 0, min(limit, len(cyc)))));
+      lines.append("cycle\t" + c.schema.says[t + 1] + " among " + p.names_str(slice(cyc, 0, min(limit, len(cyc)))));
     }
   }
   var out = "";
@@ -1138,7 +1058,7 @@ def findings_text(p: Program, limit: Int) -> Result<String, String> with actor_i
   if (len(lines) > limit) {
     out += "... " + str(len(lines) - limit) + " more\n";
   }
-  return Ok(out);
+  return out;
 }
 
 // ---------------------------------------------------------------- the space
@@ -1324,18 +1244,17 @@ def chosen_spheres(all: List<Drawn>, first: List<Int>, most: Int) -> List<Bool> 
 // and last: `spheres <how many there are> <given>`, `layers <the space's layers>`, `entries <all the space holds: spheres and
 // points> <its edges>` (with no name: every name, wording, figure and date an entry, every fact an edge) and `lens`, the counts
 // of names that lie where holders cross, of holders followed by the stated edge alone and of names that found no place.
-def space_text(p: Program, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
-  let sc = Schema.of(p);
+def space_text(p: Program, c: Compiled, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
   let ids = match (name == "") { true => [], false => p.find(name), };
   if (name != "" && len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
-  var run = Run.of(sc, []);
+  var run = Run.of(c.schema, []);
   if (name == "") {
-    run = expand(p, map());   // an empty focus: every name, and every fact
+    run = expand(p, c);
   } else {
-    run = expand_for(p, sc, ids);
-    run.put(p, p.naming(ids));
+    run = expand_for(p, c, ids);
+    run.put(p, c, c.naming(ids));
   }
   var all = named_spheres(p, run);
   let names_n = len(all);

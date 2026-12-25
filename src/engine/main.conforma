@@ -50,6 +50,7 @@ import "file.conforma";
 import "ingest.conforma";
 import "expand.conforma";
 import "query.conforma";
+import "compiled.conforma";
 import "store.conforma";
 import "held.conforma";
 
@@ -399,27 +400,28 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
   } else if (cmd == "findings") {
     let l = try c.loaded();
     let n = match (len(a) > 0) { true => try number(a[0], "findings"), false => 50, };
-    print(try findings_text(l.program, n));
+    let compiled = compile_program(l.program);
+    print(findings_text(l.program, compiled, findings_of(l.program, compiled), n));
   } else if (cmd == "ask") {
     let f = try flag_number(a, "--limit", 20);
     if (len(f.rest) != 1) {
       return Err("ask NAME [--limit N]");
     }
     let l = try c.loaded();
-    print(try ask_text(l.program, f.rest[0], f.value));
+    print(try ask_text(l.program, compile_program(l.program), f.rest[0], f.value));
   } else if (cmd == "find") {
     let f = try flag_number(a, "--limit", 50);
     if (len(f.rest) != 3) {
       return Err("find SUBJECT KIND OBJECT [--limit N], \"?\" for any");
     }
     let l = try c.loaded();
-    print(try found_text(l.program, f.rest[0], f.rest[1], f.rest[2], f.value));
+    print(try found_text(l.program, compile_program(l.program), f.rest[0], f.rest[1], f.rest[2], f.value));
   } else if (cmd == "path") {
     if (len(a) != 2) {
       return Err("path A B");
     }
     let l = try c.loaded();
-    print(try path_text(l.program, a[0], a[1]));
+    print(try path_text(l.program, compile_program(l.program), a[0], a[1]));
   } else if (cmd == "impact") {
     let f = try flag_number(a, "--limit", 50);
     if (len(f.rest) < 1 || len(f.rest) > 2) {
@@ -427,7 +429,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     }
     let hops = match (len(f.rest) == 2) { true => try number(f.rest[1], "HOPS"), false => 2, };
     let l = try c.loaded();
-    print(try impact_text(l.program, f.rest[0], hops, f.value));
+    print(try impact_text(l.program, compile_program(l.program), f.rest[0], hops, f.value));
   } else if (cmd == "space") {
     let f = try flag_number(a, "--limit", 200);
     if (len(f.rest) > 1) {
@@ -435,7 +437,7 @@ def run(c: Cli) -> Result<Unit, String> with io, actor_io, approx_route {
     }
     let name = match (len(f.rest) == 1) { true => f.rest[0], false => "", };
     let l = try c.loaded();
-    print(try space_text(l.program, name, f.value));
+    print(try space_text(l.program, compile_program(l.program), name, f.value));
   } else if (cmd == "serve") {
     if (len(a) != 0) {
       return Err("serve takes its questions on the standard input, one a line");

@@ -248,41 +248,6 @@ def Kind.doing(k: Kind) -> Doing {
   return Doing(lead + join(w, " "), false, acts);
 }
 
-// The doings of a program's kinds, each numbered when it is first asked for.
-struct Doings {
-  numbers: Map<String, Int>,   // by the doing's words
-  of: Map<Int, Doing>,         // by the kind's number
-}
-
-def Doings.of_kind(inout d: Doings, p: Program, rel: Int) -> Doing {
-  match (get(d.of, rel)) {
-    Some(x) => {
-      return x;
-    }
-    None => {}
-  }
-  let x = p.kinds[rel].doing();
-  if (!has(d.numbers, x.words)) {
-    d.numbers[x.words] = len(d.numbers);
-  }
-  d.of[rel] = x;
-  return x;
-}
-
-// A fact as what it says is done: its doing's number in place of its kind's, the one who does it first, however sure it is
-// said to be. Two facts that say one doing of the same names give the same.
-def Doings.done(inout d: Doings, p: Program, g: Gate) -> Gate {
-  let x = d.of_kind(p, g.rel);
-  let n = d.numbers[x.words];
-  if (x.turned) {
-    return match (g.o) {
-      Ent(o) => Gate(o, n, Ent(g.s), g.neg, false),
-      _ => Gate(g.s, -1 - g.rel, g.o, g.neg, false),   // "divided by 3": a figure does nothing
-    };
-  }
-  return Gate(g.s, n, g.o, g.neg, false);
-}
-
 // A fact's identity: a hash of its names and codes, which does not depend on the numbers the names have.
 def Program.identity(p: Program, g: Gate) -> U64 {
   var h = hash.fnv1a(bytes(p.names[g.s].name));

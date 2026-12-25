@@ -305,7 +305,7 @@ export def ask(branch: String, name: String, limit: Int) -> String with io, acto
   return ok_or_fail(await Held("main") ? Ask(branch_path(REPO, branch), name, limit));
 }
 
-export def find(branch: String, subject: String, kind: String, object: String, limit: Int) -> String with io, actor_io {
+export def find_facts(branch: String, subject: String, kind: String, object: String, limit: Int) -> String with io, actor_io {
   return ok_or_fail(await Held("main") ? Find(branch_path(REPO, branch), subject, kind, object, limit));
 }
 

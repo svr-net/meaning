@@ -71,21 +71,32 @@ and carries its report.
    scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
-   When the whole program is placed (`space` with no name), every name is an entry of the space and every fact between two
-   names is an edge of it. A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps`
-   with a radius of 0: Conforma chooses where by the spheres, not by their order); a name in no tree is a point on the
-   band between the worlds, inside no sphere. Each fact between two names is an edge from its subject's entry to its
-   object's, tagged with its kind (and whether it is denied or only possible), found from either end (`edges_of`).
-6. **Expand what is asked.** The space is not stored: a question places the names it needs, those that hold what it names and
-   those they hold, walks the space, and leaves it empty for the next. `path` and `impact` follow the facts between names
-   from the program itself. A doing is one doing whichever way the text says it: "bacteria cause cholera", "bacteria can cause
-   cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence was built, a modal how sure it is, and
-   a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in `src/engine/program.conforma`; the file keeps
-   each fact as it was read). `ask` gives it on one line, with each wording and where that is said; `findings` sets "cholera is
-   not caused by bacteria" against it; `impact bacteria` reaches the cholera from either. A file holds the facts and nothing worked out from them, so it is as small as they are and
-   never disagrees with the release that runs it. The page and `meaning serve` keep a program decoded between questions (a
-   pinned Conforma actor, `Held`): only the first question reads the file.
-7. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
+   A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
+   chooses where by the spheres, not by their order); a name in no tree is a point on the band between the worlds, inside no
+   sphere.
+6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). The kinds of
+   link have a world of their own, across from the names: each verb a sphere, in it a sphere for each thing done that is
+   worded in several ways ("cause", "be born in"), and in that a point for each wording ("cause", "can cause", "be caused by",
+   denied), tagged with the link types the grammar read it by. Where they lie is worked out from the words alone, so it is the
+   same in every program. The figures lie along an arc by their size, the dates along another by their day. Every fact is an
+   edge, from the one that does it to whom or what it is done to, or to a figure or a date, whichever way the text says it
+   ("cholera is caused by bacteria" goes from the bacteria), and the edge's tag is its wording's own entry. So the index
+   routes a question from any side: by who, by the wording, the doing or the verb, by a link type, by to whom, by all that lies
+   in any of these, or by a stretch of figures or years (`edges_within`, `edges_of`, `under`).
+7. **Expand what is asked.** The space is not stored: a question puts in the names it needs, those that hold what it names and
+   those they hold, and the facts that name them, reads its answer off the space, and leaves it empty for the next. What a
+   question needs of the whole program (what lies in what, the facts by name and by kind, what each kind says is done) is
+   compiled from the facts first (`src/engine/compiled.conforma`), the same every time; no file holds it, and the page and
+   `meaning serve` keep it beside the decoded program for as long as the file stays as it is (a pinned Conforma actor,
+   `Held`), so only the first question reads and compiles. A doing is one doing whichever way the text says it: "bacteria
+   cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence
+   was built, a modal how sure it is, and a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in
+   `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and
+   where that is said; `findings` sets "cholera is not caused by bacteria" against it; `impact bacteria` reaches the cholera from
+   either; `find ? causes cholera` gives what the facts say causes it, and what follows from what is said of what lies in it,
+   with the way. A file holds the facts and nothing worked out from them, so it is as small as they are and never disagrees with
+   the release that runs it.
+8. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
    `CONFORMA_MATH=gpu meaning ...` chooses it for the executable, and the page takes `?math=gpu` (`loadMeaning({ math })`);
    without a choice, Conforma's compiled loops run on the CPU. `gpu` takes the host's GPU device, else a Vulkan GPU (in a
@@ -127,8 +138,11 @@ meaning [--threads N] [--repo DIR] [--branch NAME] [--file FILE] [--key FILE] [-
                               store keeps under that SHA-256
   info | verify | sources | facts [--fields] [N] | entities [N] | findings [N]
   ask NAME [--limit N] | path A B | impact NAME [HOPS] [--limit N] | space [NAME] [--limit N]
+  find SUBJECT KIND OBJECT [--limit N]
+                              the facts that say it, and what follows from what is said of what lies in a name; "?" for
+                              any of the three, and a figure, a year or a stretch (1800..1900) for the object
   serve                       questions on standard input, one a line, fields separated by tabs (ask NAME [LIMIT],
-                              impact NAME [HOPS [LIMIT]], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
+                              impact NAME [HOPS [LIMIT]], find S K O [LIMIT], findings [LIMIT], path A B, space [NAME [LIMIT]]), each
                               answered from the program read once, then a line "."
   branches | branch NAME [FROM] | delete-branch NAME | merge NAME | export [FILE] | import [FILE|-]
   keygen [FILE] | version
@@ -258,7 +272,7 @@ every pull request and on the deployed site.
 
 | Path | What it is |
 |---|---|
-| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, expand, query, main (the executable), lib (the page's library) |
+| `src/engine/` | the engine, in Conforma: reader, program, ingest, file, store, the space (expand, world), compiled, query, main (the executable), lib (the page's library) |
 | `src/bridge.*` | the C++ the engine calls through `extern`: the texts of a datasets-server answer |
 | `grammar/` | the English grammar: the link grammar's dictionary, what is amended in it, how it is compiled (`compile.conforma`), and its license |
 | `conforma/` | the Conforma compiler and runtime (submodule, pinned) |

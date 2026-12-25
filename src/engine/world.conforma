@@ -25,6 +25,7 @@ import "std:text";
 import "program.conforma";
 import "english.conforma";
 import "expand.conforma";
+import "compiled.conforma";
 
 const LINKS = "links";                  // the world of the kinds of link: across the space from the first tree's
 const FIGURES = "figures";
@@ -75,30 +76,17 @@ def Run.of(schema: Schema, trees: List<Geometry>) -> Run {
   return r;
 }
 
-// The trees of `focus` placed (every name of them when `focus` is empty), and then the whole program put in with them.
-def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
-  let s = Schema.of(p);
-  var r = expand_trees(p, s, trees(p, s, focus));
-  if (len(focus) == 0) {
-    var every: List<Int> = [];
-    for n in 0 .. len(p.names) {
-      every.append(n);
-    }
-    r.put_names(p, every);
-    r.put(p, keys(p.facts));
-  }
+// The whole program put in the space.
+def expand(p: Program, c: Compiled) -> Run with actor_io {
+  var r = expand_trees(p, c.schema, c.trees);
+  r.put_names(p, range(0, len(p.names)));
+  r.put(p, c, c.facts);
   return r;
 }
 
-// The part of the program's trees that a question about `seeds` needs (focus_of), placed.
-def expand_for(p: Program, s: Schema, seeds: List<Int>) -> Run with actor_io {
-  let whole = trees(p, s, map());
-  let focus = focus_of(whole, seeds);
-  var ts: List<Tree> = [];
-  for t in whole {
-    ts.append(t.within(focus));
-  }
-  return expand_trees(p, s, ts);
+// The part of the program's trees that a question about `seeds` needs (Compiled.part), placed.
+def expand_for(p: Program, c: Compiled, seeds: List<Int>) -> Run with actor_io {
+  return expand_trees(p, c.schema, c.part(seeds));
 }
 
 def expand_trees(p: Program, s: Schema, ts: List<Tree>) -> Run with actor_io {
@@ -273,19 +261,25 @@ def edge_label(g: Gate) -> String {
   return "w" + str(g.rel) + match (g.neg) { true => "n", false => "", } + match (g.hedged) { true => "h", false => "", };
 }
 
-// The verb of a doing, in the form its words give it.
+// The verb of a doing, in the form its words give it: of "be located in", the participle's.
 def Doing.verb(d: Doing) -> String {
-  let w = split(d.words, " ");
-  return match (w[0] == "D" && len(w) > 1) { true => w[1], false => w[0], };
+  let all = split(d.words, " ");
+  let w = match (all[0] == "D" && len(all) > 1) { true => slice(all, 1, len(all)), false => all, };
+  if (len(w) > 1 && w[0] == verb_mark("be", false)) {
+    let done = verb_mark(w[1], true);
+    if (done != "") {
+      return done;
+    }
+  }
+  return w[0];
 }
 
 // The wordings of facts put in: each a point near where its doing lies, in the sphere of the doing when that has several
 // wordings, else in the sphere of its verb.
-def Run.put_links(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
+def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor_io {
   if (grade(Meaning, LINKS) == 0) {
     insert_caps(Meaning, [LINKS], [axis(0, -1.0)], [WORLD_RADIUS]);
   }
-  var by_kind: Map<Int, Doing> = map();
   var labels: List<String> = [];
   var of: Map<String, List<String>> = map();   // the new wordings of each doing
   var verbs: List<String> = [];
@@ -295,10 +289,7 @@ def Run.put_links(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
     if (has(r.wordings, label)) {
       continue;
     }
-    if (!has(by_kind, g.rel)) {
-      by_kind[g.rel] = p.kinds[g.rel].doing();
-    }
-    let doing = by_kind[g.rel];
+    let doing = c.doings[g.rel];
     r.wordings[label] = Wording(g.rel, g.neg, g.hedged, doing);
     labels.append(label);
     let d = doing_entry(doing);
@@ -456,7 +447,7 @@ def Run.put_values(inout r: Run, facts: List<Gate>) with actor_io {
 
 // Facts put in, with what each needs that is not there yet: its names, its wording, and its figure or date. A fact of a name with
 // itself is no edge.
-def Run.put(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
+def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor_io {
   var fresh: List<Gate> = [];
   var names: List<Int> = [];
   for g in facts {
@@ -474,7 +465,7 @@ def Run.put(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
     }
   }
   r.put_names(p, names);
-  r.put_links(p, fresh);
+  r.put_links(p, c, fresh);
   r.put_values(fresh);
   var froms: List<String> = [];
   var tos: List<String> = [];

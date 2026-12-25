@@ -84,7 +84,7 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 <div><b>Stream</b><em>src/engine/ingest.conforma</em><p>A source is read 64 KiB at a time and cut into parts at line and sentence ends; parts are read on every thread (<code>par_collect</code>). The source is known by the SHA-1 of its text, worked out as it streams by. At most a fixed number of facts is held in memory, however long the source.</p></div>
 <div><b>Keep</b><em>src/engine/program.conforma</em><p>A program holds names (each an individual or a kind), facts between them, and where each fact was first read: its source's SHA-1 and the offset of its sentence. A fact read again is the fact already held: nothing is counted.</p></div>
 <div><b>Write</b><em>src/engine/file.conforma</em><p>The file is Conforma's binary format: packed records, each with a CRC-32, the columns compressed with DEFLATE, a SHA-256 digest, and an Ed25519 signature when a key is given. Every fact read is kept, each with the byte offset of its sentence: no limit is put on a file's size, and none can be asked for, so a file is as small as its facts make it. Only memory's bound while reading lets a fact go.</p></div>
-<div><b>Run</b><em>src/engine/expand.conforma</em><p>Running a program places its names in a Conforma space of nested spheres on the 15-sphere: what holds something is a sphere inside the spheres of what holds it, and the space links each sphere to the smallest that hold it. What follows is walked along those links: <code>over</code> gives every kind a thing is and every place it lies in.</p></div>
+<div><b>Run</b><em>src/engine/expand.conforma, world.conforma</em><p>Running a program places its names in a Conforma space of nested spheres on the 15-sphere: what holds something is a sphere inside the spheres of what holds it, and the space links each sphere to the smallest that hold it. What follows is walked along those links: <code>over</code> gives every kind a thing is. The kinds of link, the figures and the dates lie in the same space, and every fact is an edge of it, so its index finds facts from any side.</p></div>
 <div><b>Math</b><em>Conforma's fused kernels</em><p>Every vector, distance and fit is one of Conforma's fused kernels, a description each math backend reads alike; the host injects the backend. This page takes <code>?math=gpu</code>, <code>shared</code> or <code>qpu</code> (the executable, <code>CONFORMA_MATH</code>): <code>gpu</code> runs them on the browser's WebGPU where the browser has it, with the CPU's digits (each double worked out exactly on the GPU), else on the GPU simulated on the CPU; <code>qpu</code> simulates its circuits on the level <code>gpu</code> took. The version at the foot names the level that ran.</p></div>
 </div>
 </div></section>
@@ -107,8 +107,10 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 
 <section class="band b2" id="run"><div class="in">
 <h2>Running it</h2>
-<p>A program stores what the text stated; what follows is not stored but read off the space its names are placed in. A question places the names it needs, those that hold what it names and those they hold, and walks the space; the file holds the facts and nothing worked out from them. This page keeps a branch's program decoded from its first question until the branch is written again. The tree is the kinds: what is stated of a whole kind places it ("a poodle is a dog", "Rex, a poodle", "crops such as barley"), and so does its own name (a "smoke detector" is a detector), while what is said of one thing or a few ("the event was a success") places nothing. It lies in a world sphere of its own, in one Conforma space with a router channel for each grade. No other kind of fact places a name: which ones hold of what holds their object (as "be located in" does) is to be found from the facts, not listed by the engine. Each name that holds something is one sphere. A child's cap is proposed inside its parent's (centre at 0.7 of the parent's radius, radius 0.23 of it), siblings in directions at least 45 degrees apart. A conformal map cannot keep every pair of spheres nested or apart, so spheres may cross: the spheres of names that share a member lean toward one another until they cross (mammal and pet share dog), Conforma links them (<code>meets</code>, overlaps), and Conforma's <code>fit_caps</code> puts a name with two holders where they cross. A holder it cannot be put in is followed by the stated edge, so no holder is lost. The edges on a cycle (a is a b, b is a a) are left out when the program runs, and reported as a cycle. When the whole program is placed, every name is an entry of the space: a name that holds nothing is a point where the spheres of what holds it overlap (<code>fit_caps</code> with a radius of 0), a name in no tree a point inside no sphere; and every fact between two names is an edge from its subject to its object, tagged with its kind, which <code>path</code> and <code>impact</code> walk (<code>edges_of</code>).</p>
+<p>A program stores what the text stated; what follows is not stored but read off the space its names are placed in. A question places the names it needs, those that hold what it names and those they hold, and walks the space; the file holds the facts and nothing worked out from them. What a question needs of the whole program is compiled from the facts, and this page keeps that and the decoded program from a branch's first question until the branch is written again. The tree is the kinds: what is stated of a whole kind places it ("a poodle is a dog", "Rex, a poodle", "crops such as barley"), and so does its own name (a "smoke detector" is a detector), while what is said of one thing or a few ("the event was a success") places nothing. It lies in a world sphere of its own, in one Conforma space with a router channel for each grade. No other kind of fact places a name: which ones hold of what holds their object (as "be located in" does) is to be found from the facts, not listed by the engine. Each name that holds something is one sphere. A child's cap is proposed inside its parent's (centre at 0.7 of the parent's radius, radius 0.23 of it), siblings in directions at least 45 degrees apart. A conformal map cannot keep every pair of spheres nested or apart, so spheres may cross: the spheres of names that share a member lean toward one another until they cross (mammal and pet share dog), Conforma links them (<code>meets</code>, overlaps), and Conforma's <code>fit_caps</code> puts a name with two holders where they cross. A holder it cannot be put in is followed by the stated edge, so no holder is lost. The edges on a cycle (a is a b, b is a a) are left out when the program runs, and reported as a cycle. A name that holds nothing is a point where the spheres of what holds it overlap (<code>fit_caps</code> with a radius of 0), a name in no tree a point inside no sphere.</p>
+<p>What is said lies in the same space, in a world of its own: each verb a sphere, in it each thing done ("cause", "be born in"), in that each wording of it as the grammar links it, tagged with its link types. Where they lie is worked out from the words alone, so it is the same in every program. Figures lie along an arc by their size, dates along another by their day. Every fact is an edge of the space, from the one that does it to what it is done to, and the edge's kind is the wording's own entry; so one search finds facts by who, by what is said, however it is worded, by to whom, and by a stretch of figures or years (<code>edges_within</code>). Every question is answered from these edges and spheres.</p>
 <p>What is done is one fact whichever way the text says it: "bacteria cause cholera", "bacteria can cause cholera" and "cholera is caused by bacteria" are told apart by how the sentence is built and how sure it is, not by what is done. So <code>ask</code> gives them on one line, with each wording and where it is said; <code>findings</code> sets "cholera is not caused by bacteria" against them; and <code>impact</code> goes from the bacteria to the cholera, from either wording.</p>
+<p><code>find</code> asks for the facts that say something between two ends, either of them, or what is said, left open with "?": <code>find ? causes cholera</code>, <code>find bacteria cause ?</code>, <code>find ? "is born in" 1800..1900</code>. What is said of anything that lies in a name follows of the name, given with the way.</p>
 <p>So "a poodle is a dog", "dogs are pets" and "a dog is a mammal" give, without being stated, that a poodle is a pet, a mammal and an animal, each answer with the names it follows by way of; a whale said to be a mammal and not an animal is a finding.</p>
 </div></section>
 
@@ -121,8 +123,8 @@ A poodle is a dog. A dog is a mammal. A mammal is an animal. Dogs are pets. A wh
 The population of Paris is 2,100,000. The population of Paris is 2,165,000.</textarea>
 <div><button id="put">Put the text</button><label class="btn">Put a file<input id="file-in" type="file" hidden></label>
 <button id="fw-rows">Put FineWeb-Edu (20 documents)</button><button id="fw-large">Put FineWeb-Edu (8 long documents)</button></div>
-<div class="row"><label>Name<input id="name" value="Marie Curie"></label><label>Second name (path)<input id="name2" value="Europe"></label></div>
-<div><button id="ask">Ask</button><button id="path">Path</button><button id="impact">Impact</button><button id="findings">Findings</button>
+<div class="row"><label>Name<input id="name" value="Marie Curie"></label><label>What it does (find)<input id="kind" value="is born in"></label><label>Second name, figure or years<input id="name2" value="Europe"></label></div>
+<div><button id="ask">Ask</button><button id="find">Find</button><button id="path">Path</button><button id="impact">Impact</button><button id="findings">Findings</button>
 <button id="facts">Facts</button><button id="entities">Entities</button><button id="sources">Sources</button><button id="info">Info</button><button id="verify">Verify</button>
 <button id="export">Export the program</button><label class="btn">Import a program<input id="import-in" type="file" hidden></label></div>
 <pre id="out" class="out" aria-live="polite"></pre>
@@ -130,7 +132,7 @@ The population of Paris is 2,100,000. The population of Paris is 2,165,000.</tex
 
 <section class="band b2" id="space"><div class="in">
 <h2>The space, drawn</h2>
-<p>Running a program builds a Conforma space: a sphere for each name that holds something, inside the spheres of what holds it, on the 15-sphere in 16 dimensions. Conforma keeps the space as an EC-HNSW index with a router channel for each grade. The spheres are its entries of grade 4. The space links each sphere to the smallest spheres that hold it (<code>meets</code>, inside) and to the spheres it crosses (<code>meets</code>, overlaps), and over the spheres it keeps the layered search graph of HNSW. A name with two holders is one sphere, where its holders cross. What a question finds is walked along those links: <code>over</code> up, <code>under</code> down.</p>
+<p>Running a program builds a Conforma space: a sphere for each name that holds something, inside the spheres of what holds it, on the 15-sphere in 16 dimensions; and, in a world of its own, a sphere for each verb, holding its wordings. Conforma keeps the space as an EC-HNSW index with a router channel for each grade. The spheres are its entries of grade 4. The space links each sphere to the smallest spheres that hold it (<code>meets</code>, inside) and to the spheres it crosses (<code>meets</code>, overlaps), and over the spheres it keeps the layered search graph of HNSW. A name with two holders is one sphere, where its holders cross. What a question finds is walked along those links: <code>over</code> up, <code>under</code> down.</p>
 <p class="sub">First, the spheres inside one another, from the links the space keeps; then its search graph, a band for each layer, the top layer first. Tap a sphere in either: pink is what holds it (<code>over</code>), green what it holds (<code>under</code>), gold what it crosses, and one too small to read is brought closer. A dashed line goes to a holder a sphere is not drawn in. Where a sphere stands is a layout, not a projection of the 16 dimensions; which sphere lies inside which, and every link, is read from the space (<code>space</code> in src/engine/query.conforma). A name that holds nothing, such as a poodle, is no sphere: it is a dot in the spheres of what holds it. Of a branch with more spheres than can be told apart, the picture shows those that lie inside the most others, each with all that holds it; click one and draw its own space to go on from there.</p>
 <div><button id="draw-example">Draw the example</button><button id="draw-name">Draw the space of the name above</button><button id="draw-branch">Draw the whole branch above</button></div>
 <p id="space-note" class="live" aria-live="polite">Loading the engine...</p>
@@ -211,6 +213,7 @@ const answer = (id, fn) => { $(id).onclick = () => busy(id, async () => show(awa
 answer('ask', () => meaning.ask(branch(), $('name').value.trim()));
 answer('path', () => meaning.path(branch(), $('name').value.trim(), $('name2').value.trim()));
 answer('impact', () => meaning.impact(branch(), $('name').value.trim()));
+answer('find', () => meaning.find(branch(), $('name').value.trim(), $('kind').value.trim(), $('name2').value.trim()));
 answer('findings', async () => (await meaning.findings(branch())) || 'no findings');
 answer('facts', () => meaning.facts(branch()));
 answer('entities', () => meaning.entities(branch()));
@@ -311,8 +314,12 @@ function layoutSpace(sp, W, H) {
       c.forEach((k, j) => { const a = Math.PI + 2 * Math.PI * j / c.length; put(k, s.x + 0.38 * s.r * Math.cos(a), s.y + 0.38 * s.r * Math.sin(a), 0.62 * s.r); });
     });
   };
-  const roots = sp.filter(s => !s.inside.length), R0 = Math.min(H / 2 - 10, W / (2 * roots.length) - 10);
-  roots.forEach((s, i) => put(s.n, W * (i + 0.5) / roots.length, H / 2, R0));
+  // the worlds side by side, on a picture higher than wide one below the other, each as large as the spheres in it need
+  const roots = sp.filter(s => !s.inside.length), tall = H > W, long = tall ? H : W, wide = (tall ? W : H) / 2 - 10;
+  const needs = roots.map(s => Math.sqrt(1 + sp.filter(o => o.tree === s.tree).length)), all = needs.reduce((a, b) => a + b, 0);
+  const radii = needs.map(m => Math.min(wide, (long - 20 * roots.length) / 2 * m / all)), used = radii.reduce((a, r) => a + 2 * r + 20, 0);
+  let along = (long - used) / 2;
+  roots.forEach((s, i) => { const at = along + 10 + radii[i]; along += 2 * radii[i] + 20; put(s.n, tall ? W / 2 : at, tall ? at : H / 2, radii[i]); });
   const away = {};
   for (;;) {
     while (queue.length) kidsOf(queue.shift());
@@ -339,7 +346,7 @@ function layoutSpace(sp, W, H) {
 const SIDE = 1000;
 function drawSpace(text, from = '', name = '') {
   drawn = { ...parseSpace(text), from, name, picked: null };
-  drawn.high = innerWidth < 700 ? 1000 : 800;   // a phone held upright has more height than width to give
+  drawn.high = innerWidth < 700 ? (drawn.trees.length > 1 ? 1600 : 1000) : 800;   // a phone held upright has more height than width to give
   Object.assign(drawn, layoutSpace(drawn.sp, SIDE, drawn.high));
   whole();
   const d = drawn, { sp } = d, L = layersOf(sp), many = (n, one, more) => n + ' ' + (n === 1 ? one : more), crossing = sp.filter(s => s.cross.length).length, { lens, edges: alone } = d.lens;
@@ -351,6 +358,7 @@ function drawSpace(text, from = '', name = '') {
   $('space-pick').textContent = "Spheres inside spheres, by the links Conforma's space keeps.";
 }
 const layersOf = sp => Math.max(1, ...sp.map(s => s.top + 1));
+const LINKS = 'kind of link';   // the world of what is said, beside the names
 const nameOf = (sp, n) => sp[n].label === 'world' ? sp[n].tree + ' world' : sp[n].label;
 // an empty picture as wide as its place on the page, one unit a pixel
 const sheet = (svg, high) => {
@@ -444,10 +452,17 @@ function pick(n) {
   $('space-pick').textContent = `${nm(n)} (${s.tree}, depth ${s.depth}, radius ${s.radius.toFixed(4)}, top layer ${s.top}). ` +
     `Held by (over): ${list(up)}. Holds (under): ${list(down)}. Crosses: ${list(cross)}.` +
     (s.stated.length ? ` Lies in by the stated edge alone: ${list(s.stated)}.` : '') +
-    ((d.leaves[n] || []).length ? ` Names in it that hold nothing: ${d.leaves[n].join(', ')}.` : '') +
+    ((d.leaves[n] || []).length ? ` ${s.tree === LINKS ? 'Wordings in it' : 'Names in it that hold nothing'}: ${d.leaves[n].join(', ')}.` : '') +
     (linked ? ` Search graph links: ${linked}.` : '');
   const add = (text, fn) => { const b = Object.assign(document.createElement('button'), { textContent: text }); b.onclick = fn; $('space-pick').append(' ', b); return b; };
-  if (d.from && s.label !== 'world') add('Draw the space of ' + s.label, () => drawing(d.from, s.label));
+  if (d.from && s.label !== 'world' && s.tree !== LINKS) add('Draw the space of ' + s.label, () => drawing(d.from, s.label));
+  if (d.from && s.label !== 'world' && s.tree === LINKS) {
+    const say = (d.leaves[n] || [s.label])[0].replace(/^not /, '');
+    add('Find the facts that say ' + say, () => {
+      $('branch').value = d.from; $('name').value = $('name2').value = '?'; $('kind').value = say;
+      $('find').click(); $('out').scrollIntoView({ block: 'center' });
+    });
+  }
   if (d.view.k) { const b = add('Show the whole picture', () => { whole(); b.remove(); }); }
 }
 // What a button of this section does is told beside it: that it is drawing, what was drawn, or why nothing was.

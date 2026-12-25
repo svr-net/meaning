@@ -14,6 +14,7 @@ import "../../src/engine/program.conforma";
 import "../../src/engine/file.conforma";
 import "../../src/engine/ingest.conforma";
 import "../../src/engine/expand.conforma";
+import "../../src/engine/compiled.conforma";
 import "../../src/engine/world.conforma";
 import "../../src/engine/query.conforma";
 import "../../src/engine/store.conforma";
@@ -229,6 +230,12 @@ def kind_of(p: Program, path: String, words: String) -> Int {
   return match (has(p.kind_ids, k)) { true => p.kind_ids[k], false => -1, };
 }
 
+// A program's findings, worked out from it as it is.
+def findings_in(p: Program, limit: Int) -> String with actor_io {
+  let c = compile_program(p);
+  return findings_text(p, c, findings_of(p, c), limit);
+}
+
 // The entries of the space that have a tag.
 def entries_tagged(tag: String) -> List<String> with actor_io {
   var out: List<String> = [];
@@ -240,29 +247,29 @@ def entries_tagged(tag: String) -> List<String> with actor_io {
 
 // find: the facts that say a doing between two ends.
 def check_find(voices: Program) -> Result<Unit, String> with actor_io {
-  let who = try found_text(voices, "?", "causes", "infection", 20);
+  let who = try found_text(voices, compile_program(voices), "?", "causes", "infection", 20);
   check("find: who does it, in whatever words the text says it, and what it denies",
         who == "  stated\n    bacteria cause infection\t" + voices.where_str(Where(0, 0)) + "\tinfection be caused by bacteria\t" +
                voices.where_str(Where(0, 40)) + "\n    wound cause infection\t" + voices.where_str(Where(0, 160)) +
                "\n  denied\n    infection not be caused by wound\t" + voices.where_str(Where(0, 120)) + "\n", who);
-  check("find: asked from either side", try found_text(voices, "infection", "is caused by", "?", 20) == who &&
-        try found_text(voices, "infection", "caused by", "", 20) == who, "");
-  let between = try found_text(voices, "earthquake", "?", "town", 20);
+  check("find: asked from either side", try found_text(voices, compile_program(voices), "infection", "is caused by", "?", 20) == who &&
+        try found_text(voices, compile_program(voices), "infection", "caused by", "", 20) == who, "");
+  let between = try found_text(voices, compile_program(voices), "earthquake", "?", "town", 20);
   check("find: what one thing does to another", between == "  stated\n    earthquake destroy town\t" + voices.where_str(Where(0, 240)) + "\n", between);
-  check("find: nothing says so", try found_text(voices, "town", "causes", "?", 20) == "nothing says so\n" &&
-        is_err(found_text(voices, "Atlantis", "causes", "?", 20)) && is_err(found_text(voices, "?", "?", "?", 20)), "");
+  check("find: nothing says so", try found_text(voices, compile_program(voices), "town", "causes", "?", 20) == "nothing says so\n" &&
+        is_err(found_text(voices, compile_program(voices), "Atlantis", "causes", "?", 20)) && is_err(found_text(voices, compile_program(voices), "?", "?", "?", 20)), "");
   // what is said of what lies in a name follows of the name, with the way
   let kinds = program_of([is_a("cholera", "disease", 0), is_a("coli", "bacteria", 20), said("coli", "S O", "cause", "cholera", 40),
                           dated("Marie Curie", 1867, 11, 7, 60), dated("Isaac Newton", 1642, 0, 0, 80), figure("Paris", "have population", 2100000.0, 100),
                           figure("Rome", "have population", 2800000.0, 120)], "kinds");
-  let far = try found_text(kinds, "bacteria", "cause", "disease", 20);
+  let far = try found_text(kinds, compile_program(kinds), "bacteria", "cause", "disease", 20);
   check("find: what is said of what lies in both ends follows, with the way", far == "  follows\n    coli cause cholera\t" +
         kinds.where_str(Where(0, 40)) + "\tcoli be bacteria\tcholera be disease\n", far);
-  let century = try found_text(kinds, "?", "born in", "1800..1900", 20);
+  let century = try found_text(kinds, compile_program(kinds), "?", "born in", "1800..1900", 20);
   check("find: a stretch of years", contains_text(century, "Marie Curie be born in 1867-11-07") && !contains_text(century, "Newton"), century);
-  let year = try found_text(kinds, "?", "?", "1642", 20);
+  let year = try found_text(kinds, compile_program(kinds), "?", "?", "1642", 20);
   check("find: one year", contains_text(year, "Isaac Newton be born in 1642") && !contains_text(year, "Curie"), year);
-  let large = try found_text(kinds, "?", "has population", "2500000..3000000", 20);
+  let large = try found_text(kinds, compile_program(kinds), "?", "has population", "2500000..3000000", 20);
   check("find: a stretch of figures", contains_text(large, "Rome have population 2800000") && !contains_text(large, "Paris"), large);
   // figures and dates by size along their arcs, any two of them apart
   var last = -1.0;
@@ -302,15 +309,15 @@ def check_doings() -> Result<Unit, String> with actor_io {
                            said("bacteria", "S O", "cause", "infection", 80), denied(said("infection", "S P MV J", "be caused by", "wound", 120)),
                            said("wound", "S I O", "cause", "infection", 160), said("horse", "S P MV J", "be killed by", "earthquake", 200),
                            said("earthquake", "S O", "destroy", "town", 240), said("earthquake", "S MV J", "occur in", "May", 280)], "voices");
-  let both = try ask_text(voices, "bacteria", 20);
+  let both = try ask_text(voices, compile_program(voices), "bacteria", 20);
   check("ask: one doing is one line, with each wording and where it is", contains_text(both,
         "    bacteria cause infection\t" + voices.where_str(Where(0, 0)) + "\tinfection be caused by bacteria\t" + voices.where_str(Where(0, 40)) + "\n"), both);
-  let against = try findings_text(voices, 20);
+  let against = findings_in(voices, 20);
   check("findings: stated one way and denied the other", contains_text(against, "contradiction\twound cause infection\t") &&
         contains_text(against, "\tinfection not be caused by wound\t"), against);
-  let struck = try impact_text(voices, "earthquake", 1, 20);
+  let struck = try impact_text(voices, compile_program(voices), "earthquake", 1, 20);
   // the kinds of link in the space: a verb a sphere, a doing of several wordings one in it, a wording a point tagged with its links
-  let ran = expand(voices, map());
+  let ran = expand(voices, compile_program(voices));
   let cause = "v " + doing_of("S O", "cause").verb();
   let wordings = under(Meaning, cause);
   var in_cause: List<String> = [];
@@ -877,7 +884,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     lifting += l;
   }
   check("trees: no kind is read as following a tree up", lifting == 0, str(lifting));
-  let run = expand(p, map());
+  let run = expand(p, compile_program(p));
   let poodle = p.id_of(Named("poodle", true));
   var is: List<String> = [];
   for k in run.tree(kind).above(poodle) {
@@ -930,7 +937,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   run.clear();
   let below_cycle = program_of([is_a("kitten", "cat", 0), is_a("cat", "feline", 20), is_a("feline", "cat", 40), is_a("feline", "animal", 60)],
                                "cycle");
-  let run2 = expand(below_cycle, map());
+  let run2 = expand(below_cycle, compile_program(below_cycle));
   var kitten_is: List<String> = [];
   for k in run2.tree(kind).above(below_cycle.id_of(Named("kitten", true))) {
     kitten_is.append(below_cycle.names[k].name);
@@ -951,7 +958,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
                             is_a("polar bear", "animal", 80), said("bear", "S O", "eat", "fish", 100),
                             said("event", "D S O", "be", "success", 120), said("crop", "M J", "such as", "barley", 140),
                             said("Samaki", "S O", "be", "Nile", 160), is_a("bear", "polar bear", 180)], "names");
-  let run3 = expand(by_name, map());
+  let run3 = expand(by_name, compile_program(by_name));
   let smoke = names_above(run3, by_name, kind, "smoke detector");
   check("caps: a kind lies in the kind its name says it is", smoke == ["detector", "device"], str(smoke));
   let koalas = names_above(run3, by_name, kind, "koala bear");
@@ -968,14 +975,14 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   run3.clear();
 
   // ---- the questions
-  let asked = try ask_text(p, "poodle", 20);
+  let asked = try ask_text(p, compile_program(p), "poodle", 20);
   check("ask: what a poodle is follows", contains_text(asked, "animal") && contains_text(asked, "mammal") && contains_text(asked, "poodle be dog"),
         asked);
   check("ask: what follows says by way of what, apart from what is said", contains_text(asked, "poodle be animal, by way of dog, mammal\n") &&
         contains_text(asked, "  is         dog\n"), asked);
-  let detectors = try ask_text(by_name, "detector", 20);
+  let detectors = try ask_text(by_name, compile_program(by_name), "detector", 20);
   check("ask: what is named as one lies in it", contains_text(detectors, "holds      smoke detector"), detectors);
-  let found = try findings_text(p, 50);
+  let found = findings_in(p, 50);
   check("findings: figures differ", contains_text(found, "figures differ\tParis have population 2100000"), found);
   check("findings: denied, yet follows", contains_text(found, "denied, yet follows\tshark not be mammal"), found);
   check("findings: cycle", contains_text(found, "cycle\tbe among"), found);
@@ -983,19 +990,19 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let days = program_of([dated("Ada Lovelace", 1815, 0, 0, 0), dated("Ada Lovelace", 1815, 12, 10, 20), dated("John Smith", 1580, 0, 0, 40),
                          dated("John Smith", 1920, 0, 0, 60), dated("Isaac Newton", 1642, 0, 0, 80), dated("Isaac Newton", 1643, 0, 0, 100)],
                         "dates");
-  let dates = try findings_text(days, 50);
+  let dates = findings_in(days, 50);
   check("findings: one date written to two precisions agrees", !contains_text(dates, "Ada Lovelace"), dates);
   check("findings: dates a lifetime apart are two of one name", contains_text(dates, "dates a lifetime apart\tJohn Smith be born in 1580") &&
         !contains_text(dates, "dates differ\tJohn Smith"), dates);
   check("findings: dates that differ", contains_text(dates, "dates differ\tIsaac Newton be born in 1642"), dates);
-  let path = try path_text(p, "Marie Curie", "Europe");
+  let path = try path_text(p, compile_program(p), "Marie Curie", "Europe");
   check("path: the fewest facts between two names", contains_text(path, "Marie Curie be born in Warsaw") &&
         contains_text(path, "Poland be located in Europe"), path);
-  let impact = try impact_text(p, "Poland", 2, 50);
+  let impact = try impact_text(p, compile_program(p), "Poland", 2, 50);
   check("impact: what depends on a name", contains_text(impact, "Warsaw") && contains_text(impact, "Marie Curie"), impact);
 
   // ---- the space a question runs in, as Conforma holds it
-  let drawn = try space_text(p, "mammal", 200);
+  let drawn = try space_text(p, compile_program(p), "mammal", 200);
   var sphere_of: Map<String, String> = map();   // a sphere's number, by its label
   var inside_of: Map<String, String> = map();   // the spheres the space links it into
   var spheres = 0;
@@ -1013,19 +1020,19 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         has(sphere_of, "dog") && contains_text(drawn, "name\t" + sphere_of["dog"] + "\tpoodle\n"), drawn);
   check("space: the search graph's layers, and every sphere given", contains_text(drawn, "\nlayers\t") && contains_text(drawn, "\nlinks\t") &&
         contains_text(drawn, "spheres\t" + str(spheres) + "\t" + str(spheres) + "\n"), drawn);
-  let few = try space_text(p, "", 2);
+  let few = try space_text(p, compile_program(p), "", 2);
   check("space: at most as many spheres as asked", len(split(few, "\nsphere\t")) == 2 && starts_with(few, "sphere\t0\t"), few);
-  check("space: a name not in the program", is_err(space_text(p, "Atlantis", 200)), "");
+  check("space: a name not in the program", is_err(space_text(p, compile_program(p), "Atlantis", 200)), "");
   // more names side by side than the directions of a sphere, which are shared out among group spheres
   var crowded = [is_a("pup", "poodle", 0), is_a("poodle", "dog", 1), is_a("dog", "mammal", 2)];
   for i in 0 .. 460 {
     crowded.append(is_a("thing " + str(i), "kind " + str(i), 3 + i));
   }
   let crowd = program_of(crowded, "crowd");
-  let all_of_them = try space_text(crowd, "", 1000);
+  let all_of_them = try space_text(crowd, compile_program(crowd), "", 1000);
   check("space: a group of many is no name's sphere", !contains_text(all_of_them, "\tgroup") && contains_text(all_of_them, "\nspheres\t466\t466\n") &&
         contains_text(all_of_them, "\tkind 459\t1\t"), slice(all_of_them, 0, 600));
-  let nested = try space_text(crowd, "", 6);
+  let nested = try space_text(crowd, compile_program(crowd), "", 6);
   check("space: with less room than names, those that lie inside the most others and what holds them",
         contains_text(nested, "\tpoodle\t3\t") && contains_text(nested, "\tdog\t2\t") && contains_text(nested, "\tmammal\t1\t") &&
         contains_text(nested, "\tworld\t0\t") && contains_text(nested, "\nspheres\t466\t6\n"), nested);
@@ -1039,7 +1046,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let file = sealed(body);
   let l = try decode(file);
   let q = l.program;                  // numbered as its file numbers it
-  let ran = expand(q, map());
+  let ran = expand(q, compile_program(q));
   var facts_between = 0;                     // the facts that are not of a name with itself
   for g in keys(q.facts) {
     if (g.o != Ent(g.s)) {
@@ -1072,13 +1079,13 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let first_time = save_bytes(Meaning);
   let whole_entries = size(Meaning);
   ran.clear();
-  let twice_over = expand(q, map());
+  let twice_over = expand(q, compile_program(q));
   check("expanded: the same program expands to the same space", save_bytes(Meaning) == first_time, "");
   twice_over.clear();
-  let every = try space_text(q, "", 500);
+  let every = try space_text(q, compile_program(q), "", 500);
   check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n"), every);
-  check("space: a question leaves it empty for the next", is_ok(ask_text(q, "mammal", 5)) && size(Meaning) == 0 &&
-        is_ok(ask_text(q, "mammal", 5)) && size(Meaning) == 0, "");
+  check("space: a question leaves it empty for the next", is_ok(ask_text(q, compile_program(q), "mammal", 5)) && size(Meaning) == 0 &&
+        is_ok(ask_text(q, compile_program(q), "mammal", 5)) && size(Meaning) == 0, "");
 
   // ---- the file: the facts and what names them, and nothing that follows from them
   let crs = try records(file);
@@ -1093,7 +1100,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let before_6 = sealed(stored);
   let from_older = try decode(before_6);
   check("file: a space stored by an earlier release is passed over", has_record(before_6, "G") && from_older.program == q, "");
-  check("file: its questions are answered from its facts", try ask_text(from_older.program, "mammal", 50) == try ask_text(q, "mammal", 50), "");
+  check("file: its questions are answered from its facts", try ask_text(from_older.program, compile_program(from_older.program), "mammal", 50) == try ask_text(q, compile_program(q), "mammal", 50), "");
   var hurt = before_6;
   hurt[len(body) + 40] = hurt[len(body) + 40] ^ u8(1);
   check("file: a stored space that was changed is refused with its file", is_err(decode(hurt)), "");
@@ -1121,12 +1128,12 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   var alone: List<String> = [];
   let held_asked = ["Marie Curie", "mammal", "poodle"];
   for who in held_asked {
-    alone.append(try ask_text(q, who, 50));
+    alone.append(try ask_text(q, compile_program(q), who, 50));
   }
-  let alone_impact = try impact_text(q, "mammal", 2, 50);
-  let alone_findings = try findings_text(q, 50);
-  let alone_path = try path_text(q, "Marie Curie", "Europe");
-  let alone_drawn = try space_text(q, "mammal", 50);
+  let alone_impact = try impact_text(q, compile_program(q), "mammal", 2, 50);
+  let alone_findings = findings_in(q, 50);
+  let alone_path = try path_text(q, compile_program(q), "Marie Curie", "Europe");
+  let alone_drawn = try space_text(q, compile_program(q), "mammal", 50);
   for round in 0 .. 2 {
     for i in 0 .. len(held_asked) {
       let kept = try await Held("main") ? Ask(held_path, held_asked[i], 50);
@@ -1146,7 +1153,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   // another file at the same path is read again: a program of other facts
   let others = program_of([is_a("kitten", "cat", 0), is_a("cat", "mammal", 20)], "other");
   let k = try decode(sealed(encode_body(others)));
-  let others_alone = try ask_text(k.program, "mammal", 50);
+  let others_alone = try ask_text(k.program, compile_program(k.program), "mammal", 50);
   try write_all(held_path, sealed(encode_body(others)));
   let others_kept = try await Held("main") ? Ask(held_path, "mammal", 50);
   check("held: a file changed at the same path is read again", others_kept == others_alone && others_kept != alone[1], others_kept);
