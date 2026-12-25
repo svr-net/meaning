@@ -494,6 +494,36 @@ $ ask poodle
 + poodle be mammal
 + poodle be animal
 
+== said-apart-from-follows
+Poodles are dogs. Dogs are mammals. Mammals are animals.
+$ ask poodle
++ poodle be animal, by way of dog, mammal
++ is         dog
+- is         dog, mammal
+
+== name-says-its-kind
+We bought a smoke detector. A detector is a device. We sold a toy detector.
+$ ask detector
++ holds      smoke detector
+$ ask smoke_detector
++ is         detector
++ smoke detector be device, by way of detector
+
+== one-of-a-kind-places-no-kind
+The event was a success. A whale at the zoo is a star. Whales are mammals.
+$ ask event
+- is         success
+$ ask whale
++ is         mammal
+- is         star
+
+== some-of-a-kind-places-no-kind
+They share values such as life in towns. They grow crops such as barley.
+$ ask life
+- is         value
+$ ask barley
++ is         crop
+
 == no-tree-of-places
 Marie Curie was born in Warsaw. Warsaw is located in Poland. Poland is located in Europe.
 $ ask Marie_Curie

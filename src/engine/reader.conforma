@@ -755,6 +755,90 @@ def Sent.determined(t: Sent, i: Int) -> Bool {
   return false;
 }
 
+// Whether a noun is said of its kind, by the word before it: "a poodle", "poodles", "every poodle", "milk", and not "the event",
+// "this website", "his book", "some birds", which speak of one or a few.
+def Sent.is_any(t: Sent, i: Int) -> Bool {
+  for l in t.lefts[i] {
+    let u = t.up[l];
+    if ((u == "D" || u == "DG" || u == "L" || u == "DD" || u == "DP" || u == "YS" || u == "YP") &&
+        !list.contains(["a", "an", "any", "every", "each", "all"], lower(t.form(t.s.links[l].left)))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Whether a noun has "the" before it.
+def Sent.has_the(t: Sent, i: Int) -> Bool {
+  return list.any(t.lefts[i], fn(l: Int) => lower(t.form(t.s.links[l].left)) == "the");
+}
+
+// Whether a noun is said of only some of its kind by what follows it: "diseases of concern", "a bee on a flower", "training for
+// mediators", "a treaty that bans it".
+def Sent.is_narrowed(t: Sent, i: Int) -> Bool {
+  for l in t.rights[i] {
+    if (list.contains(["M", "MG", "OF", "R", "RS", "TO", "B"], t.up[l])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a noun says what a thing is to another and not what it is: "an example of", "a complement to", "a part in".
+def Sent.is_role(t: Sent, i: Int) -> Bool {
+  for l in t.rights[i] {
+    if ((t.up[l] == "M" || t.up[l] == "OF" || t.up[l] == "MG") &&
+        list.contains(["of", "to", "for", "in"], lower(t.form(t.s.links[l].right)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a name stands for its whole kind (is_any), all of it (is_narrowed), or is one individual's.
+def Sent.is_whole_kind(t: Sent, i: Int) -> Bool {
+  return (t.can[i] & NOUN) == 0 || (t.is_any(i) && !t.is_narrowed(i));
+}
+
+// Whether "X is a Y" says what every X is: both of their kind, all of the first, the second no role (is_role), and the verb `v`
+// in the present, for what is so of a kind is so: "the event was a success" is of one event. With no verb (`v` is -1),
+// "alcohol, a practice that ..." is of what the sentence tells of it. A name's bearer is always meant.
+def Sent.is_general(t: Sent, x: Int, v: Int, y: Int) -> Bool {
+  if ((t.can[x] & NOUN) == 0) {
+    return true;
+  }
+  return v >= 0 && t.is_whole_kind(x) && t.is_any(y) && !t.is_role(y) &&
+         list.contains(["is", "are", "'s", "'re", "isn't", "aren't"], lower(t.form(v)));
+}
+
+// Whether "Ys such as X" or "X and other Ys" says what every X is: "values such as life in a town" is of some of life, "aspects
+// of a policy such as tax" gives a role, and "the enemy, such as a gang" speaks of one.
+def Sent.is_sort_of(t: Sent, x: Int, y: Int) -> Bool {
+  return t.is_whole_kind(x) && !t.is_role(y) && (t.is_plural(y) || !t.has_the(y));
+}
+
+// Whether a word is one of an opener that names nothing: "for instance", "in fact".
+def Sent.is_opener(t: Sent, i: Int) -> Bool {
+  return says_nothing(lower(t.form(i))) && !t.determined(i) && list.any(t.lefts[i], fn(l: Int) => t.up[l] == "J" || t.up[l] == "SJ") &&
+         i > 0 && is_setting(lower(t.form(i - 1)));
+}
+
+// "X, a Y": the second name says what the first is.
+def Sent.say_same(t: Sent, x: Int, y: Int, inout out: List<Read>) {
+  if (t.is_opener(x)) {
+    return;
+  }
+  let p = Pred(["be"], ["MX"], [], false, false, []);
+  t.say(t.name(x), match (t.is_general(x, -1, y)) { true => p, false => p.of_these(), }, t.name(y), false, inout out);
+}
+
+// A predicate that says of one thing or a few what they are, not of their kind: its links begin with their determiner's (D).
+def Pred.of_these(p: Pred) -> Pred {
+  var q = p;
+  q.path = list.concat(["D"], p.path);
+  return q;
+}
+
 // The words of a list a word joins ("and", "or", a comma): the top of the list it is in.
 def Sent.is_top(t: Sent, i: Int) -> Bool {
   var joins = false;
@@ -864,14 +948,28 @@ def Sent.is_particle(t: Sent, i: Int) -> Bool {
   return false;
 }
 
-// Whether a word has a letter or a digit: a name does.
+// Whether a word has a letter or a digit, of any script: a name does, and "....", "…" and "°" are none.
 def has_letter(w: String) -> Bool {
-  for b in bytes(w) {
-    if (b >= u8(128) || is_letter(b) || (b >= u8(48) && b <= u8(57))) {
+  let bs = bytes(w);
+  var i = 0;
+  while (i < len(bs)) {
+    let b = int(bs[i]);
+    if (b == 0xC2) {
+      i += 2;   // U+0080 to U+00BF: signs
+    } else if (b == 0xE2 && i + 1 < len(bs) && (int(bs[i + 1]) == 0x80 || int(bs[i + 1]) == 0x81)) {
+      i += 3;   // U+2000 to U+207F: dashes, quotation marks, dots
+    } else if (b >= 128 || is_letter(bs[i]) || is_digit(bs[i])) {
       return true;
+    } else {
+      i += 1;
     }
   }
   return false;
+}
+
+// Whether one end of a fact names or says something.
+def says_something(e: End) -> Bool {
+  return match (e) { Name(n, _) => has_letter(n), Nothing => false, _ => true, };
 }
 
 // A name as the reader gives it: a proper name as written, one individual; a noun by its base form with its parts in lower
@@ -1279,17 +1377,9 @@ def Sent.participles(t: Sent, w: Int, p: Pred, deep: Int) -> List<Pred> {
 
 // A fact kept, once: said by every kept linkage, between two different things, the first of them a name.
 def Sent.say(t: Sent, x: End, p: Pred, o: End, denied: Bool, inout out: List<Read>) {
-  match (x) {
-    Name(_, _) => {}
-    _ => {
-      return;
-    }
-  }
-  match (o) {
-    Nothing => {
-      return;
-    }
-    _ => {}
+  let named = match (x) { Name(_, _) => true, _ => false, };
+  if (!named || !says_something(x) || !says_something(o)) {
+    return;
   }
   let k = Kind(join(p.path, " "), join(p.words, " "));
   // "http://" is no verb
@@ -1377,7 +1467,8 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
       let all = match (t.is_sorts(w)) { true => t.items(y), false => t.places(y), };
       for z in all {
         for x in xs {
-          t.say(t.name(x), r, t.end_of(z), t.denied(z), inout out);
+          let some = r.words == ["such as"] && !t.is_sort_of(z, x);
+          t.say(t.name(x), match (some) { true => r.of_these(), false => r, }, t.end_of(z), t.denied(z), inout out);
         }
       }
     }
@@ -1449,7 +1540,8 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
           let part = t.part_of(z);
           let r = match (be && part != "") { true => q.and_word(part).and_word("of"), false => q, };
           for x in xs {
-            t.say(t.name(x), r, t.end_of(z), t.denied(z), inout out);
+            let some = be && part == "" && len(p.words) == 1 && (p.path[0] == "B" || !t.is_general(x, n, z));
+            t.say(t.name(x), match (some) { true => r.of_these(), false => r, }, t.end_of(z), t.denied(z), inout out);
           }
           if (be && part == "") {
             t.holds(xs, z, q, deep, inout out);
@@ -1944,16 +2036,18 @@ def Sent.found(t: Sent) -> List<Read> {
     }
     let twice = t.named_twice(v);
     if (len(twice) > 0) {
-      t.say(t.name(twice[0]), Pred(["be"], ["MX"], [], false, false, []), t.name(twice[1]), false, inout out);
+      t.say_same(twice[0], twice[1], inout out);
     }
     // "copper, zinc and other minerals": each of the list is one of the last
     if (t.is_top(v)) {
       let all = t.items(v);
       for y in all {
-        if (t.has_other(y)) {
+        // "other vitamins and minerals", "one and then the other building" and "but not other races" say no such thing
+        if (t.has_other(y) && y == last_of(all) && (t.is_plural(y) || !t.has_the(y)) && !t.denied(y)) {
           for x in all {
             if (x != y) {
-              t.say(t.name(x), Pred(["be"], ["SJ"], [], false, false, []), t.name(y), false, inout out);
+              let p = Pred(["be"], ["SJ"], [], false, false, []);
+              t.say(t.name(x), match (t.is_sort_of(x, y)) { true => p, false => p.of_these(), }, t.name(y), false, inout out);
             }
           }
         }
@@ -2092,9 +2186,9 @@ def Sent.found(t: Sent) -> List<Read> {
                 continue;
               }
               if ((t.can[x] & NOUN) != 0 && (t.can[y] & NOUN) == 0) {
-                t.say(t.name(y), Pred(["be"], ["MX"], [], false, false, []), t.name(x), false, inout out);
+                t.say_same(y, x, inout out);
               } else {
-                t.say(t.name(x), Pred(["be"], ["MX"], [], false, false, []), t.name(y), false, inout out);
+                t.say_same(x, y, inout out);
               }
             }
           }
@@ -2204,6 +2298,17 @@ def Sent.opens(t: Sent, i: Int) -> Bool {
     }
   }
   return false;
+}
+
+// The word of a list that stands last in the sentence.
+def last_of(xs: List<Int>) -> Int {
+  var last = -1;
+  for x in xs {
+    if (x > last) {
+      last = x;
+    }
+  }
+  return last;
 }
 
 // Whether a name is told apart from others ("and other minerals").
@@ -2943,7 +3048,8 @@ def read_facts(reader: LinkReader, text: String) -> Result<List<Read>, String> {
     for e in names_of(x) {
       let b = one_named(e, names);
       if (a != Nothing && a != b) {
-        let be = Kind("MX", "be");
+        // a thing's sorts, its other name or a word on it, not what it is: "the area (grass, flowers)"
+        let be = Kind(match (is_kind(a)) { true => "D MX", false => "MX", }, "be");
         let at = u32(sentences[i].start);
         if (is_kind(a) && !is_kind(b)) {
           out.append(Read(b, be, a, false, false, at));

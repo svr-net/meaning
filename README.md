@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.8.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.9.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -32,9 +32,11 @@ and carries its report.
    written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
    Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
-   list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not", "no
-   longer", "by no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold. A number can be the object ("Homer died in 1910"), or a figure ("the population of Paris is
-   2,100,000").
+   list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not", "no longer", "by
+   no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold. What is
+   said of one thing or a few and not of their whole kind ("the event was a success", "values such as life in a town")
+   begins with the link of their determiner, `D`: it is a fact like any other, and says nothing of every event. A number can
+   be the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
@@ -51,8 +53,10 @@ and carries its report.
    it. Files that releases before 4.6 held to a size (`--ratio N`) may store the 2^g-byte window a sentence starts in (its
    grain g, at most 12: 4 KiB); they are read, and written again with that grain.
 5. **Run.** Running a program places its names in a Conforma space of nested spheres
-   (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds: stated by the grammar's
-   copula and apposition ("a poodle is a dog", "Rex, a poodle"). No other kind of fact places a name or makes its object
+   (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds. What is stated of
+   a whole kind places it ("a poodle is a dog", "Rex, a poodle", "crops such as barley", "barley and other crops"), and so does
+   its own name: a "smoke detector" is a detector, where no fact denies it. What is said of one thing or a few of a kind
+   (`D`) places nothing. No other kind of fact places a name or makes its object
    follow up: which kinds do (as "be located in" holds of what holds a place) is to be found from the facts, not listed by
    the engine; until then such a fact is stated, asked and walked by `path`, and places nothing. The tree lies in a world
    sphere on its own axis; whatever holds something is one
@@ -151,11 +155,15 @@ poodle (kind)
   stated
     poodle be dog	0289e1ca65ff:235
   follows
-    poodle be mammal
-    poodle be animal
-    poodle be pet
-  is         dog, mammal, animal, pet
+    poodle be mammal, by way of dog
+    poodle be pet, by way of dog
+    poodle be animal, by way of dog, mammal
+  is         dog
 ```
+
+`is` and `holds` give what a fact or a name says; `follows` gives what those say in turn, each with the names it goes by way
+of. The two are kept apart because a word can mean one thing in one text and another in the next ("a cell is a phone", "a cell
+is a unit of life"): a chain that goes by way of such a word makes a wrong turn there, and the way shows where.
 
 ## The page
 

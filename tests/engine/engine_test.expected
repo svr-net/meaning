@@ -57,6 +57,11 @@ ok reader: up to "it", which names nothing; what was done to a noun stays with i
 ok reader: "using" says how something is done
 ok reader: what stands between two dashes is a level of its own
 ok reader: an item of a list is a sentence of its own
+ok reader: what is said of a kind says it of all of that kind
+ok reader: what is said of one thing or a few does not say it of their kind
+ok reader: a sort is of its kind where all of it is meant
+ok reader: a name has a letter or a digit
+ok reader: "other" before the first of a list says nothing of the rest
 ok reader: a fact is placed at its sentence
 ok facts read
 ok the kinds are the grammar's
@@ -118,7 +123,16 @@ ok caps: a name with two holders lies in their lens
 ok caps: holders that share a name cross
 ok caps: concepts that cross
 ok caps: below a cycle, what is on it does not follow
+ok names: the kinds a name says it is
+ok caps: a kind lies in the kind its name says it is
+ok caps: but where the text denies it
+ok caps: on a cycle a name outweighs what is stated
+ok caps: what is said of one of a kind places no kind
+ok caps: a sort lies in what has it
+ok caps: nothing lies in one individual
 ok ask: what a poodle is follows
+ok ask: what follows says by way of what, apart from what is said
+ok ask: what is named as one lies in it
 ok findings: figures differ
 ok findings: denied, yet follows
 ok findings: cycle
