@@ -269,17 +269,18 @@ def Run.said(r: Run, p: Program, edges: List<List<String>>) -> List<Said> with a
   return out;
 }
 
-// What a fact says is done, by whom and to whom or what, and whether it is denied: two facts that say one doing give the same.
+// What a fact says is done, by whom and to whom or what, and whether it is denied: two facts that say one doing give the same, but
+// for one a noun says ("producer of oil"), which stays apart from what the verb says.
 def Run.done(r: Run, s: Said) -> String {
   let g = s.fact;
-  let turned = r.wordings[edge_label(g)].doing.turned;
+  let w = r.wordings[r.edge(g)[1]];
   let who = "n" + str(g.s);
   let whom = value_entry(g.o);
   let both = match (g.o) {
-    Ent(o) => match (turned) { true => whom + "\t" + who, false => who + "\t" + whom, },
+    Ent(o) => match (w.doing.turned) { true => whom + "\t" + who, false => who + "\t" + whom, },
     _ => who + "\t" + whom,
   };
-  return s.doing + "\t" + both + match (g.neg) { true => "\tnot", false => "", };
+  return s.doing + "\t" + w.noun + "\t" + both + match (g.neg) { true => "\tnot", false => "", };
 }
 
 // One doing, as the facts that say it word it: each wording, and where the text says it so.
@@ -416,13 +417,18 @@ def ask_text(p: Program, c: Compiled, name: String, limit: Int) -> Result<String
         out += "  holds      " + p.names_str(held) + "\n";
       }
     }
-    // the word it is made of, and that of that word; then the words made of it
+    // the word it is made of, and that of that word, with the other words made of the first; then the words made of it
     run.put_made(p, c, [id]);
     let of = run.made_from(p, c, id);
     if (of != "") {
       out += "  made of    " + of + "\n";
+      let family = run.made_out_of(p, c, c.made[id], id);
+      if (len(family) > 0) {
+        out += "  family     " + p.names_str(slice(family, 0, min(limit, len(family)))) + "\n";
+      }
     }
-    let others = run.made_out_of(p, c, id);
+    let itself = Made(match (p.names[id].kind) { true => "n", false => "", }, p.names[id].name, "");
+    let others = run.made_out_of(p, c, itself, id);
     if (len(others) > 0) {
       out += "  makes      " + p.names_str(slice(others, 0, min(limit, len(others)))) + "\n";
     }
@@ -470,18 +476,20 @@ def Run.stem_said(r: Run, p: Program, c: Compiled, entry: String) -> String {
   };
 }
 
-// The words a suffix makes of a noun: "leadership" of "leader". What else ends in them ("student leadership") lies in them.
-def Run.made_out_of(inout r: Run, p: Program, c: Compiled, id: Int) -> List<Int> with actor_io {
-  let key = "n " + p.names[id].name;
-  if (!p.names[id].kind || !has(c.makes, key)) {
+// The words suffixes make of a stem, but for the name `but`: "producer" beside "production", "leadership" of "leader". What else ends
+// in them ("student leadership") lies in them.
+def Run.made_out_of(inout r: Run, p: Program, c: Compiled, m: Made, but: Int) -> List<Int> with actor_io {
+  let key = m.key();
+  if (!has(c.makes, key)) {
     return [];
   }
   r.put_made(p, c, keep(c.makes[key], fn(n: Int) => !contains_text(p.names[n].name, " ")));
+  let stem = match (m.of) { "n" => r.entry(p.ids[Named(m.stem, true)]), _ => key, };
   var out: List<Int> = [];
-  for m in edges_within(Meaning, "", MADE_BY, r.entry(id)) {
-    match (r.ends[m[0]]) {
+  for e in edges_within(Meaning, "", MADE_BY, stem) {
+    match (r.ends[e[0]]) {
       Ent(n) => {
-        if (m[2] == r.entry(id)) {
+        if (e[2] == stem && n != but && !contains_text(p.names[n].name, " ")) {
           out.append(n);
         }
       }
@@ -572,7 +580,13 @@ def Run.end_entries(r: Run, e: Asked) -> List<String> with actor_io {
 // "cause", "causes" and "is caused by" or "caused by"; "is born in" and "born in".
 struct AskedKind {
   words: List<String>,
+  stems: List<String>,   // the stems asked for whole, whatever else their doings say: "be toxic" asks for "be toxic to" too
   turned: Bool,          // said from the side of what it is done to
+}
+
+// Whether a doing is one asked for, said of all of a kind or of one thing or a few ("D" before its words).
+def AskedKind.asks(k: AskedKind, d: Doing) -> Bool {
+  return contains(k.stems, d.stem) || contains(k.words, d.words) || (starts_with(d.words, "D ") && contains(k.words, slice(d.words, 2, len(d.words))));
 }
 
 def asked_kind(words: String) -> AskedKind {
@@ -585,13 +599,16 @@ def asked_kind(words: String) -> AskedKind {
   if (!is_be && len(w) > 1) {
     forms.append(concat(["be"], w));
   }
-  var out = AskedKind([], false);
+  var out = AskedKind([], [], false);
   for form in forms {
     var f = form;
     for v in asked_verbs(form[0]) {
       f[0] = v;
       let d = Kind("", join(f, " ")).doing();
       out.words.append(d.words);
+      if (starts_with(d.stem, "a ") && len(f) == 2) {
+        out.stems.append(d.stem);
+      }
       out.turned = out.turned || d.turned;
     }
   }
@@ -599,22 +616,41 @@ def asked_kind(words: String) -> AskedKind {
 }
 
 // The facts that say a doing between two ends, "?" standing for any: "find ? causes cholera", "find Marie Curie ? Poland",
-// "find ? "be born in" 1800..1900". Read off the space from whichever of the three narrows it most (`edges_within`): from who
-// does it, from the doing, or from whom it is done to, each standing for what lies in it as well. What the text states of the
-// names asked for comes first; then what it states of what lies in them, which follows of them, with the way; then what it denies.
+// "find ? "be born in" 1800..1900", "find ? is toxic". Read off the space from whichever of the three narrows it most
+// (`edges_within`): from who does it, from the doing, or from whom it is done to, each standing for what lies in it as well. What the
+// text states of the names asked for comes first; then what it states of what lies in them, which follows of them, with the way; then
+// what it denies; then what it says by a noun made of the verb or the adjective, with what that is made of.
 def found_text(p: Program, c: Compiled, subject: String, kind: String, object: String, limit: Int) -> Result<String, String> with actor_io {
   let any_doing = trim(kind) == "?" || trim(kind) == "";
-  let asked = asked_kind(match (any_doing) { true => "?", false => kind, });
-  // "is toxic": an adjective is no name, but nouns are made of it
-  let quality = match (contains(asked.words, verb_mark("be", false))) { true => "a " + lower(trim(object)), false => "", };
-  if (has(c.makes, quality) && len(p.find(object)) == 0) {
-    return found_so(p, c, quality, try asked_end(p, subject), limit);
+  var asked = asked_kind(match (any_doing) { true => "?", false => kind, });
+  // "is toxic": an adjective is no name, but a stem; one that is a name too is asked for both ways
+  let quality = match (contains(asked.words, verb_mark("be", false)) && len(split(trim(object), " ")) == 1) {
+    true => "a " + lower(trim(object)),
+    false => "",
+  };
+  let is_stem = quality != "" && (has(c.makes, quality) || any(c.doings, fn(d: Doing) => d.stem == quality));
+  if (is_stem && len(p.find(object)) == 0) {
+    asked = AskedKind([], [quality], false);
+    return found(p, c, asked, false, try asked_end(p, subject), Asked(true, [], 0.0, 0.0), limit);
   }
   let a = try asked_end(p, match (asked.turned) { true => object, false => subject, });
   let b = try asked_end(p, match (asked.turned) { true => subject, false => object, });
   if (a.any && b.any && any_doing) {
     return Err("find SUBJECT KIND OBJECT, \"?\" for one or two of them");
   }
+  let out = try found(p, c, asked, any_doing, a, b, limit);
+  if (is_stem) {
+    let so = try found(p, c, AskedKind([], [quality], false), false, a, Asked(true, [], 0.0, 0.0), limit);
+    if (so != NOTHING_SAYS) {
+      return Ok(match (out == NOTHING_SAYS) { true => so, false => out + so, });
+    }
+  }
+  return Ok(out);
+}
+
+const NOTHING_SAYS = "nothing says so\n";
+
+def found(p: Program, c: Compiled, asked: AskedKind, any_doing: Bool, a: Asked, b: Asked, limit: Int) -> Result<String, String> with actor_io {
   let seeds = concat(a.names, b.names);
   var run = Run.of(c.schema, []);
   if (len(seeds) > 0) {
@@ -629,12 +665,14 @@ def found_text(p: Program, c: Compiled, subject: String, kind: String, object: S
   for n in run.lying_in(b.names) {
     ends_b[n] = true;
   }
-  // "D" before a doing's words: said of one thing or a few, not of all of a kind
-  let said = fn(d: String) => any_doing || contains(asked.words, d) || (starts_with(d, "D ") && contains(asked.words, slice(d, 2, len(d))));
+  let asks = fn(d: Doing) => any_doing || asked.asks(d);
   var facts: List<Gate> = [];
   let among = match (len(seeds) > 0) {
     true => c.naming(keys(match (len(a.names) > 0 && (len(b.names) == 0 || len(ends_a) <= len(ends_b))) { true => ends_a, false => ends_b, })),
-    false => match (any_doing) { true => c.facts, false => c.saying(said), },
+    false => match (any_doing) {
+      true => c.facts,
+      false => c.saying(p, asks, concat(asked.stems, collect(asked.words, fn(d: String) => "v " + d))),
+    },
   };
   for g in among {
     let o = match (g.o) { Ent(k) => k, _ => -1, };
@@ -645,37 +683,50 @@ def found_text(p: Program, c: Compiled, subject: String, kind: String, object: S
     }
   }
   run.put(p, c, facts);
-  // the doings asked for, among those put in: each a sphere of its wordings, or its only wording
-  var tags: List<String> = [];
-  if (any_doing) {
-    tags = [""];
-  } else {
-    for d in keys(run.doings) {
-      if (said(slice(d, 2, len(d)))) {
-        tags.append(run.doings[d]);
-      }
+  // what is asked for, among what was put in: a stem's sphere, which holds all that is said by it, or a doing's, or its only wording
+  // when it has one; and the wordings by a noun whose own words are asked for ("find production of ?"), which lie with the noun's stem
+  var tags: Map<String, Bool> = map();
+  var by_noun: Map<String, Bool> = map();   // and whether the noun stands for whom or what it is done to
+  for stem in asked.stems {
+    if (has(run.stems, stem)) {
+      tags[stem] = true;
     }
   }
-  var edges: Map<List<String>, Bool> = map();
+  for label in keys(run.wordings) {
+    let w = run.wordings[label];
+    if (any_doing) {
+      tags[""] = true;
+    } else if (asked.asks(w.doing) && !contains(asked.stems, w.doing.stem)) {
+      tags[run.doings[doing_entry(w.doing)]] = true;
+    }
+    if (w.noun != "" && asks(c.doings[w.rel])) {
+      by_noun[label] = w.doing.turned;
+    }
+  }
+  let froms = run.end_entries(a);
   let tos = run.end_entries(b);
-  for from in run.end_entries(a) {
-    for to in tos {
-      for tag in tags {
-        for e in edges_within(Meaning, from, tag, to) {
-          edges[e] = true;
-        }
-      }
+  var plain: List<List<String>> = [];   // the facts whose own words are asked for, and those a noun says otherwise
+  var nouns: List<List<String>> = [];
+  for e in edges_between(froms, keys(tags), tos) {
+    let w = run.wordings[e[1]];
+    if (w.noun == "" || (any_doing && !w.doing.turned)) {
+      plain.append(e);
+    } else if (!w.neg) {
+      nouns.append(e);
     }
   }
+  if (!any_doing) {
+    plain = concat(plain, edges_between(froms, keep(keys(by_noun), fn(l: String) => !by_noun[l]), tos));
+  }
+  plain = concat(plain, edges_between(tos, keep(keys(by_noun), fn(l: String) => by_noun[l]), froms));
   var stated: List<Said> = [];
   var below: List<Said> = [];
   var denied: List<Said> = [];
-  let is_it = fn(e: Asked, entry: String) => e.any || e.is_stretch() || any(e.names, fn(n: Int) => run.entry(n) == entry);
-  for f in run.said(p, keys(edges)) {
-    let e = run.edge(f.fact);
+  for f in run.said(p, plain) {
+    let e = run.ends_said(f.fact);
     if (f.fact.neg) {
       denied.append(f);
-    } else if (is_it(a, e[0]) && is_it(b, e[2])) {
+    } else if (run.is_end(a, e[0]) && run.is_end(b, e[1])) {
       stated.append(f);
     } else {
       below.append(f);
@@ -691,96 +742,56 @@ def found_text(p: Program, c: Compiled, subject: String, kind: String, object: S
   if (len(denied) > 0) {
     out += "  denied\n" + run.told(p, denied, limit);
   }
-  if (has(c.makes, quality) && !a.is_stretch()) {
-    let by_noun = run.found_by_noun(p, c, [quality], a, true, ends_a, limit);
-    out += by_noun;
-  } else if (!any_doing && !a.is_stretch() && !b.is_stretch() && a.any != b.any) {
-    let by_noun = run.found_by_noun(p, c, collect(asked.words, fn(d: String) => "v " + d), match (a.any) { true => b, false => a, }, a.any, match (a.any) { true => ends_b, false => ends_a, }, limit);
-    out += by_noun;
+  if (len(nouns) > 0) {
+    out += match (any_doing) { true => "  by a noun made of a verb or an adjective\n", false => "  by a noun made of it\n", } + run.told_by_noun(p, c, run.said(p, nouns), a, b, limit);
   }
   run.clear();
-  return Ok(match (out == "") { true => "nothing says so\n", false => out, });
+  return Ok(match (out == "") { true => NOTHING_SAYS, false => out, });
 }
 
-// What is so, of "mercury is toxic" and "? is toxic", where the adjective is no name of the program.
-def found_so(p: Program, c: Compiled, quality: String, a: Asked, limit: Int) -> Result<String, String> with actor_io {
-  if (a.is_stretch()) {
-    return Err("a figure is not said to be of a sort: give a name, or \"?\"");
-  }
-  var run = Run.of(c.schema, []);
-  if (!a.any) {
-    run = expand_for(p, c, a.names);
-  }
-  var ends: Map<Int, Bool> = map();
-  for n in run.lying_in(a.names) {
-    ends[n] = true;
-  }
-  let out = run.found_by_noun(p, c, [quality], a, true, ends, limit);
-  run.clear();
-  return Ok(match (out == "") { true => "nothing says so\n", false => out, });
-}
-
-// What the text says by a noun made of the verb asked for: "production of oil" of "? produces oil", "production by farmers" and
-// "the farmers' production" of "farmers produce ?" (`done_to`: the end asked for is what it is done to); or by one made of the
-// adjective: "toxicity of mercury" of "mercury is toxic". The nouns are read off the space, by the edges that say what they are
-// made of (`stems`: Made.key); then the facts that join them to the end `e` or to what lies in it.
-def Run.found_by_noun(inout r: Run, p: Program, c: Compiled, stems: List<String>, e: Asked, done_to: Bool, ends: Map<Int, Bool>, limit: Int) -> String
-    with actor_io {
-  let known = keep(stems, fn(d: String) => has(c.makes, d));
-  var facts: List<Gate> = [];
-  for stem in known {
-    for g in c.naming(c.makes[stem]) {
-      match (g.o) {
-        Ent(o) => {
-          if (!g.neg && (e.any || has(ends, o)) &&
-              match (get(c.made, g.s)) {
-                Some(m) => m.key() == stem && contains(m.joins(head_word(p.names[g.s].name), done_to), p.kinds[g.rel].words),
-                None => false,
-              }) {
-            facts.append(g);
-          }
-        }
-        _ => {}
-      }
-    }
-  }
-  if (len(facts) == 0) {
-    return "";
-  }
-  r.put(p, c, facts);
-  r.put_made(p, c, collect(facts, fn(g: Gate) => g.s));
-  var nouns: Map<String, Bool> = map();
-  for stem in known {
-    for m in edges_within(Meaning, "", MADE_BY, stem) {
-      nouns[m[0]] = true;
-    }
-  }
-  var tags: List<String> = [];
-  for g in facts {
-    let tag = r.doings[doing_entry(c.doings[g.rel])];
-    if (!contains(tags, tag)) {
-      tags.append(tag);
-    }
-  }
-  var edges: Map<List<String>, Bool> = map();
-  for to in r.end_entries(e) {
-    for tag in tags {
-      for found in edges_within(Meaning, "", tag, to) {
-        if (has(nouns, found[0])) {
-          edges[found] = true;
+// The edges between what lies in any of some entries and what lies in any of others, by any of some tags, each once.
+def edges_between(froms: List<String>, tags: List<String>, tos: List<String>) -> List<List<String>> with actor_io {
+  var out: Map<List<String>, Bool> = map();
+  for from in froms {
+    for to in tos {
+      for tag in tags {
+        for e in edges_within(Meaning, from, tag, to) {
+          out[e] = true;
         }
       }
     }
   }
-  // of the end itself first, then of what lies in it
-  let itself = collect(e.names, fn(n: Int) => r.entry(n));
-  let said = r.said(p, keys(edges));
-  let all = concat(keep(said, fn(f: Said) => contains(itself, r.edge(f.fact)[2])), keep(said, fn(f: Said) => !contains(itself, r.edge(f.fact)[2])));
-  var out = "  by a noun made of it\n";
+  return keys(out);
+}
+
+// The ends of a fact as its own words have them: "production by farmers" goes from the production to the farmers, though its edge,
+// which has the noun for what the farmers do, goes the other way.
+def Run.ends_said(r: Run, g: Gate) -> List<String> {
+  let e = r.edge(g);
+  let w = r.wordings[e[1]];
+  return match (w.noun != "" && w.doing.turned) { true => [e[2], e[0]], false => [e[0], e[2]], };
+}
+
+// Whether an entry is an end asked for itself, not only something that lies in it.
+def Run.is_end(r: Run, e: Asked, entry: String) -> Bool {
+  return e.any || e.is_stretch() || any(e.names, fn(n: Int) => r.entry(n) == entry);
+}
+
+// Facts said by a noun a suffix makes of the word asked for, those of the ends themselves first, each with what the noun is made of
+// and how what it is of lies in the end asked for: "toxicity of mercury", "toxicity = toxic + -ity", "mercury be metal".
+def Run.told_by_noun(r: Run, p: Program, c: Compiled, facts: List<Said>, a: Asked, b: Asked, limit: Int) -> String {
+  let itself = fn(f: Said) -> Bool {
+    let e = r.edge(f.fact);
+    return r.is_end(a, e[0]) && r.is_end(b, e[2]);
+  };
+  let all = concat(keep(facts, itself), keep(facts, fn(f: Said) => !itself(f)));
+  var out = "";
   for f in slice(all, 0, min(limit, len(all))) {
     let line = r.told(p, [f], 1);
-    out += slice(line, 0, len(line) - 1) + "\t" + head_word(p.names[f.fact.s].name) + " = " + r.made_from(p, c, f.fact.s) +
-           r.way_in(p, r.edge(f.fact)[2], e) + "\n";
+    let e = r.edge(f.fact);
+    let w = r.wordings[e[1]];
+    out += slice(line, 0, len(line) - 1) + "\t" + w.noun + " = " + r.stem_said(p, c, w.doing.stem) + " + " + w.suffix +
+           r.way_in(p, e[0], a) + r.way_in(p, e[2], b) + "\n";
   }
   if (len(all) > limit) {
     out += "    ... " + str(len(all) - limit) + " more\n";
@@ -825,8 +836,8 @@ def Run.told_below(r: Run, p: Program, facts: List<Said>, a: Asked, b: Asked, li
   var out = "";
   for f in slice(facts, 0, min(limit, len(facts))) {
     let line = r.told(p, [f], 1);
-    let e = r.edge(f.fact);
-    out += slice(line, 0, len(line) - 1) + r.way_in(p, e[0], a) + r.way_in(p, e[2], b) + "\n";
+    let e = r.ends_said(f.fact);
+    out += slice(line, 0, len(line) - 1) + r.way_in(p, e[0], a) + r.way_in(p, e[1], b) + "\n";
   }
   if (len(facts) > limit) {
     out += "    ... " + str(len(facts) - limit) + " more\n";
@@ -1103,7 +1114,8 @@ def findings_of(p: Program, c: Compiled) -> List<String> with actor_io {
     run = expand_for(p, c, seeds);
   }
   run.put(p, c, picked);
-  // stated and denied: for each denial, the edges between the same two ends whose wordings lie in the same doing
+  // stated and denied: for each denial, the edges between the same two ends whose wordings lie in the same doing, by the same noun
+  // where one says it
   var follows: List<Said> = [];   // the denials nothing states the contrary of
   var denials: List<List<String>> = [];
   for g in denied {
@@ -1116,7 +1128,7 @@ def findings_of(p: Program, c: Compiled) -> List<String> with actor_io {
     var against: List<List<String>> = [];
     for other in edges_within(Meaning, e[0], f.doing, e[2]) {
       let w = run.wordings[other[1]];
-      if (other[0] == e[0] && other[2] == e[2] && !w.neg && !w.hedged) {
+      if (other[0] == e[0] && other[2] == e[2] && !w.neg && !w.hedged && w.noun == run.wordings[e[1]].noun) {
         against.append(other);
       }
     }
@@ -1273,14 +1285,14 @@ def named_spheres(p: Program, run: Run) -> List<Drawn> with actor_io {
   return out;
 }
 
-// The spheres of the kinds of link put in: their world, each verb, and each doing of several wordings, called by the plainest
+// The spheres of the kinds of link put in: their world, each stem, and each doing of several wordings, called by the plainest
 // words its facts have for it; and the wordings that lie in each directly.
 struct Links {
   spheres: List<Drawn>,
   words: Map<String, List<String>>,
 }
 
-def link_spheres(p: Program, run: Run) -> Links with actor_io {
+def link_spheres(p: Program, c: Compiled, run: Run) -> Links with actor_io {
   var out = Links([], map());
   if (grade(Meaning, LINKS) == 0) {
     return out;
@@ -1288,12 +1300,12 @@ def link_spheres(p: Program, run: Run) -> Links with actor_io {
   let world = "kind of link";
   let plainer = fn(a: String, b: String) => b == "" || len(a) < len(b) || (len(a) == len(b) && a < b);
   var called: Map<String, String> = map();
-  var doings: Map<String, String> = map();     // the verb of each doing that has a sphere
+  var doings: Map<String, String> = map();     // the stem of each doing that has a sphere
   for label in keys(run.wordings) {
     let w = run.wordings[label];
     let d = doing_entry(w.doing);
-    let v = verb_entry(w.doing);
-    let words = p.kinds[w.rel].words;
+    let v = w.doing.stem;
+    let words = match (w.noun != "" && !starts_with(p.kinds[w.rel].words, "be ")) { true => w.noun + " ", false => "", } + p.kinds[w.rel].words;
     var holder = v;
     if (run.doings[d] == d) {
       holder = d;
@@ -1310,7 +1322,10 @@ def link_spheres(p: Program, run: Run) -> Links with actor_io {
         }
       }
     }
-    let plain = [verb_said(words), words];
+    if (w.noun != "") {
+      continue;   // the stem and the doing have their own words
+    }
+    let plain = [match (starts_with(v, "a ")) { true => slice(v, 2, len(v)), false => verb_said(words), }, words];
     let whose = [v, d];
     for i in 0 .. 2 {
       if (plainer(plain[i], match (get(called, whose[i])) { Some(c) => c, None => "", })) {
@@ -1320,20 +1335,17 @@ def link_spheres(p: Program, run: Run) -> Links with actor_io {
   }
   out.spheres.append(Drawn(LINKS, world, "world", -1, -1, 0, []));
   var at: Map<String, Int> = map();
-  for v in keys(run.verbs) {
+  let label_of = fn(entry: String, stem: String) => match (get(called, entry)) { Some(l) => l, None => run.stem_said(p, c, stem), };
+  for v in keys(run.stems) {
     at[v] = len(out.spheres);
-    out.spheres.append(Drawn(v, world, called[v], -1, -1, 1, [0]));
+    out.spheres.append(Drawn(v, world, label_of(v, v), -1, -1, 1, [0]));
   }
   for d in keys(doings) {
-    out.spheres.append(Drawn(d, world, called[d], -1, -1, 2, [at[doings[d]]]));
+    out.spheres.append(Drawn(d, world, label_of(d, doings[d]), -1, -1, 2, [at[doings[d]]]));
   }
   if (grade(Meaning, MADE_BY) > 0) {
     out.spheres.append(Drawn(MADE_BY, world, "suffix", -1, -1, 1, [0]));
     out.words[MADE_BY] = suffixes();
-  }
-  if (grade(Meaning, QUALITIES) > 0) {
-    out.spheres.append(Drawn(QUALITIES, world, "quality", -1, -1, 1, [0]));
-    out.words[QUALITIES] = collect(keys(run.qualities), fn(q: String) => slice(q, 2, len(q)));
   }
   return out;
 }
@@ -1432,7 +1444,7 @@ def space_text(p: Program, c: Compiled, name: String, most: Int) -> Result<Strin
       asked.append(k);
     }
   }
-  let kinds = link_spheres(p, run);
+  let kinds = link_spheres(p, c, run);
   let share = min(len(kinds.spheres), max(most / 3, most - names_n));
   let chosen = concat(chosen_spheres(all, asked, most - share), chosen_spheres(kinds.spheres, [], share));
   for d in kinds.spheres {

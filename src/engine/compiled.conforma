@@ -8,6 +8,7 @@
 //   the doings       what each kind says is done (program.conforma, Kind.doing)
 //   the nouns made   the kinds a suffix makes of another word the program has: "production" and "crop production" of the verb
 //   of other words   "produce", "toxicity" of the adjective "toxic", "leadership" of the noun "leader" (english.conforma, made_of)
+//   the wordings     what a fact says is done, in the words of its kind or, by such a noun, of its stem (Compiled.wording)
 
 import "std:list";
 import "std:map";
@@ -95,6 +96,59 @@ struct Compiled {
   verbs: Map<String, String>,    // the verbs the facts are said by: each one's mark, and the verb as the text gives it
   made: Map<Int, Made>,          // the kinds made of one of them, of an adjective or of another kind
   makes: Map<String, List<Int>>, // and those of each (Made.key)
+  doers: Map<Int, Made>,         // the kinds of link that say by such a noun what their subject does: "be producer of"
+}
+
+// How a fact is worded: its kind, denied or not, said to be possible or not, and what that says is done, which is the kind's own
+// doing or, where a noun made of another word says it, what that word would say: "production of oil" and "be producer of" say
+// what "produce" does, "toxicity of" what "be toxic" does.
+struct Wording {
+  rel: Int,
+  neg: Bool,
+  hedged: Bool,
+  doing: Doing,
+  noun: String,      // that noun, "" when none says it
+  suffix: String,    // and its suffix
+}
+
+def Compiled.wording(c: Compiled, p: Program, g: Gate) -> Wording {
+  match (g.o) {
+    Ent(o) => {
+      if (o != g.s) {
+        match (get(c.made, g.s)) {
+          Some(m) => {
+            let word = p.kinds[g.rel].words;
+            if (m.of != "n" && len(word) == 2) {
+              let noun = head_word(p.names[g.s].name);
+              let end = m.joins(noun, word);
+              if (end != 0) {
+                return Wording(g.rel, g.neg, g.hedged, m.doing(end < 0), noun, m.suffix);
+              }
+            }
+          }
+          None => {}
+        }
+        match (get(c.doers, g.rel)) {
+          Some(m) => {
+            return Wording(g.rel, g.neg, g.hedged, m.doing(false), doer_said(p.kinds[g.rel]), m.suffix);
+          }
+          None => {}
+        }
+      }
+    }
+    _ => {}
+  }
+  return Wording(g.rel, g.neg, g.hedged, c.doings[g.rel], "", "");
+}
+
+// The noun a kind of link says who does it by: "producer" of "be producer of" and "may be producer of" ("" for any other kind).
+def doer_said(k: Kind) -> String {
+  if (!ends_with(k.words, "er of") && !ends_with(k.words, "or of")) {
+    return "";
+  }
+  let all = split(k.words, " ");
+  let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
+  return match (len(w) == 3 && w[0] == "be") { true => w[1], false => "", };
 }
 
 def compile_program(p: Program) -> Compiled {
@@ -140,20 +194,46 @@ def compile_program(p: Program) -> Compiled {
     let said = one.within(its);
     cycles.append(said.on_cycles(said.components(len(p.names))));
   }
-  let doings = par_collect(p.kinds, fn(k: Kind) => k.doing());
-  let verbs = verbs_of(p, doings);
-  let sorts = sorts_of(p);
-  let its = par_collect(p.names, fn(n: Named) => match (n.kind) {
-    true => made_of(head_word(n.name),
-                    fn(of: String, stem: String) => match (of) { "v" => has(verbs, stem), "a" => has(sorts, stem), _ => has(p.ids, Named(stem, true)), }),
-    false => Made("", "", ""),
+  // each kind of link read once: what it says is done, by which verb, and by which noun if it says it by one
+  let links = par_collect(p.kinds, fn(k: Kind) -> KindRead {
+    let doing = k.doing();
+    return KindRead(doing, verb_of(k, doing), doer_said(k));
   });
+  let doings = collect(links, fn(l: KindRead) => l.doing);
+  let said = collect(links, fn(l: KindRead) => l.noun);
+  let verbs = verbs_of(links);
+  // the nouns, each once however many names end in it, and what each is made of
+  let heads = par_collect(p.names, fn(n: Named) => match (n.kind) { true => head_word(n.name), false => "", });
+  var numbers: Map<String, Int> = map();
+  for nouns in [heads, said] {
+    for noun in nouns {
+      if (noun != "" && !has(numbers, noun)) {
+        numbers[noun] = len(numbers);
+      }
+    }
+  }
+  var asked: Map<String, Bool> = map();
+  for stems in par_collect(keys(numbers), fn(noun: String) => adjectives_of(noun)) {
+    for stem in stems {
+      asked[stem] = true;
+    }
+  }
+  let sorts = sorts_of(p, asked);
+  let its = par_collect(keys(numbers), fn(noun: String) => made_of(noun, fn(of: String, stem: String) => match (of) {
+    "v" => has(verbs, stem),
+    "a" => has(sorts, stem),
+    _ => has(p.ids, Named(stem, true)),
+  }));
   var made: Map<Int, Made> = map();
   var makes: Map<String, List<Int>> = map();
-  for n in 0 .. len(its) {
-    if (its[n].of != "") {
-      made[n] = its[n];
-      let key = its[n].key();
+  for n in 0 .. len(heads) {
+    if (heads[n] == "") {
+      continue;
+    }
+    let m = its[numbers[heads[n]]];
+    if (m.of != "") {
+      made[n] = m;
+      let key = m.key();
       if (has(makes, key)) {
         makes[key].append(n);
       } else {
@@ -161,51 +241,91 @@ def compile_program(p: Program) -> Compiled {
       }
     }
   }
+  var doers: Map<Int, Made> = map();
+  for k in 0 .. len(said) {
+    if (said[k] != "" && its[numbers[said[k]]].is_doer()) {
+      doers[k] = its[numbers[said[k]]];
+    }
+  }
   return Compiled(sc, trees, cycles, facts, Lists.by_two(subjects, objects, len(p.names)), Lists.by(kinds, len(p.kinds)), doings, verbs,
-                  made, makes);
+                  made, makes, doers);
 }
 
-// The words that say of what sort a thing is, as the program's names and kinds have them: "toxic" of "toxic waste" and of "be toxic
-// to". Nouns that narrow another are among them ("oil price"): which it is, the suffix says (made_of).
-def sorts_of(p: Program) -> Map<String, Bool> {
+// Those of the words `asked` that say of what sort a thing is, as the program's names and kinds have them: "toxic" of "toxic waste"
+// and of "be toxic to". Nouns that narrow another are among them ("oil price"): which it is, the suffix says (made_of).
+def sorts_of(p: Program, asked: Map<String, Bool>) -> Map<String, Bool> {
   var out: Map<String, Bool> = map();
-  for words in par_collect(p.names, fn(n: Named) => match (n.kind && contains_text(n.name, " ")) { true => split(n.name, " "), false => [], }) {
-    for i in 0 .. len(words) - 1 {
-      out[words[i]] = true;
+  for words in par_collect(p.names, fn(n: Named) => match (n.kind && contains_text(n.name, " ")) { true => before_last(n.name, asked), false => [], }) {
+    for w in words {
+      out[w] = true;
     }
   }
   for k in p.kinds {
-    let words = split(k.words, " ");
-    if (len(words) > 1 && words[0] == "be") {
-      out[words[1]] = true;
+    if (starts_with(k.words, "be ")) {
+      out[split(k.words, " ")[1]] = true;
     }
   }
   return out;
+}
+
+// The words of a name before its last that are among those asked for.
+def before_last(name: String, asked: Map<String, Bool>) -> List<String> {
+  let words = split(name, " ");
+  return keep(slice(words, 0, len(words) - 1), fn(w: String) => has(asked, w));
 }
 
 // The verbs facts are said by, each by its mark with the plainest word the text has for it, the verb itself before its participle
 // ("lead" before "led"): not a preposition that joins two names by itself ("a book about Rome"), nor "be" and "have", which say
 // nothing is done.
-def verbs_of(p: Program, doings: List<Doing>) -> Map<String, String> {
-  var out: Map<String, String> = map();
-  for k in 0 .. len(doings) {
-    let path = split(p.kinds[k].path, " ");
-    let said = verb_said(p.kinds[k].words);
-    if ((path[len(path) - 1] != "O" && !contains_text(doings[k].words, " ")) || has_no_passive(said)) {
+def verbs_of(links: List<KindRead>) -> Map<String, String> {
+  var best: Map<String, Verb> = map();
+  for l in links {
+    let v = l.verb;
+    if (v.mark == "") {
       continue;
     }
-    let v = doings[k].verb();
-    let itself = verb_mark(said, false) == v;
-    if (!has(out, v)) {
-      out[v] = said;
-    } else {
-      let had = verb_mark(out[v], false) == v;
-      if ((itself && !had) || (itself == had && (len(said) < len(out[v]) || (len(said) == len(out[v]) && said < out[v])))) {
-        out[v] = said;
+    match (get(best, v.mark)) {
+      None => {
+        best[v.mark] = v;
+      }
+      Some(had) => {
+        if ((v.itself && !had.itself) || (v.itself == had.itself && (len(v.said) < len(had.said) || (len(v.said) == len(had.said) && v.said < had.said)))) {
+          best[v.mark] = v;
+        }
       }
     }
   }
+  var out: Map<String, String> = map();
+  for mark in keys(best) {
+    out[mark] = best[mark].said;
+  }
   return out;
+}
+
+// A verb as one wording gives it: by its mark, the word the text has for it, and whether that is the verb itself, not its participle.
+struct Verb {
+  mark: String,
+  said: String,
+  itself: Bool,
+}
+
+// What a kind of link is read as.
+struct KindRead {
+  doing: Doing,
+  verb: Verb,      // whose mark is "" when it says none
+  noun: String,    // doer_said
+}
+
+def verb_of(k: Kind, doing: Doing) -> Verb {
+  if (!starts_with(doing.stem, "v ") || (!contains_text(doing.words, " ") && k.path != "O" && !ends_with(k.path, " O"))) {
+    return Verb("", "", false);
+  }
+  let said = verb_said(k.words);
+  if (has_no_passive(said)) {
+    return Verb("", "", false);
+  }
+  let mark = slice(doing.stem, 2, len(doing.stem));
+  return Verb(mark, said, verb_mark(said, false) == mark);
 }
 
 // The word a wording has its verb in, as the text wrote it: "located" of "be located in", "cause" of "can cause".
@@ -220,15 +340,27 @@ def Compiled.naming(c: Compiled, ids: List<Int>) -> List<Gate> {
   return collect(c.by_name.of(ids), fn(i: Int) => c.facts[i]);
 }
 
-// The facts whose kinds say one of the doings `said` picks, in the program's order.
-def Compiled.saying(c: Compiled, said: Fn(String) -> Bool) -> List<Gate> {
+// The facts that say one of the doings `said` picks, in the words of their kinds or by a noun made of one of `stems` (Made.key), in
+// the program's order.
+def Compiled.saying(c: Compiled, p: Program, said: Fn(Doing) -> Bool, stems: List<String>) -> List<Gate> {
   var ks: List<Int> = [];
   for k in 0 .. len(c.doings) {
-    if (said(c.doings[k].words)) {
+    if (said(c.doings[k]) || match (get(c.doers, k)) { Some(m) => said(m.doing(false)), None => false, }) {
       ks.append(k);
     }
   }
-  return collect(c.by_kind.of(ks), fn(i: Int) => c.facts[i]);
+  var nouns: List<Int> = [];
+  for stem in stems {
+    nouns = concat(nouns, match (get(c.makes, stem)) { Some(ns) => ns, None => [], });
+  }
+  var its = c.by_kind.of(ks);
+  for i in c.by_name.of(nouns) {
+    if (said(c.wording(p, c.facts[i]).doing)) {
+      its.append(i);
+    }
+  }
+  sort(inout its);
+  return collect(dedup(its), fn(i: Int) => c.facts[i]);
 }
 
 // The part of the trees a question about `seeds` needs: them, all that lies in them, and all that any of those lies in.

@@ -3,24 +3,25 @@
 //
 //   the names        in the worlds of the trees (expand.conforma): what holds something is a sphere, what holds nothing a point
 //                    in the spheres of what holds it, and a name of no tree a point between the worlds
-//   the kinds of     each verb a sphere, and in it a point for each wording of the facts ("cause", "be caused by", denied, said to
-//   link             be possible), tagged with the link types of the grammar it was read by; the wordings of one doing
-//                    (program.conforma, Kind.doing) lie in a sphere of the doing's own inside the verb's, once it has several
-//   the suffixes     a sphere among the verbs, and in it a point for each suffix that makes a noun of another
+//   the kinds of     each stem a sphere, the word that tells what is done ("produce") or what a thing is said to be ("toxic"), and
+//   link             in it a point for each wording of the facts: "produce", "be produced by", denied, said to be possible, and by
+//                    a noun a suffix makes of the stem, "production of", "be producer of", "toxicity of". A wording is tagged with the
+//                    link types of the grammar it was read by and with the noun's suffix; those of one doing (program.conforma,
+//                    Kind.doing) lie in a sphere of the doing's own inside the stem's, once it has several
+//   the suffixes     a sphere among the stems, and in it a point for each suffix that makes a noun of another
 //                    word ("-ion", "-ness", "-ship")
-//   the qualities    another, with a point for each adjective a noun is made of ("toxic")
 //   the figures      points along an arc, by size
 //   the dates        points along an arc, by day
-//   the facts        edges, each from who does it to whom it is done to, or to a figure or date, labelled with its wording's
-//                    entry
+//   the facts        edges, one each, from who does it, or is so, to whom it is done to, or to a figure or date, labelled with its
+//                    wording's entry; the noun stands for the end it leaves out: "production of oil" goes from the production to the
+//                    oil, "production by farmers" from the farmers to the production, "toxicity of mercury" from the mercury
 //   the nouns made   edges, each from the noun to what it is made of, labelled with the suffix's entry: "production" to the
-//   of other words   sphere of "produce" by "-ion", "toxicity" to the point of "toxic", "leadership" to the name "leader", so that
-//                    what is said by the noun is found from its stem. They say how a word is made and nothing of the world:
-//                    nothing follows from them
+//   of other words   sphere of "produce" by "-ion", "leadership" to the name "leader". They say how a word is made and nothing of
+//                    the world: nothing follows from them
 //
-// A fact is so found from who does it, from what is done, at the level of the wording, the doing or the verb, and from whom it is
-// done to, or from what any of these lies in (`edges_within`); a wording by a link type, by its tag; a date or a figure by a
-// sphere about a stretch of its arc.
+// A fact is so found from who does it, from what is done, at the level of the wording, the doing or the stem, and from whom it is
+// done to, or from what any of these lies in (`edges_within`), whether a verb, an adjective or a noun made of one says it; a wording by
+// a link type or a suffix, by its tag; a date or a figure by a sphere about a stretch of its arc.
 //
 // Where a kind of link lies comes from its words alone, and where a figure or a date lies from its size, so each has the same
 // place in every program. A question puts in the part of the program it names (Run.put), and `space` with no name all of it.
@@ -36,24 +37,15 @@ import "compiled.conforma";
 
 const LINKS = "links";                  // the world of the kinds of link: across the space from the first tree's
 const MADE_BY = "suffixes";             // the sphere of the suffixes, in the world of the kinds of link
-const QUALITIES = "qualities";          // and that of the adjectives nouns are made of
 const FIGURES = "figures";
 const DATES = "dates";
 const SMALL_WORLD: Float = 0.35;        // the radius of the last two: a quarter turn from the names and the kinds of link
 const ARC: Float = 0.3;                 // how far from its world's centre a figure or a date lies at most
-// The spheres of the kinds of link: so small beside how far apart their centres are drawn that no two meet (two verbs of a
-// million would by a chance of about 1 in 10^7, two doings of one verb by less), and each lies in the one it belongs to.
-const VERB_BALL: Float = 0.03;          // a verb's radius, 0.84 from the centre of its world
-const DOING_BALL: Float = 0.0006;       // a doing's, 0.021 from the centre of its verb's
+// The spheres of the kinds of link: so small beside how far apart their centres are drawn that no two meet (two stems of a
+// million would by a chance of about 1 in 10^7, two doings of one stem by less), and each lies in the one it belongs to.
+const STEM_BALL: Float = 0.03;          // a stem's radius, 0.84 from the centre of its world
+const DOING_BALL: Float = 0.0006;       // a doing's, 0.021 from the centre of its stem's
 const EDGE_BATCH = 65536;               // edges put in the space in one message
-
-// A wording of the program's facts: a kind of the program, denied or not, said to be possible or not, and the doing it says.
-struct Wording {
-  rel: Int,
-  neg: Bool,
-  hedged: Bool,
-  doing: Doing,
-}
 
 // What a run holds: the trees it placed, and what each entry of the space stands for.
 struct Run {
@@ -63,16 +55,16 @@ struct Run {
   ends: Map<String, Obj>,            // what an entry a fact ends at is: a name, a figure or a date
   wordings: Map<String, Wording>,    // the wordings put in, by their entries, which are the labels of the edges
   doings: Map<String, String>,       // the doings put in: a sphere's entry, or that of a doing's only wording
-  verbs: Map<String, Vec>,           // the verbs put in, and where each lies
+  stems: Map<String, Vec>,           // the stems put in, and where each lies
   facts: Map<Gate, Int>,             // the facts put in, numbered in that order
+  labels: List<String>,              // and by that number each one's wording
   loose: Map<Int, Bool>,             // the names that do not lie in the sphere of every name that holds them
   made: Map<Int, Bool>,              // the names put in with the word they are made of
-  qualities: Map<String, Bool>,      // the adjectives put in, by their entries
 }
 
 def Run.of(schema: Schema, trees: List<Geometry>) -> Run {
-  var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), verbs: map(), facts: map(),
-              loose: map(), made: map(), qualities: map());
+  var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), stems: map(), facts: map(),
+              labels: [], loose: map(), made: map());
   for t in 0 .. len(trees) {
     for n in keys(trees[t].of) {
       if (!has(r.entries, n)) {
@@ -268,26 +260,31 @@ def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
 // ---------------------------------------------------------------- the kinds of link
 
 // The entry of a wording, which labels the edges of the facts worded so: its kind's number, then `n` when it is denied and `h`
-// when it is only said to be possible.
-def edge_label(g: Gate) -> String {
-  return "w" + str(g.rel) + match (g.neg) { true => "n", false => "", } + match (g.hedged) { true => "h", false => "", };
+// when it is only said to be possible, then the noun that says it.
+def Wording.label(w: Wording) -> String {
+  return "w" + str(w.rel) + match (w.neg) { true => "n", false => "", } + match (w.hedged) { true => "h", false => "", } +
+         match (w.noun) { "" => "", _ => " " + w.noun, };
+}
+
+// The text that says where a wording lies in its doing: no number of the program, so that it is the same in every one.
+def Wording.text(w: Wording, k: Kind) -> String {
+  return k.path + "\t" + k.words + "\t" + match (w.neg) { true => "n", false => "", } + match (w.hedged) { true => "h", false => "", } + "\t" + w.noun;
 }
 
 // The wordings of facts put in: each a point near where its doing lies, in the sphere of the doing when that has several
-// wordings, else in the sphere of its verb.
-def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor_io {
+// wordings, else in the sphere of its stem; tagged with the link types it was read by, and with the suffix of the noun that says it.
+def Run.put_links(inout r: Run, p: Program, said: List<Wording>) with actor_io {
   var labels: List<String> = [];
   var of: Map<String, List<String>> = map();   // the new wordings of each doing
-  var verbs: List<String> = [];
-  for g in facts {
-    let label = edge_label(g);
+  var stems: List<String> = [];
+  for w in said {
+    let label = w.label();
     if (has(r.wordings, label)) {
       continue;
     }
-    let doing = c.doings[g.rel];
-    r.wordings[label] = Wording(g.rel, g.neg, g.hedged, doing);
+    r.wordings[label] = w;
     labels.append(label);
-    let d = doing_entry(doing);
+    let d = doing_entry(w.doing);
     match (get(of, d)) {
       Some(ls) => {
         of[d].append(label);
@@ -296,37 +293,37 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with
         of[d] = [label];
       }
     }
-    verbs.append(verb_entry(doing));
+    stems.append(w.doing.stem);
   }
-  r.put_verbs(verbs);
+  r.put_stems(stems);
   // the doings that have several wordings now
   var doings: List<String> = [];
   var doing_centres: List<Vec> = [];
-  var in_verbs: List<List<String>> = [];
+  var in_stems: List<List<String>> = [];
   var around: List<String> = [];      // those whose first wording is in the space already
   var around_centres: List<Vec> = [];
   for d in keys(of) {
-    let v = verb_entry(r.wordings[of[d][0]].doing);
+    let stem = r.wordings[of[d][0]].doing.stem;
     match (get(r.doings, d)) {
       None => {
         r.doings[d] = of[d][0];
         if (len(of[d]) > 1) {
           r.doings[d] = d;
           doings.append(d);
-          doing_centres.append(near(r.verbs[v], d, 0.7 * VERB_BALL));
-          in_verbs.append([v]);
+          doing_centres.append(near(r.stems[stem], d, 0.7 * STEM_BALL));
+          in_stems.append([stem]);
         }
       }
       Some(e) => {
         if (e != d) {
           r.doings[d] = d;
           around.append(d);
-          around_centres.append(near(r.verbs[v], d, 0.7 * VERB_BALL));
+          around_centres.append(near(r.stems[stem], d, 0.7 * STEM_BALL));
         }
       }
     }
   }
-  put_in(doings, doing_centres, DOING_BALL, in_verbs, []);
+  put_in(doings, doing_centres, DOING_BALL, in_stems, []);
   if (len(around) > 0) {
     insert_caps(Meaning, around, around_centres, collect(around, fn(d: String) => DOING_BALL));
   }
@@ -336,85 +333,78 @@ def Run.put_links(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with
   for label in labels {
     let w = r.wordings[label];
     let d = doing_entry(w.doing);
-    let v = verb_entry(w.doing);
     let k = p.kinds[w.rel];
-    let its_doing = near(r.verbs[v], d, 0.7 * VERB_BALL);
-    centres.append(near(its_doing, k.path + "\t" + k.words + "\t" + slice(label, 1, len(label)), 0.5 * DOING_BALL));
-    withins.append([match (r.doings[d] == d) { true => d, false => v, }]);
+    let its_doing = near(r.stems[w.doing.stem], d, 0.7 * STEM_BALL);
+    centres.append(near(its_doing, w.text(k), 0.5 * DOING_BALL));
+    withins.append([match (r.doings[d] == d) { true => d, false => w.doing.stem, }]);
     var its: List<String> = [];
     for link in split(k.path, " ") {
       if (link != "" && !contains(its, link)) {
         its.append(link);
       }
     }
+    if (w.suffix != "") {
+      its.append(w.suffix);
+    }
     tags.append(its);
   }
   put_in(labels, centres, 0.0, withins, tags);
 }
 
-// The spheres of verbs put in, by their entries.
-def Run.put_verbs(inout r: Run, all: List<String>) with actor_io {
+// The spheres of stems put in, by their entries.
+def Run.put_stems(inout r: Run, all: List<String>) with actor_io {
   if (grade(Meaning, LINKS) == 0) {
     insert_caps(Meaning, [LINKS], [axis(0, -1.0)], [WORLD_RADIUS]);
   }
-  var verbs: List<String> = [];
+  var stems: List<String> = [];
   var centres: List<Vec> = [];
-  for v in all {
-    if (!has(r.verbs, v)) {
-      r.verbs[v] = near(axis(0, -1.0), v, 0.7 * WORLD_RADIUS);
-      verbs.append(v);
-      centres.append(r.verbs[v]);
+  for s in all {
+    if (!has(r.stems, s)) {
+      r.stems[s] = near(axis(0, -1.0), s, 0.7 * WORLD_RADIUS);
+      stems.append(s);
+      centres.append(r.stems[s]);
     }
   }
-  put_in(verbs, centres, VERB_BALL, collect(verbs, fn(v: String) => [LINKS]), []);
+  put_in(stems, centres, STEM_BALL, collect(stems, fn(s: String) => [LINKS]), []);
 }
 
-// The names among `ids` that a suffix makes of another word put in, each with its edge to that word: the sphere of a verb, the
-// point of an adjective, or another name, which may be made of a third ("leadership" of "leader" of "lead").
+// The names among `ids` that a suffix makes of another word put in, each with its edge to that word: the sphere of a verb or of an
+// adjective, or another name, which may be made of a third ("leadership" of "leader" of "lead").
 def Run.put_made(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with actor_io {
-  var fresh = keep(ids, fn(n: Int) => has(c.made, n) && !has(r.made, n));
+  var fresh: List<Int> = [];
+  for n in ids {
+    if (has(c.made, n) && !has(r.made, n)) {
+      r.made[n] = true;
+      fresh.append(n);
+    }
+  }
   if (len(fresh) == 0) {
     return;
   }
   var names = fresh;
-  var verbs: List<String> = [];
-  var qualities: List<String> = [];
+  var stems: List<String> = [];
   var at = 0;
   while (at < len(fresh)) {
     let m = c.made[fresh[at]];
-    r.made[fresh[at]] = true;
     at += 1;
-    if (m.of == "v") {
-      verbs.append(m.key());
-    } else if (m.of == "a") {
-      if (!has(r.qualities, m.key())) {
-        r.qualities[m.key()] = true;
-        qualities.append(m.key());
-      }
-    } else {
-      let stem = p.ids[Named(m.stem, true)];
-      names.append(stem);
-      if (has(c.made, stem) && !has(r.made, stem)) {
-        r.made[stem] = true;
-        fresh.append(stem);
-      }
+    if (m.of != "n") {
+      stems.append(m.key());
+      continue;
+    }
+    let stem = p.ids[Named(m.stem, true)];
+    names.append(stem);
+    if (has(c.made, stem) && !has(r.made, stem)) {
+      r.made[stem] = true;
+      fresh.append(stem);
     }
   }
   r.put_names(p, names);
-  r.put_verbs(verbs);
+  r.put_stems(stems);
   if (grade(Meaning, MADE_BY) == 0) {
     let centre = near(axis(0, -1.0), MADE_BY, 0.7 * WORLD_RADIUS);
     let all = suffixes();
-    put_in([MADE_BY], [centre], VERB_BALL, [[LINKS]], []);
-    put_in(all, collect(all, fn(s: String) => near(centre, s, 0.7 * VERB_BALL)), 0.0, collect(all, fn(s: String) => [MADE_BY]), []);
-  }
-  if (len(qualities) > 0) {
-    let centre = near(axis(0, -1.0), QUALITIES, 0.7 * WORLD_RADIUS);
-    if (grade(Meaning, QUALITIES) == 0) {
-      put_in([QUALITIES], [centre], VERB_BALL, [[LINKS]], []);
-    }
-    put_in(qualities, collect(qualities, fn(q: String) => near(centre, q, 0.7 * VERB_BALL)), 0.0,
-           collect(qualities, fn(q: String) => [QUALITIES]), []);
+    put_in([MADE_BY], [centre], STEM_BALL, [[LINKS]], []);
+    put_in(all, collect(all, fn(s: String) => near(centre, s, 0.7 * STEM_BALL)), 0.0, collect(all, fn(s: String) => [MADE_BY]), []);
   }
   var froms: List<String> = [];
   var tos: List<String> = [];
@@ -428,13 +418,9 @@ def Run.put_made(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with act
   insert_edges(Meaning, froms, tos, labels);
 }
 
-// The entries of a doing's sphere and of its verb's.
+// The entry of a doing's sphere (that of its stem's is the stem itself).
 def doing_entry(d: Doing) -> String {
   return "d " + d.words;
-}
-
-def verb_entry(d: Doing) -> String {
-  return "v " + d.verb();
 }
 
 // Spheres of one radius, or points (0), put where they fit, BATCH at a time.
@@ -516,11 +502,15 @@ def Run.put_values(inout r: Run, facts: List<Gate>) with actor_io {
 def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor_io {
   var fresh: List<Gate> = [];
   var names: List<Int> = [];
+  var said: List<Wording> = [];
   for g in facts {
     if (has(r.facts, g)) {
       continue;
     }
+    let w = c.wording(p, g);
     r.facts[g] = len(r.facts);
+    r.labels.append(w.label());
+    said.append(w);
     fresh.append(g);
     names.append(g.s);
     match (g.o) {
@@ -531,7 +521,7 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor
     }
   }
   r.put_names(p, names);
-  r.put_links(p, c, fresh);
+  r.put_links(p, said);
   r.put_values(fresh);
   var froms: List<String> = [];
   var tos: List<String> = [];
@@ -558,7 +548,7 @@ def Run.put(inout r: Run, p: Program, c: Compiled, facts: List<Gate>) with actor
 
 // The edge that says a fact put in: the entry it comes from, its wording's, and the entry it goes to.
 def Run.edge(r: Run, g: Gate) -> List<String> {
-  let label = edge_label(g);
+  let label = r.labels[r.facts[g]];
   let from = r.entries[g.s];
   let turned = r.wordings[label].doing.turned;
   return match (g.o) {

@@ -261,8 +261,8 @@ def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io {
   let run_sorts = expand(sorts, of_sorts);
   let stem_of = fn(w: String) => join(collect(keep(edges_within(Meaning, run_sorts.entry(sorts.find(w)[0]), MADE_BY, ""),
                                                   fn(e: List<String>) => e[0] == run_sorts.entry(sorts.find(w)[0])), fn(e: List<String>) => e[1] + " " + e[2]), ", ");
-  check("made of an adjective or a noun: an edge to the adjective's point, or to the noun's own entry", stem_of("toxicity") == "-ity a toxic" &&
-        meets(Meaning, "a toxic", "inside") == [QUALITIES] && meets(Meaning, QUALITIES, "inside") == [LINKS] &&
+  check("made of an adjective or a noun: an edge to the adjective's sphere, or to the noun's own entry", stem_of("toxicity") == "-ity a toxic" &&
+        meets(Meaning, "a toxic", "inside") == [LINKS] &&
         stem_of("leadership") == "-ship " + run_sorts.entry(sorts.find("leader")[0]), stem_of("toxicity") + ", " + stem_of("leadership"));
   check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, 1, "leadership")) == 0 &&
         len(names_above(run_sorts, sorts, 1, "colonist")) == 0, "");
@@ -277,6 +277,69 @@ def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io {
         try found_text(sorts, of_sorts, "?", "is", "long", 20) == "nothing says so\n" &&
         try found_text(sorts, of_sorts, "patient", "is", "aware", 20) == "nothing says so\n" &&
         !is_ok(found_text(sorts, of_sorts, "?", "is", "green", 20)), "");
+  try check_one_stem(g);
+  return Ok();
+}
+
+// All that is said by one stem, by the verb or the adjective itself or by a noun made of it, in one sphere and found by one lookup.
+def check_one_stem(g: LinkReader) -> Result<Unit, String> with actor_io {
+  let text = "Brazil produces oil. Oil is produced by Norway. Bolivia is a producer of oil. The production of oil is high. The production by farmers is low. Norway is a country. Cobalt is toxic to children. The toxicity of mercury is known. Mercury is a metal. Zinc is more toxic than tin. Peru does not produce oil. Peru is a producer of oil.";
+  let p = program_of(try read_facts(g, text), text);
+  let c = compile_program(p);
+  let r = expand(p, c);
+  let id = fn(n: String) => p.find(n)[0];
+  let produce = Kind("S O", "produce").doing().stem;
+  var said: List<String> = [];
+  for e in edges_within(Meaning, "", produce, r.entry(id("oil"))) {
+    said.append(p.gate_str(r.fact(e)));
+  }
+  sort(inout said);
+  check("one stem: one lookup finds what the verb, its participle and its nouns say", said == ["Bolivia be producer of oil", "Brazil produce oil",
+        "Peru be producer of oil", "Peru not produce oil", "oil be produced by Norway", "producer of oil", "production of oil"], str(said));
+  let by_farmers = edges_within(Meaning, r.entry(id("farmer")), produce, "");
+  check("one stem: a noun stands for the end it leaves out", len(by_farmers) == 1 && by_farmers[0][2] == r.entry(id("production")) &&
+        p.gate_str(r.fact(by_farmers[0])) == "production by farmer", str(by_farmers));
+  let nouns = fn(suffix: String) -> List<String> {
+    var out: List<String> = [];
+    for label in keys(r.wordings) {
+      if (r.wordings[label].suffix == suffix) {
+        out.append(label);
+      }
+    }
+    sort(inout out);
+    return out;
+  };
+  var tagged = entries_tagged("-ion");
+  var by_doers = entries_tagged("-er");
+  sort(inout tagged);
+  sort(inout by_doers);
+  check("one stem: a wording by a noun is tagged with the noun's suffix", len(tagged) == 2 && tagged == nouns("-ion") &&
+        by_doers == nouns("-er") && len(by_doers) == 2 && len(nouns("-ity")) == 1, str(tagged) + " " + str(by_doers));
+  var stems: List<String> = [];
+  for e in under(Meaning, "a toxic") {
+    if (has(r.wordings, e.name)) {
+      stems.append(p.kinds[r.wordings[e.name].rel].words);
+    }
+  }
+  sort(inout stems);
+  check("one stem: \"be toxic to\" and \"toxicity of\" lie in the sphere of \"toxic\", \"be more toxic than\" does not", stems == ["be toxic to", "of"] &&
+        meets(Meaning, "a toxic", "inside") == [LINKS], str(stems));
+  r.clear();
+  let toxic = try found_text(p, c, "?", "is", "toxic", 20);
+  check("find: what is so, in the adjective's words and by its noun", starts_with(toxic, "  stated\n    cobalt be toxic to child\t") &&
+        contains_text(toxic, "\n  by a noun made of it\n    toxicity of mercury\t") && !contains_text(toxic, "tin") &&
+        try found_text(p, c, "?", "is toxic", "?", 20) == toxic, toxic);
+  let oil = try found_text(p, c, "?", "produces", "oil", 20);
+  check("find: \"is a producer of\" says who produces", contains_text(oil, "\n    Bolivia be producer of oil\t") &&
+        contains_text(oil, "\tproducer = produce + -er\n") && contains_text(oil, "  denied\n    Peru not produce oil\t"), oil);
+  let by_whom = try found_text(p, c, "production", "by", "?", 20);
+  let any_way = try found_text(p, c, "production", "?", "?", 20);
+  let family = try ask_text(p, c, "production", 20);
+  check("ask: the other words made of the same stem", contains_text(family, "\n  made of    produce + -ion\n  family     producer\n"), family);
+  check("find: what a noun says is found by its own words too", starts_with(by_whom, "  stated\n    production by farmer\t") &&
+        contains_text(any_way, "    production by farmer\t") && contains_text(any_way, "    production of oil\t") &&
+        !contains_text(any_way, "made of it"), by_whom + any_way);
+  check("findings: what a noun says opposes nothing the verb denies", !contains_text(findings_in(p, 20), "contradiction"), findings_in(p, 20));
   return Ok();
 }
 
@@ -351,9 +414,9 @@ def check_doings() -> Result<Unit, String> with actor_io {
   check("findings: stated one way and denied the other", contains_text(against, "contradiction\twound cause infection\t") &&
         contains_text(against, "\tinfection not be caused by wound\t"), against);
   let struck = try impact_text(voices, compile_program(voices), "earthquake", 1, 20);
-  // the kinds of link in the space: a verb a sphere, a doing of several wordings one in it, a wording a point tagged with its links
+  // the kinds of link in the space: a stem a sphere, a doing of several wordings one in it, a wording a point tagged with its links
   let ran = expand(voices, compile_program(voices));
-  let cause = "v " + doing_of("S O", "cause").verb();
+  let cause = doing_of("S O", "cause").stem;
   let wordings = under(Meaning, cause);
   var in_cause: List<String> = [];
   for w in wordings {
@@ -1097,7 +1160,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         pair_of("producer") == "produce -er" && pair_of("founder") == "found -er" && pair_of("hospitality") == "" && pair_of("letter") == "",
         pair_of("production") + ", " + pair_of("founder") + ", " + pair_of("letter"));
   let of_words = expand(made, words_of);
-  let produce = "v " + Kind("S O", "produce").doing().verb();
+  let produce = Kind("S O", "produce").doing().stem;
   let nouns = collect(edges_within(Meaning, "", MADE_BY, produce), fn(e: List<String>) => made.names[match (of_words.ends[e[0]]) { Ent(n) => n, _ => 0, }].name + e[1]);
   check("made of a verb: an edge to its verb's sphere, by the suffix's entry", contains(nouns, "production-ion") && contains(nouns, "producer-er") &&
         contains(nouns, "crop production-ion") && len(nouns) == 3 && meets(Meaning, "-ion", "inside") == [MADE_BY] &&
@@ -1151,7 +1214,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
     out_of_curie.append(join([str(e[0]), str(e[1]), str(e[2])], " "));
   }
   check("expanded: a fact is found from the name it is of, by the space's edges",
-        has(q.facts, born) && contains(out_of_curie, curie + " " + edge_label(born) + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
+        has(q.facts, born) && contains(out_of_curie, curie + " " + ran.edge(born)[1] + " " + ran.entry(q.find("Warsaw")[0])), str(out_of_curie));
   check("expanded: and says the fact it is an edge for", ran.fact(ran.edge(born)) == born, str(ran.edge(born)));
   let first_time = save_bytes(Meaning);
   let whole_entries = size(Meaning);

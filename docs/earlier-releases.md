@@ -409,6 +409,16 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 
 ## Quality
 
+Releases 7.1.0 and 7.0.0 on the same two sets, as they stood in 7.1.0, scored the same way:
+
+| Set | Sentences | Precision 7.1.0 | Precision 7.0.0 | Recall 7.1.0 | Recall 7.0.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.9% (1,102 of 2,302) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+
+- **Nearly the same facts are read;** the one more on the development set is a fact read twice, so no gain. What changes is that
+  what is only supposed or asked is marked as such, and that a question finds what a noun made of its word says.
+
 Releases 7.0.0 and 6.10.0 on the same two sets, as they stood in 7.0.0, scored the same way:
 
 | Set | Sentences | Precision 7.0.0 | Precision 6.10.0 | Recall 7.0.0 | Recall 6.10.0 |

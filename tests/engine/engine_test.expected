@@ -181,11 +181,20 @@ ok find: what is said by a noun made of the verb, apart from what is stated
 ok find: "by" gives who does it, and "'s" of who does it what it is done to
 ok find: a verb asked for in the past
 ok made of an adjective or a noun: by its suffix
-ok made of an adjective or a noun: an edge to the adjective's point, or to the noun's own entry
+ok made of an adjective or a noun: an edge to the adjective's sphere, or to the noun's own entry
 ok made of an adjective or a noun: that places nothing
 ok ask: what a word is made of, step by step, and what is made of it
 ok find: what is so, by the noun made of the adjective
 ok find: a measure does not say a thing is so, nor "of" that what one is aware of is aware
+ok one stem: one lookup finds what the verb, its participle and its nouns say
+ok one stem: a noun stands for the end it leaves out
+ok one stem: a wording by a noun is tagged with the noun's suffix
+ok one stem: "be toxic to" and "toxicity of" lie in the sphere of "toxic", "be more toxic than" does not
+ok find: what is so, in the adjective's words and by its noun
+ok find: "is a producer of" says who produces
+ok ask: the other words made of the same stem
+ok find: what a noun says is found by its own words too
+ok findings: what a noun says opposes nothing the verb denies
 ok expanded: every fact is an edge of the space
 ok expanded: every name is an entry of the space
 ok expanded: a name that holds nothing is a point in the sphere of what holds it
