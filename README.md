@@ -213,6 +213,10 @@ more spheres than can be told apart it draws 60: those that lie inside the most 
 the first lines of the example text when it loads. The questions beside that text are asked in a branch of its own, "example". `?math=gpu` (or `shared`, `qpu`) runs the engine's kernels on that math
 backend; the version at the foot of the page names the level that took them.
 
+`tandem.html` (Meaning and Conforma in tandem) follows four sentences and three questions through both: what each does, what
+passes between them, how long each takes, and what the design does not do. It replays recorded output; `tests/page_test.mjs`
+puts the same sentences and questions to the site's engine and fails when a fact, an answer or the file's size differs.
+
 ## Measured
 
 Release 7.2.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
