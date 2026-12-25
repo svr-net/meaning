@@ -1083,6 +1083,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("expanded: the same program expands to the same space", save_bytes(Meaning) == first_time, "");
   twice_over.clear();
   let every = try space_text(q, compile_program(q), "", 500);
+  check("space: a verb said only as a participle is called by it", contains_text(every, "\tkind of link\tborn\t1\t"), every);
   check("space: how many entries and edges it holds", contains_text(every, "\nentries\t" + str(whole_entries) + "\t" + str(facts_between) + "\n"), every);
   check("space: a question leaves it empty for the next", is_ok(ask_text(q, compile_program(q), "mammal", 5)) && size(Meaning) == 0 &&
         is_ok(ask_text(q, compile_program(q), "mammal", 5)) && size(Meaning) == 0, "");

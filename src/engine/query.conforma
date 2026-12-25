@@ -1119,6 +1119,13 @@ struct Links {
   words: Map<String, List<String>>,
 }
 
+// The word a wording has its verb in, as the text wrote it: "located" of "be located in", "cause" of "can cause".
+def verb_said(words: String) -> String {
+  let all = split(words, " ");
+  let w = match (len(all) > 1 && is_modal(all[0])) { true => slice(all, 1, len(all)), false => all, };
+  return match (len(w) > 1 && w[0] == "be" && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
+}
+
 def link_spheres(p: Program, run: Run) -> Links with actor_io {
   var out = Links([], map());
   if (grade(Meaning, LINKS) == 0) {
@@ -1149,8 +1156,7 @@ def link_spheres(p: Program, run: Run) -> Links with actor_io {
         }
       }
     }
-    let first = split(words, " ")[0];
-    let plain = [match (w.doing.turned || is_modal(first)) { true => w.doing.verb(), false => first, }, words];
+    let plain = [verb_said(words), words];
     let whose = [v, d];
     for i in 0 .. 2 {
       if (plainer(plain[i], match (get(called, whose[i])) { Some(c) => c, None => "", })) {

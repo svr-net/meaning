@@ -178,6 +178,7 @@ ok expanded: a name in no tree is a point in no sphere
 ok expanded: a fact is found from the name it is of, by the space's edges
 ok expanded: and says the fact it is an edge for
 ok expanded: the same program expands to the same space
+ok space: a verb said only as a participle is called by it
 ok space: how many entries and edges it holds
 ok space: a question leaves it empty for the next
 ok file: names, kinds and facts, and no space
