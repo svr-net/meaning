@@ -5,6 +5,16 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 6.8.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 15.8 s | 606 MiB | 573,689 | 1/3.5 | 51,864 | 28,915 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 81.9 s | 756 MiB | 2,850,675 | 1/3.8 | 275,687 | 123,184 | 0 |
+
+A question on the 10.7 MB program took 0.4 to 0.8 s at 129 to 159 MiB, `space` 5.2 s at 347 MiB; the page's engine under Node.js
+read 1,000,000 bytes in 26.0 s at 572 MiB.
+
 Release 6.7.0, the native executable, 4 processors, `ingest --rows`, one run each:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -379,7 +389,33 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 
 ## Quality
 
-Releases 6.7.0 and 6.6.0 on the same two sets, as they stand in this release, scored the same way:
+Releases 6.8.0 and 6.7.0 on the same two sets, as they stood in 6.8.0, scored the same way:
+
+| Set | Sentences | Precision 6.8.0 | Precision 6.7.0 | Recall 6.8.0 | Recall 6.7.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.7% (334 of 524) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.7% (1,099 of 2,302) | 47.7% (1,098 of 2,300) | 82.1% (454 of 553) | 82.1% (454 of 553) |
+
+- **What 6.8.0 reads that 6.7.0 did not:**
+  - who does what a clause without a subject says: "The village fights drought by creating artificial glaciers", "After forcing
+    the army from the north, the separatists seized Timbuktu"; and nobody where the clause need not have come about ("died
+    before reaching Rome") or says what is done to a thing ("By mixing solvents, results can be improved");
+  - denials: "no longer", "by no means", "in no way", "none of", "without causing", "not a fish but a mammal". 6.7.0 read
+    "The company no longer sells cars" as selling cars;
+  - a dash closes only what one of its own kind opens: 6.7.0 took "-" and "–" for a pair, and could cut a letter in two.
+- **How much that is:** little. On 1,743 other sentences 6.8.0 reads 6,226 different facts, 18 more than 6.7.0, and loses none.
+  It says who does what more often, and is right about what is denied; it does not find more of the required facts.
+- **The sets changed by one sentence:** S071 of the held-out set showed that "no longer" was not read, so it was moved to the
+  development set, and S150 drawn at random and annotated before any reader read it. For that alone the baseline's
+  held-out precision goes from 0.639 to 0.638 and its development recall from 0.822 to 0.820 (6.7.0 has 0.637 and 0.820 on the
+  same sentences); held-out recall goes from 0.700 to 0.701.
+- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
+  last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
+  so the reader is better than that number.
+- **What is missed:** 45 of the 151 required facts. Of the 99 missed on the development set about a third are items of long
+  lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
+
+Releases 6.7.0 and 6.6.0 on the same two sets, as they stood in 6.7.0, scored the same way:
 
 | Set | Sentences | Precision 6.7.0 | Precision 6.6.0 | Recall 6.7.0 | Recall 6.6.0 |
 |---|---:|---:|---:|---:|---:|

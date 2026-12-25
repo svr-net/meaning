@@ -182,21 +182,21 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.8.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.9.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 15.8 s | 606 MiB | 573,689 | 1/3.5 | 51,864 | 28,915 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 81.9 s | 756 MiB | 2,850,675 | 1/3.8 | 275,687 | 123,184 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.0 s | 606 MiB | 573,761 | 1/3.5 | 51,815 | 28,904 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 81.5 s | 878 MiB | 2,849,541 | 1/3.8 | 275,350 | 123,128 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.4 to 0.8 s
-and 129 to 159 MiB on the 10.7 MB program. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.0 s
+and 129 to 182 MiB on the 10.7 MB program; `space`, which places all of it, 9.2 s and 373 MiB. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
 728 MiB, `impact` 4.6 s and `findings` 17.2 s; with `meaning serve`, which reads the program once, a question after the first
 takes 1.2 to 2.5 s there, and `findings` 14.9 s (measured with 6.0.0).
 
-- **Speed:** about 130 KB/s on the 4 processors on the day it was measured, 100 KB/s on others: the machine is shared, and 6.7.0
-  took as long that day (82.3 s). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
-  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 26.0 s at 572 MiB.
+- **Speed:** about 130 KB/s on the 4 processors on the day it was measured, 100 KB/s on others: the machine is shared, and 6.8.0
+  took as long (81.9 s). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
+  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 26.2 s at 539 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -205,30 +205,24 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 87 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 91 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.8.0 and 6.7.0 on the same two sets, as they stand in this release, scored the same way:
+Releases 6.9.0 and 6.8.0 on the same two sets, scored the same way:
 
-| Set | Sentences | Precision 6.8.0 | Precision 6.7.0 | Recall 6.8.0 | Recall 6.7.0 |
+| Set | Sentences | Precision 6.9.0 | Precision 6.8.0 | Recall 6.9.0 | Recall 6.8.0 |
 |---|---:|---:|---:|---:|---:|
-| Held out | 150 | 63.8% (335 of 525) | 63.7% (334 of 524) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.7% (1,099 of 2,302) | 47.7% (1,098 of 2,300) | 82.1% (454 of 553) | 82.1% (454 of 553) |
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.8% (1,099 of 2,298) | 47.7% (1,099 of 2,302) | 82.1% (454 of 553) | 82.1% (454 of 553) |
 
-- **What 6.8.0 reads that 6.7.0 did not:**
-  - who does what a clause without a subject says: "The village fights drought by creating artificial glaciers", "After forcing
-    the army from the north, the separatists seized Timbuktu"; and nobody where the clause need not have come about ("died
-    before reaching Rome") or says what is done to a thing ("By mixing solvents, results can be improved");
-  - denials: "no longer", "by no means", "in no way", "none of", "without causing", "not a fish but a mammal". 6.7.0 read
-    "The company no longer sells cars" as selling cars;
-  - a dash closes only what one of its own kind opens: 6.7.0 took "-" and "–" for a pair, and could cut a letter in two.
-- **How much that is:** little. On 1,743 other sentences 6.8.0 reads 6,226 different facts, 18 more than 6.7.0, and loses none.
-  It says who does what more often, and is right about what is denied; it does not find more of the required facts.
-- **The sets changed by one sentence:** S071 of the held-out set showed that "no longer" was not read, so it was moved to the
-  development set, and S150 drawn at random and annotated before any reader read it. For that alone the baseline's
-  held-out precision goes from 0.639 to 0.638 and its development recall from 0.822 to 0.820 (6.7.0 has 0.637 and 0.820 on the
-  same sentences); held-out recall goes from 0.700 to 0.701.
+- **The facts read are the same;** what changes is what a program concludes from them.
+- **What a thing is:** of the program of 10.7 MB, 45 answers of `ask`'s `is` line were drawn at random by the rules of each
+  release, mixed, and judged one by one: with 6.8.0's 9 of 45 are right, with 6.9.0's 40 of 45. 73,949 names have such an
+  answer, where 13,007 had: most by what their own name says.
+- **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
+  A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
+  is said, each by way of what. In a text that uses its words in one sense ("Poodles are dogs. Dogs are mammals.") they hold.
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
   last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
   so the reader is better than that number.
