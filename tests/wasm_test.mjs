@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 7.2.0, program format 5, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 7.3.0, program format 5, reading by the English link grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');

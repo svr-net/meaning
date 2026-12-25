@@ -71,17 +71,17 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 
 <section><div class="in">
 <h2>Answering a question</h2>
-<p>The file holds only facts. The space is built for each question and thrown away after the answer.</p>
+<p>The file holds only facts. This page’s engine puts all of them in the space at the first question and keeps them there for the next. For these four sentences that is 37 entries (8 names, 4 wordings, 20 suffixes and the 5 spheres that hold them) and 6 edges (the 5 facts, and “toxicity” to the word it is made of). Every question is asked of that one space.</p>
 <div class="pick" id="questions" role="group" aria-label="Question"></div>
 <div class="flow">
 <div class="head m hm">Meaning</div><div class="head c hc">Conforma</div>
-<div class="card a"><h3>Picks the facts and their places</h3><p class="sub" style="margin:0" id="picks"></p></div>
+<div class="card a"><h3>Says what to ask for</h3><p class="sub" style="margin:0" id="picks"></p></div>
 <div class="cross x"><span id="puts"></span><i></i><code id="ask"></code></div>
 <div class="card big" id="space"><h3 id="holds"></h3><div class="draw" id="drawn"></div><p class="hint" id="spacenote"></p></div>
 <div class="cross y"><span id="gives"></span><i></i></div>
 <div class="card b"><h3>Says it in words</h3><pre id="answer"></pre></div>
 </div>
-<p class="sub" style="margin-top:16px">The entries, what lies in what, and the edges are as recorded. Sizes and positions are drawn to be legible: the real space has 16 dimensions.</p>
+<p class="sub" style="margin-top:16px">The entries, what lies in what, and the edges are as recorded. Only what an answer comes from is drawn. Sizes and positions are drawn to be legible: the real space has 16 dimensions.</p>
 </div></section>
 
 <section><div class="in">
@@ -91,10 +91,10 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 <div class="bar" role="img" aria-label="Conforma links the words 90.4 percent, Meaning takes the facts 9.5 percent, Meaning makes the text ready 0.1 percent"><span class="bc" style="flex:90.4">90.4%</span><span class="bm" style="flex:9.6;padding-left:3px;font-size:13px">9.6%</span></div>
 <dl><dt>11.2 s</dt><dd><b class="c">Conforma</b> links the words of 4,143 sentences</dd><dt>1.2 s</dt><dd><b class="m">Meaning</b> takes 10,273 facts from the links</dd><dt>0.01 s</dt><dd><b class="m">Meaning</b> makes the text ready</dd></dl></div>
 <div class="time"><h3>The first question to 275,416 facts</h3>
-<div class="bar" role="img" aria-label="Loading the file 374 milliseconds by both, compiling 310 milliseconds by Meaning, answering 8 milliseconds by both"><span class="bb thin" style="flex:374"></span><span class="bm" style="flex:310">310 ms</span><span class="bb thin" style="flex:8"></span></div>
-<dl><dt>374 ms</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>310 ms</dt><dd><b class="m">Meaning</b> compiles its lists of facts by name and by kind</dd><dt>8 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
+<div class="bar" role="img" aria-label="Loading the file 0.6 seconds by both, compiling 0.3 seconds by Meaning, putting everything in the space 7.5 seconds by Conforma"><span class="bb thin" style="flex:0.58"></span><span class="bm thin" style="flex:0.32"></span><span class="bc" style="flex:7.5">7.5 s</span></div>
+<dl><dt>0.6 s</dt><dd>loading the file: <b class="m">Meaning's</b> records, <b class="c">Conforma's</b> unpacking</dd><dt>0.3 s</dt><dd><b class="m">Meaning</b> compiles what lies in what and what each wording says</dd><dt>7.5 s</dt><dd><b class="c">Conforma</b> places and links the 201,421 entries and 292,477 edges <b class="m">Meaning</b> gives it</dd><dt>16 ms</dt><dd>the answer to “find ? is toxic”, by both</dd></dl></div>
 </div>
-<p class="sub" style="margin-top:20px">Loading and compiling happen once while the file stays the same, so the next question costs only its answer. Of those 8 ms, Meaning picks 21 facts in about 1 ms, putting them in the space takes 2 to 3 ms, and Conforma finds the edges in about 0.1 ms; the rest was not broken down. Medians of 2 runs for reading and 10 for the question, on 4 processors.</p>
+<p class="sub" style="margin-top:20px">All but the answer happens once while the file stays the same, and the space then takes about 350 MiB more than the program alone. Asked again, “find ? is toxic” takes 0.4 ms. In this page’s engine, on one thread, the first question to the same facts takes 12.7 s. Medians of 2 runs for reading, 3 for the parts of the first question and 10 for asking again, on 4 processors; the first answer and the page’s engine were timed once. How much of the 7.5 s is Meaning’s own work was not measured apart.</p>
 </div></section>
 
 <section><div class="in">
@@ -106,14 +106,15 @@ footer{color:var(--soft);font-size:14px;background:var(--deep)}
 <section><div class="in">
 <h2>What the picture must not hide</h2>
 <div class="not">
-<div><h3>The index does not choose the facts</h3><p>Meaning's own lists, compiled in memory, pick which facts a question needs. Only those enter the space. Inside it, answers come from what lies in what and from the edges' labels. Conforma builds its search graph as entries go in, but no question searches it by nearness.</p></div>
+<div><h3>No question searches by nearness</h3><p>The space says which facts a question is about: by its edges, their labels and what lies in what. As entries go in, Conforma also builds the graph that finds nearest neighbours, which HNSW is known for. No question uses it.</p></div>
+<div><h3>A command that asks one question does it another way</h3><p>Putting a whole program in pays when many questions follow, as here and in <code>meaning serve</code>. A command that answers one question picks the facts it needs by Meaning’s own lists and puts in only those. The answers are the same.</p></div>
 <div><h3>The fused kernels do not read</h3><p>They run when things are placed and fitted in the space. Linking words, the bulk of reading, is work on tables and calls none of them. A GPU would therefore not make reading faster. This is from reading the source, not from a profile.</p></div>
 <div><h3>GPU and QPU are choices, not the default</h3><p>Unless the host asks for another backend, the math runs as compiled loops on the CPU. Asked for a QPU on a machine without one, Conforma simulates it, and says so.</p></div>
 <div><h3>Conforma can link a sentence and the fact still be wrong</h3><p>“The toxicity of mercury is well known” also gives “toxicity be well”. On sentences kept aside for testing, 63.8% of the facts read are right, and 70.2% of the facts that should be read are found.</p></div>
 </div>
 </div></section>
 
-<footer><div class="in">Recorded on 25 December 2026 from Meaning 7.2.0 on Conforma 3.5.0. This page replays that output. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown here; the times and the drawings are not compared. To run the engine yourself, open <a href="index.html#try">the Meaning page</a>.</div></footer>
+<footer><div class="in">Recorded on 25 December 2026 from Meaning 7.3.0 on Conforma 3.5.0. This page replays that output. Each build of the site puts the same sentences and questions to the engine and compares the facts, the answers and the file's size with what is shown here; the times and the drawings are not compared. To run the engine yourself, open <a href="index.html#try">the Meaning page</a>.</div></footer>
 
 <script>{
 const $=i=>document.getElementById(i);
@@ -134,20 +135,20 @@ const edge=(a,b,c,d)=>`<path d="M${a} ${b}L${c} ${d}" stroke="var(--gold)" strok
 const tie=(a,b,c,d)=>`<path d="M${a} ${b}L${c} ${d}" stroke="var(--soft)" stroke-dasharray="3 4" fill="none"/>`;
 const draw=(b,l)=>`<svg viewBox="0 0 560 290" role="img" aria-label="${l}"><defs><marker id="h" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8z" fill="#ffd27a"/></marker></defs>${b}</svg>`;
 const Q=[
-{t:'find ? is toxic',p:'2 of the 5 facts, from its list of facts by kind. What is said by “toxicity of” goes where “be toxic” lies, as one stem.',
- u:'8 entries, 2 edges',a:'edges_within',h:'Finds the edges labelled in “toxic”',g:'2 edges',
+{t:'find ? is toxic',p:'“Toxic” is a stem, so its sphere is the one to ask by. When the facts were put in, “toxicity of” went there beside “be toxic to”.',
+ u:'the stem “toxic”',a:'edges_within',h:'Finds the edges labelled in “toxic”',g:'2 edges',
  d:draw(ball(420,145,132,'kinds of link')+ball(420,160,88,'toxic',1)+dot(430,128,'be toxic to',-11)+dot(430,200,'toxicity of',23)+tie(165,95,424,128)+tie(165,205,424,200)+edge(57,95,268,95)+edge(57,205,254,205)+dot(50,95,'lead')+dot(275,95,'child',-14)+dot(50,205,'mercury',26)+dot(262,205,'toxicity',26),'Edges lead to child and mercury to toxicity, each tied to a wording that lies in the sphere toxic'),
  n:'Each edge is labelled with an entry (dotted). Both labels lie in the sphere “toxic”, so one request finds both.',
  o:'stated\n  lead be toxic to child\nby a noun made of it\n  toxicity of mercury\n  toxicity = toxic + -ity'},
-{t:'ask poodle',p:'1 of the 5 facts, from its list of facts by name, and the spheres that “dog” lies in.',
- u:'7 entries, 1 edge',a:'edges_of, over',h:'Gives the edge, and what holds “dog”',g:'1 edge, then “mammal”',
+{t:'ask poodle',p:'Asks for the edges of “poodle”, then for what the sphere “dog” lies in.',
+ u:'the name “poodle”',a:'edges_of, over',h:'Gives the edge, and what holds “dog”',g:'1 edge, then “mammal”',
  d:draw(ball(150,145,138,'kinds of thing')+ball(150,160,100,'mammal',1)+ball(150,175,62,'dog')+ball(440,145,105,'kinds of link')+ball(440,160,62,'be')+tie(178,175,434,170)+edge(150,205,205,147)+dot(150,205,'poodle',19)+dot(440,170,'be',24),'Poodle lies in dog, dog in mammal, mammal in kinds of thing; the edge from poodle to dog is labelled be'),
  n:'“Dog” lies in “mammal”, so what a poodle is follows without being stored.',
  o:'poodle (kind)\n  stated\n    poodle be dog\n  follows\n    poodle be mammal, by way of dog\n  is         dog'},
-{t:'path poodle mammal',p:'The facts that name one end, then those that name what was reached: 2 of the 5, in two rounds.',
- u:'6 entries, 2 edges',a:'edges_of',h:'Gives the edges of each name reached',g:'2 edges, in two rounds',
- d:draw(ball(280,185,98,'kinds of link')+ball(280,200,58,'be')+tie(163,50,276,204)+tie(397,50,284,204)+edge(57,50,263,50)+edge(287,50,493,50)+dot(50,50,'poodle',-14)+dot(275,50,'dog',-14)+dot(500,50,'mammal',-14)+dot(280,210,'be',24),'Edges poodle to dog and dog to mammal, both labelled be'),
- n:'No spheres of things are needed here, so none are built: the names are plain points.',
+{t:'path poodle mammal',p:'Walks from both ends until they meet, each time from the end with fewer names to go on from. Here “poodle” gets there alone.',
+ u:'the names reached last',a:'edges_of',h:'Gives the edges of each name reached',g:'2 edges, in two steps',
+ d:draw(ball(150,145,138,'kinds of thing')+ball(150,160,100,'mammal',1)+ball(150,175,62,'dog',1)+ball(440,145,105,'kinds of link')+ball(440,160,62,'be')+tie(180,198,434,173)+tie(203,106,434,167)+edge(150,205,210,190)+edge(190,128,216,85)+dot(150,205,'poodle',19)+dot(440,170,'be',24),'Edges from poodle to the sphere dog and from dog to the sphere mammal, both labelled be'),
+ n:'The walk goes along the edges, the facts, and not from sphere to sphere.',
  o:'poodle be dog\ndog be mammal'}];
 const own=[
 ['Text','Streams the source in bounded memory; short forms and brackets.','Splits sentences into words and links them with the Link Grammar project\'s English dictionary, compiled ahead of time.'],

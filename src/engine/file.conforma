@@ -669,26 +669,34 @@ def records(data: Bytes) -> Result<List<Record>, String> {
   return scan_records(data, true);
 }
 
-// The digest a file's E record holds, read without checking anything (empty when it holds none): what tells one version of
-// a file from another, at the cost of reading each record's head.
-def digest_of(data: Bytes) -> Result<Bytes, String> {
+// The digest the E record of the file at `path` holds, read without checking anything (empty when it holds none, or is no program
+// file): what tells one version of a file from another. Of the file only each record's head is read, however large it is.
+def digest_in(path: String) -> Result<Bytes, String> with io {
   let head = bytes(MAGIC);
-  if (len(data) < len(head) + 1 || slice(data, 0, len(head)) != head) {
+  let f = try open(path);
+  let start = try read(f, len(head) + 1);
+  if (len(start) < len(head) + 1 || slice(start, 0, len(head)) != head) {
+    try close(f);
     return Ok([]);
   }
-  var c = Cursor(data, len(head) + 1);
-  while (c.at < len(data)) {
-    let kind = data[c.at];
-    c.at += 1;
+  var at = len(start);
+  while (true) {
+    try seek(f, at);
+    var c = Cursor(try read(f, 11), 1);   // a record's kind, and its length: 10 bytes at most
+    if (len(c.data) < 2) {
+      break;
+    }
     let n = try c.varint();
-    if (n > len(data) - c.at) {
-      return Ok([]);
+    at += c.at;
+    if (c.data[0] == 69) {   // 'E'
+      try seek(f, at);
+      let digest = try read(f, n);
+      try close(f);
+      return Ok(digest);
     }
-    if (kind == 69) {   // 'E'
-      return Ok(slice(data, c.at, c.at + n));
-    }
-    c.at += n + 4;
+    at += n + 4;
   }
+  try close(f);
   return Ok([]);
 }
 

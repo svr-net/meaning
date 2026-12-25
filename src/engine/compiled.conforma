@@ -1,10 +1,11 @@
 // A program compiled for its questions: what they need of all of it, worked out once and the same every time from its facts
-// alone. The page and `meaning serve` hold it beside the program for as long as the file stays as it is (held.conforma); a
-// command that answers one question compiles it for that one. No file holds it: it follows from the facts.
+// alone. The page and `meaning serve` hold it beside the program for as long as the file stays as it is, and with it the space
+// the whole program expands into (held.conforma, world.conforma); a command that answers one question compiles it for that one,
+// with the lists that say which facts to put in the space for it (Picks). No file holds it: it follows from the facts.
 //
 //   the trees        what lies in what, as the facts and the names of the kinds say it, without the edges of a cycle
 //                    (expand.conforma)
-//   the facts        numbered, and found by a name at either end, or by their kind
+//   the facts        numbered in the program's order
 //   the doings       what each kind says is done (program.conforma, Kind.doing)
 //   the nouns made   the kinds a suffix makes of another word the program has: "production" and "crop production" of the verb
 //   of other words   "produce", "toxicity" of the adjective "toxic", "leadership" of the noun "leader" (english.conforma, made_of)
@@ -90,9 +91,8 @@ struct Compiled {
   trees: List<Tree>,             // of every name, without cycles
   cycles: List<List<Int>>,       // the names of each on a cycle, as stated
   facts: List<Gate>,             // the program's, in its order
-  by_name: Lists,                // those that name each name
-  by_kind: Lists,                // those of each kind
   doings: List<Doing>,           // of each kind
+  stems: Map<String, Bool>,      // the stems those say something by
   verbs: Map<String, String>,    // the verbs the facts are said by: each one's mark, and the verb as the text gives it
   made: Map<Int, Made>,          // the kinds made of one of them, of an adjective or of another kind
   makes: Map<String, List<Int>>, // and those of each (Made.key)
@@ -158,13 +158,7 @@ def compile_program(p: Program) -> Compiled {
   for t in 1 .. sc.count() + 1 {
     stated.append(Tree.empty(t, sc.names[t]));
   }
-  var subjects: List<Int> = [];
-  var objects: List<Int> = [];
-  var kinds: List<Int> = [];
   for g in facts {
-    subjects.append(g.s);
-    objects.append(match (g.o) { Ent(o) => match (o == g.s) { true => -1, false => o, }, _ => -1, });
-    kinds.append(g.rel);
     let l = sc.lies(p, g);
     if (l.tree > 0) {
       stated[l.tree - 1].add(l.what, l.within);
@@ -202,6 +196,10 @@ def compile_program(p: Program) -> Compiled {
   let doings = collect(links, fn(l: KindRead) => l.doing);
   let said = collect(links, fn(l: KindRead) => l.noun);
   let verbs = verbs_of(links);
+  var stems: Map<String, Bool> = map();
+  for d in doings {
+    stems[d.stem] = true;
+  }
   // the nouns, each once however many names end in it, and what each is made of
   let heads = par_collect(p.names, fn(n: Named) => match (n.kind) { true => head_word(n.name), false => "", });
   var numbers: Map<String, Int> = map();
@@ -247,8 +245,20 @@ def compile_program(p: Program) -> Compiled {
       doers[k] = its[numbers[said[k]]];
     }
   }
-  return Compiled(sc, trees, cycles, facts, Lists.by_two(subjects, objects, len(p.names)), Lists.by(kinds, len(p.kinds)), doings, verbs,
-                  made, makes, doers);
+  return Compiled(sc, trees, cycles, facts, doings, stems, verbs, made, makes, doers);
+}
+
+// The facts by a name at either end and by their kind: which of them to put in the space for one question. A program held whole
+// in the space needs no such lists: there the space's index says which facts a question is about.
+struct Picks {
+  by_name: Lists,
+  by_kind: Lists,
+}
+
+def Picks.of(p: Program, c: Compiled) -> Picks {
+  let objects = collect(c.facts, fn(g: Gate) => match (g.o) { Ent(o) => match (o == g.s) { true => -1, false => o, }, _ => -1, });
+  return Picks(Lists.by_two(collect(c.facts, fn(g: Gate) => g.s), objects, len(p.names)),
+               Lists.by(collect(c.facts, fn(g: Gate) => g.rel), len(p.kinds)));
 }
 
 // Those of the words `asked` that say of what sort a thing is, as the program's names and kinds have them: "toxic" of "toxic waste"
@@ -335,32 +345,32 @@ def verb_said(words: String) -> String {
   return match (len(w) > 1 && w[0] == "be" && verb_mark(w[1], true) != "") { true => w[1], false => w[0], };
 }
 
-// The facts that name any of `ids`, in the program's order.
-def Compiled.naming(c: Compiled, ids: List<Int>) -> List<Gate> {
-  return collect(c.by_name.of(ids), fn(i: Int) => c.facts[i]);
+// The facts that name any of `ids`, by their numbers, in the program's order.
+def Picks.naming(k: Picks, ids: List<Int>) -> List<Int> {
+  return k.by_name.of(ids);
 }
 
-// The facts that say one of the doings `said` picks, in the words of their kinds or by a noun made of one of `stems` (Made.key), in
-// the program's order.
-def Compiled.saying(c: Compiled, p: Program, said: Fn(Doing) -> Bool, stems: List<String>) -> List<Gate> {
+// The facts that say one of the doings `said` picks, in the words of their kinds or by a noun made of one of `stems` (Made.key), the
+// same way.
+def Picks.saying(k: Picks, p: Program, c: Compiled, said: Fn(Doing) -> Bool, stems: List<String>) -> List<Int> {
   var ks: List<Int> = [];
-  for k in 0 .. len(c.doings) {
-    if (said(c.doings[k]) || match (get(c.doers, k)) { Some(m) => said(m.doing(false)), None => false, }) {
-      ks.append(k);
+  for i in 0 .. len(c.doings) {
+    if (said(c.doings[i]) || match (get(c.doers, i)) { Some(m) => said(m.doing(false)), None => false, }) {
+      ks.append(i);
     }
   }
   var nouns: List<Int> = [];
   for stem in stems {
     nouns = concat(nouns, match (get(c.makes, stem)) { Some(ns) => ns, None => [], });
   }
-  var its = c.by_kind.of(ks);
-  for i in c.by_name.of(nouns) {
+  var its = k.by_kind.of(ks);
+  for i in k.by_name.of(nouns) {
     if (said(c.wording(p, c.facts[i]).doing)) {
       its.append(i);
     }
   }
   sort(inout its);
-  return collect(dedup(its), fn(i: Int) => c.facts[i]);
+  return dedup(its);
 }
 
 // The part of the trees a question about `seeds` needs: them, all that lies in them, and all that any of those lies in.

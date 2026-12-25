@@ -186,6 +186,9 @@ ok made of an adjective or a noun: that places nothing
 ok ask: what a word is made of, step by step, and what is made of it
 ok find: what is so, by the noun made of the adjective
 ok find: a measure does not say a thing is so, nor "of" that what one is aware of is aware
+ok adjectives and nouns: the questions of a program held leave all of it in the space
+ok adjectives and nouns: those of a part leave the space empty
+ok adjectives and nouns: 84 questions answered the same of the whole as of a part
 ok one stem: one lookup finds what the verb, its participle and its nouns say
 ok one stem: a noun stands for the end it leaves out
 ok one stem: a wording by a noun is tagged with the noun's suffix
@@ -211,6 +214,9 @@ ok file: its questions are answered from its facts
 ok file: a stored space that was changed is refused with its file
 ok info: a file's size against its text, to a tenth, either way
 ok store: a branch with a stored space is written again without it
+ok kinds, places and dates: the questions of a program held leave all of it in the space
+ok kinds, places and dates: those of a part leave the space empty
+ok kinds, places and dates: 149 questions answered the same of the whole as of a part
 ok held: ask Marie Curie answers as the file read alone, round 1
 ok held: ask mammal answers as the file read alone, round 1
 ok held: ask poodle answers as the file read alone, round 1
@@ -221,11 +227,14 @@ ok held: impact answers as the file read alone
 ok held: findings answer as the file read alone
 ok held: a path answers as the file read alone
 ok held: the whole space is drawn as the file read alone
-ok held: a name's space is drawn as the file read alone
+ok held: all of the program is in the space between its questions
+ok held: a name's spheres are drawn as the file read alone, in the space of the whole program
+ok held: what is held is let go, and the space with it
+ok held: the space is empty once it is
 ok held: a file changed at the same path is read again
 ok held: a file that is not there is an error
 ok held: after an error the next question reads its file
 ok held: the first file read again after another
-ok held: what is held is let go
+ok held: what is held is let go before a program is written
 ok held: once let go, the next question reads its file
 done
