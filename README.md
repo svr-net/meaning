@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.10.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 7.0.0, program format 5, built with Conforma 3.5.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -223,25 +223,24 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 96 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 101 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.10.0 and 6.9.0 on the same two sets, scored the same way:
+Release 7.0.0 on the two sets, scored the same way as 6.10.0:
 
-| Set | Sentences | Precision 6.10.0 | Precision 6.9.0 | Recall 6.10.0 | Recall 6.9.0 |
+| Set | Sentences | Precision 7.0.0 | Precision 6.10.0 | Recall 7.0.0 | Recall 6.10.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,099 of 2,298) | 82.3% (455 of 553) | 82.1% (454 of 553) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
-- **What the reader reads differently:** a passive denied by "not" keeps its verb ("cholera is not caused by bacteria", where 6.9.0
-  read "is not by bacteria"), and a verb's base form after a doubled letter or a dropped "e" follows English spelling: "hoped" is
-  "hope", "rated" "rate", where 6.9.0 took "hop" and "rat". The rest of what changed is in the answers.
-- **One doing, whichever way it is said:** on the program of 10.7 MB `findings` gives 35 contradictions where 6.9.0 gave 12, all 12
-  among them. The 23 new ones were read against their sentences: 3 are two statements about the same thing that do oppose each
-  other (does homogenization give milk its soft curd, may jurors ask questions, does a vote make a difference). In the other 20
-  one general word stands for different ones: the people who have diabetes and the people who don't, the government of one
-  country and of another. `impact virus 1` gives 258 lines where 6.9.0 gave 225, `impact vaccine 1` 118 where it gave 93; none is lost.
+- **The facts read are the same;** what changes is where they lie and how a question finds them. The answers of thirteen
+  questions on the program of 10.7 MB were compared line by line: `ask`, `impact` and `findings` say the same, but for the
+  wording shown where several say one thing, one more name found under a kind twice, and one false "dates differ" gone (one
+  date given twice by one sentence); one `path` of two takes another way as short.
+- **Contradictions in web text are mostly not ones:** of the 23 that 6.10.0 added on that program, 3 oppose each other. In the
+  other 20 one general word stands for different ones: the people who have diabetes and the people who don't, the government of
+  one country and of another.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
