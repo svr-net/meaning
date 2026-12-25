@@ -33,7 +33,9 @@ and carries its report.
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
    Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
    list of relations: each kind is kept once, in the program, as the text gives it. A verb linked to "not", "no longer", "by
-   no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold. What is
+   no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold, and so does
+   "if", "whether", "unless" or "lest" before its clause ("he asked whether whales are fish": "whale may be fish"), of which
+   nothing follows. What is
    said of one thing or a few and not of their whole kind ("the event was a success", "values such as life in a town")
    begins with the link of their determiner, `D`: it is a fact like any other, and says nothing of every event. A number can
    be the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
@@ -78,7 +80,10 @@ and carries its report.
    link have a world of their own, across from the names: each verb a sphere, in it a sphere for each thing done that is
    worded in several ways ("cause", "be born in"), and in that a point for each wording ("cause", "can cause", "be caused by",
    denied), tagged with the link types the grammar read it by. Where they lie is worked out from the words alone, so it is the
-   same in every program. The figures lie along an arc by their size, the dates along another by their day. Every fact is an
+   same in every program. The suffixes that make a noun of a verb ("-ion", "-ment", "-er") lie there too, a point each in a
+   sphere of their own, and such a noun has an edge to its verb's sphere, tagged with its suffix: "production" and "crop
+   production" to "produce" by "-ion", "producer" by "-er". That edge says how a word is made and nothing of the world: the
+   words stay apart and nothing follows from it. The figures lie along an arc by their size, the dates along another by their day. Every fact is an
    edge, from the one that does it to whom or what it is done to, or to a figure or a date, whichever way the text says it
    ("cholera is caused by bacteria" goes from the bacteria), and the edge's tag is its wording's own entry. So the index
    routes a question from any side: by who, by the wording, the doing or the verb, by a link type, by to whom, by all that lies
@@ -94,7 +99,10 @@ and carries its report.
    `src/engine/program.conforma`; the file keeps each fact as it was read). `ask` gives it on one line, with each wording and
    where that is said; `findings` sets "cholera is not caused by bacteria" against it; `impact bacteria` reaches the cholera from
    either; `find ? causes cholera` gives what the facts say causes it, and what follows from what is said of what lies in it,
-   with the way. A file holds the facts and nothing worked out from them, so it is as small as they are and never disagrees with
+   with the way, and apart from both what the text says by a noun made of the verb ("? produces oil": "production of oil",
+   "farmers produce ?": "crop production by farmers"). `ask production` says what it is made of. Which words are made of a verb is
+   told by English's suffixes and the verbs the program has (`made_of` in `src/engine/english.conforma`), and is compiled, not
+   stored. A file holds the facts and nothing worked out from them, so it is as small as they are and never disagrees with
    the release that runs it.
 8. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
    fused kernels: each is one description that every math backend reads alike, and the host injects the backend.
@@ -236,7 +244,7 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 101 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 105 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
@@ -258,6 +266,13 @@ Release 7.0.0 on the two sets, scored the same way as 6.10.0:
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
   is said, each by way of what. In a text that uses its words in one sense ("Poodles are dogs. Dogs are mammals.") they hold.
+  Since 7.0.0 what a sentence only supposes or asks, "coins and other pieces of the game" and "this one thing is ..." place
+  nothing: on 11,784,340 bytes of FineWeb-Edu 40,794 things follow where 45,311 did. Of 45 drawn from those that fell away 2 were
+  right, of 45 from those that stayed 11 (both drawn from a build in between).
+- **Nouns made of verbs:** on the same text 2,456 words that end 14,748 of its kinds are made of 1,750 of its 3,795 verbs; of 100
+  drawn at random 97 are. Their "of", "by" and "'s" join 9,127 pairs of a verb and a name, 8,317 of which no fact of the verb
+  itself gives. "Of" is taken for what it is done to; in about 10 of 70 it is who does it ("survival of the fittest"). Working them out adds
+  0.1 to 0.2 s to the first question to a program and nothing to the next.
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
   last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
   so the reader is better than that number.

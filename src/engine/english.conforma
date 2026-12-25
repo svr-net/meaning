@@ -131,8 +131,15 @@ def base_verb(w: String) -> String {
   if (ends_with(w, "ied") && n > 4) {
     tries.append(slice(w, 0, n - 3) + "y");
   }
-  if (ends_with(w, "eed") && verb_class(w)) {
-    return w;
+  // "agreed" is "agree", and "need" is a verb by itself
+  if (ends_with(w, "eed") && n > 3) {
+    let stem = slice(w, 0, n - 1);
+    if (w != "seed" && verb_class(stem)) {
+      return stem;
+    }
+    if (verb_class(w)) {
+      return w;
+    }
   }
   if (ends_with(w, "ed") && n > 3) {
     let stem = slice(w, 0, n - 2);
@@ -151,18 +158,25 @@ def base_verb(w: String) -> String {
   if (ends_with(w, "ies") && n > 4) {
     tries.append(slice(w, 0, n - 3) + "y");
   }
+  // "-es" is the ending after a hiss or an "o" alone, "passes", "goes": "hopes" is "hope", for "hop" would have "hops"
   if (ends_with(w, "es") && n > 3) {
-    tries.append(slice(w, 0, n - 2));
-  }
-  if (ends_with(w, "s") && n > 2) {
+    let stem = slice(w, 0, n - 2);
+    let hisses = list.any(["s", "x", "z", "ch", "sh", "o"], fn(e: String) => ends_with(stem, e));
+    tries = list.concat(tries, match (hisses) { true => [stem, stem + "e"], false => [stem + "e", stem], });
+  } else if (ends_with(w, "s") && n > 2) {
     tries.append(slice(w, 0, n - 1));
   }
+  // the past form of another verb only when there is no other: "ranging" is of "range", not of "rang", and "founding" of "found"
+  var past = "";
   for t in tries {
     if (verb_class(t)) {
-      return t;
+      if (!has(TABLE, t) || TABLE[t] == t) {
+        return t;
+      }
+      past = match (past == "") { true => t, false => past, };
     }
   }
-  return w;
+  return match (past == "") { true => w, false => past, };
 }
 
 // The irregular verbs of English: each past form and participle, and its base form ("born" stays as it is, so that a birth
@@ -254,8 +268,8 @@ def participle(base: String) -> String {
   return regular(base);
 }
 
-// The forms a question may give a verb in, as the verb's base: "causes" -> "cause" or "caus"; a form that is no verb's stands
-// for nothing, so it does no harm.
+// The forms a question may give a verb in, as the verb's base: "causes" -> "cause" or "caus", "treated" -> "treat" or "treate"; a
+// form that is no verb's stands for nothing, so it does no harm.
 def asked_verbs(form: String) -> List<String> {
   let w = without_not(lower(form));
   if (has(TABLE, w)) {
@@ -269,6 +283,13 @@ def asked_verbs(form: String) -> List<String> {
     out.append(slice(w, 0, n - 1));
     if (ends_with(w, "es")) {
       out.append(slice(w, 0, n - 2));
+    }
+  } else if (ends_with(w, "ed") && n > 3) {
+    // "hoped" is of "hope", whose past it is, and not of "hop"
+    for base in [slice(w, 0, n - 1), slice(w, 0, n - 2)] {
+      if (regular(base) == w) {
+        out.append(base);
+      }
     }
   }
   return out;
@@ -301,6 +322,84 @@ def verb_mark(w: String, done: Bool) -> String {
     return slice(w, 0, len(w) - 3) + "ed";   // British spelling
   }
   return match (ends_with(w, "ed")) { true => w, false => "", };
+}
+
+// ---------------------------------------------------------------- nouns made of verbs
+// "Production" and "producer" are other words of "produce": a suffix makes a noun of a verb, the doing or who does it. The
+// suffixes are English's, written here once. Which verbs there are is asked of whoever has them (`used`, by verb_mark): no
+// dictionary is at hand when a question is asked.
+
+struct Made {
+  verb: String,     // the verb's mark (verb_mark); "" when the word is made of none
+  suffix: String,
+}
+
+// Each suffix, by what it puts in the place of the verb's own ending: "production" of "produce", "retention" of "retain".
+const SUFFIXES: List<List<String>> = [
+  ["ation", "", "-ation"], ["ion", "", "-ion"], ["ment", "", "-ment"], ["ance", "", "-ance"], ["ence", "", "-ence"], ["al", "", "-al"],
+  ["ing", "", "-ing"], ["er", "", "-er"], ["or", "", "-or"], ["fication", "fy", "-ion"], ["duction", "duce", "-ion"],
+  ["ception", "ceive", "-ion"], ["scription", "scribe", "-ion"], ["mission", "mit", "-ion"], ["version", "vert", "-ion"],
+  ["tension", "tend", "-ion"], ["tention", "tend", "-ion"], ["tention", "tain", "-ion"], ["cision", "cide", "-ion"],
+  ["vision", "vide", "-ion"], ["clusion", "clude", "-ion"], ["solution", "solve", "-ion"], ["position", "pose", "-ion"],
+  ["sumption", "sume", "-ion"], ["vasion", "vade", "-ion"], ["plosion", "plode", "-ion"],
+];
+
+// Words that only look made of a verb, or mean something else by now: a letter is nobody who lets.
+const NOT_MADE: List<String> = [
+  "affection", "archer", "balance", "banner", "basement", "being", "better", "butter", "career", "charter", "compliment",
+  "corner", "counter", "department", "dinner", "drawer", "edition", "equator", "evening", "flower", "formal", "furor", "goal",
+  "gutter", "having", "institution", "layer", "letter", "litter", "liver", "manner", "matter", "million", "mission", "notion",
+  "number", "offer", "outing", "parchment", "passion", "position", "poster", "professor", "ration", "shower", "signal",
+  "slipper", "station", "summer", "sweater", "tension", "tier", "tower", "vacation", "version",
+];
+
+// The suffixes, each once.
+def suffixes() -> List<String> {
+  var out: List<String> = [];
+  for s in SUFFIXES {
+    if (!list.contains(out, s[2])) {
+      out.append(s[2]);
+    }
+  }
+  return out;
+}
+
+// The words that join such a noun to whom or what it is done to (`done_to`) or to who does it: "production of oil", "producer of
+// oil", "the city's founder"; "production by farmers", "the farmers' production". "Of" may give the doer too ("the arrival of the
+// ship"), which the words alone do not tell apart: what is found by them is shown as the noun says it.
+def Made.joins(m: Made, done_to: Bool) -> List<String> {
+  let is_doer = m.suffix == "-er" || m.suffix == "-or";
+  return match (done_to) {
+    true => match (is_doer) { true => ["of", "'s"], false => ["of"], },
+    false => match (is_doer) { true => [], false => ["by", "'s"], },
+  };
+}
+
+// The verb of those `used` that a suffix makes a noun of, and the suffix.
+def made_of(word: String, used: Fn(String) -> Bool) -> Made {
+  if (list.contains(NOT_MADE, word)) {
+    return Made("", "");
+  }
+  for s in SUFFIXES {
+    let n = len(word) - len(s[0]);
+    if (n < 1 || !ends_with(word, s[0])) {
+      continue;
+    }
+    let stem = slice(word, 0, n) + s[1];
+    // a verb drops its -e before a vowel: "career" is of no "care", but "seeing" of "see"
+    let vowel = s[1] == "" && list.contains(["a", "e", "i", "o"], slice(s[0], 0, 1));
+    if (len(stem) < 2 || (vowel && ends_with(stem, "e") && !ends_with(stem, "ee"))) {
+      continue;
+    }
+    // what is left takes the verb's -ed as it took the suffix: "planner", "planned"; "carrier", "carried"; "baker", "baked"
+    let as_left = match (ends_with(stem, "e")) { true => stem + "d", false => stem + "ed", };
+    for mark in match (vowel) { true => [as_left], false => [as_left, verb_mark(stem, false)], } {
+      if (used(mark)) {
+        return Made(mark, s[2]);
+      }
+    }
+  }
+  return Made("", "");
 }
 
 // Whether a verb says what its subject is or has, which is never said from the other side: nothing "is become by" a thing.
@@ -435,16 +534,26 @@ def unmakes(w: String) -> Bool {
                         "would-be", "alleged", "supposed", "so-called", "no", "non"], w);
 }
 
+// The noun a kind's name ends in: "production" of "crop production"; "" for a name with a preposition in it, whose noun stands
+// before the preposition ("barrier to trade").
+def head_word(name: String) -> String {
+  let words = split(name, " ");
+  for i in 0 .. len(words) - 1 {
+    if (list.contains(["of", "to", "in", "on", "at", "for", "from", "by", "with", "as"], words[i])) {
+      return "";
+    }
+  }
+  return words[len(words) - 1];
+}
+
 // The kinds a kind's own name says it is, the narrowest first: an English noun stands after the words that narrow it, so "low
 // air quality" is "air quality", and that is "quality". No more than that is said by a name with a preposition in it, whose
 // noun stands before the preposition ("barrier to trade"), nor past a word that unmakes what follows it ("former president").
 def wider_names(name: String) -> List<String> {
-  let words = split(name, " ");
-  for i in 0 .. len(words) - 1 {
-    if (list.contains(["of", "to", "in", "on", "at", "for", "from", "by", "with", "as"], words[i])) {
-      return [];
-    }
+  if (head_word(name) == "") {
+    return [];
   }
+  let words = split(name, " ");
   var out: List<String> = [];
   for i in 1 .. len(words) {
     if (unmakes(lower(words[i - 1]))) {

@@ -60,6 +60,9 @@ ok reader: an item of a list is a sentence of its own
 ok reader: what is said of a kind says it of all of that kind
 ok reader: what is said of one thing or a few does not say it of their kind
 ok reader: a sort is of its kind where all of it is meant
+ok reader: what a sentence supposes or asks is only possible
+ok reader: a role is one in a list too, and "this" before an adjective is of one thing
+ok reader: a verb by its base, whatever its ending
 ok reader: a name has a letter or a digit
 ok reader: "other" before the first of a list says nothing of the rest
 ok reader: a fact is placed at its sentence
@@ -171,6 +174,12 @@ ok space: a name not in the program
 ok space: a group of many is no name's sphere
 ok space: with less room than names, those that lie inside the most others and what holds them
 ok space: the kinds of link are a world of their own, each verb a sphere with its wordings
+ok made of a verb: by its suffix, where the text has the verb
+ok made of a verb: an edge to its verb's sphere, by the suffix's entry
+ok made of a verb: what a word is made of places nothing
+ok find: what is said by a noun made of the verb, apart from what is stated
+ok find: "by" gives who does it, and "'s" of who does it what it is done to
+ok find: a verb asked for in the past
 ok expanded: every fact is an edge of the space
 ok expanded: every name is an entry of the space
 ok expanded: a name that holds nothing is a point in the sphere of what holds it
