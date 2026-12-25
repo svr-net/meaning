@@ -232,7 +232,9 @@ takes 0.6 to 1.4 s and 144 to 166 MiB on the 10.7 MB program; `space`, which pla
 | three `find` questions | 7 to 58 ms | has no `find` |
 | `findings`, and `findings` again | 529 and 595 ms, then 6 ms | 512 to 756 ms |
 
-7.1.0 reads as fast: 1,500,000 bytes took 12.7 s with either, the faster of two runs each.
+7.1.0 reads as fast: 1,500,000 bytes took 12.7 s with either, the faster of two runs each. A question in a process of its own
+takes 0.3 s longer, since it works out which nouns are made of which words: `ask infection` on 11.8 MB 0.96 s against 0.64 s (the
+median of 14 each).
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 is not measured there.
 
