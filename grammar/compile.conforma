@@ -170,6 +170,10 @@ def amended(dict: String) -> Result<String, String> {
   // A word that may be a preposition is one before it is part of the verb: "The report calls on governments"
   s = try written_in(s, "\n% K-: \"it wicks the moisture through\"", "\nflat_out:", "  or K-\n", "  or [K-]0.05\n", 4);
   s = try written_in(s, "\nby:\n", "\n  or (Yd- & Pp-);", "  or K-\n", "  or [K-]0.05\n", 4);
+  // A participle alone after "as" says how, by a link of its own (`EY`): "as expected". No other word that says how much a
+  // quality is holds one, so in "cholera is not caused by bacteria" the causing is what is denied
+  s = try written(s, "((Sa*v- or EAy- or ({E-} & Pv- & CV-))", "((Sa*v- or EY- or ({E-} & Pv- & CV-))", 1);
+  s = try written(s, "as.e-y: {EZ-} & ((EAy+ & {HA+}) or EEy+ or AM+);", "as.e-y: {EZ-} & ((EAy+ & {HA+}) or EEy+ or AM+ or EY+);", 1);
   // "by no means" and "in no way" deny as "no longer" does, and "no longer" does before "longer" says how long a thing is: "Dogs
   // are no longer wolves"
   s = try written(s, "necessarily no_longer: E+ or EBm-;", "necessarily no_longer by_no_means in_no_way: E+ or EBm-;", 1);

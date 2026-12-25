@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 6.9.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
+Release 6.10.0, program format 5, built with Conforma 3.4.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -78,7 +78,11 @@ and carries its report.
    object's, tagged with its kind (and whether it is denied or only possible), found from either end (`edges_of`).
 6. **Expand what is asked.** The space is not stored: a question places the names it needs, those that hold what it names and
    those they hold, walks the space, and leaves it empty for the next. `path` and `impact` follow the facts between names
-   from the program itself. A file holds the facts and nothing worked out from them, so it is as small as they are and
+   from the program itself. A doing is one doing whichever way the text says it: "bacteria cause cholera", "bacteria can cause
+   cholera" and "cholera is caused by bacteria" are one, for the links tell how a sentence was built, a modal how sure it is, and
+   a passive with "by" is its verb with the two sides exchanged (`Kind.doing` in `src/engine/program.conforma`; the file keeps
+   each fact as it was read). `ask` gives it on one line, with each wording and where that is said; `findings` sets "cholera is
+   not caused by bacteria" against it; `impact bacteria` reaches the cholera from either. A file holds the facts and nothing worked out from them, so it is as small as they are and
    never disagrees with the release that runs it. The page and `meaning serve` keep a program decoded between questions (a
    pinned Conforma actor, `Held`): only the first question reads the file.
 7. **Math.** The engine's math (its 16-dimensional vectors, and every distance, product and fit of the space) is Conforma's
@@ -182,21 +186,21 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.9.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 6.10.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 16.0 s | 606 MiB | 573,761 | 1/3.5 | 51,815 | 28,904 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 81.5 s | 878 MiB | 2,849,541 | 1/3.8 | 275,350 | 123,128 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 13.8 s | 606 MiB | 574,043 | 1/3.5 | 51,834 | 28,912 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 91.1 s | 771 MiB | 2,850,432 | 1/3.8 | 275,387 | 123,144 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.0 s
-and 129 to 182 MiB on the 10.7 MB program; `space`, which places all of it, 9.2 s and 373 MiB. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.2 s
+and 132 to 182 MiB on the 10.7 MB program; `space`, which places all of it, 10.4 s and 399 MiB. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
 728 MiB, `impact` 4.6 s and `findings` 17.2 s; with `meaning serve`, which reads the program once, a question after the first
 takes 1.2 to 2.5 s there, and `findings` 14.9 s (measured with 6.0.0).
 
-- **Speed:** about 130 KB/s on the 4 processors on the day it was measured, 100 KB/s on others: the machine is shared, and 6.8.0
-  took as long (81.9 s). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
-  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 26.2 s at 539 MiB.
+- **Speed:** about 120 KB/s on the 4 processors on the day it was measured, 100 to 130 KB/s on others: the machine is shared (6.9.0
+  took 81.5 s on its day). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
+  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 30.0 s at 518 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -205,28 +209,33 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 91 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 96 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Releases 6.9.0 and 6.8.0 on the same two sets, scored the same way:
+Releases 6.10.0 and 6.9.0 on the same two sets, scored the same way:
 
-| Set | Sentences | Precision 6.9.0 | Precision 6.8.0 | Recall 6.9.0 | Recall 6.8.0 |
+| Set | Sentences | Precision 6.10.0 | Precision 6.9.0 | Recall 6.10.0 | Recall 6.9.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.8% (1,099 of 2,298) | 47.7% (1,099 of 2,302) | 82.1% (454 of 553) | 82.1% (454 of 553) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,099 of 2,298) | 82.3% (455 of 553) | 82.1% (454 of 553) |
 
-- **The facts read are the same;** what changes is what a program concludes from them.
-- **What a thing is:** of the program of 10.7 MB, 45 answers of `ask`'s `is` line were drawn at random by the rules of each
-  release, mixed, and judged one by one: with 6.8.0's 9 of 45 are right, with 6.9.0's 40 of 45. 73,949 names have such an
-  answer, where 13,007 had: most by what their own name says.
+- **What the reader reads differently:** a passive denied by "not" keeps its verb ("cholera is not caused by bacteria", where 6.9.0
+  read "is not by bacteria"), and a verb's base form after a doubled letter or a dropped "e" follows English spelling: "hoped" is
+  "hope", "rated" "rate", where 6.9.0 took "hop" and "rat". The rest of what changed is in the answers.
+- **One doing, whichever way it is said:** on the program of 10.7 MB `findings` gives 35 contradictions where 6.9.0 gave 12, all 12
+  among them. The 23 new ones were read against their sentences: 3 are two statements about the same thing that do oppose each
+  other (does homogenization give milk its soft curd, may jurors ask questions, does a vote make a difference). In the other 20
+  one general word stands for different ones: the people who have diabetes and the people who don't, the government of one
+  country and of another. `impact virus 1` gives 258 lines where 6.9.0 gave 225, `impact vaccine 1` 118 where it gave 93; none is lost.
+- **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
   is said, each by way of what. In a text that uses its words in one sense ("Poodles are dogs. Dogs are mammals.") they hold.
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
   last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
   so the reader is better than that number.
-- **What is missed:** 45 of the 151 required facts. Of the 99 missed on the development set about a third are items of long
+- **What is missed:** 45 of the 151 required facts. Of the 98 missed on the development set about a third are items of long
   lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
 
 ## Build and test

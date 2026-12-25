@@ -558,3 +558,36 @@ $ findings
 A cat is a feline. A feline is a cat.
 $ findings
 + cycle	be among
+
+== stated-and-denied-in-two-voices
+Bacteria cause cholera. Cholera is not caused by bacteria.
+$ findings
++ contradiction	bacteria cause cholera
+
+== one-doing-one-line
+Mosquitoes spread malaria. Malaria is spread by mosquitoes.
+$ ask malaria
++ mosquito spread malaria
++ 	malaria be spread by mosquito
+
+== impact-of-what-it-does
+The earthquake destroyed the bridge. The tunnel was damaged by the earthquake.
+$ impact earthquake
++ 1	bridge
++ 1	tunnel
+
+== hoped-is-hope
+Farmers hoped for rain. Critics rated the film.
+$ facts
++ farmer hope for rain
++ critic rate film
+- hop for
+- rat film
+
+== a-denied-passive-keeps-its-verb
+Malaria is not caused by bacteria. The town is not located in France.
+$ facts
++ malaria not be caused by bacteria
++ town not be located in France
+- be by bacteria
+- be in France

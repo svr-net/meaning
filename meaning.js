@@ -105,10 +105,18 @@ function idb() {
   };
 }
 
+// The engine, its errors in its own words: what an assertion says, without the line of the engine that says it.
+const plainly = m => {
+  const plain = e => { const t = /assertion failed: (.*)/.exec(e && e.message || e); return t ? new Error(t[1]) : e; };
+  return new Proxy(m, { get: (t, k) => typeof t[k] !== 'function' ? t[k] : (...a) => {
+    try { const r = t[k](...a); return r && r.catch ? r.catch(e => { throw plain(e); }) : r; } catch (e) { throw plain(e); }
+  } });
+};
+
 export async function loadMeaning(opts = {}) {
   const base = opts.base || './';
   const load = opts.loader || await loader(base, opts.suffix || '');
-  const m = await load(opts.math ? { ...(opts.moduleOptions || {}), math: opts.math } : (opts.moduleOptions || {}));
+  const m = plainly(await load(opts.math ? { ...(opts.moduleOptions || {}), math: opts.math } : (opts.moduleOptions || {})));
   const persist = opts.persist === undefined ? (typeof indexedDB !== 'undefined' ? 'idb' : null) : opts.persist;
   const db = persist === 'idb' ? idb() : null;
   // The branches saved in IndexedDB are handed to the engine when each is first used, not when the engine loads: loading

@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 6.9.0, program format 5, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 6.10.0, program format 5, reading by the English link grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
@@ -48,6 +48,9 @@ has('impact', (await meaning.impact('main', 'Poland')), 'Warsaw');
 has('findings', (await meaning.findings('main')), 'denied, yet follows\tshark not be mammal');
 has('info', (await meaning.info('main')), 'facts      ');
 has('verify', (await meaning.verify('main')), 'ok: ');
+threw = '';
+try { await meaning.ask('nothing', 'poodle'); } catch (e) { threw = e.message; }
+check('a branch nothing was put into says so, in plain words', threw === 'no program at /store/nothing.meaning yet: put a text or a file into its branch first', JSON.stringify(threw));
 
 // The engine's kernels on the math backend the host chose (Conforma's chains, each taking the first of its levels that is
 // there): the level is named, and the program file and the answers are the CPU's. The QPU's circuit gives a dot product

@@ -22,7 +22,7 @@ def Kept.none() -> Kept {
 
 // The program file at `path` held: `k` itself when it holds that file as it is now, else the file read.
 def Kept.of(k: Kept, path: String) -> Result<Kept, String> with io {
-  let data = try read_all(path);
+  let data = try program_bytes(path);
   let digest = try digest_of(data);
   if (path == k.path && len(digest) > 0 && digest == k.digest) {
     return Ok(k);

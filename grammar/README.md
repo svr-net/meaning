@@ -63,6 +63,7 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | What someone is stands before a given name as before any other; a proper name may have "the" | "worker Joseph May", "the Bakken" |
 | A day or a year belongs to the verb before it belongs to the name between | "born in Warsaw in 1867" |
 | A word the dictionary does not list is seldom a verb | |
+| Only "as" holds a participle that stands alone, by a link of its own (`EY`): so what "not" denies is the verb | "as expected"; "cholera is not caused by bacteria" |
 | "by no means" and "in no way" deny as "no longer" does, and "no longer" denies before "longer" says how long a thing is | "Dogs are no longer wolves" |
 | "No" says none of what stands right after it before it answers a question | "No company sells cars", but "No, it does not" |
 | A question that begins with a name has a comma after it | "Scientists are hopeful" is no question |

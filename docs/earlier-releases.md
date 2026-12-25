@@ -5,6 +5,16 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 6.9.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 16.0 s | 606 MiB | 573,761 | 1/3.5 | 51,815 | 28,904 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 81.5 s | 878 MiB | 2,849,541 | 1/3.8 | 275,350 | 123,128 | 0 |
+
+A question on the 10.7 MB program took 0.6 to 1.0 s at 129 to 182 MiB, `space` 9.2 s at 373 MiB; the page's engine under Node.js
+read 1,000,000 bytes in 26.2 s at 539 MiB.
+
 Release 6.8.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -388,6 +398,26 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Releases 6.9.0 and 6.8.0 on the same two sets, as they stood in 6.9.0, scored the same way:
+
+| Set | Sentences | Precision 6.9.0 | Precision 6.8.0 | Recall 6.9.0 | Recall 6.8.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.8% (1,099 of 2,298) | 47.7% (1,099 of 2,302) | 82.1% (454 of 553) | 82.1% (454 of 553) |
+
+- **The facts read are the same;** what changes is what a program concludes from them.
+- **What a thing is:** of the program of 10.7 MB, 45 answers of `ask`'s `is` line were drawn at random by the rules of each
+  release, mixed, and judged one by one: with 6.8.0's 9 of 45 are right, with 6.9.0's 40 of 45. 73,949 names have such an
+  answer, where 13,007 had: most by what their own name says.
+- **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
+  A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
+  is said, each by way of what. In a text that uses its words in one sense ("Poodles are dogs. Dogs are mammals.") they hold.
+- **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
+  last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
+  so the reader is better than that number.
+- **What is missed:** 45 of the 151 required facts. Of the 99 missed on the development set about a third are items of long
+  lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
 
 Releases 6.8.0 and 6.7.0 on the same two sets, as they stood in 6.8.0, scored the same way:
 
