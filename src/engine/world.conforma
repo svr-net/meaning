@@ -1,0 +1,524 @@
+// What a question is answered from: the Conforma space `Meaning` (expand.conforma), which holds everything a question asks by,
+// each in a world sphere apart from the others, so that Conforma's index finds and routes all of it:
+//
+//   the names        in the worlds of the trees (expand.conforma): what holds something is a sphere, what holds nothing a point
+//                    in the spheres of what holds it, and a name of no tree a point between the worlds
+//   the kinds of     each verb a sphere, in it a sphere for each doing it says (program.conforma, Kind.doing: "cause",
+//   link             "cause ... in"), and in that a point for each wording of the facts ("cause", "be caused by", denied, said to
+//                    be possible), tagged with the link types of the grammar it was read by
+//   the figures      points along an arc, by size
+//   the dates        points along an arc, by day
+//   the facts        edges, each from who does it to whom it is done to, or to a figure or date, labelled with its wording's
+//                    entry
+//
+// A fact is so found from who does it, from what is done, at the level of the wording, the doing or the verb, and from whom it is
+// done to, or from what any of these lies in (`edges_within`); a wording by a link type, by its tag; a date or a figure by a
+// sphere about a stretch of its arc.
+//
+// Where a kind of link lies comes from its words alone, and where a figure or a date lies from its size, so each has the same
+// place in every program. A question puts in the part of the program it names (Run.put), and `space` with no name all of it.
+
+import "std:hash";
+import "std:list";
+import "std:map";
+import "std:text";
+import "program.conforma";
+import "english.conforma";
+import "expand.conforma";
+
+const LINKS = "links";                  // the world of the kinds of link: across the space from the first tree's
+const FIGURES = "figures";
+const DATES = "dates";
+const SMALL_WORLD: Float = 0.35;        // the radius of the last two: a quarter turn from the names and the kinds of link
+const ARC: Float = 0.3;                 // how far from its world's centre a figure or a date lies at most
+const VERB_BALL: Float = 0.156;              // the radius of a verb's sphere, 0.84 from the centre of its world
+const DOING_BALL: Float = 0.0156;            // the radius of a doing's, 0.11 from the centre of its verb's
+const EDGE_BATCH = 65536;               // edges put in the space in one message
+
+// A wording of the program's facts: a kind of the program, denied or not, said to be possible or not, and the doing it says.
+struct Wording {
+  rel: Int,
+  neg: Bool,
+  hedged: Bool,
+  doing: Doing,
+}
+
+// What a run holds: the trees it placed, and what each entry of the space stands for.
+struct Run {
+  schema: Schema,
+  trees: List<Geometry>,
+  entries: Map<Int, String>,         // a name's entry
+  ends: Map<String, Obj>,            // what an entry a fact ends at is: a name, a figure or a date
+  wordings: Map<String, Wording>,    // the wordings put in, by their entries, which are the labels of the edges
+  doings: Map<String, String>,       // the doings put in, by their entries: the words each is drawn with
+  verbs: Map<String, String>,        // and the verbs
+  facts: Map<Gate, Int>,             // the facts put in, numbered in that order
+}
+
+def Run.of(schema: Schema, trees: List<Geometry>) -> Run {
+  var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), verbs: map(), facts: map());
+  for t in 0 .. len(trees) {
+    for n in keys(trees[t].of) {
+      if (!has(r.entries, n)) {
+        r.entries[n] = trees[t].slots[trees[t].of[n]].name;
+        r.ends[r.entries[n]] = Ent(n);
+      }
+    }
+  }
+  return r;
+}
+
+// The trees of `focus` placed (every name of them when `focus` is empty), and then the whole program put in with them.
+def expand(p: Program, focus: Map<Int, Bool>) -> Run with actor_io {
+  let s = Schema.of(p);
+  var r = expand_trees(p, s, trees(p, s, focus));
+  if (len(focus) == 0) {
+    var every: List<Int> = [];
+    for n in 0 .. len(p.names) {
+      every.append(n);
+    }
+    r.put_names(p, every);
+    r.put(p, keys(p.facts));
+  }
+  return r;
+}
+
+// The part of the program's trees that a question about `seeds` needs (focus_of), placed.
+def expand_for(p: Program, s: Schema, seeds: List<Int>) -> Run with actor_io {
+  let whole = trees(p, s, map());
+  let focus = focus_of(whole, seeds);
+  var ts: List<Tree> = [];
+  for t in whole {
+    ts.append(t.within(focus));
+  }
+  return expand_trees(p, s, ts);
+}
+
+def expand_trees(p: Program, s: Schema, ts: List<Tree>) -> Run with actor_io {
+  var placed: List<Geometry> = [];
+  for t in ts {
+    placed.append(place(t, p, s.count()));
+  }
+  return Run.of(s, placed);
+}
+
+// ---------------------------------------------------------------- places
+
+// Sixteen numbers from -1 to 1 drawn from a text: the same ones for the same text in every program.
+def drawn(text: String) -> Vec {
+  var v: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+  var h = fnv1a(bytes(text));
+  for half in 0 .. 2 {
+    h = fnv1a_more(h, pack(u64(half)));   // eight rounds more, so that the last letter reaches every bit
+    for k in 0 .. 8 {
+      v[half * 8 + k] = float(int((h >> (8 * k)) & 255)) / 127.5 - 1.0;
+    }
+  }
+  return v;
+}
+
+// The point `dist` from the unit point `at`, in a direction drawn from a text.
+def near(at: Vec, text: String, dist: Float) -> Vec {
+  let v = drawn(text);
+  let d = v - at * dot(v, at);
+  return at * cos(dist) + d * (sin(dist) / norm(d));
+}
+
+// The unit point on axis `k` of the space, `sign` its side.
+def axis(k: Int, sign: Float) -> Vec {
+  var v: Vec = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+  v[k] = sign;
+  return v;
+}
+
+// A number of any size as one from -1 to 1, a larger one always further.
+def squashed(x: Float) -> Float {
+  return x / sqrt(1.0 + x * x);
+}
+
+// How far along its arc a figure lies: by its size, in the scale of its logarithm.
+def figure_at(v: Float) -> Float {
+  let size = log(1.0 + abs(v)) / 20.0;
+  return ARC * squashed(match (v < 0.0) { true => -size, false => size, });
+}
+
+// How far along its arc a date lies: by its day; a year or a month alone lies where it begins.
+def date_at(y: Int, m: Int, d: Int) -> Float {
+  return ARC * squashed((float(y) + float(max(m, 1) - 1) / 12.0 + float(max(d, 1) - 1) / 372.0) / 2000.0);
+}
+
+// The point `along` its arc in the world of the figures (`sign` 1) or the dates (-1).
+def on_arc(sign: Float, along: Float) -> Vec {
+  return axis(1, sign) * cos(along) + axis(2, 1.0) * sin(along);
+}
+
+// ---------------------------------------------------------------- the names
+
+// What a name's place is drawn from: its text, told apart from the other name of the same text.
+def seed_of(n: Named) -> String {
+  return match (n.kind) { true => n.name, false => n.name + "*", };
+}
+
+// A name's entry in the space ("" when it has none).
+def Run.entry(r: Run, n: Int) -> String {
+  return match (get(r.entries, n)) { Some(e) => e, None => "", };
+}
+
+// The names that have no entry yet put in as points. A name of a tree is a point where the spheres of what holds it overlap: it
+// is proposed in its holder, short of where the spheres it holds are proposed, or, with more holders, where their centres point
+// together, and Conforma puts it where it lies in as many of them as it can (`fit_caps` with a radius of 0), chosen by where they
+// lie. A holder it does not lie in is followed by the stated edge, as for a sphere. Every other name, and a name that found no
+// place, is a point between the worlds, in none of them.
+def Run.put_names(inout r: Run, p: Program, ids: List<Int>) with actor_io {
+  var free: List<Int> = [];
+  var names: List<Int> = [];
+  var centres: List<Vec> = [];
+  var withins: List<List<String>> = [];
+  for n in ids {
+    if (has(r.entries, n)) {
+      continue;
+    }
+    r.entries[n] = "n" + str(n);
+    r.ends["n" + str(n)] = Ent(n);
+    var t = 0;
+    while (t < len(r.trees) && !has(r.trees[t].tree.parents, n)) {
+      t += 1;
+    }
+    if (t == len(r.trees)) {
+      free.append(n);
+      continue;
+    }
+    var slots: List<Int> = [];
+    for h in r.trees[t].tree.parents_of(n) {
+      for s in r.trees[t].lifted(h) {
+        if (!contains(slots, s)) {
+          slots.append(s);
+        }
+      }
+    }
+    var c: Vec = r.trees[t].slots[slots[0]].centre;
+    if (len(slots) == 1) {
+      let word = seed_of(p.names[n]);
+      c = near(c, word, r.trees[t].slots[slots[0]].radius * (0.22 + 0.17 * drawn(word)[0]));
+    } else {
+      var sum: Vec = c * 0.0;
+      for s in slots {
+        sum = sum + r.trees[t].slots[s].centre;
+      }
+      let m = norm(sum);
+      if (m > 1e-12) {
+        c = sum * (1.0 / m);
+      }
+    }
+    var within: List<String> = [];
+    for s in slots {
+      within.append(r.trees[t].slots[s].name);
+    }
+    names.append(n);
+    centres.append(c);
+    withins.append(within);
+  }
+  var at = 0;
+  while (at < len(names)) {
+    let end = min(len(names), at + BATCH);
+    var labels: List<String> = [];
+    var radii: List<Float> = [];
+    for i in at .. end {
+      labels.append(r.entries[names[i]]);
+      radii.append(0.0);
+    }
+    let lies = fit_caps(Meaning, labels, slice(centres, at, end), radii, slice(withins, at, end));
+    for i in at .. end {
+      if (len(lies[i - at]) == 0) {
+        free.append(names[i]);
+      }
+    }
+    at = end;
+  }
+  // between the worlds: no part along the axes the worlds lie on, so that each is a quarter turn from every world's centre
+  let axes = max(2, (len(r.trees) + 1) / 2);
+  at = 0;
+  while (at < len(free)) {
+    let end = min(len(free), at + BATCH);
+    var labels: List<String> = [];
+    var places: List<Vec> = [];
+    for n in slice(free, at, end) {
+      var v = drawn(seed_of(p.names[n]));
+      for k in 0 .. axes {
+        v[k] = 0.0;
+      }
+      labels.append(r.entries[n]);
+      places.append(v * (1.0 / norm(v)));
+    }
+    insert_all(Meaning, labels, places);
+    at = end;
+  }
+}
+
+// ---------------------------------------------------------------- the kinds of link
+
+// The entry of a wording, which labels the edges of the facts worded so: its kind's number, then `n` when it is denied and `h`
+// when it is only said to be possible.
+def edge_label(g: Gate) -> String {
+  return "w" + str(g.rel) + match (g.neg) { true => "n", false => "", } + match (g.hedged) { true => "h", false => "", };
+}
+
+// The verb of a doing, in the form its words give it.
+def Doing.verb(d: Doing) -> String {
+  let w = split(d.words, " ");
+  return match (w[0] == "D" && len(w) > 1) { true => w[1], false => w[0], };
+}
+
+// Whether words say a doing more plainly than others do: not turned round, and shorter.
+def plainer(a: String, b: String) -> Bool {
+  return b == "" || len(a) < len(b) || (len(a) == len(b) && a < b);
+}
+
+// The wordings of facts put in, each a point in the sphere of its doing, which lies in the sphere of its verb.
+def Run.put_links(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
+  if (grade(Meaning, LINKS) == 0) {
+    insert_caps(Meaning, [LINKS], [axis(0, -1.0)], [WORLD_RADIUS]);
+  }
+  let world = axis(0, -1.0);
+  var labels: List<String> = [];
+  var verbs: List<String> = [];
+  var doings: List<String> = [];
+  var verb_of: List<String> = [];
+  var by_kind: Map<Int, Doing> = map();
+  for g in facts {
+    let label = edge_label(g);
+    if (has(r.wordings, label)) {
+      continue;
+    }
+    if (!has(by_kind, g.rel)) {
+      by_kind[g.rel] = p.kinds[g.rel].doing();
+    }
+    let doing = by_kind[g.rel];
+    r.wordings[label] = Wording(g.rel, g.neg, g.hedged, doing);
+    labels.append(label);
+    let v = "v " + doing.verb();
+    let d = "d " + doing.words;
+    if (!has(r.verbs, v)) {
+      r.verbs[v] = "";
+      verbs.append(v);
+    }
+    if (!has(r.doings, d)) {
+      r.doings[d] = "";
+      doings.append(d);
+      verb_of.append(v);
+    }
+    // the words it is drawn with: the plainest its facts word it in
+    let words = p.kinds[g.rel].words;
+    if (!doing.turned && plainer(words, r.doings[d])) {
+      r.doings[d] = words;
+    }
+    let verb = split(words, " ")[0];
+    if (!doing.turned && !is_modal(verb) && plainer(verb, r.verbs[v])) {
+      r.verbs[v] = verb;
+    }
+  }
+  var centres: List<Vec> = [];
+  var radii: List<Float> = [];
+  var withins: List<List<String>> = [];
+  for v in verbs {
+    centres.append(near(world, v, 0.7 * WORLD_RADIUS));
+    radii.append(VERB_BALL);
+    withins.append([LINKS]);
+  }
+  put_in(verbs, centres, radii, withins, []);
+  // the doings in their verbs, about where the space put each verb, and the wordings in their doings
+  var verb_at: Map<String, Vec> = map();
+  var doing_at: Map<String, Vec> = map();
+  centres = [];
+  radii = [];
+  withins = [];
+  for i in 0 .. len(doings) {
+    let v = verb_of[i];
+    if (!has(verb_at, v)) {
+      verb_at[v] = lookup(Meaning, v).vec;
+    }
+    let c = near(verb_at[v], doings[i], 0.7 * VERB_BALL);
+    doing_at[doings[i]] = c;
+    centres.append(c);
+    radii.append(DOING_BALL);
+    withins.append([v]);
+  }
+  put_in(doings, centres, radii, withins, []);
+  centres = [];
+  radii = [];
+  withins = [];
+  var tags: List<List<String>> = [];
+  for label in labels {
+    let w = r.wordings[label];
+    let d = "d " + w.doing.words;
+    if (!has(doing_at, d)) {
+      doing_at[d] = lookup(Meaning, d).vec;
+    }
+    let k = p.kinds[w.rel];
+    centres.append(near(doing_at[d], k.path + "\t" + k.words + "\t" + slice(label, 1, len(label)), 0.5 * DOING_BALL));
+    radii.append(0.0);
+    withins.append([d]);
+    var its: List<String> = [];
+    for link in split(k.path, " ") {
+      if (link != "" && !contains(its, link)) {
+        its.append(link);
+      }
+    }
+    tags.append(its);
+  }
+  put_in(labels, centres, radii, withins, tags);
+}
+
+// Spheres and points put where they fit, BATCH at a time.
+def put_in(names: List<String>, centres: List<Vec>, radii: List<Float>, withins: List<List<String>>, tags: List<List<String>>) with actor_io {
+  var at = 0;
+  while (at < len(names)) {
+    let end = min(len(names), at + BATCH);
+    var its: List<List<String>> = [];
+    for i in at .. end {
+      its.append(match (len(tags) == 0) { true => [], false => tags[i], });
+    }
+    for l in fit_caps(Meaning, slice(names, at, end), slice(centres, at, end), slice(radii, at, end), slice(withins, at, end), its) {
+      assert(len(l) > 0, "a kind of link found no place in the space");
+    }
+    at = end;
+  }
+}
+
+// The doing of a wording: the smallest sphere that holds it.
+def doing_of(label: String) -> String with actor_io {
+  return meets(Meaning, label, "inside")[0];
+}
+
+// ---------------------------------------------------------------- figures, dates and facts
+
+// The entry of a figure or a date.
+def value_entry(o: Obj) -> String {
+  return match (o) {
+    Ent(n) => "n" + str(n),
+    Val(bits, unit, attr) => "f" + str(bits) + "." + str(unit) + "." + str(attr),
+    When(y, m, d) => "t" + str(y) + "." + str(m) + "." + str(d),
+  };
+}
+
+// The figures and dates among the ends of facts put in, each a point on its arc.
+def Run.put_values(inout r: Run, facts: List<Gate>) with actor_io {
+  var labels: List<String> = [];
+  var places: List<Vec> = [];
+  for g in facts {
+    var at: Vec = axis(1, 1.0);
+    match (g.o) {
+      Ent(n) => {
+        continue;
+      }
+      Val(bits, unit, attr) => {
+        at = on_arc(1.0, figure_at(float_from_bits(bits)));
+      }
+      When(y, m, d) => {
+        at = on_arc(-1.0, date_at(int(y), int(m), int(d)));
+      }
+    }
+    let label = value_entry(g.o);
+    if (!has(r.ends, label)) {
+      r.ends[label] = g.o;
+      labels.append(label);
+      places.append(at);
+    }
+  }
+  if (len(labels) == 0) {
+    return;
+  }
+  if (grade(Meaning, FIGURES) == 0) {
+    insert_caps(Meaning, [FIGURES, DATES], [axis(1, 1.0), axis(1, -1.0)], [SMALL_WORLD, SMALL_WORLD]);
+  }
+  var at = 0;
+  while (at < len(labels)) {
+    let end = min(len(labels), at + BATCH);
+    insert_all(Meaning, slice(labels, at, end), slice(places, at, end));
+    at = end;
+  }
+}
+
+// Facts put in, with what each needs that is not there yet: its names, its wording, and its figure or date. A fact of a name with
+// itself is no edge.
+def Run.put(inout r: Run, p: Program, facts: List<Gate>) with actor_io {
+  var fresh: List<Gate> = [];
+  var names: List<Int> = [];
+  for g in facts {
+    if (has(r.facts, g)) {
+      continue;
+    }
+    r.facts[g] = len(r.facts);
+    fresh.append(g);
+    names.append(g.s);
+    match (g.o) {
+      Ent(o) => {
+        names.append(o);
+      }
+      _ => {}
+    }
+  }
+  r.put_names(p, names);
+  r.put_links(p, fresh);
+  r.put_values(fresh);
+  var froms: List<String> = [];
+  var tos: List<String> = [];
+  var labels: List<String> = [];
+  for g in fresh {
+    if (g.o == Ent(g.s)) {
+      continue;
+    }
+    let e = r.edge(g);
+    froms.append(e[0]);
+    labels.append(e[1]);
+    tos.append(e[2]);
+    if (len(froms) == EDGE_BATCH) {
+      insert_edges(Meaning, froms, tos, labels);
+      froms = [];
+      tos = [];
+      labels = [];
+    }
+  }
+  if (len(froms) > 0) {
+    insert_edges(Meaning, froms, tos, labels);
+  }
+}
+
+// The edge that says a fact put in: the entry it comes from, its wording's, and the entry it goes to.
+def Run.edge(r: Run, g: Gate) -> List<String> {
+  let label = edge_label(g);
+  let from = r.entries[g.s];
+  let turned = r.wordings[label].doing.turned;
+  return match (g.o) {
+    Ent(o) => match (turned) { true => [r.entries[o], label, from], false => [from, label, r.entries[o]], },
+    _ => [from, label, value_entry(g.o)],
+  };
+}
+
+// The fact an edge says.
+def Run.fact(r: Run, e: List<String>) -> Gate {
+  let w = r.wordings[e[1]];
+  let to = r.ends[e[2]];
+  let from = match (r.ends[e[0]]) { Ent(n) => n, _ => -1, };
+  match (to) {
+    Ent(n) => {
+      if (w.doing.turned) {
+        return Gate(n, w.rel, Ent(from), w.neg, w.hedged);
+      }
+    }
+    _ => {}
+  }
+  return Gate(from, w.rel, to, w.neg, w.hedged);
+}
+
+// A copy of the geometry of tree `t` (from 1), every slot and map of it: a question reads `r.trees[t - 1]` in place,
+// which costs nothing, as a copy of the whole program's geometry costs tens of milliseconds.
+def Run.tree(r: Run, t: Int) -> Geometry {
+  return r.trees[t - 1];
+}
+
+// The space put back as declared (`renew`): empty, its labels and its random state as at the start, so that the next run
+// places its spheres as a fresh program would, and the same program always expands to the same space.
+def Run.clear(r: Run) with actor_io {
+  renew(Meaning);
+}
