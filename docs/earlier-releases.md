@@ -409,6 +409,18 @@ gave the CPU's answer character for character. Not verified: a hardware GPU, and
 
 ## Quality
 
+Releases 7.0.0 and 6.10.0 on the same two sets, as they stood in 7.0.0, scored the same way:
+
+| Set | Sentences | Precision 7.0.0 | Precision 6.10.0 | Recall 7.0.0 | Recall 6.10.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+
+- **The facts read are the same;** what changes is where they lie and how a question finds them. The answers of thirteen
+  questions on the program of 10.7 MB were compared line by line: `ask`, `impact` and `findings` say the same, but for the
+  wording shown where several say one thing, one more name found under a kind twice, and one false "dates differ" gone (one
+  date given twice by one sentence); one `path` of two takes another way as short.
+
 Releases 6.10.0 and 6.9.0 on the same two sets, as they stood in 6.10.0, scored the same way:
 
 | Set | Sentences | Precision 6.10.0 | Precision 6.9.0 | Recall 6.10.0 | Recall 6.9.0 |

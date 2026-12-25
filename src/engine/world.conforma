@@ -6,14 +6,17 @@
 //   the kinds of     each verb a sphere, and in it a point for each wording of the facts ("cause", "be caused by", denied, said to
 //   link             be possible), tagged with the link types of the grammar it was read by; the wordings of one doing
 //                    (program.conforma, Kind.doing) lie in a sphere of the doing's own inside the verb's, once it has several
-//   the suffixes     a sphere among the verbs, and in it a point for each suffix that makes a noun of a verb ("-ion", "-er")
+//   the suffixes     a sphere among the verbs, and in it a point for each suffix that makes a noun of another
+//                    word ("-ion", "-ness", "-ship")
+//   the qualities    another, with a point for each adjective a noun is made of ("toxic")
 //   the figures      points along an arc, by size
 //   the dates        points along an arc, by day
 //   the facts        edges, each from who does it to whom it is done to, or to a figure or date, labelled with its wording's
 //                    entry
-//   the nouns made   edges, each from the noun to the sphere of its verb, labelled with the suffix's entry: "production" to
-//   of verbs         "produce" by "-ion", so that what is said by the noun is found from the verb. They say how a word is made
-//                    and nothing of the world: nothing follows from them
+//   the nouns made   edges, each from the noun to what it is made of, labelled with the suffix's entry: "production" to the
+//   of other words   sphere of "produce" by "-ion", "toxicity" to the point of "toxic", "leadership" to the name "leader", so that
+//                    what is said by the noun is found from its stem. They say how a word is made and nothing of the world:
+//                    nothing follows from them
 //
 // A fact is so found from who does it, from what is done, at the level of the wording, the doing or the verb, and from whom it is
 // done to, or from what any of these lies in (`edges_within`); a wording by a link type, by its tag; a date or a figure by a
@@ -33,6 +36,7 @@ import "compiled.conforma";
 
 const LINKS = "links";                  // the world of the kinds of link: across the space from the first tree's
 const MADE_BY = "suffixes";             // the sphere of the suffixes, in the world of the kinds of link
+const QUALITIES = "qualities";          // and that of the adjectives nouns are made of
 const FIGURES = "figures";
 const DATES = "dates";
 const SMALL_WORLD: Float = 0.35;        // the radius of the last two: a quarter turn from the names and the kinds of link
@@ -62,12 +66,13 @@ struct Run {
   verbs: Map<String, Vec>,           // the verbs put in, and where each lies
   facts: Map<Gate, Int>,             // the facts put in, numbered in that order
   loose: Map<Int, Bool>,             // the names that do not lie in the sphere of every name that holds them
-  made: Map<Int, Bool>,              // the names put in with the verb they are made of
+  made: Map<Int, Bool>,              // the names put in with the word they are made of
+  qualities: Map<String, Bool>,      // the adjectives put in, by their entries
 }
 
 def Run.of(schema: Schema, trees: List<Geometry>) -> Run {
   var r = Run(schema: schema, trees: trees, entries: map(), ends: map(), wordings: map(), doings: map(), verbs: map(), facts: map(),
-              loose: map(), made: map());
+              loose: map(), made: map(), qualities: map());
   for t in 0 .. len(trees) {
     for n in keys(trees[t].of) {
       if (!has(r.entries, n)) {
@@ -364,28 +369,61 @@ def Run.put_verbs(inout r: Run, all: List<String>) with actor_io {
   put_in(verbs, centres, VERB_BALL, collect(verbs, fn(v: String) => [LINKS]), []);
 }
 
-// The names among `ids` that a suffix makes of a verb put in, each with its edge to the verb.
+// The names among `ids` that a suffix makes of another word put in, each with its edge to that word: the sphere of a verb, the
+// point of an adjective, or another name, which may be made of a third ("leadership" of "leader" of "lead").
 def Run.put_made(inout r: Run, p: Program, c: Compiled, ids: List<Int>) with actor_io {
-  let fresh = keep(ids, fn(n: Int) => has(c.made, n) && !has(r.made, n));
+  var fresh = keep(ids, fn(n: Int) => has(c.made, n) && !has(r.made, n));
   if (len(fresh) == 0) {
     return;
   }
-  r.put_names(p, fresh);
-  r.put_verbs(collect(fresh, fn(n: Int) => "v " + c.made[n].verb));
+  var names = fresh;
+  var verbs: List<String> = [];
+  var qualities: List<String> = [];
+  var at = 0;
+  while (at < len(fresh)) {
+    let m = c.made[fresh[at]];
+    r.made[fresh[at]] = true;
+    at += 1;
+    if (m.of == "v") {
+      verbs.append(m.key());
+    } else if (m.of == "a") {
+      if (!has(r.qualities, m.key())) {
+        r.qualities[m.key()] = true;
+        qualities.append(m.key());
+      }
+    } else {
+      let stem = p.ids[Named(m.stem, true)];
+      names.append(stem);
+      if (has(c.made, stem) && !has(r.made, stem)) {
+        r.made[stem] = true;
+        fresh.append(stem);
+      }
+    }
+  }
+  r.put_names(p, names);
+  r.put_verbs(verbs);
   if (grade(Meaning, MADE_BY) == 0) {
     let centre = near(axis(0, -1.0), MADE_BY, 0.7 * WORLD_RADIUS);
     let all = suffixes();
     put_in([MADE_BY], [centre], VERB_BALL, [[LINKS]], []);
     put_in(all, collect(all, fn(s: String) => near(centre, s, 0.7 * VERB_BALL)), 0.0, collect(all, fn(s: String) => [MADE_BY]), []);
   }
+  if (len(qualities) > 0) {
+    let centre = near(axis(0, -1.0), QUALITIES, 0.7 * WORLD_RADIUS);
+    if (grade(Meaning, QUALITIES) == 0) {
+      put_in([QUALITIES], [centre], VERB_BALL, [[LINKS]], []);
+    }
+    put_in(qualities, collect(qualities, fn(q: String) => near(centre, q, 0.7 * VERB_BALL)), 0.0,
+           collect(qualities, fn(q: String) => [QUALITIES]), []);
+  }
   var froms: List<String> = [];
   var tos: List<String> = [];
   var labels: List<String> = [];
   for n in fresh {
-    r.made[n] = true;
+    let m = c.made[n];
     froms.append(r.entries[n]);
-    tos.append("v " + c.made[n].verb);
-    labels.append(c.made[n].suffix);
+    tos.append(match (m.of) { "n" => r.entries[p.ids[Named(m.stem, true)]], _ => m.key(), });
+    labels.append(m.suffix);
   }
   insert_edges(Meaning, froms, tos, labels);
 }

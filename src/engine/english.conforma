@@ -324,82 +324,185 @@ def verb_mark(w: String, done: Bool) -> String {
   return match (ends_with(w, "ed")) { true => w, false => "", };
 }
 
-// ---------------------------------------------------------------- nouns made of verbs
-// "Production" and "producer" are other words of "produce": a suffix makes a noun of a verb, the doing or who does it. The
-// suffixes are English's, written here once. Which verbs there are is asked of whoever has them (`used`, by verb_mark): no
-// dictionary is at hand when a question is asked.
+// ---------------------------------------------------------------- nouns made of other words
+// "Production" and "producer" are other words of "produce", "toxicity" of "toxic", "leadership" of "leader": a suffix makes a
+// noun of a verb (the doing, or who does it), of an adjective (being so) or of another noun. The suffixes are English's, written
+// here once. Which verbs, adjectives and nouns there are is asked of whoever has them: no dictionary is at hand when a question
+// is asked.
 
 struct Made {
-  verb: String,     // the verb's mark (verb_mark); "" when the word is made of none
+  of: String,       // what the stem is: "v" a verb, "a" an adjective, "n" a noun; "" when the word is made of none
+  stem: String,     // the verb by its mark (verb_mark), the others as they are written
   suffix: String,
 }
 
-// Each suffix, by what it puts in the place of the verb's own ending: "production" of "produce", "retention" of "retain".
+// Each suffix a verb takes, by what it puts in the place of the verb's own ending: "production" of "produce", "retention" of
+// "retain".
 const SUFFIXES: List<List<String>> = [
   ["ation", "", "-ation"], ["ion", "", "-ion"], ["ment", "", "-ment"], ["ance", "", "-ance"], ["ence", "", "-ence"], ["al", "", "-al"],
   ["ing", "", "-ing"], ["er", "", "-er"], ["or", "", "-or"], ["fication", "fy", "-ion"], ["duction", "duce", "-ion"],
   ["ception", "ceive", "-ion"], ["scription", "scribe", "-ion"], ["mission", "mit", "-ion"], ["version", "vert", "-ion"],
   ["tension", "tend", "-ion"], ["tention", "tend", "-ion"], ["tention", "tain", "-ion"], ["cision", "cide", "-ion"],
   ["vision", "vide", "-ion"], ["clusion", "clude", "-ion"], ["solution", "solve", "-ion"], ["position", "pose", "-ion"],
-  ["sumption", "sume", "-ion"], ["vasion", "vade", "-ion"], ["plosion", "plode", "-ion"],
+  ["sumption", "sume", "-ion"], ["vasion", "vade", "-ion"], ["plosion", "plode", "-ion"], ["ference", "fer", "-ence"],
 ];
 
-// Words that only look made of a verb, or mean something else by now: a letter is nobody who lets.
-const NOT_MADE: List<String> = [
-  "affection", "archer", "balance", "banner", "basement", "being", "better", "butter", "career", "charter", "compliment",
-  "corner", "counter", "department", "dinner", "drawer", "edition", "equator", "evening", "flower", "formal", "furor", "goal",
-  "gutter", "having", "institution", "layer", "letter", "litter", "liver", "manner", "matter", "million", "mission", "notion",
-  "number", "offer", "outing", "parchment", "passion", "position", "poster", "professor", "ration", "shower", "signal",
-  "slipper", "station", "summer", "sweater", "tension", "tier", "tower", "vacation", "version",
+// Words that only look made of a verb, or mean something else by now: a letter is nobody who lets, and "importance" is of
+// "important".
+const NOT_OF_VERB: List<String> = [
+  "affection", "archer", "balance", "banner", "basement", "being", "better", "butter", "career", "charter", "competence",
+  "compliment", "confidence", "corner", "counter", "department", "dinner", "drawer", "edition", "equator", "evening",
+  "flower", "formal", "furor", "goal", "gutter", "having", "ignorance", "importance", "institution", "layer", "letter",
+  "litter", "liver", "manner", "matter", "million", "mission", "notion", "number", "offer", "outing", "parchment", "passion",
+  "position", "poster", "professor", "providence", "ration", "shower", "signal", "slipper", "station", "summer", "sweater",
+  "tension", "tier", "tower", "vacation", "version",
+];
+
+// The endings that are made of an adjective whatever the program has, and tell which: "hardness", "happiness", "toxicity",
+// "ability", "density".
+const SUFFIXES_OF_ADJECTIVES: List<List<String>> = [
+  ["iness", "y", "-ness"], ["ness", "", "-ness"], ["mobility", "mobile", "-ity"], ["bility", "ble", "-ity"], ["osity", "ous", "-ity"],
+  ["icity", "ic", "-ity"], ["ality", "al", "-ity"], ["ivity", "ive", "-ity"], ["idity", "id", "-ity"], ["ensity", "ense", "-ity"],
+  ["urity", "ure", "-ity"], ["versity", "verse", "-ity"],
+];
+
+// Those that may be made of an adjective ("a") or a noun ("n") the program has, in the order they are tried: "colonist" of
+// "colony" before "colon". Where both are given a noun may be made of either: "tourism", "rationalism".
+const SUFFIXES_OF_WORDS: List<List<String>> = [
+  ["ity", "", "-ity", "a"], ["ity", "e", "-ity", "a"], ["ty", "", "-ty", "a"], ["ency", "ent", "-cy", "a"], ["ancy", "ant", "-cy", "a"],
+  ["acy", "ate", "-cy", "a"], ["ence", "ent", "-ce", "a"], ["ance", "ant", "-ce", "a"], ["ship", "", "-ship", "n"],
+  ["hood", "", "-hood", "n"], ["dom", "", "-dom", "n"], ["ist", "y", "-ist", "n"], ["ist", "", "-ist", "n a"], ["ist", "e", "-ist", "n"],
+  ["ist", "o", "-ist", "n"], ["ism", "", "-ism", "n a"], ["ism", "e", "-ism", "n"],
+];
+
+// Nouns of adjectives whose stem changes on the way, or that take a noun's suffix.
+const MADE_OTHERWISE: Map<String, List<String>> = [
+  "length": ["long", "-th"], "width": ["wide", "-th"], "depth": ["deep", "-th"], "strength": ["strong", "-th"],
+  "breadth": ["broad", "-th"], "warmth": ["warm", "-th"], "truth": ["true", "-th"], "height": ["high", "-th"], "youth": ["young", "-th"],
+  "clarity": ["clear", "-ity"], "simplicity": ["simple", "-ity"], "humility": ["humble", "-ity"], "brevity": ["brief", "-ity"],
+  "anxiety": ["anxious", "-ty"], "variety": ["various", "-ty"], "poverty": ["poor", "-ty"], "wisdom": ["wise", "-dom"],
+  "freedom": ["free", "-dom"], "falsehood": ["false", "-hood"], "likelihood": ["likely", "-hood"], "hardship": ["hard", "-ship"],
+  "multiplicity": ["multiple", "-ity"], "reality": ["real", "-ity"], "inability": ["unable", "-ity"],
+  "instability": ["unstable", "-ity"], "inequality": ["unequal", "-ity"],
+];
+
+// Words that only look made of an adjective or a noun, or mean something else by now: a battleship is a ship.
+const NOT_OF_WORD: List<String> = [
+  "agency", "agonist", "agribusiness", "airship", "animosity", "assist", "authority", "baroness", "battleship", "business",
+  "casualty", "cavity", "chemist", "commodity", "communism", "communist", "community", "complicity", "condom", "consequence",
+  "consist", "cupidity", "currency", "deaconess", "debility", "dentist", "drillship", "duplicity", "emergency", "entity",
+  "entrance", "evidence", "eyewitness", "facility", "felicity", "flagship", "florist", "forgiveness", "governess", "gravity",
+  "gunship", "harness", "hospitality", "identity", "incidence", "influence", "instance", "internist", "jetty", "legist",
+  "lioness", "livelihood", "majority", "mechanism", "minority", "modality", "ninety", "organism", "parity", "party",
+  "patroness", "piety", "polity", "posterity", "priority", "propensity", "property", "putty", "quality", "quantity", "random",
+  "reference", "sadism", "seventy", "sixty", "spaceship", "starship", "steamship", "supership", "theism", "theist",
+  "triplicity", "university", "utility", "valence", "vanity", "vicinity", "warship", "wilderness", "witness", "worship",
+];
+
+// Nouns of adjectives that say how much of it there is, not that a thing is so: a path of some length need not be long.
+const SAY_HOW_MUCH: List<String> = [
+  "length", "width", "depth", "breadth", "height", "frequency", "density", "intensity", "probability", "likelihood", "nationality",
+];
+
+// Nouns of adjectives that take "of" themselves: the awareness of a danger is of who is aware of it, not of the danger.
+const OF_ITS_OBJECT: List<String> = [
+  "awareness", "consciousness", "ignorance", "tolerance", "intolerance", "forgetfulness", "mindfulness", "obliviousness", "wariness",
 ];
 
 // The suffixes, each once.
 def suffixes() -> List<String> {
   var out: List<String> = [];
-  for s in SUFFIXES {
+  for s in list.concat(SUFFIXES, list.concat(SUFFIXES_OF_ADJECTIVES, SUFFIXES_OF_WORDS)) {
     if (!list.contains(out, s[2])) {
       out.append(s[2]);
     }
   }
+  out.append("-th");
   return out;
 }
 
-// The words that join such a noun to whom or what it is done to (`done_to`) or to who does it: "production of oil", "producer of
-// oil", "the city's founder"; "production by farmers", "the farmers' production". "Of" may give the doer too ("the arrival of the
-// ship"), which the words alone do not tell apart: what is found by them is shown as the noun says it.
-def Made.joins(m: Made, done_to: Bool) -> List<String> {
+// What such a noun is made of, as one key: the entry it has in the space (world.conforma), but for a noun, which has its name's.
+def Made.key(m: Made) -> String {
+  return m.of + " " + m.stem;
+}
+
+// The words that join such a noun (`word`) to whom or what it is done to (`done_to`) or to who does it: "production of oil",
+// "producer of oil", "the city's founder"; "production by farmers", "the farmers' production". "Of" may give the doer too ("the
+// arrival of the ship"), which the words alone do not tell apart: what is found by them is shown as the noun says it. A noun made
+// of an adjective they join to what is so: "the toxicity of mercury", "mercury's toxicity". One made of a noun says neither.
+def Made.joins(m: Made, word: String, done_to: Bool) -> List<String> {
   let is_doer = m.suffix == "-er" || m.suffix == "-or";
-  return match (done_to) {
-    true => match (is_doer) { true => ["of", "'s"], false => ["of"], },
-    false => match (is_doer) { true => [], false => ["by", "'s"], },
+  return match (m.of) {
+    "v" => match (done_to) {
+      true => match (is_doer) { true => ["of", "'s"], false => ["of"], },
+      false => match (is_doer) { true => [], false => ["by", "'s"], },
+    },
+    "a" => match (m.suffix == "-ist" || m.suffix == "-ism" || list.contains(SAY_HOW_MUCH, word)) {
+      true => [],
+      false => match (list.contains(OF_ITS_OBJECT, word)) { true => ["'s"], false => ["of", "'s"], },
+    },
+    _ => [],
   };
 }
 
-// The verb of those `used` that a suffix makes a noun of, and the suffix.
-def made_of(word: String, used: Fn(String) -> Bool) -> Made {
-  if (list.contains(NOT_MADE, word)) {
-    return Made("", "");
+// The word that a suffix makes this noun of, and the suffix: a verb where there is one, else an adjective or a noun. `used`: whether
+// a stem ("v" and a verb's mark, "a", "n") is one.
+def made_of(word: String, used: Fn(String, String) -> Bool) -> Made {
+  // two words written as one say nothing ("toxicity/mobility"); of "better-quality" it is the last part that tells
+  for mark in ["/", ",", "=", ".", "_"] {
+    if (contains_text(word, mark)) {
+      return Made("", "", "");
+    }
   }
-  for s in SUFFIXES {
-    let n = len(word) - len(s[0]);
-    if (n < 1 || !ends_with(word, s[0])) {
-      continue;
-    }
-    let stem = slice(word, 0, n) + s[1];
-    // a verb drops its -e before a vowel: "career" is of no "care", but "seeing" of "see"
-    let vowel = s[1] == "" && list.contains(["a", "e", "i", "o"], slice(s[0], 0, 1));
-    if (len(stem) < 2 || (vowel && ends_with(stem, "e") && !ends_with(stem, "ee"))) {
-      continue;
-    }
-    // what is left takes the verb's -ed as it took the suffix: "planner", "planned"; "carrier", "carried"; "baker", "baked"
-    let as_left = match (ends_with(stem, "e")) { true => stem + "d", false => stem + "ed", };
-    for mark in match (vowel) { true => [as_left], false => [as_left, verb_mark(stem, false)], } {
-      if (used(mark)) {
-        return Made(mark, s[2]);
+  let parts = split(word, "-");
+  let last = parts[len(parts) - 1];
+  if (!list.contains(NOT_OF_VERB, last)) {
+    for s in SUFFIXES {
+      let n = len(word) - len(s[0]);
+      if (n < 1 || !ends_with(word, s[0])) {
+        continue;
+      }
+      let stem = slice(word, 0, n) + s[1];
+      // a verb drops its -e before a vowel: "career" is of no "care", but "seeing" of "see"
+      let vowel = s[1] == "" && list.contains(["a", "e", "i", "o"], slice(s[0], 0, 1));
+      if (len(stem) < 2 || (vowel && ends_with(stem, "e") && !ends_with(stem, "ee"))) {
+        continue;
+      }
+      // what is left takes the verb's -ed as it took the suffix: "planner", "planned"; "carrier", "carried"; "baker", "baked"
+      let as_left = match (ends_with(stem, "e")) { true => stem + "d", false => stem + "ed", };
+      for mark in match (vowel) { true => [as_left], false => [as_left, verb_mark(stem, false)], } {
+        if (used("v", mark)) {
+          return Made("v", mark, s[2]);
+        }
       }
     }
   }
-  return Made("", "");
+  if (has(MADE_OTHERWISE, word)) {
+    let its = MADE_OTHERWISE[word];
+    return Made("a", its[0], its[1]);
+  }
+  if (last != "" && !list.contains(NOT_OF_WORD, last)) {
+    for s in SUFFIXES_OF_ADJECTIVES {
+      let n = len(word) - len(s[0]);
+      // "self-awareness" is being self-aware, but "high-density" is no being "high-dense"
+      if (n > 0 && last != s[0] && ends_with(word, s[0]) && (n > 1 || s[1] != "") && (len(parts) == 1 || s[2] == "-ness")) {
+        return Made("a", slice(word, 0, n) + s[1], s[2]);
+      }
+    }
+    for s in SUFFIXES_OF_WORDS {
+      let n = len(word) - len(s[0]);
+      if (n < 3 || !ends_with(word, s[0])) {
+        continue;
+      }
+      let stem = slice(word, 0, n) + s[1];
+      for of in split(s[3], " ") {
+        if (used(of, stem)) {
+          return Made(of, stem, s[2]);
+        }
+      }
+    }
+  }
+  return Made("", "", "");
 }
 
 // Whether a verb says what its subject is or has, which is never said from the other side: nothing "is become by" a thing.

@@ -245,6 +245,41 @@ def entries_tagged(tag: String) -> List<String> with actor_io {
   return out;
 }
 
+// The nouns a suffix makes of an adjective or of another noun.
+def check_stems(g: LinkReader) -> Result<Unit, String> with actor_io {
+  let sorts_text = "The toxicity of mercury is known. Mercury is a metal. The length of the river is known. Rivers are waters. The awareness of patients is low. The hardness of steel is known. The leadership of the party resigned. Leaders lead people. Student leadership is a skill. A botanist met a colonist. Botany is a science. The colony is a town. Hospitality is a virtue. Hospitals treat patients. The battleship is a vessel. A battle is a fight. Women's hardship is a problem. The scarcity of water is a problem. Scarce water is a problem.";
+  let sorts = program_of(try read_facts(g, sorts_text), sorts_text);
+  let of_sorts = compile_program(sorts);
+  let whole = fn(w: String) => match (get(of_sorts.made, sorts.find(w)[0])) { Some(m) => m.key() + " " + m.suffix, None => "", };
+  var each = "";
+  for w in ["toxicity", "hardness", "awareness", "hardship", "scarcity", "leadership", "student leadership", "botanist", "colonist", "hospitality", "battleship"] {
+    each += w + ": " + whole(w) + "\n";
+  }
+  check("made of an adjective or a noun: by its suffix", each == "toxicity: a toxic -ity\nhardness: a hard -ness\nawareness: a aware -ness\n" +
+        "hardship: a hard -ship\nscarcity: a scarce -ity\nleadership: n leader -ship\nstudent leadership: n leader -ship\n" +
+        "botanist: n botany -ist\ncolonist: n colony -ist\nhospitality: \nbattleship: \n", each);
+  let run_sorts = expand(sorts, of_sorts);
+  let stem_of = fn(w: String) => join(collect(keep(edges_within(Meaning, run_sorts.entry(sorts.find(w)[0]), MADE_BY, ""),
+                                                  fn(e: List<String>) => e[0] == run_sorts.entry(sorts.find(w)[0])), fn(e: List<String>) => e[1] + " " + e[2]), ", ");
+  check("made of an adjective or a noun: an edge to the adjective's point, or to the noun's own entry", stem_of("toxicity") == "-ity a toxic" &&
+        meets(Meaning, "a toxic", "inside") == [QUALITIES] && meets(Meaning, QUALITIES, "inside") == [LINKS] &&
+        stem_of("leadership") == "-ship " + run_sorts.entry(sorts.find("leader")[0]), stem_of("toxicity") + ", " + stem_of("leadership"));
+  check("made of an adjective or a noun: that places nothing", len(names_above(run_sorts, sorts, 1, "leadership")) == 0 &&
+        len(names_above(run_sorts, sorts, 1, "colonist")) == 0, "");
+  run_sorts.clear();
+  let steps = try ask_text(sorts, of_sorts, "leadership", 20);
+  check("ask: what a word is made of, step by step, and what is made of it", contains_text(steps, "\n  made of    leader + -ship, leader = lead + -er\n") &&
+        contains_text(try ask_text(sorts, of_sorts, "leader", 20), "\n  makes      leadership\n"), steps);
+  let toxic = try found_text(sorts, of_sorts, "?", "is", "toxic", 20);
+  check("find: what is so, by the noun made of the adjective", starts_with(toxic, "  by a noun made of it\n    toxicity of mercury\t") &&
+        contains_text(try found_text(sorts, of_sorts, "metal", "is", "toxic", 20), "\ttoxicity = toxic + -ity\tmercury be metal\n"), toxic);
+  check("find: a measure does not say a thing is so, nor \"of\" that what one is aware of is aware",
+        try found_text(sorts, of_sorts, "?", "is", "long", 20) == "nothing says so\n" &&
+        try found_text(sorts, of_sorts, "patient", "is", "aware", 20) == "nothing says so\n" &&
+        !is_ok(found_text(sorts, of_sorts, "?", "is", "green", 20)), "");
+  return Ok();
+}
+
 // find: the facts that say a doing between two ends.
 def check_find(voices: Program) -> Result<Unit, String> with actor_io {
   let who = try found_text(voices, compile_program(voices), "?", "causes", "infection", 20);
@@ -1057,7 +1092,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   let nouns_text = "Brazil produces coffee. The production of oil is falling. Producers of oil met. Crop production by farmers is rising. Rome's founder is old. Romulus founded Alba. The hospital treats patients. Hospitality is a virtue. A letter is a text. Owners let houses.";
   let made = program_of(try read_facts(g, nouns_text), nouns_text);
   let words_of = compile_program(made);
-  let pair_of = fn(w: String) => match (get(words_of.made, made.find(w)[0])) { Some(m) => words_of.verbs[m.verb] + " " + m.suffix, None => "", };
+  let pair_of = fn(w: String) => match (get(words_of.made, made.find(w)[0])) { Some(m) => words_of.verbs[m.stem] + " " + m.suffix, None => "", };
   check("made of a verb: by its suffix, where the text has the verb", pair_of("production") == "produce -ion" && pair_of("crop production") == "produce -ion" &&
         pair_of("producer") == "produce -er" && pair_of("founder") == "found -er" && pair_of("hospitality") == "" && pair_of("letter") == "",
         pair_of("production") + ", " + pair_of("founder") + ", " + pair_of("letter"));
@@ -1079,6 +1114,8 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
         !contains_text(try found_text(made, words_of, "Rome", "founded", "?", 20), "founder"), "");
   check("find: a verb asked for in the past", contains_text(try found_text(made, words_of, "hospital", "treated", "?", 20), "hospital treat patient\t") &&
         contains_text(try found_text(made, words_of, "Romulus", "founded", "?", 20), "Romulus found Alba\t"), "");
+
+  try check_stems(g);
 
   // ---- the whole program expanded: every name, wording, figure and date an entry of the space, every fact an edge of it, and
   // a name that holds nothing a point in the sphere of what holds it
