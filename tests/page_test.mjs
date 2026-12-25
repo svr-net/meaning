@@ -98,6 +98,8 @@ try {
   await page.waitForFunction(() => document.getElementById('out').textContent !== '' && document.getElementById('status').textContent === '', null, { timeout: 60000 }).catch(() => {});
   check('and leads on to the facts that say it', (await page.textContent('#out')).includes('Warsaw be located in Poland'), (await page.textContent('#out')).slice(0, 300));
   await page.fill('#name', 'Marie Curie'); await page.fill('#kind', 'is born in'); await page.fill('#name2', 'Europe');
+  // a small sphere picked is drawn from near by; the names are back with the whole picture
+  await page.evaluate(() => [...document.querySelectorAll('#space-pick button')].find(b => b.textContent === 'Show the whole picture')?.click());
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => c.textContent.startsWith('mammal ('))?.dispatchEvent(new MouseEvent('click')));
   const on = await page.textContent('#space-pick button').catch(() => '');
   await page.click('#space-pick button'); await drawn();

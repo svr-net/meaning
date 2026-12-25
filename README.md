@@ -200,21 +200,34 @@ backend; the version at the foot of the page names the level that took them.
 
 ## Measured
 
-Release 6.10.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 7.0.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 13.8 s | 606 MiB | 574,043 | 1/3.5 | 51,834 | 28,912 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 91.1 s | 771 MiB | 2,850,432 | 1/3.8 | 275,387 | 123,144 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.0 s | 608 MiB | 574,043 | 1/3.5 | 51,834 | 28,912 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 96.4 s | 776 MiB | 2,850,432 | 1/3.8 | 275,387 | 123,144 | 0 |
 
-A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `findings`) takes 0.6 to 1.2 s
-and 132 to 182 MiB on the 10.7 MB program; `space`, which places all of it, 10.4 s and 399 MiB. On a program of 1,800,156 facts `ask` and `path` take 3.4 to 4.0 s at 492 to
-728 MiB, `impact` 4.6 s and `findings` 17.2 s; with `meaning serve`, which reads the program once, a question after the first
-takes 1.2 to 2.5 s there, and `findings` 14.9 s (measured with 6.0.0).
+A question in a process of its own (`ask water`, `ask dog`, `path dog animal`, `impact water`, `find ? cause cancer`, `findings`)
+takes 0.6 to 1.4 s and 144 to 166 MiB on the 10.7 MB program; `space`, which places all of it, 10.6 s and 551 MiB (6.10.0:
+10.4 s and 399 MiB, without the kinds of link).
 
-- **Speed:** about 120 KB/s on the 4 processors on the day it was measured, 100 to 130 KB/s on others: the machine is shared (6.9.0
-  took 81.5 s on its day). At those rates 50 GB would take four and a half to six days. Not run beyond 10.7 MB: not
-  verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 30.0 s at 518 MiB.
+`meaning serve` keeps the program and what is compiled from it. On the same 10.7 MB, 7.0.0 and 6.10.0 in turn, twice each:
+
+| Question to `serve` | 7.0.0 | 6.10.0 |
+|---|---:|---:|
+| the first, which reads and compiles the program | 531 and 694 ms | 622 and 716 ms |
+| `ask dog`, `ask bacteria`, `ask city` | 28 to 44 ms | 261 to 410 ms |
+| three `path` questions | 5 to 40 ms | 156 to 247 ms |
+| three `impact` questions | 17 to 27 ms | 451 to 620 ms |
+| three `find` questions | 7 to 58 ms | has no `find` |
+| `findings`, and `findings` again | 529 and 595 ms, then 6 ms | 512 to 756 ms |
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 is not measured there.
+
+- **Speed:** about 110 KB/s on the 4 processors on the day it was measured, 100 to 130 KB/s on others: the machine is shared
+  (6.10.0, which reads the same way, took 91.1 s on its day). At those rates 50 GB would take four and a half to six days. Not
+  run beyond 10.7 MB: not verified. The page's engine (WebAssembly, one thread, under Node.js) read 1,000,000 bytes in 35.6 s
+  at 531 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
