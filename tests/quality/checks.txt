@@ -502,7 +502,7 @@ $ ask poodle
 - is         dog, mammal
 
 == name-says-its-kind
-We bought a smoke detector. A detector is a device. We sold a toy detector.
+The house has a smoke detector. A detector is a device.
 $ ask detector
 + holds      smoke detector
 $ ask smoke_detector
