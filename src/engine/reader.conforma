@@ -1340,8 +1340,8 @@ def Sent.who(t: Sent, i: Int) -> List<Who> {
 }
 
 // What a sentence names and its pronouns, for one to stand for another (pronouns.conforma).
-def Sent.tells(t: Sent, names: List<Short>) -> Told {
-  var named: List<Named> = [];
+def Sent.tells(t: Sent, names: List<Short>) -> Mentions {
+  var named: List<Mention> = [];
   var pronouns: List<Pronoun> = [];
   let by = t.upward();
   // the last word is the end of the sentence
@@ -1372,7 +1372,7 @@ def Sent.tells(t: Sent, names: List<Short>) -> Told {
       }
       let many = t.is_many(i);
       let sort = match (many) { true => Sort(THEY, true), false => t.sort_of(i, names), };
-      named.append(Named(i, t.who(i), sort.by, sort.sure, rank));
+      named.append(Mention(i, t.who(i), sort.by, sort.sure, rank));
       continue;
     }
     // a list as a whole: "copper and zinc"
@@ -1384,7 +1384,7 @@ def Sent.tells(t: Sent, names: List<Short>) -> Told {
           who = list.concat(who, t.who(x));
         }
         let both = w == "and" || list.any(t.s.words, fn(x: LinkedWord) => lower(x.form) == "and");
-        named.append(Named(i, match (both && len(who) == len(all)) { true => who, false => [], }, THEY, true, rank));
+        named.append(Mention(i, match (both && len(who) == len(all)) { true => who, false => [], }, THEY, true, rank));
         continue;
       }
     }
@@ -1395,13 +1395,13 @@ def Sent.tells(t: Sent, names: List<Short>) -> Told {
           !list.any(t.lefts[i], fn(l: Int) => list.contains(["MX", "R", "M", "B"], t.up[l]))) {
         let what = t.what_this_is(i);
         if (what >= 0) {
-          named.append(Named(what, t.who(what), match (t.is_many(what)) { true => THEY, false => t.sort_of(what, names).by, }, true, rank));
+          named.append(Mention(what, t.who(what), match (t.is_many(what)) { true => THEY, false => t.sort_of(what, names).by, }, true, rank));
         } else {
           let by = match (list.any(t.rights[i], fn(l: Int) => t.up[l] == "S" && starts_with(t.sub[l], "p"))) {
             true => THEY,
             false => match (list.contains(["this", "that", "what", "which"], w)) { true => IT, false => HE | SHE | IT, },
           };
-          named.append(Named(i, [], by, true, rank));
+          named.append(Mention(i, [], by, true, rank));
         }
       }
       continue;
@@ -1423,7 +1423,7 @@ def Sent.tells(t: Sent, names: List<Short>) -> Told {
     }
     pronouns.append(Pronoun(i, which, own, rank, verbs[i], doers, apart));
   }
-  return Told(named, pronouns, true);
+  return Mentions(named, pronouns, true);
 }
 
 // What "this is a drug" says that this is: the drug's word, -1 for none.
@@ -3697,17 +3697,17 @@ def Read.borne_out(f: Read, by: List<Read>) -> Read {
 }
 
 // What a sentence names and its pronouns, as every reading of its phrases has them.
-def tells_each(read: Linkage, names: List<Short>) -> Told {
-  var out = Told([], [], true);
+def tells_each(read: Linkage, names: List<Short>) -> Mentions {
+  var out = Mentions([], [], true);
   for p in read.phrases {
-    var kept = Told([], [], true);
+    var kept = Mentions([], [], true);
     for i in 0 .. len(p.readings) {
       let one = one_reading(read, p.readings[i], map()).tells(names);
       if (i == 0) {
         kept = one;
         continue;
       }
-      kept.named = list.keep(kept.named, fn(n: Named) => list.contains(one.named, n));
+      kept.named = list.keep(kept.named, fn(n: Mention) => list.contains(one.named, n));
       kept.pronouns = list.keep(kept.pronouns, fn(n: Pronoun) => list.contains(one.pronouns, n));
     }
     for n in kept.named {
@@ -3742,7 +3742,7 @@ def means_of(sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<Map
   for i in 0 .. len(sentences) {
     numbers.append(i);
   }
-  var told = list.par_collect(numbers, fn(i: Int) => match (wanted[i]) { true => tells_each(sentences[i], names), false => Told([], [], true), });
+  var told = list.par_collect(numbers, fn(i: Int) => match (wanted[i]) { true => tells_each(sentences[i], names), false => Mentions([], [], true), });
   for i in 0 .. len(told) {
     told[i].next = next[i];
   }
