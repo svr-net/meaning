@@ -119,6 +119,21 @@ ok a later format is refused
 ok grammar: a source names the grammar that read it
 ok grammar: a grammar not named by 32 bytes is refused
 ok grammar: a file of format 4 is read, its sources naming no grammar
+ok texts: a file of format 5 is read, each source one text
+ok texts: a fact is kept once for each text that says it, where that says it first
+ok texts: the file holds each place, and where the texts that say a fact start
+ok texts: a file read and written again is the same
+ok texts: a merge keeps each text's place, once
+ok texts: a source read again adds no place
+ok texts: the memory bound counts the places
+ok uses: a name is told apart in the texts that say what it is
+ok uses: each lies in what its text says it is
+ok uses: what follows is what one text says
+ok uses: a fact is an edge between the names as its text uses them
+ok texts: the questions of a program held leave all of it in the space
+ok texts: those of a part leave the space empty
+ok texts: 228 questions answered the same of the whole as of a part
+ok uses: one text's names are the names themselves
 ok a signed file names its signer
 ok a forged signature is refused
 ok the names' columns are written as pack writes them

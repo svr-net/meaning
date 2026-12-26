@@ -30,12 +30,14 @@ function run(args) {
   return execFileSync(meaning, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 << 20 });
 }
 
-// A text alone in a store of its own: the store's directory.
+// A text alone in a store of its own, or several, the rows of one file, where a line "&" stands between them: the store's directory.
 async function storeOf(text) {
   const d = join(work, 's' + stores++);
-  const f = d + '.txt';
-  writeFileSync(f, text + '\n');
-  await new Promise((done, failed) => execFile(meaning, ['--threads', '1', '--repo', d, 'put', f], (e) => (e ? failed(e) : done())));
+  const texts = text.split('\n&\n');
+  const f = d + (texts.length > 1 ? '.jsonl' : '.txt');
+  writeFileSync(f, texts.length > 1 ? texts.map((t) => JSON.stringify({ text: t }) + '\n').join('') : text + '\n');
+  const how = texts.length > 1 ? ['ingest', '--rows'] : ['put'];
+  await new Promise((done, failed) => execFile(meaning, ['--threads', '1', '--repo', d, ...how, f], (e) => (e ? failed(e) : done())));
   return d;
 }
 

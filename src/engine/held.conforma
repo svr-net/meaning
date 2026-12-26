@@ -72,12 +72,12 @@ def run_of(p: Program, c: Compiled, most: Int) -> Run with actor_io {
 // The space emptied, and what the run held of it let go.
 def let_go(inout run: Run) with actor_io {
   renew(Meaning);
-  run = Run.none(Schema.of(Program.empty()), None);
+  run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 }
 
 actor Held [pinned: true] {
   state kept: Kept = Kept.none();
-  state run: Run = Run.none(Schema.of(Program.empty()), None);
+  state run: Run = Run.none(Schema.of(Program.empty()), Nodes.of(Program.empty()), None);
 
   // The program at `path` held before a question asks for it, so that the first has not to wait.
   on Hold(path: String) -> Result<Unit, String> with io, actor_io {

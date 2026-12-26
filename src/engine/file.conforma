@@ -2,21 +2,24 @@
 // records of a saved space - a kind, a length, the payload and a CRC-32 of the three - after a header of a magic word and
 // the format's number. No JSON and no text: names are the only strings, and they are the things' names.
 //
-//   file      "CFMEANING", the format (one byte: 5), then the records. Format 4 is read too: its sources name no grammar.
-//             Formats 1 to 3 held the relations of the rule reader of releases before 5.0, which this one does not have:
-//             their sources are to be read again
+//   file      "CFMEANING", the format (one byte: 6), then the records. Formats 4 and 5 are read too: their facts have the first
+//             place each was read alone and each source is one text, as they do not say where a dataset's rows start; and the
+//             sources of format 4 name no grammar. Formats 1 to 3 held the relations of the rule reader of releases
+//             before 5.0, which this one does not have: their sources are to be read again
 //   record    kind (one byte), the payload's length (a varint), the payload, CRC-32 of the three (4 bytes, low byte first)
 //   'H'       pack(Head): 0 (the ratio a file was held to by releases before 4.6, which could be asked for a size), what
-//             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts and sources follow,
-//             the digest of the version this one replaced, and the grain of the offsets (below; format 1 has no grain: its
-//             offsets are to the byte)
-//   'S'       deflate(pack(List<Source>)): each source's SHA-1 (20 bytes), the bytes of its text and the SHA-256 of the
-//             grammar that read it (32 bytes, or none; the store keeps that grammar: store.conforma)
+//             was read (text bytes, parts, facts the reader gave, facts let go), how many names, facts (each
+//             as often as texts say it) and sources follow, the digest of the version this one replaced,
+//             and the grain of the offsets (below; format 1 has no grain: its offsets are to the byte)
+//   'S'       deflate(pack(List<SourceRow>)): each source's SHA-1 (20 bytes), the bytes of its text, the SHA-256 of the
+//             grammar that read it (32 bytes, or none; the store keeps that grammar: store.conforma), and where the texts it
+//             holds start, each as the difference from the one before: a dataset's rows, those that say a fact kept
 //   'N'       deflate(pack(NameCols)): the names in the order of their bytes, each the bytes it shares with the one before,
 //             the bytes it adds, and whether it names a kind; a name's number is its place in this order
 //   'R'       deflate(pack(List<Kind>)): the kinds of relation the facts are of (reader.conforma), each once, in the order of
 //             their path and words; a kind's number is its place in this order
-//   'F'       deflate(FactCols): the facts ordered by kind, object and subject, as columns: the runs of one kind;
+//   'F'       deflate(FactCols): the facts ordered by kind, object, subject and place, one after another for each text that says
+//             it, as columns: the runs of one kind;
 //             per fact what its object is, the object (a name as the difference from the one before in its run), the subject
 //             (the difference from the one before where the object is the same), the flags (1 denied, 2 hedged), the source
 //             (the difference from the one before) and where in the source; the values and dates in order. The objects, the
@@ -44,7 +47,7 @@ import "std:sign" as sign;
 import "program.conforma";
 
 const MAGIC: String = "CFMEANING";
-const FORMAT = 5;
+const FORMAT = 6;
 const FIRST_FORMAT = 4;         // the oldest format this build reads: its sources name no grammar
 const MAX_GRAIN = 12;          // the coarsest offsets a file holds: the 4 KiB window a sentence starts in (before 4.6)
 
@@ -149,7 +152,10 @@ def row_less(a: Row, b: Row) -> Bool {
   if (a.s != b.s) {
     return a.s < b.s;
   }
-  return a.flags < b.flags;
+  if (a.flags != b.flags) {
+    return a.flags < b.flags;
+  }
+  return a.src < b.src || (a.src == b.src && a.at < b.at);
 }
 
 // A name with its number in the program, to put the names in the order of their bytes.
@@ -389,7 +395,9 @@ def encode_body(p: Program) -> Bytes {
   // the facts, ordered by kind, object and subject
   var rows: List<Row> = [];
   for g in keys(p.facts) {
-    rows.append(row_of(g, p.facts[g], renum, krenum));
+    for w in p.places(g) {
+      rows.append(row_of(g, w, renum, krenum));
+    }
   }
   list.sort_by(inout rows, row_less);
 
@@ -444,12 +452,42 @@ def encode_body(p: Program) -> Bytes {
 
   var out: Bytes = bytes(MAGIC);
   out.append(u8(FORMAT));
-  put_record(inout out, "H", pack(Head(0, p.text_bytes, p.parts, p.read, p.let_go, names, len(p.facts), len(p.sources), p.previous,
+  put_record(inout out, "H", pack(Head(0, p.text_bytes, p.parts, p.read, p.let_go, names, p.held(), len(p.sources), p.previous,
                                        grain)));
-  put_record(inout out, "S", squeezed(pack(p.sources)));
+  put_record(inout out, "S", squeezed(pack(source_rows(p))));
   put_record(inout out, "N", squeezed(pack_names(nc)));
   put_record(inout out, "R", squeezed(pack(kinds)));
   put_record(inout out, "F", squeezed(pack_facts(fc)));
+  return out;
+}
+
+// A source as the file holds it.
+struct SourceRow {
+  sha1: Bytes,
+  bytes: Int,
+  grammar: Bytes,
+  starts: List<Int>,
+}
+
+def source_rows(p: Program) -> List<SourceRow> {
+  let starts = p.said_starts();
+  var out: List<SourceRow> = [];
+  for i in 0 .. len(p.sources) {
+    let s = p.sources[i];
+    var steps: List<Int> = [];
+    if (i < len(starts)) {
+      var before = 0;
+      for x in starts[i] {
+        // as precise as the offsets
+        let at = (x >> p.grain) << p.grain;
+        if (at > before) {
+          steps.append(at - before);
+          before = at;
+        }
+      }
+    }
+    out.append(SourceRow(s.sha1, s.bytes, s.grammar, steps));
+  }
   return out;
 }
 
@@ -774,14 +812,21 @@ struct Source4 {
 }
 
 // The sources of an S record's payload, as the file's format wrote them.
-def sources_of(data: Bytes, format: Int) -> Result<List<Source>, String> {
-  if (format >= 5) {
+def sources_of(data: Bytes, format: Int) -> Result<List<SourceRow>, String> {
+  if (format >= 6) {
     return unpack(data);
   }
-  let old: List<Source4> = try unpack(data);
-  var out: List<Source> = [];
-  for s in old {
-    out.append(Source(s.sha1, s.bytes, []));
+  var out: List<SourceRow> = [];
+  if (format == 5) {
+    let rows: List<Source> = try unpack(data);
+    for s in rows {
+      out.append(SourceRow(s.sha1, s.bytes, s.grammar, []));
+    }
+  } else {
+    let rows: List<Source4> = try unpack(data);
+    for s in rows {
+      out.append(SourceRow(s.sha1, s.bytes, [], []));
+    }
   }
   return Ok(out);
 }
@@ -841,7 +886,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
     signer = slice(k, 0, 32);
   }
   let head: Head = try unpack(rs[0].payload);
-  let sources = try sources_of(try inflated(rs[1], data), format);
+  let rows = try sources_of(try inflated(rs[1], data), format);
   let nc = try read_name_cols(try inflated(rs[2], data));
   let file_kinds: List<Kind> = try unpack(try inflated(rs[3], data));
   let fc = try read_fact_cols(try inflated(rs[4], data), format);
@@ -851,7 +896,20 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   if (head.grain < 0 || head.grain > MAX_GRAIN) {
     return Err("the head's grain " + str(head.grain) + " is not one a file holds (0 to " + str(MAX_GRAIN) + ")");
   }
-  for src in sources {
+  var sources: List<Source> = [];
+  var starts: List<List<Int>> = [];
+  for src in rows {
+    var its: List<Int> = [];
+    var at = 0;
+    for step in src.starts {
+      if (step <= 0 || step > 9223372036854775807 - at) {
+        return Err("a source whose texts start out of order");
+      }
+      at += step;
+      its.append(at);
+    }
+    sources.append(Source(src.sha1, src.bytes, src.grammar));
+    starts.append(its);
     if (len(src.sha1) != 20 || src.bytes < 0) {
       return Err("a source without a SHA-1 of 20 bytes");
     }
@@ -866,6 +924,7 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   p = Program.empty();
   p.previous = head.previous;
   p.sources = sources;
+  p.starts = starts;
   p.text_bytes = head.text_bytes;
   p.parts = head.parts;
   p.read = head.read;
@@ -921,6 +980,8 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
   var prev_o = Ent(-1);   // the previous fact's object as the file numbers its names
   var prev_s = -1;
   var prev_rel = -1;
+  var same_fact_before = Gate(-1, 0, Ent(-1), false, false);   // the fact written before this one, and where it is said
+  var before_at = Where(0, 0);
   var r = 0;
   while (r < len(fc.runs)) {
     let rel = fc.runs[r];
@@ -983,18 +1044,18 @@ def decode_into(data: Bytes, inout p: Program) -> Result<Decoded, String> {
       }
       let g = Gate(remap[s], kremap[rel], mo, (fc.flags[i] & 1) != 0, (fc.flags[i] & 2) != 0);
       let w = Where(src, fc.ats[i] << head.grain);
-      if (has(p.facts, g)) {
-        if (!merged) {
+      if (merged && has(p.facts, g)) {
+        let both = list.concat(p.places(g), [w]);   // one fact of two spellings: all its places
+        p.place_at(g, both);
+      } else {
+        // the fact again: said by another text, further on
+        if (has(p.facts, g) && (same_fact_before != g || !where_less(before_at, w) || p.one_text(before_at, w))) {
           return Err("fact " + str(i) + " is written twice");
         }
-        // one fact of two spellings: it keeps the first place it was read, by source and offset
-        let had = p.facts[g];
-        if (w.source < had.source || (w.source == had.source && w.at < had.at)) {
-          p.facts[g] = w;
-        }
-      } else {
-        p.facts[g] = w;
+        p.say(g, w);
       }
+      same_fact_before = g;
+      before_at = w;
       prev_o = o;
       prev_s = s;
       first = false;

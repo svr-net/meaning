@@ -1,8 +1,10 @@
 // The meaning program: what the engine keeps of every text it reads, and nothing else. No text and no wording of it: the
 // names of the things the text names (each one individual or a kind of thing), the kinds of relation the grammar joins them
 // by (reader.conforma: a path of the grammar's relations and the base forms of the words on it, each kind kept once), the
-// facts the text states between names, each of one kind, and for each fact where it was first read: the source (by the
-// SHA-1 of its text) and the offset of its sentence there. A fact read again is the fact already held: nothing is counted.
+// facts the text states between names, each of one kind, and for each fact where each text that says it says it first: the
+// source (by the SHA-1 of its text) and the offset of its sentence there. A fact a text says again is the fact already held:
+// nothing is counted. Which text says a fact matters: a word may be one thing in one text and another in the next, so what follows
+// from two facts follows when one text says both (compiled.conforma).
 //
 // In memory a program is a table of facts keyed by the fact itself; on disk it is a file of packed records
 // (src/engine/file.conforma), with every fact it read. Running it expands it (src/engine/expand.conforma).
@@ -13,7 +15,7 @@ import "reader.conforma";
 import "english.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "7.6.0";
+const RELEASE: String = "8.0.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.
@@ -40,8 +42,8 @@ struct Gate {
   hedged: Bool,
 }
 
-// Where a fact was first read: its source (by number among the program's sources) and the offset of its sentence in the
-// text of that source.
+// Where a fact was read: its source (by number among the program's sources) and the offset of its sentence in the text of that
+// source.
 struct Where {
   source: Int,
   at: Int,
@@ -63,8 +65,12 @@ struct Program {
   ids: Map<Named, Int>,
   kinds: List<Kind>,
   kind_ids: Map<Kind, Int>,
-  facts: Map<Gate, Where>,
+  facts: Map<Gate, Where>,           // each with where it was first read
+  again: Map<Gate, List<Where>>,     // and where each other text that says it says it first, for those several texts say
+  repeats: Int,                      // how many those are
   sources: List<Source>,
+  starts: List<List<Int>>,           // of each source, where its texts after the first start, in order: a dataset's rows are a text
+                                     // each, any other source is one text (in a file, those of the texts that say a fact)
   text_bytes: Int,   // the bytes of text read, every source together
   parts: Int,        // the parts the text was read in
   read: Int,         // the facts the reader gave, repeats included
@@ -91,8 +97,8 @@ def Program.empty() -> Program {
   for i in 0 .. 32 {
     zero.append(0);
   }
-  return Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), sources: [], text_bytes: 0, parts: 0, read: 0,
-                 let_go: 0, previous: zero, grain: 0);
+  return Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), again: map(), repeats: 0, sources: [], starts: [],
+                 text_bytes: 0, parts: 0, read: 0, let_go: 0, previous: zero, grain: 0);
 }
 
 // Names that differ only in case are one name ("INDIA" in a headline, "India" in the text under it): the program keys a
@@ -157,7 +163,7 @@ def Program.id_of(p: Program, n: Named) -> Int {
 }
 
 // A fact the reader gave, read at `base` + its sentence's offset in `source`. A fact whose subject is not a name, or that
-// has no object, gives nothing. The first place a fact is read stays its place.
+// has no object, gives nothing.
 def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
   p.read += 1;
   var s = -1;
@@ -186,10 +192,130 @@ def Program.add(inout p: Program, r: Read, source: Int, base: Int) {
     }
   }
   let k = p.kind_id(r.kind);
-  let g = Gate(s, k, o, r.neg, r.hedged);
+  p.say(Gate(s, k, o, r.neg, r.hedged), Where(source, base + int(r.at)));
+}
+
+// A fact read at a place, the facts coming in the order of the texts: kept with the first place in each text.
+def Program.say(inout p: Program, g: Gate, w: Where) {
   if (!has(p.facts, g)) {
-    p.facts[g] = Where(source, base + int(r.at));
+    p.facts[g] = w;
+    return;
   }
+  if (!has(p.again, g)) {
+    if (!p.one_text(p.facts[g], w)) {
+      p.again[g] = [w];
+      p.repeats += 1;
+    }
+    return;
+  }
+  if (!p.one_text(p.again[g][len(p.again[g]) - 1], w)) {
+    p.again[g].append(w);
+    p.repeats += 1;
+  }
+}
+
+// ---------------------------------------------------------------- the texts
+
+// A text of a source starts at `start`, after those before it.
+def Program.text_starts(inout p: Program, source: Int, start: Int) {
+  while (len(p.starts) <= source) {
+    p.starts.append([]);
+  }
+  if (start > 0) {
+    p.starts[source].append(start);
+  }
+}
+
+// Which of its source's texts a place is in, from 0.
+def Program.text_in(p: Program, w: Where) -> Int {
+  if (w.source >= len(p.starts)) {
+    return 0;
+  }
+  var lo = 0;
+  var hi = len(p.starts[w.source]);
+  while (lo < hi) {
+    let mid = (lo + hi) / 2;
+    if (p.starts[w.source][mid] <= w.at) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+// Whether two places are in one text.
+def Program.one_text(p: Program, a: Where, b: Where) -> Bool {
+  return a.source == b.source && p.text_in(a) == p.text_in(b);
+}
+
+// Where each text that says a fact says it first.
+def Program.places(p: Program, g: Gate) -> List<Where> {
+  return match (get(p.again, g)) { Some(more) => list.concat([p.facts[g]], more), None => [p.facts[g]], };
+}
+
+def where_less(a: Where, b: Where) -> Bool {
+  return a.source < b.source || (a.source == b.source && a.at < b.at);
+}
+
+// A fact's places, whatever order they come in and however many a text has.
+def Program.place_at(inout p: Program, g: Gate, all: List<Where>) {
+  var ws = all;
+  list.sort_by(inout ws, where_less);
+  var once: List<Where> = [];
+  for w in ws {
+    if (len(once) == 0 || !p.one_text(once[len(once) - 1], w)) {
+      once.append(w);
+    }
+  }
+  p.repeats += len(once) - match (has(p.facts, g)) { true => len(p.places(g)), false => 1, };
+  p.facts[g] = once[0];
+  if (len(once) > 1) {
+    p.again[g] = slice(once, 1, len(once));
+  } else if (has(p.again, g)) {
+    erase(p.again, g);
+  }
+}
+
+// The starts of the texts that say a fact the program holds, and of the last of each source, which may still be read.
+def Program.said_starts(p: Program) -> List<List<Int>> {
+  var says: List<List<Bool>> = [];
+  for s in p.starts {
+    var none: List<Bool> = [];
+    for i in 0 .. len(s) {
+      none.append(i == len(s) - 1);
+    }
+    says.append(none);
+  }
+  for g in keys(p.facts) {
+    for w in p.places(g) {
+      let i = p.text_in(w);
+      if (i > 0) {
+        says[w.source][i - 1] = true;
+      }
+    }
+  }
+  var out: List<List<Int>> = [];
+  for s in 0 .. len(p.starts) {
+    var kept: List<Int> = [];
+    for i in 0 .. len(p.starts[s]) {
+      if (says[s][i]) {
+        kept.append(p.starts[s][i]);
+      }
+    }
+    out.append(kept);
+  }
+  return out;
+}
+
+// Two lists of numbers in order as one, each number once.
+def both_in_order(a: List<Int>, b: List<Int>) -> List<Int> {
+  if (a == b || len(b) == 0) {
+    return a;
+  }
+  var all = list.concat(a, b);
+  list.sort(inout all);
+  return list.dedup(all);
 }
 
 // ---------------------------------------------------------------- the order facts are kept in
@@ -360,13 +486,17 @@ def Program.ranked(p: Program) -> List<Gate> {
   return out;
 }
 
-// The program with only the first `keep` facts of `order` (the others let go), and only the names they use, numbered anew.
+// The program with only the first `keep` facts of `order`, a fact as often as texts say it (the others let go), and only the names
+// they use, numbered anew.
 def Program.keeping(p: Program, order: List<Gate>, keep: Int) -> Program {
-  var q = Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), sources: p.sources, text_bytes: p.text_bytes,
-                  parts: p.parts, read: p.read, let_go: p.let_go + len(order) - min(keep, len(order)), previous: p.previous,
+  var q = Program(names: [], ids: map(), kinds: [], kind_ids: map(), facts: map(), again: map(), repeats: 0, sources: p.sources,
+                  starts: p.starts, text_bytes: p.text_bytes, parts: p.parts, read: p.read, let_go: p.let_go, previous: p.previous,
                   grain: p.grain);
-  for i in 0 .. min(keep, len(order)) {
-    let g = order[i];
+  var room = keep;
+  for g in order {
+    if (room <= 0) {
+      break;
+    }
     let s = q.name_id(p.names[g.s]);
     var o = g.o;
     match (g.o) {
@@ -377,14 +507,33 @@ def Program.keeping(p: Program, order: List<Gate>, keep: Int) -> Program {
       _ => {}
     }
     let k = q.kind_id(p.kinds[g.rel]);
-    q.facts[Gate(s, k, o, g.neg, g.hedged)] = p.facts[g];
+    let mine = Gate(s, k, o, g.neg, g.hedged);
+    q.facts[mine] = p.facts[g];
+    room -= 1;
+    match (get(p.again, g)) {
+      Some(more) => {
+        if (room > 0) {
+          q.again[mine] = slice(more, 0, min(room, len(more)));
+          q.repeats += len(q.again[mine]);
+          room -= len(q.again[mine]);
+        }
+      }
+      None => {}
+    }
   }
+  q.let_go += p.held() - q.held();
+  q.starts = q.said_starts();
   return q;
+}
+
+// How many facts memory holds, each as often as texts say it.
+def Program.held(p: Program) -> Int {
+  return len(p.facts) + p.repeats;
 }
 
 // Memory stays bounded while reading: past twice `most` facts, the program keeps the first `most` in its order.
 def Program.bound(inout p: Program, most: Int) {
-  if (len(p.facts) > 2 * most) {
+  if (p.held() > 2 * most) {
     p = p.keeping(p.ranked(), most);
   }
 }
@@ -393,17 +542,17 @@ def Program.bound(inout p: Program, most: Int) {
 // it becomes that source, unless the program read it before (the same SHA-1 and length), in which case it stays one source
 // and the facts placed in `at` move to it.
 def Program.place_source(inout p: Program, at: Int, src: Source) {
+  p.text_starts(at, 0);
   for i in 0 .. len(p.sources) {
     if (p.sources[i] == src) {
-      var moved: List<Gate> = [];
+      p.starts[i] = both_in_order(p.starts[i], p.starts[at]);
+      p.starts = slice(p.starts, 0, at);
       for g in keys(p.facts) {
-        if (p.facts[g].source == at) {
-          moved.append(g);
+        let ws = p.places(g);
+        if (list.any(ws, fn(w: Where) => w.source == at)) {
+          // its places are told apart by the texts of source `i` now
+          p.place_at(g, list.collect(ws, fn(w: Where) => match (w.source == at) { true => Where(i, w.at), false => w, }));
         }
-      }
-      for g in moved {
-        let w = p.facts[g];
-        p.facts[g] = Where(i, w.at);
       }
       return;
     }
@@ -412,11 +561,11 @@ def Program.place_source(inout p: Program, at: Int, src: Source) {
   p.text_bytes += src.bytes;
 }
 
-// The facts of `other` added to `p` (a fact both hold keeps its place in `p`), with its sources after `p`'s; a source both
-// read (the same SHA-1 and length) is one source.
+// The facts of `other` added to `p`, with its sources after `p`'s; a source both read (the same SHA-1 and length) is one source.
 def Program.merge(inout p: Program, other: Program) {
   var source_of: List<Int> = [];
-  for src in other.sources {
+  for s in 0 .. len(other.sources) {
+    let src = other.sources[s];
     var found = -1;
     for i in 0 .. len(p.sources) {
       if (p.sources[i] == src) {
@@ -429,9 +578,12 @@ def Program.merge(inout p: Program, other: Program) {
       p.text_bytes += src.bytes;
     }
     source_of.append(found);
+    p.text_starts(found, 0);
+    if (s < len(other.starts)) {
+      p.starts[found] = both_in_order(p.starts[found], other.starts[s]);
+    }
   }
   for g in keys(other.facts) {
-    let w = other.facts[g];
     let s = p.name_id(other.names[g.s]);
     var o = g.o;
     match (g.o) {
@@ -443,9 +595,15 @@ def Program.merge(inout p: Program, other: Program) {
     }
     let k = p.kind_id(other.kinds[g.rel]);
     let mine = Gate(s, k, o, g.neg, g.hedged);
-    if (!has(p.facts, mine)) {
-      p.facts[mine] = Where(source_of[w.source], w.at);
+    if (!has(p.facts, mine) && !has(other.again, g)) {
+      p.facts[mine] = Where(source_of[other.facts[g].source], other.facts[g].at);
+      continue;
     }
+    var places = list.collect(other.places(g), fn(w: Where) => Where(source_of[w.source], w.at));
+    if (has(p.facts, mine)) {
+      places = list.concat(p.places(mine), places);
+    }
+    p.place_at(mine, places);
   }
   p.parts += other.parts;
   p.read += other.read;

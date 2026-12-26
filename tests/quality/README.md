@@ -59,10 +59,10 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     count as wrong until judged.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.
-- **`checks.txt`, constructed checks:** short texts and the commands run on them (`facts`, `ask`, `path`, `findings`), with
-  what their output must and must not hold. They cover:
+- **`checks.txt`, constructed checks:** short texts, or several texts each a row of one file, and the commands run on them (`facts`,
+  `ask`, `find`, `path`, `impact`, `findings`), with what their output must and must not hold. They cover:
   - what is read from a sentence;
-  - what follows from what is read (derived);
+  - what follows from what is read, by one text, and what only two would give (derived);
   - what is found against itself (findings).
   Every check must pass.
 - **`baseline.txt`:** the numbers a release may not fall below. Raise them when a release does better. Lower one only in a

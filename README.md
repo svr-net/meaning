@@ -1,7 +1,7 @@
 # meaning
 
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
-the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
+the facts it states between them, each with where it was read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
 is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
 running the program works out what follows from them, which is never stored.
@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 7.6.0, program format 5, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
+Release 8.0.0, program format 6, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -57,8 +57,9 @@ and carries its report.
    text: of 731 short forms given in 10.7 MB of web pages 43 stand for different things in different pages. The fact that says so
    is kept, and by it a question that asks by the short form asks for what it stands for too, and one by the full name for a short
    form that stands for nothing else. A text that never says what its short form stands for keeps it as a name.
-3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
-   fact was first read. A fact read again is the fact already held: nothing is counted. Names that differ only in case are
+3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and for each fact
+   the place where each text that says it says it first. A fact a text says again is the fact already held: nothing is counted. A
+   text is a source, or a row of one read as rows (`ingest --rows`), and the program keeps where in it each starts. Names that differ only in case are
    one name ("INDIA" in a headline, "India" in the text): it is spelled the way, of those read, with the most lower-case
    letters (then the first in byte order), whatever order the text came in, and a question finds it in any case.
 4. **Write.** The file is Conforma's binary format: a header, then records of packed values, each framed by a kind, a length
@@ -71,7 +72,10 @@ and carries its report.
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds. What is stated of
    a whole kind places it ("a poodle is a dog", "Rex, a poodle", "crops such as barley", "barley and other crops"), and so does
    its own name: a "smoke detector" is a detector, where no fact denies it. What is said of one thing or a few of a kind
-   (`D`) places nothing. No other kind of fact places a name or makes its object
+   (`D`) places nothing. What a text says of a word holds of that text's use of it, as a cell is a phone in one text and a unit of
+   life in the next: a name that several texts use has an entry in the space for each of those that says what it is, by itself or by
+   what its own name says, and that entry lies in what that text says, as that text uses it (`Nodes` in
+   `src/engine/expand.conforma`). A question about a name asks all of its entries. No other kind of fact places a name or makes its object
    follow up: which kinds do (as "be located in" holds of what holds a place) is to be found from the facts, not listed by
    the engine; until then such a fact is stated, asked and walked by `path`, and places nothing. The tree lies in a world
    sphere on its own axis; whatever holds something is one
@@ -83,7 +87,7 @@ and carries its report.
    the stated edge, so none is lost. Nothing is counted and no holder is ranked above another. The links are
    Conforma's: the space keeps a router channel for each grade, links each sphere to the smallest spheres that hold it and
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
-   scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
+   scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
@@ -144,17 +148,18 @@ and carries its report.
 |---|---|
 | `CFMEANING`, format | the header |
 | `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
-| `S` | each source: the SHA-1 of its text, its length and the SHA-256 of the grammar that read it |
+| `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, and where the texts in it that say a fact start (a dataset's rows), as differences |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
-| `F` | the facts as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
+| `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
 whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
-gone when the branch is next written. A file of format 4 is read: its sources name no
-grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
+gone when the branch is next written. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
+and not where the rows of a dataset start, so that all rows count as one text until the source is read again; and the sources of
+format 4 name no grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
 
@@ -213,9 +218,27 @@ poodle (kind)
   is         dog
 ```
 
-`is` and `holds` give what a fact or a name says; `follows` gives what those say in turn, each with the names it goes by way
-of. The two are kept apart because a word can mean one thing in one text and another in the next ("a cell is a phone", "a cell
-is a unit of life"): a chain that goes by way of such a word makes a wrong turn there, and the way shows where.
+`is` and `holds` give what a fact or a name says; `follows` gives what those say in turn, where one text says
+every step, each with the names it goes by way of. What a kind's own name says holds in every text: it needs none to say it.
+
+A word can mean one thing in one text and another in the next, so what would follow by what two texts say of one name is told
+apart, with that name in brackets, for the reader to judge. What takes more than one such name is only counted:
+
+```
+$ meaning ingest --rows rows.jsonl      # "A neuron is a cell." | "A cell is a phone. A phone is a device." | "A device is a tool."
+$ meaning ask neuron
+neuron (kind)
+  stated
+    neuron be cell	401a02a01a10:0
+  across texts, if the name in brackets means the same in both
+    neuron be phone, by way of [cell]
+    neuron be device, by way of [cell], phone
+    ... 1 more, if several names do
+  is         cell
+```
+
+`find` tells the same two apart ("[cholera] be disease": one text says what causes cholera, another that it is a disease), `impact`
+starts from what lies in a name by one text, and `findings` holds a denial only against what follows from one.
 
 ## The page
 
@@ -291,7 +314,7 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 125 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 134 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 

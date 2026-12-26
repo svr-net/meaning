@@ -13,7 +13,7 @@ const has = (what, text, part) => check(what, text.includes(part), JSON.stringif
 let threw = '';
 
 const meaning = await loadMeaning({ base: dir, persist: null });
-has('version', (await meaning.version()), 'meaning 7.6.0, program format 5, reading by the English link grammar');
+has('version', (await meaning.version()), 'meaning 8.0.0, program format 6, reading by the English link grammar');
 check('under Node, without WebGPU, the calls give values and gpu is false', meaning.gpu === false, String(meaning.gpu));
 const world = readFileSync('tests/texts/world.txt');
 const sha = createHash('sha1').update(world).digest('hex');
@@ -104,5 +104,15 @@ check('delete a branch', !(await meaning.branches()).includes('copy'), (await me
 
 // a datasets-server answer, streamed as rows
 const answer = JSON.stringify({ rows: [{ row_idx: 0, row: { text: 'A poodle is a dog.' } }, { row_idx: 1, row: { text: 'Warsaw is located in Poland.' } }] });
+// texts that are rows, each telling what it means by a word: the same program, and the same answers, however the rows are fed
+const rows = [['A neuron is a cell. A cell sends signals.'], ['A cell is a phone. A phone is a device.'], ['A phone is a machine. ' + 'The house has a wall. '.repeat(8000) + 'A dog is a pet.']]
+  .map(([text]) => JSON.stringify({ text }) + '\n').join('');
+await meaning.put('texts', rows, { rows: true });
+await meaning.put('texts-folded', rows, { rows: true, fold: 1 });
+check('rows: the same program however it is brought up to date', (await meaning.verify('texts')) === (await meaning.verify('texts-folded')),
+      (await meaning.verify('texts')) + ' against ' + (await meaning.verify('texts-folded')));
+const neuron = await meaning.ask('texts', 'neuron');
+has('rows: what takes two texts is told apart', neuron, 'across texts, if the name in brackets means the same in both\n    neuron be phone, by way of [cell]\n    neuron be device, by way of [cell], phone\n    ... 1 more, if several names do');
+check('rows: and does not follow', !neuron.includes('\n  follows\n'), neuron);
 has('rows', await meaning.put('rows', answer, { rows: true }), 'sha1 ' + createHash('sha1').update('A poodle is a dog.\n\nWarsaw is located in Poland.').digest('hex'));
 process.exit(failed);
