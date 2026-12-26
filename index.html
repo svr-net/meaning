@@ -99,7 +99,7 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 <section class="band b2" id="try"><div class="in bench">
 <div class="text"><h2>Text</h2>
 <label>Branch, a name of your own for what goes together<input id="branch" value="main" list="branches" autocomplete="off"></label><datalist id="branches"></datalist>
-<textarea id="text" aria-label="Text to put">Paris is the capital of France. France is located in Europe. Marie Curie was born in Warsaw in 1867. Warsaw is located in Poland. Poland is located in Europe.
+<textarea id="text" aria-label="Text to put">Paris is the capital of France. France is located in Europe. Marie Curie was born in Warsaw in 1867. She discovered polonium, won two Nobel Prizes and founded the Radium Institute. Warsaw is located in Poland. Poland is located in Europe.
 A poodle is a dog. A dog is a mammal. A mammal is an animal. Dogs are pets. A whale is a mammal. A whale is not an animal.
 The population of Paris is 2,100,000. The population of Paris is 2,165,000.
 Norway produces oil. Bolivia is a producer of lithium. The production of wheat by farmers grew. Lead is toxic to children. The toxicity of mercury is well known.</textarea>
@@ -109,7 +109,7 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <div class="kinds" role="group" aria-label="Kind of question"><button id="ask">Ask</button><button id="find">Find</button><button id="path">Path</button><button id="impact">Impact</button><button id="findings">Findings</button></div>
 <p class="sub" id="asks"></p>
 <form class="row" id="fields"><label>Name<input id="name" value="Marie Curie"></label><label>What it does<input id="kind" value="is born in"></label><label>Second name or years<input id="name2" value="Warsaw"></label><button id="go" class="main">Answer</button></form>
-<div class="few" id="examples"><span>To the example text:</span> <button data-press="find" data-name="Marie Curie" data-kind="is born in" data-name2="?">Where was Marie Curie born?</button><button data-press="path" data-name="Marie Curie" data-name2="Europe">What joins Marie Curie and Europe?</button><button data-press="find" data-name="?" data-kind="is toxic">What is toxic?</button><button data-press="find" data-name="?" data-kind="produces" data-name2="?">Who produces what?</button><button data-press="ask" data-name="producer">What is a producer?</button><button data-press="path" data-name="poodle" data-name2="animal">Is a poodle an animal?</button></div>
+<div class="few" id="examples"><span>To the example text:</span> <button data-press="find" data-name="Marie Curie" data-kind="is born in" data-name2="?">Where was Marie Curie born?</button><button data-press="find" data-name="?" data-kind="discovered" data-name2="polonium">Who discovered polonium?</button><button data-press="path" data-name="Marie Curie" data-name2="Europe">What joins Marie Curie and Europe?</button><button data-press="find" data-name="?" data-kind="is toxic">What is toxic?</button><button data-press="find" data-name="?" data-kind="produces" data-name2="?">Who produces what?</button><button data-press="ask" data-name="producer">What is a producer?</button><button data-press="path" data-name="poodle" data-name2="animal">Is a poodle an animal?</button></div>
 <pre id="out" class="out" aria-live="polite"></pre></div>
 <div class="held"><h2>In the branch</h2>
 <div class="few"><button id="facts">Facts</button><button id="entities">Names</button><button id="sources">Sources</button><button id="info">Info</button><button id="verify">Verify</button><button id="export">Export the program</button><label class="btn">Import a program<input id="import-in" type="file" hidden></label></div>
@@ -129,7 +129,7 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>How it works</h2>
 <div class="steps">
 <div><b>Stream</b><p>A source is read 64 KiB at a time and cut into parts at sentence ends, read on every thread. The facts held in memory are capped, however long the source.</p></div>
-<div><b>Read</b><p>Conforma links the words of each sentence by the Link Grammar project's English dictionary, fixed definitions written by people: nothing is learned or counted. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
+<div><b>Read</b><p>Conforma links the words of each sentence by the Link Grammar project's English dictionary, fixed definitions written by people: nothing is learned or counted. Of the cheapest linkages those with the shortest links hold, and a fact is what all of them say. Its kind is the links and base forms on the way between two names: "was born in" is <code>be born in</code>. What a list shares is said of each of it. "It", "they", "he" or "she" is read as the one name it can stand for, in its sentence or the one before; when two fit alike, as none. What is denied, only possible or said of only some is marked. Once a text says what a short form stands for, it stands for that to the text's end.</p></div>
 <div><b>Keep</b><p>A program holds names, the facts between them, and where each was first read: the source's SHA-1 and the byte offset of the sentence. A fact read again is the fact already held.</p></div>
 <div><b>Write</b><p>One file per branch in Conforma's binary format, with no limit on its size: it is as small as its facts make it.</p></div>
 <div><b>Ask</b><p>The first question puts the whole program in the space, where it stays. Names, kinds of link, suffixes, figures and dates are its entries, and every fact is an edge, found from any side. A program of more than 524,288 facts is asked part by part, with the same answers.</p></div>
@@ -152,21 +152,21 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <h2>Measured</h2>
 <div class="two">
 <div><h3>Time, memory and size</h3>
-<p>Release 7.5.0, the native build on 4 processors, one run each, on FineWeb-Edu (sample-10BT from its first document).</p>
+<p>Release 7.6.0, the native build on 4 processors, on FineWeb-Edu (sample-10BT from its first document).</p>
 <div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
-<tr><td>Read and written in</td><td class="n">19.2 s</td><td class="n">94.8 s</td></tr>
-<tr><td>Peak memory</td><td class="n">585 MiB</td><td class="n">739 MiB</td></tr>
-<tr><td>Program file</td><td class="n">589,523 bytes</td><td class="n">2,926,518 bytes</td></tr>
-<tr><td>Of the text</td><td class="n">1/3.4</td><td class="n">1/3.7</td></tr>
-<tr><td>Facts</td><td class="n">51,839</td><td class="n">275,456</td></tr>
-<tr><td>Names</td><td class="n">28,908</td><td class="n">123,125</td></tr>
+<tr><td>Read and written in</td><td class="n">16.5 to 21.5 s</td><td class="n">90.9 to 105.1 s</td></tr>
+<tr><td>Peak memory</td><td class="n">597 MiB</td><td class="n">732 to 768 MiB</td></tr>
+<tr><td>Program file</td><td class="n">620,820 bytes</td><td class="n">3,095,603 bytes</td></tr>
+<tr><td>Of the text</td><td class="n">1/3.3</td><td class="n">1/3.5</td></tr>
+<tr><td>Facts</td><td class="n">55,360</td><td class="n">294,573</td></tr>
+<tr><td>Names</td><td class="n">29,418</td><td class="n">125,173</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take four and a half to six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.5 to 6.2 s, holds it in 368 to 377 MiB (7.4.0: 471 to 490), and answers in 0.2 to 25 ms, the first <code>findings</code> in 0.5 to 0.7 s; a command that answers one question takes 0.6 to 1.1 s. The executable is 4.2 MB (8.2). This page's engine runs on one thread: it read 1,000,000 bytes in 31 to 40 s, and holds at most 1,048,576 facts.</p></div>
+<p class="sub">At these rates 50 GB would take five to six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.1 to 5.2 s, holds it in 383 to 391 MiB, and answers in 0.3 to 29 ms, the first <code>findings</code> in 0.5 s; a command that answers one question takes 0.6 to 1.1 s. The executable is 4.3 MB. This page's engine runs on one thread: it read 1,000,000 bytes in 32 s, and holds at most 1,048,576 facts.</p></div>
 <div><h3>Quality</h3>
-<p>Every release passes a gate: two sets of FineWeb-Edu sentences annotated with the facts they state, and 113 checks of what must and must not follow.</p>
+<p>Every release passes a gate: two sets of FineWeb-Edu sentences annotated with the facts they state, and 125 checks of what must and must not follow.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
-<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">63.8% (335 of 525)</td><td class="n">70.2% (106 of 151)</td></tr>
-<tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">47.8% (1,101 of 2,301)</td><td class="n">82.3% (455 of 553)</td></tr>
+<tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">64.0% (350 of 547)</td><td class="n">71.5% (108 of 151)</td></tr>
+<tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">49.5% (1,197 of 2,417)</td><td class="n">82.3% (455 of 553)</td></tr>
 </tbody></table></div>
 <p class="sub">So of ordinary sentences seven in ten facts are found, and more than one fact read in three is wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is mostly wrong on web text, where one word means many things: 5 of 24 with one statement on the way, 3 of 24 with two. So it is given apart, each with its way.</p></div>
 </div>

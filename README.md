@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.9 MB, 1/3.7 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -238,51 +238,51 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 7.5.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+Release 7.6.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 19.2 s | 585 MiB | 589,523 | 1/3.4 | 51,839 | 28,908 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 94.8 s | 739 MiB | 2,926,518 | 1/3.7 | 275,456 | 123,125 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.5 to 21.5 s (4 runs) | 597 MiB | 620,820 | 1/3.3 | 55,360 | 29,418 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 90.9 to 105.1 s (3 runs) | 732 to 768 MiB | 3,095,603 | 1/3.5 | 294,573 | 125,173 | 0 |
 
-Both files are 7.4.0's, byte for byte. In turn on the same machine 7.5.0 read the 2 MB in 18.2 and 18.8 s, 7.4.0 in 16.9 and 19.3 s.
+Lists of actions and pronouns give 6.9% more facts of the 10.7 MB, in a file 5.8% larger; 12,081 facts say whose something is, 5,762 in
+7.5.0. In turn on the same machine 7.5.0 read the 2 MB in 16.0 to 20.4 s and the 10.7 MB in 88.8 to 92.6 s: on the 2 MB 7.6.0 took 2 to 9%
+longer, on the 10.7 MB 14 and 18% when it ran first and 2% less when it ran second.
 
-Conforma 3.7.0 links a program with the parts of its runtime that it uses, and its spaces take less memory:
-
-| | 7.5.0 | 7.4.0 |
+| | 7.6.0 | 7.5.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,153,360 bytes | 8,247,768 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 4.2 to 4.6 ms | 80 to 91 ms |
-| The page's engine (WebAssembly), compressed | 1,235,139 bytes | 1,676,504 bytes |
+| The executable, without the grammar | 4,309,008 bytes | 4,153,360 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.5 to 3.9 ms | 4.2 to 4.6 ms |
+| The page's engine (WebAssembly), compressed | 1,272,615 bytes | 1,231,364 bytes |
+| The grammar | 3,192,533 bytes | 3,136,207 bytes |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 12 times, in 6 processes, both releases in turn on
-the same machine:
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the
+program it wrote:
 
-| Question to `serve` | 7.5.0 | 7.4.0 |
+| Question to `serve` | 7.6.0 | 7.5.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 5.5 to 6.2 s | 5.8 to 6.5 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 25 ms | 2 to 29 ms |
-| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 4 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 4 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.2 to 9 ms | 0.4 to 6 ms |
-| `findings`, and `findings` again | 450 to 661 ms, then under 1 ms | 525 to 806 ms, then under 1 ms |
-| Peak memory | 368 to 377 MiB | 471 to 490 MiB |
+| the program read and put in the space, before the first answer | 5.1 to 5.2 s | 4.7 to 4.8 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 29 ms | 2 to 19 ms |
+| `path dog animal`, `path cat animal` | 1 to 2 ms | 1 to 2 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 2 ms | 0.3 to 2 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 4 ms | 0.3 to 4 ms |
+| `findings`, and `findings` again | 475 to 492 ms, then under 1 ms | 425 to 495 ms, then under 1 ms |
+| Peak memory | 383 to 391 MiB | 369 to 374 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.1 s and 128 to 138 MiB on that program (the median of 3 each;
-7.4.0 0.8 to 1.4 s and 168 to 181 MiB); `space`, which places all of it, 6.0 s and 409 MiB (one run; 7.4.0 6.8 s and 561 MiB). So
-holding the program pays from about the ninth question on.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.1 s and 132 to 143 MiB on that program (the median of 3 each);
+`space`, which places all of it, 5.8 s and 424 MiB (one run). So holding the program pays from about the ninth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, two runs each in turn) the first question to the 2 MB program took 1.7 s
-and to the 10.7 MB one 8.7 and 9.6 s, at 189 to 194 and 406 to 408 MiB (7.4.0: 1.9 s, 10.1 and 12.0 s, 228 to 250 and 483 to 501 MiB),
-and the next ones 0.3 to 30 ms. A program made up to hold 524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of
-550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js) the first question to the 2 MB program took 1.7 s and to the 10.7 MB one
+8.7 and 9.6 s, at 189 to 194 and 406 to 408 MiB, and the next ones 0.3 to 30 ms (measured with 7.5.0). A program made up to hold 524,288
+facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to
+77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 105 to 113 KB/s on the 4 processors, up to 130 KB/s on other days: the machine is shared. At those rates 50 GB would
-  take four and a half to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 31.1 and 40.3 s (two runs) at 558 MiB.
+- **Speed:** 94 to 122 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
+  take five to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 31.5 s at 527 MiB, 7.5.0 in 29.9 s (one run each).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -295,28 +295,30 @@ the executable reads two gold sets of FineWeb-Edu sentences, each annotated with
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 7.5.0 on the two sets; it reads as 7.4.0 does, and scores the same:
+Release 7.6.0 on the two sets. 7.5.0's precision is counted with the facts judged for 7.6.0 listed, so that both are scored the same way:
 
-| Set | Sentences | Precision | Recall |
-|---|---:|---:|---:|
-| Held out | 150 | 63.8% (335 of 525) | 70.2% (106 of 151) |
-| Development | 580 | 47.8% (1,101 of 2,301) | 82.3% (455 of 553) |
+| Set | Sentences | Precision 7.6.0 | Precision 7.5.0 | Recall 7.6.0 | Recall 7.5.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 64.0% (350 of 547) | 63.8% (335 of 525) | 71.5% (108 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 49.5% (1,197 of 2,417) | 48.1% (1,107 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
-- **The two sets do not score what 7.4.0 changed,** whether a fact is said of all of a kind or of some: they compare names and
-  denials. The one fact fewer than in 7.3.0 was held twice, once as of some and once not, and is held once.
-- **Of some, not of all:** 85,762 of the 275,456 facts of the 10.7 MB are said of only some of a kind, 8,279 of them known as such to
-  7.3.0. The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (a build before the last
-  changes, which mark 43 more).
-- **Short names:** of the ends that name a short form after its text gave it, 1,756 in 7.3.0, 59 are left: 58 in a sentence that
+- **Pronouns on web text:** of 57 facts that 45 sentences drawn at random gained by their pronouns 43 are right (a build before the last
+  two rules). The wrong ones mostly name the subject where another thing is meant ("The bullet entered near its blow hole", the
+  whale's). A pronoun whose name stands further back than the sentence before, or in another paragraph, is left out.
+- **Verbs that share an object:** "Farmers grow and sell wheat" gives only that they sell it, as "grow" may stand without an object and
+  the grammar puts neither reading first; "The company designs and makes engines" gives both.
+- **Of some, not of all:** 90,767 of the 294,573 facts of the 10.7 MB are said of only some of a kind (with 7.4.0 85,762 of 275,456). The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (measured with
+  7.4.0).
+- **Short names:** of the ends that name a short form after its text gave it, 1,756 in 7.3.0, 59 are left in 7.4.0: 58 in a sentence that
   gives the form itself, which is kept as written, and one after "(CMB, lower left)", which is taken for a remark. 870 are in texts that
   never say what the form stands for, and stay.
-- **What a thing is said to be:** the facts of that text are said by 6,695 stems. 11,557 of them say it by one of 2,525 words after "be"
+- **What a thing is said to be:** the facts 7.4.0 reads of that text are said by 6,695 stems. 11,557 of them say it by one of 2,525 words after "be"
   ("be toxic to"), which `find ? is toxic` finds since 7.2.0, besides the 2,050 a noun says ("toxicity of"); 77 more say by "is a
   producer of" who produces.
 - **Contradictions in web text:** on that program 7.3.0 lists 34, most of them one general word for different ones: the people who
   have diabetes and the people who don't, the government of one country and of another. With what is said of only some told apart
-  5 are left. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to keep
-  a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed.
+  5 were left in 7.4.0. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to
+  keep a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed. 7.6.0 lists 7.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
@@ -335,7 +337,7 @@ Release 7.5.0 on the two sets; it reads as 7.4.0 does, and scores the same:
 - **What the precisions say:** on the held-out set each fact read was judged against its sentence, but for a few that 6.7.0's
   last rules added and that count as wrong. On the development set a fact that no line lists counts as wrong, right or not,
   so the reader is better than that number.
-- **What is missed:** 45 of the 151 required facts. Of the 98 missed on the development set about a third are items of long
+- **What is missed:** 43 of the 151 required facts. Of the 98 missed on the development set about a third are items of long
   lists, whose commas can be linked in many ways that cost as little, and about a third are read under a longer or a shorter name.
 
 ## Build and test

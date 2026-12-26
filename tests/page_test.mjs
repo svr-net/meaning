@@ -106,6 +106,7 @@ try {
   await asked('What is a producer?', 'produce + -er', 'production');
   await asked('Is a poodle an animal?', 'mammal');
   await asked('Where was Marie Curie born?', 'Marie Curie be born in Warsaw');
+  await asked('Who discovered polonium?', 'Marie Curie discover polonium');   // "She discovered polonium, ..."
   await asked('What joins Marie Curie and Europe?', 'Poland be located in Europe');
   await page.fill('#branch', 'page-test');
   // the whole branch drawn: only names (and a tree's world), and from one of them on into its own space
