@@ -7,16 +7,28 @@
 <style>
 :root{color-scheme:dark;--bg:#0a2540;--deep:#071b30;--line:#21486f;--ink:#fff;--soft:#b9cde0;--sky:#8fd3ff;--gold:#ffd27a;
   --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.5 var(--sans)}
-main{max-width:1100px;margin:0 auto;padding:18px max(5vw,16px)}
+*{box-sizing:border-box}
+body{margin:0;overflow-x:clip;background:var(--bg);color:var(--ink);font:15.5px/1.5 var(--sans)}
+main{padding:18px max(5vw,16px)}main>*{max-width:1240px;margin-inline:auto}
 h1{font-weight:300;font-size:34px;margin:0 0 8px}
-p{max-width:76ch}a{color:var(--sky)}code{font-family:var(--mono);font-size:13.5px;color:var(--gold)}
+a{color:var(--sky)}code{font-family:var(--mono);font-size:13.5px;color:var(--gold)}
 pre{background:var(--deep);border-left:2px solid var(--line);padding:12px 16px;font:13px/1.6 var(--mono);color:var(--soft);overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}th{text-align:left;color:var(--soft);border-bottom:1px solid var(--line);padding:6px 12px 6px 0}
 td{border-top:1px solid var(--line);padding:3px 12px 3px 0;vertical-align:top}td.n,th.n{text-align:right;white-space:nowrap}
+/* the menu: the same on every page */
+header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--deep) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+header.top .bar{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:0 14px;flex-wrap:wrap}
+.brand{font-weight:600;font-size:18px;color:var(--ink);text-decoration:none;display:flex;gap:8px;align-items:center;padding:8px 0}
+nav.toc{display:flex;gap:4px 22px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;font-size:14.5px;flex:1 1 440px;justify-content:flex-end}
+nav.toc::-webkit-scrollbar{display:none}nav.toc a{flex:none;text-decoration:none;color:var(--soft);padding:10px 0 8px;border-bottom:2px solid transparent}nav.toc a:hover{color:var(--sky)}
+nav.toc a[aria-current]{color:var(--ink);border-bottom-color:#ff5c8a}
+@media(max-width:760px){nav.toc{flex-basis:100%;justify-content:flex-start}nav.toc a{padding-top:4px}}
 </style>
 </head>
-<body><main>
+<body>
+<header class="top"><div class="bar"><a class="brand" href="index.html">Meaning </a>
+<nav class="toc" aria-label="Pages"><a href="index.html#try">Try it</a><a href="index.html#how">How it works</a><a href="index.html#measured">Measured</a><a href="tandem.html">With Conforma</a><a href="codemap.html" aria-current="page">Code map</a></nav></div></header>
+<main>
 <h1>Meaning code map</h1>
 <p>A program in Conforma (<code>src/engine/</code>), compiled ahead of time by the compiler of the <code>conforma/</code> submodule into one executable and a WebAssembly library.</p>
 <pre>text --64 KiB pieces--&gt; ingest (parts, SHA-1) --par_collect--&gt; std:links (the English dictionary) --linkages--&gt; reader --facts--&gt; program
@@ -51,5 +63,5 @@ the page, meaning serve --Held (a pinned actor)--&gt; the program kept decoded, 
 <tr><td><code>tests/quality/score.mjs</code></td><td class="n" data-lines="tests/quality/score.mjs">-</td><td>The quality gate of every release: two gold sets of sentences (<code>fineweb.txt</code>, <code>heldout.txt</code>) and constructed checks (<code>checks.txt</code>), held to <code>baseline.txt</code>.</td></tr>
 <tr><td><code>Dockerfile</code></td><td class="n" data-lines="Dockerfile">-</td><td>Every build and test: Conforma from the submodule, the engine, its tests, the library, the site, the quality gate.</td></tr>
 </tbody></table>
-<p><a href="index.html">Back to the page</a> · <a href="https://github.com/svr-net/meaning">source</a></p>
+<p><a href="https://github.com/svr-net/meaning">Source</a></p>
 </main></body></html>
