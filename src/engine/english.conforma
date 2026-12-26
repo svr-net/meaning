@@ -805,3 +805,19 @@ def is_time(w: String) -> Bool {
   return list.contains(["second", "minute", "hour", "day", "night", "morning", "afternoon", "evening", "week", "weekend", "month", "season", "year",
     "decade", "century", "time", "period", "era", "age", "moment", "today", "yesterday", "tomorrow"], singular(w));
 }
+
+// Whether a noun ends the names of places, buildings or bodies, given names though they begin with: "James River", "Victoria Station".
+def ends_place_or_body(w: String) -> Bool {
+  return list.contains(ENDS_OF_NAMES, w);
+}
+
+const ENDS_OF_NAMES: List<String> = [
+  "academy", "act", "airport", "association", "avenue", "award", "bank", "basin", "bay", "beach", "bridge", "building",
+  "canal", "canyon", "cape", "castle", "cathedral", "center", "centre", "church", "city", "clinic", "club", "coast",
+  "college", "commission", "committee", "company", "corporation", "council", "county", "creek", "dam", "department",
+  "district", "falls", "forest", "foundation", "gallery", "glacier", "group", "harbor", "harbour", "highway", "hospital",
+  "hotel", "house", "institute", "island", "islands", "lake", "library", "medal", "mountain", "mountains", "museum",
+  "observatory", "ocean", "palace", "park", "party", "peninsula", "prize", "railroad", "railway", "range", "river", "road",
+  "school", "sea", "society", "square", "stadium", "station", "strait", "street", "theater", "theatre", "tower", "town",
+  "trail", "university", "valley", "village", "volcano", "zoo",
+];

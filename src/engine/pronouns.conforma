@@ -116,8 +116,11 @@ def sort_of_name(name: String, kind: Bool) -> Sort {
   let end = sort_of_noun(lower(last));
   let given = given_name(first);
   if (given != "") {
-    // "John Deere Company": what a name that ends in a noun for a thing is, the words do not tell
-    if (len(ws) > 1 && end.sure && end.by == IT && given_name(last) == "") {
+    // "James River" is no person, "John Brown" is one; what "John Deere Tractor" is, the words do not tell
+    if (len(ws) > 1 && ends_place_or_body(lower(last))) {
+      return Sort(IT, true);
+    }
+    if (len(ws) > 2 && end.sure && end.by == IT && given_name(last) == "") {
       return Sort(HE | SHE | IT, false);
     }
     return Sort(match (given) { "m" => HE, "f" => SHE, _ => HE | SHE, }, true);
