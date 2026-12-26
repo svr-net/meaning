@@ -137,7 +137,7 @@ try {
   await page.fill('#name', 'neuron');
   const neuron = await press(page, 'ask');
   check('what one text says follows, and what takes two is told apart', neuron.includes('  follows\n    neuron be part, by way of cell\n  across texts, if the name in brackets means the same in both\n    neuron be phone, by way of [cell]\n'), neuron);
-  await drawn();
+  await page.click('#draw-branch'); await drawn();
   await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => /^cell in [0-9a-f]{12}:0 \(/.test(c.textContent))?.dispatchEvent(new MouseEvent('click')));
   check('a word is drawn as a text uses it, and leads on to the space of the word', await page.textContent('#space-pick button').catch(() => '') === 'Draw the space of cell', await page.textContent('#space-pick'));
   await page.fill('#branch', 'page-test');

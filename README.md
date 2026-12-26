@@ -276,7 +276,7 @@ on the same machine 7.6.0 read the 2 MB in 17.6 and 18.5 s and the 10.7 MB in 99
 |---|---:|---:|
 | The executable, without the grammar | 4,431,888 bytes | 4,309,008 bytes |
 | Its start (`meaning version`, the median of 20, three times) | 3.4 to 3.5 ms | 3.5 to 3.7 ms |
-| The page's engine (WebAssembly), compressed | WASMNEW bytes | 1,272,615 bytes |
+| The page's engine (WebAssembly), compressed | 1,314,118 bytes | 1,272,615 bytes |
 | The grammar | 3,192,533 bytes | 3,192,533 bytes |
 
 `meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the
@@ -298,15 +298,16 @@ A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `p
 in each text that uses its names. `space`, which places all of it, takes 6.3 and 6.6 s and 436 MiB. So holding the program pays from about
 the eighth question on. 201 questions of every kind drawn from that program have the same answer from the whole of it as from the part.
 
-WASMTIMES A program made up to hold 524,288
-facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to
-77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js, two runs each in turn) the first question to the 2 MB program took 1.8 s
+and to the 10.7 MB one 9.0 and 9.6 s, at 196 to 207 and 419 to 427 MiB (7.6.0: 1.7 s, 8.9 and 9.0 s, 174 to 193 and 397 to 401 MiB),
+and the next ones 0.3 to 36 ms, the first `findings` 0.7 s (7.6.0 0.5 s). A program made up to hold 524,288 facts, the most held whole,
+took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 94 to 122 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
-  take five to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 31.5 s at 527 MiB, 7.5.0 in 29.9 s (one run each).
+- **Speed:** 106 to 123 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
+  take about five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 31.6 s at 527 MiB, 7.6.0 in 33.6 s (one run each).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
