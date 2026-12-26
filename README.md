@@ -22,7 +22,8 @@ and carries its report.
    links it may make to its left and to its right (a verb wants a subject to its left and may take an object to its right),
    and a sentence is read by linking its words so that every definition is met. Where linkages overlap, which one holds has
    an order: the least cost by the grammar, then the shortest links, so that a word hangs from the nearest word it can hang
-   from; of those still equal none is put before another, and a fact is what all of them say. The reader
+   from; of those still equal none is put before another, and a fact is what all of them say (of some of a kind, where they differ in
+   whether it is of all). The reader
    (`src/engine/reader.conforma`) walks the links in every direction, as deep as they go: left and right along a list, down
    from a verb to its objects and their prepositions, up from what a comma adds to the one that does it ("Music can change
    the nature of routine tasks, facilitating new connections": the music facilitates them) or a clause without a subject says
@@ -36,14 +37,22 @@ and carries its report.
    no means" or "without" denies a fact, as "no" or "none of" before its subject does; a modal says it may hold, and so does
    "if", "whether", "unless" or "lest" before its clause ("he asked whether whales are fish": "whale may be fish"), of which
    nothing follows. What is
-   said of one thing or a few and not of their whole kind ("the event was a success", "values such as life in a town")
-   begins with the link of their determiner, `D`: it is a fact like any other, and says nothing of every event. A number can
+   said of one thing or a few and not of their whole kind ("some cats eat fish", "not all birds fly", "people who have diabetes
+   need insulin", "the event was a success", "values such as life in a town") begins with the link of their determiner, `D`, and is
+   told with "some": "some cat eat fish". It is a fact like any other, and says nothing of every cat. The object is marked the same
+   way, at the end, where that changes what is said: in a denial ("dogs do not eat meat that is spoiled": "dog not eat some meat")
+   and of who does it ("built by some monks"). A number can
    be the object ("Homer died in 1910"), or a figure ("the population of Paris is 2,100,000").
 2. **Stream.** A source is read 64 KiB at a time and cut into parts of at most 64 KiB, each ending at a line or sentence end;
    64 parts are read together on every thread (`par_collect`). The SHA-1 of the source's text is worked out as it streams
    by. Every fact read is kept, and memory stays bounded however long the source: past twice `--track-max` facts (16,777,216
    by default; the page holds at most 1,048,576, as its WebAssembly memory stops at 2 GiB) the facts that come first in a
    fixed order are kept. That cap is the only reason a fact is let go.
+   Once a sentence says what a short form stands for, by its letters ("the Climate Action Fund (CAF)", "obstructive sleep apnea
+   (OSA)"), the facts of the sentences after it name that and not the short form, from one part to the next and to the end of that
+   text: of 734 short forms given in 10.7 MB of web pages 42 stand for different things in different pages. The fact that says so
+   is kept, and by it a question that asks by the short form asks for what it stands for too, and one by the full name for a short
+   form that stands for nothing else. A text that never says what its short form stands for keeps it as a name.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
    fact was first read. A fact read again is the fact already held: nothing is counted. Names that differ only in case are
    one name ("INDIA" in a headline, "India" in the text): it is spelled the way, of those read, with the most lower-case
@@ -79,7 +88,7 @@ and carries its report.
 6. **Place what is said.** Everything a question asks by lies in that one space (`src/engine/world.conforma`). The kinds of
    link have a world of their own, across from the names: each stem a sphere, the verb that tells what is done ("cause") or the
    word that tells what a thing is ("toxic" of "be toxic to"), in it a sphere for each thing said by it that is worded in several ways, and in that a point for
-   each wording ("cause", "can cause", "be caused by", denied), tagged with the link types the grammar read it by. What a noun
+   each wording ("cause", "can cause", "be caused by", denied, of some), tagged with the link types the grammar read it by. What a noun
    made of the stem by a suffix says lies there too, tagged with the suffix: "production of", "production by" and "be producer of"
    with "produce", "toxicity of" with "toxic". Where they lie is worked out from the words alone, so it is the same in every
    program. The suffixes ("-ion", "-er", "-ness", "-ship") are a point each in a sphere of their own, and a noun has an edge to
@@ -183,7 +192,9 @@ layer of the search graph, the spheres the space links it into, the holders it l
 spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, how many entries and
 edges the space holds, and how many spheres lie where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
 the page draws it. Findings are: a fact stated and denied; a denial of what follows in
-the space; two figures or two dates of one kind for one thing; names on a cycle.
+the space; two figures or two dates of one kind for one thing; names on a cycle. What is said of only some of a kind opposes
+nothing ("some cats eat fish", "cats do not eat fish"), nor does a denial of only some ("dogs do not eat meat that is spoiled"), as
+the ones meant may be others.
 
 ```
 $ meaning put tests/texts/world.txt
@@ -269,7 +280,7 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 108 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 113 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
@@ -288,9 +299,10 @@ Release 7.3.0 on the two sets, scored the same way as 7.2.0:
 - **What a thing is said to be:** the facts of that text are said by 6,695 stems. 11,557 of them say it by one of 2,525 words after "be"
   ("be toxic to"), which `find ? is toxic` finds since 7.2.0, besides the 2,050 a noun says ("toxicity of"); 77 more say by "is a
   producer of" who produces.
-- **Contradictions in web text are mostly not ones:** of the 23 that 6.10.0 added on that program, 3 oppose each other. In the
-  other 20 one general word stands for different ones: the people who have diabetes and the people who don't, the government of
-  one country and of another.
+- **Contradictions in web text:** on that program 7.3.0 lists 34, most of them one general word for different ones: the people who
+  have diabetes and the people who don't, the government of one country and of another. With what is said of only some told apart
+  6 are left. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to keep
+  a thing in motion: each quotes a view); the other 3 are of different times, of different states, and of what is only supposed.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what

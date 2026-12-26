@@ -9,11 +9,13 @@
 //   the doings       what each kind says is done (program.conforma, Kind.doing)
 //   the nouns made   the kinds a suffix makes of another word the program has: "production" and "crop production" of the verb
 //   of other words   "produce", "toxicity" of the adjective "toxic", "leadership" of the noun "leader" (english.conforma, made_of)
+//   the short forms  what each stands for, as the texts say ("CAF": the Climate Action Fund)
 //   the wordings     what a fact says is done, in the words of its kind or, by such a noun, of its stem (Compiled.wording)
 
 import "std:list";
 import "std:map";
 import "program.conforma";
+import "reader.conforma";
 import "english.conforma";
 import "expand.conforma";
 
@@ -97,6 +99,8 @@ struct Compiled {
   made: Map<Int, Made>,          // the kinds made of one of them, of an adjective or of another kind
   makes: Map<String, List<Int>>, // and those of each (Made.key)
   doers: Map<Int, Made>,         // the kinds of link that say by such a noun what their subject does: "be producer of"
+  full: Map<Int, List<Int>>,     // what each short form stands for
+  short: Map<Int, List<Int>>,    // the short forms of each name that stand for it alone
 }
 
 // How a fact is worded: its kind, denied or not, said to be possible or not, and what that says is done, which is the kind's own
@@ -130,7 +134,10 @@ def Compiled.wording(c: Compiled, p: Program, g: Gate) -> Wording {
         }
         match (get(c.doers, g.rel)) {
           Some(m) => {
-            return Wording(g.rel, g.neg, g.hedged, m.doing(false), doer_said(p.kinds[g.rel]), m.suffix);
+            var d = m.doing(false);
+            d.by_few = c.doings[g.rel].by_few;
+            d.to_few = c.doings[g.rel].to_few;
+            return Wording(g.rel, g.neg, g.hedged, d, doer_said(p.kinds[g.rel]), m.suffix);
           }
           None => {}
         }
@@ -245,7 +252,58 @@ def compile_program(p: Program) -> Compiled {
       doers[k] = its[numbers[said[k]]];
     }
   }
-  return Compiled(sc, trees, cycles, facts, doings, stems, verbs, made, makes, doers);
+  let full = short_forms(p, facts);
+  return Compiled(sc, trees, cycles, facts, doings, stems, verbs, made, makes, doers, full, short_ones(full));
+}
+
+// What each short form stands for, by the facts that say so (reader.conforma, Read.stands).
+def short_forms(p: Program, facts: List<Gate>) -> Map<Int, List<Int>> {
+  var out: Map<Int, List<Int>> = map();
+  let says = Kind("MX", "be");
+  if (!has(p.kind_ids, says)) {
+    return out;
+  }
+  let by = p.kind_ids[says];
+  for g in facts {
+    if (g.rel != by || g.neg || g.hedged) {
+      continue;
+    }
+    match (g.o) {
+      Ent(o) => {
+        for turned in [false, true] {
+          let short = match (turned) { true => g.s, false => o, };
+          let full = match (turned) { true => o, false => g.s, };
+          if (is_short_for(p.names[short].name, p.names[full].name)) {
+            if (has(out, short)) {
+              if (!contains(out[short], full)) {
+                out[short].append(full);
+              }
+            } else {
+              out[short] = [full];
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  return out;
+}
+
+// The short forms of each name that stand for it alone.
+def short_ones(full: Map<Int, List<Int>>) -> Map<Int, List<Int>> {
+  var out: Map<Int, List<Int>> = map();
+  for short in keys(full) {
+    let all = full[short];
+    if (len(all) == 1) {
+      if (has(out, all[0])) {
+        out[all[0]].append(short);
+      } else {
+        out[all[0]] = [short];
+      }
+    }
+  }
+  return out;
 }
 
 // The facts by a name at either end and by their kind: which of them to put in the space for one question. A program held whole
@@ -327,7 +385,8 @@ struct KindRead {
 }
 
 def verb_of(k: Kind, doing: Doing) -> Verb {
-  if (!starts_with(doing.stem, "v ") || (!contains_text(doing.words, " ") && k.path != "O" && !ends_with(k.path, " O"))) {
+  let links = k.links();
+  if (!starts_with(doing.stem, "v ") || (!contains_text(doing.words, " ") && links[len(links) - 1] != "O")) {
     return Verb("", "", false);
   }
   let said = verb_said(k.words);

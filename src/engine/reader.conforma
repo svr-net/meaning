@@ -61,6 +61,22 @@ struct Kind {
   words: String,
 }
 
+// Whether a kind says it of only some of what its subject names, one or a few, or of only some of what its object names: its links
+// begin, or end, with their determiner's (Sent.tell: "some cats eat fish", "dogs do not eat food that is spoiled").
+def Kind.of_few(k: Kind) -> Bool {
+  return starts_with(k.path, "D ");
+}
+
+def Kind.to_few(k: Kind) -> Bool {
+  return ends_with(k.path, " D");
+}
+
+// The links between the two names, without those marks.
+def Kind.links(k: Kind) -> List<String> {
+  let all = split(k.path, " ");
+  return slice(all, match (k.of_few()) { true => 1, false => 0, }, len(all) - match (k.to_few()) { true => 1, false => 0, });
+}
+
 // A fact as the reader gives it: the subject, the kind, the object (a name, or a value: the number, then 0 and 0), whether it
 // is denied or only said to be possible, and `at`, the offset of its sentence in the text the reader was given.
 struct Read {
@@ -755,23 +771,46 @@ def Sent.determined(t: Sent, i: Int) -> Bool {
   return false;
 }
 
-// Whether a noun is said of its kind, by the word before it: "a poodle", "poodles", "every poodle", "milk", and not "the event",
-// "this website", "his book", "some birds", which speak of one or a few. "This" may hang from the adjective between: "this
-// linear sensor".
+// Whether a noun is said of its kind, by the word before it: "a poodle", "poodles", "every poodle", "no poodle", "milk", and not "the
+// event", "this website", "his book", "some birds", "not all birds", which speak of one or a few. "This" may hang from the adjective
+// between: "this linear sensor". What a list has before it is said of the items that have no such word of their own: "some cats and dogs".
 def Sent.is_any(t: Sent, i: Int) -> Bool {
+  var own = false;
   for l in t.lefts[i] {
     let u = t.up[l];
     let w = t.s.links[l].left;
-    if ((u == "D" || u == "DG" || u == "L" || u == "DD" || u == "DP" || u == "YS" || u == "YP") &&
-        !list.contains(["a", "an", "any", "every", "each", "all"], lower(t.form(w)))) {
-      return false;
+    if (u == "D" || u == "DG" || u == "L" || u == "DD" || u == "DP" || u == "YS" || u == "YP") {
+      own = true;
+      if (!list.contains(["a", "an", "any", "every", "each", "all", "no"], t.whole_word(w))) {
+        return false;
+      }
     }
     if (u == "A" && list.any(t.lefts[w], fn(k: Int) => t.up[k] == "EA" &&
                              list.contains(["this", "that"], lower(t.form(t.s.links[k].left))))) {
       return false;
     }
   }
-  return true;
+  if (own) {
+    return true;
+  }
+  let before = t.item_before(i);
+  return before < 0 || (t.can[before] & NOUN) == 0 || t.is_any(before);
+}
+
+// The item before another in a list, -1 for none: "cats" of "dogs" in "cats and dogs".
+def Sent.item_before(t: Sent, i: Int) -> Int {
+  for l in t.lefts[i] {
+    if (t.up[l] == "SJ" && starts_with(t.sub[l], "r")) {
+      var last = -1;
+      for x in t.items(t.s.links[l].left) {
+        if (x < i && x > last) {
+          last = x;
+        }
+      }
+      return last;
+    }
+  }
+  return -1;
 }
 
 // Whether a noun has "the" before it.
@@ -856,11 +895,34 @@ def Sent.say_same(t: Sent, x: Int, y: Int, inout out: List<Read>) {
   t.say(t.name(x), match (t.is_general(x, -1, y)) { true => p, false => p.of_these(), }, t.name(y), false, inout out);
 }
 
-// A predicate that says of one thing or a few what they are, not of their kind: its links begin with their determiner's (D).
+// A predicate said of one thing or a few, not of their kind: its links begin with their determiner's (D).
 def Pred.of_these(p: Pred) -> Pred {
+  if (len(p.path) > 0 && p.path[0] == "D") {
+    return p;
+  }
   var q = p;
   q.path = list.concat(["D"], p.path);
   return q;
+}
+
+// What a verb says of word `x` and word `z`. Where the sentence says it of only some of a kind, and not of the kind, the links are
+// marked with a determiner's (D): at their front for its subject ("some cats eat fish", "cats that hunt eat fish", "the cat ate"), and
+// at their end for its object where that changes what is said: in a denial ("dogs do not eat food that is spoiled" does not say that
+// they eat no food) and of who does it ("chosen by some voters"). Else an object is some of its kind in any case: "cats eat fish".
+def Sent.tell(t: Sent, x: Int, p: Pred, z: Int, denied: Bool, inout out: List<Read>) {
+  let by = p.words[0] == "be" && p.words[len(p.words) - 1] == "by";
+  let few = len(p.at) > 0 && (p.neg || denied || by) && !t.is_whole_kind(z);
+  t.tell_end(x, match (few) { true => p.and_link("D"), false => p, }, t.end_of(z), denied, inout out);
+}
+
+// The same of what may be a number or a date.
+def Sent.tell_end(t: Sent, x: Int, p: Pred, z: End, denied: Bool, inout out: List<Read>) {
+  t.say(t.name(x), match (len(p.at) > 0 && !t.is_whole_kind(x)) { true => p.of_these(), false => p, }, z, denied, inout out);
+}
+
+// What a clause with "there" says there is ("there are lakes in Finland"): some of a kind.
+def Sent.there(t: Sent, x: Int, p: Pred) -> Pred {
+  return match ((t.can[x] & NOUN) != 0) { true => p.of_these(), false => p, };
 }
 
 // The words of a list a word joins ("and", "or", a comma): the top of the list it is in.
@@ -1157,6 +1219,10 @@ def Sent.denied(t: Sent, i: Int) -> Bool {
     if ((u == "E" || u == "EB" || u == "N" || u == "D") && t.says_not(t.s.links[l].left)) {
       return true;
     }
+    // "not all birds" are some that do not
+    if (u == "D" && starts_with(t.whole_word(t.s.links[l].left), "not ")) {
+      return true;
+    }
   }
   for l in t.rights[i] {
     let u = t.up[l];
@@ -1416,11 +1482,16 @@ def Sent.say(t: Sent, x: End, p: Pred, o: End, denied: Bool, inout out: List<Rea
   }
 }
 
-// The words of a preposition: an idiom's ("such as", "because of"), and the word itself.
+// The words of a preposition: an idiom's ("such as", "because of"), or the word itself.
 def Sent.prep_words(t: Sent, w: Int) -> String {
   if (lower(t.form(w)) == "including" || t.form(w) == ":") {
     return "include";
   }
+  return t.whole_word(w);
+}
+
+// A word with the words of the dictionary's idiom it ends: "because of", "not all"; else the word alone.
+def Sent.whole_word(t: Sent, w: Int) -> String {
   var ps: List<Int> = [w];
   var i = 0;
   while (i < len(ps)) {
@@ -1492,7 +1563,7 @@ def Sent.prep(t: Sent, xs: List<Int>, w: Int, p: Pred, deep: Int, inout out: Lis
       for z in all {
         for x in xs {
           let some = r.words == ["such as"] && !t.is_sort_of(z, x);
-          t.say(t.name(x), match (some) { true => r.of_these(), false => r, }, t.end_of(z), t.denied(z), inout out);
+          t.tell(x, match (some) { true => r.of_these(), false => r, }, z, t.denied(z), inout out);
         }
       }
     }
@@ -1539,10 +1610,10 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
         // "elected Anna president", "call the lion a king": the second is what the first is said to be
         let whom = match (is_naming(p.words[len(p.words) - 1]) && !t.is_passive(n)) { true => t.first_object(n, y), false => -1, };
         if (whom >= 0) {
-          let r = Pred(["be", participle(p.words[len(p.words) - 1])], ["O", "O"], [], p.neg, p.hedged || len(p.words) > 1, p.via);
+          let r = Pred(["be", participle(p.words[len(p.words) - 1])], ["O", "O"], p.at, p.neg, p.hedged || len(p.words) > 1, p.via);
           for z in t.items(y) {
             for x in t.items(whom) {
-              t.say(t.name(x), r, t.end_of(z), t.denied(z), inout out);
+              t.tell(x, r, z, t.denied(z), inout out);
             }
           }
           continue;
@@ -1557,7 +1628,7 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
           if (much != Nothing) {
             let r = q.and_word(singular(lower(t.form(z))));
             for x in xs {
-              t.say(t.name(x), r, much, false, inout out);
+              t.tell_end(x, r, much, false, inout out);
             }
             continue;
           }
@@ -1565,7 +1636,7 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
           let r = match (be && part != "") { true => q.and_word(part).and_word("of"), false => q, };
           for x in xs {
             let some = be && part == "" && len(p.words) == 1 && (p.path[0] == "B" || !t.is_general(x, n, z));
-            t.say(t.name(x), match (some) { true => r.of_these(), false => r, }, t.end_of(z), t.denied(z), inout out);
+            t.tell(x, match (some) { true => r.of_these(), false => r, }, z, t.denied(z), inout out);
           }
           if (be && part == "") {
             t.holds(xs, z, q, deep, inout out);
@@ -1577,7 +1648,7 @@ def Sent.args(t: Sent, xs: List<Int>, p: Pred, deep: Int, inout out: List<Read>)
           if (t.up[k] == "O") {
             for z in t.items(t.s.links[k].right) {
               for x in xs {
-                t.say(t.name(x), p.and_link(u).and_word("using").and_link("O"), t.end_of(z), t.denied(z), inout out);
+                t.tell(x, p.and_link(u).and_word("using").and_link("O"), z, t.denied(z), inout out);
               }
             }
           }
@@ -1838,7 +1909,12 @@ def Sent.figure(t: Sent, xs: List<Int>, v: Int, p: Pred, inout out: List<Read>) 
               var q = p;
               q.words = split(join([singular(lower(t.form(x))), t.prep_words(w), join(p.words, " ")], " "), " ");
               q.path = split(join([t.up[l], "J", join(p.path, " ")], " "), " ");
-              t.say(t.end_of(z), q, t.number(v), false, inout out);
+              match (t.end_of(z)) {
+                Name(_, _) => {
+                  t.tell_end(z, q, t.number(v), false, inout out);
+                }
+                _ => {}
+              }
               of_name = true;
             }
           }
@@ -1846,7 +1922,7 @@ def Sent.figure(t: Sent, xs: List<Int>, v: Int, p: Pred, inout out: List<Read>) 
       }
     }
     if (!of_name) {
-      t.say(t.name(x), p, t.number(v), false, inout out);
+      t.tell_end(x, p, t.number(v), false, inout out);
     }
   }
 }
@@ -1981,7 +2057,7 @@ def Sent.taken(t: Sent, l: Int, inout out: List<Read>) {
         let q = match (by) { true => p.and_link("MV").and_word(t.prep_words(v)), false => p, };
         for x in xs {
           for y in t.what_is(w) {
-            t.say(t.name(x), q.and_link("B"), t.name(y), false, inout out);
+            t.tell(x, q.and_link("B"), y, false, inout out);
           }
         }
       }
@@ -2070,7 +2146,7 @@ def Sent.placed(t: Sent, l: Int, inout out: List<Read>) {
         let q = p.and_word(match (which) { true => t.prep_words(w), false => "where", }).and_link("CV");
         for x in xs {
           for y in t.subjects(t.s.links[m].left) {
-            t.say(t.name(x), q, t.name(y), false, inout out);
+            t.tell(x, q, y, false, inout out);
           }
         }
       }
@@ -2189,7 +2265,9 @@ def Sent.found(t: Sent) -> List<Read> {
           let first = Pred([], [t.up[k]], [], false, false, []);
           for p in t.preds(t.s.links[k].left, first, 0) {
             if (len(p.words) == 1) {
-              t.prep(t.subjects(t.s.links[k].right), v, p.and_link(u), 0, inout out);
+              for x in t.subjects(t.s.links[k].right) {
+                t.prep([x], v, t.there(x, p).and_link(u), 0, inout out);
+              }
             }
           }
         }
@@ -2210,7 +2288,9 @@ def Sent.found(t: Sent) -> List<Read> {
       }
       if (u == "SI" && t.is_there(v)) {
         for p in t.preds(v, Pred([], ["SI"], [], false, t.is_supposed(v), []), 0) {
-          t.args(t.subjects(w), p, 0, inout out);
+          for x in t.subjects(w) {
+            t.args([x], t.there(x, p), 0, inout out);
+          }
         }
       }
       let xs = t.subjects(v);
@@ -2620,6 +2700,54 @@ def letters_of(w: Bytes) -> Bytes {
   return match (capitals >= 2 && len(out) >= 2 && len(out) <= 10) { true => out, false => [], };
 }
 
+// A short form of one thing: "NGO" of "NGOs".
+def one_of(short: String) -> String {
+  let b = bytes(short);
+  let n = len(b);
+  return match (n > 2 && b[n - 1] == 115 && b[n - 2] >= 65 && b[n - 2] <= 90) { true => text(slice(b, 0, n - 1)), false => short, };
+}
+
+// Whether a name is another's short form, by its letters: "CAF" of "Climate Action Fund".
+def is_short_for(short: String, full: String) -> Bool {
+  let letters = letters_of(bytes(short));
+  if (len(letters) == 0) {
+    return false;
+  }
+  let b = bytes(full);
+  let words = lower_words(b, spans(b, 0, len(b)));
+  return len(words) > 1 && spelled(words, letters, 0, 0);
+}
+
+// What a text says a short form stands for.
+struct Stands {
+  short: String,
+  full: End,
+}
+
+// What a fact says a short form stands for: "Climate Action Fund be CAF", "OSA be obstructive sleep apnea" (Short).
+def Read.stands(r: Read) -> Option<Stands> {
+  if (r.kind.words != "be" || r.kind.path != "MX" || r.neg || r.hedged) {
+    return None;
+  }
+  match (r.s) {
+    Name(s, _) => {
+      match (r.o) {
+        Name(o, _) => {
+          if (is_short_for(o, s)) {
+            return Some(Stands(one_of(o), r.s));
+          }
+          if (is_short_for(s, o)) {
+            return Some(Stands(one_of(s), r.o));
+          }
+        }
+        _ => {}
+      }
+    }
+    _ => {}
+  }
+  return None;
+}
+
 def is_wordy(c: U8) -> Bool {
   return is_letter(c) || (c >= 48 && c <= 57) || c == 39 || c >= 128;
 }
@@ -2710,7 +2838,7 @@ def shortened(s: String) -> Shortened {
         if (!is_small(small[k]) && spelled(slice(small, k, len(small)), letters, 0, 0)) {
           match (written_name(b, slice(before, k, len(before)))) {
             Name(full, kind) => {
-              let short = text(slice(b, i + 1, end));
+              let short = one_of(text(slice(b, i + 1, end)));
               var mark = "";
               if (!kind) {
                 mark = "Zq" + text([u8(97 + len(names) / 26 % 26), u8(97 + len(names) % 26)]);
@@ -2738,7 +2866,7 @@ def shortened(s: String) -> Shortened {
       if (len(mine) > 0 && b[i - 1] == 32 && w.to == i - 1 && spelled(lower_words(b, inside), mine, 0, 0)) {
         match (written_name(b, inside)) {
           Name(full, kind) => {
-            names.append(Short(full, text(slice(b, w.from, w.to)), !kind, "", w.from));
+            names.append(Short(full, one_of(text(slice(b, w.from, w.to))), !kind, "", w.from));
           }
           _ => {}
         }
@@ -3176,22 +3304,64 @@ def one_reading(read: Linkage, links: List<Link>) -> Sent {
   return Sent.of(one);
 }
 
-// The facts of a sentence: of each phrase, those that every reading of it says.
+// Whether two facts say something of the same two names, or both deny it.
+def Read.is_beside(f: Read, g: Read) -> Bool {
+  return g.s == f.s && g.o == f.o && g.neg == f.neg;
+}
+
+// A fact as other readings of its words bear it out, by what they say of the same two names (not nothing): where each says it of
+// only some of a kind, so does the fact, for that is what all of them say ("and four states had rates", where "four" may also hang
+// elsewhere).
+def Read.borne_out(f: Read, by: List<Read>) -> Read {
+  var out = f;
+  if (!f.kind.of_few() && list.all(by, fn(g: Read) => g.kind.of_few())) {
+    out.kind.path = "D " + out.kind.path;
+  }
+  if (!f.kind.to_few() && list.all(by, fn(g: Read) => g.kind.to_few())) {
+    out.kind.path += " D";
+  }
+  return out;
+}
+
+// The facts of a sentence: of each phrase, those that every reading of it says. Phrases that share words read those in ways of
+// their own, so each is borne out by the others.
 def found_each(read: Linkage) -> List<Read> {
-  var out: List<Read> = [];
+  var each: List<List<Read>> = [];
   for p in read.phrases {
     var kept: List<Read> = [];
     for i in 0 .. len(p.readings) {
       let fs = one_reading(read, p.readings[i]).found();
       if (i == 0) {
         kept = fs;
-      } else {
-        kept = list.keep(kept, fn(f: Read) => list.any(fs, fn(g: Read) => g.s == f.s && g.o == f.o && g.neg == f.neg));
+        continue;
       }
+      var both: List<Read> = [];
+      for f in kept {
+        let same = list.keep(fs, fn(g: Read) => f.is_beside(g));
+        if (len(same) > 0) {
+          both.append(f.borne_out(same));
+        }
+      }
+      kept = both;
     }
-    for f in kept {
-      if (!list.contains(out, f)) {
-        out.append(f);
+    each.append(kept);
+  }
+  var out: List<Read> = [];
+  for i in 0 .. len(each) {
+    let p = read.phrases[i];
+    for f in each[i] {
+      var told = f;
+      for j in 0 .. len(each) {
+        let q = read.phrases[j];
+        if (j != i && q.first <= p.last && p.first <= q.last) {
+          let same = list.keep(each[j], fn(g: Read) => f.is_beside(g) && g.kind.words == f.kind.words && g.kind.links() == f.kind.links());
+          if (len(same) > 0) {
+            told = told.borne_out(same);
+          }
+        }
+      }
+      if (!list.contains(out, told)) {
+        out.append(told);
       }
     }
   }

@@ -586,6 +586,40 @@ A cat is a feline. A feline is a cat.
 $ findings
 + cycle	be among
 
+== some-is-not-all
+Some cats eat fish. Cats do not eat fish.
+$ findings
+- contradiction
+$ facts
++ some cat eat fish
+
+== who-says-which-ones
+People who have diabetes need insulin. People do not have diabetes.
+$ findings
+- contradiction
+
+== a-denial-of-some
+Dogs eat meat. Dogs do not eat meat that is spoiled.
+$ findings
+- contradiction
+$ facts
++ dog not eat some meat
+
+== not-all-is-some-not
+Not all birds eat fish.
+$ facts
++ some bird not eat fish
+
+== short-name-after-it-is-given
+The Climate Action Fund (CAF) supports farmers. The CAF was founded in 1990. CAF opposes tariffs.
+$ facts
++ Climate Action Fund be founded in 1990
++ Climate Action Fund oppose tariff
+$ ask CAF
++ Climate Action Fund support farmer
+$ find CAF opposes ?
++ Climate Action Fund oppose tariff
+
 == stated-and-denied-in-two-voices
 Bacteria cause cholera. Cholera is not caused by bacteria.
 $ findings

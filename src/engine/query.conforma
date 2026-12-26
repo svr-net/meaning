@@ -40,6 +40,21 @@ def Program.find(p: Program, name: String) -> List<Int> {
   return out;
 }
 
+// The names a question asks about by one: those, what a short form stands for in the texts that say so ("CAF": the Climate Action
+// Fund, whose facts are told by its name once a text gave both), and a name's short form where that stands for nothing else.
+def Compiled.asked(c: Compiled, p: Program, name: String) -> List<Int> {
+  let ids = p.find(name);
+  var out = ids;
+  for n in ids {
+    for other in concat(match (get(c.full, n)) { Some(all) => all, None => [], }, match (get(c.short, n)) { Some(all) => all, None => [], }) {
+      if (!contains(out, other)) {
+        out.append(other);
+      }
+    }
+  }
+  return out;
+}
+
 def Program.names_str(p: Program, ids: List<Int>) -> String {
   var out = "";
   for i in 0 .. len(ids) {
@@ -296,8 +311,8 @@ def Run.said(r: Run, p: Program, edges: List<List<String>>) -> List<Said> with a
   return out;
 }
 
-// What a fact says is done, by whom and to whom or what, and whether it is denied: two facts that say one doing give the same, but
-// for one a noun says ("producer of oil"), which stays apart from what the verb says.
+// What a fact says is done, by whom and to whom or what, whether by only some of them, and whether it is denied: two facts that say
+// one doing give the same, but for one a noun says ("producer of oil"), which stays apart from what the verb says.
 def Run.done(r: Run, s: Said) -> String {
   let g = s.fact;
   let w = r.wordings[s.edge[1]];
@@ -307,7 +322,8 @@ def Run.done(r: Run, s: Said) -> String {
     Ent(o) => match (w.doing.turned) { true => whom + "\t" + who, false => who + "\t" + whom, },
     _ => who + "\t" + whom,
   };
-  return s.doing + "\t" + w.noun + "\t" + both + match (g.neg) { true => "\tnot", false => "", };
+  return s.doing + "\t" + w.noun + "\t" + both + match (w.doing.by_few) { true => "\tsome", false => "", } +
+         match (g.neg) { true => "\tnot", false => "", } + match (g.neg && w.doing.to_few) { true => "\tto some", false => "", };
 }
 
 // One doing, as the facts that say it word it: each wording, and where the text says it so.
@@ -362,7 +378,7 @@ def Run.told(r: Run, p: Program, facts: List<Said>, limit: Int) -> String {
 // program expands into, and by way of what; what it is and where it lies, and what lies in it, as a fact or a name says; and
 // what it crosses.
 def Run.ask(inout run: Run, p: Program, c: Compiled, name: String, limit: Int) -> Result<String, String> with actor_io {
-  let ids = p.find(name);
+  let ids = c.asked(p, name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
@@ -549,12 +565,12 @@ struct Asked {
 }
 
 // What an end is asked by: "?" (or nothing) any; a name of the program; a number or a year; a stretch of them, "1800..1900".
-def asked_end(p: Program, s: String) -> Result<Asked, String> {
+def asked_end(p: Program, c: Compiled, s: String) -> Result<Asked, String> {
   let t = trim(s);
   if (t == "?" || t == "") {
     return Ok(Asked(true, [], 0.0, 0.0));
   }
-  let ids = p.find(t);
+  let ids = c.asked(p, t);
   if (len(ids) > 0) {
     return Ok(Asked(false, ids, 0.0, 0.0));
   }
@@ -630,14 +646,14 @@ struct AskedKind {
   turned: Bool,          // said from the side of what it is done to
 }
 
-// Whether a doing is one asked for, said of all of a kind or of one thing or a few ("D" before its words).
+// Whether a doing is one asked for.
 def AskedKind.asks(k: AskedKind, d: Doing) -> Bool {
-  return contains(k.stems, d.stem) || contains(k.words, d.words) || (starts_with(d.words, "D ") && contains(k.words, slice(d.words, 2, len(d.words))));
+  return contains(k.stems, d.stem) || contains(k.words, d.words);
 }
 
 // The entries those doings have in the space.
 def AskedKind.entries(k: AskedKind) -> List<String> {
-  return concat(collect(k.words, fn(w: String) => "d " + w), collect(k.words, fn(w: String) => "d D " + w));
+  return collect(k.words, fn(w: String) => "d " + w);
 }
 
 def asked_kind(words: String) -> AskedKind {
@@ -681,12 +697,12 @@ def Run.find(inout run: Run, p: Program, c: Compiled, subject: String, kind: Str
   };
   let is_stem = quality != "" && (has(c.makes, quality) || has(c.stems, quality));
   if (is_stem && len(p.find(object)) == 0) {
-    let whom = try asked_end(p, subject);
+    let whom = try asked_end(p, c, subject);
     let so = run.found(p, c, AskedKind([], [quality], false), false, whom, Asked(true, [], 0.0, 0.0), limit);
     return Ok(so);
   }
-  let a = try asked_end(p, match (asked.turned) { true => object, false => subject, });
-  let b = try asked_end(p, match (asked.turned) { true => subject, false => object, });
+  let a = try asked_end(p, c, match (asked.turned) { true => object, false => subject, });
+  let b = try asked_end(p, c, match (asked.turned) { true => subject, false => object, });
   if (a.any && b.any && any_doing) {
     return Err("find SUBJECT KIND OBJECT, \"?\" for one or two of them");
   }
@@ -987,8 +1003,8 @@ def joining(c: Compiled, facts: List<Int>, front: List<Int>, seen: Map<Int, Bool
 // The fewest stated facts between two names, read either way: a walk along the edges of the space from both names at once, each
 // time from the side that has reached fewer.
 def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> Result<String, String> with actor_io {
-  let from = p.find(a);
-  let to = p.find(b);
+  let from = c.asked(p, a);
+  let to = c.asked(p, b);
   if (len(from) == 0) {
     return Err("no name " + a + " in the program");
   }
@@ -1056,7 +1072,7 @@ def Run.path(inout run: Run, p: Program, c: Compiled, a: String, b: String) -> R
 // bacteria to the infection), then the same from those, and so on: each with the hop it was reached at and the fact that
 // reached it.
 def Run.impact(inout run: Run, p: Program, c: Compiled, name: String, hops: Int, limit: Int) -> Result<String, String> with actor_io {
-  let ids = p.find(name);
+  let ids = c.asked(p, name);
   if (len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
@@ -1132,8 +1148,9 @@ def positive(g: Gate) -> Gate {
 }
 
 // What the program's facts say against each other: a doing stated and denied, in whatever words (program.conforma,
-// Kind.doing: "X causes Y" and "Y is not caused by X"); two figures or two dates for one thing (one date written to two
-// precisions agrees; dates a lifetime apart are listed as such); a denial of what follows in the space; an individual placed in
+// Kind.doing: "X causes Y" and "Y is not caused by X"), but not where either says it of only some (Doing.denies); two figures or
+// two dates for one thing (one date written to two precisions agrees; dates a lifetime apart are listed as such; those of some of a
+// kind may be of different ones); a denial of what follows in the space; an individual placed in
 // two places that lie apart; names on a cycle (each lies in another that lies in it), which the space refuses to place. Each is
 // read off the space.
 def Run.findings(inout run: Run, p: Program, c: Compiled) -> List<String> with actor_io {
@@ -1195,7 +1212,8 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> List<String> with a
     var against: List<List<String>> = [];
     for other in edges_within(Meaning, e[0], f.doing, e[2]) {
       let w = run.wordings[other[1]];
-      if (other[0] == e[0] && other[2] == e[2] && !w.neg && !w.hedged && w.noun == run.wordings[e[1]].noun) {
+      if (other[0] == e[0] && other[2] == e[2] && !w.neg && !w.hedged && w.noun == run.wordings[e[1]].noun &&
+          run.wordings[e[1]].doing.denies(w.doing)) {
         against.append(other);
       }
     }
@@ -1215,7 +1233,7 @@ def Run.findings(inout run: Run, p: Program, c: Compiled) -> List<String> with a
     var firsts: Map<String, Said> = map();
     for f in run.said(p, edges_within(Meaning, "", "", world)) {
       let g = f.fact;
-      if (g.neg || g.hedged) {
+      if (g.neg || g.hedged || run.wordings[f.edge[1]].doing.by_few) {
         continue;
       }
       let k = str(g.s) + "\t" + f.doing + match (g.o) { Val(bits, unit, attr) => "\t" + str(unit) + "\t" + str(attr), _ => "", };
@@ -1494,7 +1512,7 @@ def chosen_spheres(all: List<Drawn>, first: List<Int>, most: Int) -> List<Bool> 
 // edge) and `lens`, the counts of names that lie where holders cross, of holders followed by the stated edge alone and of names
 // that found no place, in all of the space.
 def Run.drawn(inout run: Run, p: Program, c: Compiled, name: String, most: Int) -> Result<String, String> with actor_io, approx_route {
-  let ids = match (name == "") { true => [], false => p.find(name), };
+  let ids = match (name == "") { true => [], false => c.asked(p, name), };
   if (name != "" && len(ids) == 0) {
     return Err("no name " + name + " in the program");
   }
