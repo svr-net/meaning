@@ -37,6 +37,8 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     6.5.0's gave, the 33 the sentence states are listed. So were release
     6.7.0's: of 414 facts that only its reader or only 6.6.0's gave, the sentences state 179, which are listed. The 25 its last
     rules added after that were judged knowing whose they were: 16 are listed.
+    Release 7.6.0's reader, which reads lists of actions and pronouns, was judged the same way against 7.5.0's: the sentences state 66 of
+    the 108 facts that only it gave and 5 of the 28 that only 7.5.0's gave, and all 71 are listed.
 - **`heldout.txt`, the held-out set:** 150 sentences of FineWeb-Edu, 149 drawn for release 6.2.0 and S150 for release 6.8.0,
   in place of S071.
   - Random sentences of random documents of the first 10 GiB; none was left out for what it says. 84 of them state a fact
@@ -51,7 +53,9 @@ node tests/quality/score.mjs build/meaning tests/quality --baseline   # the meas
     last rules, the 96 facts that only it or only 6.6.0's gave were judged: 11 are listed. Its rule for what a comma adds was
     written after that, on the development set and on other sentences; of the 4 facts the rule added here, judged knowing whose
     they were, 3 are listed. Of
-    the facts read from S150 (the same by 6.7.0's reader and by 6.8.0's) 2 more are stated and listed. So its precision is that judgment, and a later release's new facts
+    the facts read from S150 (the same by 6.7.0's reader and by 6.8.0's) 2 more are stated and listed. When release 7.6.0's reader was
+    finished, 36 were judged: of the 24 facts that only it gave the sentences state 4, which are listed, of the 12 that only 7.5.0's
+    gave none. So its precision is that judgment, and a later release's new facts
     count as wrong until judged.
   - It is never used to change the reader. When it is, its sentences are moved to the development set and new held-out
     sentences are drawn and annotated first.

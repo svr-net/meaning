@@ -51,6 +51,10 @@
 - "consolidate the menu / tabs better and use page spaces more intuitive / inteligent" (settled as: the three pages have one menu of
   five entries; "Try it" is a workbench, the text and what is in the branch at the left, the question and its answer at the right, a kind
   of question showing only what it takes; it opens with a question to the example answered)
+- "Fix lists & pronouns" (settled as: of a list of verbs, "-ing" forms or participles each has what stands before and after the list,
+  and what it has of its own; "it", "they", "he" and "she", and "its", "their", "his" and "her", are read as the name they stand for, by
+  fixed rules, in their own sentence or the one before in the same paragraph; where two names fit alike they stand for none, and what is
+  said of them is no fact; the text says who, not a guess)
 
 The specification these add up to, as confirmed with the owner:
 

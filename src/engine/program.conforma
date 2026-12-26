@@ -13,7 +13,7 @@ import "reader.conforma";
 import "english.conforma";
 
 // The engine's release (.github/release.sh reads it here).
-const RELEASE: String = "7.5.0";
+const RELEASE: String = "7.6.0";
 
 // A name of the program: a thing the text names, and whether it names a kind of thing (a dog) or one individual (Rex). Bill
 // the person and a bill are two names.

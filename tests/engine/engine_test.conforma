@@ -446,6 +446,27 @@ def check_some(g: LinkReader) -> Result<Unit, String> with actor_io {
   return Ok();
 }
 
+// What a list shares is said of each of it, and a pronoun is read as the one name it can stand for.
+def check_lists_and_pronouns(g: LinkReader) -> Result<Unit, String> with actor_io {
+  let did = try read_lines(g, "The kidneys filter blood, remove waste and control pressure.");
+  check("reader: each of a list of verbs has the subject and its own object", contains(did, "kidney | D S O | filter | blood") &&
+        contains(did, "kidney | D S O | remove | waste") && contains(did, "kidney | D S O | control | pressure") && len(did) == 3, str(did));
+  let forms = try read_lines(g, "Glass is made by melting sand and adding soda. The tower was built by the Romans and destroyed in 1204.");
+  check("reader: -ing forms and participles joined by and each have what they have of their own", contains(forms, "glass | S P MV M O | be made by melt | sand") &&
+        contains(forms, "glass | S P MV M O | be made by add | soda") && contains(forms, "tower | D S P MV J | be built by | Romans*") &&
+        contains(forms, "tower | D S P MV IN | be destroyed in | 1204") && len(forms) == 4, str(forms));
+  let before = try read_lines(g, "Aspirin is a drug. It relieves pain. Copper and zinc are metals. They conduct heat. Some birds eat fish. They live in Iceland.");
+  check("reader: a pronoun is the subject of the sentence before, each of a list, and some where that is some", contains(before, "aspirin | S O | relieve | pain") &&
+        contains(before, "copper | S O | conduct | heat") && contains(before, "zinc | S O | conduct | heat") && contains(before, "bird | D S MV J | live in | Iceland*"), str(before));
+  let whose = try read_lines(g, "Parents love their children. France is a country. Its capital is Paris.");
+  check("reader: whose, by who does what the verb says", contains(whose, "child | YS | 's | parent") && contains(whose, "capital | YS | 's | France*"), str(whose));
+  let sorts = try read_lines(g, "Anna met Peter in Rome. He sold the house. John Smith met Peter Brown. She sold the ring.");
+  check("reader: he is a man, and she is neither of two", contains(sorts, "Peter* | S O | sell | house") && len(sorts) == 4, str(sorts));
+  let none = try read_lines(g, "The Romans built a wall. The Saxons destroyed it. Aspirin is a drug. It is raining in Paris.\n\nIt relieves pain.");
+  check("reader: a pronoun of nothing, of what does not fit and of another paragraph is none", none == ["Romans* | S O | build | wall", "aspirin | S O | be | drug"], str(none));
+  return Ok();
+}
+
 // find: the facts that say a doing between two ends.
 def check_find(voices: Program) -> Result<Unit, String> with actor_io {
   let who = try found_text(voices, compile_program(voices), "?", "causes", "infection", 20);
@@ -761,6 +782,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("reader: a fact is placed at its sentence", offsets == [0, 19], str(offsets));
 
   try check_some(g);
+  try check_lists_and_pronouns(g);
 
   // ---- a program read from a text
   let p0 = try read_text(g, WORLD, o);

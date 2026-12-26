@@ -111,6 +111,103 @@ Scientists are hopeful green energy jobs will be included.
 $ facts
 - scientist be
 
+== list-of-actions
+The oceans absorb heat, store carbon and drive the weather. Birds build nests, lay eggs, feed their chicks and migrate.
+$ facts
++ ocean absorb heat
++ ocean store carbon
++ ocean drive weather
++ bird build nest
++ bird lay egg
++ bird feed chick
+
+== list-of-actions-shared-object
+The company designs and makes engines. The city plans, builds and repairs roads. Smoke blocks light.
+$ facts
++ company design engine
++ company make engine
++ city plan road
++ city build road
++ city repair road
++ smoke block light
+
+== list-of-ing-forms
+Glass is made by melting sand and adding soda. Peter earned money by teaching music and writing songs.
+$ facts
++ glass be made by melt sand
++ glass be made by add soda
++ Peter earn by teach music
++ Peter earn by write song
+
+== list-of-participles
+The tower was built by the Romans and destroyed in 1204. The wool is washed, dried in ovens, and shipped to Europe.
+$ facts
++ tower be built by Romans
++ tower be destroyed in 1204
++ wool be dried in oven
++ wool be shipped to Europe
+
+== pronoun-of-the-sentence-before
+Aspirin is a drug. It relieves pain. Marie Curie was born in Warsaw. She moved to Paris in 1891. Whales are mammals. They eat krill.
+$ facts
++ aspirin relieve pain
++ Marie Curie move to Paris
++ whale eat krill
+- it relieve
+- she move
+
+== pronoun-of-its-own-sentence
+When metals are heated, they expand in water. Parents love their children. Smith sold his house. France is a country. Its capital is Paris.
+$ facts
++ metal expand in water
++ child 's parent
++ house 's Smith
++ capital 's France
+
+== pronoun-of-a-list
+Copper and zinc are metals. They conduct heat.
+$ facts
++ copper conduct heat
++ zinc conduct heat
+
+== pronoun-by-man-woman-or-thing
+Anna met Peter in Rome. He sold the house. The museum hired a guard. It bought a painting. Tennyson wrote a poem. It praised the queen.
+$ facts
++ Peter sell house
+- Anna sell house
++ museum buy painting
+- guard buy painting
+- Tennyson praise queen
+
+== pronoun-not-of-its-own-clause
+Aspirin relieves pain. Doctors prescribe it. The Romans built a wall. The Saxons destroyed it.
+$ facts
+- doctor prescribe pain
+- doctor prescribe doctor
+- Saxons destroy Romans
+- Saxons destroy Saxons
+
+== pronoun-of-no-one
+Aspirin is a drug. It is raining in Paris. Copper is a metal. It takes three years to build a ship. No dog eats fish. It eats meat.
+$ facts
+- aspirin be raining
+- aspirin rain
+- copper take
+- dog eat meat
+
+== pronoun-in-another-paragraph
+Aspirin is a drug.
+
+It relieves pain.
+$ facts
+- aspirin relieve pain
+
+== pronoun-that-would-be-either
+Copper and zinc are metals. It conducts heat. Tom Smith and John Brown met. He sold the house.
+$ facts
+- conduct heat
+- sell house
+
 # ---- names: one case, whole names
 == one-case
 Berlin has two commercial airports. Flights leave Berlin's airports daily.
