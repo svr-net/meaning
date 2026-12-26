@@ -67,6 +67,15 @@ definition it changes stands in the dictionary: the build stops when a dictionar
 | "by no means" and "in no way" deny as "no longer" does, and "no longer" denies before "longer" says how long a thing is | "Dogs are no longer wolves" |
 | "No" says none of what stands right after it before it answers a question | "No company sells cars", but "No, it does not" |
 | A question that begins with a name has a comma after it | "Scientists are hopeful" is no question |
+| A list of verbs ends in "and" or "or" and costs as little as one of nouns; each comma holds the verb before it and, by a link of its own (`VL`), the comma or the "and" after it, and two verbs with only a comma between seldom share an object | "The oceans absorb heat, store carbon and drive the weather" |
+| "-ing" forms and participles join with "and" as verbs do, each with what it has of its own, by a link of their own (`VG`); "are" joins as "is" does | "made by melting sand and adding soda", "built by the Romans and destroyed in 1204" |
+| A participle between commas is one of a list before it says how something is done | "washed, dried in ovens, and shipped to Europe" |
+| Two things for each of two are rarer than two verbs with an object each | "teaching music and writing songs" |
+| A noun right after a verb is its object before it is a quality | "Smoke blocks light" |
+| Whom a sentence calls on is the last way to read a noun before a verb | "Enzymes digest food, copy DNA" tells no one to copy |
+| "down", "even", "home", "near" and "still" are seldom verbs | "problems, and even many cases" |
+| The nouns of its lists of persons are marked: a person (`.n-h`), a man (`.n-m`), a woman (`.n-f`), or a person or a thing (`.n-e`); the words among them that name no person ("computer", "carrier") are not, and persons it lists elsewhere are | "he" may be a guard, "it" no physicist |
+| A given name it says may be either's is a man's or a woman's where it is clearly one, and a place where it is that first | "Peter", "Anna", "in Paris" |
 | A year after the comma of a date; "hopeful" as "happy"; the adjectives of animals are nouns too | "April 23, 1813", "a cat is a feline" |
 
 The kinds of relation the reader stores are paths of the dictionary's link types (`S O`, `S P MV J`, `M J`, `MX`, …) and the

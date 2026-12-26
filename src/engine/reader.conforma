@@ -1321,7 +1321,8 @@ def Sent.is_what_is(t: Sent, i: Int) -> Bool {
 def Sent.is_many(t: Sent, i: Int) -> Bool {
   for l in t.rights[i] {
     if (t.up[l] == "S" && (starts_with(t.sub[l], "p") || starts_with(t.sub[l], "s"))) {
-      return starts_with(t.sub[l], "p");
+      // of a word the dictionary does not list it cannot say: "if neutrinos did have mass"
+      return starts_with(t.sub[l], "p") || ((t.can[i] & NOUN) != 0 && !listed(lower(t.form(i))) && t.is_plural(i));
     }
   }
   if ((t.can[i] & NOUN) != 0) {
@@ -1383,7 +1384,12 @@ def Sent.tells(t: Sent, names: List<Short>) -> Mentions {
         for x in all {
           who = list.concat(who, t.who(x));
         }
-        let both = w == "and" || list.any(t.s.words, fn(x: LinkedWord) => lower(x.form) == "and");
+        // "Grant, an endocrinologist and author": one who is both
+        let one = !who[0].kind && lower(t.form(all[0] + 1)) == "," && list.contains(["a", "an"], lower(t.form(all[0] + 2)));
+        let both = !one && (w == "and" || list.any(t.s.words, fn(x: LinkedWord) => lower(x.form) == "and"));
+        if (one) {
+          continue;
+        }
         named.append(Mention(i, match (both && len(who) == len(all)) { true => who, false => [], }, THEY, true, rank));
         continue;
       }
@@ -1421,9 +1427,34 @@ def Sent.tells(t: Sent, names: List<Short>) -> Mentions {
         apart.append(k);
       }
     }
-    pronouns.append(Pronoun(i, which, own, rank, verbs[i], doers, apart));
+    pronouns.append(Pronoun(i, which, own, rank, verbs[i], doers, apart, t.holders(i)));
   }
   return Mentions(named, pronouns, true);
+}
+
+// The nouns a pronoun is a part of the name of, which it does not stand for: "price" of "its price", "size" of "the size of its wings".
+def Sent.holders(t: Sent, i: Int) -> List<Int> {
+  var out: List<Int> = [];
+  var w = i;
+  for l in t.rights[i] {
+    if (t.up[l] == "D") {
+      w = t.s.links[l].right;
+      out.append(w);
+    }
+  }
+  while (true) {
+    let of = list.keep(t.lefts[w], fn(l: Int) => t.up[l] == "J" && lower(t.form(t.s.links[l].left)) == "of");
+    if (len(of) == 0) {
+      break;
+    }
+    let held = list.keep(t.lefts[t.s.links[of[0]].left], fn(l: Int) => t.up[l] == "M");
+    if (len(held) == 0) {
+      break;
+    }
+    w = t.s.links[held[0]].left;
+    out.append(w);
+  }
+  return out;
 }
 
 // What "this is a drug" says that this is: the drug's word, -1 for none.
@@ -1449,7 +1480,7 @@ def Sent.takes_time(t: Sent, v: Int) -> Bool {
 }
 
 // Whether "it" is the subject of what only says that a clause after it is so, of the weather, of what is needed or of who did something: "it
-// can be seen that", "it is good when", "it is worth noting", "it rains", "it may take effort to win", "it was the prophet who fought".
+// can be seen that", "it is good when", "it is worth noting", "it rains", "it may take effort to win", "what it means to win", "it was the prophet who fought".
 def Sent.is_filler(t: Sent, i: Int) -> Bool {
   for l in t.rights[i] {
     if (t.up[l] != "S") {
@@ -1466,7 +1497,8 @@ def Sent.is_filler(t: Sent, i: Int) -> Bool {
     }
     for p in t.preds(v, Pred([], ["S"], [], false, false, []), 0) {
       if (list.any(p.words, fn(w: String) => list.contains(["rain", "snow", "hail", "drizzle", "thunder"], w)) ||
-          (list.contains(p.words, "take") && (list.contains(p.words, "to") || list.any(p.at, fn(x: Int) => t.takes_time(x))))) {
+          (list.any(p.words, fn(w: String) => w == "take" || w == "mean") && list.contains(p.words, "to")) ||
+          (list.contains(p.words, "take") && list.any(p.at, fn(x: Int) => t.takes_time(x)))) {
         return true;
       }
       for x in p.at {

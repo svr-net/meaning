@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 7.5.0, program format 5, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
+Release 7.6.0, program format 5, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -29,7 +29,11 @@ and carries its report.
    the nature of routine tasks, facilitating new connections": the music facilitates them) or a clause without a subject says
    ("The village fights drought by creating glaciers": the village creates them), and between levels: quotation
    marks join nothing, an item of a list is a sentence of its own, and what brackets or a pair of dashes hold is read by
-   itself. It takes a fact wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
+   itself. What a list of verbs shares is said of each ("The oceans absorb heat, store carbon and drive the weather": three facts of the
+   oceans). A pronoun is read as what it stands for ("Aspirin is a drug. It relieves pain.": aspirin relieves pain) by fixed rules
+   (`src/engine/pronouns.conforma`): in its own sentence or the one before in the same paragraph, whoever does what it says comes
+   first, by number and by whether the dictionary knows a name as a man's, a woman's or a thing's; where two names fit alike it stands
+   for none, and an "it" that names nothing ("it rains", "it is clear that") for nothing. The reader takes a fact wherever the links join two names: a noun (a kind of thing, by its base form) or a proper noun (an individual, as
    written), with the words linked to it as parts of one name. Its kind is the grammar's: the link types between the two
    names and the base forms of the words on the way ("Paris is the capital of France": `S O M J`, "be capital of"; "Marie
    Curie was born in Warsaw": `S P MV J`, "be born in"; "sports such as tennis": `M J`, "such as"). The engine holds no
@@ -287,7 +291,7 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 113 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 125 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 

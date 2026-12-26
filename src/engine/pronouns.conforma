@@ -7,7 +7,9 @@
 //      other name of its own clause, but for the subject of another clause there, or, when no subject fits, its one object that does.
 //   2  Else the subject of the sentence before, in the same paragraph; when that does not fit, the one subject of another clause there,
 //      or what someone there has, that does; and for "he" and "she", the one other person.
-//   3  When two names fit alike it stands for none, and what is said of it is no fact: the text does not say which is meant.
+//   3  What stands before the subject of its sentence may be of that subject: "Despite its price, copper sells well". So when nothing
+//      before it fits, it stands for that, and for none when what fits before is another.
+//   4  When two names fit alike it stands for none, and what is said of it is no fact: the text does not say which is meant.
 // "It" that the grammar reads as a filler ("it rains", "it is clear that ...", "it was Anna who ...") stands for nothing.
 
 import "std:list" as list;
@@ -52,6 +54,7 @@ struct Pronoun {
   verb: Int,         // the verb of its clause, -1 for none
   doers: List<Int>,  // the words of who does what that verb says
   apart: List<Int>,  // the words of its own clause, whose names it does not stand for
+  of: List<Int>,     // the nouns it is a part of the name of: "price" of "its price", "size" of "the size of its wings"
 }
 
 // What the pronoun of a word is, 0 for a word that is none.
@@ -162,10 +165,21 @@ def Who.is_named_in(w: Who, told: List<Mention>) -> Bool {
 }
 
 // What pronoun `p` stands for, by the names of its sentence (`here`), those of the pronouns before it among them, and by those of the
-// sentence before (rules 1 to 3 above). What its sentence calls by its name after the pronoun is not meant by it: "It increases the
+// sentence before (rules 1 to 4 above). What its sentence calls by its name after the pronoun is not meant by it: "It increases the
 // soil's capacity" is not said of soil.
 def Pronoun.stands_for(p: Pronoun, here: List<Mention>, before: List<Mention>) -> List<Who> {
-  let who = p.fitting(here, before);
+  let some = list.keep(here, fn(n: Mention) => !list.contains(p.of, n.at));
+  let next = list.keep(some, fn(n: Mention) => n.rank == MAIN && n.at > p.at && n.by & p.by != 0);
+  var who = p.fitting(some, before);
+  if (p.rank < MAIN && len(next) > 0 && !list.any(here, fn(n: Mention) => n.rank == MAIN && n.at < p.at)) {
+    let fits = list.any(some, fn(n: Mention) => n.at < p.at && n.by & p.by != 0) || list.any(before, fn(n: Mention) => n.by & p.by != 0);
+    if (!fits) {
+      return only([next[0]], p.by);
+    }
+    if (who != next[0].who) {
+      return [];
+    }
+  }
   let told = list.keep(here, fn(n: Mention) => n.at > p.at);
   // nor does an object stand for the subject of its clause, whatever that is called: "They threatened them"
   let same = p.rank <= OBJECT && list.any(here, fn(n: Mention) => n.who == who && list.contains(p.doers, n.at));
