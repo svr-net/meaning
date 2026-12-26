@@ -40,6 +40,7 @@ import "std:list" as list;
 import "std:text";
 import "english.conforma";
 import "grammar.conforma";
+import "pronouns.conforma";
 
 // The reader of a grammar file's bytes (grammar.conforma); its link grammar is loaded for the words english.conforma looks up.
 def load_grammar(data: Bytes) -> Result<LinkReader, String> with io {
@@ -187,6 +188,8 @@ struct Sent {
   lefts: List<List<Int>>,
   rights: List<List<Int>>,
   can: List<Int>,
+  // the name each pronoun stands for (pronouns.conforma), by its word
+  means: Map<Int, Who>,
 }
 
 // Whether the word right before `word` is a participle or an adjective that something is said by: "are associated", "is bad".
@@ -348,7 +351,7 @@ def paired(links: List<Link>, words: List<LinkedWord>) -> List<Link> {
   return out;
 }
 
-def Sent.of(read: Linkage) -> Sent {
+def Sent.of(read: Linkage, means: Map<Int, Who>) -> Sent {
   // the two ways to write an apostrophe are one: "dog’s", "aren’t"
   var s = read;
   s.links = paired(hung(read.links), read.words);
@@ -406,6 +409,12 @@ def Sent.of(read: Linkage) -> Sent {
     rights[l.left].append(i);
     lefts[l.right].append(i);
   }
+  // a pronoun is what it stands for; "its" is not, but says whose something is
+  for i in keys(means) {
+    if (!list.any(rights[i], fn(l: Int) => up[l] == "D")) {
+      can[i] = match (means[i].kind) { true => NOUN, false => PROPER, };
+    }
+  }
   // a word that opens a sentence is written with a capital whatever it is: "Trilliums are" names a kind
   if (len(can) > 1 && can[1] == PROPER && is_plural_word(s.words[1].form) && !listed(lower(s.words[1].form))) {
     for l in rights[1] {
@@ -445,7 +454,7 @@ def Sent.of(read: Linkage) -> Sent {
       }
     }
   }
-  var t = Sent(s, up, sub, lefts, rights, can);
+  var t = Sent(s, up, sub, lefts, rights, can, means);
   // what is named by an activity ("need watering") or, with a determiner, by a quality ("the poor")
   for i in 0 .. len(s.links) {
     let w = match (up[i] == "S") { true => s.links[i].left, false => s.links[i].right, };
@@ -586,6 +595,9 @@ def Sent.is_plural(t: Sent, i: Int) -> Bool {
   }
   for k in ks {
     let w = lower(t.form(k));
+    if (w == "they" || w == "them") {
+      return true;
+    }
     if ((t.can[k] & NOUN) != 0 && singular(w) != w) {
       return true;
     }
@@ -843,6 +855,9 @@ def Sent.determined(t: Sent, i: Int) -> Bool {
 // event", "this website", "his book", "some birds", "not all birds", which speak of one or a few. "This" may hang from the adjective
 // between: "this linear sensor". What a list has before it is said of the items that have no such word of their own: "some cats and dogs".
 def Sent.is_any(t: Sent, i: Int) -> Bool {
+  if (has(t.means, i)) {
+    return t.means[i].whole;
+  }
   var own = false;
   for l in t.lefts[i] {
     let u = t.up[l];
@@ -1129,6 +1144,9 @@ def says_something(e: End) -> Bool {
 // A name as the reader gives it: a proper name as written, one individual; a noun by its base form with its parts in lower
 // case, a kind of thing.
 def Sent.name(t: Sent, i: Int) -> End {
+  if (has(t.means, i)) {
+    return Name(t.means[i].name, t.means[i].kind);
+  }
   var ps: List<Int> = [];
   t.parts(i, inout ps);
   list.sort(inout ps);
@@ -1205,6 +1223,261 @@ def Sent.end_of(t: Sent, i: Int) -> End {
     return t.name(i);
   }
   return Nothing;
+}
+
+// ---------------------------------------------------------------- what a pronoun may stand for
+
+// The verb whose clause a word is in: the one it is the subject of, or, up from it by the links, the first verb (`by`: Sent.upward).
+def Sent.verb_of(t: Sent, i: Int, by: List<Int>) -> Int {
+  var w = i;
+  for n in 0 .. len(t.s.words) {
+    for l in t.rights[w] {
+      if (t.up[l] == "S" || t.up[l] == "SF") {
+        return t.s.links[l].right;
+      }
+    }
+    if (w != i && (t.can[w] & VERB) != 0) {
+      return w;
+    }
+    if (by[w] < 0) {
+      break;
+    }
+    let l = t.s.links[by[w]];
+    w = match (l.left == w) { true => l.right, false => l.left, };
+  }
+  return -1;
+}
+
+// How a word stands in its clause (pronouns.conforma): MAIN, the subject of a main clause, which its opening points at (W), or what
+// "there" says there is; CLAUSE, that of another clause, or what someone has ("Peter has a dog. It eats meat."); OBJECT; else OTHER.
+def Sent.rank(t: Sent, i: Int) -> Int {
+  if (list.any(t.rights[i], fn(l: Int) => t.up[l] == "S")) {
+    return match (list.any(t.lefts[i], fn(l: Int) => t.up[l] == "W")) { true => MAIN, false => CLAUSE, };
+  }
+  for l in t.lefts[i] {
+    if (t.up[l] == "O") {
+      let v = t.s.links[l].left;
+      return match (t.is_there(v)) { true => MAIN, false => match (verb_base(lower(t.form(v))) == "have") { true => CLAUSE, false => OBJECT, }, };
+    }
+  }
+  return OTHER;
+}
+
+// The sort of a name (pronouns.conforma), by its words or, when they do not tell, by what the sentence says it is: "Nagano was an
+// officer", "Doheny, a miner", "economist David Wheeler".
+def Sent.sort_of(t: Sent, i: Int, names: List<Short>) -> Sort {
+  var own = match (one_named(t.name(i), names)) { Name(n, kind) => sort_of_name(n, kind), _ => Sort(0, true), };
+  // "the Constitution": no person's name has "the" before it, but "the Emperor" is one
+  if (!own.sure && t.is_proper(i) && t.determined(i)) {
+    let noun = sort_of_noun(lower(t.form(i)));
+    own = match (noun.by == IT || list.any(t.lefts[i], fn(l: Int) => t.up[l] == "G")) { true => Sort(IT, true), false => noun, };
+  }
+  var ys: List<Int> = [];
+  var is_so: List<Int> = [];
+  for l in t.rights[i] {
+    let w = t.s.links[l].right;
+    if (t.up[l] == "MX") {
+      ys = list.concat(ys, t.items(w));
+    }
+    if (t.up[l] == "S" && verb_base(lower(t.form(w))) == "be" && !t.denied(w)) {
+      is_so = t.is_said(w);
+      ys = list.concat(ys, is_so);
+    }
+  }
+  for l in t.lefts[i] {
+    if (t.up[l] == "GN" || t.up[l] == "MX") {
+      ys = list.concat(ys, t.items(t.s.links[l].left));
+    }
+  }
+  for y in ys {
+    match (t.name(y)) {
+      Name(n, kind) => {
+        let s = sort_of_name(n, kind);
+        // "the head of the group was Bernard Glowinski": a person, whatever else a head is
+        if (s.sure && (!own.sure || (s.by & (HE | SHE) != 0 && own.by == IT && list.contains(is_so, y)))) {
+          return s;
+        }
+      }
+      _ => {}
+    }
+  }
+  return own;
+}
+
+// Whether a noun only says more of a name it is linked to: "economist David Wheeler", "Young, a scientist", "his father, Leopold".
+def Sent.is_beside_name(t: Sent, i: Int) -> Bool {
+  return (t.can[i] & NOUN) != 0 &&
+         (list.any(t.rights[i], fn(l: Int) => (t.up[l] == "GN" || t.up[l] == "MX") && t.is_proper(t.s.links[l].right)) ||
+          list.any(t.lefts[i], fn(l: Int) => t.up[l] == "MX" && t.is_name(t.s.links[l].left)));
+}
+
+// Whether a word is what a verb says its subject is, no other thing: "a drug" in "aspirin is a drug".
+def Sent.is_what_is(t: Sent, i: Int) -> Bool {
+  return list.any(t.lefts[i], fn(l: Int) => t.up[l] == "O" && verb_base(lower(t.form(t.s.links[l].left))) == "be" &&
+                  !t.is_there(t.s.links[l].left));
+}
+
+// Whether several things are named by a word: a plural, the subject of a verb in the plural, a people ("the Romans"), "CDs".
+def Sent.is_many(t: Sent, i: Int) -> Bool {
+  for l in t.rights[i] {
+    if (t.up[l] == "S" && (starts_with(t.sub[l], "p") || starts_with(t.sub[l], "s"))) {
+      return starts_with(t.sub[l], "p");
+    }
+  }
+  if ((t.can[i] & NOUN) != 0) {
+    return !t.is_mass(i) && t.is_plural(i);
+  }
+  let w = t.form(i);
+  if (!ends_with(w, "s")) {
+    return false;
+  }
+  let one = slice(w, 0, len(w) - 1);
+  return is_all_capitals(one) || (listed(one) && !is_place(w) && t.determined(i));
+}
+
+def Sent.who(t: Sent, i: Int) -> List<Who> {
+  return match (t.name(i)) { Name(n, kind) => [Who(n, kind, t.is_whole_kind(i))], _ => [], };
+}
+
+// What a sentence names and its pronouns, for one to stand for another (pronouns.conforma).
+def Sent.tells(t: Sent, names: List<Short>) -> Told {
+  var named: List<Named> = [];
+  var pronouns: List<Pronoun> = [];
+  let by = t.upward();
+  // the last word is the end of the sentence
+  let n = len(t.s.words) - 1;
+  var verbs: List<Int> = [];
+  for i in 0 .. n {
+    verbs.append(match (len(t.lefts[i]) + len(t.rights[i]) == 0) { true => -1, false => t.verb_of(i, by), });
+  }
+  // the words that are parts of a longer name: "auction" of "auction house"
+  var parts: List<Int> = [];
+  for i in 1 .. n {
+    if (t.is_name(i)) {
+      var ps: List<Int> = [];
+      t.parts(i, inout ps);
+      parts = list.concat(parts, list.keep(ps, fn(k: Int) => k != i));
+    }
+  }
+  for i in 1 .. n {
+    if (len(t.lefts[i]) + len(t.rights[i]) == 0) {
+      continue;
+    }
+    let w = lower(t.form(i));
+    let rank = t.rank(i);
+    if (t.is_name(i)) {
+      if (list.contains(parts, i) || t.is_opener(i) || t.is_what_is(i) || is_time(w) || t.is_beside_name(i) ||
+          list.any(t.lefts[i], fn(l: Int) => list.contains(["no", "neither"], t.whole_word(t.s.links[l].left)))) {
+        continue;
+      }
+      let many = t.is_many(i);
+      let sort = match (many) { true => Sort(THEY, true), false => t.sort_of(i, names), };
+      named.append(Named(i, t.who(i), sort.by, sort.sure, rank));
+      continue;
+    }
+    // a list as a whole: "copper and zinc"
+    if (t.is_top(i)) {
+      let all = t.items(i);
+      if (len(all) > 1 && list.any(t.rights[i], fn(l: Int) => t.up[l] == "SJ")) {
+        var who: List<Who> = [];
+        for x in all {
+          who = list.concat(who, t.who(x));
+        }
+        let both = w == "and" || list.any(t.s.words, fn(x: LinkedWord) => lower(x.form) == "and");
+        named.append(Named(i, match (both && len(who) == len(all)) { true => who, false => [], }, THEY, true, rank));
+        continue;
+      }
+    }
+    let which = pronoun_of(w);
+    if (which == 0) {
+      // a subject with no name of its own: "this", "one of them"; but not who speaks
+      if (rank > OBJECT && !list.contains(["i", "you", "we", "there"], w) && (t.can[i] & VERB) == 0 &&
+          !list.any(t.lefts[i], fn(l: Int) => list.contains(["MX", "R", "M", "B"], t.up[l]))) {
+        let what = t.what_this_is(i);
+        if (what >= 0) {
+          named.append(Named(what, t.who(what), match (t.is_many(what)) { true => THEY, false => t.sort_of(what, names).by, }, true, rank));
+        } else {
+          let by = match (list.any(t.rights[i], fn(l: Int) => t.up[l] == "S" && starts_with(t.sub[l], "p"))) {
+            true => THEY,
+            false => match (list.contains(["this", "that", "what", "which"], w)) { true => IT, false => HE | SHE | IT, },
+          };
+          named.append(Named(i, [], by, true, rank));
+        }
+      }
+      continue;
+    }
+    if (list.any(t.rights[i], fn(l: Int) => t.up[l] == "SF") || (which == IT && t.is_filler(i)) ||
+        list.any(t.lefts[i], fn(l: Int) => t.up[l] == "O" && starts_with(t.sub[l], "Xi"))) {
+      continue;
+    }
+    let own = list.any(t.rights[i], fn(l: Int) => t.up[l] == "D");
+    var doers: List<Int> = [];
+    if (verbs[i] >= 0) {
+      doers = t.doers(verbs[i], []);
+    }
+    var apart = doers;
+    for k in 1 .. i {
+      if (verbs[k] == verbs[i] && k != i) {
+        apart.append(k);
+      }
+    }
+    pronouns.append(Pronoun(i, which, own, rank, verbs[i], doers, apart));
+  }
+  return Told(named, pronouns, true);
+}
+
+// What "this is a drug" says that this is: the drug's word, -1 for none.
+def Sent.what_this_is(t: Sent, i: Int) -> Int {
+  if (!list.contains(["this", "that", "these", "those", "here"], lower(t.form(i)))) {
+    return -1;
+  }
+  for l in t.rights[i] {
+    let v = t.s.links[l].right;
+    if (t.up[l] == "S" && verb_base(lower(t.form(v))) == "be") {
+      let ys = t.is_said(v);
+      if (len(ys) == 1) {
+        return ys[0];
+      }
+    }
+  }
+  return -1;
+}
+
+// Whether a verb's object is a time: "takes three years".
+def Sent.takes_time(t: Sent, v: Int) -> Bool {
+  return list.any(t.rights[v], fn(l: Int) => t.up[l] == "O" && is_time(lower(t.form(t.s.links[l].right))));
+}
+
+// Whether "it" is the subject of what only says that a clause after it is so, of the weather, of what is needed or of who did something: "it
+// can be seen that", "it is good when", "it is worth noting", "it rains", "it may take effort to win", "it was the prophet who fought".
+def Sent.is_filler(t: Sent, i: Int) -> Bool {
+  for l in t.rights[i] {
+    if (t.up[l] != "S") {
+      continue;
+    }
+    let v = t.s.links[l].right;
+    if (verb_base(lower(t.form(v))) == "be") {
+      for k in t.rights[v] {
+        let y = t.s.links[k].right;
+        if (t.up[k] == "O" && (lower(t.form(y)) == "worth" || (t.is_name(y) && (t.is_proper(y) || t.determined(y)) && t.sort_of(y, []).by & IT == 0))) {
+          return true;
+        }
+      }
+    }
+    for p in t.preds(v, Pred([], ["S"], [], false, false, []), 0) {
+      if (list.any(p.words, fn(w: String) => list.contains(["rain", "snow", "hail", "drizzle", "thunder"], w)) ||
+          (list.contains(p.words, "take") && (list.contains(p.words, "to") || list.any(p.at, fn(x: Int) => t.takes_time(x))))) {
+        return true;
+      }
+      for x in p.at {
+        if (list.contains(p.words, "be") && list.any(t.rights[x], fn(k: Int) => t.up[k] == "TH" || (t.up[k] == "TO" && starts_with(t.sub[k], "t")) || (t.up[k] == "MV" &&
+              (starts_with(t.sub[k], "h") || (starts_with(t.sub[k], "s") && list.contains(["when", "if", "whether"], lower(t.form(t.s.links[k].right)))))))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- predicates
@@ -2384,6 +2657,15 @@ def Sent.found(t: Sent) -> List<Read> {
           }
         }
       }
+      // "its price"
+      if (u == "D" && has(t.means, v)) {
+        for y in t.items(w) {
+          if (t.is_name(y)) {
+            t.say(t.name(y), Pred(["'s"], ["YS"], [], false, false, []), t.name(v), false, inout out);
+          }
+        }
+        continue;
+      }
       let xs = t.subjects(v);
       if (len(xs) == 0) {
         continue;
@@ -3229,7 +3511,7 @@ def names_of(read: Linkage) -> List<End> {
       return out;
     }
   }
-  let t = one_reading(read, read.phrases[0].readings[0]);
+  let t = one_reading(read, read.phrases[0].readings[0], map());
   for l in t.rights[0] {
     if (t.up[l] == "W" && starts_with(t.sub[l], "a")) {
       for y in t.items(t.s.links[l].right) {
@@ -3257,7 +3539,7 @@ def name_before(read: Linkage, at: Int) -> End {
   var first = true;
   for p in read.phrases {
     for r in p.readings {
-      let t = one_reading(read, r);
+      let t = one_reading(read, r, map());
       if (len(t.lefts[k]) + len(t.rights[k]) == 0) {
         continue;
       }
@@ -3301,13 +3583,13 @@ def read_facts(reader: LinkReader, text: String) -> Result<List<Read>, String> {
       lower_ones.append(s);
     }
   }
-  let facts = list.par_collect(sentences, fn(s) => found_each(s));
+  let facts = found_all(sentences, bytes(two.text), names);
   // what brackets hold: what it says by itself, and, a name, what the name before it is; both come in the text's order
   var h = 0;
   var i = 0;
   for x in lower_ones {
     let from = x.start - two.below;
-    for f in found_each(x) {
+    for f in found_each(x, map()) {
       out.append(Read(one_named(f.s, names), f.kind, one_named(f.o, names), f.neg, f.hedged, u32(from)));
     }
     while (h + 1 < len(two.held) && two.held[h + 1] < from) {
@@ -3389,10 +3671,10 @@ def row_texts(data: Bytes, last: Bool) -> Result<RowTexts, String> {
 }
 
 // A sentence with the links of one reading of one of its phrases alone.
-def one_reading(read: Linkage, links: List<Link>) -> Sent {
+def one_reading(read: Linkage, links: List<Link>, means: Map<Int, Who>) -> Sent {
   var one = read;
   one.links = links;
-  return Sent.of(one);
+  return Sent.of(one, means);
 }
 
 // Whether two facts say something of the same two names, or both deny it.
@@ -3414,14 +3696,98 @@ def Read.borne_out(f: Read, by: List<Read>) -> Read {
   return out;
 }
 
+// What a sentence names and its pronouns, as every reading of its phrases has them.
+def tells_each(read: Linkage, names: List<Short>) -> Told {
+  var out = Told([], [], true);
+  for p in read.phrases {
+    var kept = Told([], [], true);
+    for i in 0 .. len(p.readings) {
+      let one = one_reading(read, p.readings[i], map()).tells(names);
+      if (i == 0) {
+        kept = one;
+        continue;
+      }
+      kept.named = list.keep(kept.named, fn(n: Named) => list.contains(one.named, n));
+      kept.pronouns = list.keep(kept.pronouns, fn(n: Pronoun) => list.contains(one.pronouns, n));
+    }
+    for n in kept.named {
+      if (!list.contains(out.named, n)) {
+        out.named.append(n);
+      }
+    }
+    for n in kept.pronouns {
+      if (!list.any(out.pronouns, fn(m: Pronoun) => m.at == n.at)) {
+        out.pronouns.append(n);
+      }
+    }
+  }
+  return out;
+}
+
+// Whether a sentence has a pronoun that may stand for a name.
+def has_pronoun(read: Linkage) -> Bool {
+  return list.any(read.words, fn(w: LinkedWord) => pronoun_of(lower(w.form)) != 0);
+}
+
+// What the pronouns of the sentences of a text (`b`: its bytes) stand for: first what each sentence names, where a pronoun may stand
+// for it, on every thread that is free; then, in their order, what each pronoun stands for.
+def means_of(sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<Map<Int, List<Who>>> {
+  var next: List<Bool> = [];
+  var wanted: List<Bool> = [];
+  for i in 0 .. len(sentences) {
+    next.append(i > 0 && !list.contains(slice(b, sentences[i - 1].start, sentences[i].start), u8(10)));
+    wanted.append(has_pronoun(sentences[i]) || (i + 1 < len(sentences) && has_pronoun(sentences[i + 1])));
+  }
+  var numbers: List<Int> = [];
+  for i in 0 .. len(sentences) {
+    numbers.append(i);
+  }
+  var told = list.par_collect(numbers, fn(i: Int) => match (wanted[i]) { true => tells_each(sentences[i], names), false => Told([], [], true), });
+  for i in 0 .. len(told) {
+    told[i].next = next[i];
+  }
+  return meant(told);
+}
+
+// The facts of the sentences of a text, on every thread that is free, read with the names in the pronouns' places.
+def found_all(sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<List<Read>> {
+  let means = means_of(sentences, b, names);
+  var numbers: List<Int> = [];
+  for i in 0 .. len(sentences) {
+    numbers.append(i);
+  }
+  return list.par_collect(numbers, fn(i: Int) => found_meant(sentences[i], means[i]));
+}
+
+// The facts of a sentence whose pronouns stand for `means`.
+def found_meant(read: Linkage, means: Map<Int, List<Who>>) -> List<Read> {
+  var out: List<Read> = [];
+  var most = 1;
+  for i in keys(means) {
+    most = max(most, len(means[i]));
+  }
+  for k in 0 .. most {
+    var one: Map<Int, Who> = map();
+    for i in keys(means) {
+      one[i] = means[i][min(k, len(means[i]) - 1)];
+    }
+    for f in found_each(read, one) {
+      if (!list.contains(out, f)) {
+        out.append(f);
+      }
+    }
+  }
+  return out;
+}
+
 // The facts of a sentence: of each phrase, those that every reading of it says. Phrases that share words read those in ways of
 // their own, so each is borne out by the others.
-def found_each(read: Linkage) -> List<Read> {
+def found_each(read: Linkage, means: Map<Int, Who>) -> List<Read> {
   var each: List<List<Read>> = [];
   for p in read.phrases {
     var kept: List<Read> = [];
     for i in 0 .. len(p.readings) {
-      let fs = one_reading(read, p.readings[i]).found();
+      let fs = one_reading(read, p.readings[i], means).found();
       if (i == 0) {
         kept = fs;
         continue;

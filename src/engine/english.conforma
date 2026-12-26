@@ -595,7 +595,7 @@ def is_which(w: String) -> Bool {
 def names_nothing(w: String) -> Bool {
   return list.contains(["i", "me", "my", "mine", "you", "your", "yours", "he", "him", "his", "she", "her", "hers", "it", "its",
     "we", "us", "our", "ours", "they", "them", "their", "theirs", "myself", "yourself", "himself", "herself", "itself",
-    "ourselves", "themselves", "this", "that", "these", "those", "who", "whom", "whose", "which", "what", "one", "ones", "other",
+    "ourselves", "themselves", "this", "that", "these", "those", "who", "whom", "whose", "which", "what", "whatever", "whichever", "whoever", "one", "ones", "other",
     "others", "another", "each", "some", "any", "none", "all", "both", "many", "much", "few", "more", "most", "someone",
     "something", "anyone", "anything", "everyone", "everything", "nobody", "nothing", "here", "there", "'s", "for", "like",
     "near", "behind", "opposite"], w);
@@ -719,4 +719,89 @@ def wider_names(name: String) -> List<String> {
     out.append(slice(name, at, len(name)));
   }
   return out;
+}
+
+// ---------------------------------------------------------------- persons and things
+
+// What the dictionary marks a common noun with, for each way it lists it: "h" for a person ("actor.n-h"), "m" for a man, "f" for a
+// woman, "u" for what is not counted, "" for no mark (grammar/compile.conforma, amended_words). Nothing for a word it does not list.
+def noun_marks(w: String) -> List<String> {
+  var out: List<String> = [];
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      for e in es {
+        if (starts_with(e, w + ".n-")) {
+          out.append(slice(e, len(w) + 3, len(e)));
+        } else if (e == w + ".n" || e == w + ".s" || e == w + ".t" || e == w + ".i") {
+          out.append("");
+        }
+      }
+    }
+    Err(_) => {}
+  }
+  return out;
+}
+
+// Whose given name a word is: "m" a man's, "f" a woman's, "b" either's; "" for a word that is none, or a place's too ("Paris").
+def given_name(w: String) -> String {
+  var out = "";
+  match (links_entries(G, w)) {
+    Ok(es) => {
+      for e in es {
+        if (e == w + ".l") {
+          return "";
+        }
+        if (e == w + ".m" || e == w + ".f" || e == w + ".b") {
+          let mark = slice(e, len(w) + 1, len(e));
+          out = match (out == "" || out == mark) { true => mark, false => "b", };
+        }
+      }
+    }
+    Err(_) => {}
+  }
+  return out;
+}
+
+// Whether the dictionary lists a name as a place's: "Uganda".
+def is_place(name: String) -> Bool {
+  match (links_entries(G, replace(name, " ", "_"))) {
+    Ok(es) => {
+      return list.any(es, fn(e: String) => ends_with(e, ".l"));
+    }
+    Err(_) => {
+      return false;
+    }
+  }
+}
+
+// Whose title a word before a name is: "m" a man's, "f" a woman's, "b" either's; "" for none. "President" and "King" are nouns for
+// persons before a name.
+def title_of(w: String) -> String {
+  let t = replace(w, ".", "");
+  if (list.contains(["Mr", "Sir", "Lord", "Father", "Brother"], t)) {
+    return "m";
+  }
+  if (list.contains(["Mrs", "Ms", "Miss", "Lady", "Dame", "Sister", "Madame"], t)) {
+    return "f";
+  }
+  if (list.contains(["Dr", "Prof"], t)) {
+    return "b";
+  }
+  let marks = noun_marks(lower(w));
+  if (list.contains(marks, "h")) {
+    return "b";
+  }
+  return match (list.contains(marks, "m")) { true => "m", false => match (list.contains(marks, "f")) { true => "f", false => "", }, };
+}
+
+// Whether a word is written in capitals alone: "NASA".
+def is_all_capitals(w: String) -> Bool {
+  let b = bytes(w);
+  return len(b) > 1 && !list.any(b, fn(c: U8) => c < 65 || c > 90);
+}
+
+// Whether a noun names a time, which nothing said after it is said of: "In recent years companies grew. They ...".
+def is_time(w: String) -> Bool {
+  return list.contains(["second", "minute", "hour", "day", "night", "morning", "afternoon", "evening", "week", "weekend", "month", "season", "year",
+    "decade", "century", "time", "period", "era", "age", "moment", "today", "yesterday", "tomorrow"], singular(w));
 }

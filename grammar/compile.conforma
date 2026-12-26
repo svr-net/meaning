@@ -341,6 +341,107 @@ def amended(dict: String) -> Result<String, String> {
 // The words that are something else before they are a verb: "problems, and even many cases" does not even them.
 const SELDOM_VERBS: List<String> = ["down.v", "even.v", "home.v", "near.v", "still.v"];
 
+// The words of the dictionary's lists of persons (entities.prof, entities.people) that may as well, or only, name a thing or an
+// animal: what stands for them is told by nothing.
+const NO_PERSONS =
+  " bedsitter bishopric bomber boomer booster border bower breaker breather broiler buckler bull bullock bullroarer buster " +
+  "caber canister canter carrier carter carthorse charter chaser checker cheer choker clapper cleaner cocker compiler " +
+  "computer conductor conveyer cooper corner cow cracker creeper cropper cruiser crupper cutter dagger decker decoder " +
+  "digger diner distiller doorknocker drawer dresser drier dryer duster eminence exchequer fastener feather feeder feeler " +
+  "femtometer fender fitter fixer flapper flicker flier flipper flyer frier fryer gazetteer goner grater grinder gusher " +
+  "harvester heifer homer hooter hopper horse howitzer indicator interceptor jumper knocker letter lighter lion lioness " +
+  "liquidator mare marker mater minelayer minesweeper mixer monitor monster mower newsletter newspaper outfitter outlier " +
+  "packhorse peashooter peeler perambulator photocopier photometer pitcher plotter poker porker predator processor " +
+  "qualifier quarter racehorse reaper recorder refresher remainer resolver retainer retriever ringer roaster rocker " +
+  "roller rover salver saver scraper server setter sewer shaker sharpener shaver shiver sifter slicker slinger smacker " +
+  "smelter squeezer starter stinker streamer stripper sucker sweeper tanker taper taster teaser terrier thresher tiger " +
+  "tigress toaster tracer transplant transporter trimmer trotter tumbler tuner turner tweeter wallflower warhorse washer " +
+  "watchtower wringer ";
+
+// Those that name a person or a company or thing that does the same, and others that do: "the owner sold his share", "its share".
+const EITHER =
+  " ally competitor customer dealer defender developer distributor employer enemy exporter finder general grower guard " +
+  "holder host importer influencer insurer issuer justice leader lender major maker manufacturer marketer master mover " +
+  "operator opponent organizer owner participant partner performer picker pioneer planter player poser predecessor " +
+  "presenter producer promoter protector provider publisher purchaser racer receiver recycler refiner repeater reseller " +
+  "retailer runner scorer seller sender settler shipper sleeper sorter sponsor spotter sprinter star striker supplier " +
+  "supporter tanner trader trapper user viewer visitor wholesaler winner wrecker ";
+
+// The persons it lists among other nouns: a man, a woman, either.
+const MEN =
+  " boy boyfriend chap fellow guy husband king knight lad man monarch priest rabbi son stepson sultan widower ";
+const WOMEN =
+  " ballerina daughter girl girlfriend heroine lass mom mum widow wife woman ";
+const PERSONS =
+  " adult addict apprentice apostle astronaut author baby candidate captive celebrity champion chef chief child citizen " +
+  "clerk cleric client coach colleague companion comrade confidant convict cousin criminal crook delegate disciple expert " +
+  "freshman friend graduate guest guru hero hostage infant intern juvenile kid layman lover martyr native novice nurse " +
+  "orphan parent patient patron peer person pilot prodigy prophet pupil refugee resident rival sage scholar scribe shaman " +
+  "sibling slave sophomore spouse spy student suspect survivor teen thief toddler twin tyrant veteran villain writer " +
+  "youth ";
+
+// The given names it says may be either's that are a man's or a woman's.
+const NAMES_OF_MEN =
+  " Aaron Adam Adrian Albert Alexander Allen Andrew Angelo Anthony Antonio Arthur Augustine Bernie Billy Bobby " +
+  "Brandon Brett Brian Carl Carlos Charles Christopher Clarence Claude Clyde Curtis Daniel Darnell David Demetrius Dennis " +
+  "Donald Donnie Eddie Edward Elmer Eric Eugene Evan Francisco Frank Fred Gary George Gerald Glenn God Gregory Harold " +
+  "Henry Jack James Jason Jeffrey Jeremy Jerry Jesus Joel Johnny Jon Jose Joseph Joshua Juan Julio Justin Karl Keith " +
+  "Kenneth Kevin Larry Laurence Lawrence Leon Lester Lewis Louis Luis Mario Mark Marshall Martin Matthew Maurice Melvin " +
+  "Michael Micheal Mike Mitchell Norman Oscar Patrick Paul Perry Peter Raymond Richard Robert Roberto Ronald Roy Royce " +
+  "Russell Ryan Samuel Scott Sean Shaun Stephen Steven Thomas Timothy Tommy Tony Travis Tyler Vernon Victor Virgil " +
+  "Walter Wesley William ";
+const NAMES_OF_WOMEN =
+  " Antonia Audrey Carmen Carol Connie Frances Gail Joan Lauren Laverne Lindsey Maria Mary Patricia Shirley ";
+
+// Those that are a place's as well, and then first: "in Paris".
+const NAMES_OF_PLACES = " Austin Dallas Jordan Paris Santos Sydney Trinidad Troy ";
+
+// Whether a word is one of `words`, each between two spaces.
+def is_among(w: String, words: String) -> Bool {
+  return find_text(words, " " + w + " ") != None;
+}
+
+// A given name or a noun with the mark of what it names: "David.m", "actor.n-h" a person, "boy.n-m" a man, "wife.n-f" a woman, "owner.n-e" a person or a thing, "horse.n" no person.
+def marked(w: String, persons: Bool) -> String {
+  if (ends_with(w, ".b")) {
+    let given = slice(w, 0, len(w) - 2);
+    if (is_among(given, NAMES_OF_PLACES)) {
+      return given + ".l";
+    }
+    return match (is_among(given, NAMES_OF_MEN)) { true => given + ".m", false => match (is_among(given, NAMES_OF_WOMEN)) { true => given + ".f", false => w, }, };
+  }
+  let k = find_text(w, ".n");
+  match (k) {
+    Some(i) => {
+      let base = slice(w, 0, i);
+      let small = lower(base);
+      let mark = slice(w, i, len(w));
+      if (mark != ".n" && mark != ".n-m" && mark != ".n-f") {
+        return w;
+      }
+      if (persons && is_among(small, NO_PERSONS)) {
+        return base + ".n";
+      }
+      if (is_among(small, EITHER)) {
+        return base + ".n-e";
+      }
+      if (mark == ".n") {
+        if (is_among(small, MEN)) {
+          return base + ".n-m";
+        }
+        if (is_among(small, WOMEN)) {
+          return base + ".n-f";
+        }
+        if (persons || is_among(small, PERSONS)) {
+          return base + ".n-h";
+        }
+      }
+    }
+    None => {}
+  }
+  return w;
+}
+
 def amended_words(name: String, words: String) -> String {
   var out: List<String> = [];
   for w in split(words, "\n") {
@@ -349,7 +450,7 @@ def amended_words(name: String, words: String) -> String {
     // a word that is a part of the verb before it is no quality of the noun after it: "break down waste", "throw out ash"
     let part = starts_with(name, "words.adj.") && list.contains(["down.a", "in.a", "on.a", "out.a", "up.a"], w);
     if (!named && !part && !list.contains(SELDOM_VERBS, w) && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
-      out.append(w);
+      out.append(marked(w, starts_with(name, "entities.prof") || starts_with(name, "entities.people")));
     }
   }
   if (name == "words.n.1-const") {

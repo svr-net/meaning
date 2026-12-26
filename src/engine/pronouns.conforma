@@ -1,0 +1,240 @@
+// What a pronoun stands for: "It relieves pain" after "Aspirin is a drug" says it of aspirin. The reader (reader.conforma) gives
+// for each sentence what it names and its pronouns, with how each is linked; here fixed rules say, in the order of the text, which
+// of the names a pronoun stands for, and the reader then reads the sentence with that name in its place.
+//
+// The rules, for a pronoun and the names that fit it, by number and by what the dictionary says they are, persons or things:
+//   1  In its own sentence, what stands before it: a possessive ("its") is of who does what its verb says; any other stands for no
+//      other name of its own clause, but for the subject of another clause there, or, when no subject fits, its one object that does.
+//   2  Else the subject of the sentence before, in the same paragraph; when that does not fit, the one subject of another clause there,
+//      or what someone there has, that does; and for "he" and "she", the one other person.
+//   3  When two names fit alike it stands for none, and what is said of it is no fact: the text does not say which is meant.
+// "It" that the grammar reads as a filler ("it rains", "it is clear that ...", "it was Anna who ...") stands for nothing.
+
+import "std:list" as list;
+import "std:text";
+import "english.conforma";
+
+// The pronouns, one bit each: those that may stand for a name, or the one a word is.
+const HE = 1;
+const SHE = 2;
+const IT = 4;
+const THEY = 8;
+
+// How a name or a pronoun stands in its clause: the subject of a main clause, the subject of another, an object, or neither.
+const MAIN = 3;
+const CLAUSE = 2;
+const OBJECT = 1;
+const OTHER = 0;
+
+// A name as a pronoun takes it over: whether it is of a kind, and then whether it is said of the whole kind.
+struct Who {
+  name: String,
+  kind: Bool,
+  whole: Bool,
+}
+
+// Something a sentence names. `who`: its name; for a list as a whole, each of its names; none for what has no name to give
+// ("this", "one of them", a pronoun that stands for none), which another pronoun may well mean.
+struct Named {
+  at: Int,           // its word in the sentence
+  who: List<Who>,
+  by: Int,           // the pronouns that may stand for it
+  sure: Bool,        // whether it is known to be a person or to be a thing
+  rank: Int,         // how it stands in its clause: MAIN to OTHER
+}
+
+// A pronoun of a sentence.
+struct Pronoun {
+  at: Int,
+  by: Int,           // the pronoun it is
+  own: Bool,         // "its", "his", "her", "their"
+  rank: Int,         // as a name's (Named)
+  verb: Int,         // the verb of its clause, -1 for none
+  doers: List<Int>,  // the words of who does what that verb says
+  apart: List<Int>,  // the words of its own clause, whose names it does not stand for
+}
+
+// What the pronoun of a word is, 0 for a word that is none.
+def pronoun_of(w: String) -> Int {
+  return match (w) {
+    "he" | "him" | "his" => HE,
+    "she" | "her" => SHE,
+    "it" | "its" => IT,
+    "they" | "them" | "their" => THEY,
+    _ => 0,
+  };
+}
+
+// What may stand for a name, and whether that is known.
+struct Sort {
+  by: Int,
+  sure: Bool,
+}
+
+// The sort of a common noun, by the dictionary's marks: "actor.n-h" a person, "aunt.n-f" a woman, "uncle.n-m" a man, "owner.n-e" a
+// person or a thing; else a thing.
+def sort_of_noun(w: String) -> Sort {
+  let marks = noun_marks(w);
+  if (len(marks) == 0) {
+    return Sort(IT, false);
+  }
+  if (list.contains(marks, "e")) {
+    return Sort(HE | SHE | IT, false);
+  }
+  if (list.contains(marks, "h")) {
+    return Sort(HE | SHE, true);
+  }
+  if (list.contains(marks, "m")) {
+    return Sort(HE, true);
+  }
+  if (list.contains(marks, "f")) {
+    return Sort(SHE, true);
+  }
+  return Sort(IT, true);
+}
+
+// The sort of a name, by its words: a title or a given name begins a person's; a place the dictionary lists, a word all in capitals
+// ("NASA") and a name that ends in a noun for a thing ("Tennessee River") are things'. What the words do not tell is not known.
+def sort_of_name(name: String, kind: Bool) -> Sort {
+  if (kind) {
+    return sort_of_noun(head_word(name));
+  }
+  var ws = split(name, " ");
+  let first = ws[0];
+  // "Figure 3"
+  if (len(ws) == 2 && whole_of(ws[1]) >= 0) {
+    let one = sort_of_noun(lower(first));
+    if (one.sure) {
+      return one;
+    }
+  }
+  let last = ws[len(ws) - 1];
+  let title = title_of(first);
+  if (title != "" && len(ws) > 1) {
+    return Sort(match (title) { "m" => HE, "f" => SHE, _ => HE | SHE, }, true);
+  }
+  let end = sort_of_noun(lower(last));
+  let given = given_name(first);
+  if (given != "") {
+    // "John Deere Company": what a name that ends in a noun for a thing is, the words do not tell
+    if (len(ws) > 1 && end.sure && end.by == IT && given_name(last) == "") {
+      return Sort(HE | SHE | IT, false);
+    }
+    return Sort(match (given) { "m" => HE, "f" => SHE, _ => HE | SHE, }, true);
+  }
+  if (is_place(name) || is_place(last) || (len(ws) == 1 && is_all_capitals(name))) {
+    return Sort(IT, true);
+  }
+  // "Tennessee River"; "Standard Examiner" is a newspaper
+  if (end.sure && end.by == IT && len(ws) > 1) {
+    return end;
+  }
+  return Sort(HE | SHE | IT, false);
+}
+
+// The one name some that fit pronoun `by` stand for, or none: when they differ, or one of them has no name to give. For "he" and "she"
+// those known to be persons come before those that are not; "it" is no name of its bearer that may be a person's ("Weiner").
+def only(some: List<Named>, by: Int) -> List<Who> {
+  let known = list.keep(some, fn(n: Named) => n.sure && by & (HE | SHE) != 0);
+  let all = match (len(known) > 0) { true => known, false => some, };
+  if (len(all) == 0 || list.any(all, fn(n: Named) => n.who != all[0].who || (by == IT && !n.sure && len(n.who) == 1 && !n.who[0].kind))) {
+    return [];
+  }
+  return all[0].who;
+}
+
+// The subject a pronoun stands for among those of `all` that fit it; `others`: the other names that fit. A subject that is not
+// known to be a person or a thing gives way to neither when another name is.
+def by_subject(subjects: List<Named>, others: List<Named>, by: Int) -> List<Who> {
+  if (!list.any(subjects, fn(n: Named) => n.sure) && list.any(others, fn(n: Named) => n.sure && n.who != subjects[0].who)) {
+    return [];
+  }
+  return only(subjects, by);
+}
+
+// Whether some of `told` name the same: the same thing, or another of its kind.
+def Who.is_named_in(w: Who, told: List<Named>) -> Bool {
+  return list.any(told, fn(m: Named) => len(m.who) == 1 && m.who[0].kind == w.kind &&
+                  match (w.kind) { true => head_word(m.who[0].name) == head_word(w.name), false => m.who[0].name == w.name, });
+}
+
+// What pronoun `p` stands for, by the names of its sentence (`here`), those of the pronouns before it among them, and by those of the
+// sentence before (rules 1 to 3 above). What its sentence calls by its name after the pronoun is not meant by it: "It increases the
+// soil's capacity" is not said of soil.
+def Pronoun.stands_for(p: Pronoun, here: List<Named>, before: List<Named>) -> List<Who> {
+  let who = p.fitting(here, before);
+  let told = list.keep(here, fn(n: Named) => n.at > p.at);
+  // nor does an object stand for the subject of its clause, whatever that is called: "They threatened them"
+  let same = p.rank <= OBJECT && list.any(here, fn(n: Named) => n.who == who && list.contains(p.doers, n.at));
+  return match (!p.own && (same || (len(who) == 1 && who[0].is_named_in(told)))) { true => [], false => who, };
+}
+
+def Pronoun.fitting(p: Pronoun, here: List<Named>, before: List<Named>) -> List<Who> {
+  let fit = list.keep(here, fn(n: Named) => n.at < p.at && n.by & p.by != 0);
+  if (p.own) {
+    // whose: who does what its verb says, but for a name that fits as well between the two: "teachers tell parents of their child"
+    let mine = list.keep(fit, fn(n: Named) => list.contains(p.doers, n.at));
+    if (len(mine) > 0) {
+      return only(list.concat(mine, list.keep(fit, fn(n: Named) => n.at > p.verb && list.contains(p.apart, n.at))), p.by);
+    }
+    if (len(fit) > 0) {
+      return p.by_rank(fit, CLAUSE);
+    }
+    return p.from_before(before);
+  }
+  let near = list.keep(fit, fn(n: Named) => !list.contains(p.apart, n.at) && n.rank > OTHER);
+  if (len(near) > 0) {
+    return match (p.rank > OBJECT) { true => p.by_rank(near, CLAUSE), false => only(near, p.by), };
+  }
+  return p.from_before(before);
+}
+
+// What a pronoun stands for among names of its sentence that fit it: the subject, of rank `least` or above, else the one other name.
+def Pronoun.by_rank(p: Pronoun, some: List<Named>, least: Int) -> List<Who> {
+  let subjects = list.keep(some, fn(n: Named) => n.rank >= least);
+  if (len(subjects) == 0) {
+    return only(some, p.by);
+  }
+  return by_subject(subjects, list.keep(some, fn(n: Named) => n.rank < least), p.by);
+}
+
+// What a pronoun stands for in the sentence before: the subject of its main clause; when that does not fit, the one subject of
+// another clause that does, and for "he" and "she" the one other person.
+def Pronoun.from_before(p: Pronoun, before: List<Named>) -> List<Who> {
+  let fit = list.keep(before, fn(n: Named) => n.by & p.by != 0);
+  if (list.any(fit, fn(n: Named) => n.rank == MAIN)) {
+    return p.by_rank(fit, MAIN);
+  }
+  return only(list.keep(fit, fn(n: Named) => n.rank == CLAUSE ||
+                        (p.by & (HE | SHE) != 0 && (n.sure || (len(n.who) == 1 && n.who[0].kind)))), p.by);
+}
+
+// The names a sentence gives and its pronouns, `next`: whether it is of the paragraph of the one before.
+struct Told {
+  named: List<Named>,
+  pronouns: List<Pronoun>,
+  next: Bool,
+}
+
+// What each pronoun of the sentences of a text stands for: per sentence, by the pronoun's word, one name or those of a list.
+def meant(told: List<Told>) -> List<Map<Int, List<Who>>> {
+  var out: List<Map<Int, List<Who>>> = [];
+  var before: List<Named> = [];
+  for s in told {
+    if (!s.next) {
+      before = [];
+    }
+    var here = s.named;
+    var means: Map<Int, List<Who>> = map();
+    for p in s.pronouns {
+      let who = p.stands_for(here, before);
+      if (len(who) > 0) {
+        means[p.at] = who;
+      }
+      here.append(Named(p.at, who, p.by, true, p.rank));
+    }
+    out.append(means);
+    before = here;
+  }
+  return out;
+}
