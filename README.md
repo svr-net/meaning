@@ -50,7 +50,7 @@ and carries its report.
    fixed order are kept. That cap is the only reason a fact is let go.
    Once a sentence says what a short form stands for, by its letters ("the Climate Action Fund (CAF)", "obstructive sleep apnea
    (OSA)"), the facts of the sentences after it name that and not the short form, from one part to the next and to the end of that
-   text: of 734 short forms given in 10.7 MB of web pages 42 stand for different things in different pages. The fact that says so
+   text: of 731 short forms given in 10.7 MB of web pages 43 stand for different things in different pages. The fact that says so
    is kept, and by it a question that asks by the short form asks for what it stands for too, and one by the full name for a short
    form that stands for nothing else. A text that never says what its short form stands for keeps it as a name.
 3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
@@ -301,8 +301,8 @@ Release 7.3.0 on the two sets, scored the same way as 7.2.0:
   producer of" who produces.
 - **Contradictions in web text:** on that program 7.3.0 lists 34, most of them one general word for different ones: the people who
   have diabetes and the people who don't, the government of one country and of another. With what is said of only some told apart
-  6 are left. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to keep
-  a thing in motion: each quotes a view); the other 3 are of different times, of different states, and of what is only supposed.
+  5 are left. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to keep
+  a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
 - **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
   A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
