@@ -3,6 +3,7 @@
 // amended (`amended`; grammar/README.md), compiled, put in its space (std:links, links_space), and the parser's tables are
 // read back from the space, so that a program that reads needs neither the dictionary's text nor its space.
 
+import "std:list" as list;
 import "std:links";
 import "std:text";
 import "../src/engine/grammar.conforma";
@@ -47,6 +48,110 @@ def written_in(s: String, begin: String, end: String, from: String, to: String, 
     None => {}
   }
   return Err("the dictionary has no place from " + begin + " to " + end);
+}
+
+// What `s` has from where `begin` stands to the end of the next `end`.
+def part(s: String, begin: String, end: String) -> Result<String, String> {
+  match (find_text(s, begin)) {
+    Some(i) => {
+      match (find_from(s, end, i + len(begin))) {
+        Some(j) => {
+          return Ok(slice(s, i, j + len(end)));
+        }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return Err("the dictionary has no place from " + begin + " to " + end);
+}
+
+// Every -ing form and participle the dictionary has, in "A and B" as well: with what it has of its own on either side of the
+// "and", or, for an -ing form, with nothing where the two share what stands after them.
+def joined_forms(dict: String) -> String {
+  var s = dict;
+  for x in ["<verb-pg>", "<verb-x-pg>"] {
+    s = in_lists(s, x + " & ", fn(own: String) => "(<verb-and-pgi-> & " + own + ") or (" + own + " & <verb-and-pgi+>) or <verb-and-pg-> or <verb-and-pg+>");
+  }
+  s = in_lists(s, "<verb-pv-b> & ", fn(own: String) => "({@E-} & " + own + " & dVGlvi+)");
+  return joined_before_all(s);
+}
+
+// `s` with each "`verb`X" of a definition, X what the verb has of its own, given `more(X)` as other ways to use it.
+def in_lists(s: String, verb: String, more: Fn(String) -> String) -> String {
+  var out: List<String> = [];
+  var at = 0;
+  while (true) {
+    let i = match (find_from(s, verb, at)) { Some(k) => k, None => len(s), };
+    if (i == len(s)) {
+      break;
+    }
+    let j = end_of_part(s, i + len(verb));
+    out.append(slice(s, at, i));
+    let whole = slice(s, i, j);
+    out.append(match (is_note(s, i)) { true => whole, false => "((" + whole + ") or " + more("(" + slice(s, i + len(verb), j) + ")") + ")", });
+    at = j;
+  }
+  out.append(slice(s, at, len(s)));
+  return join(out, "");
+}
+
+// Whether place `i` of the dictionary is in a note: what follows a "%" on its line.
+def is_note(s: String, i: Int) -> Bool {
+  var k = i;
+  while (k > 0 && slice(s, k - 1, k) != "\n") {
+    k -= 1;
+    if (slice(s, k, k + 1) == "%") {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Where the part of a definition that `i` is in ends: at the bracket that closes it, at "or", or at the end of the definition.
+def end_of_part(s: String, i: Int) -> Int {
+  var deep = 0;
+  var k = i;
+  while (k < len(s)) {
+    let c = slice(s, k, k + 1);
+    if (c == "(" || c == "{" || c == "[") {
+      deep += 1;
+    } else if (c == ")" || c == "}" || c == "]") {
+      if (deep == 0) {
+        return k;
+      }
+      deep -= 1;
+    } else if (deep == 0 && (c == ";" || slice(s, k, k + 4) == " or " || slice(s, k, k + 4) == " or\n" || slice(s, k, k + 4) == "\nor " || c == "%")) {
+      return k;
+    }
+    k += 1;
+  }
+  return k;
+}
+
+def joined_before_all(s: String) -> String {
+  var out: List<String> = [];
+  for line in split(s, "\n") {
+    out.append(match (starts_with(line, "%")) { true => line, false => joined_before(line), });
+  }
+  return join(out, "\n");
+}
+
+// `line` with "<vc-NAME> & <verb-pg,ge>" in "A and B" as well.
+def joined_before(line: String) -> String {
+  match (find_text(line, "> & <verb-pg,ge>")) {
+    Some(j) => {
+      var i = j;
+      while (i > 0 && slice(line, i, i + 1) != "<") {
+        i -= 1;
+      }
+      let own = slice(line, i, j + 1);
+      return slice(line, 0, i) + "((" + own + " & <verb-pg,ge>) or (<verb-and-pgi-> & " + own + ") or (" + own + " & <verb-and-pgi+>) or <verb-and-pg-> or <verb-and-pg+>)" +
+        slice(line, j + len("> & <verb-pg,ge>"), len(line));
+    }
+    None => {}
+  }
+  return line;
 }
 
 // The English dictionary (4.0.dict) amended: what its definitions leave open or cost the wrong way about, each with a
@@ -155,6 +260,8 @@ def amended(dict: String) -> Result<String, String> {
   for x in ["\n<verb-ge-nos>:", "\n<verb-pg,ge>:", "\n<verb-x-pg,ge>:"] {
     s = try written_in(s, x, ";", "    <MX-PHRASE>\n", "    (Xd- & (Xc+ or Xp+ or RW+) & ([MX*p-]0.15 or MVg-))\n", 1);
   }
+  // A participle between commas is one of a list before it says how: "washed, dried in ovens, and shipped to Europe"
+  s = try written(s, "<MX-PHRASE>: Xd- & (Xc+ or Xp+ or RW+) & (MX*p- or MVg-);", "<MX-PHRASE>: Xd- & (Xc+ or Xp+ or RW+) & (MX*p- or [MVg-]0.05);", 1);
   // "using" says how something is done, before it says anything of the noun before it: "shows the radius using cheap materials"
   s = try written(s, " using.v prompting.v", " prompting.v", 1);
   s = try written(s, "\nusing.g:", "\nusing.v: {@E-} & (Pg- or [Mg-]0.15 or Wg-) & <vc-design>;\nusing.g:", 1);
@@ -178,6 +285,52 @@ def amended(dict: String) -> Result<String, String> {
   // are no longer wolves"
   s = try written(s, "necessarily no_longer: E+ or EBm-;", "necessarily no_longer by_no_means in_no_way: E+ or EBm-;", 1);
   s = try written_in(s, "\nlonger.a-c:", "\n  or (DG- &", "({ECa- or Yt-} & (", "([{ECa- or Yt-}]0.05 & (", 1);
+  // An -ing form and a participle join with "and" as a verb does, each with what it has of its own, by a link of their own (VG):
+  // a verb that says something of its subject by itself joins none of them. "She was eating fish and drinking wine", "made by
+  // melting sand and adding soda", "built by the Romans and destroyed in 1204"
+  s = joined_forms(s);
+  s = try written(s, "<verb-and-pg->: {@E-} & dVJrg-;\n<verb-and-pg+>: {@E-} & dVJlg+;",
+                  "<verb-and-pg->: {@E-} & dVGrgt-;\n<verb-and-pg+>: {@E-} & dVGlgt+;\n<verb-and-pgi->: {@E-} & dVGrgi-;\n<verb-and-pgi+>: {@E-} & dVGlgi+;", 1);
+  s = try written(s, "<verb-pv>:\n", "<verb-pv>:\n  ({@E-} & dVGrvi- & <mv-coord>) or ({@E-} & <mv-coord> & dVGlvi+) or\n", 1);
+  s = try written(s, "<verb-pvk>:\n", "<verb-pvk>:\n  ({@E-} & dVGrvi- & {K+} & <mv-coord>) or ({@E-} & {K+} & <mv-coord> & dVGlvi+) or\n", 1);
+  s = try written(s, "<verb-pv-b>: {@E-} & (", "<verb-pv-b>: {@E-} & (dVGrvi- or ", 1);
+  s = try written(s, "and.v-fill:\n  ((hVJlg- & hVJrg+) & (Pg- or Mg- or ({Xd-} & VJrg-))) & <vc-fill>;\n", "", 1);
+  s = try written_in(s, "\n<verb-conjunction>:\n", ";", "  ((hVJlg- & hVJrg+) & (J-)) or\n",
+                     "  ({Xd-} & hVGlgi- & hVGrgi+ & (<verb-g-head> or dVGrgi-)) or\n  ({Xd-} & hVGlgt- & hVGrgt+ & ((<verb-g-head> & (O+ or B-)) or dVGrgt-)) or\n" +
+                     "  ({Xd-} & hVGlvi- & hVGrvi+ & (<verb-v-head> or dVGrvi-)) or\n", 1);
+  // A list of verbs ends in "and" or "or", as a list of nouns does, and then costs as little: "The oceans absorb heat, store carbon
+  // and drive the weather". Each comma holds the verb before it and, by a link of its own (VL), the comma or the "and" after
+  // it; the last takes the place of a verb in "A and B". Two verbs with a comma alone between them seldom share an object.
+  let verbs = try part(s, "\n<verb-conjunction>:\n", ";");
+  let listed = replace(replace(replace(replace(replace(verbs, "<verb-conjunction>", "<verb-list>"), "({[Xd-]1.5} & hVJl", "(hVJl"),
+                                       "({Xd-} & hVGl", "(hVGl"), "VJr", "VL"), "VGr", "VL");
+  let heads = "\n<verb-g-head>:\n  Pg- or Mg- or (Ss*g+ & <CLAUSE>) or [Xd- & (Xc+ or Xp+ or RW+) & ([MX*p-]0.15 or MVg-)]0.1;\n" +
+    "<verb-v-head>: ([Pv-]-0.1 & {<verb-wall>}) or Mv-;\n";
+  let last = "\n<verb-list-end>:\n  {Xd-} & ((hVJlsi- & hVJrsi+ & dVLsi-) or (hVJlpi- & {N+} & {TO+} & hVJrpi+ & dVLpi-) or (hVJlst- & hVJrst+ & dVLst-) or\n" +
+    "  (hVJlpt- & hVJrpt+ & dVLpt-) or (hVJlh- & hVJrh+ & dVLh-) or (hVJlp- & hVJrp+ & dVLp-) or (hVJls- & hVJrs+ & dVLs-) or\n" +
+    "  (hVGlgi- & hVGrgi+ & dVLgi-) or (hVGlgt- & hVGrgt+ & dVLgt-) or (hVGlvi- & hVGrvi+ & dVLvi-));\n";
+  s = try written(s, "\nand.j-v or.j-v: <verb-conjunction>;", heads + listed + last + "\nand.j-v or.j-v: <verb-conjunction> or <verb-list-end>;", 1);
+  s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "+ & dSJl+)", "+ & dSJl+)\n  or <verb-list>", 1);
+  let but = "  or ({Xd-} & hVGlgi- & hVGrgi+ & <verb-g-head>)\n  or ({Xd-} & hVGlvi- & hVGrvi+ & <verb-v-head>)";
+  s = try written_in(s, "\nbut.j-v:\n", "\n\n", ";", "\n" + but + ";", 1);
+  s = try written_in(s, "\nnor.j-v:\n", "\n\n", ";", "\n" + replace(but, "{Xd-}", "XJn-") + ";", 1);
+  // "are" joins as "is" does: "Moths are active at night and drink nectar"
+  s = try written(s, "\nare.v:\n", "\nare.v:\n  (<verb-and-pl-> & <vc-be-and>)\n  or (<vc-be-and> & <verb-and-pl+>) or\n", 1);
+  // "be" and a list of participles are joined by those links, and by no link for a verb that says something by itself
+  s = try written(s, "or ({MV+} & [Pv+].1) or [I*v+].5))", "or ({MV+} & [Pv+].1)))", 1);
+  s = try written(s, "({N+} & (AF- or [Pv+].1 or I*v+)) or", "({N+} & (AF- or [Pv+].1)) or", 1);
+  // A comma alone seldom joins two verbs: "If surveys are conducted, trained dogs shall search"
+  s = try written_in(s, "\n\",.j\":", "\n\",.v\":", "  or [<verb-conjunction>]0.5\n", "  or [<verb-conjunction>]1.5\n", 1);
+  // Two things for each of two ("Bob a doll and Mary a gun") are rarer than two verbs: "teaching music and writing songs"
+  s = try written(s, "\nand.j-o or.j-o: <ditransitive-conjunction>;", "\nand.j-o or.j-o: [<ditransitive-conjunction>]0.2;", 1);
+  // A noun right after a verb is its object before it is a quality: "blocks light"
+  s = replace(s, "or ({Xc+} & Pa+)", "or [{Xc+} & Pa+]0.1");
+  s = try written(s, "\nfrank.v : \n", "\nfrank.v " + join(SELDOM_VERBS, " ") + ":\n", 1);
+  s = try written_in(s, "\n<vc-run>:\n", ";", "    or Pa+\n", "    or [Pa+]0.1\n", 1);
+  s = try written_in(s, "\n<vc-kick>:\n", ";", "or ({K+} & {Xc+} & Pa+)", "or [{K+} & {Xc+} & Pa+]0.1", 1);
+  // Whom a sentence calls on is the last way to read a noun before a verb: "Enzymes digest food, copy DNA" tells no one to copy
+  s = try written(s, "{Xd- & (EI- or S**i-)} & Wi-;", "{Xd- & (EI- or [S**i-])} & Wi-;", 1);
+  s = try written(s, "({(Xd- & (EI- or S**i-)) or", "({(Xd- & (EI- or [S**i-])) or", 1);
   // "No" says none of what stands right after it before it answers a question: "No company sells cars", but "No, it does not"
   s = try written(s, "  ({Xc+ & {Xd-}} & dCO+);\n\n% EB-: \"Would they", "  (((Xc+ & {Xd-}) or [()]0.1) & dCO+);\n\n% EB-: \"Would they", 1);
   return Ok(s);
@@ -185,12 +338,17 @@ def amended(dict: String) -> Result<String, String> {
 
 // A list of words without "including" as a verb: it says what sorts a noun has (`amended`). The adjectives of animals are
 // nouns too: "a cat is a feline".
+// The words that are something else before they are a verb: "problems, and even many cases" does not even them.
+const SELDOM_VERBS: List<String> = ["down.v", "even.v", "home.v", "near.v", "still.v"];
+
 def amended_words(name: String, words: String) -> String {
   var out: List<String> = [];
   for w in split(words, "\n") {
     // a name is no verb: the medical lists have "Marathon.v"
     let named = starts_with(name, "words-medical.v") && len(w) > 0 && slice(w, 0, 1) != lower(slice(w, 0, 1));
-    if (!named && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
+    // a word that is a part of the verb before it is no quality of the noun after it: "break down waste", "throw out ash"
+    let part = starts_with(name, "words.adj.") && list.contains(["down.a", "in.a", "on.a", "out.a", "up.a"], w);
+    if (!named && !part && !list.contains(SELDOM_VERBS, w) && w != "including.v" && w != "including.g" && w != "include.n" && w != "includes.n") {
       out.append(w);
     }
   }

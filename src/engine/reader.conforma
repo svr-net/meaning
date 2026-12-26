@@ -389,6 +389,8 @@ def Sent.of(read: Linkage) -> Sent {
   for i in 0 .. len(s.links) {
     let l = s.links[i];
     let u = link_type(l.label);
+    // -ing forms and participles join by a link of their own (VG) as verbs do by VJ, and a comma of a list of verbs holds what
+    // comes after it by another (VL)
     // a colon holds its list by a link of its own (ZL), as "such as" does by J; "than" holds what is compared as a clause cut
     // short or as a preposition does; a title is an object ("became president")
     let than = list.contains(["than", "as"], lower(s.words[l.left].form));
@@ -397,9 +399,10 @@ def Sent.of(read: Linkage) -> Sent {
       "TI" => match (than) { true => "TI", false => "O", },
       "O" => match (than) { true => "J", false => "O", },
       "U" => match (than) { true => "J", false => "U", },
+      "VG" | "VL" => "VJ",
       _ => u,
     });
-    sub.append(slice(l.label, len(u), len(l.label)));
+    sub.append(match (u == "VL") { true => "r", false => "", } + slice(l.label, len(u), len(l.label)));
     rights[l.left].append(i);
     lefts[l.right].append(i);
   }
@@ -433,10 +436,26 @@ def Sent.of(read: Linkage) -> Sent {
       }
     }
   }
+  // what a list of -ing forms holds is one: "Hunting whales and eating seals fed the village"
+  for i in 0 .. len(s.links) {
+    if (up[i] == "VJ" && (starts_with(sub[i], "lg") || starts_with(sub[i], "rg"))) {
+      let w = match (starts_with(sub[i], "l")) { true => s.links[i].left, false => s.links[i].right, };
+      if ((can[w] & VERB) != 0) {
+        can[w] = can[w] | ING;
+      }
+    }
+  }
   var t = Sent(s, up, sub, lefts, rights, can);
   // what is named by an activity ("need watering") or, with a determiner, by a quality ("the poor")
   for i in 0 .. len(s.links) {
     let w = match (up[i] == "S") { true => s.links[i].left, false => s.links[i].right, };
+    if (up[i] == "S" && t.joins_forms(w, "g")) {
+      for x in t.verbs(w) {
+        if (t.done_to(x) >= 0 || t.is_activity(x)) {
+          t.can[x] = t.can[x] | NOUN;
+        }
+      }
+    }
     if ((up[i] == "S" || up[i] == "O" || up[i] == "J") && (t.can[w] & (NOUN | PROPER)) == 0 &&
         ((up[i] == "S" && t.done_to(w) >= 0) ||
          (t.is_activity(w) && (up[i] != "O" || verb_base(lower(t.form(s.links[i].left))) != "be")) ||
@@ -475,17 +494,66 @@ def Sent.is_activity(t: Sent, w: Int) -> Bool {
   return true;
 }
 
+// The verbs a word stands for: itself, or each of the list it joins ("and" in "melting sand and adding soda").
+def Sent.verbs(t: Sent, v: Int) -> List<Int> {
+  var out: List<Int> = [];
+  var xs: List<Int> = [v];
+  var i = 0;
+  while (i < len(xs) && i < len(t.s.words)) {
+    var joins = false;
+    for l in t.lefts[xs[i]] {
+      if (t.up[l] == "VJ" && starts_with(t.sub[l], "l")) {
+        joins = true;
+        xs.append(t.s.links[l].left);
+      }
+    }
+    for l in t.rights[xs[i]] {
+      if (t.up[l] == "VJ" && starts_with(t.sub[l], "r")) {
+        joins = true;
+        xs.append(t.s.links[l].right);
+      }
+    }
+    if (!joins) {
+      out.append(xs[i]);
+    }
+    i += 1;
+  }
+  return out;
+}
+
+// What joins the -ing form `w` to others, up to the top of their list; `w` itself when it stands alone.
+def Sent.joined_by(t: Sent, w: Int) -> Int {
+  var top = w;
+  for i in 0 .. len(t.s.words) {
+    let now = top;
+    for l in t.rights[now] {
+      if (t.up[l] == "VJ" && starts_with(t.sub[l], "lg")) {
+        top = t.s.links[l].right;
+      }
+    }
+    for l in t.lefts[now] {
+      if (t.up[l] == "VJ" && starts_with(t.sub[l], "rg")) {
+        top = t.s.links[l].left;
+      }
+    }
+    if (top == now) {
+      break;
+    }
+  }
+  return top;
+}
+
 // The one thing an activity that is a clause's subject is done to: "function" in "Restoring joint function slows the process";
 // -1 for none.
 def Sent.done_to(t: Sent, w: Int) -> Int {
   if ((t.can[w] & ING) == 0) {
     return -1;
   }
-  var does = false;
+  let top = t.joined_by(w);
+  let does = list.any(t.rights[top], fn(l: Int) => t.up[l] == "S" && starts_with(t.sub[l], "s*g"));
   var one = -1;
   for l in t.rights[w] {
     let y = t.s.links[l].right;
-    does = does || (t.up[l] == "S" && starts_with(t.sub[l], "s*g"));
     if (t.up[l] == "O") {
       if (one >= 0 && one != y) {
         return -1;
@@ -568,13 +636,13 @@ def Sent.items_in(t: Sent, i: Int, inout seen: List<Int>, inout out: List<Int>) 
   }
   var joins = false;
   for l in t.lefts[i] {
-    if (t.up[l] == "SJ" && starts_with(t.sub[l], "l")) {
+    if ((t.up[l] == "SJ" && starts_with(t.sub[l], "l")) || (t.up[l] == "VJ" && starts_with(t.sub[l], "lg"))) {
       joins = true;
       t.items_in(t.s.links[l].left, inout seen, inout out);
     }
   }
   for l in t.rights[i] {
-    if (t.up[l] == "SJ" && starts_with(t.sub[l], "r")) {
+    if ((t.up[l] == "SJ" && starts_with(t.sub[l], "r")) || (t.up[l] == "VJ" && starts_with(t.sub[l], "rg"))) {
       joins = true;
       t.items_in(t.s.links[l].right, inout seen, inout out);
     }
@@ -1159,6 +1227,14 @@ def Pred.and_word(p: Pred, w: String) -> Pred {
   return q;
 }
 
+// What was said before a list of verbs, for those after the word that joins it: "not" is said of what stands before "but" alone
+// ("the seeds are not washed but dried").
+def Pred.after(p: Pred, word: String) -> Pred {
+  var q = p;
+  q.neg = p.neg && word != "but";
+  return q;
+}
+
 def Pred.and_link(p: Pred, u: String) -> Pred {
   var q = p;
   q.path.append(u);
@@ -1252,7 +1328,7 @@ def Sent.preds(t: Sent, v: Int, p: Pred, deep: Int) -> List<Pred> {
   for l in t.rights[v] {
     if (t.up[l] == "VJ" && starts_with(t.sub[l], "r")) {
       joins = true;
-      for q in t.preds(t.s.links[l].right, p, deep + 1) {
+      for q in t.preds(t.s.links[l].right, p.after(lower(t.form(v))), deep + 1) {
         out.append(q);
       }
     }
@@ -1415,7 +1491,7 @@ def Sent.participles(t: Sent, w: Int, p: Pred, deep: Int) -> List<Pred> {
   for l in t.rights[w] {
     if ((t.up[l] == "VJ" || t.up[l] == "AJ" || t.up[l] == "SJ") && starts_with(t.sub[l], "r")) {
       joins = true;
-      for q in t.participles(t.s.links[l].right, p, deep + 1) {
+      for q in t.participles(t.s.links[l].right, p.after(lower(t.form(w))), deep + 1) {
         out.append(q);
       }
     }
@@ -1734,6 +1810,21 @@ def Sent.back_up(t: Sent, v: Int) -> Int {
 
 def Sent.is_using(t: Sent, i: Int) -> Bool {
   return (t.can[i] & ING) != 0 && lower(t.form(i)) == "using";
+}
+
+// Whether a word is an -ing form, or joins them (VG, whose second letter says what it joins).
+def Sent.is_ing(t: Sent, v: Int) -> Bool {
+  return (t.can[v] & ING) != 0 || t.joins_forms(v, "g");
+}
+
+// Whether a word is a past form, or joins participles.
+def Sent.is_past(t: Sent, v: Int) -> Bool {
+  return (t.can[v] & PAST) != 0 || t.joins_forms(v, "v");
+}
+
+// Whether a word joins verbs of the form that a letter of its links says: "lgi" is the left of two -ing forms.
+def Sent.joins_forms(t: Sent, v: Int, form: String) -> Bool {
+  return list.any(t.lefts[v], fn(l: Int) => t.up[l] == "VJ" && starts_with(t.sub[l], "l" + form));
 }
 
 // Who does what a verb says, up from it: the subject of its clause, the noun it hangs from, or who does the verb it hangs from,
@@ -2203,19 +2294,19 @@ def Sent.found(t: Sent) -> List<Read> {
       if (u == "S" || (u == "B" && relative)) {
         xs = match (u == "B" && t.is_it(w)) { true => t.is_said(w), false => t.subjects(w), };
         ps = t.preds(v, Pred([], [u], [], list.contains(t.all_denied(xs), true), t.is_supposed(v), []), 0);
-      } else if ((u == "M" && starts_with(s, "v")) || (u == "MX" && ((t.can[v] & PAST) != 0 || (len(s) > 1 && slice(s, 1, 2) == "p" && (t.can[v] & ING) == 0)))) {
+      } else if ((u == "M" && starts_with(s, "v")) || (u == "MX" && (t.is_past(v) || (len(s) > 1 && slice(s, 1, 2) == "p" && !t.is_ing(v))))) {
         xs = t.subjects(w);
         ps = t.participles(v, Pred([], [u], [], false, false, []), 0);
       } else if (u == "M" && starts_with(s, "a") && lower(t.form(w)) != "times") {
         xs = t.subjects(w);
         ps = t.participles(v, Pred([], [u], [], false, false, []), 0);
-      } else if ((u == "M" && starts_with(s, "g")) || (u == "MX" && (t.can[v] & ING) != 0)) {
+      } else if ((u == "M" && starts_with(s, "g")) || (u == "MX" && t.is_ing(v))) {
         xs = t.subjects(w);
         if (len(xs) == 0) {
           xs = t.doers_by(w);
         }
         ps = t.preds(v, Pred([], [u], [], lower(t.form(w)) == "without", false, []), 0);
-      } else if (u == "MV" && starts_with(s, "g") && (t.can[v] & ING) != 0 && !t.is_using(v)) {
+      } else if (u == "MV" && starts_with(s, "g") && t.is_ing(v) && !t.is_using(v)) {
         // "..., facilitating connections"
         xs = t.doers(match (v > 0 && list.any(t.lefts[v], fn(k: Int) => t.up[k] == "X" && starts_with(t.sub[k], "d"))) { true => t.back_up(w), false => w, }, []);
         ps = t.preds(v, Pred([], [u], [], false, false, []), 0);
@@ -2247,11 +2338,11 @@ def Sent.found(t: Sent) -> List<Read> {
       let w = t.s.links[l].right;
       // "Built in 1889, the tower ...": what a participle opens a clause with is said of its subject
       if (u == "CO" && starts_with(s, "p") && t.is_name(w)) {
-        if ((t.can[v] & PAST) != 0) {
+        if (t.is_past(v)) {
           for p in t.participles(v, Pred([], [u], [], false, false, []), 0) {
             t.args(t.subjects(w), p, 0, inout out);
           }
-        } else if ((t.can[v] & ING) != 0) {
+        } else if (t.is_ing(v)) {
           for p in t.preds(v, Pred([], [u], [], false, false, []), 0) {
             t.args(t.subjects(w), p, 0, inout out);
           }
