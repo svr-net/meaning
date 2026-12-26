@@ -1,9 +1,9 @@
 # meaning
 
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
-the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
+the facts it states between them, each with where it was read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.5 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 3.1 MB, 1/3.4 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 7.6.0, program format 5, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
+Release 8.0.0, program format 6, built with Conforma 3.7.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -57,8 +57,9 @@ and carries its report.
    text: of 731 short forms given in 10.7 MB of web pages 43 stand for different things in different pages. The fact that says so
    is kept, and by it a question that asks by the short form asks for what it stands for too, and one by the full name for a short
    form that stands for nothing else. A text that never says what its short form stands for keeps it as a name.
-3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and the place each
-   fact was first read. A fact read again is the fact already held: nothing is counted. Names that differ only in case are
+3. **Keep.** A program holds names (each an individual or a kind), facts between names, values or dates, and for each fact
+   the place where each text that says it says it first. A fact a text says again is the fact already held: nothing is counted. A
+   text is a source, or a row of one read as rows (`ingest --rows`), and the program keeps where in it each starts. Names that differ only in case are
    one name ("INDIA" in a headline, "India" in the text): it is spelled the way, of those read, with the most lower-case
    letters (then the first in byte order), whatever order the text came in, and a question finds it in any case.
 4. **Write.** The file is Conforma's binary format: a header, then records of packed values, each framed by a kind, a length
@@ -71,7 +72,10 @@ and carries its report.
    (`space Meaning { dim: 16, model: spherical, channels: grade, ... }`). The tree is the kinds. What is stated of
    a whole kind places it ("a poodle is a dog", "Rex, a poodle", "crops such as barley", "barley and other crops"), and so does
    its own name: a "smoke detector" is a detector, where no fact denies it. What is said of one thing or a few of a kind
-   (`D`) places nothing. No other kind of fact places a name or makes its object
+   (`D`) places nothing. What a text says of a word holds of that text's use of it, as a cell is a phone in one text and a unit of
+   life in the next: a name that several texts use has an entry in the space for each of those that says what it is, by itself or by
+   what its own name says, and that entry lies in what that text says, as that text uses it (`Nodes` in
+   `src/engine/expand.conforma`). A question about a name asks all of its entries. No other kind of fact places a name or makes its object
    follow up: which kinds do (as "be located in" holds of what holds a place) is to be found from the facts, not listed by
    the engine; until then such a fact is stated, asked and walked by `path`, and places nothing. The tree lies in a world
    sphere on its own axis; whatever holds something is one
@@ -83,7 +87,7 @@ and carries its report.
    the stated edge, so none is lost. Nothing is counted and no holder is ranked above another. The links are
    Conforma's: the space keeps a router channel for each grade, links each sphere to the smallest spheres that hold it and
    to those it crosses (`meets`, inside and overlaps), and `over` and `under` walk those links up and down without
-   scanning the space. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
+   scanning the space. What holds an entry is therefore what one text says of it, step by step. Two places lie apart when neither holds the other and nothing lies in both, whether or not their
    spheres touch. The spheres go in 4,096 to a message (`fit_caps`) and come out the same way (`remove_all`), and
    the space keeps the smallest search graph Conforma allows (`M: 2, ef_construction: 2`): nothing searches it by nearness. A poodle is a dog, a dog a mammal and a pet, so a poodle is a pet, a mammal and an animal.
    A name that holds nothing is a point where the spheres of what holds it overlap (`fit_caps` with a radius of 0: Conforma
@@ -144,17 +148,18 @@ and carries its report.
 |---|---|
 | `CFMEANING`, format | the header |
 | `H` | 0 (the ratio a file was held to by releases before 4.6); the bytes of text read, the parts, the facts read and let go; the counts of names, facts and sources; the previous version's digest; the grain of the offsets |
-| `S` | each source: the SHA-1 of its text, its length and the SHA-256 of the grammar that read it |
+| `S` | each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it, and where the texts in it that say a fact start (a dataset's rows), as differences |
 | `N` | the names in byte order, front-coded, each marked kind or individual |
 | `R` | the kinds of fact, each once (the grammar's path and words), in byte order |
-| `F` | the facts as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
+| `F` | the facts, each once for every text that says it, as columns: runs of one kind, objects and subjects as differences, flags (denied, hedged), source and offset, values and dates; the objects, subjects and offsets as byte planes (each byte place of the numbers apart, for DEFLATE) |
 | `E` | the SHA-256 of every byte before it |
 | `K` | (signed versions) the signer's Ed25519 public key and its signature of the digest |
 
 A file that fails a check (a CRC, the digest, the signature, the order of names, a fact written twice, a count) is refused
 whole. A file written before 6.0.0 may hold the space its facts expand into (a `G` record before `E`): it is passed over, and
-gone when the branch is next written. A file of format 4 is read: its sources name no
-grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
+gone when the branch is next written. Files of formats 4 (before 5.2.0) and 5 (before 8.0.0) are read: they hold the first place of each fact alone
+and not where the rows of a dataset start, so that all rows count as one text until the source is read again; and the sources of
+format 4 name no grammar. Files of formats 1 to 3 hold the relations of a rule reader this release does not have, and are refused with the
 advice to read their sources again. The SHA-256 is checked once over the whole file; a record's CRC is checked only when it fails. A branch's file is written beside it, forced to the device and renamed over it, so a reader sees one version or the
 next; each version names the digest of the one it replaced.
 
@@ -191,7 +196,8 @@ object and place, separated by tabs.
 `CONFORMA_MATH` (`cpu`, `shared`, `gpu` or `qpu`) is the math backend the engine's kernels run on; a name that is none of
 those stops it.
 `--threads` is the threads the text is read on (default: one for each processor of the machine). `space` gives the space a question about NAME runs in (every name
-without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, depth, radius, top
+without one) as Conforma holds it, in lines of fields separated by tabs: each sphere (its tree, name, or name as one text uses it, "cell in
+401a02a01a10:21" for the text that starts there, depth, radius, top
 layer of the search graph, the spheres the space links it into, the holders it lies in by the stated edge alone, and the
 spheres it crosses), the names that hold nothing in each, the search graph's links on each layer, how many entries and
 edges the space holds, and how many spheres lie where two holders or more cross, how many holders are followed by the stated edge alone and how many names found no place;
@@ -213,9 +219,27 @@ poodle (kind)
   is         dog
 ```
 
-`is` and `holds` give what a fact or a name says; `follows` gives what those say in turn, each with the names it goes by way
-of. The two are kept apart because a word can mean one thing in one text and another in the next ("a cell is a phone", "a cell
-is a unit of life"): a chain that goes by way of such a word makes a wrong turn there, and the way shows where.
+`is` and `holds` give what a fact or a name says; `follows` gives what those say in turn, where one text says
+every step, each with the names it goes by way of. What a kind's own name says holds in every text: it needs none to say it.
+
+A word can mean one thing in one text and another in the next, so what would follow by what two texts say of one name is told
+apart, with that name in brackets, for the reader to judge. What takes more than one such name is only counted:
+
+```
+$ meaning ingest --rows rows.jsonl      # "A neuron is a cell." | "A cell is a phone. A phone is a device." | "A device is a tool."
+$ meaning ask neuron
+neuron (kind)
+  stated
+    neuron be cell	401a02a01a10:0
+  across texts, if the name in brackets means the same in both
+    neuron be phone, by way of [cell]
+    neuron be device, by way of [cell], phone
+    ... 1 more, if several names do
+  is         cell
+```
+
+`find` tells the same two apart ("[cholera] be disease": one text says what causes cholera, another that it is a disease), `impact`
+starts from what lies in a name by one text, and `findings` holds a denial only against what follows from one.
 
 ## The page
 
@@ -238,51 +262,53 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 7.6.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+Release 8.0.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 16.5 to 21.5 s (4 runs) | 597 MiB | 620,820 | 1/3.3 | 55,360 | 29,418 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 90.9 to 105.1 s (3 runs) | 732 to 768 MiB | 3,095,603 | 1/3.5 | 294,573 | 125,173 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 16.4 to 18.7 s (3 runs) | 597 MiB | 622,252 | 1/3.2 | 55,360 | 29,418 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 91.4 and 101.2 s (2 runs) | 767 and 903 MiB | 3,115,046 | 1/3.4 | 294,573 | 125,173 | 0 |
 
-Lists of actions and pronouns give 6.9% more facts of the 10.7 MB, in a file 5.8% larger; 12,081 facts say whose something is, 5,762 in
-7.5.0. In turn on the same machine 7.5.0 read the 2 MB in 16.0 to 20.4 s and the 10.7 MB in 88.8 to 92.6 s: on the 2 MB 7.6.0 took 2 to 9%
-longer, on the 10.7 MB 14 and 18% when it ran first and 2% less when it ran second.
+It reads as 7.6.0 does, and the file holds 3,247 more places, where other texts say a fact, and where the texts start: 0.6% more. In turn
+on the same machine 7.6.0 read the 2 MB in 17.6 and 18.5 s and the 10.7 MB in 99.4 and 99.7 s, at 758 and 762 MiB.
 
-| | 7.6.0 | 7.5.0 |
+| | 8.0.0 | 7.6.0 |
 |---|---:|---:|
-| The executable, without the grammar | 4,309,008 bytes | 4,153,360 bytes |
-| Its start (`meaning version`, the median of 20, three times) | 3.5 to 3.9 ms | 4.2 to 4.6 ms |
-| The page's engine (WebAssembly), compressed | 1,272,615 bytes | 1,231,364 bytes |
-| The grammar | 3,192,533 bytes | 3,136,207 bytes |
+| The executable, without the grammar | 4,431,888 bytes | 4,309,008 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.4 to 3.5 ms | 3.5 to 3.7 ms |
+| The page's engine (WebAssembly), compressed | 1,314,118 bytes | 1,272,615 bytes |
+| The grammar | 3,192,533 bytes | 3,192,533 bytes |
 
 `meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the
 program it wrote:
 
-| Question to `serve` | 7.6.0 | 7.5.0 |
+| Question to `serve` | 8.0.0 | 7.6.0 |
 |---|---:|---:|
-| the program read and put in the space, before the first answer | 5.1 to 5.2 s | 4.7 to 4.8 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 29 ms | 2 to 19 ms |
-| `path dog animal`, `path cat animal` | 1 to 2 ms | 1 to 2 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 2 ms | 0.3 to 2 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 4 ms | 0.3 to 4 ms |
-| `findings`, and `findings` again | 475 to 492 ms, then under 1 ms | 425 to 495 ms, then under 1 ms |
-| Peak memory | 383 to 391 MiB | 369 to 374 MiB |
+| the program read and put in the space, before the first answer | 5.5 to 5.6 s | 5.3 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 22 ms | 2 to 30 ms |
+| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 2 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 3 ms | 0.3 to 3 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.5 to 9 ms | 0.4 to 4 ms |
+| `findings`, and `findings` again | 781 to 810 ms, then under 1 ms | 532 to 566 ms, then under 1 ms |
+| Peak memory | 392 to 411 MiB | 377 to 382 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.1 s and 132 to 143 MiB on that program (the median of 3 each);
-`space`, which places all of it, 5.8 s and 424 MiB (one run). So holding the program pays from about the ninth question on.
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.3 s and 134 to 166 MiB on that program (the median of 3 each;
+7.6.0 0.6 to 1.2 s and 132 to 144 MiB): telling the names of each text apart takes a walk over the facts, and a denial is looked up
+in each text that uses its names. `space`, which places all of it, takes 6.3 and 6.6 s and 436 MiB. So holding the program pays from about
+the eighth question on. 201 questions of every kind drawn from that program have the same answer from the whole of it as from the part.
+Merging a branch of the 2 MB into one of the 10.7 MB takes 2.3 s (7.6.0 1.9 s): each place where both say a fact is kept.
 
-In the page's engine (WebAssembly, one thread, under Node.js) the first question to the 2 MB program took 1.7 s and to the 10.7 MB one
-8.7 and 9.6 s, at 189 to 194 and 406 to 408 MiB, and the next ones 0.3 to 30 ms (measured with 7.5.0). A program made up to hold 524,288
-facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to
-77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js, two runs each in turn) the first question to the 2 MB program took 1.8 s
+and to the 10.7 MB one 9.0 and 9.6 s, at 196 to 207 and 419 to 427 MiB (7.6.0: 1.7 s, 8.9 and 9.0 s, 174 to 193 and 397 to 401 MiB),
+and the next ones 0.3 to 36 ms, the first `findings` 0.7 s (7.6.0 0.5 s). A program made up to hold 524,288 facts, the most held whole,
+took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** 94 to 122 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
-  take five to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
-  Node.js) read 1,000,000 bytes in 31.5 s at 527 MiB, 7.5.0 in 29.9 s (one run each).
+- **Speed:** 106 to 123 KB/s on the 4 processors: the machine is shared. At those rates 50 GB would
+  take about five days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
+  Node.js) read 1,000,000 bytes in 31.6 s at 527 MiB, 7.6.0 in 33.6 s (one run each).
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
   reading it alone takes 8 s and 605 MiB (measured with 6.2.0).
 
@@ -291,16 +317,16 @@ What was measured of earlier releases is in [docs/earlier-releases.md](docs/earl
 ## Quality
 
 Every release passes the quality gate, `docker build --target quality` (`tests/quality`, its README says how it is made):
-the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 125 constructed
+the executable reads two gold sets of FineWeb-Edu sentences, each annotated with the facts it states, and 134 constructed
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 7.6.0 on the two sets. 7.5.0's precision is counted with the facts judged for 7.6.0 listed, so that both are scored the same way:
+Release 8.0.0 on the two sets; it reads as 7.6.0 does, and scores the same:
 
-| Set | Sentences | Precision 7.6.0 | Precision 7.5.0 | Recall 7.6.0 | Recall 7.5.0 |
-|---|---:|---:|---:|---:|---:|
-| Held out | 150 | 64.0% (350 of 547) | 63.8% (335 of 525) | 71.5% (108 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 49.5% (1,197 of 2,417) | 48.1% (1,107 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+| Set | Sentences | Precision | Recall |
+|---|---:|---:|---:|
+| Held out | 150 | 64.0% (350 of 547) | 71.5% (108 of 151) |
+| Development | 580 | 49.5% (1,197 of 2,417) | 82.3% (455 of 553) |
 
 - **Pronouns on web text:** of 57 facts that 45 sentences drawn at random gained by their pronouns 43 are right (a build before the last
   two rules). The wrong ones mostly name the subject where another thing is meant ("The bullet entered near its blow hole", the
@@ -318,14 +344,17 @@ Release 7.6.0 on the two sets. 7.5.0's precision is counted with the facts judge
 - **Contradictions in web text:** on that program 7.3.0 lists 34, most of them one general word for different ones: the people who
   have diabetes and the people who don't, the government of one country and of another. With what is said of only some told apart
   5 were left in 7.4.0. In 3 of them the text says both (black is and is not a color, white too, and a force is and is not required to
-  keep a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed. 7.6.0 lists 7.
+  keep a thing in motion: each quotes a view); the other 2 are of different times, and of what is only supposed. 7.6.0 and 8.0.0 list 7.
 - **What a thing is:** 40 of 45 answers of `ask`'s `is` line, drawn at random from the 10.7 MB, are right (measured with 6.9.0).
-- **What follows is still mostly wrong on web text:** of 24 answers with one statement on the way 5 are right, of 24 with two 3.
-  A word means one thing in one text and another in the next, and a fact is one author's. So `ask` gives them apart from what
-  is said, each by way of what. In a text that uses its words in one sense ("Poodles are dogs. Dogs are mammals.") they hold.
-  Since 7.0.0 what a sentence only supposes or asks, "coins and other pieces of the game" and "this one thing is ..." place
-  nothing: on 11,784,340 bytes of FineWeb-Edu 40,794 things follow where 45,311 did. Of 45 drawn from those that fell away 2 were
-  right, of 45 from those that stayed 11 (both drawn from a build in between).
+- **What follows, on web text:** half of it is right. A thing follows where one text says every step: of the 10.7 MB, 2,156 texts, 2,001
+  things do. 58,783 more would if one name meant the same in two texts, which `ask` tells apart, and 38,554 if several did, which it
+  counts; releases before 8.0.0 gave them all alike as what follows. Of 50 drawn at random from each of the first two, mixed and judged
+  without knowing which was which, 24 of what follows are right and 8 of what rests on one name; of 50 that rest on several, looked over
+  and not judged one by one, hardly any. No fixed rule was found that tells the right ones of two texts from the wrong. What is wrong of
+  what follows is mostly said of one thing and read as said of its kind ("the context is a file"), or misread. In a text that uses its words
+  in one sense ("Poodles are dogs. Dogs are mammals.") it holds.
+- **One fact in several texts:** 3,247 more places, of 294,573 facts: web texts seldom say the same. 3,639 times a text says what a name that
+  other texts use too is.
 - **Nouns made of verbs:** on the same text 2,456 words that end 14,748 of its kinds are made of 1,750 of its 3,795 verbs; of 100
   drawn at random 97 are. Their "of", "by" and "'s" join 9,127 pairs of a verb and a name, 8,317 of which no fact of the verb
   itself gives. "Of" is taken for what it is done to; in about 10 of 70 it is who does it ("survival of the fittest").

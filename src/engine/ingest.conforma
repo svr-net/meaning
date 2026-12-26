@@ -10,7 +10,8 @@
 // of its rows, each after a blank line but the first.
 //
 // Once a text has said what a short form stands for, "the Climate Action Fund (CAF)", its facts that name the CAF name the
-// fund, to the end of that text (Shorts): another text's CAF may be something else.
+// fund, to the end of that text (Shorts): another text's CAF may be something else. Where each text of a source starts is kept, as
+// what is said in one text need not go with what another says (Program.starts).
 
 import "std:hash";
 import "std:links";
@@ -40,6 +41,7 @@ struct Reading {
   bases: List<Int>,       // where each starts in its text
   raw: Bytes,             // with rows: bytes of the answer not scanned yet
   texts: Int,             // with rows: the rows read so far
+  starts: List<Int>,      // with rows: where the texts of those whose parts are not read yet start in its text
   shorts: Shorts,         // what the short forms of the text stand for
 }
 
@@ -146,7 +148,7 @@ def Shorts.written_out(inout s: Shorts, facts: List<Read>, base: Int, next: Int)
 
 // A reading whose facts go into source number `source` of the program they are added to (its number of sources so far).
 def Reading.start(source: Int) -> Reading {
-  return Reading(source: source, sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0,
+  return Reading(source: source, sha: Sha1.start(), pending: [], base: 0, parts: [], bases: [], raw: [], texts: 0, starts: [],
                  shorts: Shorts([], map()));
 }
 
@@ -201,9 +203,11 @@ def Reading.cut(inout r: Reading, max_segment: Int, last: Bool) {
   }
 }
 
-// A part read: where it starts in its source's text, and the facts the reader gave for it, its short forms written out.
+// A part read: where it starts in its source's text, where in that the texts that start in it do, and the facts the reader gave
+// for it, its short forms written out.
 struct Piece {
   base: Int,
+  starts: List<Int>,
   facts: List<Read>,
 }
 
@@ -220,8 +224,10 @@ def Reading.take_pieces(inout r: Reading, facts: List<Bytes>) -> Result<List<Pie
     let base = r.bases[i];
     let read: List<Read> = try unpack(facts[i]);
     let said = r.shorts.written_out(read, base, next);
-    out.append(Piece(base, said));
+    out.append(Piece(base, keep(r.starts, fn(x: Int) => x >= base && x < next), said));
   }
+  let read_to = r.base;
+  r.starts = keep(r.starts, fn(x: Int) => x >= read_to);
   r.parts = [];
   r.bases = [];
   return Ok(out);
@@ -231,6 +237,9 @@ def Reading.take_pieces(inout r: Reading, facts: List<Bytes>) -> Result<List<Pie
 // keeps the first of them in its order (Program.bound), checked after every part, so that what is kept does not depend on
 // how the parts were grouped for reading.
 def Program.add_piece(inout p: Program, piece: Piece, source: Int, o: Options) {
+  for start in piece.starts {
+    p.text_starts(source, start);
+  }
   for f in piece.facts {
     p.add(f, source, piece.base);
   }
@@ -281,7 +290,9 @@ def Reading.feed(inout r: Reading, data: Bytes, last: Bool, o: Options) -> Resul
     for b in bytes(t) {
       piece.append(b);
     }
-    r.shorts.starts.append(r.base + len(r.pending) + len(piece) - len(t));
+    let start = r.base + len(r.pending) + len(piece) - len(t);
+    r.shorts.starts.append(start);
+    r.starts.append(start);
     r.take(piece, o);
     r.texts += 1;
   }

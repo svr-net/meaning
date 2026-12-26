@@ -5,6 +5,48 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 7.6.0, the native executable, 4 processors, `ingest --rows`, with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 16.5 to 21.5 s (4 runs) | 597 MiB | 620,820 | 1/3.3 | 55,360 | 29,418 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 90.9 to 105.1 s (3 runs) | 732 to 768 MiB | 3,095,603 | 1/3.5 | 294,573 | 125,173 | 0 |
+
+Lists of actions and pronouns give 6.9% more facts of the 10.7 MB, in a file 5.8% larger; 12,081 facts say whose something is, 5,762 in
+7.5.0. In turn on the same machine 7.5.0 read the 2 MB in 16.0 to 20.4 s and the 10.7 MB in 88.8 to 92.6 s: on the 2 MB 7.6.0 took 2 to 9%
+longer, on the 10.7 MB 14 and 18% when it ran first and 2% less when it ran second.
+
+| | 7.6.0 | 7.5.0 |
+|---|---:|---:|
+| The executable, without the grammar | 4,309,008 bytes | 4,153,360 bytes |
+| Its start (`meaning version`, the median of 20, three times) | 3.5 to 3.9 ms | 4.2 to 4.6 ms |
+| The page's engine (WebAssembly), compressed | 1,272,615 bytes | 1,231,364 bytes |
+| The grammar | 3,192,533 bytes | 3,136,207 bytes |
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, each release on the
+program it wrote:
+
+| Question to `serve` | 7.6.0 | 7.5.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 5.1 to 5.2 s | 4.7 to 4.8 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 29 ms | 2 to 19 ms |
+| `path dog animal`, `path cat animal` | 1 to 2 ms | 1 to 2 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.3 to 2 ms | 0.3 to 2 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 4 ms | 0.3 to 4 ms |
+| `findings`, and `findings` again | 475 to 492 ms, then under 1 ms | 425 to 495 ms, then under 1 ms |
+| Peak memory | 383 to 391 MiB | 369 to 374 MiB |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.1 s and 132 to 143 MiB on that program (the median of 3 each);
+`space`, which places all of it, 5.8 s and 424 MiB (one run). So holding the program pays from about the ninth question on.
+
+In the page's engine (WebAssembly, one thread, under Node.js) the first question to the 2 MB program took 1.7 s and to the 10.7 MB one
+8.7 and 9.6 s, at 189 to 194 and 406 to 408 MiB, and the next ones 0.3 to 30 ms (measured with 7.5.0). A program made up to hold 524,288
+facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question and 12 to
+77 ms for the next.
+
+On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
+
 Release 7.5.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -559,6 +601,16 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 7.6.0 on the two sets. 7.5.0's precision is counted with the facts judged for 7.6.0 listed, so that both are scored the same way:
+
+| Set | Sentences | Precision 7.6.0 | Precision 7.5.0 | Recall 7.6.0 | Recall 7.5.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 64.0% (350 of 547) | 63.8% (335 of 525) | 71.5% (108 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 49.5% (1,197 of 2,417) | 48.1% (1,107 of 2,301) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+
+- **What followed in 7.6.0** took the facts of all texts together: of 90 drawn at random from the 10.7 MB, 45 that one text says and 45
+  that take several, 25 and 8 were right, and of 24,508 of its things that followed in 1,184 of the texts 1,119 were of the first sort.
 
 Release 7.5.0 on the two sets; it reads as 7.4.0 does, and scores the same:
 

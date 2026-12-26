@@ -209,14 +209,121 @@ def strings_of(file: Bytes) -> String {
   return all;
 }
 
-// Each fact of `p` as a line with where it was read.
+// Each fact of `p` as a line with where it was read, one for each text that says it.
 def placed_lines(p: Program) -> List<String> {
   var out: List<String> = [];
   for g in keys(p.facts) {
-    out.append(p.gate_str(g) + "\t" + p.where_str(p.facts[g]));
+    for w in p.places(g) {
+      out.append(p.gate_str(g) + "\t" + p.where_str(w));
+    }
   }
   sort(inout out);
   return out;
+}
+
+// A program of texts that are the rows of one source, each given by its facts and 1000 bytes long.
+def program_of_texts(texts: List<List<Read>>, name: String) -> Program {
+  var p = program_of([], name);
+  p.text_bytes = 1000 * len(texts);
+  p.sources = [Source(p.sources[0].sha1, p.text_bytes, [])];
+  for i in 0 .. len(texts) {
+    p.text_starts(0, 1000 * i);
+    for r in texts[i] {
+      p.add(r, 0, 1000 * i);
+    }
+  }
+  return p;
+}
+
+// Each place of each fact, without its source.
+def at_lines(p: Program) -> List<String> {
+  return collect(placed_lines(p), fn(line: String) => split(line, "\t")[0] + " " + split(split(line, "\t")[1], ":")[1]);
+}
+
+// What the texts of a program say, told apart: the places of a fact, the starts of the texts in the file, a merge, the memory
+// bound, and the names as each text uses them.
+def check_texts() with io, actor_io, approx_route {
+  let p = program_of_texts([[is_a("dog", "pet", 10), is_a("neuron", "cell", 20), is_a("dog", "pet", 30)], [],
+                            [is_a("dog", "pet", 5), is_a("dog", "mammal", 40), is_a("poodle", "dog", 60), is_a("cell", "phone", 80)]], "texts");
+  let lines = ["cell be phone 2080", "dog be mammal 2040", "dog be pet 10", "dog be pet 2005", "neuron be cell 20", "poodle be dog 2060"];
+  check("texts: a fact is kept once for each text that says it, where that says it first", at_lines(p) == lines && p.held() == 6 && len(p.facts) == 5,
+        str(at_lines(p)));
+  match (decode(encode(p))) {
+    Ok(l) => {
+      check("texts: the file holds each place, and where the texts that say a fact start",
+            placed_lines(l.program) == placed_lines(p) && l.program.starts == [[2000]] && p.starts == [[1000, 2000]] && l.program.held() == 6,
+            str(l.program.starts) + " " + str(at_lines(l.program)));
+      check("texts: a file read and written again is the same", encode(l.program) == encode(p), "differs");
+    }
+    Err(e) => {
+      check("texts: the file holds each place, and where the texts that say a fact start", false, e);
+    }
+  }
+  // the same source, its texts told apart by where another part of it was kept: one source, each text's place once
+  var m = p;
+  m.merge(p);
+  let other = program_of([is_a("dog", "pet", 0), is_a("cat", "pet", 20)], "another source");
+  m.merge(other);
+  m.merge(other);
+  check("texts: a merge keeps each text's place, once", len(m.sources) == 2 && m.held() == 8 && len(m.places(m.gate_of("dog", "pet"))) == 3 &&
+        contains(at_lines(m), "dog be pet 0"), str(at_lines(m)));
+  // read again as a source already there: its places are those it has
+  var again = p;
+  let dog_pet = p.gate_of("dog", "pet");
+  let q = program_of_texts([[is_a("dog", "pet", 10)], [], [is_a("dog", "pet", 5)]], "texts");
+  for g in keys(q.facts) {
+    for w in q.places(g) {
+      again.say(dog_pet, Where(1, w.at));
+    }
+  }
+  again.text_starts(1, 1000);
+  again.text_starts(1, 2000);
+  again.place_source(1, p.sources[0]);
+  check("texts: a source read again adds no place", placed_lines(again) == placed_lines(p) && len(again.sources) == 1 && again.starts == p.starts,
+        str(at_lines(again)));
+  // the cap of facts in memory counts a fact as often as texts say it
+  let two = p.keeping(keys(p.facts), 2);
+  check("texts: the memory bound counts the places", two.held() == 2 && two.let_go == 4 && at_lines(two) == ["dog be pet 10", "dog be pet 2005"],
+        str(at_lines(two)) + " " + str(two.let_go) + " let go");
+
+  // a name of two texts that both say what it is: the name as each uses it, and what follows by one text alone
+  let c = compile_program(p);
+  let dog = p.id_of(Named("dog", true));
+  let neuron = p.id_of(Named("neuron", true));
+  let poodle = p.id_of(Named("poodle", true));
+  let used = c.nodes.uses_of(dog);
+  check("uses: a name is told apart in the texts that say what it is", len(used) == 2 && len(c.nodes.uses_of(neuron)) == 0 &&
+        len(c.nodes.uses_of(p.id_of(Named("cell", true)))) == 1 && c.nodes.names_of(used) == [dog], str(len(c.nodes.uses)));
+  let run = expand(p, c);
+  let tree = run.tree(1);
+  let called = fn(ns: List<Int>) -> List<String> {
+    var out = collect(c.nodes.names_of(ns), fn(n: Int) => p.names[n].name);
+    sort(inout out);
+    return out;
+  };
+  check("uses: each lies in what its text says it is", called(tree.above(used[0])) == ["pet"] && called(tree.above(used[1])) == ["mammal", "pet"] &&
+        len(run.loose) == 0, str(called(tree.above(used[0]))) + " " + str(called(tree.above(used[1]))));
+  check("uses: what follows is what one text says", called(tree.above(poodle)) == ["dog", "mammal", "pet"] && called(tree.above(neuron)) == ["cell"],
+        str(called(tree.above(poodle))) + " " + str(called(tree.above(neuron))));
+  check("uses: a fact is an edge between the names as its text uses them", len(run.edges_naming(dog)) == 4 && len(run.said(p, run.edges_naming(dog))) == 3,
+        str(run.edges_naming(dog)));
+  renew(Meaning);
+  // words of several texts, asked every way
+  let many = program_of_texts([[is_a("neuron", "cell", 0), said("neuron", "S O", "send", "signal", 10), is_a("cell", "part", 20), denied(is_a("cell", "phone", 30))],
+                               [is_a("cell", "phone", 0), is_a("phone", "device", 10), said("phone", "S O", "send", "signal", 20), is_a("cat", "feline", 30)],
+                               [is_a("phone", "device", 0), is_a("device", "machine", 10), said("machine", "S O", "need", "part", 20), is_a("feline", "cat", 30)],
+                               [is_a("poodle", "dog", 0), is_a("dog", "pet", 10), is_a("cell phone", "toy", 20), said("dog", "S O", "chase", "cat", 30)],
+                               [is_a("poodle", "dog", 0), is_a("dog", "machine", 10), said("dog", "S O", "need", "cell phone", 20), denied(is_a("poodle", "pet", 30))]],
+                              "many");
+  check_both_ways("texts", many, ["neuron", "cell", "phone", "device", "machine", "part", "poodle", "dog", "pet", "cat", "feline", "cell phone", "signal"],
+                  [["?", "send", "?"], ["machine", "need", "?"], ["device", "send", "signal"], ["machine", "?", "part"], ["?", "need", "device"], ["pet", "chase", "feline"]]);
+  // a program of one text has none: it is as it would be alone
+  let alone = compile_program(program_of([is_a("dog", "pet", 10), is_a("dog", "mammal", 20)], "alone"));
+  check("uses: one text's names are the names themselves", len(alone.nodes.uses) == 0, str(len(alone.nodes.uses)));
+}
+
+def Program.gate_of(p: Program, s: String, o: String) -> Gate {
+  return Gate(p.id_of(Named(s, true)), kind_of(p, "S O", "be"), Ent(p.id_of(Named(o, true))), false, false);
 }
 
 def grammar_path() -> String with io {
@@ -902,7 +1009,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
             len(l.program.kinds) == len(p.kinds), "differs");
       check("file is deterministic", encode(l.program) == f, "re-encoded bytes differ");
       check("file has no signer", len(l.signer) == 0, "signed");
-      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == FORMAT && FORMAT == 5, "");
+      check("file holds its kinds in an R record", has_record(f, "R") && int(f[len(bytes(MAGIC))]) == FORMAT && FORMAT == 6, "");
     }
     Err(e) => {
       check("file round trip", false, e);
@@ -991,6 +1098,27 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
       check("grammar: a file of format 4 is read, its sources naming no grammar", false, e);
     }
   }
+
+  // a file of format 5, whose sources do not say where their texts start: read, each source one text
+  var f5: Bytes = bytes(MAGIC);
+  f5.append(u8(5));
+  put_record(inout f5, "H", rs[0].payload);
+  put_record(inout f5, "S", squeezed(pack(pg.sources)));
+  for k in 2 .. 5 {
+    put_record(inout f5, rs[k].kind, rs[k].payload);
+  }
+  let digest5 = sha256(f5);
+  put_record(inout f5, "E", digest5);
+  match (decode(f5)) {
+    Ok(l) => {
+      check("texts: a file of format 5 is read, each source one text", placed_lines(l.program) == placed_lines(p) && l.program.sources == pg.sources &&
+            l.program.starts == [[]], str(l.program.starts));
+    }
+    Err(e) => {
+      check("texts: a file of format 5 is read, each source one text", false, e);
+    }
+  }
+  check_texts();
 
   // ---- signatures
   let seed = sha256(bytes("a test key, never a real one"));
@@ -1210,7 +1338,7 @@ def main() -> Result<Unit, String> with io, actor_io, approx_route {
   check("caps: holders that share a name cross",
         contains(meets(Meaning, g_kind.slots[g_kind.of[pet]].name, "overlaps"), g_kind.slots[g_kind.of[mammal]].name), "");
   var crosses: List<String> = [];
-  for k in run.tree(kind).crosses(mammal, 10) {
+  for k in run.tree(kind).crosses(run.nodes, mammal, 10) {
     crosses.append(p.names[k].name);
   }
   check("caps: concepts that cross", contains(crosses, "pet"), str(crosses));

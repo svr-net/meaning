@@ -187,9 +187,92 @@ def direction(b: List<Vec>, i: Int) -> Vec {
   return (b[a] * sa + b[c] * sc) * (1.0 / sqrt(2.0));
 }
 
+// ---------------------------------------------------------------- names, and names as one text uses them
+
+// A name as one text uses it: a cell is a phone in one text and a unit of life in the next, and what each says of the cell holds
+// of its own.
+struct Use {
+  name: Int,
+  text: Int,   // Nodes.text_of
+}
+
+// What the trees hold, by number: each name of the program, and after them the names as one text uses them, for those that several
+// texts use and that this text says to be something, or by whose own name it does ("whale shark", when it says what a shark is).
+// Such a use lies in what its text says it is, as that text uses that, and in what the name says; a name of one text alone is that
+// text's use of it. So what follows from two facts follows only where one text says both, and what is asked of a name is asked of all
+// its uses.
+struct Nodes {
+  names: Int,                    // how many names the program has: a node below that is the name itself
+  uses: List<Use>,               // node `names` + i
+  of: Map<Int, List<Int>>,       // a name's uses, in the order of the texts
+  at: Map<Use, Int>,
+  only: List<Int>,               // the text each name is in, when that is one (NO_TEXT, SEVERAL)
+  firsts: List<Int>,             // the number of each source's first text, the texts of all sources numbered one after another
+  texts: Int,                    // how many there are
+}
+
+const NO_TEXT = -1;
+const SEVERAL = -2;
+
+// The names of a program, its texts not told apart yet (Nodes.tell_apart, compiled.conforma).
+def Nodes.of(p: Program) -> Nodes {
+  var x = Nodes(names: len(p.names), uses: [], of: map(), at: map(), only: [], firsts: [], texts: 0);
+  for s in 0 .. len(p.sources) {
+    x.firsts.append(x.texts);
+    x.texts += 1 + match (s < len(p.starts)) { true => len(p.starts[s]), false => 0, };
+  }
+  return x;
+}
+
+// The name a node is, or is a use of.
+def Nodes.name(x: Nodes, n: Int) -> Int {
+  return match (n < x.names) { true => n, false => x.uses[n - x.names].name, };
+}
+
+// The text a node is in (SEVERAL: a name that several texts name, or the texts were not told apart).
+def Nodes.text(x: Nodes, n: Int) -> Int {
+  if (n >= x.names) {
+    return x.uses[n - x.names].text;
+  }
+  return match (len(x.only) == 0) { true => SEVERAL, false => x.only[n], };
+}
+
+def Nodes.uses_of(x: Nodes, name: Int) -> List<Int> {
+  return match (get(x.of, name)) { Some(us) => us, None => [], };
+}
+
+// Names, each followed by its uses.
+def Nodes.all_of(x: Nodes, names: List<Int>) -> List<Int> {
+  var out: List<Int> = [];
+  for n in names {
+    out.append(n);
+    out = concat(out, x.uses_of(n));
+  }
+  return out;
+}
+
+// The names of nodes, each once, in their order.
+def Nodes.names_of(x: Nodes, nodes: List<Int>) -> List<Int> {
+  var seen: Map<Int, Bool> = map();
+  for n in nodes {
+    seen[x.name(n)] = true;
+  }
+  return keys(seen);
+}
+
+// The number of the text a place is in.
+def Nodes.text_of(x: Nodes, p: Program, w: Where) -> Int {
+  return x.firsts[w.source] + p.text_in(w);
+}
+
+// A name as a text uses it: the use of its own it has there, else the name.
+def Nodes.used(x: Nodes, name: Int, text: Int) -> Int {
+  return match (has(x.of, name)) { true => match (get(x.at, Use(name, text))) { Some(n) => n, None => name, }, false => name, };
+}
+
 // ---------------------------------------------------------------- the trees
 
-// One tree's stated containment, between names (their numbers in the program).
+// One tree's stated containment, between nodes (Nodes).
 struct Tree {
   index: Int,                      // the tree, from 1
   name: String,                    // its name, which names its spheres
@@ -241,70 +324,170 @@ def names_kind(p: Program, n: Int, of: Int) -> Bool {
   return p.names[n].kind && contains(wider_names(p.names[n].name), p.names[of].name);
 }
 
-// What a name lies in by what is said of it or by what its name says, and what the names of those say: a "hurricane" that is a
-// "natural disaster" is a "disaster". What is said of those in turn is not here: that follows (Tree.ways_up).
-def Tree.said_of(t: Tree, p: Program, n: Int) -> List<Int> {
-  var out: List<Int> = t.parents_of(n);
-  var at = 0;
-  while (at < len(out)) {
-    for k in t.parents_of(out[at]) {
-      if (k != n && !contains(out, k) && names_kind(p, out[at], k)) {
-        out.append(k);
-      }
-    }
-    at += 1;
+// What a name lies in by what a text says of it or by what its name says, and what the names of those say: a "hurricane" that is a
+// "natural disaster" is a "disaster". What is said of those in turn is not here: that follows (Tree.ways).
+def Tree.said_of(t: Tree, p: Program, x: Nodes, name: Int) -> List<Int> {
+  var out: Map<Int, Bool> = map();
+  var todo: List<Int> = [];
+  for n in x.uses_of(name) {
+    todo = concat(todo, t.parents_of(n));
   }
-  return out;
-}
-
-// What lies in a name the same way, at most `limit`: what is said to be one, and what is named as one.
-def Tree.said_in(t: Tree, p: Program, n: Int, limit: Int) -> List<Int> {
-  var out: List<Int> = [];
-  var named: List<Int> = [n];
-  var at = 0;
-  while (at < len(named)) {
-    for k in t.children_of(named[at]) {
-      if (k == n || contains(out, k)) {
-        continue;
-      }
-      out.append(k);
-      if (len(out) >= limit) {
-        return out;
-      }
-      if (names_kind(p, k, named[at])) {
-        named.append(k);
-      }
-    }
-    at += 1;
-  }
-  return out;
-}
-
-// The ways up from a name, the shortest to each: by what is above it, the name before that on its way.
-def Tree.ways_up(t: Tree, n: Int) -> Map<Int, Int> {
-  var before: Map<Int, Int> = map();
-  var todo: List<Int> = [n];
+  todo = concat(todo, t.parents_of(name));
+  var seen: Map<Int, Bool> = map();
   var at = 0;
   while (at < len(todo)) {
-    for k in t.parents_of(todo[at]) {
-      if (k != n && !has(before, k)) {
-        before[k] = todo[at];
+    let n = todo[at];
+    at += 1;
+    if (has(seen, n) || x.name(n) == name) {
+      continue;
+    }
+    seen[n] = true;
+    out[x.name(n)] = true;
+    for k in t.parents_of(n) {
+      if (names_kind(p, x.name(n), x.name(k))) {
         todo.append(k);
       }
     }
-    at += 1;
   }
-  return before;
+  return keys(out);
 }
 
-// Every name below `n` in the tree, the fewest steps first.
+// What lies in a name the same way, at most `limit`: what is said to be one, and what is named as one.
+def Tree.said_in(t: Tree, p: Program, x: Nodes, name: Int, limit: Int) -> List<Int> {
+  var out: Map<Int, Bool> = map();
+  var named: List<Int> = x.all_of([name]);
+  var at = 0;
+  while (at < len(named)) {
+    let of = x.name(named[at]);
+    for n in t.children_of(named[at]) {
+      let k = x.name(n);
+      if (k == name || k == of || has(out, k)) {
+        continue;
+      }
+      out[k] = true;
+      if (len(out) >= limit) {
+        return keys(out);
+      }
+      if (names_kind(p, k, of)) {
+        named = concat(named, x.all_of([k]));
+      }
+    }
+    at += 1;
+  }
+  return keys(out);
+}
+
+// How often a walk may take what one text says of a name for what another does.
+const NEVER = 0;
+const ONCE = 1;
+const OFTEN = 2;
+
+// A walk of a tree from a name, over names: those it comes to, the fewest steps first, and the way to each. Where it is, is a node
+// and whether it took one text's use of a name for another's before (where).
+struct Ways {
+  names: List<Int>,
+  last: Map<Int, Int>,     // where each name was come to
+  before: Map<Int, Int>,   // where the walk was before (none: it starts there)
+}
+
+def where(n: Int, turned: Bool) -> Int {
+  return 2 * n + match (turned) { true => 1, false => 0, };
+}
+
+// The walk up the tree from a name, or down it, given as all its uses (Nodes.all_of) or as some. From one text's use of a name to
+// another's it goes as often as `turns` lets it: what it comes to then need not follow, as the texts may mean two things by that name.
+def Tree.ways(t: Tree, x: Nodes, from: List<Int>, up: Bool, turns: Int) -> Ways {
+  var w = Ways([], map(), map());
+  var seen: Map<Int, Bool> = map();
+  let name = x.name(from[0]);
+  var level: List<Int> = [];
+  for n in from {
+    seen[where(n, false)] = true;
+    level.append(where(n, false));
+  }
+  while (len(level) > 0) {
+    var next: List<Int> = [];
+    var i = 0;
+    while (i < len(level)) {
+      let at = level[i];
+      i += 1;
+      let n = at / 2;
+      let turned = at % 2 == 1;
+      let its = x.name(n);
+      if (its != name && !has(w.last, its)) {
+        w.last[its] = at;
+        w.names.append(its);
+      }
+      for k in match (up) { true => t.parents_of(n), false => t.children_of(n), } {
+        let to = where(k, turned);
+        if (!has(seen, to)) {
+          seen[to] = true;
+          w.before[to] = at;
+          next.append(to);
+        }
+      }
+      if (turns == OFTEN || (turns == ONCE && !turned)) {
+        for k in x.uses_of(its) {
+          let to = where(k, turns == ONCE);
+          if (k != n && !has(seen, to)) {
+            seen[to] = true;
+            w.before[to] = at;
+            level.append(to);
+          }
+        }
+        // down the tree, to what lies in the name by its own name too; up it, that is what holds its uses as well
+        let to = where(its, turns == ONCE);
+        if (!up && its != n && !has(seen, to)) {
+          seen[to] = true;
+          w.before[to] = at;
+          level.append(to);
+        }
+      }
+    }
+    level = next;
+  }
+  return w;
+}
+
+// A name on a way.
+struct Step {
+  name: Int,
+  turned: Bool,   // whether the way takes one text's use of it for another's
+}
+
+// The names on the way up to a name, from the one the walk started at.
+def Ways.way(w: Ways, x: Nodes, to: Int) -> List<Step> {
+  var back: List<Step> = [];
+  var at = w.last[to];
+  while (has(w.before, at)) {
+    let from = w.before[at];
+    if (x.name(from / 2) != x.name(at / 2)) {
+      back.append(Step(x.name(from / 2), false));
+    } else if (len(back) > 0 && at / 2 >= x.names) {
+      back[len(back) - 1].turned = true;
+    }
+    at = from;
+  }
+  return reversed(back);
+}
+
+// What is above a node, by the stated edges, the fewest steps first.
+def Tree.over(t: Tree, n: Int) -> List<Int> {
+  return t.steps_from(n, true);
+}
+
+// Every node below one in the tree, the fewest steps first.
 def Tree.below(t: Tree, n: Int) -> List<Int> {
+  return t.steps_from(n, false);
+}
+
+def Tree.steps_from(t: Tree, n: Int, up: Bool) -> List<Int> {
   var seen: Map<Int, Bool> = map();
   seen[n] = true;
   var out: List<Int> = [n];
   var at = 0;
   while (at < len(out)) {
-    for k in t.children_of(out[at]) {
+    for k in match (up) { true => t.parents_of(out[at]), false => t.children_of(out[at]), } {
       if (!has(seen, k)) {
         seen[k] = true;
         out.append(k);
@@ -315,8 +498,8 @@ def Tree.below(t: Tree, n: Int) -> List<Int> {
   return slice(out, 1, len(out));
 }
 
-// Names read off the space, in the order of the tree they are in, which says how many steps away each is: where the space put
-// them, which depends on what else is in it, decides nothing of an answer. A name the order lacks comes last.
+// Nodes read off the space, in the order of the tree they are in, which says how many steps away each is: where the space put
+// them, which depends on what else is in it, decides nothing of an answer. One the order lacks comes last.
 def in_order(names: List<Int>, order: List<Int>) -> List<Int> {
   var those: Map<Int, Bool> = map();
   for n in names {
@@ -326,7 +509,7 @@ def in_order(names: List<Int>, order: List<Int>) -> List<Int> {
   return match (len(out) == len(names)) { true => out, false => concat(out, keep(names, fn(n: Int) => !contains(order, n))), };
 }
 
-// The tree's strongly connected components (Tarjan's, without recursion), by name (the program has `count` of them): a name's
+// The tree's strongly connected components (Tarjan's, without recursion), by node (there are `count` of them): a node's
 // component, by number, -1 when the tree does not have it. Names on one cycle (each lies in the other through the tree) share
 // one; every other name has one of its own.
 def Tree.components(t: Tree, count: Int) -> List<Int> {
@@ -535,7 +718,7 @@ def focus_of(ts: List<Tree>, seeds: List<Int>) -> Map<Int, Bool> {
 // ---------------------------------------------------------------- placing
 
 struct Slot {
-  node: Int,          // the name; -1 a group sphere; -2 the tree's world
+  node: Int,          // the name, or the use of one (Nodes); -1 a group sphere; -2 the tree's world
   name: String,       // its name in the space
   centre: Vec,        // where it was proposed, then where the space put it (read back when something goes in it)
   radius: Float,
@@ -628,10 +811,17 @@ struct Ask {
 // in a group sphere in it), where it crosses the spheres it shares a name with; a name with more, among all of them. Then
 // Conforma puts it where it fits (`fit_caps`): in the lens of as many of its holders as can hold it, inside no other
 // sphere, holding none. A holder its sphere does not lie in is followed by the stated edge (`links`).
-def place(t: Tree, p: Program, count: Int) -> Geometry with actor_io {
+def place(t: Tree, p: Program, x: Nodes, count: Int) -> Geometry with actor_io {
   var g = Geometry(tree: t, slots: [], of: map(), by_name: map(), holders: map(), links: map(), lens: 0, unplaced: 0);
-  let names = p.names;
-  let by_name = fn(a: Int, b: Int) -> Bool => names[a].name < names[b].name || (names[a].name == names[b].name && !names[a].kind && names[b].kind);
+  // by name, a name before its uses, and those in the order of the texts
+  let by_name = fn(a: Int, b: Int) -> Bool {
+    let i = x.name(a);
+    let j = x.name(b);
+    if (i == j) {
+      return a < b;
+    }
+    return p.names[i].name < p.names[j].name || (p.names[i].name == p.names[j].name && !p.names[i].kind && p.names[j].kind);
+  };
   // Each name's holders, less those above another of them (they follow from it), and the names each is the only holder of.
   var kids_of: Map<Int, List<Int>> = map();
   var caps: List<Int> = keys(t.children);
@@ -727,7 +917,7 @@ def place(t: Tree, p: Program, count: Int) -> Geometry with actor_io {
   }
   var partners: Map<Int, List<Int>> = map();
   var paired: Map<Int, Bool> = map();
-  let base = len(names) + 1;
+  let base = x.names + len(x.uses) + 1;
   for n in caps {
     if (!has(g.holders, n) || len(g.holders[n]) < 2) {
       continue;
@@ -1062,7 +1252,7 @@ def Geometry.above(g: Geometry, node: Int) -> List<Int> with actor_io {
       }
     }
   }
-  return in_order(out, keys(g.tree.ways_up(node)));
+  return in_order(out, g.tree.over(node));
 }
 
 // What lies in `node`, the fewest steps first and at most `limit`: the spheres in its sphere, as `under` walks the space's links
@@ -1141,21 +1331,33 @@ def Geometry.apart(g: Geometry, a: Int, b: Int, but: Int) -> Bool with actor_io 
   return true;
 }
 
-// The names `node` crosses: each holds some of what `node` holds, and neither holds the other (some mammals are pets).
-def Geometry.crosses(g: Geometry, node: Int, limit: Int) -> List<Int> with actor_io {
-  let up = g.above(node);
+// What holds a name, as any text uses it.
+def Geometry.holders_of(g: Geometry, x: Nodes, name: Int) -> List<Int> with actor_io {
+  var out: List<Int> = [];
+  for n in x.all_of([name]) {
+    out = concat(out, g.above(n));
+  }
+  return keep(x.names_of(out), fn(k: Int) => k != name);
+}
+
+// The names that cross one: each holds some of what it holds, as a text uses them, and neither holds the other (some mammals are
+// pets).
+def Geometry.crosses(g: Geometry, x: Nodes, name: Int, limit: Int) -> List<Int> with actor_io {
   var out: List<Int> = [];
   var seen: Map<Int, Bool> = map();
-  seen[node] = true;
-  for n in up {
+  seen[name] = true;
+  for n in g.holders_of(x, name) {
     seen[n] = true;
   }
-  let under = g.below(node, 1 << 20);
+  var under: List<Int> = [];
+  for n in x.all_of([name]) {
+    under = concat(under, g.below(n, 1 << 40));
+  }
   for n in under {
-    for y in g.above(n) {
-      if (!has(seen, y)) {
+    for y in x.names_of(g.above(n)) {
+      if (!has(seen, y) && y != x.name(n)) {
         seen[y] = true;
-        if (!contains(g.above(y), node)) {
+        if (!contains(g.holders_of(x, y), name)) {
           out.append(y);
         }
       }

@@ -15,7 +15,7 @@ has() { if printf '%s\n' "$2" | grep -qF -- "$3"; then ok "$1"; else bad "$1: no
 lacks() { if printf '%s\n' "$2" | grep -qF -- "$3"; then bad "$1: \"$3\" in:"; printf '%s\n' "$2" | sed 's/^/    /'; else ok "$1"; fi; }
 size() { wc -c < "$1" | tr -d ' '; }
 
-out=$("$M" version); has "version" "$out" "meaning 7.6.0, program format 5, reading by the English link grammar"
+out=$("$M" version); has "version" "$out" "meaning 8.0.0, program format 6, reading by the English link grammar"
 has "math: the CPU when the host chose none" "$out" "math cpu"
 # The engine's kernels on the math backend the host chose in CONFORMA_MATH (Conforma's chains, each taking the first of its
 # levels that is there): the level is named, and the program file and the answers are the CPU's.
@@ -129,6 +129,20 @@ d1=$("$M" --repo "$R" info | sed -n 's/^digest *//p')
 out=$("$M" --repo "$R" info); has "versions chain" "$out" "previous   $d1"; has "two sources" "$out" "from 2 sources"
 "$M" --repo "$R" put tests/texts/second.txt > /dev/null
 out=$("$M" --repo "$R" info); has "a source read again is one source" "$out" "from 2 sources"
+
+# sources put one after another, each a text: what follows takes one text, and what takes two is told apart; the same whether the
+# sources were put into one branch or merged from two, and as `serve` answers it from the whole program
+printf 'A neuron is a cell. A sheepdog is a dog. A dog is a pet.\n' > "$T/t1.txt"; printf 'A cell is a phone. Neurons send signals. A dog is a pet.\n' > "$T/t2.txt"
+"$M" --repo "$T/texts" put "$T/t1.txt" > /dev/null; "$M" --repo "$T/texts" put "$T/t2.txt" > /dev/null
+out=$("$M" --repo "$T/texts" ask neuron); has "texts: what takes two is told apart" "$out" "    neuron be phone, by way of [cell]"; lacks "texts: and does not follow" "$out" "  follows"
+out=$("$M" --repo "$T/texts" ask sheepdog); has "texts: what one says follows" "$out" "    sheepdog be pet, by way of dog"
+one=$(sha1sum "$T/t1.txt" | cut -c1-12); two=$(sha1sum "$T/t2.txt" | cut -c1-12)
+out=$("$M" --repo "$T/texts" ask dog); has "texts: a fact is told at its place in each" "$out" "dog be pet	$one:41, $two:41"
+"$M" --repo "$T/texts" --branch a put "$T/t1.txt" > /dev/null; "$M" --repo "$T/texts" --branch b put "$T/t2.txt" > /dev/null; "$M" --repo "$T/texts" --branch a merge b > /dev/null
+if [ "$("$M" --repo "$T/texts" --branch a facts)" = "$("$M" --repo "$T/texts" facts)" ]; then ok "texts: a merge holds what putting both does"; else bad "texts: a merge holds what putting both does"; fi
+printf 'ask\tneuron\nask\tdog\nfind\t?\tsend\t?\nimpact\tcell\n' | "$M" --repo "$T/texts" serve 2>&1 | grep . > "$T/texts.serve"
+{ "$M" --repo "$T/texts" ask neuron; echo .; "$M" --repo "$T/texts" ask dog; echo .; "$M" --repo "$T/texts" find "?" send "?"; echo .; "$M" --repo "$T/texts" impact cell; echo .; } | grep . > "$T/texts.alone"
+if cmp -s "$T/texts.serve" "$T/texts.alone"; then ok "texts: serve answers as the commands do"; else bad "texts: serve answers as the commands do"; diff "$T/texts.serve" "$T/texts.alone" | head -5; fi
 
 # the store holds program files and the grammars that read their sources, named by their SHA-256, and nothing else
 extra=$(ls -A "$R" | grep -v '\.meaning$' | grep -vE '^[0-9a-f]{64}\.grammar$' || true)

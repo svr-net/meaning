@@ -43,7 +43,7 @@ try {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   check('the page checked itself', await page.textContent('#selfcheck') === 'ok', (await page.textContent('#selfcheck')) + ' ' + errors.join('; '));
-  check("the engine's version is shown", /^7\./.test(await page.textContent('#version')), await page.textContent('#version'));
+  check("the engine's version is shown", /^8\./.test(await page.textContent('#version')), await page.textContent('#version'));
   if (process.env.EXPECT_BUILD) {
     const short = process.env.EXPECT_BUILD.slice(0, 7);
     check('the footer names commit ' + short, (await page.textContent('#build')).includes(short), await page.textContent('#build'));
@@ -130,6 +130,17 @@ try {
   const on = await page.textContent('#space-pick button').catch(() => '');
   await page.click('#space-pick button'); await drawn();
   check('a sphere picked leads on to its own space', on === 'Draw the space of mammal' && /^Branch page-test, the space of mammal: \d+ (sphere|of the)/.test(await page.textContent('#space-note')), on);
+  // a word of two texts: what one text says follows, what takes both is told apart, and the word is drawn as each text uses it
+  await page.fill('#branch', 'two-texts');
+  await page.fill('#text', 'A neuron is a cell. A cell is a part.'); await run('put', 'wrote');
+  await page.fill('#text', 'A cell is a phone. A phone is a device.'); await run('put', 'wrote');
+  await page.fill('#name', 'neuron');
+  const neuron = await press(page, 'ask');
+  check('what one text says follows, and what takes two is told apart', neuron.includes('  follows\n    neuron be part, by way of cell\n  across texts, if the name in brackets means the same in both\n    neuron be phone, by way of [cell]\n'), neuron);
+  await page.click('#draw-branch'); await drawn();
+  await page.evaluate(() => [...document.querySelectorAll('#nest circle.sph')].find(c => /^cell in [0-9a-f]{12}:0 \(/.test(c.textContent))?.dispatchEvent(new MouseEvent('click')));
+  check('a word is drawn as a text uses it, and leads on to the space of the word', await page.textContent('#space-pick button').catch(() => '') === 'Draw the space of cell', await page.textContent('#space-pick'));
+  await page.fill('#branch', 'page-test');
   const sample = await (await fetch(url.replace(/index\.html.*$/, 'fineweb/rows.json'))).text();
   if (sample.length > 100) await run('fw-rows', 'wrote'); else console.log('skip FineWeb-Edu: no sample in this site');
   check('no error on the page', errors.length === 0, errors.join('; '));
@@ -140,7 +151,7 @@ try {
   page.on('request', r => fetched.push(new URL(r.url()).pathname.replace(/^.*\//, '')));
   const t0 = Date.now();
   await page.reload();
-  await page.waitForFunction(() => /^7\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
+  await page.waitForFunction(() => /^8\./.test(document.getElementById('version').textContent), null, { timeout: 60000 }).catch(() => {});
   console.log('measured: reloaded with a saved branch, the version shown in ' + ((Date.now() - t0) / 1000).toFixed(1) + ' s');
   await page.waitForFunction(() => document.getElementById('selfcheck').textContent !== '', null, { timeout: 60000 }).catch(() => {});
   const listed = await page.evaluate(() => [...document.querySelectorAll('#branches option')].map(o => o.value));

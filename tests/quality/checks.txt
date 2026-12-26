@@ -1,5 +1,6 @@
 # The constructed checks of the quality gate (tests/quality/README.md): short texts, each put into a store of its own, and
 # commands run on it. Each must pass on every release.
+#   &                in the text: another text begins, both the rows of one file
 #   $ COMMAND ARGS   a command of the meaning executable on the text's store (an "_" in a word is a space: ask Marie_Curie)
 #   + TEXT           TEXT is in the command's output (^TEXT: a line of it starts with TEXT)
 #   - TEXT           TEXT is not
@@ -662,7 +663,89 @@ $ ask rose
 - Winter
 - Holidays
 
+# ---- derived: what a text says of a word holds of that text's use of it
+== a-word-of-two-texts
+A neuron is a cell. A cell sends signals.
+&
+A cell is a phone. A phone is a device.
+$ ask neuron
++ is         cell
+- follows
++ across texts, if the name in brackets means the same in both
++ neuron be phone, by way of [cell]
++ neuron be device, by way of [cell], phone
+
+== one-text-says-every-step
+A sheepdog is a dog. A dog is a pet. A pet is an animal.
+&
+A dog is a machine. Machines need oil.
+$ ask sheepdog
++ follows
++ sheepdog be pet, by way of dog
++ sheepdog be animal, by way of dog, pet
++ sheepdog be machine, by way of [dog]
+- sheepdog be machine, by way of dog
+
+== more-than-one-word-to-mean-the-same
+A poodle is a dog.
+&
+A dog is a mammal.
+&
+A mammal is an animal.
+$ ask poodle
++ poodle be mammal, by way of [dog]
++ ... 1 more, if several names do
+- animal
+
+== what-a-name-says-holds-in-any-text
+The house has a smoke detector.
+&
+A smoke detector is a product. A detector is a device.
+$ ask smoke_detector
++ is         product, detector
++ smoke detector be device, by way of detector
+
+== find-across-texts
+Bacteria cause cholera.
+&
+Cholera is a disease. Viruses cause measles. Measles are a disease.
+$ find ? causes disease
++ virus cause measle
++ measle be disease
++ across texts, if the name in brackets means the same in both
++ [cholera] be disease
+
+== impact-goes-up-by-one-text
+A poodle is a dog. Poodles eat meat.
+&
+A dog is a mammal. A whale is a mammal.
+$ impact mammal
++ 0	dog	lies in mammal
++ 0	whale	lies in mammal
+- 0	poodle
+
 # ---- findings
+== denied-in-one-text-and-follows-in-another
+Whales are mammals. Mammals are animals.
+&
+Whales are not animals.
+$ findings
++ denied, yet follows	whale not be animal
+
+== what-takes-two-texts-is-no-finding
+Whales are mammals. Whales are not animals.
+&
+Mammals are animals.
+$ findings
+- whale
+
+== a-cycle-of-two-texts-is-none
+A cat is a feline.
+&
+A feline is a cat.
+$ findings
+- cycle
+
 == figures-differ
 Isaac Newton was born in 1642. Isaac Newton was born in 1643.
 $ findings
