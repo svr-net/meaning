@@ -75,12 +75,20 @@ try {
     check(button, out.includes(part), out.slice(0, 400));
     return out;
   };
+  // the page opens with a question to the example answered; a kind of question shows what it takes, and no more
+  check('a first answer is there', (await page.textContent('#out')).includes('Marie Curie be born in Warsaw') && await page.inputValue('#branch') === 'example', await page.textContent('#out'));
+  const takes = {};
+  for (const kind of ['ask', 'path', 'impact', 'findings', 'find']) { await page.click('#' + kind); takes[kind] = await page.evaluate(() => ['name', 'kind', 'name2'].filter(id => document.getElementById(id).offsetParent).join(' ')); }
+  check('each kind of question shows what it takes', JSON.stringify(takes) === JSON.stringify({ ask: 'name', path: 'name name2', impact: 'name', findings: '', find: 'name kind name2' }), JSON.stringify(takes));
+  await page.waitForFunction(() => document.getElementById('status').textContent === '', null, { timeout: 60000 });
   await page.fill('#branch', 'page-test');
+  await page.fill('#name2', 'Warsaw');
   await run('put', 'wrote');
   await run('find', 'Marie Curie be born in Warsaw');   // the fields as the page fills them in
   const cpuAsk = await run('ask', 'Marie Curie be born in Warsaw');
+  await page.click('#find');
   await page.fill('#name', '?'); await page.fill('#name2', 'Warsaw');
-  await run('find', 'Marie Curie be born in Warsaw');
+  await run('go', 'Marie Curie be born in Warsaw');
   await page.fill('#name', 'Marie Curie'); await page.fill('#name2', 'Europe');
   await run('path', 'Poland be located in Europe');
   await run('findings', 'denied, yet follows');
@@ -152,6 +160,7 @@ try {
   await phone.waitForFunction(() => document.querySelectorAll('#nest circle.sph').length > 0 && document.getElementById('status').textContent === '', null, { timeout: 120000 }).catch(() => {});
   const seen = id => phone.evaluate(i => { const r = document.getElementById(i).getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; }, id);
   const still = () => phone.waitForFunction(() => document.getElementById('status').textContent === '', null, { timeout: 60000 });
+  await phone.fill('#branch', 'main');
   await phone.tap('#draw-branch'); await still();
   const empty = await phone.textContent('#space-note');
   check('phone: a branch with nothing in it is told beside the button', /^Branch main has nothing in it yet/.test(empty) && await seen('space-note'), empty);
@@ -169,6 +178,14 @@ try {
         JSON.stringify([small, large]) + ' ' + await phone.textContent('#space-pick'));
   await phone.tap('#space-pick button:last-child');
   check('phone: and the whole picture is one tap away', Math.abs((await dog()).w - small.w) < 1, JSON.stringify(await dog()));
+  // the menu is the same on the three pages, each marked on its own, and leads to parts that are there
+  const menus = [];
+  for (const at of ['index', 'tandem', 'codemap']) {
+    const text = await (await fetch(url.replace(/index\.html.*$/, at + '.html'))).text(), nav = /<nav class="toc".*?<\/nav>/s.exec(text)[0];
+    menus.push([nav.replace(/ aria-current="page"/, '').replace(/index\.html#/g, '#'), (nav.match(/href="[^"]*" aria-current="page"/) || ['none'])[0]].join(' marks '));
+  }
+  check('one menu on every page', new Set(menus.map(m => m.split(' marks ')[0])).size === 1 && menus[0].endsWith('href="#try" aria-current="page"') === false && menus[1].endsWith('href="tandem.html" aria-current="page"') && menus[2].endsWith('href="codemap.html" aria-current="page"'), menus.join('\n'));
+  check('and its parts are on the page', await phone.evaluate(() => [...document.querySelectorAll('nav.toc a[href^="#"]')].length === 3 && [...document.querySelectorAll('nav.toc a[href^="#"]')].every(a => document.getElementById(a.hash.slice(1)))), '');
   check('phone: the page is no wider than the screen', await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '');
   check('phone: no error on the page', phoneErrors.length === 0, phoneErrors.join('; '));
   await phone.close();

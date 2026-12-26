@@ -48,6 +48,9 @@
 - "Can we make conforma more compact now that we know more about space it operates and fused kernels required. As well make pages more
   compact." (settled as: in Conforma, a compiled program is linked with the parts of the runtime it uses and a space takes less
   memory, with the same answers and files; the pages say the same in fewer words, "Try it" first, details left to the README)
+- "consolidate the menu / tabs better and use page spaces more intuitive / inteligent" (settled as: the three pages have one menu of
+  five entries; "Try it" is a workbench, the text and what is in the branch at the left, the question and its answer at the right, a kind
+  of question showing only what it takes; it opens with a question to the example answered)
 
 The specification these add up to, as confirmed with the owner:
 

@@ -20,15 +20,16 @@ a{color:var(--sky)}a:focus-visible,button:focus-visible,input:focus-visible,sele
 code,.mono{font-family:var(--mono);font-size:13.5px}code{overflow-wrap:anywhere;color:var(--gold)}
 pre{overflow-x:auto;margin:8px 0 12px;padding:10px 14px;background:var(--deep);border-left:2px solid var(--line);font:12.5px/1.5 var(--mono);color:var(--soft);max-height:34em}
 pre b{color:var(--ink);font-weight:400}pre i{color:var(--sky);font-style:normal}pre u{color:var(--pink);text-decoration:none}pre em{color:var(--gold);font-style:normal}
-/* header */
-header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--deep) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-header.top .bar{max-width:1240px;margin:0 auto;padding:8px max(5vw,16px);display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
-.brand{font-weight:600;font-size:18px;color:var(--ink);text-decoration:none;display:flex;gap:8px;align-items:center}
-.ver{font:12px var(--mono);color:var(--soft);border:1px solid var(--line);border-radius:99px;padding:1px 8px;text-decoration:none}
+/* the menu: the same on every page */
+header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--deep) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+header.top .bar{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:0 14px;flex-wrap:wrap}
+.brand{font-weight:600;font-size:18px;color:var(--ink);text-decoration:none;display:flex;gap:8px;align-items:center;padding:8px 0}
+nav.toc{display:flex;gap:4px 22px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;font-size:14.5px;flex:1 1 440px;justify-content:flex-end}
+nav.toc::-webkit-scrollbar{display:none}nav.toc a{flex:none;text-decoration:none;color:var(--soft);padding:10px 0 8px;border-bottom:2px solid transparent}nav.toc a:hover{color:var(--sky)}
+nav.toc a[aria-current]{color:var(--ink);border-bottom-color:#ff5c8a}
+@media(max-width:760px){nav.toc{flex-basis:100%;justify-content:flex-start}nav.toc a{padding-top:4px}}
+.ver{font:12px var(--mono);color:var(--soft);border:1px solid var(--line);border-radius:99px;padding:1px 8px}
 #status{font-size:13px;color:var(--gold);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46ch}#status:empty{display:none}
-nav.toc{display:flex;gap:4px 16px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;font-size:14px;flex:1 1 300px;justify-content:flex-end}
-nav.toc::-webkit-scrollbar{display:none}nav.toc a{flex:none;text-decoration:none;color:var(--soft)}nav.toc a:hover{color:var(--sky)}
-@media(max-width:900px){nav.toc{flex-basis:100%;justify-content:flex-start}}
 /* blocks */
 figure{margin:0}figcaption{color:var(--soft);font-size:14px;margin-top:6px;max-width:74ch}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:28px 44px}
@@ -46,10 +47,28 @@ input,textarea,select{font:inherit;font-size:15px;color:var(--ink);background:va
 textarea{height:10.5em;margin-top:8px;resize:vertical;font-family:var(--mono);font-size:13.5px}
 button,.btn{font:inherit;font-size:14.5px;font-weight:600;padding:7px 14px;margin:6px 6px 6px 0;border-radius:6px;border:1px solid var(--sky);background:transparent;color:var(--sky);cursor:pointer;text-decoration:none;display:inline-block}
 button:hover:not(:disabled),.btn:hover{background:var(--sky);color:var(--bg)}button:disabled{opacity:.45;cursor:default}
-#examples span{font-size:13.5px;color:var(--soft)}
+@media(min-width:900px){.head{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:0 44px;align-items:center}.head>*{margin-bottom:0}}
+/* the workbench: what is read at the left, what is asked and answered at the right */
+.bench{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-rows:auto 1fr;grid-template-areas:"text ask" "held ask";gap:18px 44px}
+.bench>.text{grid-area:text}.bench>.held{grid-area:held}.bench>.question{grid-area:ask;display:flex;flex-direction:column}
+@media(max-width:899px){.bench{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-template-areas:"text" "ask" "held"}}
+.bench h2{margin-bottom:6px}.bench label{font-size:13.5px;color:var(--soft)}.bench .sub{font-size:14px;margin:0 0 4px}
+.kinds{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:8px}
+.kinds button{border:0;border-bottom:3px solid transparent;border-radius:0;margin:0 18px -1px 0;padding:5px 0;color:var(--soft);font-size:16px}
+.kinds button:hover:not(:disabled){background:none;color:var(--ink)}.kinds button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--sky)}
+form.row{align-items:end}form.row label{flex-basis:130px}form.row button{margin:0}.bench label.btn{color:var(--sky)}.bench label.btn:hover{color:var(--bg)}
+.few button,.few .btn{font-size:13.5px;font-weight:400;padding:4px 10px;margin:4px 5px 0 0;border-color:var(--line);border-radius:99px}
+.few span{font-size:13.5px;color:var(--soft);margin-right:4px}
+button.main{background:var(--sky);color:var(--bg)}button.main:hover:not(:disabled){background:var(--ink);border-color:var(--ink)}
+#out{flex:1 1 13em;min-height:13em;max-height:27em;margin-bottom:0;color:var(--ink)}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:0 44px}
+.three p,.two p{font-size:15px}
+.records{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:0 44px;margin:0;font-size:14.5px}
+.records>div{border-top:1px solid var(--line);padding:5px 0;display:grid;grid-template-columns:auto 1fr;gap:12px}.records dd{margin:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:0 44px}
 .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}.row label{flex:1 1 180px;font-size:13.5px;color:var(--soft)}.row label input,.row label select{margin-top:3px}
 details{margin:10px 0}summary{cursor:pointer;color:var(--sky)}
-.out{margin-top:10px}.out:empty{display:none}
+.out{margin-top:10px}
 .tag{display:inline-block;font:12px var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:4px;color:var(--soft)}
 .tag.may{color:var(--gold);border-color:var(--gold)}.tag.not{color:var(--pink);border-color:var(--pink)}.tag.der{color:var(--green);border-color:var(--green)}
 footer{color:var(--soft);font-size:14px}
@@ -69,38 +88,38 @@ svg.space .lane{stroke:var(--line);stroke-dasharray:2 4}svg.space .node{cursor:p
 .steps b{font-weight:600}.steps p{margin:2px 0 0;font-size:14.5px}
 </style></head>
 <body>
-<header class="top"><div class="bar"><a class="brand" href="#">Meaning <span class="ver" id="version">loading</span></a><span id="status"></span>
-<nav class="toc"><a href="#try">Try it</a><a href="#space">The space</a><a href="#how">How it works</a><a href="#file">The file</a><a href="#measured">Measured</a><a href="tandem.html">In tandem</a><a href="codemap.html">Code map</a></nav></div></header>
+<header class="top"><div class="bar"><a class="brand" href="index.html">Meaning <span class="ver" id="version">loading</span></a><span id="status"></span>
+<nav class="toc" aria-label="Pages"><a href="#try">Try it</a><a href="#how">How it works</a><a href="#measured">Measured</a><a href="tandem.html">With Conforma</a><a href="codemap.html">Code map</a></nav></div></header>
 
-<section class="band"><div class="in">
+<section class="band"><div class="in head">
 <h1>Text in, its meaning out</h1>
-<p class="lede">Meaning reads text and keeps what it states: the names of things and the facts between them, each with where it was read, and none of the text itself. What follows from the facts is worked out when a question is asked.</p>
-<p class="sub">It is a program in <a href="https://github.com/svr-net/conforma">Conforma</a>, and this page runs it as WebAssembly in your browser: nothing leaves it. <a href="tandem.html">Meaning and Conforma in tandem</a> follows a sentence and a question through both.</p>
+<p class="lede">Meaning reads text and keeps what it states: the names of things and the facts between them, each with where it was read, and none of the text itself. What follows from the facts is worked out when a question is asked. This page runs it, a program in <a href="https://svr-net.github.io/conforma/">Conforma</a>, in your browser: nothing leaves it.</p>
 </div></section>
 
-<section class="band b2" id="try"><div class="in">
-<h2>Try it</h2>
-<p class="sub">Your branches stay in this browser between visits: the program files and the grammar that read them, never the text.</p>
-<div class="row"><label>Branch<input id="branch" value="main"></label><label>Branches<select id="branches"></select></label></div>
+<section class="band b2" id="try"><div class="in bench">
+<div class="text"><h2>Text</h2>
+<label>Branch, a name of your own for what goes together<input id="branch" value="main" list="branches" autocomplete="off"></label><datalist id="branches"></datalist>
 <textarea id="text" aria-label="Text to put">Paris is the capital of France. France is located in Europe. Marie Curie was born in Warsaw in 1867. Warsaw is located in Poland. Poland is located in Europe.
 A poodle is a dog. A dog is a mammal. A mammal is an animal. Dogs are pets. A whale is a mammal. A whale is not an animal.
 The population of Paris is 2,100,000. The population of Paris is 2,165,000.
 Norway produces oil. Bolivia is a producer of lithium. The production of wheat by farmers grew. Lead is toxic to children. The toxicity of mercury is well known.</textarea>
-<div><button id="put">Put the text</button><label class="btn">Put a file<input id="file-in" type="file" hidden></label>
-<button id="fw-rows">Put FineWeb-Edu (20 documents)</button><button id="fw-large">Put FineWeb-Edu (8 long documents)</button></div>
-<div id="examples"><span>Questions to the example text, in the branch "example":</span> <button data-press="find" data-name="Marie Curie" data-kind="is born in" data-name2="?">Where was Marie Curie born?</button><button data-press="path" data-name="Marie Curie" data-name2="Europe">What joins Marie Curie and Europe?</button><button data-press="find" data-name="?" data-kind="is toxic">What is toxic?</button><button data-press="find" data-name="?" data-kind="produces" data-name2="?">Who produces what?</button><button data-press="ask" data-name="producer">What is a producer?</button><button data-press="path" data-name="poodle" data-name2="animal">Is a poodle an animal?</button></div>
-<div class="row"><label>Name<input id="name" value="Marie Curie"></label><label>What it does (find)<input id="kind" value="is born in"></label><label>Second name, figure or years<input id="name2" value="Warsaw"></label></div>
-<div><button id="ask">Ask</button><button id="find">Find</button><button id="path">Path</button><button id="impact">Impact</button><button id="findings">Findings</button>
-<button id="facts">Facts</button><button id="entities">Entities</button><button id="sources">Sources</button><button id="info">Info</button><button id="verify">Verify</button>
-<button id="export">Export the program</button><label class="btn">Import a program<input id="import-in" type="file" hidden></label></div>
-<pre id="out" class="out" aria-live="polite"></pre>
+<div><button id="put" class="main">Put the text</button><label class="btn">Put a file<input id="file-in" type="file" hidden></label></div>
+<div class="few"><span>Or web text, FineWeb-Edu:</span> <button id="fw-rows">20 documents</button><button id="fw-large">8 long documents</button></div></div>
+<div class="question"><h2>Question</h2>
+<div class="kinds" role="group" aria-label="Kind of question"><button id="ask">Ask</button><button id="find">Find</button><button id="path">Path</button><button id="impact">Impact</button><button id="findings">Findings</button></div>
+<p class="sub" id="asks"></p>
+<form class="row" id="fields"><label>Name<input id="name" value="Marie Curie"></label><label>What it does<input id="kind" value="is born in"></label><label>Second name or years<input id="name2" value="Warsaw"></label><button id="go" class="main">Answer</button></form>
+<div class="few" id="examples"><span>To the example text:</span> <button data-press="find" data-name="Marie Curie" data-kind="is born in" data-name2="?">Where was Marie Curie born?</button><button data-press="path" data-name="Marie Curie" data-name2="Europe">What joins Marie Curie and Europe?</button><button data-press="find" data-name="?" data-kind="is toxic">What is toxic?</button><button data-press="find" data-name="?" data-kind="produces" data-name2="?">Who produces what?</button><button data-press="ask" data-name="producer">What is a producer?</button><button data-press="path" data-name="poodle" data-name2="animal">Is a poodle an animal?</button></div>
+<pre id="out" class="out" aria-live="polite"></pre></div>
+<div class="held"><h2>In the branch</h2>
+<div class="few"><button id="facts">Facts</button><button id="entities">Names</button><button id="sources">Sources</button><button id="info">Info</button><button id="verify">Verify</button><button id="export">Export the program</button><label class="btn">Import a program<input id="import-in" type="file" hidden></label></div>
+<p class="sub" style="margin-top:8px">Branches stay in this browser between visits: the program files and the grammar that read them, never the text.</p></div>
 </div></section>
 
 <section class="band" id="space"><div class="in">
 <h2>The space, drawn</h2>
-<p>Every question is asked of a Conforma space on the 15-sphere, in 16 dimensions. A name that holds something is a sphere inside the spheres of what holds it, a name with two holders lies where they cross, and what is said has a world of its own.</p>
-<p class="sub">Tap a sphere: pink is what holds it, green what it holds, gold what it crosses. A dot is a name that holds nothing; a dashed line goes to a holder a sphere is not drawn in. Which sphere lies in which, and every link, is read from the space; where a sphere stands on the page is a layout. A large branch shows the spheres that lie inside the most others.</p>
-<div><button id="draw-example">Draw the example</button><button id="draw-name">Draw the space of the name above</button><button id="draw-branch">Draw the whole branch above</button></div>
+<div class="two"><p>Every question is asked of a Conforma space on the 15-sphere, in 16 dimensions. A name that holds something is a sphere inside the spheres of what holds it, a name with two holders lies where they cross, and what is said has a world of its own.</p><p class="sub">Tap a sphere: pink is what holds it, green what it holds, gold what it crosses. A dot is a name that holds nothing; a dashed line goes to a holder a sphere is not drawn in. Which sphere lies in which, and every link, is read from the space; where a sphere stands on the page is a layout. A large branch shows the spheres that lie inside the most others.</p></div>
+<div class="few"><span>Draw</span> <button id="draw-example">the example</button><button id="draw-name">the name asked for</button><button id="draw-branch">the whole branch</button></div>
 <p id="space-note" class="live" aria-live="polite">Loading the engine...</p>
 <div class="cols"><figure><svg id="nest" class="space" viewBox="0 0 1000 800" role="img" aria-label="Spheres inside spheres"></svg><figcaption id="space-pick" aria-live="polite">Spheres inside spheres, by the links Conforma's space keeps.</figcaption></figure>
 <figure><svg id="graph" class="space" viewBox="0 0 1000 800" role="img" aria-label="The search graph by layer"></svg><figcaption>The search graph over the spheres, a band for each layer, the top layer first.</figcaption></figure></div>
@@ -116,44 +135,41 @@ Norway produces oil. Bolivia is a producer of lithium. The production of wheat b
 <div><b>Ask</b><p>The first question puts the whole program in the space, where it stays. Names, kinds of link, suffixes, figures and dates are its entries, and every fact is an edge, found from any side. A program of more than 524,288 facts is asked part by part, with the same answers.</p></div>
 <div><b>Math</b><p>Vectors, distances and fits are Conforma's fused kernels, run by the backend the host picks: this page takes <code>?math=gpu</code>, <code>shared</code> or <code>qpu</code>, the executable <code>CONFORMA_MATH</code>. The foot of the page names the level that ran.</p></div>
 </div>
-<h3>What follows</h3>
-<p>"A poodle is a dog", "dogs are pets" and "a dog is a mammal" give that a poodle is a pet and a mammal, with the names it follows by way of. What is stated of a whole kind places a name in another ("Rex, a poodle", "crops such as barley"), and so does its own name (a "smoke detector" is a detector); what is said of one thing or a few does not.</p>
-<h3>One thing said in many ways</h3>
-<p>"Bacteria cause cholera" and "cholera is caused by bacteria" say one thing: <code>ask</code> gives them on one line, and <code>findings</code> sets "cholera is not caused by bacteria" against them. All that one stem says lies in one sphere, nouns made of it too: <code>find ? is toxic</code> finds "lead is toxic to children" and "the toxicity of mercury", told apart by how the noun is made (<code>toxicity = toxic + -ity</code>). Nothing follows from a suffix.</p>
-<h3>Questions</h3>
-<p><code>ask</code> gives what is said of a name and what follows; <code>find</code> the facts between two ends, any of them left open with "?" (<code>find ? "is born in" 1800..1900</code>); <code>path</code> what joins two names; <code>impact</code> what a thing reaches; <code>findings</code> what contradicts.</p>
-</div></section>
-
-<section class="band" id="file"><div class="in">
-<h2>The file</h2>
+<div class="three">
+<div><h3>What follows</h3>
+<p>"A poodle is a dog", "dogs are pets" and "a dog is a mammal" give that a poodle is a pet and a mammal, with the names it follows by way of. What is stated of a whole kind places a name in another ("Rex, a poodle", "crops such as barley"), and so does its own name (a "smoke detector" is a detector); what is said of one thing or a few does not.</p></div>
+<div><h3>One thing said in many ways</h3>
+<p>"Bacteria cause cholera" and "cholera is caused by bacteria" say one thing: <code>ask</code> gives them on one line, and <code>findings</code> sets "cholera is not caused by bacteria" against them. All that one stem says lies in one sphere, nouns made of it too: <code>find ? is toxic</code> finds "lead is toxic to children" and "the toxicity of mercury", told apart by how the noun is made (<code>toxicity = toxic + -ity</code>). Nothing follows from a suffix.</p></div>
+<div id="file"><h3>The file</h3>
 <p>The store holds one <code>&lt;branch&gt;.meaning</code> per branch and each grammar that read a source, once, as <code>&lt;SHA-256&gt;.grammar</code>, so that the source can be read again the same way. A program file holds names and kinds of fact, never the text. It is written beside the old one and renamed over it, and each version names the digest of the one before.</p>
-<div class="tw"><table><thead><tr><th>Record</th><th>Holds</th></tr></thead><tbody>
-<tr><td><code>CFMEANING</code></td><td>the magic word and the format's number (5; format 4 is still read)</td></tr>
-<tr><td><code>H</code></td><td>the counts, the bytes read, the facts read and let go, the previous version's digest</td></tr>
-<tr><td><code>S</code></td><td>each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it</td></tr>
-<tr><td><code>N</code></td><td>the names in byte order, front-coded, each a kind or an individual</td></tr>
-<tr><td><code>R</code></td><td>the kinds of fact, each once: the grammar's path and words</td></tr>
-<tr><td><code>F</code></td><td>the facts as columns: kinds, subjects and objects, flags, source and offset, values and dates</td></tr>
-<tr><td><code>E</code>, <code>K</code></td><td>the SHA-256 of every byte before it; in a signed version, the Ed25519 key and signature</td></tr>
-</tbody></table></div>
-<p class="sub">Each record has a CRC-32, and the columns are compressed with DEFLATE. A file that fails a check is refused whole.</p>
+<p class="sub">Each record has a CRC-32, and the columns are compressed with DEFLATE. A file that fails a check is refused whole.</p></div>
+</div>
+<h3>What the file holds, record by record</h3>
+<dl class="records"><div><dt><code>CFMEANING</code></dt><dd>the magic word and the format's number (5; format 4 is still read)</dd></div><div><dt><code>H</code></dt><dd>the counts, the bytes read, the facts read and let go, the previous version's digest</dd></div><div><dt><code>S</code></dt><dd>each source: the SHA-1 of its text, its length, the SHA-256 of the grammar that read it</dd></div><div><dt><code>N</code></dt><dd>the names in byte order, front-coded, each a kind or an individual</dd></div><div><dt><code>R</code></dt><dd>the kinds of fact, each once: the grammar's path and words</dd></div><div><dt><code>F</code></dt><dd>the facts as columns: kinds, subjects and objects, flags, source and offset, values and dates</dd></div><div><dt><code>E</code>, <code>K</code></dt><dd>the SHA-256 of every byte before it; in a signed version, the Ed25519 key and signature</dd></div></dl>
 </div></section>
 
-<section class="band b2" id="measured"><div class="in">
+<section class="band" id="measured"><div class="in">
 <h2>Measured</h2>
+<div class="two">
+<div><h3>Time, memory and size</h3>
 <p>Release 7.5.0, the native build on 4 processors, one run each, on FineWeb-Edu (sample-10BT from its first document).</p>
-<div class="tw"><table><thead><tr><th>Text bytes</th><th class="n">Program bytes</th><th class="n">Of the text</th><th class="n">Facts</th><th class="n">Names</th><th class="n">Time</th><th class="n">Peak memory</th></tr></thead><tbody>
-<tr><td>2,021,245</td><td class="n">589,523</td><td class="n">1/3.4</td><td class="n">51,839</td><td class="n">28,908</td><td class="n">19.2 s</td><td class="n">585 MiB</td></tr>
-<tr><td>10,700,241</td><td class="n">2,926,518</td><td class="n">1/3.7</td><td class="n">275,456</td><td class="n">123,125</td><td class="n">94.8 s</td><td class="n">739 MiB</td></tr>
+<div class="tw"><table><thead><tr><th>Text</th><th class="n">2,021,245 bytes</th><th class="n">10,700,241 bytes</th></tr></thead><tbody>
+<tr><td>Read and written in</td><td class="n">19.2 s</td><td class="n">94.8 s</td></tr>
+<tr><td>Peak memory</td><td class="n">585 MiB</td><td class="n">739 MiB</td></tr>
+<tr><td>Program file</td><td class="n">589,523 bytes</td><td class="n">2,926,518 bytes</td></tr>
+<tr><td>Of the text</td><td class="n">1/3.4</td><td class="n">1/3.7</td></tr>
+<tr><td>Facts</td><td class="n">51,839</td><td class="n">275,456</td></tr>
+<tr><td>Names</td><td class="n">28,908</td><td class="n">123,125</td></tr>
 </tbody></table></div>
-<p class="sub">At these rates 50 GB would take four and a half to six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.5 to 6.2 s, holds it in 368 to 377 MiB (7.4.0: 471 to 490), and answers in 0.2 to 25 ms, the first <code>findings</code> in 0.5 to 0.7 s; a command that answers one question takes 0.6 to 1.1 s. The executable is 4.2 MB (8.2). This page's engine runs on one thread: it read 1,000,000 bytes in 31 to 40 s, and holds at most 1,048,576 facts.</p>
-<h3>Quality</h3>
+<p class="sub">At these rates 50 GB would take four and a half to six days; it has not been run. <code>meaning serve</code> puts the 10.7 MB program in the space in 5.5 to 6.2 s, holds it in 368 to 377 MiB (7.4.0: 471 to 490), and answers in 0.2 to 25 ms, the first <code>findings</code> in 0.5 to 0.7 s; a command that answers one question takes 0.6 to 1.1 s. The executable is 4.2 MB (8.2). This page's engine runs on one thread: it read 1,000,000 bytes in 31 to 40 s, and holds at most 1,048,576 facts.</p></div>
+<div><h3>Quality</h3>
 <p>Every release passes a gate: two sets of FineWeb-Edu sentences annotated with the facts they state, and 113 checks of what must and must not follow.</p>
 <div class="tw"><table><thead><tr><th>Set</th><th class="n">Sentences</th><th class="n">Precision</th><th class="n">Recall</th></tr></thead><tbody>
 <tr><td>Held out: drawn at random, never used to make a fix</td><td class="n">150</td><td class="n">63.8% (335 of 525)</td><td class="n">70.2% (106 of 151)</td></tr>
 <tr><td>Development: its gold lists only some of the facts</td><td class="n">580</td><td class="n">47.8% (1,101 of 2,301)</td><td class="n">82.3% (455 of 553)</td></tr>
 </tbody></table></div>
-<p class="sub">So of ordinary sentences seven in ten facts are found, and more than one fact read in three is wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is mostly wrong on web text, where one word means many things: 5 of 24 with one statement on the way, 3 of 24 with two. So it is given apart, each with its way.</p>
+<p class="sub">So of ordinary sentences seven in ten facts are found, and more than one fact read in three is wrong. Of what <b>Ask</b> gives as what a thing is, 40 of 45 answers drawn at random were right (6.9.0). What follows in turn is mostly wrong on web text, where one word means many things: 5 of 24 with one statement on the way, 3 of 24 with two. So it is given apart, each with its way.</p></div>
+</div>
 </div></section>
 
 <footer class="band b2" style="padding-block:14px"><div class="in">Meaning <span id="version-foot"></span> <span id="build"></span> · <a href="https://github.com/svr-net/meaning">source</a> <output id="selfcheck" hidden></output></div></footer>
@@ -183,10 +199,8 @@ $('version-foot').textContent = v.replace('meaning ', '');
 if (BUILD_ID !== 'dev') $('build').textContent = '· commit ' + BUILD_ID.slice(0, 7);
 const branch = () => $('branch').value.trim() || 'main';
 async function listBranches() {
-  const bs = await meaning.branches(), sel = $('branches');
-  sel.replaceChildren(...bs.map(b => Object.assign(document.createElement('option'), { value: b, textContent: b, selected: b === branch() })));
+  $('branches').replaceChildren(...(await meaning.branches()).map(b => Object.assign(document.createElement('option'), { value: b })));
 }
-$('branches').onchange = () => { $('branch').value = $('branches').value; };
 await listBranches();
 $('status').textContent = '';
 
@@ -206,17 +220,30 @@ for (const [id, file] of [['fw-rows', 'rows.json'], ['fw-large', 'large.json']])
     await listBranches();
   });
 }
-const answer = (id, fn) => { $(id).onclick = () => busy(id, async () => show(await fn(), id)); };
-answer('ask', () => meaning.ask(branch(), $('name').value.trim()));
-answer('path', () => meaning.path(branch(), $('name').value.trim(), $('name2').value.trim()));
-answer('impact', () => meaning.impact(branch(), $('name').value.trim()));
-answer('find', () => meaning.find(branch(), $('name').value.trim(), $('kind').value.trim(), $('name2').value.trim()));
-answer('findings', async () => (await meaning.findings(branch())) || 'no findings');
-answer('facts', () => meaning.facts(branch()));
-answer('entities', () => meaning.entities(branch()));
-answer('sources', () => meaning.sources(branch()));
-answer('info', () => meaning.info(branch()));
-answer('verify', () => meaning.verify(branch()));
+// The kinds of question: what each takes, what it says, and how it is asked. One is chosen at a time, and asked at once.
+const field = id => $(id).value.trim();
+const KINDS = {
+  ask: { takes: ['name'], says: 'What is said of a name, and what follows from it.', put: () => meaning.ask(branch(), field('name')) },
+  find: { takes: ['name', 'kind', 'name2'], says: 'The facts between two ends. "?" leaves an end open, 1800..1900 is a span of years.', put: () => meaning.find(branch(), field('name'), field('kind'), field('name2')) },
+  path: { takes: ['name', 'name2'], says: 'What joins two names.', put: () => meaning.path(branch(), field('name'), field('name2')) },
+  impact: { takes: ['name'], says: 'What a thing reaches, step by step.', put: () => meaning.impact(branch(), field('name')) },
+  findings: { takes: [], says: 'What the branch says that does not go together.', put: async () => (await meaning.findings(branch())) || 'no findings' },
+};
+let kind = 'find';
+const choose = k => {
+  kind = k;
+  for (const id in KINDS) $(id).setAttribute('aria-pressed', id === k);
+  $('asks').textContent = KINDS[k].says;
+  for (const id of ['name', 'kind', 'name2']) $(id).parentNode.hidden = !KINDS[k].takes.includes(id);
+};
+const answer = (id, fn) => busy(id, async () => show(await fn(), id));
+// a field that a question cannot do without, and that is empty, is where to go on
+const question = () => { const empty = KINDS[kind].takes.find(id => !field(id)); if (empty && kind !== 'find') $(empty).focus(); else return answer(kind, KINDS[kind].put); };
+for (const id in KINDS) $(id).onclick = () => { choose(id); return question(); };
+$('fields').onsubmit = e => { e.preventDefault(); question(); };
+choose(kind);
+for (const [id, fn] of Object.entries({ facts: () => meaning.facts(branch()), entities: () => meaning.entities(branch()), sources: () => meaning.sources(branch()),
+  info: () => meaning.info(branch()), verify: () => meaning.verify(branch()) })) $(id).onclick = () => answer(id, fn);
 // a question to the example text, in a branch of its own, put once a visit: its fields filled in, and pressed
 let examplePut = false;
 for (const b of document.querySelectorAll('#examples button')) b.onclick = async () => {
@@ -224,7 +251,7 @@ for (const b of document.querySelectorAll('#examples button')) b.onclick = async
   $('branch').value = 'example';
   await listBranches();
   for (const f of ['name', 'kind', 'name2']) $(f).value = b.dataset[f] || '';
-  if (examplePut) $(b.dataset.press).click();
+  if (examplePut) { choose(b.dataset.press); await question(); }
 };
 $('export').onclick = () => busy('export', async () => {
   const bytes = await meaning.exportProgram(branch());
@@ -496,15 +523,29 @@ $('draw-example').onclick = () => told('Drawing the example...', drawExample);
 $('draw-name').onclick = () => drawing(branch(), $('name').value.trim());
 $('draw-branch').onclick = () => drawing(branch());
 for (const b of buttons) b.disabled = false;
+let begun = false, checked = 'failed';
+for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { begun = true; }, { once: true });
 
 // The page checks itself once loaded: the example put into a branch of its own, asked, and the answer must hold what follows.
 await busy('checking', async () => {
   await meaning.put('page-check', 'A poodle is a dog. A dog is a mammal.');
   const a = await meaning.ask('page-check', 'poodle');
   await meaning.deleteBranch('page-check');
-  $('selfcheck').textContent = a.includes('poodle be mammal') ? 'ok' : 'failed';
-  await listBranches();
+  checked = a.includes('poodle be mammal') ? 'ok' : 'failed';
 });
+// A question to the example is answered at the start, unless the reader has begun: what the page is for is seen at once, and
+// every other question works from there.
+if (!begun) await document.querySelector('#examples button').onclick();
+$('selfcheck').textContent = checked;
 if (!drawn) await told('Drawing the example...', drawExample);
+// the part of the page that is being read is marked in the menu
+const parts = [...document.querySelectorAll('nav.toc a[href^="#"]')].map(a => [a, $(a.hash.slice(1))]);
+const reading = () => {
+  let now = parts[0][0];
+  for (const [a, part] of parts) if (part.getBoundingClientRect().top < innerHeight / 2) now = a;
+  for (const [a] of parts) a === now ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current');
+};
+addEventListener('scroll', reading, { passive: true });
+reading();
 </script>
 </body></html>

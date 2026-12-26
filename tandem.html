@@ -7,7 +7,14 @@
 --sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.5 var(--sans);overflow-x:clip}
-header{background:var(--deep);border-bottom:1px solid var(--line);padding:8px max(5vw,16px);font-size:14.5px}header a{display:inline-block;padding:4px 18px 4px 0}
+/* the menu: the same on every page */
+header.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--deep) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+header.top .bar{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:0 14px;flex-wrap:wrap}
+.brand{font-weight:600;font-size:18px;color:var(--ink);text-decoration:none;display:flex;gap:8px;align-items:center;padding:8px 0}
+nav.toc{display:flex;gap:4px 22px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;font-size:14.5px;flex:1 1 440px;justify-content:flex-end}
+nav.toc::-webkit-scrollbar{display:none}nav.toc a{flex:none;text-decoration:none;color:var(--soft);padding:10px 0 8px;border-bottom:2px solid transparent}nav.toc a:hover{color:var(--sky)}
+nav.toc a[aria-current]{color:var(--ink);border-bottom-color:#ff5c8a}
+@media(max-width:760px){nav.toc{flex-basis:100%;justify-content:flex-start}nav.toc a{padding-top:4px}}
 section,footer{padding:clamp(18px,2.2vw,30px) max(5vw,16px)}section:nth-of-type(even){background:var(--band)}
 .in{max-width:1240px;margin:0 auto}
 h1{font-weight:300;font-size:clamp(30px,4vw,42px);line-height:1.05;margin:0 0 10px}
@@ -51,7 +58,8 @@ dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 16px;mar
 .not{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px 48px;margin-top:10px}.not p{font-size:15px;margin:0}.not h3{font-size:16px;margin:0 0 2px;color:var(--gold)}
 footer{color:var(--soft);font-size:14px;background:var(--deep)}
 </style></head><body>
-<header><div class="in"><a href="index.html">Meaning</a><a href="codemap.html">Code map</a><a href="https://svr-net.github.io/conforma/">Conforma</a></div></header>
+<header class="top"><div class="bar"><a class="brand" href="index.html">Meaning </a>
+<nav class="toc" aria-label="Pages"><a href="index.html#try">Try it</a><a href="index.html#how">How it works</a><a href="index.html#measured">Measured</a><a href="tandem.html" aria-current="page">With Conforma</a><a href="codemap.html">Code map</a></nav></div></header>
 
 <section><div class="in">
 <h1>Meaning and Conforma in tandem</h1>
