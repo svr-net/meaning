@@ -1479,8 +1479,9 @@ def Sent.takes_time(t: Sent, v: Int) -> Bool {
   return list.any(t.rights[v], fn(l: Int) => t.up[l] == "O" && is_time(lower(t.form(t.s.links[l].right))));
 }
 
-// Whether "it" is the subject of what only says that a clause after it is so, of the weather, of what is needed or of who did something: "it
-// can be seen that", "it is good when", "it is worth noting", "it rains", "it may take effort to win", "what it means to win", "it was the prophet who fought".
+// Whether "it" is the subject of what only says that a clause after it is so, of the weather, of what is needed or of who did
+// something: "it can be seen that", "it is good when", "it is worth noting", "it rains", "it may take effort to win", "what it means
+// to win", "it was the prophet who fought".
 def Sent.is_filler(t: Sent, i: Int) -> Bool {
   for l in t.rights[i] {
     if (t.up[l] != "S") {
@@ -3761,13 +3762,22 @@ def has_pronoun(read: Linkage) -> Bool {
   return list.any(read.words, fn(w: LinkedWord) => pronoun_of(lower(w.form)) != 0);
 }
 
+// Where the last word of a sentence ends. A line that ends in the middle of one ends no paragraph.
+def ends_at(read: Linkage) -> Int {
+  var end = read.start;
+  for w in read.words {
+    end = max(end, w.end);
+  }
+  return end;
+}
+
 // What the pronouns of the sentences of a text (`b`: its bytes) stand for: first what each sentence names, where a pronoun may stand
 // for it, on every thread that is free; then, in their order, what each pronoun stands for.
 def means_of(sentences: List<Linkage>, b: Bytes, names: List<Short>) -> List<Map<Int, List<Who>>> {
   var next: List<Bool> = [];
   var wanted: List<Bool> = [];
   for i in 0 .. len(sentences) {
-    next.append(i > 0 && !list.contains(slice(b, sentences[i - 1].start, sentences[i].start), u8(10)));
+    next.append(i > 0 && !list.contains(slice(b, ends_at(sentences[i - 1]), sentences[i].start), u8(10)));
     wanted.append(has_pronoun(sentences[i]) || (i + 1 < len(sentences) && has_pronoun(sentences[i + 1])));
   }
   var numbers: List<Int> = [];

@@ -248,6 +248,7 @@ Mozart died before finishing the Requiem; one of his students, Franz Xaver Süss
 ~ sketch -- 's -- Mozart
 ~ Franz Xaver Süssmayr -- use -- note | student -- use -- note
 ~ Franz Xaver Süssmayr -- use -- sketch | student -- use -- sketch
+~ student -- 's -- Mozart
 
 == S035 9174030359
 Thus if Stojkovic and colleagues are correct then astronomers might be able to use quasars as standard clocks.
@@ -467,6 +468,8 @@ Onions are a very good source of vitamin C, B6, biotin, chromium, calcium and di
 ~ result -- would apply in -- area
 ~ nesting beach -- be close to -- city | beach -- be close to -- city
 ~ nesting beach -- be close to -- human activity | beach -- be close to -- human activity
+~ sea turtle specie -- be -- nocturnal nester
+~ sea turtle specie -- affect by -- artificial night-light activity
 
 == S068 6064344018
 Misconception: Postnasal drip often produces oral malodour
@@ -796,6 +799,7 @@ To detect a bed bug infestation, try using double sided carpet tape around the e
 ~ edge -- of -- bed
 ~ post -- of -- bed
 ~ carpet tape -- around -- edge
+~ carpet tape -- around -- post
 
 == S124 1238582346
 "Like many such direct actions, it was both practical and improbable.

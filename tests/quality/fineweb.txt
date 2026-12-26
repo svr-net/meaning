@@ -31,6 +31,7 @@ Its function is to reject or discharge offensive-tasting food from the mouth (an
 + mammal member_of animal
 ~ fundamental indicator -- be observed in -- animal
 ~ "gape" -- be observed in -- animal
+~ function -- be to discharge from -- mouth
 
 == P002 58344937
 Iodine deficiency disorders include mental retardation, hypothyroidism, goiter (thyroid enlargement) and other growth and development abnormalities.
@@ -104,6 +105,8 @@ EADIS will use a virtual work environment called the Digital Innovation Studio t
 ~ virtual work environment -- be used to develop in -- application
 ~ virtual work environment -- be used to develop in -- impact
 ~ EADIS -- will use to develop in -- automotive industry
+~ professional designer -- may integrate -- new technology
+~ professional designer -- may integrate into -- future product
 
 == P014 983527343
 Owners cause excessive barking, home alone problems, and even many biting cases, fear, and phobias.
@@ -127,6 +130,7 @@ Edward Laurence Doheny (August 10, 1856 - September 8, 1935) was a Californian o
 == P017 1112302990
 Roses can store water in their roots. That means that they can survive a few days without water.
 + rose may stores water | rose stores water
+~ rose -- can survive -- day
 
 == P018 1129505601
 CMYK, or 4-color printing, is used for business cards, books, magazines, billboards and most other physical items.
@@ -152,12 +156,15 @@ Malware developers are fast movers, so the only way to win at their game is to s
 ~ only way -- to win at -- game
 ~ only way -- be to stay -- step
 ~ way -- be to stay -- step
+~ game -- 's -- malware developer
 
 == P022 1266071098
 Likewise, Martha was married to John Wadson, and thus had no reason to stake her claim on her father's land.
 + Martha spouse_of John Wadson
 ~ reason -- to stake -- claim
 ~ reason -- to stake on -- land
+~ father -- 's -- Martha
+~ claim -- 's -- Martha
 
 == P023 1266808240
 It is a major dry river, which drains from the Red Sea hills to the Nile Valley.
@@ -585,6 +592,7 @@ There are copper and zinc, magnesium and other dissolved minerals.
 
 == P091 5948384709
 Petrarch is a world apart from Dante and his Divina Commedia.
+~ Divina Commedia -- 's -- Dante
 
 == P092 5984441101
 kitchen is typically connected with a cable that has three conductors, in addition to ground.
@@ -615,6 +623,10 @@ Millas and Violatos were partners since 1889 and they were the main suppliers of
 ~ Millas is_a partner
 ~ main supplier -- of -- flour
 ~ supplier -- of -- flour
+~ Violatos -- be -- main supplier
+~ milla -- be supplier of -- flour
+~ Violatos -- be supplier of -- flour
+~ milla -- be -- main supplier
 
 == P098 6224558956
 Bourassa also supported Canadian economic autonomy.
@@ -739,6 +751,8 @@ Blood Vessel are tubes which carry blood.
 Tiberias was chiefly built by the tetrarch Herodes Antipas, and called by him after the Emperor Tiberius.
 + Herodes Antipas built Tiberias
 ~ Herodes Antipas is_a tetrarch
+~ Tiberias -- call after -- Emperor
+~ Tiberius -- be -- Emperor
 
 == P120 6896892030
 Mowgli, a young orphan boy, is found in a basket in the deep jungles of Madhya Pradesh, India.
@@ -788,6 +802,7 @@ Talinghaga is part of Filipino holistic thinking.
 Sam Walton is the founder of Wal-Mart. He opened his first store called Wal-Mart Discount City in Rogers, Arkansas in July of 1962.
 + Sam Walton founded Wal-Mart
 ~ Wal-Mart Discount City located_in Rogers
+~ Sam Walton -- open -- first store
 
 == P127 7125075618
 John Leak was born in Portsmouth, Hampshire, England.
@@ -859,6 +874,7 @@ Nod is an app that has been in development for over a year, originally designed 
 + Nod is_a app
 ~ college student -- be helped to form -- connection
 ~ app -- be in -- development
+~ app -- be designed to help -- college student
 
 == P138 7676806293
 Bill Cody was born in 1847 on a farm outside Le Claire, Iowa to Isaac and Mary Ann Cody.
@@ -878,6 +894,8 @@ John Webber was an expedition artist noted for his images of early Alaska and Ha
 + John Webber is_a expedition artist | John Webber is_a artist
 ~ exploration -- of -- Northwest
 ~ image -- of -- Hawaii
+~ John Webber -- serve as -- official artist
+~ image -- 's -- John Webber
 
 == P142 7760318025
 He won a victory over the occupying Israelites, who were still clearly a major thorn in the side of the Moabites.
@@ -916,6 +934,9 @@ Western orchestra instruments, on the other hand, use side-blown instruments.
 The EPL was a party to the peace agreements concluded during the Barco administration and, under the present administration, its members have rejoined civilian life and its name has been changed to Esperanza, Paz y Libertad (Hope, Peace and Liberty).
 ~ EPL same_as Esperanza
 ~ member -- rejoin -- civilian life
+~ name -- 's -- EPL
+~ member -- have -- rejoined civilian life
+~ member -- 's -- EPL
 
 == P149 8111905555
 Kizzy, a devoted mother, regards her son as the descendant of “the African,” not as the son of Tom Lea.
@@ -938,6 +959,7 @@ Privacy leads to Security Privacy is the user right and security is the safeguar
 ~ spammer -- be -- intruder
 ~ NSA -- be -- intruder
 ~ hacker -- be -- intruder
+~ privacy -- 's -- internet user
 
 == P153 8327873228
 Bronchodilators are drugs that help to keep the bronchi (tubes leading into the lungs) open to ease the patient's breathing.
@@ -959,6 +981,9 @@ Makaton is a form of signing language used extensively to help our children deve
 Knee sleeves are made from elastic, stretchable material and offer either mild or moderate support and compression to the knee.
 + knee sleeve made_of elastic
 + knee sleeve made_of stretchable material
+~ knee sleeve -- offer -- mild or moderate support
+~ mild or moderate support -- to -- knee
+~ knee sleeve -- be made from -- elastic stretchable material
 
 == P157 8518890778
 The argument for our moral superiority thus breaks down, Devries told me: “The presumption that nonhuman animals' interests are less important than human interests could be merely a prejudice—similar in kind to prejudices against groups of humans such as racism—termed speciesism.” I guess I am a speciesist.
@@ -1037,6 +1062,10 @@ Of course, Orion is an amazing target; it’s loaded with stars, gas clouds, dar
 ~ star member_of beasty
 ~ gas cloud member_of beasty
 ~ dark cloud member_of beasty
+~ Orion -- be loaded with -- star
+~ Orion -- be loaded with -- beastie
+~ Orion -- be loaded with -- gas cloud
+~ Orion -- be loaded with -- dark cloud
 
 == P169 9217223651
 They invented the bow and arrow. They traded and store food. 3: In Virginia there are three Native American tribes that spoke 3 different languages.
@@ -1071,6 +1100,7 @@ Contrary to the assumption of a non-serious wound made previously , the depresse
 ~ risk -- for -- brain damage
 ~ central nervous system lesion -- can lead to -- destruction
 ~ brain damage -- be -- central nervous system lesion
+~ assumption -- of -- non-serious wound
 
 == P175 9509502927
 The toxins captured by the zeolites are then eliminated from the body through natural bodily processes, primarily through urine and other elimination pathways.
@@ -1094,6 +1124,7 @@ Even event loop programs require programmers to write a lot of code that should 
 == P179 9747923269
 The journal Science Express has just published online the scientists’ study, revealing how to use their newly discovered compounds to interrupt the enzyme neuraminidase’s facilitation of influenza’s spread.
 ~ discovered compound -- be used to interrupt -- facilitation
+~ discovered compound -- 's -- scientist
 
 == P180 9796700791
 ABA is a flexible treatment and is adapted to meet the needs of each unique person.
@@ -1105,6 +1136,9 @@ Roy Lichtenstein's (1923–1997) paintings are not pointillist, despite his uses
 + Roy Lichtenstein died 1997
 ~ Lichtenstein -- die -- 1997
 ~ Lichtenstein -- be born -- 1923
+~ use -- 's -- Roy Lichtenstein
+~ painting -- not be pointillist despite -- use
+~ painting -- not be aligned with -- original proponent
 
 == P182 9884841894
 Giant cell arteritis causes inflammation in the arteries in a person’s head.
@@ -1250,6 +1284,11 @@ One portion equals: 6 baby carrots, one pear or ¼ cup of raisins.
 + early childhood member_of stage | early childhood member_of stage of child development
 + school age member_of stage | school age member_of stage of child development
 + adolescence member_of stage | adolescence member_of stage of child development
+~ development -- include -- early childhood
+~ stage -- of -- child development
+~ development -- include -- infancy
+~ development -- include -- adolescence
+~ development -- include -- school age
 
 == R011 906092047
 - Utilize a range of resources that support secure attachment between caregivers and youth.
@@ -1438,6 +1477,7 @@ The marshes were crowded with countless squabbling crowds of wading birds.
 
 == R056 4664360853
 It occasionally swallows other big storms that wander too close, adding their energy to its own — helping sustain this giant storm on a giant planet.
+~ energy -- 's -- big storm
 
 == R057 4664360236
 Jupiter, on the other hand, is the largest body in the solar system other than the Sun — about 40 times the diameter of the Moon.
@@ -1539,6 +1579,7 @@ Like students, instructors are also exposed to new thoughts they may not have co
 ~ instructor -- be exposed like -- student
 ~ instructor -- be exposed to -- thought
 ~ instructor -- be exposed to -- new thought
+~ instructor -- not may consider -- new thought
 
 == H001 230266176
 It is essential to consider the NDRG family in terms of potential clinical application to do this; it could be a significant breakthrough in determining how to treat some cancers.
@@ -1552,6 +1593,10 @@ The 320-ton Savannah became the first steamship to cross the Atlantic.
 Importantly, delivering these commitments builds trust between developed and developing countries, who need to work together to solve the problem of climate change.”
 ~ trust -- between -- country
 ~ problem -- of -- climate change
+~ developing country -- need to -- work
+~ country -- need to solve -- problem
+~ country -- need to -- work
+~ developing country -- need to solve -- problem
 
 == H004 310311420
 If they receive services from our Aged and Disability department they can also be put on our Client Heatwave Register so we can check in on them too.
@@ -1832,6 +1877,7 @@ A fully qualified domain name (FQDN), sometimes also referred to as an absolute 
 ~ qualified domain name -- refer as -- absolute domain name
 ~ domain name -- specify -- exact location
 ~ domain name -- specify in -- tree hierarchy
+~ exact location -- 's -- fully qualified domain name
 
 == H050 100672859
 This is a much shortened and amended version of a short article on Lesser Kestrels due to be published in the magazine of the Andalucian Bird Society's quarterly magazine in autumn 2016 (see - www.andaluciabirdsociety.org/)
@@ -1840,6 +1886,7 @@ This is a much shortened and amended version of a short article on Lesser Kestre
 ~ article -- on -- Lesser Kestrels
 ~ quarterly magazine -- 's -- Andalucian Bird Society
 ~ short article -- on -- Lesser Kestrels
+~ magazine -- of -- quarterly magazine
 
 == H051 282741390
 An message regarding the elections was sent to a part of the site’s users, which generated a series of interactions and raised interest on the election, having a positive effect on turnout.
@@ -1858,6 +1905,7 @@ On top of the core English and Maths, boys are taught the following subjects to 
 ~ boy -- be taught -- subject
 ~ variety -- to -- curriculum
 ~ boy -- be taught -- following subject
+~ breadth -- to -- curriculum
 
 == H053 40167127
 On Lincoln's 100th birthday, Feb. 12, 1909, they joined with DuBois and other remnants of the Niagara Movement to issue a call for a conference on race.
@@ -1870,6 +1918,7 @@ On Lincoln's 100th birthday, Feb. 12, 1909, they joined with DuBois and other re
 == H054 873889712
 Microorganisms are so small that they can only be seen with the aid of a microscope.
 ~ aid -- of -- microscope
+~ microorganism -- can be seen with -- aid
 
 == H055 488696995
 Several maps show the borders of Mexico encompassing the “vast space of land unknown” part of which become the Lone Star state.
@@ -1927,6 +1976,8 @@ The Samba dance is very different from other formal dance forms.
 == H062 381106945
 Another important aspect to consider writing an essay on health care behavior is that most of the programs, which are launched endeavor to help mentally, affected people in the society to remain independent.
 ~ essay -- on -- health care behavior
+~ affected person -- in -- society
+~ person -- in -- society
 
 == H063 665845417
 They defend civil liberties and rights guaranteed to each individual, including freedom of speech and expression, equal protection under the law, and the right to personal privacy.
@@ -2006,6 +2057,9 @@ Sprints are common in many circuit-training routines; they are suitable for midd
 ~ sprint -- be common in -- circuit training routine
 ~ cardio fitness -- of -- young athlete
 ~ sprint -- be common in -- circuit-training routine
+~ sprint -- help improve -- cardio fitness
+~ sprint -- not require -- equipment
+~ sprint -- be suitable for -- middle school student
 
 == H072 237341179
 Quite often in these areas they are promoted by real estate agents as complementing the period features of the terrace.
@@ -2087,6 +2141,8 @@ A Hundred Billion Trillion Stars is a charming picture book about the vastness o
 ~ picture book -- about -- vastness
 ~ vastness -- of -- universe
 ~ charming picture book -- about -- vastness
+~ Hundred Billion Trillion Stars -- be about -- own uniqueness
+~ Hundred Billion Trillion Stars -- be about -- importance
 
 == H084 342966929
 The popularity of the new OpenAI system is rapidly increasing, particularly among students who are assigned homework but use technology to submit their assignments.
@@ -2094,6 +2150,8 @@ The popularity of the new OpenAI system is rapidly increasing, particularly amon
 ~ popularity -- increase among -- student
 ~ popularity -- of -- new OpenAI system
 ~ technology -- be used to submit -- assignment
+~ student -- be assigned -- homework
+~ assignment -- 's -- student
 
 == H085 735482055
 Reginald Evans, principal of Harlan Community Academy High School, where 89 percent of students are economically disadvantaged, raised his hand.
@@ -2227,6 +2285,7 @@ The villagers even collected their abandoned belongings and returned them later.
 WTAMU does not maintain a collection of older bills, however they can be obtained through Interlibrary Loan.
 + WTAMU -- not maintain -- collection | WTAMU -- not maintain -- older bill | WTAMU -- not maintain -- bill
 ~ collection -- of -- older bill
+~ older bill -- can be obtained through -- Interlibrary Loan
 
 == N008 4853836319
 Society of New York Hospital. ” Wikipedia.
@@ -2248,6 +2307,10 @@ It is at this point in the Torah, Parashat Vayechi, that we leave behind the sto
 == N012 878057785
 And while addition and subtraction may come easily to us, they are actually complex operations as they require two levels of processing.
 ~ level -- of -- processing
+~ addition -- require -- level
+~ subtraction -- be -- complex operation
+~ subtraction -- require -- level
+~ addition -- be -- complex operation
 
 == N013 4684221070
 These events also claimed more than 1,100 lives.
@@ -2343,6 +2406,7 @@ The devices we build are meant to be as inexpensive as possible, so folks might 
 ~ worry -- about -- difficulty
 ~ difficulty -- of -- use
 ~ folk -- might have -- access
+~ access -- to -- device
 
 == N029 3877885102
 Kids Activities Blog is a great tool for moms and teachers to find kid-friendly activities that create memories and sneak learning into the fun.
@@ -2522,6 +2586,7 @@ One example of an important scene type, arguably the most important of all, is t
 + climax -- be -- example | climax -- be -- important scene type | climax -- be -- scene type
 ~ example -- of -- important scene type
 ~ important scene type -- be -- important
+~ climax -- be known as -- must-have
 
 == N058 1213128918
 Malware as a Service (MaaS) uses the public cloud to help organizations guard against common attacks, such as ransomware and distributed denial of service (DDoS).
@@ -2730,6 +2795,8 @@ Every January, thousands of people across the UK spend an hour of their weekend 
 ~ going -- in -- local park
 ~ coming -- in -- garden
 ~ going -- in -- garden
+~ garden -- 's -- person
+~ weekend -- 's -- person
 
 == N092 5194777186
 In some reports, men tied their hair into buns, while others stated that men shaved their head with the exception of one lock.
@@ -2831,6 +2898,7 @@ Add auxiliary lines to properly position the ears, eyes, and nostrils.
 Though not mentioned in the context of the “12 disciples,” she is considered to have been involved in Jesus’ ministry from the beginning to his death and after.
 ~ Jesus -- 's -- ministry
 ~ context -- of -- disciple
+~ death -- 's -- Jesus
 
 == T010 8135544471
 The inner coating connects with the machine; the outer coating with the jars to be charged.
@@ -3136,6 +3204,7 @@ Now the priest of Midian had seven daughters, and they came and drew water and f
 + priest -- have -- daughter | priest of Midian -- have -- daughter
 ~ priest -- of -- Midian
 ~ father -- 's -- flock
+~ father -- 's -- daughter
 
 == T063 2556769814
 Poe is responsible for the first detective fiction with his short story, The Murders in the Rue Morgue and the first horror fiction.
@@ -3200,6 +3269,7 @@ Some astronomers are calling this combination of maximum moonlight and the North
 ~ Northern Hemisphere -- 's -- long day
 ~ day -- 's -- Northern Hemisphere
 ~ longest day -- 's -- Northern Hemisphere
+~ combination -- of -- longest day
 
 == T072 9602365434
 Wind turbines tend to be most active at night when the wind blows the hardest, but demand for electricity is at its lowest.
@@ -3226,6 +3296,7 @@ It was the Italians, God bless 'em, who took the tomato to its greatest culinary
 
 == T076 10390677756
 CitEc Project, subscribe to its RSS feed for this item.
+~ RSS feed -- 's -- CitEc Project
 
 == T077 8148886047
 Plot No.
