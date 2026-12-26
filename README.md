@@ -297,6 +297,7 @@ A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `p
 7.6.0 0.6 to 1.2 s and 132 to 144 MiB): telling the names of each text apart takes a walk over the facts, and a denial is looked up
 in each text that uses its names. `space`, which places all of it, takes 6.3 and 6.6 s and 436 MiB. So holding the program pays from about
 the eighth question on. 201 questions of every kind drawn from that program have the same answer from the whole of it as from the part.
+Merging a branch of the 2 MB into one of the 10.7 MB takes 2.3 s (7.6.0 1.9 s): each place where both say a fact is kept.
 
 In the page's engine (WebAssembly, one thread, under Node.js, two runs each in turn) the first question to the 2 MB program took 1.8 s
 and to the 10.7 MB one 9.0 and 9.6 s, at 196 to 207 and 419 to 427 MiB (7.6.0: 1.7 s, 8.9 and 9.0 s, 174 to 193 and 397 to 401 MiB),
