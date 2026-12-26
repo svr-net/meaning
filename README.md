@@ -3,7 +3,7 @@
 Text in, its meaning out. The meaning engine reads text and keeps only what it means: the names of the things it names and
 the facts it states between them, each with where it was first read (the source's SHA-1 and the offset of its sentence). No
 sentence, no word and no wording is kept. What it keeps is one program file per branch holding every fact it read (no limit
-is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.8 MB, 1/3.8 of the text);
+is put on its size: 10.7 MB of FineWeb-Edu gives a program of 2.9 MB, 1/3.7 of the text);
 running the program works out what follows from them, which is never stored.
 
 The engine is a [Conforma](https://github.com/svr-net/conforma) program (`src/engine/*.conforma`), compiled ahead of time by
@@ -12,7 +12,7 @@ the page. It reads text by a link grammar: the Link Grammar project's English di
 `std:links`; nothing is learned and nothing is counted. The only C++ of its own splits a datasets-server answer into its
 texts (`src/bridge.cpp`, through Conforma's `extern`).
 
-Release 7.3.0, program format 5, built with Conforma 3.5.0. Every release passes the quality gate of `tests/quality` (below),
+Release 7.4.0, program format 5, built with Conforma 3.6.0. Every release passes the quality gate of `tests/quality` (below),
 and carries its report.
 
 ## How it works
@@ -234,42 +234,41 @@ puts the same sentences and questions to the site's engine and fails when a fact
 
 ## Measured
 
-Release 7.3.0, the native executable, 4 processors. Reading is 7.2.0's: the 2 MB text took 19.3 s with 7.3.0 and gave the same
-file, byte for byte. The table is 7.2.0's, `ingest --rows`, one run each with nothing else running:
+Release 7.4.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 2,021,245 bytes of FineWeb-Edu | 18.2 s | 609 MiB | 574,270 | 1/3.5 | 51,836 | 28,912 | 0 |
-| 10,700,241 bytes of FineWeb-Edu | 95.1 s | 779 MiB | 2,851,998 | 1/3.8 | 275,416 | 123,144 | 0 |
+| 2,021,245 bytes of FineWeb-Edu | 17.6 s | 609 MiB | 589,523 | 1/3.4 | 51,839 | 28,908 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 90.7 s | 797 MiB | 2,926,518 | 1/3.7 | 275,456 | 123,125 | 0 |
 
-`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the
-same machine:
+The files are 2.6 to 2.7% larger than 7.3.0's, for the marks of what is said of only some.
 
-| Question to `serve` | 7.3.0 | 7.2.0 |
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases in turn on
+the same machine, each on the program it wrote; Conforma 3.6.0 puts things in the space faster than 3.5.0:
+
+| Question to `serve` | 7.4.0 | 7.3.0 |
 |---|---:|---:|
-| the program read, and put in the space by 7.3.0, before the first answer | 7.5 to 8.5 s | 0.8 to 0.9 s |
-| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 21 ms | 21 to 67 ms |
-| `path dog animal`, `path cat animal` | 1 to 3 ms | 19 to 25 ms |
-| `impact water`, `impact bacteria`, `impact smoking` | 1 to 3 ms | 19 to 105 ms |
-| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 5 ms | 9 to 98 ms |
-| `findings`, and `findings` again | 544 to 614 ms, then under 1 ms | 675 to 728 ms, then 5 to 11 ms |
-| Peak memory | 582 to 587 MiB | 233 to 252 MiB |
-
-Holding the program costs about 7 seconds once and 350 MiB for as long as it is held, so it pays when many questions follow. Of the 7.5 s it takes to put the program in
-(the median of 3), its 123,144 names take 2.7 s, the wordings 2.0 s, the facts 1.2 s, the tree 0.8 s and the stems 0.6 s; most of that is
-Conforma linking the entries. The slowest question of 537 was `find ? of ?`, 0.8 s.
+| the program read and put in the space, before the first answer | 5.4 to 6.1 s | 7.3 to 7.4 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 10 ms | 2 to 12 ms |
+| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 4 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.5 to 3 ms | 0.7 to 4 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.4 to 5 ms | 0.5 to 6 ms |
+| `findings`, and `findings` again | 477 to 537 ms, then under 1 ms | 553 to 617 ms, then under 1 ms |
+| Peak memory | 476 to 488 MiB | 582 to 607 MiB |
 
 A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
-`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.3 s and 156 to 186 MiB on that program (the median of 3 each), as
-with 7.2.0; `space`, which places all of it, 8.6 s and 614 MiB (one run).
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.2 s and 168 to 181 MiB on that program (the median of 3 each;
+7.3.0 0.7 to 1.3 s); `space`, which places all of it, 6.0 s and 561 MiB (one run; 7.3.0 8.3 s and 583 MiB). So holding the program
+pays from about the eighth question on.
 
-In the page's engine (WebAssembly, one thread, under Node.js, one run each) the first question to the 2 MB program took 2.8 s and to the
-10.7 MB one 12.7 s, at 250 and 509 MiB, and the next ones 0.2 to 29 ms. A program made up to hold 524,288 facts, the most held whole, took
-27 s and 728 MiB; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
+In the page's engine (WebAssembly, one thread, under Node.js, one run each) the first question to the 2 MB program took 1.6 s and to the
+10.7 MB one 8.8 s, at 251 and 505 MiB (7.3.0: 2.8 and 12.7 s, 250 and 509 MiB), and the next ones 0.3 to 24 ms. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question
+and 12 to 77 ms for the next.
 
 On a program of 1,800,156 facts 6.0.0 took 3.4 to 4.0 s for `ask` and `path` at 492 to 728 MiB; 7.0.0 and later are not measured there.
 
-- **Speed:** about 110 KB/s on the 4 processors, 100 to 130 KB/s on other days: the machine is shared. At those rates 50 GB would
+- **Speed:** about 115 KB/s on the 4 processors, 100 to 130 KB/s on other days: the machine is shared. At those rates 50 GB would
   take four and a half to six days. Not run beyond 11.8 MB: not verified. The page's engine (WebAssembly, one thread, under
   Node.js) read 1,000,000 bytes in 31.1 and 40.3 s (two runs) at 558 MiB.
 - **Long headings:** a table of contents of 231 words, nearly all capitalized, is one sentence no linkage links whole:
@@ -284,18 +283,21 @@ the executable reads two gold sets of FineWeb-Edu sentences, each annotated with
 checks of what is read, what follows and what is found. CI deploys and releases only after it passes, and the release
 carries its report (`quality-<version>.md`). It fails when a check fails or a number falls below `tests/quality/baseline.txt`.
 
-Release 7.3.0 on the two sets, scored the same way as 7.2.0:
+Release 7.4.0 on the two sets, scored the same way as 7.3.0:
 
-| Set | Sentences | Precision 7.3.0 | Precision 7.2.0 | Recall 7.3.0 | Recall 7.2.0 |
+| Set | Sentences | Precision 7.4.0 | Precision 7.3.0 | Recall 7.4.0 | Recall 7.3.0 |
 |---|---:|---:|---:|---:|---:|
 | Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
-| Development | 580 | 47.9% (1,102 of 2,302) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
-- **The facts read are the same,** and so is what answers them. Of 1,389 questions on the two texts above, each asked of the whole program
-  in the space and of the part it needs, all have the same answer both ways. Against 7.2.0, the 1,062 `find` answers and the
-  `findings` are the same; where several
-  things are equally near or several paths equally short, `ask`, `impact` and `path` may name another of them first, or cut a long list
-  elsewhere, as the order now comes from the program and not from where things were placed.
+- **The two sets do not score what 7.4.0 changes,** whether a fact is said of all of a kind or of some: they compare names and
+  denials. The one fact fewer was held twice, once as of some and once not, and is now held once.
+- **Of some, not of all:** 85,762 of the 275,456 facts of the 10.7 MB are said of only some of a kind, 8,279 of them known as such to
+  7.3.0. The 40 looked at beside their sentences, drawn at random from marked and unmarked ones, were marked rightly (a build before the last
+  changes, which mark 43 more).
+- **Short names:** of the ends that name a short form after its text gave it, 1,756 in 7.3.0, 59 are left: 58 in a sentence that
+  gives the form itself, which is kept as written, and one after "(CMB, lower left)", which is taken for a remark. 870 are in texts that
+  never say what the form stands for, and stay.
 - **What a thing is said to be:** the facts of that text are said by 6,695 stems. 11,557 of them say it by one of 2,525 words after "be"
   ("be toxic to"), which `find ? is toxic` finds since 7.2.0, besides the 2,050 a noun says ("toxicity of"); 77 more say by "is a
   producer of" who produces.

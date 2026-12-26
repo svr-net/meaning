@@ -5,6 +5,34 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 7.3.0, the native executable, 4 processors. Reading is 7.2.0's: the 2 MB text took 19.3 s with 7.3.0 and gave the same
+file, byte for byte (its table is below).
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases on the
+same machine:
+
+| Question to `serve` | 7.3.0 | 7.2.0 |
+|---|---:|---:|
+| the program read, and put in the space by 7.3.0, before the first answer | 7.5 to 8.5 s | 0.8 to 0.9 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 21 ms | 21 to 67 ms |
+| `path dog animal`, `path cat animal` | 1 to 3 ms | 19 to 25 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 1 to 3 ms | 19 to 105 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.3 to 5 ms | 9 to 98 ms |
+| `findings`, and `findings` again | 544 to 614 ms, then under 1 ms | 675 to 728 ms, then 5 to 11 ms |
+| Peak memory | 582 to 587 MiB | 233 to 252 MiB |
+
+Holding the program costs about 7 seconds once and 350 MiB for as long as it is held, so it pays when many questions follow. Of the 7.5 s it takes to put the program in
+(the median of 3), its 123,144 names take 2.7 s, the wordings 2.0 s, the facts 1.2 s, the tree 0.8 s and the stems 0.6 s; most of that is
+Conforma linking the entries. The slowest question of 537 was `find ? of ?`, 0.8 s.
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.6 to 1.3 s and 156 to 186 MiB on that program (the median of 3 each), as
+with 7.2.0; `space`, which places all of it, 8.6 s and 614 MiB (one run).
+
+In the page's engine (WebAssembly, one thread, under Node.js, one run each) the first question to the 2 MB program took 2.8 s and to the
+10.7 MB one 12.7 s, at 250 and 509 MiB, and the next ones 0.2 to 29 ms. A program made up to hold 524,288 facts, the most held whole, took
+27 s and 728 MiB; one of 550,832, asked part by part, 2.7 s for the first question and 12 to 77 ms for the next.
+
 Release 7.2.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
 
 | Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
@@ -459,6 +487,19 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 7.3.0 on the two sets, scored the same way as 7.2.0:
+
+| Set | Sentences | Precision 7.3.0 | Precision 7.2.0 | Recall 7.3.0 | Recall 7.2.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.9% (1,102 of 2,302) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
+
+- **The facts read are the same,** and so is what answers them. Of 1,389 questions on the two texts above, each asked of the whole program
+  in the space and of the part it needs, all have the same answer both ways. Against 7.2.0, the 1,062 `find` answers and the
+  `findings` are the same; where several
+  things are equally near or several paths equally short, `ask`, `impact` and `path` may name another of them first, or cut a long list
+  elsewhere, as the order now comes from the program and not from where things were placed.
 
 Releases 7.2.0 and 7.1.0 on the same two sets, as they stood in 7.2.0, scored the same way:
 
