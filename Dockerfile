@@ -10,7 +10,7 @@
 #   docker build --target wasm-test -o out . the WebAssembly library under Node.js (tests/wasm_test.mjs)
 #   docker build --target site -o _site .   the page, the WebAssembly library and the samples
 #   docker build --target quality -o out .  the quality gate: tests/quality scored, the report in out/quality.md
-FROM mirror.gcr.io/emscripten/emsdk:7.0.3@sha256:703408bd4840c3e2be1a774b7887bd2f70371e4be59c797a3de04e5e09144a11 AS toolchain
+FROM mirror.gcr.io/emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1 AS toolchain
 # make, g++ 13, cmake, em++ and Node.js are in this image.
 WORKDIR /app
 
