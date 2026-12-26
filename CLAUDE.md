@@ -45,6 +45,9 @@
   the determiner, `D`, for who does it and, in a denial or after "by", for whom or what it is done to; it is a part of the wording, as a
   denial is, in the same sphere of what is done, and opposes nothing in the findings; and once a sentence says what a short form stands
   for, the facts of the sentences after it name that to the end of that text, and a question by either name asks for both)
+- "Can we make conforma more compact now that we know more about space it operates and fused kernels required. As well make pages more
+  compact." (settled as: in Conforma, a compiled program is linked with the parts of the runtime it uses and a space takes less
+  memory, with the same answers and files; the pages say the same in fewer words, "Try it" first, details left to the README)
 
 The specification these add up to, as confirmed with the owner:
 

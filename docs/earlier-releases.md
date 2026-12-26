@@ -5,6 +5,38 @@ report. These are kept as they were written with each release: the texts, sizes 
 
 ## Time, memory and size
 
+Release 7.4.0, the native executable, 4 processors, `ingest --rows`, one run each with nothing else running:
+
+| Text | Read and written | Peak memory | Program bytes | Of the text | Facts kept | Names | Let go |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 2,021,245 bytes of FineWeb-Edu | 17.6 s | 609 MiB | 589,523 | 1/3.4 | 51,839 | 28,908 | 0 |
+| 10,700,241 bytes of FineWeb-Edu | 90.7 s | 797 MiB | 2,926,518 | 1/3.7 | 275,456 | 123,125 | 0 |
+
+The files are 2.6 to 2.7% larger than 7.3.0's, for the marks of what is said of only some.
+
+`meaning serve` holds the whole program in the space. On the 10.7 MB, each question 6 times, in 3 processes, both releases in turn on
+the same machine, each on the program it wrote; Conforma 3.6.0 puts things in the space faster than 3.5.0:
+
+| Question to `serve` | 7.4.0 | 7.3.0 |
+|---|---:|---:|
+| the program read and put in the space, before the first answer | 5.4 to 6.1 s | 7.3 to 7.4 s |
+| `ask dog`, `ask bacteria`, `ask city`, `ask leadership` | 2 to 10 ms | 2 to 12 ms |
+| `path dog animal`, `path cat animal` | 1 to 3 ms | 1 to 4 ms |
+| `impact water`, `impact bacteria`, `impact smoking` | 0.5 to 3 ms | 0.7 to 4 ms |
+| `find ? cause cancer`, `find bacteria cause ?`, `find ? is toxic`, `find ? produces oil` | 0.4 to 5 ms | 0.5 to 6 ms |
+| `findings`, and `findings` again | 477 to 537 ms, then under 1 ms | 553 to 617 ms, then under 1 ms |
+| Peak memory | 476 to 488 MiB | 582 to 607 MiB |
+
+A question in a process of its own (`ask water`, `ask dog`, `ask leadership`, `path dog animal`, `impact water`, `find ? cause cancer`,
+`find ? is toxic`, `findings`) puts in only its part and takes 0.7 to 1.2 s and 168 to 181 MiB on that program (the median of 3 each;
+7.3.0 0.7 to 1.3 s); `space`, which places all of it, 6.0 s and 561 MiB (one run; 7.3.0 8.3 s and 583 MiB). So holding the program
+pays from about the eighth question on.
+
+In the page's engine (WebAssembly, one thread, under Node.js, one run each) the first question to the 2 MB program took 1.6 s and to the
+10.7 MB one 8.8 s, at 251 and 505 MiB (7.3.0: 2.8 and 12.7 s, 250 and 509 MiB), and the next ones 0.3 to 24 ms. A program made up to hold
+524,288 facts, the most held whole, took 27 s and 728 MiB with 7.3.0; one of 550,832, asked part by part, 2.7 s for the first question
+and 12 to 77 ms for the next.
+
 Release 7.3.0, the native executable, 4 processors. Reading is 7.2.0's: the 2 MB text took 19.3 s with 7.3.0 and gave the same
 file, byte for byte (its table is below).
 
@@ -487,6 +519,13 @@ gives a Promise (`meaning.gpu` is `true`), and the page awaits each. In Chromium
 gave the CPU's answer character for character. Not verified: a hardware GPU, and the time against the CPU.
 
 ## Quality
+
+Release 7.4.0 on the two sets, scored the same way as 7.3.0:
+
+| Set | Sentences | Precision 7.4.0 | Precision 7.3.0 | Recall 7.4.0 | Recall 7.3.0 |
+|---|---:|---:|---:|---:|---:|
+| Held out | 150 | 63.8% (335 of 525) | 63.8% (335 of 525) | 70.2% (106 of 151) | 70.2% (106 of 151) |
+| Development | 580 | 47.8% (1,101 of 2,301) | 47.9% (1,102 of 2,302) | 82.3% (455 of 553) | 82.3% (455 of 553) |
 
 Release 7.3.0 on the two sets, scored the same way as 7.2.0:
 
